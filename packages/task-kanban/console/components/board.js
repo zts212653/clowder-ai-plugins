@@ -11,7 +11,12 @@
   const LIST_PAGE = 50;
   const RECENT = 7 * 24 * 60 * 60 * 1000;
   const scrollPositions = {};
-  const saved = JSON.parse(sessionStorage.getItem(stateKey) || '{}');
+  let saved;
+  try {
+    saved = JSON.parse(sessionStorage.getItem(stateKey) || 'null');
+  } catch {
+    saved = null;
+  }
   let root;
   let projection;
   let lastProjection;
@@ -51,7 +56,7 @@
       laneTodo: '待办',
       laneDoing: '进行中',
       laneBlocked: '阻塞',
-      laneDone: '已完成',
+      laneDone: '已结束',
       laneEmpty: '暂无任务',
       count: '{0} 颗毛线球',
       filteredCount: '{0} / {1} 颗毛线球',
@@ -67,7 +72,8 @@
       untitledThread: '对话不可用',
       unassigned: '未分配',
       unclassified: '未分类',
-      noBlocker: '原因未提供',
+      noBlocker: '到原对话查看详情',
+      unavailableThread: '原对话不可用',
       outcomeCompleted: '已完成',
       outcomeCancelled: '已取消',
       outcomeAbandoned: '已放弃',
@@ -142,7 +148,8 @@
       untitledThread: 'Conversation unavailable',
       unassigned: 'Unassigned',
       unclassified: 'Unclassified',
-      noBlocker: 'No reason given',
+      noBlocker: 'See the original conversation for details',
+      unavailableThread: 'Original conversation unavailable',
       outcomeCompleted: 'Done',
       outcomeCancelled: 'Cancelled',
       outcomeAbandoned: 'Abandoned',
@@ -229,8 +236,13 @@
     filterFingerprint: '',
   };
 
-  Object.assign(state, saved.view);
-  Object.assign(scrollPositions, saved.scrollPositions);
+  const savedView = saved?.view;
+  for (const key of ['search', 'scope', 'project', 'owner', 'feature', 'kind', 'status', 'doneOpen', 'showHistory', 'forceBoard', 'preferList']) {
+    if (typeof savedView?.[key] === typeof state[key]) state[key] = savedView[key];
+  }
+  for (const key of [...STATUSES, 'list']) {
+    if (Number.isFinite(saved?.scrollPositions?.[key])) scrollPositions[key] = saved.scrollPositions[key];
+  }
 
   function remember() {
     const { search, scope, project, owner, feature, kind, status, doneOpen, showHistory, forceBoard, preferList } = state;
@@ -312,7 +324,7 @@
     return item.ownerCatId || '__unassigned';
   }
   function threadLabel(item) {
-    return item.threadTitle || t('untitledThread');
+    return item.sourcePath ? item.threadTitle || t('untitledThread') : t('unavailableThread');
   }
   function laneLabel(status) {
     return t({ todo: 'laneTodo', doing: 'laneDoing', blocked: 'laneBlocked', done: 'laneDone' }[status] || 'laneTodo');
@@ -679,16 +691,16 @@
       laneLabel(item.status),
       owner,
       projectPathLabel(item.projectPath),
-      blocked ? `${t('laneBlocked')}：${reason}` : '',
+      blocked && item.blockerReason ? `${t('laneBlocked')}：${reason}` : '',
       outcome,
-      t('openSource'),
+      item.sourcePath && t('openSource'),
       thread,
     ]);
     const kind =
       item.kind === 'pr_tracking' || item.kind === 'issue_tracking'
         ? `<span class="tb-kind" role="img" aria-label="${esc(t(item.kind === 'pr_tracking' ? 'kindPr' : 'kindIssue'))}" title="${esc(t(item.kind === 'pr_tracking' ? 'kindPr' : 'kindIssue'))}">${icon(item.kind === 'pr_tracking' ? 'pr' : 'issue')}</span>`
         : '';
-    const banner = blocked
+    const banner = blocked && (item.blockerReason || item.sourcePath)
       ? `<div class="tb-blocked-banner"><span class="tb-blocked-label">${esc(t('laneBlocked'))}</span><span class="tb-blocked-reason${item.blockerReason ? '' : ' is-missing'}">${esc(reason)}</span></div>`
       : '';
     const note = item.note && item.status !== 'done' ? `<p class="tb-card-note">${esc(item.note)}</p>` : '';
@@ -740,7 +752,6 @@
           `<button class="tb-tab" data-status-tab="${value}" aria-pressed="${active === value}">${esc(label)} <span class="tb-tab-n">${count}</span></button>`,
       )
       .join('')}</div>`;
-    if (state.status !== 'done' && !hasQueryFilters()) base = base.filter((item) => item.status !== 'done' || state.now - item.updatedAt <= RECENT);
     const rows = state.status ? sortLane(state.status, base.filter((item) => item.status === state.status)) : STATUS_ORDER.flatMap((status) => sortLane(status, base.filter((item) => item.status === status)));
     const shown = rows.slice(0, state.listLimit);
     const list = shown.length
@@ -764,9 +775,9 @@
       laneLabel(item.status),
       owner,
       projectPathLabel(item.projectPath),
-      blocked ? `${t('laneBlocked')}：${reason}` : '',
+      blocked && item.blockerReason ? `${t('laneBlocked')}：${reason}` : '',
       outcome,
-      t('openSource'),
+      item.sourcePath && t('openSource'),
       thread,
     ]);
     const inner = `<span class="tb-dot ${item.status}" aria-hidden="true"></span>
@@ -782,7 +793,7 @@
           ${outcome ? `<span class="tb-outcome ${esc(item.endState)}">${esc(outcome)}</span>` : ''}
           ${item.featureId ? `<span class="tb-feature">${esc(item.featureId)}</span>` : ''}
         </span>
-        ${blocked ? `<span class="tb-row-blocker"><span class="tb-dot blocked" aria-hidden="true"></span>${esc(reason)}</span>` : ''}
+        ${blocked && (item.blockerReason || item.sourcePath) ? `<span class="tb-row-blocker"><span class="tb-dot blocked" aria-hidden="true"></span>${esc(reason)}</span>` : ''}
       </span>`;
     const cls = `tb-row${blocked ? ' is-blocked' : ''}${item.sourcePath ? '' : ' is-static'}`;
     if (!item.sourcePath) {

@@ -24,7 +24,7 @@ test('joins owner-visible tasks with canonical threads and strips Host-only data
     threads: { async list(filter) {
       assert.deepEqual(filter.threadIds, ['a', 'deleted', 'b']);
       return [
-        { id: 'a', title: 'Alpha', projectRef: 'project-a', deepLinkUrl: 'http://localhost:3003/thread/a' },
+        { id: 'a', title: 'Alpha', projectRef: 'project-a', deepLinkUrl: 'http://localhost:3003//elsewhere.test/unsafe' },
         { id: 'b', title: null, deepLinkUrl: 'http://localhost:3003/thread/b' },
       ];
     } },
@@ -37,12 +37,43 @@ test('joins owner-visible tasks with canonical threads and strips Host-only data
   assert.ok(asOf >= 20);
   assert.deepEqual(items.map(({ id, threadTitle, ownerName, sourcePath }) => ({ id, threadTitle, ownerName, sourcePath })), [
     { id: 'task-a', threadTitle: 'Alpha', ownerName: 'Codex', sourcePath: '/thread/a?message=msg-a' },
+    { id: 'deleted-task', threadTitle: null, ownerName: 'Codex', sourcePath: null },
     { id: 'task-b', threadTitle: null, ownerName: null, sourcePath: '/thread/b' },
   ]);
   assert.equal(items[0].note, 'An owner-provided note');
-  assert.equal(items[0].endState, 'open');
+  assert.ok(!Object.hasOwn(items[0], 'endState'));
   assert.ok(!response.body.includes('internal-ref'));
   assert.ok(!Object.hasOwn(items[0], 'userId'));
+});
+
+test('keeps optional Host progress and terminal facts honest', async () => {
+  const base = {
+    id: 'one', kind: 'work', status: 'blocked', threadId: 'thread', title: 'Review',
+    ownerCatId: null, createdAt: 10, updatedAt: 20, why: 'Task brief',
+    entrustedWork: {
+      progress: { summary: 'Review requested', blockerReason: 'Waiting for sign-off' },
+      admission: { sourceRefs: ['message:one', 'message:two'] },
+      closure: { state: 'open' },
+    },
+  };
+  const actions = plugin.create().start({
+    pluginInstanceId: 'current',
+    tasks: { list: async () => [
+      base,
+      {
+        ...base, id: 'two', status: 'done', sourceMessageId: 'canonical-source',
+        entrustedWork: { ...base.entrustedWork, closure: { state: 'cancelled' } },
+      },
+    ] },
+    threads: { list: async () => [{ id: 'thread', title: 'Source' }] },
+  }).actions;
+  const { items: [blocked, cancelled] } = JSON.parse((await actions['task-kanban.read'](null, null, owner)).body);
+  assert.equal(blocked.sourcePath, '/thread/thread');
+  assert.equal(blocked.note, 'Review requested');
+  assert.equal(blocked.blockerReason, 'Waiting for sign-off');
+  assert.equal(cancelled.sourcePath, '/thread/thread?message=canonical-source');
+  assert.equal(cancelled.endState, 'cancelled');
+  assert.ok(!Object.hasOwn(cancelled, 'blockerReason'));
 });
 
 test('rejects missing or stale owner requests and refresh never writes Task state', async () => {

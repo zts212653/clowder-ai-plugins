@@ -24,30 +24,32 @@ export default {
               const threads = new Map(threadPages.flat().map((thread) => [thread.id, thread]));
               const members = host.members && tasks.some((task) => task.ownerCatId) ? await host.members.list() : [];
               const owners = new Map(members.map((member) => [member.catId, member.displayName]));
-              const items = tasks.flatMap((task) => {
+              const items = tasks.map((task) => {
                 const thread = threads.get(task.threadId);
-                if (!thread) return [];
-                const sourceRef = task.entrustedWork?.admission.sourceRefs.find((ref) => ref.startsWith('message:'));
-                const sourceMessageId = sourceRef?.slice('message:'.length);
-                const sourcePath = new URL(thread.deepLinkUrl);
-                if (sourceMessageId) sourcePath.searchParams.set('message', sourceMessageId);
-                return [{
+                const work = task.entrustedWork;
+                const sources = work?.admission.sourceRefs.filter((ref) => ref.startsWith('message:')) ?? [];
+                const sourceMessageId = task.sourceMessageId ||
+                  (sources.length === 1 ? sources[0].slice('message:'.length) : undefined);
+                const messageQuery = sourceMessageId ? '?' + new URLSearchParams({ message: sourceMessageId }) : '';
+                const sourcePath = thread ? '/thread/' + encodeURIComponent(thread.id) + messageQuery : null;
+                const state = work?.closure.state;
+                return {
                   id: task.id,
                   kind: task.kind,
                   title: task.title,
                   status: task.status,
-                  threadId: thread.id,
-                  threadTitle: thread.title,
-                  projectPath: thread.projectRef,
+                  threadId: task.threadId,
+                  threadTitle: thread?.title ?? null,
+                  projectPath: thread?.projectRef,
                   ownerCatId: task.ownerCatId,
                   ownerName: owners.get(task.ownerCatId) ?? task.ownerCatId,
                   createdAt: task.createdAt,
                   updatedAt: task.updatedAt,
-                  note: task.why,
-                  sourceMessageId,
-                  sourcePath: sourcePath.pathname + sourcePath.search,
-                  endState: task.entrustedWork?.closure.state,
-                }];
+                  note: work?.progress?.summary || task.why,
+                  blockerReason: task.status === 'blocked' ? work?.progress?.blockerReason : undefined,
+                  sourcePath,
+                  endState: task.status === 'done' && (state === 'cancelled' || state === 'abandoned') ? state : undefined,
+                };
               });
               await context.assertCurrent();
               return { status: 200, headers: HEADERS, body: JSON.stringify({ asOf: Date.now(), items }) };
