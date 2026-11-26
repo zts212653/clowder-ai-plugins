@@ -1,0 +1,23 @@
+pluginId: local.task-kanban
+version: 0.1.0
+contractVersion: 0.4.0-candidate.0
+name: 任务看板
+description:
+  default: 按待办、进行中、阻塞和已完成查看跨对话任务，一键回到来源。
+  translations:
+    en: See tasks across conversations by status and open their source.
+steps:
+  - text: 启用后，在工作台的「＋」中选择「任务看板」。
+contributions:
+  - { type: webhook, id: task-kanban.read, path: board, methods: [GET], action: { method: task-kanban.read } }
+  - { type: webhook, id: task-kanban.refresh, path: refresh, methods: [POST], action: { method: task-kanban.refresh } }
+features:
+  - id: task-kanban
+    name: 任务看板
+    resources: []
+    contributions:
+      - { type: webhook, id: task-kanban.read }
+      - { type: webhook, id: task-kanban.refresh }
+runtime:
+  transport: builtin
+  entrypoint: index.js

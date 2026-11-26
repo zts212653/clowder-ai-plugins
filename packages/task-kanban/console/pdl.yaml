@@ -1,0 +1,34 @@
+ns: taskKanban
+inserts:
+  - id: task-kanban
+    anchor: panel.tools
+    at: inside
+    node:
+      title: t:taskKanban.entry
+      icon: tasks
+      open:
+        node: task-kanban.board
+        anchor: shell
+        as: cover
+        backLabel: true
+views:
+  task-kanban.board:
+    title: t:taskKanban.entry
+    route: plug-task-kanban
+    blocks:
+      - type: component
+        use: plugin:local.task-kanban/board
+        sources:
+          board: board
+          currentThread: host:currentThread
+        props:
+          board: $.board
+          load: $.load
+          pending: $.pending
+          currentThread: $.currentThread
+requests:
+  board:
+    path: board
+  refresh:
+    path: refresh
+    method: POST
