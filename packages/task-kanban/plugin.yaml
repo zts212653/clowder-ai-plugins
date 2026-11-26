@@ -3,7 +3,7 @@ version: 0.1.0
 contractVersion: 0.4.0-candidate.0
 name: 任务看板
 description:
-  default: 按待办、进行中、阻塞和已完成查看跨对话任务，一键回到来源。
+  default: 按待办、进行中、阻塞和已结束查看跨对话任务，一键回到来源。
   translations:
     en: See tasks across conversations by status and open their source.
 steps:
