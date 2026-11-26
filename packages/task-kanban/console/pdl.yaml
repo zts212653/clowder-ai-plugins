@@ -7,14 +7,30 @@ inserts:
       title: t:taskKanban.entry
       icon: tasks
       open:
+        action: open
+        args:
+          node: task-kanban.board
+          anchor: shell
+          as: cover
+  - id: task-kanban-from-thread
+    anchor: ws.tasks
+    at: inside
+    part: blocks
+    node:
+      type: button
+      label: t:taskKanban.all
+      act: open
+      args:
         node: task-kanban.board
         anchor: shell
         as: cover
-        backLabel: true
 views:
   task-kanban.board:
     title: t:taskKanban.entry
     route: plug-task-kanban
+    open:
+      anchor: shell
+      as: cover
     blocks:
       - type: component
         use: plugin:local.task-kanban/board
