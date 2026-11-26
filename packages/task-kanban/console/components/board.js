@@ -29,6 +29,9 @@
       useList: '返回列表',
       showHistory: '查看更早的任务',
       hideHistory: '只看最近 7 天',
+      kindWork: '任务',
+      wideBoard: '看板',
+      wideList: '列表',
       searchPlaceholder: '搜索任务、负责人或对话',
       searchLabel: '搜索任务',
       refresh: '刷新',
@@ -101,6 +104,9 @@
       useList: 'Back to list',
       showHistory: 'Show older tasks',
       hideHistory: 'Last 7 days only',
+      kindWork: 'Task',
+      wideBoard: 'Board',
+      wideList: 'List',
       searchPlaceholder: 'Search tasks, owners or conversations',
       searchLabel: 'Search tasks',
       refresh: 'Refresh',
@@ -125,7 +131,7 @@
       count: '{0} tasks',
       filteredCount: '{0} / {1} tasks',
       blockedCount: '{0} blocked',
-      longest: 'Stuck {0}d',
+      longest: 'Oldest update {0}d ago',
       expand: 'Show',
       collapse: 'Hide',
       doneSummary: '{0} recently ended',
@@ -216,6 +222,7 @@
     doneOpen: false,
     showHistory: false,
     forceBoard: false,
+    preferList: false,
     limits: { todo: PAGE_SIZE, doing: PAGE_SIZE, blocked: PAGE_SIZE, done: PAGE_SIZE },
     listLimit: LIST_PAGE,
     now: Date.now(),
@@ -226,9 +233,9 @@
   Object.assign(scrollPositions, saved.scrollPositions);
 
   function remember() {
-    const { search, scope, project, owner, feature, kind, status, doneOpen, showHistory, forceBoard } = state;
+    const { search, scope, project, owner, feature, kind, status, doneOpen, showHistory, forceBoard, preferList } = state;
     sessionStorage.setItem(stateKey, JSON.stringify({
-      view: { search, scope, project, owner, feature, kind, status, doneOpen, showHistory, forceBoard },
+      view: { search, scope, project, owner, feature, kind, status, doneOpen, showHistory, forceBoard, preferList },
       scrollPositions,
     }));
   }
@@ -368,6 +375,7 @@
     if (status === 'todo') {
       return copy.sort(
         (a, b) =>
+          Number(!!a.ownerCatId) - Number(!!b.ownerCatId) ||
           (b.createdAt || 0) - (a.createdAt || 0) ||
           (b.updatedAt || 0) - (a.updatedAt || 0) ||
           a.id.localeCompare(b.id),
@@ -462,11 +470,8 @@
     const projects = unique(items.map((item) => [item.projectPath || '__default', projectLabel(item.projectPath)]));
     const owners = unique(items.map((item) => [ownerKey(item), ownerLabel(item)]));
     const features = unique(items.filter((item) => item.featureId).map((item) => [item.featureId, item.featureId]));
-    const kinds = unique(
-      items
-        .filter((item) => item.kind !== 'work')
-        .map((item) => [item.kind, item.kind === 'pr_tracking' ? t('kindPr') : t('kindIssue')]),
-    );
+    const kindLabels = { work: 'kindWork', pr_tracking: 'kindPr', issue_tracking: 'kindIssue' };
+    const kinds = unique(items.map((item) => [item.kind, t(kindLabels[item.kind])]));
     const opts = {
       scope: state.currentThreadId ? [['', t('allScope')], ['thread', t('currentThread')]] : [],
       project: projects.length > 1 ? [['', t('allProject')], ...projects] : [],
@@ -606,10 +611,15 @@
     if (!base.length) {
       html += `<div class="tb-no-results"><span>${esc(t('emptyFilteredTitle'))} ${esc(t('emptyFilteredBody'))}</span><button class="tb-clear" data-clear>${esc(t('clearFilters'))}</button></div>`;
     }
+    html += `<div class="tb-wide-view" role="group" aria-label="${esc(t('title'))}">
+      <button class="tb-tab" data-wide-view="board" aria-pressed="${!state.preferList}">${esc(t('wideBoard'))}</button>
+      <button class="tb-tab" data-wide-view="list" aria-pressed="${state.preferList}">${esc(t('wideList'))}</button>
+    </div>`;
     html += '<div class="tb-narrow-tools"><span>' + esc(t(state.forceBoard ? 'viewBoard' : 'narrow')) + '</span><button class="tb-clear" data-view-mode>' + esc(t(state.forceBoard ? 'useList' : 'useBoard')) + '</button></div>';
     html += `<div class="tb-board" aria-label="${esc(t('title'))}">${renderBoard(base)}</div>`;
     html += `<div class="tb-list">${renderList(base)}</div>`;
     root.classList.toggle('is-forced-board', state.forceBoard);
+    root.classList.toggle('is-list', state.preferList);
     el.innerHTML = html;
     el.querySelectorAll('.tb-lane-body, .tb-rows').forEach((area) => {
       const lane = area.closest('[data-lane]')?.dataset.lane;
@@ -871,6 +881,14 @@
       return;
     }
     if (event.target.closest('#tb-refresh')) lastAttempt = Date.now();
+    const wideView = event.target.closest('[data-wide-view]');
+    if (wideView) {
+      state.preferList = wideView.dataset.wideView === 'list';
+      renderResults();
+      restoreFocus('[data-wide-view][aria-pressed="true"]');
+      remember();
+      return;
+    }
     const viewMode = event.target.closest('[data-view-mode]');
     if (viewMode) {
       state.forceBoard = !state.forceBoard;

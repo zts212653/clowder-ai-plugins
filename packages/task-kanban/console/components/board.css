@@ -577,10 +577,12 @@ html[data-theme="dark"] .tb-owner-avatar.is-unassigned { color: var(--fg-muted);
 .tb-title { font-size: var(--fs-22); margin: 0 0 12px; color: var(--fg-strong); font-weight: 600; }
 .tb-toolbar.is-empty { position: absolute; visibility: hidden; }
 .tb-narrow-tools { display: none; color: var(--fg-muted); padding: 2px 0 10px; font-size: var(--fs-12); }
+.tb-wide-view { display: none; gap: 2px; width: max-content; margin-bottom: 8px; }
 .tb-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @container tb (min-width: 1200px) {
-  .tb-board { display: grid; }
-  .tb-list { display: none; }
+  .tb-wide-view { display: flex; }
+  :scope:not(.is-list) .tb-board { display: grid; }
+  :scope:not(.is-list) .tb-list { display: none; }
 }
 @container tb (max-width: 1199px) {
   .tb-narrow-tools { display: flex; gap: 8px; flex-wrap: wrap; }
