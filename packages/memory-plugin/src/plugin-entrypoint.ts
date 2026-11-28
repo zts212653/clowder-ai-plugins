@@ -120,7 +120,7 @@ async function activate(ports: MemoryHostPorts) {
     db: storage.db,
     repository: new FileProfileRepository({ dataDir: memoryData.dataDir }),
   });
-  const search = new SearchOperations(storage.db, ports.memoryEmbedding);
+  const search = new SearchOperations(storage.db, ports.memoryEmbedding, () => memorySource.assertCurrent());
   const projectIndexClaims = new Set<string>();
   return {
     dispose: () => storage.close(),

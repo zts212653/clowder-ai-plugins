@@ -1,3 +1,5 @@
+import { setImmediate } from 'node:timers/promises';
+
 import type { SearchHitDto, SearchInput, SearchPassageDto, SearchResultDto } from '@clowder-ai/plugin-memory-contract';
 
 import type { MemoryEmbeddingPort, MemoryQueryVector } from '../host-port.js';
@@ -139,14 +141,17 @@ export class SearchOperations {
   readonly #reader: EvidenceDatabase;
   readonly #vectors: EvidenceConnection;
   readonly #embedding: MemoryEmbeddingPort | undefined;
+  readonly #assertCurrent: () => Promise<void>;
 
-  constructor(db: EvidenceConnection, embedding: MemoryEmbeddingPort | undefined) {
+  constructor(db: EvidenceConnection, embedding: MemoryEmbeddingPort | undefined, assertCurrent: () => Promise<void>) {
     this.#reader = createEvidenceReader(db);
     this.#vectors = db;
     this.#embedding = embedding;
+    this.#assertCurrent = assertCurrent;
   }
 
   async query(input: SearchInput): Promise<SearchResultDto> {
+    await this.#assertCurrent();
     const request: Request = {
       query: input.query.trim(),
       mode: input.options.mode ?? 'lexical',
@@ -155,6 +160,7 @@ export class SearchOperations {
     };
     const executed = input.options.depth === 'raw' ? await this.#raw(request, input.options.contextWindow) : null;
     if (executed !== null) {
+      await this.#searchCheckpoint();
       return {
         query: input.query,
         hits: executed.documents.map((row, index) =>
@@ -166,6 +172,7 @@ export class SearchOperations {
       };
     }
     const summary = await this.#summary(request);
+    await this.#searchCheckpoint();
     return {
       query: input.query,
       hits: summary.rows.map((row, index) => toHit(row, index, undefined, undefined)),
@@ -178,7 +185,7 @@ export class SearchOperations {
   // ── Summary depth: documents ──────────────────────────────────────
 
   async #summary(request: Request): Promise<Executed> {
-    const lexical = this.#lexical(request.query, request.filters, request.limit);
+    const lexical = await this.#lexical(request.query, request.filters, request.limit);
     if (request.mode === 'lexical') return { rows: lexical, degraded: false, effectiveMode: 'lexical' };
 
     const vector = await this.#queryVector(request.query);
@@ -239,7 +246,7 @@ export class SearchOperations {
     return anchors.filter((entry) => admitted.has(entry.anchor)).slice(0, limit);
   }
 
-  #lexical(query: string, filters: SearchFilters, limit: number): DocRow[] {
+  async #lexical(query: string, filters: SearchFilters, limit: number): Promise<DocRow[]> {
     const seen = new Set<string>();
     const rows: DocRow[] = [];
     const collect = (batch: DocRow[]) => {
@@ -257,6 +264,7 @@ export class SearchOperations {
     // Progressive relaxation stops at the first level that finds anything: a
     // looser pass only runs when the tighter one came back empty.
     for (const ftsQuery of buildProgressiveFtsQueries(query)) {
+      await this.#searchCheckpoint();
       const batch = this.#reader.fts(ftsQuery, filters, CANDIDATE_POOL);
       if (batch.length === 0) continue;
       collect(batch);
@@ -266,7 +274,10 @@ export class SearchOperations {
     // Substring backfill recovers hits that unicode61 tokenization misses.
     if (rows.length === 0) {
       const words = splitLexicalBackfillWords(query);
-      if (words.length > 0) collect(this.#reader.lexicalBackfill(words, filters, CANDIDATE_POOL));
+      if (words.length > 0) {
+        await this.#searchCheckpoint();
+        collect(this.#reader.lexicalBackfill(words, filters, CANDIDATE_POOL));
+      }
     }
 
     // Superseded and drifted records sink behind current ones, matching how the
@@ -290,7 +301,7 @@ export class SearchOperations {
    */
   async #raw(request: Request, contextWindow: number | undefined): Promise<RawExecuted> {
     const pool = Math.min(Math.max(request.limit * 4, 20), CANDIDATE_POOL);
-    const lexical = this.#lexicalPassages(request.query, request.filters, pool);
+    const lexical = await this.#lexicalPassages(request.query, request.filters, pool);
     let candidates: PassageRow[];
     let degraded = false;
     let degradeReason: string | undefined;
@@ -336,6 +347,7 @@ export class SearchOperations {
       }
     }
 
+    await this.#searchCheckpoint();
     return this.#reportPassages(
       candidates,
       request.limit,
@@ -347,8 +359,9 @@ export class SearchOperations {
     );
   }
 
-  #lexicalPassages(query: string, filters: SearchFilters, limit: number): PassageRow[] {
+  async #lexicalPassages(query: string, filters: SearchFilters, limit: number): Promise<PassageRow[]> {
     for (const ftsQuery of buildProgressiveFtsQueries(query)) {
+      await this.#searchCheckpoint();
       const batch = this.#reader.ftsPassages(ftsQuery, filters, limit);
       if (batch.length > 0) return batch;
     }
@@ -452,14 +465,21 @@ export class SearchOperations {
     return { rows, degraded: true, degradeReason: reason, effectiveMode: 'lexical' };
   }
 
+  async #searchCheckpoint(): Promise<void> {
+    // SQLite reads are synchronous. Let the Host deliver cancellation before the next batch.
+    await setImmediate();
+    await this.#assertCurrent();
+  }
+
   async #queryVector(query: string): Promise<MemoryQueryVector | null> {
     if (this.#embedding === undefined || query.length === 0) return null;
+    let vector: MemoryQueryVector | null = null;
     try {
-      return await this.#embedding.embedQuery(query);
+      vector = await this.#embedding.embedQuery(query);
     } catch {
-      // A Host that fails to produce a vector is unavailable, not fatal: the
-      // caller still gets the lexical answer and is told it was degraded.
-      return null;
+      // A provider error can fall back to lexical while the caller is still current.
     }
+    await this.#searchCheckpoint();
+    return vector;
   }
 }

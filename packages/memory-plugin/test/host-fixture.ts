@@ -243,6 +243,7 @@ export function host(
   evidencePath: string,
   dataDirectory: string = dataDir,
   embedding?: MemoryEmbeddingPort,
+  assertCurrent: () => Promise<void> = async () => undefined,
 ): ModulePluginHostShape {
   return {
     pluginInstanceId: 'memory-instance',
@@ -314,7 +315,7 @@ export function host(
         threadId: 'thread-1',
         invocationId: 'test',
       }),
-      assertCurrent: async () => undefined,
+      assertCurrent,
       publishMatterChange: async () => undefined,
       canReadThread: async () => true,
       readMessage: async () => null,

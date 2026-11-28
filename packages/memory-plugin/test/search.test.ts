@@ -18,14 +18,17 @@ interface MemoryActions {
 
 async function withPlugin(
   run: (actions: MemoryActions) => Promise<void>,
-  { withVectors = false, embedding }: { withVectors?: boolean; embedding?: MemoryEmbeddingPort } = {},
+  {
+    withVectors = false,
+    embedding,
+    assertCurrent,
+  }: { withVectors?: boolean; embedding?: MemoryEmbeddingPort; assertCurrent?: () => Promise<void> } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'memory-search-'));
   const canonicalPath = join(root, 'evidence.sqlite');
   seedEvidenceDatabase(canonicalPath, withVectors);
-  const activation = (await createMemoryPluginModule()
-    .create(manifest)
-    .start(host(fakeKv().port, canonicalPath, root, embedding))) as unknown as {
+  const ports = host(fakeKv().port, canonicalPath, root, embedding, assertCurrent);
+  const activation = (await createMemoryPluginModule().create(manifest).start(ports)) as unknown as {
     actions: MemoryActions;
     stop?: (input: unknown) => Promise<void>;
   };
@@ -61,6 +64,59 @@ test('a lexical query returns ranked hits from the real evidence schema', async 
     assert.equal(witness.kind, 'lesson');
     assert.equal(witness.title, 'Chrysanthemum v0141 migration witness');
   });
+});
+
+test('lexical search rejects a canceled caller before retrieving candidates', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  await withPlugin(
+    async (actions) => {
+      await assert.rejects(search(actions, { query: 'Chrysanthemum', options: {} }), { name: 'AbortError' });
+    },
+    { assertCurrent: async () => controller.signal.throwIfAborted() },
+  );
+});
+
+test('lexical search observes cancellation between candidate reads', async () => {
+  const controller = new AbortController();
+  let queued = false;
+  await withPlugin(
+    async (actions) => {
+      await assert.rejects(search(actions, { query: 'Chrysanthemum', options: {} }), { name: 'AbortError' });
+    },
+    {
+      assertCurrent: async () => {
+        if (!queued) {
+          queued = true;
+          setImmediate(() => controller.abort());
+        }
+        controller.signal.throwIfAborted();
+      },
+    },
+  );
+});
+
+test('a canceled embedding does not return lexical fallback at either depth', async () => {
+  for (const depth of ['summary', 'raw']) {
+    const controller = new AbortController();
+    await withPlugin(
+      async (actions) => {
+        await assert.rejects(search(actions, { query: 'Chrysanthemum', options: { depth, mode: 'hybrid' } }), {
+          name: 'AbortError',
+        });
+      },
+      {
+        embedding: {
+          async embedQuery() {
+            const error = new DOMException('Embedding canceled', 'AbortError');
+            controller.abort(error);
+            throw error;
+          },
+        },
+        assertCurrent: async () => controller.signal.throwIfAborted(),
+      },
+    );
+  }
 });
 
 test('a superseded record sorts behind the current one for the same match', async () => {
