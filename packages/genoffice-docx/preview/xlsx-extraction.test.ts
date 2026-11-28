@@ -14,7 +14,7 @@ import test from 'node:test';
 
 import JSZip from 'jszip';
 
-import { xlsxToText } from './spreadsheet-extract.js';
+import { readXlsxPreview, xlsxToText } from './spreadsheet-extract.js';
 import { parseSpreadsheetText } from './spreadsheet-text.js';
 
 const CONTENT_TYPES = `<?xml version="1.0" encoding="UTF-8"?>
@@ -251,4 +251,29 @@ test('a sheet whose part is missing is skipped, not fatal', async () => {
   // The extractor drops a sheet it cannot open; the preview then has nothing to
   // show and the surface reports the empty case rather than a blank table.
   assert.equal(model.empty, true);
+});
+
+test('reading successive row batches preserves their decoded contents and numbers', async () => {
+  const bytes = await buildPipeWorkbook();
+  const reference = parseSpreadsheetText(await xlsxToText(bytes)).sheets[0]!;
+  const [lazy] = await readXlsxPreview(bytes, (xml) => {
+    const spans = [...xml.matchAll(/<row(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/row>)/gu)];
+    return {
+      columnCount: 2,
+      rowCount: spans.length,
+      rows: spans.map((span, offset) => ({
+        start: span.index,
+        end: span.index + span[0].length,
+        number: [1, 5, 7][offset]!,
+      })),
+    };
+  });
+  const [fallback] = await readXlsxPreview(bytes, () => undefined);
+
+  for (const sheet of [lazy!, fallback!]) {
+    assert.equal(sheet.columnCount, reference.columnCount);
+    assert.equal(sheet.rowCount, reference.rows.length);
+    assert.deepEqual(sheet.readRows(0, 1), reference.rows.slice(0, 1));
+    assert.deepEqual(sheet.readRows(1, 3), reference.rows.slice(1, 3));
+  }
 });

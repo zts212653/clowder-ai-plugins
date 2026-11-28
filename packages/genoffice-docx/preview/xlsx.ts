@@ -6,15 +6,13 @@
  * (styles, merged ranges, number formats) so the surface never implies it looks
  * like Excel.
  */
-import { parseSpreadsheetText, type SpreadsheetSheet } from './spreadsheet-text';
-import { xlsxToText } from './spreadsheet-extract';
+import { MAX_RENDERED_CELLS, readXlsxPreview, type PreviewSheet } from './spreadsheet-extract';
+import { indexWorksheet } from './worksheet-index';
 import './xlsx.css';
 
-/** Cap on rendered cells; a wide workbook must not lock up the preview surface. */
-const MAX_RENDERED_CELLS = 20_000;
 const ROWS_PER_BATCH = 64;
 
-function renderSheet(sheet: SpreadsheetSheet): HTMLElement {
+function renderSheet(sheet: PreviewSheet): HTMLElement {
   const section = document.createElement('section');
   section.className = 'xlsx-sheet';
 
@@ -23,7 +21,7 @@ function renderSheet(sheet: SpreadsheetSheet): HTMLElement {
   caption.textContent = sheet.name || '(未命名工作表)';
   section.append(caption);
 
-  if (sheet.rows.length === 0) {
+  if (sheet.rowCount === 0) {
     const empty = document.createElement('p');
     empty.className = 'xlsx-sheet-empty';
     empty.textContent = '此工作表没有可显示的单元格文本。';
@@ -38,12 +36,12 @@ function renderSheet(sheet: SpreadsheetSheet): HTMLElement {
   table.append(body);
   section.append(table);
 
-  const rowLimit = Math.min(sheet.rows.length, Math.floor(MAX_RENDERED_CELLS / sheet.columnCount));
+  const rowLimit = Math.min(sheet.rowCount, Math.floor(MAX_RENDERED_CELLS / sheet.columnCount));
   let renderedRows = 0;
   const appendRows = () => {
     const batchEnd = Math.min(renderedRows + ROWS_PER_BATCH, rowLimit);
     const fragment = document.createDocumentFragment();
-    for (const row of sheet.rows.slice(renderedRows, batchEnd)) {
+    for (const row of sheet.readRows(renderedRows, batchEnd)) {
       const tr = document.createElement('tr');
       const gutter = document.createElement('th');
       gutter.className = 'xlsx-row-number';
@@ -77,7 +75,7 @@ function renderSheet(sheet: SpreadsheetSheet): HTMLElement {
     observer.observe(marker);
   }
 
-  if (rowLimit < sheet.rows.length) {
+  if (rowLimit < sheet.rowCount) {
     const more = document.createElement('p');
     more.className = 'xlsx-sheet-truncated';
     more.textContent = `仅显示前 ${(rowLimit * sheet.columnCount).toLocaleString('zh-CN')} 个单元格；此工作表更大。`;
@@ -87,10 +85,9 @@ function renderSheet(sheet: SpreadsheetSheet): HTMLElement {
 }
 
 export async function mountXlsxPreview(stage: HTMLElement, bytes: ArrayBuffer): Promise<void> {
-  const text = await xlsxToText(new Uint8Array(bytes));
-  const model = parseSpreadsheetText(text);
+  const sheets = await readXlsxPreview(new Uint8Array(bytes), indexWorksheet);
 
-  if (model.empty) {
+  if (!sheets.length) {
     throw new Error('xlsx workbook contains no readable worksheet');
   }
 
@@ -103,7 +100,7 @@ export async function mountXlsxPreview(stage: HTMLElement, bytes: ArrayBuffer): 
     '只读文本预览：仅提取单元格文本。不还原样式、合并单元格、列宽行高与数字格式（日期显示为原始序列值）。空白表示此处没有提取到文本。原文件不会被修改。';
   deck.append(banner);
 
-  deck.append(...model.sheets.map(renderSheet));
+  deck.append(...sheets.map(renderSheet));
 
   stage.replaceChildren(deck);
   document.documentElement.dataset.previewFormat = 'xlsx';
