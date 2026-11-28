@@ -16,6 +16,7 @@ import JSZip from 'jszip';
 
 import { readXlsxPreview, xlsxToText } from './spreadsheet-extract.js';
 import { parseSpreadsheetText } from './spreadsheet-text.js';
+import { indexWorksheet } from './worksheet-index.js';
 
 const CONTENT_TYPES = `<?xml version="1.0" encoding="UTF-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -256,18 +257,7 @@ test('a sheet whose part is missing is skipped, not fatal', async () => {
 test('reading successive row batches preserves their decoded contents and numbers', async () => {
   const bytes = await buildPipeWorkbook();
   const reference = parseSpreadsheetText(await xlsxToText(bytes)).sheets[0]!;
-  const [lazy] = await readXlsxPreview(bytes, (xml) => {
-    const spans = [...xml.matchAll(/<row(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/row>)/gu)];
-    return {
-      columnCount: 2,
-      rowCount: spans.length,
-      rows: spans.map((span, offset) => ({
-        start: span.index,
-        end: span.index + span[0].length,
-        number: [1, 5, 7][offset]!,
-      })),
-    };
-  });
+  const [lazy] = await readXlsxPreview(bytes, indexWorksheet);
   const [fallback] = await readXlsxPreview(bytes, () => undefined);
 
   for (const sheet of [lazy!, fallback!]) {
