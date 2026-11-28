@@ -12,6 +12,7 @@ import './xlsx.css';
 
 /** Cap on rendered cells; a wide workbook must not lock up the preview surface. */
 const MAX_RENDERED_CELLS = 20_000;
+const ROWS_PER_BATCH = 64;
 
 function renderSheet(sheet: SpreadsheetSheet): HTMLElement {
   const section = document.createElement('section');
@@ -34,35 +35,52 @@ function renderSheet(sheet: SpreadsheetSheet): HTMLElement {
   table.className = 'xlsx-table';
 
   const body = document.createElement('tbody');
-  let rendered = 0;
-  let truncated = false;
-  for (const row of sheet.rows) {
-    if (rendered + sheet.columnCount > MAX_RENDERED_CELLS) {
-      truncated = true;
-      break;
-    }
-    rendered += sheet.columnCount;
-    const tr = document.createElement('tr');
-    const gutter = document.createElement('th');
-    gutter.className = 'xlsx-row-number';
-    gutter.scope = 'row';
-    gutter.textContent = String(row.number);
-    tr.append(gutter);
-    for (let column = 0; column < sheet.columnCount; column += 1) {
-      const td = document.createElement('td');
-      // Empty string is a real state: the extractor found no text for this cell.
-      td.textContent = row.cells[column] ?? '';
-      tr.append(td);
-    }
-    body.append(tr);
-  }
   table.append(body);
   section.append(table);
 
-  if (truncated) {
+  const rowLimit = Math.min(sheet.rows.length, Math.floor(MAX_RENDERED_CELLS / sheet.columnCount));
+  let renderedRows = 0;
+  const appendRows = () => {
+    const batchEnd = Math.min(renderedRows + ROWS_PER_BATCH, rowLimit);
+    const fragment = document.createDocumentFragment();
+    for (const row of sheet.rows.slice(renderedRows, batchEnd)) {
+      const tr = document.createElement('tr');
+      const gutter = document.createElement('th');
+      gutter.className = 'xlsx-row-number';
+      gutter.scope = 'row';
+      gutter.textContent = String(row.number);
+      tr.append(gutter);
+      for (let column = 0; column < sheet.columnCount; column += 1) {
+        const td = document.createElement('td');
+        td.textContent = row.cells[column] ?? '';
+        tr.append(td);
+      }
+      fragment.append(tr);
+    }
+    body.append(fragment);
+    renderedRows = batchEnd;
+  };
+  appendRows();
+
+  if (renderedRows < rowLimit) {
+    const marker = document.createElement('div');
+    marker.setAttribute('aria-hidden', 'true');
+    marker.style.height = '1px';
+    section.append(marker);
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting) return;
+      observer.unobserve(marker);
+      appendRows();
+      if (renderedRows < rowLimit) observer.observe(marker);
+      else marker.remove();
+    });
+    observer.observe(marker);
+  }
+
+  if (rowLimit < sheet.rows.length) {
     const more = document.createElement('p');
     more.className = 'xlsx-sheet-truncated';
-    more.textContent = `仅显示前 ${rendered.toLocaleString('zh-CN')} 个单元格；此工作表更大。`;
+    more.textContent = `仅显示前 ${(rowLimit * sheet.columnCount).toLocaleString('zh-CN')} 个单元格；此工作表更大。`;
     section.append(more);
   }
   return section;

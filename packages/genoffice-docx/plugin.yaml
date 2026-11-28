@@ -44,7 +44,7 @@ contributions:
         mediaType: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
     surface:
       entrypoint: renderer/preview/index.html
-      integrity: sha256-s0Jbt2MxoV/l7aX7Rz0N49QCXRc+LddauVYNq1Kf3Lg=
+      integrity: sha256-PC2XWWSMQJLVtf4Kh0ybCJVv53EQvo5TSsnt1KsWM40=
       sandbox: dedicated-origin-iframe
       navigationPolicy: navigation-api-deny
     bridgeVersion: 1.0.0
