@@ -15,7 +15,7 @@
 import JSZip from 'jszip';
 import { XMLParser } from 'fast-xml-parser';
 import { createPreviewEntryReader, type PreviewZipEntry } from '../src/preview-archive';
-import { CELL_SEPARATOR, ROW_TAG_CLOSE, ROW_TAG_OPEN } from './spreadsheet-text';
+import { ROW_TAG_CLOSE, ROW_TAG_OPEN } from './spreadsheet-text';
 
 // Text fidelity: no trim (xml:space="preserve" runs carry the spaces between words),
 // no numeric coercion of tag values (otherwise <t>02139</t> becomes a number and loses characters)
@@ -81,17 +81,8 @@ function cellText(cell: Cell, shared: string[]): string {
 }
 
 /**
- * Extract sheet text from an xlsx: one `# SheetName` section per sheet, one line
- * per `<row>` the package actually contains, cells joined with US (U+001F).
- *
- * The delimiter must be a character no cell value can carry, otherwise a cell
- * whose text contains the delimiter splits into two columns and the preview
- * shows a table that does not exist. US is forbidden in XML 1.0 character data,
- * so no value read from the workbook can collide with it.
- *
- * Rows the package omits (Excel writes no `<row>` for a fully empty row) are not
- * represented, so the emitted order is not Excel's row numbering. Consumers that
- * show a gutter must number what they received, not claim the workbook's rows.
+ * Extract cell text from an XLSX, with one heading per sheet and one JSON
+ * array of strings per row. JSON preserves literal separators and line breaks.
  *
  * JSZip's published typings expose neither `_data` nor `internalStream`, which is
  * what the bounded reader needs to decompress on its own terms. The cast below
@@ -143,21 +134,20 @@ export async function xlsxToText(bytes: Uint8Array): Promise<string> {
     for (const row of asArray(worksheet.worksheet?.sheetData?.row) as Array<
       Record<string, unknown>
     >) {
+      const rowCells = asArray(row.c as Cell | Cell[]);
       const cells: string[] = [];
-      for (const cell of asArray(row.c as Cell | Cell[])) {
+      for (const cell of rowCells) {
         const text = cellText(cell, shared);
         const col = cell['@_r'] ? columnIndex(cell['@_r']) : cells.length;
         while (cells.length < col) cells.push('');
         cells[col] = text;
       }
-      // Tag the line with the package's own row number. Excel writes no <row> for a
-      // fully empty row, so the emitted order is not the row numbering; without this
-      // tag the preview could only show a running count and would mislabel the row a
-      // reader is looking at. RS/US cannot occur in XML 1.0 character data, so a cell
-      // value can never imitate the tag.
-      const declared = Number(row['@_r']);
+      // A sheet can omit the row number while still giving explicit cell addresses.
+      const firstAddress = rowCells.find((cell) => cell['@_r'])?.['@_r'];
+      const declared = Number(row['@_r'] ?? firstAddress?.match(/\d+$/u)?.[0]);
       const tag = Number.isSafeInteger(declared) && declared > 0 ? `${ROW_TAG_OPEN}${declared}${ROW_TAG_CLOSE}` : '';
-      lines.push(`${tag}${cells.join(CELL_SEPARATOR)}`);
+      // An explicit empty worksheet row still occupies one preview cell.
+      lines.push(`${tag}${JSON.stringify(cells.length ? cells : [''])}`);
     }
     sections.push(lines.join('\n'));
   }

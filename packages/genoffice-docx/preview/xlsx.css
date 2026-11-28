@@ -53,8 +53,7 @@
 }
 
 .xlsx-sheet-empty,
-.xlsx-sheet-truncated,
-.xlsx-sheet-notice {
+.xlsx-sheet-truncated {
   margin: 8px 0 0;
   color: #5f6368;
   white-space: normal;

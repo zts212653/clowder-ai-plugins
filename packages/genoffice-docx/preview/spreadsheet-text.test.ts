@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  CELL_SEPARATOR,
   parseSpreadsheetText,
   ROW_TAG_CLOSE,
   ROW_TAG_OPEN,
@@ -11,7 +10,7 @@ import {
 /** Build one extractor row line the way `xlsxToText` emits it. */
 const tagged = (number: number, cells: string) => `${ROW_TAG_OPEN}${number}${ROW_TAG_CLOSE}${cells}`;
 /** Join cells the way the extractor does. */
-const cells = (...values: string[]) => values.join(CELL_SEPARATOR);
+const cells = (...values: string[]) => JSON.stringify(values);
 
 test('splits the extractor output into sheets and carries each declared row number', () => {
   const text = [
@@ -56,7 +55,7 @@ test('a row Excel skipped keeps the package row number instead of a running coun
 });
 
 test('an untagged line falls back to a running count so the gutter is never empty', () => {
-  // Older extractor output (and packages that omit r) carries no tag.
+  // Rows with neither a declared row nor a cell address carry no tag.
   const model = parseSpreadsheetText(['# S', cells('a', 'b'), cells('c', 'd')].join('\n'));
   assert.deepEqual(model.sheets[0]?.rows.map((row) => row.number), [1, 2]);
 });
@@ -66,7 +65,6 @@ test('keeps leading zeros and trailing blank cells the extractor produced', () =
   // skipped columns with empty cells; the preview must not normalise either.
   const model = parseSpreadsheetText(['# Sheet1', tagged(1, cells('02139', '', '42'))].join('\n'));
   assert.deepEqual(model.sheets[0]?.rows[0]?.cells, ['02139', '', '42']);
-  assert.equal(model.sheets[0]?.blankCellCount, 1);
 });
 
 test('a cell whose own text contains a pipe stays one column', () => {
@@ -83,20 +81,15 @@ test('a cell whose own text contains a pipe stays one column', () => {
   assert.deepEqual(rows?.[1]?.cells, ['|', '| |']);
 });
 
-test('only an interior blank counts as maybe-merged, a trailing blank does not', () => {
-  // Interior blank: values on both sides — the shape a covered merged range leaves.
-  const interior = parseSpreadsheetText(['# S', tagged(1, cells('a', '', 'c'))].join('\n'));
-  assert.equal(interior.sheets[0]?.interiorBlankCount, 1);
-
-  // Trailing blank: visibly the end of the data, so it must not raise the warning.
-  const trailing = parseSpreadsheetText(['# S', tagged(1, cells('a', 'b', ''))].join('\n'));
-  assert.equal(trailing.sheets[0]?.blankCellCount, 1);
-  assert.equal(trailing.sheets[0]?.interiorBlankCount, 0);
+test('keeps both interior and trailing empty cells', () => {
+  const model = parseSpreadsheetText(['# S', tagged(1, cells('a', '', 'c', ''))].join('\n'));
+  assert.deepEqual(model.sheets[0]?.rows[0]?.cells, ['a', '', 'c', '']);
+  assert.equal(model.sheets[0]?.columnCount, 4);
 });
 
 test('a short row does not widen or crash the sheet', () => {
   const model = parseSpreadsheetText(
-    ['# Sheet1', tagged(1, cells('a', 'b', 'c')), tagged(2, 'd')].join('\n'),
+    ['# Sheet1', tagged(1, cells('a', 'b', 'c')), tagged(2, cells('d'))].join('\n'),
   );
   const sheet = model.sheets[0];
   assert.equal(sheet?.columnCount, 3);
@@ -118,8 +111,8 @@ test('a workbook with no sheet heading is reported as empty', () => {
 });
 
 test('a trailing newline is a terminator, not an empty row', () => {
-  const withNewline = parseSpreadsheetText('# S\nonly\n');
-  const without = parseSpreadsheetText('# S\nonly');
+  const withNewline = parseSpreadsheetText(['# S', cells('only'), ''].join('\n'));
+  const without = parseSpreadsheetText(['# S', cells('only')].join('\n'));
   assert.deepEqual(withNewline, without);
   assert.equal(withNewline.sheets[0]?.rows.length, 1);
 });

@@ -13,7 +13,7 @@ import './xlsx.css';
 /** Cap on rendered cells; a wide workbook must not lock up the preview surface. */
 const MAX_RENDERED_CELLS = 20_000;
 
-function renderSheet(sheet: SpreadsheetSheet, notice: readonly string[]): HTMLElement {
+function renderSheet(sheet: SpreadsheetSheet): HTMLElement {
   const section = document.createElement('section');
   section.className = 'xlsx-sheet';
 
@@ -65,12 +65,6 @@ function renderSheet(sheet: SpreadsheetSheet, notice: readonly string[]): HTMLEl
     more.textContent = `仅显示前 ${rendered.toLocaleString('zh-CN')} 个单元格；此工作表更大。`;
     section.append(more);
   }
-  for (const line of notice) {
-    const item = document.createElement('p');
-    item.className = 'xlsx-sheet-notice';
-    item.textContent = line;
-    section.append(item);
-  }
   return section;
 }
 
@@ -88,23 +82,10 @@ export async function mountXlsxPreview(stage: HTMLElement, bytes: ArrayBuffer): 
   const banner = document.createElement('p');
   banner.className = 'xlsx-banner';
   banner.textContent =
-    '只读文本预览：仅提取单元格文本。不还原样式、合并单元格、列宽行高与数字格式（日期显示为原始序列值）。原文件不会被修改。';
+    '只读文本预览：仅提取单元格文本。不还原样式、合并单元格、列宽行高与数字格式（日期显示为原始序列值）。空白表示此处没有提取到文本。原文件不会被修改。';
   deck.append(banner);
 
-  for (const sheet of model.sheets) {
-    // Warn only for an interior blank: a trailing blank is visibly the end of the
-    // row's data, but a blank with values on both sides reads as a lost value and
-    // is what a covered merged range actually looks like.
-    const maybeMerged = sheet.interiorBlankCount > 0;
-    deck.append(
-      renderSheet(
-        sheet,
-        maybeMerged
-          ? ['行内空白单元格可能是原文件中的空单元格，也可能是合并单元格被覆盖的部分——此预览不还原合并区域。']
-          : [],
-      ),
-    );
-  }
+  deck.append(...model.sheets.map(renderSheet));
 
   stage.replaceChildren(deck);
   document.documentElement.dataset.previewFormat = 'xlsx';
