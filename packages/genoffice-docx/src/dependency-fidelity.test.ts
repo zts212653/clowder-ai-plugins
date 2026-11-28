@@ -1,44 +1,35 @@
-// The renderer build separately checks these same pins against its frozen tree.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 
 const packageRoot = join(import.meta.dirname, '..');
+const { devDependencies } = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')) as {
+  devDependencies: Record<'jszip' | 'fast-xml-parser', string>;
+};
+const previewXmlDependencies = JSON.parse(
+  readFileSync(join(import.meta.dirname, 'preview-xml-test-pins.json'), 'utf8'),
+) as Record<string, string>;
 
-const { devDependencies } = JSON.parse(
-  await readFile(join(packageRoot, 'package.json'), 'utf8'),
-) as { devDependencies: Record<string, string> };
+// Read package metadata from Node's lookup paths even when exports hides package.json.
+function checkVersion(name: string, expected: string, from: string) {
+  const path = createRequire(from).resolve.paths(name)
+    ?.map((directory) => join(directory, name, 'package.json'))
+    .find(existsSync);
+  assert.ok(path, `cannot resolve ${name} from ${from}`);
+  const metadata = JSON.parse(readFileSync(path, 'utf8')) as { version: string };
+  assert.equal(metadata.version, expected, `${name} must match the frozen preview version`);
+  return realpathSync(path);
+}
 
-/** Version this package actually resolves for the extractor tests. */
-async function resolvedVersion(name: string): Promise<string> {
-  // Not `require('<name>/package.json')`: packages are free to omit that subpath
-  // from `exports` (fast-xml-parser does), which makes the require fail for a
-  // reason unrelated to the version. Resolve the package entry, then read the
-  // manifest beside it.
-  const entry = fileURLToPath(import.meta.resolve(name));
-  let dir = dirname(entry);
-  for (;;) {
-    const candidate = join(dir, 'package.json');
-    const manifest = JSON.parse(await readFile(candidate, 'utf8').catch(() => 'null')) as
-      | { name?: string; version?: string }
-      | null;
-    if (manifest?.name === name) {
-      if (typeof manifest.version !== 'string' || manifest.version.length === 0) {
-        throw new Error(`resolved ${name} has no version`);
-      }
-      return manifest.version;
-    }
-    const parent = dirname(dir);
-    if (parent === dir) throw new Error(`cannot locate package.json for ${name}`);
-    dir = parent;
+test('the extractor resolves the exact JSZip pin', () => {
+  checkVersion('jszip', devDependencies.jszip, import.meta.url);
+});
+
+test('the extractor resolves the frozen XML parser and dependency versions', () => {
+  const parser = checkVersion('fast-xml-parser', devDependencies['fast-xml-parser'], import.meta.url);
+  for (const [name, version] of Object.entries(previewXmlDependencies)) {
+    checkVersion(name, version, parser);
   }
-}
-
-for (const name of ['jszip', 'fast-xml-parser'] as const) {
-  test(`the extractor resolves the exact test pin for ${name}`, async () => {
-    const version = await resolvedVersion(name);
-    assert.equal(version, devDependencies[name], `${name} resolves to ${version}; use an exact devDependency pin`);
-  });
-}
+});
