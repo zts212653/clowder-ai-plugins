@@ -88,12 +88,6 @@
   color: var(--fg-muted);
   font: inherit;
   vertical-align: top;
-  cursor: pointer;
-}
-.dsh-thread-labels:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-  border-radius: 4px;
 }
 .dsh-thread-label {
   min-inline-size: 0;
@@ -138,8 +132,13 @@
 .dsh-label-remove:hover { color: var(--danger); }
 .dsh-label-entry button:hover { background: var(--bg-hover); }
 .dsh-thread-label-editor :is(button, input):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.dsh-label-origin { color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dsh-thread-label-editor [role="alert"] { color: var(--danger); }
+
+#cafe-nav-scroll .cafe-trow > .lr-head { user-select: none; }
+#cafe-nav-scroll [data-dsh-reorder] > .lr-head { cursor: grabbing; background: var(--bg-selected); }
+#cafe-nav-scroll [data-dsh-drop="before"] { box-shadow: inset 0 2px var(--focus); }
+#cafe-nav-scroll [data-dsh-drop="after"] { box-shadow: inset 0 -2px var(--focus); }
+#cafe-nav-scroll [data-dsh-drop="into"] { box-shadow: inset 0 0 0 1px var(--focus); }
 
 #cafe-nav-scroll .cafe-trow > .lr-head > .lr-aside { align-items: center; }
 #cafe-nav-scroll .cafe-trow .lr-aside-t { font-size: 11px; line-height: var(--dsh-thread-line-height); }
