@@ -34,8 +34,8 @@
             "packageName": "@clowder-ai/genoffice-docx",
             "version": "0.1.0-alpha.6",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/genoffice-docx/-/genoffice-docx-0.1.0-alpha.6.tgz",
-            "integrity": "sha512-9XAmjbklGNLbd9uibUOoIqrJQIPZz4gzNy3ZZqf1/KsB3cRM5AASgzGUdndT1xSLQFCG6IykFT8hJQo7B6fBgQ==",
-            "shasum": "fb8a097572d4ab78c78f07b8a61ce7c439fbaf43",
+            "integrity": "sha512-BnTm9WmYFIkQzq9k8YRrO2gjD3XK7Bzn7NX2wdQ+Xs6+AY1BAlaxJgJmuLGJURTRN4EPVZ3X4TDF3VGxRubXXQ==",
+            "shasum": "1dcdddacf2096feabfea19c378e7d95a37ee45a7",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/genoffice-docx"
