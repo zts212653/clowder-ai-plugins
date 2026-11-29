@@ -60,6 +60,10 @@ export function createRoutes(s: RouteServices) {
     return device;
   }
 
+  function requireNotRevoked(device: DeviceRecord): void {
+    if (s.devices.isRevoked(device.deviceId)) throw new HttpError(401, 'device_unknown', 'This device is not paired (or was removed); pair again');
+  }
+
   async function requireConversation(id: string): Promise<void> {
     let known: boolean;
     try {
@@ -221,6 +225,8 @@ export function createRoutes(s: RouteServices) {
     const device = await requireDevice(req);
     if (method === 'GET' && path === '/v1/events') {
       const last = req.headers['last-event-id'];
+      // No await between this check and attach: a revoke cannot slip in and leave a stream open.
+      requireNotRevoked(device);
       s.hub.attach(res, device.deviceId, typeof last === 'string' ? last : undefined);
       return;
     }
@@ -229,6 +235,8 @@ export function createRoutes(s: RouteServices) {
       const conversationId = body.conversationId === null || body.conversationId === undefined ? null : str(body.conversationId, 300);
       if (body.conversationId !== null && body.conversationId !== undefined && !conversationId)
         throw new HttpError(400, 'bad_request', 'conversationId must be a string or null');
+      // The body was read after the key check: a revoke may have landed meanwhile.
+      requireNotRevoked(device);
       s.focus.set(device.deviceId, conversationId);
       s.sync.focusChanged();
       return sendJson(res, 200, {});

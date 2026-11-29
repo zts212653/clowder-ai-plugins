@@ -68,6 +68,8 @@ export class MobileGateway {
   #sync: Sync | null = null;
   #socket: UpstreamSocket | null = null;
   #upstream: UpstreamClient | null = null;
+  /** deviceId → the conversation that device has open. */
+  #focus: Map<string, string | null> | null = null;
 
   constructor(
     private readonly host: GatewayHost,
@@ -106,6 +108,7 @@ export class MobileGateway {
     }
     const cert = await ensureCertificate(this.host.dataPath, { hostname: macHostname(), ipAddresses: lanAddresses() });
     const focus = new Map<string, string | null>();
+    this.#focus = focus;
     const store = new GatewayStore(now);
     const hub = new SseHub({ focusOf: (deviceId) => focus.get(deviceId) ?? null });
     this.#hub = hub;
@@ -185,10 +188,15 @@ export class MobileGateway {
     });
   }
 
-  /** A device was removed in settings: forget its key now and close its event stream. */
+  /**
+   * A device was removed in settings: refuse its key from now on, drop what it had open (releasing
+   * that conversation's room unless something else needs it) and close its event streams.
+   */
   deviceRevoked(deviceId: string): void {
-    this.devices.invalidate();
+    this.devices.forget(deviceId);
+    const hadFocus = this.#focus?.delete(deviceId) ?? false;
     this.#hub?.closeDevice(deviceId);
+    if (hadFocus) this.#sync?.focusChanged();
   }
 
   async stop(): Promise<void> {
@@ -212,6 +220,7 @@ export class MobileGateway {
       });
     }
     this.#sockets.clear();
+    this.#focus = null;
     this.#upstream?.close();
     this.#upstream = null;
   }

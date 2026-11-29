@@ -22,6 +22,7 @@ const CHILD = 'thread_demo_phone';
 const TEAM_A = 'thread_demo_team_a';
 const TEAM_B = 'thread_demo_team_b';
 const PLAIN = 'thread_demo_plain';
+const QUIET = 'thread_demo_quiet'; // nobody talks here: its room is joined only while a device has it open
 const OPTIONAL = new Set(['executionId', 'invocationId', 'model', 'tone', 'fields', 'links', 'actions', 'conversationId', 'messageId', 'groupId']);
 
 let seq = 0;
@@ -79,6 +80,7 @@ function state(): FakeState {
       { id: TEAM_A, title: '「攻坚」示例推理优化｜A 队', lastActiveAt: now - 4 * MIN, createdAt: now - 90 * MIN, participants: ['codex61-sol'] },
       { id: TEAM_B, title: '「攻坚」示例推理优化｜B 队', lastActiveAt: now - 5 * MIN, createdAt: now - 80 * MIN, participants: ['codex61-sol'] },
       { id: PLAIN, title: '这条不是「指挥」线', lastActiveAt: now - 6 * MIN, createdAt: now - 70 * MIN, participants: ['opus55'] },
+      { id: QUIET, title: '示例：没人说话的线', lastActiveAt: now - 40 * DAY, createdAt: now - 50 * DAY, participants: ['opus55'] },
       { id: 'thread_demo_system', title: 'system', lastActiveAt: now, systemKind: 'x' },
     ],
     messages: new Map<string, any[]>([
@@ -217,7 +219,7 @@ test('gateway end to end against a fake Cat Café', async (t) => {
     assertSameShape(group.body, fixture('group.json'), '$', OPTIONAL);
     assert.deepEqual(group.body.conversations.map((c: any) => c.id), [TEAM_A, TEAM_B]);
     const all = await call(port, 'GET', '/v1/conversations?scope=all', { key });
-    assert.deepEqual(all.body.conversations.map((c: any) => c.id), [MAIN, CHILD, LEARN, TEAM_A, TEAM_B, PLAIN, OLD_LEAD]);
+    assert.deepEqual(all.body.conversations.map((c: any) => c.id), [MAIN, CHILD, LEARN, TEAM_A, TEAM_B, PLAIN, OLD_LEAD, QUIET]);
     assert.ok(all.body.conversations.every((c: any) => c.presentation === (c.id === MAIN || c.id === LEARN || c.id === OLD_LEAD ? 'lead' : 'plain')));
     const missing = await call(port, 'GET', '/v1/conversations/thread_demo_missing', { key });
     assert.deepEqual([missing.status, missing.body.code], [404, 'conversation_not_found']);
@@ -334,13 +336,15 @@ test('gateway end to end against a fake Cat Café', async (t) => {
     sse.close();
   });
 
-  await t.test('revoking a device in settings closes its stream and its key stops working', async () => {
+  await t.test('revoking a device in settings closes its stream, releases the room it had open, and its key stops working', async () => {
     const sse = events(port, key);
-    await new Promise((r) => setTimeout(r, 50));
+    await call(port, 'POST', '/v1/focus', { key, body: { conversationId: QUIET } });
+    await until(async () => (await upstream.roomSize(`thread:${QUIET}`)) > 0);
     const result = (await settings.actions['mobile.revoke']!({ input: { deviceId } })) as any;
     assert.equal(result.render, 'rows');
     assert.equal(result.data.rows.length, 1); // only the gateway row is left
     await until(() => sse.closed);
+    await until(async () => (await upstream.roomSize(`thread:${QUIET}`)) === 0, 3000);
     const res = await call(port, 'GET', '/v1/home', { key });
     assert.deepEqual([res.status, res.body.code], [401, 'device_unknown']);
     assert.deepEqual(upstream.conciergeWrites, []);

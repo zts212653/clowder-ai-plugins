@@ -176,3 +176,37 @@ test('the certificate is created once per data directory, 0600 in a 0700 folder,
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a key read that started before a revoke cannot put the revoked device back into the cache', async () => {
+  const storage = memoryStorage();
+  const registry = new DeviceRegistry(storage);
+  const { code } = await registry.createPairCode();
+  const { device, deviceKey } = await registry.pair({ code, deviceName: '示例 iPhone', platform: 'ios' });
+
+  // The next storage read of the device list is held, returning the list as it was before the revoke.
+  const before = await storage.get(DEVICES_KEY);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const realGet = storage.get.bind(storage);
+  let holdNext = true;
+  storage.get = async (key: string) => {
+    if (key === DEVICES_KEY && holdNext) {
+      holdNext = false;
+      await held;
+      return structuredClone(before);
+    }
+    return realGet(key);
+  };
+
+  const inflight = registry.authenticate(deviceKey); // cache is empty after pair(): this read goes to storage
+  // The settings page revokes through its own registry; this one only hears invalidate().
+  assert.equal(await new DeviceRegistry(storage).revoke(device.deviceId), true);
+  registry.invalidate();
+  release();
+  assert.equal(await inflight, null, 'a read that predates the revoke is read again, not answered from');
+  assert.equal(await registry.authenticate(deviceKey), null, 'the stale read must not be cached');
+  assert.equal(registry.isRevoked(device.deviceId), false); // generation alone did it
+
+  registry.forget(device.deviceId);
+  assert.equal(registry.isRevoked(device.deviceId), true);
+});

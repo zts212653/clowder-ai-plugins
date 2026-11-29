@@ -27,6 +27,8 @@ interface PairCode {
 export const DEVICES_KEY = 'mobile-gateway.devices.v1';
 export const PAIR_CODES_KEY = 'mobile-gateway.pair-codes.v1';
 const CAS_ATTEMPTS = 8;
+/** How many times a key check re-reads the device list when pairings or revokes keep landing during the read. */
+const AUTH_READ_ATTEMPTS = 5;
 
 export const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 
@@ -62,6 +64,10 @@ export class DeviceRegistry {
   readonly #now: () => number;
   readonly #random: (bytes: number) => Buffer;
   #cache: { at: number; byHash: Map<string, DeviceRecord> } | null = null;
+  /** Bumped by every invalidate(); a device-list read only counts if no invalidate() landed while it ran. */
+  #generation = 0;
+  /** Devices revoked while this gateway runs, checked synchronously right before a stream or focus is admitted. */
+  readonly #revoked = new Set<string>();
   readonly #seen = new Map<string, number>();
   readonly #seenWritten = new Map<string, number>();
 
@@ -117,7 +123,8 @@ export class DeviceRegistry {
       };
       return { value: { devices: [...devices, record] }, result: record };
     });
-    this.#cache = null;
+    this.#revoked.delete(device.deviceId);
+    this.invalidate();
     return { device, deviceKey };
   }
 
@@ -131,25 +138,47 @@ export class DeviceRegistry {
       const devices = devicesOf(value);
       return { value: { devices: devices.filter((d) => d.deviceId !== deviceId) }, result: devices.some((d) => d.deviceId === deviceId) };
     });
-    this.#cache = null;
+    this.forget(deviceId);
     return removed;
   }
 
-  /** Forget cached keys so the next request re-reads storage (called after a settings revoke). */
+  /** Forget cached keys so the next request re-reads storage. Any read already in flight is discarded. */
   invalidate(): void {
+    this.#generation++;
     this.#cache = null;
+  }
+
+  /** A device was revoked (here or by the settings page): refuse it from now on, before any re-read. */
+  forget(deviceId: string): void {
+    this.#revoked.add(deviceId);
+    this.invalidate();
+  }
+
+  /** Synchronous last check before admitting a stream or a focus: no await may sit between it and the action. */
+  isRevoked(deviceId: string): boolean {
+    return this.#revoked.has(deviceId);
   }
 
   async authenticate(deviceKey: string): Promise<DeviceRecord | null> {
     if (!deviceKey.startsWith('mgk_')) return null;
-    const now = this.#now();
-    if (!this.#cache || now - this.#cache.at > DEVICE_CACHE_MS) {
+    const hash = sha256(deviceKey);
+    for (let attempt = 0; attempt < AUTH_READ_ATTEMPTS; attempt++) {
+      const now = this.#now();
+      const cache = this.#cache;
+      if (cache && now - cache.at <= DEVICE_CACHE_MS) {
+        const device = cache.byHash.get(hash) ?? null;
+        if (!device || this.#revoked.has(device.deviceId)) return null;
+        this.#touch(device.deviceId, now);
+        return device;
+      }
+      const generation = this.#generation;
       const devices = devicesOf((await this.storage.get(DEVICES_KEY))?.value ?? null);
+      // A pairing or revoke landed while this read ran: the list may predate it. Neither cache nor
+      // answer from it; read again.
+      if (generation !== this.#generation) continue;
       this.#cache = { at: now, byHash: new Map(devices.map((d) => [d.keyHash, d])) };
     }
-    const device = this.#cache.byHash.get(sha256(deviceKey)) ?? null;
-    if (device) this.#touch(device.deviceId, now);
-    return device;
+    throw new Error('the device list kept changing while it was being read');
   }
 
   #touch(deviceId: string, now: number): void {
