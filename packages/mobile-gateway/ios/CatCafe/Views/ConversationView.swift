@@ -1,0 +1,471 @@
+import CatCafeKit
+import SwiftUI
+
+/// One conversation. Its presentation comes from `conversation.presentation`: a lead
+/// conversation folds each reply's earlier parts, and "看原线程" shows it plainly instead.
+struct ConversationView: View {
+    @Environment(AppModel.self) private var app
+    let conversationId: String
+    let focusMessageId: String?
+
+    var body: some View {
+        ConversationScreen(store: app.store(for: conversationId), focusMessageId: focusMessageId)
+    }
+}
+
+private struct ConversationScreen: View {
+    @Environment(AppModel.self) private var app
+    @Bindable var store: ConversationStore
+    let focusMessageId: String?
+
+    @State private var showChildren = false
+    /// "看原线程": a lead conversation shown in the plain presentation on this screen.
+    @State private var showOriginal = false
+    @State private var afterSheet: Route?
+    @State private var atBottom = true
+    @State private var pagingReady = false
+    /// Points between the top of the visible area and the top of the content.
+    @State private var distanceFromTop: CGFloat = .infinity
+    @State private var highlightId: String?
+    @FocusState private var composerFocused: Bool
+
+    private var isLead: Bool { store.conversation?.presentation == .lead }
+
+    /// What this screen shows now.
+    private var presentation: Presentation { isLead && !showOriginal ? .lead : .plain }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            OfflineBar()
+            titleStrip
+            childrenRow
+            messages
+        }
+        .background(Palette.surface1.ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ComposerBar(
+                text: $store.draft,
+                placeholder: composerPlaceholder,
+                offline: app.connection.isOffline,
+                focused: $composerFocused
+            ) {
+                let text = store.draft
+                store.draft = ""
+                store.send(text)
+            }
+            .background(ComposerBackdrop())
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarRole(.editor)
+        .toolbarBackground(Palette.surface1, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) { header }
+            if let status = store.conversation?.status, status.stoppableRun != nil {
+                ToolbarItem(placement: .topBarTrailing) { stopButton }
+            }
+        }
+        .toast($store.toast)
+        // Links in Markdown: in-app ones push a conversation or group, the rest open Safari.
+        .environment(\.openURL, OpenURLAction { url in
+            if let link = InAppLink(url) {
+                composerFocused = false
+                app.open(link)
+                return .handled
+            }
+            return url.scheme == "http" || url.scheme == "https" ? .systemAction : .discarded
+        })
+        .sheet(isPresented: $showChildren, onDismiss: pushAfterSheet) {
+            ChildrenSheet(parentId: store.id, summary: store.children) { picked in
+                app.seed(picked)
+                afterSheet = .conversation(id: picked.id, focusMessageId: nil)
+                showChildren = false
+            }
+        }
+        .onAppear {
+            // Before focus is sent and live messages merge: what the latest page must reach.
+            store.willAppear()
+            app.didOpen(store.id)
+        }
+        .onDisappear { app.didClose(store.id) }
+        .animation(.easeOut(duration: 0.2), value: app.connection)
+    }
+
+    private func pushAfterSheet() {
+        guard let next = afterSheet else { return }
+        afterSheet = nil
+        app.path.append(next)
+    }
+
+    private var composerPlaceholder: String {
+        if let name = store.conversation?.cat?.name { return "跟\(name)说话…" }
+        return "说点什么…"
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        let conversation = store.conversation
+        return HStack(spacing: 9) {
+            if let cat = conversation?.cat {
+                AvatarView(cat: cat, size: 30, spinning: conversation?.status.kind.isActive ?? false)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(headerTitle)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                if let status = conversation?.status, !status.text.isEmpty {
+                    HStack(spacing: 5) {
+                        StatusDot(kind: status.kind)
+                        Text(status.text)
+                            .font(.system(size: 12.5, weight: status.kind.isActive ? .medium : .regular))
+                            .foregroundStyle(Palette.statusColor(status.kind))
+                            .lineLimit(1)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: 230, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var headerTitle: String {
+        store.conversation?.cat?.nameWithModel ?? store.conversation?.title ?? "对话"
+    }
+
+    private var stopButton: some View {
+        Button {
+            Task { await store.stop() }
+        } label: {
+            HStack(spacing: 5) {
+                if store.stopping {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    RoundedRectangle(cornerRadius: 2).fill(Palette.info).frame(width: 8, height: 8)
+                }
+                Text("停止").font(.system(size: 14, weight: .medium))
+            }
+            .foregroundStyle(Palette.body)
+            .padding(.horizontal, 4)
+        }
+        .disabled(store.stopping)
+        .accessibilityLabel("停止这一轮")
+        .accessibilityIdentifier("stopButton")
+    }
+
+    // MARK: Strips
+
+    /// Which conversation this is, and on a lead conversation the "看原线程" switch.
+    @ViewBuilder private var titleStrip: some View {
+        if let title = store.conversation?.title, !title.isEmpty {
+            HStack(spacing: 10) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.body)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if isLead { originalToggle }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, isLead ? 5 : 7)
+            .background(Palette.surface2)
+            .overlay(alignment: .bottom) { Rectangle().fill(Palette.hairline).frame(height: 1) }
+        }
+    }
+
+    /// Switches this screen between the lead presentation and the original thread.
+    private var originalToggle: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.2)) { showOriginal.toggle() }
+        } label: {
+            HStack(spacing: 4) {
+                if showOriginal {
+                    Image(systemName: "checkmark").font(.system(size: 10.5, weight: .bold))
+                }
+                Text("看原线程")
+            }
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(showOriginal ? Palette.primaryActive : Palette.body)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(showOriginal ? Palette.primarySoft : Palette.canvas, in: Capsule())
+            .overlay(Capsule().strokeBorder(showOriginal ? Palette.primary.opacity(0.35) : Palette.hairlineStrong))
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(showOriginal ? .isSelected : [])
+        .accessibilityHint(showOriginal ? "回到只看结论" : "每条回复的全部过程")
+        .accessibilityIdentifier("originalToggle")
+    }
+
+    @ViewBuilder private var childrenRow: some View {
+        if let children = store.children, children.total > 0 {
+            Button { showChildren = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.turn.down.right")
+                        .font(.system(size: 12, weight: .medium))
+                    Text("它开出去的 · \(children.total)")
+                    if children.running > 0 {
+                        Text("· \(children.running) 条在跑")
+                            .foregroundStyle(Palette.infoText)
+                            .fontWeight(.medium)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .font(.system(size: 13.5))
+                .foregroundStyle(Palette.muted)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(Palette.surface2)
+                .overlay(alignment: .bottom) { Rectangle().fill(Palette.hairline).frame(height: 1) }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("childrenRow")
+        }
+    }
+
+    // MARK: Messages
+
+    /// Until there is something to show, a spinner (or the error); the list is created only
+    /// once it has content, so its bottom anchor lands on the newest message.
+    @ViewBuilder private var messages: some View {
+        if store.rows.isEmpty {
+            emptyState
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { composerFocused = false }
+                .task { await store.loadIfNeeded() }
+        } else {
+            messageList
+        }
+    }
+
+    private var messageList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                // A plain VStack: with LazyVStack, the bottom anchor plus prepending older
+                // pages made the "older" row appear and load at the wrong moments.
+                VStack(alignment: .leading, spacing: 16) {
+                    if store.hasMore { olderRow(proxy) }
+                    let rows = store.rows
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        rowView(row, previous: index > 0 ? rows[index - 1] : nil).id(row.id)
+                    }
+                    Color.clear
+                        .frame(height: 1)
+                        .id("bottom")
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+            }
+            .modifier(ScrollEdges { top, bottom in
+                distanceFromTop = top
+                // Follow the newest only while the end of the list is (nearly) on screen.
+                atBottom = bottom < 120
+                maybeLoadOlder(proxy)
+            })
+            .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
+            // Tapping the history puts the keyboard away (buttons and links inside still work).
+            .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
+            .onChange(of: store.version) {
+                guard atBottom, highlightId == nil else { return }
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .onChange(of: store.pending.count) { old, new in
+                // The owner just sent: always follow to the bottom.
+                if new > old { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
+            }
+            .task {
+                if let target = focusMessageId {
+                    await store.loadIfNeeded()
+                    guard !Task.isCancelled else { return }
+                    await scroll(to: target, proxy: proxy)
+                } else {
+                    // The first layout passes of a long list settle over a few frames; a single
+                    // scroll before them is lost, so land on the newest message across them.
+                    for delay in [0, 80, 250] {
+                        try? await Task.sleep(for: .milliseconds(delay))
+                        guard !Task.isCancelled else { return }
+                        proxy.scrollTo("bottom", anchor: .bottom)
+                    }
+                    atBottom = true
+                    // Content shown from the cache is refreshed in the background.
+                    await store.loadIfNeeded()
+                }
+                try? await Task.sleep(for: .milliseconds(700))
+                guard !Task.isCancelled else { return }
+                pagingReady = true
+                // Only a short conversation that fits on screen pages right away.
+                if atBottom { maybeLoadOlder(proxy) }
+            }
+        }
+    }
+
+    /// The row above the oldest loaded message: a spinner while paging; on iOS 17, where
+    /// the scroll position is not observable, a button to load the page before.
+    @ViewBuilder private func olderRow(_ proxy: ScrollViewProxy) -> some View {
+        HStack {
+            Spacer()
+            if store.loadingOlder {
+                ProgressView().controlSize(.small)
+            } else if !ScrollEdges.observable {
+                Button("更早的消息") { Task { await loadOlder(proxy) } }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.primaryActive)
+            }
+            Spacer()
+        }
+        .frame(height: 22)
+    }
+
+    /// Scrolling up near the oldest loaded message fetches the page before it.
+    private func maybeLoadOlder(_ proxy: ScrollViewProxy) {
+        guard pagingReady, store.hasMore, !store.loadingOlder, distanceFromTop < 240 else { return }
+        Task { await loadOlder(proxy) }
+    }
+
+    /// Loads one older page and keeps the message that was on top where it was.
+    private func loadOlder(_ proxy: ScrollViewProxy) async {
+        let anchor = store.rows.first(where: { if case .message = $0 { true } else { false } })?.id
+        await store.loadOlder()
+        if let anchor { proxy.scrollTo(anchor, anchor: .top) }
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        switch store.loadState {
+        case .loading, .idle:
+            ProgressView()
+        case .failed(let reason):
+            VStack(spacing: 10) {
+                Text(reason).font(.system(size: 14)).foregroundStyle(Palette.muted)
+                Button("重试") { Task { await store.refresh() } }
+                    .buttonStyle(.bordered)
+                    .tint(Palette.primary)
+            }
+        case .loaded:
+            Text("还没有消息").font(.system(size: 14)).foregroundStyle(Palette.muted)
+        }
+    }
+
+    private func scroll(to messageId: String, proxy: ScrollViewProxy) async {
+        guard await store.ensureLoaded(messageId: messageId),
+              let message = store.messages.first(where: { $0.id == messageId })
+        else {
+            store.toast = "那条消息太早了，手机上翻不到"
+            return
+        }
+        highlightId = messageId
+        try? await Task.sleep(for: .milliseconds(150))
+        withAnimation { proxy.scrollTo(ConversationRow.message(message).id, anchor: .center) }
+        try? await Task.sleep(for: .seconds(4))
+        withAnimation(.easeOut(duration: 0.6)) { highlightId = nil }
+    }
+
+    // MARK: Rows
+
+    @ViewBuilder private func rowView(_ row: ConversationRow, previous: ConversationRow?) -> some View {
+        switch row {
+        case .divider(_, let text):
+            TimeDivider(text: text)
+        case .message(let message):
+            messageView(message, previous: previous)
+        case .pending(let pending):
+            OwnerBubble(text: pending.text, quote: nil, meta: pendingMeta(pending)) {
+                store.retry(pending.clientId)
+            }
+        case .stream(let stream):
+            StreamingText(text: stream.text, author: streamAuthor(stream, previous: previous),
+                          live: store.conversation?.status.kind.isActive ?? false)
+        case .thinking(let text):
+            ThinkingRow(text: text)
+        }
+    }
+
+    @ViewBuilder private func messageView(_ message: Message, previous: ConversationRow?) -> some View {
+        let highlighted = highlightId == message.id
+        switch message.author.kind {
+        case .user:
+            OwnerBubble(text: message.text, quote: message.quote, meta: ownerMeta(message), highlighted: highlighted)
+        case .cat:
+            if let cat = Self.catRef(message.author), let lead = store.leadCatId, cat.id != lead {
+                OtherCatFold(message: message, cat: cat, presentation: presentation, highlighted: highlighted, onLink: app.open)
+            } else {
+                CatMessageView(message: message, presentation: presentation, highlighted: highlighted, onLink: app.open)
+            }
+        case .other, .unknown:
+            SystemNotice(text: message.text)
+        }
+    }
+
+    private func streamAuthor(_ stream: LiveStream, previous: ConversationRow?) -> CatRef? {
+        guard let catId = stream.catId else { return nil }
+        if catId == store.leadCatId || Self.sameCat(previous, as: catId) { return nil }
+        let known = store.messages.last(where: { $0.author.catId == catId }).flatMap { Self.catRef($0.author) }
+        return known ?? CatRef(id: catId, name: store.conversation?.cat?.id == catId ? store.conversation?.cat?.name ?? catId : catId,
+                               avatarUrl: "/v1/avatars/\(catId)")
+    }
+
+    private static func catRef(_ author: Author) -> CatRef? {
+        guard let catId = author.catId else { return nil }
+        return CatRef(id: catId, name: author.name ?? catId, model: author.model, avatarUrl: "/v1/avatars/\(catId)")
+    }
+
+    private static func sameCat(_ row: ConversationRow?, as catId: String?) -> Bool {
+        guard let catId else { return false }
+        switch row {
+        case .message(let m): return m.author.kind == .cat && m.author.catId == catId
+        case .stream(let s): return s.catId == catId
+        default: return false
+        }
+    }
+
+    private func ownerMeta(_ message: Message) -> OwnerBubble.Meta {
+        let confirmedHere = message.clientId.map { store.confirmedClientIds.contains(Timeline.normalizedClientId($0)) } ?? false
+        if confirmedHere || message.id == store.lastOwnerMessageId && store.pending.isEmpty {
+            return .time(message.at, delivered: true)
+        }
+        return .none
+    }
+
+    private func pendingMeta(_ pending: PendingMessage) -> OwnerBubble.Meta {
+        switch pending.state {
+        case .sending, .accepted: .sending
+        case .failed(let reason): .failed(reason)
+        }
+    }
+}
+
+/// Reports how far the visible area is from the top and the bottom of the content.
+/// iOS 18 can observe the scroll position; on iOS 17 nothing is reported (paging is a button).
+private struct ScrollEdges: ViewModifier {
+    var onChange: (_ fromTop: CGFloat, _ fromBottom: CGFloat) -> Void
+
+    static var observable: Bool {
+        if #available(iOS 18.0, *) { return true }
+        return false
+    }
+
+    private struct Distances: Equatable {
+        var top: CGFloat
+        var bottom: CGFloat
+    }
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollGeometryChange(for: Distances.self) { geometry in
+                Distances(top: geometry.visibleRect.minY,
+                          bottom: geometry.contentSize.height - geometry.visibleRect.maxY)
+            } action: { _, distances in
+                onChange(distances.top, distances.bottom)
+            }
+        } else {
+            content
+        }
+    }
+}
