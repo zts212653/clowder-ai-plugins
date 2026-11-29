@@ -31,7 +31,7 @@
 }
 
 .docx-preview-page .doc-li {
-  padding-inline-start: var(--li-left, var(--style-li-left, 0.55in));
+  padding-inline-start: var(--li-left, var(--style-li-left, calc(0.55in + var(--li-level, 0) * 0.3in)));
 }
 
 .docx-preview-page .doc-li::before {

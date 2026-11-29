@@ -219,17 +219,19 @@ export async function xlsxToText(bytes: Uint8Array): Promise<string> {
   return sections.sheets.join('\n\n');
 }
 
-export function readXlsxPreview(
+export async function readXlsxPreview(
   bytes: Uint8Array,
   indexWorksheet: (xml: string) => WorksheetIndex | undefined,
 ): Promise<{ sheets: PreviewSheet[]; sheetCount: number; truncated: boolean }> {
   let remaining = MAX_WORKBOOK_CELLS;
+  let workbookCellsTruncated = false;
   const budgetRows = (rows: number, columns: number) => {
     const visible = Math.min(rows, Math.floor(Math.min(remaining, MAX_RENDERED_CELLS) / Math.max(1, columns)));
+    if (visible < rows && remaining <= MAX_RENDERED_CELLS) workbookCellsTruncated = true;
     remaining -= visible * columns;
     return visible;
   };
-  return readSheets(bytes, (name, xml, shared) => {
+  const book = await readSheets(bytes, (name, xml, shared) => {
     const index = indexWorksheet(xml);
     if (!index) {
       // Keep the tolerant worksheet parser for layouts the index cannot handle.
@@ -269,4 +271,5 @@ export function readXlsxPreview(
       },
     };
   }, () => remaining > 0);
+  return { ...book, truncated: book.truncated || workbookCellsTruncated };
 }

@@ -307,3 +307,25 @@ test('workbook preview stops at the sheet count and the combined cell budget', a
     }
   }
 });
+
+test('flags a workbook budget that truncates its final sheet, but leaves an exact fit unmarked', async () => {
+  for (const lastRows of [60, 61]) {
+    const zip = new JSZip();
+    const lengths = [85, 85, 85, 85, lastRows];
+    zip.file('xl/workbook.xml', '<workbook><sheets>' + lengths.map((_, i) =>
+      `<sheet name="Report ${i}" r:id="s${i}"/>`).join('') + '</sheets></workbook>');
+    zip.file('xl/_rels/workbook.xml.rels', '<Relationships>' + lengths.map((_, i) =>
+      `<Relationship Id="s${i}" Target="worksheets/s${i}.xml"/>`).join('') + '</Relationships>');
+    lengths.forEach((count, i) => {
+      const rows = Array.from({ length: count }, (_, r) => `<row><c r="GR${r + 1}"><v>1</v></c></row>`);
+      zip.file(`xl/worksheets/s${i}.xml`, `<worksheet><sheetData>${rows.join('')}</sheetData></worksheet>`);
+    });
+    const bytes = await zip.generateAsync({ type: 'uint8array' });
+    for (const index of [indexWorksheet, () => undefined]) {
+      const book = await readXlsxPreview(bytes, index);
+      assert.equal(book.sheets.length, 5);
+      assert.equal(book.sheets.at(-1)?.visibleRows, 60);
+      assert.equal(book.truncated, lastRows > 60);
+    }
+  }
+});

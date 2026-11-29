@@ -5,6 +5,7 @@ import { docStyleCss } from '../../docs/src/renderer/doc-style-css';
 import { blocksToPmDoc } from '../../docs/src/renderer/editor/convert';
 import { editorExtensions } from '../../docs/src/renderer/editor/extensions';
 import { setDocFontTable } from '../../docs/src/renderer/line-metrics';
+import { applyListIndent } from './docx-list-indent';
 import './docx.css';
 
 export async function mountDocxPreview(stage: HTMLElement, bytes: ArrayBuffer): Promise<void> {
@@ -15,16 +16,19 @@ export async function mountDocxPreview(stage: HTMLElement, bytes: ArrayBuffer): 
   const page = document.createElement('article');
   page.className = 'doc-page docx-preview-page';
   page.append(DOMSerializer.fromSchema(schema).serializeFragment(doc.content));
-  const listItems: ListItemRef[] = [];
+  const listItems: (ListItemRef & { indentLeft: number | null; indentFirstLine: number | null })[] = [];
   doc.descendants((node) => {
     if (node.type.name !== 'docListItem') return true;
-    listItems.push({ numId: node.attrs.numId, ilvl: node.attrs.ilvl });
+    const { numId, ilvl, indentLeft, indentFirstLine } = node.attrs;
+    listItems.push({ numId, ilvl, indentLeft, indentFirstLine });
     return false;
   });
   const markers = computeListMarkerInfos(listItems, parsed.numbering);
   page.querySelectorAll<HTMLElement>('.doc-li').forEach((item, index) => {
     const marker = markers[index];
     if (marker) item.dataset.marker = marker.text;
+    const ref = listItems[index];
+    if (ref) applyListIndent(item.style, ref, ref.numId === null ? undefined : parsed.numbering.get(ref.numId)?.levels[ref.ilvl]);
   });
   for (const link of page.querySelectorAll('a[href]')) link.removeAttribute('href');
   const docStyle = document.createElement('style');
