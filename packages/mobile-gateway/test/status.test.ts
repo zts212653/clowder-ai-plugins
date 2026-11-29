@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  applyActivity,
+  composeStatus,
+  conversationStatus,
+  KeyedThrottle,
+  STATUS_TEXT,
+  toolText,
+  type CatActivity,
+  type Clock,
+} from '../src/model/status.ts';
+
+const ids = { executionId: 'exec_demo_1', invocationId: 'inv_demo_1' };
+
+function run(events: Parameters<typeof applyActivity>[1][]): CatActivity {
+  let a: CatActivity | undefined;
+  for (const e of events) a = applyActivity(a, e);
+  return a!;
+}
+
+test('spawn shows 在想… with the run ids the phone needs for stop', () => {
+  assert.deepEqual(composeStatus(run([{ type: 'spawn', at: 10, ...ids }]), 0), { kind: 'thinking', text: '在想…', at: 10, ...ids });
+});
+
+test('upstream status text beats the tool name; a later tool name wins once the status text is stale', () => {
+  const a = run([
+    { type: 'spawn', at: 0, ...ids },
+    { type: 'status', at: 1000, text: '在跑示例对照' },
+    { type: 'tool_use', at: 1500, toolName: 'Bash' },
+  ]);
+  assert.equal(composeStatus(a, 0).text, '在跑示例对照');
+  const later = applyActivity(a, { type: 'tool_use', at: 5000, toolName: 'Edit' });
+  assert.deepEqual(composeStatus(later, 0), { kind: 'working', text: '在改代码', at: 5000, ...ids });
+});
+
+test('tool names read as plain Chinese from the one table', () => {
+  assert.equal(toolText('Read'), '在读文件');
+  assert.equal(toolText('Edit'), '在改代码');
+  assert.equal(toolText('Bash'), '在跑命令');
+  assert.equal(toolText('mcp__cat-cafe-memory__cat_cafe_search_evidence'), '在搜记忆');
+  assert.equal(toolText('SomethingNew'), STATUS_TEXT.working);
+});
+
+test('text streaming shows 在回你, done shows 刚回 without run ids, error shows 出错了', () => {
+  const streaming = run([{ type: 'spawn', at: 0, ...ids }, { type: 'tool_use', at: 1, toolName: 'Read' }, { type: 'text', at: 2 }]);
+  assert.deepEqual(composeStatus(streaming, 0), { kind: 'replying', text: '在回你', at: 2, ...ids });
+  assert.deepEqual(composeStatus(applyActivity(streaming, { type: 'done', at: 3 }), 0), { kind: 'replied', text: '刚回', at: 3 });
+  assert.deepEqual(composeStatus(applyActivity(streaming, { type: 'error', at: 4 }), 0), { kind: 'error', text: '出错了', at: 4 });
+  assert.equal(composeStatus(applyActivity(streaming, { type: 'done', at: 5, failed: true }), 0).kind, 'error');
+  assert.deepEqual(composeStatus(undefined, 9), { kind: 'idle', text: '安静', at: 9 });
+});
+
+test('the leading cat wins while active; otherwise the most recent active cat; otherwise the latest finish', () => {
+  const lead = run([{ type: 'spawn', at: 1 }, { type: 'done', at: 2 }]);
+  const helper = run([{ type: 'spawn', at: 3 }, { type: 'tool_use', at: 4, toolName: 'Bash' }]);
+  assert.equal(conversationStatus(new Map([['opus55', lead], ['sonnet', helper]]), 'opus55', 0).text, '在跑命令');
+  const leadActive = run([{ type: 'spawn', at: 5 }]);
+  assert.equal(conversationStatus(new Map([['opus55', leadActive], ['sonnet', helper]]), 'opus55', 0).text, '在想…');
+  assert.equal(conversationStatus(new Map([['opus55', lead]]), 'opus55', 0).text, '刚回');
+});
+
+test('at most one status per conversation per second; the latest value goes out at the window end', () => {
+  let now = 0;
+  const timers: Array<{ at: number; fn: () => void }> = [];
+  const clock: Clock = {
+    now: () => now,
+    setTimeout: (fn, ms) => {
+      const t = { at: now + ms, fn };
+      timers.push(t);
+      return t;
+    },
+    clearTimeout: (h) => timers.splice(timers.indexOf(h as (typeof timers)[number]), 1),
+  };
+  const sent: Array<[string, string, number]> = [];
+  const throttle = new KeyedThrottle<string>((key, value) => sent.push([key, value, now]), 1000, clock);
+  throttle.push('a', 'one');
+  now = 100;
+  throttle.push('a', 'two');
+  now = 200;
+  throttle.push('a', 'three');
+  throttle.push('b', 'other');
+  assert.deepEqual(sent, [
+    ['a', 'one', 0],
+    ['b', 'other', 200],
+  ]);
+  now = 1000;
+  timers.shift()!.fn();
+  assert.deepEqual(sent.at(-1), ['a', 'three', 1000]);
+  now = 1500;
+  throttle.push('a', 'four');
+  assert.equal(sent.length, 3);
+  now = 2000;
+  timers.shift()!.fn();
+  assert.deepEqual(sent.at(-1), ['a', 'four', 2000]);
+  throttle.dispose();
+});
+
+test('agent_message maps to activity: invocationId is the execution, turnInvocationId the invocation', async () => {
+  const { agentEffect } = await import('../src/model/agent-events.ts');
+  const name = (id: string) => (id === 'sonnet' ? '宪宪' : id);
+  const tool = agentEffect({ type: 'tool_use', catId: 'opus55', toolName: 'Bash', invocationId: 'exec_1', turnInvocationId: 'inv_1' }, 5, name)!;
+  assert.deepEqual(tool.activity, { type: 'tool_use', at: 5, toolName: 'Bash', executionId: 'exec_1', invocationId: 'inv_1' });
+  const text = agentEffect({ type: 'text', catId: 'opus55', content: '好', textMode: 'replace', turnInvocationId: 'inv_1' }, 6, name)!;
+  assert.deepEqual(text.text, { content: '好', mode: 'replace', streamKey: 'inv_1' });
+  assert.equal(agentEffect({ type: 'handoff' as string, catId: 'x' }, 1, name), null);
+  assert.equal(agentEffect({ type: 'a2a_handoff', catId: 'opus55', targetCatId: 'sonnet' }, 1, name)!.activity?.type, 'handoff');
+  assert.equal((agentEffect({ type: 'a2a_handoff', catId: 'opus55', targetCatId: 'sonnet' }, 1, name)!.activity as { text: string }).text, '在交给宪宪');
+  assert.equal(agentEffect({ type: 'status', catId: 'opus55', content: '停止尚未确认', providerTeardown: 'unconfirmed' }, 1, name), null);
+  assert.equal(agentEffect({ type: 'error', catId: 'opus55', errorDisposition: 'transient' }, 1, name), null);
+  assert.equal(agentEffect({ type: 'error', catId: 'opus55' }, 1, name)!.settle, true);
+  assert.deepEqual(agentEffect({ type: 'done', catId: 'opus55', errorCode: 'X' }, 2, name)!.activity, { type: 'done', at: 2, failed: true });
+});

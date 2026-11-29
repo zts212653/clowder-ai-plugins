@@ -1,0 +1,121 @@
+{
+  "conversation": {
+    "id": "thread_demo_front_desk",
+    "title": "猫猫球",
+    "pinned": true,
+    "cat": {
+      "id": "codex61-sol",
+      "name": "小太阳",
+      "model": "GPT-6.1 Sol",
+      "avatarUrl": "/v1/avatars/codex61-sol"
+    },
+    "status": {
+      "kind": "replied",
+      "text": "刚回",
+      "at": 1795959960000
+    },
+    "running": 0,
+    "needsYou": 0,
+    "unread": 0,
+    "lastHumanAt": 1795959900000
+  },
+  "children": {
+    "total": 0,
+    "running": 0
+  },
+  "hasMore": true,
+  "messages": [
+    {
+      "id": "msg_demo_0201",
+      "clientId": null,
+      "conversationId": "thread_demo_front_desk",
+      "author": {
+        "kind": "cat",
+        "catId": "codex61-sol",
+        "name": "小太阳",
+        "model": "GPT-6.1 Sol"
+      },
+      "text": "你不在的这 3 小时，家里有三件事：",
+      "at": 1795959000000,
+      "quote": null,
+      "blocks": [
+        {
+          "kind": "card",
+          "title": "你不在时",
+          "tone": "info",
+          "body": "- 手机 App 第一版：网关插件做好了，App 在写。[看「总」那条](/thread/thread_demo_main?message=msg_demo_0150)\n- 示例推理优化：A 队在跑，B 队待命。[这件事的 4 条线](/group/group:demo_inference)\n- 我定了一件小事：对照表先按旧口径出，要撤回一句「换新口径」就行。",
+          "fields": [
+            {
+              "label": "等你",
+              "value": "1 件"
+            }
+          ],
+          "links": [
+            {
+              "label": "等你的那件",
+              "conversationId": "thread_demo_launch_check",
+              "messageId": "msg_demo_0042"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "msg_demo_0202",
+      "clientId": "6F1C2B9E-2D4A-4C1B-9E0A-1B2C3D4E5F60",
+      "conversationId": "thread_demo_front_desk",
+      "author": {
+        "kind": "user"
+      },
+      "text": "推理优化那件事现在怎么样了",
+      "at": 1795959800000,
+      "quote": null,
+      "blocks": []
+    },
+    {
+      "id": "msg_demo_0203",
+      "clientId": null,
+      "conversationId": "thread_demo_front_desk",
+      "author": {
+        "kind": "cat",
+        "catId": "codex61-sol",
+        "name": "小太阳",
+        "model": "GPT-6.1 Sol"
+      },
+      "text": "目标是单卡 18 ms 以内，现在 18.8 ms，还差一点。",
+      "at": 1795959900000,
+      "quote": {
+        "text": "推理优化那件事现在怎么样了",
+        "sourceMessageId": "msg_demo_0202"
+      },
+      "blocks": [
+        {
+          "kind": "card",
+          "title": "示例推理优化",
+          "tone": "info",
+          "body": "A 队在跑新的对照，预计半小时出数。",
+          "fields": [
+            {
+              "label": "目标",
+              "value": "≤ 18 ms"
+            },
+            {
+              "label": "现在",
+              "value": "18.8 ms"
+            }
+          ],
+          "links": [
+            {
+              "label": "A 队",
+              "conversationId": "thread_demo_team_a"
+            },
+            {
+              "label": "全部 4 条线",
+              "groupId": "group:demo_inference"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
