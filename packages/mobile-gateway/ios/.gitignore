@@ -1,0 +1,9 @@
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+CatCafeKit/.build/
+CatCafeKit/.swiftpm/
+DevMock/.certs/
+DevMock/__pycache__/
+*.pyc
