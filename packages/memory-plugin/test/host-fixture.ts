@@ -22,7 +22,7 @@ const nativeBinding = fileURLToPath(
 /** The vec0 extension the activation stages beside that binding. */
 const vecExtension = fileURLToPath(
   new URL(
-    `../dist/native/vec0.${process.platform === 'win32' ? 'dll' : process.platform === 'darwin' ? 'dylib' : 'so'}`,
+    `../dist/native/${process.platform}-${process.arch}/vec0.${process.platform === 'win32' ? 'dll' : process.platform === 'darwin' ? 'dylib' : 'so'}`,
     import.meta.url,
   ),
 );

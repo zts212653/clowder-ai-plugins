@@ -23,7 +23,8 @@ export async function openMemoryStorage({ memoryDatabase, memoryData, memoryEmbe
     if (memoryEmbedding) {
       const suffix = process.platform === 'win32' ? 'dll' : process.platform === 'darwin' ? 'dylib' : 'so';
       try {
-        db.loadExtension(fileURLToPath(new URL(`./native/vec0.${suffix}`, import.meta.url)));
+        const target = `${process.platform}-${process.arch}`;
+        db.loadExtension(fileURLToPath(new URL(`./native/${target}/vec0.${suffix}`, import.meta.url)));
       } catch {
         // A missing or incompatible vec0 leaves lexical retrieval available.
       }

@@ -261,6 +261,11 @@ jobs:
       - name: Build quick phrases package
         run: pnpm --filter @clowder-ai/quick-phrases build
 
+      - name: Build the memory registry archive
+        run: |
+          pnpm --filter @clowder-ai/plugin-memory-contract build
+          pnpm --filter @clowder-ai/memory-plugin run build:release
+
       - name: Build connector packages
         run: |
           set -euo pipefail
@@ -433,6 +438,12 @@ jobs:
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/genoffice-docx
+          npm-token: ${{ secrets.NPM_TOKEN }}
+
+      - name: Publish memory prerelease
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/memory-plugin
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish Xiangqi prerelease

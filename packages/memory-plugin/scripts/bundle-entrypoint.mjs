@@ -25,7 +25,8 @@ async function emittedModules(directory) {
 }
 
 await build({
-  entryPoints: await emittedModules(dist),
+  // Filesystem enumeration order changes esbuild's shared imports and chunk hashes.
+  entryPoints: (await emittedModules(dist)).map(path => path.replaceAll('\\', '/')).sort(),
   outdir: dist,
   outbase: dist,
   bundle: true,
@@ -44,24 +45,30 @@ await build({
 
 // The Host installs dependencies with lifecycle scripts disabled. Stage the
 // tested native binary inside our archive so activation never builds or fetches it.
-const require = createRequire(import.meta.url);
-const sqlitePackage = dirname(require.resolve('better-sqlite3/package.json'));
 const nativeDir = join(dist, 'native');
-const localName = `${process.platform}-${process.arch}-abi${process.versions.modules}.node`;
 await mkdir(nativeDir, { recursive: true });
-const verifiedBindings = process.env.CLOWDER_MEMORY_NATIVE_DIR;
-if (verifiedBindings) {
-  const names = (await readdir(verifiedBindings)).filter((name) => /^[a-z0-9]+-[a-z0-9]+-abi[0-9]+\.node$/u.test(name));
-  if (!names.includes(localName)) throw new Error(`Missing locally testable SQLite binary ${localName}`);
-  await Promise.all(names.map((name) => copyFile(join(verifiedBindings, name), join(nativeDir, name))));
+if (process.argv.includes('--registry-native')) {
+  const { stageReleaseNative } = await import('./stage-release-native.mjs');
+  await stageReleaseNative(nativeDir);
 } else {
-  await copyFile(join(sqlitePackage, 'build', 'Release', 'better_sqlite3.node'), join(nativeDir, localName));
-}
+  const require = createRequire(import.meta.url);
+  const sqlitePackage = dirname(require.resolve('better-sqlite3/package.json'));
+  const localName = `${process.platform}-${process.arch}-abi${process.versions.modules}.node`;
+  const verifiedBindings = process.env.CLOWDER_MEMORY_NATIVE_DIR;
+  if (verifiedBindings) {
+    const names = (await readdir(verifiedBindings)).filter((name) => /^[a-z0-9]+-[a-z0-9]+-abi[0-9]+\.node$/u.test(name));
+    if (!names.includes(localName)) throw new Error(`Missing locally testable SQLite binary ${localName}`);
+    await Promise.all(names.map((name) => copyFile(join(verifiedBindings, name), join(nativeDir, name))));
+  } else {
+    await copyFile(join(sqlitePackage, 'build', 'Release', 'better_sqlite3.node'), join(nativeDir, localName));
+  }
 
-// Stage the vec0 extension for the current build platform. It is a build-time
-// dependency only, so installed workers do not resolve it from node_modules.
-const platform = `${process.platform}-${process.arch}`;
-if (['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-x64'].includes(platform)) {
-  const extension = require('sqlite-vec').getLoadablePath();
-  await copyFile(extension, join(nativeDir, basename(extension)));
+  // Stage the vec0 extension for the current build platform. It is a build-time
+  // dependency only, so installed workers do not resolve it from node_modules.
+  const platform = `${process.platform}-${process.arch}`;
+  if (['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-x64'].includes(platform)) {
+    const extension = require('sqlite-vec').getLoadablePath();
+    await mkdir(join(nativeDir, platform), { recursive: true });
+    await copyFile(extension, join(nativeDir, platform, basename(extension)));
+  }
 }

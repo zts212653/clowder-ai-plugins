@@ -6,6 +6,10 @@ The memory v1 wire contract lives in its own package, `@clowder-ai/plugin-memory
 
 [Chinese guide](README.md)
 
+## Runtime requirements
+
+The Host loads the memory plugin with Node.js 24 or 25, corresponding to native module ABIs 137 and 141. The same release archive includes SQLite and vec0 for Windows x64, glibc Linux x64 and arm64, and macOS x64 and arm64. Each architecture has its own vector extension, so installation requires no native compilation.
+
 ## What this plugin owns
 
 - **Thread KV**: keeps the legacy Redis hash record shape, the 50-key ceiling, oldest-entry eviction only for a new key, and persistent (TTL=0) semantics.

@@ -3048,6 +3048,49 @@
       ]
     },
     {
+      "pluginId": "official.memory",
+      "name": "Memory",
+      "description": {
+        "default": "保存和检索 Clowder 的线程记忆、证据检索与个人记忆，并在兼容的宿主上独立升级。",
+        "translations": {
+          "zh-CN": "保存和检索 Clowder 的线程记忆、证据检索与个人记忆，并在兼容的宿主上独立升级。",
+          "en": "Store and retrieve Clowder thread memory, evidence search and personal memory, with independent upgrades on a compatible Host."
+        }
+      },
+      "icon": {
+        "type": "svg",
+        "src": "assets/icon.svg"
+      },
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "keywords": [
+        "evidence",
+        "memory",
+        "recall"
+      ],
+      "versions": [
+        {
+          "version": "0.1.0-candidate.24",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.24",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.24.tgz",
+            "integrity": "sha512-Qg7rK1QLezZwSuT6xivB6sXz4IhyIXa2+A/1CTELIA7s6JTox/UMRDuRnJh19gqizPzcfNL+oD4EqwunCKhXrw==",
+            "shasum": "fc924a0372c82ff68d08102a4256bb35ca5844cb",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        }
+      ]
+    },
+    {
       "pluginId": "official.quick-phrases",
       "name": "快捷用语",
       "description": {

@@ -1,0 +1,75 @@
+name: Memory packed native runtime
+
+on:
+  pull_request:
+    paths:
+      - 'packages/memory-plugin/**'
+      - 'packages/plugin-memory-contract/**'
+      - 'pnpm-lock.yaml'
+      - 'scripts/pack-publish-artifact.mjs'
+      - '.github/workflows/memory-packed-native.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.18.0'
+      - name: Build one archive for all consumers
+        run: |
+          test "$(npm --version)" = 11.16.0
+          pnpm --filter @clowder-ai/memory-plugin --filter @clowder-ai/plugin-memory-contract install --frozen-lockfile --ignore-scripts
+          pnpm --filter @clowder-ai/plugin-memory-contract build
+          pnpm --filter @clowder-ai/memory-plugin run build:release
+          mkdir packed
+          node scripts/pack-publish-artifact.mjs packages/memory-plugin packed
+      - uses: actions/upload-artifact@v4
+        with:
+          name: memory-plugin-npm
+          path: packed/*.tgz
+          if-no-files-found: error
+
+  native:
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 25]
+        target:
+          - { runner: windows-latest, name: win32-x64 }
+          - { runner: ubuntu-24.04, name: linux-x64 }
+          - { runner: ubuntu-24.04-arm, name: linux-arm64 }
+          - { runner: macos-15-intel, name: darwin-x64 }
+          - { runner: macos-15, name: darwin-arm64 }
+    name: ${{ matrix.target.name }} · Node ${{ matrix.node }}
+    runs-on: ${{ matrix.target.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: memory-plugin-npm
+          path: packed
+      - name: Install with scripts disabled and query the packed SQLite and vector extension
+        shell: bash
+        run: |
+          mkdir consumer
+          cd consumer
+          echo '{"name":"memory-install-check","version":"1.0.0","private":true}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund ../packed/*.tgz
+          node ../packages/memory-plugin/scripts/smoke-packed-native.mjs node_modules/@clowder-ai/memory-plugin "${{ matrix.target.name }}"

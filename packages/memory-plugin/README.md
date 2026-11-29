@@ -6,6 +6,10 @@ Clowder AI 的官方记忆插件。它接管记忆业务规则、存储与后台
 
 [English](README.en.md)
 
+## 运行环境
+
+宿主使用 Node.js 24 或 25 加载记忆插件，对应的原生模块 ABI 为 137 和 141。同一发行包内含 Windows x64、使用 glibc 的 Linux x64 和 arm64，以及 macOS x64 和 arm64 的 SQLite 与 vec0。每个架构有独立的向量扩展，安装时无需编译原生模块。
+
 ## 这个插件管什么
 
 - **线程 KV**：沿用旧 Redis hash 的记录形状、50 键上限、新键才驱逐最旧，以及持久（TTL=0）语义。
