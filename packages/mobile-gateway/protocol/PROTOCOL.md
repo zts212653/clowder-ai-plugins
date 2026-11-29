@@ -14,15 +14,18 @@ under `docs/evidence/2026-11-29-f124-phone-north-star/`, and the front-desk reco
 ## What the app shows
 
 The home screen lists the household's **lead conversations**: the conversation that leads
-each big matter, each with the cat following it. A conversation is a lead conversation when
-its title carries one of the **lead tags**. The lead tags are one list, `LEAD_TITLE_TAGS =
-["指挥", "学习"]` (`packages/mobile-gateway/src/model/lead-title.ts` is its single home; the
-host should load the lead duty notes from the same list rather than keeping its own). Each tag
-counts with the same boundary as the host's `isCommandThreadTitle`
-(`/(?<!\p{Script=Han})「指挥」/u`): at the start of the title, after a space or after another
-「…」 tag, but not inside a sentence. `isCommandThreadTitle` itself stays 「指挥」-only. The owner
-makes or unmakes a lead conversation by renaming it; there is no other switch. Which further
-tags count is an open question for the owner.
+each big matter, each with the cat following it. A conversation is a lead conversation when it
+carries the **home label**: the owner's thread label named 「首页」 (`HOME_LABEL_NAME`,
+`packages/mobile-gateway/src/model/home-label.ts`). It is an ordinary Cat Café thread label, so
+the same mark is visible and switchable in three places: the web's thread menu, the cats (a cat
+the owner hands a matter to sets it with `cat_cafe_set_thread_metadata`), and this app (long-press
+a conversation: 「从首页拿掉」 on home, 「放进首页」 or 「从首页拿掉」 in the full list). Titles are only
+names; the gateway never reads tags in titles, so a conversation the owner took off home stays
+off whatever its title says.
+
+The gateway finds the label by name the first time and then remembers its id, so renaming the
+label later keeps the same conversations on home. When the owner has no such label yet, home is
+empty and the first 「放进首页」 creates it.
 
 Opening a lead conversation shows it in the **lead presentation**: each cat reply shows only
 its final part, with the earlier parts folded into one line (「前面还有 N 段话 ›」, the same
@@ -68,6 +71,7 @@ The code expires after 5 minutes and works once.
 | `GET /v1/conversations/:id/messages?before=<messageId>&limit=<n>` | Older messages, newest last → `{"messages": [...], "hasMore": bool}` |
 | `POST /v1/conversations/:id/messages` | Send `{"clientId": "<UUID>", "text": "..."}` → `202 {"clientId", "messageId"}`; resending the same `clientId` does not duplicate. `clientId` is a UUID compared case-insensitively; the gateway normalizes it to lowercase in every response and event. |
 | `POST /v1/conversations/:id/stop` | `{"executionId", "invocationId"}` (both required) → `200 {}` or `409 {"code": "execution_replaced" \| "execution_not_active"}` |
+| `PUT /v1/conversations/:id/home` | `{"onHome": true \| false}`: put the conversation on home or take it off → `200 {"conversationId", "onHome"}`; a `home` event follows. The API replaces a thread's labels as a whole set, so the gateway reads the conversation's current labels, adds or removes only the home label and writes the rest back unchanged |
 | `GET /v1/conversations/:id/children` | Everything opened from this conversation, running first → `{"conversationId", "total", "running", "conversations": [...]}` |
 | `GET /v1/groups/:id` | One of the owner's groups and its conversations, owner-last-message first (fixture `group.json`) |
 | `GET /v1/conversations?scope=all&cursor=` | The full list, 50 per page → `{"conversations": [...], "nextCursor": "..." \| null}` (groups are not in this list) |
@@ -94,8 +98,9 @@ The code expires after 5 minutes and works once.
 }
 ```
 
-- `presentation` is `"lead"` for lead conversations and `"plain"` for all others; the app picks
-  the presentation from it.
+- `presentation` is `"lead"` exactly when the conversation carries the home label, `"plain"`
+  otherwise; the app picks the presentation from it, and the long-press menu offers
+  「从首页拿掉」 for `"lead"` and 「放进首页」 for `"plain"`.
 - `cat` is the cat that leads this conversation (most messages in the last 10 days). It is
   `null` when a conversation has no cat at all.
 - `status.kind` is one of `idle`, `thinking`, `working`, `replying`, `replied`, `error`.

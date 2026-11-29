@@ -118,7 +118,7 @@ final class FixtureTests: XCTestCase {
         XCTAssertTrue(detail.hasMore)
         XCTAssertEqual(detail.messages.map(\.author.kind), [.cat, .user, .cat])
         XCTAssertLessThan(detail.messages[0].at, detail.messages[2].at, "newest last")
-        XCTAssertEqual(detail.messages[1].clientId, "6F1C2B9E-2D4A-4C1B-9E0A-1B2C3D4E5F60")
+        XCTAssertEqual(detail.messages[1].clientId, "6f1c2b9e-2d4a-4c1b-9e0a-1b2c3d4e5f60")
         XCTAssertEqual(detail.messages[1].earlier, [], "owner messages have no earlier parts")
         XCTAssertEqual(detail.messages[2].quote?.sourceMessageId, "msg_demo_0202")
 
