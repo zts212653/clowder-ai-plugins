@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title>手机网关</title>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#e8efe4"/>
+  <rect x="22" y="13" width="20" height="38" rx="5" fill="#3f6b4a"/>
+  <rect x="25.5" y="18" width="13" height="24" rx="2" fill="#f5f8f2"/>
+  <circle cx="32" cy="46.5" r="1.8" fill="#f5f8f2"/>
+  <path d="M12 27a14 14 0 0 1 0 10M17 29.5a8 8 0 0 1 0 5M52 27a14 14 0 0 0 0 10M47 29.5a8 8 0 0 0 0 5" stroke="#3f6b4a" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+</svg>

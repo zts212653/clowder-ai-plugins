@@ -1,0 +1,286 @@
+import Foundation
+import os
+
+public enum GatewayError: Error, Equatable, Sendable {
+    /// Non-2xx with the protocol's `{"code", "message"}` body when there was one.
+    case http(status: Int, code: String?, message: String?)
+    /// The server presented a certificate other than the paired one.
+    case certificateMismatch
+    /// No candidate address answered (both the IP and the `.local` name).
+    case unreachable(String)
+    case decoding(String)
+    case notPaired
+
+    /// `401 device_unknown`: the Mac revoked this phone; go back to pairing.
+    public var isDeviceRevoked: Bool {
+        if case .http(401, _, _) = self { return true }
+        return false
+    }
+
+    public var isUnreachable: Bool {
+        if case .unreachable = self { return true }
+        return false
+    }
+
+    public var code: String? {
+        if case .http(_, let code, _) = self { return code }
+        return nil
+    }
+}
+
+/// Talks to the mobile gateway over HTTPS with the pinned certificate.
+/// Tries the LAN IP first and then the `.local` name, and remembers the one that answered.
+public final class GatewayClient: @unchecked Sendable {
+    public let endpoint: GatewayEndpoint
+    private let deviceKey: String?
+    private let trust: PinnedTrustDelegate
+    private let session: URLSession
+    private let streamSession: URLSession
+    private let preferredBase = OSAllocatedUnfairLock<URL?>(initialState: nil)
+    private let decoder = JSONDecoder()
+    private let encoder = JSONEncoder()
+
+    public enum StreamItem: Hashable, Sendable {
+        /// The gateway answered `200`; the stream is live.
+        case opened
+        case event(SSEEvent)
+        case comment(String)
+    }
+
+    public enum StopResult: Equatable, Sendable {
+        case stopped
+        /// `409`: `execution_replaced` or `execution_not_active`.
+        case notStopped(code: String)
+    }
+
+    public init(endpoint: GatewayEndpoint, deviceKey: String?) {
+        self.endpoint = endpoint
+        self.deviceKey = deviceKey
+        trust = PinnedTrustDelegate(expectedFingerprint: endpoint.fingerprint)
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 10
+        config.waitsForConnectivity = false
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpAdditionalHeaders = ["Accept": "application/json"]
+        session = URLSession(configuration: config, delegate: trust, delegateQueue: nil)
+
+        let streamConfig = URLSessionConfiguration.ephemeral
+        // Pings arrive every 15 s; three missed pings count as a dead connection.
+        streamConfig.timeoutIntervalForRequest = 45
+        streamConfig.timeoutIntervalForResource = 7 * 24 * 3600
+        streamConfig.waitsForConnectivity = false
+        streamConfig.requestCachePolicy = .reloadIgnoringLocalCacheData
+        streamSession = URLSession(configuration: streamConfig, delegate: trust, delegateQueue: nil)
+    }
+
+    deinit {
+        session.invalidateAndCancel()
+        streamSession.invalidateAndCancel()
+    }
+
+    // MARK: Endpoints
+
+    public func pair(code: String, deviceName: String, platform: String = "ios") async throws -> PairResponse {
+        let body = try encoder.encode(PairRequest(code: code, deviceName: deviceName, platform: platform))
+        let (data, _) = try await perform("POST", path: ["v1", "pair"], body: body, authorized: false, timeout: 6)
+        return try decode(PairResponse.self, data)
+    }
+
+    /// Returns the decoded home and the raw body (for the on-disk cache).
+    public func home() async throws -> (HomeResponse, Data) {
+        let (data, _) = try await perform("GET", path: ["v1", "home"])
+        return (try decode(HomeResponse.self, data), data)
+    }
+
+    public func conversation(_ id: String) async throws -> (ConversationDetail, Data) {
+        let (data, _) = try await perform("GET", path: ["v1", "conversations", id])
+        return (try decode(ConversationDetail.self, data), data)
+    }
+
+    public func messages(_ id: String, before: String?, limit: Int = 30) async throws -> MessagesPage {
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if let before { query.append(URLQueryItem(name: "before", value: before)) }
+        let (data, _) = try await perform("GET", path: ["v1", "conversations", id, "messages"], query: query)
+        return try decode(MessagesPage.self, data)
+    }
+
+    public func send(_ id: String, clientId: String, text: String) async throws -> SendMessageResponse {
+        let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text))
+        let (data, _) = try await perform("POST", path: ["v1", "conversations", id, "messages"], body: body)
+        return try decode(SendMessageResponse.self, data)
+    }
+
+    public func stop(_ id: String, executionId: String, invocationId: String) async throws -> StopResult {
+        let body = try encoder.encode(StopRequest(executionId: executionId, invocationId: invocationId))
+        do {
+            _ = try await perform("POST", path: ["v1", "conversations", id, "stop"], body: body)
+            return .stopped
+        } catch GatewayError.http(409, let code, _) {
+            return .notStopped(code: code ?? "execution_not_active")
+        }
+    }
+
+    public func children(_ id: String) async throws -> ConversationList {
+        let (data, _) = try await perform("GET", path: ["v1", "conversations", id, "children"])
+        return try decode(ConversationList.self, data)
+    }
+
+    public func group(_ id: String) async throws -> GroupDetail {
+        let (data, _) = try await perform("GET", path: ["v1", "groups", id])
+        return try decode(GroupDetail.self, data)
+    }
+
+    public func allConversations(cursor: String?) async throws -> ConversationList {
+        var query = [URLQueryItem(name: "scope", value: "all")]
+        if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+        let (data, _) = try await perform("GET", path: ["v1", "conversations"], query: query)
+        return try decode(ConversationList.self, data)
+    }
+
+    public func focus(_ conversationId: String?) async throws {
+        let body = try encoder.encode(FocusRequest(conversationId: conversationId))
+        _ = try await perform("POST", path: ["v1", "focus"], body: body, timeout: 5)
+    }
+
+    /// Fetches a gateway-relative resource such as `avatarUrl` (`/v1/avatars/opus55`).
+    public func resource(_ relativePath: String) async throws -> Data {
+        let parts = relativePath.split(separator: "?", maxSplits: 1)
+        let segments = parts[0].split(separator: "/").map { $0.removingPercentEncoding ?? String($0) }
+        let query = parts.count > 1 ? URLComponents(string: "?\(parts[1])")?.queryItems ?? [] : []
+        let (data, _) = try await perform("GET", path: segments, query: query)
+        return data
+    }
+
+    // MARK: Events
+
+    /// `GET /v1/events` as a stream. Finishes (or throws) when the connection ends;
+    /// the caller reconnects with the last id it saw.
+    public func events(lastEventId: String?) -> AsyncThrowingStream<StreamItem, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task { [self] in
+                var lastError: Error = GatewayError.unreachable("no address")
+                for base in orderedBases() {
+                    var request = makeRequest("GET", base: base, path: ["v1", "events"], query: [], body: nil, authorized: true, timeout: 45)
+                    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+                    if let lastEventId { request.setValue(lastEventId, forHTTPHeaderField: "Last-Event-ID") }
+                    var opened = false
+                    do {
+                        let (bytes, response) = try await streamSession.bytes(for: request)
+                        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                        guard status == 200 else {
+                            var body = Data()
+                            for try await byte in bytes.prefix(4096) { body.append(byte) }
+                            throw httpError(status: status, body: body)
+                        }
+                        opened = true
+                        preferredBase.withLock { $0 = base }
+                        continuation.yield(.opened)
+                        var splitter = SSELineSplitter()
+                        var parser = SSEParser(lastEventId: lastEventId)
+                        for try await byte in bytes {
+                            guard let line = splitter.push(byte), let output = parser.feed(line: line) else { continue }
+                            switch output {
+                            case .event(let event): continuation.yield(.event(event))
+                            case .comment(let text): continuation.yield(.comment(text))
+                            }
+                        }
+                        continuation.finish()
+                        return
+                    } catch {
+                        let mapped = map(error, host: base.host() ?? "")
+                        if !opened, Self.shouldTryNextAddress(mapped) {
+                            lastError = mapped
+                            continue
+                        }
+                        continuation.finish(throwing: mapped)
+                        return
+                    }
+                }
+                continuation.finish(throwing: lastError)
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    // MARK: Plumbing
+
+    private func orderedBases() -> [URL] {
+        let all = endpoint.baseURLs
+        guard let preferred = preferredBase.withLock({ $0 }), let index = all.firstIndex(of: preferred) else { return all }
+        return [all[index]] + all.enumerated().filter { $0.offset != index }.map(\.element)
+    }
+
+    private func makeRequest(_ method: String, base: URL, path: [String], query: [URLQueryItem], body: Data?, authorized: Bool, timeout: TimeInterval) -> URLRequest {
+        var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        var segmentAllowed = CharacterSet.urlPathAllowed
+        segmentAllowed.remove("/")
+        components.percentEncodedPath = "/" + path.map { $0.addingPercentEncoding(withAllowedCharacters: segmentAllowed) ?? $0 }.joined(separator: "/")
+        if !query.isEmpty { components.queryItems = query }
+        var request = URLRequest(url: components.url!, timeoutInterval: timeout)
+        request.httpMethod = method
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        }
+        if authorized, let deviceKey {
+            request.setValue("Bearer \(deviceKey)", forHTTPHeaderField: "Authorization")
+        }
+        return request
+    }
+
+    private func perform(_ method: String, path: [String], query: [URLQueryItem] = [], body: Data? = nil,
+                         authorized: Bool = true, timeout: TimeInterval = 10) async throws -> (Data, HTTPURLResponse) {
+        if authorized, deviceKey == nil { throw GatewayError.notPaired }
+        var lastError: Error = GatewayError.unreachable("no address")
+        for base in orderedBases() {
+            let request = makeRequest(method, base: base, path: path, query: query, body: body, authorized: authorized, timeout: timeout)
+            do {
+                let (data, response) = try await session.data(for: request)
+                guard let http = response as? HTTPURLResponse else { throw GatewayError.unreachable("not HTTP") }
+                preferredBase.withLock { $0 = base }
+                guard (200..<300).contains(http.statusCode) else { throw httpError(status: http.statusCode, body: data) }
+                return (data, http)
+            } catch let error as GatewayError {
+                throw error
+            } catch {
+                let mapped = map(error, host: base.host() ?? "")
+                guard Self.shouldTryNextAddress(mapped) else { throw mapped }
+                lastError = mapped
+            }
+        }
+        throw lastError
+    }
+
+    private static func shouldTryNextAddress(_ error: Error) -> Bool {
+        switch error {
+        case GatewayError.unreachable, GatewayError.certificateMismatch: true
+        default: false
+        }
+    }
+
+    private func map(_ error: Error, host: String) -> Error {
+        if error is GatewayError || error is CancellationError { return error }
+        guard let urlError = error as? URLError else { return error }
+        if urlError.code == .cancelled || urlError.code == .serverCertificateUntrusted || urlError.code == .secureConnectionFailed,
+           trust.lastHandshakeMismatched(host: host) {
+            return GatewayError.certificateMismatch
+        }
+        if urlError.code == .cancelled, Task.isCancelled { return CancellationError() }
+        return GatewayError.unreachable("\(urlError.code.rawValue) \(urlError.localizedDescription)")
+    }
+
+    private func httpError(status: Int, body: Data) -> GatewayError {
+        let parsed = try? decoder.decode(ErrorBody.self, from: body)
+        return .http(status: status, code: parsed?.code, message: parsed?.message)
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+        do {
+            return try decoder.decode(type, from: data)
+        } catch {
+            throw GatewayError.decoding("\(T.self): \(error)")
+        }
+    }
+}

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Cat Café 要连到你家里那台 Mac 上的 Cat Café，才能和猫猫说话、看它们在干什么。只连你扫码配对过的那台。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>用来扫 Mac 上 Cat Café 显示的配对码。</string>
+	<!--
+	The gateway serves HTTPS with a self-signed certificate on the LAN, reached by IP or
+	by its .local name; the app accepts only the certificate whose SHA-256 matches the
+	pairing QR code (PinnedTrustDelegate). NSAllowsLocalNetworking lifts ATS only for
+	.local names, unqualified names and IP addresses, so every other host keeps full ATS.
+	NSAllowsArbitraryLoads is deliberately not set.
+	-->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>ai.clowder.catcafe.pair</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>catcafe</string>
+			</array>
+		</dict>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+</dict>
+</plist>
