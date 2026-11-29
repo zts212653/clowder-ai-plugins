@@ -29,7 +29,7 @@ export interface Conversation {
   readonly needsYou: number;
   readonly unread: number;
   readonly lastHumanAt: number | null;
-  /** `lead` for lead conversations (title carries 「指挥」), `plain` for all others. */
+  /** `lead` exactly when the conversation carries the home label (see home-label.ts), `plain` otherwise. */
   readonly presentation: Presentation;
 }
 

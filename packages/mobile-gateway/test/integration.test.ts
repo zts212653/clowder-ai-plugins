@@ -15,8 +15,11 @@ import { call, events, until } from './https-client.ts';
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 const now = Date.now();
-const MAIN = 'thread_demo_main'; // lead (「指挥」)
-const LEARN = 'thread_demo_learning'; // lead (「学习」)
+// Lead conversations carry the owner's 「首页」 label; their titles are only names.
+const HOME = 'lbl_demo_home';
+const WORK = 'lbl_demo_work';
+const MAIN = 'thread_demo_main'; // lead
+const LEARN = 'thread_demo_learning'; // lead, with another label too
 const OLD_LEAD = 'thread_demo_lead_old'; // lead, owner silent for weeks
 const CHILD = 'thread_demo_phone';
 const TEAM_A = 'thread_demo_team_a';
@@ -72,14 +75,18 @@ function state(): FakeState {
       { id: 'gemini-neon', displayName: '示例暹罗', nickname: '奶盖', variantLabel: 'Gemini 4 Neon', avatar: '/avatars/none.png' },
       { id: 'codex61-sol', displayName: '示例缅因', nickname: '小太阳', variantLabel: 'GPT-6.1 Sol', avatar: '/avatars/none.png' },
     ],
+    labels: [
+      { id: HOME, name: '首页', color: '#E8A33D', sortOrder: 0, createdBy: 'default-user', createdAt: now - 90 * DAY },
+      { id: WORK, name: '示例：工作', color: '#3D7BE8', sortOrder: 1, createdBy: 'default-user', createdAt: now - 80 * DAY },
+    ],
     threads: [
-      { id: MAIN, title: '「总」「指挥」家里的大事', pinned: false, lastActiveAt: now - MIN, createdAt: now - 100 * MIN, participants: ['opus55'], unreadCount: 0 },
-      { id: LEARN, title: '「学习」示例模型优化', pinned: true, lastActiveAt: now - 3 * MIN, createdAt: now - 200 * MIN, participants: ['gemini-neon'] },
-      { id: OLD_LEAD, title: '前端性能 整理思考 「指挥」', pinned: true, lastActiveAt: now - 30 * DAY, createdAt: now - 60 * DAY, participants: ['opus55'] },
+      { id: MAIN, title: '「总」「指挥」家里的大事', pinned: false, lastActiveAt: now - MIN, createdAt: now - 100 * MIN, participants: ['opus55'], unreadCount: 0, labels: [HOME] },
+      { id: LEARN, title: '「学习」示例模型优化', pinned: true, lastActiveAt: now - 3 * MIN, createdAt: now - 200 * MIN, participants: ['gemini-neon'], labels: [WORK, HOME] },
+      { id: OLD_LEAD, title: '前端性能 整理思考 「指挥」', pinned: true, lastActiveAt: now - 30 * DAY, createdAt: now - 60 * DAY, participants: ['opus55'], labels: [HOME] },
       { id: CHILD, title: '示例：手机 App 第一版', parentThreadId: MAIN, lastActiveAt: now - 2 * MIN, createdAt: now - 50 * MIN, participants: ['opus55'] },
       { id: TEAM_A, title: '「攻坚」示例推理优化｜A 队', lastActiveAt: now - 4 * MIN, createdAt: now - 90 * MIN, participants: ['codex61-sol'] },
       { id: TEAM_B, title: '「攻坚」示例推理优化｜B 队', lastActiveAt: now - 5 * MIN, createdAt: now - 80 * MIN, participants: ['codex61-sol'] },
-      { id: PLAIN, title: '这条不是「指挥」线', lastActiveAt: now - 6 * MIN, createdAt: now - 70 * MIN, participants: ['opus55'] },
+      { id: PLAIN, title: '「指挥」示例没有标签的线', lastActiveAt: now - 6 * MIN, createdAt: now - 70 * MIN, participants: ['opus55'], labels: [WORK] },
       { id: QUIET, title: '示例：没人说话的线', lastActiveAt: now - 40 * DAY, createdAt: now - 50 * DAY, participants: ['opus55'] },
       { id: 'thread_demo_system', title: 'system', lastActiveAt: now, systemKind: 'x' },
     ],

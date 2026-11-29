@@ -153,7 +153,7 @@ export class UpstreamClient {
   }
 
   /** JSON request; non-2xx becomes UpstreamError. One automatic re-session on 401. */
-  async json<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  async json<T>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<T> {
     const res = await this.#call(method, path, body, true);
     if (res.status < 200 || res.status >= 300) throw new UpstreamError(res.status, res.body, `${method} ${path.split('?')[0]} → ${res.status}`);
     return res.body as T;
