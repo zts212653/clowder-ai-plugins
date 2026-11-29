@@ -84,6 +84,33 @@ test('delta goes only to devices that have that conversation open, live and on r
   h.close();
 });
 
+class StalledResponse extends FakeResponse {
+  destroyed = false;
+  get writableLength() {
+    return Buffer.byteLength(this.text);
+  }
+  destroy() {
+    this.destroyed = true;
+    this.emit('close');
+  }
+}
+
+test('a stalled stream is dropped past its unsent-bytes limit and the phone resumes where it stopped', () => {
+  const h = new SseHub({ startId: 100, pingMs: 60_000, maxPendingBytes: 200, focusOf: () => null });
+  const stalled = new StalledResponse();
+  h.attach(stalled as never, 'dev_a', undefined);
+  const first = h.publish('status', { n: 1 });
+  assert.equal(h.clientCount, 1);
+  for (let n = 2; n <= 6; n += 1) h.publish('status', { n, pad: 'x'.repeat(40) });
+  assert.equal(stalled.destroyed, true);
+  assert.equal(h.clientCount, 0);
+  const again = new FakeResponse();
+  h.attach(again as never, 'dev_a', String(first));
+  const resumed = parseSse(again.text).filter((e) => e.event === 'status');
+  assert.deepEqual(resumed.map((e) => e.data.n), [2, 3, 4, 5, 6]);
+  h.close();
+});
+
 test('pairing codes work once and expire after five minutes; only key hashes are stored', async () => {
   let now = 1_000_000;
   const storage = memoryStorage();
