@@ -4,7 +4,9 @@
 
 Review existing Studio share links and, after a separate browser authorization, prepare a subscription generation task in a plugin-created workspace. This standalone package owns the business adapter. Clowder owns installation, package integrity and process supervision.
 
-This is a **0.2.0 development candidate**. Candidate source and passing tests do not mean this package is loaded, published, or connected to a logged-in subscription. No supplier generation/export or quadruped animation journey has yet been completed with this candidate.
+This is a **0.2.1 development candidate**. Candidate source and passing tests do not mean this package is loaded, published, or connected to a logged-in subscription. No supplier generation/export or quadruped animation journey has yet been completed with this candidate.
+
+The package declares minimum plugin protocol `0.1.0`, separately from SDK or Contract npm versions. The actual running Host still verifies the archive before installation; no Host compatibility range or permission check is bypassed.
 
 Install a reviewed immutable package through Settings → Plugins. Registry installation requires a real published version and catalog integrity. An existing installed identity must follow the Host's supported update policy: this package does not bypass it, mutate inventory, overwrite installed code or uninstall an instance automatically.
 
