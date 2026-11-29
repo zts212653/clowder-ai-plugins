@@ -133,7 +133,7 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
     public var lastHumanAt: EpochMs?
     /// Present on children and full-list items when the gateway knows the parent.
     public var parentId: String?
-    /// `lead` for lead conversations (title tagged 「指挥」), `plain` for all others.
+    /// `lead` exactly when the conversation carries the home label (it is on home), `plain` otherwise.
     public var presentation: Presentation
 
     public init(id: String, title: String, pinned: Bool = false, cat: CatRef?, status: ConversationStatus,
@@ -574,6 +574,21 @@ public struct FocusRequest: Codable, Hashable, Sendable {
         // `null` must be sent explicitly when no conversation is open.
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(conversationId, forKey: .conversationId)
+    }
+}
+
+/// `PUT /v1/conversations/:id/home`: put the conversation on home or take it off.
+public struct SetHomeRequest: Codable, Hashable, Sendable {
+    public var onHome: Bool
+}
+
+public struct SetHomeResponse: Codable, Hashable, Sendable {
+    public var conversationId: String
+    public var onHome: Bool
+
+    public init(conversationId: String, onHome: Bool) {
+        self.conversationId = conversationId
+        self.onHome = onHome
     }
 }
 

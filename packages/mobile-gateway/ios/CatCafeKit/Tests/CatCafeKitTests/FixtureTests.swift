@@ -59,7 +59,7 @@ final class FixtureTests: XCTestCase {
 
         // Home is the lead conversations, in the gateway's order (the app does not re-sort).
         XCTAssertEqual(home.lines.map(\.id), ["thread_demo_main", "thread_demo_lead_inference", "thread_demo_learning"])
-        XCTAssertEqual(home.lines[2].title, "「学习」示例模型优化", "「学习」 is a lead tag too")
+        XCTAssertEqual(home.lines[2].title, "「学习」示例模型优化", "titles are only names; the home label puts it here")
         XCTAssertTrue(home.lines.allSatisfy { $0.presentation == .lead })
         XCTAssertEqual(home.lines[0].title, "「总」「指挥」家里的大事")
         XCTAssertEqual(home.lines[0].cat?.nameWithModel, "宪宪 · Opus 5.5")

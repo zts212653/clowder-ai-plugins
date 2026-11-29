@@ -53,7 +53,12 @@ public final class GatewayClient: @unchecked Sendable {
         case notStopped(code: String)
     }
 
-    public init(endpoint: GatewayEndpoint, deviceKey: String?) {
+    public convenience init(endpoint: GatewayEndpoint, deviceKey: String?) {
+        self.init(endpoint: endpoint, deviceKey: deviceKey, protocolClasses: nil)
+    }
+
+    /// `protocolClasses` lets tests answer the REST calls without a network.
+    init(endpoint: GatewayEndpoint, deviceKey: String?, protocolClasses: [AnyClass]?) {
         self.endpoint = endpoint
         self.deviceKey = deviceKey
         trust = PinnedTrustDelegate(expectedFingerprint: endpoint.fingerprint)
@@ -63,6 +68,7 @@ public final class GatewayClient: @unchecked Sendable {
         config.waitsForConnectivity = false
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.httpAdditionalHeaders = ["Accept": "application/json"]
+        if let protocolClasses { config.protocolClasses = protocolClasses }
         session = URLSession(configuration: config, delegate: trust, delegateQueue: nil)
 
         let streamConfig = URLSessionConfiguration.ephemeral
@@ -119,6 +125,14 @@ public final class GatewayClient: @unchecked Sendable {
         } catch GatewayError.http(409, let code, _) {
             return .notStopped(code: code ?? "execution_not_active")
         }
+    }
+
+    /// Puts a conversation on home (`onHome: true`) or takes it off. A `home` event follows.
+    @discardableResult
+    public func setHome(_ conversationId: String, onHome: Bool) async throws -> SetHomeResponse {
+        let body = try encoder.encode(SetHomeRequest(onHome: onHome))
+        let (data, _) = try await perform("PUT", path: ["v1", "conversations", conversationId, "home"], body: body)
+        return try decode(SetHomeResponse.self, data)
     }
 
     public func children(_ id: String) async throws -> ConversationList {
