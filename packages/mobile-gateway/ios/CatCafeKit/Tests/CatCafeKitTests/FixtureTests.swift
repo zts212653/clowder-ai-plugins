@@ -57,31 +57,33 @@ final class FixtureTests: XCTestCase {
         let home = try decoder.decode(HomeResponse.self, from: Fixtures.data("home.json"))
         XCTAssertEqual(home.v, 1)
 
-        let desk = try XCTUnwrap(home.frontDesk)
-        XCTAssertEqual(desk.conversationId, "thread_demo_front_desk")
-        XCTAssertEqual(desk.displayName, "猫猫球")
-        XCTAssertEqual(desk.dutyCat?.id, "codex61-sol")
-        XCTAssertEqual(home.composeTarget?.conversationId, desk.conversationId)
-        XCTAssertEqual(home.composeTarget?.label, "跟猫猫球说")
+        // Home is the lead conversations, in the gateway's order (the app does not re-sort).
+        XCTAssertEqual(home.lines.map(\.id), ["thread_demo_main", "thread_demo_lead_inference", "thread_demo_learning"])
+        XCTAssertEqual(home.lines[2].title, "「学习」示例模型优化", "「学习」 is a lead tag too")
+        XCTAssertTrue(home.lines.allSatisfy { $0.presentation == .lead })
+        XCTAssertEqual(home.lines[0].title, "「总」「指挥」家里的大事")
+        XCTAssertEqual(home.lines[0].cat?.nameWithModel, "宪宪 · Opus 5.5")
+        XCTAssertEqual(home.lines[0].running, 6)
+        XCTAssertTrue(home.lines[1].pinned)
+        XCTAssertEqual(home.lines[1].status.stoppableRun?.executionId, "exec_demo_3")
+        XCTAssertEqual(home.lines[1].unread, 1)
+        XCTAssertEqual(home.olderLines.map(\.id), ["thread_demo_lead_old"])
+        XCTAssertEqual(home.olderLines[0].presentation, .lead)
+        XCTAssertEqual(home.olderLines[0].status.kind, .idle)
+        XCTAssertEqual(home.composeTarget, ComposeTarget(conversationId: "thread_demo_main", label: "跟「总」说"))
 
+        // The corner list.
         XCTAssertEqual(home.needsYou.map(\.kind), ["mention", "decision"])
         XCTAssertNil(home.needsYou[0].choices)
         XCTAssertEqual(home.needsYou[1].choices?.map(\.label), ["收", "先不收"])
         XCTAssertEqual(home.needsYou[1].messageId, "msg_demo_0107")
-
         XCTAssertLessThanOrEqual(home.talking.count, 5)
         guard case .conversation(let first) = home.talking.first else { return XCTFail("first slot should be a conversation") }
         XCTAssertEqual(first.id, "thread_demo_main")
-        XCTAssertEqual(first.cat?.nameWithModel, "宪宪 · Opus 5.5")
-        XCTAssertEqual(first.status.kind, .replied)
-        XCTAssertNil(first.status.stoppableRun)
-
         guard case .group(let group) = home.talking[1] else { return XCTFail("second slot should be a group") }
         XCTAssertEqual(group.id, "group:demo_inference")
         XCTAssertEqual(group.conversationCount, 4)
-        XCTAssertEqual(group.latest.status.stoppableRun?.executionId, "exec_demo_1")
         XCTAssertEqual(group.latest.status.stoppableRun?.invocationId, "inv_demo_1")
-
         XCTAssertEqual(home.working.map(\.parentId), ["thread_demo_main", "group:demo_inference"])
         XCTAssertFalse(home.talking.contains { if case .unknown = $0 { true } else { false } })
     }
@@ -93,11 +95,14 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(detail, try decoder.decode(ConversationDetail.self, from: JSONEncoder().encode(detail)))
     }
 
-    func testStatusEventUpdatesConversationAndGroupSlots() throws {
+    func testStatusEventUpdatesLinesAndSlots() throws {
         var home = try decoder.decode(HomeResponse.self, from: Fixtures.data("home.json"))
         let thinking = ConversationStatus(kind: .thinking, text: "在想…", at: 1, executionId: "e", invocationId: "i")
         home.apply(status: thinking, to: "thread_demo_main")
         home.apply(status: thinking, to: "thread_demo_team_a")
+        home.apply(status: thinking, to: "thread_demo_lead_old")
+        XCTAssertEqual(home.lines[0].status, thinking)
+        XCTAssertEqual(home.olderLines[0].status, thinking)
         guard case .conversation(let first) = home.talking[0], case .group(let group) = home.talking[1] else {
             return XCTFail("unexpected slot order")
         }
@@ -105,16 +110,21 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(group.latest.status, thinking)
     }
 
-    func testFrontDeskConversationDecodesWithCardsAndQuote() throws {
+    func testLeadConversationDecodesWithEarlierPartsCardsAndQuote() throws {
         let detail = try decoder.decode(ConversationDetail.self, from: Fixtures.data("conversation.json"))
-        XCTAssertEqual(detail.conversation.id, "thread_demo_front_desk")
-        XCTAssertTrue(detail.conversation.pinned)
-        XCTAssertEqual(detail.children, ChildrenSummary(total: 0, running: 0))
+        XCTAssertEqual(detail.conversation.id, "thread_demo_main")
+        XCTAssertEqual(detail.conversation.presentation, .lead)
+        XCTAssertEqual(detail.children, ChildrenSummary(total: 71, running: 6))
         XCTAssertTrue(detail.hasMore)
         XCTAssertEqual(detail.messages.map(\.author.kind), [.cat, .user, .cat])
         XCTAssertLessThan(detail.messages[0].at, detail.messages[2].at, "newest last")
         XCTAssertEqual(detail.messages[1].clientId, "6F1C2B9E-2D4A-4C1B-9E0A-1B2C3D4E5F60")
+        XCTAssertEqual(detail.messages[1].earlier, [], "owner messages have no earlier parts")
         XCTAssertEqual(detail.messages[2].quote?.sourceMessageId, "msg_demo_0202")
+
+        XCTAssertEqual(detail.messages[0].earlier.map(\.text), ["我先读一下这几条线的现状页。", "读完了，手机线和推理优化线都有新进展。"])
+        XCTAssertEqual(detail.messages[0].text, "你不在的这 3 小时，家里有三件事：")
+        XCTAssertEqual(detail.messages[2].earlier.count, 1)
 
         guard case .card(let away) = detail.messages[0].blocks.first else { return XCTFail("first message carries a card") }
         XCTAssertEqual(away.title, "你不在时")
@@ -122,8 +132,6 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(away.fields?.first, MessageBlock.Field(label: "等你", value: "1 件"))
         XCTAssertEqual(away.links?.first.flatMap(InAppLink.init), .conversation(id: "thread_demo_launch_check", messageId: "msg_demo_0042"))
         XCTAssertNil(away.actions)
-
-        // The card body's Markdown links are in-app links.
         let bodyLinks = (away.body ?? "").matches(of: /\]\(([^)]+)\)/).compactMap { URL(string: String($0.output.1)) }.compactMap(InAppLink.init)
         XCTAssertEqual(bodyLinks, [.conversation(id: "thread_demo_main", messageId: "msg_demo_0150"), .group(id: "group:demo_inference")])
 
@@ -139,6 +147,7 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(group.conversations.map(\.id), ["thread_demo_team_a", "thread_demo_team_b"])
         XCTAssertEqual(group.conversations[0].status.kind, .working)
         XCTAssertEqual(group.conversations[1].cat?.nameWithModel, "小星星 · GPT-6.2 Astra")
+        XCTAssertTrue(group.conversations.allSatisfy { $0.presentation == .plain })
     }
 
     func testPairResponseDecodes() throws {
@@ -156,7 +165,8 @@ final class FixtureTests: XCTestCase {
                     {"id":"t1","title":"x","cat":null,"status":{"kind":"napping","text":"睡觉"}}]}
         """
         let decoded = try decoder.decode(HomeResponse.self, from: Data(home.utf8))
-        XCTAssertNil(decoded.frontDesk)
+        XCTAssertEqual(decoded.lines, [], "a home without lines decodes with none")
+        XCTAssertEqual(decoded.olderLines, [])
         XCTAssertNil(decoded.composeTarget)
         XCTAssertNil(decoded.working[0].cat)
         XCTAssertEqual(decoded.talking.first, .unknown(kind: "board", id: "b1"))
@@ -164,6 +174,9 @@ final class FixtureTests: XCTestCase {
         XCTAssertNil(c.cat)
         XCTAssertEqual(c.status.kind, .unknown("napping"))
         XCTAssertEqual(c.running, 0)
+        XCTAssertEqual(c.presentation, .plain, "missing or unknown presentation is plain")
+        let odd = try decoder.decode(Conversation.self, from: Data(#"{"id":"x","title":"x","cat":null,"status":{"kind":"idle","text":""},"presentation":"cinema"}"#.utf8))
+        XCTAssertEqual(odd.presentation, .plain)
 
         let message = """
         {"id":"m","conversationId":"c","author":{"kind":"cat","catId":"x","name":"x"},"text":"hi","at":1,
@@ -171,6 +184,7 @@ final class FixtureTests: XCTestCase {
         """
         let m = try decoder.decode(Message.self, from: Data(message.utf8))
         XCTAssertNil(m.quote)
+        XCTAssertEqual(m.earlier, [])
         XCTAssertEqual(m.blocks.count, 3)
         XCTAssertEqual(m.blocks[0], .unsupported(title: "一张表"))
         XCTAssertEqual(m.blocks[1], .unsupported(title: nil))

@@ -24,6 +24,8 @@ struct CatAvatarOrBlank: View {
 /// title up to two lines, "猫名 · status.text", and small count badges.
 struct ConversationRowView: View {
     let conversation: Conversation
+    /// Adds the model to the cat's name (home does this when two cats share a name).
+    var showModel = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 11) {
@@ -48,7 +50,7 @@ struct ConversationRowView: View {
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                StatusLine(cat: conversation.cat, status: conversation.status)
+                StatusLine(cat: conversation.cat, status: conversation.status, showModel: showModel)
             }
             Spacer(minLength: 4)
             Badges(running: conversation.running, needsYou: conversation.needsYou, unread: conversation.unread)
@@ -63,9 +65,13 @@ struct ConversationRowView: View {
 struct StatusLine: View {
     let cat: CatRef?
     let status: ConversationStatus
+    var showModel = false
 
     var body: some View {
-        let name = cat.map { Text($0.name).foregroundColor(Palette.body).fontWeight(.medium) + Text(" · ").foregroundColor(Palette.muted) } ?? Text("")
+        let name = cat.map {
+            Text(showModel ? $0.nameWithModel : $0.name).foregroundColor(Palette.body).fontWeight(.medium)
+                + Text(" · ").foregroundColor(Palette.muted)
+        } ?? Text("")
         (name + Text(status.text).foregroundColor(Palette.statusColor(status.kind)))
             .font(Fonts.rowSub)
             .lineLimit(1)

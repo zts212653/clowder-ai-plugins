@@ -197,6 +197,7 @@ final class AppModel {
     /// What home already knows about a conversation (for the header before the fetch returns).
     func knownConversation(_ id: String) -> Conversation? {
         guard let home else { return nil }
+        if let line = (home.lines + home.olderLines).first(where: { $0.id == id }) { return line }
         for slot in home.talking {
             switch slot {
             case .conversation(let c) where c.id == id: return c
@@ -246,17 +247,13 @@ final class AppModel {
         }
     }
 
-    /// The composer on the front desk sends to `composeTarget` (normally the front desk itself).
-    /// Returns the conversation that got the message.
-    @discardableResult
-    func sendFromFrontDesk(_ text: String, frontDeskId: String) -> String {
-        let target = home?.composeTarget?.conversationId ?? frontDeskId
-        store(for: target).send(text)
-        if target != frontDeskId {
-            if let known = knownConversation(target) { seed(known) }
-            path.append(.conversation(id: target, focusMessageId: nil))
-        }
-        return target
+    /// The home composer sends to `composeTarget` (the lead conversation the owner spoke in
+    /// last), then shows that conversation with the message on its way.
+    func sendFromHome(_ text: String) {
+        guard let target = home?.composeTarget else { return }
+        if let known = knownConversation(target.conversationId) { seed(known) }
+        store(for: target.conversationId).send(text)
+        path.append(.conversation(id: target.conversationId, focusMessageId: nil))
     }
 
     // MARK: Events

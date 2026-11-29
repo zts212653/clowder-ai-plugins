@@ -1,20 +1,15 @@
 import CatCafeKit
 import SwiftUI
 
-/// The front desk (where the app opens) or any other conversation.
-enum ConversationMode: Equatable {
-    case frontDesk(FrontDesk)
-    case regular
-}
-
+/// One conversation. Its presentation comes from `conversation.presentation`: a lead
+/// conversation folds each reply's earlier parts, and "看原线程" shows it plainly instead.
 struct ConversationView: View {
     @Environment(AppModel.self) private var app
     let conversationId: String
     let focusMessageId: String?
-    var mode: ConversationMode = .regular
 
     var body: some View {
-        ConversationScreen(store: app.store(for: conversationId), focusMessageId: focusMessageId, mode: mode)
+        ConversationScreen(store: app.store(for: conversationId), focusMessageId: focusMessageId)
     }
 }
 
@@ -22,10 +17,10 @@ private struct ConversationScreen: View {
     @Environment(AppModel.self) private var app
     @Bindable var store: ConversationStore
     let focusMessageId: String?
-    let mode: ConversationMode
 
     @State private var showChildren = false
-    @State private var showAll = false
+    /// "看原线程": a lead conversation shown in the plain presentation on this screen.
+    @State private var showOriginal = false
     @State private var afterSheet: Route?
     @State private var atBottom = true
     @State private var pagingReady = false
@@ -34,15 +29,15 @@ private struct ConversationScreen: View {
     @State private var highlightId: String?
     @FocusState private var composerFocused: Bool
 
-    private var isFrontDesk: Bool {
-        if case .frontDesk = mode { return true }
-        return false
-    }
+    private var isLead: Bool { store.conversation?.presentation == .lead }
+
+    /// What this screen shows now.
+    private var presentation: Presentation { isLead && !showOriginal ? .lead : .plain }
 
     var body: some View {
         VStack(spacing: 0) {
             OfflineBar()
-            if !isFrontDesk { titleStrip }
+            titleStrip
             childrenRow
             messages
         }
@@ -56,11 +51,7 @@ private struct ConversationScreen: View {
             ) {
                 let text = store.draft
                 store.draft = ""
-                if isFrontDesk {
-                    app.sendFromFrontDesk(text, frontDeskId: store.id)
-                } else {
-                    store.send(text)
-                }
+                store.send(text)
             }
             .background(ComposerBackdrop())
         }
@@ -72,9 +63,6 @@ private struct ConversationScreen: View {
             ToolbarItem(placement: .principal) { header }
             if let status = store.conversation?.status, status.stoppableRun != nil {
                 ToolbarItem(placement: .topBarTrailing) { stopButton }
-            }
-            if isFrontDesk {
-                ToolbarItem(placement: .topBarTrailing) { allButton }
             }
         }
         .toast($store.toast)
@@ -94,12 +82,6 @@ private struct ConversationScreen: View {
                 showChildren = false
             }
         }
-        .sheet(isPresented: $showAll, onDismiss: pushAfterSheet) {
-            AllSheet { route in
-                afterSheet = route
-                showAll = false
-            }
-        }
         .onAppear { app.didOpen(store.id) }
         .onDisappear { app.didClose(store.id) }
         .animation(.easeOut(duration: 0.2), value: app.connection)
@@ -112,7 +94,6 @@ private struct ConversationScreen: View {
     }
 
     private var composerPlaceholder: String {
-        if isFrontDesk, let label = app.home?.composeTarget?.label { return label }
         if let name = store.conversation?.cat?.name { return "跟\(name)说话…" }
         return "说点什么…"
     }
@@ -121,26 +102,15 @@ private struct ConversationScreen: View {
 
     private var header: some View {
         let conversation = store.conversation
-        let deskCat: CatRef? = {
-            if case .frontDesk(let desk) = mode { return app.home?.frontDesk?.dutyCat ?? desk.dutyCat ?? conversation?.cat }
-            return conversation?.cat
-        }()
         return HStack(spacing: 9) {
-            if let cat = deskCat {
+            if let cat = conversation?.cat {
                 AvatarView(cat: cat, size: 30, spinning: conversation?.status.kind.isActive ?? false)
             }
             VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 5) {
-                    Text(headerTitle)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Palette.ink)
-                    if isFrontDesk, let cat = deskCat {
-                        Text("\(cat.name)值班")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(Palette.muted)
-                    }
-                }
-                .lineLimit(1)
+                Text(headerTitle)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
                 if let status = conversation?.status, !status.text.isEmpty {
                     HStack(spacing: 5) {
                         StatusDot(kind: status.kind)
@@ -157,8 +127,7 @@ private struct ConversationScreen: View {
     }
 
     private var headerTitle: String {
-        if case .frontDesk(let desk) = mode { return app.home?.frontDesk?.displayName ?? desk.displayName }
-        return store.conversation?.cat?.nameWithModel ?? store.conversation?.title ?? "对话"
+        store.conversation?.cat?.nameWithModel ?? store.conversation?.title ?? "对话"
     }
 
     private var stopButton: some View {
@@ -181,44 +150,49 @@ private struct ConversationScreen: View {
         .accessibilityIdentifier("stopButton")
     }
 
-    /// The corner button to the secondary list; shows how many things wait for the owner.
-    private var allButton: some View {
-        Button { showAll = true } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "list.bullet")
-                    .font(.system(size: 15, weight: .semibold))
-                if let waiting = app.home?.needsYou.count, waiting > 0 {
-                    Text("\(waiting)")
-                        .font(.system(size: 12, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(Palette.canvas)
-                        .padding(.horizontal, 6)
-                        .frame(minWidth: 18, minHeight: 18)
-                        .background(Palette.warning, in: Capsule())
-                }
-            }
-            .foregroundStyle(Palette.body)
-            .padding(.horizontal, 2)
-        }
-        .accessibilityLabel(app.home.map { $0.needsYou.isEmpty ? "全部" : "全部，\($0.needsYou.count) 件等你" } ?? "全部")
-        .accessibilityIdentifier("allButton")
-    }
-
     // MARK: Strips
 
-    /// Which conversation this is, for screens opened from a link or the list.
+    /// Which conversation this is, and on a lead conversation the "看原线程" switch.
     @ViewBuilder private var titleStrip: some View {
         if let title = store.conversation?.title, !title.isEmpty {
-            Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Palette.body)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 7)
-                .background(Palette.surface2)
-                .overlay(alignment: .bottom) { Rectangle().fill(Palette.hairline).frame(height: 1) }
+            HStack(spacing: 10) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.body)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if isLead { originalToggle }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, isLead ? 5 : 7)
+            .background(Palette.surface2)
+            .overlay(alignment: .bottom) { Rectangle().fill(Palette.hairline).frame(height: 1) }
         }
+    }
+
+    /// Switches this screen between the lead presentation and the original thread.
+    private var originalToggle: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.2)) { showOriginal.toggle() }
+        } label: {
+            HStack(spacing: 4) {
+                if showOriginal {
+                    Image(systemName: "checkmark").font(.system(size: 10.5, weight: .bold))
+                }
+                Text("看原线程")
+            }
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(showOriginal ? Palette.primaryActive : Palette.body)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(showOriginal ? Palette.primarySoft : Palette.canvas, in: Capsule())
+            .overlay(Capsule().strokeBorder(showOriginal ? Palette.primary.opacity(0.35) : Palette.hairlineStrong))
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(showOriginal ? .isSelected : [])
+        .accessibilityHint(showOriginal ? "回到只看结论" : "每条回复的全部过程")
+        .accessibilityIdentifier("originalToggle")
     }
 
     @ViewBuilder private var childrenRow: some View {
@@ -415,16 +389,10 @@ private struct ConversationScreen: View {
         case .user:
             OwnerBubble(text: message.text, quote: message.quote, meta: ownerMeta(message), highlighted: highlighted)
         case .cat:
-            let cat = Self.catRef(message.author)
-            if isFrontDesk {
-                // On the front desk every cat message shows its own writer (duty can change);
-                // consecutive messages from the same cat show the face once.
-                CatMessageView(message: message, author: Self.sameCat(previous, as: message.author.catId) ? nil : cat,
-                               highlighted: highlighted, onLink: app.open)
-            } else if let cat, let lead = store.leadCatId, cat.id != lead {
-                OtherCatFold(message: message, cat: cat, highlighted: highlighted, onLink: app.open)
+            if let cat = Self.catRef(message.author), let lead = store.leadCatId, cat.id != lead {
+                OtherCatFold(message: message, cat: cat, presentation: presentation, highlighted: highlighted, onLink: app.open)
             } else {
-                CatMessageView(message: message, author: nil, highlighted: highlighted, onLink: app.open)
+                CatMessageView(message: message, presentation: presentation, highlighted: highlighted, onLink: app.open)
             }
         case .other, .unknown:
             SystemNotice(text: message.text)
@@ -433,9 +401,7 @@ private struct ConversationScreen: View {
 
     private func streamAuthor(_ stream: LiveStream, previous: ConversationRow?) -> CatRef? {
         guard let catId = stream.catId else { return nil }
-        let isLead = catId == store.leadCatId
-        if !isFrontDesk, isLead { return nil }
-        if Self.sameCat(previous, as: catId) { return nil }
+        if catId == store.leadCatId || Self.sameCat(previous, as: catId) { return nil }
         let known = store.messages.last(where: { $0.author.catId == catId }).flatMap { Self.catRef($0.author) }
         return known ?? CatRef(id: catId, name: store.conversation?.cat?.id == catId ? store.conversation?.cat?.name ?? catId : catId,
                                avatarUrl: "/v1/avatars/\(catId)")

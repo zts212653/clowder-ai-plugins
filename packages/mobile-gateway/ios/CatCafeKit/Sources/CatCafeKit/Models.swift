@@ -109,6 +109,16 @@ public struct ConversationStatus: Codable, Hashable, Sendable {
 
 // MARK: - Conversation
 
+/// How a conversation is shown: lead conversations fold each reply's earlier parts.
+public enum Presentation: String, Codable, Hashable, Sendable {
+    case lead, plain
+
+    public init(from decoder: Decoder) throws {
+        // Anything this build does not know is shown plainly.
+        self = Presentation(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .plain
+    }
+}
+
 public struct Conversation: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var title: String
@@ -123,9 +133,12 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
     public var lastHumanAt: EpochMs?
     /// Present on children and full-list items when the gateway knows the parent.
     public var parentId: String?
+    /// `lead` for lead conversations (title tagged 「指挥」), `plain` for all others.
+    public var presentation: Presentation
 
     public init(id: String, title: String, pinned: Bool = false, cat: CatRef?, status: ConversationStatus,
-                running: Int = 0, needsYou: Int = 0, unread: Int = 0, lastHumanAt: EpochMs? = nil, parentId: String? = nil) {
+                running: Int = 0, needsYou: Int = 0, unread: Int = 0, lastHumanAt: EpochMs? = nil, parentId: String? = nil,
+                presentation: Presentation = .plain) {
         self.id = id
         self.title = title
         self.pinned = pinned
@@ -136,10 +149,11 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
         self.unread = unread
         self.lastHumanAt = lastHumanAt
         self.parentId = parentId
+        self.presentation = presentation
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, pinned, cat, status, running, needsYou, unread, lastHumanAt, parentId
+        case id, title, pinned, cat, status, running, needsYou, unread, lastHumanAt, parentId, presentation
     }
 
     public init(from decoder: Decoder) throws {
@@ -154,6 +168,7 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
         unread = try c.decodeIfPresent(Int.self, forKey: .unread) ?? 0
         lastHumanAt = try c.decodeIfPresent(EpochMs.self, forKey: .lastHumanAt)
         parentId = try c.decodeIfPresent(String.self, forKey: .parentId)
+        presentation = try c.decodeIfPresent(Presentation.self, forKey: .presentation) ?? .plain
     }
 }
 
@@ -266,25 +281,42 @@ public enum TalkingSlot: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// The household's concierge conversation the app opens into (猫猫球 by default).
-public struct FrontDesk: Codable, Hashable, Sendable {
-    public var conversationId: String
-    public var displayName: String
-    /// The cat on duty now; it can change, so messages show their own author's face.
-    public var dutyCat: CatRef?
-}
-
 public struct HomeResponse: Codable, Hashable, Sendable {
     public var v: Int
     public var serverTime: EpochMs
-    public var frontDesk: FrontDesk?
+    /// The lead conversations, owner-last-message first (pinned first among equals). The home screen.
+    public var lines: [Conversation]
+    /// Lead conversations that went quiet, same shape and order; home folds them into one row.
+    public var olderLines: [Conversation]
+    /// Where the home composer sends: the lead conversation the owner spoke in last, or nil.
+    public var composeTarget: ComposeTarget?
+    // For the corner list.
     public var needsYou: [NeedsYouItem]
     public var talking: [TalkingSlot]
     public var working: [WorkingItem]
-    public var composeTarget: ComposeTarget?
+
+    enum CodingKeys: String, CodingKey { case v, serverTime, lines, olderLines, composeTarget, needsYou, talking, working }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        v = try c.decode(Int.self, forKey: .v)
+        serverTime = try c.decode(EpochMs.self, forKey: .serverTime)
+        lines = try c.decodeIfPresent([Conversation].self, forKey: .lines) ?? []
+        olderLines = try c.decodeIfPresent([Conversation].self, forKey: .olderLines) ?? []
+        composeTarget = try c.decodeIfPresent(ComposeTarget.self, forKey: .composeTarget)
+        needsYou = try c.decodeIfPresent([NeedsYouItem].self, forKey: .needsYou) ?? []
+        talking = try c.decodeIfPresent([TalkingSlot].self, forKey: .talking) ?? []
+        working = try c.decodeIfPresent([WorkingItem].self, forKey: .working) ?? []
+    }
 
     /// Applies a `status` event to every place this conversation shows on home.
     public mutating func apply(status: ConversationStatus, to conversationId: String) {
+        for index in lines.indices where lines[index].id == conversationId {
+            lines[index].status = status
+        }
+        for index in olderLines.indices where olderLines[index].id == conversationId {
+            olderLines[index].status = status
+        }
         for index in talking.indices {
             switch talking[index] {
             case .conversation(var c) where c.id == conversationId:
@@ -420,6 +452,13 @@ public enum MessageBlock: Codable, Hashable, Sendable {
     }
 }
 
+/// One earlier part of a cat reply (split as the web's "收进执行记录" setting splits it).
+public struct EarlierPart: Codable, Hashable, Sendable {
+    public var text: String
+
+    public init(text: String) { self.text = text }
+}
+
 public struct Message: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var clientId: String?
@@ -430,9 +469,11 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
     public var at: EpochMs
     public var quote: Quote?
     public var blocks: [MessageBlock]
+    /// Cat replies only: the reply's earlier parts; `text` is the final part.
+    public var earlier: [EarlierPart]
 
     public init(id: String, clientId: String? = nil, conversationId: String, author: Author, text: String,
-                at: EpochMs, quote: Quote? = nil, blocks: [MessageBlock] = []) {
+                at: EpochMs, quote: Quote? = nil, blocks: [MessageBlock] = [], earlier: [EarlierPart] = []) {
         self.id = id
         self.clientId = clientId
         self.conversationId = conversationId
@@ -441,9 +482,10 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
         self.at = at
         self.quote = quote
         self.blocks = blocks
+        self.earlier = earlier
     }
 
-    enum CodingKeys: String, CodingKey { case id, clientId, conversationId, author, text, at, quote, blocks }
+    enum CodingKeys: String, CodingKey { case id, clientId, conversationId, author, text, at, quote, blocks, earlier }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -455,6 +497,7 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
         at = try c.decode(EpochMs.self, forKey: .at)
         quote = try c.decodeIfPresent(Quote.self, forKey: .quote)
         blocks = try c.decodeIfPresent([MessageBlock].self, forKey: .blocks) ?? []
+        earlier = try c.decodeIfPresent([EarlierPart].self, forKey: .earlier) ?? []
     }
 }
 

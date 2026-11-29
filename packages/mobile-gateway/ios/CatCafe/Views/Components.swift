@@ -116,7 +116,7 @@ struct CountBadge: View {
     private var label: String {
         switch style {
         case .running: "\(count) 在跑"
-        case .needsYou: "\(count) 等你"
+        case .needsYou: "等你 \(count) 件"
         case .unread: "\(count) 未读"
         }
     }

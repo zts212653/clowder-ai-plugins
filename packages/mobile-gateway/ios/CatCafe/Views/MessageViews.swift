@@ -267,10 +267,12 @@ struct AuthorLine: View {
     }
 }
 
-/// A cat's message: Markdown text, an optional quote, and its cards.
+/// A cat's message: an optional quote, its Markdown text and cards, and its earlier parts
+/// shown per the presentation (folded on a lead conversation, in full on a plain one).
 struct CatMessageView: View {
     let message: Message
     var author: CatRef?
+    var presentation: Presentation = .plain
     var highlighted = false
     var onLink: (InAppLink) -> Void
 
@@ -278,10 +280,7 @@ struct CatMessageView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let author { AuthorLine(cat: author, at: message.at) }
             if let quote = message.quote { QuoteBlock(text: quote.text) }
-            if !message.text.isEmpty { MarkdownView(text: message.text) }
-            ForEach(Array(message.blocks.enumerated()), id: \.offset) { _, block in
-                BlockView(block: block, onLink: onLink)
-            }
+            MessageContent(message: message, presentation: presentation, onLink: onLink)
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 10)
@@ -299,11 +298,73 @@ struct CatMessageView: View {
     }
 }
 
+/// The body of a cat reply. Lead: 「前面还有 N 段话 ›」 above the final part, expanding inline.
+/// Plain: the earlier parts, then the final part, as consecutive messages.
+struct MessageContent: View {
+    let message: Message
+    let presentation: Presentation
+    var fontSize: CGFloat = 16
+    var onLink: (InAppLink) -> Void
+    @State private var earlierOpen = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !message.earlier.isEmpty {
+                switch presentation {
+                case .lead:
+                    earlierToggle
+                    if earlierOpen {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(Array(message.earlier.enumerated()), id: \.offset) { _, part in
+                                MarkdownView(text: part.text, fontSize: fontSize - 1)
+                            }
+                        }
+                        .padding(.leading, 12)
+                        .overlay(alignment: .leading) { Rectangle().fill(Palette.hairlineStrong).frame(width: 2) }
+                        .transition(.opacity)
+                    }
+                case .plain:
+                    ForEach(Array(message.earlier.enumerated()), id: \.offset) { _, part in
+                        MarkdownView(text: part.text, fontSize: fontSize)
+                            .padding(.bottom, 6)
+                    }
+                }
+            }
+            if !message.text.isEmpty { MarkdownView(text: message.text, fontSize: fontSize) }
+            ForEach(Array(message.blocks.enumerated()), id: \.offset) { _, block in
+                BlockView(block: block, onLink: onLink)
+            }
+        }
+    }
+
+    private var earlierToggle: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.18)) { earlierOpen.toggle() }
+        } label: {
+            HStack(spacing: 4) {
+                Text(earlierOpen ? "收起前面 \(message.earlier.count) 段话" : "前面还有 \(message.earlier.count) 段话")
+                Image(systemName: earlierOpen ? "chevron.up" : "chevron.right")
+                    .font(.system(size: 10.5, weight: .semibold))
+            }
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(Palette.muted)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(Palette.surface2, in: Capsule())
+            .overlay(Capsule().strokeBorder(Palette.hairline))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("earlier-\(message.id)")
+    }
+}
+
 /// Another cat speaking in a conversation it does not lead: one line (avatar, name,
 /// first sentence); tap to read it all.
 struct OtherCatFold: View {
     let message: Message
     let cat: CatRef
+    var presentation: Presentation = .plain
     var highlighted = false
     var onLink: (InAppLink) -> Void
     @State private var expanded = false
@@ -334,10 +395,7 @@ struct OtherCatFold: View {
             }
             .buttonStyle(.plain)
             if expanded {
-                MarkdownView(text: message.text, fontSize: 15)
-                ForEach(Array(message.blocks.enumerated()), id: \.offset) { _, block in
-                    BlockView(block: block, onLink: onLink)
-                }
+                MessageContent(message: message, presentation: presentation, fontSize: 15, onLink: onLink)
             }
         }
         .padding(.horizontal, 10)

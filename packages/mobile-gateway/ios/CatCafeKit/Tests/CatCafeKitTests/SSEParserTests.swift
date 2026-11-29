@@ -3,40 +3,9 @@ import XCTest
 @testable import CatCafeKit
 
 final class SSEParserTests: XCTestCase {
-    /// A stream shaped like PROTOCOL.md's events table, with made-up data.
-    /// (protocol/fixtures/events.sse is empty in dde8bf85; this keeps the parser covered.)
-    static let sampleStream = """
-    id: 1795960000000001
-    event: status
-    data: {"conversationId":"thread_demo_front_desk","status":{"kind":"replying","text":"在回你","at":1795960001000,"executionId":"exec_demo_9","invocationId":"inv_demo_9"}}
-
-    id: 1795960000000002
-    event: delta
-    data: {"conversationId":"thread_demo_front_desk","streamId":"stream_demo_9","catId":"codex61-sol","text":"A 队","mode":"append"}
-
-    : ping
-
-    id: 1795960000000003
-    event: delta
-    data: {"conversationId":"thread_demo_front_desk","streamId":"stream_demo_9","catId":"codex61-sol","text":"A 队出数了。","mode":"replace"}
-
-    id: 1795960000000004
-    event: message
-    data: {"conversationId":"thread_demo_front_desk","replacesStreamId":"stream_demo_9","message":{"id":"msg_demo_0204","clientId":null,"conversationId":"thread_demo_front_desk","author":{"kind":"cat","catId":"codex61-sol","name":"小太阳","model":"GPT-6.1 Sol"},"text":"A 队出数了。","at":1795960002000,"quote":null,"blocks":[]}}
-
-    id: 1795960000000005
-    event: status
-    data: {"conversationId":"thread_demo_front_desk","status":{"kind":"replied","text":"刚回","at":1795960002000}}
-
-    id: 1795960000000006
-    event: reset
-    data: {}
-
-
-    """
-
-    func testSampleStreamParsesIntoTypedEvents() throws {
-        let outputs = SSEParser.parse(Self.sampleStream)
+    func testFixtureStreamParsesIntoTypedEvents() throws {
+        let text = String(decoding: try Fixtures.data("events.sse"), as: UTF8.self)
+        let outputs = SSEParser.parse(text)
 
         let comments = outputs.compactMap { if case .comment(let c) = $0 { c } else { nil } }
         XCTAssertEqual(comments, ["ping"], "the `: ping` line is a comment, not an event")
@@ -47,30 +16,21 @@ final class SSEParserTests: XCTestCase {
 
         let typed = try events.map(GatewayEvent.init)
         guard case .status(let replying) = typed[0] else { return XCTFail("status") }
+        XCTAssertEqual(replying.status.kind, .replying)
         XCTAssertEqual(replying.status.stoppableRun?.executionId, "exec_demo_9")
         guard case .delta(let d1) = typed[1], case .delta(let d2) = typed[2] else { return XCTFail("delta") }
         XCTAssertEqual(d1.mode, .append)
-        XCTAssertEqual(d2.mode, .replace)
-        XCTAssertEqual(d2.streamId, "stream_demo_9")
+        XCTAssertEqual(d1.streamId, "stream_demo_9_1")
+        XCTAssertEqual(d1.text + d2.text, "好，我去看一下。")
         guard case .message(let final) = typed[3] else { return XCTFail("message") }
-        XCTAssertEqual(final.replacesStreamId, "stream_demo_9")
-        XCTAssertEqual(final.message.author.name, "小太阳")
-        XCTAssertEqual(final.message.blocks, [])
+        XCTAssertEqual(final.replacesStreamId, "stream_demo_9_1")
+        XCTAssertEqual(final.message.text, "好，我去看一下。")
+        XCTAssertEqual(final.message.author.name, "宪宪")
+        XCTAssertEqual(final.message.earlier, [])
         guard case .status(let replied) = typed[4] else { return XCTFail("status") }
+        XCTAssertEqual(replied.status.kind, .replied)
         XCTAssertNil(replied.status.stoppableRun)
         XCTAssertEqual(typed[5], .reset)
-    }
-
-    /// Whatever the shared fixture holds must parse and decode (it is empty in dde8bf85).
-    func testEventsFixtureParsesAndDecodes() throws {
-        let text = String(decoding: try Fixtures.data("events.sse"), as: UTF8.self)
-        let outputs = SSEParser.parse(text)
-        for case .event(let event) in outputs {
-            let typed = try GatewayEvent(event)
-            if case .unknown(let name) = typed { XCTFail("unknown event \(name) in events.sse") }
-            XCTAssertNotNil(event.id, "every event has an id")
-        }
-        if text.isEmpty { print("note: protocol/fixtures/events.sse is empty; the inline sample stream covers the parser") }
     }
 
     func testResumeIdPersistsAcrossEventsWithoutId() {

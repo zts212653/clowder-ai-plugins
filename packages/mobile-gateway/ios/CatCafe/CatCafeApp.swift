@@ -57,7 +57,7 @@ struct RootView: View {
             PairingView(notice: notice, incomingLink: $incomingLink)
         case .paired:
             NavigationStack(path: $app.path) {
-                FrontDeskRoot()
+                HomeView()
                     .navigationDestination(for: Route.self) { route in
                         switch route {
                         case .conversation(let id, let focus):
@@ -67,44 +67,6 @@ struct RootView: View {
                         }
                     }
             }
-        }
-    }
-}
-
-/// The app opens into the front desk conversation; until the first `/v1/home` arrives
-/// (cached on disk after that) it says it is reaching home.
-struct FrontDeskRoot: View {
-    @Environment(AppModel.self) private var app
-
-    var body: some View {
-        if let desk = app.home?.frontDesk {
-            ConversationView(conversationId: desk.conversationId, focusMessageId: nil, mode: .frontDesk(desk))
-                .id(desk.conversationId)
-        } else {
-            VStack(spacing: 0) {
-                OfflineBar()
-                Spacer()
-                VStack(spacing: 14) {
-                    Text("Cat Café").font(Fonts.brand).foregroundStyle(Palette.ink)
-                    if let error = app.homeError {
-                        RetryNote(text: error) { Task { await app.refreshHome() } }
-                            .padding(.top, -30)
-                    } else if app.home != nil {
-                        Text("家里还没有前台对话。在电脑上打开一次「猫猫球」，前台就建好了，这里会自动接上。")
-                            .font(.system(size: 14))
-                            .foregroundStyle(Palette.muted)
-                            .multilineTextAlignment(.center)
-                    } else {
-                        ProgressView()
-                        Text("正在连家里…").font(.system(size: 14)).foregroundStyle(Palette.muted)
-                    }
-                }
-                .padding(.horizontal, 32)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity)
-            .background(Palette.surface1.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
         }
     }
 }
