@@ -231,7 +231,7 @@ export async function readXlsxPreview(
     remaining -= visible * columns;
     return visible;
   };
-  const book = await readSheets(bytes, (name, xml, shared) => {
+  const book = await readSheets<PreviewSheet>(bytes, (name, xml, shared) => {
     const index = indexWorksheet(xml);
     if (!index) {
       // Keep the tolerant worksheet parser for layouts the index cannot handle.
