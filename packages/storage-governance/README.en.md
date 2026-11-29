@@ -10,6 +10,10 @@ Requires a Host with [PR #2065](https://github.com/zts212653/clowder-ai/pull/206
 
 Disk usage is the space allocated to a file by the filesystem. A sparse or compressed file can use less disk space than its displayed file size. Hardlinks retain their individual paths and count once on each volume. The scanner skips symlinks, junctions, and cross-device mounts. Missing measurements are shown as unknown. Results are a point-in-time inventory of a live filesystem.
 
+## My quarantined worktrees
+
+Open the worktree list to see original paths and restore one checkout. After fourteen days, permanent removal requires confirmation of the individual item. Account ownership, pinned and active work, files and commits are checked again. This section requires [Host PR #2146](https://github.com/zts212653/clowder-ai/pull/2146).
+
 ## Local installation
 
 Upload the built archive under Settings → Plugin Integrations, then enable the plugin.

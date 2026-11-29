@@ -1,0 +1,130 @@
+(function () {
+  'use strict';
+  var section = document.getElementById('retention');
+  var status = document.getElementById('retention-status');
+  var rows = document.getElementById('retention-items');
+  var refresh = document.getElementById('retention-refresh');
+  var dialog = document.getElementById('retention-confirm');
+  var pending = null;
+  var busy = false;
+  function element(tag, text, cls) {
+    var node = document.createElement(tag);
+    node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+  }
+  function reason(code) {
+    var messages = {
+      'original-path-occupied': '原路径已有文件或目录，工位仍在隔离区。',
+      'owner-protected': '会话已置顶、正在工作或归属已变更，工位已保留。',
+      'in-use': '仍有进程在使用这个工位。',
+      'in-quarantine': '恢复期尚未结束。',
+      'merge-unverified': '暂时无法核实已合入官方目标分支，工位已保留。',
+      'item-unavailable': '这个工位已处理，或当前账号无法访问。',
+      'changed-in-quarantine': '隔离后文件或提交有变化，工位已保留。',
+      'preserved-git-state': '工位中仍有需要保护的 Git 状态或文件。',
+    };
+    return messages[code] || '暂时无法确认可以处理这个工位。请稍后刷新。';
+  }
+  function setBusy(value) {
+    busy = value;
+    refresh.disabled = value;
+    rows.inert = value;
+    section.setAttribute('aria-busy', String(value));
+  }
+  function render(items) {
+    rows.replaceChildren();
+    items.forEach(function (item) {
+      var row = element('li', '', 'retention-row');
+      var copy = element('div', '');
+      copy.append(
+        element('strong', item.name),
+        element('div', item.originalPath, 'retention-path'),
+      );
+      var until = new Date(item.purgeAfter);
+      copy.append(
+        element(
+          'small',
+          '隔离于 ' +
+            new Date(item.quarantinedAt).toLocaleDateString() +
+            ' · 可确认清理日期 ' +
+            until.toLocaleDateString(),
+          'section-note',
+        ),
+      );
+      var actions = element('div', '', 'head-actions');
+      var restore = element('button', '恢复到原处', 'btn ghost');
+      restore.type = 'button';
+      restore.onclick = function () {
+        void act(item, 'restore');
+      };
+      var purge = element('button', '永久清理…', 'btn ghost danger-text');
+      purge.type = 'button';
+      purge.disabled = Date.now() < until.getTime();
+      purge.onclick = function () {
+        if (busy) return;
+        pending = item;
+        document.getElementById('retention-target').textContent =
+          item.originalPath;
+        dialog.showModal();
+      };
+      actions.append(restore, purge);
+      row.append(copy, actions);
+      rows.append(row);
+    });
+  }
+  async function load(message) {
+    setBusy(true);
+    try {
+      var result = await window.SGBridge.request('GET', 'retention');
+      if (result.state === 'unavailable') {
+        render([]);
+        status.textContent = '当前宿主尚未提供工位隔离操作。';
+        return;
+      }
+      if (!Array.isArray(result.items)) throw new Error('invalid response');
+      render(result.items);
+      status.textContent =
+        message ||
+        (result.items.length
+          ? '共 ' + result.items.length + ' 个工位。'
+          : '当前账号没有隔离中的工位。');
+    } catch {
+      render([]);
+      status.textContent = '暂时无法读取隔离工位，请刷新重试。';
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function act(item, action) {
+    if (busy) return;
+    setBusy(true);
+    status.textContent = '正在核对工位状态…';
+    try {
+      var data = { action: action, id: item.id };
+      if (action === 'purge') data.confirmItemId = item.id;
+      var result = await window.SGBridge.request('POST', 'retention', data);
+      var message =
+        result.state === 'restored'
+          ? '已恢复到 ' + item.originalPath
+          : result.state === 'purged'
+            ? '已永久清理 ' + item.name + '。'
+            : reason(result.reason);
+      await load(message);
+    } catch {
+      await load('未收到操作回执，请核对当前隔离清单。');
+    }
+  }
+  refresh.onclick = function () {
+    void load();
+  };
+  dialog.addEventListener('close', function () {
+    var item = pending;
+    pending = null;
+    if (dialog.returnValue === 'purge' && item) void act(item, 'purge');
+    dialog.returnValue = '';
+  });
+  section.addEventListener('toggle', function () {
+    if (section.open && !busy) void load();
+  });
+})();

@@ -78,7 +78,23 @@ const mock = `<script>
     var url = new URL(path, 'http://preview.local/');
     var body = message.request.body && message.request.body.query;
     var reply;
-    if (mode === 'empty') reply = { state: 'idle' };
+    if (url.pathname === '/retention') {
+      if(mode==='unavailable') reply={state:'unavailable'};
+      else {
+        window.__sgQuarantine ||= ['第一工位','第二工位'].map(function (name,index) {
+          return {id:'00000000-0000-4000-8000-00000000000'+index,name:name,
+            originalPath:'fixture/worktrees/'+name,quarantinedAt:'2020-01-01T00:00:00Z',purgeAfter:'2020-01-15T00:00:00Z'};
+        });
+        var command=message.request.body;
+        if(method==='GET') reply={items:window.__sgQuarantine.slice()};
+        else if(!window.__sgQuarantine.some(function(row){return row.id===command.id;}) ||
+            (command.action==='purge' && command.confirmItemId!==command.id)) reply={reason:'confirm-item'};
+        else {
+          window.__sgQuarantine=window.__sgQuarantine.filter(function(row){return row.id!==command.id;});
+          reply={state:command.action==='restore'?'restored':'purged'};
+        }
+      }
+    } else if (mode === 'empty') reply = { state: 'idle' };
     else if (mode === 'unavailable') reply = { state: 'error', error: 'host-capability-unavailable' };
     else if (mode === 'error') reply = { state: 'error', error: 'scan-failed' };
     else if (mode === 'scanning') reply = { state: 'running' };

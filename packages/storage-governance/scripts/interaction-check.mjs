@@ -112,6 +112,25 @@ try {
   assert.ok(initialRequests.some((request) => request.method === 'GET' && request.path === 'scan'));
   assert.equal(initialRequests.filter((request) => request.method === 'POST').length, 0, 'opening must use the GET scan first page');
 
+  await evaluate("document.querySelector('#retention summary').click()");
+  await waitFor("document.querySelectorAll('.retention-row').length===2",'account quarantine');
+  await evaluate("document.querySelector('.retention-row .danger-text').click()");
+  await waitFor("document.querySelector('#retention-confirm').open",'single item confirmation');
+  assert.match(await evaluate("document.querySelector('#retention-target').textContent"),/第一工位/u);
+  await screenshot('retention-confirm.png');
+  await evaluate("document.querySelector('#retention-confirm [value=cancel]').click()");
+  assert.equal(await evaluate("window.__sgRequests.filter(r=>r.path==='retention'&&r.method==='POST').length"),0);
+  await evaluate("document.querySelector('.retention-row button').click()");
+  await waitFor("document.querySelectorAll('.retention-row').length===1 && document.querySelector('#retention-status').textContent.includes('已恢复')",'restore selected item');
+  await evaluate("document.querySelector('.retention-row .danger-text').click();document.querySelector('#retention-purge').click()");
+  await waitFor("document.querySelectorAll('.retention-row').length===0 && document.querySelector('#retention-status').textContent.includes('已永久清理')",'confirmed purge');
+  const changes=await evaluate("window.__sgRequests.filter(r=>r.path==='retention' && r.method==='POST').map(r=>r.body)");
+  assert.equal(changes.length,2);
+  assert.notEqual(changes[0].id,changes[1].id);
+  assert.deepEqual(changes[1],{action:'purge',id:changes[1].id,confirmItemId:changes[1].id});
+  await evaluate("document.querySelector('#retention summary').click()");
+  pass('quarantine dialog cancellation, exact original-path restoration and confirmed single-item purge');
+
   const totals = await evaluate("Array.from(document.querySelectorAll('#totals .stat-value')).map(n=>n.textContent)");
   assert.ok(totals.some((value) => /TB|GB/.test(value)), `totals should show bytes: ${totals}`);
   assert.equal(await evaluate("document.querySelectorAll('#files-table tbody tr').length"), 50);

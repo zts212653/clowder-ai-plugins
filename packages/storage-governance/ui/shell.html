@@ -12,7 +12,6 @@
   <div class="page" id="app">
     <header class="page-head">
       <div class="head-copy">
-        <div class="eyebrow">只读视图</div>
         <h1 class="page-title">存储空间治理</h1>
         <p class="page-sub">统计 Host 登记的会话、附件、作品、工作树、数据库与缓存占用。扫描只读，不移动、不删除任何文件。</p>
       </div>
@@ -21,6 +20,24 @@
         <button class="btn primary" id="scan-btn" type="button">开始扫描</button>
       </div>
     </header>
+
+    <details class="section" id="retention" aria-labelledby="retention-title">
+      <summary id="retention-title">我的隔离工位</summary>
+      <div class="section-head">
+        <button class="btn ghost" id="retention-refresh" type="button">刷新隔离清单</button></div>
+      <p class="section-note">已合入、空闲超过七天且未置顶的工位会进入隔离区。可恢复到原路径。隔离满十四天后，可逐项确认永久清理。</p>
+      <p id="retention-status" role="status">正在读取隔离工位…</p>
+      <ul id="retention-items" class="retention-list"></ul>
+    </details>
+    <dialog id="retention-confirm" aria-labelledby="retention-confirm-title" aria-describedby="retention-target">
+      <form method="dialog">
+        <h2 class="section-title" id="retention-confirm-title">永久清理这个工位？</h2>
+        <p id="retention-target" class="retention-path"></p>
+        <p>清理后无法从隔离区恢复。宿主会再次核对账号、进程占用与文件变更。</p>
+        <div class="head-actions"><button class="btn ghost" value="cancel" autofocus>取消</button>
+          <button class="btn ghost danger-text" id="retention-purge" value="purge">确认永久清理此项</button></div>
+      </form>
+    </dialog>
 
     <div id="notice" class="notice-slot" aria-live="polite"></div>
     <div id="progress" class="progress-slot"></div>
@@ -85,6 +102,8 @@
         <p class="scope-note" id="scope-note" hidden>同一磁盘上的硬链接保留所有路径，汇总时只计一次。</p>
       </section>
     </div>
+
+
 
     <footer class="page-foot">
       <span>扫描只读 · 不移动、不删除文件 · 硬链接按文件身份去重</span>

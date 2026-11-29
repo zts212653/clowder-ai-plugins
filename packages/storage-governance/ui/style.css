@@ -1161,3 +1161,13 @@ select {
     scroll-behavior: auto !important;
   }
 }
+
+#retention > summary { cursor: pointer; color: var(--ink); font-weight: 650; }
+#retention[open] > summary { margin-bottom: 10px; }
+.retention-list { list-style: none; margin: 0; padding: 0; }
+.retention-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px 0; border-top: 1px solid var(--hairline); }
+.retention-row > div:first-child { min-width: 0; }
+.retention-path { overflow-wrap: anywhere; font-family: var(--mono); font-size: .9em; }
+.danger-text { color: var(--critical); }
+#retention-confirm { max-width: min(440px,90vw); padding: 24px; color: var(--body); background: var(--surface-1); border: 1px solid var(--hairline-strong); border-radius: 10px; }
+#retention-confirm::backdrop { background: color-mix(in srgb,var(--ink) 36%,transparent); }

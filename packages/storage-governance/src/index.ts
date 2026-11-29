@@ -22,6 +22,7 @@ interface Host {
     get(key: string): Promise<{ revision: number; value: unknown } | undefined>;
     compareAndSet(key: string, expected: number | null, value: unknown): Promise<{ applied: boolean }>;
   };
+  worktreeRetention?: { request(rawBody?: string): Promise<object> };
   conversationStorage?: {
     startRead(): Promise<Sources>;
     beginRead?(): Promise<void>;
@@ -189,6 +190,19 @@ export default {
         }
         return {
           actions: {
+            async 'storage-governance.retention'(input: unknown, _native?: unknown, owner?: OwnerContext) {
+              if (owner?.kind !== 'owner-http-request' || owner.pluginInstanceId !== host.pluginInstanceId)
+                return json(403, { error: 'owner-required' });
+              if (!isRecord(input) || !isRecord(input.request)) return json(400, { error: 'invalid-request' });
+              const { method, rawBody } = input.request;
+              if (method !== 'GET' && method !== 'POST') return json(405, { error: 'invalid-method' });
+              if (owner.operation !== (method === 'GET' ? 'read' : 'write')) return json(403, { error: 'owner-required' });
+              await owner.assertCurrent();
+              if (!host.worktreeRetention) return json(200, { state: 'unavailable' });
+              if (method === 'GET') return json(200, await host.worktreeRetention.request());
+              if (!(rawBody instanceof Uint8Array)) return json(400, { error: 'original-request-required' });
+              return json(200, await host.worktreeRetention.request(Buffer.from(rawBody).toString('utf8')));
+            },
             'storage-governance.scan': action,
             'storage-governance.panel': panel,
           },
