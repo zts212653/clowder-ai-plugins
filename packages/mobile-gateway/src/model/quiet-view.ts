@@ -6,6 +6,7 @@
  */
 
 import { DAY_MS } from '../constants.js';
+import { isLeadTitle } from './lead-title.js';
 
 /** How many slots the home shows. */
 export const QUIET_VIEW_SLOTS = 5;
@@ -16,6 +17,8 @@ export const ACTIVITY_WINDOW_DAYS = 10;
 
 export interface QuietThread {
   readonly id: string;
+  /** Lead conversations are told apart by their title (see lead.ts). */
+  readonly title: string | null;
   readonly parentId: string | null;
   readonly lastActiveAt: number;
   /** Ordered preference when message counts tie or are absent (preferred cats, then participants). */
@@ -50,11 +53,6 @@ export interface QuietViewInput {
   readonly pinned: ReadonlySet<string>;
   readonly groups: readonly QuietGroup[];
   readonly running: readonly RunningExecution[];
-  /**
-   * The front-desk conversation. It is the home itself, so it never takes a slot (nor counts as a
-   * group member), and what runs under it is not listed in `working` on its account.
-   */
-  readonly frontDeskId?: string | null;
 }
 
 export interface ConversationSlotView {
@@ -90,10 +88,22 @@ export interface WorkingView {
   readonly startedAt: number;
 }
 
+export interface LineView {
+  readonly threadId: string;
+  readonly lastHumanAt: number | null;
+  readonly pinned: boolean;
+  readonly runningUnder: readonly string[];
+}
+
 export interface QuietView {
+  /** Corner list: up to five slots the owner is talking in. */
   readonly talking: readonly SlotView[];
   readonly working: readonly WorkingView[];
-  /** The conversation the owner spoke in last; the composer sends there by default. */
+  /** Home: active lead conversations (owner spoke within RETIRE_AFTER_DAYS, or something under it runs). */
+  readonly lines: readonly LineView[];
+  /** Home, folded: every other lead conversation, same order. */
+  readonly olderLines: readonly LineView[];
+  /** The lead conversation the owner spoke in last; the home composer sends there. */
   readonly composeTarget: string | null;
   /** Candidate slots that left the view because they went cold (for diagnostics and tests). */
   readonly retired: readonly string[];
@@ -196,7 +206,7 @@ export function buildQuietView(input: QuietViewInput): QuietView {
 
   const groupOf = new Map<string, QuietGroup>();
   for (const group of input.groups) {
-    const members = group.threadIds.filter((id) => index.byId.has(id) && id !== input.frontDeskId);
+    const members = group.threadIds.filter((id) => index.byId.has(id));
     if (members.length < 2) continue;
     const kept = { id: group.id, threadIds: members };
     for (const id of members) if (!groupOf.has(id)) groupOf.set(id, kept);
@@ -206,7 +216,6 @@ export function buildQuietView(input: QuietViewInput): QuietView {
   const retired: string[] = [];
   const seenGroups = new Set<string>();
   for (const thread of input.threads) {
-    if (thread.id === input.frontDeskId) continue;
     const group = groupOf.get(thread.id);
     if (group) {
       if (seenGroups.has(group.id)) continue;
@@ -279,17 +288,32 @@ export function buildQuietView(input: QuietViewInput): QuietView {
   }
   working.sort((a, b) => b.startedAt - a.startedAt || a.threadId.localeCompare(b.threadId));
 
-  let composeTarget: string | null = null;
-  let composeAt = -Infinity;
+  // Lead conversations: every one is on home; the active ones in `lines`, the rest folded.
+  const lines: LineView[] = [];
+  const olderLines: LineView[] = [];
   for (const thread of input.threads) {
-    const at = activity(thread.id).lastAt;
-    if (at !== null && (at > composeAt || (at === composeAt && composeTarget !== null && thread.id < composeTarget))) {
-      composeTarget = thread.id;
-      composeAt = at;
-    }
+    if (!isLeadTitle(thread.title)) continue;
+    const line: LineView = {
+      threadId: thread.id,
+      lastHumanAt: activity(thread.id).lastAt,
+      pinned: input.pinned.has(thread.id),
+      runningUnder: runningUnder([thread.id], false),
+    };
+    (warm(line.lastHumanAt) || line.runningUnder.length > 0 ? lines : olderLines).push(line);
   }
+  const lineOrder = (a: LineView, b: LineView) =>
+    newerFirst(a.lastHumanAt, b.lastHumanAt) ||
+    Number(b.pinned) - Number(a.pinned) ||
+    (index.byId.get(b.threadId)?.lastActiveAt ?? 0) - (index.byId.get(a.threadId)?.lastActiveAt ?? 0) ||
+    a.threadId.localeCompare(b.threadId);
+  lines.sort(lineOrder);
+  olderLines.sort(lineOrder);
 
-  return { talking, working, composeTarget, retired };
+  // The newest owner message wins, so the first spoken-in line of either list is the target.
+  const spoken = [...lines, ...olderLines].filter((l) => l.lastHumanAt !== null).sort(lineOrder);
+  const composeTarget = spoken[0]?.threadId ?? null;
+
+  return { talking, working, lines, olderLines, composeTarget, retired };
 }
 
 /** Number of running threads opened from `threadId` (threads, not cats). */

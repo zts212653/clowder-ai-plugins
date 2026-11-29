@@ -9,12 +9,12 @@ Lets the paired Cat Café phone and watch apps reach this Mac on the same Wi-Fi.
 1. Install this package from its local directory in the Host plugin manager and turn it on. The gateway listens on port `48124` by default; you can change it in settings. Ports `3001`, `3002` and the Redis ports are refused.
 2. In settings, open "Pair a phone" and generate the pairing QR code, then scan it with the phone app. The code works once and expires after 5 minutes. It carries the Mac's `.local` name, LAN IP, port, certificate fingerprint and the one-time code.
 3. After pairing, the phone holds a device key and sends it with every request. "Paired devices" shows when each device was last seen; revoking a device makes its key stop working at once and closes its live event stream.
-4. The phone opens straight into the household front-desk conversation (猫猫球). If the household has none yet, the phone says so; open 猫猫球 once on the computer and the conversation is created, and the phone picks it up within a minute. Choosing a duty cat in settings alone does not create it. The gateway itself never creates or edits the front-desk conversation.
+4. The phone home lists the lead conversations: conversations whose title carries one of the lead tags (the 'command' and 'study' tags; a tag counts at the start of the title, after a space or after another bracketed tag, not inside a sentence). Those the owner spoke in within 7 days, or with something running under them, come first; the rest fold into one 'earlier' row. Renaming a conversation is how it becomes, or stops being, a lead conversation.
 
 ## What the phone can and cannot reach
 
-- Can: open the front desk conversation (the app opens straight into it; the cat on duty reports in short messages and cards that link back to the original conversations), read the corner list (what waits for you, the conversations you are talking in, what is running), open any conversation and page back, send text, stop one reply run, receive live events, and load cat avatars.
-- The front desk exists once it has been opened on the desktop; the gateway only looks it up and never creates it. Until then `frontDesk` in the home is `null`.
+- Can: read the lead conversations on home, open any conversation and page back (a cat reply comes split into its earlier parts and its final answer, exactly as the web's 'move to execution record' setting splits it), see cards, read the corner list (what waits for you, the conversations you are talking in, what is running), send text, stop one reply run, receive live events, and load cat avatars.
+- The gateway never creates or edits any conversation.
 - Cannot: settings, terminals, files, memory, plugin management, or any general API pass-through. A leaked key is limited to the actions above.
 - The gateway calls the Cat Café API as the owner on this Mac; that identity never leaves the Mac. Device keys are stored only as SHA-256 hashes in plugin storage.
 - Same Wi-Fi only for now; routes from outside come later.

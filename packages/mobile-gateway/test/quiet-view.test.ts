@@ -13,9 +13,11 @@ import {
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = 1_795_960_000_000;
 
-function thread(id: string, parentId: string | null = null, catHints: string[] = []): QuietThread {
-  return { id, parentId, lastActiveAt: NOW - DAY, catHints };
+function thread(id: string, parentId: string | null = null, catHints: string[] = [], title: string | null = null): QuietThread {
+  return { id, title, parentId, lastActiveAt: NOW - DAY, catHints };
 }
+
+const lead = (id: string, title = `「指挥」${id}`, parentId: string | null = null) => thread(id, parentId, [], title);
 
 function input(overrides: Partial<QuietViewInput> & { spoke?: Record<string, number | null>; counts?: Record<string, Record<string, number>> }): QuietViewInput {
   const ownerActivity = new Map(
@@ -30,7 +32,6 @@ function input(overrides: Partial<QuietViewInput> & { spoke?: Record<string, num
     pinned: overrides.pinned ?? new Set(),
     groups: overrides.groups ?? [],
     running: overrides.running ?? [],
-    frontDeskId: overrides.frontDeskId ?? null,
   };
 }
 
@@ -111,10 +112,11 @@ test('working lists running threads opened from talking ones, all the way down, 
   assert.equal(main?.kind === 'conversation' && main.runningUnder.length, 2); // threads, not cats
 });
 
-test('compose target is the conversation the owner spoke in last, even if it retired from the slots', () => {
-  const threads = [thread('a'), thread('b')];
-  assert.equal(buildQuietView(input({ threads, spoke: { a: NOW - DAY, b: NOW - 2 * DAY } })).composeTarget, 'a');
-  assert.equal(buildQuietView(input({ threads, spoke: {} })).composeTarget, null);
+test('compose target is the lead conversation the owner spoke in last, even a folded one; null without leads', () => {
+  const threads = [thread('plain-newest'), lead('lead-a'), lead('lead-old')];
+  assert.equal(buildQuietView(input({ threads, spoke: { 'plain-newest': NOW, 'lead-a': NOW - DAY, 'lead-old': NOW - 2 * DAY } })).composeTarget, 'lead-a');
+  assert.equal(buildQuietView(input({ threads, spoke: { 'plain-newest': NOW, 'lead-old': NOW - 30 * DAY } })).composeTarget, 'lead-old');
+  assert.equal(buildQuietView(input({ threads: [thread('a'), lead('never-spoken')], spoke: { a: NOW } })).composeTarget, null);
 });
 
 test('a group takes one slot for all its members; its time is the latest member message', () => {
@@ -167,29 +169,53 @@ test('groups with fewer than two known members are ignored', () => {
   assert.deepEqual(ids(view), ['only']);
 });
 
-test('the front desk is the home itself: never a slot, never a group member, its children not working on its account', () => {
-  const threads = [thread('desk'), thread('desk-child', 'desk'), thread('main'), thread('main-child', 'main'), thread('g1'), thread('g2')];
-  const view = buildQuietView(
-    input({
-      threads,
-      spoke: { desk: NOW, main: NOW - 60_000, g1: NOW - 120_000 },
-      pinned: new Set(['desk']),
-      groups: [{ id: 'demo_with_desk', threadIds: ['desk', 'g1', 'g2'] }],
-      running: [run('desk-child'), run('main-child')],
-      frontDeskId: 'desk',
-    }),
-  );
-  assert.deepEqual(ids(view), ['main', 'group:demo_with_desk']);
-  const group = view.talking[1];
-  assert.deepEqual(group?.kind === 'group' && group.memberIds, ['g1', 'g2']);
-  assert.deepEqual(view.working.map((w) => w.threadId), ['main-child']);
-  assert.ok(!view.retired.includes('desk'));
+test('lead conversations are titles carrying a lead tag, with the host boundary', async () => {
+  const { isLeadTitle, leadShortName, LEAD_TITLE_TAGS } = await import('../src/model/lead-title.ts');
+  assert.deepEqual(LEAD_TITLE_TAGS, ['指挥', '学习']);
+  assert.equal(isLeadTitle('「学习」示例'), true);
+  assert.equal(isLeadTitle('这条不是「学习」线'), false);
+  assert.equal(isLeadTitle('「总」「学习」示例'), true);
+  assert.equal(isLeadTitle('「攻坚」示例'), false);
+  assert.equal(isLeadTitle('「总」「指挥」「记忆」家里的大事'), true);
+  assert.equal(isLeadTitle('「指挥」示例'), true);
+  assert.equal(isLeadTitle('xx 「指挥」 yy'), true);
+  assert.equal(isLeadTitle('前端性能 整理思考 「指挥」'), true);
+  assert.equal(isLeadTitle('这条不是「指挥」线'), false);
+  assert.equal(isLeadTitle(null), false);
+  assert.equal(isLeadTitle(undefined), false);
+  assert.equal(isLeadTitle(''), false);
+  assert.equal(leadShortName('「总」「指挥」家里的大事'), '总');
+  assert.equal(leadShortName('「指挥」「学习」示例'), '学习');
+  assert.equal(leadShortName('「指挥」示例推理优化'), '「指挥」示例推理');
+  assert.equal(leadShortName('前端性能 整理思考 「指挥」'), '前端性能 整理思');
 });
 
-test('a group left with one member once the front desk is taken out is not a group', () => {
-  const threads = [thread('desk'), thread('solo')];
+test('every lead conversation is on home: active ones in lines, the rest in olderLines', () => {
+  const threads = [
+    lead('warm'),
+    lead('cold'),
+    lead('cold-busy'),
+    thread('cold-busy-child', 'cold-busy'),
+    lead('never'),
+    thread('plain', null, [], '这条不是「指挥」线'),
+  ];
   const view = buildQuietView(
-    input({ threads, spoke: { desk: NOW, solo: NOW - 1000 }, groups: [{ id: 'demo_pair', threadIds: ['desk', 'solo'] }], frontDeskId: 'desk' }),
+    input({ threads, spoke: { warm: NOW - 6 * DAY, cold: NOW - 8 * DAY, 'cold-busy': NOW - 9 * DAY, plain: NOW }, running: [run('cold-busy-child')] }),
   );
-  assert.deepEqual(ids(view), ['solo']);
+  assert.deepEqual(view.lines.map((l) => l.threadId), ['warm', 'cold-busy']);
+  assert.deepEqual(view.olderLines.map((l) => l.threadId), ['cold', 'never']);
+  assert.deepEqual(view.lines[1]?.runningUnder, ['cold-busy-child']);
+});
+
+test('lines order: owner last message first, pinned first among equals, then most recently active', () => {
+  const threads = [lead('a'), lead('b'), lead('c'), { ...lead('d'), lastActiveAt: NOW }];
+  const view = buildQuietView(input({ threads, spoke: { a: NOW - 2000, b: NOW - 1000, c: NOW - 2000, d: NOW - 2000 }, pinned: new Set(['c']) }));
+  assert.deepEqual(view.lines.map((l) => l.threadId), ['b', 'c', 'd', 'a']);
+  const older = buildQuietView(input({ threads: [lead('x'), lead('y')], spoke: {}, pinned: new Set(['y']) }));
+  assert.deepEqual(older.olderLines.map((l) => [l.threadId, l.pinned]), [['y', true], ['x', false]]);
+});
+
+test('lead conversations still take part in the corner list like any other', () => {
+  const view = buildQuietView(input({ threads: [lead('main')], spoke: { main: NOW } }));
+  assert.deepEqual(ids(view), ['main']);
 });

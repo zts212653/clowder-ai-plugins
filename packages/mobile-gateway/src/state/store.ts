@@ -53,13 +53,6 @@ export interface UpstreamGroup {
   readonly threadIds?: readonly string[];
 }
 
-/** The household front desk (concierge conversation) the phone opens into. */
-export interface FrontDeskRecord {
-  readonly threadId: string;
-  readonly displayName: string | null;
-  readonly dutyCatId: string | null;
-}
-
 export interface GroupRecord extends QuietGroup {
   readonly name: string | null;
 }
@@ -134,7 +127,6 @@ export class GatewayStore {
   executions = new Map<string, ExecutionRecord>();
   groups: GroupRecord[] = [];
   needsYou: NeedsYouRecord[] = [];
-  frontDesk: FrontDeskRecord | null = null;
   readonly activity = new Map<string, Map<string, CatActivity>>();
   readonly #stats = new Map<string, ThreadStats>();
   readonly #seen = new Map<string, Map<string, number>>();
@@ -290,7 +282,6 @@ export class GatewayStore {
       pinned,
       groups: this.groups,
       running: [...this.executions.values()],
-      frontDeskId: this.frontDesk?.threadId ?? null,
     };
   }
 

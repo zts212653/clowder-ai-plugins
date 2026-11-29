@@ -17,6 +17,8 @@ export interface ConversationStatus {
   readonly invocationId?: string;
 }
 
+export type Presentation = 'lead' | 'plain';
+
 export interface Conversation {
   readonly id: string;
   readonly title: string;
@@ -27,6 +29,8 @@ export interface Conversation {
   readonly needsYou: number;
   readonly unread: number;
   readonly lastHumanAt: number | null;
+  /** `lead` for lead conversations (title carries 「指挥」), `plain` for all others. */
+  readonly presentation: Presentation;
 }
 
 export type ConversationSlot = { readonly kind: 'conversation' } & Conversation;
@@ -71,21 +75,18 @@ export interface NeedsYouItem {
   readonly choices: readonly Choice[] | null;
 }
 
-export interface FrontDesk {
-  readonly conversationId: string;
-  readonly displayName: string;
-  readonly dutyCat: CatRef | null;
-}
-
 export interface Home {
   readonly v: 1;
   readonly serverTime: number;
-  /** Where the app opens; null when the household front desk has never been opened on this Mac. */
-  readonly frontDesk: FrontDesk | null;
   readonly needsYou: readonly NeedsYouItem[];
   readonly talking: readonly TalkingSlot[];
   readonly working: readonly WorkingItem[];
+  /** The lead conversation the owner spoke in last; null when there is none. */
   readonly composeTarget: { readonly conversationId: string; readonly label: string } | null;
+  /** Active lead conversations (owner spoke within 7 days, or something under it runs). */
+  readonly lines: readonly Conversation[];
+  /** The other lead conversations, same order. */
+  readonly olderLines: readonly Conversation[];
 }
 
 export type MessageAuthor =
@@ -121,6 +122,8 @@ export interface Message {
   readonly at: number;
   readonly quote: { readonly text: string; readonly sourceMessageId: string } | null;
   readonly blocks: readonly MessageBlock[];
+  /** Earlier parts of a cat reply (the web's 收进执行记录 split); empty for everything else. */
+  readonly earlier: ReadonlyArray<{ readonly text: string }>;
 }
 
 export interface ProtocolError {

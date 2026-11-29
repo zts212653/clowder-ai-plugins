@@ -7,6 +7,7 @@
  */
 
 import { blocksOf } from './blocks.js';
+import { splitReply } from './reply-split.js';
 import type { Message, MessageAuthor } from './protocol.js';
 
 export interface UpstreamFrom {
@@ -27,9 +28,12 @@ export interface UpstreamMessage {
   readonly timestamp: number;
   readonly timelineOrderAt?: number;
   readonly clientMessageId?: string;
+  readonly origin?: string;
+  readonly toolEvents?: ReadonlyArray<{ readonly id?: unknown; readonly executionRef?: unknown }>;
+  readonly isDraft?: boolean;
   readonly source?: { readonly connector?: string; readonly label?: string };
   readonly extra?: Readonly<Record<string, unknown>>;
-  readonly lifecycle?: { readonly kind?: string; readonly status?: string };
+  readonly lifecycle?: { readonly kind?: string; readonly status?: string; readonly invocationId?: string };
   readonly variant?: string;
   readonly visibility?: string;
   readonly replyTo?: string;
@@ -127,8 +131,9 @@ export function mapMessage(m: UpstreamMessage, conversationId: string, cats: Cat
   const quote = quoteOf(m);
   const blocks = blocksOf(m.extra);
   // Markdown stays as written: the app resolves /thread/… and /group/… links itself.
-  const text = (m.content ?? '').trim() ? (m.content ?? '') : (quoteAttachment(m)?.comment ?? '');
-  if (!text.trim() && !quote && !blocks.length) return null;
+  const split = cls === 'cat' ? splitReply(m, conversationId) : null;
+  const text = split ? split.text : (m.content ?? '').trim() ? (m.content ?? '') : (quoteAttachment(m)?.comment ?? '');
+  if (!text.trim() && !quote && !blocks.length && !split?.earlier.length) return null;
   let author: MessageAuthor;
   if (cls === 'owner') author = { kind: 'user' };
   else if (cls === 'cat') {
@@ -145,6 +150,7 @@ export function mapMessage(m: UpstreamMessage, conversationId: string, cats: Cat
     at: m.timestamp,
     quote,
     blocks,
+    earlier: split ? split.earlier.map((e) => ({ text: e.text })) : [],
   };
 }
 

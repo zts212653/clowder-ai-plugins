@@ -3,9 +3,9 @@ version: 0.1.0-alpha.0
 contractVersion: 0.1.0
 name: 手机网关
 description:
-  default: 让配对过的猫咖手机和手表 App 在同一个 Wi‑Fi 里连回这台 Mac：打开前台对话、读对话、说话、停止。
+  default: 让配对过的猫咖手机和手表 App 在同一个 Wi‑Fi 里连回这台 Mac：看指挥线、读对话、说话、停止。
   translations:
-    en: Lets the paired Cat Café phone and watch apps reach this Mac on the same Wi-Fi to open the front desk, read conversations, talk and stop a run.
+    en: Lets the paired Cat Café phone and watch apps reach this Mac on the same Wi-Fi to see the lead conversations, read conversations, talk and stop a run.
 icon: { type: svg, src: assets/icon.svg }
 steps:
   - text: 打开插件开关，网关会在这台 Mac 的局域网端口上开一个只给配对设备用的 HTTPS 入口。

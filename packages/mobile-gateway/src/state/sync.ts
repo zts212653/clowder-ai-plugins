@@ -12,12 +12,13 @@ import {
 import { mapNeedsYou } from '../model/needs-you.js';
 import { Presenter, statusFor } from '../model/present.js';
 import { agentEffect, type AgentEvent } from '../model/agent-events.js';
+import { isLeadTitle } from '../model/lead-title.js';
 import type { ConversationStatus, Message } from '../model/protocol.js';
 import { ACTIVITY_WINDOW_DAYS, descendantsOf, leadingCat } from '../model/quiet-view.js';
 import { applyActivity, KeyedThrottle, sameStatus, type ActivityEvent } from '../model/status.js';
 import type { SseHub } from '../sse/hub.js';
 import type { UpstreamClient } from '../upstream/http.js';
-import { readCats, readDecisions, readExecutions, readFrontDesk, readGroups, readMessages, readSince, readThread, readThreads } from '../upstream/reads.js';
+import { readCats, readDecisions, readExecutions, readGroups, readMessages, readSince, readThread, readThreads } from '../upstream/reads.js';
 import type { UpstreamEventName } from '../upstream/socket.js';
 import { Coalescer, guard, KeyedDebounce, mapLimit, type Logger } from './schedule.js';
 import { toCatInfo, type GatewayStore, type UpstreamThread } from './store.js';
@@ -114,8 +115,8 @@ export class Sync {
     for (const waiter of this.#readyWaiters.splice(0)) waiter();
     this.#every(EXECUTIONS_POLL_MS, () => this.#executions.trigger('all'));
     this.#every(NEEDS_YOU_POLL_MS, () => this.#needsYou.trigger('all'));
-    // Neither groups nor the front-desk settings announce changes on the socket.
-    this.#every(GROUPS_POLL_MS, () => Promise.all([this.#refreshGroups(), this.#refreshFrontDesk()]).then(() => this.changed()));
+    // Group changes are not announced on the socket.
+    this.#every(GROUPS_POLL_MS, () => this.#refreshGroups().then(() => this.changed()));
     this.#every(THREADS_POLL_MS, () => this.#refreshThreads().then(() => this.changed()));
     this.#every(CATS_POLL_MS, () => this.#refreshCats());
     this.changed();
@@ -142,7 +143,6 @@ export class Sync {
     const { upstream, store } = this.#o;
     await upstream.session();
     await Promise.all([this.#refreshCats(), this.#refreshThreads(), this.#refreshExecutions(false), this.#refreshGroups(), this.#refreshNeedsYou(false)]);
-    await this.#refreshFrontDesk();
     const since = this.#now() - ACTIVITY_WINDOW_DAYS * DAY_MS;
     const recent = [...store.threads.values()].filter((t) => t.lastActiveAt >= since).map((t) => t.id);
     await mapLimit(recent, BACKFILL_CONCURRENCY, (threadId) =>
@@ -170,19 +170,9 @@ export class Sync {
     this.changed();
   }
 
-  async #refreshFrontDesk(): Promise<void> {
-    try {
-      const desk = await readFrontDesk(this.#o.upstream);
-      this.#o.store.frontDesk = desk;
-      if (desk) await this.loadThread(desk.threadId);
-    } catch (error) {
-      this.#o.log('warn', 'mobile gateway: front desk unavailable', { error: String(error) });
-    }
-  }
-
-  /** The front desk's conversation id, if there is one. */
-  #frontDeskId(): string | null {
-    return this.#o.store.frontDesk?.threadId ?? null;
+  /** Lead conversations (title carries 「指挥」): their final messages always reach the phone. */
+  #isLead(threadId: string): boolean {
+    return isLeadTitle(this.#o.store.threads.get(threadId)?.title);
   }
 
   async #refreshGroups(): Promise<void> {
@@ -239,8 +229,8 @@ export class Sync {
         if (thread && !focusedNow) thread.unread++;
       }
       if (message.author.kind === 'user' && thread) thread.unread = 0;
-      // `message` goes out for the open conversation and, always, for the front desk.
-      if (focusedNow || threadId === this.#frontDeskId()) this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId });
+      // `message` goes out for the open conversation and, always, for lead conversations.
+      if (focusedNow || this.#isLead(threadId)) this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId });
     }
     this.changed();
   }
@@ -248,7 +238,7 @@ export class Sync {
   /** The owner sent through the gateway: count it now and echo it with its clientId. */
   ownerSent(threadId: string, messageId: string, clientId: string, text: string, at: number): void {
     this.#o.store.noteOwnerSent(threadId, messageId, at);
-    const message: Message = { id: messageId, clientId, conversationId: threadId, author: { kind: 'user' }, text, at, quote: null, blocks: [] };
+    const message: Message = { id: messageId, clientId, conversationId: threadId, author: { kind: 'user' }, text, at, quote: null, blocks: [], earlier: [] };
     this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId: null });
     this.#needsYou.trigger('all');
     this.changed();
@@ -285,8 +275,9 @@ export class Sync {
   }
 
   /**
-   * Rooms: the front desk (always), open conversations, talking conversations, members of talking
-   * groups, and everything opened from them (their running state feeds `working`).
+   * Rooms: lead conversations (always: home lists them and their final messages are pushed), open
+   * conversations, talking conversations, members of talking groups, and everything opened from
+   * the slots (their running state feeds `working`).
    */
   #updateRooms(presenter = this.presenter()): void {
     const view = presenter.view;
@@ -296,8 +287,8 @@ export class Sync {
       if (slot.kind === 'conversation') slots.add(slot.threadId);
       else for (const id of slot.memberIds) slots.add(id);
     }
-    const desk = this.#frontDeskId();
-    const watched = new Set<string>([...(desk ? [desk] : []), ...this.#o.focused(), ...slots]);
+    const leads = [...view.lines, ...view.olderLines].map((l) => l.threadId);
+    const watched = new Set<string>([...leads, ...this.#o.focused(), ...slots]);
     for (const id of slots) {
       for (const d of descendantsOf(index, id)) {
         if (watched.size >= MAX_ROOMS) break;
@@ -324,7 +315,7 @@ export class Sync {
     if (sameStatus(this.#lastStatus.get(threadId), status)) return;
     this.#lastStatus.set(threadId, status);
     this.#status.push(threadId, status);
-    if (this.#slotThreads.has(threadId) || this.#watched.has(threadId)) this.changed();
+    if (this.#slotThreads.has(threadId) || this.#watched.has(threadId) || this.#isLead(threadId)) this.changed();
   }
 
   #activity(threadId: string, catId: string, event: ActivityEvent): void {
@@ -348,7 +339,6 @@ export class Sync {
     this.#needsYou.trigger('all');
     guard(this.#o.log, 'reconnect refresh', async () => {
       await Promise.all([this.#refreshThreads(), this.#refreshGroups()]);
-      await this.#refreshFrontDesk();
       for (const id of this.#watched) this.#messages.trigger(id);
       this.changed();
     });
@@ -382,8 +372,6 @@ export class Sync {
       case 'thread_created':
         if (typeof p.id === 'string') {
           this.#o.store.upsertThread(p as unknown as UpstreamThread);
-          // The front desk opened for the first time elsewhere (e.g. on the desktop).
-          if (p.threadKind === 'concierge' && !this.#frontDeskId()) guard(this.#o.log, 'front desk refresh', () => this.#refreshFrontDesk().then(() => this.changed()));
           this.changed();
         }
         return;

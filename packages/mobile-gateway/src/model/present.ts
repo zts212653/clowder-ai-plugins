@@ -1,6 +1,7 @@
 import { ALL_PAGE } from '../constants.js';
 import type { GatewayStore } from '../state/store.js';
-import type { CatRef, Conversation, ConversationStatus, FrontDesk, GroupSlot, Home, NeedsYouItem, TalkingSlot, WorkingItem } from './protocol.js';
+import { isLeadTitle, leadShortName } from './lead-title.js';
+import type { CatRef, Conversation, ConversationStatus, GroupSlot, Home, NeedsYouItem, TalkingSlot, WorkingItem } from './protocol.js';
 import { buildQuietView, descendantsOf, indexThreads, leadingCat, type QuietView, type QuietViewInput, type ThreadIndex } from './quiet-view.js';
 import { composeStatus, conversationStatus } from './status.js';
 
@@ -8,14 +9,6 @@ const UNTITLED = '未命名对话';
 
 export function avatarUrl(catId: string): string {
   return `/v1/avatars/${encodeURIComponent(catId)}`;
-}
-
-/** The short name on the composer button: the first 「…」 in the title, else the title's start. */
-export function shortName(title: string | null): string {
-  const t = (title ?? '').trim();
-  const bracket = t.match(/「([^」]{1,20})」/);
-  if (bracket) return bracket[1]!.trim();
-  return t.length > 10 ? `${t.slice(0, 10)}…` : t || UNTITLED;
 }
 
 /**
@@ -101,6 +94,7 @@ export class Presenter {
       needsYou: this.needsYouCount(threadId),
       unread: thread?.unread ?? 0,
       lastHumanAt: this.store.ownerLastAt(threadId),
+      presentation: isLeadTitle(thread?.title) ? 'lead' : 'plain',
     };
   }
 
@@ -152,37 +146,18 @@ export class Presenter {
       cat: this.cat(w.leadCatId),
       startedAt: w.startedAt,
     }));
-    const frontDesk = this.frontDesk();
-    let composeTarget: Home['composeTarget'] = null;
-    if (frontDesk) composeTarget = { conversationId: frontDesk.conversationId, label: `跟${frontDesk.displayName}说` };
-    else if (view.composeTarget) {
-      const cat = this.cat(this.leadCatId(view.composeTarget));
-      const short = shortName(this.store.threads.get(view.composeTarget)?.title ?? null);
-      composeTarget = { conversationId: view.composeTarget, label: cat ? `对「${short} · ${cat.name}」说` : `对「${short}」说` };
-    }
+    const composeTarget: Home['composeTarget'] = view.composeTarget
+      ? { conversationId: view.composeTarget, label: `跟「${leadShortName(this.store.threads.get(view.composeTarget)?.title)}」说` }
+      : null;
     return {
       v: 1,
       serverTime: this.input.now,
-      frontDesk,
       needsYou: this.needsYouItems(),
       talking: view.talking.map((slot) => this.#slot(slot)),
       working,
       composeTarget,
-    };
-  }
-
-  /**
-   * The household front desk the app opens into: its name from the front-desk settings (else the
-   * conversation title), its duty cat from the settings (else the conversation's leading cat).
-   */
-  frontDesk(): FrontDesk | null {
-    const desk = this.store.frontDesk;
-    if (!desk) return null;
-    const title = this.store.threads.get(desk.threadId)?.title?.trim();
-    return {
-      conversationId: desk.threadId,
-      displayName: desk.displayName ?? title ?? '前台',
-      dutyCat: this.cat(desk.dutyCatId ?? this.leadCatId(desk.threadId)),
+      lines: view.lines.map((l) => this.conversation(l.threadId)),
+      olderLines: view.olderLines.map((l) => this.conversation(l.threadId)),
     };
   }
 

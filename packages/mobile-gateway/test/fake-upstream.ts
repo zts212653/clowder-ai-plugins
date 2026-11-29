@@ -10,9 +10,6 @@ export interface FakeState {
   groups: any[];
   decisions: any[];
   cats: any[];
-  /** `GET /api/concierge/thread` answer; null = the front desk was never opened. */
-  frontDeskThreadId: string | null;
-  conciergeConfig: Record<string, unknown>;
   cancel: (threadId: string, executionId: string, body: any) => { status: number; body: unknown };
 }
 
@@ -22,7 +19,7 @@ export interface FakeUpstream {
   readonly state: FakeState;
   readonly posts: any[];
   readonly cancels: any[];
-  /** Every request that would create or change state the owner sees (must stay empty for the concierge). */
+  /** Every write to /api/concierge/* (the gateway must never create the concierge conversation). */
   readonly conciergeWrites: string[];
   /** Forget every session, like an API restart, and drop every socket. */
   restart(): void;
@@ -78,8 +75,6 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       conciergeWrites.push(`${req.method} ${path}`);
       return json(res, 200, { threadId: 'thread_demo_created_by_mistake' });
     }
-    if (path === '/api/concierge/thread') return json(res, 200, { threadId: state.frontDeskThreadId });
-    if (path === '/api/concierge/config') return json(res, 200, { config: state.conciergeConfig });
     if (path === '/api/executions/active') return json(res, 200, { scope: 'all', executions: state.executions, waits: [] });
     if (path === '/api/config/thread-attention') return json(res, 200, { groups: state.groups, aliases: {}, open: {} });
     if (path === '/api/concierge/work/decisions') return json(res, 200, { version: 1, status: 'available', items: state.decisions, page: { offset: 0, limit: 20, hasMore: false } });

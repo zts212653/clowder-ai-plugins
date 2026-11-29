@@ -2,7 +2,7 @@
 
 import type { UpstreamMessage } from '../model/messages.js';
 import type { UpstreamDecisionItem } from '../model/needs-you.js';
-import type { FrontDeskRecord, UpstreamCat, UpstreamExecution, UpstreamGroup, UpstreamThread } from '../state/store.js';
+import type { UpstreamCat, UpstreamExecution, UpstreamGroup, UpstreamThread } from '../state/store.js';
 import { query, UpstreamError, type UpstreamClient } from './http.js';
 
 export interface MessagePage {
@@ -54,28 +54,6 @@ export async function readDecisions(upstream: UpstreamClient): Promise<UpstreamD
     if (!res.page?.hasMore) break;
   }
   return items;
-}
-
-/**
- * The owner's front desk. `GET /api/concierge/thread` only looks the carrier up (it never creates
- * or repairs it); when it answers `{threadId: null}` the front desk has never been opened and the
- * gateway reports none rather than calling `POST /api/concierge/thread`, which would create an
- * owner-visible conversation and rewrite its title and routing without the owner.
- */
-export async function readFrontDesk(upstream: UpstreamClient): Promise<FrontDeskRecord | null> {
-  const found = await upstream.json<{ threadId?: string | null }>('GET', '/api/concierge/thread');
-  if (typeof found.threadId !== 'string' || !found.threadId) return null;
-  let config: { displayName?: unknown; dutyCatProfileId?: unknown } = {};
-  try {
-    config = (await upstream.json<{ config?: typeof config }>('GET', '/api/concierge/config')).config ?? {};
-  } catch {
-    // The conversation is still the front desk; name and duty cat fall back to the thread.
-  }
-  return {
-    threadId: found.threadId,
-    displayName: typeof config.displayName === 'string' && config.displayName.trim() ? config.displayName.trim() : null,
-    dutyCatId: typeof config.dutyCatProfileId === 'string' && config.dutyCatProfileId ? config.dutyCatProfileId : null,
-  };
 }
 
 export async function readMessages(upstream: UpstreamClient, threadId: string, limit: number, before?: string): Promise<MessagePage> {
