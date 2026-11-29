@@ -9,6 +9,7 @@ Lets the paired Cat Café phone and watch apps reach this Mac on the same Wi-Fi.
 1. Install this package from its local directory in the Host plugin manager and turn it on. The gateway listens on port `48124` by default; you can change it in settings. Ports `3001`, `3002` and the Redis ports are refused.
 2. In settings, open "Pair a phone" and generate the pairing QR code, then scan it with the phone app. The code works once and expires after 5 minutes. It carries the Mac's `.local` name, LAN IP, port, certificate fingerprint and the one-time code.
 3. After pairing, the phone holds a device key and sends it with every request. "Paired devices" shows when each device was last seen; revoking a device makes its key stop working at once and closes its live event stream.
+4. The phone opens straight into the household front-desk conversation (猫猫球). If the household has none yet, the phone says so; open 猫猫球 once on the computer and the conversation is created, and the phone picks it up within a minute. Choosing a duty cat in settings alone does not create it. The gateway itself never creates or edits the front-desk conversation.
 
 ## What the phone can and cannot reach
 

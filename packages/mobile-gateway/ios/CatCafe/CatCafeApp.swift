@@ -90,7 +90,7 @@ struct FrontDeskRoot: View {
                         RetryNote(text: error) { Task { await app.refreshHome() } }
                             .padding(.top, -30)
                     } else if app.home != nil {
-                        Text("家里还没设前台，在电脑上的设置里选一只值班的猫。")
+                        Text("家里还没有前台对话。在电脑上打开一次「猫猫球」，前台就建好了，这里会自动接上。")
                             .font(.system(size: 14))
                             .foregroundStyle(Palette.muted)
                             .multilineTextAlignment(.center)
