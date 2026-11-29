@@ -446,17 +446,17 @@ jobs:
           package-directory: packages/github-operations
           npm-token: ${{ secrets.NPM_TOKEN }}
 
-      - name: Publish quick phrases prerelease
-        uses: ./.github/actions/publish-prerelease
-        with:
-          package-directory: packages/quick-phrases
-          npm-token: ''
-
       - name: Publish Task Kanban prerelease
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/task-kanban
           npm-token: ${{ secrets.NPM_TOKEN }}
+
+      - name: Publish quick phrases prerelease
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/quick-phrases
+          npm-token: ''
 
       # Publication and discovery are separate transitions. The PR already
       # declared an owner; the daily audit delivers durable follow-up reminders.
