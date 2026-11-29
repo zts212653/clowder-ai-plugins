@@ -13,12 +13,19 @@ under `docs/evidence/2026-11-29-f124-phone-north-star/`, and the front-desk reco
 
 ## What the app shows
 
-The app opens straight into the conversation with the **front desk** (the household's
-concierge conversation, called 猫猫球 by default, staffed by whichever cat the owner put
-on duty in Settings). The front desk tells the owner what needs them and how things are
-going, in short messages and cards that link back to the original conversations. The
-owner can always tap a link to open that conversation, or open the full list from a
-corner button. Nothing else is on the home screen.
+The home screen lists the household's **lead conversations**: the conversation that leads
+each big matter, each with the cat following it. A conversation is a lead conversation when
+its title carries the 「指挥」 tag, exactly as the Cat Café host decides it
+(`/(?<!\p{Script=Han})「指挥」/u`: the tag counts at the start of the title, after a space
+or after another 「…」 tag, but not inside a sentence). The owner makes or unmakes one by
+renaming it; there is no other switch.
+
+Opening a lead conversation shows it in the **lead presentation**: each cat reply shows only
+its final part, with the earlier parts folded into one line (「前面还有 N 段话 ›」, the same
+wording as the web's "收进执行记录" setting), cards rendered, and links back to the original
+messages. A "看原线程" switch shows the same conversation in the plain presentation. Every other
+conversation opens in the plain presentation, reached from links or from "它开出去的".
+A corner button opens the full list.
 
 ## Transport
 
@@ -52,7 +59,7 @@ The code expires after 5 minutes and works once.
 
 | Method and path | Purpose |
 |---|---|
-| `GET /v1/home` | Where the app opens: the front desk, plus the data for the corner list (fixture `home.json`) |
+| `GET /v1/home` | Where the app opens: the lead conversations, plus the data for the corner list (fixture `home.json`) |
 | `GET /v1/conversations/:id` | Open one conversation: header, latest messages, children summary (fixture `conversation.json`) |
 | `GET /v1/conversations/:id/messages?before=<messageId>&limit=<n>` | Older messages, newest last → `{"messages": [...], "hasMore": bool}` |
 | `POST /v1/conversations/:id/messages` | Send `{"clientId": "<UUID>", "text": "..."}` → `202 {"clientId", "messageId"}`; resending the same `clientId` does not duplicate |
@@ -78,10 +85,13 @@ The code expires after 5 minutes and works once.
   "running": 6,
   "needsYou": 0,
   "unread": 0,
-  "lastHumanAt": 1795959000000
+  "lastHumanAt": 1795959000000,
+  "presentation": "lead"
 }
 ```
 
+- `presentation` is `"lead"` for lead conversations and `"plain"` for all others; the app picks
+  the presentation from it.
 - `cat` is the cat that leads this conversation (most messages in the last 10 days). It is
   `null` when a conversation has no cat at all.
 - `status.kind` is one of `idle`, `thinking`, `working`, `replying`, `replied`, `error`.
@@ -96,12 +106,13 @@ The code expires after 5 minutes and works once.
 {
   "id": "msg_demo_0203",
   "clientId": null,
-  "conversationId": "thread_demo_front_desk",
-  "author": { "kind": "cat", "catId": "codex61-sol", "name": "小太阳", "model": "GPT-6.1 Sol" },
+  "conversationId": "thread_demo_main",
+  "author": { "kind": "cat", "catId": "opus55", "name": "宪宪", "model": "Opus 5.5" },
   "text": "目标是单卡 18 ms 以内，现在 18.8 ms，还差一点。",
   "at": 1795959900000,
   "quote": null,
-  "blocks": []
+  "blocks": [],
+  "earlier": []
 }
 ```
 
@@ -114,6 +125,11 @@ The code expires after 5 minutes and works once.
   conversation (scrolled to and highlighting that message) or that group. Other links open
   in the browser.
 - `quote` is `{"text": "...", "sourceMessageId": "..."}` when the owner annotated a sentence.
+- `earlier` (cat replies only, may be empty) lists the reply's earlier parts as
+  `[{"text": "..."}]`, split exactly as the web's "收进执行记录" setting splits a reply
+  (segments the cat marked stay as they are; old replies and replies that did not finish
+  successfully keep their full text in `text` with an empty `earlier`). `text` is the final
+  part. The lead presentation folds `earlier`; the plain presentation shows `earlier` then `text`.
 - `blocks` carries cards the cat attached. Version 1 passes one kind through:
   `{"kind": "card", "title", "body" (Markdown), "tone"?, "fields"?: [{"label", "value"}],
   "links"?: [{"label", "conversationId"?, "messageId"?, "groupId"?}], "actions"?: [{"label"}]}`.
@@ -125,22 +141,19 @@ The code expires after 5 minutes and works once.
 
 `GET /v1/home`:
 
-- `frontDesk`: `{"conversationId", "displayName", "dutyCat"}`. The app opens this conversation.
-  `dutyCat` is the cat on duty (it can change; the app shows the face of whoever wrote
-  each message, so a change of duty is visible).
-- `composeTarget`: where the bottom composer sends by default (normally the front desk).
-- For the corner list (secondary, not the home screen):
+- `lines`: the lead conversations, owner-last-message first (pinned first among equals),
+  each a `Conversation` with `"presentation": "lead"`. A lead conversation is listed even if
+  the owner has not spoken in it lately.
+- `composeTarget`: where the bottom composer on home sends: the lead conversation the owner
+  spoke in last, or `null` when there is none.
+- For the corner list (secondary): `needsYou`, `talking` and `working` as before (the
+  shared quiet-view function).
   - `needsYou`: @you, waiting for your decision (`decision`, with `choices` only when the
     cat gave structured options), errors (`error`). Each item points at a conversation and a message.
-  - `talking`: up to 5 slots, newest owner message first. A slot is
-    `{"kind": "conversation", ...Conversation}` or one of the owner's groups:
-    `{"kind": "group", "id", "name", "conversationCount", "latest": Conversation, "running", "needsYou", "unread", "lastHumanAt", "pinned"}`.
-    A conversation that belongs to a group is represented by its group's slot; a group is
-    pinned if any member is pinned; without a name it takes its first member's title.
-    A slot leaves when the owner has not spoken in it for 7 days and nothing under it is
-    running; pinned ones never leave. The selection is one shared function in the gateway.
-  - `working`: running conversations opened from a `talking` conversation (all the way
-    down) or belonging to a `talking` group (`parentId` is then `group:<id>`).
+  - `talking`: up to 5 slots, newest owner message first, `{"kind": "conversation", ...}` or a
+    group `{"kind": "group", "id", "name", "conversationCount", "latest", "running", "needsYou", "unread", "lastHumanAt", "pinned"}`.
+  - `working`: running conversations opened from a `talking` conversation or belonging to a
+    `talking` group (`parentId` is then `group:<id>`).
 
 ## Events (`GET /v1/events`)
 
@@ -153,6 +166,6 @@ is sent every 15 seconds.
 |---|---|---|
 | `status` | `{"conversationId", "status"}` | The lead cat of a conversation changed what it is doing; at most once a second per conversation |
 | `delta` | `{"conversationId", "streamId", "catId", "text", "mode": "append" \| "replace"}` | Words of a reply as they arrive; only for the focused conversation |
-| `message` | `{"conversationId", "message", "replacesStreamId"}` | A message became final: always for the focused conversation and the front desk, the owner's own sends always echo |
+| `message` | `{"conversationId", "message", "replacesStreamId"}` | A message became final: for the focused conversation and the lead conversations; the owner's own sends always echo |
 | `home` | the same body as `GET /v1/home` | Anything in `GET /v1/home` changed |
 | `reset` | `{}` | The gateway lost track (for example the API restarted); refetch home and the open conversation |

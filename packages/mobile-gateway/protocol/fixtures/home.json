@@ -1,16 +1,6 @@
 {
   "v": 1,
   "serverTime": 1795960000000,
-  "frontDesk": {
-    "conversationId": "thread_demo_front_desk",
-    "displayName": "猫猫球",
-    "dutyCat": {
-      "id": "codex61-sol",
-      "name": "小太阳",
-      "model": "GPT-6.1 Sol",
-      "avatarUrl": "/v1/avatars/codex61-sol"
-    }
-  },
   "needsYou": [
     {
       "id": "mention:msg_demo_0042",
@@ -58,7 +48,7 @@
     {
       "kind": "conversation",
       "id": "thread_demo_main",
-      "title": "「总」家里的大事",
+      "title": "「总」「指挥」家里的大事",
       "pinned": false,
       "cat": {
         "id": "opus55",
@@ -74,7 +64,8 @@
       "running": 6,
       "needsYou": 0,
       "unread": 0,
-      "lastHumanAt": 1795959000000
+      "lastHumanAt": 1795959000000,
+      "presentation": "plain"
     },
     {
       "kind": "group",
@@ -101,7 +92,8 @@
         "running": 2,
         "needsYou": 0,
         "unread": 1,
-        "lastHumanAt": 1795958000000
+        "lastHumanAt": 1795958000000,
+        "presentation": "plain"
       },
       "running": 3,
       "needsYou": 0,
@@ -130,7 +122,8 @@
       "running": 2,
       "needsYou": 1,
       "unread": 0,
-      "lastHumanAt": 1795957000000
+      "lastHumanAt": 1795957000000,
+      "presentation": "plain"
     }
   ],
   "working": [
@@ -160,7 +153,53 @@
     }
   ],
   "composeTarget": {
-    "conversationId": "thread_demo_front_desk",
-    "label": "跟猫猫球说"
-  }
+    "conversationId": "thread_demo_main",
+    "label": "跟「总」说"
+  },
+  "lines": [
+    {
+      "id": "thread_demo_main",
+      "title": "「总」「指挥」家里的大事",
+      "pinned": false,
+      "cat": {
+        "id": "opus55",
+        "name": "宪宪",
+        "model": "Opus 5.5",
+        "avatarUrl": "/v1/avatars/opus55"
+      },
+      "status": {
+        "kind": "replied",
+        "text": "刚回",
+        "at": 1795959060000
+      },
+      "running": 6,
+      "needsYou": 0,
+      "unread": 0,
+      "lastHumanAt": 1795959000000,
+      "presentation": "lead"
+    },
+    {
+      "id": "thread_demo_lead_inference",
+      "title": "「指挥」示例推理优化",
+      "pinned": true,
+      "cat": {
+        "id": "gemini-neon",
+        "name": "奶盖",
+        "model": "Gemini 4 Neon",
+        "avatarUrl": "/v1/avatars/gemini-neon"
+      },
+      "status": {
+        "kind": "working",
+        "text": "在跑命令",
+        "at": 1795958100000,
+        "executionId": "exec_demo_3",
+        "invocationId": "inv_demo_3"
+      },
+      "running": 3,
+      "needsYou": 0,
+      "unread": 1,
+      "lastHumanAt": 1795958000000,
+      "presentation": "lead"
+    }
+  ]
 }
