@@ -15,10 +15,14 @@ under `docs/evidence/2026-11-29-f124-phone-north-star/`, and the front-desk reco
 
 The home screen lists the household's **lead conversations**: the conversation that leads
 each big matter, each with the cat following it. A conversation is a lead conversation when
-its title carries the 「指挥」 tag, exactly as the Cat Café host decides it
-(`/(?<!\p{Script=Han})「指挥」/u`: the tag counts at the start of the title, after a space
-or after another 「…」 tag, but not inside a sentence). The owner makes or unmakes one by
-renaming it; there is no other switch.
+its title carries one of the **lead tags**. The lead tags are one list, `LEAD_TITLE_TAGS =
+["指挥", "学习"]` (`packages/mobile-gateway/src/model/lead-title.ts` is its single home; the
+host should load the lead duty notes from the same list rather than keeping its own). Each tag
+counts with the same boundary as the host's `isCommandThreadTitle`
+(`/(?<!\p{Script=Han})「指挥」/u`): at the start of the title, after a space or after another
+「…」 tag, but not inside a sentence. `isCommandThreadTitle` itself stays 「指挥」-only. The owner
+makes or unmakes a lead conversation by renaming it; there is no other switch. Which further
+tags count is an open question for the owner.
 
 Opening a lead conversation shows it in the **lead presentation**: each cat reply shows only
 its final part, with the earlier parts folded into one line (「前面还有 N 段话 ›」, the same

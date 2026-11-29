@@ -123,7 +123,7 @@
       "needsYou": 1,
       "unread": 0,
       "lastHumanAt": 1795957000000,
-      "presentation": "plain"
+      "presentation": "lead"
     }
   ],
   "working": [
@@ -199,6 +199,29 @@
       "needsYou": 0,
       "unread": 1,
       "lastHumanAt": 1795958000000,
+      "presentation": "lead"
+    },
+    {
+      "id": "thread_demo_learning",
+      "title": "「学习」示例模型优化",
+      "pinned": true,
+      "cat": {
+        "id": "gemini-neon",
+        "name": "奶盖",
+        "model": "Gemini 4 Neon",
+        "avatarUrl": "/v1/avatars/gemini-neon"
+      },
+      "status": {
+        "kind": "working",
+        "text": "在读日志",
+        "at": 1795957060000,
+        "executionId": "exec_demo_2",
+        "invocationId": "inv_demo_2"
+      },
+      "running": 2,
+      "needsYou": 1,
+      "unread": 0,
+      "lastHumanAt": 1795957000000,
       "presentation": "lead"
     }
   ],
