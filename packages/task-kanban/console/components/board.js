@@ -311,10 +311,11 @@
   onRender(syncView);
   treeMatch(selector, syncView);
 
-  function refreshBoard() {
+  function refreshBoard(reloadDetail = false) {
     if (!view || boardRead || !root.isConnected || document.visibilityState !== 'visible') return;
     view.readOnOpen = false;
     const reading = boardRead = {};
+    const selected = reloadDetail ? detail : undefined;
     state.load = state.asOf ? 'refreshing' : 'loading';
     state.stale = false;
     renderAll();
@@ -328,6 +329,7 @@
       if (detail && !state.items.some((item) => item.id === detail.id)) detail = undefined;
       renderAll();
       announce();
+      if (selected && detail === selected) readTaskDetail(selected.id);
     }, () => {
       if (boardRead !== reading) return;
       boardRead = undefined;
@@ -630,6 +632,8 @@
   function renderResults() {
     const el = root.querySelector('#tb-results');
     if (!el) return;
+    const active = document.activeElement;
+    const focusedTask = el.contains(active) ? active.dataset.openTask || active.dataset.detailRetry : undefined;
     if (!state.items.length) {
       if (state.load === 'loading' || state.load === 'refreshing') {
         el.innerHTML = renderSkeleton();
@@ -664,6 +668,10 @@
       const lane = area.closest('[data-lane]')?.dataset.lane;
       area.scrollTop = scrollPositions[lane || 'list'] || 0;
     });
+    if (focusedTask) {
+      const buttons = el.querySelectorAll(`[data-open-task="${CSS.escape(focusedTask)}"]`);
+      Array.from(buttons).find((button) => button.getClientRects().length)?.focus({ preventScroll: true });
+    }
   }
 
   function renderBoard(base) {
@@ -952,7 +960,7 @@
     const retry = event.target.closest('[data-retry]');
     if (retry) {
       event.preventDefault();
-      refreshBoard();
+      refreshBoard(true);
       return;
     }
     const more = event.target.closest('[data-more]');
@@ -993,7 +1001,6 @@
         detail = undefined;
         renderResults();
       } else readTaskDetail(id);
-      restoreFocus(`[data-open-task="${CSS.escape(id)}"]`);
       return;
     }
     const detailRetry = event.target.closest('[data-detail-retry]');
