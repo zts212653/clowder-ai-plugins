@@ -125,8 +125,11 @@ final class ConversationStore {
 
     // MARK: Loading
 
+    /// Called whenever the screen appears. A conversation loaded earlier keeps showing what it
+    /// has while the latest page is fetched and merged: replies that arrived while it was not
+    /// focused are not pushed (the gateway only streams the focused and lead conversations).
     func loadIfNeeded() async {
-        if loadState == .loaded || loadState == .loading { return }
+        if loadState == .loading { return }
         await refresh()
     }
 
