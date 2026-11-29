@@ -143,7 +143,8 @@ export function mapMessage(m: UpstreamMessage, conversationId: string, cats: Cat
   } else author = { kind: 'other', ...(m.source?.label ? { name: m.source.label } : {}) };
   return {
     id: m.id,
-    clientId: cls === 'owner' ? (m.clientMessageId ?? null) : null,
+    // A UUID compared case-insensitively; always lowercase toward the phone (protocol, send endpoint).
+    clientId: cls === 'owner' && m.clientMessageId ? m.clientMessageId.toLowerCase() : null,
     conversationId,
     author,
     text,

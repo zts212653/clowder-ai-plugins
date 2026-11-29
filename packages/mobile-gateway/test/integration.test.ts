@@ -270,20 +270,26 @@ test('gateway end to end against a fake Cat Café', async (t) => {
     await call(port, 'POST', '/v1/focus', { key, body: { conversationId: null } });
   });
 
-  await t.test('send: clientId dedupes and the owner message echoes with its clientId', async () => {
+  await t.test('send: an uppercase clientId round-trips as one lowercase id (202, echo, history) and dedupes', async () => {
     const sse = events(port, key);
-    const clientId = '6F1C2B9E-2D4A-4C1B-9E0A-1B2C3D4E5F60';
+    const clientId = '6F1C2B9E-2D4A-4C1B-9E0A-1B2C3D4E5F60'; // what the iOS app sends (UUID().uuidString)
+    const lower = clientId.toLowerCase();
     const body = { clientId, text: '示例：B 队那边怎么样' };
     const first = await call(port, 'POST', `/v1/conversations/${TEAM_B}/messages`, { key, body });
     const second = await call(port, 'POST', `/v1/conversations/${TEAM_B}/messages`, { key, body });
+    const sameIdOtherCase = await call(port, 'POST', `/v1/conversations/${TEAM_B}/messages`, { key, body: { ...body, clientId: lower } });
     assert.equal(first.status, 202);
+    assert.equal(first.body.clientId, lower);
     assert.deepEqual(second.body, first.body);
-    assert.equal(first.body.clientId, clientId);
+    assert.deepEqual(sameIdOtherCase.body, first.body);
     assert.equal(upstream.posts.length, 1);
-    assert.equal(upstream.posts[0].body.idempotencyKey, clientId.toLowerCase());
+    assert.equal(upstream.posts[0].body.idempotencyKey, lower);
     assert.ok(upstream.posts[0].csrf);
-    const echo = await sse.waitFor((e) => e.event === 'message' && e.data.message.clientId === clientId);
-    assert.deepEqual([echo.data.message.id, echo.data.message.author, echo.data.message.blocks, echo.data.message.earlier], [first.body.messageId, { kind: 'user' }, [], []]);
+    const echo = await sse.waitFor((e) => e.event === 'message' && e.data.message.id === first.body.messageId);
+    assert.equal(echo.data.message.clientId, lower);
+    assert.deepEqual([echo.data.message.author, echo.data.message.blocks, echo.data.message.earlier], [{ kind: 'user' }, [], []]);
+    const history = await call(port, 'GET', `/v1/conversations/${TEAM_B}`, { key });
+    assert.equal(history.body.messages.find((m: any) => m.id === first.body.messageId)?.clientId, lower);
     const home = await sse.waitFor((e) => e.event === 'home' && e.data.talking.some((s: any) => s.kind === 'group' && s.latest.id === TEAM_B));
     assert.equal(home.data.composeTarget.conversationId, MAIN); // the home composer follows lead conversations only
     const conflict = await call(port, 'POST', `/v1/conversations/${MAIN}/messages`, { key, body: { clientId, text: 'x' } });

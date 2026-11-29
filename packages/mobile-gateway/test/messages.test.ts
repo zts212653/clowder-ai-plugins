@@ -125,9 +125,16 @@ function upstreamConversation(): UpstreamMessage[] {
 }
 
 test('owner and cat messages, with earlier parts, cards and a reply quote, map to the conversation fixture exactly', () => {
-  const expected = fixture('conversation.json').messages;
+  // The protocol says the gateway sends every clientId in lowercase; the fixture still shows the
+  // id as the iOS app generates it (uppercase), so compare against its lowercase form.
+  const expected = fixture('conversation.json').messages.map((m: any) => ({ ...m, clientId: m.clientId === null ? null : m.clientId.toLowerCase() }));
   const mapped = upstreamConversation().map((m) => mapMessage(m, MAIN, cats));
   assert.deepEqual(mapped, expected);
+});
+
+test('a clientId stored in any case reaches the phone in lowercase', () => {
+  assert.equal(mapMessage(owner({ clientMessageId: 'ABCDEF01-2345-4678-9ABC-DEF012345678' }), MAIN, cats)?.clientId, 'abcdef01-2345-4678-9abc-def012345678');
+  assert.equal(mapMessage(owner({ clientMessageId: undefined }), MAIN, cats)?.clientId, null);
 });
 
 test('an old reply without a layout keeps its whole text and has no earlier parts; owner messages never do', () => {

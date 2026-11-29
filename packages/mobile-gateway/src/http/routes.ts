@@ -109,11 +109,14 @@ export function createRoutes(s: RouteServices) {
 
   async function sendMessage(threadId: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = await readJson(req);
-    const clientId = str(body.clientId, 64);
+    const rawClientId = str(body.clientId, 64);
     const text = typeof body.text === 'string' ? body.text : '';
-    if (!clientId || !UUID.test(clientId)) throw new HttpError(400, 'bad_request', 'clientId must be a UUID');
+    if (!rawClientId || !UUID.test(rawClientId)) throw new HttpError(400, 'bad_request', 'clientId must be a UUID');
     if (!text.trim()) throw new HttpError(400, 'bad_request', 'text is empty');
-    const previous = sent.get(clientId.toLowerCase());
+    // A UUID compared case-insensitively: normalized once here, so the upstream idempotency key, the
+    // dedupe map, the 202 body and the echoed message all carry the same lowercase id.
+    const clientId = rawClientId.toLowerCase();
+    const previous = sent.get(clientId);
     if (previous && previous.threadId !== threadId) throw new HttpError(409, 'client_id_conflict', 'This clientId was used for another conversation');
     let entry = previous;
     if (!entry) {
@@ -121,7 +124,7 @@ export function createRoutes(s: RouteServices) {
       const result = (async () => {
         let response: { status: number; body: unknown };
         try {
-          response = await s.upstream.send('POST', '/api/messages', { content: text, threadId, idempotencyKey: clientId.toLowerCase() });
+          response = await s.upstream.send('POST', '/api/messages', { content: text, threadId, idempotencyKey: clientId });
         } catch (error) {
           throw upstreamFailure(error);
         }
@@ -137,11 +140,11 @@ export function createRoutes(s: RouteServices) {
         throw new HttpError(502, 'upstream_error', `Cat Café answered ${response.status}`);
       })();
       entry = { threadId, result };
-      sent.set(clientId.toLowerCase(), entry);
+      sent.set(clientId, entry);
       if (sent.size > SENT_MEMORY) sent.delete(sent.keys().next().value!);
       // A failed send may be retried with the same clientId; the API's idempotency key keeps it single.
       result.catch(() => {
-        if (sent.get(clientId.toLowerCase()) === entry) sent.delete(clientId.toLowerCase());
+        if (sent.get(clientId) === entry) sent.delete(clientId);
       });
     }
     const { messageId } = await entry.result;
