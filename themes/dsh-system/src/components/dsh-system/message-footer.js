@@ -87,6 +87,25 @@
     return buildMessage(row);
   };
 
+  const drawFold = foldBox;
+  foldBox = function (shape, key, html, options) {
+    if (shape === 'middle' && PV.viewId === 'chat.stream' && chatMessageIndex.get(key)?.type === 'assistant') {
+      return drawFold('bottom', key, html, { ...options, cls: 'msg-body dsh-reply-preview' });
+    }
+    return drawFold(shape, key, html, options);
+  };
+
+  const toggleFold = A.fold;
+  A.fold = function (data, button) {
+    const fold = button?.parentElement;
+    const restoreFocus = document.activeElement === button && fold?.matches('.fold:has(> .dsh-reply-preview)');
+    const result = toggleFold(data, button);
+    if (restoreFocus) {
+      fold.querySelector(':scope > .fold-tg')?.focus({ preventScroll: fold.dataset.open === 'true' });
+    }
+    return result;
+  };
+
   const drawMessage = msgFrame;
   msgFrame = function (options) {
     if (PV.viewId !== 'chat.stream' || options.frame !== 'msg') return drawMessage(options);

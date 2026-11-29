@@ -29,20 +29,6 @@
   };
   PDL_COMPONENTS.navShell.catalog = drawNav.catalog;
 
-  // Move explicit leading references out of the title display. Keep the raw title for rename and search.
-  const titleRef = /^(?:(host|plugins?|clowder-ai(?:-plugins)?|[\w.-]+\/[\w.-]+)[ 	]+)?(issue|pr)[ 	]*#[ 	]*(\d+)(?=$|[\s:：,，、/|·–—-])/i;
-  function titleParts(title) {
-    const refs = [];
-    let subject = title;
-    let match;
-    while ((match = titleRef.exec(subject))) {
-      const [, repo, kind, number] = match;
-      refs.push((repo ? repo + ' ' : '') + (kind.toLowerCase() === 'pr' ? 'PR' : 'Issue') + '#' + number);
-      subject = subject.slice(match[0].length).replace(/^[\s:：,，、/|·–—-]+/, '');
-    }
-    return { subject: subject || title, refs };
-  }
-
   const labelText = (zh, en) => S.lang === 'en' ? en : zh;
   const editLabels = () => labelText('编辑标签', 'Edit labels');
   let labelEditor = null;
@@ -53,7 +39,7 @@
     labelEditor = null;
     render(true);
     const row = document.querySelector('#cafe-nav-scroll [data-tid="' + CSS.escape(id) + '"]');
-    (row?.querySelector('.dsh-thread-labels') || row?.querySelector('.lr-acts [data-act="menu"]'))?.focus();
+    row?.querySelector('.lr-acts [data-act="menu"]')?.focus();
   };
   A.dshLabelsEdit = function (d) {
     if (labelEditor?.id === d.id) return A.dshLabelsClose();
@@ -112,51 +98,62 @@
     const dshLabels = Object.fromEntries(sidebarData().threads.filter(thread => thread.labels?.length).map(thread => [
       thread.id, thread.labels.map(id => byId.get(id)).filter(Boolean)
     ]));
-    return { ...model, dshLabels, dshLabelEdit: labelEditor && { ...labelEditor } };
+    const sections = model.sections?.map(orderSection);
+    if (sections && model.group === 'project') {
+      sections.sort((a, b) => Number(a.head?.id === 'default') - Number(b.head?.id === 'default'));
+    }
+    return { ...model, sections, dshLabels, dshLabelEdit: labelEditor && { ...labelEditor } };
   };
+
+  const orderKey = 'dsh-system.thread-order';
+  const orders = store.get(orderKey, {});
+  const sectionOrderKey = key => CS.group + ':' + key;
+  function orderSection(section) {
+    if (section.other) {
+      return { ...section, other: { ...section.other, sections: section.other.sections.map(orderSection) } };
+    }
+    const byProject = CS.group === 'project';
+    const order = section.head?.sort === 'manual' ? [] : orders[sectionOrderKey(section.key)] || [];
+    const rank = new Map(order.map((id, index) => [id, index + 1]));
+    return {
+      ...section,
+      rows: [...section.rows].sort((a, b) =>
+        (byProject ? Number(!!b.pinned) - Number(!!a.pinned) : 0) ||
+        (rank.get(a.id) || 0) - (rank.get(b.id) || 0))
+    };
+  }
 
   const drawSections = PDL_BLOCKS.threads;
   PDL_BLOCKS.threads = function (block, scope, root) {
     if (PV.viewId !== 'nav.threads') return drawSections(block, scope, root);
     const project = { ...block.groups.proj, limit: 's' };
-    const sections = root.group === 'project' ? root.sections.map(section => ({
-      ...section,
-      rows: [...section.rows].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned))
-    })).sort((a, b) => Number(a.head?.id === 'default') - Number(b.head?.id === 'default'))
-      : root.sections;
     return drawSections({
       ...block,
       groups: { ...block.groups, proj: project },
       heads: { ...block.heads, proj: { ...block.heads.proj, icon: 'folder' } }
-    }, scope, { ...root, sections });
+    }, scope, root);
   };
 
   const drawRow = threadRow;
   threadRow = function (row, declaration, root, movable) {
+    const tags = root?.dshLabels;
     if (row.renaming) return drawRow(row, declaration, root, movable);
     const state = row.running || row.runs?.length ? 'running' : row.unread > 0 ? 'unread' : '';
-    const tags = root?.dshLabels;
-    const { subject, refs } = tags ? titleParts(row.title) : { subject: row.title, refs: [] };
     const assigned = tags?.[row.id] || [];
-    const labels = [...new Set([...assigned.map(label => label.name), ...refs])];
+    const labels = [...new Set(assigned.map(label => label.name))];
     const edit = { label: editLabels(), act: 'dshLabelsEdit', args: { id: '@id' } };
     const controls = tags && declaration?.more
       ? { ...declaration, more: { ...declaration.more, items: [edit, ...declaration.more.items] } }
       : declaration;
-    let html = drawRow({ ...row, title: subject, unread: 0, lastWho: row.cur ? row.lastWho : null },
-      controls, root, movable);
-    if (subject !== row.title) {
-      html = html.replace(' data-tip="' + h(subject) + '"', () => ' data-tip="' + h(row.title) + '"');
-    }
+    let html = drawRow({ ...row, unread: 0, lastWho: row.cur ? row.lastWho : null },
+      controls, root, tags ? false : movable);
     const editor = root?.dshLabelEdit?.id === row.id ? root.dshLabelEdit : null;
     if (labels.length || editor) {
       const detail = labels.join(' · ');
       const chips = labels.slice(0, 4).map(label => '<span class="dsh-thread-label">' + h(label) + '</span>').join('');
       const more = labels.length > 4 ? '<span class="dsh-label-overflow">+' + (labels.length - 4) + '</span>' : '';
-      const trigger = labels.length && !editor ? '<span class="lr-sub"><button type="button" class="dsh-thread-labels"' +
-        actAttrs('dshLabelsEdit', { id: row.id }) +
-        ' aria-expanded="false" aria-label="' + h(editLabels() + ' · ' + detail) + '" data-tip="' + h(detail) + '">' +
-        chips + more + '</button></span>' : '';
+      const summary = labels.length && !editor ? '<span class="lr-sub"><span class="dsh-thread-labels" data-tip="' +
+        h(detail) + '">' + chips + more + '</span></span>' : '';
       let panel = '';
       if (editor) {
         const disabled = editor.busy ? ' disabled' : '';
@@ -164,10 +161,8 @@
           '<button type="button" class="dsh-label-remove"' + actAttrs('dshLabelChange', { remove: label.id }) +
           ' aria-label="' + h(labelText('移除 ', 'Remove ') + label.name) + '"' + disabled + '><span>' +
           h(label.name) + '</span>' + icon('close', 11) + '</button>').join('');
-        const titleRefs = refs.filter(ref => !assigned.some(label => label.name === ref));
         panel = '<span class="dsh-thread-label-editor" role="group" aria-label="' + h(editLabels()) + '">' +
           (removable ? '<span class="dsh-label-edits">' + removable + '</span>' : '') +
-          (titleRefs.length ? '<span class="dsh-label-origin">' + h(labelText('标题编号 · ', 'From the title · ') + titleRefs.join(' · ')) + '</span>' : '') +
           '<span class="dsh-label-entry"><input id="dsh-thread-label-input" class="input" maxlength="20"' +
           ' data-input="dshLabelDraft" data-on-enter="dshLabelChange" data-on-esc="dshLabelsClose" value="' + h(editor.draft) +
           '" placeholder="' + h(labelText('添加到此会话', 'Add to this conversation')) +
@@ -177,7 +172,7 @@
           (editor.error ? '<span role="alert">' + h(editor.error) + '</span>' : '') + '</span>';
       }
       html = html.replace('<span class="lr-sub">', () =>
-        trigger + panel + '<span class="lr-sub">');
+        summary + panel + '<span class="lr-sub">');
     }
     html = html.replace('<span class="lr-sub">&#8203;</span>', '');
     if (!state) return html;
@@ -188,6 +183,119 @@
       '" role="img" aria-label="' + h(label) + '"></span>';
     return html.replace(/(<div class="lr-head"[^>]*>)/, '$1' + status);
   };
+
+  const rowHead = '#cafe-nav-scroll .cafe-trow > .lr-head[data-act="thread"]';
+  const clickDelay = 300, holdDelay = 360, dragSlop = 6;
+  let selectionTimer, press;
+  function conversationHead(target) {
+    const hit = target.closest('[data-act], button, input, textarea, select, a');
+    return hit?.matches(rowHead) ? hit : null;
+  }
+  document.addEventListener('click', event => {
+    const head = conversationHead(event.target);
+    if (!head || event.detail === 0) return; // Keep keyboard activation immediate.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    clearTimeout(selectionTimer);
+    const id = head.dataset.id;
+    if (event.detail === 1) {
+      selectionTimer = setTimeout(() => A.thread({ id }), clickDelay);
+    } else if (event.detail === 2) {
+      labelEditor = null;
+      A.rename({ entity: 'thread', id });
+    }
+  }, true);
+
+  document.addEventListener('pointerdown', event => {
+    const head = conversationHead(event.target);
+    const row = head?.closest('.gsec-rows .cafe-trow');
+    if (!row || !event.isPrimary || event.button !== 0) return;
+    const current = press = {
+      pointer: event.pointerId, touch: event.pointerType === 'touch', row, section: row.closest('.gsec'),
+      x: event.clientX, y: event.clientY
+    };
+    current.timer = setTimeout(() => {
+      if (!row.isConnected) return;
+      clearTimeout(selectionTimer);
+      current.armed = true;
+      row.setAttribute('data-dsh-reorder', '');
+    }, holdDelay);
+  });
+  document.addEventListener('touchmove', event => {
+    if (press?.armed && press.touch && event.cancelable) event.preventDefault();
+  }, { capture: true, passive: false });
+  document.addEventListener('pointermove', event => {
+    if (!press || press.cancelled || press.pointer !== event.pointerId) return;
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < dragSlop && !press.moved) return;
+    press.moved = true;
+    clearTimeout(press.timer);
+    if (!press.armed) return;
+    press.target?.removeAttribute('data-dsh-drop');
+    press.target = null;
+    press.destination = null;
+    const hit = document.elementFromPoint(event.clientX, event.clientY);
+    const section = hit?.closest('#cafe-nav-scroll .gsec');
+    const target = hit?.closest('.gsec-rows .cafe-trow[data-tid]');
+    if (section !== press.section) {
+      // Preserve the host's existing move between groups in the recent view.
+      if (press.section.dataset.move !== 'threads' || section?.dataset.move !== 'threads') return;
+      const anchor = section.dataset.moveRows && target;
+      press.destination = section;
+      press.target = anchor || section;
+      const bounds = press.target.getBoundingClientRect();
+      press.after = event.clientY >= bounds.top + bounds.height / 2;
+      press.target.dataset.dshDrop = section.dataset.moveRows === 'insert' && anchor
+        ? press.after ? 'after' : 'before' : 'into';
+      return;
+    }
+    if (!target || target === press.row ||
+        (CS.group === 'project' && target.classList.contains('pinned') !== press.row.classList.contains('pinned'))) return;
+    const rect = target.getBoundingClientRect();
+    press.target = target;
+    press.after = event.clientY >= rect.top + rect.height / 2;
+    target.dataset.dshDrop = press.after ? 'after' : 'before';
+  });
+  function endPress(event) {
+    if (!press || press.pointer !== event.pointerId) return;
+    const { row, section, destination, target, after, armed, moved, timer, cancelled } = press;
+    press = null;
+    clearTimeout(timer);
+    row.removeAttribute('data-dsh-reorder');
+    target?.removeAttribute('data-dsh-drop');
+    if (event.type !== 'pointerup') return;
+    if (armed || moved) clickEat();
+    if (cancelled || !target?.isConnected || !row.isConnected) return;
+    const id = row.dataset.tid, anchor = target.dataset.tid;
+    if (destination) {
+      A.cafeThreadMove({ id, to: destination.dataset.to, target: anchor, after: String(after) });
+      return;
+    }
+    if (section.dataset.moveRows === 'insert') {
+      A.cafeThreadMove({ id, target: anchor, after: String(after) });
+      return;
+    }
+    const ids = [...section.querySelectorAll('.gsec-rows [data-tid]')].map(item => item.dataset.tid);
+    ids.splice(ids.indexOf(id), 1);
+    ids.splice(ids.indexOf(anchor) + Number(after), 0, id);
+    const key = sectionOrderKey(section.dataset.sec);
+    const previous = orders[key] || [];
+    const saved = new Set(previous), visible = new Set(ids);
+    let next = 0;
+    orders[key] = [...ids.filter(id => !saved.has(id)), ...previous].map(id => visible.has(id) ? ids[next++] : id);
+    store.set(orderKey, orders);
+    render(true);
+  }
+  document.addEventListener('pointerup', endPress);
+  document.addEventListener('pointercancel', endPress);
+  KEY_FNS.push(event => {
+    if (event.key !== 'Escape' || event.isComposing || !press?.armed || press.cancelled) return false;
+    // Keep the cancelled press until pointerup so clickEat suppresses its release click.
+    press.cancelled = true;
+    press.row.removeAttribute('data-dsh-reorder');
+    press.target?.removeAttribute('data-dsh-drop');
+    event.preventDefault();
+    return true;
+  });
 
   const armTip = tipArm;
   tipArm = function (anchor) {
