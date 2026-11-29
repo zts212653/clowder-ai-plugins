@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdir, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, rmdir, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { FeedbackService } from '../src/service.js';
 import { analysisKey } from '../src/config.js';
+import { collectEvidence } from '../src/collect-evidence.js';
 import { diagnosticEnvironment } from '../src/diagnostic-environment.js';
 import { fixture } from './service-fixture.js';
 
@@ -154,6 +155,7 @@ test('an installed desktop collects current startup clues without source or arbi
   const entrypoint = join(runtimeRoot, 'packages/api/dist/domains/plugin/execution-worker/bootstrap.js');
   const logRoot = join(f.host.dataPath, 'relocated/data/logs');
   const logDirectory = join(logRoot, 'api');
+  const owner = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const projectRoot = join(f.host.dataPath, 'unrelated-project');
   const now = new Date().toISOString();
   const old = new Date(Date.now() - 60 * 60_000).toISOString();
@@ -167,6 +169,7 @@ test('an installed desktop collects current startup clues without source or arbi
     writeFile(join(logDirectory, 'api.log'), JSON.stringify({ time: now, level: 50, msg: 'API_TEST_ERROR' })),
     writeFile(join(logRoot, 'main.log'), `[main ${now}] WINDOW_WARNING secret=desktop-canary\n[main ${old}] OLD_WARNING`),
     writeFile(join(logRoot, 'desktop.log'), `[${now}] API timeout\n[${now}] [api] env: ERROR=ENV_CANARY`),
+    writeFile(join(logRoot, `desktop.log.10.${owner}.log`), `[${now}] [desktop] Managed desktop.log segment ${owner}\n[${now}] PREVIOUS_ERROR token=archive-canary\n[${now}] [web] spawn: ERROR=ARCHIVE_SPAWN_CANARY\n`),
     writeFile(join(logRoot, 'custom.log'), `[${now}] UNRELATED_ERROR`),
   ]);
   const oldEntry = process.argv[1];
@@ -195,10 +198,11 @@ test('an installed desktop collects current startup clues without source or arbi
   assert.match(material, /E3 当前实例 API 日志[\s\S]*API_TEST_ERROR/);
   assert.match(material, /E4 当前桌面启动日志/);
   assert.match(material, /WINDOW_WARNING/);
+  assert.match(material, /PREVIOUS_ERROR token=\[REDACTED\]/);
   assert.match(material, /API timeout/);
   assert.match(material, /E5 所选项目 logs 目录[^\n]*\n此来源不存在/);
   assert.match(material, /# 桌面部署/);
-  assert.doesNotMatch(material, /desktop-canary|OLD_WARNING|ENV_CANARY|UNRELATED_ERROR|startup-canary/);
+  assert.doesNotMatch(material, /desktop-canary|archive-canary|OLD_WARNING|ENV_CANARY|ARCHIVE_SPAWN_CANARY|UNRELATED_ERROR|startup-canary/);
   assert.ok(!material.includes(f.host.dataPath));
   await f.call({ op: 'analyze', clientId: 'configured-cat', hash: prepared.hash, confirmed: true });
   assert.ok(sent.includes(JSON.stringify(material).slice(1, -1)));
@@ -206,6 +210,66 @@ test('an installed desktop collects current startup clues without source or arbi
   second.host.runtimeInfo!.get = f.host.runtimeInfo!.get;
   const feature = await second.call({ op: 'prepare-analysis', report: { kind: 'feat', title: '改进建议', body: '示例', attachments: [] } });
   assert.doesNotMatch(String(feature.material), /API_TEST_ERROR|WINDOW_WARNING|随包排查指南/);
+});
+
+test('desktop log verifies segment headers and samples in numeric order', async () => {
+  const { host } = fixture();
+  const root = host.dataPath;
+  const archive = join(root, 'desktop.log.archive');
+  const owner = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const other = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const now = Date.now();
+  const line = (text: string, time = now) => `[${new Date(time).toISOString()}] ERROR ${text}\n`;
+  const header = (id: string) => `[${new Date(now).toISOString()}] [desktop] Managed desktop.log segment ${id}\n`;
+  const managed = (sequence: number) => join(root, `desktop.log.${sequence}.${owner}.log`);
+  const active = line('ACTIVE');
+  const read = () => collectEvidence(root, now, root, ['main.log', 'desktop.log']);
+  await mkdir(archive, { recursive: true });
+  await Promise.all([
+    writeFile(join(root, 'main.log'), line('MAIN')),
+    writeFile(join(root, 'desktop.log'), active),
+    writeFile(join(root, 'desktop.log.1'), line('LEGACY')),
+    writeFile(join(archive, '.owner'), owner),
+    writeFile(join(archive, owner + '.99.log'), line('OLD_DIRECTORY')),
+    writeFile(join(root, `desktop.log.011.${owner}.log`), header(owner) + line('INVALID_SEQUENCE')),
+    writeFile(managed(9), header(owner) + line('OLDER_SEGMENT', now - 2000)),
+    writeFile(managed(10), header(owner) + line('PREVIOUS_SEGMENT', now - 1000) + line('STALE_LINE', now - 900_001)),
+    writeFile(managed(11), header(other) + line('WRONG_UUID')),
+    writeFile(managed(12), line('NOT_MARKED') + header(owner)),
+    writeFile(managed(13), 'x'.repeat(128) + header(owner) + line('DEEP_MARKER')),
+    symlink(archive, managed(14), 'junction'),
+  ]);
+  await Promise.all([
+    utimes(managed(9), new Date(now), new Date(now - 100)),
+    utimes(managed(10), new Date(now), new Date(now - 500)),
+  ]);
+  const evidence = await read();
+  assert.match(evidence, /OLDER_SEGMENT[^\n]*\n[^\n]*PREVIOUS_SEGMENT[^\n]*\n[^\n]*ACTIVE/);
+  assert.match(evidence, /MAIN/);
+  assert.doesNotMatch(evidence, /STALE_LINE|WRONG_UUID|NOT_MARKED|DEEP_MARKER|OLD_DIRECTORY|INVALID_SEQUENCE|LEGACY/);
+});
+
+test('desktop log shares one UTF-8 read budget with verified archives', async () => {
+  const { host } = fixture();
+  const root = host.dataPath;
+  const owner = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const now = Date.now();
+  const stamp = new Date(now).toISOString();
+  const active = `[${stamp}] ERROR ACTIVE\n`;
+  const tail = `[${stamp}] ERROR PREVIOUS\n`;
+  const header = `[${stamp}] [desktop] Managed desktop.log segment ${owner}\n`;
+  const padding = 131_072 - 128 - Buffer.byteLength(active + tail) - 1;
+  await mkdir(root, { recursive: true });
+  await Promise.all([
+    writeFile(join(root, 'desktop.log'), '界'.repeat(Math.floor(padding / 3)) + ' '.repeat(padding % 3) + '\n' + active),
+    writeFile(join(root, `desktop.log.2.${owner}.log`), header + ' '.repeat(128) + '\n' + `[${stamp}] ERROR OUTSIDE_BYTE_BUDGET\n` + tail),
+    writeFile(join(root, `desktop.log.1.${owner}.log`), header + `[${stamp}] ERROR OLDER_SEGMENT\n`),
+    writeFile(join(root, 'main.log'), `[${stamp}] ERROR MAIN\n`),
+  ]);
+  const evidence = await collectEvidence(root, now, root, ['main.log', 'desktop.log']);
+  assert.match(evidence, /PREVIOUS[^\n]*\n[^\n]*ACTIVE/);
+  assert.match(evidence, /MAIN/);
+  assert.doesNotMatch(evidence, /OUTSIDE_BYTE_BUDGET|OLDER_SEGMENT/);
 });
 
 test('runtime identification separates macOS packaging, compiled Web and the selected source project', async () => {
