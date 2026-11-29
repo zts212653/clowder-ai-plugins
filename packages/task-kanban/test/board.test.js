@@ -35,10 +35,10 @@ test('joins owner-visible tasks with canonical threads and strips Host-only data
   assert.equal(response.headers['cache-control'], 'no-store');
   const { asOf, items } = JSON.parse(response.body);
   assert.ok(asOf >= 20);
-  assert.deepEqual(items.map(({ id, threadTitle, ownerName, sourcePath }) => ({ id, threadTitle, ownerName, sourcePath })), [
-    { id: 'task-a', threadTitle: 'Alpha', ownerName: 'Codex', sourcePath: '/thread/a?message=msg-a' },
-    { id: 'deleted-task', threadTitle: null, ownerName: 'Codex', sourcePath: null },
-    { id: 'task-b', threadTitle: null, ownerName: null, sourcePath: '/thread/b' },
+  assert.deepEqual(items.map(({ id, threadTitle, ownerName, hasSourceThread }) => ({ id, threadTitle, ownerName, hasSourceThread })), [
+    { id: 'task-a', threadTitle: 'Alpha', ownerName: 'Codex', hasSourceThread: true },
+    { id: 'deleted-task', threadTitle: null, ownerName: 'Codex', hasSourceThread: false },
+    { id: 'task-b', threadTitle: null, ownerName: null, hasSourceThread: true },
   ]);
   assert.equal(items[0].note, 'An owner-provided note');
   assert.ok(!Object.hasOwn(items[0], 'endState'));
@@ -46,42 +46,60 @@ test('joins owner-visible tasks with canonical threads and strips Host-only data
   assert.ok(!Object.hasOwn(items[0], 'userId'));
 });
 
-test('keeps optional Host progress and terminal facts honest', async () => {
+test('detail reads only the selected Task and preserves missing fields and exact provenance', async () => {
   const base = {
     id: 'one', kind: 'work', status: 'blocked', threadId: 'thread', title: 'Review',
     ownerCatId: null, createdAt: 10, updatedAt: 20, why: 'Task brief',
     entrustedWork: {
-      progress: { summary: 'Review requested', blockerReason: 'Waiting for sign-off' },
+      progress: { summary: 'Review requested', blockerReason: 'Waiting for sign-off', nextStep: 'Read the receipt', sourceRef: 'message:progress' },
       admission: { sourceRefs: ['message:one', 'message:two'] },
       closure: { state: 'open' },
     },
   };
+  const other = {
+    ...base, id: 'two', threadId: 'other-thread', status: 'done', sourceMessageId: 'canonical-source', why: '',
+    entrustedWork: { ...base.entrustedWork, progress: undefined, closure: { state: 'cancelled' } },
+  };
+  const tasks = new Map([[base.id, base], [other.id, other]]);
+  const selectors = [];
   const actions = plugin.create().start({
     pluginInstanceId: 'current',
-    tasks: { list: async () => [
-      base,
-      {
-        ...base, id: 'two', status: 'done', sourceMessageId: 'canonical-source',
-        entrustedWork: { ...base.entrustedWork, closure: { state: 'cancelled' } },
-      },
-    ] },
-    threads: { list: async () => [{ id: 'thread', title: 'Source' }] },
+    tasks: {
+      list: async () => [base, other],
+      get: async (selector) => { selectors.push(selector); return tasks.get(selector.id); },
+    },
+    threads: {
+      list: async () => [{ id: 'thread', title: 'Source' }],
+      get: async (id) => ({ id, title: 'Source', deepLinkUrl: 'https://elsewhere.test/' }),
+    },
   }).actions;
   const { items: [blocked, cancelled] } = JSON.parse((await actions['task-kanban.read'](null, null, owner)).body);
-  assert.equal(blocked.sourcePath, '/thread/thread');
-  assert.equal(blocked.note, 'Review requested');
-  assert.equal(blocked.blockerReason, 'Waiting for sign-off');
-  assert.equal(cancelled.sourcePath, '/thread/thread?message=canonical-source');
+  assert.equal(blocked.note, 'Task brief');
+  assert.ok(!Object.hasOwn(blocked, 'progress'));
   assert.equal(cancelled.endState, 'cancelled');
-  assert.ok(!Object.hasOwn(cancelled, 'blockerReason'));
+  const read = (id) => actions['task-kanban.detail']({ request: { query: { id } } }, null, owner);
+  const [first, second] = await Promise.all([read('one'), read('two')]);
+  assert.deepEqual(selectors, [{ id: 'one' }, { id: 'two' }]);
+  assert.deepEqual(JSON.parse(first.body), {
+    id: 'one', background: 'Task brief', solution: null, progress: 'Review requested',
+    blocker: 'Waiting for sign-off', nextStep: 'Read the receipt', progressSourceRef: 'message:progress',
+    sourcePath: '/thread/thread',
+  });
+  assert.deepEqual(JSON.parse(second.body), {
+    id: 'two', background: null, solution: null, progress: null, blocker: null, nextStep: null, progressSourceRef: null,
+    sourcePath: '/thread/other-thread?message=canonical-source',
+  });
+  assert.equal(first.headers['cache-control'], 'no-store');
+  assert.equal((await read('missing')).status, 404);
+  assert.equal((await read(['one', 'two'])).status, 400);
+  assert.equal(selectors.length, 3);
 });
 
-test('rejects missing or stale owner requests and refresh never writes Task state', async () => {
+test('rejects missing, wrong-installation or stale owner requests before reading', async () => {
   const { actions, stop } = plugin.create().start({ pluginInstanceId: 'current' });
   await assert.rejects(actions['task-kanban.read'](null, null, undefined), /所有者会话/);
-  await assert.rejects(actions['task-kanban.refresh'](null, null, { ...owner, pluginInstanceId: 'other' }), /所有者会话/);
+  await assert.rejects(actions['task-kanban.detail'](null, null, { ...owner, pluginInstanceId: 'other' }), /所有者会话/);
   const expired = { ...owner, assertCurrent: async () => { throw new Error('expired'); } };
   await assert.rejects(actions['task-kanban.read'](null, null, expired), /expired/);
-  assert.equal((await actions['task-kanban.refresh'](null, null, owner)).status, 200);
   assert.doesNotThrow(stop);
 });

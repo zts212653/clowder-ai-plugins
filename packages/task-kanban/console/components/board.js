@@ -19,15 +19,26 @@
   }
   let root;
   let projection;
-  let lastProjection;
+  let view;
+  let boardRead;
+  let detail;
   let language = 'zh';
-  let pending = false;
-  let statusError = false;
-  let lastAttempt = 0;
 
   const COPY = {
     zh: {
       title: '任务看板',
+      detailTitle: '任务详情',
+      detailReading: '正在读取任务详情…',
+      detailError: '任务详情暂时读不到。',
+      detailBackground: '背景 / 痛点',
+      detailSolution: '方案',
+      detailProgress: '当前进展',
+      detailBlocker: '困难 / 阻塞',
+      detailNextStep: '下一步',
+      detailMissing: '尚未记录',
+      detailEvidence: '进展记录来源',
+      detailOrigin: '打开来源',
+      viewDetail: '查看详情',
       narrow: '空间较窄，已切换到列表。',
       viewBoard: '看板可横向滚动。',
       useBoard: '仍要看板',
@@ -67,12 +78,10 @@
       doneSummary: '最近结束的 {0} 颗',
       more: '显示更多（{0}）',
       listMore: '显示更多（{0}）',
-      openSource: '打开来源会话',
       untitledTask: '未命名任务',
       untitledThread: '对话不可用',
       unassigned: '未分配',
       unclassified: '未分类',
-      noBlocker: '到原对话查看详情',
       unavailableThread: '原对话不可用',
       outcomeCompleted: '已完成',
       outcomeCancelled: '已取消',
@@ -104,6 +113,18 @@
     },
     en: {
       title: 'Task board',
+      detailTitle: 'Task details',
+      detailReading: 'Reading task details…',
+      detailError: 'Task details are unavailable.',
+      detailBackground: 'Background / problem',
+      detailSolution: 'Approach',
+      detailProgress: 'Current progress',
+      detailBlocker: 'Difficulties / blockers',
+      detailNextStep: 'Next step',
+      detailMissing: 'Not recorded yet',
+      detailEvidence: 'Progress source',
+      detailOrigin: 'Open source',
+      viewDetail: 'View details',
       narrow: 'Showing a list in this narrow space.',
       viewBoard: 'Scroll sideways to see all columns.',
       useBoard: 'Show board',
@@ -143,12 +164,10 @@
       doneSummary: '{0} recently ended',
       more: 'Show {0} more',
       listMore: 'Show {0} more',
-      openSource: 'Open source conversation',
       untitledTask: 'Untitled task',
       untitledThread: 'Conversation unavailable',
       unassigned: 'Unassigned',
       unclassified: 'Unclassified',
-      noBlocker: 'See the original conversation for details',
       unavailableThread: 'Original conversation unavailable',
       outcomeCompleted: 'Done',
       outcomeCancelled: 'Cancelled',
@@ -253,36 +272,37 @@
   }
 
   function syncView() {
-    const live = document.querySelector(selector);
-    if (!live || !projection) return;
-    const { board, load, threadId, busy, locale } = projection;
+    const live = Array.from(document.querySelectorAll(selector)).find((el) =>
+      !el.closest('[hidden], .layer-covered') && el.getClientRects().length > 0);
+    if (!live || !projection) {
+      root = undefined;
+      view = undefined;
+      boardRead = undefined;
+      detail = undefined;
+      return;
+    }
+    const { threadId, locale } = projection;
+    const opening = !view;
     const remount = root !== live || !live.firstElementChild || language !== locale;
-    if (lastProjection && !remount && lastProjection.board === board && lastProjection.load === load &&
-        lastProjection.busy === busy && lastProjection.threadId === threadId) return;
+    if (!opening && !remount && state.currentThreadId === threadId) return;
     language = locale;
     root = live;
-    pending = busy;
-    statusError = load === 'error';
-    if (board !== lastProjection?.board || !lastProjection) {
-      state.items = board?.items ?? [];
-      state.asOf = board?.asOf ?? 0;
-    }
     state.currentThreadId = threadId;
-    state.now = Date.now();
-    state.stale = !!board && statusError;
-    state.load = board ? busy ? 'refreshing' : 'ready' : statusError ? 'error' : 'loading';
-    lastProjection = projection;
     if (remount) mount();
+    if (opening) {
+      const opened = view = { readOnOpen: true };
+      state.load = state.asOf ? 'refreshing' : 'loading';
+      state.stale = false;
+      queueMicrotask(() => {
+        if (view === opened && document.visibilityState === 'visible') refreshBoard();
+      });
+    }
     renderAll();
-    if (!pending) announce();
   }
 
   PDL_COMPONENTS['plugin:local.task-kanban/board'] = function (props, scope, vm) {
     const current = pv(props.currentThread, scope, vm);
     projection = {
-      board: pv(props.board, scope, vm),
-      load: pv(props.load, scope, vm),
-      busy: pv(props.pending, scope, vm),
       threadId: current?.threadId || current?.id || '',
       locale: document.documentElement.lang.startsWith('en') ? 'en' : 'zh',
     };
@@ -292,23 +312,36 @@
   treeMatch(selector, syncView);
 
   function refreshBoard() {
-    if (!root?.isConnected || !root.getClientRects().length || pending || state.load === 'loading') return;
-    root.querySelector('#tb-refresh').click();
+    if (!view || boardRead || !root.isConnected || document.visibilityState !== 'visible') return;
+    view.readOnOpen = false;
+    const reading = boardRead = {};
+    state.load = state.asOf ? 'refreshing' : 'loading';
+    state.stale = false;
+    renderAll();
+    void A.plugin({ plugin: 'local.task-kanban', request: 'board' }).then((board) => {
+      if (boardRead !== reading) return;
+      boardRead = undefined;
+      state.items = board.items;
+      state.asOf = board.asOf;
+      state.now = Date.now();
+      state.load = 'ready';
+      if (detail && !state.items.some((item) => item.id === detail.id)) detail = undefined;
+      renderAll();
+      announce();
+    }, () => {
+      if (boardRead !== reading) return;
+      boardRead = undefined;
+      state.load = state.asOf ? 'ready' : 'error';
+      state.stale = !!state.asOf;
+      renderAll();
+    });
   }
 
-  function refreshAfterFocus() {
-    if (document.visibilityState === 'visible' && Date.now() - Math.max(lastAttempt, state.asOf) >= 15000) refreshBoard();
-  }
-
-  document.addEventListener('visibilitychange', refreshAfterFocus);
-  window.addEventListener('focus', refreshAfterFocus);
-  window.setInterval(() => {
-    if (!root?.isConnected || document.visibilityState !== 'visible') return;
-    state.now = Date.now();
-    tickTimes();
-    updateFreshness();
-    if (state.now - Math.max(lastAttempt, state.asOf) >= 60000) refreshBoard();
-  }, 15000);
+  document.addEventListener('visibilitychange', () => {
+    // Finish an opening that occurred in a background tab. Returning to an
+    // already opened board never refreshes it.
+    if (view?.readOnOpen && document.visibilityState === 'visible') refreshBoard();
+  });
 
   // ---------- derived ----------
   function projectLabel(path) {
@@ -324,7 +357,7 @@
     return item.ownerCatId || '__unassigned';
   }
   function threadLabel(item) {
-    return item.sourcePath ? item.threadTitle || t('untitledThread') : t('unavailableThread');
+    return item.hasSourceThread ? item.threadTitle || t('untitledThread') : t('unavailableThread');
   }
   function laneLabel(status) {
     return t({ todo: 'laneTodo', doing: 'laneDoing', blocked: 'laneBlocked', done: 'laneDone' }[status] || 'laneTodo');
@@ -412,7 +445,6 @@
       return [
         item.title,
         item.note,
-        item.blockerReason,
         item.threadTitle,
         ownerLabel(item),
         projectLabel(item.projectPath),
@@ -444,7 +476,7 @@
                 placeholder="${esc(t('searchPlaceholder'))}" aria-label="${esc(t('searchLabel'))}">
               <span class="tb-kbd" aria-hidden="true">/</span>
             </label>
-            <button class="tb-icon-btn" id="tb-refresh" ${actAttrs('plugin', { plugin: 'local.task-kanban', request: 'refresh' })}
+            <button type="button" class="tb-icon-btn" id="tb-refresh" data-retry
               title="${esc(t('refresh'))}" aria-label="${esc(t('refresh'))}">${icon('refresh')}</button>
           </div>
           <div class="tb-filters" id="tb-filters" hidden></div>
@@ -539,16 +571,16 @@
   function updateRefreshButton() {
     const button = root.querySelector('#tb-refresh');
     if (!button) return;
-    button.disabled = pending || state.load === 'loading';
-    button.setAttribute('aria-busy', String(pending || state.load === 'loading'));
+    button.disabled = state.load === 'loading' || state.load === 'refreshing';
+    button.setAttribute('aria-busy', String(button.disabled));
   }
 
   function renderStatusLine() {
     const el = root.querySelector('#tb-statusline');
     if (!el) return;
     if (!state.items.length) {
-      if (state.load === 'loading') {
-        el.innerHTML = `<span>${esc(t('reading'))}</span>`;
+      if (state.load === 'loading' || state.load === 'refreshing') {
+        el.innerHTML = `<span role="status">${esc(t(state.load === 'loading' ? 'reading' : 'refreshing'))}</span>`;
       } else if (state.load === 'error') {
         el.innerHTML = '';
       } else {
@@ -573,17 +605,12 @@
     }
     const freshness =
       state.load === 'refreshing'
-        ? t('refreshing')
+        ? `<span role="status">${esc(t('refreshing'))}</span>`
         : state.asOf
-          ? `<span data-asof>${esc(t('updated', ago(state.asOf)))}</span>`
+          ? `<span>${esc(t('updated', dateTitle(state.asOf)))}</span>`
           : '';
     if (freshness) parts.push(`<span class="tb-freshness">${freshness}</span>`);
     el.innerHTML = parts.join(' ');
-  }
-
-  function updateFreshness() {
-    const el = root.querySelector('#tb-statusline [data-asof]');
-    if (el && state.asOf) el.textContent = t('updated', ago(state.asOf));
   }
 
   function renderNotice() {
@@ -604,7 +631,7 @@
     const el = root.querySelector('#tb-results');
     if (!el) return;
     if (!state.items.length) {
-      if (state.load === 'loading') {
+      if (state.load === 'loading' || state.load === 'refreshing') {
         el.innerHTML = renderSkeleton();
       } else if (state.load === 'error') {
         el.innerHTML = renderError();
@@ -680,35 +707,29 @@
   }
 
   function renderCard(item) {
-    const blocked = item.status === 'blocked';
     const outcome = outcomeLabel(item);
     const owner = ownerLabel(item);
     const project = projectLabel(item.projectPath);
     const thread = threadLabel(item);
-    const reason = blocked ? item.blockerReason || t('noBlocker') : '';
     const label = joinParts([
       item.title,
       laneLabel(item.status),
       owner,
       projectPathLabel(item.projectPath),
-      blocked && item.blockerReason ? `${t('laneBlocked')}：${reason}` : '',
       outcome,
-      item.sourcePath && t('openSource'),
+      t('viewDetail'),
       thread,
     ]);
     const kind =
       item.kind === 'pr_tracking' || item.kind === 'issue_tracking'
         ? `<span class="tb-kind" role="img" aria-label="${esc(t(item.kind === 'pr_tracking' ? 'kindPr' : 'kindIssue'))}" title="${esc(t(item.kind === 'pr_tracking' ? 'kindPr' : 'kindIssue'))}">${icon(item.kind === 'pr_tracking' ? 'pr' : 'issue')}</span>`
         : '';
-    const banner = blocked && (item.blockerReason || item.sourcePath)
-      ? `<div class="tb-blocked-banner"><span class="tb-blocked-label">${esc(t('laneBlocked'))}</span><span class="tb-blocked-reason${item.blockerReason ? '' : ' is-missing'}">${esc(reason)}</span></div>`
-      : '';
-    const note = item.note && item.status !== 'done' ? `<p class="tb-card-note">${esc(item.note)}</p>` : '';
+    const note = item.note && item.status !== 'done' ? `<span class="tb-card-note">${esc(item.note)}</span>` : '';
     const outcomeChip = outcome
       ? `<span class="tb-outcome ${esc(item.endState)}">${esc(outcome)}</span>`
       : '';
     const meta = `
-      <div class="tb-card-meta">
+      <span class="tb-card-meta">
         ${ownerAvatar(item)}
         <span class="tb-owner" title="${esc(owner)}">${esc(owner)}</span>
         <span class="tb-sep">·</span>
@@ -716,19 +737,16 @@
         <span class="tb-sep">·</span>
         <time data-ts="${item.updatedAt || ''}" data-kind="${esc(item.status)}" title="${esc(dateTitle(item.updatedAt))}">${esc(timeLabel(item))}</time>
         ${item.featureId ? `<span class="tb-feature" title="${esc(item.featureId)}">${esc(item.featureId)}</span>` : ''}
-      </div>
-      <div class="tb-source-line">${icon('chat', 12)}<span>${esc(thread)}</span></div>`;
-    const inner = `${banner}
-      <div class="tb-card-head">
+      </span>
+      <span class="tb-source-line">${icon('chat', 12)}<span>${esc(thread)}</span></span>`;
+    const inner = `
+      <span class="tb-card-head">
         <span class="tb-dot ${item.status}" aria-hidden="true"></span>
-        <h3 class="tb-card-title">${esc(item.title)}</h3>
+        <span class="tb-card-title">${esc(item.title)}</span>
         ${kind}
-      </div>
+      </span>
       ${note}${outcomeChip}${meta}`;
-    if (!item.sourcePath) {
-      return `<div class="tb-card tb-card-static" aria-label="${esc(label)}">${inner}</div>`;
-    }
-    return `<a class="tb-card" href="${esc(item.sourcePath)}" data-open-task aria-label="${esc(label)}">${inner}</a>`;
+    return renderTask(item, 'tb-card', label, inner);
   }
 
   function ownerAvatar(item) {
@@ -769,15 +787,13 @@
     const owner = ownerLabel(item);
     const project = projectLabel(item.projectPath);
     const thread = threadLabel(item);
-    const reason = blocked ? item.blockerReason || t('noBlocker') : '';
     const label = joinParts([
       item.title,
       laneLabel(item.status),
       owner,
       projectPathLabel(item.projectPath),
-      blocked && item.blockerReason ? `${t('laneBlocked')}：${reason}` : '',
       outcome,
-      item.sourcePath && t('openSource'),
+      t('viewDetail'),
       thread,
     ]);
     const inner = `<span class="tb-dot ${item.status}" aria-hidden="true"></span>
@@ -793,13 +809,46 @@
           ${outcome ? `<span class="tb-outcome ${esc(item.endState)}">${esc(outcome)}</span>` : ''}
           ${item.featureId ? `<span class="tb-feature">${esc(item.featureId)}</span>` : ''}
         </span>
-        ${blocked && (item.blockerReason || item.sourcePath) ? `<span class="tb-row-blocker"><span class="tb-dot blocked" aria-hidden="true"></span>${esc(reason)}</span>` : ''}
       </span>`;
-    const cls = `tb-row${blocked ? ' is-blocked' : ''}${item.sourcePath ? '' : ' is-static'}`;
-    if (!item.sourcePath) {
-      return `<div class="${cls}" aria-label="${esc(label)}">${inner}</div>`;
-    }
-    return `<a class="${cls}" href="${esc(item.sourcePath)}" data-open-task aria-label="${esc(label)}">${inner}</a>`;
+    return renderTask(item, blocked ? 'tb-row is-blocked' : 'tb-row', label, inner);
+  }
+
+  function renderTask(item, cls, label, inner) {
+    const selected = detail?.id === item.id;
+    const detailId = cls.startsWith('tb-card') ? 'tb-card-detail' : 'tb-row-detail';
+    const button = `<button type="button" class="${cls}" data-open-task="${esc(item.id)}" aria-expanded="${selected}"${selected ? ` aria-controls="${detailId}"` : ''} aria-label="${esc(label)}">${inner}</button>`;
+    if (!selected) return button;
+
+    const data = detail.data;
+    const sections = [
+      ['detailBackground', data?.background],
+      ['detailSolution', data?.solution],
+      ['detailProgress', data?.progress],
+      ['detailBlocker', data?.blocker],
+      ['detailNextStep', data?.nextStep],
+    ];
+    const content = detail.loading
+      ? `<p role="status">${esc(t('detailReading'))}</p>`
+      : detail.failed
+        ? `<p role="status">${esc(t('detailError'))}</p><button type="button" class="tb-btn" data-detail-retry="${esc(item.id)}">${esc(t('retry'))}</button>`
+        : `<dl>${sections.map(([key, value]) => `<dt>${esc(t(key))}</dt><dd data-field="${key}">${esc(value || t('detailMissing'))}</dd>`).join('')}</dl>
+           ${data.progressSourceRef ? `<p class="tb-detail-source">${esc(t('detailEvidence'))} · ${esc(data.progressSourceRef)}</p>` : ''}
+           ${data.sourcePath ? `<a class="tb-btn tb-detail-link" href="${esc(data.sourcePath)}" data-task-source>${esc(t('detailOrigin'))}</a>` : `<p class="tb-detail-source">${esc(t('unavailableThread'))}</p>`}`;
+    return `${button}<section class="tb-detail" id="${detailId}" aria-label="${esc(t('detailTitle'))}" aria-busy="${detail.loading}">${content}</section>`;
+  }
+
+  function readTaskDetail(id) {
+    const reading = detail = { id, loading: true };
+    renderResults();
+    void A.plugin({ plugin: 'local.task-kanban', request: 'detail', id }).then((data) => {
+      if (detail !== reading) return;
+      detail = data.id === id ? { id, data, loading: false } : { id, failed: true, loading: false };
+      renderResults();
+    }, () => {
+      if (detail !== reading) return;
+      detail = { id, failed: true, loading: false };
+      renderResults();
+    });
   }
 
   function renderSkeleton() {
@@ -828,23 +877,9 @@
       (scoped ? 'data-clear-scope' : 'data-retry') + '>' + esc(t(scoped ? 'viewAll' : 'refresh')) + '</button></div>';
   }
 
-  function tickTimes() {
-    root.querySelectorAll('time[data-ts]').forEach((el) => {
-      const ts = Number(el.dataset.ts);
-      const kind = el.dataset.kind;
-      if (!ts) {
-        el.textContent = t('timeUnknown');
-        return;
-      }
-      const days = Math.floor((state.now - ts) / 86_400_000);
-      el.textContent =
-        (kind === 'doing' || kind === 'blocked') && days >= 3 ? t('daysStale', days) : ago(ts);
-    });
-  }
-
   function restoreFocus(selector) {
     requestAnimationFrame(() => {
-      const el = root.querySelector(selector);
+      const el = Array.from(root?.querySelectorAll(selector) ?? []).find((hit) => hit.getClientRects().length);
       if (el) el.focus();
     });
   }
@@ -891,7 +926,6 @@
       renderAll();
       return;
     }
-    if (event.target.closest('#tb-refresh')) lastAttempt = Date.now();
     const wideView = event.target.closest('[data-wide-view]');
     if (wideView) {
       state.preferList = wideView.dataset.wideView === 'list';
@@ -952,7 +986,22 @@
       restoreFocus(`[data-status-tab="${state.status || 'all'}"]`);
       return;
     }
-    if (event.target.closest('[data-open-task]')) remember();
+    const task = event.target.closest('[data-open-task]');
+    if (task) {
+      const id = task.dataset.openTask;
+      if (detail?.id === id) {
+        detail = undefined;
+        renderResults();
+      } else readTaskDetail(id);
+      restoreFocus(`[data-open-task="${CSS.escape(id)}"]`);
+      return;
+    }
+    const detailRetry = event.target.closest('[data-detail-retry]');
+    if (detailRetry) {
+      readTaskDetail(detailRetry.dataset.detailRetry);
+      return;
+    }
+    if (event.target.closest('[data-task-source]')) remember();
   }
 
   function onChange(event) {

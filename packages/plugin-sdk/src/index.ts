@@ -150,6 +150,7 @@ export type {
   PluginStorageScanInput,
   PluginTaskCreateInput,
   PluginTaskWorkTime,
+  PluginTaskWorkProgress,
   PluginTaskWorkData,
   PluginTaskWorkMutation,
   PluginTaskHost,

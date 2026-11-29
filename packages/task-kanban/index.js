@@ -1,5 +1,14 @@
 const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 
+function taskSourcePath(task, thread) {
+  if (!thread) return null;
+  const sources = task.entrustedWork?.admission.sourceRefs.filter((ref) => ref.startsWith('message:')) ?? [];
+  const sourceMessageId = task.sourceMessageId ||
+    (sources.length === 1 ? sources[0].slice('message:'.length) : undefined);
+  const query = sourceMessageId ? '?' + new URLSearchParams({ message: sourceMessageId }) : '';
+  return '/thread/' + encodeURIComponent(thread.id) + query;
+}
+
 export default {
   create() {
     return {
@@ -27,11 +36,6 @@ export default {
               const items = tasks.map((task) => {
                 const thread = threads.get(task.threadId);
                 const work = task.entrustedWork;
-                const sources = work?.admission.sourceRefs.filter((ref) => ref.startsWith('message:')) ?? [];
-                const sourceMessageId = task.sourceMessageId ||
-                  (sources.length === 1 ? sources[0].slice('message:'.length) : undefined);
-                const messageQuery = sourceMessageId ? '?' + new URLSearchParams({ message: sourceMessageId }) : '';
-                const sourcePath = thread ? '/thread/' + encodeURIComponent(thread.id) + messageQuery : null;
                 const state = work?.closure.state;
                 return {
                   id: task.id,
@@ -45,19 +49,38 @@ export default {
                   ownerName: owners.get(task.ownerCatId) ?? task.ownerCatId,
                   createdAt: task.createdAt,
                   updatedAt: task.updatedAt,
-                  note: work?.progress?.summary || task.why,
-                  blockerReason: task.status === 'blocked' ? work?.progress?.blockerReason : undefined,
-                  sourcePath,
+                  note: task.why,
+                  hasSourceThread: !!thread,
                   endState: task.status === 'done' && (state === 'cancelled' || state === 'abandoned') ? state : undefined,
                 };
               });
               await context.assertCurrent();
               return { status: 200, headers: HEADERS, body: JSON.stringify({ asOf: Date.now(), items }) };
             },
-            async 'task-kanban.refresh'(_input, _native, context) {
+            async 'task-kanban.detail'(input, _native, context) {
               await assertOwnerRequest(context);
-              // The Host re-reads projected sources after a plugin action with a POST request.
-              return { status: 200, headers: HEADERS, body: '{}' };
+              const id = input?.request?.query?.id;
+              if (typeof id !== 'string' || !id || id.length > 500 || id.trim() !== id) {
+                return { status: 400, headers: HEADERS, body: JSON.stringify({ error: '任务标识无效' }) };
+              }
+              const task = await host.tasks.get({ id });
+              if (!task) {
+                return { status: 404, headers: HEADERS, body: JSON.stringify({ error: '任务不可用' }) };
+              }
+              const thread = await host.threads.get(task.threadId);
+              const progress = task.entrustedWork?.progress;
+              const detail = {
+                id: task.id,
+                background: task.why || null,
+                solution: null,
+                progress: progress?.summary ?? null,
+                blocker: progress?.blockerReason ?? null,
+                nextStep: progress?.nextStep ?? null,
+                progressSourceRef: progress?.sourceRef ?? null,
+                sourcePath: taskSourcePath(task, thread),
+              };
+              await context.assertCurrent();
+              return { status: 200, headers: HEADERS, body: JSON.stringify(detail) };
             },
           },
           stop() {},

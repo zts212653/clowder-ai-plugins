@@ -50,6 +50,7 @@ function workSummary(value: unknown): PluginTaskEntrustedWorkSummary {
   const state = text(closure.state, 'entrustedWork.closure.state');
   if (!state || !Array.isArray(admission.sourceRefs)) invalid('entrustedWork');
   const time = work.time === undefined ? undefined : record(work.time, 'entrustedWork.time');
+  const progress = work.progress === undefined ? undefined : record(work.progress, 'entrustedWork.progress');
   const projectedTime: PluginTaskWorkTime = Object.fromEntries(
     (['businessDeadline', 'reviewBy', 'plannedStart', 'actualStart', 'estimatedCompletion'] as const).flatMap(key => {
       if (time?.[key] === undefined) return [];
@@ -69,6 +70,12 @@ function workSummary(value: unknown): PluginTaskEntrustedWorkSummary {
     ? undefined
     : dataControllerSummary(work.dataController);
   return { revision, ...(time === undefined ? {} : {time: projectedTime}),
+    ...(progress === undefined ? {} : {progress: {
+      summary: text(progress.summary, 'entrustedWork.progress.summary'),
+      ...(progress.nextStep === undefined ? {} : {nextStep: text(progress.nextStep, 'entrustedWork.progress.nextStep')}),
+      ...(progress.blockerReason === undefined ? {} : {blockerReason: text(progress.blockerReason, 'entrustedWork.progress.blockerReason')}),
+      sourceRef: text(progress.sourceRef, 'entrustedWork.progress.sourceRef'),
+    }}),
     ...(work.artifactRefs === undefined ? {} : {artifactRefs: (work.artifactRefs as unknown[]).map(ref => text(ref, 'entrustedWork.artifactRefs'))}),
     closure: { state }, admission: {
     sourceRefs: admission.sourceRefs.map(ref => text(ref, 'entrustedWork.admission.sourceRefs')),
@@ -183,6 +190,7 @@ export function projectTaskRead(value: unknown): PluginTaskReadItem | null {
     status: choice(task.status, ['todo', 'doing', 'blocked', 'done'], 'status'), why: text(task.why, 'why'),
     createdBy: text(task.createdBy, 'createdBy'), createdAt: number(task.createdAt, 'createdAt'),
     updatedAt: number(task.updatedAt, 'updatedAt'), userId,
+    ...(task.sourceMessageId === undefined ? {} : {sourceMessageId: text(task.sourceMessageId, 'sourceMessageId')}),
     ...(task.pluginWait === undefined ? {} : { pluginWait: waitSummary(task.pluginWait) }),
     ...(task.entrustedWork === undefined ? {} : { entrustedWork: workSummary(task.entrustedWork) }),
   };

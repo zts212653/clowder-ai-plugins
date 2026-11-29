@@ -195,6 +195,8 @@ export interface PluginTaskItem {
 export interface PluginTaskEntrustedWorkSummary {
   readonly revision: number;
   readonly time?: PluginTaskWorkTime;
+  /** Recorded facts returned by authenticated owner HTTP detail reads. */
+  readonly progress?: PluginTaskWorkProgress;
   readonly artifactRefs?: readonly string[];
   readonly closure: { readonly state: string };
   readonly admission: {
@@ -209,6 +211,7 @@ export interface PluginTaskEntrustedWorkSummary {
 /** All Task reads explicitly distinguish an unowned legacy Task from an absent projection. */
 export interface PluginTaskReadItem extends PluginTaskItem {
   readonly userId: string | null;
+  readonly sourceMessageId?: string;
   readonly entrustedWork?: PluginTaskEntrustedWorkSummary;
 }
 
@@ -246,11 +249,17 @@ export interface PluginTaskWorkData {
   readonly closure: {readonly condition: string; readonly expectedSignal: string};
   readonly time?: PluginTaskWorkTime;
 }
+export interface PluginTaskWorkProgress {
+  readonly summary: string;
+  readonly nextStep?: string;
+  readonly blockerReason?: string;
+  readonly sourceRef: string;
+}
 export type PluginTaskWorkMutation = {
   readonly expectedRevision: number;
   readonly artifactRefs?: readonly string[];
   readonly time?: {readonly [K in keyof PluginTaskWorkTime]?: PluginTaskWorkTime[K] | null};
-  readonly progress?: {readonly summary: string; readonly nextStep?: string; readonly blockerReason?: string; readonly sourceRef: string} | null;
+  readonly progress?: PluginTaskWorkProgress | null;
 } | {
   readonly expectedRevision: number;
   readonly closure: {readonly state: 'satisfied'; readonly condition: string; readonly expectedSignal: string; readonly evidenceRefs: readonly string[]}

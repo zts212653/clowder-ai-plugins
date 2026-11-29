@@ -2,12 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {projectTaskDataControllerMutationResult,projectTaskRead} from './task-read.js';
 
-test('Task read preserves original canonical time without exposing private execution fields', () => {
+test('Task read preserves canonical time and recorded detail without exposing private execution fields', () => {
+  const progress = {summary: 'Review sent', nextStep: 'Wait for reply', blockerReason: 'Pending approval',
+    sourceRef: 'message:progress', privateField: 'not projected'};
   const task = {id: 'work', kind: 'work', userId: 'owner', threadId: 'thread', subjectKey: 'subject',
     title: 'Report', ownerCatId: 'cat', status: 'todo', why: 'Report', createdBy: 'owner', createdAt: 1, updatedAt: 2,
+    sourceMessageId: 'original',
     entrustedWork: {revision: 3, artifactRefs: ['/uploads/report.md'], closure: {state: 'open'}, admission: {sourceRefs: ['message:source']},
-      time: {businessDeadline: {value: 1900000000000, sourceRef: 'message:source'}}, executionAuthorityRevision: 1}};
+      time: {businessDeadline: {value: 1900000000000, sourceRef: 'message:source'}}, progress, executionAuthorityRevision: 1}};
   const read = projectTaskRead(task)!;
+  assert.equal(read.sourceMessageId, 'original');
+  assert.deepEqual(read.entrustedWork?.progress, {
+    summary: progress.summary, nextStep: progress.nextStep, blockerReason: progress.blockerReason, sourceRef: progress.sourceRef,
+  });
+  assert.ok(Object.isFrozen(read.entrustedWork?.progress));
   assert.deepEqual(read.entrustedWork!.time, task.entrustedWork.time);
   assert.deepEqual(read.entrustedWork!.artifactRefs, task.entrustedWork.artifactRefs);
   assert.equal(Object.isFrozen(read.entrustedWork!.time!.businessDeadline), true);

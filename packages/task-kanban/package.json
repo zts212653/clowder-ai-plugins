@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/task-kanban",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Read-only board for Clowder AI tasks across conversations",
   "license": "MIT",
   "type": "module",

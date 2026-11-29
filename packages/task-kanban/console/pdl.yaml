@@ -35,16 +35,13 @@ views:
       - type: component
         use: plugin:local.task-kanban/board
         sources:
-          board: board
           currentThread: host:currentThread
         props:
-          board: $.board
-          load: $.load
-          pending: $.pending
           currentThread: $.currentThread
 requests:
   board:
     path: board
-  refresh:
-    path: refresh
-    method: POST
+  detail:
+    path: detail
+    query:
+      id: '@id'
