@@ -3,8 +3,8 @@
  *
  * The cell-reading logic is the upstream GenOffice 0.8.1039 `file-parse`
  * extractor (`packages/file-parse/src/xlsx.ts`, frozen at v0.8.1039, sha256 in
- * `source-lock.json`). Its only difference from this copy is how zip entries are
- * opened: upstream calls `JSZip.file(path).async('text')` straight off
+ * `source-lock.json`). The preview differs in how worksheet rows and zip entries are
+ * loaded. Upstream calls `JSZip.file(path).async('text')` straight off
  * `JSZip.loadAsync(bytes)`, which has no size bound. A preview surface renders
  * whatever the user points at, so every read here goes through
  * `createPreviewEntryReader` and is charged against the shared preview budget.
@@ -15,7 +15,7 @@
 import JSZip from 'jszip';
 import { XMLParser } from 'fast-xml-parser';
 import { createPreviewEntryReader, type PreviewZipEntry } from '../src/preview-archive';
-import { CELL_SEPARATOR, ROW_TAG_CLOSE, ROW_TAG_OPEN } from './spreadsheet-text';
+import { ROW_TAG_CLOSE, ROW_TAG_OPEN, type SpreadsheetRow } from './spreadsheet-text';
 
 // Text fidelity: no trim (xml:space="preserve" runs carry the spaces between words),
 // no numeric coercion of tag values (otherwise <t>02139</t> becomes a number and loses characters)
@@ -53,7 +53,7 @@ function sharedStringText(si: Record<string, unknown>): string {
 }
 
 /** "BC12" → zero-based column index 54 */
-function columnIndex(cellRef: string): number {
+export function columnIndex(cellRef: string): number {
   let index = 0;
   for (const ch of cellRef) {
     if (ch < 'A' || ch > 'Z') break;
@@ -80,26 +80,65 @@ function cellText(cell: Cell, shared: string[]): string {
   return value;
 }
 
+interface WorksheetRow {
+  '@_r'?: string;
+  c?: Cell | Cell[];
+}
+
+interface SheetEntry {
+  '@_name'?: string;
+  '@_r:id'?: string;
+}
+
+interface Relationship {
+  '@_Id'?: string;
+  '@_Target'?: string;
+}
+
+export const MAX_RENDERED_CELLS = 20_000;
+
+export interface WorksheetIndex {
+  rowCount: number;
+  columnCount: number;
+  rows: readonly { start: number; end: number; number: number }[];
+}
+
+export interface PreviewSheet {
+  name: string;
+  rowCount: number;
+  columnCount: number;
+  readRows(start: number, end: number): readonly SpreadsheetRow[];
+}
+
+export function declaredRowNumber(row?: string, firstAddress?: string): number | undefined {
+  const number = Number(row ?? firstAddress?.match(/\d+$/u)?.[0]);
+  return Number.isSafeInteger(number) && number > 0 ? number : undefined;
+}
+
+function worksheetRows(xml: string): WorksheetRow[] {
+  const workbook = parser.parse(xml) as { worksheet?: { sheetData?: { row?: WorksheetRow | WorksheetRow[] } } };
+  return asArray(workbook.worksheet?.sheetData?.row);
+}
+
+function readCells(cellNodes: Cell[], shared: string[]): string[] {
+  const cells: string[] = [];
+  for (const cell of cellNodes) {
+    const text = cellText(cell, shared);
+    const col = cell['@_r'] ? columnIndex(cell['@_r']) : cells.length;
+    while (cells.length < col) cells.push('');
+    cells[col] = text;
+  }
+  return cells.length ? cells : [''];
+}
+
 /**
- * Extract sheet text from an xlsx: one `# SheetName` section per sheet, one line
- * per `<row>` the package actually contains, cells joined with US (U+001F).
- *
- * The delimiter must be a character no cell value can carry, otherwise a cell
- * whose text contains the delimiter splits into two columns and the preview
- * shows a table that does not exist. US is forbidden in XML 1.0 character data,
- * so no value read from the workbook can collide with it.
- *
- * Rows the package omits (Excel writes no `<row>` for a fully empty row) are not
- * represented, so the emitted order is not Excel's row numbering. Consumers that
- * show a gutter must number what they received, not claim the workbook's rows.
- *
- * JSZip's published typings expose neither `_data` nor `internalStream`, which is
- * what the bounded reader needs to decompress on its own terms. The cast below
- * is the boundary where the frozen JSZip implementation is asserted to match the
- * narrow structural shape `preview-archive` describes; the same assertion the
- * PPTX path makes by string-substitution at build time.
+ * Decompress each workbook part through one bounded reader. JSZip's internal
+ * stream is the frozen implementation used by the archive budget.
  */
-export async function xlsxToText(bytes: Uint8Array): Promise<string> {
+async function readSheets<T>(
+  bytes: Uint8Array,
+  readSheet: (name: string, xml: string, shared: string[]) => T,
+): Promise<T[]> {
   const zip = await JSZip.loadAsync(bytes);
   // One reader, so every part read is charged against the same total budget.
   const reader = createPreviewEntryReader(zip.files as unknown as Record<string, PreviewZipEntry>);
@@ -108,14 +147,14 @@ export async function xlsxToText(bytes: Uint8Array): Promise<string> {
   if (!workbookXml) throw new Error('Invalid xlsx: missing xl/workbook.xml');
 
   // Sheet order and names come from workbook.xml; r:id maps to the actual sheet path via the workbook rels
-  const workbook = parser.parse(workbookXml) as Record<string, any>;
-  const sheets = asArray(workbook.workbook?.sheets?.sheet) as Array<Record<string, unknown>>;
+  const workbook = parser.parse(workbookXml) as { workbook?: { sheets?: { sheet?: SheetEntry | SheetEntry[] } } };
+  const sheets = asArray(workbook.workbook?.sheets?.sheet);
 
   const relsXml = await reader.readText('xl/_rels/workbook.xml.rels');
   const relTargets = new Map<string, string>();
   if (relsXml) {
-    const rels = parser.parse(relsXml) as Record<string, any>;
-    for (const rel of asArray(rels.Relationships?.Relationship) as Array<Record<string, unknown>>) {
+    const rels = parser.parse(relsXml) as { Relationships?: { Relationship?: Relationship | Relationship[] } };
+    for (const rel of asArray(rels.Relationships?.Relationship)) {
       const target = String(rel['@_Target'] ?? '');
       relTargets.set(
         String(rel['@_Id'] ?? ''),
@@ -127,39 +166,68 @@ export async function xlsxToText(bytes: Uint8Array): Promise<string> {
   const shared: string[] = [];
   const sharedXml = await reader.readText('xl/sharedStrings.xml');
   if (sharedXml) {
-    const sst = parser.parse(sharedXml) as Record<string, any>;
-    for (const si of asArray(sst.sst?.si) as Array<Record<string, unknown>>) {
+    const sst = parser.parse(sharedXml) as { sst?: { si?: Record<string, unknown> | Record<string, unknown>[] } };
+    for (const si of asArray(sst.sst?.si)) {
       shared.push(sharedStringText(si));
     }
   }
 
-  const sections: string[] = [];
+  const result: T[] = [];
   for (const sheet of sheets) {
     const path = relTargets.get(String(sheet['@_r:id'] ?? ''));
-    const sheetXml = path ? await reader.readText(path) : undefined;
-    if (!sheetXml) continue;
-    const worksheet = parser.parse(sheetXml) as Record<string, any>;
-    const lines: string[] = [`# ${String(sheet['@_name'] ?? '')}`];
-    for (const row of asArray(worksheet.worksheet?.sheetData?.row) as Array<
-      Record<string, unknown>
-    >) {
-      const cells: string[] = [];
-      for (const cell of asArray(row.c as Cell | Cell[])) {
-        const text = cellText(cell, shared);
-        const col = cell['@_r'] ? columnIndex(cell['@_r']) : cells.length;
-        while (cells.length < col) cells.push('');
-        cells[col] = text;
-      }
-      // Tag the line with the package's own row number. Excel writes no <row> for a
-      // fully empty row, so the emitted order is not the row numbering; without this
-      // tag the preview could only show a running count and would mislabel the row a
-      // reader is looking at. RS/US cannot occur in XML 1.0 character data, so a cell
-      // value can never imitate the tag.
-      const declared = Number(row['@_r']);
-      const tag = Number.isSafeInteger(declared) && declared > 0 ? `${ROW_TAG_OPEN}${declared}${ROW_TAG_CLOSE}` : '';
-      lines.push(`${tag}${cells.join(CELL_SEPARATOR)}`);
-    }
-    sections.push(lines.join('\n'));
+    const xml = path ? await reader.readText(path) : undefined;
+    if (xml) result.push(readSheet(String(sheet['@_name'] ?? ''), xml, shared));
   }
+  return result;
+}
+
+/** Reference extraction used by the workbook fidelity tests. */
+export async function xlsxToText(bytes: Uint8Array): Promise<string> {
+  const sections = await readSheets(bytes, (name, xml, shared) => {
+    const lines = worksheetRows(xml).map((row) => {
+      const cellNodes = asArray(row.c);
+      const number = declaredRowNumber(row['@_r'], cellNodes.find((cell) => cell['@_r'])?.['@_r']);
+      const tag = number === undefined ? '' : `${ROW_TAG_OPEN}${number}${ROW_TAG_CLOSE}`;
+      return tag + JSON.stringify(readCells(cellNodes, shared));
+    });
+    return [`# ${name}`, ...lines].join('\n');
+  });
   return sections.join('\n\n');
+}
+
+export function readXlsxPreview(
+  bytes: Uint8Array,
+  indexWorksheet: (xml: string) => WorksheetIndex | undefined,
+): Promise<PreviewSheet[]> {
+  return readSheets(bytes, (name, xml, shared) => {
+    const index = indexWorksheet(xml);
+    if (!index) {
+      // Keep the tolerant worksheet parser for layouts the index cannot handle.
+      let previous = 0;
+      let columnCount = 0;
+      const rows = worksheetRows(xml).map((row) => {
+        const cellNodes = asArray(row.c);
+        const number = declaredRowNumber(row['@_r'], cellNodes.find((cell) => cell['@_r'])?.['@_r']) ?? previous + 1;
+        previous = number;
+        const cells = readCells(cellNodes, shared);
+        columnCount = Math.max(columnCount, cells.length);
+        return { number, cells };
+      });
+      return { name, rowCount: rows.length, columnCount, readRows: (start, end) => rows.slice(start, end) };
+    }
+    return {
+      name,
+      rowCount: index.rowCount,
+      columnCount: index.columnCount,
+      readRows(start, end) {
+        const batch = index.rows.slice(start, end);
+        const rowXml = batch.map(({ start, end }) => xml.slice(start, end)).join('');
+        const rows = worksheetRows(`<worksheet><sheetData>${rowXml}</sheetData></worksheet>`);
+        return rows.map((row, position) => ({
+          number: batch[position]!.number,
+          cells: readCells(asArray(row.c), shared),
+        }));
+      },
+    };
+  });
 }

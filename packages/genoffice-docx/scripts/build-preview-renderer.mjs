@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { parseDocument } from 'yaml';
 
 import { assertPackEntries, injectPreviewPolicy, sha256Sri } from '../dist/artifact-policy.js';
+import { assertExtractedSource } from '../dist/source-policy.js';
 
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const lock = JSON.parse(await readFile(join(packageRoot, 'source-lock.json'), 'utf8'));
@@ -46,6 +47,20 @@ if (!(await readFile(sourcePackage, 'utf8').catch(() => null))) {
   throw new Error(
     `GenOffice source tree missing at ${sourceRoot}; set GENOFFICE_SOURCE_ROOT to a prepared tree`,
   );
+}
+
+await assertExtractedSource(sourceRoot, lock);
+const { devDependencies } = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
+const previewDependencies = {
+  jszip: devDependencies.jszip,
+  'fast-xml-parser': devDependencies['fast-xml-parser'],
+  ...JSON.parse(await readFile(join(packageRoot, 'src', 'preview-xml-test-pins.json'), 'utf8')),
+};
+for (const [name, expected] of Object.entries(previewDependencies)) {
+  const { version } = JSON.parse(await readFile(join(sourceRoot, 'node_modules', name, 'package.json'), 'utf8'));
+  if (version !== expected) {
+    throw new Error(`Frozen ${name} ${version} does not match the preview test pin ${expected}`);
+  }
 }
 
 await rm(appRoot, { recursive: true, force: true });

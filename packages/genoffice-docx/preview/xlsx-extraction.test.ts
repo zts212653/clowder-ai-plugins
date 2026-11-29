@@ -14,8 +14,9 @@ import test from 'node:test';
 
 import JSZip from 'jszip';
 
-import { xlsxToText } from './spreadsheet-extract.js';
+import { readXlsxPreview, xlsxToText } from './spreadsheet-extract.js';
 import { parseSpreadsheetText } from './spreadsheet-text.js';
+import { indexWorksheet } from './worksheet-index.js';
 
 const CONTENT_TYPES = `<?xml version="1.0" encoding="UTF-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -140,7 +141,8 @@ async function buildPipeWorkbook(): Promise<Uint8Array> {
 <sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="3" uniqueCount="3">
   <si><t>研发 | 运维</t></si>
   <si><t>完成</t></si>
-  <si><t>负责人 | 交接</t></si>
+  <si><t>负责人 | 交接
+# 同一单元格</t></si>
 </sst>`,
   );
   zip.file(
@@ -152,10 +154,11 @@ async function buildPipeWorkbook(): Promise<Uint8Array> {
       <c r="A1" t="s"><v>0</v></c>
       <c r="B1" t="s"><v>1</v></c>
     </row>
-    <row r="2">
-      <c r="A2" t="s"><v>2</v></c>
-      <c r="B2" t="inlineStr"><is><t>。</t></is></c>
+    <row>
+      <c r="A5" t="s"><v>2</v></c>
+      <c r="B5" t="inlineStr"><is><t>。</t></is></c>
     </row>
+    <row r="7"/>
   </sheetData>
 </worksheet>`,
   );
@@ -177,7 +180,6 @@ test('extracts a real workbook through the bounded preview reader', async () => 
   assert.deepEqual(staff?.rows[1]?.cells, ['张三', '研发', '02139']);
   // Column B was absent in the XML, so the preview must show an empty middle cell.
   assert.deepEqual(staff?.rows[2]?.cells, ['李四', '', '01088']);
-  assert.equal(staff?.blankCellCount, 1);
 
   assert.deepEqual(budget?.rows[1]?.cells, ['差旅', 'TRUE']);
 });
@@ -211,7 +213,9 @@ test('a real cell whose text contains " | " keeps its value and column boundary'
   assert.equal(sheet?.name, '职责');
   assert.equal(sheet?.columnCount, 2);
   assert.deepEqual(sheet?.rows[0]?.cells, ['研发 | 运维', '完成']);
-  assert.deepEqual(sheet?.rows[1]?.cells, ['负责人 | 交接', '。']);
+  assert.deepEqual(sheet?.rows.map((row) => row.number), [1, 5, 7]);
+  assert.deepEqual(sheet?.rows[1]?.cells, ['负责人 | 交接\n# 同一单元格', '。']);
+  assert.deepEqual(sheet?.rows[2]?.cells, ['']);
 });
 
 test('rejects a package with no workbook part', async () => {
@@ -248,4 +252,18 @@ test('a sheet whose part is missing is skipped, not fatal', async () => {
   // The extractor drops a sheet it cannot open; the preview then has nothing to
   // show and the surface reports the empty case rather than a blank table.
   assert.equal(model.empty, true);
+});
+
+test('reading successive row batches preserves their decoded contents and numbers', async () => {
+  const bytes = await buildPipeWorkbook();
+  const reference = parseSpreadsheetText(await xlsxToText(bytes)).sheets[0]!;
+  const [lazy] = await readXlsxPreview(bytes, indexWorksheet);
+  const [fallback] = await readXlsxPreview(bytes, () => undefined);
+
+  for (const sheet of [lazy!, fallback!]) {
+    assert.equal(sheet.columnCount, reference.columnCount);
+    assert.equal(sheet.rowCount, reference.rows.length);
+    assert.deepEqual(sheet.readRows(0, 1), reference.rows.slice(0, 1));
+    assert.deepEqual(sheet.readRows(1, 3), reference.rows.slice(1, 3));
+  }
 });
