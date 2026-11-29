@@ -542,13 +542,15 @@ class Handler(BaseHTTPRequestHandler):
         client_id, text = body.get("clientId"), (body.get("text") or "").strip()
         if not client_id or not text:
             return self.error(400, "bad_request", "缺 clientId 或 text")
+        # Like the gateway: client ids compare and come back in lowercase.
+        client_id = client_id.lower()
         if cid not in STATE.conversations:
             return self.error(404, "conversation_not_found", "没有这条对话")
         if "失败" in text and client_id not in STATE.failed_client_ids:
             STATE.failed_client_ids.add(client_id)
             return self.error(503, "upstream_unavailable", "家里的 Cat Café 没响应")
         with STATE.lock:
-            existing = next((m for m in STATE.messages.get(cid, []) if m.get("clientId") == client_id), None)
+            existing = next((m for m in STATE.messages.get(cid, []) if (m.get("clientId") or "").lower() == client_id), None)
         if existing:
             return self.send_json(202, {"clientId": client_id, "messageId": existing["id"]})
         msg = message(cid, f"msg_demo_owner_{client_id[:8].lower()}", OWNER, text, now_ms(), client_id=client_id)

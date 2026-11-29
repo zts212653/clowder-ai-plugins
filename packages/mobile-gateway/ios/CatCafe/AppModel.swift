@@ -307,16 +307,25 @@ final class AppModel {
         }
     }
 
-    /// Sleeps for the backoff, or returns early when the owner taps 重试.
+    /// Sleeps for the backoff; returns early when the owner taps 重试 or the event loop is
+    /// cancelled (leaving the foreground), which also cancels the timer.
     private func sleepOrWake(seconds: Double) async {
         let waker = Waker()
         self.waker = waker
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            waker.continuation = continuation
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(seconds))
-                waker.fire()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                waker.wait(continuation)
+                waker.timer = Task { @MainActor in
+                    do {
+                        try await Task.sleep(for: .seconds(seconds))
+                        waker.fire()
+                    } catch {
+                        // Cancelled by fire(): already resumed.
+                    }
+                }
             }
+        } onCancel: {
+            Task { @MainActor in waker.fire() }
         }
         if self.waker === waker { self.waker = nil }
     }
@@ -348,9 +357,19 @@ final class AppModel {
     /// Resumes one sleep exactly once, whichever comes first: the timer or 重试.
     @MainActor
     private final class Waker {
-        var continuation: CheckedContinuation<Void, Never>?
+        private var continuation: CheckedContinuation<Void, Never>?
+        private var fired = false
+        var timer: Task<Void, Never>?
+
+        /// A fire that came first (cancellation before the wait began) resumes at once.
+        func wait(_ continuation: CheckedContinuation<Void, Never>) {
+            if fired { continuation.resume() } else { self.continuation = continuation }
+        }
 
         func fire() {
+            fired = true
+            timer?.cancel()
+            timer = nil
             continuation?.resume()
             continuation = nil
         }

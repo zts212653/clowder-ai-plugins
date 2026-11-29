@@ -82,7 +82,11 @@ private struct ConversationScreen: View {
                 showChildren = false
             }
         }
-        .onAppear { app.didOpen(store.id) }
+        .onAppear {
+            // Before focus is sent and live messages merge: what the latest page must reach.
+            store.willAppear()
+            app.didOpen(store.id)
+        }
         .onDisappear { app.didClose(store.id) }
         .animation(.easeOut(duration: 0.2), value: app.connection)
     }
@@ -422,7 +426,7 @@ private struct ConversationScreen: View {
     }
 
     private func ownerMeta(_ message: Message) -> OwnerBubble.Meta {
-        let confirmedHere = message.clientId.map { store.confirmedClientIds.contains($0) } ?? false
+        let confirmedHere = message.clientId.map { store.confirmedClientIds.contains(Timeline.normalizedClientId($0)) } ?? false
         if confirmedHere || message.id == store.lastOwnerMessageId && store.pending.isEmpty {
             return .time(message.at, delivered: true)
         }

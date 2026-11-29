@@ -40,8 +40,9 @@ enum ConversationRow: Identifiable, Hashable {
     var id: String {
         switch self {
         case .divider(let id, _): "divider:\(id)"
-        case .message(let m): m.clientId.map { "client:\($0)" } ?? "message:\(m.id)"
-        case .pending(let p): "client:\(p.clientId)"
+        // Client ids compare without case, so a pending bubble and its confirmed message share a row.
+        case .message(let m): m.clientId.map { "client:\(Timeline.normalizedClientId($0))" } ?? "message:\(m.id)"
+        case .pending(let p): "client:\(Timeline.normalizedClientId(p.clientId))"
         case .stream(let s): "stream:\(s.streamId)"
         case .thinking: "thinking"
         }
@@ -66,7 +67,7 @@ final class ConversationStore {
     private(set) var loadState: LoadState = .idle
     private(set) var loadingOlder = false
     private(set) var stopping = false
-    /// Owner messages confirmed by a `message` event during this session: shown with ✓.
+    /// Owner messages confirmed during this session (normalized client ids): shown with ✓.
     private(set) var confirmedClientIds: Set<String> = []
     /// Bumped whenever rows change, so the view can follow the bottom.
     private(set) var version = 0
@@ -76,6 +77,10 @@ final class ConversationStore {
     }
 
     @ObservationIgnored private weak var app: AppModel?
+    /// The newest message held when the screen last reappeared, taken before focus is sent;
+    /// the next latest-page fetch decides "does it reach the cache" from this, not from what
+    /// live events merged since. `nil` when no reappearance is waiting for its fetch.
+    @ObservationIgnored private var reappearSnapshot: Timeline.Anchor??
 
     init(id: String, app: AppModel) {
         self.id = id
@@ -84,6 +89,8 @@ final class ConversationStore {
         pending = app.disk.read([PendingMessage].self, key: "outbox-\(id)") ?? []
         // Anything still "sending" from a previous launch is unknown; offer 重试 (same clientId, no duplicate).
         for index in pending.indices {
+            // Older builds saved uppercase ids; the gateway uses lowercase.
+            pending[index].clientId = Timeline.normalizedClientId(pending[index].clientId)
             if case .failed = pending[index].state { continue }
             pending[index].state = .failed("上次没送完")
         }
@@ -133,12 +140,20 @@ final class ConversationStore {
         await refresh()
     }
 
+    /// The screen is (re)appearing: remember the newest message held before focus is sent and
+    /// live messages start to merge.
+    func willAppear() {
+        reappearSnapshot = .some(Timeline.newest(messages))
+    }
+
     func refresh() async {
         guard let client else { return }
         if messages.isEmpty { loadState = .loading }
+        let snapshot = reappearSnapshot ?? Timeline.newest(messages)
+        reappearSnapshot = nil
         do {
             let (detail, raw) = try await client.conversation(id)
-            apply(detail: detail, replacing: false)
+            apply(detail: detail, replacing: false, snapshot: snapshot)
             app?.disk.write(raw, key: "conversation-\(id)")
             loadState = .loaded
         } catch {
@@ -147,24 +162,21 @@ final class ConversationStore {
         }
     }
 
-    private func apply(detail: ConversationDetail, replacing: Bool) {
+    private func apply(detail: ConversationDetail, replacing: Bool, snapshot: Timeline.Anchor? = nil) {
         conversation = detail.conversation
         children = detail.children
         let olderThanPage = messages.first.map { first in detail.messages.first.map { first.at < $0.at } ?? false } ?? false
-        // The latest page does not reach back to what is cached (more than one page arrived while
-        // the conversation was not open): merging would leave a hole that loading older pages,
-        // which starts from the oldest cached message, never fills. Start over from this page.
-        let cachedIds = Set(messages.map(\.id))
-        let leavesGap = !messages.isEmpty && detail.hasMore
-            && !detail.messages.contains(where: { cachedIds.contains($0.id) })
-            && (detail.messages.first.map { first in messages.last.map { first.at > $0.at } ?? false } ?? false)
-        if replacing || messages.isEmpty || leavesGap {
-            messages = detail.messages
+        if replacing || messages.isEmpty {
+            messages = Timeline.sorted(detail.messages)
             hasMore = detail.hasMore
         } else {
-            merge(detail.messages)
+            // When the latest page does not reach back to what was held (more than a page arrived
+            // while the conversation was closed), the cache is dropped instead of merged, so
+            // loading older pages continues from this page and leaves no hole (Timeline.applyLatestPage).
+            let result = Timeline.applyLatestPage(detail.messages, hasMore: detail.hasMore, to: messages, snapshot: snapshot)
+            messages = result.messages
             // Keep the paging state of older pages already loaded.
-            if !olderThanPage { hasMore = detail.hasMore }
+            if result.startedOver || !olderThanPage { hasMore = detail.hasMore }
         }
         reconcilePending()
         version += 1
@@ -184,9 +196,7 @@ final class ConversationStore {
     }
 
     private func merge(_ incoming: [Message]) {
-        var byId = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-        for message in incoming { byId[message.id] = message }
-        messages = byId.values.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
+        messages = Timeline.merge(messages, incoming)
     }
 
     // MARK: Sending
@@ -194,7 +204,8 @@ final class ConversationStore {
     func send(_ raw: String) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let message = PendingMessage(clientId: UUID().uuidString, text: text, createdAt: Date().epochMs, state: .sending)
+        // Lowercase, as the gateway returns client ids.
+        let message = PendingMessage(clientId: UUID().uuidString.lowercased(), text: text, createdAt: Date().epochMs, state: .sending)
         pending.append(message)
         persistOutbox()
         version += 1
@@ -234,12 +245,13 @@ final class ConversationStore {
         version += 1
     }
 
+    /// Drops pending sends that a message now confirms (client ids compare without case).
     private func reconcilePending() {
-        let confirmed = Set(messages.compactMap(\.clientId))
-        let before = pending.count
-        for item in pending where confirmed.contains(item.clientId) { confirmedClientIds.insert(item.clientId) }
-        pending.removeAll { confirmed.contains($0.clientId) }
-        if pending.count != before { persistOutbox() }
+        let confirmed = Timeline.confirmedClientIds(pending.map(\.clientId), by: messages)
+        guard !confirmed.isEmpty else { return }
+        confirmedClientIds.formUnion(confirmed)
+        pending.removeAll { confirmed.contains(Timeline.normalizedClientId($0.clientId)) }
+        persistOutbox()
     }
 
     private func persistOutbox() {
@@ -257,8 +269,8 @@ final class ConversationStore {
             switch try await client.stop(id, executionId: run.executionId, invocationId: run.invocationId) {
             case .stopped:
                 break // the `status` event brings the new state
-            case .notStopped:
-                toast = "它已经开始新一轮了"
+            case .notStopped(let code):
+                toast = code == "execution_replaced" ? "它已经开始新一轮了" : "它这一轮已经结束了"
                 await refresh()
             }
         } catch {
@@ -298,9 +310,6 @@ final class ConversationStore {
 
     func apply(message event: MessageEvent) {
         if let streamId = event.replacesStreamId { streams.removeAll { $0.streamId == streamId } }
-        if let clientId = event.message.clientId, pending.contains(where: { $0.clientId == clientId }) {
-            confirmedClientIds.insert(clientId)
-        }
         merge([event.message])
         reconcilePending()
         version += 1
