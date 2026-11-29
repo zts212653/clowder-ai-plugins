@@ -201,5 +201,28 @@
       "lastHumanAt": 1795958000000,
       "presentation": "lead"
     }
+  ],
+  "olderLines": [
+    {
+      "id": "thread_demo_lead_old",
+      "title": "前端性能 整理思考 「指挥」",
+      "pinned": true,
+      "cat": {
+        "id": "opus55",
+        "name": "宪宪",
+        "model": "Opus 5.5",
+        "avatarUrl": "/v1/avatars/opus55"
+      },
+      "status": {
+        "kind": "idle",
+        "text": "安静",
+        "at": 1790000000000
+      },
+      "running": 0,
+      "needsYou": 0,
+      "unread": 0,
+      "lastHumanAt": 1790000000000,
+      "presentation": "lead"
+    }
   ]
 }

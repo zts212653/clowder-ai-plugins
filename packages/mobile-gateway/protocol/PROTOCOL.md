@@ -141,9 +141,12 @@ The code expires after 5 minutes and works once.
 
 `GET /v1/home`:
 
-- `lines`: the lead conversations, owner-last-message first (pinned first among equals),
-  each a `Conversation` with `"presentation": "lead"`. A lead conversation is listed even if
-  the owner has not spoken in it lately.
+- `lines`: the active lead conversations, owner-last-message first (pinned first among
+  equals), each a `Conversation` with `"presentation": "lead"`. Active means the owner spoke
+  in it within the last 7 days or something under it is running now.
+- `olderLines`: the other lead conversations, same shape and order. The app folds them into
+  one row 「更早的 N 条 ›」 at the bottom of home. Both lists come from the same shared
+  function in the gateway; the app does not re-sort or re-filter.
 - `composeTarget`: where the bottom composer on home sends: the lead conversation the owner
   spoke in last, or `null` when there is none.
 - For the corner list (secondary): `needsYou`, `talking` and `working` as before (the
