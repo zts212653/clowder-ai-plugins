@@ -1,15 +1,15 @@
-ns: taskKanban
+ns: officialTaskKanban
 inserts:
   - id: task-kanban
     anchor: panel.tools
     at: inside
     node:
-      title: t:taskKanban.entry
+      title: t:officialTaskKanban.entry
       icon: tasks
       open:
         action: open
         args:
-          node: task-kanban.board
+          node: official.task-kanban.board
           anchor: shell
           as: cover
   - id: task-kanban-from-thread
@@ -18,22 +18,22 @@ inserts:
     part: blocks
     node:
       type: button
-      label: t:taskKanban.all
+      label: t:officialTaskKanban.all
       act: open
       args:
-        node: task-kanban.board
+        node: official.task-kanban.board
         anchor: shell
         as: cover
 views:
-  task-kanban.board:
-    title: t:taskKanban.entry
-    route: plug-task-kanban
+  official.task-kanban.board:
+    title: t:officialTaskKanban.entry
+    route: plug-official-task-kanban
     open:
       anchor: shell
       as: cover
     blocks:
       - type: component
-        use: plugin:local.task-kanban/board
+        use: plugin:official.task-kanban/board
         sources:
           currentThread: host:currentThread
         props:

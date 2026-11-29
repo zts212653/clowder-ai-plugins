@@ -48,6 +48,7 @@ assert.deepEqual(
     'official.feishu-meeting-intake',
     'official.github-operations',
     'official.quick-phrases',
+    'official.task-kanban',
     'official.wechat-visible-reader',
     'official.weixin-mp',
   ],

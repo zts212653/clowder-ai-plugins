@@ -3,8 +3,8 @@
   'use strict';
 
 
-  const selector = '[data-task-kanban-board]';
-  const stateKey = 'clowder:task-kanban:view:1';
+  const selector = '[data-official-task-kanban-board]';
+  const stateKey = 'clowder:official.task-kanban:view:1';
   const STATUSES = ['todo', 'doing', 'blocked', 'done'];
   const STATUS_ORDER = ['blocked', 'doing', 'todo', 'done'];
   const PAGE_SIZE = 16;
@@ -300,13 +300,13 @@
     renderAll();
   }
 
-  PDL_COMPONENTS['plugin:local.task-kanban/board'] = function (props, scope, vm) {
+  PDL_COMPONENTS['plugin:official.task-kanban/board'] = function (props, scope, vm) {
     const current = pv(props.currentThread, scope, vm);
     projection = {
       threadId: current?.threadId || current?.id || '',
       locale: document.documentElement.lang.startsWith('en') ? 'en' : 'zh',
     };
-    return '<div class="tb-root" data-task-kanban-board data-island="local.task-kanban/board"></div>';
+    return '<div class="tb-root" data-official-task-kanban-board data-island="official.task-kanban/board"></div>';
   };
   onRender(syncView);
   treeMatch(selector, syncView);
@@ -319,7 +319,7 @@
     state.load = state.asOf ? 'refreshing' : 'loading';
     state.stale = false;
     renderAll();
-    void A.plugin({ plugin: 'local.task-kanban', request: 'board' }).then((board) => {
+    void A.plugin({ plugin: 'official.task-kanban', request: 'board' }).then((board) => {
       if (boardRead !== reading) return;
       boardRead = undefined;
       state.items = board.items;
@@ -848,7 +848,7 @@
   function readTaskDetail(id) {
     const reading = detail = { id, loading: true };
     renderResults();
-    void A.plugin({ plugin: 'local.task-kanban', request: 'detail', id }).then((data) => {
+    void A.plugin({ plugin: 'official.task-kanban', request: 'detail', id }).then((data) => {
       if (detail !== reading) return;
       detail = data.id === id ? { id, data, loading: false } : { id, failed: true, loading: false };
       renderResults();

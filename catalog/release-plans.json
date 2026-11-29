@@ -404,6 +404,17 @@
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/234",
       "reason": "Registration reads keep their dependent requests together and reuse the account login, so tracking registration fits the Host shared MCP budget; packaged for the home instance, public catalog activation stays separate.",
       "condition": "Upgrade the same home instance under existing upgrade authority, then retry the original failed registration ID. Before public discovery, verify supported public Host compatibility and canonical registry bytes."
+    },
+    {
+      "pluginId": "official.task-kanban",
+      "version": "0.2.0-alpha.1",
+      "integrity": "sha512-p2FdPtrN9byYmI4SiyQwtEcV/rH3vkdeewrcJVe68ysqk0Hf2TO3QIt5i0OEHEbvuLpCY95/3YR4KxyGnRMfpA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-07T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/265",
+      "reason": "The marketplace package needs the released Host task-detail projection and exact navigation to the source message.",
+      "condition": "Release a Host with the owner-scoped task-detail projection (zts212653/clowder-ai#2162) and verified source navigation. Verify both board entry points, task detail and source navigation on that Host with the exact published archive, then prepare the scoped catalog activation PR."
     }
   ]
 }

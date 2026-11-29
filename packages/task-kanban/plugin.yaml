@@ -1,13 +1,14 @@
-pluginId: local.task-kanban
-version: 0.2.0
+pluginId: official.task-kanban
+version: 0.2.0-alpha.1
 contractVersion: 0.4.0-candidate.0
 name: 任务看板
 description:
   default: 按状态查看跨对话任务，点开卡片查看已记录的进展和阻塞。
   translations:
     en: See tasks across conversations and expand cards for recorded progress and blockers.
+icon: { type: svg, src: assets/icon.svg }
 steps:
-  - text: 启用后，在工作台的「＋」中选择「任务看板」。
+  - text: 启用后，在工作台的「＋」中选择「任务看板」，或在对话中选择「任务 → 全部任务」。
 contributions:
   - { type: webhook, id: task-kanban.read, path: board, methods: [GET], action: { method: task-kanban.read } }
   - { type: webhook, id: task-kanban.detail, path: detail, methods: [GET], action: { method: task-kanban.detail } }

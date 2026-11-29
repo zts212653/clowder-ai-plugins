@@ -1,0 +1,16 @@
+{
+  "name": "@clowder-ai/task-kanban",
+  "version": "0.2.0-alpha.1",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "@clowder-ai/task-kanban",
+      "version": "0.2.0-alpha.1",
+      "license": "MIT",
+      "engines": {
+        "node": ">=22"
+      }
+    }
+  }
+}
