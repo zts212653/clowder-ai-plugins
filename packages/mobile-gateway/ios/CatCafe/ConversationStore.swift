@@ -151,7 +151,14 @@ final class ConversationStore {
         conversation = detail.conversation
         children = detail.children
         let olderThanPage = messages.first.map { first in detail.messages.first.map { first.at < $0.at } ?? false } ?? false
-        if replacing || messages.isEmpty {
+        // The latest page does not reach back to what is cached (more than one page arrived while
+        // the conversation was not open): merging would leave a hole that loading older pages,
+        // which starts from the oldest cached message, never fills. Start over from this page.
+        let cachedIds = Set(messages.map(\.id))
+        let leavesGap = !messages.isEmpty && detail.hasMore
+            && !detail.messages.contains(where: { cachedIds.contains($0.id) })
+            && (detail.messages.first.map { first in messages.last.map { first.at > $0.at } ?? false } ?? false)
+        if replacing || messages.isEmpty || leavesGap {
             messages = detail.messages
             hasMore = detail.hasMore
         } else {
