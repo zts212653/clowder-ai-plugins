@@ -1,4 +1,4 @@
-import { parseDocx, readSections } from '@genoffice/docx-engine';
+import { computeListMarkerInfos, type ListItemRef, parseDocx, readSections } from '@genoffice/docx-engine';
 import { getSchema } from '@tiptap/core';
 import { DOMSerializer } from '@tiptap/pm/model';
 import { docStyleCss } from '../../docs/src/renderer/doc-style-css';
@@ -15,6 +15,17 @@ export async function mountDocxPreview(stage: HTMLElement, bytes: ArrayBuffer): 
   const page = document.createElement('article');
   page.className = 'doc-page docx-preview-page';
   page.append(DOMSerializer.fromSchema(schema).serializeFragment(doc.content));
+  const listItems: ListItemRef[] = [];
+  doc.descendants((node) => {
+    if (node.type.name !== 'docListItem') return true;
+    listItems.push({ numId: node.attrs.numId, ilvl: node.attrs.ilvl });
+    return false;
+  });
+  const markers = computeListMarkerInfos(listItems, parsed.numbering);
+  page.querySelectorAll<HTMLElement>('.doc-li').forEach((item, index) => {
+    const marker = markers[index];
+    if (marker) item.dataset.marker = marker.text;
+  });
   for (const link of page.querySelectorAll('a[href]')) link.removeAttribute('href');
   const docStyle = document.createElement('style');
   docStyle.textContent = docStyleCss(parsed);

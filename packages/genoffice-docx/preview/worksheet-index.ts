@@ -18,6 +18,9 @@ export function indexWorksheet(xml: string): WorksheetIndex | undefined {
   let firstAddress: string | undefined;
   let previous = 0;
   let rowWidth = 0;
+  let column = -1;
+  let nextColumn = 0;
+  let valueDepth = 0;
   let rowCount = 0;
   let columnCount = 0;
   let nextEntity = xml.indexOf('&');
@@ -36,6 +39,9 @@ export function indexWorksheet(xml: string): WorksheetIndex | undefined {
       if (seenSheetData) indexable = false;
       inSheetData = seenSheetData = true;
     }
+    if (inRow && column >= 0 && ((depth === 5 && tag.name === 'v') || (depth >= 6 && tag.name === 't'))) {
+      valueDepth = depth;
+    }
     if (!((depth === 3 && inSheetData && tag.name === 'row') || (depth === 4 && inRow && tag.name === 'c'))) return;
 
     // The two XML implementations can decode attribute entities differently.
@@ -49,12 +55,22 @@ export function indexWorksheet(xml: string): WorksheetIndex | undefined {
       rowNumber = address;
       firstAddress = undefined;
       rowWidth = 0;
+      nextColumn = 0;
     } else {
       if (address && !firstAddress) firstAddress = address;
-      rowWidth = address ? Math.max(rowWidth, columnIndex(address) + 1) : rowWidth + 1;
+      column = address ? columnIndex(address) : nextColumn;
+      if (column >= 0 && column < 16_384) nextColumn = column + 1;
+      else column = -1;
     }
   });
+  const countValue = (text: string) => {
+    if (valueDepth && text.length) rowWidth = Math.max(rowWidth, column + 1);
+  };
+  sax.on('text', countValue);
+  sax.on('cdata', countValue);
   sax.on('closetag', () => {
+    if (depth === valueDepth) valueDepth = 0;
+    if (depth === 4) column = -1;
     if (depth === 3 && inRow) {
       inRow = false;
       rowCount += 1;

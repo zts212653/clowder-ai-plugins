@@ -14,7 +14,7 @@ import test from 'node:test';
 
 import JSZip from 'jszip';
 
-import { readXlsxPreview, xlsxToText } from './spreadsheet-extract.js';
+import { MAX_PREVIEW_SHEETS, MAX_WORKBOOK_CELLS, readXlsxPreview, xlsxToText } from './spreadsheet-extract.js';
 import { parseSpreadsheetText } from './spreadsheet-text.js';
 import { indexWorksheet } from './worksheet-index.js';
 
@@ -257,13 +257,53 @@ test('a sheet whose part is missing is skipped, not fatal', async () => {
 test('reading successive row batches preserves their decoded contents and numbers', async () => {
   const bytes = await buildPipeWorkbook();
   const reference = parseSpreadsheetText(await xlsxToText(bytes)).sheets[0]!;
-  const [lazy] = await readXlsxPreview(bytes, indexWorksheet);
-  const [fallback] = await readXlsxPreview(bytes, () => undefined);
+  const { sheets: [lazy] } = await readXlsxPreview(bytes, indexWorksheet);
+  const { sheets: [fallback] } = await readXlsxPreview(bytes, () => undefined);
 
   for (const sheet of [lazy!, fallback!]) {
     assert.equal(sheet.columnCount, reference.columnCount);
     assert.equal(sheet.rowCount, reference.rows.length);
     assert.deepEqual(sheet.readRows(0, 1), reference.rows.slice(0, 1));
     assert.deepEqual(sheet.readRows(1, 3), reference.rows.slice(1, 3));
+  }
+});
+
+test('numeric XML references in sheet names, shared text and inline text decode exactly once', async () => {
+  const zip = await JSZip.loadAsync(await buildWorkbook());
+  zip.file('xl/workbook.xml', '<workbook><sheets><sheet name="S&#31532;" r:id="rId1"/></sheets></workbook>');
+  zip.file('xl/sharedStrings.xml', '<sst><si><t>&#32534;&#21495;</t></si></sst>');
+  zip.file('xl/worksheets/sheet1.xml', '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c>' +
+    '<c r="B1" t="inlineStr"><is><t>a&#10;b &amp;#65; &#38;lt;</t></is></c><c r="XFD1" s="1"/></row></sheetData></worksheet>');
+  const bytes = await zip.generateAsync({ type: 'uint8array' });
+  for (const index of [indexWorksheet, () => undefined]) {
+    const { sheets: [sheet] } = await readXlsxPreview(bytes, index);
+    assert.equal(sheet?.name, 'S第');
+    assert.equal(sheet.columnCount, 2);
+    assert.deepEqual(sheet.readRows(0, 1)[0]?.cells, ['编号', 'a\nb &#65; &lt;']);
+  }
+});
+
+test('workbook preview stops at the sheet count and the combined cell budget', async () => {
+  for (const [count, wide] of [[MAX_PREVIEW_SHEETS + 1, false], [6, true]] as const) {
+    const zip = new JSZip();
+    const sheetIds = Array.from({ length: count }, (_, index) => index + 1);
+    zip.file('xl/workbook.xml', '<workbook><sheets>' + sheetIds.map(id =>
+      `<sheet name="报告${id}" sheetId="${id}" r:id="s${id}"/>`).join('') + '</sheets></workbook>');
+    zip.file('xl/_rels/workbook.xml.rels', '<Relationships>' + sheetIds.map(id =>
+      `<Relationship Id="s${id}" Target="worksheets/s${id}.xml"/>`).join('') + '</Relationships>');
+    const rows = Array.from({ length: wide ? 100 : 1 }, (_, index) => {
+      const row = index + 1;
+      return `<row r="${row}"><c r="A${row}"><v>1</v></c><c r="${wide ? 'GR' : 'B'}${row}"><v>2</v></c></row>`;
+    }).join('');
+    for (const id of sheetIds) zip.file(`xl/worksheets/s${id}.xml`, `<worksheet><sheetData>${rows}</sheetData></worksheet>`);
+    const bytes = await zip.generateAsync({ type: 'uint8array' });
+    for (const index of [indexWorksheet, () => undefined]) {
+      const book = await readXlsxPreview(bytes, index);
+      assert.equal(book.sheetCount, count);
+      assert.equal(book.truncated, true);
+      assert.equal(book.sheets.length, wide ? 4 : MAX_PREVIEW_SHEETS);
+      const cells = book.sheets.reduce((total, sheet) => total + sheet.visibleRows * sheet.columnCount, 0);
+      assert.equal(cells, wide ? MAX_WORKBOOK_CELLS : MAX_PREVIEW_SHEETS * 2);
+    }
   }
 });

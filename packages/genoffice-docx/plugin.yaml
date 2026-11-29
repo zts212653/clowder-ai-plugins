@@ -6,10 +6,10 @@ icon:
   type: svg
   src: assets/icon.svg
 description:
-  default: Edit DOCX together and preview DOCX, PDF and PPTX in your Clowder
-    workspace. Requires a compatible Host.
+  default: Edit DOCX together and preview DOCX, PDF, PPTX and XLSX cell text in
+    your Clowder workspace. Requires a compatible Host.
   translations:
-    zh-CN: 在 Clowder 工作空间共同编辑 DOCX，只读预览 DOCX、PDF 和 PPTX。需要兼容的宿主。
+    zh-CN: 在 Clowder 工作空间共同编辑 DOCX，只读预览 DOCX、PDF、PPTX 和 XLSX 单元格文本。需要兼容的宿主。
 contributions:
   - type: content-editor-provider
     id: genoffice-docx
@@ -44,7 +44,7 @@ contributions:
         mediaType: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
     surface:
       entrypoint: renderer/preview/index.html
-      integrity: sha256-9QXdSo6kTIBgVKXYlQTxNIMT+d5WsMQEnQExB6fRgjI=
+      integrity: sha256-6StHKSyjlalzHbFrM+7O7pp0Xq7aIaoVSq0WKd105Vk=
       sandbox: dedicated-origin-iframe
       navigationPolicy: navigation-api-deny
     bridgeVersion: 1.0.0
@@ -56,7 +56,7 @@ features:
       - type: content-editor-provider
         id: genoffice-docx
   - id: preview-office
-    name: Preview DOCX, PDF and PPTX
+    name: Preview DOCX, PDF, PPTX and XLSX cell text
     resources: []
     contributions:
       - type: content-preview-provider

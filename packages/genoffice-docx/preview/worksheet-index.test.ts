@@ -7,7 +7,7 @@ import { indexWorksheet } from './worksheet-index.js';
 test('indexes exact row spans and sparse row numbers across XML chunks', () => {
   const rows = [
     '<row r="1"><c r="A1"/></row>',
-    '<row><c r="C5"/></row>',
+    '<row><c r="C5"><v>5</v></c></row>',
     '<row r="7"/>',
     '<row/>',
   ];
@@ -23,11 +23,16 @@ test('indexes exact row spans and sparse row numbers across XML chunks', () => {
 
 test('an XFD cell in a later row sets the width used by the render budget', () => {
   const index = indexWorksheet(
-    '<worksheet><sheetData><row r="1"><c r="A1"/></row><row r="83"><c r="XFD83"/></row></sheetData></worksheet>',
+    '<worksheet><sheetData><row r="1"><c r="A1"/></row><row r="83"><c r="XFD83"><v>1</v></c></row></sheetData></worksheet>',
   );
   assert.ok(index);
   assert.equal(index.columnCount, 16_384);
   assert.equal(Math.floor(MAX_RENDERED_CELLS / index.columnCount), 1);
+});
+
+test('a style-only far column leaves the text grid at its populated width', () => {
+  const xml = '<worksheet><sheetData><row><c r="A1"><v>1</v></c><c r="XFD1" s="2"/></row></sheetData></worksheet>';
+  assert.equal(indexWorksheet(xml)?.columnCount, 1);
 });
 
 test('leaves a document type declaration to the original worksheet parser', () => {

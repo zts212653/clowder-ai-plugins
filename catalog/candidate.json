@@ -5,9 +5,9 @@
       "pluginId": "dev.clowder.genoffice-docx",
       "name": "GenOffice",
       "description": {
-        "default": "Edit DOCX together and preview DOCX, PDF and PPTX in your Clowder workspace. Requires a compatible Host.",
+        "default": "Edit DOCX together and preview DOCX, PDF, PPTX and XLSX cell text in your Clowder workspace. Requires a compatible Host.",
         "translations": {
-          "zh-CN": "在 Clowder 工作空间共同编辑 DOCX，只读预览 DOCX、PDF 和 PPTX。需要兼容的宿主。"
+          "zh-CN": "在 Clowder 工作空间共同编辑 DOCX，只读预览 DOCX、PDF、PPTX 和 XLSX 单元格文本。需要兼容的宿主。"
         }
       },
       "icon": {

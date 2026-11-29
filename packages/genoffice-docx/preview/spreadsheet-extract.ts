@@ -24,6 +24,7 @@ const parser = new XMLParser({
   attributeNamePrefix: '@_',
   trimValues: false,
   parseTagValue: false,
+  htmlEntities: true,
   // trimValues also governs attributes; nothing read here (r:id, Target, cell ref, sheet
   // name) carries meaningful edge whitespace, and an untrimmed Target builds the wrong zip
   // path, which silently drops the whole sheet
@@ -58,6 +59,7 @@ export function columnIndex(cellRef: string): number {
   for (const ch of cellRef) {
     if (ch < 'A' || ch > 'Z') break;
     index = index * 26 + (ch.charCodeAt(0) - 64);
+    if (index > 16_384) return -1;
   }
   return index - 1;
 }
@@ -75,7 +77,7 @@ function cellText(cell: Cell, shared: string[]): string {
   // <v> is ST_Xstring so it reaches the caller verbatim; the two reads that need it as a
   // scalar handle their own whitespace (Number tolerates it, the boolean compare strips it)
   const value = textOf(cell.v);
-  if (type === 's') return shared[Number(value)] ?? '';
+  if (type === 's') return value === '' ? '' : shared[Number(value)] ?? '';
   if (type === 'b') return value.trim() === '1' ? 'TRUE' : 'FALSE';
   return value;
 }
@@ -96,6 +98,8 @@ interface Relationship {
 }
 
 export const MAX_RENDERED_CELLS = 20_000;
+export const MAX_WORKBOOK_CELLS = 80_000;
+export const MAX_PREVIEW_SHEETS = 32;
 
 export interface WorksheetIndex {
   rowCount: number;
@@ -107,6 +111,7 @@ export interface PreviewSheet {
   name: string;
   rowCount: number;
   columnCount: number;
+  visibleRows: number;
   readRows(start: number, end: number): readonly SpreadsheetRow[];
 }
 
@@ -120,14 +125,27 @@ function worksheetRows(xml: string): WorksheetRow[] {
   return asArray(workbook.worksheet?.sheetData?.row);
 }
 
+function visitTextCells(cellNodes: Cell[], shared: string[], accept?: (column: number, text: string) => void): number {
+  let next = 0;
+  let width = 1;
+  for (const cell of cellNodes) {
+    const col = cell['@_r'] ? columnIndex(cell['@_r']) : next;
+    if (col < 0 || col >= 16_384) continue;
+    next = col + 1;
+    const text = cellText(cell, shared);
+    if (text === '') continue;
+    width = Math.max(width, next);
+    accept?.(col, text);
+  }
+  return width;
+}
+
 function readCells(cellNodes: Cell[], shared: string[]): string[] {
   const cells: string[] = [];
-  for (const cell of cellNodes) {
-    const text = cellText(cell, shared);
-    const col = cell['@_r'] ? columnIndex(cell['@_r']) : cells.length;
+  visitTextCells(cellNodes, shared, (col, text) => {
     while (cells.length < col) cells.push('');
     cells[col] = text;
-  }
+  });
   return cells.length ? cells : [''];
 }
 
@@ -138,7 +156,8 @@ function readCells(cellNodes: Cell[], shared: string[]): string[] {
 async function readSheets<T>(
   bytes: Uint8Array,
   readSheet: (name: string, xml: string, shared: string[]) => T,
-): Promise<T[]> {
+  canReadSheet: () => boolean,
+) {
   const zip = await JSZip.loadAsync(bytes);
   // One reader, so every part read is charged against the same total budget.
   const reader = createPreviewEntryReader(zip.files as unknown as Record<string, PreviewZipEntry>);
@@ -173,12 +192,17 @@ async function readSheets<T>(
   }
 
   const result: T[] = [];
-  for (const sheet of sheets) {
+  let truncated = sheets.length > MAX_PREVIEW_SHEETS;
+  for (const sheet of sheets.slice(0, MAX_PREVIEW_SHEETS)) {
+    if (!canReadSheet()) {
+      truncated = true;
+      break;
+    }
     const path = relTargets.get(String(sheet['@_r:id'] ?? ''));
     const xml = path ? await reader.readText(path) : undefined;
     if (xml) result.push(readSheet(String(sheet['@_name'] ?? ''), xml, shared));
   }
-  return result;
+  return { sheets: result, sheetCount: sheets.length, truncated };
 }
 
 /** Reference extraction used by the workbook fidelity tests. */
@@ -191,14 +215,20 @@ export async function xlsxToText(bytes: Uint8Array): Promise<string> {
       return tag + JSON.stringify(readCells(cellNodes, shared));
     });
     return [`# ${name}`, ...lines].join('\n');
-  });
-  return sections.join('\n\n');
+  }, () => true);
+  return sections.sheets.join('\n\n');
 }
 
 export function readXlsxPreview(
   bytes: Uint8Array,
   indexWorksheet: (xml: string) => WorksheetIndex | undefined,
-): Promise<PreviewSheet[]> {
+): Promise<{ sheets: PreviewSheet[]; sheetCount: number; truncated: boolean }> {
+  let remaining = MAX_WORKBOOK_CELLS;
+  const budgetRows = (rows: number, columns: number) => {
+    const visible = Math.min(rows, Math.floor(Math.min(remaining, MAX_RENDERED_CELLS) / Math.max(1, columns)));
+    remaining -= visible * columns;
+    return visible;
+  };
   return readSheets(bytes, (name, xml, shared) => {
     const index = indexWorksheet(xml);
     if (!index) {
@@ -209,18 +239,27 @@ export function readXlsxPreview(
         const cellNodes = asArray(row.c);
         const number = declaredRowNumber(row['@_r'], cellNodes.find((cell) => cell['@_r'])?.['@_r']) ?? previous + 1;
         previous = number;
-        const cells = readCells(cellNodes, shared);
-        columnCount = Math.max(columnCount, cells.length);
-        return { number, cells };
+        columnCount = Math.max(columnCount, visitTextCells(cellNodes, shared));
+        return { number, cellNodes };
       });
-      return { name, rowCount: rows.length, columnCount, readRows: (start, end) => rows.slice(start, end) };
+      const visibleRows = budgetRows(rows.length, columnCount);
+      return {
+        name,
+        rowCount: rows.length,
+        columnCount,
+        visibleRows,
+        readRows: (start, end) => rows.slice(start, Math.min(end, visibleRows))
+          .map(({ number, cellNodes }) => ({ number, cells: readCells(cellNodes, shared) })),
+      };
     }
+    const visibleRows = budgetRows(index.rowCount, index.columnCount);
     return {
       name,
       rowCount: index.rowCount,
       columnCount: index.columnCount,
+      visibleRows,
       readRows(start, end) {
-        const batch = index.rows.slice(start, end);
+        const batch = index.rows.slice(start, Math.min(end, visibleRows));
         const rowXml = batch.map(({ start, end }) => xml.slice(start, end)).join('');
         const rows = worksheetRows(`<worksheet><sheetData>${rowXml}</sheetData></worksheet>`);
         return rows.map((row, position) => ({
@@ -229,5 +268,5 @@ export function readXlsxPreview(
         }));
       },
     };
-  });
+  }, () => remaining > 0);
 }

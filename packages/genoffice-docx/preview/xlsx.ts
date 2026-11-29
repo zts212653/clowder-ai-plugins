@@ -6,7 +6,7 @@
  * (styles, merged ranges, number formats) so the surface never implies it looks
  * like Excel.
  */
-import { MAX_RENDERED_CELLS, readXlsxPreview, type PreviewSheet } from './spreadsheet-extract';
+import { MAX_PREVIEW_SHEETS, MAX_WORKBOOK_CELLS, readXlsxPreview, type PreviewSheet } from './spreadsheet-extract';
 import { indexWorksheet } from './worksheet-index';
 import './xlsx.css';
 
@@ -36,7 +36,7 @@ function renderSheet(sheet: PreviewSheet): HTMLElement {
   table.append(body);
   section.append(table);
 
-  const rowLimit = Math.min(sheet.rowCount, Math.floor(MAX_RENDERED_CELLS / sheet.columnCount));
+  const rowLimit = sheet.visibleRows;
   let renderedRows = 0;
   const appendRows = () => {
     const batchEnd = Math.min(renderedRows + ROWS_PER_BATCH, rowLimit);
@@ -79,13 +79,13 @@ function renderSheet(sheet: PreviewSheet): HTMLElement {
     const more = document.createElement('p');
     more.className = 'xlsx-sheet-truncated';
     more.textContent = `仅显示前 ${(rowLimit * sheet.columnCount).toLocaleString('zh-CN')} 个单元格；此工作表更大。`;
-    section.append(more);
+    table.before(more);
   }
   return section;
 }
 
 export async function mountXlsxPreview(stage: HTMLElement, bytes: ArrayBuffer): Promise<void> {
-  const sheets = await readXlsxPreview(new Uint8Array(bytes), indexWorksheet);
+  const { sheets, truncated } = await readXlsxPreview(new Uint8Array(bytes), indexWorksheet);
 
   if (!sheets.length) {
     throw new Error('xlsx workbook contains no readable worksheet');
@@ -99,6 +99,12 @@ export async function mountXlsxPreview(stage: HTMLElement, bytes: ArrayBuffer): 
   banner.textContent =
     '只读文本预览：仅提取单元格文本。不还原样式、合并单元格、列宽行高与数字格式（日期显示为原始序列值）。空白表示此处没有提取到文本。原文件不会被修改。';
   deck.append(banner);
+  if (truncated) {
+    const notice = document.createElement('p');
+    notice.className = 'xlsx-sheet-truncated';
+    notice.textContent = `工作簿预览最多显示 ${MAX_PREVIEW_SHEETS} 张表，共 ${MAX_WORKBOOK_CELLS.toLocaleString('zh-CN')} 个单元格。可用标题栏的默认应用打开完整文件。`;
+    deck.append(notice);
+  }
 
   deck.append(...sheets.map(renderSheet));
 
