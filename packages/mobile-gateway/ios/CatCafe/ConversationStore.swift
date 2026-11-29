@@ -1,0 +1,310 @@
+import CatCafeKit
+import Foundation
+import Observation
+
+/// A message the owner wrote on this phone that the gateway has not confirmed yet.
+struct PendingMessage: Codable, Hashable, Identifiable {
+    enum State: Codable, Hashable {
+        case sending
+        /// `202` came back; waiting for the `message` event with this clientId.
+        case accepted
+        case failed(String)
+    }
+
+    var clientId: String
+    var text: String
+    var createdAt: EpochMs
+    var state: State
+
+    var id: String { clientId }
+}
+
+/// A cat reply arriving word by word from `delta` events.
+struct LiveStream: Hashable, Identifiable {
+    var streamId: String
+    var catId: String?
+    var text: String
+    var startedAt: EpochMs
+
+    var id: String { streamId }
+}
+
+/// One row on the conversation screen.
+enum ConversationRow: Identifiable, Hashable {
+    case divider(id: String, text: String)
+    case message(Message)
+    case pending(PendingMessage)
+    case stream(LiveStream)
+    case thinking(String)
+
+    var id: String {
+        switch self {
+        case .divider(let id, _): "divider:\(id)"
+        case .message(let m): m.clientId.map { "client:\($0)" } ?? "message:\(m.id)"
+        case .pending(let p): "client:\(p.clientId)"
+        case .stream(let s): "stream:\(s.streamId)"
+        case .thinking: "thinking"
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class ConversationStore {
+    enum LoadState: Equatable {
+        case idle, loading, loaded
+        case failed(String)
+    }
+
+    let id: String
+    var conversation: Conversation?
+    private(set) var children: ChildrenSummary?
+    private(set) var messages: [Message] = []
+    private(set) var hasMore = false
+    private(set) var pending: [PendingMessage] = []
+    private(set) var streams: [LiveStream] = []
+    private(set) var loadState: LoadState = .idle
+    private(set) var loadingOlder = false
+    private(set) var stopping = false
+    /// Owner messages confirmed by a `message` event during this session: shown with ✓.
+    private(set) var confirmedClientIds: Set<String> = []
+    /// Bumped whenever rows change, so the view can follow the bottom.
+    private(set) var version = 0
+    var toast: String?
+    var draft: String {
+        didSet { app?.disk.write(Data(draft.utf8), key: "draft-\(id)") }
+    }
+
+    @ObservationIgnored private weak var app: AppModel?
+
+    init(id: String, app: AppModel) {
+        self.id = id
+        self.app = app
+        draft = app.disk.read(key: "draft-\(id)").map { String(decoding: $0, as: UTF8.self) } ?? ""
+        pending = app.disk.read([PendingMessage].self, key: "outbox-\(id)") ?? []
+        // Anything still "sending" from a previous launch is unknown; offer 重试 (same clientId, no duplicate).
+        for index in pending.indices {
+            if case .failed = pending[index].state { continue }
+            pending[index].state = .failed("上次没送完")
+        }
+        if let data = app.disk.read(key: "conversation-\(id)"),
+           let cached = try? JSONDecoder().decode(ConversationDetail.self, from: data) {
+            apply(detail: cached, replacing: true)
+        }
+    }
+
+    private var client: GatewayClient? { app?.client }
+
+    // MARK: Rows
+
+    var rows: [ConversationRow] {
+        var rows: [ConversationRow] = []
+        var previousAt: EpochMs?
+        for message in messages {
+            if let previousAt, message.at - previousAt > 30 * 60 * 1000 {
+                rows.append(.divider(id: message.id, text: TimeText.short(message.at)))
+            }
+            previousAt = message.at
+            rows.append(.message(message))
+        }
+        let local: [(EpochMs, ConversationRow)] =
+            pending.map { ($0.createdAt, .pending($0)) } + streams.map { ($0.startedAt, .stream($0)) }
+        rows += local.sorted { $0.0 < $1.0 }.map(\.1)
+        if streams.isEmpty, let status = conversation?.status, status.kind.isActive {
+            rows.append(.thinking(status.text))
+        }
+        return rows
+    }
+
+    var leadCatId: String? { conversation?.cat?.id }
+
+    /// The last owner message on screen, which carries the time and ✓ line.
+    var lastOwnerMessageId: String? {
+        messages.last(where: { $0.author.kind == .user })?.id
+    }
+
+    // MARK: Loading
+
+    func loadIfNeeded() async {
+        if loadState == .loaded || loadState == .loading { return }
+        await refresh()
+    }
+
+    func refresh() async {
+        guard let client else { return }
+        if messages.isEmpty { loadState = .loading }
+        do {
+            let (detail, raw) = try await client.conversation(id)
+            apply(detail: detail, replacing: false)
+            app?.disk.write(raw, key: "conversation-\(id)")
+            loadState = .loaded
+        } catch {
+            app?.handle(error)
+            loadState = messages.isEmpty ? .failed(AppModel.describe(error)) : .loaded
+        }
+    }
+
+    private func apply(detail: ConversationDetail, replacing: Bool) {
+        conversation = detail.conversation
+        children = detail.children
+        let olderThanPage = messages.first.map { first in detail.messages.first.map { first.at < $0.at } ?? false } ?? false
+        if replacing || messages.isEmpty {
+            messages = detail.messages
+            hasMore = detail.hasMore
+        } else {
+            merge(detail.messages)
+            // Keep the paging state of older pages already loaded.
+            if !olderThanPage { hasMore = detail.hasMore }
+        }
+        reconcilePending()
+        version += 1
+    }
+
+    func loadOlder() async {
+        guard hasMore, !loadingOlder, let client, let oldest = messages.first else { return }
+        loadingOlder = true
+        defer { loadingOlder = false }
+        do {
+            let page = try await client.messages(id, before: oldest.id)
+            merge(page.messages)
+            hasMore = page.hasMore && !page.messages.isEmpty
+        } catch {
+            app?.handle(error)
+        }
+    }
+
+    private func merge(_ incoming: [Message]) {
+        var byId = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+        for message in incoming { byId[message.id] = message }
+        messages = byId.values.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
+    }
+
+    // MARK: Sending
+
+    func send(_ raw: String) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let message = PendingMessage(clientId: UUID().uuidString, text: text, createdAt: Date().epochMs, state: .sending)
+        pending.append(message)
+        persistOutbox()
+        version += 1
+        Task { await deliver(message.clientId) }
+    }
+
+    func retry(_ clientId: String) {
+        guard let index = pending.firstIndex(where: { $0.clientId == clientId }) else { return }
+        pending[index].state = .sending
+        persistOutbox()
+        version += 1
+        Task { await deliver(clientId) }
+    }
+
+    private func deliver(_ clientId: String) async {
+        guard let message = pending.first(where: { $0.clientId == clientId }) else { return }
+        guard let client else {
+            setPending(clientId, .failed("没有配对"))
+            return
+        }
+        do {
+            _ = try await client.send(id, clientId: clientId, text: message.text)
+            // Still waiting for the `message` event; if the stream is down, look it up after a while.
+            if pending.contains(where: { $0.clientId == clientId }) { setPending(clientId, .accepted) }
+            try? await Task.sleep(for: .seconds(12))
+            if pending.contains(where: { $0.clientId == clientId && $0.state == .accepted }) { await refresh() }
+        } catch {
+            app?.handle(error)
+            setPending(clientId, .failed(AppModel.describe(error)))
+        }
+    }
+
+    private func setPending(_ clientId: String, _ state: PendingMessage.State) {
+        guard let index = pending.firstIndex(where: { $0.clientId == clientId }) else { return }
+        pending[index].state = state
+        persistOutbox()
+        version += 1
+    }
+
+    private func reconcilePending() {
+        let confirmed = Set(messages.compactMap(\.clientId))
+        let before = pending.count
+        for item in pending where confirmed.contains(item.clientId) { confirmedClientIds.insert(item.clientId) }
+        pending.removeAll { confirmed.contains($0.clientId) }
+        if pending.count != before { persistOutbox() }
+    }
+
+    private func persistOutbox() {
+        guard let disk = app?.disk else { return }
+        if pending.isEmpty { disk.remove(key: "outbox-\(id)") } else { disk.write(pending, key: "outbox-\(id)") }
+    }
+
+    // MARK: Stop
+
+    func stop() async {
+        guard let client, let run = conversation?.status.stoppableRun, !stopping else { return }
+        stopping = true
+        defer { stopping = false }
+        do {
+            switch try await client.stop(id, executionId: run.executionId, invocationId: run.invocationId) {
+            case .stopped:
+                break // the `status` event brings the new state
+            case .notStopped:
+                toast = "它已经开始新一轮了"
+                await refresh()
+            }
+        } catch {
+            app?.handle(error)
+            toast = "没停下来：\(AppModel.describe(error))"
+        }
+    }
+
+    // MARK: Events
+
+    func apply(status: ConversationStatus) {
+        conversation?.status = status
+        version += 1
+        guard !status.kind.isActive, !streams.isEmpty else { return }
+        // The run ended. The final `message` normally replaces the stream; if it never
+        // comes (stream dropped, run errored), do not leave half a reply on screen.
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            guard !streams.isEmpty, conversation?.status.kind.isActive == false else { return }
+            streams.removeAll()
+            version += 1
+            await refresh()
+        }
+    }
+
+    func apply(delta: DeltaEvent) {
+        if let index = streams.firstIndex(where: { $0.streamId == delta.streamId }) {
+            switch delta.mode {
+            case .append: streams[index].text += delta.text
+            case .replace: streams[index].text = delta.text
+            }
+        } else {
+            streams.append(LiveStream(streamId: delta.streamId, catId: delta.catId, text: delta.text, startedAt: Date().epochMs))
+        }
+        version += 1
+    }
+
+    func apply(message event: MessageEvent) {
+        if let streamId = event.replacesStreamId { streams.removeAll { $0.streamId == streamId } }
+        if let clientId = event.message.clientId, pending.contains(where: { $0.clientId == clientId }) {
+            confirmedClientIds.insert(clientId)
+        }
+        merge([event.message])
+        reconcilePending()
+        version += 1
+    }
+
+    // MARK: Focus target
+
+    /// Loads older pages until `messageId` is on screen (or there is nothing older).
+    func ensureLoaded(messageId: String, maxPages: Int = 6) async -> Bool {
+        var pages = 0
+        while !messages.contains(where: { $0.id == messageId }), hasMore, pages < maxPages {
+            await loadOlder()
+            pages += 1
+        }
+        return messages.contains { $0.id == messageId }
+    }
+}

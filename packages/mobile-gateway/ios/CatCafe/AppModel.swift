@@ -1,0 +1,372 @@
+import CatCafeKit
+import Foundation
+import Observation
+import UIKit
+
+enum Route: Hashable {
+    case conversation(id: String, focusMessageId: String?)
+    case group(id: String, name: String)
+}
+
+enum ConnectionState: Equatable {
+    /// First attempt, or a quiet retry after the server closed the stream.
+    case connecting
+    case online
+    /// The last attempt failed; the next one is scheduled.
+    case offline(retryAt: Date)
+
+    var isOffline: Bool {
+        if case .offline = self { return true }
+        return false
+    }
+}
+
+/// App-wide state: pairing, the gateway client, the quiet view, the event stream,
+/// and one store per conversation that has been opened.
+@MainActor
+@Observable
+final class AppModel {
+    enum Phase: Equatable {
+        case pairing(notice: String?)
+        case paired
+    }
+
+    private(set) var phase: Phase
+    private(set) var paired: PairedGateway?
+    private(set) var client: GatewayClient?
+    private(set) var home: HomeResponse?
+    /// serverTime − local clock at the last home, so "跑了多久" is not off by the phone's clock.
+    private(set) var serverSkewMs: EpochMs = 0
+    private(set) var homeError: String?
+    private(set) var connection: ConnectionState = .connecting
+    var path: [Route] = []
+
+    @ObservationIgnored let disk = DiskStore()
+    @ObservationIgnored let avatars = AvatarCache()
+    @ObservationIgnored private let pairingStore = PairingStore()
+    @ObservationIgnored private var stores: [String: ConversationStore] = [:]
+    @ObservationIgnored private var eventTask: Task<Void, Never>?
+    @ObservationIgnored private var lastEventId: String?
+    /// Conversation screens currently on the navigation stack, newest last; the last one is focused.
+    @ObservationIgnored private var openScreens: [String] = []
+    @ObservationIgnored private var focusedConversationId: String?
+    @ObservationIgnored private var waker: Waker?
+
+    init() {
+        if let saved = pairingStore.load() {
+            paired = saved.gateway
+            client = GatewayClient(endpoint: saved.gateway.endpoint, deviceKey: saved.deviceKey)
+            phase = .paired
+            if let data = disk.read(key: "home.json"), let cached = try? JSONDecoder().decode(HomeResponse.self, from: data) {
+                home = cached
+            }
+            avatars.client = client
+        } else {
+            phase = .pairing(notice: nil)
+        }
+    }
+
+    var nowMs: EpochMs { Date().epochMs + serverSkewMs }
+
+    // MARK: Pairing
+
+    func pair(with link: PairingLink) async throws {
+        let pairing = GatewayClient(endpoint: link.endpoint, deviceKey: nil)
+        let response = try await pairing.pair(code: link.code, deviceName: UIDevice.current.name)
+        let gateway = PairedGateway(endpoint: link.endpoint, deviceId: response.deviceId, ownerName: response.ownerName, pairedAt: Date().epochMs)
+        try pairingStore.save(gateway, deviceKey: response.deviceKey)
+        disk.removeAll()
+        stores = [:]
+        home = nil
+        lastEventId = nil
+        paired = gateway
+        client = GatewayClient(endpoint: link.endpoint, deviceKey: response.deviceKey)
+        avatars.client = client
+        avatars.clear()
+        path = []
+        phase = .paired
+        start()
+    }
+
+    func unpair(notice: String? = nil) {
+        eventTask?.cancel()
+        eventTask = nil
+        pairingStore.clear()
+        disk.removeAll()
+        stores = [:]
+        home = nil
+        client = nil
+        paired = nil
+        lastEventId = nil
+        path = []
+        connection = .connecting
+        phase = .pairing(notice: notice)
+    }
+
+    /// Any call that got `401 device_unknown` ends up here.
+    func handle(_ error: Error) {
+        if let gateway = error as? GatewayError, gateway.isDeviceRevoked {
+            unpair(notice: "这台 Mac 不再认这台手机了，请重新扫码配对。")
+        } else if let gateway = error as? GatewayError, gateway.isUnreachable, connection == .online {
+            // REST failed while the stream still looks alive: let the stream loop decide.
+            retryNow()
+        }
+    }
+
+    // MARK: Lifecycle
+
+    /// Called when the app becomes active and after pairing. Safe to call repeatedly.
+    func start() {
+        guard client != nil else { return }
+        Task { await refreshHome() }
+        if eventTask == nil { startEvents() }
+    }
+
+    func enterBackground() {
+        eventTask?.cancel()
+        eventTask = nil
+        connection = .connecting
+    }
+
+    func retryNow() {
+        if let waker {
+            waker.fire()
+        } else if eventTask == nil {
+            startEvents()
+        }
+    }
+
+    func refreshHome() async {
+        guard let client else { return }
+        for attempt in 0..<8 {
+            do {
+                let (fresh, raw) = try await client.home()
+                setHome(fresh, raw: raw)
+                homeError = nil
+                return
+            } catch GatewayError.http(503, "warming_up", _) where attempt < 7 {
+                // The gateway is still reading history after a start.
+                if home == nil { homeError = "家里的 Mac 刚启动，正在准备…" }
+                try? await Task.sleep(for: .seconds(2))
+            } catch {
+                handle(error)
+                if home == nil { homeError = Self.describe(error) }
+                return
+            }
+        }
+    }
+
+    private func setHome(_ fresh: HomeResponse, raw: Data) {
+        home = fresh
+        serverSkewMs = fresh.serverTime - Date().epochMs
+        disk.write(raw, key: "home.json")
+    }
+
+    // MARK: Conversations
+
+    func store(for id: String) -> ConversationStore {
+        if let existing = stores[id] { return existing }
+        let store = ConversationStore(id: id, app: self)
+        stores[id] = store
+        return store
+    }
+
+    /// Seeds a store with what home already knows, so the header is right before the fetch returns.
+    func seed(_ conversation: Conversation) {
+        let store = store(for: conversation.id)
+        if store.conversation == nil { store.conversation = conversation }
+    }
+
+    func open(_ conversation: Conversation, focusMessageId: String? = nil) {
+        seed(conversation)
+        path.append(.conversation(id: conversation.id, focusMessageId: focusMessageId))
+    }
+
+    /// An in-app link from a message or a card: push that conversation (scrolled to the
+    /// message) or that group; the back button returns to where the owner was.
+    func open(_ link: InAppLink) {
+        switch link {
+        case .conversation(let id, let messageId):
+            if let known = knownConversation(id) { seed(known) }
+            path.append(.conversation(id: id, focusMessageId: messageId))
+        case .group(let id):
+            path.append(.group(id: id, name: knownGroupName(id) ?? "这件事"))
+        }
+    }
+
+    /// What home already knows about a conversation (for the header before the fetch returns).
+    func knownConversation(_ id: String) -> Conversation? {
+        guard let home else { return nil }
+        for slot in home.talking {
+            switch slot {
+            case .conversation(let c) where c.id == id: return c
+            case .group(let g) where g.latest.id == id: return g.latest
+            default: continue
+            }
+        }
+        if let item = home.working.first(where: { $0.id == id }) {
+            return Conversation(id: item.id, title: item.title, cat: item.cat,
+                                status: ConversationStatus(kind: .working, text: "在干活"), parentId: item.parentId)
+        }
+        if let item = home.needsYou.first(where: { $0.conversationId == id }) {
+            return Conversation(id: id, title: item.conversationTitle, cat: item.cat, status: ConversationStatus(kind: .idle, text: ""))
+        }
+        return nil
+    }
+
+    private func knownGroupName(_ id: String) -> String? {
+        home?.talking.lazy.compactMap { slot -> String? in
+            if case .group(let g) = slot, g.id == id { return g.name }
+            return nil
+        }.first
+    }
+
+    func didOpen(_ id: String) {
+        openScreens.append(id)
+        updateFocus()
+    }
+
+    func didClose(_ id: String) {
+        if let index = openScreens.lastIndex(of: id) { openScreens.remove(at: index) }
+        updateFocus()
+    }
+
+    private func updateFocus() {
+        let next = openScreens.last
+        guard next != focusedConversationId else { return }
+        focusedConversationId = next
+        sendFocus()
+    }
+
+    private func sendFocus() {
+        guard let client else { return }
+        let id = focusedConversationId
+        Task {
+            do { try await client.focus(id) } catch { handle(error) }
+        }
+    }
+
+    /// The composer on the front desk sends to `composeTarget` (normally the front desk itself).
+    /// Returns the conversation that got the message.
+    @discardableResult
+    func sendFromFrontDesk(_ text: String, frontDeskId: String) -> String {
+        let target = home?.composeTarget?.conversationId ?? frontDeskId
+        store(for: target).send(text)
+        if target != frontDeskId {
+            if let known = knownConversation(target) { seed(known) }
+            path.append(.conversation(id: target, focusMessageId: nil))
+        }
+        return target
+    }
+
+    // MARK: Events
+
+    private func startEvents() {
+        eventTask?.cancel()
+        eventTask = Task { [weak self] in
+            await self?.runEventLoop()
+        }
+    }
+
+    private func runEventLoop() async {
+        var backoff: Double = 1
+        while !Task.isCancelled {
+            guard let client else { return }
+            var failed = false
+            do {
+                for try await item in client.events(lastEventId: lastEventId) {
+                    switch item {
+                    case .opened:
+                        let wasOffline = connection.isOffline
+                        connection = .online
+                        backoff = 1
+                        sendFocus()
+                        if wasOffline { Task { await refreshAfterReconnect() } }
+                    case .event(let event):
+                        if let id = event.id { lastEventId = id }
+                        apply(event)
+                    case .comment:
+                        break
+                    }
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                if let gateway = error as? GatewayError, gateway.isDeviceRevoked {
+                    handle(error)
+                    return
+                }
+                failed = true
+            }
+            if Task.isCancelled { return }
+            let delay = failed ? backoff * Double.random(in: 0.85...1.15) : 0.5
+            if failed {
+                connection = .offline(retryAt: Date().addingTimeInterval(delay))
+                backoff = min(backoff * 2, 30)
+            } else {
+                connection = .connecting
+            }
+            await sleepOrWake(seconds: delay)
+        }
+    }
+
+    /// Sleeps for the backoff, or returns early when the owner taps 重试.
+    private func sleepOrWake(seconds: Double) async {
+        let waker = Waker()
+        self.waker = waker
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            waker.continuation = continuation
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(seconds))
+                waker.fire()
+            }
+        }
+        if self.waker === waker { self.waker = nil }
+    }
+
+    private func refreshAfterReconnect() async {
+        await refreshHome()
+        if let id = focusedConversationId { await stores[id]?.refresh() }
+    }
+
+    private func apply(_ event: SSEEvent) {
+        guard let typed = try? GatewayEvent(event) else { return }
+        switch typed {
+        case .home(let fresh):
+            setHome(fresh, raw: Data(event.data.utf8))
+        case .status(let s):
+            home?.apply(status: s.status, to: s.conversationId)
+            stores[s.conversationId]?.apply(status: s.status)
+        case .delta(let d):
+            stores[d.conversationId]?.apply(delta: d)
+        case .message(let m):
+            stores[m.conversationId]?.apply(message: m)
+        case .reset:
+            Task { await refreshAfterReconnect() }
+        case .unknown:
+            break
+        }
+    }
+
+    /// Resumes one sleep exactly once, whichever comes first: the timer or 重试.
+    @MainActor
+    private final class Waker {
+        var continuation: CheckedContinuation<Void, Never>?
+
+        func fire() {
+            continuation?.resume()
+            continuation = nil
+        }
+    }
+
+    static func describe(_ error: Error) -> String {
+        switch error {
+        case GatewayError.unreachable: "连不上家里的 Mac"
+        case GatewayError.certificateMismatch: "家里 Mac 的证书对不上，可能不是配对时那台"
+        case GatewayError.http(_, _, let message?) where !message.isEmpty: message
+        case GatewayError.http(let status, let code, nil): "出错了（\(status)\(code.map { " \($0)" } ?? "")）"
+        case GatewayError.decoding: "家里传来的数据这一版看不懂"
+        default: "出错了"
+        }
+    }
+}

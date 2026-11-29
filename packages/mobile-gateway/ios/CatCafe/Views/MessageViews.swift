@@ -1,0 +1,608 @@
+import CatCafeKit
+import SwiftUI
+
+/// Markdown in messages: blocks from CatCafeKit's parser, inline syntax (bold, italic,
+/// inline code, links) through AttributedString. Links go through the environment's
+/// `openURL`, which the conversation screen routes to in-app links or Safari.
+@MainActor
+enum MessageText {
+    private static var blockCache: [String: [MarkdownBlock]] = [:]
+    private static var inlineCache: [String: AttributedString] = [:]
+
+    /// Parsed once per text: the list re-renders on every streamed word.
+    static func blocks(_ text: String) -> [MarkdownBlock] {
+        if let cached = blockCache[text] { return cached }
+        let parsed = MarkdownBlock.parse(text)
+        if blockCache.count > 400 { blockCache.removeAll(keepingCapacity: true) }
+        blockCache[text] = parsed
+        return parsed
+    }
+
+    static func inline(_ text: String, cache: Bool = true) -> AttributedString {
+        if cache, let cached = inlineCache[text] { return cached }
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        var result = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        for run in result.runs {
+            if run.link != nil {
+                result[run.range].foregroundColor = Palette.primaryActive
+                result[run.range].underlineStyle = .single
+            }
+            if run.inlinePresentationIntent?.contains(.code) == true {
+                result[run.range].font = .system(size: 14.5, design: .monospaced)
+                result[run.range].backgroundColor = Palette.surface3
+            }
+        }
+        if cache {
+            if inlineCache.count > 800 { inlineCache.removeAll(keepingCapacity: true) }
+            inlineCache[text] = result
+        }
+        return result
+    }
+
+    /// The first sentence, for a folded line (Markdown markers stripped roughly).
+    static func firstSentence(_ text: String) -> String {
+        let flat = text
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "`", with: "")
+            .trimmingCharacters(in: .whitespaces)
+        let plain = flat.drop(while: { $0 == "#" || $0 == " " || $0 == "-" || $0 == ">" })
+        if let end = plain.firstIndex(where: { "。！？!?".contains($0) }) {
+            return String(plain[...end])
+        }
+        return String(plain)
+    }
+}
+
+/// Renders a message's Markdown as blocks. `caret` is set while a reply is streaming:
+/// a terracotta bar is drawn after the last word.
+struct MarkdownView: View {
+    let text: String
+    var fontSize: CGFloat = 16
+    var caret: Bool? = nil
+
+    var body: some View {
+        let streaming = caret != nil
+        let blocks = streaming ? MarkdownBlock.parse(MarkdownBlock.trimDanglingInline(text)) : MessageText.blocks(text)
+        VStack(alignment: .leading, spacing: 9) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                blockView(block, last: index == blocks.count - 1)
+            }
+            if blocks.isEmpty, let caret { caretText(caret) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .textSelection(.enabled)
+    }
+
+    @ViewBuilder private func blockView(_ block: MarkdownBlock, last: Bool) -> some View {
+        switch block {
+        case .paragraph(let text):
+            inlineText(text, last: last)
+                .font(.system(size: fontSize))
+                .lineSpacing(fontSize * 0.38)
+                .foregroundStyle(Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        case .heading(let level, let text):
+            inlineText(text, last: last)
+                .font(.system(size: level <= 1 ? fontSize + 4 : level == 2 ? fontSize + 2 : fontSize + 0.5, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+                .padding(.top, 2)
+                .fixedSize(horizontal: false, vertical: true)
+        case .listItem(let number, let depth, let text):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let number {
+                    Text("\(number).")
+                        .font(.system(size: fontSize))
+                        .monospacedDigit()
+                        .foregroundStyle(Palette.muted)
+                } else {
+                    Text("●")
+                        .font(.system(size: fontSize * 0.42))
+                        .foregroundStyle(Palette.primary)
+                        .baselineOffset(fontSize * 0.18)
+                }
+                inlineText(text, last: last)
+                    .font(.system(size: fontSize))
+                    .lineSpacing(fontSize * 0.32)
+                    .foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.leading, CGFloat(depth) * 16 + 2)
+        case .code(_, let code):
+            ScrollView(.horizontal, showsIndicators: false) {
+                (Text(code) + (last && caret != nil ? caretText(caret ?? true) : Text("")))
+                    .font(.system(size: 13.5, design: .monospaced))
+                    .foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+            }
+            .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.hairline))
+        case .quote(let text):
+            inlineText(text, last: last)
+                .font(.system(size: fontSize - 1))
+                .lineSpacing(4)
+                .foregroundStyle(Palette.body)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) { Rectangle().fill(Palette.hairlineStrong).frame(width: 3) }
+        case .rule:
+            Rectangle().fill(Palette.hairline).frame(height: 1).padding(.vertical, 4)
+        }
+    }
+
+    private func inlineText(_ text: String, last: Bool) -> Text {
+        let base = Text(MessageText.inline(text, cache: caret == nil))
+        if last, let caret { return base + caretText(caret) }
+        return base
+    }
+
+    private func caretText(_ on: Bool) -> Text {
+        Text(" ▍").foregroundColor(Palette.primary.opacity(on ? 1 : 0.2))
+    }
+}
+
+struct OwnerBubble: View {
+    enum Meta: Equatable {
+        case none
+        case time(EpochMs, delivered: Bool)
+        case sending
+        case failed(String)
+    }
+
+    let text: String
+    let quote: Quote?
+    let meta: Meta
+    var highlighted = false
+    var onRetry: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 5) {
+            VStack(alignment: .leading, spacing: 7) {
+                if let quote {
+                    QuoteBlock(text: quote.text)
+                }
+                Text(text)
+                    .font(.system(size: 16))
+                    .lineSpacing(5)
+                    .foregroundStyle(Palette.ink)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(
+                UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14, bottomTrailingRadius: 4, topTrailingRadius: 14)
+                    .fill(Palette.surface3)
+            )
+            .overlay {
+                if highlighted {
+                    UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14, bottomTrailingRadius: 4, topTrailingRadius: 14)
+                        .strokeBorder(Palette.warning, lineWidth: 2)
+                }
+            }
+            metaLine
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 44)
+    }
+
+    @ViewBuilder private var metaLine: some View {
+        switch meta {
+        case .none:
+            EmptyView()
+        case .time(let at, let delivered):
+            HStack(spacing: 4) {
+                Text(TimeText.short(at))
+                if delivered {
+                    Text("· 已送到")
+                    Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.success)
+                }
+            }
+            .font(Fonts.meta)
+            .foregroundStyle(Palette.muted)
+            .padding(.trailing, 2)
+        case .sending:
+            HStack(spacing: 5) {
+                ProgressView().controlSize(.mini)
+                Text("发送中…")
+            }
+            .font(Fonts.meta)
+            .foregroundStyle(Palette.muted)
+            .padding(.trailing, 2)
+        case .failed(let reason):
+            Button {
+                onRetry?()
+            } label: {
+                HStack(spacing: 5) {
+                    Circle().fill(Palette.critical).frame(width: 7, height: 7)
+                    Text("未送到 · 重试")
+                }
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Palette.criticalText)
+                .padding(.vertical, 2)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(reason)
+            .accessibilityIdentifier("retryFailed")
+        }
+    }
+}
+
+struct QuoteBlock: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 13.5))
+            .lineSpacing(2)
+            .foregroundStyle(Palette.body)
+            .lineLimit(4)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.primary.opacity(0.07), in: UnevenRoundedRectangle(bottomTrailingRadius: 6, topTrailingRadius: 6))
+            .overlay(alignment: .leading) { Rectangle().fill(Palette.primary).frame(width: 2.5) }
+    }
+}
+
+/// The writer's face, name and time above a cat message (on the front desk, whoever is on
+/// duty can change, so each message shows its own author).
+struct AuthorLine: View {
+    let cat: CatRef
+    var at: EpochMs?
+
+    var body: some View {
+        HStack(spacing: 7) {
+            AvatarView(cat: cat, size: 22)
+            Text(cat.name)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(Palette.catNameColor(cat.id))
+            if let at {
+                Text(TimeText.short(at))
+                    .font(Fonts.meta)
+                    .foregroundStyle(Palette.muted)
+            }
+        }
+    }
+}
+
+/// A cat's message: Markdown text, an optional quote, and its cards.
+struct CatMessageView: View {
+    let message: Message
+    var author: CatRef?
+    var highlighted = false
+    var onLink: (InAppLink) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let author { AuthorLine(cat: author, at: message.at) }
+            if let quote = message.quote { QuoteBlock(text: quote.text) }
+            if !message.text.isEmpty { MarkdownView(text: message.text) }
+            ForEach(Array(message.blocks.enumerated()), id: \.offset) { _, block in
+                BlockView(block: block, onLink: onLink)
+            }
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .background {
+            // The message a link or needs-you item pointed at: a warm wash and the warning edge.
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Palette.warning.opacity(highlighted ? 0.14 : 0))
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(Palette.warning.opacity(highlighted ? 1 : 0)).frame(width: 3)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .padding(.horizontal, -10)
+        .padding(.vertical, -6)
+    }
+}
+
+/// Another cat speaking in a conversation it does not lead: one line (avatar, name,
+/// first sentence); tap to read it all.
+struct OtherCatFold: View {
+    let message: Message
+    let cat: CatRef
+    var highlighted = false
+    var onLink: (InAppLink) -> Void
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.easeOut(duration: 0.18)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    AvatarView(cat: cat, size: 20)
+                    Text(cat.name)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(Palette.catNameColor(cat.id))
+                        .fixedSize()
+                    if !expanded {
+                        Text(MessageText.firstSentence(message.text.isEmpty ? (message.blocks.first.map(Self.blockTitle) ?? "") : message.text))
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(Palette.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Palette.muted)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if expanded {
+                MarkdownView(text: message.text, fontSize: 15)
+                ForEach(Array(message.blocks.enumerated()), id: \.offset) { _, block in
+                    BlockView(block: block, onLink: onLink)
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(highlighted ? Palette.warning : Palette.hairline, lineWidth: highlighted ? 1.5 : 1))
+        .onAppear { if highlighted { expanded = true } }
+    }
+
+    private static func blockTitle(_ block: MessageBlock) -> String {
+        switch block {
+        case .card(let card): card.title
+        case .unsupported(let title): title ?? ""
+        }
+    }
+}
+
+// MARK: - Blocks
+
+struct BlockView: View {
+    let block: MessageBlock
+    var onLink: (InAppLink) -> Void
+
+    var body: some View {
+        switch block {
+        case .card(let card):
+            CardView(card: card, onLink: onLink)
+        case .unsupported(let title):
+            HStack(spacing: 7) {
+                Image(systemName: "rectangle.dashed").font(.system(size: 13))
+                Text(title.map { "「\($0)」手机上还看不了，在电脑上打开" } ?? "这里有一张手机上还看不了的卡片")
+                    .font(.system(size: 13))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(Palette.muted)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}
+
+/// A card a cat attached: title, Markdown body, label/value rows, links to conversations
+/// or groups, and actions that can only be done on the computer in this version.
+struct CardView: View {
+    let card: MessageBlock.Card
+    var onLink: (InAppLink) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Circle().fill(tone).frame(width: 7, height: 7)
+                Text(card.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let body = card.body, !body.isEmpty {
+                MarkdownView(text: body, fontSize: 15)
+            }
+            if let fields = card.fields, !fields.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(fields.enumerated()), id: \.offset) { _, field in
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(field.label)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Palette.muted)
+                                .frame(minWidth: 44, alignment: .leading)
+                            Text(field.value)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(Palette.ink)
+                                .monospacedDigit()
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+                .padding(.top, 9)
+                .overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 1) }
+            }
+            if let links = card.links, !links.isEmpty {
+                FlowLayout(spacing: 8) {
+                    ForEach(Array(links.enumerated()), id: \.offset) { _, link in
+                        LinkChip(link: link, onLink: onLink)
+                    }
+                }
+            }
+            if let actions = card.actions, !actions.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    FlowLayout(spacing: 8) {
+                        ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+                            Button(action.label) {}
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(Palette.muted)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(Palette.surface3, in: RoundedRectangle(cornerRadius: 9))
+                                .buttonStyle(.plain)
+                                .disabled(true)
+                                .accessibilityHint("在电脑上处理")
+                        }
+                    }
+                    Label("在电脑上处理", systemImage: "desktopcomputer")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.muted)
+                }
+            }
+        }
+        .padding(.leading, 15)
+        .padding(.trailing, 13)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.canvas)
+        .overlay(alignment: .leading) { Rectangle().fill(tone).frame(width: 3) }
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.hairline))
+        .shadow(color: Palette.ink.opacity(0.04), radius: 4, y: 1)
+    }
+
+    private var tone: Color {
+        switch card.tone {
+        case "info", "progress": Palette.info
+        case "warning", "decision": Palette.warning
+        case "success", "done": Palette.success
+        case "error", "critical", "danger": Palette.critical
+        default: Palette.hairlineStrong
+        }
+    }
+}
+
+struct LinkChip: View {
+    let link: MessageBlock.Link
+    var onLink: (InAppLink) -> Void
+
+    var body: some View {
+        let target = InAppLink(link)
+        Button {
+            if let target { onLink(target) }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: link.groupId != nil ? "square.stack" : "bubble.left")
+                    .font(.system(size: 11, weight: .medium))
+                Text(link.label)
+                    .font(.system(size: 13.5, weight: .medium))
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundStyle(target == nil ? Palette.muted : Palette.primaryActive)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Palette.hairlineStrong))
+        }
+        .buttonStyle(.plain)
+        .disabled(target == nil)
+        .accessibilityIdentifier("cardLink-\(link.label)")
+    }
+}
+
+/// Wraps chips onto as many lines as they need.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, widest: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            // Half a point of slack: a row measured to fit exactly must not wrap after pixel rounding.
+            if x > 0, x + size.width > width + 0.5 {
+                y += lineHeight + spacing
+                x = 0
+                lineHeight = 0
+            }
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return CGSize(width: min(widest, width), height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, lineHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX + 0.5 {
+                y += lineHeight + spacing
+                x = bounds.minX
+                lineHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+    }
+}
+
+// MARK: - Small rows
+
+struct SystemNotice: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(Fonts.meta)
+            .foregroundStyle(Palette.muted)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 24)
+    }
+}
+
+/// A reply arriving word by word, with the terracotta caret at the end.
+struct StreamingText: View {
+    let text: String
+    var author: CatRef?
+    /// The caret blinks only while the cat is still on its run.
+    var live: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let author { AuthorLine(cat: author) }
+            if live {
+                TimelineView(.periodic(from: .now, by: 0.5)) { context in
+                    MarkdownView(text: text, caret: Int(context.date.timeIntervalSinceReferenceDate * 2) % 2 == 0)
+                }
+            } else {
+                MarkdownView(text: text, caret: false)
+            }
+        }
+    }
+}
+
+/// The cat started a run but no words yet: say so near where the reply will appear.
+struct ThinkingRow: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TimelineView(.animation(minimumInterval: 1.0 / 20)) { context in
+                let t = context.date.timeIntervalSinceReferenceDate * 4
+                HStack(spacing: 4) {
+                    ForEach(0..<3) { index in
+                        Circle()
+                            .fill(Palette.info)
+                            .frame(width: 6, height: 6)
+                            .opacity(0.3 + 0.7 * max(0, sin(t - Double(index) * 0.9)))
+                    }
+                }
+            }
+            Text(text)
+                .font(.system(size: 14))
+                .foregroundStyle(Palette.infoText)
+                .lineLimit(1)
+        }
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct TimeDivider: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(Fonts.meta)
+            .foregroundStyle(Palette.muted)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 4)
+    }
+}
