@@ -334,6 +334,12 @@ jobs:
           package-directory: packages/feedback
           npm-token: ''
 
+      - name: Publish Storage Governance prerelease
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/storage-governance
+          npm-token: ${{ secrets.NPM_TOKEN }}
+
       - name: Publish Collective prerelease
         uses: ./.github/actions/publish-prerelease
         with:
