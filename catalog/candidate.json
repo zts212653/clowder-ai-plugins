@@ -790,7 +790,7 @@
             "kind": "npm",
             "packageName": "@clowder-ai/companion",
             "version": "0.1.0-alpha.43",
-            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/companion/-/clowder-ai-companion-0.1.0-alpha.43.tgz",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/companion/-/companion-0.1.0-alpha.43.tgz",
             "integrity": "sha512-wWmscHxOX+jq+FMnFlRGoK8gTnPMzXHWhyqsjBNxF2WcPg1qUKBqbMztxbxX1lGhvhjYMXL9D93JCVC9F9nyPQ==",
             "shasum": "f37b484afa5bd2b7dd135df4b189ddc7bda46fbc",
             "provenance": {
@@ -3158,13 +3158,7 @@
         "id": "clowder-ai",
         "name": "Clowder AI"
       },
-      "keywords": [
-        "disk usage",
-        "storage",
-        "worktree",
-        "存储",
-        "工作树"
-      ],
+      "keywords": ["disk usage", "storage", "worktree", "存储", "工作树"],
       "versions": [
         {
           "version": "0.1.0-alpha.10",
