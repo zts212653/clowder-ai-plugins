@@ -76,3 +76,31 @@ export const profileOutputSchemas = {
 
 export type ProfileMemoryMutation = z.infer<(typeof profileOutputSchemas)['profile.mutate']>;
 export type ProfileMemoryRecovery = z.infer<(typeof profileOutputSchemas)['profile.recover']>;
+
+/** Optional approval operation. Older providers keep serving all existing profile operations. */
+export const CAPSULE_APPROVAL_OPERATION = 'profile.approveCapsule' as const;
+const approvalFileId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/);
+export const capsuleApprovalSchema = z.object({
+  operation: z.literal(CAPSULE_APPROVAL_OPERATION),
+  input: z.object({
+    step: z.enum(['content', 'provenance']),
+    proposalId: approvalFileId,
+    sourceCatId: approvalFileId,
+    sourceThreadId: z.string().min(1),
+    rationale: z.string(),
+    signalProvenance: z.object({
+      kind: z.string().min(1),
+      sourceThreadId: z.string().min(1),
+      sourceMessageId: z.string().optional(),
+    }).strict(),
+    expectedRevision: memoryOwnerRevisionSchema,
+    beforeContent: z.string(),
+    afterContent: z.string().min(1).max(20_000),
+    recovering: z.boolean(),
+  }).strict(),
+}).strict();
+export type CapsuleApprovalRequest = z.infer<typeof capsuleApprovalSchema>;
+export const capsuleApprovalResult = z.object({
+  outcome: z.enum(['written', 'stale_revision', 'invalid_content', 'source_conflict']),
+}).strict();
+export type CapsuleApprovalResult = z.infer<typeof capsuleApprovalResult>;
