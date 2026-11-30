@@ -5,10 +5,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
+import { captureVectorSource } from '@clowder-ai/plugin-memory-contract/vector-source';
 import Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
 import { createMemoryPluginModule } from '../dist/plugin-entrypoint.js';
-import { fakeKv, host, manifest, seedEvidenceDatabase } from './host-fixture.js';
+import { fakeKv, FIXTURE_MODEL, host, manifest, seedEvidenceDatabase, VECTOR_ONLY_ANCHOR } from './host-fixture.js';
 
 test('document batches belong to the admitted Memory activation and preserve historical evidence', async () => {
   const root = await mkdtemp(join(tmpdir(), 'memory-index-writer-'));
@@ -68,6 +69,10 @@ test('thread projection commits serialize revision checks on the activation writ
     CREATE TABLE thread_curation_state(thread_id TEXT, summary_revision TEXT, directory_line TEXT);
     CREATE TABLE message_recall_index_suppressions(doc_anchor TEXT, passage_id TEXT);
     CREATE TABLE entity_mention_pending_docs(doc_anchor TEXT);
+    CREATE TABLE entity_registry(entity_id TEXT, status TEXT);
+    CREATE TABLE entity_aliases(entity_id TEXT,alias TEXT,alias_norm TEXT,provenance_json TEXT);
+    CREATE TABLE entity_mentions(entity_id TEXT,doc_anchor TEXT,passage_id TEXT,surface TEXT,surface_norm TEXT,
+      source TEXT,provenance_json TEXT,created_at TEXT);
   `);
   const ports = host(fakeKv().port, path, root);
   const projectPorts = {
@@ -95,9 +100,53 @@ test('thread projection commits serialize revision checks on the activation writ
     assert.deepEqual(reader.prepare('SELECT passage_id FROM evidence_passages WHERE doc_anchor=?').pluck().all(item.anchor), ['msg-keep']);
     assert.equal(reader.prepare('SELECT source_hash FROM evidence_docs WHERE anchor=?').pluck().get(item.anchor), 'first');
     assert.equal(changes(), afterSuppression);
+    reader.prepare('INSERT INTO entity_mention_pending_docs VALUES (?)').run(item.anchor);
+    await dispatch({ kind: 'mentions', threadId: 'thread1' });
+    assert.equal(reader.prepare('SELECT count(*) FROM entity_mention_pending_docs').pluck().get(), 0);
   } finally {
     await active.stop({ reason: 'test' });
     reader.close();
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('native vector publication rechecks the source revision in the activated writer', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'memory-vector-writer-'));
+  const path = join(root, 'evidence.sqlite');
+  seedEvidenceDatabase(path, true);
+  const nativeBinding = fileURLToPath(
+    new URL(`../dist/native/${process.platform}-${process.arch}-abi${process.versions.modules}.node`, import.meta.url),
+  );
+  const reader = new Database(path, { nativeBinding });
+  reader.exec(`
+    CREATE TABLE document_vector_sources(anchor TEXT PRIMARY KEY,source_hash TEXT,revision_hash TEXT);
+    CREATE TABLE passage_vector_sources(passage_key TEXT PRIMARY KEY,revision_hash TEXT);
+  `);
+  const ports = {
+    ...host(fakeKv().port, path, root),
+    memoryData: { dataDir:root,eventDbPath:':memory:',projectIndex:{docsRoot:root,ownerUserId:'fixture-owner'} },
+  };
+  const active = await createMemoryPluginModule().create(manifest).start(ports);
+  const dispatch = (source: NonNullable<ReturnType<typeof captureVectorSource>>) => {
+    const { text: _text, ...stamp } = source;
+    return active.actions['memory.dispatch']({
+      operation:'index.vectors.commit',input:{model:FIXTURE_MODEL,vectors:[{...stamp,vector:[0,1,0,0]}]},
+    });
+  };
+  try {
+    const before = captureVectorSource(reader,'documents',VECTOR_ONLY_ANCHOR);
+    assert.ok(before);
+    const overwrite = reader.prepare('UPDATE evidence_docs SET summary=? WHERE anchor=?');
+    overwrite.run('Derived input revised after encoding.',VECTOR_ONLY_ANCHOR);
+    const after = captureVectorSource(reader,'documents',VECTOR_ONLY_ANCHOR);
+    assert.ok(after);
+    const changes = reader.prepare('SELECT total_changes()').pluck().get();
+    assert.deepEqual(await Promise.all([dispatch(before),dispatch(after)]),[[false],[true]]);
+    assert.equal(reader.prepare('SELECT revision_hash FROM document_vector_sources WHERE anchor=?').pluck().get(VECTOR_ONLY_ANCHOR),after.revisionHash);
+    assert.equal(reader.prepare('SELECT total_changes()').pluck().get(),changes);
+  } finally {
+    await active.stop({ reason:'test' });
+    reader.close();
+    await rm(root,{recursive:true,force:true});
   }
 });

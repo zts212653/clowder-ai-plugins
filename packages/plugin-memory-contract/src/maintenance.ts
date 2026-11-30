@@ -191,3 +191,44 @@ export const memoryThreadIndexWrite = z.object({
 }).strict();
 export type MemoryThreadIndexWrite = z.infer<typeof memoryThreadIndexWrite>;
 export const memoryThreadIndexWriteResult = z.number().int().nonnegative();
+
+export const INDEX_VECTORS_COMMIT = 'index.vectors.commit' as const;
+export const vectorWriteModel = z.object({
+  modelId: text.min(1),
+  modelRev: text,
+  dim: z.number().int().min(1).max(16384),
+  generationId: z.enum(['g0', 'g1']).optional(),
+  representationFingerprint: text.optional(),
+  queryInstruction: text.optional(),
+}).strict();
+export type VectorWriteModel = z.infer<typeof vectorWriteModel>;
+export const memoryIndexVectorsCommit = z.object({
+  operation: z.literal(INDEX_VECTORS_COMMIT),
+  input: z.object({
+    model: vectorWriteModel,
+    vectors: z.array(z.object({
+      kind: z.enum(['documents', 'passages']),
+      key: text.min(1),
+      sourceHash: text,
+      revisionHash: text,
+      vector: z.number().finite().array().min(1).max(16384),
+    }).strict()).min(1).max(16),
+  }).strict(),
+}).strict();
+export type MemoryIndexVectorsCommit = z.infer<typeof memoryIndexVectorsCommit>;
+export const memoryIndexVectorsCommitResult = z.boolean().array().max(16);
+
+export const INDEX_VECTORS_PREPARE = 'index.vectors.prepare' as const;
+export const memoryIndexVectorsPrepare = z.object({
+  operation: z.literal(INDEX_VECTORS_PREPARE),
+  input: z.object({ model: vectorWriteModel, pending: text.array(), force: z.boolean() }).strict(),
+}).strict();
+export type MemoryIndexVectorsPrepare = z.infer<typeof memoryIndexVectorsPrepare>;
+export const memoryIndexVectorsPrepareResult = z.object({ pending: text.array(), invalidated: z.boolean() }).strict();
+
+export const INDEX_VECTORS_FINISH = 'index.vectors.finish' as const;
+export const memoryIndexVectorsFinish = z.object({
+  operation: z.literal(INDEX_VECTORS_FINISH),
+  input: z.object({ fingerprint: text.min(1), epoch: text.min(1) }).strict(),
+}).strict();
+export type MemoryIndexVectorsFinish = z.infer<typeof memoryIndexVectorsFinish>;

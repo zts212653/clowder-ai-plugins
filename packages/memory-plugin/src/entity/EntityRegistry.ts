@@ -297,7 +297,15 @@ export class EntityRegistryStore {
   }
 
   refreshMentions(docAnchors?: string[]): void {
-    this.refreshMentionSubset(docAnchors);
+    this.db.transaction(() => {
+      this.refreshMentionSubset(docAnchors);
+      if (docAnchors) {
+        const clear = this.db.prepare('DELETE FROM entity_mention_pending_docs WHERE doc_anchor=?');
+        for (const anchor of docAnchors) clear.run(anchor);
+      } else {
+        this.db.prepare('DELETE FROM entity_mention_pending_docs').run();
+      }
+    })();
   }
 
   /** Rebuild only the derived mention rows owned by entities changed in one mutation. */

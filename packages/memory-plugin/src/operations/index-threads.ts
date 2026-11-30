@@ -58,7 +58,10 @@ export async function dispatchThreadIndexWrite(
         }
         case 'remove': {
           const removed = db.prepare("DELETE FROM evidence_docs WHERE kind='thread' AND anchor=?").run(anchor).changes;
-          if (removed) indexVectorRetirement(db, 'document')(anchor);
+          if (removed) {
+            indexVectorRetirement(db, 'document')(anchor);
+            db.prepare('DELETE FROM entity_mention_pending_docs WHERE doc_anchor=?').run(anchor);
+          }
           return removed;
         }
         case 'delta':
