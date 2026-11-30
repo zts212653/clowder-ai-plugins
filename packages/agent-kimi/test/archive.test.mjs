@@ -19,6 +19,7 @@ test('the local candidate passes prepack and ships only its declared runtime clo
     'package.json',
     'plugin.yaml',
     'src/index.mjs',
+    'src/kimi-acp-turn.mjs',
     'src/kimi-events.mjs',
     'src/kimi-launch.mjs',
     'src/kimi-quota.mjs',

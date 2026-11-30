@@ -120,3 +120,58 @@ test('reads quota from the scoped terminal and normalizes percentage direction',
     ['kimi-rate-limit', 0.25], ['kimi-weekly', 0.1],
   ]);
 });
+
+test('scoped Kimi ACP keeps the verified ID and never falls back to print', async () => {
+  const { actions } = fixture();
+  const opens = [];
+  const released = [];
+  const input = { sessionId: 'host', instructions: 'identity', resume: { nativeSessionId: 'native-1' } };
+  const ctx = contextFor({
+    acp: {
+      async open(scope) {
+        opens.push(scope);
+        return { ok: true, nativeSessionId: 'native-1' };
+      },
+      async *prompt() {
+        yield {
+          kind: 'update',
+          update: { sessionId: 'native-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } },
+        };
+        yield { kind: 'terminal', stopReason: 'end_turn', finalResponse: true };
+      },
+      async release(id) { released.push(id); },
+    },
+  });
+  assert.deepEqual(await actions.openSession(input, ctx), {
+    ok: true, binding: { state: 'bound', nativeSessionId: 'native-1' },
+  });
+  assert.deepEqual(opens, [{ hostSessionId: 'host', resumeNativeSessionId: 'native-1' }]);
+  const turn = { sessionId: 'host', invocationId: 'turn', prompt: 'write' };
+  assert.deepEqual(await Array.fromAsync(actions.startTurn(turn, ctx)), [
+    { type: 'output', text: 'ok' }, { type: 'done', outcome: 'completed' },
+  ]);
+  await assert.rejects(Array.fromAsync(actions.startTurn(turn, contextFor({ run: () => {} }))), /session unavailable/);
+  await actions.release(input, ctx);
+  assert.deepEqual(released, ['host']);
+});
+
+test('existing print history stays on print when a workspace carrier has no matching binding', async () => {
+  const { actions } = fixture();
+  const ctx = contextFor({
+    acp: { open: async () => ({ ok: false, code: 'resume_unavailable' }) },
+    prepare: async () => ({ nativeSessionId: 'native-1', sessionFingerprint: identityFingerprint }),
+  });
+  assert.deepEqual(await actions.openSession({
+    sessionId: 'host', instructions: 'identity', resume: { nativeSessionId: 'native-1' },
+  }, ctx), { ok: true, binding: { state: 'bound', nativeSessionId: 'native-1' } });
+
+  const unverified = contextFor({
+    acp: ctx.nativeRuntime.acp,
+    prepare: async () => ({}),
+  });
+  const rejected = await actions.openSession({
+    sessionId: 'another-host', instructions: 'identity', resume: { nativeSessionId: 'other' },
+  }, unverified);
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.code, 'failed');
+});

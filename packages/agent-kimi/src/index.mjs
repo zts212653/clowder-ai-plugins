@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { streamKimiAcpTurn } from './kimi-acp-turn.mjs';
 import { normalizeKimiEvent } from './kimi-events.mjs';
 import { buildKimiLaunchArguments } from './kimi-launch.mjs';
 import { parseKimiCliUsageOutput } from './kimi-quota.mjs';
@@ -39,8 +40,20 @@ function create() {
           },
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
-            if (!runtime?.prepare) return { ok: false, code: 'failed', reason: portMissing.reason };
             if (!input.instructions.trim()) return { ok: false, code: 'failed', reason: 'Kimi identity is empty' };
+            if (runtime?.acp) {
+              const opened = await runtime.acp.open({
+                hostSessionId: input.sessionId,
+                resumeNativeSessionId: input.resume?.nativeSessionId,
+              }, context.signal);
+              if (opened.ok) {
+                sessions.set(input.sessionId, { nativeSessionId: opened.nativeSessionId, acp: true });
+                return { ok: true, binding: { state: 'bound', nativeSessionId: opened.nativeSessionId } };
+              }
+              if (opened.code !== 'resume_unavailable' || !runtime.prepare)
+                return { ok: false, code: 'failed', reason: 'Kimi workspace mode requires a new or previously approved workspace session' };
+            }
+            if (!runtime?.prepare) return { ok: false, code: 'failed', reason: portMissing.reason };
             // Match the fingerprint format used by existing Kimi members.
             const fingerprint = createHash('sha256').update(input.instructions).digest('hex').slice(0, 16);
             const prepared = await runtime.prepare({
@@ -50,11 +63,11 @@ function create() {
             }, context.signal);
             const resume = input.resume?.nativeSessionId;
             if (resume && prepared.nativeSessionId !== resume) {
-              return { ok: false, code: 'resume_unavailable', reason: 'Kimi session identity unavailable' };
+              return { ok: false, code: runtime.acp ? 'failed' : 'resume_unavailable', reason: 'Kimi session identity unavailable' };
             }
             if (resume && prepared.sessionFingerprint !== fingerprint) {
               const identityStatus = prepared.sessionFingerprint === undefined ? 'unverifiable' : 'stale';
-              return { ok: false, code: 'resume_unavailable', reason: 'Kimi session identity changed', identityStatus };
+              return { ok: false, code: runtime.acp ? 'failed' : 'resume_unavailable', reason: 'Kimi session identity changed', identityStatus };
             }
             if (!resume && !prepared.agentFile)
               return { ok: false, code: 'failed', reason: 'Kimi agent file is unavailable' };
@@ -72,7 +85,7 @@ function create() {
           async *startTurn(input, context) {
             const runtime = context?.nativeRuntime;
             const session = sessions.get(input.sessionId);
-            if (!runtime?.run || !session || turns.has(input.sessionId)) throw new Error('Kimi session unavailable');
+            if (!session || turns.has(input.sessionId) || (session.acp ? !runtime?.acp : !runtime?.run)) throw new Error('Kimi session unavailable');
             const controller = new AbortController();
             const signal = context.signal ? AbortSignal.any([context.signal, controller.signal]) : controller.signal;
             turns.set(input.sessionId, { invocationId: input.invocationId, controller });
@@ -80,6 +93,10 @@ function create() {
             let replySeen = false;
             let toolIndex = 0;
             try {
+              if (session.acp) {
+                yield* streamKimiAcpTurn(runtime.acp, input, session.nativeSessionId, signal);
+                return;
+              }
               const { args } = buildKimiLaunchArguments({
                 prompt: input.prompt,
                 imageAccessDirs: [],
@@ -131,9 +148,11 @@ function create() {
             turn.controller.abort();
             return { ok: true };
           },
-          release(input) {
+          async release(input, context) {
             turns.get(input.sessionId)?.controller.abort();
+            const session = sessions.get(input.sessionId);
             sessions.delete(input.sessionId);
+            if (session?.acp) await context?.nativeRuntime?.acp?.release(input.sessionId);
             return { ok: true };
           },
           async quota(_input, context) {
