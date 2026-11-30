@@ -122,3 +122,62 @@ export const tasteBrowseOutputSchemas = {
   'taste.get': tasteBrowseEntry.nullable(),
   'taste.action_source': z.string().nullable(),
 } satisfies Record<TasteBrowseDispatchInput['operation'], z.ZodType>;
+
+/** Optional Taste writes. Earlier admitted archives still implement the browse surface. */
+const tasteApprovalFileId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,239}$/u);
+const tasteVignetteApprovalSchema = z.object({
+  id: tasteApprovalFileId,
+  catId: tasteApprovalFileId,
+  scene: z.string().min(1).max(8_000),
+  quote: z.string().min(1).max(2_000),
+  tags: z.array(z.string().min(1).max(160)).min(1).max(24),
+  takeaway: z.string().min(1).max(500).optional(),
+  dimension: z.enum(TASTE_DIMENSIONS),
+  privacy: z.enum(['public', 'sensitive']),
+  createdAt: z.number().min(0).max(8_640_000_000_000_000),
+  decisionDigest: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+  legacyPublicationRecovery: z.literal(true).optional(),
+}).strict();
+export type TasteVignetteApproval = z.infer<typeof tasteVignetteApprovalSchema>;
+const tasteMutation = z.object({
+  memoryId: tasteMemoryIdSchema,
+  sourcePath: z.string(),
+  command: tasteMemoryOwnerActionSchema,
+}).strict();
+export const tasteWriteDispatchSchema = z.discriminatedUnion('operation', [
+  z.object({ operation: z.literal('taste.approve_vignette'), input: tasteVignetteApprovalSchema }).strict(),
+  z.object({ operation: z.literal('taste.mutate'), input: tasteMutation }).strict(),
+  z.object({ operation: z.literal('taste.recover'), input: tasteMutation }).strict(),
+]);
+export type TasteWriteDispatchInput = z.infer<typeof tasteWriteDispatchSchema>;
+const tasteMutationErrorSchema = z.enum([
+  'candidate_unavailable', 'idempotency_conflict', 'mutation_unavailable', 'not_available',
+  'source_unavailable', 'stale_revision',
+]);
+type TasteMutationError = z.infer<typeof tasteMutationErrorSchema>;
+export type { TasteMutationError };
+const tasteMutationReceiptSchema = z.object({
+  action: z.enum(['confirm_takeaway', 'correct', 'retire', 'hard_forget']),
+  memoryId: tasteMemoryIdSchema,
+  revision: memoryOwnerRevisionSchema.optional(),
+  status: z.enum(['active', 'retired']).optional(),
+  forgetScope: z.object({
+    canonicalMemory: z.literal('deleted'),
+    derivedProjections: z.literal('invalidated'),
+    originalSource: z.literal('preserved'),
+    immutableAudit: z.literal('retained'),
+  }).optional(),
+});
+export type TasteMutationReceipt = z.infer<typeof tasteMutationReceiptSchema>;
+const tasteMutationReply = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('applied'), receipt: tasteMutationReceiptSchema }),
+  z.object({ status: z.literal('rejected'), error: tasteMutationErrorSchema }),
+]);
+export const tasteWriteOutputSchemas = {
+  'taste.approve_vignette': z.union([
+    z.object({ slug: z.string(), path: z.string() }),
+    z.object({ error: z.literal('write_failed') }),
+  ]),
+  'taste.mutate': tasteMutationReply,
+  'taste.recover': tasteMutationReceiptSchema.nullable(),
+} satisfies Record<TasteWriteDispatchInput['operation'], z.ZodType>;

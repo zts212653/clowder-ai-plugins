@@ -16,7 +16,7 @@ import {
   PRIMER_APPROVAL_OPERATION,
   profileOutputSchemas,
 } from '@clowder-ai/plugin-memory-contract/profile';
-import { tasteBrowseOutputSchemas } from '@clowder-ai/plugin-memory-contract/taste';
+import { tasteBrowseOutputSchemas, tasteWriteOutputSchemas } from '@clowder-ai/plugin-memory-contract/taste';
 import {
   definePlugin,
   definePluginModule,
@@ -47,6 +47,7 @@ import {
 } from './operations/recall-read.js';
 import { dispatchRecallPersist } from './operations/recall-write.js';
 import { SearchOperations } from './operations/search.js';
+import { createTasteWriteDispatch } from './operations/taste-write.js';
 import { createTasteDispatch } from './operations/taste.js';
 import { FileProfileRepository } from './profile/FileProfileRepository.js';
 import { ProfileMemoryLifecycleStore } from './profile/ProfileMemoryLifecycleStore.js';
@@ -83,7 +84,7 @@ function memoryDescriptor(tasteReady: boolean, projectReady: boolean): MemoryDes
       CORPUS_APPROVAL_OPERATION,
       PRIMER_APPROVAL_OPERATION,
       ...Object.keys(entityOutputSchemas),
-      ...(tasteReady ? Object.keys(tasteBrowseOutputSchemas) : []),
+      ...(tasteReady ? [...Object.keys(tasteBrowseOutputSchemas), ...Object.keys(tasteWriteOutputSchemas)] : []),
     ],
     storageFormat: MEMORY_STORAGE_FORMAT,
   };
@@ -138,8 +139,23 @@ async function activate(ports: MemoryHostPorts) {
   const search = new SearchOperations(storage.db, ports.memoryEmbedding, () => memorySource.assertCurrent());
   const projectIndexClaims = new Set<string>();
   const documents = memoryData.projectIndex && new ProjectDocumentIndex(storage, memoryData.projectIndex);
+  const tasteWriter = memoryData.tasteProjectRoot && createTasteWriteDispatch(
+    storage, memoryData.tasteProjectRoot, memorySource, {
+      publisherName: memoryData.tastePublisherName,
+      onPublished: documents ? () => {
+        void documents.rebuild().catch((error) => console.warn('[memory] Taste projection refresh failed', error));
+      } : undefined,
+    },
+  );
+  try {
+    if (tasteWriter && memoryData.tasteOwnerUserId) await tasteWriter.importCandidates(memoryData.tasteOwnerUserId);
+  } catch (error) {
+    console.warn('[memory] Taste takeaway candidate import failed', error);
+  }
+  const pendingTasteWrites = new Set<Promise<unknown>>();
   return {
     dispose: async () => {
+      await Promise.allSettled(pendingTasteWrites);
       await documents?.close();
       await storage.close();
     },
@@ -197,6 +213,13 @@ async function activate(ports: MemoryHostPorts) {
           }
           if (operation.startsWith('profile.')) return dispatchProfile(profile, storage, memorySource, input);
           if (operation.startsWith('entity.')) return entity(input);
+          if (tasteWriter && Object.hasOwn(tasteWriteOutputSchemas, operation)) {
+            // SDK stops admission before disposal. Let a publication which reached
+            // origin finish its durable evidence before closing the database.
+            const pending = tasteWriter.dispatch(input);
+            pendingTasteWrites.add(pending);
+            return pending.finally(() => pendingTasteWrites.delete(pending));
+          }
           if (operation.startsWith('taste.') && taste) return taste(input);
         }
         return dispatchMemory(kv, search, input);

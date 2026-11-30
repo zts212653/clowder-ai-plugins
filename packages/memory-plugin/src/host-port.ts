@@ -43,6 +43,8 @@ export interface MemoryHostPorts {
     readonly dataDir: string;
     readonly eventDbPath: string;
     readonly tasteProjectRoot?: string;
+    readonly tasteOwnerUserId?: string;
+    readonly tastePublisherName?: string;
     readonly projectIndex?: {
       readonly docsRoot: string;
       readonly ownerUserId: string;
