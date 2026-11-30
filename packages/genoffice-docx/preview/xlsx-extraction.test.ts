@@ -329,3 +329,33 @@ test('flags a workbook budget that truncates its final sheet, but leaves an exac
     }
   }
 });
+
+test('hidden sheets do not appear or consume visible-sheet and cell budgets', async () => {
+  for (const before of [2, MAX_PREVIEW_SHEETS + 1]) {
+    const zip = new JSZip();
+    const hidden = (i: number) => ({ name: 'hidden-' + i, state: i % 2 ? 'hidden' : 'veryHidden' });
+    const sheets = [
+      ...Array.from({ length: before }, (_, i) => hidden(i)),
+      { name: 'Summary', state: 'visible' }, hidden(before), hidden(before + 1), { name: 'Details', state: '' },
+    ];
+    zip.file('xl/workbook.xml', '<workbook><sheets>' + sheets.map(({ name, state }, i) =>
+      `<sheet name="${name}" r:id="s${i}" ${state ? `state="${state}"` : ''}/>`).join('') + '</sheets></workbook>');
+    zip.file('xl/_rels/workbook.xml.rels', '<Relationships>' + sheets.map((_, i) =>
+      `<Relationship Id="s${i}" Target="worksheets/s${i}.xml"/>`).join('') + '</Relationships>');
+    const privateRows = Array.from({ length: 100 }, (_, i) =>
+      `<row><c r="GR${i + 1}"><v>9</v></c></row>`).join('');
+    sheets.forEach(({ name, state }, i) => {
+      const rows = state === 'hidden' || state === 'veryHidden' ? privateRows : `<row><c t="inlineStr"><is><t>${name}</t></is></c></row>`;
+      zip.file(`xl/worksheets/s${i}.xml`, `<worksheet><sheetData>${rows}</sheetData></worksheet>`);
+    });
+    const bytes = await zip.generateAsync({ type: 'uint8array' });
+    if (before === 2) assert.match(await xlsxToText(bytes), /# hidden-0/);
+    for (const index of [indexWorksheet, () => undefined]) {
+      const book = await readXlsxPreview(bytes, index);
+      assert.deepEqual(book.sheets.map(sheet => sheet.name), ['Summary', 'Details']);
+      assert.equal(book.sheetCount, 2);
+      assert.equal(book.truncated, false);
+      assert.deepEqual(book.sheets.map(sheet => sheet.readRows(0, 1)[0]?.cells), [['Summary'], ['Details']]);
+    }
+  }
+});

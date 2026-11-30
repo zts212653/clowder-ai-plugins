@@ -88,6 +88,7 @@ interface WorksheetRow {
 }
 
 interface SheetEntry {
+  '@_state'?: string;
   '@_name'?: string;
   '@_r:id'?: string;
 }
@@ -157,6 +158,7 @@ async function readSheets<T>(
   bytes: Uint8Array,
   readSheet: (name: string, xml: string, shared: string[]) => T,
   canReadSheet: () => boolean,
+  visibility: 'all' | 'visible',
 ) {
   const zip = await JSZip.loadAsync(bytes);
   // One reader, so every part read is charged against the same total budget.
@@ -167,7 +169,10 @@ async function readSheets<T>(
 
   // Sheet order and names come from workbook.xml; r:id maps to the actual sheet path via the workbook rels
   const workbook = parser.parse(workbookXml) as { workbook?: { sheets?: { sheet?: SheetEntry | SheetEntry[] } } };
-  const sheets = asArray(workbook.workbook?.sheets?.sheet);
+  const allSheets = asArray(workbook.workbook?.sheets?.sheet);
+  const sheets = visibility === 'visible'
+    ? allSheets.filter(sheet => sheet['@_state'] !== 'hidden' && sheet['@_state'] !== 'veryHidden')
+    : allSheets;
 
   const relsXml = await reader.readText('xl/_rels/workbook.xml.rels');
   const relTargets = new Map<string, string>();
@@ -215,7 +220,7 @@ export async function xlsxToText(bytes: Uint8Array): Promise<string> {
       return tag + JSON.stringify(readCells(cellNodes, shared));
     });
     return [`# ${name}`, ...lines].join('\n');
-  }, () => true);
+  }, () => true, 'all');
   return sections.sheets.join('\n\n');
 }
 
@@ -270,6 +275,6 @@ export async function readXlsxPreview(
         }));
       },
     };
-  }, () => remaining > 0);
+  }, () => remaining > 0, 'visible');
   return { ...book, truncated: book.truncated || workbookCellsTruncated };
 }

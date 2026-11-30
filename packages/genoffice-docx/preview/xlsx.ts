@@ -101,7 +101,7 @@ export async function mountXlsxPreview(stage: HTMLElement, bytes: ArrayBuffer): 
   deck.append(banner);
   if (truncated) {
     const notice = document.createElement('p');
-    notice.className = 'xlsx-sheet-truncated';
+    notice.className = 'xlsx-banner';
     notice.textContent = `工作簿预览最多显示 ${MAX_PREVIEW_SHEETS} 张表，共 ${MAX_WORKBOOK_CELLS.toLocaleString('zh-CN')} 个单元格。可用标题栏的默认应用打开完整文件。`;
     deck.append(notice);
   }
