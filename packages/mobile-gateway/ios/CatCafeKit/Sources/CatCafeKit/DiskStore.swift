@@ -1,0 +1,51 @@
+import Foundation
+
+/// Small file store in Application Support for things the app must show on a
+/// cold start or keep across launches: the last `/v1/home`, the last page of
+/// each opened conversation, unsent drafts and the outbox.
+public struct DiskStore: Sendable {
+    public let directory: URL
+
+    public init(folder: String = "CatCafe") {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        directory = base.appendingPathComponent(folder, isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    public init(directory: URL) {
+        self.directory = directory
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    private func url(for key: String) -> URL {
+        let safe = key.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == "." ? $0 : "_" }
+        return directory.appendingPathComponent(String(safe))
+    }
+
+    public func write(_ data: Data, key: String) {
+        try? data.write(to: url(for: key), options: [.atomic])
+    }
+
+    public func read(key: String) -> Data? {
+        try? Data(contentsOf: url(for: key))
+    }
+
+    public func remove(key: String) {
+        try? FileManager.default.removeItem(at: url(for: key))
+    }
+
+    public func write<T: Encodable>(_ value: T, key: String) {
+        if let data = try? JSONEncoder().encode(value) { write(data, key: key) }
+    }
+
+    public func read<T: Decodable>(_ type: T.Type, key: String) -> T? {
+        guard let data = read(key: key) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    public func removeAll() {
+        try? FileManager.default.removeItem(at: directory)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+}

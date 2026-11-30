@@ -50,7 +50,16 @@
 .dsh-table-scroll > table { margin-block-end: 0; }
 .dsh-wide-table th { min-inline-size: 8rem; }
 .dsh-table-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-[data-fold="middle"][data-foldable="1"][data-open="false"] .dsh-table-scroll { interactivity: inert; }
+:is([data-fold="middle"], .fold:has(> .dsh-reply-preview))[data-foldable="1"][data-open="false"] .dsh-table-scroll {
+  interactivity: inert;
+}
+.fold:has(> .dsh-reply-preview) > .fold-tg {
+  margin-inline: 0 auto;
+  padding-inline-start: 0;
+  color: var(--fg-muted);
+}
+.fold:has(> .dsh-reply-preview) > .fold-tg::after { content: attr(aria-label); }
+.fold:has(> .dsh-reply-preview) > .fold-tg:is(:hover, :focus-visible) { color: var(--accent-fg); }
 :is(.composer-wrap, .vw-hero, .vw-dock) .composer { border: 1px solid var(--line-strong); }
 :is(.composer-wrap, .vw-hero, .vw-dock) .composer:focus-within { border-color: var(--focus); }
 .composer > .toolbar:has(> #home-title) {
