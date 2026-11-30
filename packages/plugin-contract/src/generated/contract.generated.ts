@@ -1277,7 +1277,7 @@ export type CompanionBodyRect = {
   readonly width: number;
   readonly height: number;
 };
-export type CompanionSceneField = 'pose' | 'ball' | 'paper' | 'hat' | 'activity' | 'lastSolo';
+export type CompanionSceneField = 'pose' | 'ball' | 'paper' | 'hat' | 'activity' | 'lastSolo' | 'box';
 export type CompanionSceneSnapshot = {
   readonly schemaVersion: 1;
   readonly pose?: unknown;
@@ -1286,6 +1286,9 @@ export type CompanionSceneSnapshot = {
   readonly hat?: unknown;
   readonly activity?: unknown;
   readonly lastSolo?: unknown;
+  readonly box?: {
+    readonly x: number;
+  };
 };
 export type CompanionScene = {
   readonly kind: 'scene';
@@ -2038,6 +2041,7 @@ export type CompanionEvent = {
   readonly width: number;
   readonly height: number;
   readonly standHeight?: number;
+  readonly sceneFields?: readonly CompanionSceneField[];
 } | {
   readonly kind: 'body-preferences';
   readonly behaviorEnabled: boolean;

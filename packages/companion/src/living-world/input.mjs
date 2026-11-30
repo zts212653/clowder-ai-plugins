@@ -1,10 +1,11 @@
 // F336 Phase C: your pointer is the hand (ported from the card engine). On the desktop a press on empty space is you
 // clicking your own desktop, so only a press on the paper ball picks it up (the card picked it up from anywhere);
-// petting, the beret, sniffing, the fast hand and finding him in the box stay as in the card.
+// petting, the beret, sniffing, the fast hand and finding him in the box stay as in the card. A press on the box, where
+// neither he nor the ball took it, picks the box up and slides it along the floor (Landy 11-28 #003454).
 import { MAXLEAP, PETBACK } from './constants.mjs';
 
 export function installInput(e) {
-  const { WD, K, cat, ball, ptr, view: v } = e;
+  const { WD, K, cat, ball, box, ptr, view: v } = e;
   const { BR, HAT, REACH } = K;
 
   // A quick click on him is a call, as on the ball: it opens the menu (chat, call, ...). Holding him is petting him
@@ -15,6 +16,7 @@ export function installInput(e) {
   function pointerMove(x, y) {
     ptr.x = x; ptr.y = y; ptr.at = e.now(); ptr.hist.push([x, y, ptr.at]); if (ptr.hist.length > 8) ptr.hist.shift();
     if (ptr.down) press.moved = Math.max(press.moved, Math.hypot(x - press.x, y - press.y));
+    if (box.held) e.dragBox(x);
     if (cat.lure && (/^fs-to-crouch/.test(cat.clip) || cat.clip === 'crouch-wait') && e.fastSweep()) {
       const lw = e.worldPtr();
       if (lw && lw[1] < 260) {
@@ -30,8 +32,9 @@ export function installInput(e) {
   }
   function ballRadius() { return Math.max(BR * v.k * 1.25, 10); }
   function pickUp() { ball.held = true; ball.pin = false; ball.ceil = false; ball.sqTo = 0; ball.fresh = false; return 'ball'; }
-  /** A primary press. Returns what it took ('found' | 'hat' | 'pet' | 'ball'), or null for a press on nothing of his. */
+  /** A primary press. Returns what it took ('found' | 'hat' | 'pet' | 'ball' | 'box'), or null for a press on nothing of his. */
   function pointerDown(x, y) {
+    if (box.held) e.dropBox();   // a release that never reached this window (the hand let go off the click region)
     Object.assign(press, { at: e.now(), x, y, moved: 0 });
     press.took = take(x, y);
     return press.took;
@@ -67,6 +70,8 @@ export function installInput(e) {
         e.say('你在摸他'); return 'pet';
       }
     }
+    // the box last: he and the ball are in front of it (while he hides or heads for it, it stays put: handled above)
+    if (!cat.hide && e.boxHit(x, y)) { e.grabBox(x); return 'box'; }
     ptr.down = false; return null;   // the desktop's own click: nothing of his was under it
   }
   // ---- input: hold = carrying the paper ball, release = throw
@@ -74,6 +79,7 @@ export function installInput(e) {
   function pointerUp() {
     const call = (press.took === 'pet' || press.took === 'hat') && e.now() - press.at < CLICK_MS && press.moved < CLICK_SLOP;
     press.took = null;
+    if (box.held) { ptr.down = false; e.dropBox(); return; }
     if (cat.rub) { cat.rub = false; ptr.down = false; return call ? 'click' : undefined; }
     if (cat.pet) { cat.pet = false; ptr.down = false; if (call) return 'click'; e.heartsGo(); return; }
     ptr.down = false;

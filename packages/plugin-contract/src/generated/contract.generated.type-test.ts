@@ -116,6 +116,14 @@ const sceneNotFound: CompanionScene = { kind: 'scene', status: 'not_found' };
 const sceneAnswer: CompanionReply = { kind: 'scene', status: 'found', revision: 3, snapshot: { schemaVersion: 1 } };
 const bodyArea: CompanionEvent = { kind: 'body-area', width: 1440, height: 875 };
 const sizedBodyArea: CompanionEvent = { kind: 'body-area', width: 1440, height: 875, standHeight: 150 };
+const fieldsBodyArea: CompanionEvent = { kind: 'body-area', width: 1440, height: 875, sceneFields: ['pose', 'box'] };
+const boxReport: CompanionCommand = { kind: 'scene.report', snapshot: { schemaVersion: 1, box: { x: 0.4 } }, dirty: ['box'] };
+
+// @ts-expect-error the Host names scene fields from the closed set only.
+const invalidBodyAreaField: CompanionEvent = { kind: 'body-area', width: 1440, height: 875, sceneFields: ['clock'] };
+
+// @ts-expect-error the box stands on the floor: it has a place along it, never a height.
+const invalidBoxHeight: CompanionCommand = { kind: 'scene.report', snapshot: { schemaVersion: 1, box: { x: 0.4, y: 1 } }, dirty: ['box'] };
 
 // @ts-expect-error the Host sends the cat's standing height in pixels, never the ball size setting itself.
 const invalidBodyAreaSize: CompanionEvent = { kind: 'body-area', width: 1440, height: 875, ballSize: 72 };
@@ -348,6 +356,10 @@ void [
   sceneAnswer,
   bodyArea,
   sizedBodyArea,
+  fieldsBodyArea,
+  boxReport,
+  invalidBodyAreaField,
+  invalidBoxHeight,
   invalidBodyAreaSize,
   bodyPreferencesOff,
   invalidBodyPreferencesEmpty,

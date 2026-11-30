@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createBodyHostClient, RENEW_MS } from '../src/living-world/host-client.mjs';
+import { createBodyHostClient, KNOWN_SCENE_FIELDS, RENEW_MS, SCENE_FIELDS } from '../src/living-world/host-client.mjs';
 
 /** A Host stand-in: records every command, answers scene.get from a queue, everything else ok. */
 function fixture({ reads = [{ kind: 'scene', status: 'not_found' }], reply = () => ({ kind: 'ok' }) } = {}) {
@@ -252,4 +252,41 @@ test('body-preferences hands the world the owner\'s 自主活动 setting, and no
   f.emit({ kind: 'body-preferences', behaviorEnabled: false });
   assert.equal(f.preferences.length, 2, 'a stopped body hears nothing more');
   for (const command of f.sent) assert.match(command.kind, /^(?:body|scene)\./u, 'the body never reads the setting itself');
+});
+
+test('body-area sceneFields (bridge 1.9): box is written only while the latest announcement names it; the world hears each change once', async () => {
+  const saved = { schemaVersion: 1, pose: { name: 'SS', facing: 'left' }, hat: { askew: false }, activity: { kind: null, frame: 0 }, box: { x: 0.4 } };
+  const f = fixture({ reads: [{ kind: 'scene', status: 'found', revision: 2, snapshot: saved }] });
+  const heard = [];
+  let stored = SCENE_FIELDS;
+  f.set({ box: { x: 0.4 } });
+  // the world leaves out of its snapshot the fields the Host does not store (as engine.setSceneFields does for box)
+  const world = {
+    ...f.world,
+    snapshot() { const snapshot = f.world.snapshot(); if (!stored.includes('box')) delete snapshot.box; return snapshot; },
+    onSceneFields(fields) { heard.push(fields); stored = fields; },
+  };
+  await f.client.start(world);
+  assert.deepEqual(f.client.sceneFields, SCENE_FIELDS, 'before any body-area: the fields of bridge 1.8');
+  f.emit({ kind: 'body-area', width: 1440, height: 860 });
+  assert.deepEqual(heard, [], 'an older Host changes nothing');
+  f.emit({ kind: 'body-area', width: 1440, height: 860, sceneFields: ['box', 'box', 'clock'] });
+  f.emit({ kind: 'body-area', width: 1440, height: 860, sceneFields: [...KNOWN_SCENE_FIELDS] });
+  f.emit({ kind: 'body-area', width: 0, height: 860 });   // out of contract: ignored whole, the set included
+  assert.deepEqual(heard, [KNOWN_SCENE_FIELDS], 'told once; a repeat is no change');
+  assert.deepEqual(f.areas, [[1440, 860], [1440, 860], [1440, 860]], 'the area still moves with every in-contract body-area');
+  f.set({ hat: { askew: true } });
+  await f.client.sceneChanged();
+  assert.deepEqual(f.of('scene.report').at(-1).dirty, ['hat'], 'the box the scene was read with is not written back unchanged');
+  f.set({ box: { x: 0.6 } });
+  await f.client.sceneChanged();
+  assert.deepEqual(f.of('scene.report').at(-1).dirty, ['box']);
+  assert.deepEqual(f.of('scene.report').at(-1).snapshot.box, { x: 0.6 });
+  f.emit({ kind: 'body-area', width: 1440, height: 860, standHeight: 150 });
+  assert.deepEqual(heard, [KNOWN_SCENE_FIELDS, SCENE_FIELDS], 'a later body-area without the list: no box');
+  f.set({ box: { x: 0.7 }, hat: { askew: false } });
+  await f.client.sceneChanged();
+  const last = f.of('scene.report').at(-1);
+  assert.deepEqual(last.dirty, ['hat']);
+  assert.equal(Object.hasOwn(last.snapshot, 'box'), false);
 });

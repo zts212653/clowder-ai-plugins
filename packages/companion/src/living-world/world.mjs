@@ -3,7 +3,8 @@
 // is hidden. Each animation frame steps him, but the canvas is repainted only when what it shows changes; the
 // clickable region and the anchor go to the host client, which sends them only when they change. A semantic moment
 // (scene.mjs) reports the scene at once; a context click on him opens the ordinary companion menu. The owner's 自主活动
-// setting arrives as body-preferences and goes to the engine (off: he starts nothing by himself).
+// setting arrives as body-preferences and goes to the engine (off: he starts nothing by himself); the scene fields the
+// Host stores arrive with body-area and tell the engine whether the box's place is saved (bridge 1.9).
 import { createEngine, DEFAULT_STAND_PX } from './engine.mjs';
 import { createSceneWatch } from './scene.mjs';
 
@@ -127,11 +128,13 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
   const started = host.start({
     snapshot: () => engine.snapshot(),
     onScene(answer) {
+      engine.sceneRead = true;   // found or not_found: from here a moved box is kept (engine.boxMovable)
       if (answer.status === 'found') engine.restoreScene(answer.snapshot);
       watch.reset();   // a restored scene is what the archive already holds
     },
     onArea: resize,
     onPreferences({ behaviorEnabled }) { engine.setBehaviorEnabled(behaviorEnabled); },
+    onSceneFields(fields) { engine.setSceneFields(fields); },
   });
   resize(Math.max(1, view.innerWidth), Math.max(1, view.innerHeight));
   watch.reset();

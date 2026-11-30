@@ -78,8 +78,8 @@ async function openBody(read) {
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await page.addInitScript(installFakeHost, read);
   await page.goto(`${origin}/body.html`);
-  // drawn and clickable once the front-sit atlas is in: the cat and his paper ball
-  await page.waitForFunction(() => window.__xxCat?.().full && window.__sent.some(command => command.kind === 'body.hit' && command.rects.length === 2));
+  // drawn and clickable once the front-sit atlas is in: the cat, his paper ball and the box (to move it, Landy 11-28 #003454)
+  await page.waitForFunction(() => window.__xxCat?.().full && window.__sent.some(command => command.kind === 'body.hit' && command.rects.length === 3));
   const sent = kind => page.evaluate(name => window.__sent.filter(command => command.kind === name), kind);
   const cat = () => page.evaluate(() => window.__xxCat());
   const region = async () => {

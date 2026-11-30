@@ -1,10 +1,10 @@
 // F336 Phase C: drawing the cat, the box, his draft and the paper ball (ported from the card engine). The body window is
 // transparent: no room, only what is his. renderKey() names everything a frame would show, so the page repaints only
-// when it changes (the frame, his place, the ball, the paper, hearts, the box sink, the nap breath).
+// when it changes (the frame, his place, the ball, the paper, hearts, the box sink and place, the nap breath).
 import { BOX, REFX, PW } from './constants.mjs';
 
 export function installDraw(e) {
-  const { WD, K, cat, ball, ptr, paper, hearts, view: v } = e;
+  const { WD, K, cat, ball, box, ptr, paper, hearts, view: v } = e;
   const { BR, GROUND, PET } = K;
   const clip = () => e.clip();
 
@@ -112,7 +112,7 @@ export function installDraw(e) {
       cat.hide && cat.hide.inBox ? 1 : 0, Math.round(h / s * k * breath(now) * v.dpr * 2),
       Math.round(nuzzle(now) * 4000), Math.round(sniffTurn() * 4000),
       q(ball.x), q(ball.h), Math.round(ball.sq * 100), Math.round(ball.spin * 40), ball.held ? 1 : 0,
-      q(paper.x), Math.round(paper.tilt * 1000), hearts.length ? `h${hearts.length}:${Math.round(now / 16)}` : '',
+      q(paper.x), Math.round(paper.tilt * 1000), hearts.length ? `h${hearts.length}:${Math.round(now / 16)}` : '', q(box.x),
     ].join('|');
   }
 

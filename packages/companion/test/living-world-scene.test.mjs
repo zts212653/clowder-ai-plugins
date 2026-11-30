@@ -4,7 +4,7 @@ import { DEFAULT_STAND_PX } from '../src/living-world/engine.mjs';
 import { createSceneWatch, GROOM_STROKES, RESUME_AT } from '../src/living-world/scene.mjs';
 import { createBodyHostClient, SCENE_FIELDS } from '../src/living-world/host-client.mjs';
 import { createEngineClock } from '../src/living-world/world.mjs';
-import { PAPER_START, STAND_H } from '../src/living-world/constants.mjs';
+import { BOX, PAPER_START, STAND_H } from '../src/living-world/constants.mjs';
 import { AREA, WORLD, saved, world } from './living-world-fixture.mjs';
 
 test('a snapshot holds only the six semantic fields, as plain fractions and names, with no clock', () => {
@@ -169,7 +169,7 @@ test('the click region and the anchor are sent only when they change', async () 
   engine.cat.pauseUntil = Infinity;
   h.run(400); await h.flush();
   const hits = h.of('body.hit').length, anchors = h.of('body.anchor').length;
-  assert.equal(h.of('body.hit').at(-1).rects.length, 2, 'the cat and the paper ball');
+  assert.equal(h.of('body.hit').at(-1).rects.length, 2, 'the cat and the paper ball; the box joins only where it can be moved (living-world-box.test.mjs)');
   h.run(2000); await h.flush();
   assert.equal(h.of('body.hit').length, hits, 'a still cat and a still ball: no new region');
   assert.equal(h.of('body.anchor').length, anchors, 'and no new anchor');
@@ -227,9 +227,10 @@ test('his standing height follows layout: the default until named, kept when not
   const [x, y, width, height] = engine.catRect();
   assert.ok(x >= 0 && x + width <= 1280 && y + height <= 700, JSON.stringify([x, y, width, height]));
   engine.layout(1280, 720, 480);
-  const largest = Math.max(...WORLD.frames.map(([, , w, h]) => (w / WORLD.scale) * (h / WORLD.scale))) + WORLD.ballD ** 2;
+  const largest = Math.max(...WORLD.frames.map(([, , w, h]) => (w / WORLD.scale) * (h / WORLD.scale))) + WORLD.ballD ** 2 + BOX.w * (BOX.rim + BOX.d);
   assert.ok(STAND_H * engine.view.k < 480, `on a small screen the biggest setting is capped (${Math.round(STAND_H * engine.view.k)} px)`);
-  assert.ok(largest * engine.view.k ** 2 <= 0.15 * 1280 * 720, 'his largest frame and the ball stay inside the Host\'s 15% click budget');
+  assert.ok(largest * engine.view.k ** 2 <= 0.14 * 1280 * 720 * (1 + 1e-9),
+    'his largest frame, the ball and the box stay inside 14% of the work area, under the Host\'s 15% click budget');
   engine.layout(3008, 1660, 480);
   assert.equal(engine.view.k, 480 / STAND_H, 'a screen big enough holds him at the named height');
 });

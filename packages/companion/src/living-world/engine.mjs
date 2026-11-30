@@ -2,9 +2,9 @@
 // part reads (cat, ball, hand, paper, hearts, the view); the parts install their functions onto it.
 // Desktop mapping (plan C): the canvas is the transparent body window over the primary work area. The floor is the
 // bottom of the work area, the walls its left and right edges, the ceiling its top. There is no room: only the cat, his
-// paper ball, his draft and the cardboard box on the floor by the left wall.
+// paper ball, his draft and the cardboard box on the floor (by the left wall until you drag it along the floor).
 // Time is the caller's clock (world.mjs stops it while the window is hidden), so nothing he does counts time he was away.
-import { HANG_PAW, PAPER_START, PW, REACH_FROM_WALL, STAND_H, deriveConstants } from './constants.mjs';
+import { BOX, HANG_PAW, PAPER_START, PW, REACH_FROM_WALL, STAND_H, deriveConstants } from './constants.mjs';
 import { installSenses } from './senses.mjs';
 import { installMotion } from './motion.mjs';
 import { installBrain } from './brain.mjs';
@@ -17,8 +17,8 @@ import { installScene } from './scene.mjs';
 /** His standing height on the desktop, in CSS px (the card used 31.5% of its room's height), until the Host's body-area
  * names one (standHeight, derived from the ballSize setting). */
 export const DEFAULT_STAND_PX = 150;
-// The Host refuses, whole, a click region over 15% of the work area: his largest frame plus the ball stay within 14% of
-// it, so the biggest size setting on a small screen makes him as big as the screen allows, never unclickable.
+// The Host refuses, whole, a click region over 15% of the work area: his largest frame, the ball and the box stay within
+// 14% of it, so the biggest size setting on a small screen makes him as big as the screen allows, never unclickable.
 export const HIT_SHARE_BUDGET = 0.14;
 // the floor line sits this many canon px above the work area's bottom edge, so the shadows, the near edge of his draft
 // and the foot of the box (all drawn a little in front of the line) are not cut off by the edge
@@ -30,21 +30,28 @@ export function createEngine({ data, now = () => performance.now(), random = Mat
   const WD = data;
   const K = deriveConstants(WD);
   const view = { W: 0, H: 0, dpr: 1, k: standPx / STAND_H, floorY: 0, worldW: 1600, CEIL: 900, HANGY: 300 };
-  // canon px² of his largest frame and of the ball's box: what the click region can cover at most
-  const largestHit = Math.max(...WD.frames.map(([, , w, h]) => (w / WD.scale) * (h / WD.scale))) + (2 * K.BR) ** 2;
+  // canon px² of his largest frame, of the ball's box and of the cardboard box (boxRect: flaps folded): what the click
+  // region can cover at most
+  const largestHit = Math.max(...WD.frames.map(([, , w, h]) => (w / WD.scale) * (h / WD.scale))) + (2 * K.BR) ** 2 + BOX.w * (BOX.rim + BOX.d);
   const cat = { x: NaN, y: 0, facing: 1, clip: 'fs-idle', i: 0, acc: 0, energy: 1, loops: 0, pauseUntil: 0, leap: 0, lookI: 0, since: 0, last: '', wall: null, mir: 1, spread: null, fix: null, climbExtra: 0, climbLeft: 0, miss: false, playedAt: -1e9 };
   const ball = { x: NaN, h: K.BR, vx: 0, vh: 0, held: false, fresh: false, spin: 0, relAt: -1e9, pin: false, pinOff: 0, sq: 0, sqv: 0, sqTo: 0, ceil: false };
   const ptr = { x: 0, y: 0, at: -1e9, down: false, hist: [] };
   const paper = { x: NaN, grab: null, tilt: -0.035 };
+  // the cardboard box: x is its centre (canon px), by the left wall until you drag it (hide.mjs, Landy 11-28 #003454).
+  // held: in your hand; grab: its centre's offset from the hand; drops: the drags let go while the Host stores the box,
+  // each a semantic moment for the scene watch
+  const box = { x: BOX.x, held: false, grab: 0, from: BOX.x, drops: 0 };
   const hearts = [];
   // atlases: [0] front sit (small, he appears at once), [1] every other floor move, [2] the wall and ceiling chain
-  // behaviorEnabled: the owner's 自主活动 setting, which the Host sends as body-preferences; on until it says otherwise
-  const e = { WD, K, view, cat, ball, ptr, paper, hearts, atlases: [null, null, null], status: '', now, random, behaviorEnabled: true };
+  // behaviorEnabled: the owner's 自主活动 setting, which the Host sends as body-preferences; on until it says otherwise.
+  // saveBox: the Host named box among the scene fields it stores (body-area sceneFields, bridge 1.9); off until it does
+  const e = { WD, K, view, cat, ball, ptr, paper, box, hearts, atlases: [null, null, null], status: '', now, random, behaviorEnabled: true, saveBox: false, sceneRead: false };
   installSenses(e); installMotion(e); installBrain(e); installStep(e); installHide(e); installInput(e); installDraw(e); installScene(e);
 
   // The work area or his size can change under him (Dock, display, the size setting): he is put back on the new floor,
   // never off screen. On the wall or the ceiling he lets go and sits on the floor where he was, since that wall or ceiling
-  // has moved. Positions stay in canon px, so the box, the paper and the ball keep their places around him.
+  // has moved. Positions stay in canon px, so the box, the paper and the ball keep their places around him; a box the
+  // narrower floor no longer holds is put back inside the walls (with him, if he is in it).
   /** Where a ball stuck to the ceiling stays: one reach out from either wall, so he gets a paw to it from the nearer
    * wall and never crosses the whole screen to the far one (Landy 11-28 #003540). Every way a ball comes to rest up
    * there (thrown, restored, a resized screen) goes through this. */
@@ -70,11 +77,23 @@ export function createEngine({ data, now = () => performance.now(), random = Mat
     ball.h = ball.ceil ? view.CEIL - K.BR : Math.min(ball.h, view.CEIL - K.BR);
     if (!Number.isFinite(paper.x)) paper.x = cat.x + PAPER_START;
     paper.x = clamp(paper.x, PW / 2, view.worldW - PW / 2);
+    const boxX = e.boxPlace(box.x);
+    if (cat.hide && cat.hide.phase !== 'go') cat.x += boxX - box.x;
+    box.x = boxX;
     return true;
   }
 
   /** Off: he starts nothing by himself (brain.mjs); what is under way plays out, and he still answers you and the ball. */
   function setBehaviorEnabled(enabled) { e.behaviorEnabled = enabled; }
+  /** The scene fields the Host stores (host-client.mjs): the box's place is saved only once the Host names box. */
+  function setSceneFields(fields) {
+    e.saveBox = fields.includes('box');
+    if (!e.saveBox && box.held) box.held = false;   // the Host stopped storing it: let go where it is, nothing saved
+  }
+  /** The box moves only where its new place is kept: the Host stores box and this body's scene read came back (Landy's
+   * moved box is his state, so it is never a move that a restart would undo; F317 265). Elsewhere it stands still and a
+   * press on it is the desktop's, as before. */
+  function boxMovable() { return e.saveBox && e.sceneRead; }
 
   let prev = 0;
   let acc = 0;
@@ -108,10 +127,10 @@ export function createEngine({ data, now = () => performance.now(), random = Mat
       ball: { ceil: ball.ceil, x: r(ball.x), h: r(ball.h), vx: r(ball.vx), held: ball.held, fresh: ball.fresh, pin: ball.pin, sq: +ball.sq.toFixed(2) },
       status: e.status, worldW: r(view.worldW), paper: r(paper.x), pet: !!cat.pet, hearts: hearts.length, rub: !!cat.rub,
       resume: cat.resume ? cat.resume.kind : null, pose: e.poseHub(), askew: e.hatAskew(), activity: act ? `${act.kind}:${act.frame}` : null,
-      stand: r(STAND_H * view.k), behavior: e.behaviorEnabled,
+      stand: r(STAND_H * view.k), behavior: e.behaviorEnabled, box: { x: r(box.x), held: box.held, saved: e.saveBox },
     };
   }
 
-  Object.assign(e, { layout, setBehaviorEnabled, tick, debug, ceilingX });
+  Object.assign(e, { layout, setBehaviorEnabled, setSceneFields, tick, debug, ceilingX, boxMovable });
   return e;
 }

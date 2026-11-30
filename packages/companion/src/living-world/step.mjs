@@ -1,5 +1,5 @@
 // F336 Phase C: one sprite step of the cat and how long it lasts (ported from the card engine).
-import { BOX, MAXLEAP, sum } from './constants.mjs';
+import { MAXLEAP, sum } from './constants.mjs';
 
 export function installStep(e) {
   const { WD, K, cat, ball, ptr, paper, view: v } = e;
@@ -173,7 +173,7 @@ export function installStep(e) {
       // the ball is behind him (snatched away, 11-16 碳碳/烁烁: he pounced at nothing): whip round on the spot
       if (WD.clips['stalk-turn'] && e.behind() && (chaseWanted() || ball.held)) { say('纸团跑到身后了，他一下转过身'); return play('stalk-turn'); }
       // walking into a wall (not away from it: after the jump down from the wall he stands there facing it, then turns)
-      if (cat.hide && cat.hide.phase === 'go') { if ((BOX.x - cat.x) * cat.facing <= MAXLEAP + 5) { e.hopIn(); return; } show(); return; }   // on his way to the box: hop in once it is one leap away
+      if (cat.hide && cat.hide.phase === 'go') { if ((e.box.x - cat.x) * cat.facing <= MAXLEAP + 5) { e.hopIn(); return; } show(); return; }   // on his way to the box: hop in once it is one leap away
       const atWall = (cat.x < 200 && cat.facing < 0) || (cat.x > v.worldW - 200 && cat.facing > 0);
       if (ball.held && !e.behind() && !atWall) { show(); return; }   // your hand still has it, ahead: keep creeping, eyes on it
       if (!chaseWanted() || e.behind() || atWall) { cat.leap = 0; cat.miss = !chaseWanted() || e.behind(); return play('pounce'); }
