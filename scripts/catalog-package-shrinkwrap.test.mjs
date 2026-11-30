@@ -10,8 +10,22 @@ import {
   assertCatalogBuiltinDependencyLayout,
   assertProductionDependencyClosure,
   assertPublisherShrinkwrap,
+  canOmitCatalogPublisherShrinkwrap,
   collectWorkspacePackageIntegrityMismatches,
 } from './catalog-package-shrinkwrap.mjs';
+
+test('only dependency-free builtin archives can omit a publisher shrinkwrap', () => {
+  const builtin = { runtime: { transport: 'builtin' } };
+  assert.equal(canOmitCatalogPublisherShrinkwrap(builtin, { devDependencies: { typescript: '^5.7.0' } }), true);
+  assert.equal(canOmitCatalogPublisherShrinkwrap({ runtime: { transport: 'stdio' } }, {}), false);
+  for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+    assert.equal(canOmitCatalogPublisherShrinkwrap(builtin, { [field]: { runtime: '1.0.0' } }), false, field);
+  }
+  for (const field of ['bundledDependencies', 'bundleDependencies']) {
+    assert.equal(canOmitCatalogPublisherShrinkwrap(builtin, { [field]: ['runtime'] }), false, field);
+    assert.equal(canOmitCatalogPublisherShrinkwrap(builtin, { [field]: true }), false, field);
+  }
+});
 
 
 const repoRoot = new URL('../', import.meta.url);
