@@ -3,6 +3,17 @@
   "releases": [
     {
       "pluginId": "official.memory",
+      "version": "0.1.0-candidate.28",
+      "integrity": "sha512-t+IuDWN0LCsUENuYnyFqHcn8qLq5NLj9bt5JAdBqW3KE9noz/xymErMZA/P5cszt/Fh0bknaPjNWXsHaJ5BcXg==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-04T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Keep Corpus approval paired with the Host that advertises and gates the optional operation.",
+      "condition": "Confirm the exact archive on the native matrix and the matching Host #2056 on the standard Windows installation before activating this catalog entry."
+    },
+    {
+      "pluginId": "official.memory",
       "version": "0.1.0-candidate.27",
       "integrity": "sha512-rrd4G9kKUtJr7xKM3z4lcfB6uH4ongnG4Yfhz+K+BnliMys6sKwGzEhrfRHqFXAk9xKnihfXvmTv6KLcYSvEUw==",
       "disposition": "defer",
