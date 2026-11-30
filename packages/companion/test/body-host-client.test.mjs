@@ -58,6 +58,7 @@ function fixture({ reads = [{ kind: 'scene', status: 'not_found' }], reply = () 
     onScene: scene => scenes.push(scene),
     onArea: (width, height, standHeight) => areas.push(standHeight === undefined ? [width, height] : [width, height, standHeight]),
     onPreferences: value => preferences.push(value),
+    onSceneLost: () => scenes.push({ status: 'lost' }),
   };
   const client = createBodyHostClient({ bridge, timers, visibility });
   const emit = event => { for (const callback of listeners) callback(event); };

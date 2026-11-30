@@ -3,7 +3,7 @@
 // stores the box (body-area sceneFields, bridge 1.9), so an older Host hears exactly what it heard before.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BOX } from '../src/living-world/constants.mjs';
+import { BOX, STAND_H } from '../src/living-world/constants.mjs';
 import { createSceneWatch } from '../src/living-world/scene.mjs';
 import { createBodyHostClient, KNOWN_SCENE_FIELDS, SCENE_FIELDS } from '../src/living-world/host-client.mjs';
 import { AREA, WORLD, saved, world } from './living-world-fixture.mjs';
@@ -17,8 +17,11 @@ function quiet(w) {
   w.engine.sceneKept = () => true;
   return w.engine;
 }
-/** A point on the box's front wall, dx window px from its centre. */
+/** A point on the box's grip (the rect the click region carries for it), dx window px from its centre; on its front
+ * wall while it is not offered. */
 function onBox(engine, dx = 0) {
+  const grip = engine.boxGrip();
+  if (grip) return [grip.x + grip.width / 2 + dx, grip.y + grip.height * 0.6];
   const [x, y, width, height] = engine.boxRect();
   return [x + width / 2 + dx, y + height * 0.6];
 }
@@ -83,7 +86,9 @@ test('while he heads for the box or hides in it, it stays put: a press there is 
   assert.equal(engine.cat.hide.phase, 'go');
   assert.equal(engine.hitRects().length, 2, 'him and the ball: the box is not in the click region');
   const [x, y] = onBox(engine, -50);
-  assert.ok(engine.boxHit(x, y) && !engine.catHit(x, y), 'a press on the box itself');
+  const [bx, by, bw, bh] = engine.boxRect();
+  assert.ok(x > bx && x < bx + bw && y > by && y < by + bh && !engine.catHit(x, y), 'a press on the box itself');
+  assert.equal(engine.boxGrip(), null, 'no grip: the click region and boxHit read the same rect');
   assert.equal(engine.pointerDown(x, y), null);
   engine.pointerMove(x + 300, y);
   engine.pointerUp();
@@ -114,37 +119,117 @@ test('he does not go and hide in a box your hand is holding', () => {
   engine.pointerUp();
 });
 
-test('the box is in the click region while it can be moved and fits the budget; it never makes him smaller', () => {
+const LARGEST_FRAME = Math.max(...WORLD.frames.map(([, , fw, fh]) => (fw / WORLD.scale) * (fh / WORLD.scale)));
+/** What the click region can come to whatever frame he is in: his largest frame and the ball (what his size is capped
+ * by), plus the box's grip as sent. */
+const worstCase = engine => (LARGEST_FRAME + WORLD.ballD ** 2) * engine.view.k ** 2 + (engine.boxGrip() ? area(engine.boxGrip()) : 0);
+/** Him in his largest frame in the middle of the floor: the region the Host is actually sent at its biggest. */
+function largestRegion(engine) {
+  const [clip, at] = Object.entries(WORLD.clips).flatMap(([name, c]) => c.frames.map((frame, i) => [name, i, frame]))
+    .find(([, , frame]) => (WORLD.frames[frame][2] / WORLD.scale) * (WORLD.frames[frame][3] / WORLD.scale) === LARGEST_FRAME);
+  Object.assign(engine.cat, { clip, i: at, x: engine.view.worldW * 0.6, y: 0, wall: null });
+  const rects = engine.hitRects();
+  Object.assign(engine.cat, { clip: 'fs-idle', i: 0, x: 1800 });
+  return rects;
+}
+
+test('the box\'s grip is the whole box where it fits the room he leaves in the 14% budget', () => {
+  for (const [width, height, stand] of [[...AREA, 150], [1496, 879, 116], [1280, 720, 200]]) {
+    const w = world();
+    const engine = quiet(w);
+    engine.layout(width, height, stand);
+    const [x, y, bw, bh] = engine.boxRect();
+    const whole = { x: Math.floor(x), y: Math.floor(y), width: Math.ceil(x + bw) - Math.floor(x), height: Math.ceil(y + bh) - Math.floor(y) };
+    assert.deepEqual(engine.boxGrip(), whole, `${width}x${height} at ${stand}: the whole box`);
+    assert.deepEqual(engine.hitRects()[2], whole, 'the click region carries the very same rect');
+    assert.ok(worstCase(engine) <= 0.14 * width * height, `${(worstCase(engine) / (width * height) * 100).toFixed(2)}%`);
+  }
+});
+
+test('a big cat on a small screen: the box offers a band along its rim, taken and dragged like the box; the region stays inside 14% (F317 ruling)', async () => {
+  for (const stand of [240, 250]) {   // 250: ballSize 192 under the Host's 1.3x mapping
+    const h = hosted();
+    await h.start();
+    h.emit({ kind: 'body-area', width: 1280, height: 720, standHeight: stand, sceneFields: ['box'] });
+    const { engine } = h;
+    assert.equal(Math.round(STAND_H * engine.view.k), stand, 'his size is what the Host named: never smaller for the box');
+    const plain = world();
+    plain.engine.layout(1280, 720, stand);
+    assert.equal(engine.view.k, plain.engine.view.k);
+    const band = engine.boxGrip();
+    const [bx, , bw, bh] = engine.boxRect();
+    assert.ok(band, `${stand}: offered`);
+    assert.equal(band.y, Math.floor(engine.rimY()), 'along the rim');
+    assert.equal(band.height, Math.floor(BOX.flap * engine.view.k), `as tall as the folded front flap (${band.height} px)`);
+    assert.ok(band.height < bh && band.x <= bx && band.x + band.width >= bx + bw, 'the full width of the box, not all of its height');
+    assert.deepEqual(engine.hitRects()[2], band, 'the click region carries the very same rect');
+    assert.ok(worstCase(engine) <= 0.14 * 1280 * 720, `worst case ${(worstCase(engine) / (1280 * 720) * 100).toFixed(2)}%`);
+    const sentAtMost = largestRegion(engine).reduce((sum, rect) => sum + area(rect), 0);
+    assert.ok(sentAtMost <= 0.14 * 1280 * 720, `the rects sent with him at his largest: ${(sentAtMost / (1280 * 720) * 100).toFixed(2)}%`);
+    const [x, y] = onBox(engine);
+    assert.equal(engine.boxHit(x, band.y + band.height + 2), false, 'below the band the front wall is the desktop\'s');
+    const before = h.reports().length;
+    assert.equal(engine.pointerDown(x, y), 'box');
+    for (let i = 1; i <= 6; i++) {
+      engine.pointerMove(x + 50 * i, y); h.watch.check();
+      const grip = engine.hitRects()[2];
+      assert.ok(grip.x <= x + 50 * i && x + 50 * i <= grip.x + grip.width && grip.y <= y && y <= grip.y + grip.height,
+        'the band moves with the box, under the hand');
+    }
+    engine.pointerUp(); h.watch.check();
+    await h.flush();
+    assert.equal(h.reports().length, before + 1, 'the drop is a moment');
+    assert.ok(h.reports().at(-1).dirty.includes('box'));
+    assert.ok(Math.abs(h.reports().at(-1).snapshot.box.x - engine.box.x / engine.view.worldW) < 1e-4);
+  }
+});
+
+test('the band shrinks to the room that is left, and below 12 px the box is not offered', () => {
   const w = world();
   const engine = quiet(w);
-  const rects = engine.hitRects();
-  assert.equal(rects.length, 3, 'him, the ball and the box');
-  const [x, y, width, height] = engine.boxRect();
-  assert.deepEqual(rects[2], { x: Math.floor(x), y: Math.floor(y), width: Math.ceil(x + width) - Math.floor(x), height: Math.ceil(y + height) - Math.floor(y) });
-  const largestFrame = Math.max(...WORLD.frames.map(([, , fw, fh]) => (fw / WORLD.scale) * (fh / WORLD.scale)));
-  const withBox = (largestFrame + WORLD.ballD ** 2 + BOX.w * (BOX.rim + BOX.d)) * engine.view.k ** 2;
-  assert.ok(withBox <= 0.14 * AREA[0] * AREA[1], `at his default size everything fits: ${(withBox / (AREA[0] * AREA[1]) * 100).toFixed(2)}%`);
-  // the biggest size on a small screen: his size is what it was without the box, and the box stays put instead
-  const plain = world();
-  plain.engine.layout(1280, 720, 480);
-  engine.layout(1280, 720, 480);
-  assert.equal(engine.view.k, plain.engine.view.k, 'the same size as for a Host that does not store the box');
-  assert.equal(engine.boxOffered(), false, 'too big to fit with the box: the box is not offered');
-  assert.equal(engine.hitRects().length, 2);
-  const [bx, by] = onBox(engine);
-  assert.notEqual(engine.pointerDown(bx, by), 'box');
-  engine.pointerUp();
-  // somewhat smaller, it fits again, and the rects the Host is sent stay inside its 15%
-  engine.layout(1280, 720, 200);
-  assert.equal(engine.boxOffered(), true);
-  const [clip, at] = Object.entries(WORLD.clips).flatMap(([name, c]) => c.frames.map((frame, i) => [name, i, frame]))
-    .find(([, , frame]) => (WORLD.frames[frame][2] / WORLD.scale) * (WORLD.frames[frame][3] / WORLD.scale) === largestFrame);
-  Object.assign(engine.cat, { clip, i: at, x: 640 / engine.view.k, y: 0, wall: null });
-  Object.assign(engine.ball, { x: 1100 / engine.view.k });
-  const region = engine.hitRects();
-  assert.equal(region.length, 3);
-  const share = region.reduce((sum, rect) => sum + area(rect), 0) / (1280 * 720);
-  assert.ok(share <= 0.15, `the rects the Host is sent: ${(share * 100).toFixed(2)}% of the work area`);
+  engine.layout(1280, 720, 268);
+  const shrunk = engine.boxGrip();
+  assert.ok(shrunk && shrunk.height >= 12 && shrunk.height < Math.floor(BOX.flap * engine.view.k), `a thinner band (${shrunk?.height} px)`);
+  assert.ok(worstCase(engine) <= 0.14 * 1280 * 720);
+  for (const stand of [272, 278, 480]) {   // 480: capped at the most the budget allows him, with no room left at all
+    engine.layout(1280, 720, stand);
+    assert.equal(engine.boxGrip(), null, `${stand}: not offered`);
+    assert.equal(engine.boxOffered(), false);
+    assert.equal(engine.hitRects().length, 2);
+    const [bx, by] = onBox(engine);
+    assert.notEqual(engine.pointerDown(bx, by), 'box', 'a press on it is the desktop\'s');
+    engine.pointerUp();
+  }
+});
+
+test('resized while in the hand: clamped, still held while there is room, let go where it stands when there is none', async () => {
+  const h = hosted();
+  await h.start();
+  h.emit({ kind: 'body-area', width: 1280, height: 720, standHeight: 250, sceneFields: ['box'] });
+  const { engine } = h;
+  const [x, y] = onBox(engine);
+  assert.equal(engine.pointerDown(x, y), 'box');
+  engine.pointerMove(x + 1e4, y);   // against the right wall
+  assert.equal(engine.box.x, engine.view.worldW - BOX.w / 2);
+  h.emit({ kind: 'body-area', width: 1180, height: 700, standHeight: 250, sceneFields: ['box'] });
+  assert.equal(engine.box.held, true, 'still room for a band: still in the hand');
+  assert.equal(engine.box.x, engine.view.worldW - BOX.w / 2, 'clamped inside the new right wall');
+  assert.ok(engine.boxGrip() && worstCase(engine) <= 0.14 * 1180 * 700, 'and within the budget');
+  const at = engine.box.x;
+  engine.pointerMove(engine.ptr.x - 60, y);
+  assert.ok(Math.abs(engine.box.x - (at - 60 / engine.view.k)) < 1e-9, 'the hand goes on from where it is, no jump');
+  const before = h.reports().length;
+  h.emit({ kind: 'body-area', width: 1000, height: 700, standHeight: 250, sceneFields: ['box'] });
+  assert.equal(engine.boxGrip(), null, 'no room left at all');
+  assert.equal(engine.box.held, false, 'let go where it stands');
+  const stands = engine.box.x;
+  engine.pointerMove(engine.ptr.x - 300, y);
+  assert.equal(engine.box.x, stands);
+  assert.equal(engine.pointerUp(), undefined);
+  h.watch.check();
+  await h.flush();
+  assert.equal(h.reports().length, before + 1, 'a drop like any other');
+  assert.ok(h.reports().at(-1).dirty.includes('box'));
 });
 
 test('a smaller work area puts the box back inside the walls, with him in it', () => {
@@ -173,7 +258,7 @@ test('a smaller work area puts the box back inside the walls, with him in it', (
   assert.ok(Math.abs(engine.cat.x - engine.box.x - inside) < 1e-9, 'still in the same place inside it');
 });
 
-test('restore: a saved place comes back (kept on screen); a scene with no place for it leaves it where it stands', () => {
+test('restore: a saved place comes back (kept on screen); a scene with no place for it leaves it where it stands, and a box in the hand goes back where it was kept', () => {
   const w = world();
   const engine = quiet(w);
   engine.restoreScene(saved({ box: { x: 0.4 } }));
@@ -188,10 +273,16 @@ test('restore: a saved place comes back (kept on screen); a scene with no place 
     const [x, y] = onBox(fresh);
     fresh.pointerDown(x, y);
     fresh.pointerMove(x + 400, y);
+    fresh.pointerUp();
     const stands = fresh.box.x;
+    assert.ok(stands > BOX.x);
     fresh.restoreScene(saved(box === undefined ? {} : { box }));
-    assert.equal(fresh.box.x, stands, `${JSON.stringify(box)}: where it stands (a fresh body: its default place)`);
+    assert.equal(fresh.box.x, stands, `${JSON.stringify(box)}: where it stands`);
+    fresh.pointerDown(...onBox(fresh));
+    fresh.pointerMove(x + 800, y);
+    fresh.restoreScene(saved(box === undefined ? {} : { box }));
     assert.equal(fresh.box.held, false, 'a restore lets go of it, as of the ball');
+    assert.equal(fresh.box.x, stands, `${JSON.stringify(box)}: in the hand, back where it was kept, never half-way (Terra #267 round 2 P1)`);
   }
 });
 
@@ -245,7 +336,11 @@ function hosted({ sceneGet = () => ({ kind: 'scene', status: 'not_found' }), rep
   };
   const start = async () => {
     await client.start({
-      snapshot: () => w.engine.snapshot(), onScene: () => watch.reset(), onArea: (width, height) => w.engine.layout(width, height),
+      // as world.mjs: a held box goes back before a new scene and as soon as the read stops being counted
+      snapshot: () => w.engine.snapshot(),
+      onScene: answer => { w.engine.putBoxBack(); if (answer.status === 'found') w.engine.restoreScene(answer.snapshot); watch.reset(); },
+      onSceneLost: () => w.engine.putBoxBack(),
+      onArea: (width, height, stand) => w.engine.layout(width, height, stand),
       onPreferences() {}, onSceneFields: fields => w.engine.setSceneFields(fields),
     });
     await flush();

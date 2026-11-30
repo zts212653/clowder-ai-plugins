@@ -136,10 +136,10 @@ export function installHide(e) {
       return;
     }
     const g = ctx.createLinearGradient(0, F, 0, bot); g.addColorStop(0, '#d09a62'); g.addColorStop(1, '#b57c47'); ctx.fillStyle = g; ctx.fillRect(L, F, R - L, bot - F); ctx.strokeRect(L, F, R - L, bot - F);
-    poly([[L, F], [R, F], [R - 7 * k, F + 44 * k], [L + 7 * k, F + 44 * k]], '#dcab74');                                 // front flap, folded down
+    poly([[L, F], [R, F], [R - 7 * k, F + BOX.flap * k], [L + 7 * k, F + BOX.flap * k]], '#dcab74');                       // front flap, folded down (the grip band, scene.mjs)
     ctx.strokeStyle = 'rgba(255,236,206,0.55)'; ctx.lineWidth = Math.max(1, 2.2 * k); ctx.beginPath(); ctx.moveTo(L + 4 * k, F + 2.5 * k); ctx.lineTo(R - 4 * k, F + 2.5 * k); ctx.stroke(); ctx.lineWidth = ln;   // the fold catches the light
     // his paw print, stamped on the front (宪宪的纸箱)
-    const px = (L + R) / 2 + BOX.w * 0.22 * k, py = F + (44 + (BOX.rim - 44) * 0.55) * k, u = 7 * k;
+    const px = (L + R) / 2 + BOX.w * 0.22 * k, py = F + (BOX.flap + (BOX.rim - BOX.flap) * 0.55) * k, u = 7 * k;
     ctx.fillStyle = 'rgba(122,74,40,0.42)'; ctx.save(); ctx.translate(px, py); ctx.rotate(-0.18);
     ctx.beginPath(); ctx.ellipse(0, u * 0.9, u * 1.5, u * 1.2, 0, 0, Math.PI * 2); ctx.fill();
     for (const [tx, ty] of [[-1.55, -0.6], [-0.55, -1.45], [0.55, -1.45], [1.55, -0.6]]) { ctx.beginPath(); ctx.ellipse(tx * u, ty * u, u * 0.52, u * 0.62, 0, 0, Math.PI * 2); ctx.fill(); }
@@ -153,16 +153,19 @@ export function installHide(e) {
   // ---- moving the box (Landy 11-28 #003454: 「纸箱，能不能让我这个移动一下？它挡了我好多东西」): along the floor only,
   // the whole box between the walls; never while he is in it or on his way in (input.mjs and the brain keep to that)
   function boxPlace(x) { return Math.min(Math.max(x, BOX.w / 2), Math.max(BOX.w / 2, v.worldW - BOX.w / 2)); }
+  /** A press on the box's grip: the very rect the click region carries for it (scene.mjs boxGrip), so what reaches this
+   * window is what takes the box. */
   function boxHit(px, py) {
-    if (!e.atlases[0] || !e.boxOffered()) return false;   // drawn with the first atlas (draw.mjs), like him; movable only where kept
-    const [x, y, width, height] = boxRect();
-    return px >= x && px <= x + width && py >= y && py <= y + height;
+    const r = e.boxGrip();
+    return !!r && px >= r.x && px <= r.x + r.width && py >= r.y && py <= r.y + r.height;
   }
   /** A press on the box picks it up where the hand took it: its centre keeps that offset from the hand. */
   function grabBox(px) { Object.assign(box, { held: true, grab: box.x - px / v.k, from: box.x }); }
-  /** While it can no longer be kept (the Host stopped storing it, or this body's scene is being read again), a box in
-   * the hand goes back where it was kept and is let go: never a place a restart would undo (Terra #267 P1). */
-  function unkept() { if (e.boxMovable()) return false; Object.assign(box, { x: box.from, held: false }); return true; }
+  /** A box in the hand goes back where it was kept and is let go: never a place a restart would undo (Terra #267 P1).
+   * At once when its place stops being kept (the Host stops storing it, or stops counting this body's read: world.mjs),
+   * before a new scene is restored or started, and on the next move or release as a last guard. */
+  function putBoxBack() { if (box.held) Object.assign(box, { x: box.from, held: false }); }
+  function unkept() { if (e.boxMovable()) return false; putBoxBack(); return true; }
   function dragBox(px) { if (!unkept()) box.x = boxPlace(px / v.k + box.grab); }
   /** Let go where it is. A box that moved is a moment worth saving only while the Host stores the box (bridge 1.9). */
   function dropBox() {
@@ -171,5 +174,5 @@ export function installHide(e) {
     if (box.x !== box.from) box.drops++;
   }
 
-  Object.assign(e, { boxInner, rimY, stepTween, startHide, hopIn, hopOut, stepHide, findAt, drawBox, boxRect, boxPlace, boxHit, grabBox, dragBox, dropBox });
+  Object.assign(e, { boxInner, rimY, stepTween, startHide, hopIn, hopOut, stepHide, findAt, drawBox, boxRect, boxPlace, boxHit, grabBox, dragBox, dropBox, putBoxBack });
 }

@@ -129,9 +129,13 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
   const started = host.start({
     snapshot: () => engine.snapshot(),
     onScene(answer) {
+      engine.putBoxBack();   // a new scene (or none kept) starts from the box's kept place, never one half-way in the hand
       if (answer.status === 'found') engine.restoreScene(answer.snapshot);
       watch.reset();   // a restored scene is what the archive already holds
     },
+    // the Host stopped counting this body's read: a box in the hand goes back at once, with no wait for the next pointer
+    // event, so neither the next read's new scene nor its first report can carry the half-way place (Terra #267 round 2 P1)
+    onSceneLost() { engine.putBoxBack(); },
     onArea: resize,
     onPreferences({ behaviorEnabled }) { engine.setBehaviorEnabled(behaviorEnabled); },
     onSceneFields(fields) { engine.setSceneFields(fields); },

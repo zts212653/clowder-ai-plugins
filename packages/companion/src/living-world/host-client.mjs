@@ -59,7 +59,7 @@ export function createBodyHostClient({
   const setRepeat = (callback, ms) => timers.setInterval.call(globalThis, callback, ms);
   const clearRepeat = id => timers.clearInterval.call(globalThis, id);
   let mode = 'idle'; // idle → reading → saved | unsaved; stopped after stop()
-  let world; // {snapshot(), onScene(scene), onArea(width, height, standHeight?), onPreferences({behaviorEnabled}), onSceneFields(fields)}
+  let world; // {snapshot(), onScene(scene), onSceneLost(), onArea(width, height, standHeight?), onPreferences({behaviorEnabled}), onSceneFields(fields)}
   let fields = SCENE_FIELDS; // the fields the Host stores, as the latest body-area named them
   let sent = {}; // field → JSON of the value last sent (or read) for this body
   const carried = new Set(); // fields of reports the Host did not take
@@ -135,8 +135,10 @@ export function createBodyHostClient({
     if (reply?.kind === 'ok') return true;
     for (const field of dirty) carried.add(field);
     if (reply?.kind === 'error' && reply.code === 'session_required' && mode === 'saved') {
-      // The Host no longer counts this body's read (the duty cat changed): read again before reporting.
+      // The Host no longer counts this body's read (the duty cat changed): read again before reporting. Until that read
+      // is back nothing this body changes is kept, and the world hears so now, not at its next input.
       mode = 'reading';
+      world.onSceneLost();
       void read();
     }
     return false;

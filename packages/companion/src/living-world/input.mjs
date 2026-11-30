@@ -1,7 +1,7 @@
 // F336 Phase C: your pointer is the hand (ported from the card engine). On the desktop a press on empty space is you
 // clicking your own desktop, so only a press on the paper ball picks it up (the card picked it up from anywhere);
 // petting, the beret, sniffing, the fast hand and finding him in the box stay as in the card. A press on the box, where
-// neither he nor the ball took it, picks the box up and slides it along the floor (Landy 11-28 #003454).
+// neither the ball nor he is, picks the box up and slides it along the floor (Landy 11-28 #003454).
 import { MAXLEAP, PETBACK } from './constants.mjs';
 
 export function installInput(e) {
@@ -70,11 +70,12 @@ export function installInput(e) {
         e.say('你在摸他'); return 'pet';
       }
     }
-    // the box last: he and the ball are in front of it (while he hides or heads for it, it stays put: handled above)
-    if (!cat.hide && e.boxHit(x, y)) { e.grabBox(x); return 'box'; }
     // On him while he is busy (walking, on the wall, grooming, daydreaming): nothing starts, but a quick click is still a
     // call (Terra #267 P2). Not while he goes to hide or hides: that game keeps its own presses.
     if (!cat.hide && e.menuHit(x, y)) { ptr.down = false; return 'call'; }
+    // the box last: the ball and he are in front of it, busy or not (Terra #267 round 2 P2); while he hides or heads for
+    // it, it stays put (boxGrip)
+    if (e.boxHit(x, y)) { e.grabBox(x); return 'box'; }
     ptr.down = false; return null;   // the desktop's own click: nothing of his was under it
   }
   // ---- input: hold = carrying the paper ball, release = throw
