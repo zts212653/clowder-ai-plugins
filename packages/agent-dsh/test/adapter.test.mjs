@@ -227,3 +227,16 @@ test('the installed adapter labels array and serialized saved routes without pro
     assert.equal(catalog.defaultModel, undefined);
   }
 });
+
+test('opaque JSON in model names never becomes human-readable catalog text', () => {
+  const { actions } = plugin.create().start();
+  const savedModel = ' {"provider":"retired","model":"old"} ';
+  const result = actions.modelCatalog({
+    savedModel,
+    providers: [{id:'owner',models:[{id:'flash',label:'{"legacy":"value"}'}]}],
+  });
+  assert.equal(result.models[0].label, 'flash · owner');
+  assert.equal(result.models[0].value, '["owner","flash"]');
+  assert.equal(result.selectedModelLabel, undefined);
+  assert.equal(actions.modelCatalog({providers:[], savedModel:{provider:'legacy'}}).selectedModelLabel, undefined);
+});

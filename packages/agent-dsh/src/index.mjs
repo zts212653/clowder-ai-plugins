@@ -6,6 +6,11 @@ const unavailable = {
 };
 const unsupported = { status: 'unsupported' };
 
+// Provider model IDs are opaque. Display only plain names supplied by the client.
+function modelName(value) {
+  return typeof value === 'string' && value.trim() && !/^[{\[]/.test(value.trimStart()) ? value : undefined;
+}
+
 function create() {
   return {
     start() {
@@ -31,7 +36,7 @@ function create() {
             const models = providers.flatMap((source) =>
               source.models.map((item) => ({
                 value: JSON.stringify([source.id, item.id]),
-                label: (item.label || item.id) + ' · ' + source.id,
+                label: [modelName(item.label) || modelName(item.id) || 'Model', modelName(source.id)].filter(Boolean).join(' · '),
               })),
             );
             let route = savedModel;
@@ -42,7 +47,7 @@ function create() {
                 route = undefined;
               }
             }
-            const saved = Array.isArray(route) && route.length === 2 && route.every((part) => typeof part === 'string' && part);
+            const saved = Array.isArray(route) && route.length === 2 && route.every(modelName);
             const selected = models.find(
               (item) => item.value === JSON.stringify([provider, model]),
             );
