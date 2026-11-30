@@ -419,7 +419,7 @@
     {
       "pluginId": "official.companion",
       "version": "0.1.0-alpha.42",
-      "integrity": "sha512-6eWRj91/wIRcLUmhSDKLTWgWF8eiW45MyE6swNaaMtA9RbMIidkYBr0+s5Oh8vxakw4esJphwUFsRdimboaUKA==",
+      "integrity": "sha512-6g7zFMGrYjdwDPERaCcJNjSjdvAV9CAn2FYWasRRU0vdy1FsC2Z6dYU+Bvv/xKf46TncV+xVg7W9LdQCXPPQag==",
       "disposition": "defer",
       "owner": "opus55",
       "reviewBy": "2026-12-07T04:00:00Z",
