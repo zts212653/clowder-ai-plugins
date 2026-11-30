@@ -14,6 +14,17 @@
     },
     {
       "pluginId": "dev.clowder.genoffice-docx",
+      "version": "0.1.0-alpha.8",
+      "integrity": "sha512-Sg37Jh4BXTtCFV5m4Aa+ue0vWR1ySXmPlE/1r7ICSSeOucmCoquG5xPffmY0pCaAMKYoRWpmPTvMHm7qQgqYkw==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-03T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/259",
+      "reason": "The DOCX preview contribution requires a Host with the paired contract and Workspace changes.",
+      "condition": "Install the exact Linux package on a released compatible Host. Verify DOCX file-tree click opens read-only with zero editor sessions, then explicitly edit, save and reopen. Verify a regular catalog upgrade from 0.1.0-alpha.6.compat.1 retains the installation instance and reopens an already-bound DOCX with its saved revision. Verify unembedded Chinese-font and scanned PDFs, PPTX paging, and XLSX cell text, sheet order and truncation before catalog activation."
+    },
+    {
+      "pluginId": "dev.clowder.genoffice-docx",
       "version": "0.1.0-alpha.5",
       "integrity": "sha512-8DG/4zWmjQCMKMwFlVwfw+Z6gC1HWydTlbfoUDqat7+QT10vHx8UAUSJKESRNSb8VRoF+yYX8x+Xmwzjqv0tjQ==",
       "disposition": "defer",

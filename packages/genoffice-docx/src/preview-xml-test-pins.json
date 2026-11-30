@@ -1,0 +1,6 @@
+{
+  "@nodable/entities": "3.0.0",
+  "fast-xml-builder": "1.3.0",
+  "is-unsafe": "2.0.0",
+  "strnum": "2.4.1"
+}

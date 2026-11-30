@@ -5,9 +5,9 @@
       "pluginId": "dev.clowder.genoffice-docx",
       "name": "GenOffice",
       "description": {
-        "default": "Edit DOCX together and preview PDF and PPTX in your Clowder workspace. Requires a compatible Host.",
+        "default": "Edit DOCX together and preview DOCX, PDF, PPTX and XLSX cell text in your Clowder workspace. Requires a compatible Host.",
         "translations": {
-          "zh-CN": "在 Clowder 工作空间共同编辑 DOCX，只读预览 PDF 和 PPTX。需要兼容的宿主。"
+          "zh-CN": "在 Clowder 工作空间共同编辑 DOCX，只读预览 DOCX、PDF、PPTX 和 XLSX 单元格文本。需要兼容的宿主。"
         }
       },
       "icon": {
@@ -25,6 +25,23 @@
         "office"
       ],
       "versions": [
+        {
+          "version": "0.1.0-alpha.8",
+          "contractVersion": "0.1.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/genoffice-docx",
+            "version": "0.1.0-alpha.8",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/genoffice-docx/-/genoffice-docx-0.1.0-alpha.8.tgz",
+            "integrity": "sha512-Sg37Jh4BXTtCFV5m4Aa+ue0vWR1ySXmPlE/1r7ICSSeOucmCoquG5xPffmY0pCaAMKYoRWpmPTvMHm7qQgqYkw==",
+            "shasum": "84fcef9cce1dd8389b78b4e58945ac758d09b305",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/genoffice-docx"
+            }
+          }
+        },
         {
           "version": "0.1.0-alpha.5",
           "contractVersion": "0.1.0",
