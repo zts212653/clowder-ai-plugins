@@ -417,6 +417,7 @@
       "condition": "Upgrade the same home instance under existing upgrade authority, then retry the original failed registration ID. Before public discovery, verify supported public Host compatibility and canonical registry bytes."
     },
     {
+
       "pluginId": "official.companion",
       "version": "0.1.0-alpha.42",
       "integrity": "sha512-imWPAgz/HZOGXJtZXVS656Xy2pu9NSn6DWLg7ATsjnqG2tZb89G2qOJBuuUmirAERsZqJxV9Xlw1jMbidmD+bA==",
@@ -426,6 +427,95 @@
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/267",
       "reason": "Landy's desktop tryout fixes for the living cat (the ball is never hidden behind him, a quick click calls him, the box can be moved and is remembered, with a grip band on small screens) and settings-invalidated (bridge 1.9, contract 0.4.0-candidate.1). Remembering the box and following web settings need the cat-cafe Host half (F317 Tasks 260/265), which is not yet released.",
       "condition": "Publish contract 0.4.0-candidate.1 first. Upgrade the home instance only after a cat-cafe Host that announces body-area.sceneFields, sends settings-invalidated and admits this exact archive (F317 Tasks 260/265) is running, and after desktop acceptance on the owner's Mac."
+    },
+    {
+
+      "pluginId": "official.agent-agy",
+      "version": "0.1.0-alpha.2",
+      "integrity": "sha512-4avsItd4KB1tN5aszWRnE3XlQHZNRcPWxCbr1E/v6ZhdHgFcEGGiZlylh+aRGgpKXE7pyX+6DO0hRr5QlpPo1g==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-07T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "The Antigravity adapter needs the released Host agent grant and discovery interfaces in zts212653/clowder-ai#2030.",
+      "condition": "On a supported released Windows Host, install the published archive through the regular manager and verify the managed Google account, workspace reads and writes, same-ID resume and an in-flight cancellation. Disable and re-enable the same installation and verify the saved member binding before activating discovery."
+    },
+    {
+      "pluginId": "official.agent-agy",
+      "version": "0.1.0-alpha.3",
+      "integrity": "sha512-MsliivGPT8QcJmKhpekAT1nNksOC9Ndgx1C1kkvzWjeIL6mKXN3g6ZVA5XtxWr6O3BjRhQXg7hmt+8gv7FgLXA==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-07T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "The saved Google ACP launch requires the paired Host grant in clowder-ai#2030.",
+      "condition": "After Host release, verify regular manager upgrade, retained AGY member, existing personal ACP login, exact native conversation after restart, cancellation, and previous managed CLI accounts before public discovery."
+    },
+    {
+      "pluginId": "official.agent-claude-code",
+      "version": "0.1.0-alpha.2",
+      "integrity": "sha512-uD2JX/MlKolXQ2EhcuF7Ul05zfXNgju57a5po6EKWGDxYSEHpI/Y5jpFvlv9AKIx6CDTnxQbqiGVXou6vrmRYQ==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-07T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "The Claude Code adapter needs the released Host agent grant and discovery interfaces in zts212653/clowder-ai#2030.",
+      "condition": "On a supported released Windows Host, install the published archive through the regular manager and verify the managed subscription, role delivery, workspace access and native session resume. Disable and re-enable the same installation and verify the saved member binding before activating discovery."
+    },
+    {
+      "pluginId": "official.agent-codex",
+      "version": "0.1.0-alpha.2",
+      "integrity": "sha512-TdIsSWJNo/Z7VIn5nTe//IOfBYF5NVl6XCPBK07dy53ibgo2YMjZU4yOAG3Iip45ASRag0S69rkbH9HgH2q4DA==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-07T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "The Codex adapter needs the released Host agent grant and discovery interfaces in zts212653/clowder-ai#2030.",
+      "condition": "On a supported released Windows Host, install the published archive through the regular manager and verify model discovery, role delivery, workspace access, native session resume and cancellation. Disable and re-enable the same installation and verify the saved member binding before activating discovery."
+    },
+    {
+      "pluginId": "official.agent-dsh",
+      "version": "0.1.0-alpha.3",
+      "integrity": "sha512-2Rk7Gq2vTyhECq8b2IXO13N2x6MBckCoMA6jXGITcA7wwTJZMZ/hq/y/UfA25N8dFBUH6J6vx4FCY/uv35Jf3g==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-07T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "The DeepSeek Harness adapter needs the released Host agent grant and discovery interfaces in zts212653/clowder-ai#2030.",
+      "condition": "On a supported released Windows Host, install the published archive through the regular manager and verify the selected non-default model, reasoning and Fast settings after a reopen, updated system role after a cold resume, and cancellation. Disable and re-enable the same installation and verify the saved member binding before activating discovery."
+    },
+    {
+      "pluginId": "official.agent-dsh",
+      "version": "0.1.0-alpha.4",
+      "integrity": "sha512-+Lr0Ims0+r4qLWmoNlrYx1/OFXKypj7NqTexOqgXfdX8TJfQSj9vXWNOWZK/UR0v/n8mJ91/kwRlibgjb/k4cg==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-07T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "The adapter model catalog needs the paired Host in zts212653/clowder-ai#2030.",
+      "condition": "Using the released Host and regular manager, install or upgrade the same DSH installation, verify both themes show readable saved model routes and preserve the exact model ID after a save and reopen. Verify disable, re-enable, native resume and rollback before activating discovery."
+    },
+    {
+      "pluginId": "official.agent-kimi",
+      "version": "0.1.0-alpha.3",
+      "integrity": "sha512-m9619Ji5HRaEy9wXpdyzShBmQi8U4bQVhy2zI7UmL4EFdRjDfIgwO7szgkHmOuLidmHqkdsXV+4TrbjRmayzkw==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-07T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "The Kimi Code adapter needs the released Host agent grant and discovery interfaces in zts212653/clowder-ai#2030.",
+      "condition": "On a supported released Windows Host, install the published archive through the regular manager and verify the managed Kimi account, workspace access, role delivery and same-ID resume after restarting the client. Disable and re-enable the same installation and verify the saved member binding before activating discovery."
+    },
+    {
+      "pluginId": "official.agent-kimi",
+      "version": "0.1.0-alpha.4",
+      "integrity": "sha512-CrAXkXE/aGzFsPKwKeiFtAXU5otQytJfbzTXveMBMrmceuhUHmpNQNbfnPGscgAINdsTlicroCBtSJSfrqm6Ug==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-07T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "Kimi workspace turns need the paired Host workspace approval grant in zts212653/clowder-ai#2030.",
+      "condition": "Verify the published archive and paired Windows Host through the regular manager. Check per-turn file approval and cancellation, same-ID resume after restarting the client, disable/re-enable, and rollback of an existing alpha.3 print session before activating discovery."
     }
   ]
 }

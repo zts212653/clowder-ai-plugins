@@ -411,6 +411,266 @@
       ]
     },
     {
+      "pluginId": "official.agent-agy",
+      "name": "Antigravity",
+      "description": {
+        "default": "接入 Antigravity CLI 的原生会话。",
+        "translations": {
+          "en": "Adapt Antigravity CLI native sessions."
+        }
+      },
+      "icon": {
+        "type": "png",
+        "src": "assets/icon.png"
+      },
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "keywords": [
+        "agent",
+        "agy",
+        "antigravity"
+      ],
+      "versions": [
+        {
+          "version": "0.1.0-alpha.3",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-agy",
+            "version": "0.1.0-alpha.3",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-agy/-/agent-agy-0.1.0-alpha.3.tgz",
+            "integrity": "sha512-MsliivGPT8QcJmKhpekAT1nNksOC9Ndgx1C1kkvzWjeIL6mKXN3g6ZVA5XtxWr6O3BjRhQXg7hmt+8gv7FgLXA==",
+            "shasum": "802cc3d307f55f06855585ef2ff4337e81569646",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-agy"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-alpha.2",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-agy",
+            "version": "0.1.0-alpha.2",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-agy/-/agent-agy-0.1.0-alpha.2.tgz",
+            "integrity": "sha512-4avsItd4KB1tN5aszWRnE3XlQHZNRcPWxCbr1E/v6ZhdHgFcEGGiZlylh+aRGgpKXE7pyX+6DO0hRr5QlpPo1g==",
+            "shasum": "0193315fab03783c6124928932007e9c9bd78fa2",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-agy"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "pluginId": "official.agent-claude-code",
+      "name": "Claude Code",
+      "description": {
+        "default": "接入 Claude Code 原生 CLI 会话。",
+        "translations": {
+          "en": "Adapt native Claude Code CLI sessions."
+        }
+      },
+      "icon": {
+        "type": "png",
+        "src": "assets/icon.png"
+      },
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "keywords": [
+        "agent",
+        "claude code",
+        "claude-code"
+      ],
+      "versions": [
+        {
+          "version": "0.1.0-alpha.2",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-claude-code",
+            "version": "0.1.0-alpha.2",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-claude-code/-/agent-claude-code-0.1.0-alpha.2.tgz",
+            "integrity": "sha512-uD2JX/MlKolXQ2EhcuF7Ul05zfXNgju57a5po6EKWGDxYSEHpI/Y5jpFvlv9AKIx6CDTnxQbqiGVXou6vrmRYQ==",
+            "shasum": "120ce300649bf0c4179d1dfdb7b93b2f44aa0243",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-claude-code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "pluginId": "official.agent-codex",
+      "name": "Codex",
+      "description": {
+        "default": "Codex exec 的原生会话接入。",
+        "translations": {
+          "en": "Adapt native Codex exec sessions."
+        }
+      },
+      "icon": {
+        "type": "png",
+        "src": "assets/icon.png"
+      },
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "keywords": [
+        "agent",
+        "codex"
+      ],
+      "versions": [
+        {
+          "version": "0.1.0-alpha.2",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-codex",
+            "version": "0.1.0-alpha.2",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-codex/-/agent-codex-0.1.0-alpha.2.tgz",
+            "integrity": "sha512-TdIsSWJNo/Z7VIn5nTe//IOfBYF5NVl6XCPBK07dy53ibgo2YMjZU4yOAG3Iip45ASRag0S69rkbH9HgH2q4DA==",
+            "shasum": "9a9702810295e6fc6fe30feaa55f47e15515fa1b",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-codex"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "pluginId": "official.agent-dsh",
+      "name": "DeepSeek Harness",
+      "description": {
+        "default": "DeepSeek Harness Desktop 的原生 ACP 接入。",
+        "translations": {
+          "en": "Adapt DeepSeek Harness Desktop ACP sessions."
+        }
+      },
+      "icon": {
+        "type": "png",
+        "src": "assets/icon.png"
+      },
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "keywords": [
+        "agent",
+        "deepseek harness",
+        "dsh"
+      ],
+      "versions": [
+        {
+          "version": "0.1.0-alpha.4",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-dsh",
+            "version": "0.1.0-alpha.4",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-dsh/-/agent-dsh-0.1.0-alpha.4.tgz",
+            "integrity": "sha512-+Lr0Ims0+r4qLWmoNlrYx1/OFXKypj7NqTexOqgXfdX8TJfQSj9vXWNOWZK/UR0v/n8mJ91/kwRlibgjb/k4cg==",
+            "shasum": "659b9a1daad059e7e48b1decf22e7b31441dfdfa",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-dsh"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-alpha.3",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-dsh",
+            "version": "0.1.0-alpha.3",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-dsh/-/agent-dsh-0.1.0-alpha.3.tgz",
+            "integrity": "sha512-2Rk7Gq2vTyhECq8b2IXO13N2x6MBckCoMA6jXGITcA7wwTJZMZ/hq/y/UfA25N8dFBUH6J6vx4FCY/uv35Jf3g==",
+            "shasum": "f0f20149160b7cac72f16eb2e7473d10fb3d72b1",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-dsh"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "pluginId": "official.agent-kimi",
+      "name": "Kimi Code",
+      "description": {
+        "default": "提供 Kimi Code 检测、会话和额度适配。",
+        "translations": {
+          "en": "Adapt Kimi Code discovery, sessions, and quota."
+        }
+      },
+      "icon": {
+        "type": "png",
+        "src": "assets/icon.png"
+      },
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "keywords": [
+        "agent",
+        "kimi",
+        "kimi code"
+      ],
+      "versions": [
+        {
+          "version": "0.1.0-alpha.4",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-kimi",
+            "version": "0.1.0-alpha.4",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-kimi/-/agent-kimi-0.1.0-alpha.4.tgz",
+            "integrity": "sha512-CrAXkXE/aGzFsPKwKeiFtAXU5otQytJfbzTXveMBMrmceuhUHmpNQNbfnPGscgAINdsTlicroCBtSJSfrqm6Ug==",
+            "shasum": "70acee9218d4fe4e24383a9eeef8ddb7d0e2d329",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-kimi"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-alpha.3",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-kimi",
+            "version": "0.1.0-alpha.3",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-kimi/-/agent-kimi-0.1.0-alpha.3.tgz",
+            "integrity": "sha512-m9619Ji5HRaEy9wXpdyzShBmQi8U4bQVhy2zI7UmL4EFdRjDfIgwO7szgkHmOuLidmHqkdsXV+4TrbjRmayzkw==",
+            "shasum": "bfe43242d134532a92dfc1542cd1f4028d7ce71d",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-kimi"
+            }
+          }
+        }
+      ]
+    },
+    {
       "pluginId": "official.collective-connector",
       "name": "Collective",
       "description": {

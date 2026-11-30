@@ -1,0 +1,13 @@
+{
+  "name": "@clowder-ai/agent-dsh",
+  "version": "0.1.0-alpha.4",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "@clowder-ai/agent-dsh",
+      "version": "0.1.0-alpha.4",
+      "license": "MIT"
+    }
+  }
+}
