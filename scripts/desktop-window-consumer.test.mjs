@@ -79,7 +79,7 @@ test('packed static desktop window declarations and current SDK work without wor
     assert.equal(contract.version, sourceContract.version);
     assert.deepEqual(sdk.dependencies, sourceSdk.dependencies);
     assert.deepEqual(companionPackage.devDependencies, sourceCompanion.devDependencies);
-    assert.equal(companionPackage.devDependencies['@clowder-ai/plugin-contract'], '0.4.0-candidate.0',
+    assert.equal(companionPackage.devDependencies['@clowder-ai/plugin-contract'], '0.4.0-candidate.1',
       'the companion retains its published livingBody build contract (bridge 1.8)');
     const probe = `
       import assert from 'node:assert/strict';
