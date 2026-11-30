@@ -417,6 +417,17 @@
       "condition": "On a supported released Windows Host, install the published archive through the regular manager and verify the managed Google account, workspace reads and writes, same-ID resume and an in-flight cancellation. Disable and re-enable the same installation and verify the saved member binding before activating discovery."
     },
     {
+      "pluginId": "official.agent-agy",
+      "version": "0.1.0-alpha.3",
+      "integrity": "sha512-MsliivGPT8QcJmKhpekAT1nNksOC9Ndgx1C1kkvzWjeIL6mKXN3g6ZVA5XtxWr6O3BjRhQXg7hmt+8gv7FgLXA==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-07T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "The saved Google ACP launch requires the paired Host grant in clowder-ai#2030.",
+      "condition": "After Host release, verify regular manager upgrade, retained AGY member, existing personal ACP login, exact native conversation after restart, cancellation, and previous managed CLI accounts before public discovery."
+    },
+    {
       "pluginId": "official.agent-claude-code",
       "version": "0.1.0-alpha.2",
       "integrity": "sha512-uD2JX/MlKolXQ2EhcuF7Ul05zfXNgju57a5po6EKWGDxYSEHpI/Y5jpFvlv9AKIx6CDTnxQbqiGVXou6vrmRYQ==",

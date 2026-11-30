@@ -1,4 +1,5 @@
 import { basename, dirname } from 'node:path';
+import { streamAgyAcpTurn } from './acp-turn.mjs';
 import {
   encodeAgyStreamJsonUserMessage,
   parseAgyStreamJsonLine,
@@ -41,7 +42,7 @@ function create() {
           },
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
-            if (!runtime?.prepare)
+            if (!runtime?.acp && !runtime?.prepare)
               return { ok: false, code: 'failed', reason: unavailable.reason };
             if (!input.instructions.trim())
               return {
@@ -56,6 +57,20 @@ function create() {
                 code: 'resume_unavailable',
                 reason: 'Invalid Antigravity conversation ID',
               };
+            }
+            if (runtime.acp) {
+              const opened = await runtime.acp.open(
+                { hostSessionId: input.sessionId, resumeNativeSessionId: nativeSessionId },
+                context.signal,
+              );
+              if (!opened.ok)
+                return { ok: false, code: opened.code, reason: 'Antigravity ACP session unavailable' };
+              if (!nativeKey.test(opened.nativeSessionId) || (nativeSessionId && opened.nativeSessionId !== nativeSessionId)) {
+                await runtime.acp.release(input.sessionId);
+                return { ok: false, code: nativeSessionId ? 'resume_unavailable' : 'failed', reason: 'Unexpected Antigravity ACP session' };
+              }
+              sessions.set(input.sessionId, { carrier: 'acp', nativeSessionId: opened.nativeSessionId });
+              return { ok: true, binding: { state: 'bound', nativeSessionId: opened.nativeSessionId } };
             }
             const prepared = await runtime.prepare(
               {
@@ -103,7 +118,7 @@ function create() {
           async *startTurn(input, context) {
             const session = sessions.get(input.sessionId);
             const runtime = context?.nativeRuntime;
-            if (!runtime?.run || !session || turns.has(input.sessionId))
+            if (!session || turns.has(input.sessionId) || (session.carrier === 'acp' ? !runtime?.acp : !runtime?.run))
               throw new Error('Antigravity session unavailable');
             const controller = new AbortController();
             const signal = AbortSignal.any([context.signal, controller.signal]);
@@ -111,6 +126,14 @@ function create() {
               invocationId: input.invocationId,
               controller,
             });
+            if (session.carrier === 'acp') {
+              try {
+                yield* streamAgyAcpTurn(runtime.acp, input, session.nativeSessionId, signal);
+              } finally {
+                turns.delete(input.sessionId);
+              }
+              return;
+            }
             const args = [
               '--agent',
               session.agentName,
@@ -190,16 +213,30 @@ function create() {
               turns.delete(input.sessionId);
             }
           },
-          cancel(input) {
+          cancel(input, context) {
             const turn = turns.get(input.sessionId);
             if (!turn || turn.invocationId !== input.invocationId)
               return { ok: false, code: 'turn_ended' };
+            if (sessions.get(input.sessionId)?.carrier === 'acp') {
+              const acp = context?.nativeRuntime?.acp;
+              if (!acp) return { ok: false, code: 'turn_ended' };
+              return acp.cancel(input.sessionId).then((cancelled) => {
+                if (!cancelled) return { ok: false, code: 'turn_ended' };
+                turn.controller.abort();
+                return { ok: true };
+              });
+            }
             turn.controller.abort();
             return { ok: true };
           },
-          release(input) {
+          release(input, context) {
             turns.get(input.sessionId)?.controller.abort();
+            const session = sessions.get(input.sessionId);
             sessions.delete(input.sessionId);
+            if (session?.carrier === 'acp') {
+              if (!context?.nativeRuntime?.acp) return {ok: false, code: 'failed'};
+              return context.nativeRuntime.acp.release(input.sessionId).then(() => ({ ok: true }));
+            }
             return { ok: true };
           },
         },
