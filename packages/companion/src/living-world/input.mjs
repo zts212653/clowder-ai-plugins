@@ -1,14 +1,22 @@
 // F336 Phase C: your pointer is the hand (ported from the card engine). On the desktop a press on empty space is you
 // clicking your own desktop, so only a press on the paper ball picks it up (the card picked it up from anywhere);
-// petting, the beret, sniffing, the fast hand and finding him in the box stay as in the card.
+// petting, the beret, sniffing, the fast hand and finding him in the box stay as in the card. A press on the box, where
+// neither the ball nor he is, picks the box up and slides it along the floor (Landy 11-28 #003454).
 import { MAXLEAP, PETBACK } from './constants.mjs';
 
 export function installInput(e) {
-  const { WD, K, cat, ball, ptr, view: v } = e;
+  const { WD, K, cat, ball, box, ptr, view: v } = e;
   const { BR, HAT, REACH } = K;
 
+  // A quick click on him is a call, as on the ball: it opens the menu (chat, call, ...). Holding him is petting him
+  // (Landy 11-28 #003451: 「点它也呼唤不出任何的跟它沟通」). The press still starts the rua at once, so petting feels
+  // the same; a release this soon and this still ends it as a call instead.
+  const CLICK_MS = 250, CLICK_SLOP = 8;   // ms; window px the hand may wander and still be a click
+  const press = { at: -1e9, x: 0, y: 0, moved: 0, took: null };
   function pointerMove(x, y) {
     ptr.x = x; ptr.y = y; ptr.at = e.now(); ptr.hist.push([x, y, ptr.at]); if (ptr.hist.length > 8) ptr.hist.shift();
+    if (press.took) press.moved = Math.max(press.moved, Math.hypot(x - press.x, y - press.y));
+    if (box.held) e.dragBox(x);
     if (cat.lure && (/^fs-to-crouch/.test(cat.clip) || cat.clip === 'crouch-wait') && e.fastSweep()) {
       const lw = e.worldPtr();
       if (lw && lw[1] < 260) {
@@ -24,8 +32,14 @@ export function installInput(e) {
   }
   function ballRadius() { return Math.max(BR * v.k * 1.25, 10); }
   function pickUp() { ball.held = true; ball.pin = false; ball.ceil = false; ball.sqTo = 0; ball.fresh = false; return 'ball'; }
-  /** A primary press. Returns what it took ('found' | 'hat' | 'pet' | 'ball'), or null for a press on nothing of his. */
+  /** A primary press. Returns what it took ('found' | 'hat' | 'pet' | 'ball' | 'box'), or null for a press on nothing of his. */
   function pointerDown(x, y) {
+    if (box.held) e.dropBox();   // a release that never reached this window (the hand let go off the click region)
+    Object.assign(press, { at: e.now(), x, y, moved: 0 });
+    press.took = take(x, y);
+    return press.took;
+  }
+  function take(x, y) {
     ptr.x = x; ptr.y = y; ptr.at = e.now(); ptr.hist = [[x, y, ptr.at]]; ptr.down = true; cat.soloN = 0;
     if (cat.hide && cat.hide.phase !== 'go') {
       if (e.findAt(x, y)) { ptr.down = false; return 'found'; }
@@ -33,6 +47,9 @@ export function installInput(e) {
       if (ballHit(x, y)) return pickUp();   // in the box: no petting through it; a press on the ball picks it up
       ptr.down = false; return null;
     }
+    // The ball is the small target and is drawn in front of him: a press on it takes it, even over his body
+    // (Landy 11-28 #003451: with the ball under his rump it could not be taken).
+    if (ballHit(x, y)) return pickUp();
     if (HAT && (e.canPet() || cat.clip === 'fs-hat') && e.catHit(x, y) && e.headHit(y) && !(cat.clip === 'fs-hat' && cat.i >= HAT.fixFrom)) {
       cat.rub = true;
       if (cat.clip !== 'fs-hat') e.play(WD.clips['sit-settle-in'] ? 'sit-settle-in' : 'fs-hat');
@@ -53,13 +70,24 @@ export function installInput(e) {
         e.say('你在摸他'); return 'pet';
       }
     }
-    if (ballHit(x, y)) return pickUp();
+    // On him while he is busy (walking, on the wall, grooming, daydreaming): nothing starts, but a quick click is still a
+    // call (Terra #267 P2). Not while he goes to hide or hides: that game keeps its own presses.
+    if (!cat.hide && e.menuHit(x, y)) { ptr.down = false; return 'call'; }
+    // the box last: the ball and he are in front of it, busy or not (Terra #267 round 2 P2); while he hides or heads for
+    // it, it stays put (boxGrip)
+    if (e.boxHit(x, y)) { e.grabBox(x); return 'box'; }
     ptr.down = false; return null;   // the desktop's own click: nothing of his was under it
   }
   // ---- input: hold = carrying the paper ball, release = throw
+  /** Returns 'click' when the press was a call on him (the body asks the Host for the menu); otherwise nothing. */
   function pointerUp() {
-    if (cat.rub) { cat.rub = false; ptr.down = false; return; }
-    if (cat.pet) { cat.pet = false; ptr.down = false; e.heartsGo(); return; }
+    const took = press.took;
+    const call = (took === 'pet' || took === 'hat' || took === 'call') && e.now() - press.at < CLICK_MS && press.moved < CLICK_SLOP;
+    press.took = null;
+    if (took === 'call') return call ? 'click' : undefined;   // a press on him that started nothing
+    if (box.held) { ptr.down = false; e.dropBox(); return; }
+    if (cat.rub) { cat.rub = false; ptr.down = false; return call ? 'click' : undefined; }
+    if (cat.pet) { cat.pet = false; ptr.down = false; if (call) return 'click'; e.heartsGo(); return; }
     ptr.down = false;
     if (!ball.held) return;
     ball.held = false;
@@ -68,7 +96,7 @@ export function installInput(e) {
     ball.vx = Math.max(-1100, Math.min(1100, vx)); ball.vh = Math.max(-900, Math.min(1100, -vy)); ball.fresh = true; ball.relAt = e.now();
     if (ball.h >= v.CEIL - BR * 2.4 && Math.hypot(ball.vx, ball.vh) < 420) {   // set against the ceiling: it sticks
       ball.ceil = true; ball.h = v.CEIL - BR; ball.vx = 0; ball.vh = 0; ball.sqv = 5;
-      ball.x = Math.min(Math.max(ball.x, 140), v.worldW - 140);   // not right into a corner, where he could never get a paw to it
+      ball.x = e.ceilingX(ball.x);   // not into a corner, where only the far wall's paw could reach it
     }
     if (cat.clip === 'nap') ptr.at = e.now();
   }

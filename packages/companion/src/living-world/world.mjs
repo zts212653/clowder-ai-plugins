@@ -3,7 +3,8 @@
 // is hidden. Each animation frame steps him, but the canvas is repainted only when what it shows changes; the
 // clickable region and the anchor go to the host client, which sends them only when they change. A semantic moment
 // (scene.mjs) reports the scene at once; a context click on him opens the ordinary companion menu. The owner's 自主活动
-// setting arrives as body-preferences and goes to the engine (off: he starts nothing by himself).
+// setting arrives as body-preferences and goes to the engine (off: he starts nothing by himself); the scene fields the
+// Host stores arrive with body-area and tell the engine whether the box's place is saved (bridge 1.9).
 import { createEngine, DEFAULT_STAND_PX } from './engine.mjs';
 import { createSceneWatch } from './scene.mjs';
 
@@ -35,6 +36,7 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
   const engine = createEngine({ data, now: clock.now, standPx });
   const context = canvas.getContext('2d');
   const watch = createSceneWatch(engine, () => { void host.sceneChanged(); });
+  engine.sceneKept = () => host.mode === 'saved';   // a moved box is kept only while this body's scene is read and saving
   const hidden = () => doc.visibilityState === 'hidden';
   let shownKey;
   let frameId = 0;
@@ -111,7 +113,11 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
     canvas.setPointerCapture?.(event.pointerId);
     engine.pointerDown(...at(event));
   });
-  const release = event => { if (event.button === 0 || event.type === 'pointercancel') engine.pointerUp(); };
+  // a quick click on him is a call: the Host opens the ordinary menu, as a context click does
+  const release = event => {
+    if (event.button !== 0 && event.type !== 'pointercancel') return;
+    if (engine.pointerUp() === 'click' && event.type !== 'pointercancel') void host.openMenu();
+  };
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', release);
   canvas.addEventListener('contextmenu', event => {
@@ -123,11 +129,16 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
   const started = host.start({
     snapshot: () => engine.snapshot(),
     onScene(answer) {
+      engine.putBoxBack();   // a new scene (or none kept) starts from the box's kept place, never one half-way in the hand
       if (answer.status === 'found') engine.restoreScene(answer.snapshot);
       watch.reset();   // a restored scene is what the archive already holds
     },
+    // the Host stopped counting this body's read: a box in the hand goes back at once, with no wait for the next pointer
+    // event, so neither the next read's new scene nor its first report can carry the half-way place (Terra #267 round 2 P1)
+    onSceneLost() { engine.putBoxBack(); },
     onArea: resize,
     onPreferences({ behaviorEnabled }) { engine.setBehaviorEnabled(behaviorEnabled); },
+    onSceneFields(fields) { engine.setSceneFields(fields); },
   });
   resize(Math.max(1, view.innerWidth), Math.max(1, view.innerHeight));
   watch.reset();

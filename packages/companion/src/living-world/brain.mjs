@@ -156,7 +156,7 @@ export function installBrain(e) {
         const side = e.paperSide(), opts = [];
         if (!cat.restore && side && WD.clips['fs-draft']) opts.push('draft');
         if (!cat.restore && WD.clips['ss-groom']) opts.push('groom');
-        if (cat.energy > 0.5) opts.push('hide');
+        if (cat.energy > 0.5 && !e.box.held) opts.push('hide');   // not into a box your hand is moving
         let pick = opts.filter(o => o !== cat.lastSolo);
         if (opts.includes('hide') && !cat.lastHide) pick = ['hide'];   // the first thing he does alone is hide (new, 11-18)
         if (!pick.length && e.random() < 0.6) pick = []; else if (!pick.length) pick = opts;   // only the same thing again: mostly he just sits a while longer
