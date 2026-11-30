@@ -49,4 +49,3 @@ export async function body(reads) {
   step(3);
   return { engine, host: client, seam, step, emit, pointer, visibility, reports, refuse: value => { refuse = value; } };
 }
-

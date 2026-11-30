@@ -89,4 +89,3 @@ export async function openBody(read, viewport = AREA) {
   };
   return { page, errors, sent, cat, region };
 }
-

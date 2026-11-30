@@ -105,4 +105,3 @@ test('a big cat on a small screen (1280x720, standHeight 250): the box offers a 
     await page.close();
   }
 });
-
