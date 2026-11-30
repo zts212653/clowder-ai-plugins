@@ -115,6 +115,7 @@ export function installScene(e) {
     const saved = { ball: field('ball'), paper: field('paper') };
     if (isFraction(saved.ball.x)) ball.x = saved.ball.x * v.worldW;
     ball.ceil = saved.ball.ceil === true;
+    if (ball.ceil) ball.x = e.ceilingX(ball.x);   // a corner ball saved by an older body comes back where he can reach it
     ball.h = ball.ceil ? v.CEIL - BR : Math.max(BR, isFraction(saved.ball.h) ? saved.ball.h * v.CEIL : BR);   // a ball saved in the hand falls
     if (isFraction(saved.paper.x)) paper.x = saved.paper.x * v.worldW;
     if (FACING[pose.facing]) cat.facing = FACING[pose.facing];

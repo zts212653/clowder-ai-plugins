@@ -4,7 +4,7 @@
 // bottom of the work area, the walls its left and right edges, the ceiling its top. There is no room: only the cat, his
 // paper ball, his draft and the cardboard box on the floor by the left wall.
 // Time is the caller's clock (world.mjs stops it while the window is hidden), so nothing he does counts time he was away.
-import { HANG_PAW, PAPER_START, PW, STAND_H, deriveConstants } from './constants.mjs';
+import { HANG_PAW, PAPER_START, PW, REACH_FROM_WALL, STAND_H, deriveConstants } from './constants.mjs';
 import { installSenses } from './senses.mjs';
 import { installMotion } from './motion.mjs';
 import { installBrain } from './brain.mjs';
@@ -45,6 +45,12 @@ export function createEngine({ data, now = () => performance.now(), random = Mat
   // The work area or his size can change under him (Dock, display, the size setting): he is put back on the new floor,
   // never off screen. On the wall or the ceiling he lets go and sits on the floor where he was, since that wall or ceiling
   // has moved. Positions stay in canon px, so the box, the paper and the ball keep their places around him.
+  /** Where a ball stuck to the ceiling stays: one reach out from either wall, so he gets a paw to it from the nearer
+   * wall and never crosses the whole screen to the far one (Landy 11-28 #003540). Every way a ball comes to rest up
+   * there (thrown, restored, a resized screen) goes through this. */
+  function ceilingX(x) {
+    return Math.min(Math.max(x, REACH_FROM_WALL), Math.max(REACH_FROM_WALL, view.worldW - REACH_FROM_WALL));
+  }
   function layout(width, height, nextStandPx = standPx) {
     if (!(width >= 20 && height >= 20)) return false;
     if (Number.isFinite(nextStandPx) && nextStandPx > 0) standPx = nextStandPx;
@@ -60,7 +66,7 @@ export function createEngine({ data, now = () => performance.now(), random = Mat
     if (!Number.isFinite(cat.x)) cat.x = view.worldW * 0.42;
     if (!Number.isFinite(ball.x) || !Number.isFinite(ball.h)) { ball.x = view.worldW * 0.78; ball.h = K.BR; ball.vx = 0; ball.vh = 0; }
     if (!cat.hide) cat.x = clamp(cat.x, 170, view.worldW - 170);
-    ball.x = clamp(ball.x, K.BR, view.worldW - K.BR);
+    ball.x = ball.ceil ? ceilingX(ball.x) : clamp(ball.x, K.BR, view.worldW - K.BR);
     ball.h = ball.ceil ? view.CEIL - K.BR : Math.min(ball.h, view.CEIL - K.BR);
     if (!Number.isFinite(paper.x)) paper.x = cat.x + PAPER_START;
     paper.x = clamp(paper.x, PW / 2, view.worldW - PW / 2);
@@ -106,6 +112,6 @@ export function createEngine({ data, now = () => performance.now(), random = Mat
     };
   }
 
-  Object.assign(e, { layout, setBehaviorEnabled, tick, debug });
+  Object.assign(e, { layout, setBehaviorEnabled, tick, debug, ceilingX });
   return e;
 }

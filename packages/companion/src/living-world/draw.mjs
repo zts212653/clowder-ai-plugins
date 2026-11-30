@@ -86,7 +86,8 @@ export function installDraw(e) {
     if (!inBox) { ctx.fillStyle = `rgba(120,80,50,${0.15 * up})`; ctx.beginPath(); ctx.ellipse(cat.x * k, floorY, 150 * k * up, 16 * k * up, 0, 0, Math.PI * 2); ctx.fill(); }
     drawPaper(ctx);
     const inAir = ball.held || ball.h > BR + 30;
-    if (!inAir) drawBall(ctx);
+    const front = inAir || ballInFront();
+    if (!front) drawBall(ctx);
     if (!inBox) {
       const nuz = nuzzle(now), sn = sniffTurn();
       if (sn && !nuz) { ctx.save(); ctx.translate(cat.x * k, floorY); ctx.rotate(sn); ctx.translate(-cat.x * k, -floorY); }
@@ -95,8 +96,11 @@ export function installDraw(e) {
       if (nuz || sn) ctx.restore();
     }
     drawHearts(ctx, now);
-    if (inAir) drawBall(ctx);
+    if (front) drawBall(ctx);
   }
+  /** The ball on the floor is nearer to you than he is, so his body never hides it (Landy 11-28 #003451); only his
+   * paw pressing on it covers it. Squashed under his body it stays in front, so you see the hit land. */
+  function ballInFront() { return !(ball.pin && ball.pinOff > -BR * 2.2); }
   /** Everything the next draw would show, quantised to a quarter pixel: equal keys draw the same picture. */
   function renderKey(now) {
     if (!e.atlases[0]) return `empty:${v.W}x${v.H}@${v.dpr}`;
@@ -112,5 +116,5 @@ export function installDraw(e) {
     ].join('|');
   }
 
-  Object.assign(e, { draw, renderKey, drawnFrame });
+  Object.assign(e, { draw, renderKey, drawnFrame, ballInFront });
 }

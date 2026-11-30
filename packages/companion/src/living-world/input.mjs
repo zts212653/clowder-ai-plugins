@@ -33,6 +33,9 @@ export function installInput(e) {
       if (ballHit(x, y)) return pickUp();   // in the box: no petting through it; a press on the ball picks it up
       ptr.down = false; return null;
     }
+    // The ball is the small target and is drawn in front of him: a press on it takes it, even over his body
+    // (Landy 11-28 #003451: with the ball under his rump it could not be taken).
+    if (ballHit(x, y)) return pickUp();
     if (HAT && (e.canPet() || cat.clip === 'fs-hat') && e.catHit(x, y) && e.headHit(y) && !(cat.clip === 'fs-hat' && cat.i >= HAT.fixFrom)) {
       cat.rub = true;
       if (cat.clip !== 'fs-hat') e.play(WD.clips['sit-settle-in'] ? 'sit-settle-in' : 'fs-hat');
@@ -53,7 +56,6 @@ export function installInput(e) {
         e.say('你在摸他'); return 'pet';
       }
     }
-    if (ballHit(x, y)) return pickUp();
     ptr.down = false; return null;   // the desktop's own click: nothing of his was under it
   }
   // ---- input: hold = carrying the paper ball, release = throw
@@ -68,7 +70,7 @@ export function installInput(e) {
     ball.vx = Math.max(-1100, Math.min(1100, vx)); ball.vh = Math.max(-900, Math.min(1100, -vy)); ball.fresh = true; ball.relAt = e.now();
     if (ball.h >= v.CEIL - BR * 2.4 && Math.hypot(ball.vx, ball.vh) < 420) {   // set against the ceiling: it sticks
       ball.ceil = true; ball.h = v.CEIL - BR; ball.vx = 0; ball.vh = 0; ball.sqv = 5;
-      ball.x = Math.min(Math.max(ball.x, 140), v.worldW - 140);   // not right into a corner, where he could never get a paw to it
+      ball.x = e.ceilingX(ball.x);   // not into a corner, where only the far wall's paw could reach it
     }
     if (cat.clip === 'nap') ptr.at = e.now();
   }
