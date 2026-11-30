@@ -32,6 +32,8 @@ export class SettingsView {
     this.expectHostStop = expectHostStop;
     this.settleExpectedHostStop = settleExpectedHostStop;
     this.layoutChanged = layoutChanged;
+    // What render last wrote into each editable control; a control whose value differs is a draft not yet committed.
+    this.shown = new Map();
     this.controller = new SettingsController({ client, changed: state => this.render(state) });
     this.bind();
   }
@@ -59,8 +61,14 @@ export class SettingsView {
     this.$('settings-tone').onchange = event => {
       const value = event.target.value.replace(/[\r\n]+/gu, ' ').trim();
       event.target.value = value;
-      if (!value) { event.target.value = this.controller.state.values?.personaTone ?? ''; return; }
-      void this.controller.requestUpdate('personaTone', value);
+      if (!value) event.target.value = this.controller.state.values?.personaTone ?? '';
+      this.shown.set('settings-tone', event.target.value);
+      if (value) void this.controller.requestUpdate('personaTone', value);
+    };
+    // Left without a commit: show the newest saved text again (a save's own readback does it after the save).
+    this.$('settings-tone').onblur = () => {
+      const values = this.controller.state.values;
+      if (values && !this.controller.state.saving) this.renderTone(values);
     };
     this.$('settings-tone').oninput = event => {
       event.target.value = event.target.value.replace(/[\r\n]+/gu, ' ');
@@ -69,7 +77,10 @@ export class SettingsView {
     this.$('settings-tone').onkeydown = event => {
       if (event.key === 'Enter') event.preventDefault();
     };
-    this.$('settings-size').onchange = event => void this.controller.requestUpdate('ballSize', Number(event.target.value));
+    this.$('settings-size').onchange = event => {
+      this.shown.set('settings-size', event.target.value);
+      void this.controller.requestUpdate('ballSize', Number(event.target.value));
+    };
     for (const id of Object.keys(skinLabels)) {
       this.$(`settings-skin-${id}`).onclick = () => void this.controller.requestUpdate('skin', id);
     }
@@ -93,6 +104,24 @@ export class SettingsView {
   open() {
     this.controller.navigate('main');
     return this.controller.load({ preserveSettlement: true });
+  }
+
+  /**
+   * Writes a saved value into an editable control unless the person is editing it: its value differs from what was
+   * last written and was not committed (typing, a slider being dragged), or, for text, it has focus. Their draft,
+   * focus and caret stay as they are, even when the same setting changed elsewhere; their own commit decides.
+   */
+  syncControl(id, saved, { whileFocused = false } = {}) {
+    const node = this.$(id);
+    const editing = node.value !== this.shown.get(id) || (whileFocused && this.document.activeElement === node);
+    if (this.shown.has(id) && editing) return;
+    node.value = saved;
+    this.shown.set(id, node.value);
+  }
+
+  renderTone(values) {
+    this.syncControl('settings-tone', values.personaTone, { whileFocused: true });
+    this.$('settings-tone-count').textContent = `${Array.from(this.$('settings-tone').value).length} / 200`;
   }
 
   setToggle(id, checked) {
@@ -134,9 +163,8 @@ export class SettingsView {
     this.setToggle('settings-proactive', values.proactivePolicy === 'quiet-badge');
     this.setToggle('settings-app-assist', values.appAssistEnabled);
     this.setToggle('settings-documents', values.householdReadsAllowed);
-    this.$('settings-size').value = String(values.ballSize);
-    this.$('settings-tone').value = values.personaTone;
-    this.$('settings-tone-count').textContent = `${Array.from(values.personaTone).length} / 200`;
+    this.syncControl('settings-size', String(values.ballSize));
+    this.renderTone(values);
     for (const id of Object.keys(skinLabels)) {
       this.$(`settings-skin-${id}`).dataset.selected = String(values.skin === id);
     }

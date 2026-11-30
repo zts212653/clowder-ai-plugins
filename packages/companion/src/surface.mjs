@@ -396,6 +396,6 @@ if (!window.clowderCompanion) {
   void conversation.refresh(); conversationSurface.start(); void decisionPanel.read(); void settingsView.controller.load(); void controls.show('none');
   window.addEventListener('beforeunload', () => {
     clearInterval(statusMonitor); clearInterval(transcriptMonitor); clearInterval(decisionMonitor); clearInterval(workMonitor); conversationSurface.close(); callControlsPresentation.close(); callDuration.close();
-    unsubscribe(); appAssist.close(); desk.close(); visibleText.close(); nativeTravel.close(); motion.close(); void conversation.end();
+    unsubscribe(); settingsView.controller.close(); appAssist.close(); desk.close(); visibleText.close(); nativeTravel.close(); motion.close(); void conversation.end();
   });
 }

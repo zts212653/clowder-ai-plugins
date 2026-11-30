@@ -790,6 +790,51 @@ test('settings-invalidated re-reads saved settings and applies them where the pa
   assert.equal(f.nodes.get('settings-page-unavailable').hidden, true, 'not 设置暂时读不到');
   assert.equal(f.nodes.get('settings-notice').textContent, '外观已保存');
   assert.equal(f.nodes.get('anchor').dataset.ballSize, '43', 'the last values stay');
+  // The Host recovers; with no second notice the pending read comes back after its 1 s backoff.
+  const recovered = f.calls.length;
+  f.settingsRead(async () => ({ ...saved, values: { ...saved.values, skin: 'xianxian-codex', ballSize: 120 } }));
+  await new Promise(resolve => setTimeout(resolve, 1100)); await flush();
+  assert.deepEqual(f.calls.slice(recovered), ['settings-read']);
+  assert.equal(f.nodes.get('anchor').dataset.ballSize, '120');
+  assert.equal(f.nodes.get('settings-page-look').hidden, false);
+  assert.equal(f.nodes.get('settings-notice').textContent, '外观已保存');
+});
+
+test('settings-invalidated keeps a persona tone being typed and still applies every other new value', async () => {
+  const f = fixture(); await flush();
+  await f.controls.show('settings'); await flush();
+  f.nodes.get('settings-partner-open').onclick();
+  const tone = f.nodes.get('settings-tone');
+  tone.value = '想保留这段还没写完的话'; tone.oninput({ target: tone });
+  f.settingsRead(async () => ({ kind: 'settings', status: 'available', values: {
+    dutyCatProfileId: 'fable-5', skin: 'xianxian-codex', ballSize: 96, behaviorEnabled: true, appAssistEnabled: false,
+    proactivePolicy: 'quiet-badge', personaTone: '别处改过的基调', householdReadsAllowed: true,
+  }, companions: [{ catProfileId: 'fable-5', displayName: '宪宪', available: true }], selectedCompanionStatus: 'available' }));
+  const before = f.calls.length;
+  f.receive({ kind: 'settings-invalidated' }); await flush();
+  assert.equal(tone.value, '想保留这段还没写完的话', 'the draft is kept, even though the tone changed elsewhere');
+  assert.equal(f.nodes.get('settings-tone-count').textContent, '11 / 200');
+  assert.equal(f.nodes.get('settings-page-partner').hidden, false, 'on the same page');
+  assert.equal(f.nodes.get('anchor').dataset.ballSize, '96', 'the new size still applies');
+  assert.equal(f.nodes.get('settings-size').value, '96');
+  assert.deepEqual(f.calls.slice(before), ['settings-read'], 'no write, no call command');
+  tone.onchange({ target: tone }); await flush();
+  assert.ok(f.calls.some(call => Array.isArray(call) && call[0] === 'settings-update'
+    && call[1] === 'personaTone' && call[2] === '想保留这段还没写完的话'), 'their own commit decides');
+
+  // A size slider being dragged (moved, not yet released) keeps its thumb; the cat still takes the newest saved size.
+  f.nodes.get('settings-look-open').onclick();
+  const size = f.nodes.get('settings-size');
+  size.value = '150';
+  f.settingsRead(async () => ({ kind: 'settings', status: 'available', values: {
+    dutyCatProfileId: 'fable-5', skin: 'xianxian-codex', ballSize: 120, behaviorEnabled: true, appAssistEnabled: false,
+    proactivePolicy: 'quiet-badge', personaTone: '想保留这段还没写完的话', householdReadsAllowed: true,
+  }, companions: [{ catProfileId: 'fable-5', displayName: '宪宪', available: true }], selectedCompanionStatus: 'available' }));
+  f.receive({ kind: 'settings-invalidated' }); await flush();
+  assert.equal(size.value, '150');
+  assert.equal(f.nodes.get('anchor').dataset.ballSize, '120');
+  size.onchange({ target: size }); await flush();
+  assert.ok(f.calls.some(call => Array.isArray(call) && call[0] === 'settings-update' && call[1] === 'ballSize' && call[2] === 150));
 });
 
 test('the card renders bounded partial work truth and opens only its opaque entry', async () => {

@@ -40,8 +40,19 @@ function fixture(overrides = {}) {
     disableCompanion: async () => { calls.push(['disable']); return { kind: 'companion-lifecycle', action: 'disable', outcome: 'disabled' }; },
     ...overrides,
   };
-  const controller = new SettingsController({ client, changed: state => states.push(structuredClone(state)) });
-  return { controller, client, calls, states, setCurrent: value => { current = value; } };
+  const timers = [];
+  const schedule = (callback, ms) => { const timer = { callback, ms, cancelled: false, ran: false }; timers.push(timer); return timer; };
+  const cancel = timer => { timer.cancelled = true; };
+  const controller = new SettingsController({ client, changed: state => states.push(structuredClone(state)), schedule, cancel });
+  /** Fires the one pending timer (the backoff), then lets the read it starts answer. */
+  const elapse = async () => {
+    const pending = timers.filter(timer => !timer.ran && !timer.cancelled);
+    assert.equal(pending.length, 1, 'exactly one backoff is waiting');
+    pending[0].ran = true; pending[0].callback();
+    await new Promise(resolve => setImmediate(resolve));
+    return pending[0].ms;
+  };
+  return { controller, client, calls, states, timers, elapse, setCurrent: value => { current = value; } };
 }
 
 test('settings read preserves unavailable saved selection instead of choosing the first cat', async () => {
@@ -373,30 +384,118 @@ test('settings-invalidated: manual 重读 still clears an unconfirmed notice as 
   assert.equal(f.controller.state.retry, null);
 });
 
-test('settings-invalidated: a failed automatic read keeps the page, values and notice, and the next notice reads again', async () => {
-  let fail = true;
+test('settings-invalidated: one failed read stays pending and converges with no second notice', async () => {
+  let reads = 0;
   const f = fixture();
   await f.controller.load();
   f.controller.navigate('look');
   await f.controller.requestUpdate('skin', 'yanyan-codex');
   const before = structuredClone(f.controller.state);
   f.client.readSettings = async () => {
-    f.calls.push(['read']);
-    if (fail) throw new Error('read failed');
-    return settings({ values: values({ skin: 'yanyan-codex', ballSize: 120 }) });
+    f.calls.push(['read']); reads += 1;
+    return reads === 1 ? { kind: 'settings', status: 'unavailable', reason: 'temporarily_unavailable' }
+      : settings({ values: values({ skin: 'yanyan-codex', ballSize: 96 }) });
   };
   f.states.length = 0;
-  await f.controller.invalidate();
-  assert.deepEqual(f.controller.state, before, 'not 设置暂时读不到: the page and values stay');
-  f.client.readSettings = async () => { f.calls.push(['read']); return { kind: 'settings', status: 'unavailable', reason: 'temporarily_unavailable' }; };
-  await f.controller.invalidate();
-  assert.deepEqual(f.controller.state, before, 'an unavailable answer changes nothing either');
+  const refresh = f.controller.invalidate();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 1);
+  assert.deepEqual(f.controller.state, before, 'not 设置暂时读不到: page, values and notice stay');
   assert.deepEqual(f.states, [], 'nothing was shown');
-  fail = false;
-  f.client.readSettings = async () => { f.calls.push(['read']); return settings({ values: values({ skin: 'yanyan-codex', ballSize: 120 }) }); };
-  await f.controller.invalidate();
-  assert.equal(f.controller.state.values.ballSize, 120);
+  assert.equal(await f.elapse(), 1000, 'read again after 1 s');
+  await refresh;
+  assert.equal(reads, 2);
+  assert.equal(f.controller.state.values.ballSize, 96, 'the Host recovered and the size arrives without another notice');
   assert.deepEqual(settlement(f.controller.state), settlement(before));
+  assert.equal(f.timers.filter(timer => !timer.ran && !timer.cancelled).length, 0, 'nothing more is waiting');
+});
+
+test('settings-invalidated: repeated failures back off to 30 s, keep an unconfirmed notice, and stop when the page closes', async () => {
+  let reads = 0;
+  const f = fixture({
+    readSettings: async () => { f.calls.push(['read']); reads += 1; if (reads >= 2) throw new Error('read failed'); return settings(); },
+    updateSetting: async (field, value) => { f.calls.push(['update', field, value]); throw new Error('reply lost'); },
+  });
+  await f.controller.load();
+  await f.controller.requestUpdate('ballSize', 96);
+  const before = settlement(f.controller.state);
+  assert.equal(before.notice.kind, 'unconfirmed');
+  const refresh = f.controller.invalidate();
+  await new Promise(resolve => setImmediate(resolve));
+  const delays = [];
+  for (let attempt = 0; attempt < 7; attempt += 1) delays.push(await f.elapse());
+  assert.deepEqual(delays, [1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+  assert.deepEqual(settlement(f.controller.state), before, 'page, unconfirmed notice, retry and confirmation unchanged');
+  assert.equal(f.controller.state.phase, 'ready');
+  const readsBeforeClose = reads;
+  f.controller.close();
+  await refresh;
+  assert.equal(f.timers.filter(timer => !timer.ran && !timer.cancelled).length, 0, 'the waiting backoff is cancelled');
+  assert.equal(reads, readsBeforeClose);
+  await f.controller.invalidate();
+  assert.equal(reads, readsBeforeClose, 'a closed page reads nothing more');
+  assert.deepEqual(f.calls.filter(([kind]) => kind !== 'read'), [['update', 'ballSize', 96]], 'never a write of its own');
+});
+
+test('settings-invalidated: notices and a reopen during the backoff keep one loop', async () => {
+  let fail = true;
+  const f = fixture();
+  await f.controller.load();
+  f.client.readSettings = async () => {
+    f.calls.push(['read']);
+    if (fail) throw new Error('read failed');
+    return settings({ values: values({ ballSize: 120 }) });
+  };
+  const refresh = f.controller.invalidate();
+  await new Promise(resolve => setImmediate(resolve));
+  const reads = () => f.calls.filter(([kind]) => kind === 'read').length;
+  const waiting = reads();
+  void f.controller.invalidate(); void f.controller.invalidate();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads(), waiting, 'a notice during the backoff starts no read of its own');
+  assert.equal(f.timers.filter(timer => !timer.cancelled && !timer.ran).length, 1, 'and no second backoff');
+
+  fail = false;
+  await f.controller.load({ preserveSettlement: true });
+  assert.equal(f.controller.state.values.ballSize, 120, 'a reopen during the backoff reads at once');
+  assert.equal(await f.elapse(), 1000);
+  await refresh;
+  assert.equal(reads(), waiting + 2, 'the backoff then reads once more, harmlessly');
+  assert.equal(f.controller.state.values.ballSize, 120);
+  assert.equal(f.timers.filter(timer => !timer.cancelled && !timer.ran).length, 0);
+});
+
+test('settings-invalidated: a backoff that ends during a save waits for it, then reads exactly once', async () => {
+  let fail = true;
+  const update = deferred();
+  const f = fixture({
+    updateSetting: async (field, value) => {
+      f.calls.push(['update', field, value]);
+      await update.promise;
+      return { kind: 'settings-update', field, outcome: 'saved', callStatus: 'unchanged', applies: 'now' };
+    },
+  });
+  await f.controller.load();
+  f.client.readSettings = async () => {
+    f.calls.push(['read']);
+    if (fail) throw new Error('read failed');
+    return settings({ values: values({ ballSize: 120, behaviorEnabled: false }) });
+  };
+  const refresh = f.controller.invalidate();
+  await new Promise(resolve => setImmediate(resolve));
+  const saving = f.controller.requestUpdate('behaviorEnabled', false);
+  await new Promise(resolve => setImmediate(resolve));
+  await f.elapse();
+  await refresh;
+  const reads = () => f.calls.filter(([kind]) => kind === 'read').length;
+  const duringSave = reads();
+  fail = false;
+  update.resolve();
+  await saving; await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads(), duringSave + 2, 'the save reads back, then the pending notice reads once');
+  assert.equal(f.controller.state.values.ballSize, 120);
+  assert.deepEqual(f.controller.state.notice, { kind: 'saved', field: 'behaviorEnabled', callStopped: false, applies: 'now' });
+  assert.equal(f.timers.filter(timer => !timer.cancelled && !timer.ran).length, 0);
 });
 
 test('settings-invalidated: notices in a row keep one read in flight and one more queued, and the last reply wins', async () => {

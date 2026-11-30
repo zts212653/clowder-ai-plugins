@@ -1210,6 +1210,79 @@ test('settings-invalidated applies the owner\'s newly saved size with the panel 
   }
 });
 
+const SAFE_KINDS = ['settings.read', 'view.layout', 'state', 'decisions.read', 'conversation.read', 'conversation.draft.read'];
+
+test('settings-invalidated keeps a persona tone being typed, its focus and caret, and still applies the new size', async () => {
+  const page = await openPreview();
+  try {
+    await page.click('#pet');
+    await page.click('#menu-settings');
+    await page.click('#settings-partner-open');
+    await page.waitForFunction(() => !document.getElementById('settings-page-partner').hidden);
+    await page.click('#settings-tone');
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.type('想保留这段还没写完的话');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
+    const caret = await page.evaluate(() => document.getElementById('settings-tone').selectionStart);
+    assert.equal(caret, 9);
+    // Another entry (the Cat Café settings page) saves a new size; the page only hears that settings changed.
+    await page.evaluate(async () => {
+      await window.clowderCompanion.request({ kind: 'settings.update', field: 'ballSize', value: 96 });
+      window.__requests = [];
+    });
+    await page.evaluate(() => window.__previewEmit({ kind: 'settings-invalidated' }));
+    await page.waitForFunction(() => document.getElementById('anchor').dataset.ballSize === '96');
+    await page.waitForTimeout(200);
+    const after = await page.evaluate(() => {
+      const tone = document.getElementById('settings-tone');
+      return { value: tone.value, focused: document.activeElement === tone, start: tone.selectionStart, end: tone.selectionEnd,
+        count: document.getElementById('settings-tone-count').textContent,
+        partner: !document.getElementById('settings-page-partner').hidden, settings: !document.getElementById('settings').hidden,
+        width: document.getElementById('anchor').getBoundingClientRect().width };
+    });
+    assert.deepEqual(after, { value: '想保留这段还没写完的话', focused: true, start: 9, end: 9, count: '11 / 200',
+      partner: true, settings: true, width: 160 });
+    const kinds = await page.evaluate(() => window.__requests.map(command => command.kind));
+    assert.equal(kinds.filter(kind => kind === 'settings.read').length, 1, kinds.join());
+    assert.deepEqual(kinds.filter(kind => !SAFE_KINDS.includes(kind)), [], `no write and no call command: ${kinds.join()}`);
+  } finally {
+    await page.close();
+  }
+});
+
+test('settings-invalidated: a read that fails once is read again after its backoff, with no second notice', async () => {
+  const page = await openPreview();
+  try {
+    await page.waitForFunction(() => document.getElementById('anchor').dataset.ballSize === '72');
+    await page.evaluate(async () => {
+      await window.clowderCompanion.request({ kind: 'settings.update', field: 'ballSize', value: 96 });
+      window.__requests = [];
+      // The Host cannot answer the first read; it has recovered by the next one.
+      const bridge = window.clowderCompanion;
+      const request = bridge.request.bind(bridge);
+      let failed = false;
+      bridge.request = command => {
+        if (command.kind !== 'settings.read' || failed) return request(command);
+        failed = true;
+        window.__requests.push(structuredClone(command));
+        return Promise.resolve({ kind: 'settings', status: 'unavailable', reason: 'temporarily_unavailable' });
+      };
+    });
+    await page.evaluate(() => window.__previewEmit({ kind: 'settings-invalidated' }));
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => document.getElementById('anchor').dataset.ballSize), '72', 'the failed read changes nothing');
+    await page.waitForFunction(() => document.getElementById('anchor').dataset.ballSize === '96', null, { timeout: 3000 });
+    const kinds = await page.evaluate(() => window.__requests.map(command => command.kind));
+    assert.equal(kinds.filter(kind => kind === 'settings.read').length, 2, kinds.join());
+    assert.deepEqual(kinds.filter(kind => !SAFE_KINDS.includes(kind)), [], kinds.join());
+    assert.deepEqual(await page.evaluate(ids => ids.filter(id => !document.getElementById(id).hidden),
+      ['actions', 'menu', 'chat', 'bubble', 'app-assist', 'desk', 'decisions', 'transcript', 'settings']), [], 'no panel opened');
+  } finally {
+    await page.close();
+  }
+});
+
 test('decisions loaded after opening expand the panel until every bounded row is visible', async () => {
   const page = await openPreview();
   try {
