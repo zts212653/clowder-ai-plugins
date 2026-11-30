@@ -109,3 +109,29 @@ export const memoryIndexDocumentsCommit = z.object({
 }).strict();
 export type MemoryIndexDocumentsCommit = z.infer<typeof memoryIndexDocumentsCommit>;
 export const memoryIndexDocumentsCommitResult = z.object({ committed: text.array() }).strict();
+
+const sourceFiles = z.array(z.tuple([text, text]));
+const documentSourceEdge = z.object({
+  fromAnchor: text,
+  toAnchor: text,
+  relation: z.enum(['related', 'related_to', 'supersedes', 'wikilink', 'doc_link', 'feature_ref']),
+  provenance: z.enum(['frontmatter', 'content']),
+});
+export const INDEX_DOCUMENTS_MAINTAIN = 'index.documents.maintain' as const;
+export const memoryIndexDocumentsMaintain = z.object({
+  operation: z.literal(INDEX_DOCUMENTS_MAINTAIN),
+  input: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('remove'), anchors: text.array() }).strict(),
+    z.object({ kind: z.literal('edges'), anchors: text.array().optional(), edges: documentSourceEdge.array() }).strict(),
+    z.object({ kind: z.literal('mentions'), anchors: text.array() }).strict(),
+    z.object({ kind: z.literal('finish'), claims: sourceFiles, indexingVersion: z.number().int().optional() }).strict(),
+    z.object({
+      kind: z.literal('checkpoint'),
+      root: text,
+      revision: text,
+      files: sourceFiles,
+      at: text,
+    }).strict(),
+  ]),
+}).strict();
+export type MemoryIndexDocumentsMaintain = z.infer<typeof memoryIndexDocumentsMaintain>;

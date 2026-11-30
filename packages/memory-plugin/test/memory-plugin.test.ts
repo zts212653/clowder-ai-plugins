@@ -190,6 +190,8 @@ test('memory.describe carries no business parameters and reports exactly the v1 
       ...MEMORY_REQUIRED_OPERATIONS,
       ...MEMORY_SEARCH_OPERATIONS,
       'index.status',
+      'index.documents.commit',
+      'index.documents.maintain',
       'recall.stats',
       'recall.timeline',
       'recall.event',

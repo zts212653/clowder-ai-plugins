@@ -1,5 +1,7 @@
 import { replaceDocumentPassages, writeEvidenceItems } from '@clowder-ai/plugin-memory-contract/index-writes';
-import { memoryIndexDocumentsCommit } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { memoryIndexDocumentsCommit, memoryIndexDocumentsMaintain } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { EntityRegistryStore } from '../entity/EntityRegistry.js';
+import { mirrorDocAliases } from './doc-alias-mirror.js';
 import type { MemoryHostPorts } from '../host-port.js';
 import type { openMemoryStorage } from '../open-memory-storage.js';
 
@@ -31,5 +33,65 @@ export async function dispatchIndexDocuments(
       }
       return { committed };
     })();
+  });
+}
+
+export async function dispatchIndexMaintenance(
+  storage: Pick<Awaited<ReturnType<typeof openMemoryStorage>>, 'db' | 'runWrite'>,
+  source: MemoryHostPorts['memorySource'],
+  value: unknown,
+) {
+  const { input } = memoryIndexDocumentsMaintain.parse(value);
+  const { viewer } = await source.caller();
+  if (viewer.type !== 'user') throw new Error('index_document_owner_scope_required');
+  return storage.runWrite(async () => {
+    await source.assertCurrent();
+    const { db } = storage;
+    db.transaction(() => {
+      switch (input.kind) {
+        case 'remove': {
+          const passages = db.prepare('DELETE FROM evidence_passages WHERE doc_anchor = ?');
+          const docs = db.prepare("DELETE FROM evidence_docs WHERE anchor = ? AND kind <> 'thread'");
+          // V84 triggers fence physical vectors and keep quarantine proofs until repair.
+          for (const anchor of input.anchors) {
+            if (docs.run(anchor).changes) passages.run(anchor);
+          }
+          break;
+        }
+        case 'edges': {
+          const predicate =
+            "((provenance = 'frontmatter' AND relation IN ('related', 'related_to', 'supersedes')) OR provenance = 'content')";
+          if (input.anchors) {
+            const deleteEdges = db.prepare(`DELETE FROM edges WHERE from_anchor = ? AND ${predicate}`);
+            for (const anchor of input.anchors) deleteEdges.run(anchor);
+          } else {
+            db.prepare(`DELETE FROM edges WHERE ${predicate}`).run();
+          }
+          const add = db.prepare(
+            'INSERT OR IGNORE INTO edges (from_anchor, to_anchor, relation, provenance, created_at) VALUES (?, ?, ?, ?, ?)',
+          );
+          const now = new Date().toISOString();
+          for (const edge of input.edges) add.run(edge.fromAnchor, edge.toAnchor, edge.relation, edge.provenance, now);
+          break;
+        }
+        case 'mentions':
+          new EntityRegistryStore(db).refreshMentions(input.anchors);
+          break;
+        case 'finish': {
+          const put = db.prepare('INSERT OR REPLACE INTO embedding_meta (key, value) VALUES (?, ?)');
+          put.run('document_source_claims', JSON.stringify(input.claims));
+          if (input.indexingVersion !== undefined) put.run('indexing_version', String(input.indexingVersion));
+          mirrorDocAliases(db);
+          break;
+        }
+        case 'checkpoint': {
+          const { kind: _kind, ...checkpoint } = input;
+          db.prepare('INSERT OR REPLACE INTO embedding_meta (key, value) VALUES (?, ?)')
+            .run('published_document_checkpoint_v1', JSON.stringify(checkpoint));
+          break;
+        }
+      }
+    })();
+    return null;
   });
 }
