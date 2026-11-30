@@ -791,8 +791,8 @@
             "packageName": "@clowder-ai/companion",
             "version": "0.1.0-alpha.43",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/companion/-/companion-0.1.0-alpha.43.tgz",
-            "integrity": "sha512-wm4iY5/wRNoi4L0JaWDj+QzjIv7ZgGIlYmFVvCkDCALMIHbM+nHM5VPFKn0OjIwqPvip1iilrjC11nOU7MpYhg==",
-            "shasum": "1f49788dbeb7979d9c25ceb0c205693cfbfa02e0",
+            "integrity": "sha512-Ie5FByKamOunPp+ZG21Ev9uNo8dmoXS8pZXyadkAUhYA3pG6CfXH2+O/ReVqcdGJJDkjggsT65OWdYBJUON5jg==",
+            "shasum": "d365215b544557af6721a0818b5503b606292ea6",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/companion"

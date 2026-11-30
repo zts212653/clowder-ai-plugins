@@ -430,12 +430,12 @@
     {
       "pluginId": "official.companion",
       "version": "0.1.0-alpha.43",
-      "integrity": "sha512-wm4iY5/wRNoi4L0JaWDj+QzjIv7ZgGIlYmFVvCkDCALMIHbM+nHM5VPFKn0OjIwqPvip1iilrjC11nOU7MpYhg==",
+      "integrity": "sha512-Ie5FByKamOunPp+ZG21Ev9uNo8dmoXS8pZXyadkAUhYA3pG6CfXH2+O/ReVqcdGJJDkjggsT65OWdYBJUON5jg==",
       "disposition": "defer",
       "owner": "opus55",
       "reviewBy": "2026-12-07T04:00:00Z",
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/267",
-      "reason": "Follow-up to #267: successful scene reads no longer inherit another scene’s positions; cancelled box drags return to their original place. Contract 0.4.0-candidate.1 and bridge 1.9 are unchanged. The original release owner and paired Host/real-desktop acceptance conditions remain in force.",
+      "reason": "Follow-up to #267: successful scene reads no longer inherit another scene’s positions; cancelled box drags return to their original place. The living skin is declared for Manager configuration. Contract 0.4.0-candidate.1 and bridge 1.9 are unchanged. The original release owner and paired Host/real-desktop acceptance conditions remain in force.",
       "condition": "Publish contract 0.4.0-candidate.1 first. Upgrade the home instance only after a cat-cafe Host that announces body-area.sceneFields, sends settings-invalidated and admits this exact archive (F317 Tasks 260/265) is running, and after desktop acceptance on the owner's Mac."
     }
   ]
