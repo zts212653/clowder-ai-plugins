@@ -6,7 +6,7 @@ import { AREA, WORLD } from './living-world-fixture.mjs';
 export const flush = () => new Promise(resolve => setImmediate(resolve));
 
 /** Mounts the body world. reads: the Host's answers to scene.get in order (a function: a later answer you resolve). */
-export async function body(reads) {
+export async function body(reads, { waitForRead = true } = {}) {
   let t = 1000;
   const frames = new Map();
   let nextFrame = 0;
@@ -31,21 +31,23 @@ export async function body(reads) {
     },
     subscribe(callback) { listeners.add(callback); return () => listeners.delete(callback); },
   };
-  const timers = { setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {} };
+  let retryCallback;
+  const timers = { setTimeout: cb => { retryCallback = cb; return 1; }, clearTimeout() { retryCallback = undefined; }, setInterval: () => 0, clearInterval() {} };
   const client = createBodyHostClient({ bridge, timers, visibility: { hidden: () => doc.visibilityState === 'hidden', subscribe: cb => { doc.addEventListener('visibilitychange', cb); return () => doc.removeEventListener('visibilitychange', cb); } } });
   const seam = {};   // the world the page hands its host client (world.mjs host.start)
   const host = Object.assign(Object.create(client), { start: attached => { seam.world = attached; return client.start(attached); } });
   const { engine, started } = mount(canvas, host, { data: WORLD, atlasUrls: ['a', 'b', 'c'], window: view });
-  await started;
+  if (waitForRead) await started;
   await flush();
   const step = (n = 1) => { for (let i = 0; i < n; i++) { t += 16; const callbacks = [...frames.values()]; frames.clear(); for (const callback of callbacks) callback(t); } };
   const emit = event => { for (const callback of listeners) callback(event); };
-  const pointer = (type, x, y) => canvas.dispatchEvent(Object.assign(new Event(type), { button: 0, pointerId: 1, clientX: x, clientY: y }));
+  const pointer = (type, x, y, pointerId = 1) => canvas.dispatchEvent(Object.assign(new Event(type), { button: 0, pointerId, clientX: x, clientY: y }));
   const visibility = state => { doc.visibilityState = state; doc.dispatchEvent(new Event('visibilitychange')); };
   const reports = () => sent.filter(command => command.kind === 'scene.report');
   // a Host that stores the box; he sits still, away from it
   emit({ kind: 'body-area', width: AREA[0], height: AREA[1], sceneFields: ['box'] });
   Object.assign(engine.cat, { x: 1800, clip: 'fs-idle', i: 0, hide: null, pauseUntil: Infinity });
   step(3);
-  return { engine, host: client, seam, step, emit, pointer, visibility, reports, refuse: value => { refuse = value; } };
+  const retry = () => { const cb = retryCallback; retryCallback = undefined; cb?.(); };
+  return { engine, started, host: client, seam, step, emit, pointer, visibility, reports, retry, refuse: value => { refuse = value; } };
 }

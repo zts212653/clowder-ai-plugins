@@ -3,6 +3,49 @@ import { test } from 'node:test';
 import { AREA, openBody } from './body-browser-fixture.mjs';
 import { saved } from './living-world-fixture.mjs';
 
+test('two real touch pointers: releasing the old hand leaves the replacement hand dragging until its own release', async () => {
+  const { page, sent, cat, errors } = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ box: { x: 0.2 } }) }, AREA, { hasTouch: true });
+  try {
+    await page.evaluate(({ width, height }) => {
+      window.__emit({ kind: 'body-preferences', behaviorEnabled: false });
+      window.__emit({ kind: 'body-area', width, height, sceneFields: ['box'] });
+      window.__pointers = [];
+      const canvas = document.getElementById('world');
+      for (const type of ['pointerdown', 'pointermove', 'pointerup', 'lostpointercapture']) canvas.addEventListener(type, e => {
+        window.__pointers.push({ type, id: e.pointerId, x: e.clientX, trusted: e.isTrusted });
+      });
+    }, AREA);
+    await page.waitForFunction(() => window.__sent.filter(c => c.kind === 'body.hit').at(-1)?.rects.length === 3);
+    const grip = (await sent('body.hit')).at(-1).rects[2];
+    const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
+    const cdp = await page.context().newCDPSession(page);
+    const point = (id, at) => ({ id, x: at, y });
+    const send = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    await send('touchStart', [point(1, x)]);
+    await send('touchMove', [point(1, x + 20)]);
+    await send('touchStart', [point(1, x + 20), point(2, x + 40)]);
+    await send('touchMove', [point(1, x + 20), point(2, x + 100)]);
+    await page.waitForFunction(at => {
+      const second = window.__pointers.filter(e => e.type === 'pointerdown')[1];
+      return second && window.__pointers.some(e => e.type === 'pointermove' && e.id === second.id && Math.abs(e.x - at) < 1);
+    }, x + 100);
+    const before = (await cat()).box;
+    assert.equal(before.held, true);
+    const reportCount = (await sent('scene.report')).length;
+    await send('touchEnd', [point(1, x + 20)]); // CDP lists the touch being released, not the surviving touch.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const events = await page.evaluate(() => window.__pointers);
+    const first = events.find(event => event.type === 'pointerdown');
+    assert.ok(events.some(event => event.type === 'pointerup' && event.id === first.id && event.trusted));
+    assert.equal((await cat()).box.held, true);
+    assert.equal((await cat()).box.x, before.x);
+    assert.equal((await sent('scene.report')).slice(reportCount).some(c => c.dirty.includes('box')), false);
+    await send('touchEnd', []);
+    await page.waitForFunction(() => !window.__xxCat().box.held && window.__sent.some(c => c.kind === 'scene.report' && c.dirty.includes('box')));
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+});
+
 for (const end of ['pointercancel', 'lostpointercapture', 'hidden']) {
   test(`a real captured box drag ending with ${end} returns to its saved place without writing the candidate`, async () => {
     const { page, sent, cat, errors } = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ box: { x: 0.2 } }) });

@@ -44,7 +44,7 @@ after(async () => {
 });
 
 /** The Host stand-in lives in the page like the preload: it records commands and pushes events. */
-function installFakeHost(read) {
+function installFakeHost({ read, deferRead }) {
   window.__sent = [];
   window.__draws = 0;
   window.__frames = 0;
@@ -59,7 +59,8 @@ function installFakeHost(read) {
   window.clowderCompanion = {
     async request(command) {
       window.__sent.push(JSON.parse(JSON.stringify(command)));
-      return command.kind === 'scene.get' ? read : { kind: 'ok' };
+      if (command.kind !== 'scene.get') return { kind: 'ok' };
+      return deferRead ? new Promise(resolve => { window.__finishRead = resolve; }) : read;
     },
     subscribe(callback) { listeners.add(callback); return () => listeners.delete(callback); },
   };
@@ -71,12 +72,12 @@ function installFakeHost(read) {
   }, 15);
 }
 
-export async function openBody(read, viewport = AREA) {
-  const page = await browser.newPage({ viewport });
+export async function openBody(read, viewport = AREA, { deferRead = false, hasTouch = false } = {}) {
+  const page = await browser.newPage({ viewport, hasTouch });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-  await page.addInitScript(installFakeHost, read);
+  await page.addInitScript(installFakeHost, { read, deferRead });
   await page.goto(`${origin}/body.html`);
   // drawn and clickable once the front-sit atlas is in: the cat and his paper ball (this fake Host names no sceneFields, so
   // the box stays put and out of the region; the box test below announces it)

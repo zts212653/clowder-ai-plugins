@@ -52,3 +52,28 @@ test('normal pointerup outside the grip saves the new position; subsequent captu
   assert.ok(report, 'a real release is still persisted');
   assert.equal(report.snapshot.box.x, b.engine.snapshot().box.x);
 });
+
+for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  test(`the old pointer's late ${event} cannot finish the replacement pointer's box drag`, async () => {
+    const b = await drag(); // pointer 1 is still down
+    b.pointer('pointerdown', b.x, b.y, 2);
+    assert.equal(b.engine.box.held, true, 'the replacement pointer took the restored box');
+    b.pointer('pointermove', b.x + 120, b.y - 60, 2);
+    const placed = b.engine.box.x;
+    b.pointer('pointermove', b.x + 400, b.y, 1);
+    assert.equal(b.engine.box.x, placed, 'an older pointer cannot move the new hand');
+    b.pointer(event, b.x + 400, b.y, 1);
+    b.step(2);
+    await flush();
+    assert.equal(b.engine.box.held, true);
+    assert.equal(b.engine.box.drops, b.drops);
+    assert.equal(b.reports().slice(b.reportsBefore).some(r => r.dirty.includes('box')), false);
+    b.pointer('pointerup', b.x + 120, b.y - 60, 2);
+    b.step(2);
+    await flush();
+    assert.equal(b.engine.box.held, false);
+    assert.equal(b.engine.box.x, placed);
+    assert.equal(b.engine.box.drops, b.drops + 1);
+    assert.equal(b.reports().at(-1).snapshot.box.x, b.engine.snapshot().box.x);
+  });
+}
