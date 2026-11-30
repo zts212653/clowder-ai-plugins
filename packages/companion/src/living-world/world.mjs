@@ -97,6 +97,7 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
   if (hidden()) clock.pause();   // a body window created hidden starts its clock when it is first shown
   doc.addEventListener('visibilitychange', () => {
     if (hidden()) {
+      engine.pointerCancel();
       clock.pause();
       if (frameId) view.cancelAnimationFrame(frameId);
       frameId = 0;
@@ -114,12 +115,11 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
     engine.pointerDown(...at(event));
   });
   // a quick click on him is a call: the Host opens the ordinary menu, as a context click does
-  const release = event => {
-    if (event.button !== 0 && event.type !== 'pointercancel') return;
-    if (engine.pointerUp() === 'click' && event.type !== 'pointercancel') void host.openMenu();
-  };
-  canvas.addEventListener('pointerup', release);
-  canvas.addEventListener('pointercancel', release);
+  canvas.addEventListener('pointerup', event => {
+    if (event.button === 0 && engine.pointerUp() === 'click') void host.openMenu();
+  });
+  canvas.addEventListener('pointercancel', () => engine.pointerCancel());
+  canvas.addEventListener('lostpointercapture', () => engine.pointerCancel());
   canvas.addEventListener('contextmenu', event => {
     event.preventDefault();
     if (engine.menuHit(...at(event))) void host.openMenu();
@@ -129,13 +129,14 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
   const started = host.start({
     snapshot: () => engine.snapshot(),
     onScene(answer) {
-      engine.putBoxBack();   // a new scene (or none kept) starts from the box's kept place, never one half-way in the hand
+      engine.pointerCancel();
       if (answer.status === 'found') engine.restoreScene(answer.snapshot);
+      else if (answer.status === 'not_found') engine.resetScene();
       watch.reset();   // a restored scene is what the archive already holds
     },
     // the Host stopped counting this body's read: a box in the hand goes back at once, with no wait for the next pointer
     // event, so neither the next read's new scene nor its first report can carry the half-way place (Terra #267 round 2 P1)
-    onSceneLost() { engine.putBoxBack(); },
+    onSceneLost() { engine.pointerCancel(); },
     onArea: resize,
     onPreferences({ behaviorEnabled }) { engine.setBehaviorEnabled(behaviorEnabled); },
     onSceneFields(fields) { engine.setSceneFields(fields); },

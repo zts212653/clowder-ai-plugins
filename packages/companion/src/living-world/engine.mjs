@@ -42,6 +42,8 @@ export function createEngine({ data, now = () => performance.now(), random = Mat
   // each a semantic moment for the scene watch
   const box = { x: BOX.x, held: false, grab: 0, from: BOX.x, drops: 0 };
   const hearts = [];
+  // Keep the same state objects used by the engine parts, but never carry a previous scene into a new/older archive.
+  const sceneDefaults = [cat, ball, paper, box].map(state => [state, { ...state }]);
   // atlases: [0] front sit (small, he appears at once), [1] every other floor move, [2] the wall and ceiling chain
   // behaviorEnabled: the owner's 自主活动 setting, which the Host sends as body-preferences; on until it says otherwise.
   // saveBox: the Host named box among the scene fields it stores (body-area sceneFields, bridge 1.9); off until it does
@@ -57,6 +59,19 @@ export function createEngine({ data, now = () => performance.now(), random = Mat
    * there (thrown, restored, a resized screen) goes through this. */
   function ceilingX(x) {
     return Math.min(Math.max(x, REACH_FROM_WALL), Math.max(REACH_FROM_WALL, view.worldW - REACH_FROM_WALL));
+  }
+  /** A missing archive starts just like a newly mounted body on the current floor. Assets and Host preferences stay. */
+  function resetScene() {
+    e.pointerCancel();
+    for (const [state, initial] of sceneDefaults) {
+      for (const key of Object.keys(state)) delete state[key];
+      Object.assign(state, initial);
+    }
+    Object.assign(ptr, { x: 0, y: 0, at: -1e9, down: false, hist: [] });
+    hearts.length = 0;
+    e.status = '';
+    prev = 0; acc = 0;
+    layout(view.W, view.H);
   }
   function layout(width, height, nextStandPx = standPx) {
     if (!(width >= 20 && height >= 20)) return false;
@@ -144,6 +159,6 @@ export function createEngine({ data, now = () => performance.now(), random = Mat
     };
   }
 
-  Object.assign(e, { layout, setBehaviorEnabled, setSceneFields, tick, debug, ceilingX, boxMovable, hitSpare });
+  Object.assign(e, { layout, resetScene, setBehaviorEnabled, setSceneFields, tick, debug, ceilingX, boxMovable, hitSpare });
   return e;
 }
