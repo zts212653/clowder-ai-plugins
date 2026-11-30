@@ -1,6 +1,7 @@
 import { replaceDocumentPassages, writeEvidenceItems } from '@clowder-ai/plugin-memory-contract/index-writes';
 import { memoryIndexDocumentsCommit, memoryIndexDocumentsMaintain } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { EntityRegistryStore } from '../entity/EntityRegistry.js';
+import { indexVectorRetirement } from './index-vector-retirement.js';
 import { mirrorDocAliases } from './doc-alias-mirror.js';
 import type { MemoryHostPorts } from '../host-port.js';
 import type { openMemoryStorage } from '../open-memory-storage.js';
@@ -19,16 +20,24 @@ export async function dispatchIndexDocuments(
     const current = db.prepare<[string], { source_hash: string | null; source_path: string | null }>(
       'SELECT source_hash,source_path FROM evidence_docs WHERE anchor = ?',
     );
-    // The V84 source triggers retire existing vector bindings on the writing
-    // connection. They quarantine a generation if its native table is unavailable.
     return db.transaction(() => {
+      const retireDocument = indexVectorRetirement(db, 'document');
+      const retirePassage = indexVectorRetirement(db, 'passage');
       const committed: string[] = [];
       for (const { item, passages } of input.documents) {
+        const before = current.get(item.anchor);
         writeEvidenceItems(db, [item]);
         const row = current.get(item.anchor);
         // Publication triggers can ignore a write when the approved source moved.
         if (row?.source_hash !== (item.sourceHash ?? null) || row.source_path !== (item.sourcePath ?? null)) continue;
-        if (passages) replaceDocumentPassages(db, [{ item, passages }]);
+        if (before && (before.source_hash !== row.source_hash || before.source_path !== row.source_path)) {
+          retireDocument(item.anchor);
+          const members = db.prepare<[string], { passage_id: string }>(
+            'SELECT passage_id FROM evidence_passages WHERE doc_anchor=?',
+          ).all(item.anchor);
+          for (const { passage_id } of members) retirePassage(JSON.stringify([item.anchor, passage_id]));
+        }
+        if (passages) replaceDocumentPassages(db, [{ item, passages }], retirePassage);
         committed.push(item.anchor);
       }
       return { committed };
@@ -52,9 +61,17 @@ export async function dispatchIndexMaintenance(
         case 'remove': {
           const passages = db.prepare('DELETE FROM evidence_passages WHERE doc_anchor = ?');
           const docs = db.prepare("DELETE FROM evidence_docs WHERE anchor = ? AND kind <> 'thread'");
-          // V84 triggers fence physical vectors and keep quarantine proofs until repair.
+          const members = db.prepare<[string], { passage_id: string }>(
+            'SELECT passage_id FROM evidence_passages WHERE doc_anchor=?',
+          );
+          const retireDocument = indexVectorRetirement(db, 'document');
+          const retirePassage = indexVectorRetirement(db, 'passage');
           for (const anchor of input.anchors) {
-            if (docs.run(anchor).changes) passages.run(anchor);
+            const keys = members.all(anchor);
+            if (!docs.run(anchor).changes) continue;
+            retireDocument(anchor);
+            for (const { passage_id } of keys) retirePassage(JSON.stringify([anchor, passage_id]));
+            passages.run(anchor);
           }
           break;
         }
