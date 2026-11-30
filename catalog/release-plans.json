@@ -450,6 +450,17 @@
       "condition": "On a supported released Windows Host, install the published archive through the regular manager and verify the selected non-default model, reasoning and Fast settings after a reopen, updated system role after a cold resume, and cancellation. Disable and re-enable the same installation and verify the saved member binding before activating discovery."
     },
     {
+      "pluginId": "official.agent-dsh",
+      "version": "0.1.0-alpha.4",
+      "integrity": "sha512-6b17qy30ZLJDGA7zPhZdm6C+zf7GE0LMV3vwq2GHeKZBHp3X7M/qIGGGxG6qbeK8QYmzUeCXVDMZVUQ8gc/rew==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-07T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "The adapter model catalog needs the paired Host in zts212653/clowder-ai#2030.",
+      "condition": "Using the released Host and regular manager, install or upgrade the same DSH installation, verify both themes show readable saved model routes and preserve the exact model ID after a save and reopen. Verify disable, re-enable, native resume and rollback before activating discovery."
+    },
+    {
       "pluginId": "official.agent-kimi",
       "version": "0.1.0-alpha.3",
       "integrity": "sha512-m9619Ji5HRaEy9wXpdyzShBmQi8U4bQVhy2zI7UmL4EFdRjDfIgwO7szgkHmOuLidmHqkdsXV+4TrbjRmayzkw==",
