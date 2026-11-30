@@ -154,17 +154,21 @@ export function installHide(e) {
   // the whole box between the walls; never while he is in it or on his way in (input.mjs and the brain keep to that)
   function boxPlace(x) { return Math.min(Math.max(x, BOX.w / 2), Math.max(BOX.w / 2, v.worldW - BOX.w / 2)); }
   function boxHit(px, py) {
-    if (!e.atlases[0] || !e.boxMovable()) return false;   // drawn with the first atlas (draw.mjs), like him; movable only where kept
+    if (!e.atlases[0] || !e.boxOffered()) return false;   // drawn with the first atlas (draw.mjs), like him; movable only where kept
     const [x, y, width, height] = boxRect();
     return px >= x && px <= x + width && py >= y && py <= y + height;
   }
   /** A press on the box picks it up where the hand took it: its centre keeps that offset from the hand. */
   function grabBox(px) { Object.assign(box, { held: true, grab: box.x - px / v.k, from: box.x }); }
-  function dragBox(px) { box.x = boxPlace(px / v.k + box.grab); }
+  /** While it can no longer be kept (the Host stopped storing it, or this body's scene is being read again), a box in
+   * the hand goes back where it was kept and is let go: never a place a restart would undo (Terra #267 P1). */
+  function unkept() { if (e.boxMovable()) return false; Object.assign(box, { x: box.from, held: false }); return true; }
+  function dragBox(px) { if (!unkept()) box.x = boxPlace(px / v.k + box.grab); }
   /** Let go where it is. A box that moved is a moment worth saving only while the Host stores the box (bridge 1.9). */
   function dropBox() {
+    if (unkept()) return;
     box.held = false;
-    if (box.x !== box.from && e.saveBox) box.drops++;
+    if (box.x !== box.from) box.drops++;
   }
 
   Object.assign(e, { boxInner, rimY, stepTween, startHide, hopIn, hopOut, stepHide, findAt, drawBox, boxRect, boxPlace, boxHit, grabBox, dragBox, dropBox });

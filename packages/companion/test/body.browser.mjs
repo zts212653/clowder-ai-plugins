@@ -78,8 +78,9 @@ async function openBody(read) {
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await page.addInitScript(installFakeHost, read);
   await page.goto(`${origin}/body.html`);
-  // drawn and clickable once the front-sit atlas is in: the cat, his paper ball and the box (to move it, Landy 11-28 #003454)
-  await page.waitForFunction(() => window.__xxCat?.().full && window.__sent.some(command => command.kind === 'body.hit' && command.rects.length === 3));
+  // drawn and clickable once the front-sit atlas is in: the cat and his paper ball (this fake Host names no sceneFields, so
+  // the box stays put and out of the region; the box test below announces it)
+  await page.waitForFunction(() => window.__xxCat?.().full && window.__sent.some(command => command.kind === 'body.hit' && command.rects.length === 2));
   const sent = kind => page.evaluate(name => window.__sent.filter(command => command.kind === name), kind);
   const cat = () => page.evaluate(() => window.__xxCat());
   const region = async () => {
@@ -269,6 +270,37 @@ test('reopened with the beret askew over a draft at frame 7, a ball thrown far a
     assert.deepEqual(errors, []);
   } finally {
     await page.close();
+  }
+});
+
+test('a Host that stores the box: it joins the click region, a drag moves it and the drop is reported; with an unreadable scene it stays out', async () => {
+  const kept = await openBody({ kind: 'scene', status: 'not_found' });
+  try {
+    await kept.page.evaluate(({ width, height }) => window.__emit({ kind: 'body-area', width, height, sceneFields: ['box'] }), AREA);
+    await kept.page.waitForFunction(() => window.__sent.some(command => command.kind === 'body.hit' && command.rects.length === 3));
+    const before = (await kept.cat()).box.x;
+    const box = (await kept.sent('body.hit')).at(-1).rects[2];
+    const [x, y] = [box.x + box.width / 2, box.y + box.height * 0.6];
+    await kept.page.mouse.move(x, y);
+    await kept.page.mouse.down();
+    await kept.page.mouse.move(x + 300, y, { steps: 6 });
+    await kept.page.mouse.up();
+    await kept.page.waitForFunction(() => window.__sent.some(command => command.kind === 'scene.report' && command.dirty.includes('box')));
+    const report = (await kept.sent('scene.report')).findLast(command => command.dirty.includes('box'));
+    assert.ok((await kept.cat()).box.x > before, 'moved to the right');
+    assert.ok(report.snapshot.box.x > 0 && report.snapshot.box.x < 1);
+    assert.deepEqual(kept.errors, []);
+  } finally {
+    await kept.page.close();
+  }
+  const unread = await openBody({ kind: 'scene', status: 'error', reason: 'unavailable' });
+  try {
+    await unread.page.evaluate(({ width, height }) => window.__emit({ kind: 'body-area', width, height, sceneFields: ['box'] }), AREA);
+    await unread.page.waitForTimeout(800);
+    assert.equal((await unread.sent('body.hit')).at(-1).rects.length, 2, 'unsaved: the box is never offered (Terra #267 P1)');
+    assert.equal((await unread.sent('scene.report')).some(command => command.dirty.includes('box')), false);
+  } finally {
+    await unread.page.close();
   }
 });
 

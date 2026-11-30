@@ -15,7 +15,7 @@ export function installInput(e) {
   const press = { at: -1e9, x: 0, y: 0, moved: 0, took: null };
   function pointerMove(x, y) {
     ptr.x = x; ptr.y = y; ptr.at = e.now(); ptr.hist.push([x, y, ptr.at]); if (ptr.hist.length > 8) ptr.hist.shift();
-    if (ptr.down) press.moved = Math.max(press.moved, Math.hypot(x - press.x, y - press.y));
+    if (press.took) press.moved = Math.max(press.moved, Math.hypot(x - press.x, y - press.y));
     if (box.held) e.dragBox(x);
     if (cat.lure && (/^fs-to-crouch/.test(cat.clip) || cat.clip === 'crouch-wait') && e.fastSweep()) {
       const lw = e.worldPtr();
@@ -72,13 +72,18 @@ export function installInput(e) {
     }
     // the box last: he and the ball are in front of it (while he hides or heads for it, it stays put: handled above)
     if (!cat.hide && e.boxHit(x, y)) { e.grabBox(x); return 'box'; }
+    // On him while he is busy (walking, on the wall, grooming, daydreaming): nothing starts, but a quick click is still a
+    // call (Terra #267 P2). Not while he goes to hide or hides: that game keeps its own presses.
+    if (!cat.hide && e.menuHit(x, y)) { ptr.down = false; return 'call'; }
     ptr.down = false; return null;   // the desktop's own click: nothing of his was under it
   }
   // ---- input: hold = carrying the paper ball, release = throw
   /** Returns 'click' when the press was a call on him (the body asks the Host for the menu); otherwise nothing. */
   function pointerUp() {
-    const call = (press.took === 'pet' || press.took === 'hat') && e.now() - press.at < CLICK_MS && press.moved < CLICK_SLOP;
+    const took = press.took;
+    const call = (took === 'pet' || took === 'hat' || took === 'call') && e.now() - press.at < CLICK_MS && press.moved < CLICK_SLOP;
     press.took = null;
+    if (took === 'call') return call ? 'click' : undefined;   // a press on him that started nothing
     if (box.held) { ptr.down = false; e.dropBox(); return; }
     if (cat.rub) { cat.rub = false; ptr.down = false; return call ? 'click' : undefined; }
     if (cat.pet) { cat.pet = false; ptr.down = false; if (call) return 'click'; e.heartsGo(); return; }

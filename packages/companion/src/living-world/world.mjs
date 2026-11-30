@@ -36,6 +36,7 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
   const engine = createEngine({ data, now: clock.now, standPx });
   const context = canvas.getContext('2d');
   const watch = createSceneWatch(engine, () => { void host.sceneChanged(); });
+  engine.sceneKept = () => host.mode === 'saved';   // a moved box is kept only while this body's scene is read and saving
   const hidden = () => doc.visibilityState === 'hidden';
   let shownKey;
   let frameId = 0;
@@ -128,7 +129,6 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
   const started = host.start({
     snapshot: () => engine.snapshot(),
     onScene(answer) {
-      engine.sceneRead = true;   // found or not_found: from here a moved box is kept (engine.boxMovable)
       if (answer.status === 'found') engine.restoreScene(answer.snapshot);
       watch.reset();   // a restored scene is what the archive already holds
     },

@@ -171,7 +171,7 @@ export function installScene(e) {
       const r = e.ballRadius();
       rects.push(windowRect([ball.x * v.k - r, v.floorY - ball.h * v.k - r, r * 2, r * 2]));
     }
-    if (!cat.hide && e.atlases[0] && e.boxMovable()) rects.push(windowRect(e.boxRect()));
+    if (!cat.hide && e.atlases[0] && e.boxOffered()) rects.push(windowRect(e.boxRect()));
     return rects.filter(Boolean);
   }
   /** His visible body; while none of him shows, the box he is in. */

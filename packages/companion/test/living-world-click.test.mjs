@@ -56,3 +56,36 @@ test('a quick click on the ball or on the desktop is not a call', () => {
   w.run(80);
   assert.notEqual(engine.pointerUp(), 'click');
 });
+
+test('he can be called whatever he is doing: walking, on the wall, grooming, daydreaming (Terra #267 P2)', () => {
+  for (const clip of ['stalk', 'climb', 'ss-groom', 'loaf-daydream']) {
+    const w = world();
+    const engine = sittingAway(w);
+    Object.assign(engine.cat, { clip, i: 0 });
+    const [x, y] = bodyPoint(engine);
+    assert.equal(engine.menuHit(x, y), true, `${clip}: the press is on him`);
+    const took = engine.pointerDown(x, y);
+    w.run(120);
+    assert.equal(engine.pointerUp(), 'click', `${clip}: a quick click calls him (took ${took})`);
+    assert.equal(engine.hearts.length, 0);
+  }
+});
+
+test('a long press or a stroke on him while he is busy is not a call, and does not stop what he is doing', () => {
+  const w = world();
+  const engine = sittingAway(w);
+  Object.assign(engine.cat, { clip: 'ss-groom', i: 0 });
+  const [x, y] = bodyPoint(engine);
+  engine.pointerDown(x, y);
+  w.run(400);
+  assert.notEqual(engine.pointerUp(), 'click');
+  const v = world();
+  const busy = sittingAway(v);
+  Object.assign(busy.cat, { clip: 'loaf-daydream', i: 0 });
+  const [bx, by] = bodyPoint(busy);
+  busy.pointerDown(bx, by);
+  busy.pointerMove(bx + 40, by);
+  v.run(80);
+  assert.notEqual(busy.pointerUp(), 'click');
+  assert.equal(busy.cat.clip, 'loaf-daydream', 'his daydream goes on');
+});

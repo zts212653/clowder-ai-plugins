@@ -3,7 +3,7 @@
 // stores the box (body-area sceneFields, bridge 1.9), so an older Host hears exactly what it heard before.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BOX, STAND_H } from '../src/living-world/constants.mjs';
+import { BOX } from '../src/living-world/constants.mjs';
 import { createSceneWatch } from '../src/living-world/scene.mjs';
 import { createBodyHostClient, KNOWN_SCENE_FIELDS, SCENE_FIELDS } from '../src/living-world/host-client.mjs';
 import { AREA, WORLD, saved, world } from './living-world-fixture.mjs';
@@ -14,7 +14,7 @@ function quiet(w) {
   Object.assign(w.engine.ball, { x: 3000, h: w.engine.K.BR, held: false, pin: false, ceil: false, vx: 0, vh: 0, fresh: false });
   // a Host that stores the box, and this body's scene read came back: the box can be moved (engine.boxMovable)
   w.engine.setSceneFields(KNOWN_SCENE_FIELDS);
-  w.engine.sceneRead = true;
+  w.engine.sceneKept = () => true;
   return w.engine;
 }
 /** A point on the box's front wall, dx window px from its centre. */
@@ -114,19 +114,29 @@ test('he does not go and hide in a box your hand is holding', () => {
   engine.pointerUp();
 });
 
-test('the box is in the click region while it can be moved, and the region stays inside the Host\'s budget', () => {
+test('the box is in the click region while it can be moved and fits the budget; it never makes him smaller', () => {
   const w = world();
   const engine = quiet(w);
   const rects = engine.hitRects();
   assert.equal(rects.length, 3, 'him, the ball and the box');
   const [x, y, width, height] = engine.boxRect();
   assert.deepEqual(rects[2], { x: Math.floor(x), y: Math.floor(y), width: Math.ceil(x + width) - Math.floor(x), height: Math.ceil(y + height) - Math.floor(y) });
-  // the biggest size on a small screen: him in his largest frame, the ball and the box, all on screen at once
-  engine.layout(1280, 720, 480);
   const largestFrame = Math.max(...WORLD.frames.map(([, , fw, fh]) => (fw / WORLD.scale) * (fh / WORLD.scale)));
-  const budget = (largestFrame + WORLD.ballD ** 2 + BOX.w * (BOX.rim + BOX.d)) * engine.view.k ** 2;
-  assert.ok(budget <= 0.14 * 1280 * 720 * (1 + 1e-9), `what the size cap budgets: ${(budget / (1280 * 720) * 100).toFixed(2)}%`);
-  assert.ok(STAND_H * engine.view.k < 480, 'and the cap holds him below the setting there');
+  const withBox = (largestFrame + WORLD.ballD ** 2 + BOX.w * (BOX.rim + BOX.d)) * engine.view.k ** 2;
+  assert.ok(withBox <= 0.14 * AREA[0] * AREA[1], `at his default size everything fits: ${(withBox / (AREA[0] * AREA[1]) * 100).toFixed(2)}%`);
+  // the biggest size on a small screen: his size is what it was without the box, and the box stays put instead
+  const plain = world();
+  plain.engine.layout(1280, 720, 480);
+  engine.layout(1280, 720, 480);
+  assert.equal(engine.view.k, plain.engine.view.k, 'the same size as for a Host that does not store the box');
+  assert.equal(engine.boxOffered(), false, 'too big to fit with the box: the box is not offered');
+  assert.equal(engine.hitRects().length, 2);
+  const [bx, by] = onBox(engine);
+  assert.notEqual(engine.pointerDown(bx, by), 'box');
+  engine.pointerUp();
+  // somewhat smaller, it fits again, and the rects the Host is sent stay inside its 15%
+  engine.layout(1280, 720, 200);
+  assert.equal(engine.boxOffered(), true);
   const [clip, at] = Object.entries(WORLD.clips).flatMap(([name, c]) => c.frames.map((frame, i) => [name, i, frame]))
     .find(([, , frame]) => (WORLD.frames[frame][2] / WORLD.scale) * (WORLD.frames[frame][3] / WORLD.scale) === largestFrame);
   Object.assign(engine.cat, { clip, i: at, x: 640 / engine.view.k, y: 0, wall: null });
@@ -206,22 +216,22 @@ test('the snapshot carries the box only while the Host stores it', () => {
 });
 
 /** Engine + scene watch + the real host client, with the Host's events: publishes like world.mjs. */
-function hosted() {
+function hosted({ sceneGet = () => ({ kind: 'scene', status: 'not_found' }), report = () => ({ kind: 'ok' }) } = {}) {
   const w = world();
   quiet(w);
   w.engine.setSceneFields(SCENE_FIELDS);   // from here the Host's own announcements and scene read decide, as in world.mjs
-  w.engine.sceneRead = false;
   const sent = [];
   const listeners = new Set();
   const bridge = {
     async request(command) {
       sent.push(structuredClone(command));
-      return command.kind === 'scene.get' ? { kind: 'scene', status: 'not_found' } : { kind: 'ok' };
+      return command.kind === 'scene.get' ? sceneGet() : command.kind === 'scene.report' ? report(command) : { kind: 'ok' };
     },
     subscribe(callback) { listeners.add(callback); return () => listeners.delete(callback); },
   };
   const timers = { setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {} };
   const client = createBodyHostClient({ bridge, timers, visibility: { hidden: () => false, subscribe: () => () => {} } });
+  w.engine.sceneKept = () => client.mode === 'saved';   // as world.mjs wires it
   const watch = createSceneWatch(w.engine, () => { void client.sceneChanged(); });
   const flush = () => new Promise(resolve => setImmediate(resolve));
   const emit = event => { for (const callback of listeners) callback(event); };
@@ -235,7 +245,7 @@ function hosted() {
   };
   const start = async () => {
     await client.start({
-      snapshot: () => w.engine.snapshot(), onScene: () => { w.engine.sceneRead = true; watch.reset(); }, onArea: (width, height) => w.engine.layout(width, height),
+      snapshot: () => w.engine.snapshot(), onScene: () => watch.reset(), onArea: (width, height) => w.engine.layout(width, height),
       onPreferences() {}, onSceneFields: fields => w.engine.setSceneFields(fields),
     });
     await flush();
@@ -318,15 +328,15 @@ test('a Host that names box, before this body\'s scene read is back: the box doe
   const w = world();
   quiet(w);
   w.engine.setSceneFields(KNOWN_SCENE_FIELDS);
-  w.engine.sceneRead = false;
+  w.engine.sceneKept = () => false;
   const [x, y] = onBox(w.engine);
   assert.equal(w.engine.pointerDown(x, y), null);
   w.engine.pointerUp();
-  w.engine.sceneRead = true;
+  w.engine.sceneKept = () => true;
   assert.equal(w.engine.pointerDown(x, y), 'box', 'once the read is back it can be taken');
 });
 
-test('the Host stops storing the box while it is in the hand: it is let go where it is', () => {
+test('the Host stops storing the box while it is in the hand: it goes back where it was kept', () => {
   const w = world();
   const engine = quiet(w);
   const [x, y] = onBox(engine);
@@ -334,4 +344,48 @@ test('the Host stops storing the box while it is in the hand: it is let go where
   engine.setSceneFields(SCENE_FIELDS);
   assert.equal(engine.box.held, false);
   assert.equal(engine.snapshot().box, undefined);
+});
+
+test('a scene that cannot be read: the box stands still, and nothing about it is sent (Terra #267 P1)', async () => {
+  const h = hosted({ sceneGet: () => ({ kind: 'scene', status: 'error', reason: 'unavailable' }) });
+  await h.start();
+  h.emit({ kind: 'body-area', width: AREA[0], height: AREA[1], sceneFields: ['box'] });
+  assert.equal(h.client.mode, 'unsaved');
+  const before = h.engine.box.x;
+  const [x, y] = onBox(h.engine);
+  assert.equal(h.engine.pointerDown(x, y), null, 'a place that a restart would undo is never offered');
+  h.engine.pointerMove(x + 400, y); h.engine.pointerUp(); h.watch.check();
+  assert.equal(h.engine.box.x, before);
+  assert.equal(h.engine.hitRects().length, 2);
+});
+
+test('a Host that stops counting this body mid-session: while it reads again the box does not move, and a drag under way goes back (Terra #267 P1)', async () => {
+  let lost = false;
+  let reread = () => ({ kind: 'scene', status: 'found', snapshot: h.engine.snapshot() });
+  let pending;
+  const h = hosted({
+    sceneGet: () => (lost ? new Promise(resolve => { pending = () => resolve(reread()); }) : { kind: 'scene', status: 'not_found' }),
+    report: () => (lost ? { kind: 'error', code: 'session_required' } : { kind: 'ok' }),
+  });
+  await h.start();
+  h.emit({ kind: 'body-area', width: AREA[0], height: AREA[1], sceneFields: ['box'] });
+  assert.equal(h.client.mode, 'saved');
+  const [x, y] = onBox(h.engine);
+  assert.equal(h.engine.pointerDown(x, y), 'box');
+  const from = h.engine.box.x;
+  h.engine.pointerMove(x + 200, y); h.watch.check();
+  lost = true;
+  h.emit({ kind: 'scene-flush' });   // the report is refused: session_required starts a new read
+  await h.flush();
+  assert.equal(h.client.mode, 'reading');
+  h.engine.pointerMove(x + 400, y);
+  assert.equal(h.engine.box.held, false, 'let go');
+  assert.equal(h.engine.box.x, from, 'back where it was kept');
+  assert.equal(h.engine.pointerDown(x, y), null, 'not while the read is in flight');
+  h.engine.pointerUp();
+  lost = false;
+  pending();
+  await h.flush();
+  assert.equal(h.client.mode, 'saved');
+  assert.equal(h.engine.pointerDown(x, y), 'box', 'the read is back: it can be moved again');
 });
