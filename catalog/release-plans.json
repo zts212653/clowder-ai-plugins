@@ -3,6 +3,17 @@
   "releases": [
     {
       "pluginId": "official.memory",
+      "version": "0.1.0-candidate.36",
+      "integrity": "sha512-0BfcqNZHaY5BhVLWqRcToILn4X5IkWgHgmmwlGMuKzevSNMyldk4EtUaSWrMZ1aLVhzisPolm7QPp/4ofmGsQA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-08T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Move true recall index fences into the active memory writer and preserve the historical SQLite layout.",
+      "condition": "Confirm the exact archive on the native matrix and paired Host #2056 in Windows Owner Manager, then match registry integrity before catalog activation."
+    },
+    {
+      "pluginId": "official.memory",
       "version": "0.1.0-candidate.35",
       "integrity": "sha512-mt8K93w0AXD/sH5R11A0WJjYMz0gC9+eHnpoyiDmAy6VgHmhrinbeGtpJjOvwKSHG2Ijai8VEHCV66HIFgcJNQ==",
       "disposition": "defer",

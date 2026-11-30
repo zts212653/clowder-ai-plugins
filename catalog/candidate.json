@@ -3089,6 +3089,23 @@
       ],
       "versions": [
         {
+          "version": "0.1.0-candidate.36",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.36",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.36.tgz",
+            "integrity": "sha512-0BfcqNZHaY5BhVLWqRcToILn4X5IkWgHgmmwlGMuKzevSNMyldk4EtUaSWrMZ1aLVhzisPolm7QPp/4ofmGsQA==",
+            "shasum": "d69f7976077958ce489a7a0e02946721e047e270",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
           "version": "0.1.0-candidate.35",
           "contractVersion": "0.3.2-candidate.0",
           "manifestPath": "plugin.yaml",

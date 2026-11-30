@@ -192,6 +192,18 @@ export const memoryThreadIndexWrite = z.object({
 export type MemoryThreadIndexWrite = z.infer<typeof memoryThreadIndexWrite>;
 export const memoryThreadIndexWriteResult = z.number().int().nonnegative();
 
+export const INDEX_THREADS_RECALL = 'index.threads.recall' as const;
+export const memoryIndexThreadRecall = z.object({
+  operation: z.literal(INDEX_THREADS_RECALL),
+  input: z.object({
+    kind: z.enum(['prepare', 'release', 'finalize']),
+    threadId: text.min(1),
+    messageId: text.min(1),
+    leaseId: text.min(1),
+  }).strict(),
+}).strict();
+export type MemoryIndexThreadRecall = z.infer<typeof memoryIndexThreadRecall>;
+
 /** The single writer commits one generated summary projection: body, cursor and fence. */
 export const INDEX_SUMMARY_COMMIT = 'index.summary.commit' as const;
 const summaryInputCount = z.object({ count: z.number().int().nonnegative(), tokens: z.number().int().nonnegative() }).strict();

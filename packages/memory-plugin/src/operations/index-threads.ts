@@ -1,5 +1,6 @@
 import { writeEvidenceItems, writeThreadPassages, writeThreadSummaryDelta } from '@clowder-ai/plugin-memory-contract/index-writes';
-import { memoryThreadIndexWrite } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { memoryIndexThreadRecall, memoryThreadIndexWrite } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { writeThreadRecallSuppression } from '@clowder-ai/plugin-memory-contract/thread-recall-writes';
 import { EntityRegistryStore } from '../entity/EntityRegistry.js';
 import type { MemoryHostPorts } from '../host-port.js';
 import type { openMemoryStorage } from '../open-memory-storage.js';
@@ -69,5 +70,30 @@ export async function dispatchThreadIndexWrite(
           return 1;
       }
     })();
+  });
+}
+
+export async function dispatchThreadRecall(
+  storage: Awaited<ReturnType<typeof openMemoryStorage>>,
+  source: MemoryHostPorts['memorySource'],
+  owner: string,
+  value: unknown,
+) {
+  const { input } = memoryIndexThreadRecall.parse(value);
+  const { userId, viewer } = await source.caller();
+  if (viewer.type !== 'user' || userId !== owner) throw new Error('thread_recall_owner_required');
+  const { db } = storage;
+  return storage.runWrite(async () => {
+    await source.assertCurrent();
+    return db.transaction(() => {
+      const retirePassage = indexVectorRetirement(db, 'passage');
+      const retireDocument = indexVectorRetirement(db, 'document');
+      const changed = writeThreadRecallSuppression(db, input, (anchor, passageId) => {
+        retirePassage(JSON.stringify([anchor, passageId]));
+        retireDocument(anchor);
+      }, () => mirrorDocAliases(db));
+      if (changed) new EntityRegistryStore(db).refreshMentions([`thread-${input.threadId}`]);
+      return changed;
+    }).immediate();
   });
 }
