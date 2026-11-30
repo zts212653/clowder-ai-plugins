@@ -481,6 +481,17 @@
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
       "reason": "The Kimi Code adapter needs the released Host agent grant and discovery interfaces in zts212653/clowder-ai#2030.",
       "condition": "On a supported released Windows Host, install the published archive through the regular manager and verify the managed Kimi account, workspace access, role delivery and same-ID resume after restarting the client. Disable and re-enable the same installation and verify the saved member binding before activating discovery."
+    },
+    {
+      "pluginId": "official.agent-kimi",
+      "version": "0.1.0-alpha.4",
+      "integrity": "sha512-CrAXkXE/aGzFsPKwKeiFtAXU5otQytJfbzTXveMBMrmceuhUHmpNQNbfnPGscgAINdsTlicroCBtSJSfrqm6Ug==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-07T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "Kimi workspace turns need the paired Host workspace approval grant in zts212653/clowder-ai#2030.",
+      "condition": "Verify the published archive and paired Windows Host through the regular manager. Check per-turn file approval and cancellation, same-ID resume after restarting the client, disable/re-enable, and rollback of an existing alpha.3 print session before activating discovery."
     }
   ]
 }

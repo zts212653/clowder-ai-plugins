@@ -635,6 +635,23 @@
       ],
       "versions": [
         {
+          "version": "0.1.0-alpha.4",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-kimi",
+            "version": "0.1.0-alpha.4",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-kimi/-/agent-kimi-0.1.0-alpha.4.tgz",
+            "integrity": "sha512-CrAXkXE/aGzFsPKwKeiFtAXU5otQytJfbzTXveMBMrmceuhUHmpNQNbfnPGscgAINdsTlicroCBtSJSfrqm6Ug==",
+            "shasum": "70acee9218d4fe4e24383a9eeef8ddb7d0e2d329",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-kimi"
+            }
+          }
+        },
+        {
           "version": "0.1.0-alpha.3",
           "contractVersion": "0.4.0-candidate.0",
           "manifestPath": "plugin.yaml",
