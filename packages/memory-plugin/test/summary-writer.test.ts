@@ -34,10 +34,11 @@ test('summary publication commits with the canonical cursor, recall fence, and l
       VALUES('thread-t','thread','active','Fixture','original','2026-11-30');
     INSERT INTO summary_state(thread_id,pending_message_count,pending_token_count) VALUES('t',1,2);
   `);
-  const active = await createMemoryPluginModule().create(manifest).start({
+  const ports = {
     ...host(fakeKv().port, path, root),
     memoryData: { dataDir: root, eventDbPath: ':memory:', projectIndex: { ownerUserId: 'fixture-owner', docsRoot: root } },
-  });
+  };
+  const active = await createMemoryPluginModule().create(manifest).start(ports);
   try {
     const dispatch = (operation: string, input: unknown) => active.actions['memory.dispatch']({ operation, input });
     const maintenance = (input: unknown) => dispatch('index.summary.maintain', input);
