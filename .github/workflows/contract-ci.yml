@@ -445,12 +445,16 @@ jobs:
           package-directory: packages/github-operations
           npm-token: ${{ secrets.NPM_TOKEN }}
 
-      - name: Publish Quick Phrases stable release
+      - name: Check Quick Phrases prerelease eligibility
+        id: quick_phrases_version
+        run: node -e "const {version} = require('./packages/quick-phrases/package.json'); require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'prerelease=' + version.includes('-') + '\n')"
+
+      - name: Publish quick phrases prerelease
+        if: steps.quick_phrases_version.outputs.prerelease == 'true'
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/quick-phrases
           npm-token: ''
-          latest-stable-version: '0.1.0'
 
       # Publication and discovery are separate transitions. The PR already
       # declared an owner; the daily audit delivers durable follow-up reminders.

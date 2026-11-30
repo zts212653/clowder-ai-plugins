@@ -343,10 +343,12 @@
       "pluginId": "official.quick-phrases",
       "version": "0.1.0",
       "integrity": "sha512-4kyTRXa1VKwWDQ7gvhxXevtBSeC4/jP8lCX+LO0sZFQ1FeKyY3vDqTmNQDG1AcxDs3PI/IKISZztF0viheSEVg==",
-      "disposition": "activate",
+      "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-03T08:00:00Z",
-      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/252"
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/252",
+      "reason": "Stable npm publication and catalog activation await a public release decision and a compatible downloadable PDL Host.",
+      "condition": "Record the public authorization for npm latest and the exact released Host. Install the matching archive through its manager, upgrade alpha.3 in place, select an existing phrase and read its saved text and usage count. Verify the old Host can still install its compatible version and exercise rollback before activation."
     },
     {
       "pluginId": "official.feedback",
