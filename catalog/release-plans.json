@@ -3,8 +3,8 @@
   "releases": [
     {
       "pluginId": "dev.clowder.genoffice-docx",
-      "version": "0.1.0-alpha.7",
-      "integrity": "sha512-cGh+OaCWVkNKkTRhh8mZjMDWdDSPRpaMmlTnG0pmr0VTCXFe4+rXBkOYGjeSxYCzmOiKmLvk5ptMwix3yOGivw==",
+      "version": "0.1.0-alpha.8",
+      "integrity": "sha512-Sg37Jh4BXTtCFV5m4Aa+ue0vWR1ySXmPlE/1r7ICSSeOucmCoquG5xPffmY0pCaAMKYoRWpmPTvMHm7qQgqYkw==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-03T08:00:00Z",
