@@ -1030,6 +1030,22 @@ test('livingBody: the Host answers body.menu by telling the panel window to open
   assert.equal(validateCompanionCommand({ kind: 'view-open', panel: 'menu' }), false, 'a Host event, never a page command');
 });
 
+test('bridge 1.9: the Host tells the bound page its saved settings changed, and nothing else', () => {
+  assert.equal(validateCompanionEvent({ kind: 'settings-invalidated' }), true);
+  for (const [invalid, reason] of [
+    [{ kind: 'settings-invalidated', values: { ballSize: 96 } }, 'no values: the page reads them through settings.read'],
+    [{ kind: 'settings-invalidated', ballSize: 96 }, 'no value fields'],
+    [{ kind: 'settings-invalidated', field: 'ballSize' }, 'no field name'],
+    [{ kind: 'settings-invalidated', catId: 'opus' }, 'no cat selector'],
+    [{ kind: 'settings-invalidated', ownerId: 'owner' }, 'no owner selector'],
+    [{ kind: 'settings-invalidated', windowId: 'body' }, 'no window selector'],
+    [{ kind: 'settings-invalidated', authorization: 'grant' }, 'no authorization'],
+    [{ kind: 'settings-invalidated', revision: 3 }, 'no revision'],
+  ] as const) assert.equal(validateCompanionEvent(invalid), false, reason);
+  assert.equal(validateCompanionCommand({ kind: 'settings-invalidated' }), false, 'a Host event, never a page command');
+  assert.equal(validateCompanionReply({ kind: 'settings-invalidated' }), false, 'an event, never a reply');
+});
+
 test('livingBody: the living skin is a setting value of this line', () => {
   assert.equal(validateCompanionCommand({ kind: 'settings.update', field: 'skin', value: 'xianxian-living' }), true);
   assert.equal(validateCompanionCommand({ kind: 'settings.update', field: 'skin', value: 'xianxian-living-v2' }), false);

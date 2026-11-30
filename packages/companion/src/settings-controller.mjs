@@ -11,12 +11,43 @@ export class SettingsController {
     this.changed = changed;
     this.readOperation = 0;
     this.writeOperation = 0;
+    this.invalidated = false;
+    this.refreshing = false;
     this.state = { phase: 'idle', page: 'main', saving: false, notice: null, confirmation: null, retry: null };
   }
 
   publish(patch = {}) {
     this.state = { ...this.state, ...patch };
     this.changed(this.state);
+    // A notice that waited behind a save or a reopen read is answered once that has settled.
+    if (this.invalidated && !this.refreshing && this.canRefresh()) void this.invalidate();
+  }
+
+  canRefresh() { return !this.state.saving && this.state.phase !== 'loading' && this.state.phase !== 'disabled'; }
+
+  /** settings-invalidated (bridge 1.9): one read in flight, at most one more queued; a notice during a save or a
+   * reopen read is read once after it settles. No deadline: a slow read is still answered. */
+  async invalidate() {
+    this.invalidated = true;
+    if (this.refreshing) return;
+    this.refreshing = true;
+    try {
+      while (this.invalidated && this.canRefresh()) {
+        this.invalidated = false;
+        await this.refresh();
+      }
+    } finally { this.refreshing = false; }
+  }
+
+  /** The automatic read applies values only. It proves nothing about an earlier write or call stop, so notice, retry,
+   * confirmation and page stay as they are ('unconfirmed' included); it shows no loading, and a failure changes
+   * nothing on screen until the next notice, a reopen or 重读 reads again. */
+  async refresh() {
+    const operation = ++this.readOperation;
+    const reply = await this.client.readSettings().catch(() => null);
+    // Overtaken by a newer read or a write: those decide what is shown; this notice is read once more after them.
+    if (operation !== this.readOperation) { this.invalidated = true; return; }
+    this.applySettings(reply);
   }
 
   applySettings(reply, patch = {}) {
@@ -78,6 +109,7 @@ export class SettingsController {
   async commitUpdate(field, value, returnPage = this.state.page) {
     if (this.state.saving) return { callStopped: null };
     const operation = ++this.writeOperation;
+    this.readOperation += 1; // a read in flight is older than this write's own readback and must not land after it
     this.publish({ phase: 'saving', saving: true, notice: null, retry: null });
     let receipt;
     try {

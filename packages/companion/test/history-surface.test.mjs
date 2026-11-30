@@ -751,6 +751,47 @@ test('one-click compact size writes the canonical Host setting and offers restor
   assert.equal(f.nodes.get('menu-size-toggle.label').textContent, '缩小');
 });
 
+test('settings-invalidated re-reads saved settings and applies them where the panel stands, never touching the call', async () => {
+  const f = fixture(); await flush(); f.start(); await flush();
+  const panel = f.controls.panel;
+  const saved = { kind: 'settings', status: 'available', values: {
+    dutyCatProfileId: 'fable-5', skin: 'yanyan-codex', ballSize: 96, behaviorEnabled: false, appAssistEnabled: false,
+    proactivePolicy: 'quiet-badge', personaTone: '温暖、简短、不啰嗦', householdReadsAllowed: true,
+  }, companions: [{ catProfileId: 'fable-5', displayName: '宪宪', available: true }], selectedCompanionStatus: 'available' };
+  f.settingsRead(async () => saved);
+  const before = f.calls.length;
+  f.receive({ kind: 'settings-invalidated' }); await flush();
+  assert.deepEqual(f.calls.slice(before), ['settings-read'], 'one settings.read: no write, no call command');
+  assert.equal(f.controls.panel, panel, 'the panel stays closed');
+  assert.equal(f.nodes.get('anchor').dataset.ballSize, '96');
+  assert.equal(f.nodes.get('menu-size-toggle.label').textContent, '缩小');
+  assert.deepEqual(f.motionCalls.filter(call => typeof call === 'object' && 'skin' in call).at(-1), { skin: 'yanyan-codex' });
+  assert.deepEqual(f.motionCalls.filter(call => typeof call === 'object' && 'behaviorEnabled' in call).at(-1), { behaviorEnabled: false });
+
+  await f.controls.show('settings'); await flush();
+  f.nodes.get('settings-look-open').onclick();
+  f.nodes.get('settings-skin-xianxian-codex').onclick(); await flush();
+  assert.equal(f.nodes.get('settings-notice').textContent, '外观已保存');
+  f.settingsRead(async () => ({ ...saved, values: { ...saved.values, skin: 'xianxian-codex', ballSize: 43 } }));
+  const open = f.calls.length;
+  f.receive({ kind: 'settings-invalidated' }); await flush();
+  assert.deepEqual(f.calls.slice(open), ['settings-read']);
+  assert.equal(f.controls.panel, 'settings', 'an open panel stays open');
+  assert.equal(f.nodes.get('settings-page-look').hidden, false, 'on the same page');
+  assert.equal(f.nodes.get('settings-notice').textContent, '外观已保存', 'the save notice stays');
+  assert.equal(f.nodes.get('anchor').dataset.ballSize, '43');
+  assert.equal(f.nodes.get('settings-size').value, '43');
+  assert.equal(f.nodes.get('settings-loading').hidden, true, 'no loading line for the automatic read');
+
+  f.settingsRead(async () => { throw new Error('read failed'); });
+  f.receive({ kind: 'settings-invalidated' }); await flush();
+  assert.equal(f.controls.panel, 'settings');
+  assert.equal(f.nodes.get('settings-page-look').hidden, false, 'a failed automatic read keeps the page');
+  assert.equal(f.nodes.get('settings-page-unavailable').hidden, true, 'not 设置暂时读不到');
+  assert.equal(f.nodes.get('settings-notice').textContent, '外观已保存');
+  assert.equal(f.nodes.get('anchor').dataset.ballSize, '43', 'the last values stay');
+});
+
 test('the card renders bounded partial work truth and opens only its opaque entry', async () => {
   const f = fixture(); await flush();
   f.work(async () => ({

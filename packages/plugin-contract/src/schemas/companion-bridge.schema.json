@@ -2692,6 +2692,15 @@
           },
           "required": ["kind", "panel"],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "bridge 1.9, to the panel window: the owner's saved companion settings changed; the bound page reads settings again (settings.read) and applies them. Carries no values, selector or authorization.",
+          "properties": {
+            "kind": { "const": "settings-invalidated" }
+          },
+          "required": ["kind"],
+          "additionalProperties": false
         }
       ]
     }

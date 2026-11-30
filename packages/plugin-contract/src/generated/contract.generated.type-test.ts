@@ -141,6 +141,10 @@ const invalidOpenChat: CompanionEvent = { kind: 'view-open', panel: 'chat' };
 
 // @ts-expect-error the panel is placed beside the body anchor; the event names no position.
 const invalidOpenPointer: CompanionEvent = { kind: 'view-open', panel: 'menu', pointer: { x: 600, y: 760 } };
+const settingsInvalidated: CompanionEvent = { kind: 'settings-invalidated' };
+
+// @ts-expect-error the page reads the values through settings.read; the event carries none.
+const invalidSettingsInvalidatedValues: CompanionEvent = { kind: 'settings-invalidated', values: { ballSize: 96 } };
 
 // @ts-expect-error a body names rects in its own window, never a display or desktop position.
 const invalidBodyHit: CompanionCommand = { kind: 'body.hit', rects: [{ x: 0, y: 0, width: 10, height: 10, displayId: 1 }] };
@@ -367,6 +371,8 @@ void [
   openMenu,
   invalidOpenChat,
   invalidOpenPointer,
+  settingsInvalidated,
+  invalidSettingsInvalidatedValues,
   invalidBodyHit,
   invalidSceneDirty,
   invalidSceneError,

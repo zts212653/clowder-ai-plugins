@@ -1176,6 +1176,40 @@ test('durable letter journey retries one identity, waits for a complete reply, t
   }
 });
 
+test('settings-invalidated applies the owner\'s newly saved size with the panel left closed and no call touched', async () => {
+  const page = await openPreview();
+  try {
+    await page.waitForFunction(() => document.getElementById('anchor').dataset.ballSize === '72');
+    const panels = ['actions', 'menu', 'chat', 'bubble', 'app-assist', 'desk', 'decisions', 'transcript', 'settings'];
+    const closed = () => page.evaluate(ids => ids.filter(id => !document.getElementById(id).hidden), panels);
+    assert.deepEqual(await closed(), []);
+    assert.equal(await page.evaluate(() => document.getElementById('anchor').getBoundingClientRect().width), 120);
+    // Landy saves a new size on the Cat Café settings page: the Host's saved settings change and the page is not told
+    // the value, only that it changed.
+    await page.evaluate(async () => {
+      await window.clowderCompanion.request({ kind: 'settings.update', field: 'ballSize', value: 96 });
+      window.__requests = [];
+    });
+    await page.evaluate(() => window.__previewEmit({ kind: 'settings-invalidated' }));
+    await page.waitForFunction(() => document.getElementById('anchor').dataset.ballSize === '96');
+    await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(() => document.getElementById('anchor').getBoundingClientRect().width), 160,
+      'the cat is drawn at the new size');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--pet-scale').trim()),
+      String(96 / 72));
+    assert.deepEqual(await closed(), [], 'no panel opened');
+    const kinds = await page.evaluate(() => window.__requests.map(command => command.kind));
+    assert.equal(kinds.filter(kind => kind === 'settings.read').length, 1, kinds.join());
+    // Beside the read and the relayout only the page's own background polls may run; no write, no call command.
+    assert.deepEqual(kinds.filter(kind => !['settings.read', 'view.layout', 'state', 'decisions.read', 'conversation.read',
+      'conversation.draft.read'].includes(kind)), [], `only a read and a relayout: ${kinds.join()}`);
+    assert.equal(await page.evaluate(() => window.__requests.some(command => command.kind === 'view.layout' && command.panel !== 'none')),
+      false, 'the relayout keeps the closed panel');
+  } finally {
+    await page.close();
+  }
+});
+
 test('decisions loaded after opening expand the panel until every bounded row is visible', async () => {
   const page = await openPreview();
   try {
