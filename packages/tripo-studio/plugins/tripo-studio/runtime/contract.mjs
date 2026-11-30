@@ -1,4 +1,4 @@
-export const VERSION = '0.2.1';
+export const VERSION = '0.2.2';
 export const HOST_NAME = 'ai.catcafe.tripo_studio';
 export const MAX_TABS = 8;
 export const MAX_RESOURCES = 256;

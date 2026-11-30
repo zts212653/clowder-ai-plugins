@@ -1,10 +1,10 @@
 // F336 Phase C: drawing the cat, the box, his draft and the paper ball (ported from the card engine). The body window is
 // transparent: no room, only what is his. renderKey() names everything a frame would show, so the page repaints only
-// when it changes (the frame, his place, the ball, the paper, hearts, the box sink, the nap breath).
+// when it changes (the frame, his place, the ball, the paper, hearts, the box sink and place, the nap breath).
 import { BOX, REFX, PW } from './constants.mjs';
 
 export function installDraw(e) {
-  const { WD, K, cat, ball, ptr, paper, hearts, view: v } = e;
+  const { WD, K, cat, ball, box, ptr, paper, hearts, view: v } = e;
   const { BR, GROUND, PET } = K;
   const clip = () => e.clip();
 
@@ -86,7 +86,8 @@ export function installDraw(e) {
     if (!inBox) { ctx.fillStyle = `rgba(120,80,50,${0.15 * up})`; ctx.beginPath(); ctx.ellipse(cat.x * k, floorY, 150 * k * up, 16 * k * up, 0, 0, Math.PI * 2); ctx.fill(); }
     drawPaper(ctx);
     const inAir = ball.held || ball.h > BR + 30;
-    if (!inAir) drawBall(ctx);
+    const front = inAir || ballInFront();
+    if (!front) drawBall(ctx);
     if (!inBox) {
       const nuz = nuzzle(now), sn = sniffTurn();
       if (sn && !nuz) { ctx.save(); ctx.translate(cat.x * k, floorY); ctx.rotate(sn); ctx.translate(-cat.x * k, -floorY); }
@@ -95,8 +96,11 @@ export function installDraw(e) {
       if (nuz || sn) ctx.restore();
     }
     drawHearts(ctx, now);
-    if (inAir) drawBall(ctx);
+    if (front) drawBall(ctx);
   }
+  /** The ball on the floor is nearer to you than he is, so his body never hides it (Landy 11-28 #003451); only his
+   * paw pressing on it covers it. Squashed under his body it stays in front, so you see the hit land. */
+  function ballInFront() { return !(ball.pin && ball.pinOff > -BR * 2.2); }
   /** Everything the next draw would show, quantised to a quarter pixel: equal keys draw the same picture. */
   function renderKey(now) {
     if (!e.atlases[0]) return `empty:${v.W}x${v.H}@${v.dpr}`;
@@ -108,9 +112,9 @@ export function installDraw(e) {
       cat.hide && cat.hide.inBox ? 1 : 0, Math.round(h / s * k * breath(now) * v.dpr * 2),
       Math.round(nuzzle(now) * 4000), Math.round(sniffTurn() * 4000),
       q(ball.x), q(ball.h), Math.round(ball.sq * 100), Math.round(ball.spin * 40), ball.held ? 1 : 0,
-      q(paper.x), Math.round(paper.tilt * 1000), hearts.length ? `h${hearts.length}:${Math.round(now / 16)}` : '',
+      q(paper.x), Math.round(paper.tilt * 1000), hearts.length ? `h${hearts.length}:${Math.round(now / 16)}` : '', q(box.x),
     ].join('|');
   }
 
-  Object.assign(e, { draw, renderKey, drawnFrame });
+  Object.assign(e, { draw, renderKey, drawnFrame, ballInFront });
 }

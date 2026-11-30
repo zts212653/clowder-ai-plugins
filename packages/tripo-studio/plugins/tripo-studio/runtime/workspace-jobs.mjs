@@ -4,6 +4,11 @@ import { join } from 'node:path';
 
 const digest = (value) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export function workspaceJobId(key) {
+  if (typeof key !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(key))
+    throw new Error('INVALID_JOB_KEY');
+  return digest(key);
+}
 export class WorkspaceJobs {
   constructor(root) {
     this.root = root;
@@ -49,9 +54,7 @@ export class WorkspaceJobs {
     }
   }
   async prepare(key, draft) {
-    if (typeof key !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(key))
-      throw new Error('INVALID_JOB_KEY');
-    const jobId = digest(key),
+    const jobId = workspaceJobId(key),
       previewDigest = digest(draft);
     return this.locked(jobId, async () => {
       let previous;
@@ -75,12 +78,15 @@ export class WorkspaceJobs {
       return value;
     });
   }
-  async submit(jobId, previewDigest, click) {
+  async submit(jobId, previewDigest, click, assertReady) {
     return this.locked(jobId, async () => {
       const value = await this.read(jobId);
       if (value.digest !== previewDigest) throw new Error('PREVIEW_CHANGED');
       if (value.state !== 'prepared')
         throw new Error('ALREADY_ATTEMPTED: 核对作品列表，禁止自动重新提交。');
+      // Read-only browser preflight belongs before recording an irreversible
+      // attempt. A missing/expired preview can still be prepared again.
+      if (assertReady) await assertReady(value.draft);
       // Persist the irreversible boundary before crossing the browser bridge.
       value.state = 'submitting';
       value.attemptedAt = new Date().toISOString();

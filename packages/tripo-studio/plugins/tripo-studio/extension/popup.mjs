@@ -1,6 +1,7 @@
 const el = (id) => document.getElementById(id);
 let validPage = false,
-  state;
+  state,
+  modeInitialized = false;
 const mode = () => document.querySelector('input[name=mode]:checked').value;
 const messages = {
   HELPER_UNAVAILABLE:
@@ -42,6 +43,19 @@ async function refresh(op = 'status') {
   const result = await chrome.runtime.sendMessage({ op });
   if (result.error) throw new Error(messages[result.error] ?? result.error);
   state = result;
+  if (!modeInitialized) {
+    const { popupMode } = await chrome.storage.local.get('popupMode');
+    if (!modeInitialized) {
+      const selected = ['read', 'workspace'].includes(popupMode)
+        ? popupMode
+        : result.workspaceAuthorized
+          ? 'workspace'
+          : 'read';
+      document.querySelector(`input[name=mode][value=${selected}]`).checked =
+        true;
+      modeInitialized = true;
+    }
+  }
   el('connection').textContent = result.connected ? '已连接' : '未连接';
   el('error').textContent = result.lastError
     ? (messages[result.lastError] ?? messages.HELPER_UNAVAILABLE)
@@ -58,7 +72,11 @@ async function run(action) {
   }
 }
 for (const input of document.querySelectorAll('input[name=mode]'))
-  input.onchange = render;
+  input.onchange = () => {
+    modeInitialized = true;
+    render();
+    run(() => chrome.storage.local.set({ popupMode: mode() }));
+  };
 el('grant').onclick = () =>
   run(async () => {
     const write = mode() === 'workspace';
@@ -83,7 +101,10 @@ el('cancel').onclick = () => {
 el('downgrade').onclick = () =>
   run(async () => {
     await refresh('downgrade');
+    document.querySelector('input[name=mode][value=read]').checked = true;
+    await chrome.storage.local.set({ popupMode: 'read' });
     el('confirm').hidden = true;
+    render();
   });
 el('revoke-confirm').onclick = () =>
   run(async () => {

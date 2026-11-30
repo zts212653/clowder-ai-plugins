@@ -92,6 +92,6 @@ export async function prepareHelper({
     artifact: { installed: true, version: VERSION, extensionDirectory: target, extensionId },
     auth: { status: 'requires_chrome_confirmation' },
     live: { status: 'dormant' },
-    nextAction: '在 Chrome 扩展页面加载 extensionDirectory，然后在 Tripo 模型页点扩展的「授权读取 Tripo Studio」。',
+    nextAction: '需要操作 Chrome 前，先问用户「可以开始了吗」，等同意并选择猫代操作或本人操作。随后在 Chrome 扩展页面加载 extensionDirectory；读取已有模型选择「只读」并「授权读取 Tripo Studio」，网页订阅任务选择「生成与导出」并「授权生成与导出」。密码和两步验证交给用户本人。',
   };
 }

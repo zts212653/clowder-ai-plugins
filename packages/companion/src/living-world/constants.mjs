@@ -30,7 +30,7 @@ export const PETBACK = Object.freeze({ 'fs-pet': 'fs-idle', 'nap-pet': 'nap', 's
 // Every pose is ~350 tall (tail, beret), so no box can hide him walking: he is behind the box's front wall only while he
 // is IN it (cat.sink pushes him down inside; the front wall covers what is below the rim). Sizes measured on the frames:
 // a pounce pose is 384 wide (the box is 430), a front sit 251 (room to come up at either end).
-export const BOX = Object.freeze({ x: 300, w: 430, rim: 150, d: 34, back: 4 });   // canon px: rim above the box's bottom; the box stands just behind his line
+export const BOX = Object.freeze({ x: 300, w: 430, rim: 150, d: 34, back: 4, flap: 44 });   // canon px: rim above the box's bottom; the box stands just behind his line; flap: the front flap folded down under the rim
 export const RIM = BOX.rim + BOX.back;
 export const SINK_HIDE = 232;
 export const PK = Object.freeze({ ears: 108, eyes: 64, full: 22 });
