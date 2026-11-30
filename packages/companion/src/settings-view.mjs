@@ -32,8 +32,10 @@ export class SettingsView {
     this.expectHostStop = expectHostStop;
     this.settleExpectedHostStop = settleExpectedHostStop;
     this.layoutChanged = layoutChanged;
-    // What render last wrote into each editable control; a control whose value differs is a draft not yet committed.
-    this.shown = new Map();
+    // What render last wrote into the tone text; a value that differs is a draft not yet committed.
+    this.shownTone = null;
+    // The size slider while a hand holds it: { moved, committed }; render never moves its thumb meanwhile.
+    this.sizeGesture = null;
     this.controller = new SettingsController({ client, changed: state => this.render(state) });
     this.bind();
   }
@@ -62,7 +64,7 @@ export class SettingsView {
       const value = event.target.value.replace(/[\r\n]+/gu, ' ').trim();
       event.target.value = value;
       if (!value) event.target.value = this.controller.state.values?.personaTone ?? '';
-      this.shown.set('settings-tone', event.target.value);
+      this.shownTone = event.target.value;
       if (value) void this.controller.requestUpdate('personaTone', value);
     };
     // Left without a commit: show the newest saved text again (a save's own readback does it after the save).
@@ -77,10 +79,19 @@ export class SettingsView {
     this.$('settings-tone').onkeydown = event => {
       if (event.key === 'Enter') event.preventDefault();
     };
-    this.$('settings-size').onchange = event => {
-      this.shown.set('settings-size', event.target.value);
+    const size = this.$('settings-size');
+    size.onchange = event => {
+      if (this.sizeGesture) this.sizeGesture.committed = event.target.value;
       void this.controller.requestUpdate('ballSize', Number(event.target.value));
     };
+    size.onpointerdown = event => {
+      this.sizeGesture = { moved: false, committed: null };
+      size.setPointerCapture(event.pointerId);   // the release reaches the slider wherever the hand lets go
+    };
+    size.oninput = () => { if (this.sizeGesture) this.sizeGesture.moved = true; };
+    size.onpointerup = () => this.endSizeGesture(true);
+    size.onpointercancel = () => this.endSizeGesture(false);
+    size.onlostpointercapture = () => this.endSizeGesture(false);
     for (const id of Object.keys(skinLabels)) {
       this.$(`settings-skin-${id}`).onclick = () => void this.controller.requestUpdate('skin', id);
     }
@@ -107,21 +118,42 @@ export class SettingsView {
   }
 
   /**
-   * Writes a saved value into an editable control unless the person is editing it: its value differs from what was
-   * last written and was not committed (typing, a slider being dragged), or, for text, it has focus. Their draft,
-   * focus and caret stay as they are, even when the same setting changed elsewhere; their own commit decides.
+   * Writes the saved tone unless the person is editing it: it has focus, or its text differs from what was last
+   * written and was not committed. Their draft, focus and caret stay as they are, even when the tone changed
+   * elsewhere; their own commit decides.
    */
-  syncControl(id, saved, { whileFocused = false } = {}) {
-    const node = this.$(id);
-    const editing = node.value !== this.shown.get(id) || (whileFocused && this.document.activeElement === node);
-    if (this.shown.has(id) && editing) return;
-    node.value = saved;
-    this.shown.set(id, node.value);
+  renderTone(values) {
+    const tone = this.$('settings-tone');
+    const editing = tone.value !== this.shownTone || this.document.activeElement === tone;
+    if (this.shownTone === null || !editing) {
+      tone.value = values.personaTone;
+      this.shownTone = tone.value;
+    }
+    this.$('settings-tone-count').textContent = `${Array.from(tone.value).length} / 200`;
   }
 
-  renderTone(values) {
-    this.syncControl('settings-tone', values.personaTone, { whileFocused: true });
-    this.$('settings-tone-count').textContent = `${Array.from(this.$('settings-tone').value).length} / 200`;
+  renderSize(values) {
+    if (!this.sizeGesture) this.$('settings-size').value = String(values.ballSize);
+  }
+
+  /**
+   * The hand lets go (released) or the gesture is cancelled. Settled one task later, so that a change event the
+   * release fires has had its turn: a moved slider whose final value is not yet saved is committed once, even when
+   * Chrome fires no change because the hand came back to where it pressed. Otherwise the newest saved size shows.
+   */
+  endSizeGesture(released) {
+    const gesture = this.sizeGesture;
+    if (!gesture || gesture.ending) return;
+    gesture.ending = true;
+    setTimeout(() => {
+      if (this.sizeGesture !== gesture) return;
+      const value = this.$('settings-size').value;
+      const values = this.controller.state.values;
+      const commit = released && gesture.moved && gesture.committed !== value && Number(value) !== values?.ballSize;
+      if (commit) void this.controller.requestUpdate('ballSize', Number(value));   // its saving render keeps the thumb
+      this.sizeGesture = null;
+      if (!commit && values) this.renderSize(values);
+    }, 0);
   }
 
   setToggle(id, checked) {
@@ -163,7 +195,7 @@ export class SettingsView {
     this.setToggle('settings-proactive', values.proactivePolicy === 'quiet-badge');
     this.setToggle('settings-app-assist', values.appAssistEnabled);
     this.setToggle('settings-documents', values.householdReadsAllowed);
-    this.syncControl('settings-size', String(values.ballSize));
+    this.renderSize(values);
     this.renderTone(values);
     for (const id of Object.keys(skinLabels)) {
       this.$(`settings-skin-${id}`).dataset.selected = String(values.skin === id);

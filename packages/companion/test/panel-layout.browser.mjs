@@ -1283,6 +1283,140 @@ test('settings-invalidated: a read that fails once is read again after its backo
   }
 });
 
+/** Opens 外观 and returns where a size value sits on the slider (Chromium's thumb is 16 px; values span the rest). */
+async function openSizeSlider(page) {
+  await page.click('#pet');
+  await page.click('#menu-settings');
+  await page.click('#settings-look-open');
+  await page.waitForFunction(() => !document.getElementById('settings-page-look').hidden);
+  const rect = await page.evaluate(() => {
+    const box = document.getElementById('settings-size').getBoundingClientRect();
+    return { left: box.left, width: box.width, y: box.top + box.height / 2 };
+  });
+  return value => [rect.left + 8 + (value - 43) / 149 * (rect.width - 16), rect.y];
+}
+const sliderValue = page => page.evaluate(() => document.getElementById('settings-size').value);
+const catSize = page => page.evaluate(() => document.getElementById('anchor').dataset.ballSize);
+const sizeWrites = page => page.evaluate(() => window.__requests
+  .filter(command => command.kind === 'settings.update' && command.field === 'ballSize').map(command => command.value));
+/** Another entry (the Cat Café settings page) saves a size; the page only hears that its settings changed. */
+async function savedElsewhere(page, ballSize) {
+  await page.evaluate(async value => {
+    const index = window.__requests.length;
+    await window.clowderCompanion.request({ kind: 'settings.update', field: 'ballSize', value });
+    window.__requests.splice(index, 1);   // the Host's own write, not the page's
+    window.__previewEmit({ kind: 'settings-invalidated' });
+  }, ballSize);
+  await page.waitForFunction(value => document.getElementById('anchor').dataset.ballSize === String(value), ballSize);
+}
+const hostSize = page => page.evaluate(async () => {
+  const index = window.__requests.length;
+  const reply = await window.clowderCompanion.request({ kind: 'settings.read' });
+  window.__requests.splice(index, 1);
+  return reply.values.ballSize;
+});
+
+test('size slider: dragged away and back to where it was pressed, held through a save elsewhere, then released', async () => {
+  const page = await openPreview();
+  try {
+    const at = await openSizeSlider(page);
+    await page.mouse.move(...at(72));
+    await page.mouse.down();
+    assert.equal(await sliderValue(page), '72');
+    await page.mouse.move(...at(96), { steps: 5 });
+    assert.equal(await sliderValue(page), '96');
+    await page.mouse.move(...at(72), { steps: 5 });
+    assert.equal(await sliderValue(page), '72');
+    await savedElsewhere(page, 96);
+    await page.waitForTimeout(150);
+    assert.equal(await sliderValue(page), '72', 'the thumb stays in the hand');
+    assert.equal(await catSize(page), '96', 'the cat takes the size saved elsewhere');
+    await page.mouse.up();
+    await page.waitForFunction(() => document.getElementById('anchor').dataset.ballSize === '72');
+    await page.waitForTimeout(200);
+    assert.deepEqual(await sizeWrites(page), [72], 'the hand\'s final choice is committed exactly once, with no change event');
+    assert.equal(await hostSize(page), 72);
+    assert.equal(await sliderValue(page), '72');
+  } finally {
+    await page.close();
+  }
+});
+
+test('size slider: dragged to a new size and held through a save elsewhere, the release commits the hand once', async () => {
+  const page = await openPreview();
+  try {
+    const at = await openSizeSlider(page);
+    await page.mouse.move(...at(72));
+    await page.mouse.down();
+    await page.mouse.move(...at(120), { steps: 5 });
+    assert.equal(await sliderValue(page), '120');
+    await savedElsewhere(page, 96);
+    await page.waitForTimeout(150);
+    assert.equal(await sliderValue(page), '120');
+    assert.equal(await catSize(page), '96');
+    await page.mouse.up();
+    await page.waitForFunction(() => document.getElementById('anchor').dataset.ballSize === '120');
+    await page.waitForTimeout(200);
+    assert.deepEqual(await sizeWrites(page), [120], 'change and release together commit once');
+    assert.equal(await hostSize(page), 120);
+  } finally {
+    await page.close();
+  }
+});
+
+test('size slider: pressed and released without moving, or cancelled, writes nothing and shows the newest saved size', async () => {
+  const page = await openPreview();
+  try {
+    const at = await openSizeSlider(page);
+    await page.mouse.move(...at(72));
+    await page.mouse.down();
+    await savedElsewhere(page, 96);
+    await page.waitForTimeout(150);
+    assert.equal(await sliderValue(page), '72', 'held: the thumb does not jump');
+    await page.mouse.up();
+    await page.waitForFunction(() => document.getElementById('settings-size').value === '96');
+    await page.waitForTimeout(200);
+    assert.deepEqual(await sizeWrites(page), [], 'nothing moved, nothing written');
+    assert.equal(await hostSize(page), 96);
+
+    await page.mouse.move(...at(96));
+    await page.mouse.down();
+    await page.mouse.move(...at(150), { steps: 5 });
+    assert.equal(await sliderValue(page), '150');
+    await savedElsewhere(page, 110);
+    await page.evaluate(() => document.getElementById('settings-size')
+      .dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 1 })));
+    await page.waitForFunction(() => document.getElementById('settings-size').value === '110');
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    assert.deepEqual(await sizeWrites(page), [], 'a cancelled gesture writes nothing');
+    assert.equal(await sliderValue(page), '110');
+    assert.equal(await hostSize(page), 110);
+  } finally {
+    await page.close();
+  }
+});
+
+test('size slider: arrow keys still commit each step', async () => {
+  const page = await openPreview();
+  try {
+    await openSizeSlider(page);
+    await page.focus('#settings-size');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => document.getElementById('anchor').dataset.ballSize === '73');
+    // As before this change, the save disables the controls, which takes focus from the slider.
+    await page.waitForFunction(() => !document.getElementById('settings-size').disabled);
+    await page.focus('#settings-size');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => document.getElementById('anchor').dataset.ballSize === '74');
+    await page.waitForTimeout(150);
+    assert.deepEqual(await sizeWrites(page), [73, 74]);
+    assert.equal(await sliderValue(page), '74');
+  } finally {
+    await page.close();
+  }
+});
+
 test('decisions loaded after opening expand the panel until every bounded row is visible', async () => {
   const page = await openPreview();
   try {

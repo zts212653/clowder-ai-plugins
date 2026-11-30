@@ -822,19 +822,46 @@ test('settings-invalidated keeps a persona tone being typed and still applies ev
   assert.ok(f.calls.some(call => Array.isArray(call) && call[0] === 'settings-update'
     && call[1] === 'personaTone' && call[2] === '想保留这段还没写完的话'), 'their own commit decides');
 
-  // A size slider being dragged (moved, not yet released) keeps its thumb; the cat still takes the newest saved size.
+  // A size slider in the hand keeps its thumb; the cat still takes the newest saved size.
   f.nodes.get('settings-look-open').onclick();
   const size = f.nodes.get('settings-size');
-  size.value = '150';
-  f.settingsRead(async () => ({ kind: 'settings', status: 'available', values: {
-    dutyCatProfileId: 'fable-5', skin: 'xianxian-codex', ballSize: 120, behaviorEnabled: true, appAssistEnabled: false,
+  size.setPointerCapture = () => {};
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0)).then(flush);
+  const sizeWrites = () => f.calls.filter(call => Array.isArray(call) && call[0] === 'settings-update' && call[1] === 'ballSize');
+  const hostSize = ballSize => f.settingsRead(async () => ({ kind: 'settings', status: 'available', values: {
+    dutyCatProfileId: 'fable-5', skin: 'xianxian-codex', ballSize, behaviorEnabled: true, appAssistEnabled: false,
     proactivePolicy: 'quiet-badge', personaTone: '想保留这段还没写完的话', householdReadsAllowed: true,
   }, companions: [{ catProfileId: 'fable-5', displayName: '宪宪', available: true }], selectedCompanionStatus: 'available' }));
+  hostSize(120); f.receive({ kind: 'settings-invalidated' }); await flush();
+  assert.equal(size.value, '120');
+
+  size.onpointerdown({ pointerId: 1 });
+  size.value = '150'; size.oninput();
+  hostSize(96); f.receive({ kind: 'settings-invalidated' }); await flush();
+  assert.equal(size.value, '150', 'the thumb stays in the hand');
+  assert.equal(f.nodes.get('anchor').dataset.ballSize, '96', 'the cat takes the newest saved size');
+  size.onpointerup(); await tick();
+  assert.deepEqual(sizeWrites().map(call => call[2]), [150], 'released with no change event: committed once');
+
+  size.onpointerdown({ pointerId: 1 });
+  size.value = '60'; size.oninput(); size.onchange({ target: size });
+  size.onpointerup(); size.onlostpointercapture(); await tick();
+  assert.deepEqual(sizeWrites().map(call => call[2]), [150, 60], 'a change event and the release commit it once');
+
+  hostSize(96);
+  size.onpointerdown({ pointerId: 1 });
   f.receive({ kind: 'settings-invalidated' }); await flush();
-  assert.equal(size.value, '150');
-  assert.equal(f.nodes.get('anchor').dataset.ballSize, '120');
-  size.onchange({ target: size }); await flush();
-  assert.ok(f.calls.some(call => Array.isArray(call) && call[0] === 'settings-update' && call[1] === 'ballSize' && call[2] === 150));
+  size.onpointerup(); await tick();
+  assert.equal(sizeWrites().length, 2, 'pressed and released without moving: nothing is written');
+  assert.equal(size.value, '96', 'the slider shows the newest saved size');
+
+  hostSize(110);
+  size.onpointerdown({ pointerId: 1 });
+  size.value = '170'; size.oninput();
+  f.receive({ kind: 'settings-invalidated' }); await flush();
+  size.onpointercancel(); await tick();
+  assert.equal(sizeWrites().length, 2, 'a cancelled gesture writes nothing');
+  assert.equal(size.value, '110');
 });
 
 test('the card renders bounded partial work truth and opens only its opaque entry', async () => {
