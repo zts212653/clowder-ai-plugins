@@ -111,7 +111,11 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
     canvas.setPointerCapture?.(event.pointerId);
     engine.pointerDown(...at(event));
   });
-  const release = event => { if (event.button === 0 || event.type === 'pointercancel') engine.pointerUp(); };
+  // a quick click on him is a call: the Host opens the ordinary menu, as a context click does
+  const release = event => {
+    if (event.button !== 0 && event.type !== 'pointercancel') return;
+    if (engine.pointerUp() === 'click' && event.type !== 'pointercancel') void host.openMenu();
+  };
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', release);
   canvas.addEventListener('contextmenu', event => {

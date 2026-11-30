@@ -7,8 +7,14 @@ export function installInput(e) {
   const { WD, K, cat, ball, ptr, view: v } = e;
   const { BR, HAT, REACH } = K;
 
+  // A quick click on him is a call, as on the ball: it opens the menu (chat, call, ...). Holding him is petting him
+  // (Landy 11-28 #003451: 「点它也呼唤不出任何的跟它沟通」). The press still starts the rua at once, so petting feels
+  // the same; a release this soon and this still ends it as a call instead.
+  const CLICK_MS = 250, CLICK_SLOP = 8;   // ms; window px the hand may wander and still be a click
+  const press = { at: -1e9, x: 0, y: 0, moved: 0, took: null };
   function pointerMove(x, y) {
     ptr.x = x; ptr.y = y; ptr.at = e.now(); ptr.hist.push([x, y, ptr.at]); if (ptr.hist.length > 8) ptr.hist.shift();
+    if (ptr.down) press.moved = Math.max(press.moved, Math.hypot(x - press.x, y - press.y));
     if (cat.lure && (/^fs-to-crouch/.test(cat.clip) || cat.clip === 'crouch-wait') && e.fastSweep()) {
       const lw = e.worldPtr();
       if (lw && lw[1] < 260) {
@@ -26,6 +32,11 @@ export function installInput(e) {
   function pickUp() { ball.held = true; ball.pin = false; ball.ceil = false; ball.sqTo = 0; ball.fresh = false; return 'ball'; }
   /** A primary press. Returns what it took ('found' | 'hat' | 'pet' | 'ball'), or null for a press on nothing of his. */
   function pointerDown(x, y) {
+    Object.assign(press, { at: e.now(), x, y, moved: 0 });
+    press.took = take(x, y);
+    return press.took;
+  }
+  function take(x, y) {
     ptr.x = x; ptr.y = y; ptr.at = e.now(); ptr.hist = [[x, y, ptr.at]]; ptr.down = true; cat.soloN = 0;
     if (cat.hide && cat.hide.phase !== 'go') {
       if (e.findAt(x, y)) { ptr.down = false; return 'found'; }
@@ -59,9 +70,12 @@ export function installInput(e) {
     ptr.down = false; return null;   // the desktop's own click: nothing of his was under it
   }
   // ---- input: hold = carrying the paper ball, release = throw
+  /** Returns 'click' when the press was a call on him (the body asks the Host for the menu); otherwise nothing. */
   function pointerUp() {
-    if (cat.rub) { cat.rub = false; ptr.down = false; return; }
-    if (cat.pet) { cat.pet = false; ptr.down = false; e.heartsGo(); return; }
+    const call = (press.took === 'pet' || press.took === 'hat') && e.now() - press.at < CLICK_MS && press.moved < CLICK_SLOP;
+    press.took = null;
+    if (cat.rub) { cat.rub = false; ptr.down = false; return call ? 'click' : undefined; }
+    if (cat.pet) { cat.pet = false; ptr.down = false; if (call) return 'click'; e.heartsGo(); return; }
     ptr.down = false;
     if (!ball.held) return;
     ball.held = false;
