@@ -16,6 +16,7 @@ import { parse } from 'yaml';
 import {
   assertCatalogBuiltinDependencyLayout,
   assertPublisherShrinkwrap,
+  canOmitCatalogPublisherShrinkwrap,
 } from './catalog-package-shrinkwrap.mjs';
 import { assertStaticPackageDependencies } from './catalog-static-package.mjs';
 import { assertPackedRuntimeEntrypoints } from './catalog-runtime-entrypoints.mjs';
@@ -49,6 +50,7 @@ assert.deepEqual(
     'official.github-operations',
     'official.memory',
     'official.quick-phrases',
+    'official.storage-governance',
     'official.wechat-visible-reader',
     'official.weixin-mp',
   ],
@@ -354,9 +356,11 @@ async function verifyCatalogEntry(catalogEntry) {
     // Catalog builtin runtimes are materialized by the Host from their publisher
     // lock even when an offline consumer can use the bundled node_modules.
     const bundled = Array.isArray(bundledDependencies) && bundledDependencies.length > 0;
-    if ((!bundled && (!staticSurfaces || runtimeDependencies)) || (builtin && runtimeDependencies)) {
+    const hasShrinkwrap = artifact.files.some(file => file.path === 'npm-shrinkwrap.json');
+    const dependencyFreeBuiltin = !hasShrinkwrap && canOmitCatalogPublisherShrinkwrap(manifest, packageJson);
+    if ((!bundled && (!staticSurfaces || runtimeDependencies) && !dependencyFreeBuiltin) || (builtin && runtimeDependencies)) {
       assert.ok(
-        artifact.files.some((file) => file.path === 'npm-shrinkwrap.json'),
+        hasShrinkwrap,
         'packed artifact is missing npm-shrinkwrap.json',
       );
       assert.doesNotMatch(JSON.stringify(packageJson), /"workspace:/u);
@@ -364,7 +368,7 @@ async function verifyCatalogEntry(catalogEntry) {
         await readFile(join(unpackedDirectory, 'package', 'npm-shrinkwrap.json'), 'utf8'),
       );
       assertPublisherShrinkwrap(packageJson, shrinkwrap, { builtin });
-    } else if (!bundled) {
+    } else if (!bundled && staticSurfaces) {
       const packageJson = JSON.parse(await readFile(join(unpackedDirectory, 'package', 'package.json'), 'utf8'));
       assertStaticPackageDependencies(packageJson, contributions);
       assert.equal(manifestValidation.manifest.runtime.transport, 'builtin');
@@ -372,6 +376,8 @@ async function verifyCatalogEntry(catalogEntry) {
         const bytes = await readFile(join(unpackedDirectory, 'package', entry.surface.entrypoint));
         assert.equal(entry.surface.integrity, 'sha256-' + createHash('sha256').update(bytes).digest('base64'));
       }
+    } else if (dependencyFreeBuiltin) {
+      assert.doesNotMatch(JSON.stringify(packageJson), /"workspace:/u);
     }
 
     if (typeof catalogEntry.icon !== 'string') {

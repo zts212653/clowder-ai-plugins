@@ -266,6 +266,9 @@ jobs:
           pnpm --filter @clowder-ai/plugin-memory-contract build
           pnpm --filter @clowder-ai/memory-plugin run build:release
 
+      - name: Verify Storage Governance package
+        run: pnpm --filter @clowder-ai/storage-governance typecheck && pnpm --filter @clowder-ai/storage-governance test
+
       - name: Build connector packages
         run: |
           set -euo pipefail
@@ -337,6 +340,12 @@ jobs:
         with:
           package-directory: packages/feedback
           npm-token: ''
+
+      - name: Publish Storage Governance prerelease
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/storage-governance
+          npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish Collective prerelease
         uses: ./.github/actions/publish-prerelease
