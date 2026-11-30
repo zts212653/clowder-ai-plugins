@@ -31,7 +31,7 @@
       detailReading: '正在读取任务详情…',
       detailError: '任务详情暂时读不到。',
       detailBackground: '背景 / 痛点',
-      detailSolution: '方案',
+      noProgress: '这条任务尚无进展记录。',
       detailProgress: '当前进展',
       detailBlocker: '困难 / 阻塞',
       detailNextStep: '下一步',
@@ -45,7 +45,7 @@
       useList: '返回列表',
       showHistory: '查看更早的任务',
       hideHistory: '只看最近 7 天',
-      kindWork: '任务',
+      kindWork: '普通任务',
       wideBoard: '看板',
       wideList: '列表',
       searchPlaceholder: '搜索任务、负责人或对话',
@@ -68,14 +68,14 @@
       laneDoing: '进行中',
       laneBlocked: '阻塞',
       laneDone: '已结束',
-      laneEmpty: '暂无任务',
-      count: '{0} 颗毛线球',
-      filteredCount: '{0} / {1} 颗毛线球',
-      blockedCount: '{0} 颗被阻塞',
+      laneEmpty: '暂无事项',
+      count: '{0} 项',
+      filteredCount: '{0} / {1} 项',
+      blockedCount: '{0} 项阻塞',
       longest: '最久 {0} 天未更新',
       expand: '展开',
       collapse: '收起',
-      doneSummary: '最近结束的 {0} 颗',
+      doneSummary: '最近结束的 {0} 项',
       more: '显示更多（{0}）',
       listMore: '显示更多（{0}）',
       untitledTask: '未命名任务',
@@ -84,6 +84,7 @@
       unclassified: '未分类',
       unavailableThread: '原对话不可用',
       outcomeCompleted: '已完成',
+      trackingEnded: '跟踪已结束',
       outcomeCancelled: '已取消',
       outcomeAbandoned: '已放弃',
       kindPr: 'PR 跟踪',
@@ -98,18 +99,18 @@
       daysAgo: '{0} 天前',
       daysStale: '{0} 天没动',
       timeUnknown: '时间未知',
-      emptyTitle: '还没有毛线球。',
-      emptyBody: '毛线球长在对话里。在对话里建一颗，再回来刷新。',
-      emptyScopeTitle: '这条对话还没有毛线球。',
-      emptyScopeBody: '切到全部对话看看，或在这条对话里建一颗。',
+      emptyTitle: '还没有事项。',
+      emptyBody: '在对话中创建任务后，可以在这里刷新查看。',
+      emptyScopeTitle: '这条对话还没有事项。',
+      emptyScopeBody: '可以切到全部对话，或先在这条对话中创建任务。',
       viewAll: '看全部对话',
-      emptyFilteredTitle: '没有符合筛选的毛线球。',
+      emptyFilteredTitle: '没有符合筛选的事项。',
       emptyFilteredBody: '换个条件，或清除筛选。',
       clearFilters: '清除筛选',
       errorTitle: '任务暂时不可读。',
       stale: '刷新失败，以下是上次读到的，可能不是现在。',
       retry: '重试',
-      announce: '{0} 颗任务，{1} 颗被阻塞。',
+      announce: '{0} 项，{1} 项阻塞。',
     },
     en: {
       title: 'Task board',
@@ -117,7 +118,7 @@
       detailReading: 'Reading task details…',
       detailError: 'Task details are unavailable.',
       detailBackground: 'Background / problem',
-      detailSolution: 'Approach',
+      noProgress: 'This task has no progress record yet.',
       detailProgress: 'Current progress',
       detailBlocker: 'Difficulties / blockers',
       detailNextStep: 'Next step',
@@ -131,7 +132,7 @@
       useList: 'Back to list',
       showHistory: 'Show older tasks',
       hideHistory: 'Last 7 days only',
-      kindWork: 'Task',
+      kindWork: 'Work',
       wideBoard: 'Board',
       wideList: 'List',
       searchPlaceholder: 'Search tasks, owners or conversations',
@@ -154,9 +155,9 @@
       laneDoing: 'In progress',
       laneBlocked: 'Blocked',
       laneDone: 'Ended',
-      laneEmpty: 'No tasks',
-      count: '{0} tasks',
-      filteredCount: '{0} / {1} tasks',
+      laneEmpty: 'No items',
+      count: 'Items ({0})',
+      filteredCount: 'Items ({0} of {1})',
       blockedCount: '{0} blocked',
       longest: 'Oldest update {0}d ago',
       expand: 'Show',
@@ -170,6 +171,7 @@
       unclassified: 'Unclassified',
       unavailableThread: 'Original conversation unavailable',
       outcomeCompleted: 'Done',
+      trackingEnded: 'Tracking ended',
       outcomeCancelled: 'Cancelled',
       outcomeAbandoned: 'Abandoned',
       kindPr: 'PR tracking',
@@ -184,9 +186,9 @@
       daysAgo: '{0} d ago',
       daysStale: 'No movement for {0}d',
       timeUnknown: 'Time unknown',
-      emptyTitle: 'No tasks yet.',
+      emptyTitle: 'No items yet.',
       emptyBody: 'Tasks live in conversations. Create one in a conversation, then refresh.',
-      emptyScopeTitle: 'This conversation has no tasks yet.',
+      emptyScopeTitle: 'This conversation has no items yet.',
       emptyScopeBody: 'Switch to all conversations, or create one here.',
       viewAll: 'View all conversations',
       emptyFilteredTitle: 'No tasks match these filters.',
@@ -195,19 +197,13 @@
       errorTitle: 'Tasks are temporarily unavailable.',
       stale: 'Refresh failed. This is the last read and may be out of date.',
       retry: 'Retry',
-      announce: '{0} tasks, {1} blocked.',
+      announce: 'Total {0}, blocked {1}.',
     },
   };
 
   function t(key, ...args) {
     const value = (COPY[language] && COPY[language][key]) || COPY.zh[key] || key;
     return String(value).replace(/\{(\d+)\}/g, (_, index) => (args[Number(index)] == null ? '' : String(args[Number(index)])));
-  }
-  function countText(n) {
-    return language === 'en' ? `${n} ${n === 1 ? 'task' : 'tasks'}` : `${n} 颗毛线球`;
-  }
-  function filteredCountText(n, total) {
-    return language === 'en' ? `${n} / ${total} tasks` : `${n} / ${total} 颗毛线球`;
   }
   function joinParts(parts) {
     return parts.filter(Boolean).join(language === 'en' ? ', ' : '，');
@@ -243,7 +239,7 @@
     project: '',
     owner: '',
     feature: '',
-    kind: '',
+    kind: 'work',
     status: '',
     doneOpen: false,
     showHistory: false,
@@ -262,6 +258,8 @@
   for (const key of [...STATUSES, 'list']) {
     if (Number.isFinite(saved?.scrollPositions?.[key])) scrollPositions[key] = saved.scrollPositions[key];
   }
+  // Older views stored an empty string for their mixed default.
+  if (!['work', 'pr_tracking', 'issue_tracking', 'all'].includes(state.kind)) state.kind = 'work';
 
   function remember() {
     const { search, scope, project, owner, feature, kind, status, doneOpen, showHistory, forceBoard, preferList } = state;
@@ -368,6 +366,7 @@
     if (item.status !== 'done') return '';
     if (item.endState === 'cancelled') return t('outcomeCancelled');
     if (item.endState === 'abandoned') return t('outcomeAbandoned');
+    if (item.kind === 'pr_tracking' || item.kind === 'issue_tracking') return t('trackingEnded');
     return t('outcomeCompleted');
   }
   function ownerColor(id) {
@@ -442,7 +441,7 @@
       if (state.project && (item.projectPath || '__default') !== state.project) return false;
       if (state.owner && ownerKey(item) !== state.owner) return false;
       if (state.feature && item.featureId !== state.feature) return false;
-      if (state.kind && item.kind !== state.kind) return false;
+      if (state.kind !== 'all' && (item.kind || 'work') !== state.kind) return false;
       if (!query) return true;
       return [
         item.title,
@@ -455,7 +454,7 @@
     });
   }
   function hasQueryFilters() {
-    return !!(state.search.trim() || state.project || state.owner || state.feature || state.kind);
+    return !!(state.search.trim() || state.project || state.owner || state.feature || state.kind !== 'work');
   }
   function hasAnyFilter() {
     return hasQueryFilters() || !!state.scope;
@@ -467,6 +466,7 @@
 
   // ---------- view ----------
   function mount() {
+    state.filterFingerprint = '';
     root.innerHTML = `
       <div class="tb-app">
         <h1 class="tb-title">${esc(t('title'))}</h1>
@@ -517,13 +517,17 @@
     const owners = unique(items.map((item) => [ownerKey(item), ownerLabel(item)]));
     const features = unique(items.filter((item) => item.featureId).map((item) => [item.featureId, item.featureId]));
     const kindLabels = { work: 'kindWork', pr_tracking: 'kindPr', issue_tracking: 'kindIssue' };
-    const kinds = unique(items.map((item) => [item.kind, t(kindLabels[item.kind])]));
+    const scoped = getScoped();
+    const kinds = Object.entries(kindLabels).map(([kind, label]) => {
+      const count = scoped.filter(item => (item.kind || 'work') === kind).length;
+      return [kind, language === 'en' ? `${t(label)} (${count})` : `${t(label)}（${count}）`];
+    });
     const opts = {
       scope: state.currentThreadId ? [['', t('allScope')], ['thread', t('currentThread')]] : [],
       project: projects.length > 1 ? [['', t('allProject')], ...projects] : [],
       owner: owners.length > 1 ? [['', t('allOwner')], ...owners] : [],
       feature: features.length > 1 ? [['', t('allFeature')], ...features] : [],
-      kind: kinds.length > 1 ? [['', t('allKind')], ...kinds] : [],
+      kind: [...kinds, ['all', t('allKind')]],
     };
     for (const [key, options] of Object.entries(opts)) {
       if (state[key] && !options.some(([value]) => value === state[key])) state[key] = '';
@@ -586,7 +590,7 @@
       } else if (state.load === 'error') {
         el.innerHTML = '';
       } else {
-        el.innerHTML = `<span><strong>${esc(countText(0))}</strong></span>`;
+        el.innerHTML = `<span><strong>${esc(t('count', 0))}</strong></span>`;
       }
       return;
     }
@@ -594,8 +598,8 @@
     const base = getBase();
     const blocked = base.filter((item) => item.status === 'blocked');
     const longest = oldestBlockedDays(blocked);
-    const filtered = hasAnyFilter() && base.length !== scoped.length;
-    const count = filtered ? filteredCountText(base.length, scoped.length) : countText(base.length);
+    const total = state.kind === 'all' ? scoped.length : scoped.filter(item => (item.kind || 'work') === state.kind).length;
+    const count = base.length === total ? t('count', total) : t('filteredCount', base.length, total);
     const parts = [`<span><strong>${esc(count)}</strong></span>`];
     if (blocked.length) {
       parts.push(
@@ -828,18 +832,16 @@
     if (!selected) return button;
 
     const data = detail.data;
-    const sections = [
-      ['detailBackground', data?.background],
-      ['detailSolution', data?.solution],
-      ['detailProgress', data?.progress],
-      ['detailBlocker', data?.blocker],
-      ['detailNextStep', data?.nextStep],
-    ];
+    const progressFields = [
+      ['detailProgress', data?.progress], ['detailBlocker', data?.blocker], ['detailNextStep', data?.nextStep],
+    ].filter(([, value]) => value);
+    const sections = [['detailBackground', data?.background], ...progressFields];
     const content = detail.loading
       ? `<p role="status">${esc(t('detailReading'))}</p>`
       : detail.failed
         ? `<p role="status">${esc(t('detailError'))}</p><button type="button" class="tb-btn" data-detail-retry="${esc(item.id)}">${esc(t('retry'))}</button>`
         : `<dl>${sections.map(([key, value]) => `<dt>${esc(t(key))}</dt><dd data-field="${key}">${esc(value || t('detailMissing'))}</dd>`).join('')}</dl>
+           ${progressFields.length || data.progressSourceRef ? '' : `<p>${esc(t('noProgress'))}</p>`}
            ${data.progressSourceRef ? `<p class="tb-detail-source">${esc(t('detailEvidence'))} · ${esc(data.progressSourceRef)}</p>` : ''}
            ${data.sourcePath ? `<a class="tb-btn tb-detail-link" href="${esc(data.sourcePath)}" data-task-source>${esc(t('detailOrigin'))}</a>` : `<p class="tb-detail-source">${esc(t('unavailableThread'))}</p>`}`;
     return `${button}<section class="tb-detail" id="${detailId}" aria-label="${esc(t('detailTitle'))}" aria-busy="${detail.loading}">${content}</section>`;
@@ -908,7 +910,7 @@
     state.project = '';
     state.owner = '';
     state.feature = '';
-    state.kind = '';
+    state.kind = 'work';
     state.status = '';
     remember();
     resetLimits();
