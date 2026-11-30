@@ -255,7 +255,8 @@ export class ProfileMemoryLifecycleStore {
   finishHardForgetCleanup(ownerUserId: string, memoryId: string, requestId: string): void {
     const target = this.resolveTarget(ownerUserId, memoryId);
     if (target) {
-      const aliases = memoryId === 'capsule' ? [this.deps.repository.legacyCapsulePath(ownerUserId)] : [];
+      const legacy = memoryId === 'capsule' ? this.deps.repository.legacyCapsulePath(ownerUserId) : null;
+      const aliases = legacy && legacy !== target.path ? [legacy] : [];
       removeMatchingProfileTombstone(target.path, requestId, aliases);
     }
   }
@@ -263,7 +264,7 @@ export class ProfileMemoryLifecycleStore {
   private resolveTarget(ownerUserId: string, memoryId: string) {
     if (memoryId === 'capsule') {
       return {
-        path: this.deps.repository.capsulePath(ownerUserId),
+        path: this.deps.repository.capsuleWritePath(ownerUserId),
         profileDir: this.deps.repository.profileDir(ownerUserId),
         targetPath: PROFILE_CAPSULE_RELATIVE_PATH,
       };

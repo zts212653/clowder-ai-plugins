@@ -3,6 +3,17 @@
   "releases": [
     {
       "pluginId": "official.memory",
+      "version": "0.1.0-candidate.35",
+      "integrity": "sha512-mt8K93w0AXD/sH5R11A0WJjYMz0gC9+eHnpoyiDmAy6VgHmhrinbeGtpJjOvwKSHG2Ijai8VEHCV66HIFgcJNQ==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-08T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "The owner can continue reviewing and updating the original Capsule filename through a compatible Host.",
+      "condition": "Confirm the exact archive on the native matrix and paired Host #2056 in Windows Owner Manager, then match registry integrity before catalog activation."
+    },
+    {
+      "pluginId": "official.memory",
       "version": "0.1.0-candidate.34",
       "integrity": "sha512-PQ7ZdRbugK6D4jW53lftnxI152Hrj6wWxG/lcKoJFETIAsmB2V/p9h33Mrdj2cfkhfa/5ZzOYOP/+m+KdQSuHg==",
       "disposition": "defer",

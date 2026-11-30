@@ -75,6 +75,12 @@ export class FileProfileRepository {
     return resolve(this.profileDir(userId), LEGACY_PROFILE_CAPSULE_RELATIVE_PATH);
   }
 
+  capsuleWritePath(userId: string): string {
+    const canonical = this.capsulePath(userId);
+    const legacy = this.legacyCapsulePath(userId);
+    return !existsSync(canonical) && existsSync(legacy) ? legacy : canonical;
+  }
+
   resolveCapsuleTarget(userId: string, targetPath: string): string {
     if (targetPath !== PROFILE_CAPSULE_RELATIVE_PATH) throw new Error('Invalid capsule target');
     return this.capsulePath(userId);

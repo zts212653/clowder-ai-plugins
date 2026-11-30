@@ -43,7 +43,7 @@ export async function dispatchProfileApproval(
     if (input.step === 'content') {
       const target = relationshipKey !== undefined
         ? repository.primerPathForRelationship(userId, relationshipKey)
-        : capsule ? repository.capsulePath(userId) : repository.corpusPath(userId);
+        : capsule ? repository.capsuleWritePath(userId) : repository.corpusPath(userId);
       const current = capsule
         ? (repository.readCapsule(userId)?.content ?? '')
         : existsSync(target) ? readFileSync(target, 'utf8') : '';

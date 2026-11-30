@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/memory-plugin",
-  "version": "0.1.0-candidate.34",
+  "version": "0.1.0-candidate.35",
   "publishConfig": { "access": "public", "tag": "next" },
   "description": "Official Clowder AI memory plugin: thread KV, evidence retrieval and memory business ownership.",
   "license": "MIT",

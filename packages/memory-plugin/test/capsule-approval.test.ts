@@ -7,27 +7,31 @@ import test from 'node:test';
 import {createMemoryPluginModule} from '../dist/plugin-entrypoint.js';
 import {fakeKv, host, manifest, seedEvidenceDatabase} from './host-fixture.js';
 
-test('approved Capsules retain the exact target and source across first writes and retries', async () => {
+for (const existingName of ['capsule.md', 'operator-capsule.md']) {
+test(`approved Capsules retain ${existingName} and its source across writes and retries`, async () => {
   const root = await mkdtemp(join(tmpdir(), 'approved-capsule-'));
   const db = join(root, 'evidence.sqlite');
   seedEvidenceDatabase(db);
   const profile = join(root, 'profiles', 'fixture-owner');
   await mkdir(profile, {recursive: true});
+  const beforeContent = existingName === 'operator-capsule.md' ? 'older capsule' : '';
+  if (beforeContent) await writeFile(join(profile, existingName), beforeContent);
   const active = await createMemoryPluginModule().create(manifest).start(host(fakeKv().port, db, root));
   const actions = active.actions as Record<string, (request: unknown) => Promise<unknown>>;
   const dispatch = (step: string, changes = {}) => actions['memory.dispatch']!({
     operation: 'profile.approveCapsule', input: {
       step, proposalId: 'proposal-qa', sourceCatId: 'kit', sourceThreadId: 'thread-1', rationale: 'reviewed',
       signalProvenance: {kind: 'cat-declared', sourceThreadId: 'thread-1', sourceMessageId: 'message-1'},
-      expectedRevision: 'sha256:' + createHash('sha256').update('').digest('hex'),
-      beforeContent: '', afterContent: 'approved capsule', recovering: false, ...changes,
+      expectedRevision: 'sha256:' + createHash('sha256').update(beforeContent).digest('hex'),
+      beforeContent, afterContent: 'approved capsule', recovering: false, ...changes,
     },
   });
   try {
     const descriptor = await actions['memory.describe']!({}) as {operations:string[]};
     assert.ok(descriptor.operations.includes('profile.approveCapsule'));
     assert.deepEqual(await dispatch('content'), {outcome:'written'});
-    assert.equal(await readFile(join(profile,'capsule.md'),'utf8'),'approved capsule');
+    assert.equal(await readFile(join(profile,existingName),'utf8'),'approved capsule');
+    assert.deepEqual((await readdir(profile)).filter(name => name.endsWith('.md')), [existingName]);
     assert.deepEqual(await dispatch('content'), {outcome:'stale_revision'});
     assert.deepEqual(await dispatch('content',{recovering:true}), {outcome:'written'});
     assert.deepEqual(await dispatch('provenance'), {outcome:'written'});
@@ -35,7 +39,7 @@ test('approved Capsules retain the exact target and source across first writes a
     const sourcePath = join(profile,'provenance','proposal-qa-kit-capsule.md');
     const provenance = await readFile(sourcePath,'utf8');
     assert.match(provenance, /- signalSourceMessage: message-1/);
-    assert.match(provenance, /## Before \(pinned at propose\)\n\n\n\n## After\n\napproved capsule\n$/);
+    assert.ok(provenance.endsWith(`## Before (pinned at propose)\n\n${beforeContent}\n\n## After\n\napproved capsule\n`));
     assert.deepEqual(await readdir(join(profile,'provenance')), ['proposal-qa-kit-capsule.md']);
     await writeFile(sourcePath, provenance.slice(0, 23));
     assert.deepEqual(await dispatch('provenance'), {outcome:'source_conflict'});
@@ -48,6 +52,7 @@ test('approved Capsules retain the exact target and source across first writes a
     await active.stop?.({reason:'test'});
   }
 });
+}
 
 for (const [layer, operation, relativePath, scopedInput] of [
   ['corpus', 'profile.approveCorpus', 'corpus/shared-facts.md', {}],
