@@ -66,3 +66,46 @@ export const memoryProjectIndexResponses = {
   'index.project.settle': z.null(),
   'index.project.snooze': z.string(),
 } satisfies Record<MemoryProjectIndexRequest['operation'], z.ZodType>;
+
+// Only the persisted row fields cross the index write boundary. Search results
+// can carry other properties, which never become SQLite arguments.
+const text = z.string();
+const document = z.object({
+  anchor: text.min(1),
+  kind: text.min(1),
+  status: text.min(1),
+  title: text,
+  summary: text.optional(),
+  keywords: text.array().optional(),
+  sourcePath: text.optional(),
+  sourceHash: text.optional(),
+  supersededBy: text.optional(),
+  materializedFrom: text.optional(),
+  updatedAt: text,
+  packId: text.optional(),
+  provenance: z.object({ tier: text, source: text }).strict().optional(),
+  generalizable: z.boolean().optional(),
+  authority: text.min(1),
+  activation: text.optional(),
+  verifiedAt: text.optional(),
+  sourceIds: text.array().optional(),
+  summaryOfAnchor: text.optional(),
+  compressionRationale: text.optional(),
+  contradicts: text.array().optional(),
+  invalidAt: text.optional(),
+  reviewCycleDays: z.number().finite().optional(),
+  worldId: text.optional(),
+  sceneId: text.optional(),
+  drillDown: z.object({ tool: text, params: z.record(text), hint: text }).strict().optional(),
+});
+export type MemoryIndexDocument = z.infer<typeof document>;
+
+export const INDEX_DOCUMENTS_COMMIT = 'index.documents.commit' as const;
+export const memoryIndexDocumentsCommit = z.object({
+  operation: z.literal(INDEX_DOCUMENTS_COMMIT),
+  input: z.object({
+    documents: z.array(z.object({ item: document, passages: text.array().optional() }).strict()).min(1).max(16),
+  }).strict(),
+}).strict();
+export type MemoryIndexDocumentsCommit = z.infer<typeof memoryIndexDocumentsCommit>;
+export const memoryIndexDocumentsCommitResult = z.object({ committed: text.array() }).strict();

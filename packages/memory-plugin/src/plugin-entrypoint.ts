@@ -8,7 +8,7 @@ import {
 } from '@clowder-ai/plugin-memory-contract';
 import { entityOutputSchemas } from '@clowder-ai/plugin-memory-contract/entity';
 import { eventOutputSchemas } from '@clowder-ai/plugin-memory-contract/event';
-import { memoryProjectIndexResponses } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { INDEX_DOCUMENTS_COMMIT, memoryProjectIndexResponses } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { matterOutputSchemas } from '@clowder-ai/plugin-memory-contract/matter';
 import { CAPSULE_APPROVAL_OPERATION, profileOutputSchemas } from '@clowder-ai/plugin-memory-contract/profile';
 import { tasteBrowseOutputSchemas } from '@clowder-ai/plugin-memory-contract/taste';
@@ -24,6 +24,7 @@ import { openMemoryStorage } from './open-memory-storage.js';
 import { dispatchMemory } from './operations/dispatch.js';
 import { createEntityDispatch } from './operations/entity.js';
 import { dispatchEvent } from './operations/event.js';
+import { dispatchIndexDocuments } from './operations/index-documents.js';
 import { dispatchIndexStatus } from './operations/index-status.js';
 import { ThreadKvOperations } from './operations/kv.js';
 import { createMatterDispatch } from './operations/matter.js';
@@ -57,6 +58,7 @@ function memoryDescriptor(tasteReady: boolean): MemoryDescriptor {
       ...MEMORY_REQUIRED_OPERATIONS,
       ...MEMORY_SEARCH_OPERATIONS,
       'index.status',
+      INDEX_DOCUMENTS_COMMIT,
       'recall.stats',
       'recall.timeline',
       'recall.event',
@@ -134,6 +136,7 @@ async function activate(ports: MemoryHostPorts) {
       [MEMORY_DISPATCH_METHOD]: (input: unknown) => {
         const operation = (input as { operation?: unknown } | null)?.operation;
         if (typeof operation === 'string') {
+          if (operation === INDEX_DOCUMENTS_COMMIT) return dispatchIndexDocuments(storage, memorySource, input);
           if (operation === 'index.status') return dispatchIndexStatus(storage.db, input);
           if (operation === 'recall.stats') return dispatchRecallStats(storage.db, input);
           if (operation === 'recall.timeline') return dispatchRecallTimeline(storage.db, memorySource, input);
