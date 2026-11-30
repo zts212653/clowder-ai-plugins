@@ -1,4 +1,4 @@
-import type { MemoryIndexDocument } from './maintenance.js';
+import type { MemoryIndexDocument, MemoryThreadIndexWrite } from './maintenance.js';
 
 // Node and better-sqlite3 handles both expose this synchronous write surface.
 export interface IndexWriteDatabase {
@@ -159,4 +159,41 @@ export function replaceDocumentPassages(
   });
 
   tx(sources);
+}
+
+export function writeThreadPassages(
+  db: IndexWriteDatabase,
+  { kind, threadId, passages }: Extract<MemoryThreadIndexWrite['input'], { kind: 'messages' | 'transcript' }>,
+  retirePassage: (key: string) => void,
+): number {
+  const anchor = 'thread-' + threadId;
+  const previous = db.prepare('SELECT content FROM evidence_passages WHERE doc_anchor=? AND passage_id=?');
+  const suppressed = new Set(
+    (db.prepare('SELECT passage_id FROM message_recall_index_suppressions WHERE doc_anchor=?').all(anchor) as Array<{ passage_id: string }>).map(({ passage_id }) => passage_id),
+  );
+  const write = db.prepare(kind === 'transcript'
+    ? 'INSERT OR IGNORE INTO evidence_passages (doc_anchor,passage_id,content,speaker,position,created_at) VALUES (?,?,?,?,?,?)'
+    : 'INSERT INTO evidence_passages (doc_anchor,passage_id,content,speaker,position,created_at) VALUES (?,?,?,?,?,?) ' +
+      'ON CONFLICT(doc_anchor,passage_id) DO UPDATE SET content=excluded.content,speaker=excluded.speaker,' +
+      'position=excluded.position,created_at=excluded.created_at WHERE evidence_passages.content IS NOT excluded.content ' +
+      'OR evidence_passages.speaker IS NOT excluded.speaker OR evidence_passages.position IS NOT excluded.position ' +
+      'OR evidence_passages.created_at IS NOT excluded.created_at');
+  let written = 0;
+  for (const passage of passages) {
+    if (suppressed.has(passage.id)) continue;
+    const old = previous.all(anchor, passage.id)[0] as { content: string } | undefined;
+    const result = write.run(anchor, passage.id, passage.content, passage.speaker, passage.position, passage.createdAt) as { changes: number };
+    written += result.changes;
+    if (result.changes && old?.content !== passage.content) retirePassage(JSON.stringify([anchor, passage.id]));
+  }
+  return written;
+}
+
+export function writeThreadSummaryDelta(db: IndexWriteDatabase, threadId: string, tokens: number, signals: number): void {
+  db.prepare(
+    "INSERT INTO summary_state (thread_id,pending_message_count,pending_token_count,pending_signal_flags,summary_type) " +
+      "VALUES (?,1,?,?,'concat') ON CONFLICT(thread_id) DO UPDATE SET " +
+      'pending_message_count=pending_message_count+1,pending_token_count=pending_token_count+excluded.pending_token_count,' +
+      'pending_signal_flags=pending_signal_flags|excluded.pending_signal_flags,pending_input_revision=pending_input_revision+1',
+  ).run(threadId, tokens, signals);
 }

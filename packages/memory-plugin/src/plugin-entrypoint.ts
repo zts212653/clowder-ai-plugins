@@ -8,7 +8,7 @@ import {
 } from '@clowder-ai/plugin-memory-contract';
 import { entityOutputSchemas } from '@clowder-ai/plugin-memory-contract/entity';
 import { eventOutputSchemas } from '@clowder-ai/plugin-memory-contract/event';
-import { INDEX_DOCUMENTS_COMMIT, INDEX_DOCUMENTS_MAINTAIN, INDEX_PROJECT_DOCUMENTS, memoryProjectDocuments, memoryProjectIndexResponses } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { INDEX_DOCUMENTS_COMMIT, INDEX_DOCUMENTS_MAINTAIN, INDEX_PROJECT_DOCUMENTS, INDEX_THREADS_WRITE, memoryProjectDocuments, memoryProjectIndexResponses } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { matterOutputSchemas } from '@clowder-ai/plugin-memory-contract/matter';
 import {
   CAPSULE_APPROVAL_OPERATION,
@@ -31,6 +31,7 @@ import { createEntityDispatch } from './operations/entity.js';
 import { dispatchEvent } from './operations/event.js';
 import { ProjectDocumentIndex } from './indexer/ProjectDocumentIndex.js';
 import { dispatchIndexDocuments, dispatchIndexMaintenance } from './operations/index-documents.js';
+import { dispatchThreadIndexWrite } from './operations/index-threads.js';
 import { dispatchIndexStatus } from './operations/index-status.js';
 import { ThreadKvOperations } from './operations/kv.js';
 import { createMatterDispatch } from './operations/matter.js';
@@ -67,7 +68,7 @@ function memoryDescriptor(tasteReady: boolean, projectReady: boolean): MemoryDes
       'index.status',
       INDEX_DOCUMENTS_COMMIT,
       INDEX_DOCUMENTS_MAINTAIN,
-      ...(projectReady ? [INDEX_PROJECT_DOCUMENTS] : []),
+      ...(projectReady ? [INDEX_PROJECT_DOCUMENTS, INDEX_THREADS_WRITE] : []),
       'recall.stats',
       'recall.timeline',
       'recall.event',
@@ -168,6 +169,9 @@ async function activate(ports: MemoryHostPorts) {
         if (typeof operation === 'string') {
           if (operation === INDEX_DOCUMENTS_COMMIT) return dispatchIndexDocuments(storage, memorySource, input);
           if (operation === INDEX_DOCUMENTS_MAINTAIN) return dispatchIndexMaintenance(storage, memorySource, input);
+          if (operation === INDEX_THREADS_WRITE && memoryData.projectIndex) {
+            return dispatchThreadIndexWrite(storage, memorySource, memoryData.projectIndex.ownerUserId, input);
+          }
           if (operation === 'index.status') return dispatchIndexStatus(storage.db, input);
           if (operation === 'recall.stats') return dispatchRecallStats(storage.db, input);
           if (operation === 'recall.timeline') return dispatchRecallTimeline(storage.db, memorySource, input);

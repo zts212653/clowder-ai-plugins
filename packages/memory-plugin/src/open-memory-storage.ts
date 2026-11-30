@@ -1,6 +1,10 @@
 import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  installGenerationVectorTriggers,
+  vectorGenerationTables,
+} from '@clowder-ai/plugin-memory-contract/vector-source-invalidation';
 import Database from 'better-sqlite3';
 import { EventMemoryStore } from './events/EventMemoryStore.js';
 import type { MemoryHostPorts } from './host-port.js';
@@ -44,6 +48,22 @@ export async function openMemoryStorage({ memoryDatabase, memoryData, memoryEmbe
 
   // The activation owns one evidence write queue. All evidence-backed services
   // take this same connection instead of opening their own copy of the queue.
+  // The Host can provision a vector generation after activation. Register
+  // physical retirement on this connection before it writes those sources.
+  let preparedSchema: unknown;
+  const hasSourceFacts = db.prepare("SELECT 1 FROM sqlite_master WHERE name='vector_g0_document_INSERT'");
+  const prepareVectorWriter = () => {
+    const schema = db.pragma('schema_version', { simple: true });
+    if (schema === preparedSchema) return;
+    if (hasSourceFacts.get() && loadMemoryVectorExtension(db)) {
+      for (const generation of ['g0', 'g1'] as const) {
+        const tables = vectorGenerationTables(generation);
+        installGenerationVectorTriggers(db, tables, 'documents');
+        installGenerationVectorTriggers(db, tables, 'passages');
+      }
+    }
+    preparedSchema = schema;
+  };
   let pending = Promise.resolve();
   let shutdown: Promise<void> | undefined;
   return {
@@ -51,7 +71,10 @@ export async function openMemoryStorage({ memoryDatabase, memoryData, memoryEmbe
     events,
     runWrite<T>(work: () => T | Promise<T>): Promise<T> {
       if (shutdown) return Promise.reject(new Error('memory_storage_closed'));
-      const result = pending.then(work);
+      const result = pending.then(() => {
+        prepareVectorWriter();
+        return work();
+      });
       pending = result.then(() => undefined, () => undefined);
       return result;
     },

@@ -152,3 +152,42 @@ export const memoryProjectDocumentsResult = z.object({
   docsSkipped: z.number().int().nonnegative(),
   durationMs: z.number().nonnegative(),
 }).nullable();
+
+export const INDEX_THREADS_WRITE = 'index.threads.write' as const;
+const threadPassage = z.object({
+  id: text.min(1),
+  content: text,
+  speaker: text,
+  position: z.number().int().nonnegative(),
+  createdAt: text,
+}).strict();
+export const memoryThreadIndexWrite = z.object({
+  operation: z.literal(INDEX_THREADS_WRITE),
+  input: z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('document'),
+      threadId: text.min(1),
+      item: document,
+      expectedSourceHash: text.nullable(),
+      suppressed: text.array(),
+    }).strict(),
+    z.object({
+      kind: z.literal('messages'),
+      threadId: text.min(1),
+      passages: threadPassage.extend({ id: text.startsWith('msg-') }).array().max(16),
+    }).strict(),
+    z.object({
+      kind: z.literal('transcript'),
+      threadId: text.min(1),
+      passages: threadPassage.extend({ id: text.startsWith('transcript-') }).array().max(16),
+    }).strict(),
+    z.object({ kind: z.literal('checkpoint'), threadId: text.min(1), files: sourceFiles }).strict(),
+    z.object({ kind: z.literal('mentions'), threadId: text.min(1) }).strict(),
+    z.object({ kind: z.literal('remove'), threadId: text.min(1) }).strict(),
+    z.object({ kind: z.literal('aliases') }).strict(),
+    z.object({ kind: z.literal('delta'), threadId: text.min(1), tokens: z.number().int().nonnegative(),
+      signals: z.number().int().nonnegative() }).strict(),
+  ]),
+}).strict();
+export type MemoryThreadIndexWrite = z.infer<typeof memoryThreadIndexWrite>;
+export const memoryThreadIndexWriteResult = z.number().int().nonnegative();

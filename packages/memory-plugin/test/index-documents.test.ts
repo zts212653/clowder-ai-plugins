@@ -55,3 +55,49 @@ test('document batches belong to the admitted Memory activation and preserve his
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('thread projection commits serialize revision checks on the activation writer', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'memory-thread-writer-'));
+  const path = join(root, 'evidence.sqlite');
+  seedEvidenceDatabase(path);
+  const nativeBinding = fileURLToPath(
+    new URL(`../dist/native/${process.platform}-${process.arch}-abi${process.versions.modules}.node`, import.meta.url),
+  );
+  const reader = new Database(path, { nativeBinding });
+  reader.exec(`
+    CREATE TABLE thread_curation_state(thread_id TEXT, summary_revision TEXT, directory_line TEXT);
+    CREATE TABLE message_recall_index_suppressions(doc_anchor TEXT, passage_id TEXT);
+    CREATE TABLE entity_mention_pending_docs(doc_anchor TEXT);
+  `);
+  const ports = host(fakeKv().port, path, root);
+  const projectPorts = {
+    ...ports,
+    memoryData: { dataDir: root, eventDbPath: ':memory:', projectIndex: { ownerUserId: 'fixture-owner', docsRoot: root } },
+  };
+  const active = await createMemoryPluginModule().create(manifest).start(projectPorts);
+  const changes = () => reader.prepare('SELECT total_changes()').pluck().get();
+  const dispatch = (input: unknown) => active.actions['memory.dispatch']({ operation: 'index.threads.write', input });
+  const item = {
+    anchor: 'thread-thread1', kind: 'thread', status: 'active', title: 'Historical thread', authority: 'observed',
+    sourcePath: 'threads/thread1', sourceHash: 'first', updatedAt: '2026-11-30T00:00:00.000Z',
+  };
+  try {
+    const before = changes();
+    const document = (sourceHash: string, expectedSourceHash: string | null) =>
+      dispatch({ kind: 'document', threadId: 'thread1', item: { ...item, sourceHash }, expectedSourceHash, suppressed: [] });
+    assert.deepEqual(await Promise.all([document('first', null), document('competing', null)]), [1, 0]);
+    const row = (id: string) => ({ id, content: 'indexed history', speaker: 'user', position: 0, createdAt: item.updatedAt });
+    reader.prepare('INSERT INTO message_recall_index_suppressions VALUES (?,?)').run(item.anchor, 'msg-recalled');
+    const afterSuppression = changes();
+    assert.ok(Number(afterSuppression) > Number(before));
+    assert.equal(await document('stale-suppression', 'first'), 0);
+    assert.equal(await dispatch({ kind: 'messages', threadId: 'thread1', passages: [row('msg-keep'), row('msg-recalled')] }), 1);
+    assert.deepEqual(reader.prepare('SELECT passage_id FROM evidence_passages WHERE doc_anchor=?').pluck().all(item.anchor), ['msg-keep']);
+    assert.equal(reader.prepare('SELECT source_hash FROM evidence_docs WHERE anchor=?').pluck().get(item.anchor), 'first');
+    assert.equal(changes(), afterSuppression);
+  } finally {
+    await active.stop({ reason: 'test' });
+    reader.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
