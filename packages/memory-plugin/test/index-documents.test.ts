@@ -121,6 +121,11 @@ test('native vector publication rechecks the source revision in the activated wr
   reader.exec(`
     CREATE TABLE document_vector_sources(anchor TEXT PRIMARY KEY,source_hash TEXT,revision_hash TEXT);
     CREATE TABLE passage_vector_sources(passage_key TEXT PRIMARY KEY,revision_hash TEXT);
+    CREATE TABLE document_vector_sources_g1(anchor TEXT PRIMARY KEY,source_hash TEXT,revision_hash TEXT);
+    CREATE TABLE passage_vector_sources_g1(passage_key TEXT PRIMARY KEY,revision_hash TEXT);
+    CREATE TABLE vector_generations(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,state TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS message_recall_index_suppressions(doc_anchor TEXT,passage_id TEXT);
+
   `);
   const ports = {
     ...host(fakeKv().port, path, root),
@@ -144,6 +149,21 @@ test('native vector publication rechecks the source revision in the activated wr
     assert.deepEqual(await Promise.all([dispatch(before),dispatch(after)]),[[false],[true]]);
     assert.equal(reader.prepare('SELECT revision_hash FROM document_vector_sources WHERE anchor=?').pluck().get(VECTOR_ONLY_ANCHOR),after.revisionHash);
     assert.equal(reader.prepare('SELECT total_changes()').pluck().get(),changes);
+    const maintain = (input: unknown) => active.actions['memory.dispatch']({operation:'index.vectors.maintain',input});
+    const shadow = {...FIXTURE_MODEL,generationId:'g1',representationFingerprint:'f'.repeat(64)};
+    assert.equal(await maintain({kind:'initialize-shadow',model:shadow}),true);
+    const {text:_text,...stamp}=after;
+    assert.deepEqual(await active.actions['memory.dispatch']({
+      operation:'index.vectors.commit',input:{model:shadow,vectors:[{...stamp,vector:[1,0,0,0]}]},
+    }),[true]);
+    const finish = {kind:'finish-shadow',generationId:'g1',fingerprint:shadow.representationFingerprint,sourceCutHash:'synthetic-cut'};
+    assert.equal(await maintain({...finish,epoch:'stale'}),false);
+    assert.equal(await maintain({...finish,epoch:'0'}),true);
+    assert.equal(await maintain({kind:'repack',generationId:'g1'}),true);
+    assert.equal(reader.prepare("SELECT state FROM vector_generations WHERE id='g1'").pluck().get(),'ready');
+    assert.equal(reader.prepare("SELECT value FROM embedding_meta_g1 WHERE key='last_verified_source_cut_hash'").pluck().get(),'synthetic-cut');
+    assert.equal(reader.prepare('SELECT total_changes()').pluck().get(),changes);
+
   } finally {
     await active.stop({ reason:'test' });
     reader.close();

@@ -1,4 +1,13 @@
-import { memoryIndexVectorsCommit, memoryIndexVectorsFinish, memoryIndexVectorsPrepare } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { memoryIndexVectorsCommit, memoryIndexVectorsFinish, memoryIndexVectorsMaintain, memoryIndexVectorsPrepare } from '@clowder-ai/plugin-memory-contract/maintenance';
+import {
+  deleteStillOrphanedVectors,
+  generationInvalidationState,
+  initializeShadowVectorGeneration,
+  prepareVectorGeneration,
+  reconcileGenerationInvalidations,
+  writeVectorModelMetadata,
+} from '@clowder-ai/plugin-memory-contract/vector-generation-maintenance';
+import { repackPassageVectors } from '@clowder-ai/plugin-memory-contract/repack-vectors';
 import { commitVectorSource, prepareDocumentVectorProjection, upsertVectorProjection } from '@clowder-ai/plugin-memory-contract/vector-source';
 import { vectorGenerationTables } from '@clowder-ai/plugin-memory-contract/vector-source-invalidation';
 import type { MemoryHostPorts } from '../host-port.js';
@@ -14,6 +23,48 @@ export async function dispatchIndexVectorsCommit(
   const { userId, viewer } = await source.caller();
   if (viewer.type !== 'user' || userId !== owner) throw new Error('vector_index_owner_required');
   const { db } = storage;
+  if (request === 'index.vectors.maintain') {
+    const { input } = memoryIndexVectorsMaintain.parse(value);
+    return storage.runWrite(async () => {
+      await source.assertCurrent();
+      if (!loadMemoryVectorExtension(db)) throw new Error('native_vector_writer_unavailable');
+      if (input.kind === 'initialize-shadow') {
+        initializeShadowVectorGeneration(db,input.model);
+        return true;
+      }
+      if (input.kind === 'initialize-active') {
+        return db.transaction(() => {
+          const tables = prepareVectorGeneration(db,input.model,{
+            create: (input.model.generationId ?? 'g0') === 'g0', reconcile:false,
+          });
+          writeVectorModelMetadata(db,tables,input.model);
+          return true;
+        })();
+      }
+      const tables = vectorGenerationTables(input.generationId);
+      switch (input.kind) {
+        case 'repack':
+          repackPassageVectors(db,tables);
+          return true;
+        case 'reconcile':
+          reconcileGenerationInvalidations(db,tables);
+          return true;
+        case 'prune':
+          deleteStillOrphanedVectors(db,tables,input);
+          return true;
+        case 'finish-shadow':
+          return db.transaction(() => {
+            const state = generationInvalidationState(db,tables);
+            if (state.quarantined || state.epoch!==input.epoch) return false;
+            if (!db.prepare("UPDATE vector_generations SET state='ready' WHERE id=? AND fingerprint=?")
+              .run(input.generationId,input.fingerprint).changes) return false;
+            db.prepare("INSERT OR REPLACE INTO " + tables.metadata + "(key,value) VALUES('last_verified_source_cut_hash',?)")
+              .run(input.sourceCutHash);
+            return true;
+          })();
+      }
+    });
+  }
   if (request === 'index.vectors.finish') {
     const { input: { fingerprint, epoch } } = memoryIndexVectorsFinish.parse(value);
     return storage.runWrite(async () => {

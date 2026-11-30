@@ -3,7 +3,7 @@ import type { IndexWriteDatabase } from './index-writes.js';
 import type { VectorWriteModel } from './maintenance.js';
 import { PASSAGE_PARENT_POLICY_FIELDS, vectorGenerationTables, type VectorGenerationTables } from './vector-source-invalidation.js';
 
-interface VectorSourceDatabase extends IndexWriteDatabase {
+export interface VectorSourceDatabase extends IndexWriteDatabase {
   prepare(sql: string): ReturnType<IndexWriteDatabase['prepare']> & { get(...parameters: unknown[]): unknown };
 }
 

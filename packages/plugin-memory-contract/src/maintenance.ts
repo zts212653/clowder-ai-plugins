@@ -232,3 +232,29 @@ export const memoryIndexVectorsFinish = z.object({
   input: z.object({ fingerprint: text.min(1), epoch: text.min(1) }).strict(),
 }).strict();
 export type MemoryIndexVectorsFinish = z.infer<typeof memoryIndexVectorsFinish>;
+
+export const INDEX_VECTORS_MAINTAIN = 'index.vectors.maintain' as const;
+const generationId = z.enum(['g0','g1']);
+export const memoryIndexVectorsMaintain = z.object({
+  operation: z.literal(INDEX_VECTORS_MAINTAIN),
+  input: z.discriminatedUnion('kind', [
+    z.object({kind:z.literal('initialize-shadow'), model:vectorWriteModel}).strict(),
+    z.object({kind:z.literal('initialize-active'), model:vectorWriteModel}).strict(),
+    z.object({kind:z.literal('repack'), generationId}).strict(),
+    z.object({kind:z.literal('reconcile'), generationId}).strict(),
+    z.object({
+      kind:z.literal('prune'),
+      generationId,
+      orphanDocuments:text.array().max(8),
+      orphanPassages:text.array().max(8),
+    }).strict(),
+    z.object({
+      kind:z.literal('finish-shadow'),
+      generationId,
+      fingerprint:text.min(1),
+      epoch:text.min(1),
+      sourceCutHash:text.min(1),
+    }).strict(),
+  ]),
+}).strict();
+export type MemoryIndexVectorsMaintain = z.infer<typeof memoryIndexVectorsMaintain>;

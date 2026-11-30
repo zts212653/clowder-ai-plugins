@@ -379,3 +379,5 @@ function expectOnlyFields(input: Record<string, unknown>, allowed: readonly stri
     if (!permitted.has(field)) throw new TypeError(`unexpected field: ${field}`);
   }
 }
+
+export { buildProgressiveFtsQueries } from './retrieval-fts.js';
