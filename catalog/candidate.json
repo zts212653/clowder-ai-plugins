@@ -584,8 +584,8 @@
             "packageName": "@clowder-ai/agent-dsh",
             "version": "0.1.0-alpha.4",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-dsh/-/agent-dsh-0.1.0-alpha.4.tgz",
-            "integrity": "sha512-6b17qy30ZLJDGA7zPhZdm6C+zf7GE0LMV3vwq2GHeKZBHp3X7M/qIGGGxG6qbeK8QYmzUeCXVDMZVUQ8gc/rew==",
-            "shasum": "a799344f3eda85cd039d91f74c9d1fa1399ada01",
+            "integrity": "sha512-+Lr0Ims0+r4qLWmoNlrYx1/OFXKypj7NqTexOqgXfdX8TJfQSj9vXWNOWZK/UR0v/n8mJ91/kwRlibgjb/k4cg==",
+            "shasum": "659b9a1daad059e7e48b1decf22e7b31441dfdfa",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/agent-dsh"

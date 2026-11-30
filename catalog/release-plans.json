@@ -452,7 +452,7 @@
     {
       "pluginId": "official.agent-dsh",
       "version": "0.1.0-alpha.4",
-      "integrity": "sha512-6b17qy30ZLJDGA7zPhZdm6C+zf7GE0LMV3vwq2GHeKZBHp3X7M/qIGGGxG6qbeK8QYmzUeCXVDMZVUQ8gc/rew==",
+      "integrity": "sha512-+Lr0Ims0+r4qLWmoNlrYx1/OFXKypj7NqTexOqgXfdX8TJfQSj9vXWNOWZK/UR0v/n8mJ91/kwRlibgjb/k4cg==",
       "disposition": "defer",
       "owner": "whutzefengxie-ops",
       "reviewBy": "2026-12-07T08:00:00Z",
