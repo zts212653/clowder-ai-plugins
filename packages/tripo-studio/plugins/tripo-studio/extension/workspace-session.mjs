@@ -23,6 +23,15 @@ export function workspaceSession(chromeApi, foreground, downloads) {
   let settings;
   let preview;
   let leaseId;
+  const stateOf = (observed) => ({
+    pageUrl: observed.pageUrl,
+    privacy: observed.privacy,
+    model: observed.model,
+    generationLabel: observed.generationLabel,
+    quantity: observed.quantity,
+    uploaded,
+    settings,
+  });
   const page = async (grant, command) => {
     await readyWorkspace(chromeApi, grant);
     const result = await chromeApi.scripting.executeScript({
@@ -64,8 +73,22 @@ export function workspaceSession(chromeApi, foreground, downloads) {
         nextAction: '再次读取工作页状态；此操作不上传或生成。',
       };
     }
-    if (request.kind === 'inspect')
-      result = { ...(await page(grant, request)), uploaded, settings };
+    if (request.kind === 'inspect') {
+      const observed = await page(grant, request);
+      const currentPreview =
+        preview &&
+        observed.loggedIn &&
+        observed.canSubmit &&
+        (await fingerprint(stateOf(observed))) === preview.digest;
+      result = {
+        ...observed,
+        uploaded,
+        settings,
+        preparedPreview: currentPreview
+          ? { jobId: preview.jobId, digest: preview.digest }
+          : null,
+      };
+    }
     if (request.kind === 'configure') {
       transfer = undefined;
       uploaded = {};
@@ -129,15 +152,7 @@ export function workspaceSession(chromeApi, foreground, downloads) {
         !Number.isInteger(observed.creditCost)
       )
         throw new Error('GENERATION_PREVIEW_NOT_READY');
-      const state = {
-        pageUrl: observed.pageUrl,
-        privacy: observed.privacy,
-        model: observed.model,
-        generationLabel: observed.generationLabel,
-        quantity: observed.quantity,
-        uploaded,
-        settings,
-      };
+      const state = stateOf(observed);
       preview = {
         jobId: request.jobId,
         sourceRef: request.sourceRef,
@@ -154,15 +169,7 @@ export function workspaceSession(chromeApi, foreground, downloads) {
       )
         throw new Error('PREVIEW_CHANGED');
       const observed = await page(grant, { kind: 'inspect' });
-      const state = {
-        pageUrl: observed.pageUrl,
-        privacy: observed.privacy,
-        model: observed.model,
-        generationLabel: observed.generationLabel,
-        quantity: observed.quantity,
-        uploaded,
-        settings,
-      };
+      const state = stateOf(observed);
       if (
         (await fingerprint(state)) !== preview.digest ||
         !observed.loggedIn ||

@@ -30,6 +30,8 @@ Choose **Generation and export** in the extension and explicitly authorize it. I
 
 The grant persists in extension local storage across closing the popup, closing the work tab, and browser restarts. A later request recreates an inactive work tab when necessary, invalidating its previous upload/preview while retaining submission attempts. A browser-session lease prevents an old tab ID from identifying a user tab after restart. Explicit downgrade/revocation or loss of Chrome site/download permissions stops generation operations. Website login remains a separate live state.
 
+Before recording a submit attempt, the browser must still hold the same valid preview for that job. A closed tab, restarted worker/browser or changed form requires preparation again while the job stays `prepared`, using the same task key. Attempts are still persisted before clicking; an uncertain post-click receipt remains `submission_unknown` and cannot be bypassed by preparing again.
+
 Before using the owner's desktop to install/reload the extension or click native Chrome authorization, ask whether you may start and wait for their explicit choice: computer use by the agent or the owner's own actions. Passwords and two-factor authentication remain with the owner.
 
 The generation form adapter still needs validation against the live supplier site. An unrecognized form returns bounded visible-control diagnostics; preparation preserves its specific failure reason and stops before any generation click.
