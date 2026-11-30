@@ -1,8 +1,10 @@
-import {
-  isWorkspaceUrl,
-  validateWorkspaceRequest,
-} from '../runtime/workspace-contract.mjs';
+import { validateWorkspaceRequest } from '../runtime/workspace-contract.mjs';
 import { workspacePage } from './workspace-page.mjs';
+import {
+  assertWorkspace,
+  openWorkspace,
+  readyWorkspace,
+} from './workspace-authority.mjs';
 
 const hex = (bytes) =>
   [...new Uint8Array(bytes)]
@@ -20,16 +22,18 @@ export function workspaceSession(chromeApi, foreground, downloads) {
   let uploaded = {};
   let settings;
   let preview;
-  const load = async () => {
-    const { workspaceGrant } =
-      await chromeApi.storage.local.get('workspaceGrant');
-    if (!workspaceGrant) throw new Error('GENERATION_NOT_AUTHORIZED');
-    const tab = await chromeApi.tabs.get(workspaceGrant.tabId);
-    if (!isWorkspaceUrl(tab.url))
-      throw new Error('AUTHORIZED_WORKSPACE_CHANGED');
-    return workspaceGrant;
-  };
+  let leaseId;
+  const stateOf = (observed) => ({
+    pageUrl: observed.pageUrl,
+    privacy: observed.privacy,
+    model: observed.model,
+    generationLabel: observed.generationLabel,
+    quantity: observed.quantity,
+    uploaded,
+    settings,
+  });
   const page = async (grant, command) => {
+    await readyWorkspace(chromeApi, grant);
     const result = await chromeApi.scripting.executeScript({
       target: { tabId: grant.tabId },
       world: 'ISOLATED',
@@ -38,13 +42,21 @@ export function workspaceSession(chromeApi, foreground, downloads) {
     });
     if (result.length !== 1 || !result[0].result)
       throw new Error('WORKSPACE_RESPONSE_MISSING');
-    if (JSON.stringify(await load()) !== JSON.stringify(grant))
-      throw new Error('AUTHORIZATION_REVOKED');
+    await assertWorkspace(chromeApi, grant);
+    if (result[0].result.workspaceError)
+      throw new Error(result[0].result.workspaceError);
     return result[0].result;
   };
   return async (request) => {
     validateWorkspaceRequest(request);
-    const grant = await load();
+    const grant = await openWorkspace(chromeApi);
+    if (grant.leaseId !== leaseId) {
+      transfer = undefined;
+      uploaded = {};
+      settings = undefined;
+      preview = undefined;
+      leaseId = grant.leaseId;
+    }
     const before = await foreground(chromeApi);
     let result;
     if (request.kind === 'navigate') {
@@ -61,8 +73,22 @@ export function workspaceSession(chromeApi, foreground, downloads) {
         nextAction: '再次读取工作页状态；此操作不上传或生成。',
       };
     }
-    if (request.kind === 'inspect')
-      result = { ...(await page(grant, request)), uploaded, settings };
+    if (request.kind === 'inspect') {
+      const observed = await page(grant, request);
+      const currentPreview =
+        preview &&
+        observed.loggedIn &&
+        observed.canSubmit &&
+        (await fingerprint(stateOf(observed))) === preview.digest;
+      result = {
+        ...observed,
+        uploaded,
+        settings,
+        preparedPreview: currentPreview
+          ? { jobId: preview.jobId, digest: preview.digest }
+          : null,
+      };
+    }
     if (request.kind === 'configure') {
       transfer = undefined;
       uploaded = {};
@@ -126,15 +152,7 @@ export function workspaceSession(chromeApi, foreground, downloads) {
         !Number.isInteger(observed.creditCost)
       )
         throw new Error('GENERATION_PREVIEW_NOT_READY');
-      const state = {
-        pageUrl: observed.pageUrl,
-        privacy: observed.privacy,
-        model: observed.model,
-        generationLabel: observed.generationLabel,
-        quantity: observed.quantity,
-        uploaded,
-        settings,
-      };
+      const state = stateOf(observed);
       preview = {
         jobId: request.jobId,
         sourceRef: request.sourceRef,
@@ -151,15 +169,7 @@ export function workspaceSession(chromeApi, foreground, downloads) {
       )
         throw new Error('PREVIEW_CHANGED');
       const observed = await page(grant, { kind: 'inspect' });
-      const state = {
-        pageUrl: observed.pageUrl,
-        privacy: observed.privacy,
-        model: observed.model,
-        generationLabel: observed.generationLabel,
-        quantity: observed.quantity,
-        uploaded,
-        settings,
-      };
+      const state = stateOf(observed);
       if (
         (await fingerprint(state)) !== preview.digest ||
         !observed.loggedIn ||
