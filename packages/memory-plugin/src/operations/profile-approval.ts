@@ -1,47 +1,59 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
-  capsuleApprovalSchema,
-  type CapsuleApprovalResult,
+  CAPSULE_APPROVAL_OPERATION,
+  type ProfileApprovalResult,
+  profileApprovalSchema,
 } from '@clowder-ai/plugin-memory-contract/profile';
 import type { openMemoryStorage } from '../open-memory-storage.js';
 import type { FileProfileRepository } from '../profile/FileProfileRepository.js';
 import { atomicWriteUtf8 } from '../profile/atomic-profile-write.js';
-import { renderUserCapsuleSection } from '../profile/profile-contract.js';
+import {
+  PROFILE_CAPSULE_RELATIVE_PATH,
+  PROFILE_CORPUS_RELATIVE_PATH,
+  renderUserCapsuleSection,
+} from '../profile/profile-contract.js';
 import { profileRevisionOf } from '../profile/profile-revision.js';
 
-export async function dispatchCapsuleApproval(
+export async function dispatchProfileApproval(
   repository: FileProfileRepository,
   storage: Pick<Awaited<ReturnType<typeof openMemoryStorage>>, 'runWrite'>,
   source: { caller(): Promise<{ userId: string; viewer: { type: 'cat' | 'user' } }>; assertCurrent(): Promise<void> },
   value: unknown,
-): Promise<CapsuleApprovalResult> {
-  const { input } = capsuleApprovalSchema.parse(value);
+): Promise<ProfileApprovalResult> {
+  const { input, operation } = profileApprovalSchema.parse(value);
   const { userId, viewer } = await source.caller();
   if (viewer.type !== 'user') throw new Error('profile_owner_scope_required');
   if (profileRevisionOf(input.beforeContent) !== input.expectedRevision) return { outcome: 'stale_revision' };
-  try {
-    if (!renderUserCapsuleSection(input.afterContent)) return { outcome: 'invalid_content' };
-  } catch {
-    return { outcome: 'invalid_content' };
+  const capsule = operation === CAPSULE_APPROVAL_OPERATION;
+  if (capsule) {
+    try {
+      if (!renderUserCapsuleSection(input.afterContent)) return { outcome: 'invalid_content' };
+    } catch {
+      return { outcome: 'invalid_content' };
+    }
   }
   return storage.runWrite(async () => {
     await source.assertCurrent();
     if (input.step === 'content') {
-      const current = repository.readCapsule(userId)?.content ?? '';
+      const target = capsule ? repository.capsulePath(userId) : repository.corpusPath(userId);
+      const current = capsule
+        ? (repository.readCapsule(userId)?.content ?? '')
+        : existsSync(target) ? readFileSync(target, 'utf8') : '';
       if (profileRevisionOf(current) !== input.expectedRevision) {
         return { outcome: input.recovering && current === input.afterContent ? 'written' : 'stale_revision' };
       }
-      const target = repository.capsulePath(userId);
       mkdirSync(dirname(target), { recursive: true });
       atomicWriteUtf8(target, input.afterContent);
       return { outcome: 'written' };
     }
     // Older Hosts anchored both checkpoints to this file name and Markdown format.
-    const path = join(repository.profileDir(userId), 'provenance', `${input.proposalId}-${input.sourceCatId}-capsule.md`);
+    const layer = capsule ? 'capsule' : 'corpus';
+    const targetPath = capsule ? PROFILE_CAPSULE_RELATIVE_PATH : PROFILE_CORPUS_RELATIVE_PATH;
+    const path = join(repository.profileDir(userId), 'provenance', `${input.proposalId}-${input.sourceCatId}-${layer}.md`);
     const content = [
       `# Provenance: profile-update ${input.proposalId}`, '',
-      `- cat: ${input.sourceCatId}`, '- layer: capsule', '- target: capsule.md',
+      `- cat: ${input.sourceCatId}`, `- layer: ${layer}`, `- target: ${targetPath}`,
       `- thread: ${input.sourceThreadId}`, `- rationale: ${input.rationale}`,
       `- signalKind: ${input.signalProvenance.kind}`, `- signalSourceThread: ${input.signalProvenance.sourceThreadId}`,
       ...(input.signalProvenance.sourceMessageId ? [`- signalSourceMessage: ${input.signalProvenance.sourceMessageId}`] : []),

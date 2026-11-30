@@ -10,7 +10,11 @@ import { entityOutputSchemas } from '@clowder-ai/plugin-memory-contract/entity';
 import { eventOutputSchemas } from '@clowder-ai/plugin-memory-contract/event';
 import { INDEX_DOCUMENTS_COMMIT, INDEX_DOCUMENTS_MAINTAIN, INDEX_PROJECT_DOCUMENTS, memoryProjectDocuments, memoryProjectIndexResponses } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { matterOutputSchemas } from '@clowder-ai/plugin-memory-contract/matter';
-import { CAPSULE_APPROVAL_OPERATION, profileOutputSchemas } from '@clowder-ai/plugin-memory-contract/profile';
+import {
+  CAPSULE_APPROVAL_OPERATION,
+  CORPUS_APPROVAL_OPERATION,
+  profileOutputSchemas,
+} from '@clowder-ai/plugin-memory-contract/profile';
 import { tasteBrowseOutputSchemas } from '@clowder-ai/plugin-memory-contract/taste';
 import {
   definePlugin,
@@ -29,7 +33,7 @@ import { dispatchIndexDocuments, dispatchIndexMaintenance } from './operations/i
 import { dispatchIndexStatus } from './operations/index-status.js';
 import { ThreadKvOperations } from './operations/kv.js';
 import { createMatterDispatch } from './operations/matter.js';
-import { dispatchCapsuleApproval } from './operations/capsule-approval.js';
+import { dispatchProfileApproval } from './operations/profile-approval.js';
 import { dispatchProfile } from './operations/profile.js';
 import { dispatchProjectIndex } from './operations/project-index-state.js';
 import {
@@ -75,6 +79,7 @@ function memoryDescriptor(tasteReady: boolean, projectReady: boolean): MemoryDes
       ...Object.keys(eventOutputSchemas),
       ...Object.keys(profileOutputSchemas),
       CAPSULE_APPROVAL_OPERATION,
+      CORPUS_APPROVAL_OPERATION,
       ...Object.keys(entityOutputSchemas),
       ...(tasteReady ? Object.keys(tasteBrowseOutputSchemas) : []),
     ],
@@ -181,7 +186,9 @@ async function activate(ports: MemoryHostPorts) {
           }
           if (operation.startsWith('matter.')) return matter(input);
           if (operation.startsWith('event.')) return dispatchEvent(storage.events, memorySource, input);
-          if (operation === CAPSULE_APPROVAL_OPERATION) return dispatchCapsuleApproval(profileRepository, storage, memorySource, input);
+          if (operation === CAPSULE_APPROVAL_OPERATION || operation === CORPUS_APPROVAL_OPERATION) {
+            return dispatchProfileApproval(profileRepository, storage, memorySource, input);
+          }
           if (operation.startsWith('profile.')) return dispatchProfile(profile, storage, memorySource, input);
           if (operation.startsWith('entity.')) return entity(input);
           if (operation.startsWith('taste.') && taste) return taste(input);

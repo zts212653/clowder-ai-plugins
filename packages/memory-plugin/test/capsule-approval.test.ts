@@ -48,3 +48,44 @@ test('approved Capsules retain the exact target and source across first writes a
     await active.stop?.({reason:'test'});
   }
 });
+
+test('approved Corpus shares the canonical file and serializes competing revisions', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'approved-corpus-'));
+  const db = join(root, 'evidence.sqlite');
+  seedEvidenceDatabase(db);
+  const profile = join(root, 'profiles', 'fixture-owner');
+  const target = join(profile, 'corpus', 'shared-facts.md');
+  await mkdir(join(profile, 'corpus'), { recursive: true });
+  await writeFile(target, 'historical owner data');
+  const active = await createMemoryPluginModule().create(manifest).start(host(fakeKv().port, db, root));
+  const actions = active.actions as Record<string, (request: unknown) => Promise<unknown>>;
+  const dispatch = (step: string, proposalId: string, afterContent: string, recovering = false) =>
+    actions['memory.dispatch']!({
+      operation: 'profile.approveCorpus',
+      input: {
+        step, proposalId, afterContent, recovering, sourceCatId: 'kit', sourceThreadId: 'thread-1',
+        rationale: 'reviewed',
+        signalProvenance: { kind: 'cat-declared', sourceThreadId: 'thread-1', sourceMessageId: 'message-1' },
+        beforeContent: 'historical owner data',
+        expectedRevision: 'sha256:' + createHash('sha256').update('historical owner data').digest('hex'),
+      },
+    });
+  try {
+    const descriptor = await actions['memory.describe']!({}) as { operations: string[] };
+    assert.ok(descriptor.operations.includes('profile.approveCorpus'));
+    assert.deepEqual(await Promise.all([dispatch('content', 'proposal-1', 'first'), dispatch('content', 'proposal-2', 'second')]),
+      [{ outcome: 'written' }, { outcome: 'stale_revision' }]);
+    assert.equal(await readFile(target, 'utf8'), 'first');
+    assert.deepEqual(await dispatch('content', 'proposal-1', 'first', true), { outcome: 'written' });
+    assert.deepEqual(await dispatch('provenance', 'proposal-1', 'first'), { outcome: 'written' });
+    const path = join(profile, 'provenance', 'proposal-1-kit-corpus.md');
+    const provenance = await readFile(path, 'utf8');
+    assert.match(provenance, /- target: corpus\/shared-facts\.md/);
+    assert.match(provenance, /- signalSourceMessage: message-1/);
+    assert.match(provenance, /## Before \(pinned at propose\)\n\nhistorical owner data\n\n## After\n\nfirst\n$/);
+    assert.deepEqual(await dispatch('provenance', 'proposal-1', 'other', true), { outcome: 'source_conflict' });
+    assert.equal(await readFile(path, 'utf8'), provenance);
+  } finally {
+    await active.stop?.({ reason: 'test' });
+  }
+});

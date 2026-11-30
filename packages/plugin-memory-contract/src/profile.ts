@@ -77,12 +77,11 @@ export const profileOutputSchemas = {
 export type ProfileMemoryMutation = z.infer<(typeof profileOutputSchemas)['profile.mutate']>;
 export type ProfileMemoryRecovery = z.infer<(typeof profileOutputSchemas)['profile.recover']>;
 
-/** Optional approval operation. Older providers keep serving all existing profile operations. */
+/** Optional approval operations. Older providers keep serving all existing profile operations. */
 export const CAPSULE_APPROVAL_OPERATION = 'profile.approveCapsule' as const;
+export const CORPUS_APPROVAL_OPERATION = 'profile.approveCorpus' as const;
 const approvalFileId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/);
-export const capsuleApprovalSchema = z.object({
-  operation: z.literal(CAPSULE_APPROVAL_OPERATION),
-  input: z.object({
+const profileApprovalInput = z.object({
     step: z.enum(['content', 'provenance']),
     proposalId: approvalFileId,
     sourceCatId: approvalFileId,
@@ -97,10 +96,21 @@ export const capsuleApprovalSchema = z.object({
     beforeContent: z.string(),
     afterContent: z.string().min(1).max(20_000),
     recovering: z.boolean(),
-  }).strict(),
+}).strict();
+export const capsuleApprovalSchema = z.object({
+  operation: z.literal(CAPSULE_APPROVAL_OPERATION),
+  input: profileApprovalInput,
 }).strict();
 export type CapsuleApprovalRequest = z.infer<typeof capsuleApprovalSchema>;
-export const capsuleApprovalResult = z.object({
+export const corpusApprovalSchema = z.object({
+  operation: z.literal(CORPUS_APPROVAL_OPERATION),
+  input: profileApprovalInput,
+}).strict();
+export type CorpusApprovalRequest = z.infer<typeof corpusApprovalSchema>;
+export const profileApprovalSchema = z.discriminatedUnion('operation', [capsuleApprovalSchema, corpusApprovalSchema]);
+export const profileApprovalResult = z.object({
   outcome: z.enum(['written', 'stale_revision', 'invalid_content', 'source_conflict']),
 }).strict();
-export type CapsuleApprovalResult = z.infer<typeof capsuleApprovalResult>;
+export type ProfileApprovalResult = z.infer<typeof profileApprovalResult>;
+export const capsuleApprovalResult = profileApprovalResult;
+export type CapsuleApprovalResult = ProfileApprovalResult;
