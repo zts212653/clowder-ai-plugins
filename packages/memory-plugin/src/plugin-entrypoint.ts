@@ -13,6 +13,7 @@ import { matterOutputSchemas } from '@clowder-ai/plugin-memory-contract/matter';
 import {
   CAPSULE_APPROVAL_OPERATION,
   CORPUS_APPROVAL_OPERATION,
+  PRIMER_APPROVAL_OPERATION,
   profileOutputSchemas,
 } from '@clowder-ai/plugin-memory-contract/profile';
 import { tasteBrowseOutputSchemas } from '@clowder-ai/plugin-memory-contract/taste';
@@ -80,6 +81,7 @@ function memoryDescriptor(tasteReady: boolean, projectReady: boolean): MemoryDes
       ...Object.keys(profileOutputSchemas),
       CAPSULE_APPROVAL_OPERATION,
       CORPUS_APPROVAL_OPERATION,
+      PRIMER_APPROVAL_OPERATION,
       ...Object.keys(entityOutputSchemas),
       ...(tasteReady ? Object.keys(tasteBrowseOutputSchemas) : []),
     ],
@@ -186,7 +188,11 @@ async function activate(ports: MemoryHostPorts) {
           }
           if (operation.startsWith('matter.')) return matter(input);
           if (operation.startsWith('event.')) return dispatchEvent(storage.events, memorySource, input);
-          if (operation === CAPSULE_APPROVAL_OPERATION || operation === CORPUS_APPROVAL_OPERATION) {
+          if (
+            operation === CAPSULE_APPROVAL_OPERATION ||
+            operation === CORPUS_APPROVAL_OPERATION ||
+            operation === PRIMER_APPROVAL_OPERATION
+          ) {
             return dispatchProfileApproval(profileRepository, storage, memorySource, input);
           }
           if (operation.startsWith('profile.')) return dispatchProfile(profile, storage, memorySource, input);

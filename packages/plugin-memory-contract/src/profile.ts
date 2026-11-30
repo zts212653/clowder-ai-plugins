@@ -80,6 +80,7 @@ export type ProfileMemoryRecovery = z.infer<(typeof profileOutputSchemas)['profi
 /** Optional approval operations. Older providers keep serving all existing profile operations. */
 export const CAPSULE_APPROVAL_OPERATION = 'profile.approveCapsule' as const;
 export const CORPUS_APPROVAL_OPERATION = 'profile.approveCorpus' as const;
+export const PRIMER_APPROVAL_OPERATION = 'profile.approvePrimer' as const;
 const approvalFileId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/);
 const profileApprovalInput = z.object({
     step: z.enum(['content', 'provenance']),
@@ -107,7 +108,16 @@ export const corpusApprovalSchema = z.object({
   input: profileApprovalInput,
 }).strict();
 export type CorpusApprovalRequest = z.infer<typeof corpusApprovalSchema>;
-export const profileApprovalSchema = z.discriminatedUnion('operation', [capsuleApprovalSchema, corpusApprovalSchema]);
+export const primerApprovalSchema = z.object({
+  operation: z.literal(PRIMER_APPROVAL_OPERATION),
+  input: profileApprovalInput.extend({ relationshipKey: approvalFileId }),
+}).strict();
+export type PrimerApprovalRequest = z.infer<typeof primerApprovalSchema>;
+export const profileApprovalSchema = z.discriminatedUnion('operation', [
+  capsuleApprovalSchema,
+  corpusApprovalSchema,
+  primerApprovalSchema,
+]);
 export const profileApprovalResult = z.object({
   outcome: z.enum(['written', 'stale_revision', 'invalid_content', 'source_conflict']),
 }).strict();

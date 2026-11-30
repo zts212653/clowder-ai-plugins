@@ -3,6 +3,17 @@
   "releases": [
     {
       "pluginId": "official.memory",
+      "version": "0.1.0-candidate.29",
+      "integrity": "sha512-o1Lq649ViJntrrW6P3O1ck8vsu5fqUQUT0opb1pnaLawv0CGKNP9r/8gQ+PpZrtRZR5QLGZg02XXHBF5lQ7tzg==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-04T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Keep relationship Primer approval paired with the Host that gates the optional operation.",
+      "condition": "Confirm the exact archive on the native matrix and the matching Host #2056 on the standard Windows installation before activating this catalog entry."
+    },
+    {
+      "pluginId": "official.memory",
       "version": "0.1.0-candidate.28",
       "integrity": "sha512-Wlql9ZDyJpMW1ApN37bnhDlQCzx4M6stC+dSQQE5UfG9NyuiwO0xOTmLoj26nTcOv61QBEO719JKxeAxIZe57A==",
       "disposition": "defer",

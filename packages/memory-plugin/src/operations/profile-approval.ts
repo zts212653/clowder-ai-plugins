@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   CAPSULE_APPROVAL_OPERATION,
+  PRIMER_APPROVAL_OPERATION,
   type ProfileApprovalResult,
   profileApprovalSchema,
 } from '@clowder-ai/plugin-memory-contract/profile';
@@ -11,6 +12,7 @@ import { atomicWriteUtf8 } from '../profile/atomic-profile-write.js';
 import {
   PROFILE_CAPSULE_RELATIVE_PATH,
   PROFILE_CORPUS_RELATIVE_PATH,
+  relationshipPrimerRelativePath,
   renderUserCapsuleSection,
 } from '../profile/profile-contract.js';
 import { profileRevisionOf } from '../profile/profile-revision.js';
@@ -21,7 +23,8 @@ export async function dispatchProfileApproval(
   source: { caller(): Promise<{ userId: string; viewer: { type: 'cat' | 'user' } }>; assertCurrent(): Promise<void> },
   value: unknown,
 ): Promise<ProfileApprovalResult> {
-  const { input, operation } = profileApprovalSchema.parse(value);
+  const request = profileApprovalSchema.parse(value);
+  const { input, operation } = request;
   const { userId, viewer } = await source.caller();
   if (viewer.type !== 'user') throw new Error('profile_owner_scope_required');
   if (profileRevisionOf(input.beforeContent) !== input.expectedRevision) return { outcome: 'stale_revision' };
@@ -33,10 +36,14 @@ export async function dispatchProfileApproval(
       return { outcome: 'invalid_content' };
     }
   }
+  const relationshipKey = request.operation === PRIMER_APPROVAL_OPERATION ? request.input.relationshipKey : undefined;
+  const layer = relationshipKey !== undefined ? 'primer' : capsule ? 'capsule' : 'corpus';
   return storage.runWrite(async () => {
     await source.assertCurrent();
     if (input.step === 'content') {
-      const target = capsule ? repository.capsulePath(userId) : repository.corpusPath(userId);
+      const target = relationshipKey !== undefined
+        ? repository.primerPathForRelationship(userId, relationshipKey)
+        : capsule ? repository.capsulePath(userId) : repository.corpusPath(userId);
       const current = capsule
         ? (repository.readCapsule(userId)?.content ?? '')
         : existsSync(target) ? readFileSync(target, 'utf8') : '';
@@ -48,8 +55,9 @@ export async function dispatchProfileApproval(
       return { outcome: 'written' };
     }
     // Older Hosts anchored both checkpoints to this file name and Markdown format.
-    const layer = capsule ? 'capsule' : 'corpus';
-    const targetPath = capsule ? PROFILE_CAPSULE_RELATIVE_PATH : PROFILE_CORPUS_RELATIVE_PATH;
+    const targetPath = relationshipKey !== undefined
+      ? relationshipPrimerRelativePath(relationshipKey)
+      : capsule ? PROFILE_CAPSULE_RELATIVE_PATH : PROFILE_CORPUS_RELATIVE_PATH;
     const path = join(repository.profileDir(userId), 'provenance', `${input.proposalId}-${input.sourceCatId}-${layer}.md`);
     const content = [
       `# Provenance: profile-update ${input.proposalId}`, '',

@@ -206,6 +206,7 @@ test('memory.describe carries no business parameters and reports exactly the v1 
       ...Object.keys(profileOutputSchemas),
       'profile.approveCapsule',
       'profile.approveCorpus',
+      'profile.approvePrimer',
       ...Object.keys(entityOutputSchemas),
     ],
     storageFormat: 1,
