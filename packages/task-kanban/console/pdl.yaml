@@ -1,0 +1,47 @@
+ns: officialTaskKanban
+inserts:
+  - id: task-kanban
+    anchor: panel.tools
+    at: inside
+    node:
+      title: t:officialTaskKanban.entry
+      icon: tasks
+      open:
+        action: open
+        args:
+          node: official.task-kanban.board
+          anchor: shell
+          as: cover
+  - id: task-kanban-from-thread
+    anchor: ws.tasks
+    at: inside
+    part: blocks
+    node:
+      type: button
+      label: t:officialTaskKanban.all
+      act: open
+      args:
+        node: official.task-kanban.board
+        anchor: shell
+        as: cover
+views:
+  official.task-kanban.board:
+    title: t:officialTaskKanban.entry
+    route: plug-official-task-kanban
+    open:
+      anchor: shell
+      as: cover
+    blocks:
+      - type: component
+        use: plugin:official.task-kanban/board
+        sources:
+          currentThread: host:currentThread
+        props:
+          currentThread: $.currentThread
+requests:
+  board:
+    path: board
+  detail:
+    path: detail
+    query:
+      id: '@id'

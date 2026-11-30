@@ -50,6 +50,7 @@ assert.deepEqual(
     'official.github-operations',
     'official.quick-phrases',
     'official.storage-governance',
+    'official.task-kanban',
     'official.wechat-visible-reader',
     'official.weixin-mp',
   ],

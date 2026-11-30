@@ -471,6 +471,7 @@ test('main publishes the public dependency chain through one hardened action', (
     'packages/genoffice-docx',
     'packages/xiangqi',
     'packages/github-operations',
+    'packages/task-kanban',
     'packages/quick-phrases',
   ];
   const publishedPackages = publishedPackageDirectories(releaseWorkflow);

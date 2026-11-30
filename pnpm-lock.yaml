@@ -640,6 +640,8 @@ importers:
         specifier: 2.9.0
         version: 2.9.0
 
+  packages/task-kanban: {}
+
   packages/tripo-studio:
     dependencies:
       '@modelcontextprotocol/sdk':

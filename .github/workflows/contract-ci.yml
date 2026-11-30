@@ -34,6 +34,7 @@ on:
       - 'packages/github-operations/**'
       - 'packages/feedback/**'
       - 'packages/quick-phrases/**'
+      - 'packages/task-kanban/**'
       - 'packages/stackchan/**'
       - 'packages/superagent/**'
       - 'catalog/**'
@@ -454,7 +455,16 @@ jobs:
           package-directory: packages/github-operations
           npm-token: ${{ secrets.NPM_TOKEN }}
 
+      - name: Publish Task Kanban prerelease
+        id: task_kanban
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/task-kanban
+          npm-token: ${{ secrets.NPM_TOKEN }}
+
       - name: Publish quick phrases prerelease
+        id: quick_phrases
+        if: ${{ !cancelled() && (success() || steps.task_kanban.outcome == 'failure') }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/quick-phrases
@@ -463,4 +473,5 @@ jobs:
       # Publication and discovery are separate transitions. The PR already
       # declared an owner; the daily audit delivers durable follow-up reminders.
       - name: Report catalog release follow-up
+        if: ${{ !cancelled() && (success() || steps.task_kanban.outcome == 'failure' || steps.quick_phrases.outcome == 'failure') }}
         run: pnpm catalog:release-audit

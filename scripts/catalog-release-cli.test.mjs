@@ -5,10 +5,44 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { parse } from 'yaml';
 import { activateCatalog } from './catalog-activation.mjs';
 import { runReleaseCommand } from './catalog-release-cli.mjs';
 import { syncReleaseIssues } from './catalog-release-issues.mjs';
+
+test('a failed Kanban publish leaves the job failed and still runs independent publishing and audit', async () => {
+  const ci = parse(await readFile(new URL('../.github/workflows/contract-ci.yml', import.meta.url), 'utf8'));
+  const steps = ci.jobs.publish.steps;
+  const kanban = steps.find(step => step.with?.['package-directory'] === 'packages/task-kanban');
+  const quick = steps.find(step => step.with?.['package-directory'] === 'packages/quick-phrases');
+  const audit = steps.find(step => step.run === 'pnpm catalog:release-audit');
+  assert.ok(steps.indexOf(kanban) < steps.indexOf(quick) && steps.indexOf(quick) < steps.indexOf(audit));
+  for (const [initial, kanbanResult, quickResult, expectedQuick, expectedAudit] of [
+    ['success', 'success', 'success', 'success', 'success'],
+    ['success', 'failure', 'success', 'success', 'success'],
+    ['success', 'success', 'failure', 'failure', 'success'],
+    ['success', 'failure', 'failure', 'failure', 'success'],
+    ['failure', 'success', 'success', 'skipped', 'skipped'],
+    ['cancelled', 'success', 'success', 'skipped', 'skipped'],
+  ]) {
+    const outcomes = {};
+    let status = initial;
+    const run = (step, result) => {
+      assert.equal(step['continue-on-error'], undefined);
+      const expression = step.if?.replace(/^\$\{\{\s*|\s*\}\}$/g, '') || 'success()';
+      const allowed = runInNewContext(expression, { success: () => status === 'success', cancelled: () => status === 'cancelled', steps: outcomes });
+      const outcome = allowed ? result : 'skipped';
+      if (step.id) outcomes[step.id] = { outcome };
+      if (outcome === 'failure') status = 'failure';
+      return outcome;
+    };
+    run(kanban, kanbanResult);
+    assert.equal(run(quick, quickResult), expectedQuick);
+    assert.equal(run(audit, 'success'), expectedAudit);
+    if (initial === 'success' && [kanbanResult, quickResult].includes('failure')) assert.equal(status, 'failure');
+  }
+});
 
 const now = Date.parse('2026-11-03T02:00:00Z');
 async function fixture(t) {

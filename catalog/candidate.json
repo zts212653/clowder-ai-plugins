@@ -3163,6 +3163,49 @@
       ]
     },
     {
+      "pluginId": "official.task-kanban",
+      "name": "任务看板",
+      "description": {
+        "default": "按状态查看跨对话任务，点开卡片查看已记录的进展和阻塞。",
+        "translations": {
+          "en": "See tasks across conversations and expand cards for recorded progress and blockers."
+        }
+      },
+      "icon": {
+        "type": "svg",
+        "src": "assets/icon.svg"
+      },
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "keywords": [
+        "kanban",
+        "tasks",
+        "任务看板",
+        "任务进度"
+      ],
+      "versions": [
+        {
+          "version": "0.2.0-alpha.1",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/task-kanban",
+            "version": "0.2.0-alpha.1",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/task-kanban/-/task-kanban-0.2.0-alpha.1.tgz",
+            "integrity": "sha512-k6zuMorV+fDrvIP+SI+eqrDTJLnaCZJSSY+Qe25ZDLa2Pmuy+lTzF0j5e1XOvexUdKgx8DjxeyJRLuDAfH5ccQ==",
+            "shasum": "27da44ba7911bff3ab3c273399d0001770995d5a",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/task-kanban"
+            }
+          }
+        }
+      ]
+    },
+    {
       "pluginId": "official.wechat-visible-reader",
       "name": "WeChat Visible Reader",
       "description": {

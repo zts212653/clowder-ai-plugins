@@ -1,0 +1,13 @@
+{
+  "name": "@clowder-ai/task-kanban",
+  "version": "0.2.0-alpha.1",
+  "description": "Read-only board for Clowder AI tasks across conversations",
+  "license": "MIT",
+  "type": "module",
+  "main": "./index.js",
+  "files": ["index.js", "plugin.yaml", "console", "assets/icon.svg", "README.md", "README.en.md", "npm-shrinkwrap.json"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}
