@@ -3,6 +3,17 @@
   "releases": [
     {
       "pluginId": "official.memory",
+      "version": "0.1.0-candidate.34",
+      "integrity": "sha512-PQ7ZdRbugK6D4jW53lftnxI152Hrj6wWxG/lcKoJFETIAsmB2V/p9h33Mrdj2cfkhfa/5ZzOYOP/+m+KdQSuHg==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-08T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Keep the curation writer paired with the Host that supplies the authorized source and preserves cursor semantics.",
+      "condition": "Verify this archive on the native matrix and with paired Host #2056 in Windows Owner Manager, then verify registry integrity before catalog activation."
+    },
+    {
+      "pluginId": "official.memory",
       "version": "0.1.0-candidate.33",
       "integrity": "sha512-OrLQw0jXWHDcJkDveHHicSEsnohSDwRra7F7cQm9HGiU1l9xoy3FwMrv7HWPeyo1wAgCUml/ZmU4OBe3Lgx/7Q==",
       "disposition": "defer",

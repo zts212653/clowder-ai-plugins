@@ -8,7 +8,7 @@ import {
 } from '@clowder-ai/plugin-memory-contract';
 import { entityOutputSchemas } from '@clowder-ai/plugin-memory-contract/entity';
 import { eventOutputSchemas } from '@clowder-ai/plugin-memory-contract/event';
-import { INDEX_DOCUMENTS_COMMIT, INDEX_DOCUMENTS_MAINTAIN, INDEX_PROJECT_DOCUMENTS, INDEX_THREADS_WRITE, INDEX_VECTORS_COMMIT, INDEX_VECTORS_PREPARE, INDEX_VECTORS_FINISH, INDEX_VECTORS_MAINTAIN, memoryProjectDocuments, memoryProjectIndexResponses } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { INDEX_DOCUMENTS_COMMIT, INDEX_DOCUMENTS_MAINTAIN, INDEX_PROJECT_DOCUMENTS, INDEX_SUMMARY_COMMIT, INDEX_SUMMARY_MAINTAIN, INDEX_THREADS_WRITE, INDEX_VECTORS_COMMIT, INDEX_VECTORS_PREPARE, INDEX_VECTORS_FINISH, INDEX_VECTORS_MAINTAIN, memoryProjectDocuments, memoryProjectIndexResponses } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { matterOutputSchemas } from '@clowder-ai/plugin-memory-contract/matter';
 import {
   CAPSULE_APPROVAL_OPERATION,
@@ -32,6 +32,7 @@ import { dispatchEvent } from './operations/event.js';
 import { ProjectDocumentIndex } from './indexer/ProjectDocumentIndex.js';
 import { dispatchIndexDocuments, dispatchIndexMaintenance } from './operations/index-documents.js';
 import { dispatchThreadIndexWrite } from './operations/index-threads.js';
+import { dispatchSummaryCommit, dispatchSummaryMaintenance } from './operations/index-summary.js';
 import { dispatchIndexVectorsCommit } from './operations/index-vectors.js';
 import { dispatchIndexStatus } from './operations/index-status.js';
 import { ThreadKvOperations } from './operations/kv.js';
@@ -69,7 +70,7 @@ function memoryDescriptor(tasteReady: boolean, projectReady: boolean): MemoryDes
       'index.status',
       INDEX_DOCUMENTS_COMMIT,
       INDEX_DOCUMENTS_MAINTAIN,
-      ...(projectReady ? [INDEX_PROJECT_DOCUMENTS, INDEX_THREADS_WRITE, INDEX_VECTORS_COMMIT, INDEX_VECTORS_PREPARE, INDEX_VECTORS_FINISH, INDEX_VECTORS_MAINTAIN] : []),
+      ...(projectReady ? [INDEX_PROJECT_DOCUMENTS, INDEX_SUMMARY_COMMIT, INDEX_SUMMARY_MAINTAIN, INDEX_THREADS_WRITE, INDEX_VECTORS_COMMIT, INDEX_VECTORS_PREPARE, INDEX_VECTORS_FINISH, INDEX_VECTORS_MAINTAIN] : []),
       'recall.stats',
       'recall.timeline',
       'recall.event',
@@ -172,6 +173,12 @@ async function activate(ports: MemoryHostPorts) {
           if (operation === INDEX_DOCUMENTS_MAINTAIN) return dispatchIndexMaintenance(storage, memorySource, input);
           if (operation === INDEX_THREADS_WRITE && memoryData.projectIndex) {
             return dispatchThreadIndexWrite(storage, memorySource, memoryData.projectIndex.ownerUserId, input);
+          }
+          if (operation === INDEX_SUMMARY_COMMIT && memoryData.projectIndex) {
+            return dispatchSummaryCommit(storage, memorySource, memoryData.projectIndex.ownerUserId, input);
+          }
+          if (operation === INDEX_SUMMARY_MAINTAIN && memoryData.projectIndex) {
+            return dispatchSummaryMaintenance(storage, memorySource, memoryData.projectIndex.ownerUserId, input);
           }
           if ((operation === INDEX_VECTORS_COMMIT || operation === INDEX_VECTORS_PREPARE || operation === INDEX_VECTORS_FINISH || operation === INDEX_VECTORS_MAINTAIN) && memoryData.projectIndex) {
             return dispatchIndexVectorsCommit(storage, memorySource, memoryData.projectIndex.ownerUserId, input);

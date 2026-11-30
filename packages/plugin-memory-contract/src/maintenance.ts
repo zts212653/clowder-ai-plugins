@@ -192,6 +192,87 @@ export const memoryThreadIndexWrite = z.object({
 export type MemoryThreadIndexWrite = z.infer<typeof memoryThreadIndexWrite>;
 export const memoryThreadIndexWriteResult = z.number().int().nonnegative();
 
+/** The single writer commits one generated summary projection: body, cursor and fence. */
+export const INDEX_SUMMARY_COMMIT = 'index.summary.commit' as const;
+const summaryInputCount = z.object({ count: z.number().int().nonnegative(), tokens: z.number().int().nonnegative() }).strict();
+const summaryBackfill = z.object({ expectedCursor: text.nullable(), cursor: text.nullable(), complete: z.boolean() }).strict();
+const summaryFence = z.object({ preparedCount: z.number().int().nonnegative(), committedEpoch: text }).strict();
+const summaryThreadId = text.min(1);
+const summarySegment = z
+  .object({
+    summary: text.min(1),
+    topicKey: text,
+    topicLabel: text,
+    boundaryReason: text,
+    boundaryConfidence: z.enum(['high', 'medium', 'low']),
+    fromMessageId: text.min(1),
+    toMessageId: text.min(1),
+    messageCount: z.number().int().positive(),
+    relatedSegmentIds: text.array().optional(),
+  })
+  .strict();
+export const memoryIndexSummaryCommit = z
+  .object({
+    operation: z.literal(INDEX_SUMMARY_COMMIT),
+    input: z
+      .object({
+        threadId: summaryThreadId,
+        cursor: text.min(1),
+        now: text.min(1),
+        mergedSummary: text,
+        totalTokens: z.number().nonnegative(),
+        expectedSummary: text.nullable(),
+        expectedWatermark: text.nullable(),
+        fence: summaryFence,
+        processed: summaryInputCount,
+        pending: summaryInputCount,
+        backfill: summaryBackfill.optional(),
+        segments: summarySegment.array().max(64),
+        modelId: text.min(1),
+        promptVersion: text.min(1),
+        curationState: z
+          .object({
+            ownerUserId: text.min(1),
+            sessionId: text.nullable(),
+            providerIdentity: text,
+            summaryRevision: text,
+            directoryLine: text,
+          })
+          .strict()
+          .nullable(),
+      })
+      .strict(),
+  })
+  .strict();
+export type MemoryIndexSummaryCommit = z.infer<typeof memoryIndexSummaryCommit>;
+export const memoryIndexSummaryCommitResult = z.object({ committed: z.boolean() }).strict();
+
+export const INDEX_SUMMARY_MAINTAIN = 'index.summary.maintain' as const;
+export const memoryIndexSummaryMaintain = z.object({
+  operation: z.literal(INDEX_SUMMARY_MAINTAIN),
+  input: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('reset') }).strict(),
+    z.object({ kind: z.literal('mark-dirty') }).strict(),
+    z.object({ kind: z.literal('take-session'), threadId: summaryThreadId }).strict(),
+    z.object({ kind: z.literal('backfill-init'), threadId: summaryThreadId, target: text.nullable(), complete: z.boolean() }).strict(),
+    z.object({ kind: z.literal('backfill-attempt'), threadId: summaryThreadId, cursor: text.nullable() }).strict(),
+    z.object({ kind: z.literal('ensure-document'), threadId: summaryThreadId, title: text, now: text.min(1) }).strict(),
+    z.object({
+      kind: z.literal('reconcile'), threadId: summaryThreadId, expectedWatermark: text.nullable(), fence: summaryFence,
+      revision: z.number().int().nonnegative(), pending: summaryInputCount,
+    }).strict(),
+    z.object({
+      kind: z.literal('skip'), threadId: summaryThreadId, expectedWatermark: text.nullable(), fence: summaryFence,
+      settlement: z.object({ cursor: text.min(1), processed: summaryInputCount, pending: summaryInputCount }).strict().nullable(),
+      backfill: summaryBackfill.optional(),
+    }).strict(),
+  ]),
+}).strict();
+export type MemoryIndexSummaryMaintain = z.infer<typeof memoryIndexSummaryMaintain>;
+export const memoryIndexSummarySessionResult = z.object({
+  sessionId: text.nullable(), providerIdentity: text, summaryRevision: text,
+}).strict().nullable();
+
 export const INDEX_VECTORS_COMMIT = 'index.vectors.commit' as const;
 export const vectorWriteModel = z.object({
   modelId: text.min(1),
