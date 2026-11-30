@@ -12,6 +12,7 @@ on:
     paths:
       - 'packages/plugin-contract/**'
       - 'packages/plugin-sdk/**'
+      - 'packages/agent-*/**'
       - 'packages/companion/**'
       - 'packages/collective-connector/**'
       - 'packages/connector-dingtalk/**'
@@ -323,6 +324,36 @@ jobs:
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/plugin-sdk
+          npm-token: ${{ secrets.NPM_TOKEN }}
+
+      - name: Publish Antigravity adapter prerelease
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/agent-agy
+          npm-token: ${{ secrets.NPM_TOKEN }}
+
+      - name: Publish Claude Code adapter prerelease
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/agent-claude-code
+          npm-token: ${{ secrets.NPM_TOKEN }}
+
+      - name: Publish Codex adapter prerelease
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/agent-codex
+          npm-token: ${{ secrets.NPM_TOKEN }}
+
+      - name: Publish DeepSeek Harness adapter prerelease
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/agent-dsh
+          npm-token: ${{ secrets.NPM_TOKEN }}
+
+      - name: Publish Kimi adapter prerelease
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/agent-kimi
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish feedback prerelease

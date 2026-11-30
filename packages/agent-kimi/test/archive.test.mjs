@@ -10,9 +10,12 @@ test('the local candidate passes prepack and ships only its declared runtime clo
   assert.equal(artifact.name, manifest.name);
   assert.equal(artifact.version, manifest.version);
   assert.deepEqual(artifact.files.map(({ path }) => path).sort(), [
+    'LICENSE',
     'README.en.md',
     'README.md',
     'agent-adapter.json',
+    'assets/icon.png',
+    'npm-shrinkwrap.json',
     'package.json',
     'plugin.yaml',
     'src/index.mjs',

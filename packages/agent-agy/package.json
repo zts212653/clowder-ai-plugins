@@ -1,15 +1,19 @@
 {
   "name": "@clowder-ai/agent-agy",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "description": "Antigravity CLI adapter for Clowder AI",
   "type": "module",
   "license": "MIT",
-  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zts212653/clowder-ai-plugins.git",
+    "directory": "packages/agent-agy"
+  },
   "exports": {
     ".": "./src/index.mjs",
     "./manifest": "./plugin.yaml"
   },
-  "files": ["src", "plugin.yaml", "agent-adapter.json", "README.md", "README.en.md"],
+  "files": ["src", "assets", "plugin.yaml", "agent-adapter.json", "README.md", "README.en.md", "npm-shrinkwrap.json"],
   "scripts": {
     "build": "node --check src/index.mjs",
     "test": "node --test test/*.test.mjs",

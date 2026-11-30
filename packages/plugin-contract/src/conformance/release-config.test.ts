@@ -450,6 +450,11 @@ test('main publishes the public dependency chain through one hardened action', (
   const orderedPackages = [
     'packages/plugin-contract',
     'packages/plugin-sdk',
+    'packages/agent-agy',
+    'packages/agent-claude-code',
+    'packages/agent-codex',
+    'packages/agent-dsh',
+    'packages/agent-kimi',
     'packages/feedback',
     'packages/collective-connector',
     'packages/enterprise-workflow',

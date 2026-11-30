@@ -1,7 +1,10 @@
 pluginId: official.agent-kimi
-version: 0.1.0-alpha.2
+version: 0.1.0-alpha.3
 contractVersion: 0.4.0-candidate.0
 name: Kimi Code
+icon:
+  type: png
+  src: assets/icon.png
 description:
   default: 提供 Kimi Code 检测、会话和额度适配。
   translations:

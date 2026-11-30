@@ -1,7 +1,10 @@
 pluginId: official.agent-agy
-version: 0.1.0-alpha.1
+version: 0.1.0-alpha.2
 contractVersion: 0.4.0-candidate.0
 name: Antigravity
+icon:
+  type: png
+  src: assets/icon.png
 description:
   default: 接入 Antigravity CLI 的原生会话。
   translations:
