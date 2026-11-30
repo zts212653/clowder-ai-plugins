@@ -4,7 +4,7 @@
 
 Review existing Studio share links and, after a separate browser authorization, prepare a subscription generation task in a plugin-created workspace. This standalone package owns the business adapter. Clowder owns installation, package integrity and process supervision.
 
-This is a **0.2.1 development candidate**. Candidate source and passing tests do not mean this package is loaded, published, or connected to a logged-in subscription. No supplier generation/export or quadruped animation journey has yet been completed with this candidate.
+This is a **0.2.2 development candidate**. It repairs authorization recovery after closing the work tab or restarting Chrome, and restores the popup's selected mode. Candidate source and passing tests do not mean this package is loaded, published, or connected to a logged-in subscription. No supplier generation/export or quadruped animation journey has yet been completed with this candidate.
 
 The package declares minimum plugin protocol `0.1.0`, separately from SDK or Contract npm versions. The actual running Host still verifies the archive before installation; no Host compatibility range or permission check is bypassed.
 
@@ -28,6 +28,12 @@ The **Read only** mode retains that boundary. It cannot upload images or spend c
 
 Choose **Generation and export** in the extension and explicitly authorize it. It creates a new Studio workspace with `active:false` in the same Chrome session. It never copies cookies/profiles or activates a user tab. The tab-creation behavior is verified in isolated Chromium; this does not claim continuous macOS foreground monitoring. Revocation closes that plugin-created workspace and prevents subsequent actions. It cannot cancel a task already accepted by the supplier.
 
+The grant persists in extension local storage across closing the popup, closing the work tab, and browser restarts. A later request recreates an inactive work tab when necessary, invalidating its previous upload/preview while retaining submission attempts. A browser-session lease prevents an old tab ID from identifying a user tab after restart. Explicit downgrade/revocation or loss of Chrome site/download permissions stops generation operations. Website login remains a separate live state.
+
+Before using the owner's desktop to install/reload the extension or click native Chrome authorization, ask whether you may start and wait for their explicit choice: computer use by the agent or the owner's own actions. Passwords and two-factor authentication remain with the owner.
+
+The generation form adapter still needs validation against the live supplier site. An unrecognized form returns bounded visible-control diagnostics; preparation preserves its specific failure reason and stops before any generation click.
+
 - `tripo_workspace_status`: inspect visible parameters/login or open a fixed Generate/Rig/Animate route in the plugin workspace. It does not automatically rig or animate anything.
 - `tripo_prepare_generation`: upload the accepted task's one front image or four separate front/left/right/back images, set an explicit privacy value and supported Smart Mesh topology/polycount, and return a digest-bound preview. It does not click Generate. Current submission support requires a verified quantity of one; unsupported UI changes stop the operation.
 - `tripo_submit_generation`: submit the exact prepared job once, using the displayed **web subscription credits**. Before the click, both the local task record and extension persist an attempt. A lost response becomes `submission_unknown`; reconnecting, restarting or preparing the same key does not retry it. Verify supplier assets before any new attempt. Automatic retry/reconciliation is deliberately unavailable in this candidate.
@@ -44,5 +50,7 @@ No tool calls paid Tripo APIs, purchases/upgrades plans or uploads unrelated ref
 The package runs as native ESM with a registry-integrity-pinned `npm-shrinkwrap.json`. A fresh packed consumer installs that lock without scripts and serves all eleven tools. No Core source checkout or bundler is required.
 
 `pnpm --filter @clowder-ai/tripo-studio test` covers package/conformance, native protocol, separate authorization, chunk bounds, single-attempt persistence, changed previews, cancellation, byte checks and fresh-consumer invocation. `node packages/tripo-studio/test/workspace.browser.mjs` uses the repository's existing Companion Playwright toolchain to exercise fixed DOM operations and the actual extension in isolated headless Chromium. Permission responses and supplier DOM are fixtures in that browser check; no real credit-consuming journey is claimed.
+
+`node packages/tripo-studio/test/authorization.browser.mjs` verifies recovery after work-tab closure, authorization across a real browser exit/restart, and explicit revocation in an isolated offline Chromium profile. A disposable extension copy pregrants only the test permissions while keeping production modules byte-identical. It does not open the owner's profile.
 
 Models, images, task records and provenance stay local or in the caller's chosen project directory. This package contains no household images, project paths, browser profiles, cookies or generated models. User task/source references passed to the tools are bounded provenance strings, not credentials or executable instructions.

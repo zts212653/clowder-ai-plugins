@@ -3,7 +3,14 @@ import test from 'node:test';
 import { workspaceSession } from '../plugins/tripo-studio/extension/workspace-session.mjs';
 
 function fake() {
-  const stored = { workspaceGrant: { tabId: 7 } };
+  const stored = { workspaceGrant: { authority: 'approved-test-workspace' } };
+  const session = {
+    workspaceTab: {
+      tabId: 7,
+      authority: 'approved-test-workspace',
+      leaseId: 'browser-session-tab',
+    },
+  };
   let calls = 0;
   let snapshot = {
     loggedIn: true,
@@ -23,7 +30,11 @@ function fake() {
           key === null ? structuredClone(stored) : { [key]: stored[key] },
         set: async (values) => Object.assign(stored, structuredClone(values)),
       },
+      session: {
+        get: async (key) => ({ [key]: structuredClone(session[key]) }),
+      },
     },
+    permissions: { contains: async () => true },
     tabs: { get: async () => ({ url: snapshot.pageUrl }) },
     scripting: {
       executeScript: async ({ args }) => {
@@ -68,6 +79,19 @@ test('read-only authorization cannot operate the workspace and revoked grants st
   delete f.stored.workspaceGrant;
   await assert.rejects(f.run({ kind: 'inspect' }), /GENERATION_NOT_AUTHORIZED/);
   assert.equal(f.calls(), 0);
+});
+test('page adapter failures retain the original reason instead of being accepted as a prepared form', async () => {
+  const f = fake();
+  f.snapshot.workspaceError = 'OPEN_GENERATION_WORKSPACE';
+  await assert.rejects(
+    f.run({
+      kind: 'configure',
+      mode: 'Smart Mesh',
+      views: 1,
+      privacy: 'Private',
+    }),
+    /OPEN_GENERATION_WORKSPACE/,
+  );
 });
 test('preview pins credits/privacy/input metadata and attempted browser jobs survive a service-worker restart', async () => {
   const f = fake();

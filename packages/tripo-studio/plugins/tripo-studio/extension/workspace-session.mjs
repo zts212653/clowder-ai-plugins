@@ -1,8 +1,10 @@
-import {
-  isWorkspaceUrl,
-  validateWorkspaceRequest,
-} from '../runtime/workspace-contract.mjs';
+import { validateWorkspaceRequest } from '../runtime/workspace-contract.mjs';
 import { workspacePage } from './workspace-page.mjs';
+import {
+  assertWorkspace,
+  openWorkspace,
+  readyWorkspace,
+} from './workspace-authority.mjs';
 
 const hex = (bytes) =>
   [...new Uint8Array(bytes)]
@@ -20,16 +22,9 @@ export function workspaceSession(chromeApi, foreground, downloads) {
   let uploaded = {};
   let settings;
   let preview;
-  const load = async () => {
-    const { workspaceGrant } =
-      await chromeApi.storage.local.get('workspaceGrant');
-    if (!workspaceGrant) throw new Error('GENERATION_NOT_AUTHORIZED');
-    const tab = await chromeApi.tabs.get(workspaceGrant.tabId);
-    if (!isWorkspaceUrl(tab.url))
-      throw new Error('AUTHORIZED_WORKSPACE_CHANGED');
-    return workspaceGrant;
-  };
+  let leaseId;
   const page = async (grant, command) => {
+    await readyWorkspace(chromeApi, grant);
     const result = await chromeApi.scripting.executeScript({
       target: { tabId: grant.tabId },
       world: 'ISOLATED',
@@ -38,13 +33,21 @@ export function workspaceSession(chromeApi, foreground, downloads) {
     });
     if (result.length !== 1 || !result[0].result)
       throw new Error('WORKSPACE_RESPONSE_MISSING');
-    if (JSON.stringify(await load()) !== JSON.stringify(grant))
-      throw new Error('AUTHORIZATION_REVOKED');
+    await assertWorkspace(chromeApi, grant);
+    if (result[0].result.workspaceError)
+      throw new Error(result[0].result.workspaceError);
     return result[0].result;
   };
   return async (request) => {
     validateWorkspaceRequest(request);
-    const grant = await load();
+    const grant = await openWorkspace(chromeApi);
+    if (grant.leaseId !== leaseId) {
+      transfer = undefined;
+      uploaded = {};
+      settings = undefined;
+      preview = undefined;
+      leaseId = grant.leaseId;
+    }
     const before = await foreground(chromeApi);
     let result;
     if (request.kind === 'navigate') {
