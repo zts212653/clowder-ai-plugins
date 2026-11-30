@@ -862,6 +862,19 @@ test('settings-invalidated keeps a persona tone being typed and still applies ev
   size.onpointercancel(); await tick();
   assert.equal(sizeWrites().length, 2, 'a cancelled gesture writes nothing');
   assert.equal(size.value, '110');
+
+  // The panel closes under a held slider: Chromium fires change, then blur and lost capture, and no pointerup.
+  size.onpointerdown({ pointerId: 1 });
+  size.value = '150'; size.oninput();
+  hostSize(100); f.receive({ kind: 'settings-invalidated' }); await flush();
+  size.onchange({ target: size }); size.onblur(); size.onlostpointercapture(); await tick();
+  assert.equal(sizeWrites().length, 2, 'a change inside the gesture is not a choice');
+  assert.equal(size.value, '100', 'the slider shows the newest saved size');
+  size.onpointerdown({ pointerId: 1 }); size.value = '130'; size.oninput();
+  await f.controls.show('none'); await f.controls.show('settings'); await flush();
+  assert.equal(size.value, '100', 'a gesture the closing panel left open does not survive a reopen');
+  size.value = '101'; size.onchange({ target: size }); await flush();
+  assert.deepEqual(sizeWrites().map(call => call[2]), [150, 60, 101], 'a keyboard step still commits at once');
 });
 
 test('the card renders bounded partial work truth and opens only its opaque entry', async () => {

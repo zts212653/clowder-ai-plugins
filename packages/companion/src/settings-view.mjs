@@ -34,7 +34,7 @@ export class SettingsView {
     this.layoutChanged = layoutChanged;
     // What render last wrote into the tone text; a value that differs is a draft not yet committed.
     this.shownTone = null;
-    // The size slider while a hand holds it: { moved, committed }; render never moves its thumb meanwhile.
+    // The size slider while a hand holds it: { moved }; render never moves its thumb meanwhile.
     this.sizeGesture = null;
     this.controller = new SettingsController({ client, changed: state => this.render(state) });
     this.bind();
@@ -80,18 +80,18 @@ export class SettingsView {
       if (event.key === 'Enter') event.preventDefault();
     };
     const size = this.$('settings-size');
+    // A keyboard step commits at once. Inside a pointer gesture only the release decides: Chromium also fires change
+    // when a held slider loses focus (Escape, the Host's view-dismiss), and that is a cancel, not a choice.
     size.onchange = event => {
-      if (this.sizeGesture) this.sizeGesture.committed = event.target.value;
-      void this.controller.requestUpdate('ballSize', Number(event.target.value));
+      if (!this.sizeGesture) void this.controller.requestUpdate('ballSize', Number(event.target.value));
     };
     size.onpointerdown = event => {
-      this.sizeGesture = { moved: false, committed: null };
+      this.sizeGesture = { moved: false };
       size.setPointerCapture(event.pointerId);   // the release reaches the slider wherever the hand lets go
     };
     size.oninput = () => { if (this.sizeGesture) this.sizeGesture.moved = true; };
     size.onpointerup = () => this.endSizeGesture(true);
-    size.onpointercancel = () => this.endSizeGesture(false);
-    size.onlostpointercapture = () => this.endSizeGesture(false);
+    size.onpointercancel = size.onlostpointercapture = size.onblur = () => this.endSizeGesture(false);
     for (const id of Object.keys(skinLabels)) {
       this.$(`settings-skin-${id}`).onclick = () => void this.controller.requestUpdate('skin', id);
     }
@@ -113,6 +113,7 @@ export class SettingsView {
   }
 
   open() {
+    this.sizeGesture = null;   // a gesture the closing panel left unsettled is over; the read below shows the saved size
     this.controller.navigate('main');
     return this.controller.load({ preserveSettlement: true });
   }
@@ -137,9 +138,10 @@ export class SettingsView {
   }
 
   /**
-   * The hand lets go (released) or the gesture is cancelled. Settled one task later, so that a change event the
-   * release fires has had its turn: a moved slider whose final value is not yet saved is committed once, even when
-   * Chrome fires no change because the hand came back to where it pressed. Otherwise the newest saved size shows.
+   * The hand lets go (released) or the gesture ends without a release: pointercancel, lost capture or focus (the
+   * panel closing). The first end decides, settled one task later so the release's own change event finds the
+   * gesture still open. Only a release of a moved slider whose value is not yet saved is committed, once, even when
+   * Chromium fires no change because the hand came back to where it pressed. Otherwise the newest saved size shows.
    */
   endSizeGesture(released) {
     const gesture = this.sizeGesture;
@@ -149,7 +151,7 @@ export class SettingsView {
       if (this.sizeGesture !== gesture) return;
       const value = this.$('settings-size').value;
       const values = this.controller.state.values;
-      const commit = released && gesture.moved && gesture.committed !== value && Number(value) !== values?.ballSize;
+      const commit = released && gesture.moved && Number(value) !== values?.ballSize;
       if (commit) void this.controller.requestUpdate('ballSize', Number(value));   // its saving render keeps the thumb
       this.sizeGesture = null;
       if (!commit && values) this.renderSize(values);

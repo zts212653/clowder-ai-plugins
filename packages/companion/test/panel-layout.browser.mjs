@@ -1397,6 +1397,49 @@ test('size slider: pressed and released without moving, or cancelled, writes not
   }
 });
 
+for (const [label, close] of [
+  ['Escape', page => page.keyboard.press('Escape')],
+  ['the Host\'s view-dismiss', page => page.evaluate(() => window.__previewEmit({ kind: 'view-dismiss' }))],
+]) {
+  test(`size slider: held and moved, then the panel is closed by ${label}: nothing is written`, async () => {
+    const page = await openPreview();
+    try {
+      const at = await openSizeSlider(page);
+      await page.evaluate(() => {
+        window.__sliderEvents = [];
+        const slider = document.getElementById('settings-size');
+        for (const type of ['pointerup', 'change', 'blur', 'lostpointercapture'])
+          slider.addEventListener(type, event => window.__sliderEvents.push(`${type}${event.isTrusted ? '' : ':synthetic'}`));
+      });
+      await page.mouse.move(...at(72));
+      await page.mouse.down();
+      await page.mouse.move(...at(150), { steps: 5 });
+      assert.equal(await sliderValue(page), '150');
+      await savedElsewhere(page, 110);
+      await close(page);
+      await page.waitForFunction(() => document.getElementById('settings').hidden);
+      await page.waitForTimeout(200);
+      const events = await page.evaluate(() => window.__sliderEvents);
+      assert.equal(events.includes('pointerup'), false, `no release reached the slider: ${events.join()}`);
+      assert.deepEqual(await sizeWrites(page), [], `the change Chromium fires on closing is not a choice: ${events.join()}`);
+      await page.mouse.up();
+      await page.waitForTimeout(200);
+      assert.deepEqual(await sizeWrites(page), []);
+      assert.equal(await hostSize(page), 110, 'the size saved elsewhere stays saved');
+      assert.equal(await catSize(page), '110');
+
+      await page.click('#pet');
+      await page.click('#menu-settings');
+      await page.click('#settings-look-open');
+      await page.waitForFunction(() => !document.getElementById('settings-page-look').hidden);
+      assert.equal(await sliderValue(page), '110', 'a reopen shows the newest saved size');
+      assert.deepEqual(await sizeWrites(page), []);
+    } finally {
+      await page.close();
+    }
+  });
+}
+
 test('size slider: arrow keys still commit each step', async () => {
   const page = await openPreview();
   try {
