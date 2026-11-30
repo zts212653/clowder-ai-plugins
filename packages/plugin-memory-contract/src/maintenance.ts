@@ -135,3 +135,20 @@ export const memoryIndexDocumentsMaintain = z.object({
   ]),
 }).strict();
 export type MemoryIndexDocumentsMaintain = z.infer<typeof memoryIndexDocumentsMaintain>;
+
+export const INDEX_PROJECT_DOCUMENTS = 'index.project.documents' as const;
+export const memoryProjectDocuments = z.object({
+  operation: z.literal(INDEX_PROJECT_DOCUMENTS),
+  input: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('start') }).strict(),
+    z.object({ kind: z.literal('rebuild'), force: z.boolean().optional() }).strict(),
+    z.object({ kind: z.literal('update'), paths: text.array().min(1) }).strict(),
+    z.object({ kind: z.literal('exclude'), paths: text.array().min(1) }).strict(),
+  ]),
+}).strict();
+export type MemoryProjectDocuments = z.infer<typeof memoryProjectDocuments>;
+export const memoryProjectDocumentsResult = z.object({
+  docsIndexed: z.number().int().nonnegative(),
+  docsSkipped: z.number().int().nonnegative(),
+  durationMs: z.number().nonnegative(),
+}).nullable();

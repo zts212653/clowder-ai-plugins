@@ -39,7 +39,20 @@ export interface MemoryHostPorts {
   readonly memoryThreadKv: MemoryThreadKvPort;
   readonly memoryDatabase: MemoryDatabasePort;
   readonly memoryEmbedding?: MemoryEmbeddingPort;
-  readonly memoryData: { readonly dataDir: string; readonly eventDbPath: string; readonly tasteProjectRoot?: string };
+  readonly memoryData: {
+    readonly dataDir: string;
+    readonly eventDbPath: string;
+    readonly tasteProjectRoot?: string;
+    readonly projectIndex?: {
+      readonly docsRoot: string;
+      readonly ownerUserId: string;
+      readonly publishedRoot?: string;
+      readonly excludes?: string[];
+      readonly onIndexed?: () => void;
+      readonly transcriptDataDir?: string;
+      readonly listExcludedThreadIds?: () => Promise<string[]>;
+    };
+  };
   readonly memorySource: MatterSourceReaders & {
     caller(): Promise<MatterCallAuthority>;
     assertCurrent(): Promise<void>;

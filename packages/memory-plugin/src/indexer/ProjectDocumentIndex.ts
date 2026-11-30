@@ -1,0 +1,569 @@
+import { createHash } from "node:crypto";
+import { readdirSync, statSync } from "node:fs";
+import { access, readFile } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { setImmediate as yieldToIo } from "node:timers/promises";
+import type { MemoryIndexDocumentsMaintain } from "@clowder-ai/plugin-memory-contract/maintenance";
+import type { MemoryHostPorts } from "../host-port.js";
+import type { openMemoryStorage } from "../open-memory-storage.js";
+import {
+	commitIndexDocuments,
+	maintainIndexDocuments,
+} from "../operations/index-documents.js";
+import { scanProjectDocuments } from "../project-index-scan.js";
+import { TasteMemoryLifecycleStore } from "../taste/TasteMemoryLifecycleStore.js";
+import { CatCafeScanner } from "./CatCafeScanner.js";
+import { detectScanner } from "./detect-scanner.js";
+import {
+	documentPathToAnchor,
+	extractDocumentSourceEdges,
+} from "./document-source-edges.js";
+import type {
+	EvidenceItem,
+	EvidenceKind,
+	ScannedEvidence,
+} from "./interfaces.js";
+import { GenericRepoScanner } from "./GenericRepoScanner.js";
+import { isMarkdownSourcePath } from "./MarkdownPassageIndexer.js";
+import { PublishedDocumentSource } from "./PublishedDocumentSource.js";
+
+const INDEXING_VERSION = 16;
+const DOCUMENT_BATCH = 16;
+const CHECKPOINT = "published_document_checkpoint_v1";
+const KIND_PRIORITY: Partial<Record<EvidenceKind, number>> = {
+	feature: 4,
+	decision: 3,
+	architecture: 3,
+	plan: 2,
+	discussion: 2,
+	research: 2,
+	diary: 1,
+	session: 1,
+	lesson: 1,
+	thread: 1,
+	"pack-knowledge": 0, // F129: pack knowledge — lowest priority, never overwrites global docs
+};
+
+function pathToAuthority(sourcePath: string) {
+	// Scanners store path.relative() output, which uses backslashes on Windows.
+	const p = sourcePath
+		.replace(/\\/g, "/")
+		.replace(/^doc:/, "")
+		.replace(/^docs\//, "");
+	if (/^(lessons-learned|SOP)\.md$/i.test(p) || /shared-rules\.md$/i.test(p))
+		return "constitutional";
+	if (/^(decisions|features|architecture)\//i.test(p)) return "validated";
+	if (
+		/^(catalogs|competitor-research|discussions|plans|research|reflections|study)\//i.test(
+			p,
+		)
+	)
+		return "candidate";
+	return "observed";
+}
+
+type Config = NonNullable<MemoryHostPorts["memoryData"]["projectIndex"]>;
+type Storage = Pick<
+	Awaited<ReturnType<typeof openMemoryStorage>>,
+	"db" | "runWrite"
+>;
+type DocumentRow = {
+	anchor: string;
+	kind: EvidenceKind;
+	sourcePath: string;
+	sourceHash: string | null;
+	tier: string | null;
+};
+
+export class ProjectDocumentIndex {
+	readonly #shutdown = new AbortController();
+	readonly #published: PublishedDocumentSource | undefined;
+	readonly #scanner;
+	readonly #root: string;
+	#last = Promise.resolve();
+	#timer?: ReturnType<typeof setInterval>;
+	#started = false;
+
+	constructor(
+		private readonly storage: Storage,
+		private readonly config: Config,
+	) {
+		const { scanner, scanRoot } = detectScanner(
+			config.docsRoot,
+			config.excludes,
+		);
+		this.#scanner = scanner;
+		this.#root = config.publishedRoot
+			? resolve(config.publishedRoot, "docs")
+			: scanRoot;
+		if (config.publishedRoot) {
+			const db = storage.db;
+			this.#published = new PublishedDocumentSource(config.publishedRoot, {
+				exclude: config.excludes,
+				ownerUserId: config.ownerUserId,
+				lifecycle: new TasteMemoryLifecycleStore(db),
+				lifecycleRevision: () =>
+					createHash("sha256")
+						.update(
+							JSON.stringify(
+								db
+									.prepare(
+										"SELECT source_path,status,projected_revision FROM taste_memory_lifecycle ORDER BY owner_user_id,source_path",
+									)
+									.all(),
+							),
+						)
+						.digest("hex")
+						.slice(0, 16),
+			});
+		}
+	}
+
+	start(): void {
+		if (this.#started) return;
+		this.#started = true;
+		const report = (error: unknown) => {
+			if (!this.#shutdown.signal.aborted)
+				console.warn("[memory] project index update failed", error);
+		};
+		void this.rebuild().catch(report);
+		if (this.#published) {
+			let refreshing = false;
+			this.#timer = setInterval(() => {
+				if (refreshing) return;
+				refreshing = true;
+				void this.run(undefined, false, true)
+					.catch(report)
+					.finally(() => {
+						refreshing = false;
+					});
+			}, 30_000);
+			this.#timer.unref();
+		}
+	}
+
+	async close(): Promise<void> {
+		this.#shutdown.abort();
+		clearInterval(this.#timer);
+		await this.#last;
+	}
+
+	rebuild(force = false, assertCurrent?: () => Promise<void>) {
+		return this.run(undefined, force, false, assertCurrent);
+	}
+
+	update(paths: string[], assertCurrent: () => Promise<void>) {
+		return this.run(paths, false, false, assertCurrent);
+	}
+
+	addExcludes(paths: string[]): void {
+		if (this.#published) this.#published.addExcludePatterns(paths);
+		else if (this.#scanner instanceof CatCafeScanner)
+			this.#scanner.addExcludePatterns(paths);
+	}
+
+	private run(
+		paths?: string[],
+		force = false,
+		refresh = false,
+		assertCurrent?: () => Promise<void>,
+	) {
+		const current = async () => {
+			await assertCurrent?.();
+			this.#shutdown.signal.throwIfAborted();
+		};
+		const result = this.#last.then(async () => {
+			await current();
+			return await this.project(current, paths, force, refresh);
+		});
+		this.#last = result.then(
+			() => undefined,
+			() => undefined,
+		);
+		return result;
+	}
+
+	private async project(
+		current: () => Promise<void>,
+		paths: string[] | undefined,
+		force: boolean,
+		refresh: boolean,
+	) {
+		const started = Date.now();
+		const { db, runWrite } = this.storage;
+		const write = <T>(work: () => T) =>
+			runWrite(async () => {
+				await current();
+				return work();
+			});
+		const maintain = (input: MemoryIndexDocumentsMaintain["input"]) =>
+			write(() => maintainIndexDocuments(db, input));
+		const meta = db
+			.prepare<[string], string>("SELECT value FROM embedding_meta WHERE key=?")
+			.pluck();
+		const priorClaims = meta.get("document_source_claims");
+		const claims = new Map<string, string>(
+			priorClaims ? JSON.parse(priorClaims) : [],
+		);
+		const snapshot = await this.#published?.snapshot(refresh);
+		const prior = meta.get(CHECKPOINT);
+		let changed = paths?.map((path) => {
+			const rel = relative(this.#root, resolve(this.#root, path));
+			if (
+				rel === ".." ||
+				rel.startsWith("..\\") ||
+				rel.startsWith("../") ||
+				isAbsolute(rel)
+			) {
+				throw new Error("project index path is outside the admitted workspace");
+			}
+			return snapshot ? rel.replace(/\\/g, "/") : rel;
+		});
+		if (refresh && snapshot && prior) {
+			const checkpoint = JSON.parse(prior) as {
+				root: string;
+				files: Array<[string, string]>;
+			};
+			if (checkpoint.root === this.#published!.root) {
+				const previous = new Map(checkpoint.files);
+				changed = [
+					...new Set([...previous.keys(), ...snapshot.files.keys()]),
+				].filter((path) => previous.get(path) !== snapshot.files.get(path));
+				const recovered = db
+					.prepare<[], string>(
+						"SELECT DISTINCT source_path FROM evidence_docs WHERE source_hash IS NULL AND source_path IS NOT NULL",
+					)
+					.pluck()
+					.all();
+				changed.push(
+					...recovered.filter(
+						(path) => snapshot.files.has(path) && !changed!.includes(path),
+					),
+				);
+				if (!changed.length)
+					return {
+						docsIndexed: 0,
+						docsSkipped: 0,
+						durationMs: Date.now() - started,
+					};
+			}
+		}
+		const full = changed === undefined || priorClaims === undefined;
+		const scan = async (selected?: string[]): Promise<ScannedEvidence[]> => {
+			if (snapshot) return snapshot.scan(selected);
+			await access(this.#root);
+			if (!selected)
+				return scanProjectDocuments(
+					this.#root,
+					this.#scanner instanceof GenericRepoScanner,
+					this.#scanner instanceof CatCafeScanner
+						? (this.#scanner.getExcludePatterns() ?? [])
+						: [],
+					this.#shutdown.signal,
+				);
+			return selected.flatMap((path) => {
+				const result = this.#scanner.parseSingle?.(
+					resolve(this.#root, path),
+					this.#root,
+				);
+				return result ? [result] : [];
+			});
+		};
+		const scanned = await scan(full ? undefined : changed);
+		await current();
+		const indexedRows = db
+			.prepare<[], DocumentRow>(
+				`SELECT anchor,kind,source_path AS sourcePath,source_hash AS sourceHash,provenance_tier AS tier
+        FROM evidence_docs WHERE collection_id IS NULL AND world_id IS NULL AND pack_id IS NULL
+        AND kind NOT IN ('thread','session','diary') AND source_path IS NOT NULL`,
+			)
+			.all();
+		const owners = new Map(indexedRows.map((row) => [row.anchor, row]));
+		const affected = new Set<string>();
+		if (full) {
+			claims.clear();
+			for (const row of indexedRows) affected.add(row.anchor);
+		} else {
+			for (const path of changed!) {
+				const previous = claims.get(path);
+				if (previous) affected.add(previous);
+				claims.delete(path);
+			}
+		}
+		for (const source of scanned) {
+			if (!source.item.sourcePath) continue;
+			claims.set(source.item.sourcePath, source.item.anchor);
+			affected.add(source.item.anchor);
+		}
+		// A removed winning file may leave a lower-priority claim for the same anchor.
+		const sourcePaths = new Set(scanned.map(({ item }) => item.sourcePath));
+		const inherited = full
+			? []
+			: [...claims].flatMap(([path, anchor]) =>
+					affected.has(anchor) && !sourcePaths.has(path) ? [path] : [],
+				);
+		const candidates = [...scanned, ...(await scan(inherited))];
+		const winners = new Map<string, (typeof candidates)[number]>();
+		for (const candidate of candidates) {
+			const { anchor, kind } = candidate.item;
+			const previous = winners.get(anchor);
+			if (
+				!previous ||
+				(KIND_PRIORITY[kind] ?? 0) >= (KIND_PRIORITY[previous.item.kind] ?? 0)
+			) {
+				winners.set(anchor, candidate);
+			}
+		}
+		const removed = [...affected].filter(
+			(anchor) => owners.has(anchor) && !winners.has(anchor),
+		);
+		if (removed.length) await maintain({ kind: "remove", anchors: removed });
+		let docsSkipped = 0;
+		const publish = [];
+		const reindex =
+			force || meta.get("indexing_version") !== String(INDEXING_VERSION);
+		for (const { item, passages, rawContent, provenance } of winners.values()) {
+			const sourceHash = createHash("sha256")
+				.update(rawContent || item.title)
+				.digest("hex")
+				.slice(0, 16);
+			const before = owners.get(item.anchor);
+			if (
+				!reindex &&
+				before?.sourceHash === sourceHash &&
+				before.sourcePath === (item.sourcePath ?? null) &&
+				(before.tier || !provenance.tier)
+			) {
+				docsSkipped++;
+				continue;
+			}
+			publish.push({
+				item: {
+					...item,
+					sourceHash,
+					provenance,
+					authority: item.authority ?? pathToAuthority(item.sourcePath ?? ""),
+				},
+				passages: isMarkdownSourcePath(item.sourcePath) ? passages : undefined,
+			});
+			await yieldToIo(undefined, { signal: this.#shutdown.signal });
+		}
+		if (full && this.config.transcriptDataDir) {
+			const excluded = new Set(await this.config.listExcludedThreadIds?.());
+			const sessions = await this.discoverSessionDigests(
+				this.config.transcriptDataDir,
+				excluded,
+			);
+			const prior = db
+				.prepare<[string], string>(
+					"SELECT source_hash FROM evidence_docs WHERE anchor=?",
+				)
+				.pluck();
+			for (const item of sessions) {
+				if (!force && prior.get(item.anchor) === item.sourceHash) docsSkipped++;
+				else
+					publish.push({
+						item: {
+							...item,
+							authority: pathToAuthority(item.sourcePath ?? ""),
+						},
+						passages: undefined,
+					});
+			}
+			const live = new Set(sessions.map((row) => row.anchor));
+			const stale = db
+				.prepare<[], string>(
+					"SELECT anchor FROM evidence_docs WHERE kind='session' AND source_path LIKE 'transcripts/threads/%'",
+				)
+				.pluck()
+				.all()
+				.filter((anchor) => !live.has(anchor));
+			if (stale.length) await maintain({ kind: "remove", anchors: stale });
+		}
+		const committed: string[] = [];
+		for (let offset = 0; offset < publish.length; offset += DOCUMENT_BATCH) {
+			const batch = publish.slice(offset, offset + DOCUMENT_BATCH);
+			committed.push(
+				...(await write(() => commitIndexDocuments(db, batch))).committed,
+			);
+		}
+		const affectedEdges = new Set(affected);
+		const linked = db
+			.prepare<[string], string>(
+				"SELECT DISTINCT from_anchor FROM edges WHERE to_anchor=? AND relation='doc_link' AND provenance='content'",
+			)
+			.pluck();
+		if (!full)
+			for (const anchor of affected)
+				for (const dependent of linked.all(anchor))
+					affectedEdges.add(dependent);
+		const pathsToAnchors = documentPathToAnchor(
+			[...claims].map(([sourcePath, anchor]) => ({ sourcePath, anchor })),
+			this.#root,
+		);
+		const edgeSources = full
+			? [...winners.values()]
+			: await scan(
+					[...claims].flatMap(([path, anchor]) =>
+						affectedEdges.has(anchor) ? [path] : [],
+					),
+				);
+		const stored = db
+			.prepare<[string], string>(
+				"SELECT source_path FROM evidence_docs WHERE anchor=?",
+			)
+			.pluck();
+		const edges = edgeSources.flatMap(({ item, rawContent }) =>
+			rawContent && stored.get(item.anchor) === item.sourcePath
+				? extractDocumentSourceEdges(
+						item,
+						rawContent,
+						pathsToAnchors,
+						this.#root,
+					)
+				: [],
+		);
+		if (affectedEdges.size || full)
+			await maintain({
+				kind: "edges",
+				anchors: full ? undefined : [...affectedEdges],
+				edges,
+			});
+		for (let offset = 0; offset < committed.length; offset += DOCUMENT_BATCH) {
+			await maintain({
+				kind: "mentions",
+				anchors: committed.slice(offset, offset + DOCUMENT_BATCH),
+			});
+		}
+		await maintain({
+			kind: "finish",
+			claims: [...claims],
+			...(full ? { indexingVersion: INDEXING_VERSION } : {}),
+		});
+		if (snapshot && (full || refresh)) {
+			await maintain({
+				kind: "checkpoint",
+				root: this.#published!.root,
+				revision: snapshot.revision,
+				files: [...snapshot.files],
+				at: new Date().toISOString(),
+			});
+		}
+		if (committed.length || removed.length) this.config.onIndexed?.();
+		return {
+			docsIndexed: committed.length,
+			docsSkipped: docsSkipped + publish.length - committed.length,
+			durationMs: Date.now() - started,
+		};
+	}
+
+	private async discoverSessionDigests(
+		transcriptDataDir: string,
+		excludedThreadIds: Set<string>,
+	): Promise<EvidenceItem[]> {
+		const results: EvidenceItem[] = [];
+		const threadsDir = join(transcriptDataDir, "threads");
+
+		let threadIds: string[];
+		try {
+			threadIds = readdirSync(threadsDir).filter((e) => {
+				try {
+					return statSync(join(threadsDir, e)).isDirectory();
+				} catch {
+					return false;
+				}
+			});
+		} catch {
+			return results;
+		}
+
+		for (const threadId of threadIds) {
+			if (excludedThreadIds?.has(threadId)) continue;
+			const threadPath = join(threadsDir, threadId);
+			let catIds: string[];
+			try {
+				catIds = readdirSync(threadPath).filter((e) => {
+					try {
+						return statSync(join(threadPath, e)).isDirectory();
+					} catch {
+						return false;
+					}
+				});
+			} catch {
+				continue;
+			}
+
+			for (const catId of catIds) {
+				const sessionsPath = join(threadPath, catId, "sessions");
+				let sessionIds: string[];
+				try {
+					sessionIds = readdirSync(sessionsPath).filter((e) => {
+						try {
+							return statSync(join(sessionsPath, e)).isDirectory();
+						} catch {
+							return false;
+						}
+					});
+				} catch {
+					continue;
+				}
+
+				for (const sessionId of sessionIds) {
+					const digestPath = join(
+						sessionsPath,
+						sessionId,
+						"digest.extractive.json",
+					);
+					try {
+						const raw = await readFile(digestPath, "utf-8");
+						const digest = JSON.parse(raw) as {
+							sessionId: string;
+							threadId: string;
+							catId: string;
+							seq: number;
+							time: { createdAt: number; sealedAt: number };
+							invocations?: Array<{ toolNames?: string[] }>;
+							filesTouched?: Array<{ path: string }>;
+						};
+
+						const toolNames = (digest.invocations ?? [])
+							.flatMap((inv) => inv.toolNames ?? [])
+							.filter((v, i, a) => a.indexOf(v) === i);
+						const files = (digest.filesTouched ?? []).map((f) => f.path);
+						const summary = [
+							`Session ${digest.seq} by ${digest.catId}`,
+							toolNames.length > 0 ? `Tools: ${toolNames.join(", ")}` : "",
+							files.length > 0
+								? `Files: ${files.slice(0, 5).join(", ")}${files.length > 5 ? ` (+${files.length - 5})` : ""}`
+								: "",
+						]
+							.filter(Boolean)
+							.join(". ");
+
+						const sourceHash = createHash("sha256")
+							.update(raw)
+							.digest("hex")
+							.slice(0, 16);
+						const anchor = `session-${sessionId}`;
+
+						results.push({
+							anchor,
+							kind: "session",
+							status: "active",
+							title: `Session ${digest.seq} — ${digest.catId} @ ${threadId.slice(0, 12)}`,
+							summary,
+							keywords: toolNames,
+							sourcePath: `transcripts/threads/${threadId}/${catId}/sessions/${sessionId}`,
+							sourceHash,
+							updatedAt: new Date(digest.time.sealedAt).toISOString(),
+						});
+					} catch {
+						// digest doesn't exist or parse error — skip
+					}
+				}
+			}
+		}
+
+		return results;
+	}
+}

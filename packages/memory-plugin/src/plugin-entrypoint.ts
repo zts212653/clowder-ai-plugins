@@ -8,7 +8,7 @@ import {
 } from '@clowder-ai/plugin-memory-contract';
 import { entityOutputSchemas } from '@clowder-ai/plugin-memory-contract/entity';
 import { eventOutputSchemas } from '@clowder-ai/plugin-memory-contract/event';
-import { INDEX_DOCUMENTS_COMMIT, INDEX_DOCUMENTS_MAINTAIN, memoryProjectIndexResponses } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { INDEX_DOCUMENTS_COMMIT, INDEX_DOCUMENTS_MAINTAIN, INDEX_PROJECT_DOCUMENTS, memoryProjectDocuments, memoryProjectIndexResponses } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { matterOutputSchemas } from '@clowder-ai/plugin-memory-contract/matter';
 import { CAPSULE_APPROVAL_OPERATION, profileOutputSchemas } from '@clowder-ai/plugin-memory-contract/profile';
 import { tasteBrowseOutputSchemas } from '@clowder-ai/plugin-memory-contract/taste';
@@ -24,6 +24,7 @@ import { openMemoryStorage } from './open-memory-storage.js';
 import { dispatchMemory } from './operations/dispatch.js';
 import { createEntityDispatch } from './operations/entity.js';
 import { dispatchEvent } from './operations/event.js';
+import { ProjectDocumentIndex } from './indexer/ProjectDocumentIndex.js';
 import { dispatchIndexDocuments, dispatchIndexMaintenance } from './operations/index-documents.js';
 import { dispatchIndexStatus } from './operations/index-status.js';
 import { ThreadKvOperations } from './operations/kv.js';
@@ -51,7 +52,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 /** The single typed business entry point. */
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
-function memoryDescriptor(tasteReady: boolean): MemoryDescriptor {
+function memoryDescriptor(tasteReady: boolean, projectReady: boolean): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
     operations: [
@@ -60,6 +61,7 @@ function memoryDescriptor(tasteReady: boolean): MemoryDescriptor {
       'index.status',
       INDEX_DOCUMENTS_COMMIT,
       INDEX_DOCUMENTS_MAINTAIN,
+      ...(projectReady ? [INDEX_PROJECT_DOCUMENTS] : []),
       'recall.stats',
       'recall.timeline',
       'recall.event',
@@ -128,12 +130,16 @@ async function activate(ports: MemoryHostPorts) {
   });
   const search = new SearchOperations(storage.db, ports.memoryEmbedding, () => memorySource.assertCurrent());
   const projectIndexClaims = new Set<string>();
+  const documents = memoryData.projectIndex && new ProjectDocumentIndex(storage, memoryData.projectIndex);
   return {
-    dispose: () => storage.close(),
+    dispose: async () => {
+      await documents?.close();
+      await storage.close();
+    },
     actions: {
       // Admission probe. Business-parameter free: a Host must be able to ask
       // "what do you speak?" before it trusts any business call.
-      [MEMORY_DESCRIBE_METHOD]: () => memoryDescriptor(Boolean(taste)),
+      [MEMORY_DESCRIBE_METHOD]: () => memoryDescriptor(Boolean(taste), Boolean(documents)),
       [MEMORY_DISPATCH_METHOD]: (input: unknown) => {
         const operation = (input as { operation?: unknown } | null)?.operation;
         if (typeof operation === 'string') {
@@ -149,6 +155,27 @@ async function activate(ports: MemoryHostPorts) {
             return dispatchRecallAnchors(storage, memorySource, input);
           }
           if (operation === 'cue.invocation') return dispatchCueInvocation(storage.db, memorySource, input);
+          if (operation === INDEX_PROJECT_DOCUMENTS && documents) {
+            const request = memoryProjectDocuments.parse(input).input;
+            return memorySource.caller().then(async ({userId,viewer}) => {
+              if (viewer.type !== 'user' || userId !== memoryData.projectIndex?.ownerUserId) {
+                throw new Error('project_index_owner_required');
+              }
+              await memorySource.assertCurrent();
+              switch (request.kind) {
+                case 'start':
+                  documents.start();
+                  return null;
+                case 'rebuild':
+                  return documents.rebuild(request.force, () => memorySource.assertCurrent());
+                case 'update':
+                  return documents.update(request.paths, () => memorySource.assertCurrent());
+                case 'exclude':
+                  documents.addExcludes(request.paths);
+                  return documents.rebuild(false, () => memorySource.assertCurrent());
+              }
+            });
+          }
           if (operation.startsWith('index.project.')) {
             return dispatchProjectIndex(storage, projectIndexClaims, () => memorySource.assertCurrent(), input);
           }
