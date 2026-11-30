@@ -80,9 +80,21 @@ function create() {
               },
               context.signal,
             );
+            const verifiedNativeSessionId = prepared.nativeSessionId;
+            if (
+              verifiedNativeSessionId !== undefined &&
+              (typeof verifiedNativeSessionId !== 'string' ||
+                !nativeKey.test(verifiedNativeSessionId))
+            ) {
+              return {
+                ok: false,
+                code: 'resume_unavailable',
+                reason: 'Unexpected Antigravity conversation ID',
+              };
+            }
             if (
               nativeSessionId &&
-              prepared.nativeSessionId !== nativeSessionId
+              verifiedNativeSessionId !== nativeSessionId
             ) {
               return {
                 ok: false,
@@ -90,6 +102,10 @@ function create() {
                 reason: 'Antigravity conversation unavailable',
               };
             }
+            // The Host may hand over a verified conversation without a redundant
+            // resume request; adopt it so the first turn continues that profile.
+            const boundNativeSessionId =
+              nativeSessionId ?? verifiedNativeSessionId;
             const agentName =
               prepared.agentFile && basename(dirname(prepared.agentFile));
             if (
@@ -104,14 +120,14 @@ function create() {
               };
             }
             sessions.set(input.sessionId, {
-              nativeSessionId,
+              nativeSessionId: boundNativeSessionId,
               agentName,
               model: input.model,
             });
             return {
               ok: true,
-              binding: nativeSessionId
-                ? { state: 'bound', nativeSessionId }
+              binding: boundNativeSessionId
+                ? { state: 'bound', nativeSessionId: boundNativeSessionId }
                 : { state: 'pending_first_input' },
             };
           },
