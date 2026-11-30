@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/agent-dsh",
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0-alpha.4",
   "description": "DeepSeek Harness Desktop ACP adapter for Clowder AI",
   "type": "module",
   "license": "MIT",

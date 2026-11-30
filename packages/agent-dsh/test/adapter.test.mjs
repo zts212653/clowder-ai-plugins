@@ -200,3 +200,30 @@ test('DSH cancels only the requested turn and never completes it successfully', 
     { type: 'done', outcome: 'cancelled' },
   ]);
 });
+
+test('model catalog keeps the ACP provider/model key distinct from the visible name', () => {
+  const { actions } = plugin.create().start();
+  const values = ['alpha', 'beta'].map((id) => ({
+    id, models: [{ id: 'flash', label: 'Flash' }],
+  }));
+  const response = actions.modelCatalog({ provider: 'alpha', model: 'flash', providers: values });
+  assert.deepEqual(response.models, [
+    { value: '["alpha","flash"]', label: 'Flash · alpha' },
+    { value: '["beta","flash"]', label: 'Flash · beta' },
+  ]);
+  assert.equal(response.defaultModel, response.models[0].value);
+  assert.equal(response.defaultModelLabel, response.models[0].label);
+  assert.equal(actions.describe().capabilities.modelCatalog.status, 'supported');
+  assert.equal(actions.modelCatalog({ providers: [] }).status, 'unavailable');
+});
+
+test('the installed adapter labels array and serialized saved routes without promoting a removed choice', () => {
+  const { actions } = plugin.create().start();
+  for (const savedModel of [['owner', 'old'], ' ["owner", "old"] ']) {
+    const catalog = actions.modelCatalog({ providers: [], savedModel });
+    assert.deepEqual(catalog.models, []);
+    assert.equal(catalog.selectedModel, typeof savedModel === 'string' ? savedModel : JSON.stringify(savedModel));
+    assert.equal(catalog.selectedModelLabel, 'old · owner');
+    assert.equal(catalog.defaultModel, undefined);
+  }
+});

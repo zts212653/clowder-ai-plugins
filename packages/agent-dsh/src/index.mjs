@@ -23,10 +23,48 @@ function create() {
               input: unsupported,
               inspectInput: unsupported,
               compact: unsupported,
-              modelCatalog: { status: 'unknown', reason: 'not_reported' },
+              modelCatalog: { status: 'supported', data: { source: 'client' } },
               quota: unsupported,
             },
           }),
+          modelCatalog({ providers, provider, model, savedModel }) {
+            const models = providers.flatMap((source) =>
+              source.models.map((item) => ({
+                value: JSON.stringify([source.id, item.id]),
+                label: (item.label || item.id) + ' · ' + source.id,
+              })),
+            );
+            let route = savedModel;
+            if (typeof savedModel === 'string' && savedModel.trimStart().startsWith('[')) {
+              try {
+                route = JSON.parse(savedModel);
+              } catch {
+                route = undefined;
+              }
+            }
+            const saved = Array.isArray(route) && route.length === 2 && route.every((part) => typeof part === 'string' && part);
+            const selected = models.find(
+              (item) => item.value === JSON.stringify([provider, model]),
+            );
+            return {
+              status: models.length ? 'configured' : 'unavailable',
+              models,
+              ...(saved
+                ? {
+                    selectedModel: typeof savedModel === 'string' ? savedModel : JSON.stringify(route),
+                    selectedModelLabel: models.find((item) => item.value === JSON.stringify(route))?.label || route[1] + ' · ' + route[0],
+                  }
+                : {}),
+              ...(selected
+                ? {
+                    defaultModel: selected.value,
+                    defaultModelLabel: selected.label,
+                    defaultModelSource: 'tool_config',
+                  }
+                : {}),
+              ...(!models.length ? { message: 'dsh_setup_credential_missing' } : {}),
+            };
+          },
           async detect(_input, context) {
             const state =
               (await context?.nativeRuntime?.inspect?.(context.signal)) ??
