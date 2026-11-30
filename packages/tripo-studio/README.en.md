@@ -4,13 +4,19 @@
 
 Review existing Studio share links and, after a separate browser authorization, prepare a subscription generation task in a plugin-created workspace. This standalone package owns the business adapter. Clowder owns installation, package integrity and process supervision.
 
-This is a **0.2.2 development candidate**. It repairs authorization recovery after closing the work tab or restarting Chrome, and restores the popup's selected mode. Candidate source and passing tests do not mean this package is loaded, published, or connected to a logged-in subscription. No supplier generation/export or quadruped animation journey has yet been completed with this candidate.
+This is a **0.2.3 development candidate**. It loads the Chrome extension from one fixed directory so later updates need only a reload of the same extension card. It retains 0.2.2 persistent authorization and work-tab recovery. Candidate source and passing tests do not mean this package is loaded, published, or connected to a logged-in subscription. No supplier generation/export or quadruped animation journey has yet been completed with this candidate.
 
 The package declares minimum plugin protocol `0.1.0`, separately from SDK or Contract npm versions. The actual running Host still verifies the archive before installation; no Host compatibility range or permission check is bypassed.
 
 Install a reviewed immutable package through Settings → Plugins. Registry installation requires a real published version and catalog integrity. An existing installed identity must follow the Host's supported update policy: this package does not bypass it, mutate inventory, overwrite installed code or uninstall an instance automatically.
 
 Use Refresh status under Local component on the plugin card to inspect connectivity. Installing, opening Settings and enabling the plugin do not prepare the native component, start Chrome or grant page access. Disabling the plugin or closing its Settings session cancels outstanding status checks.
+
+## Chrome extension installation and updates
+
+`artifact.extensionDirectory` always points to the physical `~/.cat-cafe/tripo-studio/chrome-extension/` directory. Preparation completes a staged copy before replacing that directory and removes obsolete files. Versioned snapshots remain under `versions/` for audit, rollback and native-host execution; `artifact.versionedDirectory` identifies that snapshot.
+
+Load the fixed directory once. When migrating an existing unpacked installation, keep the existing card and load the fixed directory directly; the manifest public key keeps the extension ID stable. For subsequent updates, update the native component, run preparation, then click Reload on the same extension card. Do not remove the extension first: Chrome removal clears local authorization and submission history. Reload preserves that local state but clears the session work-tab lease, so uploads and previews require preparation again.
 
 ## Read existing models
 
@@ -53,6 +59,6 @@ The package runs as native ESM with a registry-integrity-pinned `npm-shrinkwrap.
 
 `pnpm --filter @clowder-ai/tripo-studio test` covers package/conformance, native protocol, separate authorization, chunk bounds, single-attempt persistence, changed previews, cancellation, byte checks and fresh-consumer invocation. `node packages/tripo-studio/test/workspace.browser.mjs` uses the repository's existing Companion Playwright toolchain to exercise fixed DOM operations and the actual extension in isolated headless Chromium. Permission responses and supplier DOM are fixtures in that browser check; no real credit-consuming journey is claimed.
 
-`node packages/tripo-studio/test/authorization.browser.mjs` verifies recovery after work-tab closure, authorization across a real browser exit/restart, and explicit revocation in an isolated offline Chromium profile. A disposable extension copy pregrants only the test permissions while keeping production modules byte-identical. It does not open the owner's profile.
+`node packages/tripo-studio/test/authorization.browser.mjs` verifies recovery after work-tab closure, authorization across a real browser exit/restart, grant/mode/submission retention across a same-directory update and native extension reload, and explicit revocation in an isolated offline Chromium profile. A disposable extension copy pregrants only the test permissions while keeping production modules byte-identical. It does not open the owner's profile.
 
 Models, images, task records and provenance stay local or in the caller's chosen project directory. This package contains no household images, project paths, browser profiles, cookies or generated models. User task/source references passed to the tools are bounded provenance strings, not credentials or executable instructions.
