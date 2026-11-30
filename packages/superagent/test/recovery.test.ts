@@ -135,7 +135,7 @@ test('a real Host failed message is returned once to its own Work while intake i
   await actions['superagent.tick']({});
   const task = [...f.tasks.values()][0];
   const other = [...f.tasks.values()][1];
-  await f.host.storage.set('preferences', {
+  await f.seed({
     ...f.preferences,
     enabled: false,
     started: true,

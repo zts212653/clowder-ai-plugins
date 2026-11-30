@@ -4,7 +4,7 @@ The package console adds an assistant entry with a badge for unresolved question
 
 [Chinese guide](README.md)
 
-Choose watched conversations in Settings. An upgrade keeps previously saved manual choices and roles until you update them. Select any pinned conversations you still want the assistant to follow.
+Choose watched conversations in Settings. On upgrade, review the old assistant, worker and conversation IDs in the previous-scope section, then choose Import and confirm to copy them to the native selectors. Only values in those selectors take effect. Clearing and saving them persists across reopening and restarting. An enabled assistant resumes with the imported scope, so pause first if you want to inspect it. Select any pinned conversations you still want the assistant to follow.
 
 The overview starts with counts of user actions and items needing attention. Every watched source appears by default in short tables grouped as decisions/acceptance, blocked, ongoing, unknown, quiet and completed. There is no top-three cutoff or count-only remainder. Subjects, Issue/PR references, concise progress and next steps remain visible. Waiting for a maintainer is not a user action; full background is available on demand.
 
@@ -32,7 +32,7 @@ Pause stops new intake and delegation while existing work can still report resul
 
 Install an exact locally built archive on a next Host with package consoles and native member and conversation selectors. Installation materializes the locked dependencies. Public catalog admission is tracked in [#214](https://github.com/zts212653/clowder-ai-plugins/issues/214).
 
-Upgrading the same `official.superagent` preserves the assistant name, responsibility, selected members and conversations, and durable work records. Preference and work formats remain unchanged; runtime state gains a durable coordination-conversation coordinate. That conversation is reused across restarts and excluded from the source picker. The plugin uses Host access to selected conversations and members, with no separate external account login. The selected members' providers may process these messages and consume quota. New work must stay within the configured responsibility; publishing, deleting data and other significant actions still require their existing authorization.
+Upgrading the same `official.superagent` preserves the assistant name, responsibility, previously saved selections, conversations and durable work records. Preference and work formats remain unchanged; runtime state gains a durable coordination-conversation coordinate. That conversation is reused across restarts and excluded from the source picker. The plugin uses Host access to selected conversations and members, with no separate external account login. The selected members' providers may process these messages and consume quota. New work must stay within the configured responsibility; publishing, deleting data and other significant actions still require their existing authorization.
 
 Report issues and feature requests in the [plugin repository](https://github.com/zts212653/clowder-ai-plugins/issues). This is a local-archive trial without official catalog admission, without a claim that real models reliably detect every anomaly or automatically complete recovery across members.
 

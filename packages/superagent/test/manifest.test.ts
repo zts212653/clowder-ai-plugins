@@ -39,6 +39,7 @@ test('the manifest declares members and conversations as configuration the contr
       ['coordinatorId', 'member', false],
       ['workerIds', 'member', true],
       ['threadIds', 'thread', true],
+      ['previousScope', 'operation', false],
       ['activity', 'operation', false],
       ['pause', 'operation', false],
       ['recovery', 'operation', false],

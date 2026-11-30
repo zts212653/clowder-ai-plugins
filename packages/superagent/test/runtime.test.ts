@@ -85,14 +85,14 @@ test('pause and a normal restart preserve the Bot conversation and pending input
   const f = fixture();
   await f.seed();
   const first = await startSuperagent(f.host);
-  await f.host.storage.set('preferences', { ...f.preferences, enabled: false });
+  await f.seed({ ...f.preferences, enabled: false });
   await first.configRefresh?.();
   await first.actions['superagent.observe'](event('during-pause'));
   await first.actions['superagent.tick']({});
   assert.equal([...f.sent.values()].filter((message) => message.wake).length, 0);
   const count = f.threads.size;
   await first.stop({ reason: 'shutdown' });
-  await f.host.storage.set('preferences', f.preferences);
+  await f.seed(f.preferences);
   const second = await startSuperagent(f.host);
   await second.actions['superagent.tick']({});
   assert.equal(f.threads.size, count, 'restart returns to the same durable Bot conversation');
@@ -232,7 +232,7 @@ test('worker questions and results return in place; a result stays open until it
 
 test('enable reads the coordinator, workers and conversations from the plugin configuration', async () => {
   const f = fixture();
-  await f.host.storage.set('preferences', { ...f.preferences, enabled: false });
+  await f.seed({ ...f.preferences, enabled: false });
   f.config.set('responsibility', f.preferences.responsibility);
   f.config.set('threadIds', '[]');
   const runtime = await startSuperagent(f.host);

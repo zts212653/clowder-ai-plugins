@@ -7,7 +7,7 @@ import { event, fixture } from './fixture.js';
 
 test('every watched conversation is represented, including no Task and unavailable sources; one issue cannot dominate', async () => {
   const f = fixture();
-  await f.host.storage.set('preferences', { ...f.preferences, started: true, threadIds: ['source-a', 'source-b', 'removed'] });
+  await f.seed({ ...f.preferences, started: true, threadIds: ['source-a', 'source-b', 'removed'] });
   f.history.set('source-a', [{ id: 'evidence-a', timestamp: 10, content: 'CI 仍失败，负责人正在修复，不需要用户操作。', sender: { kind: 'cat', catId: 'worker' } }]);
   const runtime = await startSuperagent(f.host);
   await runtime.actions['superagent.tick']({});
@@ -79,11 +79,11 @@ test('watching an existing issue does not admit a second Work or execution conve
 
 test('removing and re-adding a source publishes a new current overview instead of reusing its historical message', async () => {
   const f = fixture();
-  await f.host.storage.set('preferences', { ...f.preferences, started: true });
+  await f.seed({ ...f.preferences, started: true });
   const runtime = await startSuperagent(f.host);
   const main = runtimeSchema.parse(f.rows.get('runtime')?.value).mainThreadId!;
   for (const ids of [['source-a', 'source-b'], ['source-b'], ['source-a', 'source-b']]) {
-    await f.host.storage.set('preferences', { ...f.preferences, started: true, threadIds: ids });
+    await f.seed({ ...f.preferences, started: true, threadIds: ids });
     const request = await runtime.actions['superagent.overview']({ kind: 'refresh' }, f.caller(main)) as { requestId: string };
     await runtime.actions['superagent.overview']({ kind: 'publish', requestId: request.requestId, rows: ids.map((threadId) => ({ threadId, status: 'unknown', progress: '尚无已确认进展', blocker: '', nextStep: '必要时回原会话核实', evidenceIds: [] })) }, f.caller(main));
   }
@@ -130,7 +130,7 @@ test('an attention row keeps its subject and issue/PR readable while full backgr
   const f = fixture();
   f.threads.set('source-a', { ...f.threads.get('source-a')!, title: '消息气泡延迟排查 · Host Issue #1973' });
   f.history.set('source-a', [{ id: 'problem', timestamp: 1, content: '发送后用户气泡暂时不可见，需要检查发送与排队状态。', sender: { kind: 'owner' } }]);
-  await f.host.storage.set('preferences', { ...f.preferences, started: true, threadIds: ['source-a'] });
+  await f.seed({ ...f.preferences, started: true, threadIds: ['source-a'] });
   const runtime = await startSuperagent(f.host);
   await runtime.actions['superagent.tick']({});
   const main = runtimeSchema.parse(f.rows.get('runtime')?.value).mainThreadId!;

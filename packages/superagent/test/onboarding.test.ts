@@ -58,7 +58,7 @@ test('the first coordinator wake supplies the plugin tool entry and exact event 
 test('an existing paused or failed assistant introduction describes its actual state without paid recovery', async () => {
   for (const failed of [false, true]) {
     const f = fixture();
-    await f.host.storage.set('preferences', { ...f.preferences, enabled: false, started: true });
+    await f.seed({ ...f.preferences, enabled: false, started: true });
     if (failed) await f.host.storage.set('runtime', { error: 'previous coordinator finished without routing' });
     const runtime = await startSuperagent(f.host);
     const introduction = [...f.sent.values()][0];

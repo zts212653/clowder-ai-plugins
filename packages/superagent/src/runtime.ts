@@ -54,8 +54,9 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
         runtime = { ...runtime, mainThreadId: main.id };
         await host.storage.set('runtime', runtime);
       }
-      if (runtime.mainThreadId && pref.coordinatorId) {
-        if (!runtime.coordinationThreadId) {
+      if (runtime.mainThreadId) {
+        const preferredCats = pref.coordinatorId ? [pref.coordinatorId] : [];
+        if (pref.coordinatorId && !runtime.coordinationThreadId) {
           const input = { title: `${pref.name} · 内部协调`, parentThreadId: runtime.mainThreadId, participants: [pref.coordinatorId] };
           const coordination = await host.threads.create(input);
           runtime = { ...runtime, coordinationThreadId: coordination.id };
@@ -63,16 +64,14 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
         }
         const main = await host.threads.get(runtime.mainThreadId!);
         if (!main) throw new Error('Bot conversation unavailable');
-        if (main.title !== pref.name || JSON.stringify(main.preferredCats) !== JSON.stringify([pref.coordinatorId]))
-          await host.threads.update(main.id, {
-            title: pref.name,
-            preferredCats: [pref.coordinatorId],
-          });
-        const coordination = await host.threads.get(runtime.coordinationThreadId!);
-        if (!coordination) throw new Error('Coordination conversation unavailable');
-        if (coordination.title !== `${pref.name} · 内部协调` || JSON.stringify(coordination.preferredCats) !== JSON.stringify([pref.coordinatorId])) {
-          const patch = { title: `${pref.name} · 内部协调`, preferredCats: [pref.coordinatorId] };
-          await host.threads.update(coordination.id, patch);
+        if (main.title !== pref.name || JSON.stringify(main.preferredCats) !== JSON.stringify(preferredCats))
+          await host.threads.update(main.id, { title: pref.name, preferredCats });
+        if (runtime.coordinationThreadId) {
+          const coordination = await host.threads.get(runtime.coordinationThreadId);
+          if (!coordination) throw new Error('Coordination conversation unavailable');
+          const title = `${pref.name} · 内部协调`;
+          if (coordination.title !== title || JSON.stringify(coordination.preferredCats) !== JSON.stringify(preferredCats))
+            await host.threads.update(coordination.id, { title, preferredCats });
         }
       }
       const works = await records(host, 'work:', workSchema);

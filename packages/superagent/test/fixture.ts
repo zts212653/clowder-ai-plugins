@@ -19,7 +19,7 @@ interface Fixture {
   messages: Map<string, PluginMessage>;
   config: Map<string, string>;
   preferences: Preferences;
-  seed: () => ReturnType<SuperagentHost['storage']['set']>;
+  seed: (preferences?: Preferences) => ReturnType<SuperagentHost['storage']['set']>;
   caller: (threadId: string, catId?: string) => PluginActionContext;
 }
 
@@ -183,7 +183,13 @@ export function fixture(): Fixture {
     name: '我的助手',
     responsibility: 'Investigate, implement and verify entrusted sample work. Ask for decisions.',
   };
-  const seed = () => host.storage.set('preferences', preferences);
+  const seed = ({ coordinatorId, workerIds, threadIds, ...stored } = preferences) => {
+    if (coordinatorId) config.set('coordinatorId', coordinatorId);
+    else config.delete('coordinatorId');
+    config.set('workerIds', JSON.stringify(workerIds));
+    config.set('threadIds', JSON.stringify(threadIds));
+    return host.storage.set('preferences', stored);
+  };
   const caller = (threadId: string, catId = 'coordinator'): PluginActionContext => ({
     catId,
     threadId,

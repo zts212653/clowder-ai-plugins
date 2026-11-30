@@ -10,7 +10,7 @@ export const preferencesSchema = z.object({
   enabled: z.boolean().default(false),
   started: z.boolean().default(false),
   responsibility: z.string().max(4000).default(''),
-  // The scope earlier versions saved here; it still applies to each key the configuration leaves unset.
+  // Older versions saved the scope here. A confirmed settings import copies it to Host configuration.
   coordinatorId: id.optional(),
   workerIds: z.array(id).optional(),
   threadIds: z.array(id).optional(),
@@ -29,11 +29,7 @@ export async function readPreferences(host: SuperagentHost): Promise<Preferences
   const saved = preferencesSchema.parse(row?.value ?? {});
   return {
     ...saved,
-    ...scopeSchema.parse({
-      coordinatorId: coordinatorId ?? saved.coordinatorId,
-      workerIds: workerIds ?? saved.workerIds,
-      threadIds: threadIds ?? saved.threadIds,
-    }),
+    ...scopeSchema.parse({ coordinatorId, workerIds, threadIds }),
   };
 }
 export async function editPreferences(

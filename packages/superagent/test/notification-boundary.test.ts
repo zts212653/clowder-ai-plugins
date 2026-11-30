@@ -87,7 +87,7 @@ test('a short result requested directly in the inbox still explains the requeste
 
 test('a member used as both coordinator and worker stays quiet for ordinary receipts even when the model turn completed', async () => {
   const f = fixture();
-  await f.host.storage.set('preferences', { ...f.preferences, workerIds: ['coordinator'] });
+  await f.seed({ ...f.preferences, workerIds: ['coordinator'] });
   const runtime = await startSuperagent(f.host);
   await runtime.actions['superagent.observe'](event('same-member', [...f.threads.values()].find((thread) => thread.title === f.preferences.name)!.id));
   await runtime.actions['superagent.tick']({});

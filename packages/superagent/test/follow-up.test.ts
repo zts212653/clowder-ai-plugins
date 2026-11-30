@@ -7,7 +7,7 @@ import { event, fixture } from './fixture.js';
 
 test('a global overview retains doing tasks and no-Task sources without changing ownership or declaring open work complete', async () => {
   const f = fixture();
-  await f.host.storage.set('preferences', { ...f.preferences, started: true });
+  await f.seed({ ...f.preferences, started: true });
   f.tasks.set('task-a', { id: 'task-a', threadId: 'source-a', status: 'doing', kind: 'work', subjectKey: null, title: '尚未验收', ownerCatId: 'original-owner', why: '修复导出', createdBy: 'owner', createdAt: 1, updatedAt: 1, userId: 'owner', entrustedWork: { revision: 3, closure: { state: 'open' }, admission: { sourceRefs: ['message:owner'] } } });
   const original = structuredClone([...f.tasks.values()]);
   const runtime = await startSuperagent(f.host);
@@ -28,7 +28,7 @@ test('a global overview retains doing tasks and no-Task sources without changing
 test('changes coalesce for ten minutes; pending requests survive restart and completed-without-summary does not loop', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 100_000 });
   const f = fixture();
-  await f.host.storage.set('preferences', { ...f.preferences, started: true });
+  await f.seed({ ...f.preferences, started: true });
   const first = await startSuperagent(f.host);
   await first.actions['superagent.tick']({});
   const state = runtimeSchema.parse(f.rows.get('runtime')?.value);
@@ -78,11 +78,11 @@ test('a failed old judgment is retained without blocking a new conversation even
 
 test('a scope change refreshes all sources even while the previous snapshot was pending', async () => {
   const f = fixture();
-  await f.host.storage.set('preferences', { ...f.preferences, started: true });
+  await f.seed({ ...f.preferences, started: true });
   const runtime = await startSuperagent(f.host);
   await runtime.actions['superagent.tick']({});
   const original = overviewSchema.parse(f.rows.get('overview')?.value);
-  await f.host.storage.set('preferences', { ...f.preferences, started: true, threadIds: ['source-b'] });
+  await f.seed({ ...f.preferences, started: true, threadIds: ['source-b'] });
   await runtime.actions['superagent.overview']({ kind: 'refresh' }, f.caller(runtimeSchema.parse(f.rows.get('runtime')?.value).mainThreadId!));
   const next = overviewSchema.parse(f.rows.get('overview')?.value);
   assert.deepEqual(next.sources.map((source) => source.threadId), ['source-b']);
@@ -92,7 +92,7 @@ test('a scope change refreshes all sources even while the previous snapshot was 
 
 test('overview stays paused with intake and does not create work or call a model', async () => {
   const f = fixture();
-  await f.host.storage.set('preferences', { ...f.preferences, enabled: false, started: true });
+  await f.seed({ ...f.preferences, enabled: false, started: true });
   f.host.tasks.list = async () => { throw new Error('paused code must not read tasks'); };
   const runtime = await startSuperagent(f.host);
   await runtime.actions['superagent.tick']({});

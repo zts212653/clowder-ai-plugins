@@ -7,7 +7,7 @@ import { fixture } from './fixture.js';
 
 test('an open Task returns a correctable overview result and the same request can publish without closing it', async () => {
   const f = fixture();
-  await f.host.storage.set('preferences', { ...f.preferences, started: true });
+  await f.seed({ ...f.preferences, started: true });
   f.tasks.set('task-a', { id: 'task-a', threadId: 'source-a', status: 'doing', kind: 'work', subjectKey: null, title: 'Awaiting acceptance', ownerCatId: 'original-owner', why: 'Fix export', createdBy: 'owner', createdAt: 1, updatedAt: 1, userId: 'owner', entrustedWork: { revision: 3, closure: { state: 'open' }, admission: { sourceRefs: ['message:owner'] } } });
   const original = structuredClone([...f.tasks.values()]);
   const runtime = await startSuperagent(f.host);
@@ -34,7 +34,7 @@ test('an open Task returns a correctable overview result and the same request ca
 
 test('stale scope, coverage and evidence failures expose correction coordinates while caller authority still rejects', async () => {
   const f = fixture();
-  await f.host.storage.set('preferences', { ...f.preferences, started: true });
+  await f.seed({ ...f.preferences, started: true });
   const runtime = await startSuperagent(f.host);
   await runtime.actions['superagent.tick']({});
   const state = runtimeSchema.parse(f.rows.get('runtime')?.value);
