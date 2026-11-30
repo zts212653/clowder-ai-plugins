@@ -8,6 +8,7 @@ import {
 } from '../runtime/contract.mjs';
 import { workspaceSession } from './workspace-session.mjs';
 import { workspaceDownloads } from './workspace-downloads.mjs';
+import { workspaceAuthorized } from './workspace-authority.mjs';
 import { readTripoPage } from './page-reader.mjs';
 
 let port;
@@ -90,9 +91,7 @@ async function runNativeOperation(op, payload) {
           authorized: (await grants()).map(({ pageUrl }) => pageUrl),
           lastRead:
             (await chrome.storage.local.get('lastRead')).lastRead ?? null,
-          workspaceAuthorized: !!(
-            await chrome.storage.local.get('workspaceGrant')
-          ).workspaceGrant,
+          workspaceAuthorized: await workspaceAuthorized(chrome),
         }
       : op === 'workspace'
         ? { version: VERSION, ...(await workspace(payload)) }
@@ -173,8 +172,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
           .sort((a, b) => b.at.localeCompare(a.at))[0] ?? null,
       version: VERSION,
       helperVersion,
-      workspaceAuthorized: !!(await chrome.storage.local.get('workspaceGrant'))
-        .workspaceGrant,
+      workspaceAuthorized: await workspaceAuthorized(chrome),
     };
   })().then(respond, (error) => respond({ error: error.message }));
   return true;

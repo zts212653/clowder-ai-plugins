@@ -417,6 +417,17 @@
       "condition": "Upgrade the same home instance under existing upgrade authority, then retry the original failed registration ID. Before public discovery, verify supported public Host compatibility and canonical registry bytes."
     },
     {
+      "pluginId": "official.companion",
+      "version": "0.1.0-alpha.42",
+      "integrity": "sha512-imWPAgz/HZOGXJtZXVS656Xy2pu9NSn6DWLg7ATsjnqG2tZb89G2qOJBuuUmirAERsZqJxV9Xlw1jMbidmD+bA==",
+      "disposition": "defer",
+      "owner": "opus55",
+      "reviewBy": "2026-12-07T04:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/267",
+      "reason": "Landy's desktop tryout fixes for the living cat (the ball is never hidden behind him, a quick click calls him, the box can be moved and is remembered, with a grip band on small screens) and settings-invalidated (bridge 1.9, contract 0.4.0-candidate.1). Remembering the box and following web settings need the cat-cafe Host half (F317 Tasks 260/265), which is not yet released.",
+      "condition": "Publish contract 0.4.0-candidate.1 first. Upgrade the home instance only after a cat-cafe Host that announces body-area.sceneFields, sends settings-invalidated and admits this exact archive (F317 Tasks 260/265) is running, and after desktop acceptance on the owner's Mac."
+    },
+    {
       "pluginId": "official.task-kanban",
       "version": "0.2.0-alpha.1",
       "integrity": "sha512-k6zuMorV+fDrvIP+SI+eqrDTJLnaCZJSSY+Qe25ZDLa2Pmuy+lTzF0j5e1XOvexUdKgx8DjxeyJRLuDAfH5ccQ==",

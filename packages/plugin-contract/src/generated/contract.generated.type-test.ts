@@ -116,6 +116,14 @@ const sceneNotFound: CompanionScene = { kind: 'scene', status: 'not_found' };
 const sceneAnswer: CompanionReply = { kind: 'scene', status: 'found', revision: 3, snapshot: { schemaVersion: 1 } };
 const bodyArea: CompanionEvent = { kind: 'body-area', width: 1440, height: 875 };
 const sizedBodyArea: CompanionEvent = { kind: 'body-area', width: 1440, height: 875, standHeight: 150 };
+const fieldsBodyArea: CompanionEvent = { kind: 'body-area', width: 1440, height: 875, sceneFields: ['pose', 'box'] };
+const boxReport: CompanionCommand = { kind: 'scene.report', snapshot: { schemaVersion: 1, box: { x: 0.4 } }, dirty: ['box'] };
+
+// @ts-expect-error the Host names scene fields from the closed set only.
+const invalidBodyAreaField: CompanionEvent = { kind: 'body-area', width: 1440, height: 875, sceneFields: ['clock'] };
+
+// @ts-expect-error the box stands on the floor: it has a place along it, never a height.
+const invalidBoxHeight: CompanionCommand = { kind: 'scene.report', snapshot: { schemaVersion: 1, box: { x: 0.4, y: 1 } }, dirty: ['box'] };
 
 // @ts-expect-error the Host sends the cat's standing height in pixels, never the ball size setting itself.
 const invalidBodyAreaSize: CompanionEvent = { kind: 'body-area', width: 1440, height: 875, ballSize: 72 };
@@ -133,6 +141,10 @@ const invalidOpenChat: CompanionEvent = { kind: 'view-open', panel: 'chat' };
 
 // @ts-expect-error the panel is placed beside the body anchor; the event names no position.
 const invalidOpenPointer: CompanionEvent = { kind: 'view-open', panel: 'menu', pointer: { x: 600, y: 760 } };
+const settingsInvalidated: CompanionEvent = { kind: 'settings-invalidated' };
+
+// @ts-expect-error the page reads the values through settings.read; the event carries none.
+const invalidSettingsInvalidatedValues: CompanionEvent = { kind: 'settings-invalidated', values: { ballSize: 96 } };
 
 // @ts-expect-error a body names rects in its own window, never a display or desktop position.
 const invalidBodyHit: CompanionCommand = { kind: 'body.hit', rects: [{ x: 0, y: 0, width: 10, height: 10, displayId: 1 }] };
@@ -348,6 +360,10 @@ void [
   sceneAnswer,
   bodyArea,
   sizedBodyArea,
+  fieldsBodyArea,
+  boxReport,
+  invalidBodyAreaField,
+  invalidBoxHeight,
   invalidBodyAreaSize,
   bodyPreferencesOff,
   invalidBodyPreferencesEmpty,
@@ -355,6 +371,8 @@ void [
   openMenu,
   invalidOpenChat,
   invalidOpenPointer,
+  settingsInvalidated,
+  invalidSettingsInvalidatedValues,
   invalidBodyHit,
   invalidSceneDirty,
   invalidSceneError,

@@ -388,12 +388,14 @@ if (!window.clowderCompanion) {
     // opens the menu exactly as a context click on #pet does; its view.layout is placed beside the body's anchor.
     // The ball has its own context click, so any other skin ignores it.
     if (event.kind === 'view-open' && event.panel === 'menu' && motion.bodyless()) void controls.show('menu');
+    // bridge 1.9: saved settings changed elsewhere; read and apply them as a reopen would, the panel staying as it is.
+    if (event.kind === 'settings-invalidated') void settingsView.controller.invalidate();
   });
   const statusMonitor = setInterval(() => void conversation.refresh(), 1000), transcriptMonitor = setInterval(() => void readCallTranscript(), 1000);
   const decisionMonitor = setInterval(() => { if (controls.panel !== 'decisions') void decisionPanel.read(); }, 15000), workMonitor = setInterval(() => { if (controls.panel === 'menu') void workView.load(); }, 15000);
   void conversation.refresh(); conversationSurface.start(); void decisionPanel.read(); void settingsView.controller.load(); void controls.show('none');
   window.addEventListener('beforeunload', () => {
     clearInterval(statusMonitor); clearInterval(transcriptMonitor); clearInterval(decisionMonitor); clearInterval(workMonitor); conversationSurface.close(); callControlsPresentation.close(); callDuration.close();
-    unsubscribe(); appAssist.close(); desk.close(); visibleText.close(); nativeTravel.close(); motion.close(); void conversation.end();
+    unsubscribe(); settingsView.controller.close(); appAssist.close(); desk.close(); visibleText.close(); nativeTravel.close(); motion.close(); void conversation.end();
   });
 }

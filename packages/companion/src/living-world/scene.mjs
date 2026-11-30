@@ -2,14 +2,16 @@
 // - snapshot() holds semantic state only: no process clock, nothing discounted by offline time, nothing that expires.
 //   Positions are fractions of the floor width (the ball's height a fraction of floor-to-ceiling), so a new
 //   resolution keeps him on screen. The in-session cat.resume (120 s, engine clock) stays for in-session interruptions.
+//   The box's place (bridge 1.9) is in it only while the Host names box among the fields it stores (e.saveBox).
 // - restoreScene() puts him straight into the saved pose: no walking there, nothing replayed from the time he was away.
 //   A saved activity goes on where RESUME_AT says, at once or, behind an askew beret, once he has put it straight
 //   (cat.restore: the saved frame, no clock; never the in-session cat.resume). It stays pending, and in the snapshot,
 //   until it really goes on from that frame: being put off for a while is not finishing it.
 // - createSceneWatch() names the semantic moments the Host must hear about at once: the ball settles or is picked up,
-//   the beret goes askew or straight, an activity starts, is interrupted or ends, the pose changes.
+//   the beret goes askew or straight, an activity starts, is interrupted or ends, the pose changes, the box is let go
+//   somewhere new (only while the Host stores it: hide.mjs dropBox).
 import { IN_SESSION_RESUME_MS } from './brain.mjs';
-import { PAPER_START } from './constants.mjs';
+import { BOX, PAPER_START } from './constants.mjs';
 
 export const SCHEMA_VERSION = 1;
 const RESTORABLE = new Set(['FS', 'SS', 'LOAF', 'NAP']);
@@ -33,9 +35,10 @@ export const RESUME_AT = Object.freeze({
 const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isFraction = value => Number.isFinite(value) && value >= 0 && value <= 1;
 const fraction = value => (Number.isFinite(value) ? Math.round(Math.min(1, Math.max(0, value)) * 1e4) / 1e4 : 0.5);
+const GRIP_MIN = 12;   // window px: the thinnest band of the box still easy to take
 
 export function installScene(e) {
-  const { WD, K, cat, ball, paper, hearts, view: v } = e;
+  const { WD, K, cat, ball, box, paper, hearts, view: v } = e;
   const { BR, HAT } = K;
   const play = (name, at) => e.play(name, at);
 
@@ -65,6 +68,9 @@ export function installScene(e) {
       hat: { askew: hatAskew() },
       activity: act ? { kind: act.kind, frame: act.frame } : { kind: null, frame: 0 },
       lastSolo: SOLOS.has(cat.lastSolo) ? cat.lastSolo : null,
+      // its centre where it was last put down (in the hand it is not placed yet: a flush mid-drag never saves a half-way
+      // place); a Host that does not store it never sees it
+      ...(e.saveBox ? { box: { x: fraction((box.held ? box.from : box.x) / width) } } : {}),
     };
   }
   function sitIn(hub) {
@@ -110,13 +116,15 @@ export function installScene(e) {
       hide: null, sink: 0, wall: null, y: 0, fix: null, spread: null, lure: null, pet: false, rub: false, rubAfterSniff: false,
       resume: null, restore: null, want: null, tiltUntil: 0, miss: false, climbLeft: 0, leap: 0, nearSince: 0, leftAt: 0, hurry: false,
     });
-    hearts.length = 0; paper.grab = null;
+    hearts.length = 0; paper.grab = null; e.putBoxBack();   // a box in the hand: back where it was kept, never half-way
     Object.assign(ball, { held: false, pin: false, fresh: false, vx: 0, vh: 0, sq: 0, sqv: 0, sqTo: 0 });
-    const saved = { ball: field('ball'), paper: field('paper') };
+    const saved = { ball: field('ball'), paper: field('paper'), box: field('box') };
     if (isFraction(saved.ball.x)) ball.x = saved.ball.x * v.worldW;
     ball.ceil = saved.ball.ceil === true;
+    if (ball.ceil) ball.x = e.ceilingX(ball.x);   // a corner ball saved by an older body comes back where he can reach it
     ball.h = ball.ceil ? v.CEIL - BR : Math.max(BR, isFraction(saved.ball.h) ? saved.ball.h * v.CEIL : BR);   // a ball saved in the hand falls
     if (isFraction(saved.paper.x)) paper.x = saved.paper.x * v.worldW;
+    if (isFraction(saved.box.x)) box.x = saved.box.x * v.worldW;   // a scene saved before bridge 1.9, or never moved: it stays where it is
     if (FACING[pose.facing]) cat.facing = FACING[pose.facing];
     if (isFraction(pose.x)) cat.x = pose.x * v.worldW;
     if (snap.lastSolo === null || SOLOS.has(snap.lastSolo)) cat.lastSolo = snap.lastSolo ?? undefined;
@@ -140,7 +148,7 @@ export function installScene(e) {
     return true;
   }
 
-  // ---- where he can be clicked, in body-window CSS px; the box itself never takes a click
+  // ---- where he can be clicked, in body-window CSS px; the box takes a click only while it can be moved and fits
   function visibleCatRect() {
     const r = e.catRect();
     if (cat.hide && cat.hide.inBox) {   // in the box only the part over the rim shows
@@ -156,7 +164,23 @@ export function installScene(e) {
     return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null;
   }
   const drawn = frame => !!e.atlases[0] && !!e.atlases[WD.frames[frame][6] || 0];
-  /** The cat as drawn (his head while he peeks over the rim) and the paper ball: at most two rects. */
+  /** Where a press takes the box (Landy 11-28 #003454), in window px, or null while it is not offered: not while he hides
+   * in it or heads for it, not while its new place would not be kept, not before it is drawn. The whole box when it fits
+   * the room his largest frame and the ball leave in the 14% budget (e.hitSpare); else a band along its rim, the folded
+   * front flap, as tall as that room allows up to the flap, at least GRIP_MIN; else nothing (F317 ruling: the Host stays
+   * at 15%, he is never made smaller). The click region and boxHit both read this one rect. */
+  function boxGrip() {
+    if (cat.hide || !e.atlases[0] || !e.boxMovable()) return null;
+    const spare = e.hitSpare(), whole = windowRect(e.boxRect());
+    if (whole && whole.width * whole.height <= spare) return whole;
+    const band = windowRect([(box.x - BOX.w / 2) * v.k, Math.floor(e.rimY()), BOX.w * v.k, 1]);
+    if (!band) return null;
+    band.height = Math.min(Math.floor(BOX.flap * v.k), Math.floor(spare / band.width), v.H - band.y);
+    return band.height >= GRIP_MIN ? band : null;
+  }
+  const boxOffered = () => !!boxGrip();
+  /** The cat as drawn (his head while he peeks over the rim), the paper ball and the box's grip (boxGrip): at most three
+   * rects. */
   function hitRects() {
     const rects = [];
     const body = drawn(e.drawnFrame()) ? visibleCatRect() : null;
@@ -165,6 +189,7 @@ export function installScene(e) {
       const r = e.ballRadius();
       rects.push(windowRect([ball.x * v.k - r, v.floorY - ball.h * v.k - r, r * 2, r * 2]));
     }
+    rects.push(boxGrip());
     return rects.filter(Boolean);
   }
   /** His visible body; while none of him shows, the box he is in. */
@@ -174,7 +199,7 @@ export function installScene(e) {
     return !!r && x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3];
   }
 
-  Object.assign(e, { poseHub, hatAskew, activityNow, ballMoment, snapshot, restoreScene, resumeRestored, groomStart, hitRects, anchorRect, menuHit });
+  Object.assign(e, { poseHub, hatAskew, activityNow, ballMoment, snapshot, restoreScene, resumeRestored, groomStart, hitRects, anchorRect, menuHit, boxGrip, boxOffered });
 }
 
 /** Calls onMoment once per semantic moment; reset() takes the current scene as seen (after a restore). */
@@ -185,7 +210,7 @@ export function createSceneWatch(engine, onMoment) {
     const moment = engine.ballMoment();
     if (moment !== 'moving') ballAt = moment;   // in flight, under his paws: the moment is when it settles
     const act = engine.activityNow();
-    return JSON.stringify([engine.poseHub(), engine.hatAskew(), act ? `${act.active ? 'doing' : 'left'}:${act.kind}` : null, ballAt, engine.cat.lastSolo ?? null]);
+    return JSON.stringify([engine.poseHub(), engine.hatAskew(), act ? `${act.active ? 'doing' : 'left'}:${act.kind}` : null, ballAt, engine.cat.lastSolo ?? null, engine.box.drops]);
   }
   return {
     reset() { seen = read(); },

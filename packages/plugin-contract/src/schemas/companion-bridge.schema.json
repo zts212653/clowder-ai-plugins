@@ -137,8 +137,8 @@
       "additionalProperties": false
     },
     "CompanionSceneField": {
-      "description": "livingBody (bridge 1.8): one semantic part of the living cat's scene. Only the body page knows what a field means; Host and API bound the envelope.",
-      "enum": ["pose", "ball", "paper", "hat", "activity", "lastSolo"]
+      "description": "livingBody (bridge 1.8): one semantic part of the living cat's scene. Only the body page knows what a field means; Host and API bound the envelope. box (bridge 1.9) is written only to a Host whose body-area names it in sceneFields.",
+      "enum": ["pose", "ball", "paper", "hat", "activity", "lastSolo", "box"]
     },
     "CompanionSceneSnapshot": {
       "type": "object",
@@ -150,7 +150,16 @@
         "paper": {},
         "hat": {},
         "activity": {},
-        "lastSolo": {}
+        "lastSolo": {},
+        "box": {
+          "type": "object",
+          "description": "livingBody (bridge 1.9): where the box stands. x is the box centre as a fraction 0..1 of the floor width; the body clamps it back on screen on restore and resize. Absent in scenes saved before 1.9: the body's default place.",
+          "properties": {
+            "x": { "type": "number", "minimum": 0, "maximum": 1 }
+          },
+          "required": ["x"],
+          "additionalProperties": false
+        }
       },
       "required": ["schemaVersion"],
       "additionalProperties": false
@@ -919,7 +928,7 @@
             "snapshot": { "$ref": "#/$defs/CompanionSceneSnapshot" },
             "dirty": {
               "type": "array",
-              "maxItems": 6,
+              "maxItems": 7,
               "uniqueItems": true,
               "items": { "$ref": "#/$defs/CompanionSceneField" }
             }
@@ -2652,7 +2661,14 @@
             "kind": { "const": "body-area" },
             "width": { "type": "integer", "minimum": 1, "maximum": 16384 },
             "height": { "type": "integer", "minimum": 1, "maximum": 16384 },
-            "standHeight": { "type": "integer", "minimum": 60, "maximum": 480 }
+            "standHeight": { "type": "integer", "minimum": 60, "maximum": 480 },
+            "sceneFields": {
+              "type": "array",
+              "description": "livingBody (bridge 1.9): the scene fields this Host stores for this body's admitted contract line. Absent from an older Host: the body writes only the fields of bridge 1.8 (no box).",
+              "maxItems": 7,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/CompanionSceneField" }
+            }
           },
           "required": ["kind", "width", "height"],
           "additionalProperties": false
@@ -2675,6 +2691,15 @@
             "panel": { "const": "menu" }
           },
           "required": ["kind", "panel"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "bridge 1.9, to the panel window: the owner's saved companion settings changed; the bound page reads settings again (settings.read) and applies them. Carries no values, selector or authorization.",
+          "properties": {
+            "kind": { "const": "settings-invalidated" }
+          },
+          "required": ["kind"],
           "additionalProperties": false
         }
       ]
