@@ -3178,8 +3178,8 @@
             "packageName": "@clowder-ai/task-kanban",
             "version": "0.2.0-alpha.1",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/task-kanban/-/task-kanban-0.2.0-alpha.1.tgz",
-            "integrity": "sha512-p2FdPtrN9byYmI4SiyQwtEcV/rH3vkdeewrcJVe68ysqk0Hf2TO3QIt5i0OEHEbvuLpCY95/3YR4KxyGnRMfpA==",
-            "shasum": "5562d6175365ceb1e7b64b00c63fe7093558e2a3",
+            "integrity": "sha512-k6zuMorV+fDrvIP+SI+eqrDTJLnaCZJSSY+Qe25ZDLa2Pmuy+lTzF0j5e1XOvexUdKgx8DjxeyJRLuDAfH5ccQ==",
+            "shasum": "27da44ba7911bff3ab3c273399d0001770995d5a",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/task-kanban"
