@@ -443,7 +443,7 @@
     {
       "pluginId": "official.agent-agy",
       "version": "0.1.0-alpha.3",
-      "integrity": "sha512-MsliivGPT8QcJmKhpekAT1nNksOC9Ndgx1C1kkvzWjeIL6mKXN3g6ZVA5XtxWr6O3BjRhQXg7hmt+8gv7FgLXA==",
+      "integrity": "sha512-MxS+2ASOVDBpjeqeX5hvZ68YiXsi1a/s6CghKRBV1d2K7y1/xSeUn/WEZvG8RkgUjItBKorndGVJ67Ju5lntyA==",
       "disposition": "defer",
       "owner": "whutzefengxie-ops",
       "reviewBy": "2026-12-07T08:00:00Z",
