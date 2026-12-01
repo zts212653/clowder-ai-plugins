@@ -3152,8 +3152,8 @@
             "packageName": "@clowder-ai/storage-governance",
             "version": "0.1.0-alpha.17",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/storage-governance/-/storage-governance-0.1.0-alpha.17.tgz",
-            "integrity": "sha512-OiMQTCHBpBFs73hgHz1d4Viwlku+fqIpPQDYmmAYt/oQXBd5BGkxg80UDzT2voOq8f7MpYuHcfc/L5sG7WNW0Q==",
-            "shasum": "08c172ce2a40c66b88082153d94c5d754af787fc",
+            "integrity": "sha512-jiS14bnZ0ATflriDX9Et1YDX5sqdbh7BXuDDeqc2tL3AsX0cC0SpFzTs6IiUUpI72bub4A23VlES5NyUAuOGVA==",
+            "shasum": "df56d69573860a07af2529ac3969ea0b0ab0b08e",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/storage-governance"
