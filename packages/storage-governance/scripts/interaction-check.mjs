@@ -155,6 +155,16 @@ try {
   await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
   await waitFor("document.querySelector('#conversation-archive-status').textContent.includes('没有已归档会话')", 'unarchive receipt');
   pass('an archived conversation requires explicit confirmation before returning to the list');
+  await evaluate(`window.__sgArchived=Array.from({length:51}, (_,i)=>({
+    threadId:'fixture-'+i,title:'存量归档 '+i,projectPath:i===50?'项目/复核':'项目/近期'
+  })); document.querySelector('#conversation-archive-search').requestSubmit()`);
+  await waitFor("document.querySelector('#conversation-archive-items').children.length===50", 'first archive page');
+  await evaluate("document.querySelector('#conversation-archive-more').click()");
+  await waitFor("document.querySelector('#conversation-archive-items').children.length===51", 'load older archives');
+  await evaluate(`const archiveFilter=document.querySelector('#conversation-archive-search');
+    archiveFilter.elements.query.value='存量归档'; archiveFilter.elements.project.value='复核'; archiveFilter.requestSubmit()`);
+  await waitFor("document.querySelector('#conversation-archive-items').children.length===1 && document.querySelector('#conversation-archive-items').textContent.includes('项目/复核')", 'search beyond the first archive page');
+  pass('archive filtering searches older owned rows and preserves paging');
   await evaluate("window.__sgRestoreConflict=true; document.querySelector('#conversation-trash summary').click()");
   await waitFor("document.querySelector('#conversation-trash-items button')", 'conversation trash');
   await evaluate("document.querySelector('#conversation-trash-items button').click()");
@@ -272,7 +282,7 @@ try {
   pass('clear filters resets the thread filter');
 
   const pageRequests = (await evaluate("window.__sgRequests || []"))
-    .filter((request) => request.method === 'POST' && request.body && request.body.query);
+    .filter((request) => request.path === 'scan' && request.method === 'POST' && request.body?.query);
   assert.ok(pageRequests.length > 0);
   assert.ok(pageRequests.every((request) => request.body.query.summary === 'false'));
 

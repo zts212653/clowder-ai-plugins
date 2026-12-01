@@ -107,7 +107,14 @@ const mock = `<script>
       var command=message.request.body;
       window.__sgArchived ??= [{threadId:'archived-thread',title:'归档验收会话'}];
       window.__sgTrash ??= [{threadId:'trashed-thread',title:'回收站验收会话'}];
-      if (command.action === 'list-archived') reply = {archived:window.__sgArchived};
+      if (command.action === 'list-archived') {
+        var matches = window.__sgArchived.filter(function (row) {
+          return row.title.includes(command.query || '') && (row.projectPath || '').includes(command.project || '');
+        });
+        var start = command.offset || 0;
+        var end = start + 50;
+        reply = { archived: matches.slice(start, end), nextOffset: end < matches.length ? end : null };
+      }
       else if (command.action === 'list-trash') reply = {trash:window.__sgTrash};
       else if (command.action === 'plan' && command.intent === 'unarchive')
         reply = {planId:'fixture-plan',title:window.__sgArchived[0].title};

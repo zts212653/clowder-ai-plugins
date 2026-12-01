@@ -35,6 +35,8 @@
     resultCount: document.getElementById('result-count'),
     drawer: document.getElementById('drawer'),
     archives: document.getElementById('conversation-archives'),
+    archiveSearch: document.getElementById('conversation-archive-search'),
+    archiveMore: document.getElementById('conversation-archive-more'),
     archiveStatus: document.getElementById('conversation-archive-status'),
     archiveItems: document.getElementById('conversation-archive-items'),
     conversationTrash: document.getElementById('conversation-trash'),
@@ -57,6 +59,9 @@
     sourcePath: '',
     conversationPath: [],
     filters: { query: '', volume: '', threadId: '', category: '' },
+    archiveFilters: {},
+    archiveNextOffset: null,
+    archiveRead: 0,
     offset: 0,
     limit: 50,
     busy: false,
@@ -857,26 +862,49 @@
     }
   }
 
-  async function readRetainedConversations(archived) {
+  async function readRetainedConversations(archived, offset = 0) {
     var status = archived ? els.archiveStatus : els.trashStatus;
     var list = archived ? els.archiveItems : els.trashItems;
     var collection = archived ? 'archived' : 'trash';
+    var read = archived ? ++state.archiveRead : null;
+    var filters = state.archiveFilters;
+    if (archived) els.archiveMore.disabled = true;
     try {
-      var response = await request('POST', 'conversation-lifecycle', { action: archived ? 'list-archived' : 'list-trash' });
+      var response = await request('POST', 'conversation-lifecycle', {
+        action: archived ? 'list-archived' : 'list-trash',
+        ...(archived ? filters : {}),
+        ...(offset ? { offset: offset } : {}),
+      });
+      if (archived && read !== state.archiveRead) return;
       if (!Array.isArray(response[collection])) {
-        status.textContent = '当前宿主尚未提供此会话管理能力。';
+        status.textContent = response.reason === 'invalid-request' && archived
+          ? '当前宿主尚未提供归档筛选或分页。' : '当前宿主尚未提供此会话管理能力。';
         return;
       }
-      status.textContent = response[collection].length ? '' : archived ? '当前账号没有已归档会话。' : '会话回收站为空。';
-      list.replaceChildren(...response[collection].map(function (thread) {
+      status.textContent = response[collection].length || offset ? '' : archived
+        ? (filters.query || filters.project ? '没有符合筛选条件的归档会话。' : '当前账号没有已归档会话。')
+        : '会话回收站为空。';
+      var rows = response[collection].map(function (thread) {
         return R.el('li', { class: 'retention-row' }, [
-          R.el('strong', { text: thread.title || '未命名会话' }),
+          R.el('div', {}, [
+            R.el('strong', { text: thread.title || '未命名会话' }),
+            ...(thread.projectPath ? [R.el('p', { class: 'retention-path', text: thread.projectPath })] : []),
+          ]),
           R.el('button', { class: 'btn ghost', type: 'button', text: archived ? '取消归档' : '恢复',
             onClick: function () { void changeConversation(thread.threadId, archived ? 'unarchive' : 'restore'); } }),
         ]);
-      }));
+      });
+      if (offset) list.append(...rows);
+      else list.replaceChildren(...rows);
+      if (archived) {
+        state.archiveNextOffset = response.nextOffset ?? null;
+        els.archiveMore.hidden = state.archiveNextOffset === null;
+      }
     } catch {
+      if (archived && read !== state.archiveRead) return;
       status.textContent = '暂时无法读取会话列表。';
+    } finally {
+      if (archived && read === state.archiveRead) els.archiveMore.disabled = false;
     }
   }
 
@@ -1079,6 +1107,17 @@
   function bind() {
     els.archives.addEventListener('toggle', function () {
       if (els.archives.open) void readRetainedConversations(true);
+    });
+    els.archiveSearch.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var fields = new FormData(els.archiveSearch);
+      state.archiveFilters = Object.fromEntries([...fields].map(([key, value]) => [key, value.trim()]).filter(([, value]) => value));
+      state.archiveNextOffset = null;
+      els.archiveMore.hidden = true;
+      void readRetainedConversations(true);
+    });
+    els.archiveMore.addEventListener('click', function () {
+      if (state.archiveNextOffset !== null) void readRetainedConversations(true, state.archiveNextOffset);
     });
     els.conversationTrash.addEventListener('toggle', function () {
       if (els.conversationTrash.open) void readRetainedConversations(false);

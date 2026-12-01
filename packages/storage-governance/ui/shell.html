@@ -46,8 +46,14 @@
     </details>
     <details class="section" id="conversation-archives">
       <summary>已归档会话</summary>
+      <form class="head-actions" id="conversation-archive-search">
+        <label>会话名称 <input class="input" name="query" type="search" maxlength="200"></label>
+        <label>项目路径 <input class="input" name="project" type="search" maxlength="500"></label>
+        <button class="btn ghost" type="submit">筛选</button>
+      </form>
       <p class="section-note" id="conversation-archive-status" role="status"></p>
       <ul id="conversation-archive-items" class="retention-list"></ul>
+      <button class="btn ghost" id="conversation-archive-more" type="button" hidden>加载更多归档</button>
     </details>
     <details class="section" id="conversation-trash">
       <summary>会话回收站</summary>
