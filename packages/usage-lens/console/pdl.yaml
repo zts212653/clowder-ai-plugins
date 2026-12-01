@@ -238,12 +238,14 @@ views:
       - type: notice
         tone: warn
         text: t:usageLens.partial
-        when: $.lens.partial
+        when:
+          - $.lens.partial
+          - $.lens.hasThread
       - type: notice
         text: t:usageLens.noThread
         when: $.lens.noThread
       - type: kv
-        when: $.lens.available
+        when: $.lens.hasThread
         from:
           - k: t:usageLens.tokens
             v: $.lens.index.tokensLabel
@@ -254,7 +256,7 @@ views:
           - k: t:usageLens.unknown
             v: $.lens.index.unknownCostLabel
       - type: list
-        when: $.lens.available
+        when: $.lens.hasThread
         from: $.lens.agents
         empty: t:usageLens.empty
         label: t:usageLens.agentTitle
@@ -267,7 +269,7 @@ views:
             - w: num
               v: '@exactCostLabel'
       - type: list
-        when: $.lens.available
+        when: $.lens.hasThread
         from: $.lens.recent
         empty: t:usageLens.empty
         label: t:usageLens.recent

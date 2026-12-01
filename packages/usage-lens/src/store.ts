@@ -90,7 +90,11 @@ CREATE TABLE IF NOT EXISTS invocations (
 CREATE INDEX IF NOT EXISTS invocations_recorded ON invocations(owner_id, recorded_at, invocation_id, cat_id);
 CREATE INDEX IF NOT EXISTS invocations_thread ON invocations(owner_id, thread_id, recorded_at);
 CREATE INDEX IF NOT EXISTS invocations_agent ON invocations(owner_id, cat_id, recorded_at);
-CREATE TABLE IF NOT EXISTS visible_threads (thread_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS visible_threads (
+  scope_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  PRIMARY KEY (scope_id, thread_id)
+) WITHOUT ROWID;
 `;
 
 /** Closed intervals, matching the Host contract. */
@@ -148,17 +152,33 @@ export interface UsageIndex {
   upsert(ownerId: string, records: readonly UsageRecord[]): number;
   /** Owner-wide rows, used for backfill progress rather than presentation. */
   counts(ownerId: string): IndexCounts;
-  /** Counts restricted to the currently visible thread scope. */
-  countsVisible(ownerId: string): IndexCounts;
-  totals(ownerId: string, filter: UsageFilter): IndexCounts;
-  listRows(ownerId: string, query: PageQuery): { readonly items: readonly UsageRecord[]; readonly total: number };
-  allRows(ownerId: string, filter: UsageFilter, cap: number): readonly UsageRecord[];
-  groupThreads(ownerId: string, query: PageQuery): { readonly items: readonly ThreadGroup[]; readonly total: number };
-  groupAgents(ownerId: string, query: PageQuery): { readonly items: readonly AgentGroup[]; readonly total: number };
+  /** Counts inside one request-owned visibility scope. */
+  countsVisible(ownerId: string, scopeId: string): IndexCounts;
+  totals(ownerId: string, scopeId: string, filter: UsageFilter): IndexCounts;
+  listRows(
+    ownerId: string,
+    scopeId: string,
+    query: PageQuery,
+  ): { readonly items: readonly UsageRecord[]; readonly total: number };
+  allRows(ownerId: string, scopeId: string, filter: UsageFilter, cap: number): readonly UsageRecord[];
+  groupThreads(
+    ownerId: string,
+    scopeId: string,
+    query: PageQuery,
+  ): { readonly items: readonly ThreadGroup[]; readonly total: number };
+  groupAgents(
+    ownerId: string,
+    scopeId: string,
+    query: PageQuery,
+  ): { readonly items: readonly AgentGroup[]; readonly total: number };
   /** Threads the owner has rows for; the caller revalidates them with the Host. */
   distinctThreads(ownerId: string): readonly string[];
-  /** Every read of materialized usage is restricted to this exact thread scope. */
-  setVisibleThreads(threadIds: readonly string[]): void;
+  /**
+   * Create one immutable authorization scope. Concurrent requests get different
+   * ids, so one request can never widen another request's reads.
+   */
+  beginVisibilityScope(threadIds: readonly string[]): string;
+  endVisibilityScope(scopeId: string): void;
   close(): void;
 }
 
@@ -227,14 +247,20 @@ function insertValues(ownerId: string, record: UsageRecord, indexedAt: number): 
 }
 
 /**
- * The owner partition and the current visible-thread scope are part of every
- * read. An empty scope (including a failed revalidation) returns no rows rather
- * than rows the Host no longer exposes.
+ * The owner partition and one request-owned visible-thread scope are part of
+ * every read. A scope id belongs to exactly one request, so concurrent reads
+ * cannot overwrite each other's authorization set.
  */
-function whereClause(ownerId: string, filter: UsageFilter, visibleOnly: boolean): { sql: string; params: unknown[] } {
-  const clauses: string[] = ['owner_id = ?'];
-  const params: unknown[] = [ownerId];
-  if (visibleOnly) clauses.push('thread_id IN (SELECT thread_id FROM visible_threads)');
+function whereClause(
+  ownerId: string,
+  filter: UsageFilter,
+  scopeId: string,
+): { sql: string; params: unknown[] } {
+  const clauses: string[] = [
+    'owner_id = ?',
+    'thread_id IN (SELECT thread_id FROM visible_threads WHERE scope_id = ?)',
+  ];
+  const params: unknown[] = [ownerId, scopeId];
   if (filter.sinceMs !== undefined) {
     clauses.push('recorded_at >= ?');
     params.push(filter.sinceMs);
@@ -381,18 +407,22 @@ export function openUsageIndex(file: string): UsageIndex {
     return countsFrom(one(`SELECT ${COUNTS_COLUMNS_SQL} FROM invocations WHERE owner_id = ?`, [ownerId]) ?? {});
   }
 
-  function countsVisible(ownerId: string): IndexCounts {
-    const { sql, params } = whereClause(ownerId, {}, true);
+  function countsVisible(ownerId: string, scopeId: string): IndexCounts {
+    const { sql, params } = whereClause(ownerId, {}, scopeId);
     return countsFrom(one(`SELECT ${COUNTS_COLUMNS_SQL} FROM invocations ${sql}`, params) ?? {});
   }
 
-  function totals(ownerId: string, filter: UsageFilter): IndexCounts {
-    const { sql, params } = whereClause(ownerId, filter, true);
+  function totals(ownerId: string, scopeId: string, filter: UsageFilter): IndexCounts {
+    const { sql, params } = whereClause(ownerId, filter, scopeId);
     return countsFrom(one(`SELECT ${COUNTS_COLUMNS_SQL} FROM invocations ${sql}`, params) ?? {});
   }
 
-  function listRows(ownerId: string, query: PageQuery): { items: readonly UsageRecord[]; total: number } {
-    const { sql, params } = whereClause(ownerId, query, true);
+  function listRows(
+    ownerId: string,
+    scopeId: string,
+    query: PageQuery,
+  ): { items: readonly UsageRecord[]; total: number } {
+    const { sql, params } = whereClause(ownerId, query, scopeId);
     const total = toInteger(one(`SELECT COUNT(*) AS rows FROM invocations ${sql}`, params)?.['rows']);
     const rows = all(
       `SELECT * FROM invocations ${sql} ORDER BY recorded_at DESC, invocation_id DESC, cat_id DESC LIMIT ? OFFSET ?`,
@@ -401,8 +431,13 @@ export function openUsageIndex(file: string): UsageIndex {
     return { items: rows.map(rowToRecord), total };
   }
 
-  function allRows(ownerId: string, filter: UsageFilter, cap: number): readonly UsageRecord[] {
-    const { sql, params } = whereClause(ownerId, filter, true);
+  function allRows(
+    ownerId: string,
+    scopeId: string,
+    filter: UsageFilter,
+    cap: number,
+  ): readonly UsageRecord[] {
+    const { sql, params } = whereClause(ownerId, filter, scopeId);
     const rows = all(
       `SELECT * FROM invocations ${sql} ORDER BY recorded_at DESC, invocation_id DESC, cat_id DESC LIMIT ?`,
       [...params, cap],
@@ -410,8 +445,12 @@ export function openUsageIndex(file: string): UsageIndex {
     return rows.map(rowToRecord);
   }
 
-  function groupThreads(ownerId: string, query: PageQuery): { items: readonly ThreadGroup[]; total: number } {
-    const { sql, params } = whereClause(ownerId, query, true);
+  function groupThreads(
+    ownerId: string,
+    scopeId: string,
+    query: PageQuery,
+  ): { items: readonly ThreadGroup[]; total: number } {
+    const { sql, params } = whereClause(ownerId, query, scopeId);
     const total = toInteger(
       one(`SELECT COUNT(DISTINCT thread_id) AS rows FROM invocations ${sql}`, params)?.['rows'],
     );
@@ -422,8 +461,12 @@ export function openUsageIndex(file: string): UsageIndex {
     return { items: groupRows<ThreadGroup>(rows), total };
   }
 
-  function groupAgents(ownerId: string, query: PageQuery): { items: readonly AgentGroup[]; total: number } {
-    const { sql, params } = whereClause(ownerId, query, true);
+  function groupAgents(
+    ownerId: string,
+    scopeId: string,
+    query: PageQuery,
+  ): { items: readonly AgentGroup[]; total: number } {
+    const { sql, params } = whereClause(ownerId, query, scopeId);
     const total = toInteger(
       one(`SELECT COUNT(DISTINCT cat_id) AS rows FROM invocations ${sql}`, params)?.['rows'],
     );
@@ -440,21 +483,29 @@ export function openUsageIndex(file: string): UsageIndex {
       .filter((value): value is string => typeof value === 'string' && value.length > 0);
   }
 
-  function setVisibleThreads(threadIds: readonly string[]): void {
-    const insert = statement('INSERT OR IGNORE INTO visible_threads (thread_id) VALUES (?)');
+  function beginVisibilityScope(threadIds: readonly string[]): string {
+    const scopeId = randomUUID();
+    const insert = statement('INSERT OR IGNORE INTO visible_threads (scope_id, thread_id) VALUES (?, ?)');
     db.exec('BEGIN IMMEDIATE');
     try {
-      db.exec('DELETE FROM visible_threads');
-      for (const id of new Set(threadIds)) insert.run(id);
+      for (const id of new Set(threadIds)) insert.run(scopeId, id);
       db.exec('COMMIT');
     } catch (error) {
       try {
         db.exec('ROLLBACK');
-        db.exec('DELETE FROM visible_threads');
       } catch {
         // Keep the original failure.
       }
       throw error;
+    }
+    return scopeId;
+  }
+
+  function endVisibilityScope(scopeId: string): void {
+    try {
+      statement('DELETE FROM visible_threads WHERE scope_id = ?').run(scopeId);
+    } catch {
+      // Cleanup is best effort; only this request's rows are affected.
     }
   }
 
@@ -477,7 +528,8 @@ export function openUsageIndex(file: string): UsageIndex {
     groupThreads,
     groupAgents,
     distinctThreads,
-    setVisibleThreads,
+    beginVisibilityScope,
+    endVisibilityScope,
     close,
   };
 }

@@ -19,15 +19,18 @@
 - 物化索引：`context.dataPath/usage-index.sqlite`（WAL）。主键与幂等键为
   `(ownerId, invocationId, catId)`：同一台实例上不同 owner 的数据互不可见。
 - 可见性：列表、聚合、CSV 每次读取前都用 Host 线程目录
-  `threads.list({ threadIds })` 复核物化过的对话，并用同一份「当前可见对话」
-  作为 SQL 范围；复核失败时清空范围并拒绝展示，不退回旧缓存。
+  `threads.list({ threadIds })` 复核物化过的对话，并生成一个**请求私有**的
+  scope（并发请求各用各的 scope id，互不覆盖），SQL 只在该 scope 内读取；
+  复核失败时不返回任何行。
 - 断点回填：游标与过滤条件按 owner 写入 `context.storage`（键
   `usage-lens:checkpoint:v2:<ownerHash>`），并与物化库 `indexId` 绑定。
   每一页先提交 SQLite，再写检查点；中断后最多重读一页，UPSERT 保证不重复。
   空页也可能带游标，必须继续跟随（Host 契约）。
 - 重建：物化库被删除或替换（`indexId` 不匹配、或增量位点对应空库）时自动全量回填，
-  不会沿用旧的增量起点漏掉历史。
+  不会沿用旧的增量起点漏掉历史。`status` 与列表共用同一完整性判定，
+  空库不会被旧 checkpoint 认证为完整。
 - 增量续跑：完成一次全量后从最近一条 `recordedAt` 前 1 小时重叠读取，接住迟到入账。
+- 原始 checkpoint 与全库行数只留在内部，响应里只出现经同一可见范围约束的合计。
 - `accountRef` 只保存 Host 生成的匿名引用，不保存任何账号、邮箱或登录身份。
 
 ## 成本口径
@@ -62,4 +65,5 @@ CRLF、最多 20,000 行；超出时带 `x-usage-lens-truncated: true`。
 线程目录暂时不可用时：视图返回 `state: "visibility-unavailable"` 且不返回任何行，
 CSV 返回 503；宁可空着也不展示可能已撤权的旧行。
 
-侧栏（Beside）只在有当前对话时显示；没有 `threadId` 时返回空态，不汇总全部对话。
+侧栏（Beside）只在有当前对话时显示；没有 `threadId` 时返回空态
+（`hasThread: false`、不带全局合计），不汇总全部对话。

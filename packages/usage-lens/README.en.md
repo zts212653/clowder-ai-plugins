@@ -21,9 +21,9 @@ cost the Host did not report.
   idempotency key is `(ownerId, invocationId, catId)`, so replaying a page updates the
   same row and different owners on one instance cannot read each other.
 - Visibility: every read revalidates the materialized conversations through the Host
-  thread directory (`threads.list({ threadIds })`) and applies that exact current set as
-  the SQL scope for rows, aggregates and CSV. A failed revalidation clears the scope and
-  withholds everything instead of serving a stale cache.
+  thread directory (`threads.list({ threadIds })`) and opens a **request-private**
+  scope (concurrent requests get different scope ids, so they cannot overwrite each
+  other). SQL reads only inside that scope; a failed revalidation returns no rows.
 - Checkpointed backfill: cursor and filter live per owner in `context.storage`
   (key `usage-lens:checkpoint:v2:<ownerHash>`) and are bound to the materialized database
   `indexId`. Each page is committed to SQLite before its cursor is written, so an
@@ -31,9 +31,13 @@ cost the Host did not report.
 - The Host contract may return an empty page with a cursor; the pass keeps following it.
 - Rebuild: when the index file is replaced or deleted (`indexId` mismatch, or an
   incremental position over an empty index), the plugin performs a full pass instead of
-  resuming an incremental position that never covered the history.
+  resuming an incremental position that never covered the history. `status` shares the
+  same completeness rule as the lists, so an empty database is never certified by an old
+  checkpoint.
 - Incremental passes re-read a one hour overlap before the newest `recordedAt` to catch
   late accounting.
+- The raw checkpoint and owner-wide row count stay internal; responses only carry totals
+  constrained by the same visibility scope.
 - `accountRef` stores only the Host-produced anonymous reference. No account, email or
   login identity is stored.
 
@@ -73,4 +77,5 @@ When the thread directory is temporarily unavailable, views return
 preferred over showing rows whose access may already be revoked.
 
 The Beside view is bound to the current conversation; without a `threadId` it returns an
-empty state instead of aggregating every conversation.
+empty state (`hasThread: false`) with no global totals instead of aggregating every
+conversation.

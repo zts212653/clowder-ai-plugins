@@ -11,6 +11,8 @@ import type {
   PluginUsageFilter,
 } from '@clowder-ai/plugin-sdk';
 import pluginEntry from '../src/index.js';
+import { readUsageRecord } from '../src/model.js';
+import { openUsageIndex } from '../src/store.js';
 import { checkpointKey } from '../src/sync.js';
 
 const manifest = parse(readFileSync(new URL('../plugin.yaml', import.meta.url), 'utf8'));
@@ -135,6 +137,45 @@ class FakeThreads {
   }
 }
 
+type ThreadRow = {
+  id: string;
+  title: string | null;
+  deepLinkUrl: string;
+  createdAt: number;
+  lastActiveAt: number;
+  preferredCats: string[];
+  featureRefs: string[];
+};
+
+/** Each list call is resolved by the next queued handler, so tests can interleave requests. */
+class InterleavingThreads {
+  readonly calls: (readonly string[])[] = [];
+  private readonly queue: Array<() => Promise<ThreadRow[]>> = [];
+  enqueue(handler: () => Promise<ThreadRow[]>): void {
+    this.queue.push(handler);
+  }
+  async get() {
+    return null;
+  }
+  async list(options?: { threadIds?: readonly string[] }) {
+    this.calls.push(options?.threadIds ?? []);
+    const handler = this.queue.shift();
+    return handler ? handler() : [];
+  }
+}
+
+function threadRow(id: string, title: string | null): ThreadRow {
+  return {
+    id,
+    title,
+    deepLinkUrl: `https://host/threads/${id}`,
+    createdAt: 0,
+    lastActiveAt: 0,
+    preferredCats: [],
+    featureRefs: [],
+  };
+}
+
 function ownerContext(
   operation: 'read' | 'write',
   overrides: { instanceId?: string; contributionId?: string; declaredPath?: string; userId?: string } = {},
@@ -220,7 +261,6 @@ function json(body: string): Record<string, any> {
 
 function withTempDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'usage-lens-'));
-  // Windows can hold the SQLite file briefly after close; retry the cleanup.
   // Best effort: a failed assertion can skip `stop()`, leaving the SQLite handle
   // open on Windows. Never let cleanup hide the real assertion failure.
   return run(dir).finally(() => {
@@ -230,6 +270,14 @@ function withTempDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
       // The temp directory is disposable.
     }
   });
+}
+
+async function waitFor(predicate: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  throw new Error('condition was not reached');
 }
 
 test('pins the approved Host port and the three console entries', () => {
@@ -266,6 +314,12 @@ test('pins the approved Host port and the three console entries', () => {
   }
   // The panel view is the only one bound to a conversation.
   assert.equal(pdl.requests.beside.query.threadId, 'host:currentThread.id');
+  const besideBlocks = pdl.views['usageLens.beside'].blocks as Array<{ type: string; when?: unknown }>;
+  assert.equal(besideBlocks.find((block) => block.type === 'kv')?.when, '$.lens.hasThread');
+  assert.equal(
+    besideBlocks.find((block) => block.type === 'list' && Array.isArray(block.when) === false)?.when,
+    '$.lens.hasThread',
+  );
 
   const zh = parse(readFileSync(new URL('../console/i18n/zh.yaml', import.meta.url), 'utf8'));
   const en = parse(readFileSync(new URL('../console/i18n/en.yaml', import.meta.url), 'utf8'));
@@ -550,6 +604,7 @@ test('the beside view is scoped to the current conversation and says so without 
     }));
 
     const beside = json((await get(activation, { view: 'beside', threadId: 'thread-a' })).body);
+    assert.equal(beside.hasThread, true);
     assert.equal(beside.index.rows, 1);
     assert.deepEqual(beside.agents.map((item: { key: string }) => item.key), ['codex']);
     assert.deepEqual(beside.recent.map((item: { invocationId: string }) => item.invocationId), ['inv-a']);
@@ -557,10 +612,138 @@ test('the beside view is scoped to the current conversation and says so without 
     const unbound = json((await get(activation, { view: 'beside' })).body);
     assert.equal(unbound.state, 'empty');
     assert.equal(unbound.noThread, true);
+    assert.equal(unbound.hasThread, false);
+    // No conversation context means no totals at all, not a global roll-up.
+    assert.equal(unbound.index, null);
     assert.deepEqual(unbound.agents, []);
     assert.deepEqual(unbound.recent, []);
 
     await activation.stop({ reason: 'test' });
+  }));
+
+test('two overlapping visibility scopes stay isolated per request', () =>
+  withTempDir(async (dir) => {
+    const index = openUsageIndex(join(dir, 'usage-index.sqlite'));
+    try {
+      const records = [
+        readUsageRecord(row({ invocationId: 'inv-a', threadId: 'thread-a' })),
+        readUsageRecord(row({ invocationId: 'inv-b', threadId: 'thread-b' })),
+      ].filter((record) => record !== null);
+      index.upsert('owner-1', records);
+      const query = { limit: 10, offset: 0 };
+      const both = index.beginVisibilityScope(['thread-a', 'thread-b']);
+      try {
+        const onlyA = index.beginVisibilityScope(['thread-a']);
+        assert.equal(index.listRows('owner-1', both, query).total, 2);
+        assert.equal(index.listRows('owner-1', onlyA, query).total, 1);
+        // A later scope never rewrites an earlier request's authorization set.
+        assert.equal(index.listRows('owner-1', both, query).total, 2);
+        index.endVisibilityScope(onlyA);
+        assert.equal(index.listRows('owner-1', both, query).total, 2);
+      } finally {
+        index.endVisibilityScope(both);
+      }
+      const empty = index.beginVisibilityScope([]);
+      try {
+        assert.equal(index.listRows('owner-1', empty, query).total, 0);
+      } finally {
+        index.endVisibilityScope(empty);
+      }
+    } finally {
+      index.close();
+    }
+  }));
+
+test('an in-flight older snapshot cannot widen a concurrent request visibility scope', () =>
+  withTempDir(async (dir) => {
+    const inner = memoryStorage();
+    let blockNextCheckpoint = false;
+    let checkpointBlocked = false;
+    let releaseCheckpoint!: () => void;
+    const checkpointGate = new Promise<void>((resolve) => {
+      releaseCheckpoint = resolve;
+    });
+    const storage: PluginStorageHost = {
+      ...inner,
+      async get(key) {
+        if (blockNextCheckpoint && key.startsWith('usage-lens:checkpoint:')) {
+          blockNextCheckpoint = false;
+          checkpointBlocked = true;
+          await checkpointGate;
+        }
+        return inner.get(key);
+      },
+    };
+    const threads = new InterleavingThreads();
+    let releasePanel!: () => void;
+    const panelGate = new Promise<void>((resolve) => {
+      releasePanel = resolve;
+    });
+    threads.enqueue(async () => {
+      await panelGate;
+      return [threadRow('thread-a', 'Conversation A'), threadRow('thread-b', 'Conversation B')];
+    });
+    const activation = await start(fakeHost({
+      dataPath: dir,
+      storage,
+      usage: new LiveUsage([
+        row({ invocationId: 'inv-a', threadId: 'thread-a', recordedAt: BASE }),
+        row({ invocationId: 'inv-b', threadId: 'thread-b', recordedAt: BASE + 1 }),
+      ]),
+      threads,
+    }));
+
+    // The panel read captures A/B and parks inside its Host visibility query.
+    const panel = get(activation, { view: 'rows' });
+    await waitFor(() => threads.calls.length === 1);
+
+    // The CSV read revalidates to A only, then parks right before it reads data.
+    threads.enqueue(async () => {
+      queueMicrotask(() => {
+        blockNextCheckpoint = true;
+      });
+      return [threadRow('thread-a', 'Conversation A')];
+    });
+    const csvPromise = get(activation, { view: 'csv' });
+    await waitFor(() => checkpointBlocked);
+
+    // The older panel snapshot comes back with A/B while the CSV is parked.
+    releasePanel();
+    const panelBody = json((await panel).body);
+    assert.ok(panelBody.total >= 1);
+
+    releaseCheckpoint();
+    const csv = await csvPromise;
+    assert.ok(csv.body.includes('inv-a'));
+    assert.equal(csv.body.includes('inv-b'), false, 'a concurrent request keeps its own scope');
+
+    await activation.stop({ reason: 'test' });
+  }));
+
+test('status does not certify a replaced empty index as complete', () =>
+  withTempDir(async (dir) => {
+    const storage = memoryStorage();
+    const rows = [
+      row({ invocationId: 'inv-1', threadId: 'thread-a', recordedAt: BASE }),
+      row({ invocationId: 'inv-2', threadId: 'thread-a', recordedAt: BASE + 1 }),
+    ];
+    const threads = new FakeThreads(new Set(['thread-a']));
+    const first = await start(fakeHost({ dataPath: join(dir, 'first'), storage, usage: new LiveUsage(rows), threads }));
+    const before = json((await get(first, { view: 'rows' })).body);
+    assert.equal(before.complete, true);
+    await first.stop({ reason: 'test' });
+
+    const rebuilt = await start(fakeHost({ dataPath: join(dir, 'rebuilt'), storage, usage: new LiveUsage(rows), threads }));
+    const status = json((await get(rebuilt, { view: 'status' })).body);
+    assert.equal(status.complete, false, 'a checkpoint from another index generation cannot certify this one');
+    assert.equal(status.state, 'partial');
+    assert.equal(status.index.rows, 0);
+
+    const after = json((await get(rebuilt, { view: 'rows' })).body);
+    assert.equal(after.total, 2);
+    assert.equal(after.complete, true);
+
+    await rebuilt.stop({ reason: 'test' });
   }));
 
 test('exact, estimated and unknown cost stay in separate totals and stay consistent in CSV', () =>

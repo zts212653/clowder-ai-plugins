@@ -188,12 +188,15 @@ function rangeFlags(query: Record<string, unknown>) {
 
 /**
  * A completed full pass is the durable marker: `phase === 'incremental'` with a
- * `completedAt` means the whole history was walked for this database. A later
- * incremental tail being mid-flight does not shrink that covered range; it is
- * reported separately through `sync.hasMore`.
+ * `completedAt` means this database was walked end to end. The checkpoint must
+ * also belong to the same index generation, otherwise a stale position from a
+ * replaced database could certify an empty one. A later incremental tail being
+ * mid-flight does not shrink the covered range; that is `sync.hasMore`.
  */
-function completeness(checkpoint: BackfillCheckpoint | null): boolean {
-  return checkpoint?.phase === 'incremental' && checkpoint.completedAt !== undefined;
+function completeness(checkpoint: BackfillCheckpoint | null, indexId: string): boolean {
+  return checkpoint?.indexId === indexId
+    && checkpoint.phase === 'incremental'
+    && checkpoint.completedAt !== undefined;
 }
 
 function pageOf(items: readonly unknown[], total: number, limit: number, offset: number) {
@@ -288,10 +291,16 @@ function csvRow(record: UsageRecord): string[] {
   ].map(csvCell);
 }
 
-function csvPayload(deps: ApiDeps, ownerId: string, query: PageQuery, complete: boolean): HttpResult {
+function csvPayload(
+  deps: ApiDeps,
+  ownerId: string,
+  scopeId: string,
+  query: PageQuery,
+  complete: boolean,
+): HttpResult {
   const index = deps.index!;
-  const total = index.totals(ownerId, query).rows;
-  const records = index.allRows(ownerId, query, CSV_ROW_LIMIT);
+  const total = index.totals(ownerId, scopeId, query).rows;
+  const records = index.allRows(ownerId, scopeId, query, CSV_ROW_LIMIT);
   const lines = [CSV_COLUMNS.join(','), ...records.map((record) => csvRow(record).join(','))];
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
   return {
@@ -375,28 +384,26 @@ function pageQuery(query: Record<string, unknown>, filter: { sinceMs?: number; u
 
 /**
  * Revalidate every materialized thread against the Host's current directory and
- * install that exact set as the read scope. Runs before any usage query; a
- * failed revalidation leaves the scope empty, so no stale row can be served.
+ * open a request-owned visibility scope. Concurrent requests get distinct scope
+ * ids, so one request can never widen another request's authorization set.
  */
-async function scopeVisibleThreads(deps: ApiDeps, ownerId: string): Promise<boolean> {
+async function openVisibleScope(deps: ApiDeps, ownerId: string): Promise<string | undefined> {
   const index = deps.index!;
-  index.setVisibleThreads([]);
   try {
     const threadIds = index.distinctThreads(ownerId);
-    if (threadIds.length === 0) return true;
+    if (threadIds.length === 0) return index.beginVisibilityScope([]);
     const visible = new Set<string>();
     for (let offset = 0; offset < threadIds.length; offset += THREAD_CANDIDATE_CHUNK) {
       const chunk = threadIds.slice(offset, offset + THREAD_CANDIDATE_CHUNK);
       const found = await deps.listThreads(chunk);
       for (const thread of found) visible.add(thread.id);
     }
-    index.setVisibleThreads([...visible]);
-    return true;
+    return index.beginVisibilityScope([...visible]);
   } catch (error) {
     deps.log('warn', 'usage-lens.visibility.failed', {
       message: error instanceof Error ? error.message : 'unknown',
     });
-    return false;
+    return undefined;
   }
 }
 
@@ -405,40 +412,46 @@ async function statusPayload(deps: ApiDeps, ownerId: string) {
   const last = deps.lastSync(ownerId);
   const available = deps.usage !== undefined && deps.index !== undefined;
   // Nothing is readable without the usage port, so do not revalidate or count then.
-  const visible = available ? await scopeVisibleThreads(deps, ownerId) : false;
-  const counts = available && visible ? deps.index!.countsVisible(ownerId) : null;
-  const complete = completeness(checkpoint);
-  return {
-    available,
-    unavailable: !available,
-    ready: available && complete,
-    state: !available
-      ? deps.usage === undefined ? 'unavailable' : 'error'
-      : !visible
-        ? 'visibility-unavailable'
-        : complete
-          ? 'ready'
-          : 'partial',
-    partial: available && (!visible || !complete),
-    complete: available && complete,
-    ...(!available
-      ? { reason: deps.usage === undefined ? 'host-usage-unavailable' : deps.storeError ?? 'index-unavailable' }
-      : {}),
-    ...(available && !visible ? { reason: 'thread-visibility-unavailable', visibilityUnavailable: true } : {}),
-    pluginId: deps.pluginId,
-    contractVersion: deps.contractVersion,
-    index: counts ? indexView(counts) : null,
-    checkpoint: checkpoint
-      ? {
-          phase: checkpoint.phase,
-          completedAt: checkpoint.completedAt ?? null,
-          lastRecordedAt: checkpoint.lastRecordedAt ?? null,
-        }
-      : null,
-    lastRecordedLabel: formatTime(counts?.lastRecordedAt ?? null),
-    sync: syncView(last),
-    activity: null,
-  };
+  let scopeId: string | undefined;
+  try {
+    if (available) scopeId = await openVisibleScope(deps, ownerId);
+    const visible = scopeId !== undefined;
+    const counts = available && visible ? deps.index!.countsVisible(ownerId, scopeId!) : null;
+    // A checkpoint from another index generation cannot certify this database.
+    const complete = available && deps.index !== undefined
+      ? completeness(checkpoint, deps.index.indexId)
+      : false;
+    return {
+      available,
+      unavailable: !available,
+      ready: available && complete,
+      state: !available
+        ? deps.usage === undefined ? 'unavailable' : 'error'
+        : !visible
+          ? 'visibility-unavailable'
+          : complete
+            ? 'ready'
+            : 'partial',
+      partial: available && (!visible || !complete),
+      complete,
+      ...(!available
+        ? { reason: deps.usage === undefined ? 'host-usage-unavailable' : deps.storeError ?? 'index-unavailable' }
+        : {}),
+      ...(available && !visible ? { reason: 'thread-visibility-unavailable', visibilityUnavailable: true } : {}),
+      pluginId: deps.pluginId,
+      contractVersion: deps.contractVersion,
+      index: counts ? indexView(counts) : null,
+      // The raw checkpoint stays internal; only the covered generation is public.
+      checkpoint: checkpoint
+        ? { phase: checkpoint.phase, completedAt: checkpoint.completedAt ?? null }
+        : null,
+      lastRecordedLabel: formatTime(counts?.lastRecordedAt ?? null),
+      sync: syncView(last),
+      activity: null,
+    };
+  } finally {
+    if (scopeId !== undefined) deps.index?.endVisibilityScope(scopeId);
+  }
 }
 
 /** Page-scoped titles only; a failed read falls back to the short id, not access. */
@@ -508,7 +521,8 @@ export async function handleApi(
       ...(context.signal ? { signal: context.signal } : {}),
     });
     const status = await statusPayload(deps, ownerId);
-    return json(200, { sync: result, status });
+    // `rows` on the raw result is the owner-wide index size; keep it internal.
+    return json(200, { sync: syncView(result), status });
   }
 
   const view = queryString(query, 'view') ?? 'status';
@@ -543,94 +557,101 @@ export async function handleApi(
     rows: 0,
     error: 'sync-failed',
   }));
-  const visible = await scopeVisibleThreads(deps, ownerId);
-  if (!visible) {
+  const index = deps.index;
+  const scopeId = await openVisibleScope(deps, ownerId);
+  if (scopeId === undefined) {
     if (view === 'csv') return json(503, { error: 'thread-visibility-unavailable' });
     return visibilityUnavailable(sync, flags);
   }
+  try {
+    const checkpoint = await deps.checkpoint(ownerId).catch(() => null);
+    const complete = completeness(checkpoint, index.indexId);
+    const counts = index.countsVisible(ownerId, scopeId);
+    const common = {
+      available: true,
+      unavailable: false,
+      state: complete ? 'ready' : 'partial',
+      partial: !complete,
+      complete,
+      ...flags,
+      index: indexView(counts),
+      sync: syncView(sync),
+    };
+    const page = pageQuery(query, filter);
 
-  const checkpoint = await deps.checkpoint(ownerId).catch(() => null);
-  const complete = completeness(checkpoint);
-  const index = deps.index;
-  const counts = index.countsVisible(ownerId);
-  const common = {
-    available: true,
-    unavailable: false,
-    state: complete ? 'ready' : 'partial',
-    partial: !complete,
-    complete,
-    ...flags,
-    index: indexView(counts),
-    sync: syncView(sync),
-  };
-  const page = pageQuery(query, filter);
-
-  switch (view) {
-    case 'rows': {
-      const { items, total } = index.listRows(ownerId, page);
-      const labels = await threadLabels(deps, items.map((item) => item.threadId));
-      return json(200, {
-        ...common,
-        view,
-        ...pageOf(items.map((item) => rowView(item, labels[item.threadId])), total, page.limit, page.offset),
-      });
-    }
-    case 'threads': {
-      const { items, total } = index.groupThreads(ownerId, page);
-      const labels = await threadLabels(deps, items.map((item) => item.key));
-      return json(200, {
-        ...common,
-        view,
-        ...pageOf(
-          items.map((item) => threadGroupView(item, labels[item.key])),
-          total,
-          page.limit,
-          page.offset,
-        ),
-      });
-    }
-    case 'agents': {
-      const { items, total } = index.groupAgents(ownerId, page);
-      return json(200, {
-        ...common,
-        view,
-        ...pageOf(items.map(agentGroupView), total, page.limit, page.offset),
-      });
-    }
-    case 'summary': {
-      return json(200, {
-        ...common,
-        view,
-        range: filter,
-        index: indexView(index.totals(ownerId, page)),
-      });
-    }
-    case 'beside': {
-      if (page.threadId === undefined) {
+    switch (view) {
+      case 'rows': {
+        const { items, total } = index.listRows(ownerId, scopeId, page);
+        const labels = await threadLabels(deps, items.map((item) => item.threadId));
         return json(200, {
           ...common,
           view,
-          state: 'empty',
-          noThread: true,
-          agents: [],
-          recent: [],
-          note: 'thread-context-missing',
+          ...pageOf(items.map((item) => rowView(item, labels[item.threadId])), total, page.limit, page.offset),
         });
       }
-      const agents = index.groupAgents(ownerId, { ...page, limit: 5, offset: 0 });
-      const recent = index.listRows(ownerId, { ...page, limit: 5, offset: 0 });
-      const labels = await threadLabels(deps, [...new Set(recent.items.map((item) => item.threadId))]);
-      return json(200, {
-        ...common,
-        view,
-        index: indexView(index.totals(ownerId, page)),
-        agents: agents.items.map(agentGroupView),
-        recent: recent.items.map((item) => rowView(item, labels[item.threadId])),
-      });
+      case 'threads': {
+        const { items, total } = index.groupThreads(ownerId, scopeId, page);
+        const labels = await threadLabels(deps, items.map((item) => item.key));
+        return json(200, {
+          ...common,
+          view,
+          ...pageOf(
+            items.map((item) => threadGroupView(item, labels[item.key])),
+            total,
+            page.limit,
+            page.offset,
+          ),
+        });
+      }
+      case 'agents': {
+        const { items, total } = index.groupAgents(ownerId, scopeId, page);
+        return json(200, {
+          ...common,
+          view,
+          ...pageOf(items.map(agentGroupView), total, page.limit, page.offset),
+        });
+      }
+      case 'summary': {
+        return json(200, {
+          ...common,
+          view,
+          range: filter,
+          index: indexView(index.totals(ownerId, scopeId, page)),
+        });
+      }
+      case 'beside': {
+        if (page.threadId === undefined) {
+          // No conversation context means no usage at all, not the global total.
+          return json(200, {
+            ...common,
+            view,
+            state: 'empty',
+            hasThread: false,
+            noThread: true,
+            index: null,
+            agents: [],
+            recent: [],
+            note: 'thread-context-missing',
+          });
+        }
+        const agents = index.groupAgents(ownerId, scopeId, { ...page, limit: 5, offset: 0 });
+        const recent = index.listRows(ownerId, scopeId, { ...page, limit: 5, offset: 0 });
+        const labels = await threadLabels(deps, [...new Set(recent.items.map((item) => item.threadId))]);
+        return json(200, {
+          ...common,
+          view,
+          hasThread: true,
+          index: indexView(index.totals(ownerId, scopeId, page)),
+          agents: agents.items.map(agentGroupView),
+          recent: recent.items.map((item) => rowView(item, labels[item.threadId])),
+        });
+      }
+      case 'csv':
+        return csvPayload(deps, ownerId, scopeId, page, complete);
+      default:
+        return json(400, { error: 'unknown-view' });
     }
-    case 'csv':
-      return csvPayload(deps, ownerId, page, complete);
-    default:
-      return json(400, { error: 'unknown-view' });
+  } finally {
+    index.endVisibilityScope(scopeId);
   }
 }
