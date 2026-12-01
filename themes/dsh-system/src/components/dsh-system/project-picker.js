@@ -54,4 +54,61 @@
     CS.f['pp-path'] = '';
     render(true);
   };
+
+  // Work topics: a new conversation can start inside one of the topic's bound
+  // directories. The entries join the picker's existing project list, so the
+  // normal "new conversation in this directory" path stays authoritative.
+  const label = (zh, en) => (S.lang === 'en' ? en : zh);
+  let topicDirs = { topicId: null, loading: false, items: [] };
+
+  function activeTopicId() {
+    const hash = typeof location === 'undefined' ? '' : location.hash || '';
+    const fromHash = /^#topic\/([^/?#]+)/.exec(hash);
+    if (fromHash) return decodeURIComponent(fromHash[1]);
+    const path = typeof location === 'undefined' ? '' : location.pathname || '';
+    const fromPath = /^\/topics\/([^/?#]+)/.exec(path);
+    return fromPath ? decodeURIComponent(fromPath[1]) : null;
+  }
+
+  function topicDirectoryPath(directory) {
+    const base = directory?.binding?.canonicalPath || '';
+    const sub = directory?.binding?.subPath || '';
+    return sub ? base.replace(/\/+$/, '') + '/' + sub.replace(/^\/+/, '') : base;
+  }
+
+  function ensureTopicDirectories() {
+    const topicId = activeTopicId();
+    if (topicDirs.topicId === topicId || topicDirs.loading) return;
+    topicDirs = { topicId, loading: Boolean(topicId), items: [] };
+    if (!topicId) return;
+    api
+      .get('/api/work-topics/' + encodeURIComponent(topicId))
+      .then((detail) => {
+        topicDirs = {
+          topicId,
+          loading: false,
+          items: (detail?.directories || [])
+            .filter((directory) => directory.canStartThread)
+            .map((directory) => {
+              const path = topicDirectoryPath(directory);
+              return { id: path, path, name: directory.binding?.label || path, icon: 'folder' };
+            }),
+        };
+        render(true);
+      })
+      .catch(() => {
+        topicDirs = { topicId, loading: false, items: [] };
+      });
+  }
+
+  onRender(ensureTopicDirectories);
+
+  const withTopicDirectories = VM.chatPop;
+  VM.chatPop = function () {
+    const model = withTopicDirectories();
+    ensureTopicDirectories();
+    if (!model || !topicDirs.items.length) return model;
+    const items = topicDirs.items.map((item) => ({ ...item }));
+    return { ...model, projects: [...items, ...(model.projects || [])] };
+  };
 })();
