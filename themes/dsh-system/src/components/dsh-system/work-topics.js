@@ -2,10 +2,10 @@
 
 // Work topics in the DSH sidebar.
 //
-// 1. Grouped view: every active topic shows its conversations (bounded), with a
-//    stable /topics/<id> link to the default-UI console.
-// 2. Legacy upgrade: while the manual-group view is open, each group offers
-//    "use this group as a topic" through POST /api/work-topics/from-attention-group.
+// 1. Grouped view: every active topic expands to its conversations and its bound
+//    directories (real path + a topic-bound "start a conversation" action).
+// 2. Legacy upgrade: a manual group is previewed first (dry run), then the owner
+//    confirms; the group itself is never mutated.
 //
 // The Host REST contract is the only source; nothing is cached in the theme and
 // an unavailable Host simply hides the block.
@@ -15,12 +15,19 @@
   const MAX_ROWS = 6;
   let state = { load: 'idle', topics: null };
   let notice = '';
+  let pendingUpgrade = null;
 
   const escapeHtml = (value) =>
     String(value).replace(
       /[&<>"']/g,
       (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch],
     );
+
+  function topicDirectoryPath(probe) {
+    const base = probe?.binding?.canonicalPath || '';
+    const sub = probe?.binding?.subPath || '';
+    return sub ? base.replace(/\/+$/, '') + '/' + sub.replace(/^\/+/, '') : base;
+  }
 
   function load() {
     state = { load: 'loading', topics: null };
@@ -31,20 +38,32 @@
         const details = await Promise.all(
           summaries.map((entry) => {
             const id = entry?.topic?.id ?? entry?.id ?? '';
-            if (!id) return Promise.resolve({ id: '', threadIds: [] });
+            if (!id) return Promise.resolve(null);
             return api
               .get('/api/work-topics/' + encodeURIComponent(id))
-              .then((detail) => ({ id, threadIds: Array.isArray(detail?.threadIds) ? detail.threadIds : [] }))
-              .catch(() => ({ id, threadIds: [] }));
+              .then((detail) => ({ id, detail }))
+              .catch(() => ({ id, detail: null }));
           }),
         );
-        const byId = new Map(details.map((item) => [item.id, item.threadIds]));
+        const byId = new Map(details.filter(Boolean).map((item) => [item.id, item.detail]));
         state = {
           load: 'ready',
           topics: summaries.map((entry) => {
             const topic = entry?.topic ?? entry;
             const id = topic?.id ?? '';
-            return { id, title: topic?.title || id, threadIds: byId.get(id) || [] };
+            const detail = byId.get(id) || {};
+            return {
+              id,
+              title: topic?.title || id,
+              threadIds: Array.isArray(detail.threadIds) ? detail.threadIds : [],
+              directories: (detail.directories || [])
+                .filter((probe) => probe.canStartThread)
+                .map((probe) => ({
+                  bindingId: probe.binding?.bindingId || '',
+                  label: probe.binding?.label || topicDirectoryPath(probe),
+                  path: topicDirectoryPath(probe),
+                })),
+            };
           }),
         };
         render(true);
@@ -60,23 +79,38 @@
   }
 
   function topicRows(topic) {
-    const rows = topic.threadIds
-      .filter((threadId) => threadTitle(threadId))
+    const visible = topic.threadIds.filter((threadId) => threadTitle(threadId));
+    const rows = visible
       .slice(0, MAX_ROWS)
-      .map((threadId) =>
-        '<button type="button" class="dsh-wt-row"' +
-        actAttrs('thread', { id: threadId }) +
-        ' title="' + escapeHtml(threadTitle(threadId)) + '">' +
-        escapeHtml(threadTitle(threadId)) +
-        '</button>',
+      .map(
+        (threadId) =>
+          '<button type="button" class="dsh-wt-row"' +
+          actAttrs('thread', { id: threadId }) +
+          ' title="' + escapeHtml(threadTitle(threadId)) + '">' +
+          escapeHtml(threadTitle(threadId)) +
+          '</button>',
       )
       .join('');
-    const hidden = topic.threadIds.length - MAX_ROWS;
-    const more = hidden > 0
-      ? '<a class="dsh-wt-more" href="/topics/' + encodeURIComponent(topic.id) + '">+' + hidden + ' ' +
-        escapeHtml(label('条会话', 'conversations')) + '</a>'
-      : '';
+    const hidden = visible.length - MAX_ROWS;
+    const more =
+      hidden > 0
+        ? '<a class="dsh-wt-more" href="/topics/' + encodeURIComponent(topic.id) + '">+' + hidden + ' ' +
+          escapeHtml(label('条会话', 'conversations')) + '</a>'
+        : '';
     return rows + more;
+  }
+
+  function topicDirectories(topic) {
+    return topic.directories
+      .map(
+        (directory) =>
+          '<div class="dsh-wt-dir"><span class="dsh-wt-path" title="' + escapeHtml(directory.path) + '">' +
+          escapeHtml(directory.path) + '</span>' +
+          '<button type="button" class="dsh-wt-start"' +
+          actAttrs('dshWtStart', { topicId: topic.id, bindingId: directory.bindingId }) +
+          '>' + escapeHtml(label('在此开会话', 'Start here')) + '</button></div>',
+      )
+      .join('');
   }
 
   function topicBlock() {
@@ -91,7 +125,7 @@
           '</a>' +
           '<span class="dsh-wt-count">' + topic.threadIds.length + '</span>' +
           '</summary>' +
-          '<div class="dsh-wt-rows">' + topicRows(topic) + '</div>' +
+          '<div class="dsh-wt-rows">' + topicRows(topic) + topicDirectories(topic) + '</div>' +
           '</details>',
       )
       .join('');
@@ -121,14 +155,45 @@
     }
   }
 
+  function previewBlock() {
+    if (!pendingUpgrade) return '';
+    const preview = pendingUpgrade.preview || {};
+    const threads = Array.isArray(preview.threads) ? preview.threads.length : 0;
+    const skipped = Array.isArray(preview.skipped) ? preview.skipped : [];
+    const skippedText = skipped
+      .slice(0, 3)
+      .map((item) => item.reason === 'already_in_topic'
+        ? label('已在其他主题', 'already in another topic')
+        : (item.reason || item.threadId || ''))
+      .filter(Boolean)
+      .join(' · ');
+    // The dry-run preview lists every group thread and the ones already in a topic.
+    const attachable = Math.max(0, threads - skipped.length);
+    if (attachable === 0) {
+      return '<div class="dsh-wt-preview" role="status">' +
+        escapeHtml(label('该分组没有可纳入的会话（都已在其他主题），不会创建空主题。',
+          'No conversation in this group can join a topic; no empty topic will be created.')) +
+        '<button type="button" class="dsh-wt-upgrade"' + actAttrs('dshWtCancel', {}) + '>' +
+        escapeHtml(label('取消', 'Cancel')) + '</button></div>';
+    }
+    return '<div class="dsh-wt-preview" role="status">' +
+      escapeHtml(label('将纳入 ', 'Will include ') + attachable + label(' 个会话', ' conversations') +
+        (skipped.length ? label('，跳过 ' + skipped.length + ' 个：', ', skipped ' + skipped.length + ': ') + skippedText : '')) +
+      '<button type="button" class="dsh-wt-upgrade"' + actAttrs('dshWtConfirm', {}) + '>' +
+      escapeHtml(label('确认建题', 'Create topic')) + '</button>' +
+      '<button type="button" class="dsh-wt-upgrade"' + actAttrs('dshWtCancel', {}) + '>' +
+      escapeHtml(label('取消', 'Cancel')) + '</button></div>';
+  }
+
   function upgradeBlock() {
+    if (pendingUpgrade) return '<div class="dsh-wt-upgrade-box">' + previewBlock() + '</div>';
     const groups = groupSections();
     if (!groups.length) return '';
     const buttons = groups
       .map(
         (section) =>
           '<button type="button" class="dsh-wt-upgrade"' +
-          actAttrs('dshWtFromGroup', { gid: section.head.id, name: section.head.name }) +
+          actAttrs('dshWtPreviewGroup', { gid: section.head.id, name: section.head.name }) +
           '>' +
           escapeHtml(label('用「', 'Use "') + section.head.name + label('」建主题', '" as a topic')) +
           '</button>',
@@ -141,20 +206,68 @@
     );
   }
 
-  A.dshWtFromGroup = async function (args) {
+  A.dshWtPreviewGroup = async function (args) {
     const gid = args && args.gid;
     if (!gid) return;
     notice = '';
     try {
-      await api.post('/api/work-topics/from-attention-group', {}, {
+      const preview = await api.post('/api/work-topics/from-attention-group', {}, {
         groupId: gid,
         title: (args && args.name) || label('新工作主题', 'New work topic'),
+        dryRun: true,
       });
-      notice = label('已创建并关联该分组的会话。', 'Created the topic and attached this group.');
+      pendingUpgrade = { gid, name: (args && args.name) || '', preview: preview && preview.preview };
+      render(true);
+    } catch (error) {
+      notice = error && error.message ? error.message : label('预览失败', 'Preview failed');
+      render(true);
+    }
+  };
+
+  A.dshWtCancel = function () {
+    pendingUpgrade = null;
+    render(true);
+  };
+
+  A.dshWtConfirm = async function () {
+    const pending = pendingUpgrade;
+    if (!pending) return;
+    pendingUpgrade = null;
+    try {
+      const result = await api.post('/api/work-topics/from-attention-group', {}, {
+        groupId: pending.gid,
+        title: pending.name || label('新工作主题', 'New work topic'),
+      });
+      const attached = Array.isArray(result && result.attachedThreadIds) ? result.attachedThreadIds.length : 0;
+      notice = attached
+        ? label('已创建主题并关联 ' + attached + ' 个会话，原分组保持不变。',
+            'Created the topic with ' + attached + ' conversations; the group is unchanged.')
+        : label('已创建主题，但原组会话都已在其他主题，未建立关联；原分组保持不变。',
+            'Created the topic, but every conversation already belongs to another topic; nothing was attached and the group is unchanged.');
       state = { load: 'idle', topics: null };
       load();
     } catch (error) {
       notice = error && error.message ? error.message : label('创建工作主题失败', 'Could not create the topic');
+      render(true);
+    }
+  };
+
+  A.dshWtStart = async function (args) {
+    const topicId = args && args.topicId;
+    const bindingId = args && args.bindingId;
+    if (!topicId || !bindingId) return;
+    notice = '';
+    try {
+      const thread = await api.post('/api/threads', {}, {
+        workTopicId: topicId,
+        directoryBindingId: bindingId,
+        idempotencyKey: crypto.randomUUID(),
+      });
+      const threadId = thread && (thread.id || (thread.thread && thread.thread.id));
+      if (threadId && typeof A.thread === 'function') return A.thread({ id: threadId });
+      notice = label('会话已创建，但无法自动打开。', 'Conversation created, but it could not be opened.');
+    } catch (error) {
+      notice = error && error.message ? error.message : label('开会话失败', 'Could not start the conversation');
       render(true);
     }
   };

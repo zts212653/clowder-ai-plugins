@@ -1,4 +1,4 @@
-/* Work topics in the DSH sidebar; colors come from the active theme tokens. */
+/* Work topic shortcuts in the DSH sidebar; colors come from the active theme tokens. */
 .dsh-wt,
 .dsh-wt-upgrade-box {
   margin: 6px 0 2px;
@@ -86,6 +86,39 @@
   color: var(--fg-strong);
 }
 
+.dsh-wt-dir {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+}
+
+.dsh-wt-path {
+  font-size: 11px;
+  color: var(--fg-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsh-wt-start {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--accent-fg);
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dsh-wt-start:hover,
+.dsh-wt-start:focus-visible {
+  background: var(--bg-hover);
+}
+
 .dsh-wt-more {
   display: block;
   font-size: 11px;
@@ -112,6 +145,15 @@
 .dsh-wt-upgrade:focus-visible {
   background: var(--bg-hover);
   color: var(--fg-strong);
+}
+
+.dsh-wt-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--fg-muted);
+  white-space: normal;
 }
 
 .dsh-wt-notice {

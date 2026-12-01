@@ -7,11 +7,12 @@
   if (!projects || !search) return;
 
   const [browse, lobby, existing] = projects.item.nodes[''];
-  projects.item.nodes[''] = [
+  const baseNodes = [
     { ...existing, item: { ...existing.item, sub: undefined } },
     { ...lobby, sub: undefined },
     { ...browse, icon: 'plus', name: 't:dshProjects.add' },
   ];
+  projects.item.nodes[''] = baseNodes;
   search.items.find(item => item.id === 'pp-path').value = '$.browse.query';
   popup.blocks.splice(popup.blocks.indexOf(search) + 1, 0, {
     type: 'text',
@@ -55,9 +56,9 @@
     render(true);
   };
 
-  // Work topics: a new conversation can start inside one of the topic's bound
-  // directories. The entries join the picker's existing project list, so the
-  // normal "new conversation in this directory" path stays authoritative.
+  // Work topics: starting a conversation in a topic directory must carry the
+  // topic and the binding, so it goes through the shared topic-bound action
+  // (A.dshWtStart) instead of only changing cs.homeProj.
   const label = (zh, en) => (S.lang === 'en' ? en : zh);
   let topicDirs = { topicId: null, loading: false, items: [] };
 
@@ -76,11 +77,30 @@
     return sub ? base.replace(/\/+$/, '') + '/' + sub.replace(/^\/+/, '') : base;
   }
 
+  function applyNodes(topicId) {
+    if (!topicId || topicDirs.items.length === 0) {
+      projects.item.nodes[''] = baseNodes;
+      return;
+    }
+    const topicNodes = topicDirs.items.map((directory) => ({
+      name: directory.label,
+      icon: 'folder',
+      sub: [{ text: directory.path, mono: true }],
+      act: 'dshWtStart',
+      args: { topicId, bindingId: directory.bindingId },
+    }));
+    projects.item.nodes[''] = [...topicNodes, ...baseNodes];
+  }
+
   function ensureTopicDirectories() {
     const topicId = activeTopicId();
     if (topicDirs.topicId === topicId || topicDirs.loading) return;
     topicDirs = { topicId, loading: Boolean(topicId), items: [] };
-    if (!topicId) return;
+    applyNodes(topicId);
+    if (!topicId) {
+      render(true);
+      return;
+    }
     api
       .get('/api/work-topics/' + encodeURIComponent(topicId))
       .then((detail) => {
@@ -89,15 +109,18 @@
           loading: false,
           items: (detail?.directories || [])
             .filter((directory) => directory.canStartThread)
-            .map((directory) => {
-              const path = topicDirectoryPath(directory);
-              return { id: path, path, name: directory.binding?.label || path, icon: 'folder' };
-            }),
+            .map((directory) => ({
+              bindingId: directory.binding?.bindingId || '',
+              label: directory.binding?.label || topicDirectoryPath(directory),
+              path: topicDirectoryPath(directory),
+            })),
         };
+        applyNodes(topicId);
         render(true);
       })
       .catch(() => {
         topicDirs = { topicId, loading: false, items: [] };
+        applyNodes(topicId);
       });
   }
 
@@ -107,8 +130,6 @@
   VM.chatPop = function () {
     const model = withTopicDirectories();
     ensureTopicDirectories();
-    if (!model || !topicDirs.items.length) return model;
-    const items = topicDirs.items.map((item) => ({ ...item }));
-    return { ...model, projects: [...items, ...(model.projects || [])] };
+    return model;
   };
 })();
