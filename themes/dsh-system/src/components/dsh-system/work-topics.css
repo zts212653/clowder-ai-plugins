@@ -1,0 +1,32 @@
+/* Work topic shortcuts in the DSH sidebar; colors come from the active theme tokens. */
+.dsh-wt {
+  margin: 6px 0 2px;
+  padding: 4px 8px;
+}
+
+.dsh-wt-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--fg-faint);
+  letter-spacing: 0.02em;
+}
+
+.dsh-wt-link {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.dsh-wt-link:hover,
+.dsh-wt-link:focus-visible {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
