@@ -4,10 +4,10 @@
 
 ## 安装或更新
 
-1. 下载 [dsh-system-0.2.29.theme.zip](dsh-system-0.2.29.theme.zip)。
+1. 下载 [dsh-system-0.2.34.theme.zip](dsh-system-0.2.34.theme.zip)。工作主题功能需要包含 [Host Slice 1](https://github.com/zts212653/clowder-ai/pull/2182) 和 [Host Slice 2](https://github.com/zts212653/clowder-ai/pull/2191) 的 Host。
 2. 在 Clowder AI 打开「设置 → 主题 → 导入」，选择 ZIP，然后启用「DSH Workbench · 系统底包」。
 
-同 ID 导入会更新底包，基于它保存的自定义字号继续生效。当前窗口使用此包时，导入会重新载入窗口，请先保存未提交的输入。需要回退时，用相同步骤导入 [0.2.28 原包](rollback/dsh-system-0.2.28.theme.zip)。
+同 ID 导入会更新底包，基于它保存的自定义字号继续生效。当前窗口使用此包时，导入会重新载入窗口，请先保存未提交的输入。需要回退时，用相同步骤导入 [0.2.29 原包](rollback/dsh-system-0.2.29.theme.zip)。
 
 ## 0.2.34
 
@@ -66,9 +66,10 @@
 
 ## 归档校验
 
-两个 ZIP 各含 16 个文件，`theme.yaml` 位于 ZIP 根目录。[src/](src/) 与 0.2.29 ZIP 逐文件字节一致。
+0.2.34 ZIP 含 18 个文件，`theme.yaml` 位于 ZIP 根目录。[src/](src/) 与 0.2.34 ZIP 逐文件字节一致。0.2.30 至 0.2.33 为隔离验收候选版本，正式安装使用 0.2.34。
 
 | 版本 | SHA-256 |
 | --- | --- |
+| 0.2.34 | `B4E74CC3971BB2D4D7AA28A67DBB5CD36C78B5AE66ADDEBF7CEE29A24669AF7F` |
 | 0.2.29 | `47E9E1C2AFE7D3F521F950F24BDDA1D2314F8FA379C61A397CA2789A1293C521` |
 | 0.2.28 | `1375346F1732BCC79358EFD6CFECEB6C740540583DFE8ADD41AC2D8124D78391` |
