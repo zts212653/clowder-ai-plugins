@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { link, mkdir, mkdtemp, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, rm, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -91,7 +91,8 @@ test('reconciles projects, same-titled conversations and runs without counting s
 test('counts a shared file once while preserving paths, session references, and skipped junctions', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'storage-governance-'));
   t.after(async () => {
-    await unlink(join(root, 'junction')).catch((error: NodeJS.ErrnoException) => {
+    const removeJunction = process.platform === 'win32' ? rmdir : unlink;
+    await removeJunction(join(root, 'junction')).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error;
     });
     await rm(root, { recursive: true, force: true });
