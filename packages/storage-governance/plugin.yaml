@@ -16,6 +16,7 @@ contributions:
   - { type: webhook, id: storage-governance.scan, path: scan, methods: [GET, POST], action: { method: storage-governance.scan } }
   - { type: webhook, id: storage-governance.overview, path: overview, methods: [GET], action: { method: storage-governance.scan } }
   - { type: webhook, id: storage-governance.retention, path: retention, methods: [GET, POST], action: { method: storage-governance.retention } }
+  - { type: webhook, id: storage-governance.worktree-policy, path: worktree-policy, methods: [POST], action: { method: storage-governance.retention } }
 features:
   - id: storage-governance
     name: 存储空间治理
@@ -25,6 +26,7 @@ features:
       - { type: webhook, id: storage-governance.scan }
       - { type: webhook, id: storage-governance.overview }
       - { type: webhook, id: storage-governance.retention }
+      - { type: webhook, id: storage-governance.worktree-policy }
 runtime:
   transport: builtin
   entrypoint: dist/index.js

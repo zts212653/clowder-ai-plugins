@@ -7,6 +7,14 @@
   var policy = document.getElementById('worktree-policy-preview');
   var policyStatus = document.getElementById('worktree-policy-status');
   var policyResults = document.getElementById('worktree-policy-results');
+  var policySettings = document.getElementById('worktree-policy-settings');
+  var auto = document.getElementById('worktree-policy-auto');
+  var promptManual = document.getElementById('worktree-policy-prompt');
+  var retain = document.getElementById('worktree-retain');
+  var savePolicy = document.getElementById('worktree-policy-save');
+  var policyRevision = null;
+  var savedPolicyLoaded = false;
+  var manualConfirmation = true;
   var dialog = document.getElementById('retention-confirm');
   var pending = null;
   var busy = false;
@@ -128,8 +136,7 @@
     policyStatus.textContent = '正在核对归属、活动与 Git 记录…';
     policyResults.replaceChildren();
     try {
-      var retain = document.getElementById('worktree-retain').valueAsNumber;
-      var result = await window.SGBridge.request('POST', 'retention', { action: 'preview', retain: retain });
+      var result = await window.SGBridge.request('POST', 'retention', { action: 'preview', retain: retain.valueAsNumber });
       if (!Array.isArray(result.projects)) {
         policyStatus.textContent = '当前宿主尚未提供工位预演。';
         return;
@@ -147,6 +154,28 @@
           var notes = explanations[row.reason] || reason(row.reason);
           var detail = element('div', row.path, 'retention-path');
           item.append(element('strong', label), element('span', notes), detail);
+          if (row.isolationId) {
+            var isolate = element('button', '隔离', 'btn ghost');
+            isolate.type = 'button';
+            isolate.onclick = async function () {
+              if (manualConfirmation && !window.confirm('隔离「' + row.name + '」？可以恢复到原路径。')) return;
+              isolate.disabled = true;
+              try {
+                var receipt = await window.SGBridge.request('POST', 'worktree-policy', {
+                  action: 'isolate', itemId: row.isolationId, confirmItemId: row.isolationId,
+                });
+                policyStatus.textContent = receipt.state === 'isolated'
+                  ? '已隔离，可在「我的隔离工位」恢复。'
+                  : receipt.reason === 'preview-required' ? '请刷新预演后再试。' : reason(receipt.reason);
+                if (receipt.state === 'isolated') item.remove();
+              } catch {
+                policyStatus.textContent = '未收到隔离回执，请核对隔离清单。';
+              } finally {
+                isolate.disabled = false;
+              }
+            };
+            item.append(isolate);
+          }
           items.append(item);
         });
         group.append(items);
@@ -159,6 +188,48 @@
       button.disabled = false;
     }
   });
+  document.getElementById('worktree-policy').addEventListener('toggle', async function (event) {
+    if (!event.target.open || savedPolicyLoaded) return;
+    try {
+      var config = await window.SGBridge.request('POST', 'worktree-policy', { action: 'policy' });
+      if (!config.value) return;
+      policyRevision = config.revision;
+      retain.value = config.value.retain;
+      auto.checked = config.value.automatic;
+      promptManual.checked = config.value.promptManual;
+      manualConfirmation = config.value.promptManual;
+      savedPolicyLoaded = true;
+      policySettings.hidden = false;
+    } catch {
+      policyStatus.textContent = '暂时无法读取工位设置。';
+    }
+  });
+  savePolicy.onclick = async function () {
+    if (!policy.reportValidity()) return;
+    savePolicy.disabled = true;
+    try {
+      var config = await window.SGBridge.request('POST', 'worktree-policy', {
+        action: 'save-policy', expectedRevision: policyRevision,
+        value: { retain: retain.valueAsNumber, automatic: auto.checked, promptManual: promptManual.checked },
+      });
+      if (config.value) {
+        policyRevision = config.revision;
+        manualConfirmation = config.value.promptManual;
+        policyStatus.textContent = config.value.automatic ? '自动隔离已启用。' : '已保存，自动隔离关闭。';
+      } else if (config.reason === 'preview-required') {
+        policyStatus.textContent = '请先预演当前保留数，再启用自动隔离。';
+      } else if (config.reason === 'policy-changed') {
+        savedPolicyLoaded = false;
+        policyStatus.textContent = '另一处已更改设置，请重新打开预演。';
+      } else {
+        policyStatus.textContent = '暂时无法保存工位设置。';
+      }
+    } catch {
+      policyStatus.textContent = '暂时无法保存工位设置。';
+    } finally {
+      savePolicy.disabled = false;
+    }
+  };
   dialog.addEventListener('close', function () {
     var item = pending;
     pending = null;

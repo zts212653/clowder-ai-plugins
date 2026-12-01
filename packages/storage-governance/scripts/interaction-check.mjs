@@ -131,11 +131,16 @@ try {
   assert.deepEqual(changes[1],{action:'purge',id:changes[1].id,confirmItemId:changes[1].id});
   await evaluate("document.querySelector('#retention summary').click()");
   pass('quarantine dialog cancellation, exact original-path restoration and confirmed single-item purge');
-  await evaluate("document.querySelector('#worktree-policy summary').click(); document.querySelector('#worktree-retain').value='0'; document.querySelector('#worktree-policy-preview button').click()");
+  await evaluate("document.querySelector('#worktree-policy summary').click()");
+  await waitFor("document.querySelector('#worktree-policy-settings').hidden === false", 'policy settings');
+  assert.equal(await evaluate("document.querySelector('#worktree-policy-auto').checked"), false);
+  await evaluate("document.querySelector('#worktree-retain').value='0'; document.querySelector('#worktree-policy-preview button').click()");
   await waitFor("document.querySelector('#worktree-policy-status').textContent === '预演完成。'", 'policy preview');
   assert.match(await evaluate("document.querySelector('#worktree-policy-results').textContent"), /保留 · 活跃工位/u);
   assert.match(await evaluate("document.querySelector('#worktree-policy-results').textContent"), /建议隔离 · 已合入工位/u);
   assert.deepEqual(await evaluate("window.__sgRequests.find(r=>r.body?.action==='preview').body"), { action: 'preview', retain: 0 });
+  await evaluate("document.querySelector('#worktree-policy-auto').click(); document.querySelector('#worktree-policy-save').click()");
+  await waitFor("document.querySelector('#worktree-policy-status').textContent === '自动隔离已启用。'", 'policy save receipt');
   await evaluate("document.querySelector('#worktree-policy summary').click()");
   pass('a zero retention preview leaves protected worktrees visible');
 

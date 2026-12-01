@@ -78,7 +78,7 @@ const mock = `<script>
     var url = new URL(path, 'http://preview.local/');
     var body = message.request.body && message.request.body.query;
     var reply;
-    if (url.pathname === '/retention') {
+    if (url.pathname === '/retention' || url.pathname === '/worktree-policy') {
       if(mode==='unavailable') reply={state:'unavailable'};
       else {
         window.__sgQuarantine ||= ['第一工位','第二工位'].map(function (name,index) {
@@ -87,6 +87,8 @@ const mock = `<script>
         });
         var command=message.request.body;
         if(method==='GET') reply={items:window.__sgQuarantine.slice()};
+        else if(command.action==='policy') reply={value:{retain:15,automatic:false,promptManual:true},revision:null};
+        else if(command.action==='save-policy') reply={value:command.value,revision:1};
         else if(command.action==='preview') reply={retain:command.retain,projects:[{projectPath:'合成项目',decisions:[
           {path:'fixture/fresh',name:'活跃工位',decision:'keep',reason:'recently-active'},
           {path:'fixture/idle',name:'已合入工位',decision:command.retain>0?'keep':'isolate',

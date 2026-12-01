@@ -36,6 +36,11 @@
         <input class="input" id="worktree-retain" type="number" min="0" max="1000" value="15" required>
         <button class="btn ghost" type="submit">预演</button>
       </form>
+      <div id="worktree-policy-settings" class="head-actions" hidden>
+        <label><input id="worktree-policy-auto" type="checkbox"> 自动隔离超出保留数的合格工位</label>
+        <label><input id="worktree-policy-prompt" type="checkbox" checked> 手动隔离前确认</label>
+        <button id="worktree-policy-save" class="btn primary" type="button">保存设置</button>
+      </div>
       <p class="section-note" id="worktree-policy-status" role="status"></p>
       <div id="worktree-policy-results"></div>
     </details>
