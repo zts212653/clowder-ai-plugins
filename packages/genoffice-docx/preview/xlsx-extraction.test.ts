@@ -283,6 +283,39 @@ test('numeric XML references in sheet names, shared text and inline text decode 
   }
 });
 
+test('preview honors saved hidden rows and column ranges without spending the visible budget', async () => {
+  const zip = await JSZip.loadAsync(await buildWorkbook());
+  zip.file('xl/workbook.xml', '<workbook><sheets><sheet name="Saved view" r:id="rId1"/></sheets></workbook>');
+  zip.file('xl/worksheets/sheet1.xml', '<worksheet><cols>' +
+    '<col min="2" max="3" hidden="1"/><col min="10" max="16384" hidden="true"/>' +
+    '</cols><sheetData>' +
+    '<row r="1"><c r="A1"><v>01</v></c><c r="B1"><v>hidden-B</v></c><c r="C1"><v>hidden-C</v></c>' +
+    '<c r="E1"><v>saved-5</v></c><c r="XFD1"><v>hidden-XFD</v></c></row>' +
+    '<row r="2" hidden="true"><c r="I2"><v>hidden-row</v></c></row>' +
+    '<row hidden="1"><c r="A3"><v>filtered-row</v></c></row>' +
+    '<row hidden="0"><c r="E4"><v>kept-row</v></c></row>' +
+    '<row><c><v>kept-after-hidden</v></c></row>' +
+    '</sheetData><autoFilter ref="A1:E4"><filterColumn colId="0"><filters><filter val="01"/></filters>' +
+    '</filterColumn></autoFilter></worksheet>');
+  const bytes = await zip.generateAsync({ type: 'uint8array' });
+  const reference = await xlsxToText(bytes);
+  assert.match(reference, /hidden-XFD/);
+  assert.match(reference, /filtered-row/);
+
+  for (const index of [indexWorksheet, () => undefined]) {
+    const { sheets: [sheet], truncated } = await readXlsxPreview(bytes, index);
+    assert.ok(sheet);
+    assert.equal(truncated, false);
+    assert.equal(sheet.columnCount, 3);
+    assert.equal(sheet.rowCount, 3);
+    assert.deepEqual(sheet.readRows(0, 3), [
+      { number: 1, cells: ['01', '', 'saved-5'] },
+      { number: 4, cells: ['', '', 'kept-row'] },
+      { number: 5, cells: ['kept-after-hidden'] },
+    ]);
+  }
+});
+
 test('workbook preview stops at the sheet count and the combined cell budget', async () => {
   for (const [count, wide] of [[MAX_PREVIEW_SHEETS + 1, false], [6, true]] as const) {
     const zip = new JSZip();

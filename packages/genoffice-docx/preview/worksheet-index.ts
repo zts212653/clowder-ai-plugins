@@ -1,5 +1,7 @@
 import { SaxesParser } from 'saxes';
-import { columnIndex, declaredRowNumber, MAX_RENDERED_CELLS, type WorksheetIndex } from './spreadsheet-extract';
+import {
+  columnIndex, declaredRowNumber, isHidden, MAX_RENDERED_CELLS, visibleColumnPositions, type WorksheetIndex,
+} from './spreadsheet-extract';
 
 const XML_CHUNK_LENGTH = 64 * 1024;
 
@@ -11,6 +13,11 @@ export function indexWorksheet(xml: string): WorksheetIndex | undefined {
   let inSheetData = false;
   let seenSheetData = false;
   let inRow = false;
+  let inColumns = false;
+  let rowHidden = false;
+  const hiddenColumns: { min?: string; max?: string }[] = [];
+  let columnPositions: Int32Array | undefined;
+  let hasVisibleColumns = true;
   let depth = 0;
   let tagStart = 0;
   let rowStart = 0;
@@ -35,7 +42,16 @@ export function indexWorksheet(xml: string): WorksheetIndex | undefined {
   sax.on('opentag', (tag) => {
     depth += 1;
     if (depth === 1) isWorksheet = tag.name === 'worksheet';
+    if (depth === 2 && isWorksheet && tag.name === 'cols') {
+      if (seenSheetData) indexable = false;
+      inColumns = true;
+    }
+    if (depth === 3 && inColumns && tag.name === 'col' && isHidden(tag.attributes.hidden?.trim())) {
+      hiddenColumns.push({ min: tag.attributes.min, max: tag.attributes.max });
+    }
     if (depth === 2 && isWorksheet && tag.name === 'sheetData') {
+      columnPositions = visibleColumnPositions(hiddenColumns);
+      hasVisibleColumns = columnPositions?.some(Boolean) !== false;
       if (seenSheetData) indexable = false;
       inSheetData = seenSheetData = true;
     }
@@ -51,6 +67,7 @@ export function indexWorksheet(xml: string): WorksheetIndex | undefined {
     const address = tag.attributes.r?.trim();
     if (depth === 3) {
       inRow = true;
+      rowHidden = isHidden(tag.attributes.hidden?.trim());
       rowStart = tagStart;
       rowNumber = address;
       firstAddress = undefined;
@@ -64,7 +81,7 @@ export function indexWorksheet(xml: string): WorksheetIndex | undefined {
     }
   });
   const countValue = (text: string) => {
-    if (valueDepth && text.length) rowWidth = Math.max(rowWidth, column + 1);
+    if (valueDepth && text.length) rowWidth = Math.max(rowWidth, columnPositions ? columnPositions[column]! : column + 1);
   };
   sax.on('text', countValue);
   sax.on('cdata', countValue);
@@ -73,15 +90,16 @@ export function indexWorksheet(xml: string): WorksheetIndex | undefined {
     if (depth === 4) column = -1;
     if (depth === 3 && inRow) {
       inRow = false;
-      rowCount += 1;
       const number = declaredRowNumber(rowNumber, firstAddress) ?? previous + 1;
       previous = number;
-      columnCount = Math.min(MAX_RENDERED_CELLS + 1, Math.max(columnCount, rowWidth, 1));
-      // Every emitted row occupies at least one cell. Late rows still contribute
-      // to the width and truncation notice even after the row index reaches its cap.
-      if (rows.length < MAX_RENDERED_CELLS) rows.push({ start: rowStart, end: sax.position, number });
+      if (!rowHidden && hasVisibleColumns) {
+        rowCount += 1;
+        columnCount = Math.min(MAX_RENDERED_CELLS + 1, Math.max(columnCount, rowWidth, 1));
+        // Late visible rows still contribute to the width after the index reaches its cap.
+        if (rows.length < MAX_RENDERED_CELLS) rows.push({ start: rowStart, end: sax.position, number });
+      }
     }
-    if (depth === 2) inSheetData = false;
+    if (depth === 2) inSheetData = inColumns = false;
     depth -= 1;
   });
 
@@ -90,5 +108,5 @@ export function indexWorksheet(xml: string): WorksheetIndex | undefined {
   }
   if (!indexable) return undefined;
   sax.close();
-  return indexable && isWorksheet ? { rowCount, columnCount, rows } : undefined;
+  return indexable && isWorksheet ? { rowCount, columnCount, rows, columnPositions } : undefined;
 }

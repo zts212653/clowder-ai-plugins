@@ -1,10 +1,7 @@
 /**
  * Read-only XLSX text preview.
  *
- * Shows what the extractor actually recovers — sheet tabs, each row's worksheet
- * number and a table grid — and states on screen what it does not recover
- * (styles, merged ranges, number formats) so the surface never implies it looks
- * like Excel.
+ * Displays the saved visible cells as text, with their worksheet names and row numbers.
  */
 import { MAX_PREVIEW_SHEETS, MAX_WORKBOOK_CELLS, readXlsxPreview, type PreviewSheet } from './spreadsheet-extract';
 import { indexWorksheet } from './worksheet-index';
@@ -97,7 +94,7 @@ export async function mountXlsxPreview(stage: HTMLElement, bytes: ArrayBuffer): 
   const banner = document.createElement('p');
   banner.className = 'xlsx-banner';
   banner.textContent =
-    '只读文本预览：仅提取单元格文本。不还原样式、合并单元格、列宽行高与数字格式（日期显示为原始序列值）。空白表示此处没有提取到文本。原文件不会被修改。';
+    '只读文本预览。隐藏的工作表、行和列会省略。筛选按文件保存的行状态显示。不还原样式、合并单元格、列宽行高或数字格式，日期显示为序列值。可从标题栏用默认应用打开完整原文件。';
   deck.append(banner);
   if (truncated) {
     const notice = document.createElement('p');

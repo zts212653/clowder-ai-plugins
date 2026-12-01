@@ -53,13 +53,44 @@ function sharedStringText(si: Record<string, unknown>): string {
     .join('');
 }
 
+const MAX_WORKSHEET_COLUMNS = 16_384;
+
+export function isHidden(value: string | undefined): boolean {
+  return value === '1' || value === 'true';
+}
+
+/** Map each source column to its 1-based position in the preview, or zero if hidden. */
+export function visibleColumnPositions(hiddenColumns: readonly { min?: string; max?: string }[]) {
+  let positions: Int32Array | undefined;
+  for (const { min, max } of hiddenColumns) {
+    const first = Number(min);
+    const last = Number(max);
+    if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last < first || last > MAX_WORKSHEET_COLUMNS) {
+      continue;
+    }
+    positions ??= new Int32Array(MAX_WORKSHEET_COLUMNS + 1);
+    positions[first - 1]! += 1;
+    positions[last]! -= 1;
+  }
+  if (!positions) return undefined;
+
+  // Prefix sums mark the union of hidden ranges without iterating each range's width.
+  let hidden = 0;
+  let visible = 0;
+  for (let index = 0; index < MAX_WORKSHEET_COLUMNS; index += 1) {
+    hidden += positions[index]!;
+    positions[index] = hidden ? 0 : ++visible;
+  }
+  return positions.subarray(0, MAX_WORKSHEET_COLUMNS);
+}
+
 /** "BC12" → zero-based column index 54 */
 export function columnIndex(cellRef: string): number {
   let index = 0;
   for (const ch of cellRef) {
     if (ch < 'A' || ch > 'Z') break;
     index = index * 26 + (ch.charCodeAt(0) - 64);
-    if (index > 16_384) return -1;
+    if (index > MAX_WORKSHEET_COLUMNS) return -1;
   }
   return index - 1;
 }
@@ -84,7 +115,19 @@ function cellText(cell: Cell, shared: string[]): string {
 
 interface WorksheetRow {
   '@_r'?: string;
+  '@_hidden'?: string;
   c?: Cell | Cell[];
+}
+
+interface WorksheetColumn {
+  '@_min'?: string;
+  '@_max'?: string;
+  '@_hidden'?: string;
+}
+
+interface Worksheet {
+  cols?: { col?: WorksheetColumn | WorksheetColumn[] };
+  sheetData?: { row?: WorksheetRow | WorksheetRow[] };
 }
 
 interface SheetEntry {
@@ -106,6 +149,7 @@ export interface WorksheetIndex {
   rowCount: number;
   columnCount: number;
   rows: readonly { start: number; end: number; number: number }[];
+  columnPositions?: Int32Array;
 }
 
 export interface PreviewSheet {
@@ -121,29 +165,35 @@ export function declaredRowNumber(row?: string, firstAddress?: string): number |
   return Number.isSafeInteger(number) && number > 0 ? number : undefined;
 }
 
-function worksheetRows(xml: string): WorksheetRow[] {
-  const workbook = parser.parse(xml) as { worksheet?: { sheetData?: { row?: WorksheetRow | WorksheetRow[] } } };
-  return asArray(workbook.worksheet?.sheetData?.row);
+function parseWorksheet(xml: string): Worksheet | undefined {
+  return (parser.parse(xml) as { worksheet?: Worksheet }).worksheet;
 }
 
-function visitTextCells(cellNodes: Cell[], shared: string[], accept?: (column: number, text: string) => void): number {
+function visitTextCells(
+  cellNodes: Cell[],
+  shared: string[],
+  columnPositions?: Int32Array,
+  accept?: (column: number, text: string) => void,
+): number {
   let next = 0;
   let width = 1;
   for (const cell of cellNodes) {
     const col = cell['@_r'] ? columnIndex(cell['@_r']) : next;
-    if (col < 0 || col >= 16_384) continue;
+    if (col < 0 || col >= MAX_WORKSHEET_COLUMNS) continue;
     next = col + 1;
+    const position = columnPositions ? columnPositions[col]! : next;
+    if (position === 0) continue;
     const text = cellText(cell, shared);
     if (text === '') continue;
-    width = Math.max(width, next);
-    accept?.(col, text);
+    width = Math.max(width, position);
+    accept?.(position - 1, text);
   }
   return width;
 }
 
-function readCells(cellNodes: Cell[], shared: string[]): string[] {
+function readCells(cellNodes: Cell[], shared: string[], columnPositions?: Int32Array): string[] {
   const cells: string[] = [];
-  visitTextCells(cellNodes, shared, (col, text) => {
+  visitTextCells(cellNodes, shared, columnPositions, (col, text) => {
     while (cells.length < col) cells.push('');
     cells[col] = text;
   });
@@ -213,7 +263,7 @@ async function readSheets<T>(
 /** Reference extraction used by the workbook fidelity tests. */
 export async function xlsxToText(bytes: Uint8Array): Promise<string> {
   const sections = await readSheets(bytes, (name, xml, shared) => {
-    const lines = worksheetRows(xml).map((row) => {
+    const lines = asArray(parseWorksheet(xml)?.sheetData?.row).map((row) => {
       const cellNodes = asArray(row.c);
       const number = declaredRowNumber(row['@_r'], cellNodes.find((cell) => cell['@_r'])?.['@_r']);
       const tag = number === undefined ? '' : `${ROW_TAG_OPEN}${number}${ROW_TAG_CLOSE}`;
@@ -240,14 +290,20 @@ export async function readXlsxPreview(
     const index = indexWorksheet(xml);
     if (!index) {
       // Keep the tolerant worksheet parser for layouts the index cannot handle.
+      const worksheet = parseWorksheet(xml);
+      const columnPositions = visibleColumnPositions(asArray(worksheet?.cols?.col)
+        .filter((column) => isHidden(column['@_hidden']))
+        .map((column) => ({ min: column['@_min'], max: column['@_max'] })));
+      const hasVisibleColumns = columnPositions?.some(Boolean) !== false;
       let previous = 0;
       let columnCount = 0;
-      const rows = worksheetRows(xml).map((row) => {
+      const rows = asArray(worksheet?.sheetData?.row).flatMap((row) => {
         const cellNodes = asArray(row.c);
         const number = declaredRowNumber(row['@_r'], cellNodes.find((cell) => cell['@_r'])?.['@_r']) ?? previous + 1;
         previous = number;
-        columnCount = Math.max(columnCount, visitTextCells(cellNodes, shared));
-        return { number, cellNodes };
+        if (isHidden(row['@_hidden']) || !hasVisibleColumns) return [];
+        columnCount = Math.max(columnCount, visitTextCells(cellNodes, shared, columnPositions));
+        return [{ number, cellNodes }];
       });
       const visibleRows = budgetRows(rows.length, columnCount);
       return {
@@ -256,7 +312,7 @@ export async function readXlsxPreview(
         columnCount,
         visibleRows,
         readRows: (start, end) => rows.slice(start, Math.min(end, visibleRows))
-          .map(({ number, cellNodes }) => ({ number, cells: readCells(cellNodes, shared) })),
+          .map(({ number, cellNodes }) => ({ number, cells: readCells(cellNodes, shared, columnPositions) })),
       };
     }
     const visibleRows = budgetRows(index.rowCount, index.columnCount);
@@ -268,10 +324,10 @@ export async function readXlsxPreview(
       readRows(start, end) {
         const batch = index.rows.slice(start, Math.min(end, visibleRows));
         const rowXml = batch.map(({ start, end }) => xml.slice(start, end)).join('');
-        const rows = worksheetRows(`<worksheet><sheetData>${rowXml}</sheetData></worksheet>`);
+        const rows = asArray(parseWorksheet(`<worksheet><sheetData>${rowXml}</sheetData></worksheet>`)?.sheetData?.row);
         return rows.map((row, position) => ({
           number: batch[position]!.number,
-          cells: readCells(asArray(row.c), shared),
+          cells: readCells(asArray(row.c), shared, index.columnPositions),
         }));
       },
     };

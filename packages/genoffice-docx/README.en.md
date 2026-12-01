@@ -9,7 +9,9 @@ for collaborative editing — load, settle, comment, and tracked-change
 operations — inside a dedicated-origin sandboxed iframe with a semantic
 materializer worker. A compatible Host opens DOCX, PDF, PPTX and XLSX as read-only previews from the Workspace file tree. Choose **Collaborative editing** to start a DOCX editing session. PDF and PPTX support paging and zoom. PDFs with a text layer also support selection and search. Complex fonts, SmartArt, 3D and some embedded objects may render differently from PowerPoint. The file menu can open the original in the system default application.
 
-XLSX shows worksheet names, row numbers and cell text. The preview displays up to 20,000 cells per worksheet and up to 32 worksheets and 80,000 cells per workbook. It omits styles, merged ranges, row heights, column widths and number formats. Dates appear as stored serial values. Use the title bar to open the complete workbook in your default application.
+Click an XLSX file in the project tree to open its read-only text preview. The preview keeps worksheet order and original row numbers. Hidden and very hidden worksheets, hidden rows and hidden columns are omitted from the preview and its limits. Filtered results follow the row visibility saved in the file. The preview does not recalculate filter criteria.
+
+The preview shows up to 20,000 cells per worksheet and up to 32 worksheets and 80,000 cells per workbook, with any truncation shown before the affected content. It omits styles, merged ranges, row heights, column widths and number formats. Dates appear as stored serial values. Use the title bar to open the original workbook in your default application.
 
 Preview images are limited to 50 million pixels. PDF zoom reduces rendering resolution as needed to stay within the canvas budget. Some EMF, WMF, and TIFF images in PPTX may render as placeholders.
 
