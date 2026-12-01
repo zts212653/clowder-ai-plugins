@@ -41,6 +41,8 @@
     measuring: '读取文件大小',
     classifying: '归属分类',
     finalizing: '汇总结果',
+    publishing: '发布快照',
+    cancelling: '正在停止扫描',
   };
   var SOURCE_LABELS = {
     session: '会话',

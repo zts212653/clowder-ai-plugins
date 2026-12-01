@@ -94,7 +94,17 @@ const mock = `<script>
           reply={state:command.action==='restore'?'restored':'purged'};
         }
       }
-    } else if (mode === 'empty') reply = { state: 'idle' };
+    } else if (url.pathname === '/overview' &&
+        (mode === 'ready' || mode === 'cached' || mode === 'refreshing' || mode === 'partial')) {
+      var summary = Object.assign({}, data.report);
+      delete summary.files;
+      delete summary.worktrees;
+      var job = mode === 'refreshing' ? { state: 'running', startedAt: Date.now() }
+        : mode === 'partial' ? { state: 'error', error: 'scan-incomplete' }
+        : { state: 'ready' };
+      reply = Object.assign(summary, { detailsAvailable: mode !== 'cached', job: job });
+    } else if (method === 'POST' && body && (mode === 'refreshing' || mode === 'partial')) reply = readyBody(body);
+    else if (mode === 'empty') reply = { state: 'idle' };
     else if (mode === 'unavailable') reply = { state: 'error', error: 'host-capability-unavailable' };
     else if (mode === 'error') reply = { state: 'error', error: 'scan-failed' };
     else if (mode === 'scanning') reply = { state: 'running' };

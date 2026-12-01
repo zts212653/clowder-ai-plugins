@@ -8,6 +8,7 @@
 
   var els = {
     empty: document.getElementById('empty'),
+    registration: document.getElementById('registered-sources'),
     data: document.getElementById('data'),
     progress: document.getElementById('progress'),
     totals: document.getElementById('totals'),
@@ -15,6 +16,7 @@
     categories: document.getElementById('categories'),
     categoriesSection: document.getElementById('categories-section'),
     files: document.getElementById('files-table'),
+    fileSection: document.getElementById('files-section'),
     filesTitle: document.getElementById('files-title'),
     viewSwitch: document.getElementById('view-switch'),
     pager: document.getElementById('pager'),
@@ -40,8 +42,13 @@
     summary: null,
     active: null,
     page: null,
+    detailsAvailable: false,
+    sourceUnavailable: false,
+    needsLegacyPoll: false,
+    registration: [],
     view: 'files',
     worktreePath: '',
+    conversationPath: [],
     filters: { query: '', volume: '', threadId: '', category: '' },
     offset: 0,
     limit: 50,
@@ -85,6 +92,8 @@
       freeBytes: nullableNumber(volume.freeBytes),
       appLogicalBytes: num(volume.logicalBytes),
       appAllocatedBytes: volume.allocatedBytes === undefined ? null : volume.allocatedBytes,
+      knownAllocatedBytes: num(volume.knownAllocatedBytes),
+      unmeasuredFiles: num(volume.unmeasuredFiles),
       fileCount: num(volume.uniqueFiles === undefined ? volume.fileCount : volume.uniqueFiles),
     };
   }
@@ -95,6 +104,8 @@
       label: M.categoryLabel(category.category),
       logicalBytes: num(category.logicalBytes),
       allocatedBytes: category.allocatedBytes === undefined ? null : category.allocatedBytes,
+      knownAllocatedBytes: num(category.knownAllocatedBytes),
+      unmeasuredFiles: num(category.unmeasuredFiles),
       reclaimableBytes: category.reclaimableBytes === undefined ? null : category.reclaimableBytes,
       fileCount: num(category.uniqueFiles === undefined ? category.fileCount : category.uniqueFiles),
       retention: M.retentionFor(category.category),
@@ -118,9 +129,13 @@
     var logical = 0;
     var allocated = volumes.length > 0 ? 0 : null;
     var files = 0;
+    var knownAllocatedBytes = 0;
+    var unmeasuredFiles = 0;
     volumes.forEach(function (volume) {
       logical += volume.appLogicalBytes;
       files += volume.fileCount;
+      knownAllocatedBytes += volume.knownAllocatedBytes;
+      unmeasuredFiles += volume.unmeasuredFiles;
       if (volume.appAllocatedBytes === null) allocated = null;
       else if (allocated !== null) allocated += volume.appAllocatedBytes;
     });
@@ -147,6 +162,8 @@
       totals: {
         logicalBytes: logical,
         allocatedBytes: allocated,
+        knownAllocatedBytes: knownAllocatedBytes,
+        unmeasuredFiles: unmeasuredFiles,
         fileCount: files,
         volumeCount: volumes.length,
       },
@@ -245,6 +262,9 @@
   }
 
   function mapPage(report) {
+    if (state.view === 'conversations') {
+      return { rows: report.conversations || [], nextOffset: report.nextOffset ?? null, totalMatched: report.total || 0 };
+    }
     return state.view === 'worktrees' ? mapWorktreesPage(report) : mapFilesPage(report);
   }
 
@@ -284,6 +304,7 @@
       return '当前 Host 版本还不支持会话存储来源。更新 Host 后重试；插件不会自行猜测数据目录。';
     }
     if (body.error === 'sources-unavailable') return 'Host 未能读取会话存储来源。请稍后重试。';
+    if (body.error === 'scan-incomplete') return '部分来源读取失败，仍显示上次可用的扫描结果。';
     if (body.error === 'scan-failed') return '扫描没有完成。请重试；如果一直失败，检查 Host 日志。';
     return '扫描没有完成。请重试；如果一直失败，检查 Host 日志。';
   }
@@ -321,7 +342,7 @@
       state.phase === 'error' ||
       state.phase === 'unavailable';
 
-    els.scanBtn.hidden = state.phase === 'unavailable';
+    els.scanBtn.hidden = state.phase === 'unavailable' || state.sourceUnavailable;
     els.scanBtn.textContent = running ? '正在扫描…' : '开始扫描';
     els.scanBtn.disabled = running || state.busy || state.phase === 'loading';
     els.meta.textContent = metaText(running);
@@ -334,7 +355,8 @@
     R.clear(els.progress);
     if (running) {
       var scan = state.active || syntheticProgress();
-      els.progress.appendChild(R.renderProgress(scan, { estimate: scanEstimate(scan) }));
+      var cancel = ['publishing', 'cancelling'].includes(scan.progress.phase) ? null : cancelScan;
+      els.progress.appendChild(R.renderProgress(scan, { estimate: scanEstimate(scan), onCancel: cancel }));
     }
 
     R.clear(els.empty);
@@ -351,6 +373,13 @@
     }
 
     els.data.hidden = !dataVisible;
+    els.registration.hidden = dataVisible || state.registration.length === 0;
+    if (!els.registration.hidden && !els.registration.firstChild) {
+      var roots = state.registration.map(function (root) {
+        return { path: root.path, role: rootRole(root.category), category: root.category, pending: true };
+      });
+      els.registration.appendChild(R.renderScope({ roots: roots }));
+    }
     if (!dataVisible) els.resultCount.textContent = '';
   }
 
@@ -413,18 +442,21 @@
     els.files.setAttribute('aria-busy', loading ? 'true' : 'false');
     els.files.classList.toggle('is-loading', loading);
 
-    // Polling a running scan must not repaint the last file table every second.
-    if (state.phase === 'running' && page && !loading) {
-      renderViewSwitch();
-      syncFilterValues();
-      return;
-    }
+    els.fileSection.hidden = !state.detailsAvailable;
+    if (!state.detailsAvailable) return;
 
     if (!loading || !page) {
       R.clear(els.files);
       R.clear(els.pager);
       if (loading) {
         els.files.appendChild(R.el('div', { class: 'table-loading', text: '正在读取清单…' }));
+      } else if (state.view === 'conversations') {
+        els.files.appendChild(R.el('div', { class: 'fold-body' }, (page?.rows || []).map(function (row) {
+          var label = row.label + ' · ' + R.allocatedText(row.knownAllocatedBytes, row);
+          return row.hasChildren ? R.el('button', { class: 'btn ghost', type: 'button', text: label,
+            onClick: function () { state.conversationPath.push(row); void loadFiles(true); } })
+            : R.el('p', { class: 'fold-row', text: label });
+        })));
       } else if (state.view === 'worktrees') {
         els.files.appendChild(
           R.renderWorktrees(page, {
@@ -455,7 +487,9 @@
 
     renderViewSwitch();
     if (els.filesTitle) {
-      els.filesTitle.textContent = state.view === 'worktrees'
+      els.filesTitle.textContent = state.view === 'conversations'
+        ? ['项目', '会话', '成员', '运行段'][state.conversationPath.length]
+        : state.view === 'worktrees'
         ? '工作树'
         : state.worktreePath
           ? '工作树 · ' + M.worktreeName(state.worktreePath)
@@ -468,6 +502,22 @@
 
   function renderViewSwitch() {
     R.clear(els.viewSwitch);
+    if (state.filters.category === 'transcript') {
+      els.viewSwitch.hidden = false;
+      var grouped = state.view === 'conversations';
+      var parent = state.conversationPath.at(-1);
+      if (grouped && parent) {
+        els.viewSwitch.appendChild(R.el('button', { class: 'btn ghost', type: 'button', text: '返回 · ' + parent.label,
+          onClick: function () { state.conversationPath.pop(); void loadFiles(true); } }));
+      }
+      els.viewSwitch.appendChild(R.el('button', { class: 'btn ghost', type: 'button', text: grouped ? '按文件查看' : '按会话汇总',
+        onClick: function () {
+          state.view = grouped ? 'files' : 'conversations';
+          state.conversationPath = [];
+          void loadFiles(true);
+        } }));
+      return;
+    }
     var visible = state.filters.category === 'worktree' || state.view === 'worktrees' || !!state.worktreePath;
     els.viewSwitch.hidden = !visible;
     if (!visible) return;
@@ -507,6 +557,7 @@
     if (running) parts.push('上次结果');
     if (state.summary.generatedAt !== null) parts.push('扫描于 ' + F.dateText(state.summary.generatedAt));
     if (state.summary.state === 'partial') parts.push('部分完成');
+    if (!state.detailsAvailable) parts.push('重新扫描可更新文件明细');
     return parts.join(' · ');
   }
 
@@ -517,6 +568,7 @@
     if (!state.page) return '';
     if (state.page.unavailable) return '工作树汇总不可用 · 请重新扫描或更新 Host';
     var prefix = M.filterActive(state.filters) ? '筛选后 ' : '';
+    if (state.view === 'conversations') return F.countText(state.page.totalMatched) + ' 项';
     if (state.view === 'worktrees') {
       return prefix + F.countText(state.page.totalMatched) + ' 个工作树 · 文件数为各目录内路径数';
     }
@@ -619,11 +671,17 @@
     if (state.filters.threadId) query.threadId = state.filters.threadId;
     if (state.filters.category) query.category = state.filters.category;
     if (state.view === 'files' && state.worktreePath) query.worktreePath = state.worktreePath;
+    if (state.view === 'conversations') {
+      delete query.threadId;
+      state.conversationPath.forEach(function (row, index) {
+        query[['projectId', 'threadId', 'catId'][index]] = row.id;
+      });
+    }
     return query;
   }
 
   function fetchState() {
-    return request('GET', 'scan');
+    return request('GET', 'overview');
   }
 
   function fetchPage(offset) {
@@ -638,8 +696,7 @@
       state.lastScanMs = body.previousDurationMs ?? state.lastScanMs;
       state.active = syntheticProgress(body);
       state.busy = false;
-      state.filesLoading = false;
-      render();
+      renderChrome();
       schedulePoll(800);
       return;
     }
@@ -648,6 +705,7 @@
       state.active = null;
       state.scanStartedAt = 0;
       state.summary = null;
+      state.detailsAvailable = false;
       state.page = null;
       state.report = null;
       state.offset = 0;
@@ -660,7 +718,6 @@
       state.active = null;
       state.scanStartedAt = 0;
       state.busy = false;
-      state.filesLoading = false;
       state.error = errorText(body);
       state.phase = state.summary
         ? 'ready'
@@ -669,7 +726,9 @@
           : 'error';
       render();
       if (state.summary) {
-        setNotice('danger', state.error, { label: '重试', onClick: function () { void boot(); } });
+        setNotice('danger', state.error, state.sourceUnavailable ? null : {
+          label: '重试', onClick: function () { void startScan(); },
+        });
       }
       return;
     }
@@ -680,8 +739,6 @@
       }
       state.report = body;
       state.summary = mapSummary(body);
-      state.page = mapPage(body);
-      state.offset = 0;
       state.active = null;
       state.scanStartedAt = 0;
       state.phase = 'ready';
@@ -696,11 +753,29 @@
   }
 
   async function applyScanPage(body) {
-    if (body.state === 'ready' && (state.view === 'worktrees' || state.worktreePath || M.filterActive(state.filters))) {
-      var page = await fetchPage(0);
-      body = page.state === 'ready' ? Object.assign({}, body, page) : page;
+    var job = body.job || body;
+    if (body.registration) state.registration = body.registration;
+    state.needsLegacyPoll = body.needsLegacyPoll === true;
+    state.sourceUnavailable = job.error === 'host-capability-unavailable';
+    if (body.state !== 'ready') {
+      applyBody(job);
+      return;
     }
-    applyBody(body);
+    var replace = !state.summary || body.scannedAt !== state.summary.scanId ||
+      state.detailsAvailable !== body.detailsAvailable;
+    if (replace) {
+      state.detailsAvailable = body.detailsAvailable;
+      applyBody(body);
+    }
+    if (job.state === 'running' || job.state === 'error') applyBody(job);
+    if (job.state === 'ready' && !replace && state.phase === 'running') applyBody(body);
+    if (job.state === 'idle' && !replace && state.phase === 'running') {
+      state.phase = 'ready';
+      state.active = null;
+      state.scanStartedAt = 0;
+      renderChrome();
+    }
+    if (replace && state.detailsAvailable) await loadFiles(false);
   }
 
   async function boot() {
@@ -738,6 +813,18 @@
     }
   }
 
+  async function cancelScan() {
+    clearTimeout(state.pollTimer);
+    try {
+      var result = await request('POST', 'scan', { action: 'cancel' });
+      await boot();
+      if (result.state === 'idle') setNotice('ok', '已停止扫描。');
+    } catch (error) {
+      setNotice('danger', error instanceof Error ? error.message : String(error));
+      schedulePoll(1000);
+    }
+  }
+
   function schedulePoll(delay) {
     clearTimeout(state.pollTimer);
     state.pollTimer = setTimeout(poll, delay);
@@ -746,15 +833,8 @@
   async function poll() {
     if (state.phase !== 'running') return;
     try {
-      var body = await fetchState();
-      if (body.state === 'running') {
-        state.lastScanMs = body.previousDurationMs ?? state.lastScanMs;
-        state.active = syntheticProgress(body);
-        render();
-        schedulePoll(1000);
-        return;
-      }
-      await applyScanPage(body);
+      if (state.needsLegacyPoll) await request('GET', 'scan');
+      await applyScanPage(await fetchState());
     } catch (error) {
       setNotice('warn', '扫描状态暂时读不到：' + (error instanceof Error ? error.message : String(error)));
       schedulePoll(3000);
@@ -762,7 +842,7 @@
   }
 
   async function loadFiles(reset) {
-    if (!state.summary) return;
+    if (!state.detailsAvailable) return;
     if (reset) state.offset = 0;
     var seq = ++state.requestSeq;
     state.filesLoading = true;
@@ -796,6 +876,7 @@
   function chooseCategory(id) {
     state.filters.category = id;
     state.view = id === 'worktree' ? 'worktrees' : 'files';
+    state.conversationPath = [];
     state.worktreePath = '';
     state.offset = 0;
     if (state.summary) {

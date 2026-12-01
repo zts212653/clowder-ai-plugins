@@ -91,3 +91,50 @@ test('the published overview and detail survive a refresh failure, and its summa
     otherInstance.stop();
   }
 });
+
+test('source discovery advances without requests and cancellation preserves the published generation', async (t) => {
+  let ready = true;
+  let polls = 0;
+  let cancelled = 0;
+  const active = plugin.create().start({
+    pluginInstanceId: 'fixture',
+    conversationStorage: {
+      startRead: async () => assert.fail('legacy read'),
+      beginJob: async () => 'opaque-job',
+      async getJob(id) {
+        assert.equal(id, 'opaque-job');
+        polls++;
+        return ready ? { state: 'ready', sources: empty } : { state: 'running' };
+      },
+      async cancelRead() { cancelled++; },
+    },
+  });
+  t.after(active.stop);
+  const request = async (method: 'GET' | 'POST', body?: object) => JSON.parse((await active.actions['storage-governance.scan'](
+    { request: { method, path: method === 'GET' ? 'overview' : 'scan', body } },
+    undefined,
+    {
+      kind: 'owner-http-request',
+      pluginInstanceId: 'fixture',
+      userId: 'owner',
+      operation: method === 'GET' ? 'read' : 'write',
+      assertCurrent: async () => {},
+    },
+  )).body);
+  await request('POST');
+  await delay(40);
+  assert.equal(polls, 1);
+  const published = await request('GET');
+  assert.equal(published.detailsAvailable, true);
+  ready = false;
+  await request('POST');
+  const refreshing = await request('GET');
+  assert.equal(refreshing.job.state, 'running');
+  assert.equal(refreshing.scannedAt, published.scannedAt);
+  assert.equal(refreshing.needsLegacyPoll, false);
+  assert.equal((await request('POST', { action: 'cancel' })).state, 'idle');
+  assert.equal(cancelled, 1);
+  const stopped = await request('GET');
+  assert.equal(stopped.job.state, 'idle');
+  assert.equal(stopped.scannedAt, published.scannedAt);
+});

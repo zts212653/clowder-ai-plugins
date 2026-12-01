@@ -109,8 +109,9 @@ try {
   await send('Page.navigate', { url: previewUrl });
   await waitFor("document.querySelector('#totals .stat-value') !== null", 'initial screen');
   const initialRequests = await evaluate("window.__sgRequests || []");
-  assert.ok(initialRequests.some((request) => request.method === 'GET' && request.path === 'scan'));
-  assert.equal(initialRequests.filter((request) => request.method === 'POST').length, 0, 'opening must use the GET scan first page');
+  assert.ok(initialRequests.some((request) => request.method === 'GET' && request.path === 'overview'));
+  assert.ok(initialRequests.every((request) => request.method !== 'POST' || request.body?.query),
+    'opening must never start a scan implicitly');
 
   await evaluate("document.querySelector('#retention summary').click()");
   await waitFor("document.querySelectorAll('.retention-row').length===2",'account quarantine');

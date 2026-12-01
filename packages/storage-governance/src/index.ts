@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { setTimeout as wait } from 'node:timers/promises';
 import { indexStorage, overviewOf, pageStorage } from './pages.js';
 import { scanStorage, type Sources, type StorageProgress } from './scan.js';
 
@@ -28,6 +29,10 @@ interface Host {
     startRead(): Promise<Sources>;
     beginRead?(): Promise<void>;
     getRead?(): Promise<ReadState>;
+    cancelRead?(): Promise<void>;
+    beginJob?(): Promise<string>;
+    getJob?(id: string): Promise<ReadState>;
+    registration?(): Promise<Sources['roots']>;
   };
 }
 
@@ -35,7 +40,7 @@ type RunningScan = {
   state: 'running';
   startedAt: number;
   previousDurationMs?: number;
-  progress: Omit<StorageProgress, 'phase'> & { phase: StorageProgress['phase'] | 'preparing' };
+  progress: Omit<StorageProgress, 'phase'> & { phase: StorageProgress['phase'] | 'preparing' | 'publishing' | 'cancelling' };
 };
 type State =
   | RunningScan
@@ -60,8 +65,8 @@ export default {
   create() {
     return {
       start(host: Host) {
-        const controller = new AbortController();
         const scans = new Map<string, State>();
+        const scanSignals = new Map<string, AbortController>();
         const published = new Map<string, Index>();
         const previousDurations = new Map<string, number>();
         const durationKey = (userId: string) => 'last-scan-duration:' + userId;
@@ -72,54 +77,80 @@ export default {
           const stored = await host.storage?.get(durationKey(userId));
           await host.storage?.compareAndSet(durationKey(userId), stored?.revision ?? null, duration);
         }
-        const readStages = new Map<string, 'sources' | 'scan'>();
+        const readStages = new Map<string, 'sources' | 'background' | 'scan'>();
         const polling = new Set<string>();
         const sources = host.conversationStorage;
         const finishScan = (userId: string, input: Sources) => {
           const running = scans.get(userId);
-          if (running?.state !== 'running') return;
-          void scanStorage(input, controller.signal, (progress) => {
+          const signal = scanSignals.get(userId)?.signal;
+          if (running?.state !== 'running' || !signal || signal.aborted) return;
+          void scanStorage(input, signal, (progress) => {
             running.progress = progress;
           }).then(indexStorage).then(
             async (index) => {
-              if (!controller.signal.aborted) {
+              if (!signal.aborted) {
                 const key = snapshotKey(userId);
                 const saved = await host.storage?.get(key).catch(() => undefined);
                 const previous = published.has(userId) || isRecord(saved?.value);
-                if (controller.signal.aborted) return;
-                if (previous && index.summary.omissions.some(({ reason }) => reason === 'unreadable')) {
+                if (signal.aborted) return;
+                if (previous && index.summary.coverageFailures > 0) {
                   readStages.delete(userId);
+                  scanSignals.delete(userId);
                   scans.set(userId, { state: 'error', error: 'scan-incomplete' });
                   return;
                 }
+                running.progress.phase = 'publishing';
                 await host.storage?.compareAndSet(key, saved?.revision ?? null, overviewOf(index)).catch(() => undefined);
                 await saveDuration(userId, Math.max(1, Date.now() - running.startedAt)).catch(() => undefined);
-                if (controller.signal.aborted) return;
+                if (signal.aborted) return;
                 readStages.delete(userId);
+                scanSignals.delete(userId);
                 published.set(userId, index);
                 scans.set(userId, { state: 'ready' });
               }
             },
             () => {
-              if (!controller.signal.aborted) {
+              if (!signal.aborted) {
                 readStages.delete(userId);
+                scanSignals.delete(userId);
                 scans.set(userId, { state: 'error', error: 'scan-failed' });
               }
             },
           );
         };
+        async function finishBackgroundRead(userId: string, getRead: () => Promise<ReadState>, signal: AbortSignal) {
+          try {
+            while (!signal.aborted) {
+              const next = await getRead();
+              if (signal.aborted) return;
+              if (next.state === 'ready') {
+                readStages.set(userId, 'scan');
+                finishScan(userId, next.sources);
+                return;
+              }
+              if (next.state !== 'running') break;
+              await wait(300, undefined, { signal, ref: false });
+            }
+          } catch {
+            if (signal.aborted) return;
+          }
+          if (signal.aborted) return;
+          scanSignals.delete(userId);
+          readStages.delete(userId);
+          scans.set(userId, { state: 'error', error: 'sources-unavailable' });
+        }
         async function action(input: unknown, _native?: unknown, owner?: OwnerContext) {
           if (owner?.kind !== 'owner-http-request' || owner.pluginInstanceId !== host.pluginInstanceId)
             return json(403, { error: 'owner-required' });
           if (!isRecord(input) || !isRecord(input.request)) return json(400, { error: 'invalid-request' });
-          const { method, query } = input.request;
+          const { method, query, path } = input.request;
           if (method !== 'GET' && method !== 'POST') return json(405, { error: 'invalid-method' });
           if (owner.operation !== (method === 'GET' ? 'read' : 'write')) return json(403, { error: 'owner-required' });
           await owner.assertCurrent();
           let state = scans.get(owner.userId);
           const index = published.get(owner.userId);
           const statusOnly = method === 'GET' && isRecord(query) && query.view === 'status';
-          const overviewOnly = method === 'GET' && isRecord(query) && query.view === 'overview';
+          const overviewOnly = method === 'GET' && (path === 'overview' || (isRecord(query) && query.view === 'overview'));
           if (!sources && !overviewOnly)
             return json(200, statusOnly ? { activity: null } : { state: 'error', error: 'host-capability-unavailable' });
           const body = isRecord(input.request.body) ? input.request.body : {};
@@ -129,60 +160,85 @@ export default {
           }
 
           if (method === 'POST' && sources) {
+            if (body.action === 'cancel') {
+              if (state?.state !== 'running') return json(200, { state: 'idle' });
+              if (state.progress.phase === 'publishing' || state.progress.phase === 'cancelling') return json(200, state);
+              const preparing = readStages.get(owner.userId) !== 'scan';
+              state.progress.phase = 'cancelling';
+              scanSignals.get(owner.userId)?.abort();
+              if (preparing) await sources.cancelRead?.().catch(() => undefined);
+              scanSignals.delete(owner.userId);
+              scans.delete(owner.userId);
+              readStages.delete(owner.userId);
+              return json(200, { state: 'idle' });
+            }
             if (state?.state === 'running') return json(200, state);
             const running: RunningScan = {
               state: 'running', startedAt: Date.now(), previousDurationMs: previousDurations.get(owner.userId),
               progress: { phase: 'preparing', rootsDone: 0, rootsTotal: 0, filesSeen: 0 },
             };
             scans.set(owner.userId, running);
+            const jobController = new AbortController();
+            scanSignals.set(owner.userId, jobController);
             if (running.previousDurationMs === undefined && host.storage) {
               const stored = await host.storage.get(durationKey(owner.userId)).catch(() => undefined);
               const value = stored?.value;
               if (typeof value === 'number' && Number.isFinite(value) && value > 0)
                 running.previousDurationMs = value;
-              if (controller.signal.aborted) return json(200, { state: 'idle' });
+              if (jobController.signal.aborted) return json(200, { state: 'idle' });
             }
-            if (sources.beginRead && sources.getRead) {
-              readStages.set(owner.userId, 'sources');
+            const background = sources.beginJob && sources.getJob ? sources.getJob : undefined;
+            if (background || (sources.beginRead && sources.getRead)) {
+              readStages.set(owner.userId, background ? 'background' : 'sources');
               try {
-                // Worker RPC: only invoke the no-arg starter here. Source state is
-                // plain data and is polled through getRead on authenticated GETs.
-                await sources.beginRead();
+                if (background && sources.beginJob) {
+                  const id = await sources.beginJob();
+                  void finishBackgroundRead(owner.userId, () => background(id), jobController.signal);
+                } else {
+                  await sources.beginRead?.();
+                }
               } catch {
-                if (!controller.signal.aborted) {
+                if (!jobController.signal.aborted) {
                   readStages.delete(owner.userId);
+                  scanSignals.delete(owner.userId);
                   scans.set(owner.userId, { state: 'error', error: 'sources-unavailable' });
                 }
               }
-              if (controller.signal.aborted) return json(200, { state: 'idle' });
+              if (jobController.signal.aborted) return json(200, { state: 'idle' });
               const failed = scans.get(owner.userId);
               return json(200, failed?.state === 'error' ? failed : running);
             }
             try {
-              finishScan(owner.userId, await sources.startRead());
+              const input = await sources.startRead();
+              if (!jobController.signal.aborted) finishScan(owner.userId, input);
             } catch {
-              scans.set(owner.userId, { state: 'error', error: 'sources-unavailable' });
+              if (!jobController.signal.aborted) {
+                scanSignals.delete(owner.userId);
+                scans.set(owner.userId, { state: 'error', error: 'sources-unavailable' });
+              }
             }
             return json(200, scans.get(owner.userId) ?? { state: 'idle' });
           }
 
-          if (sources && state?.state === 'running' && readStages.get(owner.userId) === 'sources' && !polling.has(owner.userId)) {
+          if (sources && !overviewOnly && state?.state === 'running' && readStages.get(owner.userId) === 'sources' && !polling.has(owner.userId)) {
             polling.add(owner.userId);
             const next = await Promise.resolve()
               .then(() => sources.getRead!())
               .catch(() => ({ state: 'error' as const }));
             polling.delete(owner.userId);
-            if (controller.signal.aborted) {
-              state = undefined;
+            if (scans.get(owner.userId) !== state) {
+              state = scans.get(owner.userId);
             } else if (next.state === 'ready') {
               readStages.set(owner.userId, 'scan');
               finishScan(owner.userId, next.sources);
             } else if (next.state === 'idle') {
               readStages.delete(owner.userId);
+              scanSignals.delete(owner.userId);
               scans.delete(owner.userId);
               state = undefined;
             } else if (next.state === 'error') {
               readStages.delete(owner.userId);
+              scanSignals.delete(owner.userId);
               state = { state: 'error', error: 'sources-unavailable' };
               scans.set(owner.userId, state);
             }
@@ -191,13 +247,16 @@ export default {
           if (overviewOnly) {
             const current = published.get(owner.userId);
             const saved = current ? undefined : await host.storage?.get(snapshotKey(owner.userId)).catch(() => undefined);
+            const registration = current || saved ? undefined : await sources?.registration?.().catch(() => undefined);
             await owner.assertCurrent();
             const summary = current ? overviewOf(current) : saved?.value;
-            const job = sources ? scans.get(owner.userId) ?? { state: 'idle' }
+            const currentJob = scans.get(owner.userId);
+            const job = sources ? currentJob ?? { state: 'idle' }
               : { state: 'error', error: 'host-capability-unavailable' };
+            const needsLegacyPoll = readStages.get(owner.userId) === 'sources';
             return json(200, isRecord(summary) && typeof summary.scannedAt === 'string'
-              ? { ...summary, state: 'ready', detailsAvailable: Boolean(current && sources), job }
-              : { state: job.state, job });
+              ? { ...summary, state: 'ready', detailsAvailable: Boolean(current && sources), job, needsLegacyPoll }
+              : { state: job.state, job, needsLegacyPoll, registration });
           }
 
           if (statusOnly) {
@@ -237,7 +296,8 @@ export default {
             'storage-governance.panel': panel,
           },
           stop() {
-            controller.abort();
+            for (const job of scanSignals.values()) job.abort();
+            scanSignals.clear();
             scans.clear();
             published.clear();
             readStages.clear();

@@ -3,6 +3,15 @@ import { summarize, type StorageFile, type StorageResult } from './scan.js';
 
 const unassigned = '__unknown__';
 const worktreeKey = (path: string) => (process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path));
+type ConversationRow = {
+  id: string;
+  label: string;
+  logicalBytes: number;
+  knownAllocatedBytes: number;
+  unmeasuredFiles: number;
+  fileCount: number;
+  children: Map<string, ConversationRow>;
+};
 
 function append<K, V>(index: Map<K, V[]>, key: K, row: V) {
   const rows = index.get(key);
@@ -16,12 +25,39 @@ export function indexStorage(result: StorageResult) {
   const byVolume = new Map<string, StorageFile[]>();
   const byThread = new Map<string, StorageFile[]>();
   const byWorktree = new Map<string, StorageFile[]>();
+  const bySource = new Map<string, StorageFile[]>();
+  const conversations = new Map<string, ConversationRow>();
+  const threads = new Map(summary.threads.map((thread) => [thread.id, thread]));
   for (const row of files) {
     append(byCategory, row.category, row);
     append(byVolume, row.volume, row);
     if (row.threadIds.length === 0) append(byThread, unassigned, row);
     else for (const id of row.threadIds) append(byThread, id, row);
     if (row.worktreePath) append(byWorktree, row.worktreePath, row);
+    if (row.sourcePath) append(bySource, worktreeKey(row.sourcePath), row);
+    if (row.category !== 'transcript' || row.duplicateOf) continue;
+    const threadId = row.session?.threadId ?? (row.threadIds.length === 1 ? row.threadIds[0] : undefined) ?? unassigned;
+    const thread = threads.get(threadId);
+    const project = thread?.projectPath && isAbsolute(thread.projectPath) ? thread.projectPath : undefined;
+    const chain: [string, string][] = [
+      [project ? worktreeKey(project) : unassigned, project ?? '项目待确认'],
+      [threadId, thread?.title ?? (threadId === unassigned ? '会话待确认' : threadId)],
+      [row.session?.catId ?? unassigned, row.session?.catId ?? '成员待确认'],
+      [row.session?.sessionId ?? unassigned, row.session?.sessionId ?? '运行段待确认'],
+    ];
+    let siblings = conversations;
+    for (const [id, label] of chain) {
+      const group = siblings.get(id) ?? {
+        id, label, logicalBytes: 0, knownAllocatedBytes: 0, unmeasuredFiles: 0, fileCount: 0,
+        children: new Map<string, ConversationRow>(),
+      };
+      group.logicalBytes += row.logicalBytes;
+      group.knownAllocatedBytes += row.allocatedBytes ?? 0;
+      group.unmeasuredFiles += row.allocatedBytes === null ? 1 : 0;
+      group.fileCount += 1;
+      siblings.set(id, group);
+      siblings = group.children;
+    }
   }
 
   const worktrees = [...byWorktree].flatMap(([path, rows]) => {
@@ -39,8 +75,14 @@ export function indexStorage(result: StorageResult) {
   );
 
   return {
-    summary: { ...summary, omissions: omissions.slice(0, 100), omissionCount: omissions.length, worktreeCount: worktrees.length },
-    files, worktrees, byVolume, byCategory, byThread, byWorktree,
+    summary: {
+      ...summary,
+      omissions: omissions.slice(0, 100),
+      omissionCount: omissions.length,
+      coverageFailures: omissions.filter(({ reason }) => reason === 'unreadable' || reason === 'work-attribution-unavailable').length,
+      worktreeCount: worktrees.length,
+    },
+    files, worktrees, byVolume, byCategory, byThread, byWorktree, bySource, conversations,
     worktreesByPath: new Map(worktrees.map((row) => [worktreeKey(row.path), row])),
   };
 }
@@ -70,6 +112,23 @@ export function pageStorage(index: ReturnType<typeof indexStorage>, raw: Record<
   const volume = str('volume').toUpperCase();
   const threadId = str('threadId');
   const term = str('query').toLowerCase();
+  const sourcePath = str('sourcePath');
+  if (str('view') === 'conversations') {
+    const project = str('projectId');
+    const thread = str('threadId');
+    const member = str('catId');
+    if ((thread && !project) || (member && !thread)) return null;
+    let rows: Map<string, ConversationRow> | undefined = index.conversations;
+    for (const id of [project, thread, member].filter(Boolean)) rows = rows?.get(id)?.children;
+    const matches = [...(rows?.values() ?? [])].filter((row) => !term || row.label.toLowerCase().includes(term));
+    return {
+      state: 'ready', view: 'conversations', scannedAt: index.summary.scannedAt, total: matches.length,
+      conversations: matches.slice(offset, offset + limit).map(({ children, ...row }) => ({
+        ...row, hasChildren: children.size > 0,
+      })),
+      ...(offset + limit < matches.length ? { nextOffset: offset + limit } : {}),
+    };
+  }
   const view = str('view') === 'worktrees' ? 'worktrees' : 'files';
   const root = str('worktreePath');
   const worktree = isAbsolute(root) ? index.worktreesByPath.get(worktreeKey(root)) : undefined;
@@ -95,6 +154,7 @@ export function pageStorage(index: ReturnType<typeof indexStorage>, raw: Record<
     category ? index.byCategory.get(category) ?? [] : null,
     threadId ? index.byThread.get(threadId) ?? [] : null,
     root ? (worktree ? index.byWorktree.get(worktree.path) ?? [] : []) : null,
+    sourcePath ? index.bySource.get(worktreeKey(sourcePath)) ?? [] : null,
   ].filter((rows): rows is StorageFile[] => rows !== null);
   const source = candidates.reduce((shortest, rows) => rows.length < shortest.length ? rows : shortest, index.files);
   let total = source.length;
@@ -107,6 +167,7 @@ export function pageStorage(index: ReturnType<typeof indexStorage>, raw: Record<
           (category && row.category !== category) ||
           (threadId && (threadId === unassigned ? row.threadIds.length > 0 : !row.threadIds.includes(threadId))) ||
           (root && row.worktreePath !== worktree?.path) ||
+          (sourcePath && (!row.sourcePath || worktreeKey(row.sourcePath) !== worktreeKey(sourcePath))) ||
           (term && !row.path.toLowerCase().includes(term))) continue;
       if (total >= offset && files.length < limit) files.push(row);
       total += 1;

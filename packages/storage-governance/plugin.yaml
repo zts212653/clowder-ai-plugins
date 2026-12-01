@@ -1,5 +1,5 @@
 pluginId: official.storage-governance
-version: 0.1.0-alpha.10
+version: 0.1.0-alpha.11
 contractVersion: 0.4.0-candidate.0
 name: 存储空间治理
 description:
@@ -14,6 +14,7 @@ steps:
 contributions:
   - { type: webhook, id: storage-governance.page, path: panel, methods: [GET], action: { method: storage-governance.panel } }
   - { type: webhook, id: storage-governance.scan, path: scan, methods: [GET, POST], action: { method: storage-governance.scan } }
+  - { type: webhook, id: storage-governance.overview, path: overview, methods: [GET], action: { method: storage-governance.scan } }
   - { type: webhook, id: storage-governance.retention, path: retention, methods: [GET, POST], action: { method: storage-governance.retention } }
 features:
   - id: storage-governance
@@ -22,6 +23,7 @@ features:
     contributions:
       - { type: webhook, id: storage-governance.page }
       - { type: webhook, id: storage-governance.scan }
+      - { type: webhook, id: storage-governance.overview }
       - { type: webhook, id: storage-governance.retention }
 runtime:
   transport: builtin

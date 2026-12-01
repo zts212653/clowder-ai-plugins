@@ -75,10 +75,15 @@
     );
   }
 
+  function allocatedText(value, usage) {
+    if (!usage.unmeasuredFiles) return F.bytesText(value);
+    return '至少 ' + F.bytesText(usage.knownAllocatedBytes) + ' · ' + F.countText(usage.unmeasuredFiles) + ' 项未知';
+  }
+
   function renderTotals(summary) {
     var totals = summary.totals;
     return el('div', { class: 'totals' }, [
-      stat('磁盘占用', F.bytesText(totals.allocatedBytes), '这次扫描测得的落盘空间，已去重', true),
+      stat('磁盘占用', allocatedText(totals.allocatedBytes, totals), '这次扫描测得的落盘空间，已去重', true),
       stat('文件大小', F.bytesText(totals.logicalBytes), '文件显示大小的合计'),
       stat('文件', F.countText(totals.fileCount), F.countText(totals.volumeCount) + ' 个卷'),
     ]);
@@ -114,7 +119,7 @@
           el('span', { text: known ? '可用 ' + F.bytesText(volume.freeBytes) : '可用未知' }),
         ]),
         el('div', { class: 'volume-app' }, [
-          el('strong', { text: '本应用占用 ' + F.bytesText(volume.appAllocatedBytes) }),
+          el('strong', { text: '本应用占用 ' + allocatedText(volume.appAllocatedBytes, volume) }),
           el('span', {
             text:
               '文件大小 ' + F.bytesText(volume.appLogicalBytes) +
@@ -166,7 +171,7 @@
               el('span', { style: { width: (share === null ? 0 : share) + '%' } }),
             ),
           ]),
-          el('td', { class: 'num usage', text: F.bytesText(category.allocatedBytes) }),
+          el('td', { class: 'num usage', text: allocatedText(category.allocatedBytes, category) }),
           el('td', { class: 'num', text: F.bytesText(category.logicalBytes) }),
           el('td', { class: 'num', text: reclaim }),
           el('td', { class: 'num', text: F.countText(category.fileCount) }),
@@ -460,7 +465,7 @@
         ]),
         el('div', {
           class: 'fold-side',
-          text: root.included
+          text: root.pending ? '待测量' : root.included
             ? '已纳入' + (root.reason ? ' · ' + root.reason : '')
             : '未纳入' + (root.reason ? ' · ' + root.reason : ''),
         }),
@@ -635,6 +640,7 @@
     el: el,
     clear: clear,
     renderTotals: renderTotals,
+    allocatedText: allocatedText,
     renderVolumes: renderVolumes,
     renderCategories: renderCategories,
     renderWorktrees: renderWorktrees,

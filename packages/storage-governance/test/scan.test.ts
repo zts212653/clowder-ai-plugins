@@ -7,6 +7,58 @@ import plugin from '../src/index.js';
 import { indexStorage, pageStorage } from '../src/pages.js';
 import { scanStorage, type Sources } from '../src/scan.js';
 
+test('reconciles projects, same-titled conversations and runs without counting shared works twice', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'storage-reconciliation-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const runs = [
+    { threadId: 'parent', catId: 'one', sessionId: 'a', bytes: 3 },
+    { threadId: 'parent', catId: 'one', sessionId: 'b', bytes: 7 },
+    { threadId: 'parent', catId: 'two', sessionId: 'c', bytes: 11 },
+    { threadId: 'child', catId: 'one', sessionId: 'd', bytes: 13 },
+  ];
+  const roots = [];
+  for (const { bytes, ...session } of runs) {
+    const path = join(root, 'transcripts', session.threadId, session.catId, 'sessions', session.sessionId);
+    await mkdir(path, { recursive: true });
+    await writeFile(join(path, 'events.jsonl'), 'x'.repeat(bytes));
+    roots.push({ path, category: 'transcript', threadId: session.threadId, session });
+  }
+  const worktree = join(root, 'checkout');
+  const managed = join(root, 'owned-works');
+  await Promise.all([mkdir(worktree), mkdir(managed)]);
+  const work = join(managed, 'proof.pdf');
+  const alias = join(worktree, 'linked-proof.pdf');
+  await writeFile(work, 'owned work');
+  await link(work, alias);
+  const scan = await scanStorage({
+    threads: ['parent', 'child'].map((id) => ({ id, title: 'Same title', projectPath: root })),
+    roots: [...roots, { path: worktree, category: 'worktree', threadId: 'child' }],
+    files: [
+      { path: work, category: 'work', threadId: 'parent' },
+      { path: work, category: 'work', threadId: 'child' },
+    ],
+    nativeSessions: [],
+    omissions: [],
+  }, new AbortController().signal);
+  const index = indexStorage(scan);
+  const list = (filters: Record<string, string> = {}) => {
+    const result = pageStorage(index, { view: 'conversations', ...filters });
+    assert.ok(result && 'conversations' in result);
+    return result.conversations;
+  };
+  const [project] = list();
+  assert.equal(project.logicalBytes, 34);
+  const threads = list({ projectId: project.id });
+  assert.deepEqual(new Map(threads.map((row) => [row.id, row.logicalBytes])), new Map([['parent', 21], ['child', 13]]));
+  const members = list({ projectId: project.id, threadId: 'parent' });
+  assert.deepEqual(new Map(members.map((row) => [row.id, row.logicalBytes])), new Map([['one', 10], ['two', 11]]));
+  assert.equal(list({ projectId: project.id, threadId: 'parent', catId: 'one' }).length, 2);
+  assert.equal(scan.categories.find((row) => row.category === 'work')?.logicalBytes, 10);
+  assert.equal(scan.categories.find((row) => row.category === 'worktree')?.logicalBytes, 0);
+  assert.equal(scan.files.find(({ path }) => path === alias)?.duplicateOf, work);
+  assert.deepEqual(scan.files.find(({ path }) => path === work)?.threadIds, ['child', 'parent']);
+});
+
 test('counts a shared file once while preserving paths, session references, and skipped junctions', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'storage-governance-'));
   t.after(() => rm(root, { recursive: true, force: true }));
