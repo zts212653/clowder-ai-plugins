@@ -42,6 +42,13 @@ SDK 提交 `bc2d700` 定义）。本包是零依赖的 builtin 模块，直接�
   成本却没打标记）。这类数字单独汇总、明细显示为 `$x?`，既不冒充精确也不并入估算。
 - Token 汇总只用 Host 报告的值，缺省计为未知而不是 0。
 
+## 发布状态
+
+本包当前标记为 `private`：`main` 的 publication-readiness 门禁要求新增公开包在合并前
+已有 registry 首次发布与 Trusted Publisher 记录，而本轮 Phase 2 不做 npm 发布。
+包仍可作为 Host builtin 从仓库目录安装；首次发布（bootstrap + 信任记录）由后续
+发布步骤单独完成，届时移除 `private` 并在 `catalog/publication-readiness.json` 登记。
+
 ## 接口
 
 `GET api?view=status|rows|threads|agents|summary|beside|csv&range=all|7d|30d`
