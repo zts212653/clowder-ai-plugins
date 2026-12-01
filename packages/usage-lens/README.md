@@ -66,6 +66,9 @@ GET 读取会先跑一次有界同步（最多 2 页）；完整追平由面板�
 用宿主 `openUrl` 打开；浏览器按 URL 的文件名保存。
 CSV 使用 UTF-8 BOM 与 CRLF；单次导出受 Host 的 1 MiB 响应体上限约束（约 4,000 行），
 超出上限或回填未完成时文件名带 `-partial`，表示文件只覆盖已同步/已导出的部分。
+下载 handler 以**最终构建的字节**为准：若预检链接的名字已过期（例如点击前用量增长），
+它会 302 到与最终内容一致的 `-partial`/普通文件名（同权限、同 handler），
+浏览器按最终 URL 命名，因此文件名始终对应实际导出的内容。
 Host 不允许插件设置 `content-disposition`，所以下载文件名由 URL 与响应
 `content-type: application/octet-stream` 决定；插件不设置自定义响应头。
 

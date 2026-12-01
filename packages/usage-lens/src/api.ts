@@ -326,6 +326,20 @@ function csvResponse(built: BuiltCsv): HttpResult {
   };
 }
 
+function csvFileName(stamp: string, partial: boolean): string {
+  return `usage-lens-${stamp}${partial ? '-partial' : ''}.csv`;
+}
+
+function csvQuery(query: Record<string, unknown>, redirected: boolean): string {
+  const params = new URLSearchParams({ view: 'csv', range: queryString(query, 'range') ?? 'all' });
+  for (const key of ['sinceMs', 'untilMs', 'threadId', 'catId', 'model'] as const) {
+    const value = queryString(query, key);
+    if (value !== undefined) params.set(key, value);
+  }
+  if (redirected) params.set('redirected', '1');
+  return params.toString();
+}
+
 function csvUrl(
   pluginId: string,
   origin: string,
@@ -342,13 +356,8 @@ function csvUrl(
   if (base.protocol !== 'http:' && base.protocol !== 'https:') return undefined;
   // The Host forwards `api/:file` to the same action; the browser names the
   // download from this segment because a plugin cannot set content-disposition.
-  const file = `usage-lens-${stamp}${partial ? '-partial' : ''}.csv`;
-  const params = new URLSearchParams({ view: 'csv', range: queryString(query, 'range') ?? 'all' });
-  for (const key of ['sinceMs', 'untilMs', 'threadId', 'catId', 'model'] as const) {
-    const value = queryString(query, key);
-    if (value !== undefined) params.set(key, value);
-  }
-  return `${base.origin}/api/plugins/${encodeURIComponent(pluginId)}/api/${file}?${params.toString()}`;
+  const file = csvFileName(stamp, partial);
+  return `${base.origin}/api/plugins/${encodeURIComponent(pluginId)}/api/${file}?${csvQuery(query, false)}`;
 }
 
 function unavailable(): HttpResult {
@@ -534,6 +543,8 @@ export async function handleApi(
   await owner.assertCurrent();
 
   const query = isRecord(request['query']) ? request['query'] : {};
+  const requestedPath = typeof request['path'] === 'string' ? request['path'] : '';
+  const requestedFile = requestedPath.split('/').pop() ?? '';
 
   if (method === 'POST') {
     const body = isRecord(request['body']) ? request['body'] : {};
@@ -671,6 +682,19 @@ export async function handleApi(
           return url === undefined
             ? json(400, { error: 'invalid-origin' })
             : json(200, { ok: true, act: 'openUrl', args: { url } });
+        }
+        // The bytes just built are the truth; a preflight name may have gone
+        // stale when usage grew before the click. Correct it once, then serve.
+        const partial = built.truncated || !complete;
+        const redirected = queryString(query, 'redirected') === '1';
+        if (
+          !redirected &&
+          requestedFile.endsWith('.csv') &&
+          /-partial\.csv$/u.test(requestedFile) !== partial
+        ) {
+          const location = `/api/plugins/${encodeURIComponent(deps.pluginId)}/api/`
+            + `${csvFileName(built.stamp, partial)}?${csvQuery(query, true)}`;
+          return { status: 302, headers: { location }, body: '' };
         }
         return csvResponse(built);
       }

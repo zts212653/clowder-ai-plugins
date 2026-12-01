@@ -77,9 +77,13 @@ The panel Export action builds the current plugin download URL from `host.origin
 (keeping the thread filter) and opens it through `openUrl`; the browser names the file
 from the URL path. CSV uses a UTF-8 BOM and CRLF; one export is bounded by the Host's
 1 MiB response limit (about 4,000 rows), and the filename carries `-partial` when the cap
-or an incomplete backfill means the file covers only part of the range. The Host does not
-allow plugins to set `content-disposition`, so the download name comes from the URL and
-`content-type: application/octet-stream`; the plugin sets no custom response headers.
+or an incomplete backfill means the file covers only part of the range. The download
+handler trusts the bytes it finally builds: if the preflight name is stale (usage grew
+before the click), it returns 302 to the matching `-partial` or plain name on the same
+handler and permission boundary, so the browser names the file from its final content.
+The Host does not allow plugins to set `content-disposition`, so the download name comes
+from the URL and `content-type: application/octet-stream`; the plugin sets no custom
+response headers.
 
 ## Unavailable Host
 

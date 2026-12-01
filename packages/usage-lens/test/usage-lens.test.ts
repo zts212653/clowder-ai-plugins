@@ -239,6 +239,19 @@ function get(activation: ModuleActivation, query: Record<string, string>, ownerI
   ) as Promise<{ status: number; body: string; headers: Record<string, string> }>;
 }
 
+function download(
+  activation: ModuleActivation,
+  path: string,
+  query: Record<string, string>,
+  ownerId = OWNER,
+) {
+  return activation.actions['usage-lens.api']!(
+    { request: { method: 'GET', path, query } },
+    undefined,
+    ownerContext('read', { userId: ownerId }),
+  ) as Promise<{ status: number; body: string; headers: Record<string, string> }>;
+}
+
 function post(activation: ModuleActivation, body: Record<string, unknown>, ownerId = OWNER) {
   return activation.actions['usage-lens.api']!(
     { request: { method: 'POST', path: 'api', query: {}, body } },
@@ -747,6 +760,58 @@ test('status does not certify a replaced empty index as complete', () =>
     assert.equal(after.complete, true);
 
     await rebuilt.stop({ reason: 'test' });
+  }));
+
+test('a download whose content grew after preflight corrects its filename', () =>
+  withTempDir(async (dir) => {
+    const rows = [row({ invocationId: 'seed', threadId: 'thread-a', recordedAt: BASE })];
+    const usage = new LiveUsage(rows);
+    const threads = new FakeThreads(new Set(['thread-a']));
+    const activation = await start(fakeHost({ dataPath: dir, storage: memoryStorage(), usage, threads }));
+
+    // The preflight sees one row, so its link carries no -partial flag.
+    const preflight = json((await get(activation, {
+      view: 'csv',
+      origin: 'https://host.example',
+    })).body);
+    assert.equal(preflight.args.url.includes('-partial.csv'), false);
+    const file = new URL(preflight.args.url).pathname.split('/').pop()!;
+    assert.match(file, /^usage-lens-\d{12}\.csv$/u);
+
+    // Usage grows after the preflight; the download must not keep the stale name.
+    rows.push(...Array.from({ length: 8_000 }, (_, index) =>
+      row({
+        invocationId: `growth-${String(index).padStart(4, '0')}`,
+        threadId: 'thread-a',
+        recordedAt: BASE + 2 + index,
+        model: 'a-very-long-model-identifier-that-adds-byte-pressure',
+      })));
+    const synced = json((await post(activation, { action: 'sync', maxPages: 200 })).body);
+    assert.equal(synced.sync.hasMore, false);
+
+    const first = await download(activation, `api/${file}`, { view: 'csv' });
+    assert.equal(first.status, 302);
+    assert.match(first.headers['location']!, /-partial\.csv\?/u);
+
+    const location = new URL(first.headers['location']!, 'http://host.example');
+    const correctedFile = location.pathname.split('/').pop()!;
+    const correctedQuery = Object.fromEntries(location.searchParams);
+    const served = await download(activation, `api/${correctedFile}`, correctedQuery);
+    assert.equal(served.status, 200);
+    assert.equal(served.headers['content-type'], 'application/octet-stream');
+    assert.equal(Number(served.headers['content-length']), Buffer.byteLength(served.body, 'utf8'));
+    assert.ok(Buffer.byteLength(served.body, 'utf8') <= 1024 * 1024);
+    assert.ok(served.body.includes('growth-'));
+    const servedRows = served.body.split('\r\n').length - 2;
+    assert.ok(servedRows < 8_001, `served ${servedRows} rows without truncating`);
+
+    // The same corrected URL rechecks current visibility on every read.
+    threads.visible.delete('thread-a');
+    const revoked = await download(activation, `api/${correctedFile}`, correctedQuery);
+    assert.equal(revoked.status, 200);
+    assert.equal(revoked.body.includes('growth-'), false);
+
+    await activation.stop({ reason: 'test' });
   }));
 
 test('exact, estimated and unknown cost stay in separate totals and stay consistent in CSV', () =>
