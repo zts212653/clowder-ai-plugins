@@ -16,6 +16,8 @@
   let state = { load: 'idle', topics: null };
   let notice = '';
   let pendingUpgrade = null;
+  let retryStart = null;
+  let starting = false;
 
   const escapeHtml = (value) =>
     String(value).replace(
@@ -140,7 +142,13 @@
   }
 
   function noticeBlock() {
-    return notice ? '<div class="dsh-wt-notice" role="status">' + escapeHtml(notice) + '</div>' : '';
+    if (!notice && !retryStart) return '';
+    return '<div class="dsh-wt-notice" role="status">' + escapeHtml(notice) +
+      (retryStart
+        ? '<button type="button"' + actAttrs('dshWtRetryStart', {}) + '>' +
+          escapeHtml(label('重试开会话', 'Retry starting conversation')) + '</button>'
+        : '') +
+      '</div>';
   }
 
   function groupSections() {
@@ -252,25 +260,26 @@
     }
   };
 
-  A.dshWtStart = async function (args) {
-    const topicId = args && args.topicId;
-    const bindingId = args && args.bindingId;
-    if (!topicId || !bindingId) return;
+  async function startThread(args) {
+    if (starting) return;
+    starting = true;
     notice = '';
     try {
-      const thread = await api.post('/api/threads', {}, {
-        workTopicId: topicId,
-        directoryBindingId: bindingId,
-        idempotencyKey: crypto.randomUUID(),
-      });
-      const threadId = thread && (thread.id || (thread.thread && thread.thread.id));
-      if (threadId && typeof A.thread === 'function') return A.thread({ id: threadId });
-      notice = label('会话已创建，但无法自动打开。', 'Conversation created, but it could not be opened.');
-    } catch (error) {
-      notice = error && error.message ? error.message : label('开会话失败', 'Could not start the conversation');
+      const result = await chatAction('wtCreateThread', args);
+      retryStart = result?.retry ?? null;
+      if (result?.ok && result.details?.threadId) return A.thread({ id: result.details.threadId });
+      notice = result?.message || label('开会话失败', 'Could not start the conversation');
+      if (result?.code === 'DIRECTORY_UNAVAILABLE' || result?.code === 'DIRECTORY_NOT_FOUND') load();
+    } finally {
+      starting = false;
       render(true);
     }
+  }
+  A.dshWtStart = function (args) {
+    if (!args?.topicId || !args?.bindingId) return;
+    return startThread({ workTopicId: args.topicId, directoryBindingId: args.bindingId });
   };
+  A.dshWtRetryStart = () => retryStart && startThread(retryStart);
 
   const drawNav = PDL_COMPONENTS.navShell;
   if (drawNav) {
