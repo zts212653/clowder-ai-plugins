@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { rename } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import type { indexStorage } from './pages.js';
@@ -18,13 +20,15 @@ type Database = {
 
 // Node exposes this module only on Hosts with the built-in SQLite runtime.
 export function localIndex(dataPath: string | undefined, scopeKey: string) {
-  const sqlite = process.getBuiltinModule?.('node:sqlite') as { DatabaseSync?: new (path: string) => Database } | undefined;
+  const sqlite = process.getBuiltinModule?.('node:sqlite') as {
+    DatabaseSync?: new (path: string, options?: { readOnly: boolean }) => Database;
+  } | undefined;
   if (!dataPath || !sqlite?.DatabaseSync) return undefined;
   const filename = join(dataPath, 'inventory-' + scopeKey + '.sqlite');
   const { DatabaseSync } = sqlite;
-  const open = () => new DatabaseSync(filename);
+  const open = (readOnly = false) => new DatabaseSync(filename, { readOnly });
 
-  async function save(index: Index, signal: AbortSignal) {
+  async function writeGeneration(index: Index, signal: AbortSignal) {
     const db = open();
     const generation = index.summary.scannedAt;
     try {
@@ -69,10 +73,29 @@ export function localIndex(dataPath: string | undefined, scopeKey: string) {
     }
   }
 
+  async function save(index: Index, signal: AbortSignal) {
+    try {
+      await writeGeneration(index, signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      const code = error instanceof Error && 'errcode' in error && typeof error.errcode === 'number'
+        ? error.errcode & 255 : 0;
+      if (code !== 11 && code !== 26) throw error; // SQLITE_CORRUPT / SQLITE_NOTADB
+      const damaged = filename + '.damaged-' + randomUUID();
+      await rename(filename, damaged);
+      for (const suffix of ['-wal', '-shm']) {
+        await rename(filename + suffix, damaged + suffix).catch((err: NodeJS.ErrnoException) => {
+          if (err.code !== 'ENOENT') throw err;
+        });
+      }
+      await writeGeneration(index, signal);
+    }
+  }
+
   function has(generation: string) {
     let db: Database | undefined;
     try {
-      db = open();
+      db = open(true);
       return Boolean(db.prepare('SELECT 1 FROM generations WHERE id = ?').get(generation));
     } catch {
       return false;
@@ -116,7 +139,7 @@ export function localIndex(dataPath: string | undefined, scopeKey: string) {
         values.push(thread);
       }
     }
-    const db = open();
+    const db = open(true);
     try {
       const match = ' FROM rows WHERE ' + where.join(' AND ');
       const rows = db.prepare('SELECT item' + match + ' ORDER BY ordinal LIMIT ? OFFSET ?').all(...values, limit, offset);

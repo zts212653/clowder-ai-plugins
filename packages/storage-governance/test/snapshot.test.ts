@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -193,4 +193,21 @@ test('pages the same scoped generation from the Host data directory after a rest
   assert.equal((await action('GET', 'overview')).detailsAvailable, true);
   assert.deepEqual(await action('POST', 'scan', query), page);
   assert.equal((await action('POST', 'scan', query, 'another-owner')).state, 'idle');
+  active.stop();
+  const database = (await readdir(index)).find((name) => name.endsWith('.sqlite'));
+  assert.ok(database);
+  await writeFile(join(index, database), 'fixture damaged database');
+  active = start();
+  assert.equal((await action('GET', 'overview')).detailsAvailable, false);
+  await action('POST', 'scan');
+  let rebuilt = await action('GET', 'overview');
+  for (let i = 0; rebuilt.job.state === 'running' && i < 100; i++) {
+    await delay(10);
+    rebuilt = await action('GET', 'overview');
+  }
+  active.stop();
+  active = start();
+  assert.equal((await action('GET', 'overview')).detailsAvailable, true);
+  assert.equal((await action('POST', 'scan', query)).total, 1);
+  assert.ok((await readdir(index)).some((name) => name.startsWith(database + '.damaged-')));
 });
