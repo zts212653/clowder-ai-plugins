@@ -10,15 +10,17 @@ icon: { type: svg, src: assets/icon.svg }
 steps:
   - text: 在左侧导航打开「用量洞察」，面板首次打开时从 Host 分页回填历史用量。
   - text: 用「对话 / Agent / 侧栏」切换视角；精确成本与 API 等价估算分列显示。
-  - text: 「导出 CSV」下载当前筛选范围的明细，Excel 可直接打开。
+  - text: 「导出 CSV」按当前筛选范围下载明细（上限 1 MiB；超出或回填未完成时文件名带 `-partial`）。
 contributions:
   - { type: webhook, id: usage-lens.api, path: api, methods: [GET, POST], action: { method: usage-lens.api } }
+  - { type: webhook, id: usage-lens.download, path: 'api/:file', methods: [GET], action: { method: usage-lens.api } }
 features:
   - id: usage-lens
     name: 用量洞察
     resources: []
     contributions:
       - { type: webhook, id: usage-lens.api }
+      - { type: webhook, id: usage-lens.download }
 runtime:
   transport: builtin
   entrypoint: dist/index.js

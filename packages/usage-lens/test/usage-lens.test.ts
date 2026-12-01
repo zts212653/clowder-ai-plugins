@@ -279,12 +279,23 @@ test('pins the approved Host port and the three console entries', () => {
   assert.equal(manifest.runtime.entrypoint, 'dist/index.js');
   const webhooks = manifest.contributions.filter((item: { type: string }) => item.type === 'webhook');
   assert.deepEqual(
-    webhooks.map((item: { id: string; action: { method: string } }) => [item.id, item.action.method]),
-    [['usage-lens.api', 'usage-lens.api']],
+    webhooks.map((item: { id: string; path: string; methods: string[]; action: { method: string } }) => [
+      item.id,
+      item.path,
+      item.methods,
+      item.action.method,
+    ]),
+    [
+      ['usage-lens.api', 'api', ['GET', 'POST'], 'usage-lens.api'],
+      ['usage-lens.download', 'api/:file', ['GET'], 'usage-lens.api'],
+    ],
   );
   const feature = manifest.features.find((item: { id: string }) => item.id === 'usage-lens');
   assert.ok(feature);
-  assert.deepEqual(feature.contributions, [{ type: 'webhook', id: 'usage-lens.api' }]);
+  assert.deepEqual(feature.contributions, [
+    { type: 'webhook', id: 'usage-lens.api' },
+    { type: 'webhook', id: 'usage-lens.download' },
+  ]);
 
   const pdl = parse(readFileSync(new URL('../console/pdl.yaml', import.meta.url), 'utf8'));
   assert.deepEqual(pdl.inserts.map((item: { anchor: string }) => item.anchor), [
@@ -806,6 +817,7 @@ test('CSV applies the same entity filters as the list and the download link carr
       origin: 'https://host.example',
     })).body);
     assert.equal(action.act, 'openUrl');
+    assert.match(action.args.url, /\/api\/usage-lens-\d{12}\.csv\?/);
     assert.ok(action.args.url.includes('threadId=thread-a'));
 
     await activation.stop({ reason: 'test' });
@@ -831,8 +843,14 @@ test('a bounded backfill reports partial results and export range until it compl
     assert.equal(partial.sync.hasMore, true);
 
     const csv = await get(activation, { view: 'csv' });
-    assert.equal(csv.headers['x-usage-lens-complete'], 'false');
-    assert.ok(Number(csv.headers['x-usage-lens-rows']) < 2_001);
+    assert.equal(csv.headers['content-type'], 'application/octet-stream');
+    assert.ok(Buffer.byteLength(csv.body, 'utf8') <= 1024 * 1024);
+    const partialExport = json((await get(activation, {
+      view: 'csv',
+      origin: 'https://host.example',
+    })).body);
+    // A capped or not-yet-covered export says so in the downloaded filename.
+    assert.ok(partialExport.args.url.includes('-partial.csv'));
 
     const finished = json((await post(activation, { action: 'sync', maxPages: 50 })).body);
     assert.equal(finished.sync.state, 'ready', JSON.stringify(finished.sync));
@@ -847,7 +865,12 @@ test('a bounded backfill reports partial results and export range until it compl
     assert.equal(ready.index.rows, 2_001);
 
     const completeCsv = await get(activation, { view: 'csv' });
-    assert.equal(completeCsv.headers['x-usage-lens-complete'], 'true');
+    assert.equal(completeCsv.headers['content-type'], 'application/octet-stream');
+    const completeExport = json((await get(activation, {
+      view: 'csv',
+      origin: 'https://host.example',
+    })).body);
+    assert.equal(completeExport.args.url.includes('-partial.csv'), false);
 
     await activation.stop({ reason: 'test' });
   }));

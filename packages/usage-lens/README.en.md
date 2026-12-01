@@ -60,12 +60,17 @@ Every view shares one filter and one visibility scope, so CSV never widens the l
 `POST api` with `{ "action": "sync", "maxPages": 5 }` or `{ "action": "resync" }`.
 Every read runs a bounded sync (at most two pages); the panel Sync button catches up.
 
-While a backfill is incomplete the views return `state: "partial"` and
-`partial: true`, and CSV sets `x-usage-lens-complete: false` to state that the export
-covers only the synced range. CSV also uses a UTF-8 BOM, CRLF and up to 20,000 rows;
-larger exports set `x-usage-lens-truncated: true`. The panel Export action builds the
-current plugin API URL from `host.origin` (keeping the thread filter) and opens it
-through the public `openUrl` action.
+`GET api/<file>?view=csv…` is the download subpath (`<file>` looks like
+`usage-lens-<timestamp>.csv`); it returns the same CSV as `GET api?view=csv`.
+
+While a backfill is incomplete the views return `state: "partial"` and `partial: true`.
+The panel Export action builds the current plugin download URL from `host.origin`
+(keeping the thread filter) and opens it through `openUrl`; the browser names the file
+from the URL path. CSV uses a UTF-8 BOM and CRLF; one export is bounded by the Host's
+1 MiB response limit (about 4,000 rows), and the filename carries `-partial` when the cap
+or an incomplete backfill means the file covers only part of the range. The Host does not
+allow plugins to set `content-disposition`, so the download name comes from the URL and
+`content-type: application/octet-stream`; the plugin sets no custom response headers.
 
 ## Unavailable Host
 

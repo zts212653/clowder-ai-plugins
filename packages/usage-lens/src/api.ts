@@ -14,6 +14,8 @@ const THREAD_CANDIDATE_CHUNK = 5_000;
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 500;
 const CSV_ROW_LIMIT = 20_000;
+/** The Host buffers plugin response bodies up to 1 MiB; keep the export under it. */
+const CSV_BYTE_LIMIT = 1024 * 1024 - 4096;
 
 export interface ThreadRef {
   readonly id: string;
@@ -42,7 +44,9 @@ const JSON_HEADERS = {
 } as const;
 
 const CSV_HEADERS = {
-  'content-type': 'text/csv; charset=utf-8',
+  // `octet-stream` makes the browser save the response; the Host does not allow
+  // a plugin-set `content-disposition`, so the filename comes from the URL.
+  'content-type': 'application/octet-stream',
   'cache-control': 'no-store',
 } as const;
 
@@ -287,34 +291,48 @@ function csvRow(record: UsageRecord): string[] {
   ].map(csvCell);
 }
 
-function csvPayload(
-  deps: ApiDeps,
-  ownerId: string,
-  scopeId: string,
-  query: PageQuery,
-  complete: boolean,
-): HttpResult {
+interface BuiltCsv {
+  readonly body: string;
+  readonly rows: number;
+  readonly truncated: boolean;
+  readonly stamp: string;
+}
+
+function buildCsv(deps: ApiDeps, ownerId: string, scopeId: string, query: PageQuery): BuiltCsv {
   const index = deps.index!;
   const total = index.totals(ownerId, scopeId, query).rows;
   const records = index.allRows(ownerId, scopeId, query, CSV_ROW_LIMIT);
-  const lines = [CSV_COLUMNS.join(','), ...records.map((record) => csvRow(record).join(','))];
+  const header = CSV_COLUMNS.join(',');
+  const lines = [header];
+  let bytes = Buffer.byteLength(`\uFEFF${header}\r\n`);
+  for (const record of records) {
+    const line = csvRow(record).join(',');
+    const lineBytes = Buffer.byteLength(`${line}\r\n`);
+    if (bytes + lineBytes > CSV_BYTE_LIMIT) break;
+    lines.push(line);
+    bytes += lineBytes;
+  }
+  // Excel needs the BOM to read the file as UTF-8.
+  const body = `\uFEFF${lines.join('\r\n')}\r\n`;
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+  return { body, rows: lines.length - 1, truncated: lines.length - 1 < total, stamp };
+}
+
+function csvResponse(built: BuiltCsv): HttpResult {
   return {
     status: 200,
-    headers: {
-      ...CSV_HEADERS,
-      'content-disposition': `attachment; filename="usage-lens-${stamp}.csv"`,
-      'x-usage-lens-rows': String(records.length),
-      // The export only covers materialized rows; say so until a pass completes.
-      'x-usage-lens-complete': complete ? 'true' : 'false',
-      ...(total > records.length ? { 'x-usage-lens-truncated': 'true' } : {}),
-    },
-    // Excel needs the BOM to read the file as UTF-8.
-    body: `\uFEFF${lines.join('\r\n')}\r\n`,
+    headers: { ...CSV_HEADERS, 'content-length': String(Buffer.byteLength(built.body)) },
+    body: built.body,
   };
 }
 
-function csvUrl(pluginId: string, origin: string, query: Record<string, unknown>): string | undefined {
+function csvUrl(
+  pluginId: string,
+  origin: string,
+  query: Record<string, unknown>,
+  stamp: string,
+  partial: boolean,
+): string | undefined {
   let base: URL;
   try {
     base = new URL(origin);
@@ -322,12 +340,15 @@ function csvUrl(pluginId: string, origin: string, query: Record<string, unknown>
     return undefined;
   }
   if (base.protocol !== 'http:' && base.protocol !== 'https:') return undefined;
+  // The Host forwards `api/:file` to the same action; the browser names the
+  // download from this segment because a plugin cannot set content-disposition.
+  const file = `usage-lens-${stamp}${partial ? '-partial' : ''}.csv`;
   const params = new URLSearchParams({ view: 'csv', range: queryString(query, 'range') ?? 'all' });
   for (const key of ['sinceMs', 'untilMs', 'threadId', 'catId', 'model'] as const) {
     const value = queryString(query, key);
     if (value !== undefined) params.set(key, value);
   }
-  return `${base.origin}/api/plugins/${encodeURIComponent(pluginId)}/api?${params.toString()}`;
+  return `${base.origin}/api/plugins/${encodeURIComponent(pluginId)}/api/${file}?${params.toString()}`;
 }
 
 function unavailable(): HttpResult {
@@ -539,17 +560,6 @@ export async function handleApi(
   if (deps.usage === undefined) return unavailable();
   if (deps.index === undefined) return indexError(deps);
 
-  if (view === 'csv') {
-    const origin = queryString(query, 'origin');
-    if (origin !== undefined) {
-      // The panel asks for a browser-openable download without building a URL itself.
-      const url = csvUrl(deps.pluginId, origin, query);
-      return url === undefined
-        ? json(400, { error: 'invalid-origin' })
-        : json(200, { ok: true, act: 'openUrl', args: { url } });
-    }
-  }
-
   // A read repairs the local index first; every pass is bounded and resumable.
   const sync = await deps.sync(ownerId, {
     maxPages: 2,
@@ -652,8 +662,18 @@ export async function handleApi(
           recent: recent.items.map((item) => rowView(item, labels[item.threadId])),
         });
       }
-      case 'csv':
-        return csvPayload(deps, ownerId, scopeId, page, complete);
+      case 'csv': {
+        const built = buildCsv(deps, ownerId, scopeId, page);
+        const origin = queryString(query, 'origin');
+        if (origin !== undefined) {
+          // The panel asks for a browser download without building the URL itself.
+          const url = csvUrl(deps.pluginId, origin, query, built.stamp, built.truncated || !complete);
+          return url === undefined
+            ? json(400, { error: 'invalid-origin' })
+            : json(200, { ok: true, act: 'openUrl', args: { url } });
+        }
+        return csvResponse(built);
+      }
       default:
         return json(400, { error: 'unknown-view' });
     }

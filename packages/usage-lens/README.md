@@ -51,11 +51,16 @@ SDK 提交 `bc2d700` 定义）。本包是零依赖的 builtin 模块，直接�
 `POST api` body `{ action: "sync", maxPages? }` 或 `{ action: "resync" }`。
 GET 读取会先跑一次有界同步（最多 2 页）；完整追平由面板「同步」按钮触发。
 
-回填未完成时视图返回 `state: "partial"` 与 `partial: true`；CSV 带
-`x-usage-lens-complete: false`，表示导出只覆盖已同步部分。CSV 另用 UTF-8 BOM、
-CRLF、最多 20,000 行；超出时带 `x-usage-lens-truncated: true`。
-「导出 CSV」通过 `host.origin` 拼出当前插件的 API 地址（保留当前 threadId 等筛选），
-用宿主 `openUrl` 打开下载。
+`GET api/<file>?view=csv…` 是下载子路径（`<file>` 形如
+`usage-lens-<时间戳>.csv`）；它与 `GET api?view=csv` 返回同一份 CSV。
+
+回填未完成时视图返回 `state: "partial"` 与 `partial: true`。
+「导出 CSV」通过 `host.origin` 拼出当前插件的下载地址（保留当前 threadId 等筛选），
+用宿主 `openUrl` 打开；浏览器按 URL 的文件名保存。
+CSV 使用 UTF-8 BOM 与 CRLF；单次导出受 Host 的 1 MiB 响应体上限约束（约 4,000 行），
+超出上限或回填未完成时文件名带 `-partial`，表示文件只覆盖已同步/已导出的部分。
+Host 不允许插件设置 `content-disposition`，所以下载文件名由 URL 与响应
+`content-type: application/octet-stream` 决定；插件不设置自定义响应头。
 
 ## 不可用例
 
