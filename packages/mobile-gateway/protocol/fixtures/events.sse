@@ -1,0 +1,26 @@
+id: 1795960000000001
+event: status
+data: {"conversationId":"thread_demo_main","status":{"kind":"replying","text":"在回你","at":1795959960000,"executionId":"exec_demo_9","invocationId":"inv_demo_9"}}
+
+id: 1795960000000002
+event: delta
+data: {"conversationId":"thread_demo_main","streamId":"stream_demo_9_1","catId":"opus55","text":"好，","mode":"append"}
+
+id: 1795960000000003
+event: delta
+data: {"conversationId":"thread_demo_main","streamId":"stream_demo_9_1","catId":"opus55","text":"我去看一下。","mode":"append"}
+
+: ping
+
+id: 1795960000000004
+event: message
+data: {"conversationId":"thread_demo_main","replacesStreamId":"stream_demo_9_1","message":{"id":"msg_demo_0204","clientId":null,"conversationId":"thread_demo_main","author":{"kind":"cat","catId":"opus55","name":"宪宪","model":"Opus 5.5"},"text":"好，我去看一下。","at":1795959970000,"quote":null,"blocks":[],"earlier":[]}}
+
+id: 1795960000000005
+event: status
+data: {"conversationId":"thread_demo_main","status":{"kind":"replied","text":"刚回","at":1795959970000}}
+
+id: 1795960000000006
+event: reset
+data: {}
+

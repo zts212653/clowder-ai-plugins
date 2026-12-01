@@ -51,6 +51,7 @@ test('public runtime sources declare a catalog destination or a reviewed noncata
     'official.feedback', // Admission pending: https://github.com/zts212653/clowder-ai-plugins/issues/212
     'official.superagent', // Admission pending: https://github.com/zts212653/clowder-ai-plugins/issues/214
     'official.tripo-studio', // Source-only installation.
+    'official.mobile-gateway', // Source-only while F124's first phone build is installed from a local directory; catalog admission is decided after the owner's dogfood.
   ]);
   for (const plugin of plugins.filter(p => p.pkg.private !== true && p.manifest.runtime)) {
     assert.ok(catalog.plugins.some(entry => entry.pluginId === plugin.manifest.pluginId) ||

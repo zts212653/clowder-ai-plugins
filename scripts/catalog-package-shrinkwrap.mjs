@@ -132,6 +132,17 @@ export function assertCatalogBuiltinDependencyLayout(manifest, files) {
     'catalog builtin artifacts must not ship node_modules; the Host materializes the publisher lock');
 }
 
+export function canOmitCatalogPublisherShrinkwrap(manifest, packageJson) {
+  return manifest.runtime?.transport === 'builtin' &&
+    [packageJson.dependencies, packageJson.optionalDependencies, packageJson.peerDependencies]
+      .every(dependencies => dependencies === undefined ||
+        (dependencies && typeof dependencies === 'object' && !Array.isArray(dependencies) &&
+          Object.keys(dependencies).length === 0)) &&
+    [packageJson.bundledDependencies, packageJson.bundleDependencies]
+      .every(dependencies => dependencies === undefined || dependencies === false ||
+        (Array.isArray(dependencies) && dependencies.length === 0));
+}
+
 export function collectWorkspacePackageIntegrityMismatches(
   shrinkwrap,
   workspacePackages,

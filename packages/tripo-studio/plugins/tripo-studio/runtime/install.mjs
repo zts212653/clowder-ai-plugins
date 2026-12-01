@@ -8,6 +8,7 @@ import {
   writePersonalChromePairingRecordAtomic,
 } from '../../cloud-cat-personal-host/native-host/pairing-record.mjs';
 import { artifactDigest, SHARED_FILES } from './artifact-digest.mjs';
+import { projectChromeExtension } from './chrome-projection.mjs';
 import { HOST_NAME, VERSION } from './contract.mjs';
 import { pluginPaths } from './paths.mjs';
 
@@ -58,13 +59,15 @@ export async function prepareHelper({
     await cp(join(source, '../cloud-cat-personal-host/native-host', file), join(sharedTarget, file));
   signal?.throwIfAborted();
   const launcher = join(paths.root, 'native-host.sh');
+  if ((await artifactDigest(target)) !== digest) throw new Error('INSTALLED_ARTIFACT_DIGEST_MISMATCH');
+  const extensionDirectory = await projectChromeExtension(target, paths.root, signal);
+  signal?.throwIfAborted();
   await writeFile(
     launcher,
     `#!/bin/sh\nexec ${quote(nodeExecutable)} ${quote(join(target, 'runtime/native-host.mjs'))} --pairing-record ${quote(paths.record)}\n`,
     { mode: 0o700 },
   );
   await chmod(launcher, 0o700);
-  if ((await artifactDigest(target)) !== digest) throw new Error('INSTALLED_ARTIFACT_DIGEST_MISMATCH');
   signal?.throwIfAborted();
   const now = new Date().toISOString();
   await writePersonalChromePairingRecordAtomic(paths.record, {
@@ -89,9 +92,9 @@ export async function prepareHelper({
     { mode: 0o600 },
   );
   return {
-    artifact: { installed: true, version: VERSION, extensionDirectory: target, extensionId },
+    artifact: { installed: true, version: VERSION, extensionDirectory, versionedDirectory: target, extensionId },
     auth: { status: 'requires_chrome_confirmation' },
     live: { status: 'dormant' },
-    nextAction: '在 Chrome 扩展页面加载 extensionDirectory，然后在 Tripo 模型页点扩展的「授权读取 Tripo Studio」。',
+    nextAction: '需要操作 Chrome 前，先问用户「可以开始了吗」，等同意并选择猫代操作或本人操作。首次加载 extensionDirectory 固定目录；以后更新本机组件并准备 Chrome 后，在同一扩展卡片点刷新，无需移除。已保存的授权会保留；首次使用或主动撤销后，读取模型选择「只读」并授权读取，网页订阅任务选择「生成与导出」并授权生成与导出。密码和两步验证交给用户本人。',
   };
 }

@@ -1,23 +1,11 @@
 import { MAX_TABS, parseModelPage } from '../runtime/contract.mjs';
+import { openWorkspace, revokeWorkspace } from './workspace-authority.mjs';
 
 export async function applyBrowserAuthorization(
   message,
   chromeApi,
   foreground,
 ) {
-  async function revokeWorkspace() {
-    const { workspaceGrant } =
-      await chromeApi.storage.local.get('workspaceGrant');
-    if (workspaceGrant) {
-      // This tab was created by the explicit generation grant, never a pre-existing owner tab.
-      // Closing it stops outstanding injected work before revocation is acknowledged.
-      const tabs = await chromeApi.tabs.query({});
-      if (tabs.some((tab) => tab.id === workspaceGrant.tabId))
-        await chromeApi.tabs.remove(workspaceGrant.tabId);
-    }
-    await chromeApi.storage.local.remove('workspaceGrant');
-  }
-
   if (message?.op === 'grant') {
     if (
       !(await chromeApi.permissions.contains({
@@ -46,26 +34,22 @@ export async function applyBrowserAuthorization(
       }))
     )
       throw new Error('CHROME_PERMISSION_REQUIRED');
-    await revokeWorkspace();
+    await revokeWorkspace(chromeApi);
     const before = await foreground(chromeApi);
-    const tab = await chromeApi.tabs.create({
-      url: 'https://studio.tripo3d.ai/workspace/generate',
-      active: false,
-    });
     await chromeApi.storage.local.set({
       workspaceGrant: {
-        tabId: tab.id,
         authority: crypto.randomUUID(),
         grantedAt: new Date().toISOString(),
       },
     });
+    await openWorkspace(chromeApi);
     const after = await foreground(chromeApi);
     if (JSON.stringify(before) !== JSON.stringify(after))
       throw new Error('FOREGROUND_CHANGED');
   } else if (message?.op === 'downgrade') {
-    await revokeWorkspace();
+    await revokeWorkspace(chromeApi);
   } else if (message?.op === 'revoke') {
-    await revokeWorkspace();
+    await revokeWorkspace(chromeApi);
     await chromeApi.storage.local.remove(['grants', 'lastRead']);
     await chromeApi.permissions.remove({
       origins: ['https://studio.tripo3d.ai/*'],

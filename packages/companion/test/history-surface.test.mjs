@@ -751,6 +751,132 @@ test('one-click compact size writes the canonical Host setting and offers restor
   assert.equal(f.nodes.get('menu-size-toggle.label').textContent, '缩小');
 });
 
+test('settings-invalidated re-reads saved settings and applies them where the panel stands, never touching the call', async () => {
+  const f = fixture(); await flush(); f.start(); await flush();
+  const panel = f.controls.panel;
+  const saved = { kind: 'settings', status: 'available', values: {
+    dutyCatProfileId: 'fable-5', skin: 'yanyan-codex', ballSize: 96, behaviorEnabled: false, appAssistEnabled: false,
+    proactivePolicy: 'quiet-badge', personaTone: '温暖、简短、不啰嗦', householdReadsAllowed: true,
+  }, companions: [{ catProfileId: 'fable-5', displayName: '宪宪', available: true }], selectedCompanionStatus: 'available' };
+  f.settingsRead(async () => saved);
+  const before = f.calls.length;
+  f.receive({ kind: 'settings-invalidated' }); await flush();
+  assert.deepEqual(f.calls.slice(before), ['settings-read'], 'one settings.read: no write, no call command');
+  assert.equal(f.controls.panel, panel, 'the panel stays closed');
+  assert.equal(f.nodes.get('anchor').dataset.ballSize, '96');
+  assert.equal(f.nodes.get('menu-size-toggle.label').textContent, '缩小');
+  assert.deepEqual(f.motionCalls.filter(call => typeof call === 'object' && 'skin' in call).at(-1), { skin: 'yanyan-codex' });
+  assert.deepEqual(f.motionCalls.filter(call => typeof call === 'object' && 'behaviorEnabled' in call).at(-1), { behaviorEnabled: false });
+
+  await f.controls.show('settings'); await flush();
+  f.nodes.get('settings-look-open').onclick();
+  f.nodes.get('settings-skin-xianxian-codex').onclick(); await flush();
+  assert.equal(f.nodes.get('settings-notice').textContent, '外观已保存');
+  f.settingsRead(async () => ({ ...saved, values: { ...saved.values, skin: 'xianxian-codex', ballSize: 43 } }));
+  const open = f.calls.length;
+  f.receive({ kind: 'settings-invalidated' }); await flush();
+  assert.deepEqual(f.calls.slice(open), ['settings-read']);
+  assert.equal(f.controls.panel, 'settings', 'an open panel stays open');
+  assert.equal(f.nodes.get('settings-page-look').hidden, false, 'on the same page');
+  assert.equal(f.nodes.get('settings-notice').textContent, '外观已保存', 'the save notice stays');
+  assert.equal(f.nodes.get('anchor').dataset.ballSize, '43');
+  assert.equal(f.nodes.get('settings-size').value, '43');
+  assert.equal(f.nodes.get('settings-loading').hidden, true, 'no loading line for the automatic read');
+
+  f.settingsRead(async () => { throw new Error('read failed'); });
+  f.receive({ kind: 'settings-invalidated' }); await flush();
+  assert.equal(f.controls.panel, 'settings');
+  assert.equal(f.nodes.get('settings-page-look').hidden, false, 'a failed automatic read keeps the page');
+  assert.equal(f.nodes.get('settings-page-unavailable').hidden, true, 'not 设置暂时读不到');
+  assert.equal(f.nodes.get('settings-notice').textContent, '外观已保存');
+  assert.equal(f.nodes.get('anchor').dataset.ballSize, '43', 'the last values stay');
+  // The Host recovers; with no second notice the pending read comes back after its 1 s backoff.
+  const recovered = f.calls.length;
+  f.settingsRead(async () => ({ ...saved, values: { ...saved.values, skin: 'xianxian-codex', ballSize: 120 } }));
+  await new Promise(resolve => setTimeout(resolve, 1100)); await flush();
+  assert.deepEqual(f.calls.slice(recovered), ['settings-read']);
+  assert.equal(f.nodes.get('anchor').dataset.ballSize, '120');
+  assert.equal(f.nodes.get('settings-page-look').hidden, false);
+  assert.equal(f.nodes.get('settings-notice').textContent, '外观已保存');
+});
+
+test('settings-invalidated keeps a persona tone being typed and still applies every other new value', async () => {
+  const f = fixture(); await flush();
+  await f.controls.show('settings'); await flush();
+  f.nodes.get('settings-partner-open').onclick();
+  const tone = f.nodes.get('settings-tone');
+  tone.value = '想保留这段还没写完的话'; tone.oninput({ target: tone });
+  f.settingsRead(async () => ({ kind: 'settings', status: 'available', values: {
+    dutyCatProfileId: 'fable-5', skin: 'xianxian-codex', ballSize: 96, behaviorEnabled: true, appAssistEnabled: false,
+    proactivePolicy: 'quiet-badge', personaTone: '别处改过的基调', householdReadsAllowed: true,
+  }, companions: [{ catProfileId: 'fable-5', displayName: '宪宪', available: true }], selectedCompanionStatus: 'available' }));
+  const before = f.calls.length;
+  f.receive({ kind: 'settings-invalidated' }); await flush();
+  assert.equal(tone.value, '想保留这段还没写完的话', 'the draft is kept, even though the tone changed elsewhere');
+  assert.equal(f.nodes.get('settings-tone-count').textContent, '11 / 200');
+  assert.equal(f.nodes.get('settings-page-partner').hidden, false, 'on the same page');
+  assert.equal(f.nodes.get('anchor').dataset.ballSize, '96', 'the new size still applies');
+  assert.equal(f.nodes.get('settings-size').value, '96');
+  assert.deepEqual(f.calls.slice(before), ['settings-read'], 'no write, no call command');
+  tone.onchange({ target: tone }); await flush();
+  assert.ok(f.calls.some(call => Array.isArray(call) && call[0] === 'settings-update'
+    && call[1] === 'personaTone' && call[2] === '想保留这段还没写完的话'), 'their own commit decides');
+
+  // A size slider in the hand keeps its thumb; the cat still takes the newest saved size.
+  f.nodes.get('settings-look-open').onclick();
+  const size = f.nodes.get('settings-size');
+  size.setPointerCapture = () => {};
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0)).then(flush);
+  const sizeWrites = () => f.calls.filter(call => Array.isArray(call) && call[0] === 'settings-update' && call[1] === 'ballSize');
+  const hostSize = ballSize => f.settingsRead(async () => ({ kind: 'settings', status: 'available', values: {
+    dutyCatProfileId: 'fable-5', skin: 'xianxian-codex', ballSize, behaviorEnabled: true, appAssistEnabled: false,
+    proactivePolicy: 'quiet-badge', personaTone: '想保留这段还没写完的话', householdReadsAllowed: true,
+  }, companions: [{ catProfileId: 'fable-5', displayName: '宪宪', available: true }], selectedCompanionStatus: 'available' }));
+  hostSize(120); f.receive({ kind: 'settings-invalidated' }); await flush();
+  assert.equal(size.value, '120');
+
+  size.onpointerdown({ pointerId: 1 });
+  size.value = '150'; size.oninput();
+  hostSize(96); f.receive({ kind: 'settings-invalidated' }); await flush();
+  assert.equal(size.value, '150', 'the thumb stays in the hand');
+  assert.equal(f.nodes.get('anchor').dataset.ballSize, '96', 'the cat takes the newest saved size');
+  size.onpointerup(); await tick();
+  assert.deepEqual(sizeWrites().map(call => call[2]), [150], 'released with no change event: committed once');
+
+  size.onpointerdown({ pointerId: 1 });
+  size.value = '60'; size.oninput(); size.onchange({ target: size });
+  size.onpointerup(); size.onlostpointercapture(); await tick();
+  assert.deepEqual(sizeWrites().map(call => call[2]), [150, 60], 'a change event and the release commit it once');
+
+  hostSize(96);
+  size.onpointerdown({ pointerId: 1 });
+  f.receive({ kind: 'settings-invalidated' }); await flush();
+  size.onpointerup(); await tick();
+  assert.equal(sizeWrites().length, 2, 'pressed and released without moving: nothing is written');
+  assert.equal(size.value, '96', 'the slider shows the newest saved size');
+
+  hostSize(110);
+  size.onpointerdown({ pointerId: 1 });
+  size.value = '170'; size.oninput();
+  f.receive({ kind: 'settings-invalidated' }); await flush();
+  size.onpointercancel(); await tick();
+  assert.equal(sizeWrites().length, 2, 'a cancelled gesture writes nothing');
+  assert.equal(size.value, '110');
+
+  // The panel closes under a held slider: Chromium fires change, then blur and lost capture, and no pointerup.
+  size.onpointerdown({ pointerId: 1 });
+  size.value = '150'; size.oninput();
+  hostSize(100); f.receive({ kind: 'settings-invalidated' }); await flush();
+  size.onchange({ target: size }); size.onblur(); size.onlostpointercapture(); await tick();
+  assert.equal(sizeWrites().length, 2, 'a change inside the gesture is not a choice');
+  assert.equal(size.value, '100', 'the slider shows the newest saved size');
+  size.onpointerdown({ pointerId: 1 }); size.value = '130'; size.oninput();
+  await f.controls.show('none'); await f.controls.show('settings'); await flush();
+  assert.equal(size.value, '100', 'a gesture the closing panel left open does not survive a reopen');
+  size.value = '101'; size.onchange({ target: size }); await flush();
+  assert.deepEqual(sizeWrites().map(call => call[2]), [150, 60, 101], 'a keyboard step still commits at once');
+});
+
 test('the card renders bounded partial work truth and opens only its opaque entry', async () => {
   const f = fixture(); await flush();
   f.work(async () => ({

@@ -930,6 +930,24 @@ test('livingBody: scene reports are bounded semantic snapshots with named dirty 
     'eight levels from the snapshot itself are still storable');
 });
 
+test('livingBody (bridge 1.9): the box is a seventh scene field, its place a fraction of the floor width', () => {
+  const snapshot = { schemaVersion: 1, pose: { hub: 'FS', facing: 'left', x: 0.5 }, hat: { askew: false }, box: { x: 0.4 } };
+  assert.equal(validateCompanionCommand({ kind: 'scene.report', snapshot, dirty: ['box'] }), true);
+  assert.equal(validateCompanionCommand({ kind: 'scene.report', snapshot: { ...snapshot, box: { x: 0 } }, dirty: ['box'] }), true, 'against the left wall');
+  assert.equal(validateCompanionCommand({ kind: 'scene.report', snapshot: { ...snapshot, box: { x: 1 } }, dirty: ['box'] }), true, 'against the right wall');
+  assert.equal(validateCompanionCommand({ kind: 'scene.report', snapshot,
+    dirty: ['pose', 'ball', 'paper', 'hat', 'activity', 'lastSolo', 'box'] }), true, 'every field dirty at once');
+  assert.equal(validateCompanionReply({ kind: 'scene', status: 'found', revision: 5, snapshot }), true);
+  for (const [label, box] of [
+    ['a height', { x: 0.4, y: 1 }], ['off the floor', { x: 1.5 }], ['behind the left wall', { x: -0.1 }],
+    ['no place', {}], ['a string', { x: '0.4' }], ['not an object', 0.4], ['canon pixels', { px: 300 }],
+  ] as const) {
+    assert.equal(validateCompanionCommand({ kind: 'scene.report', snapshot: { ...snapshot, box }, dirty: ['box'] }), false, label);
+    assert.equal(validateCompanionReply({ kind: 'scene', status: 'found', revision: 5, snapshot: { ...snapshot, box } }), false, label);
+  }
+  assert.equal(validateCompanionCommand({ kind: 'scene.report', snapshot, dirty: ['box', 'box'] }), false, 'repeated dirty');
+});
+
 test('livingBody: scene reads keep found, not_found and error apart', () => {
   const snapshot = { schemaVersion: 1, hat: { askew: true } };
   assert.equal(validateCompanionReply({ kind: 'scene', status: 'found', revision: 4, snapshot }), true);
@@ -969,6 +987,18 @@ test('livingBody: the Host asks for a flush and announces the body area', () => 
   }
 });
 
+test('livingBody (bridge 1.9): body-area names the scene fields the Host stores, each once', () => {
+  const area = { kind: 'body-area', width: 1440, height: 875 };
+  assert.equal(validateCompanionEvent({ ...area, sceneFields: ['pose', 'box'] }), true);
+  assert.equal(validateCompanionEvent({ ...area, standHeight: 150, sceneFields: ['pose', 'ball', 'paper', 'hat', 'activity', 'lastSolo', 'box'] }), true,
+    'all seven');
+  assert.equal(validateCompanionEvent({ ...area, sceneFields: [] }), true, 'a Host may store none');
+  for (const [label, sceneFields] of [
+    ['a duplicate', ['pose', 'box', 'box']], ['an unknown name', ['pose', 'clock']], ['not a list', 'box'],
+    ['a list of objects', [{ field: 'box' }]], ['null', null],
+  ] as const) assert.equal(validateCompanionEvent({ ...area, sceneFields }), false, label);
+});
+
 test('livingBody: the Host tells the body the owner\'s autonomous-activity setting, which the body cannot read', () => {
   for (const behaviorEnabled of [true, false]) {
     assert.equal(validateCompanionEvent({ kind: 'body-preferences', behaviorEnabled }), true, String(behaviorEnabled));
@@ -998,6 +1028,22 @@ test('livingBody: the Host answers body.menu by telling the panel window to open
     [{ kind: 'view-open', panel: 'menu', catId: 'opus' }, 'no cat selector'],
   ] as const) assert.equal(validateCompanionEvent(invalid), false, reason);
   assert.equal(validateCompanionCommand({ kind: 'view-open', panel: 'menu' }), false, 'a Host event, never a page command');
+});
+
+test('bridge 1.9: the Host tells the bound page its saved settings changed, and nothing else', () => {
+  assert.equal(validateCompanionEvent({ kind: 'settings-invalidated' }), true);
+  for (const [invalid, reason] of [
+    [{ kind: 'settings-invalidated', values: { ballSize: 96 } }, 'no values: the page reads them through settings.read'],
+    [{ kind: 'settings-invalidated', ballSize: 96 }, 'no value fields'],
+    [{ kind: 'settings-invalidated', field: 'ballSize' }, 'no field name'],
+    [{ kind: 'settings-invalidated', catId: 'opus' }, 'no cat selector'],
+    [{ kind: 'settings-invalidated', ownerId: 'owner' }, 'no owner selector'],
+    [{ kind: 'settings-invalidated', windowId: 'body' }, 'no window selector'],
+    [{ kind: 'settings-invalidated', authorization: 'grant' }, 'no authorization'],
+    [{ kind: 'settings-invalidated', revision: 3 }, 'no revision'],
+  ] as const) assert.equal(validateCompanionEvent(invalid), false, reason);
+  assert.equal(validateCompanionCommand({ kind: 'settings-invalidated' }), false, 'a Host event, never a page command');
+  assert.equal(validateCompanionReply({ kind: 'settings-invalidated' }), false, 'an event, never a reply');
 });
 
 test('livingBody: the living skin is a setting value of this line', () => {
