@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { writeSearchAnswer } from '@clowder-ai/plugin-memory-contract/search-answer';
 import { maintainSummaryProjection } from '@clowder-ai/plugin-memory-contract/summary-writes';
 import Database from 'better-sqlite3';
+import { EntityRegistryStore } from '../src/entity/EntityRegistry.js';
 import type { MemoryHostPorts } from '../src/host-port.js';
 import { MatterMemoryStore } from '../src/matters/MatterMemoryStore.js';
 import { openMemoryStorage } from '../dist/open-memory-storage.js';
@@ -49,10 +50,18 @@ test('opens additive later evidence and preserves authored Matter history during
     storage.db.prepare('INSERT INTO summary_state(thread_id) VALUES (?)').run('thread');
     assert.equal(await storage.runWrite(() => maintainSummaryProjection(storage.db, 'owner', { kind: 'mark-dirty' })), true);
     assert.equal(storage.db.prepare('SELECT pending_message_count FROM summary_state').pluck().get(), 1);
+    await storage.runWrite(() => new EntityRegistryStore(storage.db).refreshMentions(['fixture-doc']));
     assert.equal(storage.db.prepare('SELECT MAX(version) FROM schema_version').pluck().get(), 88);
   } finally {
     await storage.close();
   }
+
+  const missingTrigger = new Database(path, { nativeBinding });
+  missingTrigger.exec('DROP TRIGGER entity_mentions_insert');
+  missingTrigger.close();
+  const beforeTriggerProbe = await readFile(path);
+  await assert.rejects(openMemoryStorage(options), /cannot modify entity_mentions because it is a view/);
+  assert.deepEqual(await readFile(path), beforeTriggerProbe);
 
   const incompatible = new Database(path, { nativeBinding });
   incompatible.exec(`DROP TABLE summary_state;

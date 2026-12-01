@@ -77,4 +77,7 @@ export function assertMemoryEvidenceLayout(db: EvidenceLayoutReader, role: 'host
       throw new Error(`Memory ${role} cannot write ${table} in schema ${version}: incompatible evidence layout`);
     }
   }
+  // These statements also validate the write triggers when the source exposes a compatibility view.
+  db.prepare(`INSERT OR IGNORE INTO entity_mentions (${requiredColumns.entity_mentions}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  db.prepare('DELETE FROM entity_mentions WHERE doc_anchor = ?');
 }

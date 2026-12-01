@@ -505,3 +505,13 @@ CREATE VIEW entity_mentions AS
         LEFT JOIN entity_mention_entity_heads e ON e.entity_id = m.entity_id
         LEFT JOIN entity_mention_doc_heads d ON d.doc_anchor = m.doc_anchor
         WHERE m.generation = MAX(COALESCE(e.generation, 0), COALESCE(d.generation, 0));
+CREATE TRIGGER entity_mentions_delete INSTEAD OF DELETE ON entity_mentions BEGIN
+      DELETE FROM entity_mentions_legacy WHERE entity_id = OLD.entity_id AND doc_anchor = OLD.doc_anchor AND passage_id = OLD.passage_id AND surface_norm = OLD.surface_norm;
+      DELETE FROM entity_mention_rows WHERE entity_id = OLD.entity_id AND doc_anchor = OLD.doc_anchor AND passage_id = OLD.passage_id AND surface_norm = OLD.surface_norm
+        AND generation = (SELECT MAX(COALESCE((SELECT generation FROM entity_mention_entity_heads WHERE entity_id = OLD.entity_id), 0), COALESCE((SELECT generation FROM entity_mention_doc_heads WHERE doc_anchor = OLD.doc_anchor), 0)));
+    END;
+CREATE TRIGGER entity_mentions_insert INSTEAD OF INSERT ON entity_mentions BEGIN
+      SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM entity_registry WHERE entity_id = NEW.entity_id) THEN RAISE(ABORT, 'FOREIGN KEY constraint failed') END;
+      INSERT OR IGNORE INTO entity_mentions_legacy (entity_id, doc_anchor, passage_id, surface, surface_norm, source, provenance_json, created_at) SELECT NEW.entity_id, NEW.doc_anchor, NEW.passage_id, NEW.surface, NEW.surface_norm, NEW.source, NEW.provenance_json, NEW.created_at WHERE (SELECT MAX(COALESCE((SELECT generation FROM entity_mention_entity_heads WHERE entity_id = NEW.entity_id), 0), COALESCE((SELECT generation FROM entity_mention_doc_heads WHERE doc_anchor = NEW.doc_anchor), 0))) = 0;
+      INSERT OR IGNORE INTO entity_mention_rows (generation, entity_id, doc_anchor, passage_id, surface, surface_norm, source, provenance_json, created_at) SELECT (SELECT MAX(COALESCE((SELECT generation FROM entity_mention_entity_heads WHERE entity_id = NEW.entity_id), 0), COALESCE((SELECT generation FROM entity_mention_doc_heads WHERE doc_anchor = NEW.doc_anchor), 0))), NEW.entity_id, NEW.doc_anchor, NEW.passage_id, NEW.surface, NEW.surface_norm, NEW.source, NEW.provenance_json, NEW.created_at WHERE (SELECT MAX(COALESCE((SELECT generation FROM entity_mention_entity_heads WHERE entity_id = NEW.entity_id), 0), COALESCE((SELECT generation FROM entity_mention_doc_heads WHERE doc_anchor = NEW.doc_anchor), 0))) > 0;
+    END;
