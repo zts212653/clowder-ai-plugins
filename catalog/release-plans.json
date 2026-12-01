@@ -3,6 +3,17 @@
   "releases": [
     {
       "pluginId": "official.storage-governance",
+      "version": "0.1.0-alpha.13",
+      "integrity": "sha512-6I1pR9gA8GVldJs+PbX8f8imJh9/DWi6PBbcG+SeLtPRi+HIYZHcUJ/zd2UYPlX0EAh+LM5NSYxhGk/dpFyktg==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-07T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/280",
+      "reason": "The storage lifecycle requires the paired Host and completion of the independent acceptance.",
+      "condition": "Before a separate discovery review, verify the registry archive against this integrity and complete the paired Host review, linked-owner operations and isolated Windows acceptance."
+    },
+    {
+      "pluginId": "official.storage-governance",
       "version": "0.1.0-alpha.10",
       "integrity": "sha512-qlb7VyQsIHLsArngz5vrk1tk3DJ8upqUYmeIMZIPBpxBuXF9NWtEE3MpekG05JnuO98dBWV1nJrriQpGtghqVQ==",
       "disposition": "defer",

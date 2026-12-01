@@ -3144,6 +3144,23 @@
       "keywords": ["disk usage", "storage", "worktree", "存储", "工作树"],
       "versions": [
         {
+          "version": "0.1.0-alpha.13",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/storage-governance",
+            "version": "0.1.0-alpha.13",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/storage-governance/-/storage-governance-0.1.0-alpha.13.tgz",
+            "integrity": "sha512-6I1pR9gA8GVldJs+PbX8f8imJh9/DWi6PBbcG+SeLtPRi+HIYZHcUJ/zd2UYPlX0EAh+LM5NSYxhGk/dpFyktg==",
+            "shasum": "ecf70a4884f125137e88152d386e5aff070b9b2a",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/storage-governance"
+            }
+          }
+        },
+        {
           "version": "0.1.0-alpha.10",
           "contractVersion": "0.4.0-candidate.0",
           "manifestPath": "plugin.yaml",
