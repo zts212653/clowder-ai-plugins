@@ -157,6 +157,11 @@ export function pageStorage(index: ReturnType<typeof indexStorage>, raw: Record<
     sourcePath ? index.bySource.get(worktreeKey(sourcePath)) ?? [] : null,
   ].filter((rows): rows is StorageFile[] => rows !== null);
   const source = candidates.reduce((shortest, rows) => rows.length < shortest.length ? rows : shortest, index.files);
+  // A literal prefilter avoids case-folding all paths for searches with few hits.
+  // Lowercasing İ expands it to i + combining dot, so include it before checking the exact match.
+  const asciiTerm = term && term.length <= 512 && /^[\x00-\x7f]+$/.test(term)
+    ? new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/i/g, '[iİ]'), 'iu')
+    : undefined;
   let total = source.length;
   let files = source.slice(offset, offset + limit);
   if (term || candidates.length > 1) {
@@ -168,7 +173,7 @@ export function pageStorage(index: ReturnType<typeof indexStorage>, raw: Record<
           (threadId && (threadId === unassigned ? row.threadIds.length > 0 : !row.threadIds.includes(threadId))) ||
           (root && row.worktreePath !== worktree?.path) ||
           (sourcePath && (!row.sourcePath || worktreeKey(row.sourcePath) !== worktreeKey(sourcePath))) ||
-          (term && !row.path.toLowerCase().includes(term))) continue;
+          (term && ((asciiTerm && !asciiTerm.test(row.path)) || !row.path.toLowerCase().includes(term)))) continue;
       if (total >= offset && files.length < limit) files.push(row);
       total += 1;
       if (raw.count === false && total > offset + limit) {

@@ -20,6 +20,22 @@ test('reports the known allocation floor separately from logical sizes and unkno
   assert.equal(sum?.unmeasuredFiles, 1);
 });
 
+test('sparse path search preserves literal and Unicode case matching', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'witness-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const names = ['İtest.txt', 'Longſ.txt', 'Fixture.[1]', 'Fixture.[2]'];
+  await Promise.all(names.map((name) => writeFile(join(root, name), 'fixture')));
+  const scan = await scanStorage({
+    roots: [{ path: root, category: 'log' }], files: [], threads: [], nativeSessions: [], omissions: [],
+  }, new AbortController().signal);
+  const index = indexStorage(scan);
+  for (const query of ['itest.txt', 'i\u0307test', 'longs.txt', '[1]', 'FIXTURE.[2]', 'absent-[']) {
+    const result = pageStorage(index, { query, count: false });
+    assert.ok(result && 'files' in result);
+    assert.deepEqual(result.files, index.files.filter((row) => row.path.toLowerCase().includes(query.toLowerCase())));
+  }
+});
+
 test('reconciles projects, same-titled conversations and runs without counting shared works twice', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'storage-reconciliation-'));
   t.after(() => rm(root, { recursive: true, force: true }));
