@@ -7,6 +7,16 @@ env:
 
 on:
   pull_request: {}
+  workflow_dispatch:
+    inputs:
+      package_directory:
+        description: 'Exact public prerelease directory to sign and check; this never uploads to npm'
+        required: true
+        type: string
+      expected_integrity:
+        description: 'Reviewed exact sha512 SRI; a mismatching archive is never signed'
+        required: true
+        type: string
   push:
     branches: [main]
     paths:
@@ -46,12 +56,13 @@ on:
 
 # Cancel in-progress runs for the same PR/branch
 concurrency:
-  group: contract-ci-${{ github.head_ref || github.ref }}
+  group: contract-ci-${{ github.event_name }}-${{ github.head_ref || github.ref }}-${{ inputs.package_directory || '' }}
   cancel-in-progress: true
 
 jobs:
   validate:
     name: Typecheck + Conformance
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -100,6 +111,7 @@ jobs:
           git fetch --no-tags --depth=1 origin "$RELEASE_BASE_SHA"
           pnpm install --frozen-lockfile
           pnpm catalog:release-check -- --base-sha "$RELEASE_BASE_SHA"
+          pnpm publication:check -- --base-sha "$RELEASE_BASE_SHA"
 
       # Local gate replica: `pnpm gate:ci` (scripts/ci-gate.mjs) runs the
       # artifact-toolchain check, install, and every check through pack:gate
@@ -245,77 +257,133 @@ jobs:
         run: node packages/plugin-contract/scripts/verify-artifact-toolchain.mjs
 
       - name: Install dependencies
+        id: prepare_publication
         run: pnpm install --frozen-lockfile
 
       - name: Build public packages
+        id: build_contract
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/plugin-contract build
 
       - name: Build SDK package
+        id: build_sdk
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' && steps.build_contract.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/plugin-sdk build
 
       - name: Build feedback package
+        id: build_feedback
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/feedback build
 
       - name: Build quick phrases package
+        id: build_quick_phrases
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/quick-phrases build
 
       - name: Verify Storage Governance package
+        id: build_storage
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/storage-governance typecheck && pnpm --filter @clowder-ai/storage-governance test
 
-      - name: Build connector packages
-        run: |
-          set -euo pipefail
-          for package in \
-            @clowder-ai/connector-telegram \
-            @clowder-ai/connector-dingtalk \
-            @clowder-ai/connector-feishu \
-            @clowder-ai/connector-wecom-agent \
-            @clowder-ai/connector-wecom-bot \
-            @clowder-ai/connector-weixin \
-            @clowder-ai/connector-xiaoyi
-          do
-            pnpm --filter "$package" build
-          done
+      - name: Build telegram connector package
+        id: build_connector_telegram
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/connector-telegram build
+
+      - name: Build dingtalk connector package
+        id: build_connector_dingtalk
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/connector-dingtalk build
+
+      - name: Build feishu connector package
+        id: build_connector_feishu
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/connector-feishu build
+
+      - name: Build wecom-agent connector package
+        id: build_connector_wecom_agent
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/connector-wecom-agent build
+
+      - name: Build wecom-bot connector package
+        id: build_connector_wecom_bot
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/connector-wecom-bot build
+
+      - name: Build weixin connector package
+        id: build_connector_weixin
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/connector-weixin build
+
+      - name: Build xiaoyi connector package
+        id: build_connector_xiaoyi
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/connector-xiaoyi build
 
       - name: Build Collective package
+        id: build_collective
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/collective-connector build
 
       - name: Build enterprise workflow package
+        id: build_enterprise
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/enterprise-workflow build
 
       - name: Build personal Chrome companion package
+        id: build_chrome
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/personal-chrome-companion build
 
       - name: Build Feishu meeting intake package
+        id: build_meeting
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/feishu-meeting-intake build
 
       - name: Build companion package
+        id: build_companion
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/companion build
 
       - name: Build Xiangqi package
+        id: build_xiangqi
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/xiangqi build
 
       - name: Build video analysis package
+        id: build_analysis
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/video-analysis build
 
       - name: Build video generation package
+        id: build_video
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/video-generation build
 
       - name: Build Weixin MP package
+        id: build_weixin_mp
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/weixin-mp build
 
       - name: Build WeChat visible reader package
+        id: build_reader
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/wechat-visible-reader build
 
       - name: Build GitHub operations package
+        id: build_github
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/github-operations build
 
       - name: Build and verify frozen GenOffice renderer
+        id: build_genoffice
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: |
           pnpm --filter @clowder-ai/genoffice-docx build:renderer
           pnpm --filter @clowder-ai/genoffice-docx prepack
 
       - name: Publish contract prerelease
+        if: ${{ !cancelled() && steps.build_contract.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/plugin-contract
@@ -323,138 +391,161 @@ jobs:
           allowed-stable-version: '0.3.0'
 
       - name: Publish SDK prerelease
+        if: ${{ !cancelled() && steps.build_sdk.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/plugin-sdk
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish feedback prerelease
+        if: ${{ !cancelled() && steps.build_feedback.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/feedback
           npm-token: ''
 
       - name: Publish Storage Governance prerelease
+        if: ${{ !cancelled() && steps.build_storage.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/storage-governance
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish Collective prerelease
+        if: ${{ !cancelled() && steps.build_collective.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/collective-connector
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish enterprise workflow prerelease
+        if: ${{ !cancelled() && steps.build_enterprise.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/enterprise-workflow
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish personal Chrome companion prerelease
+        if: ${{ !cancelled() && steps.build_chrome.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/personal-chrome-companion
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish Feishu meeting intake prerelease
+        if: ${{ !cancelled() && steps.build_meeting.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/feishu-meeting-intake
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish Telegram connector prerelease
+        if: ${{ !cancelled() && steps.build_connector_telegram.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/connector-telegram
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish DingTalk connector prerelease
+        if: ${{ !cancelled() && steps.build_connector_dingtalk.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/connector-dingtalk
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish Feishu connector prerelease
+        if: ${{ !cancelled() && steps.build_connector_feishu.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/connector-feishu
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish WeCom agent connector prerelease
+        if: ${{ !cancelled() && steps.build_connector_wecom_agent.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/connector-wecom-agent
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish WeCom bot connector prerelease
+        if: ${{ !cancelled() && steps.build_connector_wecom_bot.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/connector-wecom-bot
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish WeChat Personal connector prerelease
+        if: ${{ !cancelled() && steps.build_connector_weixin.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/connector-weixin
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish XiaoYi connector prerelease
+        if: ${{ !cancelled() && steps.build_connector_xiaoyi.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/connector-xiaoyi
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish companion prerelease
+        if: ${{ !cancelled() && steps.build_companion.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/companion
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish video analysis prerelease
+        if: ${{ !cancelled() && steps.build_analysis.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/video-analysis
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish video generation prerelease
+        if: ${{ !cancelled() && steps.build_video.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/video-generation
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish Weixin MP prerelease
+        if: ${{ !cancelled() && steps.build_weixin_mp.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/weixin-mp
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish WeChat visible reader prerelease
+        if: ${{ !cancelled() && steps.build_reader.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/wechat-visible-reader
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish GenOffice prerelease
+        if: ${{ !cancelled() && steps.build_genoffice.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/genoffice-docx
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish Xiangqi prerelease
+        if: ${{ !cancelled() && steps.build_xiangqi.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/xiangqi
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish GitHub operations prerelease
+        if: ${{ !cancelled() && steps.build_github.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/github-operations
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish quick phrases prerelease
+        if: ${{ !cancelled() && steps.build_quick_phrases.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/quick-phrases
@@ -463,4 +554,68 @@ jobs:
       # Publication and discovery are separate transitions. The PR already
       # declared an owner; the daily audit delivers durable follow-up reminders.
       - name: Report catalog release follow-up
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm catalog:release-audit
+
+  publication-follow-up:
+    name: Record publisher follow-up
+    needs: publish
+    if: ${{ always() && !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.publish.result == 'failure' || needs.publish.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.ARTIFACT_NODE_VERSION }}
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - name: Route publication failures to the publisher Inbox
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLICATION_OWNER: codex61-sol
+        run: node scripts/publication-notifications.mjs
+
+  publication-preparation:
+    name: Prepare signed publication
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.ARTIFACT_NODE_VERSION }}
+          registry-url: 'https://registry.npmjs.org'
+          cache: 'pnpm'
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Verify artifact toolchain
+        run: node packages/plugin-contract/scripts/verify-artifact-toolchain.mjs
+      - name: Build and sign canonical original and inspect exact package trust
+        env:
+          PACKAGE_DIRECTORY: ${{ inputs.package_directory }}
+          EXPECTED_INTEGRITY: ${{ inputs.expected_integrity }}
+        run: node scripts/publication-prepare.mjs "$PACKAGE_DIRECTORY" "$RUNNER_TEMP"
+      - name: Retain signed original and credential-free receipt
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: publication-preparation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/*.tgz
+            ${{ runner.temp }}/*.sigstore.json
+            ${{ runner.temp }}/artifact.json
+            ${{ runner.temp }}/package-trust.json
+          if-no-files-found: error
