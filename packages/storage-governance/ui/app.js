@@ -37,6 +37,9 @@
     archives: document.getElementById('conversation-archives'),
     archiveStatus: document.getElementById('conversation-archive-status'),
     archiveItems: document.getElementById('conversation-archive-items'),
+    conversationTrash: document.getElementById('conversation-trash'),
+    trashStatus: document.getElementById('conversation-trash-status'),
+    trashItems: document.getElementById('conversation-trash-items'),
   };
 
   var state = {
@@ -309,6 +312,7 @@
     }
     if (body.error === 'sources-unavailable') return 'Host 未能读取会话存储来源。请稍后重试。';
     if (body.error === 'scan-incomplete') return '部分来源读取失败，仍显示上次可用的扫描结果。';
+    if (body.error === 'detail-index-unavailable') return '本次文件明细写入失败，仍显示上次可用的扫描结果。';
     if (body.error === 'scan-failed') return '扫描没有完成。请重试；如果一直失败，检查 Host 日志。';
     return '扫描没有完成。请重试；如果一直失败，检查 Host 日志。';
   }
@@ -470,7 +474,9 @@
           if (state.conversationPath.length !== 1 || row.id === '__unknown__') return entry;
           return R.el('div', { class: 'head-actions' }, [entry,
             R.el('button', { class: 'btn ghost', type: 'button', text: '归档',
-              onClick: function () { void archiveConversation(row.id, 'archive'); } })]);
+              onClick: function () { void changeConversation(row.id, 'archive'); } }),
+            R.el('button', { class: 'btn ghost danger-text', type: 'button', text: '移至回收站',
+              onClick: function () { void changeConversation(row.id, 'trash'); } })]);
         })));
       } else if (state.view === 'worktrees') {
         els.files.appendChild(
@@ -851,43 +857,52 @@
     }
   }
 
-  async function readArchives() {
+  async function readRetainedConversations(archived) {
+    var status = archived ? els.archiveStatus : els.trashStatus;
+    var list = archived ? els.archiveItems : els.trashItems;
+    var collection = archived ? 'archived' : 'trash';
     try {
-      var response = await request('POST', 'conversation-lifecycle', { action: 'list-archived' });
-      if (!Array.isArray(response.archived)) {
-        els.archiveStatus.textContent = '当前宿主尚未提供会话归档。';
+      var response = await request('POST', 'conversation-lifecycle', { action: archived ? 'list-archived' : 'list-trash' });
+      if (!Array.isArray(response[collection])) {
+        status.textContent = '当前宿主尚未提供此会话管理能力。';
         return;
       }
-      els.archiveStatus.textContent = response.archived.length ? '' : '当前账号没有已归档会话。';
-      els.archiveItems.replaceChildren(...response.archived.map(function (thread) {
+      status.textContent = response[collection].length ? '' : archived ? '当前账号没有已归档会话。' : '会话回收站为空。';
+      list.replaceChildren(...response[collection].map(function (thread) {
         return R.el('li', { class: 'retention-row' }, [
           R.el('strong', { text: thread.title || '未命名会话' }),
-          R.el('button', { class: 'btn ghost', type: 'button', text: '取消归档',
-            onClick: function () { void archiveConversation(thread.threadId, 'unarchive'); } }),
+          R.el('button', { class: 'btn ghost', type: 'button', text: archived ? '取消归档' : '恢复',
+            onClick: function () { void changeConversation(thread.threadId, archived ? 'unarchive' : 'restore'); } }),
         ]);
       }));
     } catch {
-      els.archiveStatus.textContent = '暂时无法读取已归档会话。';
+      status.textContent = '暂时无法读取会话列表。';
     }
   }
 
-  async function archiveConversation(threadId, intent) {
+  async function changeConversation(threadId, intent) {
     try {
       var plan = await request('POST', 'conversation-lifecycle', { action: 'plan', threadId: threadId, intent: intent });
       if (!plan.planId) {
-        setNotice('warn', plan.state === 'unavailable' ? '当前宿主尚未提供会话归档。' : '无法为此会话准备归档操作。');
+        setNotice('warn', plan.state === 'unavailable' ? '当前宿主尚未提供此会话管理能力。' : '无法为此会话准备操作，请核对当前状态。');
         return;
       }
-      var label = intent === 'archive' ? '归档' : '取消归档';
-      if (!await window.SGBridge.confirm(label + '「' + (plan.title || '未命名会话') + '」？')) return;
+      var labels = { archive: '归档', unarchive: '取消归档', trash: '移至回收站', restore: '恢复' };
+      var impact = plan.transcript ? intent === 'trash' ? '本次会同时移入宿主管理的执行记录。' : '本次会同时还原宿主管理的执行记录。' : '';
+      if (intent === 'trash' && plan.worktrees?.length) impact += plan.worktrees.length + ' 个关联工位继续由工位隔离管理。';
+      if (!await window.SGBridge.confirm(labels[intent] + '「' + (plan.title || '未命名会话') + '」？' + impact)) return;
       var receipt = await request('POST', 'conversation-lifecycle', {
-        action: 'apply', planId: plan.planId, operationId: plan.planId, selectedIds: [],
+        action: 'apply', planId: plan.planId, operationId: plan.operationId || plan.planId, selectedIds: [],
       });
       if (receipt.state === 'applied') {
-        setNotice('ok', intent === 'archive' ? '会话已归档。' : '会话已取消归档。');
-        if (els.archives.open) await readArchives();
+        var receipts = { archive: '会话已归档。', unarchive: '会话已取消归档。', trash: '会话已移至回收站。', restore: '会话已恢复。' };
+        setNotice('ok', receipts[intent]);
+        if (els.archives.open) await readRetainedConversations(true);
+        if (els.conversationTrash.open) await readRetainedConversations(false);
       } else {
-        setNotice('warn', '会话状态已变化，请重新核对。');
+        var errors = { 'restore-path-occupied': '原执行记录路径已被占用。请核对路径后再恢复。',
+          'thread-working': '会话仍有运行中的任务。请等待完成后再试。' };
+        setNotice('warn', errors[receipt.reason] || '会话状态已变化，请重新核对。');
       }
     } catch {
       setNotice('danger', '会话状态暂时无法更新。');
@@ -1063,7 +1078,10 @@
 
   function bind() {
     els.archives.addEventListener('toggle', function () {
-      if (els.archives.open) void readArchives();
+      if (els.archives.open) void readRetainedConversations(true);
+    });
+    els.conversationTrash.addEventListener('toggle', function () {
+      if (els.conversationTrash.open) void readRetainedConversations(false);
     });
     els.scanBtn.addEventListener('click', function () { void startScan(); });
     els.search.addEventListener('input', function () {

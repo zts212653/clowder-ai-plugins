@@ -155,6 +155,17 @@ try {
   await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
   await waitFor("document.querySelector('#conversation-archive-status').textContent.includes('没有已归档会话')", 'unarchive receipt');
   pass('an archived conversation requires explicit confirmation before returning to the list');
+  await evaluate("window.__sgRestoreConflict=true; document.querySelector('#conversation-trash summary').click()");
+  await waitFor("document.querySelector('#conversation-trash-items button')", 'conversation trash');
+  await evaluate("document.querySelector('#conversation-trash-items button').click()");
+  await waitFor("document.querySelector('#storage-confirm').open", 'restore plan');
+  await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
+  await waitFor("document.querySelector('#notice').textContent.includes('原执行记录路径已被占用')", 'restore conflict');
+  await evaluate("window.__sgRestoreConflict=false; document.querySelector('#conversation-trash-items button').click()");
+  await waitFor("document.querySelector('#storage-confirm').open", 'new restore plan');
+  await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
+  await waitFor("document.querySelector('#conversation-trash-status').textContent.includes('回收站为空')", 'restore receipt');
+  pass('conversation restore exposes an occupied path and can retry');
 
   const totals = await evaluate("Array.from(document.querySelectorAll('#totals .stat-value')).map(n=>n.textContent)");
   assert.ok(totals.some((value) => /TB|GB/.test(value)), `totals should show bytes: ${totals}`);

@@ -106,12 +106,19 @@ const mock = `<script>
     } else if (url.pathname === '/conversation-lifecycle') {
       var command=message.request.body;
       window.__sgArchived ??= [{threadId:'archived-thread',title:'归档验收会话'}];
+      window.__sgTrash ??= [{threadId:'trashed-thread',title:'回收站验收会话'}];
       if (command.action === 'list-archived') reply = {archived:window.__sgArchived};
+      else if (command.action === 'list-trash') reply = {trash:window.__sgTrash};
       else if (command.action === 'plan' && command.intent === 'unarchive')
         reply = {planId:'fixture-plan',title:window.__sgArchived[0].title};
+      else if (command.action === 'plan' && command.intent === 'restore')
+        reply = {planId:'fixture-restore',title:window.__sgTrash[0].title,transcript:true};
       else if (command.action === 'apply' && command.operationId === command.planId) {
-        window.__sgArchived = [];
         reply = {state:'applied'};
+        if (command.planId === 'fixture-restore') {
+          if (window.__sgRestoreConflict) reply = {reason:'restore-path-occupied'};
+          else window.__sgTrash = [];
+        } else window.__sgArchived = [];
       } else reply = {reason:'invalid-request'};
     } else if (url.pathname === '/overview' &&
         (mode === 'ready' || mode === 'cached' || mode === 'refreshing' || mode === 'partial')) {
