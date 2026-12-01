@@ -3,8 +3,8 @@
   "releases": [
     {
       "pluginId": "official.memory",
-      "version": "0.1.0-candidate.40",
-      "integrity": "sha512-ebtPQUVLVtHBW3lZllUbvsobacJDzPwbWikJoXsWzTdbmMMqklxaDOJbdko0qtmI7uf5W/rCp50cGc+dT8kc3g==",
+      "version": "0.1.0-candidate.41",
+      "integrity": "sha512-sgl0tDX3q5p5ovmR1Otm2VSLyvG/0xitnnD1WQrAFtSJUcNsL9GWw3YEaR3aBbdwylo0WJWMyNitiCZ4e31qGQ==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-08T08:00:00Z",
