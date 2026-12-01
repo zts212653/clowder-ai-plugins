@@ -1,0 +1,286 @@
+ns: usageLens
+inserts:
+  - id: usage-lens-nav
+    anchor: nav.cafe
+    at: inside
+    node:
+      title: t:usageLens.entry
+      icon: chart
+      open:
+        node: usageLens.page
+        anchor: shell
+        as: cover
+        backLabel: true
+  - id: usage-lens-beside
+    anchor: panel.tools
+    at: inside
+    node:
+      title: t:usageLens.panelEntry
+      icon: chart
+      group: other
+      tool: true
+      open:
+        node: usageLens.beside
+        as: beside
+  - id: usage-lens-members
+    anchor: members.actions
+    at: inside
+    node:
+      title: t:usageLens.agentEntry
+      icon: chart
+      scope: page
+      open:
+        node: usageLens.agents
+        anchor: shell
+        as: cover
+        backLabel: true
+views:
+  usageLens.page:
+    title: t:usageLens.title
+    loading: t:usageLens.loading
+    error: t:usageLens.error
+    sources:
+      lens: threads
+    blocks:
+      - type: notice
+        tone: warn
+        text: t:usageLens.unavailable
+        when: $.lens.unavailable
+      - type: kv
+        when: $.lens.available
+        from:
+          - k: t:usageLens.rows
+            v: $.lens.index.rows
+          - k: t:usageLens.threads
+            v: $.lens.index.threads
+          - k: t:usageLens.agents
+            v: $.lens.index.agents
+          - k: t:usageLens.tokens
+            v: $.lens.index.tokensLabel
+          - k: t:usageLens.exact
+            v: $.lens.index.exactCostLabel
+          - k: t:usageLens.estimated
+            v: $.lens.index.estimatedCostLabel
+      - type: toolbar
+        when: $.lens.available
+        items:
+          - type: button
+            label: t:usageLens.rangeAll
+            act: plugSet
+            args:
+              k: range
+              v: all
+            disabled: $.lens.rangeAll
+          - type: button
+            label: t:usageLens.range7d
+            act: plugSet
+            args:
+              k: range
+              v: 7d
+            disabled: $.lens.range7d
+          - type: button
+            label: t:usageLens.range30d
+            act: plugSet
+            args:
+              k: range
+              v: 30d
+            disabled: $.lens.range30d
+          - type: grow
+          - type: button
+            label: t:usageLens.sync
+            act: plugin
+            args:
+              request: sync
+            disabled: $.pending
+          - type: button
+            label: t:usageLens.export
+            act: plugin
+            args:
+              request: export
+            disabled: $.pending
+      - type: list
+        when: $.lens.available
+        from: $.lens.items
+        empty: t:usageLens.empty
+        label: t:usageLens.threads
+        row:
+          key: '@key'
+          title: '@label'
+          sub:
+            t: usageLens.invocations
+            args:
+              - '@invocations'
+          meta: '@lastRecordedLabel'
+          cols:
+            - w: num
+              v: '@tokensLabel'
+            - w: num
+              v: '@exactCostLabel'
+            - w: num
+              v: '@estimatedCostLabel'
+  usageLens.agents:
+    title: t:usageLens.agentTitle
+    loading: t:usageLens.loading
+    error: t:usageLens.error
+    sources:
+      lens: agents
+    blocks:
+      - type: notice
+        tone: warn
+        text: t:usageLens.unavailable
+        when: $.lens.unavailable
+      - type: kv
+        when: $.lens.available
+        from:
+          - k: t:usageLens.rows
+            v: $.lens.index.rows
+          - k: t:usageLens.agents
+            v: $.lens.index.agents
+          - k: t:usageLens.tokens
+            v: $.lens.index.tokensLabel
+          - k: t:usageLens.exact
+            v: $.lens.index.exactCostLabel
+          - k: t:usageLens.estimated
+            v: $.lens.index.estimatedCostLabel
+      - type: toolbar
+        when: $.lens.available
+        items:
+          - type: button
+            label: t:usageLens.rangeAll
+            act: plugSet
+            args:
+              k: range
+              v: all
+            disabled: $.lens.rangeAll
+          - type: button
+            label: t:usageLens.range7d
+            act: plugSet
+            args:
+              k: range
+              v: 7d
+            disabled: $.lens.range7d
+          - type: button
+            label: t:usageLens.range30d
+            act: plugSet
+            args:
+              k: range
+              v: 30d
+            disabled: $.lens.range30d
+          - type: grow
+          - type: button
+            label: t:usageLens.openThreads
+            act: open
+            args:
+              node: usageLens.page
+              anchor: shell
+              as: cover
+              backLabel: true
+      - type: list
+        when: $.lens.available
+        from: $.lens.items
+        empty: t:usageLens.empty
+        label: t:usageLens.agentTitle
+        row:
+          key: '@key'
+          title: '@key'
+          sub:
+            t: usageLens.agentSummary
+            args:
+              - '@invocations'
+              - '@threads'
+          meta: '@lastRecordedLabel'
+          cols:
+            - w: num
+              v: '@tokensLabel'
+            - w: num
+              v: '@exactCostLabel'
+            - w: num
+              v: '@estimatedCostLabel'
+  usageLens.beside:
+    title: t:usageLens.panelTitle
+    loading: t:usageLens.loading
+    error: t:usageLens.error
+    sources:
+      lens: beside
+    blocks:
+      - type: notice
+        tone: warn
+        text: t:usageLens.unavailable
+        when: $.lens.unavailable
+      - type: kv
+        when: $.lens.available
+        from:
+          - k: t:usageLens.tokens
+            v: $.lens.index.tokensLabel
+          - k: t:usageLens.exact
+            v: $.lens.index.exactCostLabel
+          - k: t:usageLens.estimated
+            v: $.lens.index.estimatedCostLabel
+      - type: list
+        when: $.lens.available
+        from: $.lens.agents
+        empty: t:usageLens.empty
+        label: t:usageLens.agentTitle
+        row:
+          key: '@key'
+          title: '@key'
+          cols:
+            - w: num
+              v: '@tokensLabel'
+            - w: num
+              v: '@exactCostLabel'
+      - type: list
+        when: $.lens.available
+        from: $.lens.recent
+        empty: t:usageLens.empty
+        label: t:usageLens.recent
+        row:
+          key: '@invocationId'
+          title: '@display.title'
+          sub: '@display.sub'
+          meta: '@display.lastAt'
+          cols:
+            - w: num
+              v: '@display.tokens'
+            - w: num
+              v: '@display.cost'
+      - type: toolbar
+        when: $.lens.available
+        items:
+          - type: grow
+          - type: button
+            label: t:usageLens.openPage
+            act: open
+            args:
+              node: usageLens.page
+              anchor: shell
+              as: cover
+              backLabel: true
+requests:
+  threads:
+    path: api
+    query:
+      view: threads
+      range: state.range
+  agents:
+    path: api
+    query:
+      view: agents
+      range: state.range
+  beside:
+    path: api
+    query:
+      view: beside
+      range: state.range
+  sync:
+    path: api
+    method: POST
+    body:
+      action: sync
+      maxPages: 10
+  export:
+    path: api
+    query:
+      view: csv
+      range: state.range
+      origin: host.origin

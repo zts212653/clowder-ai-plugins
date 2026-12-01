@@ -1,0 +1,396 @@
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import {
+  BOOLEAN_COLUMNS,
+  TOKEN_COLUMNS,
+  TOOL_COLUMNS,
+  type ToolCounts,
+  type TokenUsage,
+  type UsageRecord,
+} from './model.js';
+
+const SCHEMA_VERSION = 1;
+
+const INSERT_COLUMNS = [
+  'invocation_id',
+  'cat_id',
+  'thread_id',
+  'model',
+  'provider',
+  'carrier',
+  'account_ref',
+  'intent',
+  'status',
+  ...TOKEN_COLUMNS.map(([, column]) => column),
+  ...BOOLEAN_COLUMNS.map(([, column]) => column),
+  ...TOOL_COLUMNS.map(([, column]) => column),
+  'recorded_at',
+  'indexed_at',
+] as const;
+
+const PRIMARY_KEY_COLUMNS = new Set(['invocation_id', 'cat_id']);
+const UPDATE_COLUMNS = INSERT_COLUMNS.filter((column) => !PRIMARY_KEY_COLUMNS.has(column));
+
+const UPSERT_SQL = [
+  `INSERT INTO invocations (${INSERT_COLUMNS.join(', ')})`,
+  `VALUES (${INSERT_COLUMNS.map(() => '?').join(', ')})`,
+  'ON CONFLICT(invocation_id, cat_id) DO UPDATE SET',
+  UPDATE_COLUMNS.map((column) => `${column} = excluded.${column}`).join(', '),
+].join('\n');
+
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS invocations (
+  invocation_id TEXT NOT NULL,
+  cat_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  model TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  carrier TEXT NOT NULL,
+  account_ref TEXT,
+  intent TEXT NOT NULL,
+  status TEXT NOT NULL,
+  input_tokens INTEGER,
+  output_tokens INTEGER,
+  total_tokens INTEGER,
+  cache_read_tokens INTEGER,
+  cache_creation_tokens INTEGER,
+  cache_creation_5m_tokens INTEGER,
+  cache_creation_1h_tokens INTEGER,
+  cost_usd REAL,
+  cost_estimated INTEGER,
+  duration_ms INTEGER,
+  duration_api_ms INTEGER,
+  num_turns INTEGER,
+  context_window_size INTEGER,
+  last_turn_input_tokens INTEGER,
+  is_cumulative_usage INTEGER,
+  context_used_tokens INTEGER,
+  context_resets_at_ms INTEGER,
+  tool_native INTEGER,
+  tool_mcp INTEGER,
+  tool_skill INTEGER,
+  recorded_at INTEGER NOT NULL,
+  indexed_at INTEGER NOT NULL,
+  PRIMARY KEY (invocation_id, cat_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS invocations_recorded ON invocations(recorded_at, invocation_id, cat_id);
+CREATE INDEX IF NOT EXISTS invocations_thread ON invocations(thread_id, recorded_at);
+CREATE INDEX IF NOT EXISTS invocations_agent ON invocations(cat_id, recorded_at);
+`;
+
+/** Closed intervals, matching the Host contract. */
+export interface UsageFilter {
+  readonly sinceMs?: number;
+  readonly untilMs?: number;
+  readonly threadId?: string;
+  readonly catId?: string;
+  readonly model?: string;
+}
+
+export interface PageQuery extends UsageFilter {
+  readonly limit: number;
+  readonly offset: number;
+}
+
+export interface IndexCounts {
+  readonly rows: number;
+  readonly threads: number;
+  readonly agents: number;
+  readonly firstRecordedAt: number | null;
+  readonly lastRecordedAt: number | null;
+  readonly tokens: number;
+  readonly exactCostUsd: number;
+  readonly estimatedCostUsd: number;
+}
+
+export interface ThreadGroup {
+  readonly key: string;
+  readonly invocations: number;
+  readonly agents: number;
+  readonly tokens: number;
+  readonly exactCostUsd: number;
+  readonly estimatedCostUsd: number;
+  readonly lastRecordedAt: number;
+}
+
+export interface AgentGroup {
+  readonly key: string;
+  readonly invocations: number;
+  readonly threads: number;
+  readonly tokens: number;
+  readonly exactCostUsd: number;
+  readonly estimatedCostUsd: number;
+  readonly lastRecordedAt: number;
+}
+
+export interface UsageIndex {
+  readonly file: string;
+  upsert(records: readonly UsageRecord[]): number;
+  counts(): IndexCounts;
+  totals(filter: UsageFilter): IndexCounts;
+  listRows(query: PageQuery): { readonly items: readonly UsageRecord[]; readonly total: number };
+  allRows(filter: UsageFilter, cap: number): readonly UsageRecord[];
+  groupThreads(query: PageQuery): { readonly items: readonly ThreadGroup[]; readonly total: number };
+  groupAgents(query: PageQuery): { readonly items: readonly AgentGroup[]; readonly total: number };
+  close(): void;
+}
+
+function toNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function toInteger(value: unknown, fallback = 0): number {
+  const number = toNumber(value);
+  return number === undefined ? fallback : Math.trunc(number);
+}
+
+function rowToRecord(row: Record<string, unknown>): UsageRecord {
+  const usage: Record<string, number | boolean> = {};
+  for (const [field, column] of TOKEN_COLUMNS) {
+    const number = toNumber(row[column]);
+    if (number !== undefined) usage[field] = number;
+  }
+  for (const [field, column] of BOOLEAN_COLUMNS) {
+    const raw = row[column];
+    if (raw === 0 || raw === 1) usage[field] = raw === 1;
+  }
+  const toolCounts: ToolCounts = {};
+  for (const [field, column] of TOOL_COLUMNS) {
+    const number = toNumber(row[column]);
+    if (number !== undefined) toolCounts[field] = number;
+  }
+  const accountRef = row['account_ref'];
+  return {
+    invocationId: String(row['invocation_id']),
+    threadId: String(row['thread_id']),
+    catId: String(row['cat_id']),
+    model: String(row['model']),
+    provider: String(row['provider']),
+    carrier: String(row['carrier']),
+    accountRef: typeof accountRef === 'string' && accountRef.length > 0 ? accountRef : null,
+    intent: String(row['intent']),
+    status: String(row['status']),
+    usage: usage as TokenUsage,
+    toolCounts: Object.keys(toolCounts).length > 0 ? toolCounts : null,
+    recordedAt: toInteger(row['recorded_at']),
+  };
+}
+
+function insertValues(record: UsageRecord, indexedAt: number): unknown[] {
+  const values: unknown[] = [
+    record.invocationId,
+    record.catId,
+    record.threadId,
+    record.model,
+    record.provider,
+    record.carrier,
+    record.accountRef,
+    record.intent,
+    record.status,
+  ];
+  for (const [field] of TOKEN_COLUMNS) values.push(record.usage[field] ?? null);
+  for (const [field] of BOOLEAN_COLUMNS) {
+    const flag = record.usage[field];
+    values.push(flag === undefined ? null : flag ? 1 : 0);
+  }
+  for (const [field] of TOOL_COLUMNS) values.push(record.toolCounts?.[field] ?? null);
+  values.push(record.recordedAt, indexedAt);
+  return values;
+}
+
+function whereClause(filter: UsageFilter): { sql: string; params: unknown[] } {
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  if (filter.sinceMs !== undefined) {
+    clauses.push('recorded_at >= ?');
+    params.push(filter.sinceMs);
+  }
+  if (filter.untilMs !== undefined) {
+    clauses.push('recorded_at <= ?');
+    params.push(filter.untilMs);
+  }
+  if (filter.threadId !== undefined) {
+    clauses.push('thread_id = ?');
+    params.push(filter.threadId);
+  }
+  if (filter.catId !== undefined) {
+    clauses.push('cat_id = ?');
+    params.push(filter.catId);
+  }
+  if (filter.model !== undefined) {
+    clauses.push('model = ?');
+    params.push(filter.model);
+  }
+  return { sql: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '', params };
+}
+
+const COST_COLUMNS_SQL = `
+  COALESCE(SUM(CASE WHEN cost_estimated = 0 THEN cost_usd END), 0) AS exact_cost,
+  COALESCE(SUM(CASE WHEN cost_estimated IS NULL OR cost_estimated <> 0 THEN cost_usd END), 0) AS estimated_cost,
+  COALESCE(SUM(total_tokens), 0) AS tokens`;
+
+const COUNTS_SQL = `
+SELECT COUNT(*) AS rows,
+  COUNT(DISTINCT thread_id) AS threads,
+  COUNT(DISTINCT cat_id) AS agents,
+  MIN(recorded_at) AS first_at,
+  MAX(recorded_at) AS last_at,
+  ${COST_COLUMNS_SQL}
+FROM invocations`;
+
+const THREAD_GROUPS_SQL = `
+SELECT thread_id AS key,
+  COUNT(*) AS invocations,
+  COUNT(DISTINCT cat_id) AS agents,
+  MAX(recorded_at) AS last_at,
+  ${COST_COLUMNS_SQL}
+FROM invocations`;
+
+const AGENT_GROUPS_SQL = `
+SELECT cat_id AS key,
+  COUNT(*) AS invocations,
+  COUNT(DISTINCT thread_id) AS threads,
+  MAX(recorded_at) AS last_at,
+  ${COST_COLUMNS_SQL}
+FROM invocations`;
+
+function countsFrom(row: Record<string, unknown>): IndexCounts {
+  const first = toNumber(row['first_at']);
+  const last = toNumber(row['last_at']);
+  return {
+    rows: toInteger(row['rows']),
+    threads: toInteger(row['threads']),
+    agents: toInteger(row['agents']),
+    firstRecordedAt: first === undefined ? null : Math.trunc(first),
+    lastRecordedAt: last === undefined ? null : Math.trunc(last),
+    tokens: toInteger(row['tokens']),
+    exactCostUsd: toNumber(row['exact_cost']) ?? 0,
+    estimatedCostUsd: toNumber(row['estimated_cost']) ?? 0,
+  };
+}
+
+function groupRows<T extends ThreadGroup | AgentGroup>(rows: readonly unknown[]): T[] {
+  return rows.map((raw) => {
+    const row = raw as Record<string, unknown>;
+    return {
+      key: String(row['key']),
+      invocations: toInteger(row['invocations']),
+      ...('agents' in row ? { agents: toInteger(row['agents']) } : { threads: toInteger(row['threads']) }),
+      tokens: toInteger(row['tokens']),
+      exactCostUsd: toNumber(row['exact_cost']) ?? 0,
+      estimatedCostUsd: toNumber(row['estimated_cost']) ?? 0,
+      lastRecordedAt: toInteger(row['last_at']),
+    } as T;
+  });
+}
+
+export function openUsageIndex(file: string): UsageIndex {
+  mkdirSync(dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  const statements = new Map<string, StatementSync>();
+  let closed = false;
+
+  const statement = (sql: string): StatementSync => {
+    if (closed) throw new Error('usage index is closed');
+    const cached = statements.get(sql);
+    if (cached) return cached;
+    const prepared = db.prepare(sql);
+    statements.set(sql, prepared);
+    return prepared;
+  };
+  const all = (sql: string, params: readonly unknown[] = []): Record<string, unknown>[] =>
+    statement(sql).all(...params) as Record<string, unknown>[];
+  const one = (sql: string, params: readonly unknown[] = []): Record<string, unknown> | undefined =>
+    statement(sql).get(...params) as Record<string, unknown> | undefined;
+
+  db.exec('PRAGMA journal_mode = WAL');
+  db.exec('PRAGMA synchronous = NORMAL');
+  db.exec('PRAGMA busy_timeout = 5000');
+  const version = toInteger(one('PRAGMA user_version')?.['user_version']);
+  if (version > SCHEMA_VERSION) throw new Error(`usage index schema ${version} is newer than ${SCHEMA_VERSION}`);
+  if (version < SCHEMA_VERSION) {
+    db.exec(SCHEMA_SQL);
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  }
+
+  function upsert(records: readonly UsageRecord[]): number {
+    if (records.length === 0) return 0;
+    const indexedAt = Date.now();
+    const insert = statement(UPSERT_SQL);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const record of records) insert.run(...insertValues(record, indexedAt));
+      db.exec('COMMIT');
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // The commit failure is the error worth reporting.
+      }
+      throw error;
+    }
+    return records.length;
+  }
+
+  function counts(): IndexCounts {
+    return countsFrom(one(COUNTS_SQL) ?? {});
+  }
+
+  function totals(filter: UsageFilter): IndexCounts {
+    const { sql, params } = whereClause(filter);
+    return countsFrom(one(`${COUNTS_SQL} ${sql}`, params) ?? {});
+  }
+
+  function listRows(query: PageQuery): { items: readonly UsageRecord[]; total: number } {
+    const { sql, params } = whereClause(query);
+    const total = toInteger(one(`SELECT COUNT(*) AS rows FROM invocations ${sql}`, params)?.['rows']);
+    const rows = all(
+      `SELECT * FROM invocations ${sql} ORDER BY recorded_at DESC, invocation_id DESC, cat_id DESC LIMIT ? OFFSET ?`,
+      [...params, query.limit, query.offset],
+    );
+    return { items: rows.map(rowToRecord), total };
+  }
+
+  function allRows(filter: UsageFilter, cap: number): readonly UsageRecord[] {
+    const { sql, params } = whereClause(filter);
+    const rows = all(
+      `SELECT * FROM invocations ${sql} ORDER BY recorded_at DESC, invocation_id DESC, cat_id DESC LIMIT ?`,
+      [...params, cap],
+    );
+    return rows.map(rowToRecord);
+  }
+
+  function groupThreads(query: PageQuery): { items: readonly ThreadGroup[]; total: number } {
+    const { sql, params } = whereClause(query);
+    const total = toInteger(
+      one(`SELECT COUNT(DISTINCT thread_id) AS rows FROM invocations ${sql}`, params)?.['rows'],
+    );
+    const rows = all(
+      `${THREAD_GROUPS_SQL} ${sql} GROUP BY thread_id ORDER BY last_at DESC, key ASC LIMIT ? OFFSET ?`,
+      [...params, query.limit, query.offset],
+    );
+    return { items: groupRows<ThreadGroup>(rows), total };
+  }
+
+  function groupAgents(query: PageQuery): { items: readonly AgentGroup[]; total: number } {
+    const { sql, params } = whereClause(query);
+    const total = toInteger(
+      one(`SELECT COUNT(DISTINCT cat_id) AS rows FROM invocations ${sql}`, params)?.['rows'],
+    );
+    const rows = all(
+      `${AGENT_GROUPS_SQL} ${sql} GROUP BY cat_id ORDER BY last_at DESC, key ASC LIMIT ? OFFSET ?`,
+      [...params, query.limit, query.offset],
+    );
+    return { items: groupRows<AgentGroup>(rows), total };
+  }
+
+  function close(): void {
+    if (closed) return;
+    closed = true;
+    statements.clear();
+    db.close();
+  }
+
+  return { file, upsert, counts, totals, listRows, allRows, groupThreads, groupAgents, close };
+}

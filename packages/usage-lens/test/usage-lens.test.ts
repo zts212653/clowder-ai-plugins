@@ -1,0 +1,492 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { parse } from 'yaml';
+import type {
+  ModulePluginHostShape,
+  PluginInvocationUsageRow,
+  PluginStorageHost,
+  PluginUsageFilter,
+} from '@clowder-ai/plugin-sdk';
+import pluginEntry from '../src/index.js';
+import { CHECKPOINT_KEY } from '../src/sync.js';
+
+const manifest = parse(readFileSync(new URL('../plugin.yaml', import.meta.url), 'utf8'));
+const INSTANCE = 'instance-usage-lens';
+
+type Entry = { revision: number; value: unknown };
+
+function memoryStorage() {
+  const entries = new Map<string, Entry>();
+  let revision = 0;
+  const storage = {
+    entries,
+    async get(key: string) {
+      const entry = entries.get(key);
+      return entry ? { revision: entry.revision, value: structuredClone(entry.value) } : undefined;
+    },
+    async list() {
+      return Object.fromEntries([...entries].map(([key, entry]) => [key, { revision: entry.revision, value: entry.value }]));
+    },
+    async set(key: string, value: unknown) {
+      revision += 1;
+      entries.set(key, { revision, value });
+      return { revision };
+    },
+    async compareAndSet(key: string, expected: number | null, value: unknown) {
+      const current = entries.get(key);
+      if ((current?.revision ?? null) !== expected) return { applied: false as const };
+      revision += 1;
+      entries.set(key, { revision, value });
+      return { applied: true as const, revision };
+    },
+    async delete(key: string) {
+      return { deleted: entries.delete(key) };
+    },
+  };
+  return storage;
+}
+
+function row(overrides: Partial<PluginInvocationUsageRow> = {}): PluginInvocationUsageRow {
+  return {
+    invocationId: 'inv-1',
+    threadId: 'thread-1',
+    catId: 'codex',
+    model: 'gpt-6.2-sol',
+    provider: 'openai',
+    carrier: 'native',
+    intent: 'execute',
+    status: 'succeeded',
+    usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150, costUsd: 0.01, costEstimated: false },
+    recordedAt: 1_700_000_000_000,
+    ...overrides,
+  };
+}
+
+type Page = { items: readonly PluginInvocationUsageRow[]; nextCursor?: string };
+
+/** Scripted Host: cursor → page, so tests can prove exactly which pages were read. */
+class ScriptedUsage {
+  readonly calls: PluginUsageFilter[] = [];
+  constructor(
+    private readonly pages: ReadonlyMap<string, Page>,
+    private readonly failOn?: (filter: PluginUsageFilter) => Error | undefined,
+  ) {}
+  async listInvocations(filter: PluginUsageFilter): Promise<Page> {
+    this.calls.push({ ...filter });
+    const failure = this.failOn?.(filter);
+    if (failure) throw failure;
+    const key = filter.cursor ?? ((filter.sinceMs ?? 0) > 0 ? 'incremental' : '');
+    return this.pages.get(key) ?? { items: [] };
+  }
+}
+
+/** Stateful Host: filters and paginates like the approved port (opaque offset cursor). */
+class LiveUsage {
+  readonly calls: PluginUsageFilter[] = [];
+  constructor(private readonly rows: readonly PluginInvocationUsageRow[]) {}
+  async listInvocations(filter: PluginUsageFilter): Promise<Page> {
+    this.calls.push({ ...filter });
+    const since = filter.sinceMs ?? 0;
+    const until = filter.untilMs ?? Number.MAX_SAFE_INTEGER;
+    const offset = filter.cursor === undefined ? 0 : Number.parseInt(filter.cursor, 10);
+    const matched = this.rows.filter((candidate) =>
+      candidate.recordedAt >= since && candidate.recordedAt <= until &&
+      (filter.threadId === undefined || candidate.threadId === filter.threadId) &&
+      (filter.catId === undefined || candidate.catId === filter.catId));
+    const limit = filter.limit ?? 100;
+    const page = matched.slice(offset, offset + limit);
+    const next = offset + limit < matched.length ? String(offset + limit) : undefined;
+    return { items: page, ...(next ? { nextCursor: next } : {}) };
+  }
+}
+
+function ownerContext(
+  operation: 'read' | 'write',
+  overrides: { instanceId?: string; contributionId?: string; declaredPath?: string; userId?: string } = {},
+) {
+  const instanceId = overrides.instanceId ?? INSTANCE;
+  const userId = overrides.userId ?? 'owner-1';
+  const method = operation === 'read' ? 'GET' : 'POST';
+  return {
+    kind: 'owner-http-request' as const,
+    userId,
+    pluginInstanceId: instanceId,
+    operation,
+    requestIdentity: {
+      kind: 'owner_http' as const,
+      requestId: 'request-1',
+      transportRequestId: 'transport-1',
+      pluginId: 'official.usage-lens',
+      pluginInstanceId: instanceId,
+      userId,
+      contributionId: overrides.contributionId ?? 'usage-lens.api',
+      method,
+      declaredPath: overrides.declaredPath ?? 'api',
+      path: overrides.declaredPath ?? 'api',
+      bodyDigest: '',
+      queryDigest: '',
+    },
+    signal: new AbortController().signal,
+    async assertCurrent() {},
+  };
+}
+
+function threadHost(titles: Record<string, string> = {}) {
+  return {
+    calls: [] as unknown[],
+    async get() {
+      return null;
+    },
+    async list(options?: { threadIds?: readonly string[] }) {
+      this.calls.push(options);
+      return (options?.threadIds ?? []).map((id) => ({
+        id,
+        title: titles[id] ?? null,
+        deepLinkUrl: `https://host/threads/${id}`,
+        createdAt: 0,
+        lastActiveAt: 0,
+        preferredCats: [],
+        featureRefs: [],
+      }));
+    },
+  };
+}
+
+function fakeHost(options: {
+  dataPath: string;
+  storage: PluginStorageHost;
+  usage?: unknown;
+  threads?: unknown;
+}): ModulePluginHostShape {
+  return {
+    pluginInstanceId: INSTANCE,
+    dataPath: options.dataPath,
+    config: { async get() { return undefined; } },
+    secrets: { async get() { return undefined; } },
+    storage: options.storage,
+    tasks: {} as never,
+    threads: (options.threads ?? threadHost()) as never,
+    messaging: {} as never,
+    streams: { read: () => ({ async *[Symbol.asyncIterator]() {} }) } as never,
+    external: { endpoint: '', token: '' },
+    log: () => {},
+    ...(options.usage === undefined ? {} : { usage: options.usage }),
+  } as unknown as ModulePluginHostShape;
+}
+
+interface Activation {
+  actions: Record<string, (input: unknown, native?: unknown, host?: unknown) => Promise<unknown>>;
+  stop(options: { reason: string }): Promise<void>;
+}
+
+async function start(host: ModulePluginHostShape): Promise<Activation> {
+  const definition = pluginEntry.create(manifest);
+  return (await definition.start(host)) as unknown as Activation;
+}
+
+function get(activation: Activation, query: Record<string, string>, operation: 'read' = 'read') {
+  return activation.actions['usage-lens.api']!(
+    { request: { method: 'GET', path: 'api', query } },
+    undefined,
+    ownerContext(operation),
+  ) as Promise<{ status: number; body: string; headers: Record<string, string> }>;
+}
+
+function post(activation: Activation, body: Record<string, unknown>) {
+  return activation.actions['usage-lens.api']!(
+    { request: { method: 'POST', path: 'api', query: {}, body } },
+    undefined,
+    ownerContext('write'),
+  ) as Promise<{ status: number; body: string }>;
+}
+
+function json(body: string): Record<string, any> {
+  return JSON.parse(body);
+}
+
+function withTempDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), 'usage-lens-'));
+  return run(dir).finally(() => rmSync(dir, { recursive: true, force: true }));
+}
+
+test('pins the approved Host port and the three console entries', () => {
+  assert.equal(manifest.pluginId, 'official.usage-lens');
+  assert.equal(manifest.contractVersion, '0.4.0-candidate.0');
+  assert.equal(manifest.runtime.transport, 'builtin');
+  assert.equal(manifest.runtime.entrypoint, 'dist/index.js');
+  const webhooks = manifest.contributions.filter((item: { type: string }) => item.type === 'webhook');
+  assert.deepEqual(webhooks.map((item: { id: string; action: { method: string } }) => [item.id, item.action.method]), [
+    ['usage-lens.api', 'usage-lens.api'],
+  ]);
+  const feature = manifest.features.find((item: { id: string }) => item.id === 'usage-lens');
+  assert.ok(feature);
+  assert.deepEqual(feature.contributions, [{ type: 'webhook', id: 'usage-lens.api' }]);
+
+  const pdl = parse(readFileSync(new URL('../console/pdl.yaml', import.meta.url), 'utf8'));
+  assert.deepEqual(pdl.inserts.map((item: { anchor: string }) => item.anchor), [
+    'nav.cafe',
+    'panel.tools',
+    'members.actions',
+  ]);
+  assert.deepEqual(pdl.inserts.map((item: { node: { open: { node: string } } }) => item.node.open.node), [
+    'usageLens.page',
+    'usageLens.beside',
+    'usageLens.agents',
+  ]);
+  for (const [viewId, view] of Object.entries(pdl.views as Record<string, {
+    sources?: Record<string, string>;
+  }>)) {
+    const request = view.sources?.lens;
+    assert.ok(request, `${viewId} reads the lens source`);
+    assert.ok(pdl.requests[request], `${viewId} request ${request} is declared`);
+  }
+  const zh = parse(readFileSync(new URL('../console/i18n/zh.yaml', import.meta.url), 'utf8'));
+  const en = parse(readFileSync(new URL('../console/i18n/en.yaml', import.meta.url), 'utf8'));
+  assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort());
+  const missing = new Set<string>();
+  const ns = pdl.ns as string;
+  const checkTextKey = (raw: string) => {
+    const key = raw.startsWith(`${ns}.`) ? raw.slice(ns.length + 1) : raw;
+    if (!(key in zh)) missing.add(raw);
+  };
+  const scan = (value: unknown) => {
+    if (Array.isArray(value)) {
+      value.forEach(scan);
+      return;
+    }
+    if (value !== null && typeof value === 'object') {
+      for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+        if (key === 't' && typeof child === 'string') checkTextKey(child);
+        else scan(child);
+      }
+      return;
+    }
+    if (typeof value === 'string' && value.startsWith('t:')) checkTextKey(value.slice(2));
+  };
+  scan(pdl);
+  assert.deepEqual([...missing], [], 'every PDL text key exists in the console translations');
+});
+
+test('follows an empty cursor page, resumes on the next request, and never duplicates a row', () =>
+  withTempDir(async (dir) => {
+    const base = Date.now() - 60_000;
+    const pages = new Map<string, Page>([
+      ['', { items: [row({ invocationId: 'inv-a', recordedAt: base }), row({ invocationId: 'inv-b', recordedAt: base + 1 })], nextCursor: 'page-2' }],
+      ['page-2', { items: [], nextCursor: 'page-3' }],
+      ['page-3', { items: [row({ invocationId: 'inv-c', recordedAt: base + 2 })] }],
+      ['incremental', { items: [] }],
+    ]);
+    const usage = new ScriptedUsage(pages);
+    const storage = memoryStorage();
+    const activation = await start(fakeHost({ dataPath: dir, storage, usage }));
+
+    const first = json((await post(activation, { action: 'sync' })).body);
+    assert.equal(first.sync.state, 'ready');
+    assert.equal(first.sync.pages, 3);
+    assert.equal(first.sync.rowsSeen, 3);
+    assert.equal(first.status.index.rows, 3);
+    // The empty page still carried a cursor and was followed.
+    assert.deepEqual(usage.calls.map((call) => call.cursor ?? null), [null, 'page-2', 'page-3']);
+
+    const second = json((await post(activation, { action: 'sync' })).body);
+    assert.equal(second.sync.state, 'ready');
+    assert.equal(second.sync.pages, 1);
+    assert.equal(second.sync.rowsSeen, 0);
+    assert.equal(second.status.index.rows, 3);
+    const incremental = usage.calls.at(-1)!;
+    assert.equal(incremental.cursor, undefined);
+    assert.ok((incremental.sinceMs ?? 0) > 0, 'the incremental pass re-reads a recent overlap window');
+
+    await activation.stop({ reason: 'test' });
+  }));
+
+test('resumes from the checkpointed cursor after a failed page instead of re-reading page one', () =>
+  withTempDir(async (dir) => {
+    const base = Date.now() - 60_000;
+    const pages = new Map<string, Page>([
+      ['', { items: [row({ invocationId: 'inv-a', recordedAt: base }), row({ invocationId: 'inv-b', recordedAt: base + 1 })], nextCursor: 'page-2' }],
+      ['page-2', { items: [row({ invocationId: 'inv-c', recordedAt: base + 2 })] }],
+    ]);
+    let failing = true;
+    const usage = new ScriptedUsage(pages, (filter) =>
+      failing && filter.cursor === 'page-2' ? new Error('host read failed') : undefined);
+    const storage = memoryStorage();
+    const activation = await start(fakeHost({ dataPath: dir, storage, usage }));
+
+    const failed = json((await post(activation, { action: 'sync' })).body);
+    assert.equal(failed.sync.state, 'error');
+    assert.equal(failed.status.index.rows, 2);
+    assert.equal((storage.entries.get(CHECKPOINT_KEY)?.value as { cursor?: string } | undefined)?.cursor, 'page-2');
+
+    failing = false;
+    usage.calls.length = 0;
+    const resumed = json((await post(activation, { action: 'sync' })).body);
+    assert.equal(resumed.sync.state, 'ready');
+    assert.equal(resumed.status.index.rows, 3);
+    assert.equal(usage.calls[0]?.cursor, 'page-2', 'the resumed pass starts at the stored cursor');
+
+    await activation.stop({ reason: 'test' });
+  }));
+
+test('replays a committed page when the checkpoint write fails without duplicating rows', () =>
+  withTempDir(async (dir) => {
+    const base = Date.now() - 60_000;
+    const pages = new Map<string, Page>([
+      ['', { items: [row({ invocationId: 'inv-a', recordedAt: base }), row({ invocationId: 'inv-b', recordedAt: base + 1 })], nextCursor: 'page-2' }],
+      ['page-2', { items: [row({ invocationId: 'inv-c', recordedAt: base + 2 })] }],
+    ]);
+    const inner = memoryStorage();
+    let failCheckpointOnce = true;
+    const storage: PluginStorageHost = {
+      ...inner,
+      async compareAndSet(key, expectedRevision, value) {
+        if (key === CHECKPOINT_KEY && failCheckpointOnce) {
+          failCheckpointOnce = false;
+          throw new Error('storage unavailable');
+        }
+        return inner.compareAndSet(key, expectedRevision, value);
+      },
+    };
+    const usage = new ScriptedUsage(pages);
+    const activation = await start(fakeHost({ dataPath: dir, storage, usage }));
+
+    const failed = json((await post(activation, { action: 'sync' })).body);
+    assert.equal(failed.sync.state, 'error');
+    assert.equal(failed.status.index.rows, 2, 'the first page was committed before the checkpoint failed');
+    assert.equal(inner.entries.has(CHECKPOINT_KEY), false);
+
+    usage.calls.length = 0;
+    const replayed = json((await post(activation, { action: 'sync' })).body);
+    assert.equal(replayed.sync.state, 'ready');
+    assert.equal(replayed.status.index.rows, 3);
+    assert.equal(usage.calls[0]?.cursor, undefined, 'without a checkpoint the pass starts over');
+    assert.equal(new Set(pages.get('')!.items.map((item) => item.invocationId)).size, 2);
+
+    await activation.stop({ reason: 'test' });
+  }));
+
+test('an older Host without the usage reader reports an unavailable panel instead of guessing', () =>
+  withTempDir(async (dir) => {
+    const activation = await start(fakeHost({ dataPath: dir, storage: memoryStorage() }));
+
+    const rows = await get(activation, { view: 'rows' });
+    assert.equal(rows.status, 200);
+    const body = json(rows.body);
+    assert.equal(body.available, false);
+    assert.equal(body.state, 'unavailable');
+    assert.equal(body.reason, 'host-usage-unavailable');
+
+    const status = json((await get(activation, { view: 'status' })).body);
+    assert.equal(status.available, false);
+    assert.equal(status.unavailable, true);
+
+    const synced = json((await post(activation, { action: 'sync' })).body);
+    assert.equal(synced.available, false);
+
+    await activation.stop({ reason: 'test' });
+  }));
+
+test('splits exact from estimated cost, keeps only anonymous account refs, paginates and exports CSV', () =>
+  withTempDir(async (dir) => {
+    const base = Date.now() - 60_000;
+    const accountA = 'a'.repeat(24);
+    const accountB = 'b'.repeat(24);
+    const rows: PluginInvocationUsageRow[] = [
+      row({ invocationId: 'inv-1', catId: 'codex', accountRef: accountA, recordedAt: base, usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150, costUsd: 0.01, costEstimated: false } }),
+      row({ invocationId: 'inv-2', catId: 'codex', model: 'model,with-comma', accountRef: accountA, recordedAt: base + 1, usage: { totalTokens: 250, costUsd: 0.02, costEstimated: true } }),
+      row({ invocationId: 'inv-3', catId: 'claude', accountRef: accountB, recordedAt: base + 2, usage: { totalTokens: 500, costUsd: 0.5 } }),
+    ];
+    const usage = new LiveUsage(rows);
+    const threads = threadHost({
+      'thread-1': 'Thread one',
+    });
+    const activation = await start(fakeHost({ dataPath: dir, storage: memoryStorage(), usage, threads }));
+
+    const agents = json((await get(activation, { view: 'agents' })).body);
+    assert.equal(agents.available, true);
+    const codex = agents.items.find((item: { key: string }) => item.key === 'codex');
+    const claude = agents.items.find((item: { key: string }) => item.key === 'claude');
+    assert.equal(codex.invocations, 2);
+    assert.equal(codex.tokens, 400);
+    assert.equal(codex.exactCostUsd, 0.01);
+    assert.equal(codex.estimatedCostUsd, 0.02);
+    // An absent costEstimated cannot be presented as exact.
+    assert.equal(claude.exactCostUsd, 0);
+    assert.equal(claude.estimatedCostUsd, 0.5);
+
+    const pageOne = json((await get(activation, { view: 'rows', limit: '2' })).body);
+    assert.equal(pageOne.items.length, 2);
+    assert.equal(pageOne.total, 3);
+    assert.equal(pageOne.hasMore, true);
+    assert.equal(pageOne.nextOffset, 2);
+    for (const item of pageOne.items) {
+      assert.deepEqual(Object.keys(item).sort(), [
+        'accountRef', 'carrier', 'catId', 'costKind', 'display', 'intent', 'invocationId',
+        'model', 'provider', 'recordedAt', 'status', 'threadId', 'usage',
+      ]);
+    }
+    assert.equal(pageOne.items[0].accountRef, accountB, 'the newest row is first');
+    assert.ok(pageOne.items.every((item: { accountRef?: string }) => item.accountRef === accountA || item.accountRef === accountB));
+
+    const pageTwo = json((await get(activation, { view: 'rows', limit: '2', offset: '2' })).body);
+    assert.equal(pageTwo.items.length, 1);
+    assert.equal(pageTwo.hasMore, false);
+    assert.equal(pageTwo.nextOffset, null);
+
+    const csv = await get(activation, { view: 'csv' });
+    assert.equal(csv.headers['content-type'], 'text/csv; charset=utf-8');
+    assert.ok(csv.body.startsWith('\uFEFF'), 'CSV starts with a UTF-8 BOM');
+    assert.ok(csv.body.includes('"model,with-comma"'), 'commas are quoted');
+    assert.ok(csv.body.includes(accountA) && csv.body.includes(accountB));
+    assert.equal(csv.body.includes('owner-1'), false, 'no owner identity leaks into the export');
+
+    const threadsView = json((await get(activation, { view: 'threads' })).body);
+    assert.equal(threadsView.items[0].label, 'Thread one');
+
+    await activation.stop({ reason: 'test' });
+  }));
+
+test('the panel export returns one public openUrl action with the plugin API address', () =>
+  withTempDir(async (dir) => {
+    const activation = await start(
+      fakeHost({ dataPath: dir, storage: memoryStorage(), usage: new LiveUsage([row()]) }),
+    );
+    const action = json((await get(activation, { view: 'csv', origin: 'https://host.example', range: '7d' })).body);
+    assert.equal(action.ok, true);
+    assert.equal(action.act, 'openUrl');
+    assert.equal(
+      action.args.url,
+      'https://host.example/api/plugins/official.usage-lens/api?view=csv&range=7d',
+    );
+
+    const rejected = await get(activation, { view: 'csv', origin: 'javascript:alert(1)' });
+    assert.equal(rejected.status, 400);
+
+    await activation.stop({ reason: 'test' });
+  }));
+
+test('owner HTTP requests are the only callers; a read cannot be served as a write', () =>
+  withTempDir(async (dir) => {
+    const activation = await start(
+      fakeHost({ dataPath: dir, storage: memoryStorage(), usage: new LiveUsage([row()]) }),
+    );
+
+    // Without Host-verified owner HTTP facts the handler refuses even though the
+    // SDK wrapper admits a context-free call for tool entrypoints.
+    const anonymous = await activation.actions['usage-lens.api']!({
+      request: { method: 'GET', path: 'api', query: {} },
+    }) as { status: number };
+    assert.equal(anonymous.status, 403);
+
+    const wrongOperation = await activation.actions['usage-lens.api']!(
+      { request: { method: 'GET', path: 'api', query: {} } },
+      undefined,
+      ownerContext('write'),
+    ) as { status: number };
+    assert.equal(wrongOperation.status, 403);
+
+    await activation.stop({ reason: 'test' });
+  }));

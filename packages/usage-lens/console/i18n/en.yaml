@@ -1,0 +1,26 @@
+entry: Usage lens
+title: Usage lens · conversations
+loading: Reading the usage index…
+error: Could not read the usage index
+unavailable: This Host does not provide the usage reader (a Usage Lens capable Host is required); this plugin does not substitute an estimate.
+rows: Invocations
+threads: Conversations
+agents: Agents
+tokens: Tokens
+exact: Exact cost
+estimated: Estimated cost
+rangeAll: All
+range7d: Last 7 days
+range30d: Last 30 days
+sync: Sync
+export: Export CSV
+empty: No usage in this range yet
+invocations: "{0} invocations"
+agentSummary: "{0} invocations · {1} conversations"
+panelEntry: Usage (panel)
+panelTitle: Usage · panel
+agentEntry: View agent usage
+agentTitle: Usage lens · agents
+openThreads: View by conversation
+openPage: Open full panel
+recent: Recent invocations

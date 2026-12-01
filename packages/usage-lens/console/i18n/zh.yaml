@@ -1,0 +1,26 @@
+entry: 用量洞察
+title: 用量洞察 · 对话维度
+loading: 正在读取用量索引…
+error: 用量索引读取失败
+unavailable: 当前 Host 不提供用量读取接口（需要支持 Usage Lens 的 Host）；本插件不做估算替代。
+rows: 调用行
+threads: 对话
+agents: Agent
+tokens: Tokens
+exact: 精确成本
+estimated: 估算成本
+rangeAll: 全部
+range7d: 近 7 天
+range30d: 近 30 天
+sync: 同步
+export: 导出 CSV
+empty: 这个范围内还没有用量记录
+invocations: "{0} 次调用"
+agentSummary: "{0} 次调用 · {1} 个对话"
+panelEntry: 用量（侧栏）
+panelTitle: 用量 · 侧栏
+agentEntry: 查看 Agent 用量
+agentTitle: 用量洞察 · Agent 维度
+openThreads: 按对话查看
+openPage: 打开完整面板
+recent: 最近调用
