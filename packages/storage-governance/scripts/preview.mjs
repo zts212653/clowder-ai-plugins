@@ -87,6 +87,11 @@ const mock = `<script>
         });
         var command=message.request.body;
         if(method==='GET') reply={items:window.__sgQuarantine.slice()};
+        else if(command.action==='preview') reply={retain:command.retain,projects:[{projectPath:'合成项目',decisions:[
+          {path:'fixture/fresh',name:'活跃工位',decision:'keep',reason:'recently-active'},
+          {path:'fixture/idle',name:'已合入工位',decision:command.retain>0?'keep':'isolate',
+            reason:command.retain>0?'retained-by-count':'merged-idle'},
+        ]}]};
         else if(!window.__sgQuarantine.some(function(row){return row.id===command.id;}) ||
             (command.action==='purge' && command.confirmItemId!==command.id)) reply={reason:'confirm-item'};
         else {

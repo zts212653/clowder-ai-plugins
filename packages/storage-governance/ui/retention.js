@@ -4,6 +4,9 @@
   var status = document.getElementById('retention-status');
   var rows = document.getElementById('retention-items');
   var refresh = document.getElementById('retention-refresh');
+  var policy = document.getElementById('worktree-policy-preview');
+  var policyStatus = document.getElementById('worktree-policy-status');
+  var policyResults = document.getElementById('worktree-policy-results');
   var dialog = document.getElementById('retention-confirm');
   var pending = null;
   var busy = false;
@@ -118,6 +121,44 @@
   refresh.onclick = function () {
     void load();
   };
+  policy.addEventListener('submit', async function (event) {
+    event.preventDefault();
+    var button = policy.querySelector('button');
+    button.disabled = true;
+    policyStatus.textContent = '正在核对归属、活动与 Git 记录…';
+    policyResults.replaceChildren();
+    try {
+      var retain = document.getElementById('worktree-retain').valueAsNumber;
+      var result = await window.SGBridge.request('POST', 'retention', { action: 'preview', retain: retain });
+      if (!Array.isArray(result.projects)) {
+        policyStatus.textContent = '当前宿主尚未提供工位预演。';
+        return;
+      }
+      var labels = { keep: '保留', isolate: '建议隔离', verify: '待核验', missing: '登记缺失' };
+      var explanations = { 'retained-by-count': '在项目保留数内', 'merged-idle': '已合入且空闲', 'shared-worktree': '存在其他会话引用',
+        'recently-active': '七天内有活动', 'owner-pinned': '会话已置顶', 'active-task': '会话仍在运行', 'worktree-missing': '原路径不存在' };
+      result.projects.forEach(function (project) {
+        var group = element('section', '');
+        group.append(element('h3', project.projectPath, 'section-title'));
+        var items = element('ul', '', 'retention-list');
+        project.decisions.forEach(function (row) {
+          var item = element('li', '', 'retention-row');
+          var label = labels[row.decision] + ' · ' + row.name;
+          var notes = explanations[row.reason] || reason(row.reason);
+          var detail = element('div', row.path, 'retention-path');
+          item.append(element('strong', label), element('span', notes), detail);
+          items.append(item);
+        });
+        group.append(items);
+        policyResults.append(group);
+      });
+      policyStatus.textContent = result.projects.length ? '预演完成。' : '暂无具备登记的项目工位。';
+    } catch {
+      policyStatus.textContent = '工位预演暂不可用，请稍后重试。';
+    } finally {
+      button.disabled = false;
+    }
+  });
   dialog.addEventListener('close', function () {
     var item = pending;
     pending = null;

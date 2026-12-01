@@ -25,9 +25,19 @@
       <summary id="retention-title">我的隔离工位</summary>
       <div class="section-head">
         <button class="btn ghost" id="retention-refresh" type="button">刷新隔离清单</button></div>
-      <p class="section-note">已合入、空闲超过七天且未置顶的工位会进入隔离区。可恢复到原路径。隔离满十四天后，可逐项确认永久清理。</p>
+      <p class="section-note">工位可恢复到原路径。隔离满十四天后，可逐项确认永久清理。</p>
       <p id="retention-status" role="status">正在读取隔离工位…</p>
       <ul id="retention-items" class="retention-list"></ul>
+    </details>
+    <details class="section" id="worktree-policy">
+      <summary>工位保留预演</summary>
+      <form id="worktree-policy-preview" class="head-actions">
+        <label for="worktree-retain">每项目保留数</label>
+        <input class="input" id="worktree-retain" type="number" min="0" max="1000" value="15" required>
+        <button class="btn ghost" type="submit">预演</button>
+      </form>
+      <p class="section-note" id="worktree-policy-status" role="status"></p>
+      <div id="worktree-policy-results"></div>
     </details>
     <dialog id="retention-confirm" aria-labelledby="retention-confirm-title" aria-describedby="retention-target">
       <form method="dialog">
