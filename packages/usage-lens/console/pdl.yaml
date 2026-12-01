@@ -46,6 +46,14 @@ views:
         tone: warn
         text: t:usageLens.unavailable
         when: $.lens.unavailable
+      - type: notice
+        tone: warn
+        text: t:usageLens.visibilityError
+        when: $.lens.visibilityUnavailable
+      - type: notice
+        tone: warn
+        text: t:usageLens.partial
+        when: $.lens.partial
       - type: kv
         when: $.lens.available
         from:
@@ -61,6 +69,8 @@ views:
             v: $.lens.index.exactCostLabel
           - k: t:usageLens.estimated
             v: $.lens.index.estimatedCostLabel
+          - k: t:usageLens.unknown
+            v: $.lens.index.unknownCostLabel
       - type: toolbar
         when: $.lens.available
         items:
@@ -118,6 +128,8 @@ views:
               v: '@exactCostLabel'
             - w: num
               v: '@estimatedCostLabel'
+            - w: num
+              v: '@unknownCostLabel'
   usageLens.agents:
     title: t:usageLens.agentTitle
     loading: t:usageLens.loading
@@ -129,6 +141,14 @@ views:
         tone: warn
         text: t:usageLens.unavailable
         when: $.lens.unavailable
+      - type: notice
+        tone: warn
+        text: t:usageLens.visibilityError
+        when: $.lens.visibilityUnavailable
+      - type: notice
+        tone: warn
+        text: t:usageLens.partial
+        when: $.lens.partial
       - type: kv
         when: $.lens.available
         from:
@@ -142,6 +162,8 @@ views:
             v: $.lens.index.exactCostLabel
           - k: t:usageLens.estimated
             v: $.lens.index.estimatedCostLabel
+          - k: t:usageLens.unknown
+            v: $.lens.index.unknownCostLabel
       - type: toolbar
         when: $.lens.available
         items:
@@ -196,6 +218,8 @@ views:
               v: '@exactCostLabel'
             - w: num
               v: '@estimatedCostLabel'
+            - w: num
+              v: '@unknownCostLabel'
   usageLens.beside:
     title: t:usageLens.panelTitle
     loading: t:usageLens.loading
@@ -207,6 +231,17 @@ views:
         tone: warn
         text: t:usageLens.unavailable
         when: $.lens.unavailable
+      - type: notice
+        tone: warn
+        text: t:usageLens.visibilityError
+        when: $.lens.visibilityUnavailable
+      - type: notice
+        tone: warn
+        text: t:usageLens.partial
+        when: $.lens.partial
+      - type: notice
+        text: t:usageLens.noThread
+        when: $.lens.noThread
       - type: kv
         when: $.lens.available
         from:
@@ -216,6 +251,8 @@ views:
             v: $.lens.index.exactCostLabel
           - k: t:usageLens.estimated
             v: $.lens.index.estimatedCostLabel
+          - k: t:usageLens.unknown
+            v: $.lens.index.unknownCostLabel
       - type: list
         when: $.lens.available
         from: $.lens.agents
@@ -272,6 +309,7 @@ requests:
     query:
       view: beside
       range: state.range
+      threadId: host:currentThread.id
   sync:
     path: api
     method: POST

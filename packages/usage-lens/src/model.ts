@@ -9,7 +9,7 @@ export interface ToolCounts {
   skill?: number;
 }
 
-export type CostKind = 'exact' | 'estimated' | 'none';
+export type CostKind = 'exact' | 'estimated' | 'unknown' | 'none';
 
 /** One Host row, reduced to the facts this plugin indexes. */
 export interface UsageRecord {
@@ -136,12 +136,15 @@ export function readUsageRecord(value: unknown): UsageRecord | null {
 }
 
 /**
- * Exact cost requires the Host to say the number is not estimated.
- * An absent flag cannot be presented as exact, so it stays estimated.
+ * The Host says whether a cost was estimated. Some historical carriers saved an
+ * actual provider cost without setting the flag, so an absent flag stays
+ * unknown: it is neither presented as exact nor merged into the estimated total.
  */
 export function costKindOf(record: UsageRecord): CostKind {
   if (record.usage.costUsd === undefined) return 'none';
-  return record.usage.costEstimated === false ? 'exact' : 'estimated';
+  if (record.usage.costEstimated === false) return 'exact';
+  if (record.usage.costEstimated === true) return 'estimated';
+  return 'unknown';
 }
 
 /** Prune the usage object down to the facts the Host actually reported. */

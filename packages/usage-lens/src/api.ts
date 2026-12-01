@@ -13,6 +13,17 @@ export interface HttpResult {
   readonly body: string;
 }
 
+/** The Host cap for one `threads.list({threadIds})` candidate read. */
+const THREAD_CANDIDATE_CHUNK = 5_000;
+const DEFAULT_LIMIT = 50;
+const MAX_LIMIT = 500;
+const CSV_ROW_LIMIT = 20_000;
+
+export interface ThreadRef {
+  readonly id: string;
+  readonly title: string | null;
+}
+
 export interface ApiDeps {
   readonly pluginInstanceId: string;
   readonly pluginId: string;
@@ -21,11 +32,11 @@ export interface ApiDeps {
   readonly storage: PluginStorageHost;
   readonly index: UsageIndex | undefined;
   readonly storeError: string | undefined;
-  readonly sync: (options: SyncOptions) => Promise<SyncResult>;
-  readonly checkpoint: () => Promise<BackfillCheckpoint | null>;
-  readonly lastSync: () => (SyncResult & { readonly at: number }) | null;
-  /** Host-authored conversation titles for an exact owner-visible candidate set. */
-  readonly threadLabels: (threadIds: readonly string[]) => Promise<Record<string, string | null>>;
+  readonly sync: (ownerId: string, options: SyncOptions) => Promise<SyncResult>;
+  readonly checkpoint: (ownerId: string) => Promise<BackfillCheckpoint | null>;
+  readonly lastSync: (ownerId: string) => (SyncResult & { readonly at: number }) | null;
+  /** Current Host-visible threads for an exact candidate set. */
+  readonly listThreads: (threadIds: readonly string[]) => Promise<readonly ThreadRef[]>;
   readonly log: (level: 'debug' | 'info' | 'warn' | 'error', message: string, fields?: Record<string, unknown>) => void;
 }
 
@@ -38,10 +49,6 @@ const CSV_HEADERS = {
   'content-type': 'text/csv; charset=utf-8',
   'cache-control': 'no-store',
 } as const;
-
-const DEFAULT_LIMIT = 50;
-const MAX_LIMIT = 500;
-const CSV_ROW_LIMIT = 20_000;
 
 function json(status: number, payload: unknown): HttpResult {
   return { status, headers: JSON_HEADERS, body: JSON.stringify(payload) };
@@ -92,8 +99,15 @@ function formatTokens(value: number): string {
   return String(value);
 }
 
-function formatUsd(value: number, estimated: boolean): string {
-  return `${estimated ? '≈' : ''}$${value.toFixed(4)}`;
+/**
+ * Exact `$x`, estimated `≈$x`, and an unrecoverable flag `$x?` stay visually
+ * distinct so a missing historical flag is never shown as either certainty.
+ */
+function formatCost(value: number | undefined, kind: 'exact' | 'estimated' | 'unknown' | 'none'): string {
+  if (value === undefined || kind === 'none') return '—';
+  if (kind === 'estimated') return `≈$${value.toFixed(4)}`;
+  if (kind === 'unknown') return `$${value.toFixed(4)}?`;
+  return `$${value.toFixed(4)}`;
 }
 
 function formatTime(ms: number | null): string {
@@ -101,6 +115,10 @@ function formatTime(ms: number | null): string {
   const date = new Date(ms);
   const pad = (part: number) => String(part).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function shortThread(threadId: string): string {
+  return threadId.length > 8 ? `${threadId.slice(0, 8)}…` : threadId;
 }
 
 function rowView(record: UsageRecord, threadLabel?: string | null) {
@@ -114,15 +132,11 @@ function rowView(record: UsageRecord, threadLabel?: string | null) {
       sub: threadLabel ?? shortThread(record.threadId),
       threadLabel: threadLabel ?? shortThread(record.threadId),
       tokens: tokens > 0 ? formatTokens(tokens) : '—',
-      cost: usage.costUsd === undefined ? '—' : formatUsd(usage.costUsd, kind !== 'exact'),
+      cost: formatCost(usage.costUsd, kind),
       costKind: kind,
       lastAt: formatTime(record.recordedAt),
     },
   };
-}
-
-function shortThread(threadId: string): string {
-  return threadId.length > 8 ? `${threadId.slice(0, 8)}…` : threadId;
 }
 
 function costs(counts: IndexCounts) {
@@ -130,9 +144,11 @@ function costs(counts: IndexCounts) {
     tokens: counts.tokens,
     tokensLabel: formatTokens(counts.tokens),
     exactCostUsd: counts.exactCostUsd,
-    exactCostLabel: formatUsd(counts.exactCostUsd, false),
+    exactCostLabel: formatCost(counts.exactCostUsd, 'exact'),
     estimatedCostUsd: counts.estimatedCostUsd,
-    estimatedCostLabel: formatUsd(counts.estimatedCostUsd, true),
+    estimatedCostLabel: formatCost(counts.estimatedCostUsd, 'estimated'),
+    unknownCostUsd: counts.unknownCostUsd,
+    unknownCostLabel: formatCost(counts.unknownCostUsd, 'unknown'),
   };
 }
 
@@ -147,41 +163,37 @@ function indexView(counts: IndexCounts) {
   };
 }
 
-async function statusPayload(deps: ApiDeps) {
-  const checkpoint = deps.index ? await deps.checkpoint().catch(() => null) : null;
-  const lastSync = deps.lastSync();
-  const counts = deps.index?.counts();
-  const available = deps.usage !== undefined && deps.index !== undefined;
+function syncView(result: (SyncResult & { readonly at?: number }) | null) {
+  if (result === null) return null;
   return {
-    available,
-    unavailable: !available,
-    ready: available && (counts?.rows ?? 0) > 0,
-    state: available ? ((counts?.rows ?? 0) > 0 ? 'ready' : 'empty') : 'unavailable',
-    ...(available ? {} : { reason: deps.usage === undefined ? 'host-usage-unavailable' : deps.storeError ?? 'index-unavailable' }),
-    pluginId: deps.pluginId,
-    contractVersion: deps.contractVersion,
-    index: counts ? indexView(counts) : null,
-    checkpoint: checkpoint
-      ? {
-          phase: checkpoint.phase,
-          completedAt: checkpoint.completedAt ?? null,
-          lastRecordedAt: checkpoint.lastRecordedAt ?? null,
-        }
-      : null,
-    lastRecordedLabel: formatTime(counts?.lastRecordedAt ?? null),
-    sync: lastSync
-      ? {
-          state: lastSync.state,
-          pages: lastSync.pages,
-          rowsSeen: lastSync.rowsSeen,
-          rowsWritten: lastSync.rowsWritten,
-          hasMore: lastSync.hasMore,
-          at: lastSync.at,
-          atLabel: formatTime(lastSync.at),
-        }
-      : null,
-    activity: null,
+    state: result.state,
+    pages: result.pages,
+    rowsSeen: result.rowsSeen,
+    rowsWritten: result.rowsWritten,
+    hasMore: result.hasMore,
+    ...(result.error ? { error: result.error } : {}),
+    ...(result.at !== undefined ? { at: result.at, atLabel: formatTime(result.at) } : {}),
   };
+}
+
+function rangeFlags(query: Record<string, unknown>) {
+  const range = queryString(query, 'range') ?? 'all';
+  return {
+    range,
+    rangeAll: range === 'all',
+    range7d: range === '7d',
+    range30d: range === '30d',
+  };
+}
+
+/**
+ * A completed full pass is the durable marker: `phase === 'incremental'` with a
+ * `completedAt` means the whole history was walked for this database. A later
+ * incremental tail being mid-flight does not shrink that covered range; it is
+ * reported separately through `sync.hasMore`.
+ */
+function completeness(checkpoint: BackfillCheckpoint | null): boolean {
+  return checkpoint?.phase === 'incremental' && checkpoint.completedAt !== undefined;
 }
 
 function pageOf(items: readonly unknown[], total: number, limit: number, offset: number) {
@@ -201,8 +213,9 @@ function threadGroupView(group: ThreadGroup, title?: string | null) {
     label: typeof title === 'string' && title.trim().length > 0 ? title : shortThread(group.key),
     lastRecordedLabel: formatTime(group.lastRecordedAt),
     tokensLabel: formatTokens(group.tokens),
-    exactCostLabel: formatUsd(group.exactCostUsd, false),
-    estimatedCostLabel: formatUsd(group.estimatedCostUsd, true),
+    exactCostLabel: formatCost(group.exactCostUsd, 'exact'),
+    estimatedCostLabel: formatCost(group.estimatedCostUsd, 'estimated'),
+    unknownCostLabel: formatCost(group.unknownCostUsd, 'unknown'),
   };
 }
 
@@ -211,18 +224,9 @@ function agentGroupView(group: AgentGroup) {
     ...group,
     lastRecordedLabel: formatTime(group.lastRecordedAt),
     tokensLabel: formatTokens(group.tokens),
-    exactCostLabel: formatUsd(group.exactCostUsd, false),
-    estimatedCostLabel: formatUsd(group.estimatedCostUsd, true),
-  };
-}
-
-function rangeFlags(query: Record<string, unknown>) {
-  const range = queryString(query, 'range') ?? 'all';
-  return {
-    range,
-    rangeAll: range === 'all',
-    range7d: range === '7d',
-    range30d: range === '30d',
+    exactCostLabel: formatCost(group.exactCostUsd, 'exact'),
+    estimatedCostLabel: formatCost(group.estimatedCostUsd, 'estimated'),
+    unknownCostLabel: formatCost(group.unknownCostUsd, 'unknown'),
   };
 }
 
@@ -284,9 +288,10 @@ function csvRow(record: UsageRecord): string[] {
   ].map(csvCell);
 }
 
-function csvPayload(deps: ApiDeps, filter: PageQuery): HttpResult {
-  const total = deps.index!.totals(filter).rows;
-  const records = deps.index!.allRows(filter, CSV_ROW_LIMIT);
+function csvPayload(deps: ApiDeps, ownerId: string, query: PageQuery, complete: boolean): HttpResult {
+  const index = deps.index!;
+  const total = index.totals(ownerId, query).rows;
+  const records = index.allRows(ownerId, query, CSV_ROW_LIMIT);
   const lines = [CSV_COLUMNS.join(','), ...records.map((record) => csvRow(record).join(','))];
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
   return {
@@ -295,6 +300,8 @@ function csvPayload(deps: ApiDeps, filter: PageQuery): HttpResult {
       ...CSV_HEADERS,
       'content-disposition': `attachment; filename="usage-lens-${stamp}.csv"`,
       'x-usage-lens-rows': String(records.length),
+      // The export only covers materialized rows; say so until a pass completes.
+      'x-usage-lens-complete': complete ? 'true' : 'false',
       ...(total > records.length ? { 'x-usage-lens-truncated': 'true' } : {}),
     },
     // Excel needs the BOM to read the file as UTF-8.
@@ -328,6 +335,8 @@ function unavailable(): HttpResult {
     index: null,
     checkpoint: null,
     sync: null,
+    partial: false,
+    complete: false,
     activity: null,
   });
 }
@@ -342,6 +351,8 @@ function indexError(deps: ApiDeps): HttpResult {
     index: null,
     checkpoint: null,
     sync: null,
+    partial: false,
+    complete: false,
     activity: null,
   });
 }
@@ -362,6 +373,110 @@ function pageQuery(query: Record<string, unknown>, filter: { sinceMs?: number; u
   };
 }
 
+/**
+ * Revalidate every materialized thread against the Host's current directory and
+ * install that exact set as the read scope. Runs before any usage query; a
+ * failed revalidation leaves the scope empty, so no stale row can be served.
+ */
+async function scopeVisibleThreads(deps: ApiDeps, ownerId: string): Promise<boolean> {
+  const index = deps.index!;
+  index.setVisibleThreads([]);
+  try {
+    const threadIds = index.distinctThreads(ownerId);
+    if (threadIds.length === 0) return true;
+    const visible = new Set<string>();
+    for (let offset = 0; offset < threadIds.length; offset += THREAD_CANDIDATE_CHUNK) {
+      const chunk = threadIds.slice(offset, offset + THREAD_CANDIDATE_CHUNK);
+      const found = await deps.listThreads(chunk);
+      for (const thread of found) visible.add(thread.id);
+    }
+    index.setVisibleThreads([...visible]);
+    return true;
+  } catch (error) {
+    deps.log('warn', 'usage-lens.visibility.failed', {
+      message: error instanceof Error ? error.message : 'unknown',
+    });
+    return false;
+  }
+}
+
+async function statusPayload(deps: ApiDeps, ownerId: string) {
+  const checkpoint = deps.index ? await deps.checkpoint(ownerId).catch(() => null) : null;
+  const last = deps.lastSync(ownerId);
+  const available = deps.usage !== undefined && deps.index !== undefined;
+  // Nothing is readable without the usage port, so do not revalidate or count then.
+  const visible = available ? await scopeVisibleThreads(deps, ownerId) : false;
+  const counts = available && visible ? deps.index!.countsVisible(ownerId) : null;
+  const complete = completeness(checkpoint);
+  return {
+    available,
+    unavailable: !available,
+    ready: available && complete,
+    state: !available
+      ? deps.usage === undefined ? 'unavailable' : 'error'
+      : !visible
+        ? 'visibility-unavailable'
+        : complete
+          ? 'ready'
+          : 'partial',
+    partial: available && (!visible || !complete),
+    complete: available && complete,
+    ...(!available
+      ? { reason: deps.usage === undefined ? 'host-usage-unavailable' : deps.storeError ?? 'index-unavailable' }
+      : {}),
+    ...(available && !visible ? { reason: 'thread-visibility-unavailable', visibilityUnavailable: true } : {}),
+    pluginId: deps.pluginId,
+    contractVersion: deps.contractVersion,
+    index: counts ? indexView(counts) : null,
+    checkpoint: checkpoint
+      ? {
+          phase: checkpoint.phase,
+          completedAt: checkpoint.completedAt ?? null,
+          lastRecordedAt: checkpoint.lastRecordedAt ?? null,
+        }
+      : null,
+    lastRecordedLabel: formatTime(counts?.lastRecordedAt ?? null),
+    sync: syncView(last),
+    activity: null,
+  };
+}
+
+/** Page-scoped titles only; a failed read falls back to the short id, not access. */
+async function threadLabels(
+  deps: ApiDeps,
+  threadIds: readonly string[],
+): Promise<Record<string, string | null>> {
+  const unique = [...new Set(threadIds)];
+  if (unique.length === 0) return {};
+  try {
+    const threads = await deps.listThreads(unique);
+    return Object.fromEntries(threads.map((thread) => [thread.id, thread.title]));
+  } catch {
+    return {};
+  }
+}
+
+function visibilityUnavailable(sync: SyncResult, flags: Record<string, unknown>): HttpResult {
+  return json(200, {
+    available: true,
+    unavailable: false,
+    state: 'visibility-unavailable',
+    visibilityUnavailable: true,
+    partial: true,
+    complete: false,
+    reason: 'thread-visibility-unavailable',
+    ...flags,
+    index: null,
+    sync: syncView(sync),
+    items: [],
+    total: 0,
+    limit: 0,
+    offset: 0,
+    hasMore: false,
+    nextOffset: null,
+  });
+}
+
 export async function handleApi(
   input: unknown,
   context: PluginHostActionContext | undefined,
@@ -369,6 +484,8 @@ export async function handleApi(
 ): Promise<HttpResult> {
   if (context?.kind !== 'owner-http-request') return json(403, { error: 'owner-request-required' });
   if (context.pluginInstanceId !== deps.pluginInstanceId) return json(403, { error: 'owner-request-required' });
+  const ownerId = typeof context.userId === 'string' ? context.userId.trim() : '';
+  if (ownerId.length === 0) return json(403, { error: 'owner-request-required' });
   if (!isRecord(input) || !isRecord(input['request'])) return json(400, { error: 'invalid-request' });
   const request = input['request'];
   const method = typeof request['method'] === 'string' ? request['method'].toUpperCase() : '';
@@ -385,65 +502,85 @@ export async function handleApi(
     if (deps.usage === undefined) return unavailable();
     if (deps.index === undefined) return indexError(deps);
     const maxPages = typeof body['maxPages'] === 'number' ? body['maxPages'] : 5;
-    const result = await deps.sync({
+    const result = await deps.sync(ownerId, {
       maxPages,
       reset: action === 'resync',
       ...(context.signal ? { signal: context.signal } : {}),
     });
-    const status = await statusPayload(deps);
+    const status = await statusPayload(deps, ownerId);
     return json(200, { sync: result, status });
   }
 
   const view = queryString(query, 'view') ?? 'status';
   const filter = rangeBounds(query);
+  const flags = rangeFlags(query);
 
-  if (view === 'status') return json(200, await statusPayload(deps));
+  if (view === 'status') return json(200, await statusPayload(deps, ownerId));
   if (deps.usage === undefined) return unavailable();
   if (deps.index === undefined) return indexError(deps);
 
-  // A read repairs the local index first; every pass is bounded and resumable.
-  if (view !== 'status') {
-    await deps.sync({ maxPages: 2, ...(context.signal ? { signal: context.signal } : {}) }).catch((error: unknown) => {
-      deps.log('warn', 'usage-lens.sync.failed', {
-        message: error instanceof Error ? error.message : 'unknown',
-      });
-    });
+  if (view === 'csv') {
+    const origin = queryString(query, 'origin');
+    if (origin !== undefined) {
+      // The panel asks for a browser-openable download without building a URL itself.
+      const url = csvUrl(deps.pluginId, origin, query);
+      return url === undefined
+        ? json(400, { error: 'invalid-origin' })
+        : json(200, { ok: true, act: 'openUrl', args: { url } });
+    }
   }
 
-  const page = pageQuery(query, filter);
+  // A read repairs the local index first; every pass is bounded and resumable.
+  const sync = await deps.sync(ownerId, {
+    maxPages: 2,
+    ...(context.signal ? { signal: context.signal } : {}),
+  }).catch((): SyncResult => ({
+    state: 'error',
+    pages: 0,
+    rowsSeen: 0,
+    rowsWritten: 0,
+    hasMore: true,
+    rows: 0,
+    error: 'sync-failed',
+  }));
+  const visible = await scopeVisibleThreads(deps, ownerId);
+  if (!visible) {
+    if (view === 'csv') return json(503, { error: 'thread-visibility-unavailable' });
+    return visibilityUnavailable(sync, flags);
+  }
+
+  const checkpoint = await deps.checkpoint(ownerId).catch(() => null);
+  const complete = completeness(checkpoint);
   const index = deps.index;
-  const indexCounts = indexView(index.counts());
-  const flags = rangeFlags(query);
+  const counts = index.countsVisible(ownerId);
+  const common = {
+    available: true,
+    unavailable: false,
+    state: complete ? 'ready' : 'partial',
+    partial: !complete,
+    complete,
+    ...flags,
+    index: indexView(counts),
+    sync: syncView(sync),
+  };
+  const page = pageQuery(query, filter);
 
   switch (view) {
     case 'rows': {
-      const { items, total } = index.listRows(page);
-      const labels = await deps.threadLabels([...new Set(items.map((item) => item.threadId))]);
+      const { items, total } = index.listRows(ownerId, page);
+      const labels = await threadLabels(deps, items.map((item) => item.threadId));
       return json(200, {
-        available: true,
-        unavailable: false,
-        state: 'ready',
+        ...common,
         view,
-        ...flags,
-        index: indexCounts,
-        ...pageOf(
-          items.map((item) => rowView(item, labels[item.threadId])),
-          total,
-          page.limit,
-          page.offset,
-        ),
+        ...pageOf(items.map((item) => rowView(item, labels[item.threadId])), total, page.limit, page.offset),
       });
     }
     case 'threads': {
-      const { items, total } = index.groupThreads(page);
-      const labels = await deps.threadLabels(items.map((item) => item.key));
+      const { items, total } = index.groupThreads(ownerId, page);
+      const labels = await threadLabels(deps, items.map((item) => item.key));
       return json(200, {
-        available: true,
-        unavailable: false,
-        state: 'ready',
+        ...common,
         view,
-        ...flags,
-        index: indexCounts,
         ...pageOf(
           items.map((item) => threadGroupView(item, labels[item.key])),
           total,
@@ -453,56 +590,46 @@ export async function handleApi(
       });
     }
     case 'agents': {
-      const { items, total } = index.groupAgents(page);
+      const { items, total } = index.groupAgents(ownerId, page);
       return json(200, {
-        available: true,
-        unavailable: false,
-        state: 'ready',
+        ...common,
         view,
-        ...flags,
-        index: indexCounts,
         ...pageOf(items.map(agentGroupView), total, page.limit, page.offset),
       });
     }
     case 'summary': {
-      const totals = index.totals(filter);
       return json(200, {
-        available: true,
-        unavailable: false,
-        state: 'ready',
+        ...common,
         view,
-        ...flags,
         range: filter,
-        index: indexView(totals),
+        index: indexView(index.totals(ownerId, page)),
       });
     }
     case 'beside': {
-      const totals = index.totals(filter);
-      const agents = index.groupAgents({ ...filter, limit: 5, offset: 0 });
-      const recent = index.listRows({ ...filter, limit: 5, offset: 0 });
-      const labels = await deps.threadLabels([...new Set(recent.items.map((item) => item.threadId))]);
+      if (page.threadId === undefined) {
+        return json(200, {
+          ...common,
+          view,
+          state: 'empty',
+          noThread: true,
+          agents: [],
+          recent: [],
+          note: 'thread-context-missing',
+        });
+      }
+      const agents = index.groupAgents(ownerId, { ...page, limit: 5, offset: 0 });
+      const recent = index.listRows(ownerId, { ...page, limit: 5, offset: 0 });
+      const labels = await threadLabels(deps, [...new Set(recent.items.map((item) => item.threadId))]);
       return json(200, {
-        available: true,
-        unavailable: false,
-        state: 'ready',
+        ...common,
         view,
-        ...flags,
-        index: indexView(totals),
+        index: indexView(index.totals(ownerId, page)),
         agents: agents.items.map(agentGroupView),
         recent: recent.items.map((item) => rowView(item, labels[item.threadId])),
       });
     }
-    case 'csv': {
-      const origin = queryString(query, 'origin');
-      if (origin !== undefined) {
-        // The panel asks for a browser-openable download without building a URL itself.
-        const url = csvUrl(deps.pluginId, origin, query);
-        return url === undefined
-          ? json(400, { error: 'invalid-origin' })
-          : json(200, { ok: true, act: 'openUrl', args: { url } });
-      }
-      return csvPayload(deps, { ...filter, limit: CSV_ROW_LIMIT, offset: 0 });
-    }
+    case 'csv':
+      return csvPayload(deps, ownerId, page, complete);
     default:
       return json(400, { error: 'unknown-view' });
   }

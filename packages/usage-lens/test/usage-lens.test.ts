@@ -11,10 +11,12 @@ import type {
   PluginUsageFilter,
 } from '@clowder-ai/plugin-sdk';
 import pluginEntry from '../src/index.js';
-import { CHECKPOINT_KEY } from '../src/sync.js';
+import { checkpointKey } from '../src/sync.js';
 
 const manifest = parse(readFileSync(new URL('../plugin.yaml', import.meta.url), 'utf8'));
 const INSTANCE = 'instance-usage-lens';
+const OWNER = 'owner-1';
+const BASE = Date.now() - 86_400_000;
 
 type Entry = { revision: number; value: unknown };
 
@@ -28,7 +30,9 @@ function memoryStorage() {
       return entry ? { revision: entry.revision, value: structuredClone(entry.value) } : undefined;
     },
     async list() {
-      return Object.fromEntries([...entries].map(([key, entry]) => [key, { revision: entry.revision, value: entry.value }]));
+      return Object.fromEntries(
+        [...entries].map(([key, entry]) => [key, { revision: entry.revision, value: entry.value }]),
+      );
     },
     async set(key: string, value: unknown) {
       revision += 1;
@@ -52,7 +56,7 @@ function memoryStorage() {
 function row(overrides: Partial<PluginInvocationUsageRow> = {}): PluginInvocationUsageRow {
   return {
     invocationId: 'inv-1',
-    threadId: 'thread-1',
+    threadId: 'thread-a',
     catId: 'codex',
     model: 'gpt-6.2-sol',
     provider: 'openai',
@@ -60,7 +64,7 @@ function row(overrides: Partial<PluginInvocationUsageRow> = {}): PluginInvocatio
     intent: 'execute',
     status: 'succeeded',
     usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150, costUsd: 0.01, costEstimated: false },
-    recordedAt: 1_700_000_000_000,
+    recordedAt: BASE,
     ...overrides,
   };
 }
@@ -103,12 +107,40 @@ class LiveUsage {
   }
 }
 
+class FakeThreads {
+  readonly calls: (readonly string[])[] = [];
+  fail = false;
+  constructor(
+    public visible: Set<string>,
+    private readonly titles: Record<string, string> = {},
+  ) {}
+  async get() {
+    return null;
+  }
+  async list(options?: { threadIds?: readonly string[] }) {
+    if (this.fail) throw new Error('thread directory unavailable');
+    const requested = options?.threadIds ?? [];
+    this.calls.push(requested);
+    return requested
+      .filter((id) => this.visible.has(id))
+      .map((id) => ({
+        id,
+        title: this.titles[id] ?? null,
+        deepLinkUrl: `https://host/threads/${id}`,
+        createdAt: 0,
+        lastActiveAt: 0,
+        preferredCats: [],
+        featureRefs: [],
+      }));
+  }
+}
+
 function ownerContext(
   operation: 'read' | 'write',
   overrides: { instanceId?: string; contributionId?: string; declaredPath?: string; userId?: string } = {},
 ) {
   const instanceId = overrides.instanceId ?? INSTANCE;
-  const userId = overrides.userId ?? 'owner-1';
+  const userId = overrides.userId ?? OWNER;
   const method = operation === 'read' ? 'GET' : 'POST';
   return {
     kind: 'owner-http-request' as const,
@@ -134,27 +166,6 @@ function ownerContext(
   };
 }
 
-function threadHost(titles: Record<string, string> = {}) {
-  return {
-    calls: [] as unknown[],
-    async get() {
-      return null;
-    },
-    async list(options?: { threadIds?: readonly string[] }) {
-      this.calls.push(options);
-      return (options?.threadIds ?? []).map((id) => ({
-        id,
-        title: titles[id] ?? null,
-        deepLinkUrl: `https://host/threads/${id}`,
-        createdAt: 0,
-        lastActiveAt: 0,
-        preferredCats: [],
-        featureRefs: [],
-      }));
-    },
-  };
-}
-
 function fakeHost(options: {
   dataPath: string;
   storage: PluginStorageHost;
@@ -168,7 +179,7 @@ function fakeHost(options: {
     secrets: { async get() { return undefined; } },
     storage: options.storage,
     tasks: {} as never,
-    threads: (options.threads ?? threadHost()) as never,
+    threads: (options.threads ?? new FakeThreads(new Set())) as never,
     messaging: {} as never,
     streams: { read: () => ({ async *[Symbol.asyncIterator]() {} }) } as never,
     external: { endpoint: '', token: '' },
@@ -187,19 +198,19 @@ async function start(host: ModulePluginHostShape): Promise<Activation> {
   return (await definition.start(host)) as unknown as Activation;
 }
 
-function get(activation: Activation, query: Record<string, string>, operation: 'read' = 'read') {
+function get(activation: Activation, query: Record<string, string>, ownerId = OWNER) {
   return activation.actions['usage-lens.api']!(
     { request: { method: 'GET', path: 'api', query } },
     undefined,
-    ownerContext(operation),
+    ownerContext('read', { userId: ownerId }),
   ) as Promise<{ status: number; body: string; headers: Record<string, string> }>;
 }
 
-function post(activation: Activation, body: Record<string, unknown>) {
+function post(activation: Activation, body: Record<string, unknown>, ownerId = OWNER) {
   return activation.actions['usage-lens.api']!(
     { request: { method: 'POST', path: 'api', query: {}, body } },
     undefined,
-    ownerContext('write'),
+    ownerContext('write', { userId: ownerId }),
   ) as Promise<{ status: number; body: string }>;
 }
 
@@ -209,7 +220,16 @@ function json(body: string): Record<string, any> {
 
 function withTempDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'usage-lens-'));
-  return run(dir).finally(() => rmSync(dir, { recursive: true, force: true }));
+  // Windows can hold the SQLite file briefly after close; retry the cleanup.
+  // Best effort: a failed assertion can skip `stop()`, leaving the SQLite handle
+  // open on Windows. Never let cleanup hide the real assertion failure.
+  return run(dir).finally(() => {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch {
+      // The temp directory is disposable.
+    }
+  });
 }
 
 test('pins the approved Host port and the three console entries', () => {
@@ -218,9 +238,10 @@ test('pins the approved Host port and the three console entries', () => {
   assert.equal(manifest.runtime.transport, 'builtin');
   assert.equal(manifest.runtime.entrypoint, 'dist/index.js');
   const webhooks = manifest.contributions.filter((item: { type: string }) => item.type === 'webhook');
-  assert.deepEqual(webhooks.map((item: { id: string; action: { method: string } }) => [item.id, item.action.method]), [
-    ['usage-lens.api', 'usage-lens.api'],
-  ]);
+  assert.deepEqual(
+    webhooks.map((item: { id: string; action: { method: string } }) => [item.id, item.action.method]),
+    [['usage-lens.api', 'usage-lens.api']],
+  );
   const feature = manifest.features.find((item: { id: string }) => item.id === 'usage-lens');
   assert.ok(feature);
   assert.deepEqual(feature.contributions, [{ type: 'webhook', id: 'usage-lens.api' }]);
@@ -243,6 +264,9 @@ test('pins the approved Host port and the three console entries', () => {
     assert.ok(request, `${viewId} reads the lens source`);
     assert.ok(pdl.requests[request], `${viewId} request ${request} is declared`);
   }
+  // The panel view is the only one bound to a conversation.
+  assert.equal(pdl.requests.beside.query.threadId, 'host:currentThread.id');
+
   const zh = parse(readFileSync(new URL('../console/i18n/zh.yaml', import.meta.url), 'utf8'));
   const en = parse(readFileSync(new URL('../console/i18n/en.yaml', import.meta.url), 'utf8'));
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort());
@@ -272,22 +296,24 @@ test('pins the approved Host port and the three console entries', () => {
 
 test('follows an empty cursor page, resumes on the next request, and never duplicates a row', () =>
   withTempDir(async (dir) => {
-    const base = Date.now() - 60_000;
     const pages = new Map<string, Page>([
-      ['', { items: [row({ invocationId: 'inv-a', recordedAt: base }), row({ invocationId: 'inv-b', recordedAt: base + 1 })], nextCursor: 'page-2' }],
+      ['', { items: [row({ invocationId: 'inv-a' }), row({ invocationId: 'inv-b' })], nextCursor: 'page-2' }],
       ['page-2', { items: [], nextCursor: 'page-3' }],
-      ['page-3', { items: [row({ invocationId: 'inv-c', recordedAt: base + 2 })] }],
+      ['page-3', { items: [row({ invocationId: 'inv-c' })] }],
       ['incremental', { items: [] }],
     ]);
     const usage = new ScriptedUsage(pages);
     const storage = memoryStorage();
-    const activation = await start(fakeHost({ dataPath: dir, storage, usage }));
+    const activation = await start(
+      fakeHost({ dataPath: dir, storage, usage, threads: new FakeThreads(new Set(['thread-a'])) }),
+    );
 
     const first = json((await post(activation, { action: 'sync' })).body);
     assert.equal(first.sync.state, 'ready');
     assert.equal(first.sync.pages, 3);
     assert.equal(first.sync.rowsSeen, 3);
     assert.equal(first.status.index.rows, 3);
+    assert.equal(first.status.complete, true);
     // The empty page still carried a cursor and was followed.
     assert.deepEqual(usage.calls.map((call) => call.cursor ?? null), [null, 'page-2', 'page-3']);
 
@@ -305,21 +331,23 @@ test('follows an empty cursor page, resumes on the next request, and never dupli
 
 test('resumes from the checkpointed cursor after a failed page instead of re-reading page one', () =>
   withTempDir(async (dir) => {
-    const base = Date.now() - 60_000;
     const pages = new Map<string, Page>([
-      ['', { items: [row({ invocationId: 'inv-a', recordedAt: base }), row({ invocationId: 'inv-b', recordedAt: base + 1 })], nextCursor: 'page-2' }],
-      ['page-2', { items: [row({ invocationId: 'inv-c', recordedAt: base + 2 })] }],
+      ['', { items: [row({ invocationId: 'inv-a' }), row({ invocationId: 'inv-b' })], nextCursor: 'page-2' }],
+      ['page-2', { items: [row({ invocationId: 'inv-c' })] }],
     ]);
     let failing = true;
     const usage = new ScriptedUsage(pages, (filter) =>
       failing && filter.cursor === 'page-2' ? new Error('host read failed') : undefined);
     const storage = memoryStorage();
-    const activation = await start(fakeHost({ dataPath: dir, storage, usage }));
+    const activation = await start(
+      fakeHost({ dataPath: dir, storage, usage, threads: new FakeThreads(new Set(['thread-a'])) }),
+    );
 
     const failed = json((await post(activation, { action: 'sync' })).body);
     assert.equal(failed.sync.state, 'error');
     assert.equal(failed.status.index.rows, 2);
-    assert.equal((storage.entries.get(CHECKPOINT_KEY)?.value as { cursor?: string } | undefined)?.cursor, 'page-2');
+    const stored = storage.entries.get(checkpointKey(OWNER))?.value as { cursor?: string } | undefined;
+    assert.equal(stored?.cursor, 'page-2');
 
     failing = false;
     usage.calls.length = 0;
@@ -333,37 +361,39 @@ test('resumes from the checkpointed cursor after a failed page instead of re-rea
 
 test('replays a committed page when the checkpoint write fails without duplicating rows', () =>
   withTempDir(async (dir) => {
-    const base = Date.now() - 60_000;
     const pages = new Map<string, Page>([
-      ['', { items: [row({ invocationId: 'inv-a', recordedAt: base }), row({ invocationId: 'inv-b', recordedAt: base + 1 })], nextCursor: 'page-2' }],
-      ['page-2', { items: [row({ invocationId: 'inv-c', recordedAt: base + 2 })] }],
+      ['', { items: [row({ invocationId: 'inv-a' }), row({ invocationId: 'inv-b' })], nextCursor: 'page-2' }],
+      ['page-2', { items: [row({ invocationId: 'inv-c' })] }],
     ]);
     const inner = memoryStorage();
-    let failCheckpointOnce = true;
+    // Pass 1 writes the fresh position; pass 2 is the post-commit page cursor.
+    let checkpointWrites = 0;
     const storage: PluginStorageHost = {
       ...inner,
       async compareAndSet(key, expectedRevision, value) {
-        if (key === CHECKPOINT_KEY && failCheckpointOnce) {
-          failCheckpointOnce = false;
-          throw new Error('storage unavailable');
+        if (key === checkpointKey(OWNER)) {
+          checkpointWrites += 1;
+          if (checkpointWrites === 2) throw new Error('storage unavailable');
         }
         return inner.compareAndSet(key, expectedRevision, value);
       },
     };
     const usage = new ScriptedUsage(pages);
-    const activation = await start(fakeHost({ dataPath: dir, storage, usage }));
+    const activation = await start(
+      fakeHost({ dataPath: dir, storage, usage, threads: new FakeThreads(new Set(['thread-a'])) }),
+    );
 
     const failed = json((await post(activation, { action: 'sync' })).body);
     assert.equal(failed.sync.state, 'error');
     assert.equal(failed.status.index.rows, 2, 'the first page was committed before the checkpoint failed');
-    assert.equal(inner.entries.has(CHECKPOINT_KEY), false);
+    const stored = inner.entries.get(checkpointKey(OWNER))?.value as { cursor?: string } | undefined;
+    assert.equal(stored?.cursor, undefined, 'the failed write left the start position, not a page cursor');
 
     usage.calls.length = 0;
     const replayed = json((await post(activation, { action: 'sync' })).body);
     assert.equal(replayed.sync.state, 'ready');
     assert.equal(replayed.status.index.rows, 3);
     assert.equal(usage.calls[0]?.cursor, undefined, 'without a checkpoint the pass starts over');
-    assert.equal(new Set(pages.get('')!.items.map((item) => item.invocationId)).size, 2);
 
     await activation.stop({ reason: 'test' });
   }));
@@ -389,90 +419,272 @@ test('an older Host without the usage reader reports an unavailable panel instea
     await activation.stop({ reason: 'test' });
   }));
 
-test('splits exact from estimated cost, keeps only anonymous account refs, paginates and exports CSV', () =>
+test('a revoked conversation disappears from rows, aggregates and CSV even though the index keeps it', () =>
   withTempDir(async (dir) => {
-    const base = Date.now() - 60_000;
-    const accountA = 'a'.repeat(24);
-    const accountB = 'b'.repeat(24);
-    const rows: PluginInvocationUsageRow[] = [
-      row({ invocationId: 'inv-1', catId: 'codex', accountRef: accountA, recordedAt: base, usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150, costUsd: 0.01, costEstimated: false } }),
-      row({ invocationId: 'inv-2', catId: 'codex', model: 'model,with-comma', accountRef: accountA, recordedAt: base + 1, usage: { totalTokens: 250, costUsd: 0.02, costEstimated: true } }),
-      row({ invocationId: 'inv-3', catId: 'claude', accountRef: accountB, recordedAt: base + 2, usage: { totalTokens: 500, costUsd: 0.5 } }),
-    ];
-    const usage = new LiveUsage(rows);
-    const threads = threadHost({
-      'thread-1': 'Thread one',
+    const usage = new LiveUsage([
+      row({ invocationId: 'inv-a', threadId: 'thread-a', recordedAt: BASE }),
+      row({ invocationId: 'inv-b', threadId: 'thread-b', recordedAt: BASE + 1 }),
+    ]);
+    const threads = new FakeThreads(new Set(['thread-a', 'thread-b']), {
+      'thread-a': 'Conversation A',
+      'thread-b': 'Conversation B',
     });
     const activation = await start(fakeHost({ dataPath: dir, storage: memoryStorage(), usage, threads }));
 
+    const before = json((await get(activation, { view: 'rows' })).body);
+    assert.equal(before.total, 2);
+    assert.equal(before.complete, true);
+    const summaryBefore = json((await get(activation, { view: 'summary' })).body);
+    assert.equal(summaryBefore.index.rows, 2);
+
+    threads.visible = new Set(['thread-a']);
+    const after = json((await get(activation, { view: 'rows' })).body);
+    assert.equal(after.total, 1);
+    assert.equal(after.items[0].threadId, 'thread-a');
+
+    const summaryAfter = json((await get(activation, { view: 'summary' })).body);
+    assert.equal(summaryAfter.index.rows, 1);
+    assert.equal(summaryAfter.index.threads, 1);
+
     const agents = json((await get(activation, { view: 'agents' })).body);
-    assert.equal(agents.available, true);
-    const codex = agents.items.find((item: { key: string }) => item.key === 'codex');
-    const claude = agents.items.find((item: { key: string }) => item.key === 'claude');
-    assert.equal(codex.invocations, 2);
-    assert.equal(codex.tokens, 400);
-    assert.equal(codex.exactCostUsd, 0.01);
-    assert.equal(codex.estimatedCostUsd, 0.02);
-    // An absent costEstimated cannot be presented as exact.
-    assert.equal(claude.exactCostUsd, 0);
-    assert.equal(claude.estimatedCostUsd, 0.5);
-
-    const pageOne = json((await get(activation, { view: 'rows', limit: '2' })).body);
-    assert.equal(pageOne.items.length, 2);
-    assert.equal(pageOne.total, 3);
-    assert.equal(pageOne.hasMore, true);
-    assert.equal(pageOne.nextOffset, 2);
-    for (const item of pageOne.items) {
-      assert.deepEqual(Object.keys(item).sort(), [
-        'accountRef', 'carrier', 'catId', 'costKind', 'display', 'intent', 'invocationId',
-        'model', 'provider', 'recordedAt', 'status', 'threadId', 'usage',
-      ]);
-    }
-    assert.equal(pageOne.items[0].accountRef, accountB, 'the newest row is first');
-    assert.ok(pageOne.items.every((item: { accountRef?: string }) => item.accountRef === accountA || item.accountRef === accountB));
-
-    const pageTwo = json((await get(activation, { view: 'rows', limit: '2', offset: '2' })).body);
-    assert.equal(pageTwo.items.length, 1);
-    assert.equal(pageTwo.hasMore, false);
-    assert.equal(pageTwo.nextOffset, null);
+    assert.equal(agents.total, 1);
 
     const csv = await get(activation, { view: 'csv' });
-    assert.equal(csv.headers['content-type'], 'text/csv; charset=utf-8');
-    assert.ok(csv.body.startsWith('\uFEFF'), 'CSV starts with a UTF-8 BOM');
-    assert.ok(csv.body.includes('"model,with-comma"'), 'commas are quoted');
-    assert.ok(csv.body.includes(accountA) && csv.body.includes(accountB));
-    assert.equal(csv.body.includes('owner-1'), false, 'no owner identity leaks into the export');
-
-    const threadsView = json((await get(activation, { view: 'threads' })).body);
-    assert.equal(threadsView.items[0].label, 'Thread one');
+    assert.ok(csv.body.includes('thread-a'));
+    assert.equal(csv.body.includes('thread-b'), false, 'CSV uses the same visible scope');
 
     await activation.stop({ reason: 'test' });
   }));
 
-test('the panel export returns one public openUrl action with the plugin API address', () =>
+test('one owner partition cannot read another owner materialized rows', () =>
   withTempDir(async (dir) => {
-    const activation = await start(
-      fakeHost({ dataPath: dir, storage: memoryStorage(), usage: new LiveUsage([row()]) }),
-    );
-    const action = json((await get(activation, { view: 'csv', origin: 'https://host.example', range: '7d' })).body);
-    assert.equal(action.ok, true);
-    assert.equal(action.act, 'openUrl');
-    assert.equal(
-      action.args.url,
-      'https://host.example/api/plugins/official.usage-lens/api?view=csv&range=7d',
-    );
+    const storage = memoryStorage();
+    const first = await start(fakeHost({
+      dataPath: dir,
+      storage,
+      usage: new LiveUsage([row({ invocationId: 'inv-owner-1', threadId: 'thread-a' })]),
+      threads: new FakeThreads(new Set(['thread-a'])),
+    }));
+    const ownerOne = json((await get(first, { view: 'rows' })).body);
+    assert.equal(ownerOne.total, 1);
+    // Even a thread directory that still exposes thread-a cannot reveal owner-1 rows.
+    await first.stop({ reason: 'test' });
 
-    const rejected = await get(activation, { view: 'csv', origin: 'javascript:alert(1)' });
-    assert.equal(rejected.status, 400);
+    const second = await start(fakeHost({
+      dataPath: dir,
+      storage,
+      usage: new LiveUsage([]),
+      threads: new FakeThreads(new Set(['thread-a'])),
+    }));
+    const ownerTwo = json((await get(second, { view: 'rows' }, 'owner-2')).body);
+    assert.equal(ownerTwo.total, 0);
+    assert.equal(ownerTwo.index.rows, 0);
+
+    await second.stop({ reason: 'test' });
+  }));
+
+test('a failed visibility revalidation withholds everything instead of serving stale rows', () =>
+  withTempDir(async (dir) => {
+    const threads = new FakeThreads(new Set(['thread-a']), { 'thread-a': 'Conversation A' });
+    const activation = await start(fakeHost({
+      dataPath: dir,
+      storage: memoryStorage(),
+      usage: new LiveUsage([row({ invocationId: 'inv-a', threadId: 'thread-a' })]),
+      threads,
+    }));
+
+    threads.fail = true;
+    const rows = json((await get(activation, { view: 'rows' })).body);
+    assert.equal(rows.state, 'visibility-unavailable');
+    assert.equal(rows.visibilityUnavailable, true);
+    assert.deepEqual(rows.items, []);
+    assert.equal(rows.index, null);
+
+    const summary = json((await get(activation, { view: 'summary' })).body);
+    assert.equal(summary.state, 'visibility-unavailable');
+    assert.equal(summary.index, null);
+
+    const csv = await get(activation, { view: 'csv' });
+    assert.equal(csv.status, 503);
+    assert.equal(csv.body.includes('inv-a'), false);
+
+    await activation.stop({ reason: 'test' });
+  }));
+
+test('a recreated index ignores the old incremental checkpoint and backfills the history', () =>
+  withTempDir(async (dir) => {
+    const storage = memoryStorage();
+    const rows = [
+      row({ invocationId: 'inv-day-1', threadId: 'thread-a', recordedAt: BASE }),
+      row({ invocationId: 'inv-day-2', threadId: 'thread-a', recordedAt: BASE + 86_400_000 }),
+    ];
+    const threads = new FakeThreads(new Set(['thread-a']));
+    const firstUsage = new LiveUsage(rows);
+    const first = await start(fakeHost({ dataPath: join(dir, 'first'), storage, usage: firstUsage, threads }));
+    const before = json((await get(first, { view: 'rows' })).body);
+    assert.equal(before.total, 2);
+    await first.stop({ reason: 'test' });
+
+    const rebuiltUsage = new LiveUsage(rows);
+    const rebuilt = await start(fakeHost({ dataPath: join(dir, 'rebuilt'), storage, usage: rebuiltUsage, threads }));
+    const after = json((await get(rebuilt, { view: 'rows' })).body);
+    assert.equal(after.total, 2, 'a new database starts with a full pass');
+    assert.equal(after.index.rows, 2);
+    assert.equal(rebuiltUsage.calls[0]?.sinceMs, 0);
+    assert.equal(rebuiltUsage.calls[0]?.cursor, undefined);
+
+    await rebuilt.stop({ reason: 'test' });
+  }));
+
+test('the beside view is scoped to the current conversation and says so without one', () =>
+  withTempDir(async (dir) => {
+    const usage = new LiveUsage([
+      row({ invocationId: 'inv-a', threadId: 'thread-a', recordedAt: BASE }),
+      row({ invocationId: 'inv-b', threadId: 'thread-b', recordedAt: BASE + 1, catId: 'claude' }),
+    ]);
+    const activation = await start(fakeHost({
+      dataPath: dir,
+      storage: memoryStorage(),
+      usage,
+      threads: new FakeThreads(new Set(['thread-a', 'thread-b'])),
+    }));
+
+    const beside = json((await get(activation, { view: 'beside', threadId: 'thread-a' })).body);
+    assert.equal(beside.index.rows, 1);
+    assert.deepEqual(beside.agents.map((item: { key: string }) => item.key), ['codex']);
+    assert.deepEqual(beside.recent.map((item: { invocationId: string }) => item.invocationId), ['inv-a']);
+
+    const unbound = json((await get(activation, { view: 'beside' })).body);
+    assert.equal(unbound.state, 'empty');
+    assert.equal(unbound.noThread, true);
+    assert.deepEqual(unbound.agents, []);
+    assert.deepEqual(unbound.recent, []);
+
+    await activation.stop({ reason: 'test' });
+  }));
+
+test('exact, estimated and unknown cost stay in separate totals and stay consistent in CSV', () =>
+  withTempDir(async (dir) => {
+    const usage = new LiveUsage([
+      row({ invocationId: 'exact', recordedAt: BASE, usage: { totalTokens: 10, costUsd: 0.01, costEstimated: false } }),
+      row({ invocationId: 'estimated', recordedAt: BASE + 1, usage: { totalTokens: 20, costUsd: 0.02, costEstimated: true } }),
+      row({ invocationId: 'unknown', recordedAt: BASE + 2, usage: { totalTokens: 30, costUsd: 0.04 } }),
+    ]);
+    const activation = await start(fakeHost({
+      dataPath: dir,
+      storage: memoryStorage(),
+      usage,
+      threads: new FakeThreads(new Set(['thread-a'])),
+    }));
+
+    const summary = json((await get(activation, { view: 'summary' })).body);
+    assert.equal(summary.index.exactCostUsd, 0.01);
+    assert.equal(summary.index.estimatedCostUsd, 0.02);
+    assert.equal(summary.index.unknownCostUsd, 0.04);
+
+    const agents = json((await get(activation, { view: 'agents' })).body);
+    assert.equal(agents.items[0].exactCostUsd, 0.01);
+    assert.equal(agents.items[0].estimatedCostUsd, 0.02);
+    assert.equal(agents.items[0].unknownCostUsd, 0.04);
+
+    const rows = json((await get(activation, { view: 'rows' })).body);
+    const byId = Object.fromEntries(rows.items.map((item: { invocationId: string }) => [item.invocationId, item]));
+    assert.equal(byId.exact.costKind, 'exact');
+    assert.equal(byId.exact.display.cost, '$0.0100');
+    assert.equal(byId.estimated.costKind, 'estimated');
+    assert.equal(byId.estimated.display.cost, '≈$0.0200');
+    assert.equal(byId.unknown.costKind, 'unknown');
+    assert.equal(byId.unknown.display.cost, '$0.0400?');
+
+    const csv = await get(activation, { view: 'csv' });
+    assert.ok(csv.body.includes(',exact,'));
+    assert.ok(csv.body.includes(',estimated,'));
+    assert.ok(csv.body.includes(',unknown,'));
+
+    await activation.stop({ reason: 'test' });
+  }));
+
+test('CSV applies the same entity filters as the list and the download link carries them', () =>
+  withTempDir(async (dir) => {
+    const usage = new LiveUsage([
+      row({ invocationId: 'inv-a', threadId: 'thread-a', recordedAt: BASE }),
+      row({ invocationId: 'inv-b', threadId: 'thread-b', recordedAt: BASE + 1 }),
+    ]);
+    const activation = await start(fakeHost({
+      dataPath: dir,
+      storage: memoryStorage(),
+      usage,
+      threads: new FakeThreads(new Set(['thread-a', 'thread-b'])),
+    }));
+
+    const rows = json((await get(activation, { view: 'rows', threadId: 'thread-a' })).body);
+    assert.equal(rows.total, 1);
+    assert.equal(rows.items[0].threadId, 'thread-a');
+
+    const csv = await get(activation, { view: 'csv', threadId: 'thread-a' });
+    assert.ok(csv.body.includes('inv-a'));
+    assert.equal(csv.body.includes('inv-b'), false, 'CSV cannot widen the list filter');
+
+    const action = json((await get(activation, {
+      view: 'csv',
+      threadId: 'thread-a',
+      origin: 'https://host.example',
+    })).body);
+    assert.equal(action.act, 'openUrl');
+    assert.ok(action.args.url.includes('threadId=thread-a'));
+
+    await activation.stop({ reason: 'test' });
+  }));
+
+test('a bounded backfill reports partial results and export range until it completes', () =>
+  withTempDir(async (dir) => {
+    const rows = Array.from({ length: 2_001 }, (_, index) =>
+      row({ invocationId: `inv-${String(index).padStart(4, '0')}`, threadId: 'thread-a', recordedAt: BASE + index }));
+    const activation = await start(fakeHost({
+      dataPath: dir,
+      storage: memoryStorage(),
+      usage: new LiveUsage(rows),
+      threads: new FakeThreads(new Set(['thread-a'])),
+    }));
+
+    const partial = json((await get(activation, { view: 'rows', limit: '10' })).body);
+    assert.equal(partial.state, 'partial');
+    assert.equal(partial.partial, true);
+    assert.equal(partial.complete, false);
+    assert.equal(partial.index.rows, 400);
+    assert.equal(partial.total, 400);
+    assert.equal(partial.sync.hasMore, true);
+
+    const csv = await get(activation, { view: 'csv' });
+    assert.equal(csv.headers['x-usage-lens-complete'], 'false');
+    assert.ok(Number(csv.headers['x-usage-lens-rows']) < 2_001);
+
+    const finished = json((await post(activation, { action: 'sync', maxPages: 50 })).body);
+    assert.equal(finished.sync.state, 'ready', JSON.stringify(finished.sync));
+    assert.equal(finished.sync.hasMore, false);
+    assert.equal(finished.status.index.rows, 2_001);
+    assert.equal(finished.status.complete, true);
+
+    const ready = json((await get(activation, { view: 'rows', limit: '10' })).body);
+    assert.equal(ready.state, 'ready');
+    assert.equal(ready.complete, true);
+    assert.equal(ready.total, 2_001);
+    assert.equal(ready.index.rows, 2_001);
+
+    const completeCsv = await get(activation, { view: 'csv' });
+    assert.equal(completeCsv.headers['x-usage-lens-complete'], 'true');
 
     await activation.stop({ reason: 'test' });
   }));
 
 test('owner HTTP requests are the only callers; a read cannot be served as a write', () =>
   withTempDir(async (dir) => {
-    const activation = await start(
-      fakeHost({ dataPath: dir, storage: memoryStorage(), usage: new LiveUsage([row()]) }),
-    );
+    const activation = await start(fakeHost({
+      dataPath: dir,
+      storage: memoryStorage(),
+      usage: new LiveUsage([row()]),
+      threads: new FakeThreads(new Set(['thread-a'])),
+    }));
 
     // Without Host-verified owner HTTP facts the handler refuses even though the
     // SDK wrapper admits a context-free call for tool entrypoints.

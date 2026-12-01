@@ -18,11 +18,20 @@ cost the Host did not report.
 ## Data and storage
 
 - Materialized index: `context.dataPath/usage-index.sqlite` (WAL). The primary and
-  idempotency key is `(invocationId, catId)`, so replaying a page updates the same row.
-- Checkpointed backfill: cursor and filter live in `context.storage`
-  (key `usage-lens:checkpoint:v1`). Each page is committed to SQLite before its cursor
-  is written, so an interruption re-reads at most one page.
+  idempotency key is `(ownerId, invocationId, catId)`, so replaying a page updates the
+  same row and different owners on one instance cannot read each other.
+- Visibility: every read revalidates the materialized conversations through the Host
+  thread directory (`threads.list({ threadIds })`) and applies that exact current set as
+  the SQL scope for rows, aggregates and CSV. A failed revalidation clears the scope and
+  withholds everything instead of serving a stale cache.
+- Checkpointed backfill: cursor and filter live per owner in `context.storage`
+  (key `usage-lens:checkpoint:v2:<ownerHash>`) and are bound to the materialized database
+  `indexId`. Each page is committed to SQLite before its cursor is written, so an
+  interruption re-reads at most one page.
 - The Host contract may return an empty page with a cursor; the pass keeps following it.
+- Rebuild: when the index file is replaced or deleted (`indexId` mismatch, or an
+  incremental position over an empty index), the plugin performs a full pass instead of
+  resuming an incremental position that never covered the history.
 - Incremental passes re-read a one hour overlap before the newest `recordedAt` to catch
   late accounting.
 - `accountRef` stores only the Host-produced anonymous reference. No account, email or
@@ -31,24 +40,37 @@ cost the Host did not report.
 ## Cost semantics
 
 - **Exact cost**: `costEstimated === false`.
-- **Estimated cost**: `costEstimated === true`; an absent flag also counts as estimated,
-  because an undeclared number is never presented as exact.
+- **Estimated cost**: `costEstimated === true`.
+- **Unknown basis**: `costUsd` exists but `costEstimated` is absent (historical carriers
+  could save a real cost without the flag). It gets its own total and is shown as `$x?`,
+  so it is neither presented as exact nor merged into the estimated total.
 - Token totals use only Host-reported values; a missing value stays unknown, not zero.
 
 ## API
 
 `GET api?view=status|rows|threads|agents|summary|beside|csv&range=all|7d|30d` plus
 `sinceMs`, `untilMs`, `threadId`, `catId`, `model`, `limit` and `offset`.
+Every view shares one filter and one visibility scope, so CSV never widens the list.
 
 `POST api` with `{ "action": "sync", "maxPages": 5 }` or `{ "action": "resync" }`.
 Every read runs a bounded sync (at most two pages); the panel Sync button catches up.
 
-CSV: UTF-8 BOM, CRLF, up to 20,000 rows; larger exports set
-`x-usage-lens-truncated: true`. The panel Export action builds the current plugin API URL
-from `host.origin` and opens it through the public `openUrl` action.
+While a backfill is incomplete the views return `state: "partial"` and
+`partial: true`, and CSV sets `x-usage-lens-complete: false` to state that the export
+covers only the synced range. CSV also uses a UTF-8 BOM, CRLF and up to 20,000 rows;
+larger exports set `x-usage-lens-truncated: true`. The panel Export action builds the
+current plugin API URL from `host.origin` (keeping the thread filter) and opens it
+through the public `openUrl` action.
 
 ## Unavailable Host
 
 When an older Host has no `host.usage`, every view returns
 `{ "available": false, "state": "unavailable", "reason": "host-usage-unavailable" }` and
 the panel shows an explicit notice. There is no log-scanning or fabricated fallback.
+
+When the thread directory is temporarily unavailable, views return
+`state: "visibility-unavailable"` with no rows and CSV returns 503; an empty answer is
+preferred over showing rows whose access may already be revoked.
+
+The Beside view is bound to the current conversation; without a `threadId` it returns an
+empty state instead of aggregating every conversation.

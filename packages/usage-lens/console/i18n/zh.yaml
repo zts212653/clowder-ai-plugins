@@ -9,6 +9,7 @@ agents: Agent
 tokens: Tokens
 exact: 精确成本
 estimated: 估算成本
+unknown: 口径未知
 rangeAll: 全部
 range7d: 近 7 天
 range30d: 近 30 天
@@ -24,3 +25,6 @@ agentTitle: 用量洞察 · Agent 维度
 openThreads: 按对话查看
 openPage: 打开完整面板
 recent: 最近调用
+partial: 历史仍在回填，下面的合计与导出只覆盖已同步的部分。
+visibilityError: 暂时无法确认当前可见的对话，已停止展示用量，避免越权。
+noThread: 当前没有选中的对话；先打开一个对话再看侧栏用量。

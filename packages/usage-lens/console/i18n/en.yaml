@@ -9,6 +9,7 @@ agents: Agents
 tokens: Tokens
 exact: Exact cost
 estimated: Estimated cost
+unknown: Cost basis unknown
 rangeAll: All
 range7d: Last 7 days
 range30d: Last 30 days
@@ -24,3 +25,6 @@ agentTitle: Usage lens · agents
 openThreads: View by conversation
 openPage: Open full panel
 recent: Recent invocations
+partial: History is still backfilling; the totals and export below cover only what has synced.
+visibilityError: Current visible conversations could not be confirmed, so usage is withheld instead of risking an access leak.
+noThread: No conversation is selected; open one to see its usage here.

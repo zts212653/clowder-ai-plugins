@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type {
   PluginInvocationUsageRow,
   PluginStorageHost,
@@ -7,7 +8,7 @@ import type {
 import { readUsageRecord } from './model.js';
 import type { UsageIndex } from './store.js';
 
-export const CHECKPOINT_KEY = 'usage-lens:checkpoint:v1';
+export const CHECKPOINT_KEY = 'usage-lens:checkpoint:v2';
 
 /** The Host caps a page at 200 rows; asking for the cap minimizes round trips. */
 const PAGE_SIZE = 200;
@@ -16,7 +17,9 @@ const PAGE_SIZE = 200;
 const INCREMENTAL_OVERLAP_MS = 60 * 60 * 1000;
 
 export interface BackfillCheckpoint {
-  readonly version: 1;
+  readonly version: 2;
+  /** Materialized database this position belongs to. A mismatch forces a full pass. */
+  readonly indexId: string;
   readonly phase: 'backfill' | 'incremental';
   readonly cursor?: string;
   readonly sinceMs?: number;
@@ -46,6 +49,7 @@ export interface SyncOptions {
 }
 
 export interface SyncDeps {
+  readonly ownerId: string;
   readonly usage: PluginUsageHost | undefined;
   readonly storage: PluginStorageHost;
   readonly index: UsageIndex;
@@ -65,11 +69,13 @@ function optionalNumber(value: unknown): number | undefined {
 
 /** An unreadable checkpoint means "start over"; stale positions are worse than a re-read. */
 export function parseCheckpoint(value: unknown): BackfillCheckpoint | null {
-  if (!isRecord(value) || value['version'] !== 1) return null;
+  if (!isRecord(value) || value['version'] !== 2) return null;
+  const indexId = optionalString(value['indexId']);
   const phase = value['phase'];
-  if (phase !== 'backfill' && phase !== 'incremental') return null;
+  if (!indexId || (phase !== 'backfill' && phase !== 'incremental')) return null;
   return {
-    version: 1,
+    version: 2,
+    indexId,
     phase,
     ...(optionalString(value['cursor']) ? { cursor: optionalString(value['cursor'])! } : {}),
     ...(optionalNumber(value['sinceMs']) !== undefined ? { sinceMs: optionalNumber(value['sinceMs'])! } : {}),
@@ -82,70 +88,93 @@ export function parseCheckpoint(value: unknown): BackfillCheckpoint | null {
   };
 }
 
+/** Checkpoints are per owner so one owner's position cannot advance another's. */
+export function checkpointKey(ownerId: string): string {
+  return `${CHECKPOINT_KEY}:${createHash('sha256').update(ownerId).digest('hex').slice(0, 32)}`;
+}
+
 async function writeCheckpoint(
   storage: PluginStorageHost,
+  ownerId: string,
   checkpoint: BackfillCheckpoint,
 ): Promise<void> {
+  const key = checkpointKey(ownerId);
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const current = await storage.get(CHECKPOINT_KEY);
-    const result = await storage.compareAndSet(CHECKPOINT_KEY, current?.revision ?? null, checkpoint);
+    const current = await storage.get(key);
+    const result = await storage.compareAndSet(key, current?.revision ?? null, checkpoint);
     if (result.applied) return;
   }
   throw new Error('usage checkpoint write was not applied');
 }
 
-export async function readCheckpoint(storage: PluginStorageHost): Promise<BackfillCheckpoint | null> {
-  const entry = await storage.get(CHECKPOINT_KEY);
+export async function readCheckpoint(
+  storage: PluginStorageHost,
+  ownerId: string,
+): Promise<BackfillCheckpoint | null> {
+  const entry = await storage.get(checkpointKey(ownerId));
   return parseCheckpoint(entry?.value);
 }
 
 /**
- * Continue one bounded backfill pass from `context.storage`, writing rows into
- * the SQLite index. Every page is committed before its cursor is checkpointed,
- * so an interrupted pass re-reads at most one page and the UPSERT key
- * (invocationId, catId) keeps that replay idempotent.
+ * Continue one bounded backfill pass for one owner. Every page is committed to
+ * the owner-partitioned index before its cursor is checkpointed, so an
+ * interrupted pass re-reads at most one page and the UPSERT key
+ * (ownerId, invocationId, catId) keeps that replay idempotent.
+ *
+ * The checkpoint is bound to the materialized database id: a recreated index
+ * (or one that lost its rows) always starts with a full pass instead of
+ * resuming an incremental position that never covered the history.
  */
 export async function syncUsage(deps: SyncDeps, options: SyncOptions = {}): Promise<SyncResult> {
-  const { usage, storage, index } = deps;
+  const { ownerId, usage, storage, index } = deps;
   const now = options.now ?? Date.now;
   const maxPages = Math.max(1, Math.min(50, options.maxPages ?? 5));
   const signal = options.signal;
 
   if (usage === undefined) {
-    return { state: 'unavailable', pages: 0, rowsSeen: 0, rowsWritten: 0, hasMore: true, rows: index.counts().rows };
+    return { state: 'unavailable', pages: 0, rowsSeen: 0, rowsWritten: 0, hasMore: true, rows: index.counts(ownerId).rows };
   }
 
-  let checkpoint = await readCheckpoint(storage);
-  if (options.reset === true) {
-    checkpoint = { version: 1, phase: 'backfill' };
-    await writeCheckpoint(storage, checkpoint);
+  let checkpoint = await readCheckpoint(storage, ownerId);
+  const ownerRows = index.counts(ownerId).rows;
+  const unusable =
+    checkpoint !== null &&
+    (checkpoint.indexId !== index.indexId || (checkpoint.phase === 'incremental' && ownerRows === 0));
+  if (options.reset === true || checkpoint === null || unusable) {
+    checkpoint = { version: 2, indexId: index.indexId, phase: 'backfill' };
+    await writeCheckpoint(storage, ownerId, checkpoint);
   }
 
-  const phase = checkpoint?.phase ?? 'backfill';
+  const indexId = index.indexId;
+  const phase = checkpoint.phase;
   const sinceMs =
-    checkpoint?.sinceMs ??
+    checkpoint.sinceMs ??
     (phase === 'incremental'
-      ? Math.max(0, (checkpoint?.lastRecordedAt ?? 0) - INCREMENTAL_OVERLAP_MS)
+      ? Math.max(0, (checkpoint.lastRecordedAt ?? 0) - INCREMENTAL_OVERLAP_MS)
       : 0);
-  let cursor = checkpoint?.cursor;
-  let lastRecordedAt = checkpoint?.lastRecordedAt;
+  let cursor = checkpoint.cursor;
+  let lastRecordedAt = checkpoint.lastRecordedAt;
+  const completedAt = checkpoint.completedAt;
   let pages = 0;
   let rowsSeen = 0;
   let rowsWritten = 0;
 
   for (;;) {
     if (signal?.aborted === true) {
-      return { state: 'stopped', pages, rowsSeen, rowsWritten, hasMore: true, rows: index.counts().rows };
+      return { state: 'stopped', pages, rowsSeen, rowsWritten, hasMore: true, rows: index.counts(ownerId).rows };
     }
     if (pages >= maxPages) {
-      await writeCheckpoint(storage, {
-        version: 1,
+      await writeCheckpoint(storage, ownerId, {
+        version: 2,
+        indexId,
         phase,
         cursor,
         sinceMs,
         ...(lastRecordedAt !== undefined ? { lastRecordedAt } : {}),
+        // A partial incremental tail must not erase the completed-history marker.
+        ...(completedAt !== undefined ? { completedAt } : {}),
       });
-      return { state: 'partial', pages, rowsSeen, rowsWritten, hasMore: true, rows: index.counts().rows };
+      return { state: 'partial', pages, rowsSeen, rowsWritten, hasMore: true, rows: index.counts(ownerId).rows };
     }
 
     const filter: PluginUsageFilter = {
@@ -163,7 +192,7 @@ export async function syncUsage(deps: SyncDeps, options: SyncOptions = {}): Prom
         rowsSeen,
         rowsWritten,
         hasMore: true,
-        rows: index.counts().rows,
+        rows: index.counts(ownerId).rows,
         error: 'host-usage-read-failed',
       };
     }
@@ -173,7 +202,7 @@ export async function syncUsage(deps: SyncDeps, options: SyncOptions = {}): Prom
       .map(readUsageRecord)
       .filter((record): record is NonNullable<typeof record> => record !== null);
     if (records.length > 0) {
-      rowsWritten += index.upsert(records);
+      rowsWritten += index.upsert(ownerId, records);
       rowsSeen += page.items.length;
       for (const record of records) {
         if (lastRecordedAt === undefined || record.recordedAt > lastRecordedAt) {
@@ -188,18 +217,21 @@ export async function syncUsage(deps: SyncDeps, options: SyncOptions = {}): Prom
     if (nextCursor !== undefined) {
       // The contract explicitly allows an empty page with a cursor: keep walking.
       cursor = nextCursor;
-      await writeCheckpoint(storage, {
-        version: 1,
+      await writeCheckpoint(storage, ownerId, {
+        version: 2,
+        indexId,
         phase,
         cursor,
         sinceMs,
         ...(lastRecordedAt !== undefined ? { lastRecordedAt } : {}),
+        ...(completedAt !== undefined ? { completedAt } : {}),
       });
       continue;
     }
 
-    await writeCheckpoint(storage, {
-      version: 1,
+    await writeCheckpoint(storage, ownerId, {
+      version: 2,
+      indexId,
       phase: 'incremental',
       sinceMs: Math.max(0, (lastRecordedAt ?? 0) - INCREMENTAL_OVERLAP_MS),
       ...(lastRecordedAt !== undefined ? { lastRecordedAt } : {}),
@@ -211,7 +243,7 @@ export async function syncUsage(deps: SyncDeps, options: SyncOptions = {}): Prom
       rowsSeen,
       rowsWritten,
       hasMore: false,
-      rows: index.counts().rows,
+      rows: index.counts(ownerId).rows,
     };
   }
 }
