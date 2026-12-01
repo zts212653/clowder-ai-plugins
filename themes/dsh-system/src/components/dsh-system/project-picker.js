@@ -12,7 +12,20 @@
     { ...lobby, sub: undefined },
     { ...browse, icon: 'plus', name: 't:dshProjects.add' },
   ];
-  projects.item.nodes[''] = baseNodes;
+  projects.item.nodes[''] = [
+    {
+      from: '$.workTopicDirectories',
+      item: {
+        path: '@key',
+        name: '@label',
+        icon: 'folder',
+        sub: [{ text: '@path', mono: true }],
+        act: 'dshWtStart',
+        args: { topicId: '@topicId', bindingId: '@bindingId' },
+      },
+    },
+    ...baseNodes,
+  ];
   search.items.find(item => item.id === 'pp-path').value = '$.browse.query';
   popup.blocks.splice(popup.blocks.indexOf(search) + 1, 0, {
     type: 'text',
@@ -56,10 +69,7 @@
     render(true);
   };
 
-  // Work topics: starting a conversation in a topic directory must carry the
-  // topic and the binding, so it goes through the shared topic-bound action
-  // (A.dshWtStart) instead of only changing cs.homeProj.
-  const label = (zh, en) => (S.lang === 'en' ? en : zh);
+  // Topic choices use the same action as the sidebar.
   let topicDirs = { topicId: null, loading: false, items: [] };
 
   function activeTopicId() {
@@ -77,26 +87,10 @@
     return sub ? base.replace(/\/+$/, '') + '/' + sub.replace(/^\/+/, '') : base;
   }
 
-  function applyNodes(topicId) {
-    if (!topicId || topicDirs.items.length === 0) {
-      projects.item.nodes[''] = baseNodes;
-      return;
-    }
-    const topicNodes = topicDirs.items.map((directory) => ({
-      name: directory.label,
-      icon: 'folder',
-      sub: [{ text: directory.path, mono: true }],
-      act: 'dshWtStart',
-      args: { topicId, bindingId: directory.bindingId },
-    }));
-    projects.item.nodes[''] = [...topicNodes, ...baseNodes];
-  }
-
   function ensureTopicDirectories() {
     const topicId = activeTopicId();
     if (topicDirs.topicId === topicId || topicDirs.loading) return;
     topicDirs = { topicId, loading: Boolean(topicId), items: [] };
-    applyNodes(topicId);
     if (!topicId) {
       render(true);
       return;
@@ -110,17 +104,17 @@
           items: (detail?.directories || [])
             .filter((directory) => directory.canStartThread)
             .map((directory) => ({
-              bindingId: directory.binding?.bindingId || '',
+              key: 'topic-' + directory.binding.bindingId,
+              topicId,
+              bindingId: directory.binding.bindingId,
               label: directory.binding?.label || topicDirectoryPath(directory),
               path: topicDirectoryPath(directory),
             })),
         };
-        applyNodes(topicId);
         render(true);
       })
       .catch(() => {
         topicDirs = { topicId, loading: false, items: [] };
-        applyNodes(topicId);
       });
   }
 
@@ -129,7 +123,7 @@
   const withTopicDirectories = VM.chatPop;
   VM.chatPop = function () {
     const model = withTopicDirectories();
-    ensureTopicDirectories();
-    return model;
+    if (model?.kind !== 'projPick' || topicDirs.topicId !== activeTopicId()) return model;
+    return { ...model, workTopicDirectories: topicDirs.items };
   };
 })();
