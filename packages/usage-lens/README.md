@@ -69,6 +69,8 @@ CSV 使用 UTF-8 BOM 与 CRLF；单次导出受 Host 的 1 MiB 响应体上限�
 下载 handler 以**最终构建的字节**为准：若预检链接的名字已过期（例如点击前用量增长），
 它会 302 到与最终内容一致的 `-partial`/普通文件名（同权限、同 handler），
 浏览器按最终 URL 命名，因此文件名始终对应实际导出的内容。
+升级（普通名 → `-partial`）在重定向之后仍会执行；降级（`-partial` → 普通名）只做一次，
+最多 `partial → 普通 → partial`，既不会抖动，也不会出现「无标截断」。
 Host 不允许插件设置 `content-disposition`，所以下载文件名由 URL 与响应
 `content-type: application/octet-stream` 决定；插件不设置自定义响应头。
 

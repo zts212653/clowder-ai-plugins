@@ -81,6 +81,9 @@ or an incomplete backfill means the file covers only part of the range. The down
 handler trusts the bytes it finally builds: if the preflight name is stale (usage grew
 before the click), it returns 302 to the matching `-partial` or plain name on the same
 handler and permission boundary, so the browser names the file from its final content.
+The upgrade (plain -> `-partial`) still runs after a redirect, while the downgrade
+(`-partial` -> plain) runs only once, so the name can at most go partial -> plain ->
+partial and never hides a truncated export.
 The Host does not allow plugins to set `content-disposition`, so the download name comes
 from the URL and `content-type: application/octet-stream`; the plugin sets no custom
 response headers.

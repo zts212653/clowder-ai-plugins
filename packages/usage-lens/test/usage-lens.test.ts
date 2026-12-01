@@ -814,6 +814,79 @@ test('a download whose content grew after preflight corrects its filename', () =
     await activation.stop({ reason: 'test' });
   }));
 
+test('a redirected plain name upgrades again when the final bytes are partial', () =>
+  withTempDir(async (dir) => {
+    const filler = 'x'.repeat(100);
+    const rows = Array.from({ length: 500 }, (_, index) =>
+      row({
+        invocationId: `small-${String(index).padStart(4, '0')}`,
+        threadId: 'thread-a',
+        recordedAt: BASE + index,
+        model: filler,
+      }));
+    const usage = new LiveUsage(rows);
+    const threads = new FakeThreads(new Set(['thread-a']));
+    const activation = await start(fakeHost({ dataPath: dir, storage: memoryStorage(), usage, threads }));
+
+    // The incomplete backfill still names a truthful -partial export.
+    const preflight = json((await get(activation, {
+      view: 'csv',
+      origin: 'https://host.example',
+    })).body);
+    assert.ok(preflight.args.url.includes('-partial.csv'));
+    const partialFile = new URL(preflight.args.url).pathname.split('/').pop()!;
+
+    // Once the backfill completes, these 100 rows fit the 1 MiB budget.
+    const done = json((await post(activation, { action: 'sync', maxPages: 50 })).body);
+    assert.equal(done.sync.hasMore, false);
+    const staleClick = await download(activation, `api/${partialFile}`, { view: 'csv' });
+    assert.equal(staleClick.status, 302);
+    const plain = new URL(staleClick.headers['location']!, 'http://host.example');
+    assert.equal(plain.pathname.endsWith('-partial.csv'), false);
+    assert.equal(plain.searchParams.get('redirected'), '1');
+
+    // Usage grows after the redirect; the redirected hop must upgrade again.
+    rows.push(...Array.from({ length: 9_000 }, (_, index) =>
+      row({
+        invocationId: `growth-${String(index).padStart(4, '0')}`,
+        threadId: 'thread-a',
+        recordedAt: BASE + 200 + index,
+        model: filler,
+      })));
+    const resynced = json((await post(activation, { action: 'resync', maxPages: 60 })).body);
+    assert.equal(resynced.sync.hasMore, false);
+
+    const plainFile = plain.pathname.split('/').pop()!;
+    const plainQuery = Object.fromEntries(plain.searchParams);
+    const second = await download(activation, `api/${plainFile}`, plainQuery);
+    // Even on the redirected hop, an unlabeled truncated export must upgrade.
+    assert.equal(second.status, 302);
+    const corrected = new URL(second.headers['location']!, 'http://host.example');
+    const correctedFile = corrected.pathname.split('/').pop()!;
+    assert.ok(correctedFile.endsWith('-partial.csv'));
+
+    const served = await download(
+      activation,
+      `api/${correctedFile}`,
+      Object.fromEntries(corrected.searchParams),
+    );
+    assert.equal(served.status, 200);
+    assert.equal(served.headers['content-type'], 'application/octet-stream');
+    assert.equal(Number(served.headers['content-length']), Buffer.byteLength(served.body, 'utf8'));
+    assert.ok(Buffer.byteLength(served.body, 'utf8') <= 1024 * 1024);
+
+    threads.visible.delete('thread-a');
+    const revoked = await download(
+      activation,
+      `api/${correctedFile}`,
+      Object.fromEntries(corrected.searchParams),
+    );
+    assert.equal(revoked.status, 200);
+    assert.equal(revoked.body.includes('small-'), false);
+
+    await activation.stop({ reason: 'test' });
+  }));
+
 test('exact, estimated and unknown cost stay in separate totals and stay consistent in CSV', () =>
   withTempDir(async (dir) => {
     const usage = new LiveUsage([

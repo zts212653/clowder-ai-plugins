@@ -683,17 +683,22 @@ export async function handleApi(
             ? json(400, { error: 'invalid-origin' })
             : json(200, { ok: true, act: 'openUrl', args: { url } });
         }
-        // The bytes just built are the truth; a preflight name may have gone
-        // stale when usage grew before the click. Correct it once, then serve.
+        // The bytes just built are the truth. Never serve an unlabeled
+        // truncated export: upgrade the name whenever the final content is
+        // partial, even on the redirected hop. A stale `-partial` name may be
+        // downgraded only once, so a growing range cannot oscillate.
         const partial = built.truncated || !complete;
         const redirected = queryString(query, 'redirected') === '1';
-        if (
-          !redirected &&
-          requestedFile.endsWith('.csv') &&
-          /-partial\.csv$/u.test(requestedFile) !== partial
-        ) {
+        const isCsvName = requestedFile.endsWith('.csv');
+        const nameHasPartial = /-partial\.csv$/u.test(requestedFile);
+        const target = isCsvName && partial && !nameHasPartial
+          ? true
+          : isCsvName && !partial && nameHasPartial && !redirected
+            ? false
+            : undefined;
+        if (target !== undefined) {
           const location = `/api/plugins/${encodeURIComponent(deps.pluginId)}/api/`
-            + `${csvFileName(built.stamp, partial)}?${csvQuery(query, true)}`;
+            + `${csvFileName(built.stamp, target)}?${csvQuery(query, true)}`;
           return { status: 302, headers: { location }, body: '' };
         }
         return csvResponse(built);
