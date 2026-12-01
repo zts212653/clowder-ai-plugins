@@ -188,10 +188,14 @@ test('pages the same scoped generation from the Host data directory after a rest
   assert.equal(overview.state, 'ready');
   const page = await action('POST', 'scan', query);
   assert.equal(page.total, 1);
+  const unfiltered = { query: { summary: 'false' } };
+  const firstPage = await action('POST', 'scan', unfiltered);
+  assert.equal(firstPage.total, 1);
   active.stop();
   active = start();
   assert.equal((await action('GET', 'overview')).detailsAvailable, true);
   assert.deepEqual(await action('POST', 'scan', query), page);
+  assert.deepEqual(await action('POST', 'scan', unfiltered), firstPage);
   assert.equal((await action('POST', 'scan', query, 'another-owner')).state, 'idle');
   active.stop();
   const database = (await readdir(index)).find((name) => name.endsWith('.sqlite'));

@@ -188,9 +188,13 @@ export function localIndex(dataPath: string | undefined, scopeKey: string) {
         return { state: 'ready', view, scannedAt: generation,
           files: items, nextOffset: offset + limit };
       }
-      const total = count
-        ? Number(db.prepare('SELECT count(*) AS n' + match).get(...values)?.n)
-        : offset + rows.length;
+      let total = offset + rows.length;
+      if (count) {
+        // A committed unfiltered group has dense ordinals. Its last indexed row gives the total.
+        total = where.length === 2
+          ? Number(db.prepare('SELECT ordinal' + match + ' ORDER BY ordinal DESC LIMIT 1').get(...values)?.ordinal ?? -1) + 1
+          : Number(db.prepare('SELECT count(*) AS n' + match).get(...values)?.n);
+      }
       return {
         state: 'ready', view, scannedAt: generation, [view]: items, total,
         ...(offset + limit < total ? { nextOffset: offset + limit } : {}),
