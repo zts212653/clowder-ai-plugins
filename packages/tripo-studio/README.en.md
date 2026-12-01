@@ -18,6 +18,8 @@ Use Refresh status under Local component on the plugin card to inspect connectiv
 
 Load the fixed directory once. When migrating an existing unpacked installation, keep the existing card and load the fixed directory directly; the manifest public key keeps the extension ID stable. For subsequent updates, update the native component, run preparation, then click Reload on the same extension card. Do not remove the extension first: Chrome removal clears local authorization and submission history. Reload preserves that local state but clears the session work-tab lease, so uploads and previews require preparation again.
 
+Isolated Chromium verifies retention of the stored grant, selected mode and submission history. Its disposable manifest pregrants site/download permissions; retention of optional permissions across a real upgrade/reload still requires local acceptance. After the first reload, inspect the matching version, effective workspace authorization and existing submission state. If authorization is still missing, authorize once after agreeing on the start time and operator, retaining submission history. An old work tab may remain open and can be closed manually.
+
 ## Read existing models
 
 The five original tools remain available:
