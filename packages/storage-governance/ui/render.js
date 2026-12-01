@@ -359,7 +359,8 @@
     return el('div', { class: 'pager' }, [
       el('span', {
         class: 'pager-text',
-        text: '第 ' + F.countText(start) + '–' + F.countText(end) + ' 条，共 ' + F.countText(page.totalMatched) + ' 条',
+        text: '第 ' + F.countText(start) + '–' + F.countText(end) + ' 条' +
+          (page.totalMatched === null ? '' : '，共 ' + F.countText(page.totalMatched) + ' 条'),
       }),
       el('div', { class: 'pager-actions' }, [
         el('button', {

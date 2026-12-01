@@ -171,6 +171,12 @@ export function pageStorage(index: ReturnType<typeof indexStorage>, raw: Record<
           (term && !row.path.toLowerCase().includes(term))) continue;
       if (total >= offset && files.length < limit) files.push(row);
       total += 1;
+      if (raw.count === false && total > offset + limit) {
+        return {
+          state: 'ready', ...summary, view, files, nextOffset: offset + limit,
+          ...(worktree ? { worktree } : {}),
+        };
+      }
     }
   }
   return {

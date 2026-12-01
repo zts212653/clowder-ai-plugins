@@ -142,8 +142,16 @@ export function localIndex(dataPath: string | undefined, scopeKey: string) {
     const db = open(true);
     try {
       const match = ' FROM rows WHERE ' + where.join(' AND ');
-      const rows = db.prepare('SELECT item' + match + ' ORDER BY ordinal LIMIT ? OFFSET ?').all(...values, limit, offset);
-      const total = Number(db.prepare('SELECT count(*) AS n' + match).get(...values)?.n);
+      const count = view !== 'files' || raw.count !== false;
+      const rows = db.prepare('SELECT item' + match + ' ORDER BY ordinal LIMIT ? OFFSET ?')
+        .all(...values, count ? limit : limit + 1, offset);
+      if (!count && rows.length > limit) {
+        return { state: 'ready', view, scannedAt: generation,
+          files: rows.slice(0, limit).map(({ item }) => JSON.parse(String(item))), nextOffset: offset + limit };
+      }
+      const total = count
+        ? Number(db.prepare('SELECT count(*) AS n' + match).get(...values)?.n)
+        : offset + rows.length;
       return {
         state: 'ready', view, scannedAt: generation, [view]: rows.map(({ item }) => JSON.parse(String(item))), total,
         ...(offset + limit < total ? { nextOffset: offset + limit } : {}),

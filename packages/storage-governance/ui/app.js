@@ -217,7 +217,7 @@
       revision: 0,
       rows: rows,
       nextOffset: typeof report.nextOffset === 'number' ? report.nextOffset : null,
-      totalMatched: typeof report.total === 'number' ? report.total : rows.length,
+      totalMatched: typeof report.total === 'number' ? report.total : null,
     };
   }
 
@@ -587,6 +587,7 @@
     if (state.view === 'worktrees') {
       return prefix + F.countText(state.page.totalMatched) + ' 个工作树 · 文件数为各目录内路径数';
     }
+    if (state.page.totalMatched === null) return prefix + '本页 ' + F.countText(state.page.rows.length) + ' 个文件';
     var duplicate =
       !M.filterActive(state.filters) &&
       state.page.totalMatched !== state.summary.totals.fileCount;
@@ -687,6 +688,8 @@
     if (state.filters.category) query.category = state.filters.category;
     if (state.view === 'files' && state.worktreePath) query.worktreePath = state.worktreePath;
     if (state.view === 'files' && state.sourcePath) query.sourcePath = state.sourcePath;
+    if (state.view === 'files' && (state.filters.query || state.filters.volume || state.filters.category ||
+      state.filters.threadId || state.sourcePath || state.worktreePath)) query.count = false;
     if (state.view === 'conversations') {
       delete query.threadId;
       state.conversationPath.forEach(function (row, index) {
