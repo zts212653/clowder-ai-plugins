@@ -11,7 +11,7 @@
 
 ## 0.2.30
 
-- 侧栏新增「工作主题」区块：列出当前账号的工作主题，点击进入 #topic/<id> 深链（读取 Host 的 /api/work-topics?status=active，失败时隐藏，不影响侧栏）。
+- 侧栏新增「工作主题」区块：列出当前账号的工作主题，点击进入可用的 /topics/<id> 概览页（#topic/<id> 仍是规范深链）（读取 Host 的 /api/work-topics?status=active，失败时隐藏，不影响侧栏）。
 
 ## 0.2.29
 

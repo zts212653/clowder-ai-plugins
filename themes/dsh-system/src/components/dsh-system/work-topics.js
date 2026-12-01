@@ -1,7 +1,7 @@
 'use strict';
 
 // Work topics in the DSH sidebar: a read-only list of the owner's topics with
-// stable #topic/<id> links. The list is fetched from the Host REST contract and
+// stable /topics/<id> links (#topic/<id> stays canonical). The list is fetched from the Host REST contract and
 // is never cached in the theme; failures simply hide the block.
 (function () {
   const label = (zh, en) => (S.lang === 'en' ? en : zh);
@@ -38,7 +38,7 @@
         if (!topic?.id) return '';
         const title = topic.title || topic.id;
         return (
-          '<a class="dsh-wt-link" href="#topic/' +
+          '<a class="dsh-wt-link" href="/topics/' +
           encodeURIComponent(topic.id) +
           '" data-wt="' +
           escapeHtml(topic.id) +
