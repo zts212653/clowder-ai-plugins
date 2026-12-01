@@ -1,9 +1,10 @@
 # Usage lens (official.usage-lens)
 
 Read-only usage and cost for local agent invocations. Data comes from the approved Host
-port `context.usage.listInvocations` (Contract `0.4.0-candidate.0`, SDK
-`0.3.0-beta.2-candidate.15`); the plugin never scans logs itself and never estimates a
-cost the Host did not report.
+port `host.usage.listInvocations` (Contract `0.4.0-candidate.0`; defined by Host PR #2199
+and SDK commit `bc2d700`). This is a dependency-free builtin module that consumes the
+Host-injected `host.usage` directly, so it does not depend on the SDK release cadence; the
+plugin never scans logs itself and never estimates a cost the Host did not report.
 
 [Chinese guide](README.md)
 

@@ -28,11 +28,8 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "lint": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
-    "test": "pnpm --filter @clowder-ai/plugin-contract build && pnpm --filter @clowder-ai/plugin-sdk build && pnpm build && node --import tsx --test test/*.test.ts",
+    "test": "pnpm build && node --import tsx --test test/*.test.ts",
     "prepack": "pnpm build"
-  },
-  "dependencies": {
-    "@clowder-ai/plugin-sdk": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",

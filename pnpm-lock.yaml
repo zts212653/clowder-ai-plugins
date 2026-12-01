@@ -650,10 +650,6 @@ importers:
         version: 3.25.76
 
   packages/usage-lens:
-    dependencies:
-      '@clowder-ai/plugin-sdk':
-        specifier: workspace:*
-        version: link:../plugin-sdk
     devDependencies:
       '@types/node':
         specifier: ^20.17.0

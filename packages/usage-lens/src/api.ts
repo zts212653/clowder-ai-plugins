@@ -1,8 +1,4 @@
-import type {
-  PluginHostActionContext,
-  PluginStorageHost,
-  PluginUsageHost,
-} from '@clowder-ai/plugin-sdk';
+import type { OwnerHttpContext, StorageHost, UsageHost } from './host.js';
 import { costKindOf, toApiRow, type UsageRecord } from './model.js';
 import type { AgentGroup, IndexCounts, PageQuery, ThreadGroup, UsageIndex } from './store.js';
 import { readCheckpoint, type BackfillCheckpoint, type SyncOptions, type SyncResult } from './sync.js';
@@ -28,8 +24,8 @@ export interface ApiDeps {
   readonly pluginInstanceId: string;
   readonly pluginId: string;
   readonly contractVersion: string;
-  readonly usage: PluginUsageHost | undefined;
-  readonly storage: PluginStorageHost;
+  readonly usage: UsageHost | undefined;
+  readonly storage: StorageHost;
   readonly index: UsageIndex | undefined;
   readonly storeError: string | undefined;
   readonly sync: (ownerId: string, options: SyncOptions) => Promise<SyncResult>;
@@ -490,21 +486,31 @@ function visibilityUnavailable(sync: SyncResult, flags: Record<string, unknown>)
   });
 }
 
+function ownerContext(value: unknown): OwnerHttpContext | undefined {
+  if (!isRecord(value) || value['kind'] !== 'owner-http-request') return undefined;
+  if (typeof value['userId'] !== 'string' || value['userId'].length === 0) return undefined;
+  if (typeof value['pluginInstanceId'] !== 'string' || value['pluginInstanceId'].length === 0) return undefined;
+  if (value['operation'] !== 'read' && value['operation'] !== 'write') return undefined;
+  if (typeof value['assertCurrent'] !== 'function') return undefined;
+  return value as unknown as OwnerHttpContext;
+}
+
 export async function handleApi(
   input: unknown,
-  context: PluginHostActionContext | undefined,
+  context: unknown,
   deps: ApiDeps,
 ): Promise<HttpResult> {
-  if (context?.kind !== 'owner-http-request') return json(403, { error: 'owner-request-required' });
-  if (context.pluginInstanceId !== deps.pluginInstanceId) return json(403, { error: 'owner-request-required' });
-  const ownerId = typeof context.userId === 'string' ? context.userId.trim() : '';
+  const owner = ownerContext(context);
+  if (owner === undefined) return json(403, { error: 'owner-request-required' });
+  if (owner.pluginInstanceId !== deps.pluginInstanceId) return json(403, { error: 'owner-request-required' });
+  const ownerId = owner.userId.trim();
   if (ownerId.length === 0) return json(403, { error: 'owner-request-required' });
   if (!isRecord(input) || !isRecord(input['request'])) return json(400, { error: 'invalid-request' });
   const request = input['request'];
   const method = typeof request['method'] === 'string' ? request['method'].toUpperCase() : '';
   if (method !== 'GET' && method !== 'POST') return json(405, { error: 'invalid-method' });
-  if (context.operation !== (method === 'GET' ? 'read' : 'write')) return json(403, { error: 'invalid-owner-operation' });
-  await context.assertCurrent();
+  if (owner.operation !== (method === 'GET' ? 'read' : 'write')) return json(403, { error: 'invalid-owner-operation' });
+  await owner.assertCurrent();
 
   const query = isRecord(request['query']) ? request['query'] : {};
 
@@ -518,7 +524,7 @@ export async function handleApi(
     const result = await deps.sync(ownerId, {
       maxPages,
       reset: action === 'resync',
-      ...(context.signal ? { signal: context.signal } : {}),
+      ...(owner.signal ? { signal: owner.signal } : {}),
     });
     const status = await statusPayload(deps, ownerId);
     // `rows` on the raw result is the owner-wide index size; keep it internal.
@@ -547,7 +553,7 @@ export async function handleApi(
   // A read repairs the local index first; every pass is bounded and resumable.
   const sync = await deps.sync(ownerId, {
     maxPages: 2,
-    ...(context.signal ? { signal: context.signal } : {}),
+    ...(owner.signal ? { signal: owner.signal } : {}),
   }).catch((): SyncResult => ({
     state: 'error',
     pages: 0,

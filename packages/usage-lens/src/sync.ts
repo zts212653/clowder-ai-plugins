@@ -1,10 +1,5 @@
 import { createHash } from 'node:crypto';
-import type {
-  PluginInvocationUsageRow,
-  PluginStorageHost,
-  PluginUsageFilter,
-  PluginUsageHost,
-} from '@clowder-ai/plugin-sdk';
+import type { StorageHost, UsageFilter, UsageHost, UsageHostRow } from './host.js';
 import { readUsageRecord } from './model.js';
 import type { UsageIndex } from './store.js';
 
@@ -50,8 +45,8 @@ export interface SyncOptions {
 
 export interface SyncDeps {
   readonly ownerId: string;
-  readonly usage: PluginUsageHost | undefined;
-  readonly storage: PluginStorageHost;
+  readonly usage: UsageHost | undefined;
+  readonly storage: StorageHost;
   readonly index: UsageIndex;
 }
 
@@ -94,7 +89,7 @@ export function checkpointKey(ownerId: string): string {
 }
 
 async function writeCheckpoint(
-  storage: PluginStorageHost,
+  storage: StorageHost,
   ownerId: string,
   checkpoint: BackfillCheckpoint,
 ): Promise<void> {
@@ -108,7 +103,7 @@ async function writeCheckpoint(
 }
 
 export async function readCheckpoint(
-  storage: PluginStorageHost,
+  storage: StorageHost,
   ownerId: string,
 ): Promise<BackfillCheckpoint | null> {
   const entry = await storage.get(checkpointKey(ownerId));
@@ -177,12 +172,12 @@ export async function syncUsage(deps: SyncDeps, options: SyncOptions = {}): Prom
       return { state: 'partial', pages, rowsSeen, rowsWritten, hasMore: true, rows: index.counts(ownerId).rows };
     }
 
-    const filter: PluginUsageFilter = {
+    const filter: UsageFilter = {
       sinceMs,
       limit: PAGE_SIZE,
       ...(cursor !== undefined ? { cursor } : {}),
     };
-    let page: { readonly items: readonly PluginInvocationUsageRow[]; readonly nextCursor?: string };
+    let page: { readonly items: readonly UsageHostRow[]; readonly nextCursor?: string };
     try {
       page = await usage.listInvocations(filter);
     } catch {

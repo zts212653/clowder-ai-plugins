@@ -1,7 +1,23 @@
-import type { PluginInvocationTokenUsage } from '@clowder-ai/plugin-sdk';
-
 /** Host-reported token/cost facts. Absent values are unknown, never zero. */
-export type TokenUsage = PluginInvocationTokenUsage;
+export interface TokenUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
+  cacheCreation5mTokens?: number;
+  cacheCreation1hTokens?: number;
+  costUsd?: number;
+  costEstimated?: boolean;
+  durationMs?: number;
+  durationApiMs?: number;
+  numTurns?: number;
+  contextWindowSize?: number;
+  lastTurnInputTokens?: number;
+  isCumulativeUsage?: boolean;
+  contextUsedTokens?: number;
+  contextResetsAtMs?: number;
+}
 /** The Host may report only some counters, so every counter stays optional. */
 export interface ToolCounts {
   native?: number;

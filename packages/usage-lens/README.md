@@ -1,8 +1,9 @@
 # 用量洞察（official.usage-lens）
 
 只读汇总本机 Agent 调用的用量与成本。数据来自 Host 已批准的使用量读取接口
-`context.usage.listInvocations`（Contract `0.4.0-candidate.0`，SDK
-`0.3.0-beta.2-candidate.15`）；插件不自行扫描日志、不估算 Host 未报告的成本。
+`host.usage.listInvocations`（Contract `0.4.0-candidate.0`；该端口由 Host PR #2199 /
+SDK 提交 `bc2d700` 定义）。本包是零依赖的 builtin 模块，直接消费 Host 注入的
+`host.usage`，不依赖 SDK 的发布节奏；插件不自行扫描日志、不估算 Host 未报告的成本。
 
 [English guide](README.en.md)
 

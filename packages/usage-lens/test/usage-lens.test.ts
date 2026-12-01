@@ -5,11 +5,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { parse } from 'yaml';
 import type {
-  ModulePluginHostShape,
-  PluginInvocationUsageRow,
-  PluginStorageHost,
-  PluginUsageFilter,
-} from '@clowder-ai/plugin-sdk';
+  ModuleActivation,
+  ModuleHost,
+  StorageHost,
+  ThreadsHost,
+  UsageFilter,
+  UsageHost,
+  UsageHostRow,
+} from '../src/host.js';
 import pluginEntry from '../src/index.js';
 import { readUsageRecord } from '../src/model.js';
 import { openUsageIndex } from '../src/store.js';
@@ -55,7 +58,7 @@ function memoryStorage() {
   return storage;
 }
 
-function row(overrides: Partial<PluginInvocationUsageRow> = {}): PluginInvocationUsageRow {
+function row(overrides: Partial<UsageHostRow> = {}): UsageHostRow {
   return {
     invocationId: 'inv-1',
     threadId: 'thread-a',
@@ -71,16 +74,16 @@ function row(overrides: Partial<PluginInvocationUsageRow> = {}): PluginInvocatio
   };
 }
 
-type Page = { items: readonly PluginInvocationUsageRow[]; nextCursor?: string };
+type Page = { items: readonly UsageHostRow[]; nextCursor?: string };
 
 /** Scripted Host: cursor → page, so tests can prove exactly which pages were read. */
 class ScriptedUsage {
-  readonly calls: PluginUsageFilter[] = [];
+  readonly calls: UsageFilter[] = [];
   constructor(
     private readonly pages: ReadonlyMap<string, Page>,
-    private readonly failOn?: (filter: PluginUsageFilter) => Error | undefined,
+    private readonly failOn?: (filter: UsageFilter) => Error | undefined,
   ) {}
-  async listInvocations(filter: PluginUsageFilter): Promise<Page> {
+  async listInvocations(filter: UsageFilter): Promise<Page> {
     this.calls.push({ ...filter });
     const failure = this.failOn?.(filter);
     if (failure) throw failure;
@@ -91,9 +94,9 @@ class ScriptedUsage {
 
 /** Stateful Host: filters and paginates like the approved port (opaque offset cursor). */
 class LiveUsage {
-  readonly calls: PluginUsageFilter[] = [];
-  constructor(private readonly rows: readonly PluginInvocationUsageRow[]) {}
-  async listInvocations(filter: PluginUsageFilter): Promise<Page> {
+  readonly calls: UsageFilter[] = [];
+  constructor(private readonly rows: readonly UsageHostRow[]) {}
+  async listInvocations(filter: UsageFilter): Promise<Page> {
     this.calls.push({ ...filter });
     const since = filter.sinceMs ?? 0;
     const until = filter.untilMs ?? Number.MAX_SAFE_INTEGER;
@@ -209,37 +212,26 @@ function ownerContext(
 
 function fakeHost(options: {
   dataPath: string;
-  storage: PluginStorageHost;
-  usage?: unknown;
-  threads?: unknown;
-}): ModulePluginHostShape {
+  storage: StorageHost;
+  usage?: UsageHost;
+  threads?: ThreadsHost;
+}): ModuleHost {
   return {
     pluginInstanceId: INSTANCE,
     dataPath: options.dataPath,
-    config: { async get() { return undefined; } },
-    secrets: { async get() { return undefined; } },
     storage: options.storage,
-    tasks: {} as never,
-    threads: (options.threads ?? new FakeThreads(new Set())) as never,
-    messaging: {} as never,
-    streams: { read: () => ({ async *[Symbol.asyncIterator]() {} }) } as never,
-    external: { endpoint: '', token: '' },
+    threads: options.threads ?? new FakeThreads(new Set()),
     log: () => {},
     ...(options.usage === undefined ? {} : { usage: options.usage }),
-  } as unknown as ModulePluginHostShape;
+  };
 }
 
-interface Activation {
-  actions: Record<string, (input: unknown, native?: unknown, host?: unknown) => Promise<unknown>>;
-  stop(options: { reason: string }): Promise<void>;
-}
-
-async function start(host: ModulePluginHostShape): Promise<Activation> {
+async function start(host: ModuleHost): Promise<ModuleActivation> {
   const definition = pluginEntry.create(manifest);
-  return (await definition.start(host)) as unknown as Activation;
+  return definition.start(host);
 }
 
-function get(activation: Activation, query: Record<string, string>, ownerId = OWNER) {
+function get(activation: ModuleActivation, query: Record<string, string>, ownerId = OWNER) {
   return activation.actions['usage-lens.api']!(
     { request: { method: 'GET', path: 'api', query } },
     undefined,
@@ -247,7 +239,7 @@ function get(activation: Activation, query: Record<string, string>, ownerId = OW
   ) as Promise<{ status: number; body: string; headers: Record<string, string> }>;
 }
 
-function post(activation: Activation, body: Record<string, unknown>, ownerId = OWNER) {
+function post(activation: ModuleActivation, body: Record<string, unknown>, ownerId = OWNER) {
   return activation.actions['usage-lens.api']!(
     { request: { method: 'POST', path: 'api', query: {}, body } },
     undefined,
@@ -422,7 +414,7 @@ test('replays a committed page when the checkpoint write fails without duplicati
     const inner = memoryStorage();
     // Pass 1 writes the fresh position; pass 2 is the post-commit page cursor.
     let checkpointWrites = 0;
-    const storage: PluginStorageHost = {
+    const storage: StorageHost = {
       ...inner,
       async compareAndSet(key, expectedRevision, value) {
         if (key === checkpointKey(OWNER)) {
@@ -663,7 +655,7 @@ test('an in-flight older snapshot cannot widen a concurrent request visibility s
     const checkpointGate = new Promise<void>((resolve) => {
       releaseCheckpoint = resolve;
     });
-    const storage: PluginStorageHost = {
+    const storage: StorageHost = {
       ...inner,
       async get(key) {
         if (blockNextCheckpoint && key.startsWith('usage-lens:checkpoint:')) {
