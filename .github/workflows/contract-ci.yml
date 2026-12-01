@@ -328,11 +328,12 @@ jobs:
           package-directory: packages/plugin-sdk
           npm-token: ${{ secrets.NPM_TOKEN }}
 
-      - name: Publish feedback prerelease
+      - name: Publish feedback
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/feedback
           npm-token: ''
+          allowed-stable-version: '0.1.0'
 
       - name: Publish Storage Governance prerelease
         uses: ./.github/actions/publish-prerelease
