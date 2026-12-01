@@ -8,6 +8,11 @@ const id = z.string().min(1);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const ref = z.string().regex(/^message-search-answer:[a-f0-9]{64}$/);
 const producer = z.object({ kind: z.enum(["invocation", "agent_key"]), id, catId: id });
+const responseJson = z.string().min(1).max(24000);
+const initialPublication = z.discriminatedUnion("state", [
+	z.object({ state: z.literal("prepared"), responseJson }),
+	z.object({ state: z.literal("failed") }),
+]);
 export type AnswerProducer = z.infer<typeof producer>;
 export const answerProducerKey = (value: AnswerProducer): string =>
 	answerDigest([value.kind, value.id, value.catId]);
@@ -15,8 +20,15 @@ export const answerProducerKey = (value: AnswerProducer): string =>
 export const searchAnswerWrite = z.object({
 	operation: z.literal(SEARCH_ANSWER_WRITE),
 	input: z.discriminatedUnion("kind", [
-		z.object({ kind: z.literal("claim"), producer, operationId: id, targetThreadId: id, requestDigest: digest }),
-		z.object({ kind: z.literal("complete"), ref, responseJson: z.string().min(1).max(24000) }),
+		z.object({
+			kind: z.literal("claim"),
+			producer,
+			operationId: id,
+			targetThreadId: id,
+			requestDigest: digest,
+			initial: initialPublication.optional(),
+		}),
+		z.object({ kind: z.literal("complete"), ref, responseJson }),
 		z.object({ kind: z.literal("fail"), ref }),
 		z.object({ kind: z.literal("bind"), ref, messageId: id, blockId: id }),
 		z.object({ kind: z.literal("defer"), ref, pass: z.number().int().positive() }),
@@ -59,12 +71,16 @@ export function writeSearchAnswer(
 			if (invocation && db.prepare("SELECT 1 FROM message_search_answer_publications WHERE owner_user_id=? AND producer_cat_id=? AND invocation_id=?")
 				.get(owner, input.producer.catId, invocation)) return { status: "invocation_conflict" };
 			const ref = `message-search-answer:${randomBytes(32).toString("hex")}`;
-			// New records join the existing recovery round.
+			const state = input.initial?.state ?? "searching";
+			const json = input.initial?.state === "prepared" ? input.initial.responseJson : null;
+			// Reserve the operation and its initial snapshot together, in the existing recovery round.
 			db.prepare(`INSERT INTO message_search_answer_publications
-				(publication_ref,operation_key,owner_user_id,producer_key,producer_cat_id,invocation_id,target_thread_id,request_digest,created_at,recovery_order,state)
-				SELECT ?,?,?,?,?,?,?,?,?,COALESCE(MAX(recovery_order),0),'searching'
+				(publication_ref,operation_key,owner_user_id,producer_key,producer_cat_id,invocation_id,target_thread_id,request_digest,
+				created_at,recovery_order,state,response_json,response_digest,failure_code)
+				SELECT ?,?,?,?,?,?,?,?,?,COALESCE(MAX(recovery_order),0),?,?,?,?
 				FROM message_search_answer_publications WHERE invocation_id IS NOT NULL AND state='prepared'`)
-				.run(ref, operationKey, owner, producerKey, input.producer.catId, invocation, input.targetThreadId, input.requestDigest, Date.now());
+				.run(ref, operationKey, owner, producerKey, input.producer.catId, invocation, input.targetThreadId, input.requestDigest,
+					Date.now(), state, json, json === null ? null : answerDigest(JSON.parse(json)), state === "failed" ? "search_unavailable" : null);
 			return { status: "claimed", ref, created: true };
 		}
 		case "complete": {

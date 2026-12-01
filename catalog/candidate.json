@@ -3097,8 +3097,8 @@
             "packageName": "@clowder-ai/memory-plugin",
             "version": "0.1.0-candidate.37",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.37.tgz",
-            "integrity": "sha512-Xtafzb1ZclJNYuKOCbs6StACVnbntYFqnmSjTZkzthCwKrqeh5ySapdJQxnLt30xvBS4CuMpWq8AjR+PEzVHMQ==",
-            "shasum": "070940b55efa68558596575f60f823337114d8b0",
+            "integrity": "sha512-yuH9IVu/e3Qh0izT/F3A4rk79k+vIGhSL50UiUoG2U1N8kCPDw/EJnpYk9+w9+7CCBL0R8d+zSpZR2OD7/UZ6g==",
+            "shasum": "f0645da52fcada35d8e09ea52fc2b14b8e3c15d8",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/memory-plugin"
