@@ -1,15 +1,26 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const chromePath = process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const preview = join(root, 'test-output', 'preview.html');
+const preview = await readFile(join(root, 'test-output', 'preview.html'));
 const profile = join(root, 'test-output', 'chrome-cdp-profile');
 const port = 9333;
 const errors = [];
+const previewServer = createServer((_request, response) => {
+  response.writeHead(200, {
+    'content-type': 'text/html; charset=utf-8',
+    'content-security-policy': 'sandbox allow-scripts',
+  }).end(preview);
+});
+previewServer.listen(0, '127.0.0.1').unref();
+await once(previewServer, 'listening');
+const previewUrl = 'http://127.0.0.1:' + previewServer.address().port + '/preview.html';
 
 const chrome = spawn(
   chromePath,
@@ -21,7 +32,7 @@ const chrome = spawn(
     `--remote-debugging-port=${port}`,
     `--user-data-dir=${profile}`,
     '--window-size=1440,2200',
-    `file:///${preview.replaceAll('\\', '/')}`,
+    previewUrl,
   ],
   { stdio: 'ignore' },
 );
@@ -101,7 +112,6 @@ async function screenshot(name) {
 try {
   await send('Runtime.enable');
   await send('Page.enable');
-  const previewUrl = 'file:///' + preview.replaceAll('\\', '/');
   await send('Page.navigate', { url: previewUrl + '?state=empty' });
   await waitFor("document.querySelector('#empty .empty-title')?.textContent === '还没有扫描结果'", 'empty page');
   assert.equal(await evaluate("[...document.querySelectorAll('button')].filter(button => !button.closest('[hidden]') && button.textContent === '开始扫描').length"), 1);
@@ -158,12 +168,13 @@ try {
   pass('an archived conversation requires explicit confirmation before returning to the list');
   await evaluate(`window.__sgArchived=Array.from({length:51}, (_,i)=>({
     threadId:'fixture-'+i,title:'存量归档 '+i,projectPath:i===50?'项目/复核':'项目/近期'
-  })); document.querySelector('#conversation-archive-search').requestSubmit()`);
+  })); document.querySelector('#conversation-archive-search button').click()`);
   await waitFor("document.querySelector('#conversation-archive-items').children.length===50", 'first archive page');
   await evaluate("document.querySelector('#conversation-archive-more').click()");
   await waitFor("document.querySelector('#conversation-archive-items').children.length===51", 'load older archives');
   await evaluate(`const archiveFilter=document.querySelector('#conversation-archive-search');
-    archiveFilter.elements.query.value='存量归档'; archiveFilter.elements.project.value='复核'; archiveFilter.requestSubmit()`);
+    archiveFilter.elements.query.value='存量归档'; archiveFilter.elements.project.value='复核';
+    archiveFilter.elements.project.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`);
   await waitFor("document.querySelector('#conversation-archive-items').children.length===1 && document.querySelector('#conversation-archive-items').textContent.includes('项目/复核')", 'search beyond the first archive page');
   pass('archive filtering searches older owned rows and preserves paging');
   await evaluate("window.__sgRestoreConflict=true; document.querySelector('#conversation-trash summary').click()");
@@ -372,6 +383,7 @@ try {
   assert.deepEqual(errors, []);
   pass('no runtime exceptions');
 } finally {
+  previewServer.close();
   socket.close();
   chrome.kill();
 }

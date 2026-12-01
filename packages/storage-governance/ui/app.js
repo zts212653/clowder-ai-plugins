@@ -1108,8 +1108,7 @@
     els.archives.addEventListener('toggle', function () {
       if (els.archives.open) void readRetainedConversations(true);
     });
-    els.archiveSearch.addEventListener('submit', function (event) {
-      event.preventDefault();
+    window.SGBridge.bindFormAction(els.archiveSearch, function () {
       var fields = new FormData(els.archiveSearch);
       state.archiveFilters = Object.fromEntries([...fields].map(([key, value]) => [key, value.trim()]).filter(([, value]) => value));
       state.archiveNextOffset = null;

@@ -129,8 +129,7 @@
   refresh.onclick = function () {
     void load();
   };
-  policy.addEventListener('submit', async function (event) {
-    event.preventDefault();
+  window.SGBridge.bindFormAction(policy, async function () {
     var button = policy.querySelector('button');
     button.disabled = true;
     policyStatus.textContent = '正在核对归属、活动与 Git 记录…';

@@ -34,7 +34,7 @@
       <form id="worktree-policy-preview" class="head-actions">
         <label for="worktree-retain">每项目保留数</label>
         <input class="input" id="worktree-retain" type="number" min="0" max="1000" value="15" required>
-        <button class="btn ghost" type="submit">预演</button>
+        <button class="btn ghost" type="button">预演</button>
       </form>
       <div id="worktree-policy-settings" class="head-actions" hidden>
         <label><input id="worktree-policy-auto" type="checkbox"> 自动隔离超出保留数的合格工位</label>
@@ -49,7 +49,7 @@
       <form class="head-actions" id="conversation-archive-search">
         <label>会话名称 <input class="input" name="query" type="search" maxlength="200"></label>
         <label>项目路径 <input class="input" name="project" type="search" maxlength="500"></label>
-        <button class="btn ghost" type="submit">筛选</button>
+        <button class="btn ghost" type="button">筛选</button>
       </form>
       <p class="section-note" id="conversation-archive-status" role="status"></p>
       <ul id="conversation-archive-items" class="retention-list"></ul>
@@ -61,22 +61,18 @@
       <ul id="conversation-trash-items" class="retention-list"></ul>
     </details>
     <dialog id="retention-confirm" aria-labelledby="retention-confirm-title" aria-describedby="retention-target">
-      <form method="dialog">
-        <h2 class="section-title" id="retention-confirm-title">永久清理这个工位？</h2>
-        <p id="retention-target" class="retention-path"></p>
-        <p>清理后无法从隔离区恢复。宿主会再次核对账号、进程占用与文件变更。</p>
-        <div class="head-actions"><button class="btn ghost" value="cancel" autofocus>取消</button>
-          <button class="btn ghost danger-text" id="retention-purge" value="purge">确认永久清理此项</button></div>
-      </form>
+      <h2 class="section-title" id="retention-confirm-title">永久清理这个工位？</h2>
+      <p id="retention-target" class="retention-path"></p>
+      <p>清理后无法从隔离区恢复。宿主会再次核对账号、进程占用与文件变更。</p>
+      <div class="head-actions"><button class="btn ghost" type="button" value="cancel" autofocus>取消</button>
+        <button class="btn ghost danger-text" id="retention-purge" type="button" value="purge">确认永久清理此项</button></div>
     </dialog>
     <dialog id="storage-confirm" aria-labelledby="storage-confirm-message">
-      <form method="dialog">
-        <p id="storage-confirm-message"></p>
-        <div class="head-actions">
-          <button class="btn ghost" value="cancel" autofocus>取消</button>
-          <button class="btn primary" value="confirm">确认</button>
-        </div>
-      </form>
+      <p id="storage-confirm-message"></p>
+      <div class="head-actions">
+        <button class="btn ghost" type="button" value="cancel" autofocus>取消</button>
+        <button class="btn primary" type="button" value="confirm">确认</button>
+      </div>
     </dialog>
 
     <div id="notice" class="notice-slot" aria-live="polite"></div>
