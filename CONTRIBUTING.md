@@ -21,6 +21,8 @@ node scripts/assert-pr-head.mjs <owner/repo> <pr-number> <新HEAD-sha>
 
 ## 提交插件
 
+新增公开包须在合入前完成首发与包级 Trusted Publisher 准备，并在 `catalog/publication-readiness.json` 留下 owner、精确 registry 身份及实际授权回执。required PR job 用 `pnpm publication:check -- --base-sha <base-sha>` 核验，新增源码但漏加 publisher 也会被识别。已有包的普通版本推进沿既有授权发布。签名准备、首发、授权核验及失败处理见 [npm publication](docs/npm-publication.md)。一个包的构建或上传失败会保留真实红灯，其余独立包继续；失败记录交发布负责猫的既有 Repo Inbox 处理。
+
 推进插件候选版本的 PR 必须同时在 `catalog/release-plans.json` 声明这个精确版本和 integrity 的去向：`activate`（发布后交独立目录 PR）或 `defer`（暂缓）；两者都写明负责的 owner、复核日期 `reviewBy` 和来源 PR／issue，暂缓还须写原因与放行条件。PR required check 会在发布前核验；新版本、新增或修改的计划不能从一个已过期的日期开始。旧等待过期不会阻塞无关 PR。详见 [release accountability](docs/catalog-release-accountability.md)。
 
 发布完成后仍须交付独立的 live catalog PR；发布操作者持有这一步责任，交接给出明确 owner 与 PR／阻塞原因。发布 job 使用 `pnpm catalog:release-audit` 报告待上架、暂缓和超期，**不会因为正常的第二个 PR 尚未合入而把 main 染红**。每日／手动 Catalog Activation Audit 将需要处理的事项写入具名、去重的 GitHub issue，解决后自动关闭。`pnpm catalog:activation-check` 保留为人工要求整批上架完成时的严格命令，不再是 main 的发布门槛。手工 npm 恢复后立即手动运行 audit；不要重发已存在的 immutable 版本。
