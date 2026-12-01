@@ -44,6 +44,7 @@ async function prepare(directory, output) {
   assert.match(directory ?? '', /^packages\/[a-z0-9-]+$/u, 'Choose one exact package directory');
   assert.equal(process.env.GITHUB_EVENT_NAME, 'workflow_dispatch');
   assert.equal(process.env.GITHUB_ACTIONS, 'true');
+  assert.match(process.env.EXPECTED_INTEGRITY ?? '', /^sha512-[a-zA-Z0-9+/]{86}==$/u, 'Provide the reviewed exact archive integrity');
   const manifest = JSON.parse(await readFile(`${directory}/package.json`, 'utf8'));
   assert.notEqual(manifest.private, true, 'A private package cannot be prepared for public release');
   assert.match(manifest.name, /^@clowder-ai\/[a-z0-9-]+$/u);
@@ -57,7 +58,6 @@ async function prepare(directory, output) {
   assert.match(artifact.filename, /^[a-zA-Z0-9._-]+\.tgz$/u);
   const bytes = await readFile(join(output, artifact.filename));
   assert.equal(artifact.integrity, `sha512-${createHash('sha512').update(bytes).digest('base64')}`);
-  assert.match(process.env.EXPECTED_INTEGRITY ?? '', /^sha512-[a-zA-Z0-9+/]{86}==$/u, 'Provide the reviewed exact archive integrity');
   assert.equal(artifact.integrity, process.env.EXPECTED_INTEGRITY, 'Prepared archive must match the reviewed original');
   const npmRoot = spawnSync('npm', ['root', '--global'], { encoding: 'utf8' });
   assert.equal(npmRoot.status, 0, npmRoot.stderr);

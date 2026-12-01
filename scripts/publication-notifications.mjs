@@ -42,7 +42,7 @@ export function syncPublicationFailures(rows, { repository, runId, headSha, owne
     const body = [key, '', `Responsible publisher: \`${owner}\``,
       `Package: \`${row.name}@${row.version}\``, `Source commit: \`${headSha}\``,
       `Run: https://github.com/${repository}/actions/runs/${runId}`, '',
-      'The publication failed. Independent package results remain visible in the same run.',
+      'The run needs publisher follow-up. Independent package results remain visible in the same run.',
       'The publisher should inspect the exact registry identity and package-level Trusted Publisher before recovery.',
       'This record requests publisher follow-up, not account-owner login, token replacement or authentication.',
       'The configured repository Inbox routes new bot issues to its steward; the steward verifies the original run and routes to the responsible publisher.',
