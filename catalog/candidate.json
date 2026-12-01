@@ -26,16 +26,16 @@
       ],
       "versions": [
         {
-          "version": "0.1.0-alpha.8",
+          "version": "0.1.0-alpha.9",
           "contractVersion": "0.1.0",
           "manifestPath": "plugin.yaml",
           "artifact": {
             "kind": "npm",
             "packageName": "@clowder-ai/genoffice-docx",
-            "version": "0.1.0-alpha.8",
-            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/genoffice-docx/-/genoffice-docx-0.1.0-alpha.8.tgz",
-            "integrity": "sha512-Sg37Jh4BXTtCFV5m4Aa+ue0vWR1ySXmPlE/1r7ICSSeOucmCoquG5xPffmY0pCaAMKYoRWpmPTvMHm7qQgqYkw==",
-            "shasum": "84fcef9cce1dd8389b78b4e58945ac758d09b305",
+            "version": "0.1.0-alpha.9",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/genoffice-docx/-/genoffice-docx-0.1.0-alpha.9.tgz",
+            "integrity": "sha512-CAmbNFJfpgNUjqM6JWfmte71/mCIMzxsmNgt+0C2c2YGVFa63cKevyRj/PFRss1use62q683yrLtCiQ0GrwZJQ==",
+            "shasum": "d167e03341b8228c9bc937e11cca92a6124b993e",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/genoffice-docx"
