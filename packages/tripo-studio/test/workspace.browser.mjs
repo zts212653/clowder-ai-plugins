@@ -170,6 +170,20 @@ try {
     return chrome.tabs.get(workspaceTab.tabId);
   });
   assert.equal(background.active, false);
+  // The actual popup must preserve the reload workflow during a version mismatch.
+  await reopened.evaluate(() => {
+    chrome.runtime.sendMessage = async () => ({
+      workspaceAuthorized: true,
+      connected: false,
+      lastError: 'HELPER_VERSION_MISMATCH',
+      version: chrome.runtime.getManifest().version,
+    });
+  });
+  await reopened.locator('#refresh').click();
+  await reopened.locator('#error').filter({ hasText: '扩展' }).waitFor();
+  const mismatchCopy = await reopened.locator('#error').innerText();
+  assert.match(mismatchCopy, /刷新/);
+  assert.doesNotMatch(mismatchCopy, /重新授权/);
   console.log(
     JSON.stringify({
       result: 'pass',
@@ -182,6 +196,7 @@ try {
         'unknown form stays read-only and returns bounded diagnostic controls',
         'actual extension worker/popup boots and explicit mode copy',
         'reopened popup restores generation mode and its retained authorization',
+        'version mismatch guides reload without discarding retained authorization',
         'real Chrome background tab is inactive and active IDs unchanged (permission response fixture)',
       ],
       supplierGeneration: false,
