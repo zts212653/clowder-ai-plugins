@@ -141,8 +141,20 @@ try {
   assert.deepEqual(await evaluate("window.__sgRequests.find(r=>r.body?.action==='preview').body"), { action: 'preview', retain: 0 });
   await evaluate("document.querySelector('#worktree-policy-auto').click(); document.querySelector('#worktree-policy-save').click()");
   await waitFor("document.querySelector('#worktree-policy-status').textContent === '自动隔离已启用。'", 'policy save receipt');
+  await evaluate("document.querySelector('#worktree-policy-results button').click()");
+  await waitFor("document.querySelector('#storage-confirm').open", 'single worktree isolation');
+  await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
+  await waitFor("document.querySelector('#worktree-policy-status').textContent.includes('已隔离')", 'isolation receipt');
+  assert.equal(await evaluate("window.__sgRequests.find(r=>r.body?.action==='isolate').body.confirmItemId"), 'fixture-isolate');
   await evaluate("document.querySelector('#worktree-policy summary').click()");
   pass('a zero retention preview leaves protected worktrees visible');
+  await evaluate("document.querySelector('#conversation-archives summary').click()");
+  await waitFor("document.querySelector('#conversation-archive-items button')", 'archived conversations');
+  await evaluate("document.querySelector('#conversation-archive-items button').click()");
+  await waitFor("document.querySelector('#storage-confirm').open", 'unarchive confirmation');
+  await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
+  await waitFor("document.querySelector('#conversation-archive-status').textContent.includes('没有已归档会话')", 'unarchive receipt');
+  pass('an archived conversation requires explicit confirmation before returning to the list');
 
   const totals = await evaluate("Array.from(document.querySelectorAll('#totals .stat-value')).map(n=>n.textContent)");
   assert.ok(totals.some((value) => /TB|GB/.test(value)), `totals should show bytes: ${totals}`);

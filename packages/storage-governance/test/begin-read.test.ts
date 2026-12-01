@@ -312,7 +312,7 @@ test('records a completed scan duration and uses it after reopening the plugin',
   } finally {
     previous.stop();
   }
-  const estimate = samples.get('last-scan-duration:owner')?.value;
+  const estimate = [...samples.entries()].find(([key]) => key.startsWith('last-scan-duration:'))?.[1].value;
   assert.ok(typeof estimate === 'number' && estimate > 0);
   const current = create();
   try {

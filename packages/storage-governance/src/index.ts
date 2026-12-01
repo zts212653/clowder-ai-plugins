@@ -35,6 +35,7 @@ interface Host {
     beginJob?(): Promise<string>;
     getJob?(id: string): Promise<ReadState>;
     registration?(): Promise<Sources['roots']>;
+    lifecycle?(raw: string): Promise<object>;
   };
 }
 
@@ -71,9 +72,9 @@ export default {
         const scanSignals = new Map<string, AbortController>();
         const published = new Map<string, Index>();
         const previousDurations = new Map<string, number>();
-        const durationKey = (userId: string) => 'last-scan-duration:' + userId;
         const snapshotKey = (userId: string) =>
           'snapshot:v1:' + createHash('sha256').update(JSON.stringify([host.pluginInstanceId, userId])).digest('hex');
+        const durationKey = (userId: string) => 'last-scan-duration:' + snapshotKey(userId);
         const diskIndex = (key: string) => localIndex(host.dataPath, key.slice('snapshot:v1:'.length));
         async function saveDuration(userId: string, duration: number) {
           previousDurations.set(userId, duration);
@@ -105,6 +106,12 @@ export default {
                 const disk = diskIndex(key);
                 const indexed = disk ? await disk.save(index, signal).then(() => true, () => false) : false;
                 if (signal.aborted) return;
+                if (disk && !indexed && previous) {
+                  readStages.delete(userId);
+                  scanSignals.delete(userId);
+                  scans.set(userId, { state: 'error', error: 'detail-index-unavailable' });
+                  return;
+                }
                 running.progress.phase = 'publishing';
                 const committed = await host.storage?.compareAndSet(key, saved?.revision ?? null, overviewOf(index))
                   .catch(() => undefined);
@@ -115,9 +122,7 @@ export default {
                 published.set(userId, index);
                 scans.set(userId, { state: 'ready' });
                 if (indexed && committed?.applied) {
-                  const previousId = isRecord(saved?.value) && typeof saved.value.scannedAt === 'string'
-                    ? saved.value.scannedAt : undefined;
-                  void disk?.retain(index.summary.scannedAt, previousId).catch(() => undefined);
+                  void disk?.retain(index.summary.scannedAt).catch(() => undefined);
                 }
               }
             },
@@ -305,6 +310,16 @@ export default {
         }
         return {
           actions: {
+            async 'storage-governance.conversation-lifecycle'(input: unknown, _native?: unknown, owner?: OwnerContext) {
+              if (owner?.kind !== 'owner-http-request' || owner.pluginInstanceId !== host.pluginInstanceId || owner.operation !== 'write')
+                return json(403, { error: 'owner-required' });
+              if (!isRecord(input) || !isRecord(input.request) || input.request.method !== 'POST')
+                return json(400, { error: 'invalid-request' });
+              await owner.assertCurrent();
+              if (!sources?.lifecycle) return json(200, { state: 'unavailable' });
+              if (!(input.request.rawBody instanceof Uint8Array)) return json(400, { error: 'original-request-required' });
+              return json(200, await sources.lifecycle(Buffer.from(input.request.rawBody).toString('utf8')));
+            },
             async 'storage-governance.retention'(input: unknown, _native?: unknown, owner?: OwnerContext) {
               if (owner?.kind !== 'owner-http-request' || owner.pluginInstanceId !== host.pluginInstanceId)
                 return json(403, { error: 'owner-required' });

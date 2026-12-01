@@ -60,5 +60,18 @@
     await bridge('clipboard.text', value);
   }
 
-  window.SGBridge = { request: request, copy: copy };
+  function confirm(message) {
+    var dialog = document.getElementById('storage-confirm');
+    if (dialog.open) return Promise.resolve(false);
+    dialog.returnValue = '';
+    document.getElementById('storage-confirm-message').textContent = message;
+    return new Promise(function (resolve) {
+      dialog.addEventListener('close', function () {
+        resolve(dialog.returnValue === 'confirm');
+      }, { once: true });
+      dialog.showModal();
+    });
+  }
+
+  window.SGBridge = { request: request, copy: copy, confirm: confirm };
 })();

@@ -34,6 +34,9 @@
     clear: document.getElementById('clear-filters'),
     resultCount: document.getElementById('result-count'),
     drawer: document.getElementById('drawer'),
+    archives: document.getElementById('conversation-archives'),
+    archiveStatus: document.getElementById('conversation-archive-status'),
+    archiveItems: document.getElementById('conversation-archive-items'),
   };
 
   var state = {
@@ -461,9 +464,13 @@
       } else if (state.view === 'conversations') {
         els.files.appendChild(R.el('div', { class: 'fold-body' }, (page?.rows || []).map(function (row) {
           var label = row.label + ' · ' + R.allocatedText(row.knownAllocatedBytes, row);
-          return row.hasChildren ? R.el('button', { class: 'btn ghost', type: 'button', text: label,
+          var entry = row.hasChildren ? R.el('button', { class: 'btn ghost', type: 'button', text: label,
             onClick: function () { state.conversationPath.push(row); void loadFiles(true); } })
             : R.el('p', { class: 'fold-row', text: label });
+          if (state.conversationPath.length !== 1 || row.id === '__unknown__') return entry;
+          return R.el('div', { class: 'head-actions' }, [entry,
+            R.el('button', { class: 'btn ghost', type: 'button', text: '归档',
+              onClick: function () { void archiveConversation(row.id, 'archive'); } })]);
         })));
       } else if (state.view === 'worktrees') {
         els.files.appendChild(
@@ -844,6 +851,49 @@
     }
   }
 
+  async function readArchives() {
+    try {
+      var response = await request('POST', 'conversation-lifecycle', { action: 'list-archived' });
+      if (!Array.isArray(response.archived)) {
+        els.archiveStatus.textContent = '当前宿主尚未提供会话归档。';
+        return;
+      }
+      els.archiveStatus.textContent = response.archived.length ? '' : '当前账号没有已归档会话。';
+      els.archiveItems.replaceChildren(...response.archived.map(function (thread) {
+        return R.el('li', { class: 'retention-row' }, [
+          R.el('strong', { text: thread.title || '未命名会话' }),
+          R.el('button', { class: 'btn ghost', type: 'button', text: '取消归档',
+            onClick: function () { void archiveConversation(thread.threadId, 'unarchive'); } }),
+        ]);
+      }));
+    } catch {
+      els.archiveStatus.textContent = '暂时无法读取已归档会话。';
+    }
+  }
+
+  async function archiveConversation(threadId, intent) {
+    try {
+      var plan = await request('POST', 'conversation-lifecycle', { action: 'plan', threadId: threadId, intent: intent });
+      if (!plan.planId) {
+        setNotice('warn', plan.state === 'unavailable' ? '当前宿主尚未提供会话归档。' : '无法为此会话准备归档操作。');
+        return;
+      }
+      var label = intent === 'archive' ? '归档' : '取消归档';
+      if (!await window.SGBridge.confirm(label + '「' + (plan.title || '未命名会话') + '」？')) return;
+      var receipt = await request('POST', 'conversation-lifecycle', {
+        action: 'apply', planId: plan.planId, operationId: plan.planId, selectedIds: [],
+      });
+      if (receipt.state === 'applied') {
+        setNotice('ok', intent === 'archive' ? '会话已归档。' : '会话已取消归档。');
+        if (els.archives.open) await readArchives();
+      } else {
+        setNotice('warn', '会话状态已变化，请重新核对。');
+      }
+    } catch {
+      setNotice('danger', '会话状态暂时无法更新。');
+    }
+  }
+
   function schedulePoll(delay) {
     clearTimeout(state.pollTimer);
     state.pollTimer = setTimeout(poll, delay);
@@ -1012,6 +1062,9 @@
   }
 
   function bind() {
+    els.archives.addEventListener('toggle', function () {
+      if (els.archives.open) void readArchives();
+    });
     els.scanBtn.addEventListener('click', function () { void startScan(); });
     els.search.addEventListener('input', function () {
       clearTimeout(state.searchTimer);

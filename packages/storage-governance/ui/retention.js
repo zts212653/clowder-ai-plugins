@@ -158,7 +158,7 @@
             var isolate = element('button', '隔离', 'btn ghost');
             isolate.type = 'button';
             isolate.onclick = async function () {
-              if (manualConfirmation && !window.confirm('隔离「' + row.name + '」？可以恢复到原路径。')) return;
+              if (manualConfirmation && !await window.SGBridge.confirm('隔离「' + row.name + '」？可以恢复到原路径。')) return;
               isolate.disabled = true;
               try {
                 var receipt = await window.SGBridge.request('POST', 'worktree-policy', {

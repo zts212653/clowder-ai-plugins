@@ -148,7 +148,7 @@ test('pages the same scoped generation from the Host data directory after a rest
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = join(root, 'src');
   const index = join(root, 'derived');
-  await Promise.all([mkdir(source), mkdir(index)]);
+  await mkdir(source);
   await writeFile(join(source, 'witness.log'), 'known bytes');
   const entries = new Map<string, { revision: number; value: unknown }>();
   const host = {
@@ -209,5 +209,6 @@ test('pages the same scoped generation from the Host data directory after a rest
   active = start();
   assert.equal((await action('GET', 'overview')).detailsAvailable, true);
   assert.equal((await action('POST', 'scan', query)).total, 1);
-  assert.ok((await readdir(index)).some((name) => name.startsWith(database + '.damaged-')));
+  for (let i = 0; (await readdir(index)).includes(database) && i < 100; i++) await delay(10);
+  assert.ok(!(await readdir(index)).includes(database), 'retired generations reclaim their disk space');
 });

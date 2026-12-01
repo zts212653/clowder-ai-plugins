@@ -92,8 +92,10 @@ const mock = `<script>
         else if(command.action==='preview') reply={retain:command.retain,projects:[{projectPath:'合成项目',decisions:[
           {path:'fixture/fresh',name:'活跃工位',decision:'keep',reason:'recently-active'},
           {path:'fixture/idle',name:'已合入工位',decision:command.retain>0?'keep':'isolate',
-            reason:command.retain>0?'retained-by-count':'merged-idle'},
+            reason:command.retain>0?'retained-by-count':'merged-idle',isolationId:'fixture-isolate'},
         ]}]};
+        else if(command.action==='isolate' && command.itemId==='fixture-isolate' &&
+            command.confirmItemId===command.itemId) reply={state:'isolated'};
         else if(!window.__sgQuarantine.some(function(row){return row.id===command.id;}) ||
             (command.action==='purge' && command.confirmItemId!==command.id)) reply={reason:'confirm-item'};
         else {
@@ -101,6 +103,16 @@ const mock = `<script>
           reply={state:command.action==='restore'?'restored':'purged'};
         }
       }
+    } else if (url.pathname === '/conversation-lifecycle') {
+      var command=message.request.body;
+      window.__sgArchived ??= [{threadId:'archived-thread',title:'归档验收会话'}];
+      if (command.action === 'list-archived') reply = {archived:window.__sgArchived};
+      else if (command.action === 'plan' && command.intent === 'unarchive')
+        reply = {planId:'fixture-plan',title:window.__sgArchived[0].title};
+      else if (command.action === 'apply' && command.operationId === command.planId) {
+        window.__sgArchived = [];
+        reply = {state:'applied'};
+      } else reply = {reason:'invalid-request'};
     } else if (url.pathname === '/overview' &&
         (mode === 'ready' || mode === 'cached' || mode === 'refreshing' || mode === 'partial')) {
       var summary = Object.assign({}, data.report);
