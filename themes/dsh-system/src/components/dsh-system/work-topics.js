@@ -19,6 +19,11 @@
   let retryStart = null;
   let starting = false;
 
+  function renderWorkTopics() {
+    CS.dshWorkTopicsRevision = (CS.dshWorkTopicsRevision || 0) + 1;
+    render(true);
+  }
+
   const escapeHtml = (value) =>
     String(value).replace(
       /[&<>"']/g,
@@ -68,7 +73,7 @@
             };
           }),
         };
-        render(true);
+        renderWorkTopics();
       })
       .catch(() => {
         state = { load: 'error', topics: null };
@@ -225,16 +230,16 @@
         dryRun: true,
       });
       pendingUpgrade = { gid, name: (args && args.name) || '', preview: preview && preview.preview };
-      render(true);
+      renderWorkTopics();
     } catch (error) {
       notice = error && error.message ? error.message : label('预览失败', 'Preview failed');
-      render(true);
+      renderWorkTopics();
     }
   };
 
   A.dshWtCancel = function () {
     pendingUpgrade = null;
-    render(true);
+    renderWorkTopics();
   };
 
   A.dshWtConfirm = async function () {
@@ -256,7 +261,7 @@
       load();
     } catch (error) {
       notice = error && error.message ? error.message : label('创建工作主题失败', 'Could not create the topic');
-      render(true);
+      renderWorkTopics();
     }
   };
 
@@ -272,7 +277,7 @@
       if (result?.code === 'DIRECTORY_UNAVAILABLE' || result?.code === 'DIRECTORY_NOT_FOUND') load();
     } finally {
       starting = false;
-      render(true);
+      renderWorkTopics();
     }
   }
   A.dshWtStart = function (args) {
@@ -284,6 +289,8 @@
   const drawNav = PDL_COMPONENTS.navShell;
   if (drawNav) {
     PDL_COMPONENTS.navShell = function (props, scope, root) {
+      // The PDL renderer only redraws views that read a changed tracked state key.
+      void CS.dshWorkTopicsRevision;
       const html = drawNav(props, scope, root);
       const section = topicBlock() + upgradeBlock();
       if (!section) return html;
