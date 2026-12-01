@@ -6,6 +6,15 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+export function buildForPublication(manifest) {
+  assert.match(manifest.name, /^@clowder-ai\/[a-z0-9-]+$/u);
+  const script = Object.hasOwn(manifest.scripts ?? {}, 'build:release') ? 'build:release' : 'build';
+  for (const args of [['--filter', `${manifest.name}^...`, 'build'], ['--filter', manifest.name, 'run', script]]) {
+    const result = spawnSync('pnpm', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+    assert.equal(result.status, 0, `Publication build failed: ${result.stdout}\n${result.stderr}`);
+  }
+}
+
 /** Observe a real package-specific exchange; never return or persist credentials. */
 export async function inspectPackageTrust(packageName, { env = process.env, fetchFn = fetch } = {}) {
   assert.match(packageName, /^@clowder-ai\/[a-z0-9-]+$/u);
@@ -40,6 +49,7 @@ async function prepare(directory, output) {
   assert.match(manifest.name, /^@clowder-ai\/[a-z0-9-]+$/u);
   assert.match(manifest.version, /^\d+\.\d+\.\d+-[a-zA-Z0-9.-]+$/u, 'First-publication preparation is prerelease-only');
   assert.equal(manifest.repository?.url, 'https://github.com/zts212653/clowder-ai-plugins.git');
+  buildForPublication(manifest);
   const packed = spawnSync(process.execPath, ['scripts/pack-publish-artifact.mjs', directory, output], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   assert.equal(packed.status, 0, packed.stderr);
   const [artifact] = JSON.parse(packed.stdout);

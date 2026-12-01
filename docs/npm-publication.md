@@ -69,7 +69,9 @@ gh workflow run contract-ci.yml --repo zts212653/clowder-ai-plugins \
 ```
 
 This manual entry only builds, signs and checks authorization. It never uploads
-to npm. The exact reviewed SRI is required before signing. The artifact contains
+to npm. The exact reviewed SRI is required before signing. Preparation builds
+workspace prerequisites and uses the package's `build:release` when declared,
+otherwise its ordinary `build`. The artifact contains
 the canonical `.tgz`, its official npm Sigstore bundle, `artifact.json` and a
 credential-free package exchange result. A rejected exchange stays a failed
 check; retained signing material is available for first-publication preparation.

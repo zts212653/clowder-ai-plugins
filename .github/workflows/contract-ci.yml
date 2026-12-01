@@ -603,17 +603,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Verify artifact toolchain
         run: node packages/plugin-contract/scripts/verify-artifact-toolchain.mjs
-      - name: Build selected public package
-        env:
-          PACKAGE_DIRECTORY: ${{ inputs.package_directory }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$PACKAGE_DIRECTORY" =~ ^packages/[a-z0-9-]+$ ]]; then
-            echo "Use one exact package directory" >&2
-            exit 1
-          fi
-          pnpm --filter "./$PACKAGE_DIRECTORY..." build
-      - name: Sign canonical original and inspect exact package trust
+      - name: Build and sign canonical original and inspect exact package trust
         env:
           PACKAGE_DIRECTORY: ${{ inputs.package_directory }}
           EXPECTED_INTEGRITY: ${{ inputs.expected_integrity }}
