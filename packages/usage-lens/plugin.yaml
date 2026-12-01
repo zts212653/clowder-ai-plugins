@@ -1,0 +1,27 @@
+pluginId: official.usage-lens
+version: 0.1.0-alpha.0
+contractVersion: 0.4.0-candidate.0
+name: 用量洞察
+description:
+  default: 只读汇总本机 Agent 调用的用量与成本，按对话、Agent 与侧栏三种视角查看，可导出 CSV。
+  translations:
+    en: Read-only usage and cost for local agent invocations, grouped by conversation or agent, with CSV export.
+icon: { type: svg, src: assets/icon.svg }
+steps:
+  - text: 在左侧导航打开「用量洞察」，面板首次打开时从 Host 分页回填历史用量。
+  - text: 用「对话 / Agent / 侧栏」切换视角；精确成本与 API 等价估算分列显示。
+  - text: 「导出 CSV」按当前筛选范围下载明细（上限 1 MiB；超出或回填未完成时文件名带 `-partial`）。
+contributions:
+  - { type: webhook, id: usage-lens.api, path: api, methods: [GET, POST], action: { method: usage-lens.api } }
+  - { type: webhook, id: usage-lens.download, path: 'api/:file', methods: [GET], action: { method: usage-lens.api } }
+features:
+  - id: usage-lens
+    name: 用量洞察
+    resources: []
+    contributions:
+      - { type: webhook, id: usage-lens.api }
+      - { type: webhook, id: usage-lens.download }
+runtime:
+  transport: builtin
+  entrypoint: dist/index.js
+  dataDirectory: usage-lens
