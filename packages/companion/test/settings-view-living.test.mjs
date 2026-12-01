@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { SettingsView } from '../src/settings-view.mjs';
 
@@ -33,6 +34,23 @@ function fixture({ livingBody }) {
     onValues: next => seen.push(next.skin) });
   return { view, nodes, updates, seen };
 }
+
+test('every offered skin can be saved through the installed package configuration declaration', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../plugin.yaml', import.meta.url), 'utf8'));
+  const skin = manifest.configuration.find(field => field.key === 'skin');
+  const living = fixture({ livingBody: Boolean(manifest.contributions.find(c => c.type === 'desktop-window')?.body) });
+  await living.view.open(); await flush();
+  const offered = [];
+  for (const [id, button] of living.nodes) {
+    if (typeof id !== 'string' || !id.startsWith('settings-skin-') || button.hidden) continue;
+    button.onclick(); await flush();
+    assert.equal(button.dataset.selected, 'true');
+    offered.push(id.slice('settings-skin-'.length));
+  }
+  assert.deepEqual(skin.options.map(option => option.value).sort(), offered.sort(),
+    'the Manager must admit every skin the settings page offers, and offer no unsupported skin');
+  assert.equal(skin.default, 'xianxian-codex', 'adding the living option preserves the existing default');
+});
 
 test('the living cat is offered only by a package on the livingBody contract line', async () => {
   const older = fixture({ livingBody: false });

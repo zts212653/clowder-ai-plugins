@@ -164,7 +164,7 @@ export function installHide(e) {
   /** A box in the hand goes back where it was kept and is let go: never a place a restart would undo (Terra #267 P1).
    * At once when its place stops being kept (the Host stops storing it, or stops counting this body's read: world.mjs),
    * before a new scene is restored or started, and on the next move or release as a last guard. */
-  function putBoxBack() { if (box.held) Object.assign(box, { x: box.from, held: false }); }
+  function putBoxBack() { if (box.held) Object.assign(box, { x: boxPlace(box.from), held: false }); }
   function unkept() { if (e.boxMovable()) return false; putBoxBack(); return true; }
   function dragBox(px) { if (!unkept()) box.x = boxPlace(px / v.k + box.grab); }
   /** Let go where it is. A box that moved is a moment worth saving only while the Host stores the box (bridge 1.9). */

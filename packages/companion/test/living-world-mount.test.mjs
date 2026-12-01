@@ -4,53 +4,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BOX } from '../src/living-world/constants.mjs';
-import { createBodyHostClient } from '../src/living-world/host-client.mjs';
-import { mount } from '../src/living-world/world.mjs';
-import { AREA, WORLD, saved } from './living-world-fixture.mjs';
-
-const flush = () => new Promise(resolve => setImmediate(resolve));
-
-/** Mounts the body world. reads: the Host's answers to scene.get in order (a function: a later answer you resolve). */
-async function body(reads) {
-  let t = 1000;
-  const frames = [];
-  const handlers = {};
-  class Image { set src(url) { queueMicrotask(() => this.onload()); } }   // every atlas loads (it is never drawn)
-  const view = {
-    document: { visibilityState: 'visible', addEventListener() {} }, performance: { now: () => t }, Image,
-    devicePixelRatio: 1, innerWidth: AREA[0], innerHeight: AREA[1], console,
-    requestAnimationFrame: callback => frames.push(callback), cancelAnimationFrame() {},
-  };
-  const canvas = { style: {}, getContext: () => null, setPointerCapture() {}, addEventListener: (type, fn) => { handlers[type] = fn; } };
-  const sent = [];
-  const listeners = new Set();
-  const queue = [...reads];
-  let refuse = false;
-  const bridge = {
-    async request(command) {
-      sent.push(structuredClone(command));
-      if (command.kind === 'scene.get') { const next = queue.shift(); return typeof next === 'function' ? next() : next; }
-      return command.kind === 'scene.report' && refuse ? { kind: 'error', code: 'session_required' } : { kind: 'ok' };
-    },
-    subscribe(callback) { listeners.add(callback); return () => listeners.delete(callback); },
-  };
-  const timers = { setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {} };
-  const client = createBodyHostClient({ bridge, timers, visibility: { hidden: () => false, subscribe: () => () => {} } });
-  const seam = {};   // the world the page hands its host client (world.mjs host.start)
-  const host = Object.assign(Object.create(client), { start: attached => { seam.world = attached; return client.start(attached); } });
-  const { engine, started } = mount(canvas, host, { data: WORLD, atlasUrls: ['a', 'b', 'c'], window: view });
-  await started;
-  await flush();
-  const step = (n = 1) => { for (let i = 0; i < n; i++) { t += 16; for (const callback of frames.splice(0)) callback(t); } };
-  const emit = event => { for (const callback of listeners) callback(event); };
-  const pointer = (type, x, y) => handlers[type]({ type, button: 0, pointerId: 1, clientX: x, clientY: y });
-  const reports = () => sent.filter(command => command.kind === 'scene.report');
-  // a Host that stores the box; he sits still, away from it
-  emit({ kind: 'body-area', width: AREA[0], height: AREA[1], sceneFields: ['box'] });
-  Object.assign(engine.cat, { x: 1800, clip: 'fs-idle', i: 0, hide: null, pauseUntil: Infinity });
-  step(3);
-  return { engine, host: client, seam, step, emit, pointer, reports, refuse: value => { refuse = value; } };
-}
+import { saved } from './living-world-fixture.mjs';
+import { body, flush } from './living-world-mount-fixture.mjs';
 
 /** The repro: the box at 300 taken and moved to 764, then the next report is refused with session_required. */
 async function dragThenLoseTheRead(b) {
