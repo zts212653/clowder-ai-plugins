@@ -137,6 +137,7 @@ try {
   await evaluate("document.querySelector('#worktree-retain').value='0'; document.querySelector('#worktree-policy-preview button').click()");
   await waitFor("document.querySelector('#worktree-policy-status').textContent === '预演完成。'", 'policy preview');
   assert.match(await evaluate("document.querySelector('#worktree-policy-results').textContent"), /保留 · 活跃工位/u);
+  assert.match(await evaluate("document.querySelector('#worktree-policy-results').textContent"), /工位文件写入/u);
   assert.match(await evaluate("document.querySelector('#worktree-policy-results').textContent"), /建议隔离 · 已合入工位/u);
   assert.deepEqual(await evaluate("window.__sgRequests.find(r=>r.body?.action==='preview').body"), { action: 'preview', retain: 0 });
   await evaluate("document.querySelector('#worktree-policy-auto').click(); document.querySelector('#worktree-policy-save').click()");

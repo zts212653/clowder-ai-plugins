@@ -90,7 +90,7 @@ const mock = `<script>
         else if(command.action==='policy') reply={value:{retain:15,automatic:false,promptManual:true},revision:null};
         else if(command.action==='save-policy') reply={value:command.value,revision:1};
         else if(command.action==='preview') reply={retain:command.retain,projects:[{projectPath:'合成项目',decisions:[
-          {path:'fixture/fresh',name:'活跃工位',decision:'keep',reason:'recently-active'},
+          {path:'fixture/fresh',name:'活跃工位',decision:'keep',reason:'recently-active',activitySource:'worktree-file',lastActivityAt:Date.now()},
           {path:'fixture/idle',name:'已合入工位',decision:command.retain>0?'keep':'isolate',
             reason:command.retain>0?'retained-by-count':'merged-idle',isolationId:'fixture-isolate'},
         ]}]};

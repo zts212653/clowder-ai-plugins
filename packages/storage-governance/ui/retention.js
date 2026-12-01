@@ -144,6 +144,7 @@
       var labels = { keep: '保留', isolate: '建议隔离', verify: '待核验', missing: '登记缺失' };
       var explanations = { 'retained-by-count': '在项目保留数内', 'merged-idle': '已合入且空闲', 'shared-worktree': '存在其他会话引用',
         'recently-active': '七天内有活动', 'owner-pinned': '会话已置顶', 'active-task': '会话仍在运行', 'worktree-missing': '原路径不存在' };
+      var activityLabels = new Map([['checkout', 'Git 或工位目录活动'], ['worktree-file', '工位文件写入'], ['conversation', '会话活动']]);
       result.projects.forEach(function (project) {
         var group = element('section', '');
         group.append(element('h3', project.projectPath, 'section-title'));
@@ -154,6 +155,10 @@
           var notes = explanations[row.reason] || reason(row.reason);
           var detail = element('div', row.path, 'retention-path');
           item.append(element('strong', label), element('span', notes), detail);
+          var activityLabel = activityLabels.get(row.activitySource);
+          if (activityLabel && Number.isFinite(row.lastActivityAt)) {
+            item.append(element('span', activityLabel + ' · ' + new Date(row.lastActivityAt).toLocaleString('zh-CN')));
+          }
           if (row.isolationId) {
             var isolate = element('button', '隔离', 'btn ghost');
             isolate.type = 'button';
