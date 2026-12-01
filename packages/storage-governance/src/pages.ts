@@ -45,6 +45,21 @@ export function indexStorage(result: StorageResult) {
   };
 }
 
+export function overviewOf(index: ReturnType<typeof indexStorage>) {
+  const { roots, threads, omissions, ...totals } = index.summary;
+  let remaining = 60 * 1024 - Buffer.byteLength(JSON.stringify(totals));
+  const bounded = <T>(items: T[]) => {
+    const included: T[] = [];
+    for (const item of items) {
+      remaining -= Buffer.byteLength(JSON.stringify(item)) + 1;
+      if (remaining < 0) break;
+      included.push(item);
+    }
+    return included;
+  };
+  return { ...totals, roots: bounded(roots), omissions: bounded(omissions), threads: bounded(threads) };
+}
+
 export function pageStorage(index: ReturnType<typeof indexStorage>, raw: Record<string, unknown>) {
   const str = (key: string) => (typeof raw[key] === 'string' ? raw[key].trim() : '');
   const offset = Number(typeof raw.offset === 'number' ? raw.offset : str('offset') || '0');

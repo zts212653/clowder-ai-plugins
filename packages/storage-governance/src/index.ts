@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { indexStorage, pageStorage } from './pages.js';
+import { indexStorage, overviewOf, pageStorage } from './pages.js';
 import { scanStorage, type Sources, type StorageProgress } from './scan.js';
 
 interface OwnerContext {
@@ -38,8 +39,9 @@ type RunningScan = {
 };
 type State =
   | RunningScan
-  | { state: 'ready'; index: ReturnType<typeof indexStorage> }
+  | { state: 'ready' }
   | { state: 'error'; error: string };
+type Index = ReturnType<typeof indexStorage>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -49,8 +51,8 @@ function json(status: number, payload: object) {
     body: JSON.stringify(payload) };
 }
 
-function pageOf(state: Extract<State, { state: 'ready' }>, raw: Record<string, unknown>) {
-  const page = pageStorage(state.index, raw);
+function pageOf(index: Index, raw: Record<string, unknown>) {
+  const page = pageStorage(index, raw);
   return page ? json(200, page) : json(400, { error: 'invalid-page' });
 }
 
@@ -60,8 +62,11 @@ export default {
       start(host: Host) {
         const controller = new AbortController();
         const scans = new Map<string, State>();
+        const published = new Map<string, Index>();
         const previousDurations = new Map<string, number>();
         const durationKey = (userId: string) => 'last-scan-duration:' + userId;
+        const snapshotKey = (userId: string) =>
+          'snapshot:v1:' + createHash('sha256').update(JSON.stringify([host.pluginInstanceId, userId])).digest('hex');
         async function saveDuration(userId: string, duration: number) {
           previousDurations.set(userId, duration);
           const stored = await host.storage?.get(durationKey(userId));
@@ -78,9 +83,21 @@ export default {
           }).then(indexStorage).then(
             async (index) => {
               if (!controller.signal.aborted) {
-                readStages.delete(userId);
+                const key = snapshotKey(userId);
+                const saved = await host.storage?.get(key).catch(() => undefined);
+                const previous = published.has(userId) || isRecord(saved?.value);
+                if (controller.signal.aborted) return;
+                if (previous && index.summary.omissions.some(({ reason }) => reason === 'unreadable')) {
+                  readStages.delete(userId);
+                  scans.set(userId, { state: 'error', error: 'scan-incomplete' });
+                  return;
+                }
+                await host.storage?.compareAndSet(key, saved?.revision ?? null, overviewOf(index)).catch(() => undefined);
                 await saveDuration(userId, Math.max(1, Date.now() - running.startedAt)).catch(() => undefined);
-                if (!controller.signal.aborted) scans.set(userId, { state: 'ready', index });
+                if (controller.signal.aborted) return;
+                readStages.delete(userId);
+                published.set(userId, index);
+                scans.set(userId, { state: 'ready' });
               }
             },
             () => {
@@ -100,17 +117,18 @@ export default {
           if (owner.operation !== (method === 'GET' ? 'read' : 'write')) return json(403, { error: 'owner-required' });
           await owner.assertCurrent();
           let state = scans.get(owner.userId);
+          const index = published.get(owner.userId);
           const statusOnly = method === 'GET' && isRecord(query) && query.view === 'status';
-          if (!sources)
+          const overviewOnly = method === 'GET' && isRecord(query) && query.view === 'overview';
+          if (!sources && !overviewOnly)
             return json(200, statusOnly ? { activity: null } : { state: 'error', error: 'host-capability-unavailable' });
           const body = isRecord(input.request.body) ? input.request.body : {};
           const postQuery = isRecord(body.query) ? body.query : undefined;
           if (method === 'POST' && postQuery) {
-            if (state?.state !== 'ready') return json(200, state ?? { state: 'idle' });
-            return pageOf(state, postQuery);
+            return index ? pageOf(index, postQuery) : json(200, state ?? { state: 'idle' });
           }
 
-          if (method === 'POST') {
+          if (method === 'POST' && sources) {
             if (state?.state === 'running') return json(200, state);
             const running: RunningScan = {
               state: 'running', startedAt: Date.now(), previousDurationMs: previousDurations.get(owner.userId),
@@ -148,7 +166,7 @@ export default {
             return json(200, scans.get(owner.userId) ?? { state: 'idle' });
           }
 
-          if (state?.state === 'running' && readStages.get(owner.userId) === 'sources' && !polling.has(owner.userId)) {
+          if (sources && state?.state === 'running' && readStages.get(owner.userId) === 'sources' && !polling.has(owner.userId)) {
             polling.add(owner.userId);
             const next = await Promise.resolve()
               .then(() => sources.getRead!())
@@ -170,6 +188,18 @@ export default {
             }
           }
 
+          if (overviewOnly) {
+            const current = published.get(owner.userId);
+            const saved = current ? undefined : await host.storage?.get(snapshotKey(owner.userId)).catch(() => undefined);
+            await owner.assertCurrent();
+            const summary = current ? overviewOf(current) : saved?.value;
+            const job = sources ? scans.get(owner.userId) ?? { state: 'idle' }
+              : { state: 'error', error: 'host-capability-unavailable' };
+            return json(200, isRecord(summary) && typeof summary.scannedAt === 'string'
+              ? { ...summary, state: 'ready', detailsAvailable: Boolean(current && sources), job }
+              : { state: job.state, job });
+          }
+
           if (statusOnly) {
             const activity =
               state?.state === 'running' ? { kind: 'busy', label: '正在扫描' }
@@ -178,8 +208,8 @@ export default {
             return json(200, { activity });
           }
 
-          if (state?.state !== 'ready') return json(200, state ?? { state: 'idle' });
-          return pageOf(state, isRecord(query) ? query : {});
+          const current = published.get(owner.userId);
+          return current ? pageOf(current, isRecord(query) ? query : {}) : json(200, state ?? { state: 'idle' });
         }
         async function panel(_input: unknown, _native?: unknown, owner?: OwnerContext) {
           if (owner?.kind !== 'owner-http-request' || owner.pluginInstanceId !== host.pluginInstanceId)
@@ -209,6 +239,7 @@ export default {
           stop() {
             controller.abort();
             scans.clear();
+            published.clear();
             readStages.clear();
             previousDurations.clear();
             polling.clear();
