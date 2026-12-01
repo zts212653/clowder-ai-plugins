@@ -1,0 +1,59 @@
+.docx-preview-page {
+  box-sizing: border-box;
+  width: min(50rem, calc(100% - 24px));
+  margin: 12px auto;
+  padding: clamp(16px, 5vw, 48px);
+  background: #fff;
+  color: #202124;
+  font-size: 16px;
+  line-height: 1.45;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  counter-reset: doc-preview-list;
+}
+
+.docx-preview-page p {
+  margin: 0 0 0.5em;
+}
+
+.docx-preview-page table {
+  max-width: 100%;
+  border-collapse: collapse;
+}
+
+.docx-preview-page img {
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.docx-preview-page .doc-move-handle {
+  display: none;
+}
+
+.docx-preview-page .doc-li {
+  padding-inline-start: var(--li-left, var(--style-li-left, calc(0.55in + var(--li-level, 0) * 0.3in)));
+}
+
+.docx-preview-page .doc-li::before {
+  display: inline-block;
+  min-width: var(--li-hang, var(--style-li-hang, 0.25in));
+  margin-inline-start: calc(-1 * var(--li-hang, var(--style-li-hang, 0.25in)));
+  text-indent: 0;
+}
+
+.docx-preview-page .doc-li-bullet::before { content: '•'; }
+.docx-preview-page .doc-li-ordered { counter-increment: doc-preview-list; }
+.docx-preview-page .doc-li-ordered::before { content: counter(doc-preview-list) '.'; }
+.docx-preview-page .doc-li[data-marker]::before { content: attr(data-marker); }
+
+.docx-preview-page .doc-table :is(td, th) {
+  border-block: var(--doc-b-h, none);
+  border-inline: var(--doc-b-v, none);
+  padding: var(--doc-cell-pad, 0 7.2px);
+  vertical-align: top;
+}
+
+.docx-preview-page .doc-table tr:first-child > :is(td, th) { border-top: var(--doc-b-t, var(--doc-b-h, none)); }
+.docx-preview-page .doc-table tr:last-child > :is(td, th) { border-bottom: var(--doc-b-b, var(--doc-b-h, none)); }
+.docx-preview-page .doc-table :is(td, th):first-child { border-left: var(--doc-b-l, var(--doc-b-v, none)); }
+.docx-preview-page .doc-table :is(td, th):last-child { border-right: var(--doc-b-r, var(--doc-b-v, none)); }
