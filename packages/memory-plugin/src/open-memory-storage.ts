@@ -1,6 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertMemoryEvidenceLayout } from '@clowder-ai/plugin-memory-contract/evidence-layout';
 import {
   installGenerationVectorTriggers,
   vectorGenerationTables,
@@ -30,13 +31,17 @@ export async function openMemoryStorage({ memoryDatabase, memoryData, memoryEmbe
 }> {
   const binding = `${process.platform}-${process.arch}-abi${process.versions.modules}.node`;
   const nativeBinding = fileURLToPath(new URL(`./native/${binding}`, import.meta.url));
+  const probe = new Database(memoryDatabase.canonicalPath, { readonly: true, fileMustExist: true, nativeBinding });
+  try {
+    assertMemoryEvidenceLayout(probe, 'plugin');
+  } finally {
+    probe.close();
+  }
   const db = new Database(memoryDatabase.canonicalPath, { fileMustExist: true, nativeBinding });
   const events = new EventMemoryStore(memoryData.eventDbPath, (path) => new Database(path, { nativeBinding }));
   try {
     db.pragma('busy_timeout = 5000');
     db.pragma('foreign_keys = ON');
-    const schema = db.prepare('SELECT MAX(version) FROM schema_version').pluck().get();
-    if (schema !== 84) throw new Error(`memory storage format 1 requires schema 84, received ${String(schema)}`);
     if (memoryEmbedding) loadMemoryVectorExtension(db);
     if (memoryData.eventDbPath !== ':memory:') await mkdir(dirname(memoryData.eventDbPath), { recursive: true });
     await events.initialize();

@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
+import type { MemoryHostPorts } from '../src/host-port.js';
+import { MatterMemoryStore } from '../src/matters/MatterMemoryStore.js';
+import { addMatterSummaries, MATTER_MEMORY_SCHEMA } from '../src/matters/matter-schema.js';
+import { openMemoryStorage } from '../dist/open-memory-storage.js';
+import { seedEvidenceDatabase } from './host-fixture.js';
+
+const nativeBinding = fileURLToPath(new URL(
+  `../dist/native/${process.platform}-${process.arch}-abi${process.versions.modules}.node`, import.meta.url,
+));
+
+test('opens additive later evidence and preserves authored Matter history during new writes', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'memory-evidence-layout-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, 'evidence.sqlite');
+  const options = { memoryDatabase: { canonicalPath: path, storageFormat: 1 },
+    memoryData: { dataDir: root, eventDbPath: ':memory:' } } as MemoryHostPorts;
+  seedEvidenceDatabase(path);
+  const original = new Database(path, { nativeBinding });
+  original.exec(MATTER_MEMORY_SCHEMA);
+  original.exec(`CREATE TABLE memory_cue_events(resolver_family TEXT, read_details_json TEXT);
+    CREATE TABLE summary_state(thread_id TEXT, last_summarized_message_id TEXT);
+    CREATE TABLE message_search_answer_publications(owner_user_id TEXT, bound_message_id TEXT);`);
+  addMatterSummaries(original);
+  original.exec(`INSERT INTO schema_version VALUES (88);
+    ALTER TABLE memory_matter_requests ADD COLUMN later_metadata TEXT;
+    INSERT INTO memory_matters(matter_id, owner_user_id, title, description, revision, status, created_at, updated_at,
+      description_author_json) VALUES('old', 'owner', 'Title', 'Earlier copy', 1, 'active', 1, 1,
+      '{"kind":"agent","catId":"original-cat"}');`);
+  original.close();
+
+  const storage = await openMemoryStorage(options);
+  try {
+    const store = new MatterMemoryStore(storage.db);
+    assert.deepEqual(store.get('owner', 'old')?.descriptionAuthor, { kind: 'agent', catId: 'original-cat' });
+    assert.equal(store.get('neighbor', 'old'), null);
+    const receipt = await storage.runWrite(() => store.write('owner', 'owner', {
+      operation: 'edit', matterId: 'old', expectedRevision: 1, title: 'Title', description: 'New author',
+      requestId: 'edit-test',
+    }, [], undefined, { kind: 'user', userId: 'owner' }));
+    assert.equal(receipt.matter.revision, 2);
+    assert.deepEqual(store.get('owner', 'old')?.descriptionAuthor, { kind: 'user', userId: 'owner' });
+    assert.equal(storage.db.prepare('SELECT MAX(version) FROM schema_version').pluck().get(), 88);
+  } finally {
+    await storage.close();
+  }
+
+  const incompatible = new Database(path, { nativeBinding });
+  incompatible.exec('DROP TABLE memory_matter_requests');
+  incompatible.close();
+  const beforeProbe = await readFile(path);
+  await assert.rejects(openMemoryStorage(options), /incompatible matter author\/receipt layout/);
+  assert.deepEqual(await readFile(path), beforeProbe);
+});

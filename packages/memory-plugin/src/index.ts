@@ -15,5 +15,6 @@ export {
 } from './plugin-entrypoint.js';
 export { MAX_KEYS_PER_THREAD, ThreadKvOperations } from './operations/kv.js';
 export { dispatchMemory } from './operations/dispatch.js';
-export { readEntry, type MemoryHostPorts, type MemoryThreadKvPort } from './host-port.js';
+export { readEntry, type MemoryThreadKvPort } from '@clowder-ai/plugin-memory-contract/thread-kv';
+export type { MemoryHostPorts } from './host-port.js';
 export { default } from './plugin-entrypoint.js';
