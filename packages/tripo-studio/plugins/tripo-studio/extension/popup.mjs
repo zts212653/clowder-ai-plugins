@@ -1,12 +1,13 @@
 const el = (id) => document.getElementById(id);
 let validPage = false,
-  state;
+  state,
+  modeInitialized = false;
 const mode = () => document.querySelector('input[name=mode]:checked').value;
 const messages = {
   HELPER_UNAVAILABLE:
     '本机组件没有响应。请回到 Cat Café，让猫通过 Tripo 插件准备或修复本机组件，再点「刷新状态」。连接恢复前，生成任务暂停，不会提交。',
   HELPER_VERSION_MISMATCH:
-    '本机组件需升级，扩展待重载。请让猫修复本机组件，再加载返回的扩展目录并重新授权。',
+    '本机组件与扩展版本不同。先让猫准备配套组件，操作 Chrome 前先问「可以开始了吗」。已加载固定目录时点原卡片刷新；迁移时保留原卡片、加载返回的固定目录一次。不要移除，授权和提交记录会保留；刷新后仍未授权才授权一次。',
   HELPER_NOT_READY: '本机组件尚未连接完成，请点「刷新状态」。',
   OPEN_1_TO_8_MODEL_PAGES: '请打开 1–8 个 Tripo 模型页后重试。',
 };
@@ -42,6 +43,19 @@ async function refresh(op = 'status') {
   const result = await chrome.runtime.sendMessage({ op });
   if (result.error) throw new Error(messages[result.error] ?? result.error);
   state = result;
+  if (!modeInitialized) {
+    const { popupMode } = await chrome.storage.local.get('popupMode');
+    if (!modeInitialized) {
+      const selected = ['read', 'workspace'].includes(popupMode)
+        ? popupMode
+        : result.workspaceAuthorized
+          ? 'workspace'
+          : 'read';
+      document.querySelector(`input[name=mode][value=${selected}]`).checked =
+        true;
+      modeInitialized = true;
+    }
+  }
   el('connection').textContent = result.connected ? '已连接' : '未连接';
   el('error').textContent = result.lastError
     ? (messages[result.lastError] ?? messages.HELPER_UNAVAILABLE)
@@ -58,7 +72,11 @@ async function run(action) {
   }
 }
 for (const input of document.querySelectorAll('input[name=mode]'))
-  input.onchange = render;
+  input.onchange = () => {
+    modeInitialized = true;
+    render();
+    run(() => chrome.storage.local.set({ popupMode: mode() }));
+  };
 el('grant').onclick = () =>
   run(async () => {
     const write = mode() === 'workspace';
@@ -83,7 +101,10 @@ el('cancel').onclick = () => {
 el('downgrade').onclick = () =>
   run(async () => {
     await refresh('downgrade');
+    document.querySelector('input[name=mode][value=read]').checked = true;
+    await chrome.storage.local.set({ popupMode: 'read' });
     el('confirm').hidden = true;
+    render();
   });
 el('revoke-confirm').onclick = () =>
   run(async () => {

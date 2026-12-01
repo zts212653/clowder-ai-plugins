@@ -1,0 +1,53 @@
+{
+  "group": {
+    "id": "group:demo_inference",
+    "name": "示例推理优化",
+    "conversationCount": 4
+  },
+  "conversations": [
+    {
+      "id": "thread_demo_team_a",
+      "title": "「攻坚」示例推理优化｜A 队",
+      "pinned": false,
+      "cat": {
+        "id": "codex61-sol",
+        "name": "小太阳",
+        "model": "GPT-6.1 Sol",
+        "avatarUrl": "/v1/avatars/codex61-sol"
+      },
+      "status": {
+        "kind": "working",
+        "text": "在跑命令",
+        "at": 1795958060000,
+        "executionId": "exec_demo_1",
+        "invocationId": "inv_demo_1"
+      },
+      "running": 2,
+      "needsYou": 0,
+      "unread": 1,
+      "lastHumanAt": 1795958000000,
+      "presentation": "plain"
+    },
+    {
+      "id": "thread_demo_team_b",
+      "title": "「攻坚」示例推理优化｜B 队",
+      "pinned": false,
+      "cat": {
+        "id": "codex62-astra",
+        "name": "小星星",
+        "model": "GPT-6.2 Astra",
+        "avatarUrl": "/v1/avatars/codex62-astra"
+      },
+      "status": {
+        "kind": "idle",
+        "text": "安静",
+        "at": 1795940060000
+      },
+      "running": 0,
+      "needsYou": 0,
+      "unread": 0,
+      "lastHumanAt": 1795940000000,
+      "presentation": "plain"
+    }
+  ]
+}

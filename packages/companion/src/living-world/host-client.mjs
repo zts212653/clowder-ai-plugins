@@ -13,7 +13,12 @@
 //   the cat at the height he already has.
 // - Preferences: body-preferences carries the owner's 自主活动 setting (behaviorEnabled), which this window cannot read
 //   either; the Host sends it when the body opens and whenever it changes. Before the first one he lives as if it is on.
+// - Stored fields (bridge 1.9): body-area may name the scene fields the Host stores (sceneFields). The six of bridge 1.8
+//   are written as before; box (where you moved the box, Landy 11-28 #003454) only while the latest body-area names it.
+//   A body-area without the list is an older Host: no box. The world hears the set whenever it changes.
 export const SCENE_FIELDS = Object.freeze(['pose', 'ball', 'paper', 'hat', 'activity', 'lastSolo']);
+/** Every scene field this body knows: bridge 1.8's six and box (bridge 1.9). */
+export const KNOWN_SCENE_FIELDS = Object.freeze([...SCENE_FIELDS, 'box']);
 export const RENEW_MS = 500;
 export const READ_RETRY_FIRST_MS = 1000;
 export const READ_RETRY_MAX_MS = 30000;
@@ -28,6 +33,9 @@ const copyRect = rect => ({ x: rect.x, y: rect.y, width: rect.width, height: rec
 const encode = value => (value === undefined ? undefined : JSON.stringify(value));
 const positiveInteger = value => Number.isInteger(value) && value > 0;
 const standHeight = value => (Number.isInteger(value) && value >= STAND_HEIGHT_MIN && value <= STAND_HEIGHT_MAX ? value : undefined);
+/** The fields this body writes for a body-area's sceneFields: 1.8's six, plus box when the Host names it. Names it does
+ * not know, repeats and anything but a list of names add nothing (the contract caps the list at the seven names). */
+const storedFields = announced => (Array.isArray(announced) && announced.includes('box') ? KNOWN_SCENE_FIELDS : SCENE_FIELDS);
 
 function documentVisibility(doc) {
   if (!doc) return { hidden: () => false, subscribe: () => () => {} };
@@ -51,7 +59,8 @@ export function createBodyHostClient({
   const setRepeat = (callback, ms) => timers.setInterval.call(globalThis, callback, ms);
   const clearRepeat = id => timers.clearInterval.call(globalThis, id);
   let mode = 'idle'; // idle → reading → saved | unsaved; stopped after stop()
-  let world; // {snapshot(), onScene(scene), onArea(width, height, standHeight?), onPreferences({behaviorEnabled})}
+  let world; // {snapshot(), onScene(scene), onSceneLost(), onArea(width, height, standHeight?), onPreferences({behaviorEnabled}), onSceneFields(fields)}
+  let fields = SCENE_FIELDS; // the fields the Host stores, as the latest body-area named them
   let sent = {}; // field → JSON of the value last sent (or read) for this body
   const carried = new Set(); // fields of reports the Host did not take
   let retryMs = READ_RETRY_FIRST_MS;
@@ -73,7 +82,7 @@ export function createBodyHostClient({
 
   const baseline = snapshot => {
     sent = {};
-    for (const field of SCENE_FIELDS) if (snapshot && Object.hasOwn(snapshot, field)) sent[field] = encode(snapshot[field]);
+    for (const field of KNOWN_SCENE_FIELDS) if (snapshot && Object.hasOwn(snapshot, field)) sent[field] = encode(snapshot[field]);
     carried.clear();
   };
   function becomeUnsaved(reason) {
@@ -114,8 +123,10 @@ export function createBodyHostClient({
   async function report() {
     if (mode !== 'saved' || !world) return false;
     const snapshot = world.snapshot();
-    const dirty = SCENE_FIELDS.filter(field => carried.has(field) || encode(snapshot[field]) !== sent[field]);
-    for (const field of SCENE_FIELDS) {
+    // only fields the Host stores are ever dirty; a field it stopped storing is forgotten, so it is written again in full
+    // once a later body-area names it again
+    const dirty = fields.filter(field => carried.has(field) || encode(snapshot[field]) !== sent[field]);
+    for (const field of KNOWN_SCENE_FIELDS) {
       if (Object.hasOwn(snapshot, field)) sent[field] = encode(snapshot[field]);
       else delete sent[field];
     }
@@ -124,8 +135,10 @@ export function createBodyHostClient({
     if (reply?.kind === 'ok') return true;
     for (const field of dirty) carried.add(field);
     if (reply?.kind === 'error' && reply.code === 'session_required' && mode === 'saved') {
-      // The Host no longer counts this body's read (the duty cat changed): read again before reporting.
+      // The Host no longer counts this body's read (the duty cat changed): read again before reporting. Until that read
+      // is back nothing this body changes is kept, and the world hears so now, not at its next input.
       mode = 'reading';
+      world.onSceneLost();
       void read();
     }
     return false;
@@ -149,6 +162,8 @@ export function createBodyHostClient({
     if (mode === 'stopped' || !event || typeof event !== 'object') return;
     if (event.kind === 'scene-flush') void report();
     else if (event.kind === 'body-area' && positiveInteger(event.width) && positiveInteger(event.height)) {
+      const next = storedFields(event.sceneFields);   // the latest announcement wins, a late or repeated one included
+      if (next !== fields) { fields = next; world?.onSceneFields(fields); }
       world?.onArea(event.width, event.height, standHeight(event.standHeight));
     } else if (event.kind === 'body-preferences' && typeof event.behaviorEnabled === 'boolean') {
       world?.onPreferences({ behaviorEnabled: event.behaviorEnabled });
@@ -162,6 +177,8 @@ export function createBodyHostClient({
 
   return {
     get mode() { return mode; },
+    /** The scene fields this body writes: bridge 1.8's six, and box while the Host names it. */
+    get sceneFields() { return fields; },
     /** Mount seam: the world supplies snapshots and receives the scene, the area and the owner's preferences. Reads once. */
     start(attached) {
       if (mode !== 'idle') throw new Error('The body host client starts once');

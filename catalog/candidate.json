@@ -26,6 +26,23 @@
       ],
       "versions": [
         {
+          "version": "0.1.0-alpha.5",
+          "contractVersion": "0.1.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/genoffice-docx",
+            "version": "0.1.0-alpha.5",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/genoffice-docx/-/genoffice-docx-0.1.0-alpha.5.tgz",
+            "integrity": "sha512-8DG/4zWmjQCMKMwFlVwfw+Z6gC1HWydTlbfoUDqat7+QT10vHx8UAUSJKESRNSb8VRoF+yYX8x+Xmwzjqv0tjQ==",
+            "shasum": "d9a8060cffa8deb85961c5a901d8dee72570a3f4",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/genoffice-docx"
+            }
+          }
+        },
+        {
           "version": "0.1.0-alpha.4",
           "contractVersion": "0.1.0",
           "manifestPath": "plugin.yaml",
@@ -765,6 +782,23 @@
         "voice"
       ],
       "versions": [
+        {
+          "version": "0.1.0-alpha.42",
+          "contractVersion": "0.1.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/companion",
+            "version": "0.1.0-alpha.42",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/companion/-/companion-0.1.0-alpha.42.tgz",
+            "integrity": "sha512-imWPAgz/HZOGXJtZXVS656Xy2pu9NSn6DWLg7ATsjnqG2tZb89G2qOJBuuUmirAERsZqJxV9Xlw1jMbidmD+bA==",
+            "shasum": "003e6d0ec824a0758cc06826dc404035b65752d6",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/companion"
+            }
+          }
+        },
         {
           "version": "0.1.0-alpha.41",
           "contractVersion": "0.1.0",
@@ -3153,6 +3187,44 @@
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/quick-phrases"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "pluginId": "official.storage-governance",
+      "name": "存储空间治理",
+      "description": {
+        "default": "只读统计本机会话、作品、工作树、数据库与缓存占用的文件，按卷和类别展示容量、来源与漏扫原因。",
+        "translations": {
+          "en": "Read-only inventory of files produced by sessions, works, worktrees and caches, grouped by volume, category and source."
+        }
+      },
+      "icon": {
+        "type": "svg",
+        "src": "assets/icon.svg"
+      },
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "keywords": ["disk usage", "storage", "worktree", "存储", "工作树"],
+      "versions": [
+        {
+          "version": "0.1.0-alpha.10",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/storage-governance",
+            "version": "0.1.0-alpha.10",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/storage-governance/-/storage-governance-0.1.0-alpha.10.tgz",
+            "integrity": "sha512-qlb7VyQsIHLsArngz5vrk1tk3DJ8upqUYmeIMZIPBpxBuXF9NWtEE3MpekG05JnuO98dBWV1nJrriQpGtghqVQ==",
+            "shasum": "ba9b30c0363b5639176c8ce50a9739e3bdf1dfbd",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/storage-governance"
             }
           }
         }

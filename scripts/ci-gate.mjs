@@ -75,6 +75,8 @@ export function buildGateSteps() {
     { name: 'Superagent package gates', command: chain('@clowder-ai/superagent', ['typecheck', 'test', 'build']) },
     { name: 'Feedback package', command: chain('@clowder-ai/feedback', ['typecheck', 'build', 'test', 'lint']) },
     { name: 'Quick phrases package', command: chain('@clowder-ai/quick-phrases', ['typecheck', 'build', 'test']) },
+    { name: 'Storage Governance package', command: chain('@clowder-ai/storage-governance', ['typecheck', 'build', 'test']) },
+    { name: 'Mobile gateway package', command: chain('@clowder-ai/mobile-gateway', ['typecheck', 'build', 'test']) },
     {
       name: 'Music module and installed native entrypoint',
       command: chain('@clowder-ai/music-generation', ['build', 'typecheck', 'test', 'test:installed']),
@@ -118,7 +120,7 @@ export function buildGateSteps() {
     },
     {
       name: 'Tripo standalone package and locked consumer',
-      command: chain('@clowder-ai/tripo-studio', ['build', 'test', 'lint']) + ' && pnpm --filter @clowder-ai/companion exec playwright install chromium && node packages/tripo-studio/test/workspace.browser.mjs',
+      command: chain('@clowder-ai/tripo-studio', ['build', 'test', 'lint']) + ' && pnpm --filter @clowder-ai/companion exec playwright install chromium && node packages/tripo-studio/test/workspace.browser.mjs && node packages/tripo-studio/test/authorization.browser.mjs',
     },
     {
       name: 'Video analysis gates',

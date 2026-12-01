@@ -5,7 +5,7 @@ import { isAbsolute, join } from 'node:path';
 import { callBridge } from './bridge-client.mjs';
 import { pluginPaths } from './paths.mjs';
 import { CHUNK_BYTES, MAX_IMAGE_BYTES } from './workspace-contract.mjs';
-import { WorkspaceJobs } from './workspace-jobs.mjs';
+import { WorkspaceJobs, workspaceJobId } from './workspace-jobs.mjs';
 
 export async function readInputImage(path, view) {
   if (!isAbsolute(path)) throw new Error('ABSOLUTE_IMAGE_PATH_REQUIRED');
@@ -51,7 +51,7 @@ export function workspaceClient({
       call(page ? { kind: 'navigate', page } : { kind: 'inspect' }, signal),
     read: (id) => jobs.read(id),
     async prepare({ job_key, approved_source_ref, images, settings }, signal) {
-      const jobId = createHash('sha256').update(job_key).digest('hex');
+      const jobId = workspaceJobId(job_key);
       try {
         const previous = await jobs.read(jobId);
         if (previous.state !== 'prepared') return previous;
@@ -123,13 +123,31 @@ export function workspaceClient({
       };
     },
     async submit(jobId, digest, signal) {
-      const status = await call({ kind: 'inspect' }, signal);
-      if (!status.loggedIn) throw new Error('TRIPO_NOT_LOGGED_IN');
-      return jobs.submit(jobId, digest, (draft) =>
-        call(
-          { kind: 'submit', jobId, previewDigest: draft.browserPreview.digest },
-          signal,
-        ),
+      const assertReady = async (draft) => {
+        const status = await call({ kind: 'inspect' }, signal);
+        if (!status.loggedIn) throw new Error('TRIPO_NOT_LOGGED_IN');
+        if (
+          !draft.browserPreview ||
+          status.preparedPreview?.jobId !== jobId ||
+          status.preparedPreview?.digest !== draft.browserPreview.digest
+        )
+          throw new Error(
+            'PREPARE_AGAIN_REQUIRED: 工作页或预览已变化，请重新准备同一任务后再提交。',
+          );
+      };
+      return jobs.submit(
+        jobId,
+        digest,
+        (draft) =>
+          call(
+            {
+              kind: 'submit',
+              jobId,
+              previewDigest: draft.browserPreview.digest,
+            },
+            signal,
+          ),
+        assertReady,
       );
     },
     export: (modelId, format, signal) =>
