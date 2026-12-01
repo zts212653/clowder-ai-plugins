@@ -3,6 +3,17 @@
   "releases": [
     {
       "pluginId": "official.memory",
+      "version": "0.1.0-candidate.37",
+      "integrity": "sha512-Xtafzb1ZclJNYuKOCbs6StACVnbntYFqnmSjTZkzthCwKrqeh5ySapdJQxnLt30xvBS4CuMpWq8AjR+PEzVHMQ==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-08T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Search-answer publication ledger writes move to the admitted Memory writer. Hold catalog activation for paired Host acceptance and existing recall-fence release conditions.",
+      "condition": "Confirm the exact archive on the native matrix and paired Host #2056 in Windows Owner Manager, then match registry integrity before catalog activation."
+    },
+    {
+      "pluginId": "official.memory",
       "version": "0.1.0-candidate.36",
       "integrity": "sha512-0BfcqNZHaY5BhVLWqRcToILn4X5IkWgHgmmwlGMuKzevSNMyldk4EtUaSWrMZ1aLVhzisPolm7QPp/4ofmGsQA==",
       "disposition": "defer",

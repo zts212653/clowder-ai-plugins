@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/plugin-memory-contract",
-  "version": "0.1.0-candidate.33",
+  "version": "0.1.0-candidate.34",
   "private": true,
   "description": "Clowder AI memory v1 wire DTOs, validation and explanation. Independent of plugin-contract and the plugin SDK.",
   "license": "MIT",
@@ -57,6 +57,10 @@
     "./maintenance": {
       "types": "./dist/maintenance.d.ts",
       "import": "./dist/maintenance.js"
+    },
+    "./search-answer": {
+      "types": "./dist/search-answer.d.ts",
+      "import": "./dist/search-answer.js"
     },
     "./recall": {
       "types": "./dist/recall.d.ts",

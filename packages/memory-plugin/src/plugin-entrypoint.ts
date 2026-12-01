@@ -16,6 +16,7 @@ import {
   PRIMER_APPROVAL_OPERATION,
   profileOutputSchemas,
 } from '@clowder-ai/plugin-memory-contract/profile';
+import { SEARCH_ANSWER_WRITE } from '@clowder-ai/plugin-memory-contract/search-answer';
 import { tasteBrowseOutputSchemas, tasteWriteOutputSchemas } from '@clowder-ai/plugin-memory-contract/taste';
 import {
   definePlugin,
@@ -49,6 +50,7 @@ import {
   dispatchRecallTimeline,
 } from './operations/recall-read.js';
 import { dispatchRecallPersist } from './operations/recall-write.js';
+import { dispatchSearchAnswerWrite } from './operations/search-answer-write.js';
 import { SearchOperations } from './operations/search.js';
 import { createTasteWriteDispatch } from './operations/taste-write.js';
 import { createTasteDispatch } from './operations/taste.js';
@@ -79,6 +81,7 @@ function memoryDescriptor(tasteReady: boolean, projectReady: boolean): MemoryDes
       'recall.anchors',
       'recall.anchors.refresh',
       'cue.invocation',
+      SEARCH_ANSWER_WRITE,
       ...Object.keys(memoryProjectIndexResponses),
       ...Object.keys(matterOutputSchemas),
       ...Object.keys(eventOutputSchemas),
@@ -195,6 +198,7 @@ async function activate(ports: MemoryHostPorts) {
           if (operation === 'recall.anchors' || operation === 'recall.anchors.refresh') {
             return dispatchRecallAnchors(storage, memorySource, input);
           }
+          if (operation === SEARCH_ANSWER_WRITE) return dispatchSearchAnswerWrite(storage, memorySource, input);
           if (operation === 'cue.invocation') return dispatchCueInvocation(storage.db, memorySource, input);
           if (operation === INDEX_PROJECT_DOCUMENTS && documents) {
             const request = memoryProjectDocuments.parse(input).input;
