@@ -173,15 +173,15 @@ function assertAuthorizedTokenPublicationBaseline(workflow: string, action = pre
   assert.ok(publishJob, 'publish job must be active');
   assert.equal(
     workflow.match(/uses: actions\/setup-node@v6/g)?.length,
-    2,
-    'both validation and publication must use setup-node v6',
+    4,
+    'validation, publication, follow-up and signed preparation must use setup-node v6',
   );
   assert.equal(
     workflow.match(
       /node-version: \$\{\{ env\.ARTIFACT_NODE_VERSION \}\}/g,
     )?.length,
-    2,
-    'both jobs must consume the exact artifact-producing Node pin',
+    4,
+    'all Node jobs must consume the exact artifact-producing Node pin',
   );
   assert.match(workflow, /^  ARTIFACT_NODE_VERSION: '24\.18\.0'$/m);
   assert.match(workflow, /^  ARTIFACT_NPM_VERSION: '11\.16\.0'$/m);
@@ -190,8 +190,8 @@ function assertAuthorizedTokenPublicationBaseline(workflow: string, action = pre
     workflow.match(
       /^        run: node packages\/plugin-contract\/scripts\/verify-artifact-toolchain\.mjs$/gm,
     )?.length,
-    1,
-    'publication must verify Node, npm, and zlib before producing package bytes',
+    2,
+    'publication and signed preparation must verify Node, npm, and zlib before producing package bytes',
   );
   assert.ok(
     localGate.indexOf('node packages/plugin-contract/scripts/verify-artifact-toolchain.mjs') >= 0,
