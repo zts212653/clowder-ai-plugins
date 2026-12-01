@@ -1,6 +1,7 @@
 (function () {
   'use strict';
   var CATEGORY_LABELS = {
+    installation: '桌面应用本体',
     transcript: '会话记录',
     'native-session': '会话原生记录',
     attachment: '附件',

@@ -5,7 +5,20 @@ import { join } from 'node:path';
 import test from 'node:test';
 import plugin from '../src/index.js';
 import { indexStorage, pageStorage } from '../src/pages.js';
-import { scanStorage, type Sources } from '../src/scan.js';
+import { scanStorage, summarize, type Sources } from '../src/scan.js';
+
+test('reports the known allocation floor separately from logical sizes and unknown allocations', () => {
+  const common = { volume: 'fixture', category: 'transcript', logicalBytes: 2000, modifiedAt: 1, threadIds: [] };
+  const [sum] = summarize([
+    { ...common, path: '/known', allocatedBytes: 512 },
+    { ...common, path: '/unknown', allocatedBytes: null },
+    { ...common, path: '/known-alias', duplicateOf: '/known', allocatedBytes: 512 },
+  ]);
+  assert.equal(sum?.logicalBytes, 4000);
+  assert.equal(sum?.allocatedBytes, null);
+  assert.equal(sum?.knownAllocatedBytes, 512);
+  assert.equal(sum?.unmeasuredFiles, 1);
+});
 
 test('reconciles projects, same-titled conversations and runs without counting shared works twice', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'storage-reconciliation-'));

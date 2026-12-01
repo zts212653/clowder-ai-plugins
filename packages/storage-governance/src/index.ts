@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as wait } from 'node:timers/promises';
+import { localIndex } from './local-index.js';
 import { indexStorage, overviewOf, pageStorage } from './pages.js';
 import { scanStorage, type Sources, type StorageProgress } from './scan.js';
 
@@ -20,6 +21,7 @@ type ReadState =
 
 interface Host {
   pluginInstanceId: string;
+  dataPath?: string;
   storage?: {
     get(key: string): Promise<{ revision: number; value: unknown } | undefined>;
     compareAndSet(key: string, expected: number | null, value: unknown): Promise<{ applied: boolean }>;
@@ -72,6 +74,7 @@ export default {
         const durationKey = (userId: string) => 'last-scan-duration:' + userId;
         const snapshotKey = (userId: string) =>
           'snapshot:v1:' + createHash('sha256').update(JSON.stringify([host.pluginInstanceId, userId])).digest('hex');
+        const diskIndex = (key: string) => localIndex(host.dataPath, key.slice('snapshot:v1:'.length));
         async function saveDuration(userId: string, duration: number) {
           previousDurations.set(userId, duration);
           const stored = await host.storage?.get(durationKey(userId));
@@ -99,14 +102,23 @@ export default {
                   scans.set(userId, { state: 'error', error: 'scan-incomplete' });
                   return;
                 }
+                const disk = diskIndex(key);
+                const indexed = disk ? await disk.save(index, signal).then(() => true, () => false) : false;
+                if (signal.aborted) return;
                 running.progress.phase = 'publishing';
-                await host.storage?.compareAndSet(key, saved?.revision ?? null, overviewOf(index)).catch(() => undefined);
+                const committed = await host.storage?.compareAndSet(key, saved?.revision ?? null, overviewOf(index))
+                  .catch(() => undefined);
                 await saveDuration(userId, Math.max(1, Date.now() - running.startedAt)).catch(() => undefined);
                 if (signal.aborted) return;
                 readStages.delete(userId);
                 scanSignals.delete(userId);
                 published.set(userId, index);
                 scans.set(userId, { state: 'ready' });
+                if (indexed && committed?.applied) {
+                  const previousId = isRecord(saved?.value) && typeof saved.value.scannedAt === 'string'
+                    ? saved.value.scannedAt : undefined;
+                  void disk?.retain(index.summary.scannedAt, previousId).catch(() => undefined);
+                }
               }
             },
             () => {
@@ -156,7 +168,19 @@ export default {
           const body = isRecord(input.request.body) ? input.request.body : {};
           const postQuery = isRecord(body.query) ? body.query : undefined;
           if (method === 'POST' && postQuery) {
-            return index ? pageOf(index, postQuery) : json(200, state ?? { state: 'idle' });
+            if (index) return pageOf(index, postQuery);
+            const key = snapshotKey(owner.userId);
+            const disk = diskIndex(key);
+            const saved = disk ? await host.storage?.get(key).catch(() => undefined) : undefined;
+            if (disk && isRecord(saved?.value) && typeof saved.value.scannedAt === 'string') {
+              await owner.assertCurrent();
+              const generation = saved.value.scannedAt;
+              if (disk.has(generation)) {
+                const page = disk.page(generation, postQuery);
+                return page ? json(200, page) : json(400, { error: 'invalid-page' });
+              }
+            }
+            return json(200, state ?? { state: 'idle' });
           }
 
           if (method === 'POST' && sources) {
@@ -254,9 +278,11 @@ export default {
             const job = sources ? currentJob ?? { state: 'idle' }
               : { state: 'error', error: 'host-capability-unavailable' };
             const needsLegacyPoll = readStages.get(owner.userId) === 'sources';
-            return json(200, isRecord(summary) && typeof summary.scannedAt === 'string'
-              ? { ...summary, state: 'ready', detailsAvailable: Boolean(current && sources), job, needsLegacyPoll }
-              : { state: job.state, job, needsLegacyPoll, registration });
+            if (isRecord(summary) && typeof summary.scannedAt === 'string') {
+              const detailsAvailable = Boolean(sources && (current || diskIndex(snapshotKey(owner.userId))?.has(summary.scannedAt)));
+              return json(200, { ...summary, state: 'ready', detailsAvailable, job, needsLegacyPoll });
+            }
+            return json(200, { state: job.state, job, needsLegacyPoll, registration });
           }
 
           if (statusOnly) {

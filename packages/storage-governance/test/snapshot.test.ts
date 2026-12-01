@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import plugin from '../src/index.js';
@@ -137,4 +140,57 @@ test('source discovery advances without requests and cancellation preserves the 
   const stopped = await request('GET');
   assert.equal(stopped.job.state, 'idle');
   assert.equal(stopped.scannedAt, published.scannedAt);
+});
+
+test('pages the same scoped generation from the Host data directory after a restart', async (t) => {
+  if (!process.getBuiltinModule?.('node:sqlite')) return t.skip('Host has no built-in SQLite');
+  const root = await mkdtemp(join(tmpdir(), 'storage-index-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = join(root, 'src');
+  const index = join(root, 'derived');
+  await Promise.all([mkdir(source), mkdir(index)]);
+  await writeFile(join(source, 'witness.log'), 'known bytes');
+  const entries = new Map<string, { revision: number; value: unknown }>();
+  const host = {
+    pluginInstanceId: 'instance',
+    dataPath: index,
+    storage: {
+      async get(key: string) { return entries.get(key); },
+      async compareAndSet(key: string, expected: number | null, value: unknown) {
+        entries.set(key, { revision: (expected ?? 0) + 1, value });
+        return { applied: true };
+      },
+    },
+    conversationStorage: { async startRead() { return { ...empty, roots: [{ path: source, category: 'log' }] }; } },
+  };
+  const start = () => plugin.create().start(host);
+  let active = start();
+  t.after(() => active.stop());
+  const action = async (method: 'GET' | 'POST', path: string, body?: object, userId = 'owner') => {
+    const response = await active.actions['storage-governance.scan'](
+      { request: { method, path, body } },
+      undefined,
+      {
+        kind: 'owner-http-request', userId, pluginInstanceId: 'instance',
+        operation: method === 'GET' ? 'read' : 'write', assertCurrent: async () => {},
+      },
+    );
+    assert.equal(response.status, 200);
+    return JSON.parse(response.body);
+  };
+  const query = { query: { sourcePath: source, query: 'witness', summary: 'false' } };
+  await action('POST', 'scan');
+  let overview = await action('GET', 'overview');
+  for (let i = 0; overview.job.state === 'running' && i < 100; i++) {
+    await delay(10);
+    overview = await action('GET', 'overview');
+  }
+  assert.equal(overview.state, 'ready');
+  const page = await action('POST', 'scan', query);
+  assert.equal(page.total, 1);
+  active.stop();
+  active = start();
+  assert.equal((await action('GET', 'overview')).detailsAvailable, true);
+  assert.deepEqual(await action('POST', 'scan', query), page);
+  assert.equal((await action('POST', 'scan', query, 'another-owner')).state, 'idle');
 });

@@ -452,12 +452,15 @@
     ]);
   }
 
-  function renderScope(summary) {
+  function renderScope(summary, onSource) {
     if (!summary.roots || summary.roots.length === 0) return null;
     var total = typeof summary.rootsCount === 'number' ? summary.rootsCount : summary.roots.length;
     var rows = summary.roots.map(function (root) {
       return el('div', { class: 'fold-row' }, [
-        el('div', { class: 'fold-path mono', title: root.path, text: root.path }),
+        onSource
+          ? el('button', { class: 'btn ghost fold-path mono', type: 'button', title: root.path, text: root.path,
+              onClick: function () { onSource(root); } })
+          : el('div', { class: 'fold-path mono', title: root.path, text: root.path }),
         el('div', { class: 'fold-detail' }, [
           el('span', { class: 'tag', text: M.roleLabel(root.role) }),
           el('span', { class: 'fold-sep', text: '·' }),

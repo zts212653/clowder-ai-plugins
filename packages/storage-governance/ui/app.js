@@ -48,6 +48,7 @@
     registration: [],
     view: 'files',
     worktreePath: '',
+    sourcePath: '',
     conversationPath: [],
     filters: { query: '', volume: '', threadId: '', category: '' },
     offset: 0,
@@ -412,7 +413,14 @@
       els.volumes.appendChild(R.renderVolumes(summary));
       var unscanned = R.renderUnscanned(summary);
       if (unscanned) els.unscanned.appendChild(unscanned);
-      var scope = R.renderScope(summary);
+      var scope = R.renderScope(summary, state.detailsAvailable ? function (root) {
+        state.view = 'files';
+        state.worktreePath = '';
+        state.sourcePath = root.path;
+        state.filters = { query: '', volume: '', threadId: '', category: '' };
+        void loadFiles(true);
+        els.fileSection.scrollIntoView({ block: 'start' });
+      } : null);
       els.scopeSection.hidden = !scope;
       if (scope) {
         els.scope.appendChild(scope);
@@ -502,6 +510,13 @@
 
   function renderViewSwitch() {
     R.clear(els.viewSwitch);
+    if (state.sourcePath) {
+      els.viewSwitch.hidden = false;
+      els.viewSwitch.appendChild(R.el('span', { class: 'view-label', text: state.sourcePath }));
+      els.viewSwitch.appendChild(R.el('button', { class: 'btn ghost', type: 'button', text: '查看全部来源',
+        onClick: function () { state.sourcePath = ''; void loadFiles(true); } }));
+      return;
+    }
     if (state.filters.category === 'transcript') {
       els.viewSwitch.hidden = false;
       var grouped = state.view === 'conversations';
@@ -671,6 +686,7 @@
     if (state.filters.threadId) query.threadId = state.filters.threadId;
     if (state.filters.category) query.category = state.filters.category;
     if (state.view === 'files' && state.worktreePath) query.worktreePath = state.worktreePath;
+    if (state.view === 'files' && state.sourcePath) query.sourcePath = state.sourcePath;
     if (state.view === 'conversations') {
       delete query.threadId;
       state.conversationPath.forEach(function (row, index) {
@@ -877,6 +893,7 @@
     state.filters.category = id;
     state.view = id === 'worktree' ? 'worktrees' : 'files';
     state.conversationPath = [];
+    state.sourcePath = '';
     state.worktreePath = '';
     state.offset = 0;
     if (state.summary) {
@@ -938,6 +955,7 @@
     state.filters = { query: '', volume: '', threadId: '', category: '' };
     state.view = 'files';
     state.worktreePath = '';
+    state.sourcePath = '';
     state.offset = 0;
     els.search.value = '';
     if (state.summary) {
