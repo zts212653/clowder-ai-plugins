@@ -200,6 +200,7 @@ test('memory.describe carries no business parameters and reports exactly the v1 
       'recall.anchors',
       'recall.anchors.refresh',
       'cue.invocation',
+      'search.answer.write',
       ...Object.keys(memoryProjectIndexResponses),
       ...Object.keys(matterOutputSchemas),
       ...Object.keys(eventOutputSchemas),
