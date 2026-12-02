@@ -2,6 +2,29 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import plugin from '../src/index.mjs';
 
+test('DSH forwards a classified Host resume failure without requesting a new session', async () => {
+  const { actions } = plugin.create().start();
+  const reason =
+    'dsh_resume_file_access: 无法打开原会话文件（EBUSY），已保留原历史。';
+  const native = [];
+  const result = await actions.openSession(
+    { sessionId: 'host', instructions: 'identity', resume: { nativeSessionId: 'old-id' } },
+    {
+      signal: new AbortController().signal,
+      nativeRuntime: {
+        acp: {
+          async open({ resumeNativeSessionId }) {
+            native.push(resumeNativeSessionId);
+            return { ok: false, code: 'failed', reason };
+          },
+        },
+      },
+    },
+  );
+  assert.deepEqual(result, { ok: false, code: 'failed', reason });
+  assert.deepEqual(native, ['old-id']);
+});
+
 test('DSH requests a startup system identity instead of prepending it to the user prompt', async () => {
   const { actions } = plugin.create().start();
   const context = {

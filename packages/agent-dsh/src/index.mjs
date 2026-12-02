@@ -110,7 +110,8 @@ function create() {
               return {
                 ok: false,
                 code: result.code,
-                reason: 'DeepSeek Harness could not open the native session',
+                reason:
+                  result.reason ?? 'DeepSeek Harness could not open the native session',
               };
             if (
               resumeNativeSessionId &&
