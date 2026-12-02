@@ -23,6 +23,7 @@ function create() {
           describe: () => ({
             title: 'Codex App Server',
             applies: { prompt: 'live', tools: 'restart', model: 'live', options: 'live' },
+            input: { steer: true, readReceipt: true },
           }),
           async detect(_input, context) {
             if (!context?.nativeRuntime?.openProcess) return unavailable;
@@ -70,14 +71,21 @@ function create() {
               yield failed;
               return;
             }
-            const turn = { invocationId: input.invocationId };
+            const turn = { invocationId: input.invocationId, inputDeliveries: new Map() };
             session.turn = turn;
             const received = [];
             let wake;
             let connectionClosed = false;
+            const matchesCompletion = (event) =>
+              turn.id && event.method === 'turn/completed' && event.params.turn?.id === turn.id;
             const unsubscribe = session.rpc.subscribe((event) => {
-              if (event === null) connectionClosed = true;
-              else if (event.params?.threadId === session.nativeId) received.push(event);
+              if (event === null) {
+                connectionClosed = true;
+                turn.ended = true;
+              } else if (event.params?.threadId === session.nativeId) {
+                if (matchesCompletion(event)) turn.ended = true;
+                received.push(event);
+              }
               wake?.();
             });
             const onAbort = () => void requestStop(session, turn)?.catch(() => undefined);
@@ -96,6 +104,7 @@ function create() {
               if (!nativeId(result?.turn?.id) || result.turn.status === 'failed')
                 throw new Error('Codex App Server did not acknowledge the turn');
               turn.id = result.turn.id;
+              turn.ended ||= received.some(matchesCompletion);
               if (turn.cancelRequested) void requestStop(session, turn)?.catch(() => undefined);
               else if (!session.bindingEmitted) {
                 session.bindingEmitted = true;
@@ -110,7 +119,7 @@ function create() {
                   continue;
                 }
                 const params = event.params;
-                if (event.method === 'turn/completed' && params.turn?.id === turn.id) {
+                if (matchesCompletion(event)) {
                   const status = params.turn.status;
                   yield {
                     type: 'done',
@@ -118,7 +127,16 @@ function create() {
                   };
                   return;
                 }
-                if (params.turnId !== turn.id || turn.cancelRequested) continue;
+                if (params.turnId !== turn.id) continue;
+                const delivery = event.method === 'item/completed' && params.item?.type === 'userMessage'
+                  ? turn.inputDeliveries.get(params.item.clientId)
+                  : undefined;
+                if (delivery && !delivery.read) {
+                  delivery.read = true;
+                  yield { type: 'input_read', deliveryId: params.item.clientId };
+                  continue;
+                }
+                if (turn.cancelRequested) continue;
                 if (event.method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
                   streamed.add(params.itemId);
                   yield { type: 'output', text: params.delta };
@@ -131,6 +149,7 @@ function create() {
               }
               yield failed;
             } catch {
+              turn.ended = true;
               yield failed;
             } finally {
               clearTimeout(turn.stopTimer);
@@ -138,6 +157,37 @@ function create() {
               unsubscribe();
               session.turn = undefined;
             }
+          },
+          async input({ sessionId, invocationId, deliveryId, text, images }) {
+            const session = sessions.get(sessionId);
+            const turn = session?.turn;
+            if (!turn?.id || turn.invocationId !== invocationId || turn.ended || turn.cancelRequested)
+              return { status: 'turn_ended' };
+
+            const hasText = text.trim().length > 0;
+            const imagePaths = (images ?? []).filter((path) => path.length > 0);
+            if (!hasText && imagePaths.length === 0) return { status: 'rejected', reason: 'invalid_input' };
+            const input = [
+              ...(hasText ? [{ type: 'text', text }] : []),
+              ...imagePaths.map((path) => ({ type: 'localImage', path })),
+            ];
+            const content = JSON.stringify(input);
+            const previous = turn.inputDeliveries.get(deliveryId);
+            if (previous)
+              return previous.content === content ? previous.result : { status: 'rejected', reason: 'invalid_input' };
+
+            const result = session.rpc.request('turn/steer', {
+              threadId: session.nativeId,
+              expectedTurnId: turn.id,
+              clientUserMessageId: deliveryId,
+              input,
+            }).then(
+              (reply) => ({ status: reply?.turnId === turn.id ? 'accepted' : 'unknown' }),
+              // A lost response does not prove the turn did not receive the input.
+              () => ({ status: 'unknown' }),
+            );
+            turn.inputDeliveries.set(deliveryId, { content, result, read: false });
+            return result;
           },
           async cancel({ sessionId, invocationId }) {
             const session = sessions.get(sessionId);

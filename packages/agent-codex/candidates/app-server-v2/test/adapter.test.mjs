@@ -12,6 +12,8 @@ const nativeTurn = 'native-turn';
 function fixture({
   resumeThread = nativeThread,
   interrupted = false,
+  holdTurn = false,
+  steerAcknowledgement = { turnId: nativeTurn },
   disconnect = false,
   acknowledgement = { turn: { id: nativeTurn, status: 'inProgress' } },
 } = {}) {
@@ -54,7 +56,7 @@ function fixture({
             if (message.method === 'thread/resume') reply({ thread: { id: resumeThread } });
             if (message.method === 'turn/start') {
               turnRequested.resolve();
-              if (!interrupted) {
+              if (!interrupted && !holdTurn) {
                 send({ id: 'approval', method: 'item/commandExecution/requestApproval', params: { threadId: nativeThread, turnId: nativeTurn } });
                 send({ method: 'item/agentMessage/delta', params: { threadId: 'foreign', turnId: nativeTurn, delta: 'wrong' } });
                 terminal('foreign', nativeTurn, 'failed');
@@ -66,6 +68,10 @@ function fixture({
               if (acknowledgement) reply(acknowledgement);
               else send({ id: message.id, error: { code: -32603, message: 'Turn rejected' } });
               if (disconnect) finish();
+            }
+            if (message.method === 'turn/steer') {
+              if (steerAcknowledgement) reply(steerAcknowledgement);
+              else send({ id: message.id, error: { code: -32603, message: 'Steer rejected' } });
             }
             if (message.method === 'turn/interrupt') {
               reply({});
@@ -82,7 +88,7 @@ function fixture({
             finish();
           },
         };
-        processes.push({ writes, lifecycle, terminal });
+        processes.push({ writes, lifecycle, terminal, send });
         return process;
       },
     },
@@ -193,4 +199,138 @@ test('a rejected or malformed turn acknowledgement publishes neither native bind
       { type: 'done', outcome: 'failed', errorCode: 'codex_app_server_unavailable' },
     ]);
   }
+});
+
+test('supplements the exact active turn and observes a distinct read receipt', async (t) => {
+  const f = fixture({ holdTurn: true });
+  t.after(() => f.stop());
+  await f.actions.openSession(member, f.context);
+  const stream = f.actions.startTurn(turn, f.context);
+  assert.equal((await stream.next()).value.type, 'native_bound');
+  assert.deepEqual(f.actions.describe().input, { steer: true, readReceipt: true });
+
+  const input = { ...turn, deliveryId: 'delivery-1', text: 'Extra context', messageIds: ['message-1'] };
+  assert.deepEqual(await f.actions.input({ ...input, invocationId: 'stale' }), { status: 'turn_ended' });
+  assert.deepEqual(await f.actions.input({ ...input, text: '  ' }), { status: 'rejected', reason: 'invalid_input' });
+  assert.deepEqual(await f.actions.input({ ...input, force: true, images: ['G:/isolated-project/figure.png'] }), {
+    status: 'accepted',
+  });
+  const process = f.processes[0];
+  const writes = process.writes.filter(({ method }) => method === 'turn/steer');
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].params, {
+    threadId: nativeThread,
+    expectedTurnId: nativeTurn,
+    clientUserMessageId: input.deliveryId,
+    input: [
+      { type: 'text', text: input.text },
+      { type: 'localImage', path: 'G:/isolated-project/figure.png' },
+    ],
+  });
+
+  const observed = (threadId, turnId, clientId, method = 'item/completed') =>
+    process.send({ method, params: { threadId, turnId, item: { type: 'userMessage', clientId } } });
+  observed('other-thread', nativeTurn, input.deliveryId);
+  observed(nativeThread, 'old-turn', input.deliveryId);
+  observed(nativeThread, nativeTurn, 'untracked');
+  observed(nativeThread, nativeTurn, input.deliveryId, 'item/started');
+  process.send({ method: 'item/agentMessage/delta', params: {
+    threadId: nativeThread, turnId: nativeTurn, itemId: 'barrier', delta: 'before receipt',
+  } });
+  assert.deepEqual((await stream.next()).value, { type: 'output', text: 'before receipt' });
+
+  observed(nativeThread, nativeTurn, input.deliveryId);
+  observed(nativeThread, nativeTurn, input.deliveryId);
+  process.terminal(nativeThread, nativeTurn, 'completed');
+  assert.deepEqual((await stream.next()).value, { type: 'input_read', deliveryId: input.deliveryId });
+  assert.deepEqual((await stream.next()).value, { type: 'done', outcome: 'completed' });
+  assert.deepEqual(await f.actions.input(input), { status: 'turn_ended' });
+  await stream.return();
+});
+
+test('a crossed steer request without exact acknowledgement stays unknown and still observes consumption', async (t) => {
+  for (const steerAcknowledgement of [null, { turnId: 'different-turn' }]) {
+    const f = fixture({ holdTurn: true, steerAcknowledgement });
+    t.after(() => f.stop());
+    await f.actions.openSession(member, f.context);
+    const stream = f.actions.startTurn(turn, f.context);
+    assert.equal((await stream.next()).value.type, 'native_bound');
+    const input = { ...turn, deliveryId: 'delivery-unknown', text: 'Supplement', messageIds: ['message-2'] };
+    assert.deepEqual(await f.actions.input(input), { status: 'unknown' });
+    const process = f.processes[0];
+    assert.equal(process.writes.filter(({ method }) => method === 'turn/steer').length, 1);
+    process.send({ method: 'item/completed', params: {
+      threadId: nativeThread, turnId: nativeTurn, item: { type: 'userMessage', clientId: input.deliveryId },
+    } });
+    process.terminal(nativeThread, nativeTurn, 'completed');
+    assert.deepEqual(await Array.fromAsync(stream), [
+      { type: 'input_read', deliveryId: input.deliveryId },
+      { type: 'done', outcome: 'completed' },
+    ]);
+  }
+});
+
+test('a queued terminal frame fences input before the stream consumer advances', async (t) => {
+  for (const holdTurn of [true, false]) {
+    const f = fixture({ holdTurn });
+    t.after(() => f.stop());
+    await f.actions.openSession(member, f.context);
+    const stream = f.actions.startTurn(turn, f.context);
+    assert.equal((await stream.next()).value.type, 'native_bound');
+    const native = f.processes[0];
+    if (holdTurn) native.terminal(nativeThread, nativeTurn, 'completed');
+    await new Promise(setImmediate);
+    const result = await f.actions.input({ ...turn, deliveryId: 'too-late', text: 'Late', messageIds: [] });
+    assert.deepEqual(result, { status: 'turn_ended' });
+    assert.equal(native.writes.filter(({ method }) => method === 'turn/steer').length, 0);
+    assert.deepEqual((await Array.fromAsync(stream)).at(-1), { type: 'done', outcome: 'completed' });
+  }
+});
+
+test('Stop preserves a native read receipt queued before interruption', async (t) => {
+  const f = fixture({ holdTurn: true });
+  t.after(() => f.stop());
+  await f.actions.openSession(member, f.context);
+  const stream = f.actions.startTurn(turn, f.context);
+  assert.equal((await stream.next()).value.type, 'native_bound');
+  const deliveryId = 'read-before-stop';
+  const result = await f.actions.input({ ...turn, deliveryId, text: 'Read me', messageIds: [] });
+  assert.deepEqual(result, { status: 'accepted' });
+  const native = f.processes[0];
+  native.send({ method: 'item/completed', params: {
+    threadId: nativeThread, turnId: nativeTurn, item: { type: 'userMessage', clientId: deliveryId },
+  } });
+  assert.deepEqual(await f.actions.cancel(turn), { ok: true });
+  native.terminal(nativeThread, nativeTurn, 'interrupted');
+  assert.deepEqual(await Array.fromAsync(stream), [
+    { type: 'input_read', deliveryId },
+    { type: 'done', outcome: 'cancelled' },
+  ]);
+});
+
+test('one delivery ID writes at most one native input within the active turn', async (t) => {
+  const f = fixture({ holdTurn: true });
+  t.after(() => f.stop());
+  await f.actions.openSession(member, f.context);
+  const stream = f.actions.startTurn(turn, f.context);
+  assert.equal((await stream.next()).value.type, 'native_bound');
+  const input = { ...turn, deliveryId: 'same-delivery', text: 'Original', messageIds: ['original'] };
+  assert.deepEqual(await Promise.all([
+    f.actions.input(input),
+    f.actions.input({ ...input, force: true }),
+    f.actions.input({ ...input, text: 'Different' }),
+  ]), [
+    { status: 'accepted' },
+    { status: 'accepted' },
+    { status: 'rejected', reason: 'invalid_input' },
+  ]);
+  const native = f.processes[0];
+  native.send({ method: 'item/completed', params: {
+    threadId: nativeThread, turnId: nativeTurn, item: { type: 'userMessage', clientId: input.deliveryId },
+  } });
+  assert.deepEqual((await stream.next()).value, { type: 'input_read', deliveryId: input.deliveryId });
+  assert.deepEqual(await f.actions.input(input), { status: 'accepted' });
+  assert.equal(native.writes.filter(({ method }) => method === 'turn/steer').length, 1);
+  native.terminal(nativeThread, nativeTurn, 'completed');
+  assert.deepEqual(await Array.fromAsync(stream), [{ type: 'done', outcome: 'completed' }]);
 });
