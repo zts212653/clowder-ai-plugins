@@ -1,0 +1,9 @@
+# Claude Code SDK V2 候选
+
+这个独立候选使用 Claude Agent SDK `0.3.285` 的 `spawnClaudeCodeProcess`，由 Host 通过 `nativeRuntime.openProcess` 启动并持有实际进程。退出状态由 `process.exit` 的单条异步流传回。SDK 回合禁用工具、MCP 和用户设置来源。Host 为真实 Claude Code 子进程准备环境时需要设置 `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`，供收尾确认使用。
+
+在本目录准备 `package.json` 锁定的构建依赖，然后运行 `npm --cache .npm-cache run pack:local`。如依赖已在其他本地工位，设置 `CLOWDER_CLAUDE_SDK_BUILD_ENTRY` 指向 SDK 的 `sdk.mjs`，以及 `CLOWDER_CLAUDE_SDK_ESBUILD_ENTRY` 指向 esbuild 的 `lib/main.js`。构建会核对两者版本。归档包含打包入口和 SDK 原许可说明，安装时无需获取 npm 依赖或 SDK 随附的原生 CLI。
+
+在本目录运行 `npm test`。`CLOWDER_CLAUDE_SDK_TEST_FIXTURE` 指向 Host 仓库的 `packages/api/test/fixtures/fake-claude-sdk-external.cjs`。用 `CLOWDER_CLAUDE_SDK_TEST_ENTRY` 指向本地 SDK 可测试源码。用 `CLOWDER_CLAUDE_SDK_TEST_BUNDLE` 指向解包后的 `dist/entrypoint.mjs` 可测试实际归档。
+
+夹具验证 SDK 握手、首轮文本与用量、`--resume=<ID>`、错误 ID 拒绝、取消和子进程退出。夹具不会持久化原生历史。正式切换还需验收旧历史、账号、权限、工具和后台调用。候选使用独立的本地插件 ID，现有 print 插件可继续单独打包。
