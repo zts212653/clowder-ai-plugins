@@ -121,3 +121,19 @@ test('Host cancellation before the first turn prevents launch', async (t) => {
   assert.deepEqual(await Array.fromAsync(actions.startTurn(turn, context)), [{ type: 'done', outcome: 'cancelled' }]);
   assert.equal(children.length, 0);
 });
+
+test('detection uses the read-only Host inspection port', async () => {
+  const { createClaudeSdkAdapter } = await import('../src/index.mjs');
+  const adapter = createClaudeSdkAdapter(() => { assert.fail('Detection must not start an SDK query'); });
+  const signal = new AbortController().signal;
+  assert.deepEqual(await adapter.actions.detect({}, { signal, nativeRuntime: {} }), { status: 'unavailable' });
+  assert.deepEqual(await adapter.actions.detect({}, {
+    signal,
+    nativeRuntime: {
+      async inspect(actualSignal) {
+        assert.equal(actualSignal, signal);
+        return { status: 'login-required' };
+      },
+    },
+  }), { status: 'login-required' });
+});

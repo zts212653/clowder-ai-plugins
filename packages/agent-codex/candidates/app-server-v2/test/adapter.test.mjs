@@ -334,3 +334,19 @@ test('one delivery ID writes at most one native input within the active turn', a
   native.terminal(nativeThread, nativeTurn, 'completed');
   assert.deepEqual(await Array.fromAsync(stream), [{ type: 'done', outcome: 'completed' }]);
 });
+
+test('detection uses the read-only Host inspection port', async (t) => {
+  const f = fixture();
+  t.after(() => f.stop());
+  assert.deepEqual(await f.actions.detect({}, f.context), { status: 'unavailable' });
+  assert.deepEqual(await f.actions.detect({}, {
+    signal,
+    nativeRuntime: {
+      async inspect(actualSignal) {
+        assert.equal(actualSignal, signal);
+        return { status: 'ready', version: '0.173.0' };
+      },
+    },
+  }), { status: 'ready', version: '0.173.0' });
+  assert.equal(f.starts.length, 0);
+});

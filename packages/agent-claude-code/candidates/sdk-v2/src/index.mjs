@@ -9,7 +9,11 @@ export function createClaudeSdkAdapter(query) {
   return {
     actions: {
       describe: () => ({ title: 'Claude Code SDK Candidate' }),
-      detect: (_input, context) => ({ status: context?.nativeRuntime?.openProcess ? 'ready' : 'unavailable' }),
+      async detect(_input, context) {
+        const state = await context?.nativeRuntime?.inspect?.(context.signal);
+        if (!state) return { status: 'unavailable' };
+        return state.version ? { status: state.status, version: state.version } : { status: state.status };
+      },
       openSession(input) {
         if (!input.instructions.trim() || activeTurns.has(input.sessionId)) {
           return { ok: false, code: 'failed', reason: 'Claude SDK session is unavailable' };

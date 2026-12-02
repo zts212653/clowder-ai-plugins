@@ -26,9 +26,9 @@ function create() {
             input: { steer: true, readReceipt: true },
           }),
           async detect(_input, context) {
-            if (!context?.nativeRuntime?.openProcess) return unavailable;
-            const state = await context.nativeRuntime.inspect?.(context.signal);
-            return state?.version ? { status: state.status, version: state.version } : { status: state?.status ?? 'unavailable' };
+            const state = await context?.nativeRuntime?.inspect?.(context.signal);
+            if (!state) return unavailable;
+            return state.version ? { status: state.status, version: state.version } : { status: state.status };
           },
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
