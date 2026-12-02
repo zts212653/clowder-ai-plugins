@@ -397,12 +397,13 @@ jobs:
           package-directory: packages/plugin-sdk
           npm-token: ${{ secrets.NPM_TOKEN }}
 
-      - name: Publish feedback prerelease
+      - name: Publish feedback
         if: ${{ !cancelled() && steps.build_feedback.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/feedback
           npm-token: ''
+          allowed-stable-version: '0.1.0'
 
       - name: Publish Storage Governance prerelease
         if: ${{ !cancelled() && steps.build_storage.outcome == 'success' }}
