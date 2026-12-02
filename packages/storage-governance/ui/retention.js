@@ -34,6 +34,7 @@
       'item-unavailable': '这个工位已处理，或当前账号无法访问。',
       'changed-in-quarantine': '隔离后文件或提交有变化，工位已保留。',
       'preserved-git-state': '工位中仍有需要保护的 Git 状态或文件。',
+      'idle-unknown': '无法核实工位的最近活动，请保留并核验。',
     };
     return messages[code] || '暂时无法确认可以处理这个工位。请稍后刷新。';
   }
