@@ -70,6 +70,34 @@ function moduleManifest() {return {pluginId:'dev.surface.fixture',version:'1.0.0
   contributions:[{type:'tool',id:'read',name:'read',inputSchema:{type:'object'},action:{method:'read'}}],
   features:[{id:'main',name:'Main',resources:[],contributions:[{type:'tool',id:'read'}]}]};}
 
+test('module activation exposes the optional usage reader and revokes the feature handle on stop', async () => {
+  let context!: FeatureContext;
+  const plugin = definePluginModule(manifest => definePlugin({
+    manifest,
+    activate: { main: ctx => {
+      context = ctx;
+      return { actions: { read: input => ctx.usage?.listInvocations(input as { catId: string }) } };
+    } },
+  })).create(moduleManifest());
+  const calls: unknown[] = [];
+  const withoutUsage = { pluginInstanceId: 'instance', dataPath: '/isolated/instance' } as ModulePluginHostShape;
+  const olderHost = await plugin.start(withoutUsage);
+  assert.equal(context.usage, undefined);
+  await olderHost.stop({ reason: 'test' });
+  const active = await plugin.start({
+    ...withoutUsage,
+    usage: { async listInvocations(filter) {
+      calls.push(filter);
+      return { items: [], nextCursor: 'cursor' };
+    } },
+  });
+  assert.deepEqual(await active.actions.read!({ catId: 'opus' }), { items: [], nextCursor: 'cursor' });
+  assert.deepEqual(calls, [{ catId: 'opus' }]);
+  const usage = context.usage!;
+  await active.stop({ reason: 'test' });
+  await assert.rejects(usage.listInvocations({}), /revoked/);
+});
+
 test('no refresh hook does not restart a module, while an explicit refresh updates cached resources',async()=>{
  let config='one',starts=0,stops=0;let context!:FeatureContext;
  const make=(explicit:boolean)=>definePluginModule(manifest=>definePlugin({manifest,activate:{main:async ctx=>{
@@ -104,7 +132,7 @@ type OptionalSender = undefined extends import('./message-read.js').PluginMessag
 const optionalCreator: OptionalCreator = true;
 const optionalSender: OptionalSender = true;
 void [optionalCreator, optionalSender];
-const authorPorts=['pluginInstanceId','featureId','members','runtimeInfo','config','secrets','storage','tasks','threads','messaging','streams','dataPath','log'] as const satisfies readonly (keyof FeatureContext)[];
+const authorPorts=['pluginInstanceId','featureId','members','runtimeInfo','usage','config','secrets','storage','tasks','threads','messaging','streams','dataPath','log'] as const satisfies readonly (keyof FeatureContext)[];
 type RequiredMessageRead = undefined extends FeatureContext['messaging']['get'] ? never : true;
 const requiredMessageRead: RequiredMessageRead = true;
 type RequiredHostMessageRead = undefined extends ModulePluginHostShape['messaging']['get'] ? never : true;

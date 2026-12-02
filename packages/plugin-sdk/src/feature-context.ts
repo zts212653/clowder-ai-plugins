@@ -56,6 +56,7 @@ export interface FeatureBinding {
 export type PluginLogLevel = ModulePluginLogLevel;
 
 export interface FeatureHostAdapter {
+  readonly usage?: import('./usage.js').PluginUsageHost;
   readonly runtimeInfo?: import('./runtime-info.js').PluginRuntimeInfoHost;
   getMessage(messageId: string): Promise<PluginMessage | null>;
   readonly members?: PluginMemberHost;
@@ -103,6 +104,7 @@ export class FeaturePermissionError extends Error {
 }
 
 export interface FeatureContext {
+  readonly usage?: import('./usage.js').PluginUsageHost;
   readonly runtimeInfo?: import('./runtime-info.js').PluginRuntimeInfoHost;
   /** Host installation attribution. This id grants no operation or business authority. */
   readonly pluginInstanceId: string;
@@ -284,6 +286,7 @@ export function createFeatureContextSession(
   };
   const getMessage = createMessageReader(messageId => adapter.getMessage(messageId), assertActive);
   const members = adapter.members === undefined ? undefined : createMemberClient(adapter.members, assertActive);
+  const usage = adapter.usage;
   const runtimeInfo = adapter.runtimeInfo === undefined ? undefined : { async get() {
     assertActive(); const result = await adapter.runtimeInfo!.get(); assertActive(); return structuredClone(result);
   } };
@@ -335,6 +338,11 @@ export function createFeatureContextSession(
     },
     ...(members ? { members } : {}),
     ...(runtimeInfo ? { runtimeInfo } : {}),
+    ...(usage ? {
+      usage: {
+        listInvocations: (filter: import('./usage.js').PluginUsageFilter) => runWhileActive(() => usage.listInvocations(filter)),
+      },
+    } : {}),
     featureId: binding.featureId,
     config: { get: readConfig },
     secrets: { get: readSecret },

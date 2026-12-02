@@ -390,6 +390,8 @@ export interface ModulePluginHostShape {
   readonly memberSessions?: import('./member-sessions.js').PluginMemberSessionsHost;
   /** Current native owner Chat source and call-lifetime fences; absent on older Hosts. */
   readonly ownerChat?: import('./owner-chat.js').PluginOwnerChatHost;
+  /** Runtime-only owner-scoped usage facts, supplied to Usage Lens when supported. */
+  readonly usage?: import('./usage.js').PluginUsageHost;
   readonly config: { get(key: string): Promise<unknown> };
   readonly secrets: { get(key: string): Promise<string | undefined> };
   readonly storage: PluginStorageHost;
