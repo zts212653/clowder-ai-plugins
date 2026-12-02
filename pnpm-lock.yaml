@@ -25,6 +25,8 @@ importers:
 
   packages/agent-kimi: {}
 
+  packages/agent-opencode: {}
+
   packages/chatgpt-dot:
     dependencies:
       '@clowder-ai/plugin-contract':

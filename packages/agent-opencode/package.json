@@ -1,0 +1,19 @@
+{
+  "name": "@clowder-ai/agent-opencode",
+  "version": "0.1.0-alpha.1",
+  "description": "OpenCode ACP provider for Clowder AI",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zts212653/clowder-ai-plugins.git",
+    "directory": "packages/agent-opencode"
+  },
+  "files": ["manifest.json", "agent-provider.json", "README.md"],
+  "scripts": {
+    "build": "node --test test/package.test.mjs",
+    "test": "node --test test/package.test.mjs",
+    "typecheck": "node --test test/package.test.mjs",
+    "lint": "node --test test/package.test.mjs"
+  }
+}
