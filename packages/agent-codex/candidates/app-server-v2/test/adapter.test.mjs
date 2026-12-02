@@ -15,6 +15,7 @@ function fixture({
   holdTurn = false,
   steerAcknowledgement = { turnId: nativeTurn },
   disconnect = false,
+  configResponse = { config: { mcp_servers: {} }, origins: {} },
   acknowledgement = { turn: { id: nativeTurn, status: 'inProgress' } },
 } = {}) {
   const processes = [];
@@ -52,6 +53,10 @@ function fixture({
             writes.push(message);
             const reply = (result) => send({ id: message.id, result });
             if (message.method === 'initialize') reply({});
+            if (message.method === 'config/read') {
+              if (configResponse === null) send({ id: message.id, error: { code: -32601, message: 'Config unavailable' } });
+              else reply(configResponse);
+            }
             if (message.method === 'thread/start') reply({ thread: { id: nativeThread } });
             if (message.method === 'thread/resume') reply({ thread: { id: resumeThread } });
             if (message.method === 'turn/start') {
@@ -105,16 +110,17 @@ test('starts through the Host port, filters foreign frames, and cold resumes the
   });
   assert.deepEqual(f.starts[0].plan, { hostSessionId: member.sessionId, args: ['app-server'] });
   const writes = f.processes[0].writes;
-  assert.deepEqual(writes.slice(0, 3).map((message) => message.method), ['initialize', 'initialized', 'thread/start']);
-  assert.equal(writes[2].params.developerInstructions, member.instructions);
-  assert.equal(writes[2].params.sandbox, 'read-only');
-  assert.equal(writes[2].params.approvalPolicy, 'never');
+  assert.deepEqual(writes.slice(0, 4).map((message) => message.method), ['initialize', 'initialized', 'config/read', 'thread/start']);
+  assert.deepEqual(writes[2].params, { cwd: member.cwd, includeLayers: false });
+  assert.equal(writes[3].params.developerInstructions, member.instructions);
+  assert.equal(writes[3].params.sandbox, 'read-only');
+  assert.equal(writes[3].params.approvalPolicy, 'never');
   assert.deepEqual(await Array.fromAsync(f.actions.startTurn({ ...turn, model: 'next', effort: 'high' }, f.context)), [
     { type: 'native_bound', nativeSessionId: nativeThread },
     { type: 'output', text: '你好，猫' },
     { type: 'done', outcome: 'completed' },
   ]);
-  assert.deepEqual(writes[3].params, {
+  assert.deepEqual(writes[4].params, {
     threadId: nativeThread,
     input: [{ type: 'text', text: turn.prompt, text_elements: [] }],
     model: 'next',
@@ -132,11 +138,11 @@ test('starts through the Host port, filters foreign frames, and cold resumes the
     ok: true, binding: { state: 'bound', nativeSessionId: nativeThread },
   });
   const resumed = f.processes[1].writes;
-  assert.deepEqual(resumed.map((message) => message.method), ['initialize', 'initialized', 'thread/resume']);
-  assert.equal(resumed[2].params.threadId, nativeThread);
-  assert.equal(resumed[2].params.excludeTurns, true);
-  assert.equal(resumed[2].params.sandbox, 'read-only');
-  assert.equal(resumed[2].params.approvalPolicy, 'never');
+  assert.deepEqual(resumed.map((message) => message.method), ['initialize', 'initialized', 'config/read', 'thread/resume']);
+  assert.equal(resumed[3].params.threadId, nativeThread);
+  assert.equal(resumed[3].params.excludeTurns, true);
+  assert.equal(resumed[3].params.sandbox, 'read-only');
+  assert.equal(resumed[3].params.approvalPolicy, 'never');
   const continued = await Array.fromAsync(f.actions.startTurn(turn, f.context));
   assert.deepEqual(continued[0], { type: 'native_bound', nativeSessionId: nativeThread });
   assert.equal(continued.at(-1).outcome, 'completed');
@@ -150,9 +156,40 @@ test('looks up the exact original thread and rejects a different ID before sendi
   assert.equal(result.ok, false);
   assert.equal(result.code, 'resume_unavailable');
   const process = f.processes[0];
-  assert.deepEqual(process.writes.map((message) => message.method), ['initialize', 'initialized', 'thread/resume']);
+  assert.deepEqual(process.writes.map((message) => message.method), ['initialize', 'initialized', 'config/read', 'thread/resume']);
   assert.equal(process.lifecycle.ended, true);
   assert.equal((await f.actions.openSession(member, { signal })).ok, false);
+});
+
+test('ambient MCP blocks both new and resumed native threads before either request', async (t) => {
+  const f = fixture({ configResponse: { config: { mcp_servers: { ambient: { command: 'fixture' } } }, origins: {} } });
+  t.after(() => f.stop());
+  for (const input of [member, { ...member, resume: { nativeSessionId: nativeThread } }]) {
+    assert.deepEqual(await f.actions.openSession(input, f.context), {
+      ok: false,
+      code: 'failed',
+      reason: 'Codex App Server MCP configuration is not empty',
+    });
+    const process = f.processes.at(-1);
+    assert.deepEqual(process.writes.map(({ method }) => method), ['initialize', 'initialized', 'config/read']);
+    assert.deepEqual(process.writes[2].params, { cwd: member.cwd, includeLayers: false });
+    assert.equal(process.lifecycle.ended, true);
+  }
+});
+
+test('unverified MCP configuration fails closed without claiming a saved thread is unavailable', async (t) => {
+  for (const configResponse of [null, {}, { config: {} }, { config: { mcp_servers: null } }, { config: { mcp_servers: [] } }]) {
+    const f = fixture({ configResponse });
+    t.after(() => f.stop());
+    assert.deepEqual(await f.actions.openSession({ ...member, resume: { nativeSessionId: nativeThread } }, f.context), {
+      ok: false,
+      code: 'failed',
+      reason: 'Codex App Server could not verify an empty MCP configuration',
+    });
+    const [process] = f.processes;
+    assert.deepEqual(process.writes.map(({ method }) => method), ['initialize', 'initialized', 'config/read']);
+    assert.equal(process.lifecycle.ended, true);
+  }
 });
 
 test('Stop sends one native interrupt to the exact turn and waits for its terminal event', async (t) => {

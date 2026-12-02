@@ -46,6 +46,22 @@ function create() {
                 capabilities: {},
               });
               await rpc.notify('initialized');
+              const inspected = await rpc.request('config/read', { cwd: input.cwd, includeLayers: false }).catch(() => undefined);
+              context.signal.throwIfAborted();
+              const mcpServers = inspected?.config?.mcp_servers;
+              const mcpCount = mcpServers !== null && typeof mcpServers === 'object' && !Array.isArray(mcpServers)
+                ? Object.keys(mcpServers).length
+                : undefined;
+              if (mcpCount !== 0) {
+                await rpc.close().catch(() => undefined);
+                return {
+                  ok: false,
+                  code: 'failed',
+                  reason: mcpCount === undefined
+                    ? 'Codex App Server could not verify an empty MCP configuration'
+                    : 'Codex App Server MCP configuration is not empty',
+                };
+              }
               const result = await rpc.request(expected ? 'thread/resume' : 'thread/start', {
                 ...(expected ? { threadId: expected, excludeTurns: true } : {}),
                 ...(input.cwd ? { cwd: input.cwd } : {}),
