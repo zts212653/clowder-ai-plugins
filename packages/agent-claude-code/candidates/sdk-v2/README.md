@@ -7,3 +7,5 @@
 在本目录运行 `npm test`。`CLOWDER_CLAUDE_SDK_TEST_FIXTURE` 指向 Host 仓库的 `packages/api/test/fixtures/fake-claude-sdk-external.cjs`。用 `CLOWDER_CLAUDE_SDK_TEST_ENTRY` 指向本地 SDK 可测试源码。用 `CLOWDER_CLAUDE_SDK_TEST_BUNDLE` 指向解包后的 `dist/entrypoint.mjs` 可测试实际归档。
 
 夹具验证 SDK 握手、首轮文本与用量、`--resume=<ID>`、错误 ID 拒绝、取消和子进程退出。夹具不会持久化原生历史。正式切换还需验收旧历史、账号、权限、工具和后台调用。候选使用独立的本地插件 ID，现有 print 插件可继续单独打包。
+
+0.1.0-alpha.3 支持同一 SDK 查询的文本追加和原生已读回执。使用相同递送 ID 会复用原接收结果。终态保留已发生的失败，并累计查询内所有结果的用量。

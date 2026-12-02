@@ -1,5 +1,6 @@
 import { addAbortListener } from 'node:events';
 import { createSdkProcess } from './host-process.mjs';
+import { ClaudeSdkTurnInputState, consumedClientInputIds, createSdkUserMessage } from './turn-input-state.ts';
 
 const nativeIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
@@ -8,7 +9,7 @@ export function createClaudeSdkAdapter(query) {
   const activeTurns = new Map();
   return {
     actions: {
-      describe: () => ({ title: 'Claude Code SDK Candidate' }),
+      describe: () => ({ title: 'Claude Code SDK Candidate', input: { readReceipt: true } }),
       async detect(_input, context) {
         const state = await context?.nativeRuntime?.inspect?.(context.signal);
         if (!state) return { status: 'unavailable' };
@@ -37,21 +38,27 @@ export function createClaudeSdkAdapter(query) {
         if (context.signal.aborted) controller.abort(context.signal.reason);
         const cancellation = addAbortListener(context.signal, () => controller.abort(context.signal.reason));
         const signal = controller.signal;
-        const turn = { invocationId: input.invocationId, controller, child: undefined };
+        const turn = {
+          invocationId: input.invocationId,
+          controller,
+          child: undefined,
+          inputs: new ClaudeSdkTurnInputState(),
+          deliveries: new Map(),
+          receipts: new Map(),
+        };
+        const cancelInput = addAbortListener(signal, () => turn.inputs.close());
         activeTurns.set(input.sessionId, turn);
         const resume = session.nativeId;
         let queryStream;
-        let initialized = false;
-        let result;
-        let idle = false;
+        let failed = false;
+        const messageUsage = {};
+        let settled = false;
         let exit;
         let errorCode = 'claude_sdk_turn_failed';
         try {
           signal.throwIfAborted();
           queryStream = query({
-            prompt: (async function* () {
-              yield { type: 'user', session_id: resume ?? '', message: { role: 'user', content: input.prompt }, parent_tool_use_id: null };
-            })(),
+            prompt: turn.inputs.input,
             options: {
               abortController: controller,
               cwd: session.cwd,
@@ -73,8 +80,9 @@ export function createClaudeSdkAdapter(query) {
               },
             },
           });
+          turn.inputs.push(createSdkUserMessage(input.prompt, resume ?? ''));
           for await (const event of queryStream) {
-            if (signal.aborted) break;
+            if (signal.aborted && !turn.initialized) break;
             if (event.type === 'system' && event.subtype === 'init') {
               const id = event.session_id;
               if (typeof id !== 'string' || !nativeIdPattern.test(id) || (session.nativeId && session.nativeId !== id)) {
@@ -83,30 +91,49 @@ export function createClaudeSdkAdapter(query) {
               }
               const firstBinding = !session.nativeId;
               session.nativeId = id;
-              initialized = true;
-              if (firstBinding) yield { type: 'native_bound', nativeSessionId: id };
+              turn.initialized = true;
+              if (firstBinding && !signal.aborted) yield { type: 'native_bound', nativeSessionId: id };
               continue;
             }
-            if (!initialized) continue;
+            if (!turn.initialized) continue;
             if (event.session_id && event.session_id !== session.nativeId) {
               errorCode = 'claude_sdk_native_session_mismatch';
               break;
             }
+            for (const uuid of consumedClientInputIds(event)) {
+              const deliveryId = turn.receipts.get(uuid);
+              if (deliveryId !== undefined) {
+                turn.receipts.delete(uuid);
+                yield { type: 'input_read', deliveryId };
+              }
+            }
+            if (signal.aborted) break;
+            turn.inputs.observeSessionState(event);
             if (event.type === 'assistant') {
               for (const content of event.message.content) {
                 if (content.type === 'text' && content.text) yield { type: 'output', text: content.text };
               }
             } else if (event.type === 'result') {
-              result = event;
-            } else if (event.type === 'system' && event.subtype === 'session_state_changed' && event.state === 'idle') {
-              idle = true;
-              if (result) break;
+              failed ||= event.subtype !== 'success' || event.is_error === true;
+              [
+                ['inputTokens', event.usage?.input_tokens],
+                ['outputTokens', event.usage?.output_tokens],
+              ].forEach(([key, count]) => {
+                if (Number.isSafeInteger(count) && count >= 0) messageUsage[key] = (messageUsage[key] ?? 0) + count;
+              });
+              turn.inputs.settleResult(event);
+            }
+            if (!turn.inputs.isAccepting) {
+              settled = true;
+              break;
             }
           }
         } catch {
           // Provider exceptions may contain private process or account details.
         } finally {
           cancellation[Symbol.dispose]();
+          cancelInput[Symbol.dispose]();
+          turn.inputs.close();
           queryStream?.close();
           exit = await turn.child?.exited.catch(() => undefined);
           activeTurns.delete(input.sessionId);
@@ -119,15 +146,28 @@ export function createClaudeSdkAdapter(query) {
           yield { type: 'done', outcome: 'cancelled' };
           return;
         }
-        if (!initialized || !idle || result?.subtype !== 'success' || result.is_error || exit?.code !== 0) {
+        if (!turn.initialized || !settled || failed || exit?.code !== 0) {
           yield { type: 'done', outcome: 'failed', errorCode };
           return;
         }
-        const messageUsage = Object.fromEntries([
-          ['inputTokens', result.usage?.input_tokens],
-          ['outputTokens', result.usage?.output_tokens],
-        ].filter(([, count]) => Number.isSafeInteger(count) && count >= 0));
         yield { type: 'done', outcome: 'completed', messageUsage };
+      },
+      input({ sessionId, invocationId, deliveryId, text, images, force }) {
+        if (force || images?.length) return { status: 'unsupported' };
+        const turn = activeTurns.get(sessionId);
+        if (!turn?.initialized || turn.invocationId !== invocationId ||
+            turn.controller.signal.aborted || !turn.inputs.isAccepting)
+          return { status: 'turn_ended' };
+        if (!text.trim()) return { status: 'rejected', reason: 'invalid_input' };
+        if (turn.deliveries.has(deliveryId))
+          return turn.deliveries.get(deliveryId) === text
+            ? { status: 'accepted' }
+            : { status: 'rejected', reason: 'invalid_input' };
+        const message = createSdkUserMessage(text, sessions.get(sessionId).nativeId);
+        if (!turn.inputs.push(message)) return { status: 'turn_ended' };
+        turn.deliveries.set(deliveryId, text);
+        turn.receipts.set(message.uuid, deliveryId);
+        return { status: 'accepted' };
       },
       cancel(input) {
         const turn = activeTurns.get(input.sessionId);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -23,7 +24,7 @@ async function startAdapter() {
   return createClaudeSdkAdapter(query);
 }
 
-async function fixtureRuntime(t, hold = false) {
+async function fixtureRuntime(t, hold = false, failFirstResult = false) {
   const children = [];
   const submitted = Promise.withResolvers();
   const controller = new AbortController();
@@ -40,8 +41,19 @@ async function fixtureRuntime(t, hold = false) {
         });
         const record = { child, args, exitRead: false };
         children.push(record);
+        const stdout = failFirstResult ? (async function* () {
+          let first = true;
+          for await (const line of createInterface({ input: child.stdout })) {
+            const frame = JSON.parse(line);
+            if (first && frame.type === 'result') {
+              first = false;
+              frame.is_error = true;
+            }
+            yield Buffer.from(JSON.stringify(frame) + '\n');
+          }
+        })() : child.stdout;
         return {
-          stdout: child.stdout,
+          stdout,
           stderr: child.stderr,
           async write(chunk) {
             if (hold && Buffer.from(chunk).toString('utf8').startsWith('{"type":"user"')) {
@@ -136,4 +148,46 @@ test('detection uses the read-only Host inspection port', async () => {
       },
     },
   }), { status: 'login-required' });
+});
+
+
+test('the SDK candidate appends to the exact active query and emits one native read receipt', { timeout: 15000 }, async (t) => {
+  const { actions, context, children } = await fixtureRuntime(t);
+  await actions.openSession(open, context);
+  const events = actions.startTurn(turn, context);
+  assert.deepEqual((await events.next()).value, { type: 'native_bound', nativeSessionId: nativeId });
+  const append = { ...turn, deliveryId: 'fixture-delivery', text: 'supplement', messageIds: ['fixture-message'] };
+  assert.deepEqual(actions.describe().input, { readReceipt: true });
+  assert.deepEqual(await actions.input({ ...append, invocationId: 'wrong' }), { status: 'turn_ended' });
+  assert.deepEqual(await actions.input({ ...append, force: true }), { status: 'unsupported' });
+  assert.deepEqual(await actions.input(append), { status: 'accepted' });
+  assert.deepEqual(await actions.input(append), { status: 'accepted' });
+  assert.deepEqual(await actions.input({ ...append, text: 'conflicting' }), {
+    status: 'rejected', reason: 'invalid_input',
+  });
+  const tail = await Array.fromAsync(events);
+  assert.equal(tail.filter(({ type }) => type === 'output').length, 2);
+  assert.deepEqual(tail.filter(({ type }) => type === 'input_read'), [
+    { type: 'input_read', deliveryId: append.deliveryId },
+  ]);
+  assert.deepEqual(tail.at(-1), {
+    type: 'done', outcome: 'completed', messageUsage: { inputTokens: 2, outputTokens: 2 },
+  });
+  assert.equal(children.length, 1);
+  assert.equal(children[0].exitRead, true);
+  assert.deepEqual(await actions.input(append), { status: 'turn_ended' });
+});
+
+
+test('later success cannot erase a failed Claude SDK result in the same query', { timeout: 15000 }, async (t) => {
+  const { actions, context } = await fixtureRuntime(t, false, true);
+  await actions.openSession(open, context);
+  const events = actions.startTurn(turn, context);
+  assert.equal((await events.next()).value.type, 'native_bound');
+  assert.deepEqual(await actions.input({ ...turn, deliveryId: 'second', text: 'another input', messageIds: [] }), {
+    status: 'accepted',
+  });
+  const tail = await Array.fromAsync(events);
+  assert.equal(tail.filter(({ type }) => type === 'output').length, 2);
+  assert.equal(tail.at(-1).outcome, 'failed');
 });
