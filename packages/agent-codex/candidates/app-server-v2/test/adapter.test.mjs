@@ -9,7 +9,12 @@ const turn = { sessionId: member.sessionId, invocationId: 'host-turn', prompt: '
 const nativeThread = 'native-thread';
 const nativeTurn = 'native-turn';
 
-function fixture({ resumeThread = nativeThread, interrupted = false, disconnect = false } = {}) {
+function fixture({
+  resumeThread = nativeThread,
+  interrupted = false,
+  disconnect = false,
+  acknowledgement = { turn: { id: nativeTurn, status: 'inProgress' } },
+} = {}) {
   const processes = [];
   const starts = [];
   const turnRequested = Promise.withResolvers();
@@ -58,7 +63,8 @@ function fixture({ resumeThread = nativeThread, interrupted = false, disconnect 
                 send({ method: 'item/completed', params: { threadId: nativeThread, turnId: nativeTurn, item: { id: 'one', type: 'agentMessage', text: '你好，猫' } } });
                 if (!disconnect) terminal(nativeThread, nativeTurn, 'completed');
               }
-              reply({ turn: { id: nativeTurn, status: 'inProgress' } });
+              if (acknowledgement) reply(acknowledgement);
+              else send({ id: message.id, error: { code: -32603, message: 'Turn rejected' } });
               if (disconnect) finish();
             }
             if (message.method === 'turn/interrupt') {
@@ -98,6 +104,7 @@ test('starts through the Host port, filters foreign frames, and cold resumes the
   assert.equal(writes[2].params.sandbox, 'read-only');
   assert.equal(writes[2].params.approvalPolicy, 'never');
   assert.deepEqual(await Array.fromAsync(f.actions.startTurn({ ...turn, model: 'next', effort: 'high' }, f.context)), [
+    { type: 'native_bound', nativeSessionId: nativeThread },
     { type: 'output', text: '你好，猫' },
     { type: 'done', outcome: 'completed' },
   ]);
@@ -108,6 +115,10 @@ test('starts through the Host port, filters foreign frames, and cold resumes the
     effort: 'high',
   });
   assert.equal(writes.find((message) => message.id === 'approval').error.code, -32601);
+  assert.deepEqual(await Array.fromAsync(f.actions.startTurn(turn, f.context)), [
+    { type: 'output', text: '你好，猫' },
+    { type: 'done', outcome: 'completed' },
+  ]);
   assert.deepEqual(await f.actions.release(member), { ok: true });
   assert.equal(f.processes[0].lifecycle.ended, true);
   assert.equal(f.processes[0].lifecycle.terminated, false);
@@ -121,6 +132,7 @@ test('starts through the Host port, filters foreign frames, and cold resumes the
   assert.equal(resumed[2].params.sandbox, 'read-only');
   assert.equal(resumed[2].params.approvalPolicy, 'never');
   const continued = await Array.fromAsync(f.actions.startTurn(turn, f.context));
+  assert.deepEqual(continued[0], { type: 'native_bound', nativeSessionId: nativeThread });
   assert.equal(continued.at(-1).outcome, 'completed');
   assert.equal(resumed.find((message) => message.method === 'turn/start').params.threadId, nativeThread);
 });
@@ -166,7 +178,19 @@ test('a transport close after a text frame does not report a completed turn', as
   t.after(() => f.stop());
   await f.actions.openSession(member, f.context);
   assert.deepEqual(await Array.fromAsync(f.actions.startTurn(turn, f.context)), [
+    { type: 'native_bound', nativeSessionId: nativeThread },
     { type: 'output', text: '你好，猫' },
     { type: 'done', outcome: 'failed', errorCode: 'codex_app_server_unavailable' },
   ]);
+});
+
+test('a rejected or malformed turn acknowledgement publishes neither native binding nor queued output', async (t) => {
+  for (const acknowledgement of [null, { turn: { id: 'invalid turn' } }, { turn: { id: nativeTurn, status: 'failed' } }]) {
+    const f = fixture({ acknowledgement });
+    t.after(() => f.stop());
+    assert.equal((await f.actions.openSession(member, f.context)).ok, true);
+    assert.deepEqual(await Array.fromAsync(f.actions.startTurn(turn, f.context)), [
+      { type: 'done', outcome: 'failed', errorCode: 'codex_app_server_unavailable' },
+    ]);
+  }
 });

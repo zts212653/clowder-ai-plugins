@@ -93,9 +93,14 @@ function create() {
                 ...(model ? { model } : {}),
                 ...(effort ? { effort } : {}),
               });
-              if (!nativeId(result?.turn?.id)) throw new Error('Codex App Server did not acknowledge the turn');
+              if (!nativeId(result?.turn?.id) || result.turn.status === 'failed')
+                throw new Error('Codex App Server did not acknowledge the turn');
               turn.id = result.turn.id;
               if (turn.cancelRequested) void requestStop(session, turn)?.catch(() => undefined);
+              else if (!session.bindingEmitted) {
+                session.bindingEmitted = true;
+                yield { type: 'native_bound', nativeSessionId: session.nativeId };
+              }
 
               while (received.length || !connectionClosed) {
                 const event = received.shift();
