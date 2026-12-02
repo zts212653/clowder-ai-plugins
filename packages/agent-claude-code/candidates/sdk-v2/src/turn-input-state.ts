@@ -128,6 +128,7 @@ export class ClaudeSdkTurnInputState {
   private readonly providerOwnedIds = new Set<string>();
   private readonly ordinals = new Map<string, number>();
   private nextOrdinal = 0;
+  private activeDispatches = 0;
   private terminalWaitingForDispatch = false;
   private accepting = true;
   private nativeIdle = false;
@@ -165,6 +166,19 @@ export class ClaudeSdkTurnInputState {
     return accepted;
   }
 
+  providerOwnedInputIds(): readonly string[] {
+    return [...this.providerOwnedIds];
+  }
+
+  beginDispatch(): void {
+    this.activeDispatches += 1;
+  }
+
+  finishDispatch(): boolean {
+    this.activeDispatches -= 1;
+    return this.closeAfterTerminalIfIdle();
+  }
+
   settleResult(result: Record<string, unknown>): boolean {
     this.terminalWaitingForDispatch = settleProviderOwnedTurnInputs(this.providerOwnedIds, this.ordinals, result);
     return this.closeAfterTerminalIfIdle();
@@ -175,6 +189,7 @@ export class ClaudeSdkTurnInputState {
       !this.terminalWaitingForDispatch ||
       this.locallyQueuedIds.size !== 0 ||
       this.providerOwnedIds.size !== 0 ||
+      this.activeDispatches !== 0 ||
       !this.nativeIdle
     ) {
       return false;

@@ -9,7 +9,7 @@ export function createClaudeSdkAdapter(query) {
   const activeTurns = new Map();
   return {
     actions: {
-      describe: () => ({ title: 'Claude Code SDK Candidate', input: { readReceipt: true } }),
+      describe: () => ({ title: 'Claude Code SDK Candidate', input: { steer: true, readReceipt: true } }),
       async detect(_input, context) {
         const state = await context?.nativeRuntime?.inspect?.(context.signal);
         if (!state) return { status: 'unavailable' };
@@ -45,12 +45,14 @@ export function createClaudeSdkAdapter(query) {
           inputs: new ClaudeSdkTurnInputState(),
           deliveries: new Map(),
           receipts: new Map(),
+          interruptedInputs: new Map(),
         };
         const cancelInput = addAbortListener(signal, () => turn.inputs.close());
         activeTurns.set(input.sessionId, turn);
         const resume = session.nativeId;
         let queryStream;
         let failed = false;
+        const pendingReplacements = new Set();
         const messageUsage = {};
         let settled = false;
         let exit;
@@ -80,6 +82,7 @@ export function createClaudeSdkAdapter(query) {
               },
             },
           });
+          turn.query = queryStream;
           turn.inputs.push(createSdkUserMessage(input.prompt, resume ?? ''));
           for await (const event of queryStream) {
             if (signal.aborted && !turn.initialized) break;
@@ -114,7 +117,19 @@ export function createClaudeSdkAdapter(query) {
                 if (content.type === 'text' && content.text) yield { type: 'output', text: content.text };
               }
             } else if (event.type === 'result') {
-              failed ||= event.subtype !== 'success' || event.is_error === true;
+              const consumed = consumedClientInputIds(event);
+              const replacements = consumed.map((uuid) => turn.interruptedInputs.get(uuid)).filter(Boolean);
+              consumed.forEach((uuid) => {
+                pendingReplacements.delete(uuid);
+                turn.interruptedInputs.delete(uuid);
+              });
+              if (event.subtype !== 'success' || event.is_error) {
+                if (event.terminal_reason === 'aborted_streaming' && replacements.length) {
+                  replacements.forEach((uuid) => pendingReplacements.add(uuid));
+                } else {
+                  failed = true;
+                }
+              }
               [
                 ['inputTokens', event.usage?.input_tokens],
                 ['outputTokens', event.usage?.output_tokens],
@@ -146,28 +161,64 @@ export function createClaudeSdkAdapter(query) {
           yield { type: 'done', outcome: 'cancelled' };
           return;
         }
-        if (!turn.initialized || !settled || failed || exit?.code !== 0) {
+        if (!turn.initialized || !settled || failed || pendingReplacements.size > 0 || exit?.code !== 0) {
           yield { type: 'done', outcome: 'failed', errorCode };
           return;
         }
         yield { type: 'done', outcome: 'completed', messageUsage };
       },
-      input({ sessionId, invocationId, deliveryId, text, images, force }) {
-        if (force || images?.length) return { status: 'unsupported' };
+      input({ sessionId, invocationId, deliveryId, text, images, force }, context) {
+        if (images?.length) return { status: 'unsupported' };
         const turn = activeTurns.get(sessionId);
         if (!turn?.initialized || turn.invocationId !== invocationId ||
-            turn.controller.signal.aborted || !turn.inputs.isAccepting)
+            turn.controller.signal.aborted || context?.signal.aborted || !turn.inputs.isAccepting)
           return { status: 'turn_ended' };
         if (!text.trim()) return { status: 'rejected', reason: 'invalid_input' };
-        if (turn.deliveries.has(deliveryId))
-          return turn.deliveries.get(deliveryId) === text
-            ? { status: 'accepted' }
-            : { status: 'rejected', reason: 'invalid_input' };
-        const message = createSdkUserMessage(text, sessions.get(sessionId).nativeId);
-        if (!turn.inputs.push(message)) return { status: 'turn_ended' };
-        turn.deliveries.set(deliveryId, text);
-        turn.receipts.set(message.uuid, deliveryId);
-        return { status: 'accepted' };
+        const existing = turn.deliveries.get(deliveryId);
+        if (existing)
+          return existing.text === text && existing.force === Boolean(force)
+            ? existing.result : { status: 'rejected', reason: 'invalid_input' };
+
+        const result = (async () => {
+          turn.inputs.beginDispatch();
+          try {
+            const message = createSdkUserMessage(text, sessions.get(sessionId).nativeId);
+            if (force) {
+              const signal = AbortSignal.any([
+                turn.controller.signal,
+                ...(context ? [context.signal] : []),
+                AbortSignal.timeout(8_000),
+              ]);
+              signal.throwIfAborted();
+              const owned = turn.inputs.providerOwnedInputIds();
+              const interrupted = Promise.withResolvers();
+              const abort = addAbortListener(signal, () => interrupted.reject(signal.reason));
+              try {
+                const receipt = await Promise.race([turn.query.interrupt(), interrupted.promise]);
+                const stillQueued = receipt?.still_queued;
+                // An older CLI cannot identify survivors in a multi-input query.
+                const affected = Array.isArray(stillQueued)
+                  ? owned.filter((uuid) => !stillQueued.includes(uuid))
+                  : owned.length === 1 ? owned : [];
+                affected.forEach((uuid) => {
+                  if (!turn.interruptedInputs.has(uuid)) turn.interruptedInputs.set(uuid, message.uuid);
+                });
+              } finally {
+                abort[Symbol.dispose]();
+              }
+              signal.throwIfAborted();
+            }
+            if (!turn.inputs.push(message)) return { status: 'turn_ended' };
+            turn.receipts.set(message.uuid, deliveryId);
+            return { status: 'accepted' };
+          } catch {
+            return { status: 'rejected', reason: 'provider_rejected' };
+          } finally {
+            turn.inputs.finishDispatch();
+          }
+        })();
+        turn.deliveries.set(deliveryId, { text, force: Boolean(force), result });
+        return result;
       },
       cancel(input) {
         const turn = activeTurns.get(input.sessionId);

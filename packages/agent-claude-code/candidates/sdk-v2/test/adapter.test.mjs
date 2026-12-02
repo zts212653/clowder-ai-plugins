@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
@@ -24,7 +24,7 @@ async function startAdapter() {
   return createClaudeSdkAdapter(query);
 }
 
-async function fixtureRuntime(t, hold = false, failFirstResult = false) {
+async function fixtureRuntime(t, hold = false, firstResultError) {
   const children = [];
   const submitted = Promise.withResolvers();
   const controller = new AbortController();
@@ -39,15 +39,16 @@ async function fixtureRuntime(t, hold = false, failFirstResult = false) {
           child.once('error', reject);
           child.once('close', (code, signal) => resolve({ code, signal }));
         });
-        const record = { child, args, exitRead: false };
+        const record = { child, args, exitRead: false, written: [] };
         children.push(record);
-        const stdout = failFirstResult ? (async function* () {
+        const stdout = firstResultError ? (async function* () {
           let first = true;
           for await (const line of createInterface({ input: child.stdout })) {
             const frame = JSON.parse(line);
             if (first && frame.type === 'result') {
               first = false;
               frame.is_error = true;
+              frame.terminal_reason = firstResultError;
             }
             yield Buffer.from(JSON.stringify(frame) + '\n');
           }
@@ -56,7 +57,9 @@ async function fixtureRuntime(t, hold = false, failFirstResult = false) {
           stdout,
           stderr: child.stderr,
           async write(chunk) {
-            if (hold && Buffer.from(chunk).toString('utf8').startsWith('{"type":"user"')) {
+            const payload = Buffer.from(chunk).toString('utf8');
+            record.written.push(...payload.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)));
+            if (hold && payload.startsWith('{"type":"user"')) {
               submitted.resolve();
               return;
             }
@@ -157,9 +160,9 @@ test('the SDK candidate appends to the exact active query and emits one native r
   const events = actions.startTurn(turn, context);
   assert.deepEqual((await events.next()).value, { type: 'native_bound', nativeSessionId: nativeId });
   const append = { ...turn, deliveryId: 'fixture-delivery', text: 'supplement', messageIds: ['fixture-message'] };
-  assert.deepEqual(actions.describe().input, { readReceipt: true });
+  assert.deepEqual(actions.describe().input, { steer: true, readReceipt: true });
   assert.deepEqual(await actions.input({ ...append, invocationId: 'wrong' }), { status: 'turn_ended' });
-  assert.deepEqual(await actions.input({ ...append, force: true }), { status: 'unsupported' });
+  assert.deepEqual(await actions.input({ ...append, images: ['fixture.png'] }), { status: 'unsupported' });
   assert.deepEqual(await actions.input(append), { status: 'accepted' });
   assert.deepEqual(await actions.input(append), { status: 'accepted' });
   assert.deepEqual(await actions.input({ ...append, text: 'conflicting' }), {
@@ -180,7 +183,7 @@ test('the SDK candidate appends to the exact active query and emits one native r
 
 
 test('later success cannot erase a failed Claude SDK result in the same query', { timeout: 15000 }, async (t) => {
-  const { actions, context } = await fixtureRuntime(t, false, true);
+  const { actions, context } = await fixtureRuntime(t, false, 'api_error');
   await actions.openSession(open, context);
   const events = actions.startTurn(turn, context);
   assert.equal((await events.next()).value.type, 'native_bound');
@@ -189,5 +192,118 @@ test('later success cannot erase a failed Claude SDK result in the same query', 
   });
   const tail = await Array.fromAsync(events);
   assert.equal(tail.filter(({ type }) => type === 'output').length, 2);
+  assert.equal(tail.at(-1).outcome, 'failed');
+});
+
+test('forced Claude SDK input interrupts the exact query once before sending the supplement', { timeout: 15000 }, async (t) => {
+  const { actions, context, children } = await fixtureRuntime(t, false, 'aborted_streaming');
+  await actions.openSession(open, context);
+  const events = actions.startTurn(turn, context);
+  assert.equal((await events.next()).value.type, 'native_bound');
+  const steer = { ...turn, deliveryId: 'force-delivery', text: 'Interrupt to append', messageIds: [], force: true };
+  assert.deepEqual(actions.describe().input, { steer: true, readReceipt: true });
+  assert.deepEqual(await Promise.all([actions.input(steer, context), actions.input(steer, context)]), [
+    { status: 'accepted' }, { status: 'accepted' },
+  ]);
+  assert.deepEqual(await actions.input({ ...steer, force: false }, context), {
+    status: 'rejected', reason: 'invalid_input',
+  });
+  const tail = await Array.fromAsync(events);
+  assert.equal(tail.filter(({ type, deliveryId }) => type === 'input_read' && deliveryId === steer.deliveryId).length, 1);
+  assert.equal(tail.at(-1).outcome, 'completed');
+  const { written } = children[0];
+  const interrupts = written.filter(({ request }) => request?.subtype === 'interrupt');
+  assert.equal(interrupts.length, 1);
+  const supplement = written.filter(({ type, message }) => type === 'user' && message.content[0].text === steer.text);
+  assert.equal(supplement.length, 1);
+  assert.ok(written.indexOf(supplement[0]) > written.indexOf(interrupts[0]));
+});
+
+test('a queued Claude input that survives force still reports its own aborted result', { timeout: 15000 }, async (t) => {
+  const { actions, stop } = await startAdapter();
+  const stdout = new PassThrough();
+  const exited = Promise.withResolvers();
+  const ordinarySent = Promise.withResolvers();
+  const inputIds = [];
+  let interrupts = 0;
+  const end = async () => {
+    if (!stdout.writableEnded) stdout.end();
+    exited.resolve({ code: 0, signal: null });
+  };
+  t.after(async () => {
+    await end();
+    await stop?.();
+  });
+
+  const send = (event) => stdout.write(`${JSON.stringify(event)}\n`);
+  const init = () => send({ type: 'system', subtype: 'init', session_id: nativeId, model: 'fixture', tools: [],
+    capabilities: ['interrupt_receipt_v1'] });
+  const result = (id, aborted, queuedTurnCount) => send({
+    type: 'result', subtype: aborted ? 'error_during_execution' : 'success', session_id: nativeId,
+    terminal_reason: aborted ? 'aborted_streaming' : 'completed', is_error: aborted,
+    ...(aborted ? { errors: ['Fixture streaming aborted'] } : {}),
+    user_message_uuids: [id], queued_turn_count: queuedTurnCount,
+    result: '', duration_ms: 1, duration_api_ms: 0, num_turns: 1, total_cost_usd: 0,
+    usage: { input_tokens: 1, output_tokens: 1 },
+  });
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      async openProcess() {
+        return {
+          stdout,
+          stderr: Readable.from([]),
+          exit: Readable.from((async function* () { yield await exited.promise; })()),
+          async write(chunk) {
+            for (const line of Buffer.from(chunk).toString('utf8').trim().split('\n')) {
+              const frame = JSON.parse(line);
+              if (frame.type === 'control_request') {
+                if (frame.request.subtype === 'interrupt') interrupts += 1;
+                send({ type: 'control_response', response: {
+                  subtype: 'success', request_id: frame.request_id,
+                  response: frame.request.subtype === 'interrupt'
+                    ? { still_queued: [inputIds[1]] }
+                    : { commands: [], models: [], account: {}, output_style: 'default' },
+                } });
+              } else if (frame.type === 'user') {
+                inputIds.push(frame.uuid);
+                if (inputIds.length === 1) init();
+                if (inputIds.length === 2) ordinarySent.resolve();
+                if (inputIds.length === 3) {
+                  result(inputIds[0], true, 2);
+                  init();
+                  result(inputIds[1], true, 1);
+                  init();
+                  send({ type: 'assistant', session_id: nativeId, user_message_uuids: [inputIds[2]], message: {
+                    id: 'forced-output', role: 'assistant', content: [{ type: 'text', text: 'forced continuation' }],
+                  } });
+                  result(inputIds[2], false, 0);
+                  send({ type: 'system', subtype: 'session_state_changed', state: 'idle', session_id: nativeId });
+                }
+              }
+            }
+          },
+          endInput: end,
+          terminate: end,
+        };
+      },
+    },
+  };
+
+  await actions.openSession(open, context);
+  const events = actions.startTurn(turn, context);
+  assert.equal((await events.next()).value.type, 'native_bound');
+  assert.deepEqual(await actions.input({ ...turn, deliveryId: 'ordinary', text: 'already queued' }, context), {
+    status: 'accepted',
+  });
+  await ordinarySent.promise;
+  assert.deepEqual(await actions.input({ ...turn, deliveryId: 'forced', text: 'separate force', force: true }, context), {
+    status: 'accepted',
+  });
+  const tail = await Array.fromAsync(events);
+  assert.equal(interrupts, 1);
+  assert.equal(new Set(inputIds).size, 3);
+  assert.ok(tail.some(({ type, deliveryId }) => type === 'input_read' && deliveryId === 'forced'), JSON.stringify(tail));
+  assert.ok(tail.some(({ type, text }) => type === 'output' && text === 'forced continuation'), JSON.stringify(tail));
   assert.equal(tail.at(-1).outcome, 'failed');
 });
