@@ -14,7 +14,7 @@ import type { HomeLabelKeeper } from '../state/home-label-keeper.js';
 import type { Logger } from '../state/schedule.js';
 import { isListedThread, type GatewayStore, type UpstreamThread } from '../state/store.js';
 import type { Sync } from '../state/sync.js';
-import { clearDraft, readDraft, writeDraftText, type HostDraft } from '../upstream/draft.js';
+import { readDraft, writeDraftText, type HostDraft } from '../upstream/draft.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
 import { findMessage, readMessages, readThread, type MessagePage } from '../upstream/reads.js';
 import { bearer, HttpError, readJson, sendError, sendJson } from './io.js';
@@ -58,7 +58,7 @@ function upstreamFailure(error: unknown): HttpError {
 
 export function createRoutes(s: RouteServices) {
   const pairFailures: number[] = [];
-  const sent = new Map<string, { threadId: string; result: Promise<{ messageId: string }> }>();
+  const sent = new Map<string, { threadId: string; result: Promise<{ messageId: string; draftRevision: number | null }> }>();
   const avatars = new Map<string, { at: number; type: string; body: Buffer }>();
 
   async function requireDevice(req: IncomingMessage): Promise<DeviceRecord> {
@@ -174,8 +174,8 @@ export function createRoutes(s: RouteServices) {
         if (response.status === 202 || response.status === 200) {
           if (!b.userMessageId) throw new HttpError(502, 'upstream_error', 'Cat Café accepted the message without an id');
           s.sync.ownerSent(threadId, b.userMessageId, clientId, text, s.now());
-          if (draftRevision !== null) await clearSentDraft(threadId, draftRevision);
-          return { messageId: b.userMessageId };
+          const draftAfter = draftRevision === null ? null : await takeSentText(threadId, draftRevision);
+          return { messageId: b.userMessageId, draftRevision: draftAfter };
         }
         if (response.status === 429) throw new HttpError(429, 'queue_full', 'The conversation queue is full; try again shortly');
         if (b.code === 'THREAD_NOT_FOUND') throw new HttpError(404, 'conversation_not_found', 'No such conversation');
@@ -190,8 +190,8 @@ export function createRoutes(s: RouteServices) {
         if (sent.get(clientId) === entry) sent.delete(clientId);
       });
     }
-    const { messageId } = await entry.result;
-    sendJson(res, 202, { clientId, messageId });
+    const { messageId, draftRevision: draftAfter } = await entry.result;
+    sendJson(res, 202, { clientId, messageId, draftRevision: draftAfter });
   }
 
   async function stop(threadId: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -248,12 +248,23 @@ export function createRoutes(s: RouteServices) {
     sendJson(res, 200, { conversationId: threadId, onHome: s.store.isOnHome(threadId) });
   }
 
-  /** The draft the phone typed into was sent: clear it, unless someone typed since (that 409 is left alone). */
-  async function clearSentDraft(threadId: string, revision: number): Promise<void> {
+  /**
+   * The phone sent the text of the host draft it showed at `revision`: take that text out of the draft,
+   * the same way as `PUT .../draft` with empty text. The phone sends text only, so attachments and a reply
+   * target stay for the desktop (the host's clear would drop them); a draft that changed since, or holds
+   * nothing, is not written. Returns the host draft revision after this, or null when it is not known.
+   * Never fails the send.
+   */
+  async function takeSentText(threadId: string, revision: number): Promise<number | null> {
     try {
-      await clearDraft(s.upstream, threadId, revision);
+      const current = await readDraft(s.upstream, threadId);
+      if (current.revision !== revision || (!current.text && !current.contentBlocks?.length && !current.replyTo)) return current.revision;
+      const written = await writeDraftText(s.upstream, threadId, current, '');
+      // Someone typed between the read and the write: their words stay; report where the draft is now.
+      return written.kind === 'saved' ? written.revision : (await readDraft(s.upstream, threadId)).revision;
     } catch (error) {
-      s.log('warn', 'mobile gateway: could not clear the sent draft', { error: String(error) });
+      s.log('warn', 'mobile gateway: could not take the sent text out of the draft', { error: String(error) });
+      return null;
     }
   }
 

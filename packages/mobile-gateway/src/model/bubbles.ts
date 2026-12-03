@@ -8,13 +8,20 @@
  * runs of several blank lines between bubbles and blank lines at either end.
  */
 
-const FENCE = /^\s*(`{3,}|~{3,})/;
+const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
 const LIST_ITEM = /^\s*([-*+]|\d{1,9}[.)])(\s|$)/;
 /** Indentation that makes a line after a blank line still part of the list item above it. */
 const CONTINUATION_INDENT = 2;
 
 const isBlank = (line: string) => line.trim() === '';
 const indentOf = (line: string) => line.length - line.trimStart().length;
+
+/** The fence a line opens, if any. A backtick fence's info string has no backticks (CommonMark 4.5), so ```code``` is inline code. */
+function opensFence(line: string): string | null {
+  const m = FENCE.exec(line);
+  if (!m) return null;
+  return m[1]![0] === '`' && m[2]!.includes('`') ? null : m[1]!;
+}
 
 function closesFence(line: string, open: string): boolean {
   const t = line.trim();
@@ -49,8 +56,8 @@ export function splitBubbles(text: string): string[] {
       else flush();
       return;
     }
-    const open = FENCE.exec(line);
-    if (open) fence = open[1]!;
+    const open = opensFence(line);
+    if (open) fence = open;
     else if (LIST_ITEM.test(line)) inList = true;
     current.push(line);
   });

@@ -235,23 +235,53 @@ test('lead presentation: process detail, process view and the host draft', async
     }
   });
 
-  await t.test('a send that carries draftRevision clears that draft; a draft typed since is left alone', async () => {
-    const { revision } = (await g.open(LEAD)).draft;
-    const sent = await g.send('POST', `/v1/conversations/${LEAD}/messages`, { clientId: randomUUID(), text: '示例：电脑上打的字', draftRevision: revision });
-    assert.equal(sent.status, 202);
-    assert.deepEqual([g.upstream.draftWrites.at(-1).method, g.upstream.draftWrites.at(-1).body], ['DELETE', { expectedRevision: revision }]);
-    assert.deepEqual((await g.open(LEAD)).draft, { text: '', revision: revision + 1 });
-    // Someone typed again before this send's clear: the new words stay.
-    g.upstream.state.drafts!.set(LEAD, { revision: revision + 5, text: '示例：又打了字', updatedAt: Date.now() });
-    const late = await g.send('POST', `/v1/conversations/${LEAD}/messages`, { clientId: randomUUID(), text: '示例：再发一句', draftRevision: revision + 1 });
-    assert.equal(late.status, 202);
-    assert.equal(g.upstream.draftWrites.at(-1).status, 409);
-    assert.deepEqual((await g.open(LEAD)).draft, { text: '示例：又打了字', revision: revision + 5 });
-    // Without draftRevision nothing touches the draft.
-    const writes = g.upstream.draftWrites.length;
-    assert.equal((await g.send('POST', `/v1/conversations/${LEAD}/messages`, { clientId: randomUUID(), text: '示例：不带草稿' })).status, 202);
+  await t.test('a send with draftRevision takes the sent text out of that draft; attachments and reply target stay; the 202 says the revision after', async () => {
+    const drafts = g.upstream.state.drafts!;
+    const image = { type: 'image', url: '/uploads/demo.png' };
+    const sendTo = (id: string, draftRevision?: unknown) =>
+      g.send('POST', `/v1/conversations/${id}/messages`, { clientId: randomUUID(), text: '示例：发出去的字', ...(draftRevision === undefined ? {} : { draftRevision }) });
+    const lastWrite = () => g.upstream.draftWrites.at(-1);
+    // The desktop draft holds an image and a reply target besides the text the phone sends.
+    drafts.set(LEAD, { revision: 10, text: '示例：发出去的字', contentBlocks: [image], replyTo: 'msg_demo_lead_1', updatedAt: Date.now() });
+    const sent = await sendTo(LEAD, 10);
+    assert.deepEqual([sent.status, sent.body.draftRevision], [202, 11]);
+    assert.deepEqual([lastWrite().method, lastWrite().body], ['PUT', { expectedRevision: 10, text: '', contentBlocks: [image], replyTo: 'msg_demo_lead_1' }]);
+    assert.deepEqual([g.draft(LEAD).revision, g.draft(LEAD).text, g.draft(LEAD).contentBlocks, g.draft(LEAD).replyTo], [11, '', [image], 'msg_demo_lead_1']);
+    // A draft with only text is cleared.
+    drafts.set(LEAD, { revision: 12, text: '示例：发出去的字', updatedAt: Date.now() });
+    const textOnly = await sendTo(LEAD, 12);
+    assert.deepEqual([textOnly.status, textOnly.body.draftRevision], [202, 13]);
+    assert.deepEqual([lastWrite().method, lastWrite().body], ['DELETE', { expectedRevision: 12 }]);
+    // Someone typed since the phone read the draft: nothing is written, the 202 carries where the draft is.
+    drafts.set(LEAD, { revision: 20, text: '示例：又打了字', contentBlocks: [image], updatedAt: Date.now() });
+    let writes = g.upstream.draftWrites.length;
+    const stale = await sendTo(LEAD, 13);
+    assert.deepEqual([stale.status, stale.body.draftRevision, g.upstream.draftWrites.length], [202, 20, writes]);
+    assert.deepEqual([g.draft(LEAD).text, g.draft(LEAD).contentBlocks], ['示例：又打了字', [image]]);
+    // Someone typed between the gateway's read and its write: the host answers 409 and their words stay.
+    drafts.set(LEAD, { revision: 21, text: '示例：发出去的字', updatedAt: Date.now() });
+    g.upstream.state.beforeDraftWrite = (threadId) => {
+      drafts.set(threadId, { revision: 22, text: '示例：电脑上又打的字', updatedAt: Date.now() });
+      g.upstream.state.beforeDraftWrite = undefined;
+    };
+    const raced = await sendTo(LEAD, 21);
+    assert.deepEqual([raced.status, raced.body.draftRevision, lastWrite().status, g.draft(LEAD).text], [202, 22, 409, '示例：电脑上又打的字']);
+    // Nothing in the draft (no draft at all, or one already cleared): no write, and no empty record made.
+    writes = g.upstream.draftWrites.length;
+    const none = await sendTo(OLD, 0);
+    assert.deepEqual([none.status, none.body.draftRevision, g.draft(OLD)], [202, 0, undefined]);
+    const empty = await sendTo(OTHER, 2);
+    assert.deepEqual([empty.status, empty.body.draftRevision], [202, 2]);
     assert.equal(g.upstream.draftWrites.length, writes);
-    const bad = await g.send('POST', `/v1/conversations/${LEAD}/messages`, { clientId: randomUUID(), text: 'x', draftRevision: 'latest' });
+    // Without draftRevision nothing touches the draft and the 202 says null.
+    const plain = await sendTo(LEAD);
+    assert.deepEqual([plain.status, plain.body.draftRevision, g.upstream.draftWrites.length], [202, null, writes]);
+    // The host draft cannot be read: the send still succeeds, the 202 says null.
+    g.upstream.state.draftStatus = 503;
+    const unread = await sendTo(LEAD, 22);
+    g.upstream.state.draftStatus = undefined;
+    assert.deepEqual([unread.status, unread.body.draftRevision, g.draft(LEAD).text], [202, null, '示例：电脑上又打的字']);
+    const bad = await sendTo(LEAD, 'latest');
     assert.deepEqual([bad.status, bad.body.code], [400, 'bad_request']);
   });
 

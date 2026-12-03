@@ -36,6 +36,15 @@ test('a fenced code block stays one bubble, blank lines inside it included', () 
   assert.deepEqual(splitBubbles('before\n\n```js\nconst a = 1;\n\nconst b = 2;'), ['before', '```js\nconst a = 1;\n\nconst b = 2;']);
 });
 
+test('a line that starts with ``` but carries another backtick is inline code, not a fence', () => {
+  const text = '```pnpm test``` 跑过了。\n\n下一段照常分开。\n\n```sh\nls\n\npwd\n```';
+  assert.deepEqual(splitBubbles(text), ['```pnpm test``` 跑过了。', '下一段照常分开。', '```sh\nls\n\npwd\n```']);
+  assertJoinsBack(text);
+  assert.deepEqual(splitBubbles('```js `x`\n\nafter'), ['```js `x`', 'after']);
+  // A tilde fence's info string may hold backticks: it still opens.
+  assert.deepEqual(splitBubbles('~~~ `demo`\na\n\nb\n~~~\n\nafter'), ['~~~ `demo`\na\n\nb\n~~~', 'after']);
+});
+
 test('a list stays one bubble (loose items and indented continuations too); the paragraph after it is its own', () => {
   const text = 'Three things:\n\n- the gateway is done\n- the app is half way\n  (the composer is left)\n\n- the watch waits\n\nThat is all for now.';
   assert.deepEqual(splitBubbles(text), [

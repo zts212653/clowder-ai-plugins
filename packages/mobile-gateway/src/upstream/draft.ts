@@ -3,7 +3,8 @@
  * the same draft the desktop composer shows. Every write names the revision it read; the host answers
  * 409 `DRAFT_REVISION_MISMATCH` when the draft changed since. A PUT replaces the whole draft, so a text
  * change writes the draft's attachments (`contentBlocks`) and reply target (`replyTo`) back unchanged.
- * Clearing keeps a record with empty text and the next revision.
+ * Clearing (DELETE) keeps a record with empty text and the next revision but drops the attachments and
+ * the reply target, so it is only used when nothing else is in the draft.
  */
 
 import { UpstreamError, type UpstreamClient } from './http.js';
@@ -62,12 +63,4 @@ export async function writeDraftText(upstream: UpstreamClient, threadId: string,
   const revision = revisionOf(body?.draft?.revision) ?? revisionOf(body?.revision);
   if (revision === null) throw new UpstreamError(502, body, 'Cat Café saved the draft without a revision');
   return { kind: 'saved', revision };
-}
-
-/** Clear the draft if it is still at `expectedRevision`; `changed` when someone typed since. */
-export async function clearDraft(upstream: UpstreamClient, threadId: string, expectedRevision: number): Promise<'cleared' | 'changed'> {
-  const res = await upstream.send('DELETE', draftPath(threadId), { expectedRevision });
-  if (res.status === 409) return 'changed';
-  if (res.status < 200 || res.status >= 300) throw failed('DELETE', threadId, res);
-  return 'cleared';
 }
