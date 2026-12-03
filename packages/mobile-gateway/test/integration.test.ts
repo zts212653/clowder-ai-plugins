@@ -36,14 +36,19 @@ function msg(threadId: string, kind: 'owner' | string, at: number, extra: Record
     : { id, timestamp: at, content: `示例：猫第 ${seq} 句`, type: 'assistant', from: { kind: 'agent', catId: kind }, catId: kind, threadId, ...extra };
 }
 
-/** A finished reply whose host layout splits an earlier part from the final part (no-phase cat). */
+/** Made-up call arguments: they must never reach the phone. */
+const TOOL_ARGS = '{"command":"cat /demo/示例-参数不该到手机.txt"}';
+
+/** A finished reply whose host layout splits an earlier part from the final part (no-phase cat), with one Read call. */
 function layered(threadId: string, catId: string, at: number, earlier: string, final: string) {
   const content = `${earlier}\n\n${final}`;
   const turn = `inv_demo_${++seq}`;
+  const use = { id: 'tool_demo_use', executionRef: turn, type: 'tool_use', label: `${catId} → Read`, toolName: 'Read', detail: TOOL_ARGS, timestamp: at - 3000, toolUseId: 'call_demo' };
+  const result = { id: 'tool_demo_result', executionRef: turn, type: 'tool_result', label: `${catId} → Read`, detail: '示例：120 行', timestamp: at - 1000, toolUseId: 'call_demo', status: 'ok', endTimeMs: at - 1000 };
   return msg(threadId, catId, at, {
     content,
     origin: 'stream',
-    toolEvents: [{ id: 'tool_demo', executionRef: turn }],
+    toolEvents: [use, result],
     lifecycle: { kind: 'response', status: 'completed', invocationId: turn },
     extra: {
       stream: { invocationId: `exec_${turn}`, turnInvocationId: turn },
@@ -59,7 +64,8 @@ function layered(threadId: string, catId: string, at: number, earlier: string, f
         ],
         order: [
           { kind: 'run', runId: 'early' },
-          { kind: 'tool', toolEventId: 'tool_demo', executionRef: turn },
+          { kind: 'tool', toolEventId: use.id, executionRef: turn },
+          { kind: 'tool', toolEventId: result.id, executionRef: turn },
           { kind: 'run', runId: 'final' },
         ],
       },
@@ -211,6 +217,9 @@ test('gateway end to end against a fake Cat Café', async (t) => {
     assert.deepEqual(res.body.children, { total: 1, running: 1 });
     const last = res.body.messages.at(-1);
     assert.deepEqual([last.text, last.earlier], ['示例：看完了，都接上了。', [{ text: '示例：我先去看一眼。' }]]);
+    assert.deepEqual([last.bubbles, last.process], [['示例：看完了，都接上了。'], { toolCalls: 1, durationMs: 2000, brief: ['示例：我先去看一眼。'] }]);
+    assert.deepEqual([res.body.processView, res.body.draft], ['brief', { text: '', revision: 0 }]);
+    assert.ok(!JSON.stringify(res.body).includes('参数不该到手机'));
     assert.deepEqual(last.blocks, [{ kind: 'card', title: '示例进展', body: '- A 队在跑。', tone: 'info', fields: [{ label: '现在', value: '18.8 ms' }], links: [{ label: 'A 队', conversationId: TEAM_A }] }]);
     assert.ok(res.body.messages.slice(0, -1).every((m: any) => m.earlier.length === 0));
     const older = await call(port, 'GET', `/v1/conversations/${MAIN}/messages?before=${encodeURIComponent(res.body.messages[1].id)}&limit=5`, { key });

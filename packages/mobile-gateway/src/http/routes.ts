@@ -6,15 +6,17 @@ import {
   PAIR_FAILURES_PER_MINUTE,
 } from '../constants.js';
 import { cursorFor, mapMessage } from '../model/messages.js';
-import type { Message } from '../model/protocol.js';
+import { bubbleCliOf, processSteps, processViewOf } from '../model/process.js';
+import type { ConversationDraft, Message } from '../model/protocol.js';
 import { PairingRejected, type DeviceRecord, type DeviceRegistry } from '../pairing/devices.js';
 import type { SseHub } from '../sse/hub.js';
 import type { HomeLabelKeeper } from '../state/home-label-keeper.js';
 import type { Logger } from '../state/schedule.js';
-import type { GatewayStore } from '../state/store.js';
+import { isListedThread, type GatewayStore, type UpstreamThread } from '../state/store.js';
 import type { Sync } from '../state/sync.js';
+import { readDraft, writeDraftText, type HostDraft } from '../upstream/draft.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
-import { readMessages, type MessagePage } from '../upstream/reads.js';
+import { findMessage, readMessages, readThread, type MessagePage } from '../upstream/reads.js';
 import { bearer, HttpError, readJson, sendError, sendJson } from './io.js';
 
 export interface RouteServices {
@@ -37,10 +39,14 @@ const SENT_MEMORY = 2000;
 const AVATAR_TTL_MS = 10 * 60_000;
 const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
 const READY_WAIT_MS = 15_000;
+/** The host's limit for a draft's text. */
+const DRAFT_MAX_CHARS = 100_000;
 
 function str(value: unknown, max = 500): string | null {
   return typeof value === 'string' && value.trim() && value.length <= max ? value : null;
 }
+
+const isRevision = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
 function upstreamFailure(error: unknown): HttpError {
   if (error instanceof UpstreamError) {
@@ -52,7 +58,7 @@ function upstreamFailure(error: unknown): HttpError {
 
 export function createRoutes(s: RouteServices) {
   const pairFailures: number[] = [];
-  const sent = new Map<string, { threadId: string; result: Promise<{ messageId: string }> }>();
+  const sent = new Map<string, { threadId: string; result: Promise<{ messageId: string; draftRevision: number | null }> }>();
   const avatars = new Map<string, { at: number; type: string; body: Buffer }>();
 
   async function requireDevice(req: IncomingMessage): Promise<DeviceRecord> {
@@ -74,6 +80,34 @@ export function createRoutes(s: RouteServices) {
       throw upstreamFailure(error);
     }
     if (!known) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
+  }
+
+  /**
+   * Read the thread itself again: the host sends no event when its labels or its process view
+   * (`bubbleCli`) change on the desktop, and opening a conversation should show both as they are now.
+   */
+  async function refreshConversation(threadId: string): Promise<void> {
+    const mark = s.store.threadsMark();
+    let thread: UpstreamThread | null;
+    try {
+      thread = await readThread(s.upstream, threadId);
+    } catch (error) {
+      throw upstreamFailure(error);
+    }
+    if (!thread || !isListedThread(thread)) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
+    s.store.upsertThread(thread, mark);
+    s.sync.changed();
+  }
+
+  /** The host draft for the conversation read; a draft the host cannot give never fails the read. */
+  async function draftOf(threadId: string): Promise<ConversationDraft> {
+    try {
+      const { text, revision } = await readDraft(s.upstream, threadId);
+      return { text, revision };
+    } catch (error) {
+      if (!(error instanceof UpstreamError && error.status === 404)) s.log('warn', 'mobile gateway: draft unavailable', { error: String(error) });
+      return { text: '', revision: 0 };
+    }
   }
 
   async function history(threadId: string, limit: number, before?: string): Promise<{ messages: Message[]; hasMore: boolean }> {
@@ -117,8 +151,10 @@ export function createRoutes(s: RouteServices) {
     const body = await readJson(req);
     const rawClientId = str(body.clientId, 64);
     const text = typeof body.text === 'string' ? body.text : '';
+    const draftRevision = body.draftRevision ?? null;
     if (!rawClientId || !UUID.test(rawClientId)) throw new HttpError(400, 'bad_request', 'clientId must be a UUID');
     if (!text.trim()) throw new HttpError(400, 'bad_request', 'text is empty');
+    if (draftRevision !== null && !isRevision(draftRevision)) throw new HttpError(400, 'bad_request', 'draftRevision must be a non-negative integer');
     // A UUID compared case-insensitively: normalized once here, so the upstream idempotency key, the
     // dedupe map, the 202 body and the echoed message all carry the same lowercase id.
     const clientId = rawClientId.toLowerCase();
@@ -138,7 +174,8 @@ export function createRoutes(s: RouteServices) {
         if (response.status === 202 || response.status === 200) {
           if (!b.userMessageId) throw new HttpError(502, 'upstream_error', 'Cat Café accepted the message without an id');
           s.sync.ownerSent(threadId, b.userMessageId, clientId, text, s.now());
-          return { messageId: b.userMessageId };
+          const draftAfter = draftRevision === null ? null : await takeSentText(threadId, draftRevision);
+          return { messageId: b.userMessageId, draftRevision: draftAfter };
         }
         if (response.status === 429) throw new HttpError(429, 'queue_full', 'The conversation queue is full; try again shortly');
         if (b.code === 'THREAD_NOT_FOUND') throw new HttpError(404, 'conversation_not_found', 'No such conversation');
@@ -153,8 +190,8 @@ export function createRoutes(s: RouteServices) {
         if (sent.get(clientId) === entry) sent.delete(clientId);
       });
     }
-    const { messageId } = await entry.result;
-    sendJson(res, 202, { clientId, messageId });
+    const { messageId, draftRevision: draftAfter } = await entry.result;
+    sendJson(res, 202, { clientId, messageId, draftRevision: draftAfter });
   }
 
   async function stop(threadId: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -209,6 +246,99 @@ export function createRoutes(s: RouteServices) {
     if (!found) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
     s.sync.changed();
     sendJson(res, 200, { conversationId: threadId, onHome: s.store.isOnHome(threadId) });
+  }
+
+  /**
+   * The phone sent the text of the host draft it showed at `revision`: take that text out of the draft,
+   * the same way as `PUT .../draft` with empty text. The phone sends text only, so attachments and a reply
+   * target stay for the desktop (the host's clear would drop them); a draft that changed since, or holds
+   * nothing, is not written. Returns the host draft revision after this, or null when it is not known.
+   * Never fails the send.
+   */
+  async function takeSentText(threadId: string, revision: number): Promise<number | null> {
+    try {
+      const current = await readDraft(s.upstream, threadId);
+      if (current.revision !== revision || (!current.text && !current.contentBlocks?.length && !current.replyTo)) return current.revision;
+      const written = await writeDraftText(s.upstream, threadId, current, '');
+      // Someone typed between the read and the write: their words stay; report where the draft is now.
+      return written.kind === 'saved' ? written.revision : (await readDraft(s.upstream, threadId)).revision;
+    } catch (error) {
+      s.log('warn', 'mobile gateway: could not take the sent text out of the draft', { error: String(error) });
+      return null;
+    }
+  }
+
+  async function conversation(threadId: string, res: ServerResponse): Promise<void> {
+    await refreshConversation(threadId);
+    const [page, draft] = await Promise.all([history(threadId, CONVERSATION_PAGE), draftOf(threadId)]);
+    const presenter = s.sync.presenter();
+    const children = presenter.children(threadId);
+    sendJson(res, 200, {
+      conversation: presenter.conversation(threadId),
+      children: { total: children.total, running: children.running },
+      hasMore: page.hasMore,
+      messages: page.messages,
+      processView: processViewOf(s.store.threads.get(threadId)?.bubbleCli),
+      draft,
+    });
+  }
+
+  /** `GET .../messages/:messageId/process`: the reply's tool calls, never their arguments. */
+  async function processDetail(threadId: string, messageId: string, res: ServerResponse): Promise<void> {
+    await requireConversation(threadId);
+    const cursor = s.store.cursorOf(threadId, messageId) ?? cursorFor(messageId);
+    let message;
+    try {
+      message = await findMessage(s.upstream, threadId, messageId, cursor ? Number(cursor.split(':')[0]) : null);
+    } catch (error) {
+      throw upstreamFailure(error);
+    }
+    if (!message) throw new HttpError(404, 'message_not_found', 'No such message in this conversation');
+    sendJson(res, 200, { messageId, ...processSteps(message.toolEvents) });
+  }
+
+  /** `PUT .../process-view` `{"view"}`: stored on the host thread as `bubbleCli`, shared with the desktop. */
+  async function setProcessView(threadId: string, device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req);
+    if (body.view !== 'brief' && body.view !== 'detail') throw new HttpError(400, 'bad_request', 'view must be brief or detail');
+    requireNotRevoked(device);
+    await requireConversation(threadId);
+    let thread: UpstreamThread;
+    try {
+      thread = await s.upstream.json<UpstreamThread>('PATCH', `/api/threads/${encodeURIComponent(threadId)}`, { bubbleCli: bubbleCliOf(body.view) });
+    } catch (error) {
+      throw upstreamFailure(error);
+    }
+    s.store.upsertThread(thread);
+    sendJson(res, 200, { conversationId: threadId, processView: processViewOf(thread.bubbleCli) });
+  }
+
+  function draftChanged(res: ServerResponse, draft: HostDraft): void {
+    sendJson(res, 409, {
+      code: 'draft_changed',
+      message: 'The draft changed on another device; here is the current one',
+      draft: { text: draft.text, revision: draft.revision },
+    });
+  }
+
+  /** `PUT .../draft` `{"text", "expectedRevision"}`: replace only the text of the host draft. */
+  async function putDraft(threadId: string, device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req);
+    const text = body.text;
+    const expected = body.expectedRevision;
+    if (typeof text !== 'string' || text.length > DRAFT_MAX_CHARS) throw new HttpError(400, 'bad_request', 'text must be a string of at most 100000 characters');
+    if (!isRevision(expected)) throw new HttpError(400, 'bad_request', 'expectedRevision must be a non-negative integer');
+    requireNotRevoked(device);
+    await requireConversation(threadId);
+    try {
+      const current = await readDraft(s.upstream, threadId);
+      if (current.revision !== expected) return draftChanged(res, current);
+      const written = await writeDraftText(s.upstream, threadId, current, text);
+      if (written.kind === 'changed') return draftChanged(res, await readDraft(s.upstream, threadId));
+      sendJson(res, 200, { text, revision: written.revision });
+    } catch (error) {
+      throw upstreamFailure(error);
+    }
   }
 
   async function avatar(catId: string, res: ServerResponse): Promise<void> {
@@ -277,22 +407,16 @@ export function createRoutes(s: RouteServices) {
       if (!body) throw new HttpError(404, 'group_not_found', 'No such group');
       return sendJson(res, 200, body);
     }
-    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home))?$/);
+    const processMatch = path.match(/^\/v1\/conversations\/([^/]+)\/messages\/([^/]+)\/process$/);
+    if (processMatch) {
+      if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+      return processDetail(decodeURIComponent(processMatch[1]!), decodeURIComponent(processMatch[2]!), res);
+    }
+    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home|process-view|draft))?$/);
     if (!conv) throw new HttpError(404, 'not_found', 'No such endpoint');
     const threadId = decodeURIComponent(conv[1]!);
     const sub = conv[3];
-    if (method === 'GET' && !sub) {
-      await requireConversation(threadId);
-      const page = await history(threadId, CONVERSATION_PAGE);
-      const presenter = s.sync.presenter();
-      const children = presenter.children(threadId);
-      return sendJson(res, 200, {
-        conversation: presenter.conversation(threadId),
-        children: { total: children.total, running: children.running },
-        hasMore: page.hasMore,
-        messages: page.messages,
-      });
-    }
+    if (method === 'GET' && !sub) return conversation(threadId, res);
     if (method === 'GET' && sub === 'messages') {
       await requireConversation(threadId);
       const limit = Math.min(MESSAGES_PAGE_MAX, Math.max(1, Number(url.searchParams.get('limit')) || MESSAGES_PAGE_DEFAULT));
@@ -304,6 +428,8 @@ export function createRoutes(s: RouteServices) {
     if (method === 'POST' && sub === 'messages') return sendMessage(threadId, req, res);
     if (method === 'POST' && sub === 'stop') return stop(threadId, req, res);
     if (method === 'PUT' && sub === 'home') return setHome(threadId, device, req, res);
+    if (method === 'PUT' && sub === 'process-view') return setProcessView(threadId, device, req, res);
+    if (method === 'PUT' && sub === 'draft') return putDraft(threadId, device, req, res);
     if (method === 'GET' && sub === 'children') {
       await requireConversation(threadId);
       return sendJson(res, 200, s.sync.presenter().children(threadId));

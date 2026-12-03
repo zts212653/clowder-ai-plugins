@@ -133,7 +133,8 @@ export class UpstreamClient {
     const res = await this.raw(method, path, {
       headers: {
         cookie: session.cookie,
-        ...(payload ? { 'content-type': 'application/json' } : {}),
+        // An explicit length: Node does not chunk a DELETE body, so without it the body never reaches the API.
+        ...(payload ? { 'content-type': 'application/json', 'content-length': String(payload.length) } : {}),
         ...(session.csrfToken && method !== 'GET' ? { 'x-csrf-token': session.csrfToken } : {}),
       },
       ...(payload ? { body: payload } : {}),
@@ -153,14 +154,14 @@ export class UpstreamClient {
   }
 
   /** JSON request; non-2xx becomes UpstreamError. One automatic re-session on 401. */
-  async json<T>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<T> {
+  async json<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
     const res = await this.#call(method, path, body, true);
     if (res.status < 200 || res.status >= 300) throw new UpstreamError(res.status, res.body, `${method} ${path.split('?')[0]} → ${res.status}`);
     return res.body as T;
   }
 
   /** Like json() but returns non-2xx responses instead of throwing (for endpoints whose 409/429 we map). */
-  send(method: 'POST', path: string, body?: unknown): Promise<{ status: number; body: unknown }> {
+  send(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<{ status: number; body: unknown }> {
     return this.#call(method, path, body, true);
   }
 }

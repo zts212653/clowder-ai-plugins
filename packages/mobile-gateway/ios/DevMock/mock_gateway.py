@@ -25,6 +25,23 @@ Dev-only behaviour, to reach every state of the app from the simulator:
 - PUT /v1/conversations/:id/home {"onHome": bool} flips the conversation's
   presentation, moves it into or out of home.lines/olderLines (it stays in the
   full list) and pushes a home event, like the gateway's home label.
+- Lead presentation: every message carries `bubbles` and `process` (made up from
+  its earlier parts); GET .../messages/:mid/process answers after a short pause
+  with up to 5 made-up steps and counts the rest in `more`; PUT .../process-view
+  and PUT .../draft are remembered per conversation (the draft with a revision,
+  409 draft_changed on a stale expectedRevision); a send carrying the current
+  `draftRevision` clears the draft and its 202 carries the cleared draft's new
+  `draftRevision` (null when it did not clear one). The lead lines' history has a reply in three
+  bubbles with a process card and a card with two choices, then a run of two
+  replies from the same cat.
+
+Dev-only endpoints (no device key; for the UI test and for poking by hand):
+- GET /dev/requests[?since=<seq>]: every request the app made, in order
+  ({"requests": [{"seq", "method", "path", "body"}]}).
+- POST /dev/draft {"conversationId", "text"}: changes the host draft as the desktop
+  would (bumps the revision), so the phone's next save gets 409 draft_changed.
+- POST /dev/process-fail {"messageId"}: the next process detail fetch of that
+  message answers 503 once (the card's error line and 重试).
 """
 
 import argparse
@@ -66,10 +83,62 @@ def author(c):
     return {"kind": "cat", "catId": c["id"], "name": c["name"], "model": c.get("model")}
 
 
-def message(conversation_id, mid, who, text, at, blocks=None, quote=None, client_id=None, earlier=None):
+LIST_ITEM = re.compile(r"\s*(?:[-*+]|\d+\.)\s")
+
+
+def split_bubbles(text):
+    """Paragraphs at blank lines, as the gateway splits them: a fenced code block or a list
+    stays one bubble. Joining the result with blank lines gives the text back."""
+    out, in_fence = [], False
+    for para in re.split(r"\n\n", text.strip()) if text.strip() else []:
+        continues_list = bool(out) and LIST_ITEM.match(para) and LIST_ITEM.match(out[-1].split("\n")[-1])
+        if in_fence or continues_list:
+            out[-1] += "\n\n" + para
+        else:
+            out.append(para)
+        if para.count("```") % 2 == 1:
+            in_fence = not in_fence
+    return out
+
+
+def made_up_process(earlier, process=None):
+    """A reply's process card summary: given, or made up from its earlier parts."""
+    if process is not None:
+        return {"toolCalls": process["toolCalls"], "durationMs": process.get("durationMs"),
+                "brief": process.get("brief") or [t.split("\n")[0] for t in (earlier or [])]}
+    if not earlier:
+        return None
+    return {"toolCalls": len(earlier) * 2, "durationMs": 30_000 * len(earlier) + 4_000,
+            "brief": [t.split("\n")[0] for t in earlier]}
+
+
+def message(conversation_id, mid, who, text, at, blocks=None, quote=None, client_id=None, earlier=None, process=None):
+    is_cat = who.get("kind") == "cat"
     return {"id": mid, "clientId": client_id, "conversationId": conversation_id, "author": who,
             "text": text, "at": at, "quote": quote, "blocks": blocks or [],
-            "earlier": [{"text": t} for t in (earlier or [])]}
+            "earlier": [{"text": t} for t in (earlier or [])],
+            "bubbles": split_bubbles(text) if is_cat else [],
+            "process": made_up_process(earlier, process) if is_cat else None}
+
+
+TOOLS = [
+    ("运行命令", ["拉最近三天的记录 · 1,204 行", "跑对照 · 单卡 18.8 ms", "看部署日志 · 没有报错"]),
+    ("读文件", ["现状页.md · 248 行", "对照表.csv · 36 行", "计划.md · 没找到"]),
+    ("搜索", ["同类对照 · 命中 12 处", "上一轮的结论 · 命中 3 处", "B 队的排期 · 命中 1 处"]),
+    ("改文件", ["对照表.csv · 加了 1 行", "现状页.md · 改了 2 处", "排期.md · 加了 C 队"]),
+]
+
+
+def made_up_steps(msg, shown=5):
+    """The detail of a process card: up to `shown` made-up tool calls, the rest counted in `more`."""
+    total = (msg.get("process") or {}).get("toolCalls", 0)
+    steps = []
+    for i in range(min(total, shown)):
+        tool, summaries = TOOLS[i % len(TOOLS)]
+        summary = summaries[(i // len(TOOLS)) % len(summaries)]
+        steps.append({"tool": tool, "summary": summary, "status": "error" if "没找到" in summary else "ok",
+                      "at": msg["at"] - (total - i) * 8_000})
+    return {"messageId": msg["id"], "steps": steps, "more": total - len(steps)}
 
 
 XIANXIAN = cat("opus55", "宪宪", "Opus 5.5")
@@ -121,6 +190,10 @@ class State:
         self.failed_client_ids = set()
         self.conversations = {}       # id -> Conversation
         self.messages = {}            # id -> [Message], oldest first
+        self.process_views = {}       # id -> "brief" | "detail"
+        self.drafts = {}              # id -> {"text", "revision"}
+        self.process_fail_once = set()  # message ids whose next process fetch fails
+        self.requests = []            # what the app asked, for GET /dev/requests
         self.children = {}            # id -> [Conversation]
         self.groups = {}              # id -> (info, [conversation ids])
         self._seed()
@@ -231,18 +304,28 @@ class State:
         return filler + out
 
     def _lead_history(self, convo):
-        """A lead conversation's recent messages (made up), with folded earlier parts."""
+        """A lead conversation's recent messages (made up): a reply in three bubbles with a
+        process card and a card offering two choices, then a run of two replies from one cat
+        (the second with tool calls only)."""
         base = (convo.get("status") or {}).get("at") or now_ms()
         c = convo.get("cat") or XIANXIAN
         cid = convo["id"]
+        next_step = {"kind": "card", "title": "下一步", "tone": "decision",
+                     "body": "B 队要不要现在就开跑？",
+                     "links": [{"label": "A 队的对照", "conversationId": "thread_demo_team_a"}],
+                     "actions": [{"label": "现在就开跑"}, {"label": "等 A 队的结论"}]}
         rows = [
-            (OWNER, f"「{convo['title'][:14]}」今天怎么样？", None),
-            (author(c), "今天推进了两件：\n\n- A 队的对照跑完了\n- B 队在待命", ["我先去 A 队那条看一下。", "A 队的数出来了，我再看一眼 B 队。"]),
-            (OWNER, "好，有结论了告诉我", None),
-            (author(c), "好，有结论第一时间告诉你。", None),
+            (OWNER, f"「{convo['title'][:14]}」今天怎么样？", None, None, None),
+            (author(c), "今天推进了两件。\n\nA 队的对照跑完了，比上一轮快了 0.4 ms。\n\nB 队还在待命，等 A 队的结论再动。",
+             ["我先去 A 队那条看一下。", "A 队的数出来了，我再看一眼 B 队。"], {"toolCalls": 7, "durationMs": 100_000}, [next_step]),
+            (OWNER, "好，有结论了告诉我", None, None, None),
+            (author(c), "好，有结论第一时间告诉你。", None, None, None),
+            (author(c), "另外，C 队明天开始，机器我已经约好了。", None,
+             {"toolCalls": 3, "durationMs": 21_000, "brief": ["运行命令 ×2 · 读文件 ×1"]}, None),
         ]
-        return [message(cid, f"msg_demo_{cid[-6:]}_{i}", who, text, base - 900_000 + i * 120_000, earlier=earlier)
-                for i, (who, text, earlier) in enumerate(rows)]
+        return [message(cid, f"msg_demo_{cid[-6:]}_{i}", who, text, base - 900_000 + i * 120_000, blocks,
+                        earlier=earlier, process=process)
+                for i, (who, text, earlier, process, blocks) in enumerate(rows)]
 
     def _small_history(self, convo):
         base = (convo.get("status") or {}).get("at") or now_ms()
@@ -326,12 +409,25 @@ class State:
         self.emit("home", self.home_body())
 
     def add_message(self, msg, replaces=None):
+        if msg["author"].get("kind") == "cat":
+            msg.setdefault("bubbles", split_bubbles(msg["text"]))
+            msg.setdefault("process", made_up_process([e["text"] for e in msg.get("earlier", [])]))
+        else:
+            msg.setdefault("bubbles", [])
+            msg.setdefault("process", None)
         with self.lock:
             msgs = self.messages.setdefault(msg["conversationId"], [])
             if not any(m["id"] == msg["id"] for m in msgs):
                 msgs.append(msg)
                 msgs.sort(key=lambda m: (m["at"], m["id"]))
         self.emit("message", {"conversationId": msg["conversationId"], "message": msg, "replacesStreamId": replaces})
+
+    def draft(self, cid):
+        return self.drafts.setdefault(cid, {"text": "", "revision": 0})
+
+    def log_request(self, method, path, body):
+        with self.lock:
+            self.requests.append({"seq": len(self.requests) + 1, "method": method, "path": path, "body": body})
 
     def play_fixture_once(self):
         with self.lock:
@@ -472,6 +568,11 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         parts = [unquote(p) for p in url.path.strip("/").split("/")]
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if parts == ["dev", "requests"]:
+            since = int(query.get("since") or 0)
+            with STATE.lock:
+                return self.send_json(200, {"requests": [r for r in STATE.requests if r["seq"] > since]})
+        STATE.log_request("GET", url.path, None)
         if not self.authorized():
             return
         if parts == ["v1", "home"]:
@@ -488,6 +589,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.detail(cid)
             if parts[3:] == ["messages"]:
                 return self.older(cid, query)
+            if len(parts) == 6 and parts[3] == "messages" and parts[5] == "process":
+                return self.process_detail(cid, parts[4])
             if parts[3:] == ["children"]:
                 kids = STATE.children.get(cid, [])
                 return self.send_json(200, {"conversationId": cid, "total": len(kids),
@@ -502,8 +605,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.offline():
             return
-        parts = [unquote(p) for p in urlparse(self.path).path.strip("/").split("/")]
+        path = urlparse(self.path).path
+        parts = [unquote(p) for p in path.strip("/").split("/")]
         body = self.body()
+        if parts == ["dev", "draft"]:
+            return self.desktop_draft(body)
+        if parts == ["dev", "process-fail"]:
+            STATE.process_fail_once.add(body.get("messageId"))
+            return self.send_json(200, {})
+        STATE.log_request("POST", path, body)
         if parts == ["v1", "pair"]:
             if not body.get("code"):
                 return self.error(400, "code_invalid", "缺配对码")
@@ -522,12 +632,21 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         if self.offline():
             return
-        parts = [unquote(p) for p in urlparse(self.path).path.strip("/").split("/")]
+        path = urlparse(self.path).path
+        parts = [unquote(p) for p in path.strip("/").split("/")]
         body = self.body()
+        STATE.log_request("PUT", path, body)
         if not self.authorized():
             return
-        if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "home":
-            return self.set_home(parts[2], body)
+        if len(parts) == 4 and parts[:2] == ["v1", "conversations"]:
+            if parts[2] not in STATE.conversations:
+                return self.error(404, "conversation_not_found", "没有这条对话")
+            if parts[3] == "home":
+                return self.set_home(parts[2], body)
+            if parts[3] == "process-view":
+                return self.set_process_view(parts[2], body)
+            if parts[3] == "draft":
+                return self.save_draft(parts[2], body)
         self.error(404, "bad_request", "没有这个口")
 
     # -- endpoints --------------------------------------------------------
@@ -542,6 +661,8 @@ class Handler(BaseHTTPRequestHandler):
                 "children": {"total": len(kids), "running": sum(1 for c in kids if c["status"]["kind"] in ACTIVE)},
                 "hasMore": len(msgs) > len(page),
                 "messages": page,
+                "processView": STATE.process_views.get(cid, "brief"),
+                "draft": dict(STATE.draft(cid)),
             }
         self.send_json(200, body)
 
@@ -589,6 +710,48 @@ class Handler(BaseHTTPRequestHandler):
                     return
         self.error(404, "avatar_not_found", "没有头像")
 
+    def process_detail(self, cid, mid):
+        with STATE.lock:
+            msg = next((m for m in STATE.messages.get(cid, []) if m["id"] == mid), None)
+        if not msg:
+            return self.error(404, "bad_request", "没有这条消息")
+        time.sleep(0.6)  # long enough to see the card's spinner
+        if mid in STATE.process_fail_once:
+            STATE.process_fail_once.discard(mid)
+            return self.error(503, "upstream_unavailable", "家里的 Cat Café 没响应")
+        self.send_json(200, made_up_steps(msg))
+
+    def set_process_view(self, cid, body):
+        view = body.get("view")
+        if view not in ("brief", "detail"):
+            return self.error(400, "bad_request", "view 要是 brief 或 detail")
+        STATE.process_views[cid] = view
+        self.send_json(200, {"conversationId": cid, "processView": view})
+
+    def save_draft(self, cid, body):
+        text, expected = body.get("text"), body.get("expectedRevision")
+        if not isinstance(text, str) or not isinstance(expected, int):
+            return self.error(400, "bad_request", "要带 text 和 expectedRevision")
+        with STATE.lock:
+            draft = STATE.draft(cid)
+            if expected != draft["revision"]:
+                return self.send_json(409, {"code": "draft_changed", "message": "草稿在别处改过了", "draft": dict(draft)})
+            draft["text"] = text
+            draft["revision"] += 1
+            saved = dict(draft)
+        self.send_json(200, saved)
+
+    def desktop_draft(self, body):
+        cid = body.get("conversationId")
+        if cid not in STATE.conversations:
+            return self.error(404, "conversation_not_found", "没有这条对话")
+        with STATE.lock:
+            draft = STATE.draft(cid)
+            draft["text"] = body.get("text") or ""
+            draft["revision"] += 1
+            changed = dict(draft)
+        self.send_json(200, changed)
+
     def send_message(self, cid, body):
         client_id, text = body.get("clientId"), (body.get("text") or "").strip()
         if not client_id or not text:
@@ -603,9 +766,17 @@ class Handler(BaseHTTPRequestHandler):
         with STATE.lock:
             existing = next((m for m in STATE.messages.get(cid, []) if (m.get("clientId") or "").lower() == client_id), None)
         if existing:
-            return self.send_json(202, {"clientId": client_id, "messageId": existing["id"]})
+            return self.send_json(202, {"clientId": client_id, "messageId": existing["id"], "draftRevision": None})
         msg = message(cid, f"msg_demo_owner_{client_id[:8].lower()}", OWNER, text, now_ms(), client_id=client_id)
-        self.send_json(202, {"clientId": client_id, "messageId": msg["id"]})
+        cleared = None
+        with STATE.lock:
+            # Sent from the composer showing this draft: the draft is done (a draft typed since stays).
+            draft = STATE.draft(cid)
+            if body.get("draftRevision") is not None and body.get("draftRevision") == draft["revision"]:
+                draft["text"] = ""
+                draft["revision"] += 1
+                cleared = draft["revision"]
+        self.send_json(202, {"clientId": client_id, "messageId": msg["id"], "draftRevision": cleared})
 
         def later():
             time.sleep(0.5)

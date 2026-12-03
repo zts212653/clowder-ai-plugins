@@ -422,9 +422,13 @@ public enum MessageBlock: Codable, Hashable, Sendable {
         public var groupId: String?
     }
 
-    /// Shown but not pressable from the phone in version 1.
+    /// A choice the cat offers. In the lead presentation pressing it writes
+    /// `draftSentence(for:)` into the host draft (it never acts by itself); in the plain
+    /// presentation it is shown but not pressable.
     public struct Action: Codable, Hashable, Sendable {
         public var label: String
+
+        public init(label: String) { self.label = label }
     }
 
     private enum KindKey: String, CodingKey { case kind, title }
@@ -471,9 +475,16 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
     public var blocks: [MessageBlock]
     /// Cat replies only: the reply's earlier parts; `text` is the final part.
     public var earlier: [EarlierPart]
+    /// Cat replies only: `text` split into paragraphs for the lead presentation (empty for
+    /// other authors, and on events from gateways older than the lead presentation).
+    public var bubbles: [String]
+    /// Cat replies only: what the cat did on the way, or `nil` when it had no earlier parts
+    /// and no tool calls (and on older events).
+    public var process: ProcessSummary?
 
     public init(id: String, clientId: String? = nil, conversationId: String, author: Author, text: String,
-                at: EpochMs, quote: Quote? = nil, blocks: [MessageBlock] = [], earlier: [EarlierPart] = []) {
+                at: EpochMs, quote: Quote? = nil, blocks: [MessageBlock] = [], earlier: [EarlierPart] = [],
+                bubbles: [String] = [], process: ProcessSummary? = nil) {
         self.id = id
         self.clientId = clientId
         self.conversationId = conversationId
@@ -483,9 +494,11 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
         self.quote = quote
         self.blocks = blocks
         self.earlier = earlier
+        self.bubbles = bubbles
+        self.process = process
     }
 
-    enum CodingKeys: String, CodingKey { case id, clientId, conversationId, author, text, at, quote, blocks, earlier }
+    enum CodingKeys: String, CodingKey { case id, clientId, conversationId, author, text, at, quote, blocks, earlier, bubbles, process }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -498,6 +511,8 @@ public struct Message: Codable, Hashable, Sendable, Identifiable {
         quote = try c.decodeIfPresent(Quote.self, forKey: .quote)
         blocks = try c.decodeIfPresent([MessageBlock].self, forKey: .blocks) ?? []
         earlier = try c.decodeIfPresent([EarlierPart].self, forKey: .earlier) ?? []
+        bubbles = try c.decodeIfPresent([String].self, forKey: .bubbles) ?? []
+        process = try c.decodeIfPresent(ProcessSummary.self, forKey: .process)
     }
 }
 
@@ -514,6 +529,32 @@ public struct ConversationDetail: Codable, Hashable, Sendable {
     public var hasMore: Bool
     /// Newest last.
     public var messages: [Message]
+    /// The process card view remembered for this conversation on the host; `brief` when missing.
+    public var processView: ProcessView
+    /// The host's draft for this conversation; empty at revision 0 when missing.
+    public var draft: Draft
+
+    public init(conversation: Conversation, children: ChildrenSummary, hasMore: Bool, messages: [Message],
+                processView: ProcessView = .brief, draft: Draft = .empty) {
+        self.conversation = conversation
+        self.children = children
+        self.hasMore = hasMore
+        self.messages = messages
+        self.processView = processView
+        self.draft = draft
+    }
+
+    enum CodingKeys: String, CodingKey { case conversation, children, hasMore, messages, processView, draft }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        conversation = try c.decode(Conversation.self, forKey: .conversation)
+        children = try c.decode(ChildrenSummary.self, forKey: .children)
+        hasMore = try c.decode(Bool.self, forKey: .hasMore)
+        messages = try c.decode([Message].self, forKey: .messages)
+        processView = try c.decodeIfPresent(ProcessView.self, forKey: .processView) ?? .brief
+        draft = try c.decodeIfPresent(Draft.self, forKey: .draft) ?? .empty
+    }
 }
 
 /// `GET /v1/conversations/:id/messages?before=&limit=`: older messages, newest last.
@@ -555,11 +596,17 @@ public struct PairResponse: Codable, Hashable, Sendable {
 public struct SendMessageRequest: Codable, Hashable, Sendable {
     public var clientId: String
     public var text: String
+    /// The host draft revision the composer showed, so the gateway clears that draft; left
+    /// out when the message was not written in the conversation's composer.
+    public var draftRevision: Int?
 }
 
 public struct SendMessageResponse: Codable, Hashable, Sendable {
     public var clientId: String
     public var messageId: String?
+    /// When the send carried `draftRevision` and the gateway cleared that draft: the host draft's
+    /// revision now (empty text). Nil when it did not clear it or does not know.
+    public var draftRevision: Int?
 }
 
 public struct StopRequest: Codable, Hashable, Sendable {

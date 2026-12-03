@@ -31,26 +31,52 @@ const owner = (over: Partial<UpstreamMessage> = {}): UpstreamMessage => ({
   ...over,
 });
 
+interface Tools {
+  /** Tool calls, shared out after the earlier parts (the last earlier part takes the remainder). */
+  readonly calls: number;
+  /** From the first call to the end of the last result. */
+  readonly spanMs: number;
+  readonly startAt: number;
+}
+
+const TOOL_NAMES = ['Read', 'Bash', 'Grep'];
+
 /**
  * A finished stream reply from a cat that does not mark its phases: the host stored an output
- * layout whose last-tool boundary separates the earlier parts from the final one.
+ * layout whose last-tool boundary separates the earlier parts from the final one. Every call is a
+ * `tool_use` and its `tool_result`, both referenced by the layout as the host does.
  */
-function streamed(turn: string, earlier: readonly string[], final: string, extra: Record<string, unknown> = {}): Partial<UpstreamMessage> {
+function streamed(
+  turn: string,
+  earlier: readonly string[],
+  final: string,
+  extra: Record<string, unknown> = {},
+  tools: Tools = { calls: earlier.length, spanMs: 1000 * earlier.length, startAt: 1795950000000 },
+): Partial<UpstreamMessage> {
   const parts = [...earlier, final];
   const content = parts.join('\n\n');
   const runs: Record<string, unknown>[] = [];
   const order: Record<string, unknown>[] = [];
-  const toolEvents: { id: string; executionRef: string }[] = [];
+  const toolEvents: Record<string, unknown>[] = [];
+  const step = Math.floor(tools.spanMs / Math.max(1, tools.calls));
   let cursor = 0;
+  let call = 0;
   parts.forEach((part, i) => {
     const glue = i === 0 ? 0 : 2;
     const id = `run_${i}`;
     runs.push({ id, channel: i === parts.length - 1 ? 'final' : 'commentary', start: cursor, end: cursor + glue + part.length, gluePrefixLength: glue });
     cursor += glue + part.length;
     order.push({ kind: 'run', runId: id });
-    if (i < parts.length - 1) {
-      toolEvents.push({ id: `tool_${i}`, executionRef: turn });
-      order.push({ kind: 'tool', toolEventId: `tool_${i}`, executionRef: turn });
+    if (i >= earlier.length) return;
+    const share = i === earlier.length - 1 ? tools.calls - call : Math.floor(tools.calls / earlier.length);
+    for (let k = 0; k < share; k++, call++) {
+      const name = TOOL_NAMES[call % TOOL_NAMES.length]!;
+      const at = tools.startAt + call * step;
+      const end = call === tools.calls - 1 ? tools.startAt + tools.spanMs : at + 500;
+      const use = { id: `tool_${call}_use`, executionRef: turn, type: 'tool_use', label: `opus55 → ${name}`, toolName: name, detail: '{"file_path":"/demo/示例.md"}', timestamp: at, toolUseId: `call_${call}` };
+      const result = { id: `tool_${call}_result`, executionRef: turn, type: 'tool_result', label: `opus55 → ${name}`, detail: '示例：12 行', timestamp: end, toolUseId: `call_${call}`, status: 'ok', endTimeMs: end };
+      toolEvents.push(use, result);
+      order.push({ kind: 'tool', toolEventId: use.id, executionRef: turn }, { kind: 'tool', toolEventId: result.id, executionRef: turn });
     }
   });
   return {
@@ -109,22 +135,30 @@ function upstreamConversation(): UpstreamMessage[] {
     cat({
       id: 'msg_demo_0201',
       timestamp: 1795959000000,
-      ...streamed('inv_demo_0201', ['我先读一下这几条线的现状页。', '读完了，手机线和推理优化线都有新进展。'], '你不在的这 3 小时，家里有三件事：', {
-        rich: { v: 1, blocks: [awayCard] },
-      }),
+      ...streamed(
+        'inv_demo_0201',
+        ['我先读一下这几条线的现状页。', '读完了，手机线和推理优化线都有新进展。'],
+        '你不在的这 3 小时，家里有三件事：',
+        { rich: { v: 1, blocks: [awayCard] } },
+        { calls: 6, spanMs: 95000, startAt: 1795958900000 },
+      ),
     }),
     owner(),
     cat({
       replyTo: 'msg_demo_0202',
       replyPreview: { content: '推理优化那件事现在怎么样了' },
-      ...streamed('inv_demo_0203', ['我去推理优化那条线看一下最新的对照。'], '目标是单卡 18 ms 以内，现在 18.8 ms，还差一点。', {
-        rich: { v: 1, blocks: [progressCard] },
-      }),
+      ...streamed(
+        'inv_demo_0203',
+        ['我去推理优化那条线看一下最新的对照。'],
+        '目标是单卡 18 ms 以内，现在 18.8 ms，还差一点。',
+        { rich: { v: 1, blocks: [progressCard] } },
+        { calls: 4, spanMs: 42000, startAt: 1795959850000 },
+      ),
     }),
   ];
 }
 
-test('owner and cat messages, with earlier parts, cards and a reply quote, map to the conversation fixture exactly', () => {
+test('owner and cat messages, with earlier parts, cards, a reply quote, bubbles and the process card, map to the conversation fixture exactly', () => {
   // The protocol says the gateway sends every clientId in lowercase; the fixture still shows the
   // id as the iOS app generates it (uppercase), so compare against its lowercase form.
   const expected = fixture('conversation.json').messages.map((m: any) => ({ ...m, clientId: m.clientId === null ? null : m.clientId.toLowerCase() }));

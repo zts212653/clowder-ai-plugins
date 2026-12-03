@@ -17,6 +17,8 @@ export interface UpstreamThread {
   readonly unreadCount?: number;
   /** Ids of the owner's labels on this thread; missing means none. */
   readonly labels?: readonly string[];
+  /** How the thread shows tool output: the web's per-thread setting, also the phone's process view. Missing means `global`. */
+  readonly bubbleCli?: 'global' | 'expanded' | 'collapsed';
   readonly deletedAt?: number | null;
   readonly systemKind?: unknown;
   readonly connectorHubState?: unknown;
@@ -31,6 +33,8 @@ export interface ThreadRecord {
   readonly createdAt: number;
   readonly catHints: readonly string[];
   readonly labels: readonly string[];
+  /** The host's `bubbleCli` (null when unset); `expanded` is the phone's `detail` process view. */
+  readonly bubbleCli: string | null;
   unread: number;
 }
 
@@ -90,6 +94,7 @@ export function toThreadRecord(t: UpstreamThread, previous?: ThreadRecord): Thre
     createdAt: t.createdAt ?? previous?.createdAt ?? 0,
     catHints: hints.length ? hints : (previous?.catHints ?? []),
     labels: Array.isArray(t.labels) ? t.labels.filter((id): id is string => typeof id === 'string') : [],
+    bubbleCli: typeof t.bubbleCli === 'string' ? t.bubbleCli : null,
     unread: t.unreadCount ?? previous?.unread ?? 0,
   };
 }

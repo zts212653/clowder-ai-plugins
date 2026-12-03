@@ -67,7 +67,18 @@
         {
           "text": "读完了，手机线和推理优化线都有新进展。"
         }
-      ]
+      ],
+      "bubbles": [
+        "你不在的这 3 小时，家里有三件事："
+      ],
+      "process": {
+        "toolCalls": 6,
+        "durationMs": 95000,
+        "brief": [
+          "我先读一下这几条线的现状页。",
+          "读完了，手机线和推理优化线都有新进展。"
+        ]
+      }
     },
     {
       "id": "msg_demo_0202",
@@ -80,7 +91,9 @@
       "at": 1795959800000,
       "quote": null,
       "blocks": [],
-      "earlier": []
+      "earlier": [],
+      "bubbles": [],
+      "process": null
     },
     {
       "id": "msg_demo_0203",
@@ -130,7 +143,22 @@
         {
           "text": "我去推理优化那条线看一下最新的对照。"
         }
-      ]
+      ],
+      "bubbles": [
+        "目标是单卡 18 ms 以内，现在 18.8 ms，还差一点。"
+      ],
+      "process": {
+        "toolCalls": 4,
+        "durationMs": 42000,
+        "brief": [
+          "我去推理优化那条线看一下最新的对照。"
+        ]
+      }
     }
-  ]
+  ],
+  "processView": "brief",
+  "draft": {
+    "text": "",
+    "revision": 0
+  }
 }

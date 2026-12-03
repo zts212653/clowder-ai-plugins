@@ -27,12 +27,23 @@ The gateway finds the label by name the first time and then remembers its id, so
 label later keeps the same conversations on home. When the owner has no such label yet, home is
 empty and the first 「放进首页」 creates it.
 
-Opening a lead conversation shows it in the **lead presentation**: each cat reply shows only
-its final part, with the earlier parts folded into one line (「前面还有 N 段话 ›」, the same
-wording as the web's "收进执行记录" setting), cards rendered, and links back to the original
-messages. A "看原线程" switch shows the same conversation in the plain presentation. Every other
-conversation opens in the plain presentation, reached from links or from "它开出去的".
-A corner button opens the full list.
+Opening a lead conversation shows it in the **lead presentation** (decided by the owner on
+2026-11-30; the desktop shows lead conversations the same way):
+
+- Each cat reply reads like text messages: its final part is shown as a run of bubbles, one per
+  paragraph (`bubbles`), from the same cat in a row grouped together.
+- What the cat did on the way (its earlier parts and its tool calls) is folded into one small
+  **process card** above the bubbles. The card is **brief** by default and can switch to
+  **detail**; the choice is remembered per conversation on the host (`processView`), so the
+  phone and the desktop show the same one.
+- Choices a cat offers (card `actions`) are pressable. Pressing one never acts by itself: it
+  writes a sentence into the conversation's **draft** on the host (the same draft the desktop
+  composer shows); the owner edits it if he wants and sends it.
+- Cards are rendered, and links go back to the original messages.
+
+A "看原对话" switch shows the same conversation in the plain presentation: earlier parts then
+the final text, as one block, no process card. Every other conversation opens in the plain
+presentation, reached from links or from "它开出去的". A corner button opens the full list.
 
 ## Transport
 
@@ -47,7 +58,7 @@ A corner button opens the full list.
   Other codes the app may see: `code_invalid`, `too_many_attempts`, `upstream_unavailable`,
   `upstream_error`, `queue_full`, `client_id_conflict`, `conversation_not_found`,
   `conversation_deleting`, `stop_unavailable`, `group_not_found`, `avatar_not_found`,
-  `bad_cursor`, `bad_request`, `body_too_large`. Unknown codes are shown with `message`.
+  `bad_cursor`, `bad_request`, `body_too_large`, `message_not_found`, `draft_changed`. Unknown codes are shown with `message`.
 
 ## Pairing
 
@@ -69,9 +80,12 @@ The code expires after 5 minutes and works once.
 | `GET /v1/home` | Where the app opens: the lead conversations, plus the data for the corner list (fixture `home.json`) |
 | `GET /v1/conversations/:id` | Open one conversation: header, latest messages, children summary (fixture `conversation.json`) |
 | `GET /v1/conversations/:id/messages?before=<messageId>&limit=<n>` | Older messages, newest last → `{"messages": [...], "hasMore": bool}` |
-| `POST /v1/conversations/:id/messages` | Send `{"clientId": "<UUID>", "text": "..."}` → `202 {"clientId", "messageId"}`; resending the same `clientId` does not duplicate. `clientId` is a UUID compared case-insensitively; the gateway normalizes it to lowercase in every response and event. |
+| `POST /v1/conversations/:id/messages` | Send `{"clientId": "<UUID>", "text": "..."}` → `202 {"clientId", "messageId", "draftRevision"}`; resending the same `clientId` does not duplicate. `clientId` is a UUID compared case-insensitively; the gateway normalizes it to lowercase in every response and event. An optional `"draftRevision": <n>` (the host draft revision the composer showed) makes the gateway take the sent text out of that draft once the message is accepted, keeping its attachments and reply target and leaving a draft changed since alone. The 202's `draftRevision` is the host draft revision after this, or `null` when the send carried none or the gateway could not read the draft; the app takes it as its draft revision. |
 | `POST /v1/conversations/:id/stop` | `{"executionId", "invocationId"}` (both required) → `200 {}` or `409 {"code": "execution_replaced" \| "execution_not_active"}` |
 | `PUT /v1/conversations/:id/home` | `{"onHome": true \| false}`: put the conversation on home or take it off → `200 {"conversationId", "onHome"}`; a `home` event follows. The API replaces a thread's labels as a whole set, so the gateway reads the conversation's current labels, adds or removes only the home label and writes the rest back unchanged |
+| `GET /v1/conversations/:id/messages/:messageId/process` | The detail of one reply's process card, fetched when the card is shown in detail → `{"messageId", "steps": [{"tool", "summary", "status": "ok" \| "error" \| "running", "at"}], "more": <n>}`; at most 80 steps, `more` counts the rest |
+| `PUT /v1/conversations/:id/process-view` | `{"view": "brief" \| "detail"}` → `200 {"conversationId", "processView"}`. Stored on the host thread (`bubbleCli`: brief = `collapsed`, detail = `expanded`) |
+| `PUT /v1/conversations/:id/draft` | `{"text", "expectedRevision"}` → `200 {"text", "revision"}`, or `409 {"code": "draft_changed", "draft": {"text", "revision"}}` when the host draft changed since (another device typed). The host draft also holds attachments and a reply target; the gateway keeps them and only replaces the text. An empty `text` clears the text |
 | `GET /v1/conversations/:id/children` | Everything opened from this conversation, running first → `{"conversationId", "total", "running", "conversations": [...]}` |
 | `GET /v1/groups/:id` | One of the owner's groups and its conversations, owner-last-message first (fixture `group.json`) |
 | `GET /v1/conversations?scope=all&cursor=` | The full list, 50 per page → `{"conversations": [...], "nextCursor": "..." \| null}` (groups are not in this list) |
@@ -109,6 +123,16 @@ The code expires after 5 minutes and works once.
   `status.invocationId` are present so the app can stop exactly that run.
 - `running` counts conversations opened from this one that are running now (threads, not cats).
 
+`ConversationDetail` (`GET /v1/conversations/:id`) also carries:
+
+- `processView`: `"brief"` or `"detail"`, the remembered choice. A lead conversation that never
+  chose one is `"brief"` (the host's `global`/unset value does not follow the global setting here).
+- `draft`: `{"text", "revision"}`, the host's draft for this conversation (`revision` 0 and empty
+  text when there is none). The app shows it in the composer and keeps it in sync: typing is
+  saved to the host (debounced), and sending a message clears it. The app keeps no long-lived
+  draft of its own; it only holds an edit locally until the host has saved it (for example while
+  offline), then drops the local copy.
+
 `Message`:
 
 ```json
@@ -121,7 +145,9 @@ The code expires after 5 minutes and works once.
   "at": 1795959900000,
   "quote": null,
   "blocks": [],
-  "earlier": []
+  "earlier": [],
+  "bubbles": ["目标是单卡 18 ms 以内，现在 18.8 ms，还差一点。"],
+  "process": null
 }
 ```
 
@@ -139,11 +165,21 @@ The code expires after 5 minutes and works once.
   (segments the cat marked stay as they are; old replies and replies that did not finish
   successfully keep their full text in `text` with an empty `earlier`). `text` is the final
   part. The lead presentation folds `earlier`; the plain presentation shows `earlier` then `text`.
+- `bubbles` (cat replies only) is `text` split into paragraphs for the lead presentation: split at
+  blank lines, but a fenced code block, a list, a table or a quote stays one bubble with the text
+  around it kept apart. Joining `bubbles` with blank lines gives `text` back. Empty for other
+  authors.
+- `process` (cat replies only) is `null` when the reply had no earlier parts and no tool calls.
+  Otherwise `{"toolCalls": <n>, "durationMs": <n> | null, "brief": ["..."]}`:
+  `brief` has one line per earlier part, which is what the cat itself wrote between tool calls,
+  shortened to its first line; when the reply has tool calls but no earlier parts, `brief` is
+  one mechanical line counting the tools by kind (for example 「运行命令 ×5 · 读文件 ×3」).
+  The detail is fetched separately (`.../process`) so opening a conversation stays fast.
 - `blocks` carries cards the cat attached. Version 1 passes one kind through:
   `{"kind": "card", "title", "body" (Markdown), "tone"?, "fields"?: [{"label", "value"}],
   "links"?: [{"label", "conversationId"?, "messageId"?, "groupId"?}], "actions"?: [{"label"}]}`.
-  `actions` are shown but not pressable from the phone in version 1 (the app says where to
-  act). Any other block kind arrives as `{"kind": "unsupported", "title"}` and is shown as a
+  In the lead presentation `actions` are pressable and write 「<card title>：选「<label>」」
+  into the draft (see above); in the plain presentation they are shown but not pressable. Any other block kind arrives as `{"kind": "unsupported", "title"}` and is shown as a
   one-line placeholder.
 
 ## Home

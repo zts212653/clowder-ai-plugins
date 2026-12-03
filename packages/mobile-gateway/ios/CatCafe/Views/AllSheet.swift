@@ -99,6 +99,8 @@ struct AllSheet: View {
                     case .conversation(let conversation):
                         Button { pick(conversation) } label: { ConversationRowView(conversation: conversation) }
                             .buttonStyle(RowButtonStyle())
+                            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12))
+                            .contextMenu { homeToggle(conversation) }
                             .accessibilityIdentifier("talking-\(conversation.id)")
                     case .group(let group):
                         Button { onPick(.group(id: group.id, name: group.name)) } label: { GroupRowView(group: group) }
@@ -163,7 +165,8 @@ struct AllSheet: View {
         }
     }
 
-    /// Long-press in the full list: 「放进首页」 for a plain conversation, 「从首页拿掉」 for one on home.
+    /// Long-press in 最近在说 and the full list: 「放进首页」 for a plain conversation, 「从首页拿掉」
+    /// for one on home. (A talking row follows the `home` event that comes after.)
     @ViewBuilder private func homeToggle(_ conversation: Conversation) -> some View {
         let onHome = conversation.presentation == .lead
         Button(onHome ? "从首页拿掉" : "放进首页", systemImage: onHome ? "minus.circle" : "plus.circle") {
