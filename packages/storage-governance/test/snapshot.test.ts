@@ -375,29 +375,50 @@ test('pages the same scoped generation from the Host data directory after a rest
   assert.equal((await action('GET', 'overview')).scannedAt, retried.scannedAt);
   assert.equal((await action('POST', 'scan', unfiltered)).total, 7);
   assert.equal((await record('successful retry after restart')).length, 1);
+  publication = 'success';
+  let confirmed = await refresh();
+  assert.equal(confirmed.job.state, 'ready');
+  const readbacks = [];
   for (const entry of ['overview', 'page']) {
-    publication = 'success';
-    const warm = await refresh();
-    assert.equal(warm.job.state, 'ready');
     const old = await action('POST', 'scan', unfiltered);
+    const attemptsBefore = casAttempts;
     const added = join(source, 'warm-' + entry + '.log');
     await writeFile(added, 'new warm inventory file');
     publication = 'unknown-committed';
-    const error = await refresh();
-    assert.equal(error.job.error, 'snapshot-commit-failed');
-    assert.equal(error.scannedAt, warm.scannedAt);
-    assert.deepEqual(await action('POST', 'scan', unfiltered), old);
+    const outage = await refresh();
+    const offline = await action('POST', 'scan', unfiltered);
+    assert.equal(outage.job.error, 'snapshot-commit-failed');
+    assert.equal(outage.job.confirming, true);
     assert.equal((await record('warm ' + entry + ' during authority outage')).length, 2);
     readUnavailable = false;
     const observed = entry === 'overview' ? await action('GET', 'overview') : await action('POST', 'scan', unfiltered);
-    assert.notEqual(observed.scannedAt, warm.scannedAt);
+    assert.notEqual(observed.scannedAt, confirmed.scannedAt);
     const newPage = await action('POST', 'scan', unfiltered);
     assert.equal(newPage.total, old.total + 1);
     assert.ok(newPage.files.some((file: { path: string }) => file.path === added));
     assert.equal((await record('warm ' + entry + ' after authority recovery')).length, 1);
+    readbacks.push({ entry, offlineOverview: outage.scannedAt === confirmed.scannedAt, offlineRows: offline.total ?? null,
+      expectedRows: old.total, settledJob: (await action('GET', 'overview')).job.state });
+    confirmed = await action('GET', 'overview');
+    assert.deepEqual(confirmed.job, { state: 'ready', confirmed: true });
+    readUnavailable = true;
+    assert.equal((await action('GET', 'overview')).scannedAt, confirmed.scannedAt);
+    assert.deepEqual(await action('POST', 'scan', unfiltered), newPage);
+    readUnavailable = false;
+    assert.equal(casAttempts, attemptsBefore + 1, 'recovery only reads the published snapshot');
   }
-  publication = 'success';
-  assert.equal((await refresh()).job.state, 'ready');
+  publication = 'conflict';
+  const rejected = await refresh();
+  assert.equal(rejected.scannedAt, confirmed.scannedAt);
+  assert.equal(rejected.job.state, 'error');
+  assert.equal(rejected.job.error, 'snapshot-commit-failed');
+  assert.equal(rejected.job.confirming, undefined);
+  assert.equal((await action('POST', 'scan', unfiltered)).total, 9);
+  t.diagnostic(JSON.stringify({ readbacks }));
+  assert.deepEqual(readbacks, [
+    { entry: 'overview', offlineOverview: true, offlineRows: 7, expectedRows: 7, settledJob: 'ready' },
+    { entry: 'page', offlineOverview: true, offlineRows: 8, expectedRows: 8, settledJob: 'ready' },
+  ]);
   assert.deepEqual(await Promise.all(foreignFiles.map(({ name }) => readFile(join(index, name)))), foreignBytes);
   assert.equal((await readdir(index)).filter((name) => name.includes('-pending-')).length, 0);
   t.diagnostic(JSON.stringify({ checkpoints, foreignFiles }));

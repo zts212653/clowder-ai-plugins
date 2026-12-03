@@ -54,6 +54,7 @@
     detailsAvailable: false,
     sourceUnavailable: false,
     needsLegacyPoll: false,
+    confirmingSnapshot: false,
     registration: [],
     view: 'files',
     worktreePath: '',
@@ -319,6 +320,7 @@
     if (body.error === 'sources-unavailable') return 'Host 未能读取会话存储来源。请稍后重试。';
     if (body.error === 'scan-incomplete') return '部分来源读取失败，仍显示上次可用的扫描结果。';
     if (body.error === 'detail-index-unavailable') return '本次文件明细写入失败，仍显示上次可用的扫描结果。';
+    if (body.confirming) return '暂时无法确认本次刷新是否已保存，正在重新读取。';
     if (body.error === 'snapshot-commit-failed') {
       return state.summary ? '本次刷新未能保存，仍显示上次已提交的扫描结果。请重试。' : '扫描结果未能保存。请重试。';
     }
@@ -766,7 +768,8 @@
           ? 'unavailable'
           : 'error';
       render();
-      if (state.summary) {
+      if (body.confirming) setNotice('warn', state.error);
+      else if (state.summary) {
         setNotice('danger', state.error, state.sourceUnavailable ? null : {
           label: '重试', onClick: function () { void startScan(); },
         });
@@ -795,6 +798,9 @@
 
   async function applyScanPage(body) {
     var job = body.job || body;
+    var wasConfirming = state.confirmingSnapshot;
+    state.confirmingSnapshot = job.confirming === true;
+    if (state.confirmingSnapshot) schedulePoll(2000);
     if (body.registration) state.registration = body.registration;
     state.needsLegacyPoll = body.needsLegacyPoll === true;
     state.sourceUnavailable = job.error === 'host-capability-unavailable';
@@ -810,6 +816,7 @@
     }
     if (job.state === 'running' || job.state === 'error') applyBody(job);
     if (job.state === 'ready' && !replace && state.phase === 'running') applyBody(body);
+    if (job.confirmed && (replace || wasConfirming)) setNotice('ok', '扫描完成。');
     if (job.state === 'idle' && !replace && state.phase === 'running') {
       state.phase = 'ready';
       state.active = null;
@@ -838,6 +845,7 @@
     if (state.busy || state.phase === 'running') return;
     state.busy = true;
     state.notice = null;
+    state.confirmingSnapshot = false;
     state.phase = 'running';
     state.scanStartedAt = Date.now();
     state.active = syntheticProgress();
@@ -952,7 +960,7 @@
   }
 
   async function poll() {
-    if (state.phase !== 'running') return;
+    if (state.phase !== 'running' && !state.confirmingSnapshot) return;
     try {
       if (state.needsLegacyPoll) await request('GET', 'scan');
       await applyScanPage(await fetchState());

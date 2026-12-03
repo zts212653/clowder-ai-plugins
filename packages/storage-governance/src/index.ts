@@ -45,19 +45,19 @@ type RunningScan = {
   previousDurationMs?: number;
   progress: Omit<StorageProgress, 'phase'> & { phase: StorageProgress['phase'] | 'preparing' | 'publishing' | 'cancelling' };
 };
-type State =
-  | RunningScan
-  | { state: 'ready' }
-  | { state: 'error'; error: string };
+type FailedScan = { state: 'error'; error: string };
+type State = RunningScan | { state: 'ready'; confirmed?: true } | FailedScan;
+type Snapshot = Record<string, unknown> & { scannedAt: string };
 type Index = ReturnType<typeof indexStorage>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-function snapshotGeneration(value: unknown) {
-  const generation = isRecord(value) ? value.scannedAt : undefined;
+function snapshotSummary(value: unknown) {
+  if (!isRecord(value)) return;
+  const generation = value.scannedAt;
   if (typeof generation === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(generation)
-    && Number.isFinite(Date.parse(generation))) return generation;
+    && Number.isFinite(Date.parse(generation))) return { ...value, scannedAt: generation };
 }
 
 function json(status: number, payload: object) {
@@ -76,7 +76,8 @@ export default {
       start(host: Host) {
         const scans = new Map<string, State>();
         const scanSignals = new Map<string, AbortController>();
-        const published = new Map<string, { index: Index; awaiting?: string }>();
+        const published = new Map<string, { summary: Snapshot; index?: Index }>();
+        const awaiting = new Map<string, { generation: string; failure: FailedScan; index?: Index }>();
         const previousDurations = new Map<string, number>();
         const snapshotKey = (userId: string) =>
           'snapshot:v1:' + createHash('sha256').update(JSON.stringify([host.pluginInstanceId, userId])).digest('hex');
@@ -84,17 +85,35 @@ export default {
         const diskIndex = (key: string) => localIndex(host.dataPath, key.slice('snapshot:v1:'.length));
         // undefined is a confirmed missing snapshot. null means its state could not be read.
         const readSnapshot = (key: string) => Promise.resolve().then(() => host.storage?.get(key)).catch(() => null);
-        async function readPublished(userId: string, key: string) {
-          const cached = published.get(userId);
-          if (cached && !cached.awaiting) return { index: cached.index };
-          const awaiting = cached?.awaiting;
-          const saved = await readSnapshot(key);
-          const generation = snapshotGeneration(saved?.value);
-          if (generation && cached && published.get(userId) === cached && awaiting === cached.awaiting) {
-            if (cached.index.summary.scannedAt === generation) cached.awaiting = undefined;
-            else published.delete(userId);
+        function acceptSnapshot(userId: string, key: string, summary: Snapshot) {
+          const previous = published.get(userId);
+          const pending = awaiting.get(userId);
+          const matching = pending?.generation === summary.scannedAt ? pending : undefined;
+          const same = previous?.summary.scannedAt === summary.scannedAt;
+          if (!same && !matching?.index && !diskIndex(key)?.has(summary.scannedAt)) {
+            if (pending && !matching) awaiting.delete(userId);
+            return previous;
           }
-          return { index: published.get(userId)?.index, saved, generation };
+          const current = same ? previous : { summary, index: matching?.index };
+          published.set(userId, current);
+          awaiting.delete(userId);
+          // Only the failure for this publication can become a successful scan.
+          if (matching && scans.get(userId) === matching.failure) scans.set(userId, { state: 'ready', confirmed: true });
+          return current;
+        }
+        async function readPublished(userId: string, key: string) {
+          const previous = published.get(userId);
+          const pending = awaiting.get(userId);
+          if (previous && !pending) return { current: previous, summary: previous.summary };
+          const saved = await readSnapshot(key);
+          if (published.get(userId) !== previous || awaiting.get(userId) !== pending) {
+            const current = published.get(userId);
+            return { current, summary: current?.summary };
+          }
+          const summary = snapshotSummary(saved?.value);
+          if (saved === undefined) awaiting.delete(userId);
+          const current = summary ? acceptSnapshot(userId, key, summary) : previous;
+          return { current, summary: current?.summary ?? summary };
         }
         // Coalesce cold overview and detail requests for the same authoritative generation.
         const retained = new Map<string, { generation: string; task: Promise<void> }>();
@@ -123,7 +142,9 @@ export default {
             if (signal.aborted) return;
             readStages.delete(userId);
             scanSignals.delete(userId);
-            scans.set(userId, { state: 'error', error });
+            const failure = { state: 'error' as const, error };
+            scans.set(userId, failure);
+            return failure;
           };
           const key = snapshotKey(userId);
           const storage = host.storage;
@@ -139,7 +160,9 @@ export default {
 
             const disk = diskIndex(key);
             running.progress.phase = 'publishing';
-            const priorGeneration = saved === undefined ? null : snapshotGeneration(saved.value);
+            const prior = snapshotSummary(saved?.value);
+            if (prior) acceptSnapshot(userId, key, prior);
+            const priorGeneration = saved === undefined ? null : prior?.scannedAt;
             if (disk && storage) {
               if (priorGeneration === undefined) return fail('snapshot-commit-failed');
               const reconciled = await disk.settle(priorGeneration).then(() => true, () => false);
@@ -155,32 +178,35 @@ export default {
               .then(() => true, () => false) : false;
             if (signal.aborted) return;
             if (disk && !indexed && previous) return fail('detail-index-unavailable');
-            const generation = index.summary.scannedAt;
+            const summary = overviewOf(index);
+            const generation = summary.scannedAt;
             if (storage) {
               const committed = await Promise.resolve()
-                .then(() => storage.compareAndSet(key, saved?.revision ?? null, overviewOf(index)))
+                .then(() => storage.compareAndSet(key, saved?.revision ?? null, summary))
                 .catch(() => undefined);
               const savedAfterWrite = committed?.applied ? undefined : await readSnapshot(key);
+              const readback = snapshotSummary(savedAfterWrite?.value);
               const actual = committed?.applied ? generation
-                : savedAfterWrite === undefined ? null : snapshotGeneration(savedAfterWrite?.value);
+                : savedAfterWrite === undefined ? null : readback?.scannedAt;
               if (disk && indexed && actual !== undefined) {
                 await disk.settle(actual).catch(() => undefined);
                 if (actual && (actual === generation || disk.has(actual))) await retain(key, disk, actual);
               }
-              if (actual !== generation) {
-                const cached = published.get(userId);
-                if (cached) {
-                  if (actual && cached.index.summary.scannedAt !== actual) published.delete(userId);
-                  else cached.awaiting = actual === undefined ? generation : undefined;
+              if (actual !== generation || committed?.applied === false) {
+                if (readback) acceptSnapshot(userId, key, readback);
+                const failure = fail('snapshot-commit-failed');
+                if (failure && committed === undefined && actual === undefined) {
+                  awaiting.set(userId, { generation, failure, index: indexed ? undefined : index });
                 }
-                return fail('snapshot-commit-failed');
+                return;
               }
             }
             await saveDuration(userId, Math.max(1, Date.now() - running.startedAt)).catch(() => undefined);
             if (signal.aborted) return;
             readStages.delete(userId);
             scanSignals.delete(userId);
-            published.set(userId, { index });
+            awaiting.delete(userId);
+            published.set(userId, { index, summary });
             scans.set(userId, { state: 'ready' });
           }).catch(() => fail('scan-failed'));
         };
@@ -222,11 +248,12 @@ export default {
           const postQuery = isRecord(body.query) ? body.query : undefined;
           if (method === 'POST' && postQuery) {
             const key = snapshotKey(owner.userId);
-            const { index, generation } = await readPublished(owner.userId, key);
-            if (index) return pageOf(index, postQuery);
+            const { current } = await readPublished(owner.userId, key);
+            await owner.assertCurrent();
+            if (current?.index) return pageOf(current.index, postQuery);
+            const generation = current?.summary.scannedAt;
             const disk = diskIndex(key);
             if (disk && generation) {
-              await owner.assertCurrent();
               if (disk.has(generation)) {
                 const page = disk.page(generation, postQuery);
                 await retain(key, disk, generation);
@@ -323,19 +350,21 @@ export default {
 
           if (overviewOnly) {
             const key = snapshotKey(owner.userId);
-            const { index: current, saved, generation } = await readPublished(owner.userId, key);
-            const registration = current || saved ? undefined : await sources?.registration?.().catch(() => undefined);
+            const { current, summary } = await readPublished(owner.userId, key);
+            const registration = summary ? undefined : await sources?.registration?.().catch(() => undefined);
             await owner.assertCurrent();
-            const summary = current ? overviewOf(current) : saved?.value;
             const currentJob = scans.get(owner.userId);
-            const job = sources ? currentJob ?? { state: 'idle' }
-              : { state: 'error', error: 'host-capability-unavailable' };
+            const pending = awaiting.get(owner.userId);
+            const job = !sources ? { state: 'error', error: 'host-capability-unavailable' }
+              : pending && pending.failure === currentJob ? { ...currentJob, confirming: true }
+                : currentJob ?? { state: 'idle' };
             const needsLegacyPoll = readStages.get(owner.userId) === 'sources';
-            if (isRecord(summary) && typeof summary.scannedAt === 'string') {
-              const disk = !current && sources ? diskIndex(key) : undefined;
-              const onDisk = Boolean(disk && generation && disk.has(generation));
-              if (onDisk && disk && generation) await retain(key, disk, generation);
-              const detailsAvailable = Boolean(sources && (current || onDisk));
+            if (summary) {
+              const disk = current && !current.index && sources ? diskIndex(key) : undefined;
+              const generation = summary.scannedAt;
+              const onDisk = Boolean(disk?.has(generation));
+              if (disk && onDisk) await retain(key, disk, generation);
+              const detailsAvailable = Boolean(sources && (current?.index || onDisk));
               return json(200, { ...summary, state: 'ready', detailsAvailable, job, needsLegacyPoll });
             }
             return json(200, { state: job.state, job, needsLegacyPoll, registration });
@@ -392,6 +421,7 @@ export default {
             scanSignals.clear();
             scans.clear();
             published.clear();
+            awaiting.clear();
             readStages.clear();
             previousDurations.clear();
             polling.clear();
