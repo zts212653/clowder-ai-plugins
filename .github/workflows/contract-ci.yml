@@ -278,7 +278,7 @@ jobs:
       - name: Build quick phrases package
         id: build_quick_phrases
         if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
-        run: pnpm --filter @clowder-ai/quick-phrases build
+        run: pnpm --filter @clowder-ai/quick-phrases build && node -e "const {version} = require('./packages/quick-phrases/package.json'); require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'prerelease=' + version.includes('-') + '\n')"
 
       - name: Verify Storage Governance package
         id: build_storage
@@ -546,7 +546,7 @@ jobs:
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish quick phrases prerelease
-        if: ${{ !cancelled() && steps.build_quick_phrases.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build_quick_phrases.outcome == 'success' && steps.build_quick_phrases.outputs.prerelease == 'true' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/quick-phrases

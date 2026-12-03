@@ -9,7 +9,7 @@ const workflow = parse(await readFile(new URL('../.github/workflows/contract-ci.
 // Execute the checked-in conditions with GitHub's implicit success() rule.
 // This models scheduling only; the production composite action has its own
 // subprocess/registry tests, and the repaired workflow is also exercised on CI.
-function publicationSchedule({ failedPackage, failedBuild, prepared = true, cancelled = false } = {}) {
+function publicationSchedule({ failedPackage, failedBuild, prepared = true, cancelled = false, quickPhrasesPrerelease = true } = {}) {
   const outcomes = {};
   const attempted = [];
   let failed = false;
@@ -26,7 +26,10 @@ function publicationSchedule({ failedPackage, failedBuild, prepared = true, canc
     if (eligible && publication) attempted.push(directory);
     const fail = (publication && directory === failedPackage) || step.name === failedBuild || (!prepared && step.name === 'Install dependencies');
     const outcome = eligible ? (fail ? 'failure' : 'success') : 'skipped';
-    if (step.id) outcomes[step.id] = { outcome };
+    if (step.id) outcomes[step.id] = {
+      outcome,
+      ...(step.id === 'build_quick_phrases' && { outputs: { prerelease: String(quickPhrasesPrerelease) } }),
+    };
     if (outcome === 'failure' && !step['continue-on-error']) failed = true;
   }
   return { attempted, failed };
@@ -46,6 +49,13 @@ test('one plugin build failure only blocks publication of that plugin', () => {
   assert.ok(result.attempted.includes('packages/github-operations'));
   assert.ok(!result.attempted.includes('packages/genoffice-docx'));
   assert.equal(result.failed, true);
+});
+
+test('deferring stable Quick Phrases leaves independent prereleases publishable', () => {
+  const result = publicationSchedule({ quickPhrasesPrerelease: false });
+  assert.ok(!result.attempted.includes('packages/quick-phrases'));
+  assert.ok(result.attempted.includes('packages/companion'));
+  assert.equal(result.failed, false);
 });
 
 test('publication never proceeds after preparation failure or cancellation', () => {
