@@ -800,6 +800,7 @@
     var job = body.job || body;
     var wasConfirming = state.confirmingSnapshot;
     state.confirmingSnapshot = job.confirming === true;
+    if (wasConfirming && !state.confirmingSnapshot) state.notice = null;
     if (state.confirmingSnapshot) schedulePoll(2000);
     if (body.registration) state.registration = body.registration;
     state.needsLegacyPoll = body.needsLegacyPoll === true;
