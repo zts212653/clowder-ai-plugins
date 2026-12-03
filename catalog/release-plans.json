@@ -3,8 +3,8 @@
   "releases": [
     {
       "pluginId": "official.storage-governance",
-      "version": "0.1.0-alpha.19",
-      "integrity": "sha512-c4mEF0o5Zfv8/9UK58dh83x7WAmNUYuyXgFE5UmQb+/WksQBkukSyu/NAQCTZPJoITpyQqLnwUVXCSRSbYU8mQ==",
+      "version": "0.1.0-alpha.20",
+      "integrity": "sha512-+nU4kSwMI68bFeiXKx9ObCQXTmGo/ouTzdGWb45J94ieBsSREuzBkF0LKeM7ztiQMaroswK2cyLeb7AqXS2ZuA==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-07T08:00:00Z",
