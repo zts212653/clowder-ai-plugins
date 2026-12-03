@@ -604,6 +604,9 @@ public struct SendMessageRequest: Codable, Hashable, Sendable {
 public struct SendMessageResponse: Codable, Hashable, Sendable {
     public var clientId: String
     public var messageId: String?
+    /// When the send carried `draftRevision` and the gateway cleared that draft: the host draft's
+    /// revision now (empty text). Nil when it did not clear it or does not know.
+    public var draftRevision: Int?
 }
 
 public struct StopRequest: Codable, Hashable, Sendable {

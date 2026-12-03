@@ -5,36 +5,47 @@ public struct PendingDraft: Codable, Hashable, Sendable {
     public var text: String
     /// The host revision the edit was made over.
     public var revision: Int
+    /// The host's text at `revision` as this device knew it (nil from builds that did not keep it,
+    /// and for an old build's local draft): decides whether a later conflict may be saved over.
+    public var savedText: String?
 
-    public init(text: String, revision: Int) {
+    public init(text: String, revision: Int, savedText: String? = nil) {
         self.text = text
         self.revision = revision
+        self.savedText = savedText
     }
 }
 
 /// The composer's text kept in step with the host draft (PROTOCOL.md `ConversationDetail.draft`).
-/// The host holds the draft; the phone holds an edit only until the host has saved it. Pure
-/// state: the conversation store sends the saves and keeps `pendingBuffer` on disk.
+/// The host holds the draft; the phone holds an edit only until the host has saved it, and never
+/// writes over text another device put there without the owner choosing to. Pure state: the
+/// conversation store sends the saves and keeps `pendingBuffer` on disk.
 public struct DraftSync: Equatable, Sendable {
     /// What the composer shows.
     public private(set) var text = ""
     /// The host revision the phone last knew; saves send it as `expectedRevision`.
     public private(set) var revision = 0
-    /// The host's text at `revision`, as far as the phone knows.
+    /// The host's text at `revision` as this device knows it: what it last saved or read there.
     public private(set) var savedText = ""
     /// The text of the save on its way, if one is.
     public private(set) var inFlight: String?
+    /// Another device changed the host draft to this while the phone held its own edit. Saving
+    /// stops until the owner picks one (`useHost` / `useLocal`).
+    public private(set) var conflict: Draft?
     /// This edit already used its one save over a newer host revision.
     private var retried = false
 
     public init() {}
 
     public enum ConflictOutcome: Equatable, Sendable {
-        /// Nothing of the phone's own was left: it shows the host text now.
+        /// Nothing of the phone's own was left (or the host already had it): it shows the host text.
         case adopted
-        /// The phone keeps its text and saves once more over the host's revision.
+        /// The host text was empty or what this device last saved: save again over its revision.
         case retry
-        /// A second conflict in a row: the text stays pending until the next edit or fetch.
+        /// The host has other text: keep both and ask the owner (`conflict`).
+        case conflict
+        /// A second automatic retry in a row also met a newer revision: stay pending until the
+        /// next edit or fetch.
         case keptLocal
     }
 
@@ -43,13 +54,25 @@ public struct DraftSync: Equatable, Sendable {
 
     /// What to keep on disk: the pending edit, or nil once the host has it.
     public var pendingBuffer: PendingDraft? {
-        isPending ? PendingDraft(text: text, revision: revision) : nil
+        isPending ? PendingDraft(text: text, revision: revision, savedText: savedText) : nil
     }
 
-    /// The host draft as a conversation fetch (or its cache) reported it. Taken as it is unless
-    /// the composer holds an edit the host does not have; that edit is saved next instead.
+    /// The host draft as a live conversation read reported it. Taken as it is unless the composer
+    /// holds an edit the host does not have; that edit is saved next instead (and meets the
+    /// conflict rule if the host moved on).
     public mutating func hostLoaded(_ draft: Draft) {
         retried = false
+        if conflict != nil {
+            if draft.text == text {
+                // Both sides hold the same text now: nothing left to choose.
+                conflict = nil
+                savedText = draft.text
+                revision = draft.revision
+            } else {
+                conflict = draft
+            }
+            return
+        }
         guard !isPending, inFlight == nil else { return }
         text = draft.text
         savedText = draft.text
@@ -60,6 +83,7 @@ public struct DraftSync: Equatable, Sendable {
     public mutating func restore(_ buffer: PendingDraft) {
         text = buffer.text
         revision = buffer.revision
+        savedText = buffer.savedText ?? ""
         retried = false
     }
 
@@ -69,9 +93,10 @@ public struct DraftSync: Equatable, Sendable {
         retried = false
     }
 
-    /// The save to send now; nil when the host has the text or a save is already on its way.
+    /// The save to send now; nil when the host has the text, a save is already on its way, or a
+    /// conflict waits for the owner.
     public mutating func beginSave() -> SaveDraftRequest? {
-        guard inFlight == nil, isPending else { return nil }
+        guard inFlight == nil, conflict == nil, isPending else { return nil }
         inFlight = text
         return SaveDraftRequest(text: text, expectedRevision: revision)
     }
@@ -83,25 +108,46 @@ public struct DraftSync: Equatable, Sendable {
         retried = false
     }
 
-    /// `draft_changed`: another device changed the host draft since `revision`. When the
-    /// composer still shows what was last saved, the host text replaces it; otherwise the
-    /// phone is the device being typed on, keeps its text, and saves once more over the
-    /// host's revision.
+    /// `draft_changed`: the host draft moved on since `revision`. The phone saves over it on its
+    /// own only when that loses nothing: the host text is empty or is what this device last saved.
+    /// Any other text came from another device: both are kept and the owner picks.
     public mutating func conflicted(host: Draft) -> ConflictOutcome {
         inFlight = nil
-        if text == savedText {
+        if text == savedText || text == host.text {
             text = host.text
             savedText = host.text
             revision = host.revision
             retried = false
             return .adopted
         }
+        guard host.text.isEmpty || host.text == savedText else {
+            conflict = host
+            return .conflict
+        }
         revision = host.revision
         savedText = host.text
-        if !isPending { return .adopted }
         if retried { return .keptLocal }
         retried = true
         return .retry
+    }
+
+    /// 「用电脑上的」: the composer takes the host draft; the phone's edit is dropped.
+    public mutating func useHost() {
+        guard let host = conflict else { return }
+        conflict = nil
+        text = host.text
+        savedText = host.text
+        revision = host.revision
+        retried = false
+    }
+
+    /// 「用这里的」: the phone's text is saved over the host draft it saw.
+    public mutating func useLocal() {
+        guard let host = conflict else { return }
+        conflict = nil
+        savedText = host.text
+        revision = host.revision
+        retried = false
     }
 
     /// The save did not arrive (offline, an error): the edit stays pending.
@@ -114,7 +160,16 @@ public struct DraftSync: Equatable, Sendable {
     public mutating func sent() -> Int {
         text = ""
         savedText = ""
+        conflict = nil
         retried = false
         return revision
+    }
+
+    /// The send was accepted and the gateway cleared the host draft, leaving it empty at `revision`
+    /// (the 202's `draftRevision`). A newer revision this device already saw wins.
+    public mutating func sendAccepted(draftRevision newRevision: Int) {
+        guard newRevision > revision else { return }
+        revision = newRevision
+        savedText = ""
     }
 }

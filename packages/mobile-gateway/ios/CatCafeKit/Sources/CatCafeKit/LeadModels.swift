@@ -28,11 +28,12 @@ public struct ProcessSummary: Codable, Hashable, Sendable {
         brief = try c.decodeIfPresent([String].self, forKey: .brief) ?? []
     }
 
-    /// The card's header: 「6 次工具调用 · 1 分 35 秒」, without the duration when it is unknown.
+    /// The card's header: 「6 次工具调用 · 1 分 35 秒」, or 「过程记录」 for a reply that has earlier
+    /// parts but called no tools; without the duration when it is unknown.
     public var headline: String {
-        let calls = "\(toolCalls) 次工具调用"
-        guard let durationMs else { return calls }
-        return "\(calls) · \(Self.durationText(ms: durationMs))"
+        let what = toolCalls > 0 ? "\(toolCalls) 次工具调用" : "过程记录"
+        guard let durationMs else { return what }
+        return "\(what) · \(Self.durationText(ms: durationMs))"
     }
 
     /// 「42 秒」, 「1 分 40 秒」, 「2 分」, 「1 小时 5 分」.

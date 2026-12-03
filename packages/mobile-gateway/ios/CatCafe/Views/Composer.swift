@@ -77,3 +77,48 @@ struct ComposerBackdrop: View {
         .ignoresSafeArea(edges: .bottom)
     }
 }
+
+/// Above the composer when another device changed the host draft while this one held its own
+/// edit: nothing is saved over either until the owner picks one.
+struct DraftConflictBar: View {
+    var onUseHost: () -> Void
+    var onUseLocal: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle().fill(Palette.warning).frame(width: 7, height: 7)
+            Text("电脑上也改了草稿")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            Spacer(minLength: 4)
+            choice("用电脑上的", id: "useHostDraft", action: onUseHost)
+            choice("用这里的", id: "useLocalDraft", action: onUseLocal)
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
+        .padding(.vertical, 7)
+        // The warning tint over paper, so the history does not show through.
+        .background(Palette.warningSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.warningBorder))
+        .shadow(color: Palette.ink.opacity(0.06), radius: 8, y: 3)
+        .padding(.horizontal, 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("draftConflictBar")
+    }
+
+    private func choice(_ label: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(label, action: action)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(Palette.primaryActive)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Palette.hairlineStrong))
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityIdentifier(id)
+    }
+}

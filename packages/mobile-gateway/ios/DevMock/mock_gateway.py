@@ -30,7 +30,8 @@ Dev-only behaviour, to reach every state of the app from the simulator:
   with up to 5 made-up steps and counts the rest in `more`; PUT .../process-view
   and PUT .../draft are remembered per conversation (the draft with a revision,
   409 draft_changed on a stale expectedRevision); a send carrying the current
-  `draftRevision` clears the draft. The lead lines' history has a reply in three
+  `draftRevision` clears the draft and its 202 carries the cleared draft's new
+  `draftRevision` (null when it did not clear one). The lead lines' history has a reply in three
   bubbles with a process card and a card with two choices, then a run of two
   replies from the same cat.
 
@@ -765,15 +766,17 @@ class Handler(BaseHTTPRequestHandler):
         with STATE.lock:
             existing = next((m for m in STATE.messages.get(cid, []) if (m.get("clientId") or "").lower() == client_id), None)
         if existing:
-            return self.send_json(202, {"clientId": client_id, "messageId": existing["id"]})
+            return self.send_json(202, {"clientId": client_id, "messageId": existing["id"], "draftRevision": None})
         msg = message(cid, f"msg_demo_owner_{client_id[:8].lower()}", OWNER, text, now_ms(), client_id=client_id)
+        cleared = None
         with STATE.lock:
-            # Sent from the composer showing this draft: the draft is done.
+            # Sent from the composer showing this draft: the draft is done (a draft typed since stays).
             draft = STATE.draft(cid)
-            if body.get("draftRevision") == draft["revision"]:
+            if body.get("draftRevision") is not None and body.get("draftRevision") == draft["revision"]:
                 draft["text"] = ""
                 draft["revision"] += 1
-        self.send_json(202, {"clientId": client_id, "messageId": msg["id"]})
+                cleared = draft["revision"]
+        self.send_json(202, {"clientId": client_id, "messageId": msg["id"], "draftRevision": cleared})
 
         def later():
             time.sleep(0.5)

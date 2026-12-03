@@ -6,7 +6,8 @@ import XCTest
 /// a lead conversation as bubbles with process cards, runs of one cat's replies, and the
 /// 看原对话 switch; every state of a conversation; links, groups, the children sheet; offline;
 /// the corner list; the home composer; the process card's 简略 / 细节 remembered on the host,
-/// a choice writing the draft without sending, and the send carrying the draft revision;
+/// a choice writing the draft without sending, the send carrying the draft revision, and a
+/// draft another device changed meanwhile (kept, with the owner picking which one);
 /// long-press taking a conversation off home and putting it back from the full list; and home
 /// with no lead conversations.
 ///
@@ -294,17 +295,64 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertNotEqual(composerField.value as? String, sentence, "the composer is empty again")
         dismissKeyboard()
         shot("26-sent-with-draft-revision")
-        sleep(3)
+
+        // 27. The send's 202 carried the cleared draft's revision, so the next typing saves over it.
+        // Then another device (POST /dev/draft) changes the host draft while this one holds an edit:
+        // nothing is overwritten, the conflict bar asks; 「用电脑上的」 takes the host draft as it is.
+        let sentRevision = sends.first?.body?["draftRevision"] as? Int
+        let beforeTyping = mock.lastSeq()
+        composerField.tap()
+        composerField.typeText("手机上写的一句")
+        sleep(2) // the typing pause, then the save
+        let firstSave = mock.requests(since: beforeTyping).first { $0.method == "PUT" && $0.path == "/v1/conversations/\(leadId)/draft" }
+        XCTAssertEqual(firstSave?.body?["expectedRevision"] as? Int, sentRevision.map { $0 + 1 },
+                       "over the revision the send left (no draft_changed on the next keystroke)")
+        mock.call("POST", "dev/draft", body: ["conversationId": leadId, "text": "电脑上写的一句"])
+        composerField.typeText("，再补半句")
+        let conflictBar = element("draftConflictBar")
+        must(conflictBar, 5)
+        XCTAssertEqual(composerField.value as? String, "手机上写的一句，再补半句", "the phone's text stays in the composer")
+        shot("27-draft-conflict")
+        let beforeHost = mock.lastSeq()
+        app.buttons["useHostDraft"].tap()
+        XCTAssertTrue(waitForDisappearance(conflictBar, timeout: 3))
+        XCTAssertEqual(composerField.value as? String, "电脑上写的一句", "the host draft, as the desktop wrote it")
+        sleep(1)
+        XCTAssertFalse(mock.requests(since: beforeHost).contains { $0.method == "PUT" && $0.path.hasSuffix("/draft") },
+                       "the desktop's draft is not written over")
+
+        // 28. Again, and this time 「用这里的」: the phone's text is saved over the host revision it saw.
+        // (The composer kept focus, so typing goes on after the adopted text.)
+        composerField.typeText("，手机补一句")
+        sleep(2)
+        let desktopAgain = mock.call("POST", "dev/draft", body: ["conversationId": leadId, "text": "电脑上又改了"]) as? [String: Any]
+        composerField.typeText("！")
+        must(conflictBar, 5)
+        dismissKeyboard()
+        let local = try XCTUnwrap(composerField.value as? String)
+        XCTAssertTrue(local.contains("电脑上写的一句") && local.contains("手机补一句！"), local)
+        let beforeLocal = mock.lastSeq()
+        app.buttons["useLocalDraft"].tap()
+        XCTAssertTrue(waitForDisappearance(conflictBar, timeout: 3))
+        sleep(1)
+        let localSave = mock.requests(since: beforeLocal).last { $0.method == "PUT" && $0.path == "/v1/conversations/\(leadId)/draft" }
+        XCTAssertEqual(localSave?.body?["text"] as? String, local)
+        XCTAssertNotNil(desktopAgain?["revision"] as? Int)
+        XCTAssertEqual(localSave?.body?["expectedRevision"] as? Int, desktopAgain?["revision"] as? Int,
+                       "saved over the host revision it saw")
+        XCTAssertEqual(composerField.value as? String, local)
+        shot("28-draft-conflict-use-here")
+        sleep(2)
         back()
 
-        // 27–28. Long-press a lead conversation on home → 从首页拿掉: it leaves at once, and stays
+        // 29–30. Long-press a lead conversation on home → 从首页拿掉: it leaves at once, and stays
         // off after a pull to refresh and after the app starts again.
         let learning = app.buttons["line-\(learningId)"]
         must(learning, 10)
         learning.press(forDuration: 1.2)
         let takeOff = app.buttons["从首页拿掉"]
         must(takeOff, 5)
-        shot("27-home-long-press")
+        shot("29-home-long-press")
         takeOff.tap()
         XCTAssertTrue(waitForDisappearance(learning, timeout: 3), "taken off home at once")
         pullToRefresh()
@@ -314,7 +362,7 @@ final class FirstVersionFlowTests: XCTestCase {
         must(mainLine, 20)
         sleep(3)
         XCTAssertFalse(learning.exists, "still off home after the app starts again")
-        shot("28-off-home")
+        shot("30-off-home")
         // The process view chosen in step 22 is still 细节 after the app starts again (from the host).
         leadLine.tap()
         must(element("process-\(bubblesReply)"), 10)
@@ -322,7 +370,7 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["processDetail-\(toolsOnlyReply)"].isSelected, "still 细节 after the app starts again")
         back()
 
-        // 29. It is still in the full list; long-press it there → 放进首页.
+        // 31. It is still in the full list; long-press it there → 放进首页.
         app.buttons["allButton"].tap()
         must(app.buttons["allDone"], 10)
         let row = app.buttons["row-\(learningId)"]
@@ -331,18 +379,18 @@ final class FirstVersionFlowTests: XCTestCase {
         let putOn = app.buttons["放进首页"]
         must(putOn, 5)
         XCTAssertFalse(app.buttons["从首页拿掉"].exists, "a conversation off home only offers 放进首页")
-        shot("29-full-list-long-press")
+        shot("31-full-list-long-press")
         putOn.tap()
         must(app.staticTexts["放进首页了"], 5)
         app.buttons["allDone"].tap()
 
-        // 30. Back on home, and still there after a refresh.
+        // 32. Back on home, and still there after a refresh.
         must(learning, 10)
         pullToRefresh()
         XCTAssertTrue(learning.exists, "still on home after a refresh")
-        shot("30-back-on-home")
+        shot("32-back-on-home")
 
-        // 31. Home with no lead conversations (the mock takes every one off on 清空指挥).
+        // 33. Home with no lead conversations (the mock takes every one off on 清空指挥).
         mainLine.tap()
         must(element("composerField"), 10)
         send("清空指挥")
@@ -350,7 +398,7 @@ final class FirstVersionFlowTests: XCTestCase {
         back()
         must(element("emptyLines"), 10)
         sleep(1)
-        shot("31-home-no-lines")
+        shot("33-home-no-lines")
         XCTAssertFalse(app.buttons["homeComposeButton"].exists, "no composeTarget, no composer")
     }
 

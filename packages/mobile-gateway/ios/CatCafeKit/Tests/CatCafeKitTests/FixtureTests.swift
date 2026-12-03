@@ -188,6 +188,9 @@ final class FixtureTests: XCTestCase {
         let process = try decoder.decode(ProcessSummary.self, from: Data(#"{"toolCalls":3,"durationMs":null}"#.utf8))
         XCTAssertEqual(process.brief, [])
         XCTAssertEqual(process.headline, "3 次工具调用", "no duration when it is unknown")
+        XCTAssertEqual(ProcessSummary(toolCalls: 0, durationMs: 12_000, brief: ["先想一想"]).headline, "过程记录 · 12 秒",
+                       "earlier parts without tool calls")
+        XCTAssertEqual(ProcessSummary(toolCalls: 0, brief: ["先想一想"]).headline, "过程记录")
         let steps = try decoder.decode(ProcessDetail.self, from: Data(#"{"messageId":"m","steps":[{"tool":"画图","summary":"","status":"queued"}]}"#.utf8))
         XCTAssertEqual(steps.more, 0)
         XCTAssertEqual(steps.steps[0].status, .unknown("queued"))

@@ -106,10 +106,12 @@ final class GatewayClientTests: XCTestCase {
     }
 
     func testSendCarriesTheDraftRevisionOnlyWhenGiven() async throws {
-        StubProtocol.answer(status: 202, body: #"{"clientId":"c1","messageId":"msg_demo_9"}"#)
-        StubProtocol.answer(status: 202, body: #"{"clientId":"c2","messageId":"msg_demo_10"}"#)
-        _ = try await client().send("thread_demo_main", clientId: "c1", text: "从对话里发", draftRevision: 8)
-        _ = try await client().send("thread_demo_main", clientId: "c2", text: "从首页发")
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c1","messageId":"msg_demo_9","draftRevision":9}"#)
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c2","messageId":"msg_demo_10","draftRevision":null}"#)
+        let fromComposer = try await client().send("thread_demo_main", clientId: "c1", text: "从对话里发", draftRevision: 8)
+        let fromHome = try await client().send("thread_demo_main", clientId: "c2", text: "从首页发")
+        XCTAssertEqual(fromComposer.draftRevision, 9, "the cleared draft's revision comes back")
+        XCTAssertNil(fromHome.draftRevision)
 
         let bodies = try StubProtocol.recorded.map { try JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }
         XCTAssertEqual(StubProtocol.recorded.map(\.path), ["/v1/conversations/thread_demo_main/messages", "/v1/conversations/thread_demo_main/messages"])

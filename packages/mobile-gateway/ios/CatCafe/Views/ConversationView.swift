@@ -45,6 +45,11 @@ private struct ConversationScreen: View {
         .background(Palette.surface1.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
+                if store.draftSync.conflict != nil {
+                    DraftConflictBar(onUseHost: store.useHostDraft, onUseLocal: store.useLocalDraft)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 if store.replacedDraft != nil {
                     UndoDraftChip { store.undoReplacedDraft() }
                         .padding(.top, 8)
@@ -61,6 +66,7 @@ private struct ConversationScreen: View {
                 }
             }
             .animation(.easeOut(duration: 0.2), value: store.replacedDraft)
+            .animation(.easeOut(duration: 0.2), value: store.draftSync.conflict)
             .background(ComposerBackdrop())
         }
         .task(id: store.replacedDraft) {

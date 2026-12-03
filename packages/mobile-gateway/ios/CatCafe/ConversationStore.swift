@@ -127,8 +127,10 @@ final class ConversationStore {
         }
         if let data = app.disk.read(key: "conversation-\(id)"),
            let cached = try? JSONDecoder().decode(ConversationDetail.self, from: data) {
-            apply(detail: cached, replacing: true)
+            apply(detail: cached, replacing: true, live: false)
         }
+        // The composer starts from the pending buffer only (else empty until the live read returns):
+        // the cached host draft may be one that was sent since.
         if let buffer = app.disk.read(PendingDraft.self, key: Self.pendingDraftKey(id)) {
             draftSync.restore(buffer)
             writtenPendingDraft = buffer
@@ -190,7 +192,7 @@ final class ConversationStore {
         reappearSnapshot = nil
         do {
             let (detail, raw) = try await client.conversation(id)
-            apply(detail: detail, replacing: false, snapshot: snapshot)
+            apply(detail: detail, replacing: false, live: true, snapshot: snapshot)
             app?.disk.write(raw, key: "conversation-\(id)")
             loadState = .loaded
             // Reaching the host again (appearing, reconnecting): save an edit it does not have yet.
@@ -201,12 +203,15 @@ final class ConversationStore {
         }
     }
 
-    private func apply(detail: ConversationDetail, replacing: Bool, snapshot: Timeline.Anchor? = nil) {
+    /// `live`: read from the gateway just now (the cache's host draft is never shown).
+    private func apply(detail: ConversationDetail, replacing: Bool, live: Bool, snapshot: Timeline.Anchor? = nil) {
         conversation = detail.conversation
         children = detail.children
         if processViewWrites == 0 { processView = detail.processView }
-        draftSync.hostLoaded(detail.draft)
-        persistPendingDraft()
+        if live {
+            draftSync.hostLoaded(detail.draft)
+            persistPendingDraft()
+        }
         let olderThanPage = messages.first.map { first in detail.messages.first.map { first.at < $0.at } ?? false } ?? false
         if replacing || messages.isEmpty {
             messages = Timeline.sorted(detail.messages)
@@ -282,7 +287,13 @@ final class ConversationStore {
             return
         }
         do {
-            _ = try await client.send(id, clientId: clientId, text: message.text, draftRevision: message.draftRevision)
+            let response = try await client.send(id, clientId: clientId, text: message.text, draftRevision: message.draftRevision)
+            // The gateway cleared the draft this was written in: the next save starts from that revision.
+            // (Nil: the host draft is unknown here; the next appear's conversation read brings it.)
+            if message.draftRevision != nil, let cleared = response.draftRevision {
+                draftSync.sendAccepted(draftRevision: cleared)
+                persistPendingDraft()
+            }
             // Still waiting for the `message` event; if the stream is down, look it up after a while.
             if pending.contains(where: { $0.clientId == clientId }) { setPending(clientId, .accepted) }
             try? await Task.sleep(for: .seconds(12))
@@ -343,6 +354,20 @@ final class ConversationStore {
         startDraftSave()
     }
 
+    /// 「用电脑上的」: the composer takes the host draft another device wrote; this edit is dropped.
+    func useHostDraft() {
+        draftSync.useHost()
+        persistPendingDraft()
+    }
+
+    /// 「用这里的」: this composer's text is saved over the host draft another device wrote.
+    func useLocalDraft() {
+        draftSync.useLocal()
+        persistPendingDraft()
+        draftSaveTask?.cancel()
+        startDraftSave()
+    }
+
     /// 「撤销」 after a choice replaced what the composer held.
     func undoReplacedDraft() {
         guard let previous = replacedDraft else { return }
@@ -365,14 +390,12 @@ final class ConversationStore {
             switch try await client.saveDraft(id, text: request.text, expectedRevision: request.expectedRevision) {
             case .saved(let saved):
                 draftSync.saved(saved)
-                cacheHostDraft(saved)
                 again = draftSync.isPending // typed on while it was saving
             case .draftChanged(let host):
-                // Another device changed the host draft. The phone keeps its own text (it is the
-                // device being typed on) and saves once more; with nothing of its own it shows the host's.
-                let outcome = draftSync.conflicted(host: host)
-                if outcome == .adopted { cacheHostDraft(host) }
-                again = outcome == .retry
+                // The host draft moved on. Saved over again only when that loses nothing (it is empty
+                // or what this phone last saved); other text came from another device, and the
+                // conflict bar asks the owner which one to keep.
+                again = draftSync.conflicted(host: host) == .retry
             }
         } catch {
             // Offline or refused: the edit stays in the pending buffer until the next appear or reconnect.
@@ -391,11 +414,7 @@ final class ConversationStore {
         if let buffer { disk.write(buffer, key: Self.pendingDraftKey(id)) } else { disk.remove(key: Self.pendingDraftKey(id)) }
     }
 
-    /// Keeps the cached conversation's host state current, so a cold start offline shows what the host has.
-    private func cacheHostDraft(_ draft: Draft) {
-        patchCache { $0.draft = draft }
-    }
-
+    /// Keeps the cached conversation's process view current, so a cold start offline shows the host's choice.
     private func patchCache(_ change: (inout ConversationDetail) -> Void) {
         guard let disk = app?.disk, let data = disk.read(key: "conversation-\(id)"),
               var cached = try? JSONDecoder().decode(ConversationDetail.self, from: data) else { return }
