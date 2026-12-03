@@ -211,6 +211,7 @@ test('memory.describe carries no business parameters and reports exactly the v1 
       ...Object.keys(entityOutputSchemas),
     ],
     storageFormat: 1,
+    matterDescriptionRoles: true,
   });
 });
 
