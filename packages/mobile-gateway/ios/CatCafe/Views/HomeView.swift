@@ -42,6 +42,7 @@ struct HomeView: View {
             }
         }
         .refreshable { await app.refreshHome() }
+        .toast(Bindable(app).toast)
         .toolbar(.hidden, for: .navigationBar)
         .navigationTitle("Cat Café")
         .animation(.easeOut(duration: 0.2), value: app.connection)
@@ -127,6 +128,7 @@ struct HomeView: View {
         }
     }
 
+    /// Tap opens the conversation; long-press takes it off home (it leaves the list at once).
     private func lineButton(_ line: Conversation, collide: Set<String>) -> some View {
         Button { app.open(line) } label: {
             ConversationRowView(conversation: line, showModel: line.cat.map { collide.contains($0.name) } ?? false)
@@ -135,6 +137,12 @@ struct HomeView: View {
                 .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.hairline))
         }
         .buttonStyle(RowButtonStyle())
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 14))
+        .contextMenu {
+            Button("从首页拿掉", systemImage: "minus.circle") {
+                Task { await app.setOnHome(line.id, false) }
+            }
+        }
         .accessibilityIdentifier("line-\(line.id)")
     }
 
@@ -152,7 +160,7 @@ struct HomeView: View {
             Image(systemName: "text.bubble")
                 .font(.system(size: 30))
                 .foregroundStyle(Palette.muted)
-            Text("还没有带「指挥」或「学习」的对话。在电脑上给一件大事的对话起名带上其中一个，这里就会列出来。")
+            Text("首页还空着。点右上角的列表，长按一个对话选「放进首页」，它就会列在这里。")
                 .font(.system(size: 15))
                 .lineSpacing(4)
                 .foregroundStyle(Palette.body)

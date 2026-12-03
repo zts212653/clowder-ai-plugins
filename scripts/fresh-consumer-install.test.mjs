@@ -436,6 +436,7 @@ test('packed public packages install and import in a fresh npm consumer', async 
     const sourceLock = JSON.parse(await readFile(join(repoRoot, 'packages/genoffice-docx/source-lock.json'), 'utf8'));
     const docxFixture = join(repoRoot, 'packages/genoffice-docx/.tmp/source', sourceLock.rootDirectory, 'fixtures/generated/simple.docx');
     run(process.execPath, ['--input-type=module', '--eval', `
+      const { default: assert } = await import('node:assert/strict');
       const { createRequire } = await import('node:module');
       const { readFile } = await import('node:fs/promises');
       const { dirname, join } = await import('node:path');
@@ -452,7 +453,7 @@ test('packed public packages install and import in a fresh npm consumer', async 
       const integrity = 'sha256-' + createHash('sha256').update(bytes).digest('base64');
       if (integrity !== manifest.contributions[0].surface.integrity) process.exit(1);
       const viewer = manifest.contributions.find(item => item.type === 'content-preview-provider');
-      if (viewer?.formats.map(item => item.extension).join(',') !== 'pdf,pptx') process.exit(1);
+      assert.deepEqual(viewer?.formats.map(item => item.extension), ['docx', 'pdf', 'pptx', 'xlsx']);
       const preview = await readFile(join(root, viewer.surface.entrypoint));
       if ('sha256-' + createHash('sha256').update(preview).digest('base64') !== viewer.surface.integrity) process.exit(1);
       const semantic = manifest.contributions[0].semanticMaterializer;

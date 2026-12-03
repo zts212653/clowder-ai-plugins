@@ -40,7 +40,7 @@ export async function callBridge(
       ) {
         error = Object.assign(
           new Error(
-            'CHROME_VERSION_MISMATCH: 请通过 Tripo 插件修复本机组件，再在 Chrome 加载返回的新扩展目录并重新授权。',
+            'CHROME_VERSION_MISMATCH: 先调用 tripo_prepare_chrome 准备配套组件。操作 Chrome 前先问「可以开始了吗」。已加载固定目录时，点同一张扩展卡片的刷新；迁移旧目录时保留原卡片、加载返回的固定目录一次。不要移除扩展，已保存的授权和提交记录会保留；刷新后仍未授权时再授权一次。',
           ),
           {
             code: 'CHROME_VERSION_MISMATCH',

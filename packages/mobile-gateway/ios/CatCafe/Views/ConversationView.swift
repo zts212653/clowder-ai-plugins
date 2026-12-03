@@ -2,7 +2,8 @@ import CatCafeKit
 import SwiftUI
 
 /// One conversation. Its presentation comes from `conversation.presentation`: a lead
-/// conversation folds each reply's earlier parts, and "看原线程" shows it plainly instead.
+/// conversation reads as bubbles with each reply's process folded into a card, and
+/// "看原对话" shows it plainly instead.
 struct ConversationView: View {
     @Environment(AppModel.self) private var app
     let conversationId: String
@@ -19,7 +20,7 @@ private struct ConversationScreen: View {
     let focusMessageId: String?
 
     @State private var showChildren = false
-    /// "看原线程": a lead conversation shown in the plain presentation on this screen.
+    /// "看原对话": a lead conversation shown in the plain presentation on this screen.
     @State private var showOriginal = false
     @State private var afterSheet: Route?
     @State private var atBottom = true
@@ -43,17 +44,37 @@ private struct ConversationScreen: View {
         }
         .background(Palette.surface1.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ComposerBar(
-                text: $store.draft,
-                placeholder: composerPlaceholder,
-                offline: app.connection.isOffline,
-                focused: $composerFocused
-            ) {
-                let text = store.draft
-                store.draft = ""
-                store.send(text)
+            VStack(spacing: 0) {
+                if store.draftSync.conflict != nil {
+                    DraftConflictBar(onUseHost: store.useHostDraft, onUseLocal: store.useLocalDraft)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if store.replacedDraft != nil {
+                    UndoDraftChip { store.undoReplacedDraft() }
+                        .padding(.top, 8)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                // The host's draft: typing is saved there, so the desktop composer shows it too.
+                ComposerBar(
+                    text: Binding(get: { store.draft }, set: { store.editDraft($0) }),
+                    placeholder: composerPlaceholder,
+                    offline: app.connection.isOffline,
+                    focused: $composerFocused
+                ) {
+                    store.sendComposer()
+                }
             }
+            .animation(.easeOut(duration: 0.2), value: store.replacedDraft)
+            .animation(.easeOut(duration: 0.2), value: store.draftSync.conflict)
             .background(ComposerBackdrop())
+        }
+        .task(id: store.replacedDraft) {
+            // The 撤销 offer stays for a moment only.
+            guard store.replacedDraft != nil else { return }
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            store.replacedDraft = nil
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbarRole(.editor)
@@ -156,7 +177,7 @@ private struct ConversationScreen: View {
 
     // MARK: Strips
 
-    /// Which conversation this is, and on a lead conversation the "看原线程" switch.
+    /// Which conversation this is, and on a lead conversation the "看原对话" switch.
     @ViewBuilder private var titleStrip: some View {
         if let title = store.conversation?.title, !title.isEmpty {
             HStack(spacing: 10) {
@@ -174,7 +195,7 @@ private struct ConversationScreen: View {
         }
     }
 
-    /// Switches this screen between the lead presentation and the original thread.
+    /// Switches this screen between the lead presentation and the original conversation.
     private var originalToggle: some View {
         Button {
             withAnimation(.easeOut(duration: 0.2)) { showOriginal.toggle() }
@@ -183,7 +204,7 @@ private struct ConversationScreen: View {
                 if showOriginal {
                     Image(systemName: "checkmark").font(.system(size: 10.5, weight: .bold))
                 }
-                Text("看原线程")
+                Text("看原对话")
             }
             .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(showOriginal ? Palette.primaryActive : Palette.body)
@@ -195,7 +216,7 @@ private struct ConversationScreen: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(showOriginal ? .isSelected : [])
-        .accessibilityHint(showOriginal ? "回到只看结论" : "每条回复的全部过程")
+        .accessibilityHint(showOriginal ? "回到气泡和过程卡" : "每条回复的全部过程")
         .accessibilityIdentifier("originalToggle")
     }
 
@@ -296,7 +317,18 @@ private struct ConversationScreen: View {
                     }
                     atBottom = true
                     // Content shown from the cache is refreshed in the background.
+                    let hadMessages = !store.messages.isEmpty
                     await store.loadIfNeeded()
+                    if !hadMessages {
+                        // The first page arrived after the list appeared (a running conversation
+                        // shows its thinking row before any message): land on the newest message.
+                        for delay in [0, 80, 250] {
+                            try? await Task.sleep(for: .milliseconds(delay))
+                            guard !Task.isCancelled else { return }
+                            proxy.scrollTo("bottom", anchor: .bottom)
+                        }
+                        atBottom = true
+                    }
                 }
                 try? await Task.sleep(for: .milliseconds(700))
                 guard !Task.isCancelled else { return }
@@ -376,12 +408,12 @@ private struct ConversationScreen: View {
         case .message(let message):
             messageView(message, previous: previous)
         case .pending(let pending):
-            OwnerBubble(text: pending.text, quote: nil, meta: pendingMeta(pending)) {
+            OwnerBubble(text: pending.text, quote: nil, meta: pendingMeta(pending), fill: ownerFill) {
                 store.retry(pending.clientId)
             }
         case .stream(let stream):
             StreamingText(text: stream.text, author: streamAuthor(stream, previous: previous),
-                          live: store.conversation?.status.kind.isActive ?? false)
+                          live: store.conversation?.status.kind.isActive ?? false, lead: presentation == .lead)
         case .thinking(let text):
             ThinkingRow(text: text)
         }
@@ -391,21 +423,33 @@ private struct ConversationScreen: View {
         let highlighted = highlightId == message.id
         switch message.author.kind {
         case .user:
-            OwnerBubble(text: message.text, quote: message.quote, meta: ownerMeta(message), highlighted: highlighted)
+            OwnerBubble(text: message.text, quote: message.quote, meta: ownerMeta(message), highlighted: highlighted, fill: ownerFill)
         case .cat:
-            if let cat = Self.catRef(message.author), let lead = store.leadCatId, cat.id != lead {
-                OtherCatFold(message: message, cat: cat, presentation: presentation, highlighted: highlighted, onLink: app.open)
+            if presentation == .lead, let cat = Self.catRef(message.author) {
+                // Every cat's replies as bubbles, its name plate at the start of each run.
+                LeadReplyView(message: message, cat: cat, startsRun: !Self.sameCat(previous, as: cat.id), store: store,
+                              highlighted: highlighted, onLink: app.open) { card, action in
+                    store.choose(action, on: card)
+                    composerFocused = true
+                }
+            } else if let cat = Self.catRef(message.author), let lead = store.leadCatId, cat.id != lead {
+                OtherCatFold(message: message, cat: cat, highlighted: highlighted, onLink: app.open)
             } else {
-                CatMessageView(message: message, presentation: presentation, highlighted: highlighted, onLink: app.open)
+                CatMessageView(message: message, highlighted: highlighted, onLink: app.open)
             }
         case .other, .unknown:
             SystemNotice(text: message.text)
         }
     }
 
+    /// The owner's bubble: cocoa in the lead presentation.
+    private var ownerFill: Color { presentation == .lead ? Palette.cocoa : Palette.surface3 }
+
+    /// Who to name above a reply arriving word by word: in the lead presentation the cat
+    /// starting a run, in the plain one a cat other than the lead cat.
     private func streamAuthor(_ stream: LiveStream, previous: ConversationRow?) -> CatRef? {
         guard let catId = stream.catId else { return nil }
-        if catId == store.leadCatId || Self.sameCat(previous, as: catId) { return nil }
+        if Self.sameCat(previous, as: catId) || (presentation == .plain && catId == store.leadCatId) { return nil }
         let known = store.messages.last(where: { $0.author.catId == catId }).flatMap { Self.catRef($0.author) }
         return known ?? CatRef(id: catId, name: store.conversation?.cat?.id == catId ? store.conversation?.cat?.name ?? catId : catId,
                                avatarUrl: "/v1/avatars/\(catId)")

@@ -31,6 +31,10 @@ runs:
           exit 1
         fi
 
+        # Only this package's exact runtime dependencies are prerequisites.
+        # A different current Contract/SDK version failing does not gate an
+        # already-published pin or an independent self-contained plugin.
+        node scripts/publication-dependencies.mjs "$PACKAGE_DIRECTORY"
         node scripts/pack-publish-artifact.mjs "$PACKAGE_DIRECTORY" "$RUNNER_TEMP" > "$PACK_JSON_PATH"
         node --input-type=module <<'NODE'
         import { appendFileSync, readFileSync } from 'node:fs';

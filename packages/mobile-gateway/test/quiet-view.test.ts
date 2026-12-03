@@ -13,11 +13,12 @@ import {
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = 1_795_960_000_000;
 
-function thread(id: string, parentId: string | null = null, catHints: string[] = [], title: string | null = null): QuietThread {
-  return { id, title, parentId, lastActiveAt: NOW - DAY, catHints };
+function thread(id: string, parentId: string | null = null, catHints: string[] = [], onHome = false): QuietThread {
+  return { id, onHome, parentId, lastActiveAt: NOW - DAY, catHints };
 }
 
-const lead = (id: string, title = `「指挥」${id}`, parentId: string | null = null) => thread(id, parentId, [], title);
+/** A lead conversation: it carries the home label (the store decides; here the flag is given). */
+const lead = (id: string, parentId: string | null = null) => thread(id, parentId, [], true);
 
 function input(overrides: Partial<QuietViewInput> & { spoke?: Record<string, number | null>; counts?: Record<string, Record<string, number>> }): QuietViewInput {
   const ownerActivity = new Map(
@@ -169,27 +170,6 @@ test('groups with fewer than two known members are ignored', () => {
   assert.deepEqual(ids(view), ['only']);
 });
 
-test('lead conversations are titles carrying a lead tag, with the host boundary', async () => {
-  const { isLeadTitle, leadShortName, LEAD_TITLE_TAGS } = await import('../src/model/lead-title.ts');
-  assert.deepEqual(LEAD_TITLE_TAGS, ['指挥', '学习']);
-  assert.equal(isLeadTitle('「学习」示例'), true);
-  assert.equal(isLeadTitle('这条不是「学习」线'), false);
-  assert.equal(isLeadTitle('「总」「学习」示例'), true);
-  assert.equal(isLeadTitle('「攻坚」示例'), false);
-  assert.equal(isLeadTitle('「总」「指挥」「记忆」家里的大事'), true);
-  assert.equal(isLeadTitle('「指挥」示例'), true);
-  assert.equal(isLeadTitle('xx 「指挥」 yy'), true);
-  assert.equal(isLeadTitle('前端性能 整理思考 「指挥」'), true);
-  assert.equal(isLeadTitle('这条不是「指挥」线'), false);
-  assert.equal(isLeadTitle(null), false);
-  assert.equal(isLeadTitle(undefined), false);
-  assert.equal(isLeadTitle(''), false);
-  assert.equal(leadShortName('「总」「指挥」家里的大事'), '总');
-  assert.equal(leadShortName('「指挥」「学习」示例'), '学习');
-  assert.equal(leadShortName('「指挥」示例推理优化'), '「指挥」示例推理');
-  assert.equal(leadShortName('前端性能 整理思考 「指挥」'), '前端性能 整理思');
-});
-
 test('every lead conversation is on home: active ones in lines, the rest in olderLines', () => {
   const threads = [
     lead('warm'),
@@ -197,7 +177,7 @@ test('every lead conversation is on home: active ones in lines, the rest in olde
     lead('cold-busy'),
     thread('cold-busy-child', 'cold-busy'),
     lead('never'),
-    thread('plain', null, [], '这条不是「指挥」线'),
+    thread('plain'),
   ];
   const view = buildQuietView(
     input({ threads, spoke: { warm: NOW - 6 * DAY, cold: NOW - 8 * DAY, 'cold-busy': NOW - 9 * DAY, plain: NOW }, running: [run('cold-busy-child')] }),

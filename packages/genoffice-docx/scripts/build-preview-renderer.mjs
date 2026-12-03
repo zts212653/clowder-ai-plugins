@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { parseDocument } from 'yaml';
 
 import { assertPackEntries, injectPreviewPolicy, sha256Sri } from '../dist/artifact-policy.js';
+import { assertExtractedSource } from '../dist/source-policy.js';
 
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const lock = JSON.parse(await readFile(join(packageRoot, 'source-lock.json'), 'utf8'));
@@ -48,6 +49,20 @@ if (!(await readFile(sourcePackage, 'utf8').catch(() => null))) {
   );
 }
 
+await assertExtractedSource(sourceRoot, lock);
+const { devDependencies } = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
+const previewDependencies = {
+  jszip: devDependencies.jszip,
+  'fast-xml-parser': devDependencies['fast-xml-parser'],
+  ...JSON.parse(await readFile(join(packageRoot, 'src', 'preview-xml-test-pins.json'), 'utf8')),
+};
+for (const [name, expected] of Object.entries(previewDependencies)) {
+  const { version } = JSON.parse(await readFile(join(sourceRoot, 'node_modules', name, 'package.json'), 'utf8'));
+  if (version !== expected) {
+    throw new Error(`Frozen ${name} ${version} does not match the preview test pin ${expected}`);
+  }
+}
+
 await rm(appRoot, { recursive: true, force: true });
 await cp(join(packageRoot, 'preview'), join(appRoot, 'preview'), { recursive: true });
 // Mirror the package layout so `../src/preview-protocol` resolves inside the build tree.
@@ -61,6 +76,7 @@ run(process.execPath, [
   '--noEmit', '--strict', '--skipLibCheck', '--target', 'ES2022', '--module', 'ESNext',
   '--moduleResolution', 'Bundler', '--jsx', 'react-jsx', '--lib', 'ES2022,DOM,DOM.Iterable',
   join(appRoot, 'preview', 'main.ts'), join(appRoot, 'preview', 'vite.config.ts'),
+  join(sourceRoot, 'apps', 'docs', 'src', 'renderer', 'env.d.ts'),
   join(sourceRoot, 'packages', 'pptx-render', 'src', 'bidi-js.d.ts'),
 ], appRoot);
 const viteBin = join(sourceRoot, 'node_modules', 'vite', 'bin', 'vite.js');

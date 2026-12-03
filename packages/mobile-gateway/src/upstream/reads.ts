@@ -1,5 +1,6 @@
-/** The upstream REST reads the gateway uses (shapes checked against cat-cafe revision 04099914). */
+/** The upstream REST reads the gateway uses (shapes checked against cat-cafe revision 04099914; toolEvents and bubbleCli at 7b7d2eb5ce). */
 
+import type { OwnerLabel } from '../model/home-label.js';
 import type { UpstreamMessage } from '../model/messages.js';
 import type { UpstreamDecisionItem } from '../model/needs-you.js';
 import type { UpstreamCat, UpstreamExecution, UpstreamGroup, UpstreamThread } from '../state/store.js';
@@ -31,6 +32,12 @@ export async function readThread(upstream: UpstreamClient, threadId: string): Pr
     if (error instanceof UpstreamError && error.status === 404) return null;
     throw error;
   }
+}
+
+/** The owner's thread labels: a bare array `[{id, name, color, sortOrder, createdBy, createdAt}]` (about 2 KB). */
+export async function readLabels(upstream: UpstreamClient): Promise<OwnerLabel[]> {
+  const labels = await upstream.json<unknown>('GET', '/api/labels');
+  return Array.isArray(labels) ? labels.filter((l): l is OwnerLabel => typeof (l as OwnerLabel | null)?.id === 'string') : [];
 }
 
 /** The owner's hand-made groups (`{id: 'attention_…', name?, threadIds}`); no socket event announces changes. */
@@ -79,4 +86,30 @@ export async function readSince(
     if (!res.hasMore || !res.historyPageCursor || !res.messages.length || oldest < since) return;
     before = res.historyPageCursor;
   }
+}
+
+const FIND_NEAR = 5;
+const FIND_PAGE = 50;
+const FIND_MAX_PAGES = 10;
+
+/**
+ * One message of a thread with its tool events. The host has no single-message read at 7b7d2eb5ce, so
+ * this reads the few messages up to its timeline time when that is known (plain-timestamp `before` is
+ * exclusive, hence +1), then pages back from the newest.
+ */
+export async function findMessage(upstream: UpstreamClient, threadId: string, messageId: string, near: number | null): Promise<UpstreamMessage | null> {
+  if (near !== null) {
+    const page = await readMessages(upstream, threadId, FIND_NEAR, String(near + 1));
+    const hit = page.messages.find((m) => m.id === messageId);
+    if (hit) return hit;
+  }
+  let before: string | undefined;
+  for (let page = 0; page < FIND_MAX_PAGES; page++) {
+    const res = await readMessages(upstream, threadId, FIND_PAGE, before);
+    const hit = res.messages.find((m) => m.id === messageId);
+    if (hit) return hit;
+    if (!res.hasMore || !res.historyPageCursor) return null;
+    before = res.historyPageCursor;
+  }
+  return null;
 }
