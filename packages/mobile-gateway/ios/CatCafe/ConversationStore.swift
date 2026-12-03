@@ -288,8 +288,9 @@ final class ConversationStore {
         }
         do {
             let response = try await client.send(id, clientId: clientId, text: message.text, draftRevision: message.draftRevision)
-            // The gateway cleared the draft this was written in: the next save starts from that revision.
-            // (Nil: the host draft is unknown here; the next appear's conversation read brings it.)
+            // Where the host draft is now: the next save starts from it, after reading its text (a draft
+            // another device changed since is left alone and reported the same way). Nil: the host
+            // draft is unknown here; the next appear's conversation read brings it.
             if message.draftRevision != nil, let cleared = response.draftRevision {
                 draftSync.sendAccepted(draftRevision: cleared)
                 persistPendingDraft()
@@ -384,7 +385,13 @@ final class ConversationStore {
     }
 
     private func saveDraft() async {
-        guard let client, let request = draftSync.beginSave() else { return }
+        guard let client else { return }
+        guard let request = draftSync.beginSave() else {
+            // The host revision is known but not its text (after a send): read the conversation
+            // first; that read saves the edit or raises the conflict bar.
+            if draftSync.needsHostRead, draftSync.isPending { await refresh() }
+            return
+        }
         var again = false
         do {
             switch try await client.saveDraft(id, text: request.text, expectedRevision: request.expectedRevision) {

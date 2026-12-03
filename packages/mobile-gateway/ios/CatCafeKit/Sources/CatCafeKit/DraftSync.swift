@@ -5,8 +5,8 @@ public struct PendingDraft: Codable, Hashable, Sendable {
     public var text: String
     /// The host revision the edit was made over.
     public var revision: Int
-    /// The host's text at `revision` as this device knew it (nil from builds that did not keep it,
-    /// and for an old build's local draft): decides whether a later conflict may be saved over.
+    /// The host's text at `revision` as this device knew it; nil when it did not know it (an old
+    /// build's local draft, or right after a send): the host draft is read before anything is saved.
     public var savedText: String?
 
     public init(text: String, revision: Int, savedText: String? = nil) {
@@ -32,6 +32,10 @@ public struct DraftSync: Equatable, Sendable {
     /// Another device changed the host draft to this while the phone held its own edit. Saving
     /// stops until the owner picks one (`useHost` / `useLocal`).
     public private(set) var conflict: Draft?
+    /// The phone knows the host revision but not its text (after a send, whose 202 reports where
+    /// the draft is but not whether another device's words are in it; or an old build's draft).
+    /// Nothing is saved until a read of the host draft (`hostLoaded`) settles it.
+    public private(set) var needsHostRead = false
     /// This edit already used its one save over a newer host revision.
     private var retried = false
 
@@ -54,12 +58,12 @@ public struct DraftSync: Equatable, Sendable {
 
     /// What to keep on disk: the pending edit, or nil once the host has it.
     public var pendingBuffer: PendingDraft? {
-        isPending ? PendingDraft(text: text, revision: revision, savedText: savedText) : nil
+        isPending ? PendingDraft(text: text, revision: revision, savedText: needsHostRead ? nil : savedText) : nil
     }
 
     /// The host draft as a live conversation read reported it. Taken as it is unless the composer
-    /// holds an edit the host does not have; that edit is saved next instead (and meets the
-    /// conflict rule if the host moved on).
+    /// holds an edit the host does not have. Then the same rule as `conflicted` holds: the edit is
+    /// saved over the host revision only when that loses nothing, otherwise the owner picks.
     public mutating func hostLoaded(_ draft: Draft) {
         retried = false
         if conflict != nil {
@@ -73,10 +77,23 @@ public struct DraftSync: Equatable, Sendable {
             }
             return
         }
-        guard !isPending, inFlight == nil else { return }
-        text = draft.text
-        savedText = draft.text
-        revision = draft.revision
+        guard inFlight == nil else { return } // the save on its way settles it
+        let knewHostText = !needsHostRead
+        needsHostRead = false
+        if !isPending || draft.text == text {
+            text = draft.text
+            savedText = draft.text
+            revision = draft.revision
+            return
+        }
+        // The host has not moved since what this device knew: the edit is saved over it as planned.
+        if knewHostText, draft.revision == revision { return }
+        if draft.text.isEmpty || (knewHostText && draft.text == savedText) {
+            savedText = draft.text
+            revision = draft.revision
+            return
+        }
+        conflict = draft
     }
 
     /// An edit left from an earlier launch (or an old build's local draft, at revision 0).
@@ -84,6 +101,7 @@ public struct DraftSync: Equatable, Sendable {
         text = buffer.text
         revision = buffer.revision
         savedText = buffer.savedText ?? ""
+        needsHostRead = buffer.savedText == nil
         retried = false
     }
 
@@ -93,16 +111,17 @@ public struct DraftSync: Equatable, Sendable {
         retried = false
     }
 
-    /// The save to send now; nil when the host has the text, a save is already on its way, or a
-    /// conflict waits for the owner.
+    /// The save to send now; nil when the host has the text, a save is already on its way, a
+    /// conflict waits for the owner, or the host draft must be read first (`needsHostRead`).
     public mutating func beginSave() -> SaveDraftRequest? {
-        guard inFlight == nil, conflict == nil, isPending else { return nil }
+        guard inFlight == nil, conflict == nil, !needsHostRead, isPending else { return nil }
         inFlight = text
         return SaveDraftRequest(text: text, expectedRevision: revision)
     }
 
     public mutating func saved(_ draft: Draft) {
         inFlight = nil
+        needsHostRead = false
         revision = draft.revision
         savedText = draft.text
         retried = false
@@ -113,6 +132,7 @@ public struct DraftSync: Equatable, Sendable {
     /// Any other text came from another device: both are kept and the owner picks.
     public mutating func conflicted(host: Draft) -> ConflictOutcome {
         inFlight = nil
+        needsHostRead = false
         if text == savedText || text == host.text {
             text = host.text
             savedText = host.text
@@ -165,11 +185,13 @@ public struct DraftSync: Equatable, Sendable {
         return revision
     }
 
-    /// The send was accepted and the gateway cleared the host draft, leaving it empty at `revision`
-    /// (the 202's `draftRevision`). A newer revision this device already saw wins.
+    /// The send was accepted; its 202 says the host draft is at `newRevision` now. Usually the
+    /// gateway took the sent text out, but a draft another device changed since is left as it is
+    /// and reported the same way, so the next save first reads the host draft (`needsHostRead`).
+    /// A newer revision this device already saw wins.
     public mutating func sendAccepted(draftRevision newRevision: Int) {
         guard newRevision > revision else { return }
         revision = newRevision
-        savedText = ""
+        needsHostRead = true
     }
 }

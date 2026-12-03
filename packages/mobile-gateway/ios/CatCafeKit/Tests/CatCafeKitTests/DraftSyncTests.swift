@@ -43,12 +43,19 @@ final class DraftSyncTests: XCTestCase {
         XCTAssertEqual(sync.beginSave(), SaveDraftRequest(text: "一二", expectedRevision: 1))
     }
 
-    func testAFetchDoesNotOverwriteAnEditTheHostHasNot() {
+    func testAFetchKeepsAnEditTheHostHasNotAndAppliesTheSameRule() {
         var sync = loaded("旧的", 1)
         sync.edit("手机上新打的")
-        sync.hostLoaded(Draft(text: "电脑上打的", revision: 2))
+        sync.hostLoaded(Draft(text: "旧的", revision: 1))
+        XCTAssertEqual(sync.beginSave(), SaveDraftRequest(text: "手机上新打的", expectedRevision: 1), "the host has not moved")
+        sync.saveFailed()
+        sync.hostLoaded(Draft(text: "", revision: 2))
+        XCTAssertEqual(sync.beginSave(), SaveDraftRequest(text: "手机上新打的", expectedRevision: 2), "an emptied host draft loses nothing")
+        sync.saveFailed()
+        sync.hostLoaded(Draft(text: "电脑上打的", revision: 3))
         XCTAssertEqual(sync.text, "手机上新打的", "the pending edit stays")
-        XCTAssertEqual(sync.beginSave()?.expectedRevision, 1, "over the revision it was made on: the host answers draft_changed")
+        XCTAssertEqual(sync.conflict, Draft(text: "电脑上打的", revision: 3), "another device's text: the owner picks")
+        XCTAssertNil(sync.beginSave())
 
         var clean = loaded("旧的", 1)
         clean.hostLoaded(Draft(text: "电脑上打的", revision: 2))
@@ -166,15 +173,16 @@ final class DraftSyncTests: XCTestCase {
     func testAnOldBuildsLocalDraftNeverOverwritesAHostDraft() {
         var legacy = DraftSync()
         legacy.restore(PendingDraft(text: "旧版本存的草稿", revision: 0))
+        XCTAssertTrue(legacy.needsHostRead, "the host text it was made over is unknown")
+        XCTAssertNil(legacy.beginSave(), "nothing is saved before the host draft is read")
         legacy.hostLoaded(Draft(text: "电脑上的草稿", revision: 4))
-        XCTAssertEqual(legacy.text, "旧版本存的草稿", "moved to the host, not dropped")
-        XCTAssertEqual(legacy.beginSave()?.expectedRevision, 0)
-        XCTAssertEqual(legacy.conflicted(host: Draft(text: "电脑上的草稿", revision: 4)), .conflict)
+        XCTAssertEqual(legacy.text, "旧版本存的草稿", "kept, not dropped")
+        XCTAssertEqual(legacy.conflict, Draft(text: "电脑上的草稿", revision: 4))
 
         var emptyHost = DraftSync()
         emptyHost.restore(PendingDraft(text: "旧版本存的草稿", revision: 0))
-        _ = emptyHost.beginSave()
-        XCTAssertEqual(emptyHost.conflicted(host: Draft(text: "", revision: 4)), .retry)
+        emptyHost.hostLoaded(Draft(text: "", revision: 4))
+        XCTAssertEqual(emptyHost.beginSave(), SaveDraftRequest(text: "旧版本存的草稿", expectedRevision: 4), "moved to the host")
     }
 
     // MARK: Sending
@@ -187,9 +195,30 @@ final class DraftSyncTests: XCTestCase {
         XCTAssertEqual(sync.sent(), 5, "the send carries the revision the composer showed")
         XCTAssertEqual(sync.text, "")
         XCTAssertNil(sync.pendingBuffer)
-        sync.sendAccepted(draftRevision: 6) // the gateway cleared the draft at 5, leaving it empty at 6
+        sync.sendAccepted(draftRevision: 6) // the 202: the host draft is at 6 now
+        XCTAssertEqual(sync.revision, 6)
         sync.edit("下一句")
-        XCTAssertEqual(sync.beginSave(), SaveDraftRequest(text: "下一句", expectedRevision: 6), "no 409 on the next keystroke")
+        XCTAssertNil(sync.beginSave(), "its text is read first: another device's words may be in it")
+        XCTAssertEqual(sync.pendingBuffer, PendingDraft(text: "下一句", revision: 6, savedText: nil), "a restart reads it too")
+        sync.hostLoaded(Draft(text: "", revision: 6))
+        XCTAssertEqual(sync.beginSave(), SaveDraftRequest(text: "下一句", expectedRevision: 6), "emptied: saved over 6, no 409")
+
+        var desktop = loaded("", 4)
+        desktop.edit("发出去的话")
+        _ = desktop.sent()
+        desktop.sendAccepted(draftRevision: 5) // the desktop typed after 4; the gateway left its words
+        desktop.edit("下一句")
+        desktop.hostLoaded(Draft(text: "电脑上打的", revision: 5))
+        XCTAssertEqual(desktop.conflict, Draft(text: "电脑上打的", revision: 5), "not written over")
+        XCTAssertEqual(desktop.text, "下一句")
+
+        var idle = loaded("", 4)
+        idle.edit("发出去的话")
+        _ = idle.sent()
+        idle.sendAccepted(draftRevision: 5)
+        idle.hostLoaded(Draft(text: "电脑上打的", revision: 5))
+        XCTAssertEqual(idle.text, "电脑上打的", "with nothing typed since, the composer shows the host draft")
+        XCTAssertNil(idle.conflict)
 
         var later = loaded("", 4)
         later.edit("新的")

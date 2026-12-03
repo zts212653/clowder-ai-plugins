@@ -304,9 +304,12 @@ final class FirstVersionFlowTests: XCTestCase {
         composerField.tap()
         composerField.typeText("手机上写的一句")
         sleep(2) // the typing pause, then the save
-        let firstSave = mock.requests(since: beforeTyping).first { $0.method == "PUT" && $0.path == "/v1/conversations/\(leadId)/draft" }
+        let afterTyping = mock.requests(since: beforeTyping)
+        let firstSave = afterTyping.first { $0.method == "PUT" && $0.path == "/v1/conversations/\(leadId)/draft" }
         XCTAssertEqual(firstSave?.body?["expectedRevision"] as? Int, sentRevision.map { $0 + 1 },
                        "over the revision the send left (no draft_changed on the next keystroke)")
+        let readFirst = afterTyping.first { $0.method == "GET" && $0.path == "/v1/conversations/\(leadId)" }
+        XCTAssertLessThan(readFirst?.seq ?? .max, firstSave?.seq ?? 0, "the host draft's text is read before saving over it")
         mock.call("POST", "dev/draft", body: ["conversationId": leadId, "text": "电脑上写的一句"])
         composerField.typeText("，再补半句")
         let conflictBar = element("draftConflictBar")
