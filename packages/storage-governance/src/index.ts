@@ -76,12 +76,26 @@ export default {
       start(host: Host) {
         const scans = new Map<string, State>();
         const scanSignals = new Map<string, AbortController>();
-        const published = new Map<string, Index>();
+        const published = new Map<string, { index: Index; awaiting?: string }>();
         const previousDurations = new Map<string, number>();
         const snapshotKey = (userId: string) =>
           'snapshot:v1:' + createHash('sha256').update(JSON.stringify([host.pluginInstanceId, userId])).digest('hex');
         const durationKey = (userId: string) => 'last-scan-duration:' + snapshotKey(userId);
         const diskIndex = (key: string) => localIndex(host.dataPath, key.slice('snapshot:v1:'.length));
+        // undefined is a confirmed missing snapshot. null means its state could not be read.
+        const readSnapshot = (key: string) => Promise.resolve().then(() => host.storage?.get(key)).catch(() => null);
+        async function readPublished(userId: string, key: string) {
+          const cached = published.get(userId);
+          if (cached && !cached.awaiting) return { index: cached.index };
+          const awaiting = cached?.awaiting;
+          const saved = await readSnapshot(key);
+          const generation = snapshotGeneration(saved?.value);
+          if (generation && cached && published.get(userId) === cached && awaiting === cached.awaiting) {
+            if (cached.index.summary.scannedAt === generation) cached.awaiting = undefined;
+            else published.delete(userId);
+          }
+          return { index: published.get(userId)?.index, saved, generation };
+        }
         // Coalesce cold overview and detail requests for the same authoritative generation.
         const retained = new Map<string, { generation: string; task: Promise<void> }>();
         function retain(key: string, disk: NonNullable<ReturnType<typeof localIndex>>, generation: string) {
@@ -113,13 +127,11 @@ export default {
           };
           const key = snapshotKey(userId);
           const storage = host.storage;
-          // undefined is a confirmed missing snapshot. null means its state could not be read.
-          const readSnapshot = () => Promise.resolve().then(() => storage?.get(key)).catch(() => null);
           void scanStorage(input, signal, (progress) => {
             running.progress = progress;
           }).then(indexStorage).then(async (index) => {
             if (signal.aborted) return;
-            const saved = await readSnapshot();
+            const saved = await readSnapshot(key);
             if (signal.aborted) return;
             const previous = published.has(userId) || isRecord(saved?.value);
             if (previous && index.summary.coverageFailures > 0) return fail('scan-incomplete');
@@ -148,20 +160,27 @@ export default {
               const committed = await Promise.resolve()
                 .then(() => storage.compareAndSet(key, saved?.revision ?? null, overviewOf(index)))
                 .catch(() => undefined);
-              const savedAfterWrite = committed?.applied ? undefined : await readSnapshot();
+              const savedAfterWrite = committed?.applied ? undefined : await readSnapshot(key);
               const actual = committed?.applied ? generation
                 : savedAfterWrite === undefined ? null : snapshotGeneration(savedAfterWrite?.value);
               if (disk && indexed && actual !== undefined) {
                 await disk.settle(actual).catch(() => undefined);
                 if (actual && (actual === generation || disk.has(actual))) await retain(key, disk, actual);
               }
-              if (actual !== generation) return fail('snapshot-commit-failed');
+              if (actual !== generation) {
+                const cached = published.get(userId);
+                if (cached) {
+                  if (actual && cached.index.summary.scannedAt !== actual) published.delete(userId);
+                  else cached.awaiting = actual === undefined ? generation : undefined;
+                }
+                return fail('snapshot-commit-failed');
+              }
             }
             await saveDuration(userId, Math.max(1, Date.now() - running.startedAt)).catch(() => undefined);
             if (signal.aborted) return;
             readStages.delete(userId);
             scanSignals.delete(userId);
-            published.set(userId, index);
+            published.set(userId, { index });
             scans.set(userId, { state: 'ready' });
           }).catch(() => fail('scan-failed'));
         };
@@ -195,7 +214,6 @@ export default {
           if (owner.operation !== (method === 'GET' ? 'read' : 'write')) return json(403, { error: 'owner-required' });
           await owner.assertCurrent();
           let state = scans.get(owner.userId);
-          const index = published.get(owner.userId);
           const statusOnly = method === 'GET' && isRecord(query) && query.view === 'status';
           const overviewOnly = method === 'GET' && (path === 'overview' || (isRecord(query) && query.view === 'overview'));
           if (!sources && !overviewOnly)
@@ -203,11 +221,10 @@ export default {
           const body = isRecord(input.request.body) ? input.request.body : {};
           const postQuery = isRecord(body.query) ? body.query : undefined;
           if (method === 'POST' && postQuery) {
-            if (index) return pageOf(index, postQuery);
             const key = snapshotKey(owner.userId);
+            const { index, generation } = await readPublished(owner.userId, key);
+            if (index) return pageOf(index, postQuery);
             const disk = diskIndex(key);
-            const saved = disk ? await host.storage?.get(key).catch(() => undefined) : undefined;
-            const generation = snapshotGeneration(saved?.value);
             if (disk && generation) {
               await owner.assertCurrent();
               if (disk.has(generation)) {
@@ -305,9 +322,8 @@ export default {
           }
 
           if (overviewOnly) {
-            const current = published.get(owner.userId);
             const key = snapshotKey(owner.userId);
-            const saved = current ? undefined : await host.storage?.get(key).catch(() => undefined);
+            const { index: current, saved, generation } = await readPublished(owner.userId, key);
             const registration = current || saved ? undefined : await sources?.registration?.().catch(() => undefined);
             await owner.assertCurrent();
             const summary = current ? overviewOf(current) : saved?.value;
@@ -317,7 +333,6 @@ export default {
             const needsLegacyPoll = readStages.get(owner.userId) === 'sources';
             if (isRecord(summary) && typeof summary.scannedAt === 'string') {
               const disk = !current && sources ? diskIndex(key) : undefined;
-              const generation = snapshotGeneration(summary);
               const onDisk = Boolean(disk && generation && disk.has(generation));
               if (onDisk && disk && generation) await retain(key, disk, generation);
               const detailsAvailable = Boolean(sources && (current || onDisk));
@@ -334,7 +349,7 @@ export default {
             return json(200, { activity });
           }
 
-          const current = published.get(owner.userId);
+          const current = published.get(owner.userId)?.index;
           return current ? pageOf(current, isRecord(query) ? query : {}) : json(200, state ?? { state: 'idle' });
         }
         async function panel(_input: unknown, _native?: unknown, owner?: OwnerContext) {

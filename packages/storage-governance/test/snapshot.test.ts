@@ -375,6 +375,29 @@ test('pages the same scoped generation from the Host data directory after a rest
   assert.equal((await action('GET', 'overview')).scannedAt, retried.scannedAt);
   assert.equal((await action('POST', 'scan', unfiltered)).total, 7);
   assert.equal((await record('successful retry after restart')).length, 1);
+  for (const entry of ['overview', 'page']) {
+    publication = 'success';
+    const warm = await refresh();
+    assert.equal(warm.job.state, 'ready');
+    const old = await action('POST', 'scan', unfiltered);
+    const added = join(source, 'warm-' + entry + '.log');
+    await writeFile(added, 'new warm inventory file');
+    publication = 'unknown-committed';
+    const error = await refresh();
+    assert.equal(error.job.error, 'snapshot-commit-failed');
+    assert.equal(error.scannedAt, warm.scannedAt);
+    assert.deepEqual(await action('POST', 'scan', unfiltered), old);
+    assert.equal((await record('warm ' + entry + ' during authority outage')).length, 2);
+    readUnavailable = false;
+    const observed = entry === 'overview' ? await action('GET', 'overview') : await action('POST', 'scan', unfiltered);
+    assert.notEqual(observed.scannedAt, warm.scannedAt);
+    const newPage = await action('POST', 'scan', unfiltered);
+    assert.equal(newPage.total, old.total + 1);
+    assert.ok(newPage.files.some((file: { path: string }) => file.path === added));
+    assert.equal((await record('warm ' + entry + ' after authority recovery')).length, 1);
+  }
+  publication = 'success';
+  assert.equal((await refresh()).job.state, 'ready');
   assert.deepEqual(await Promise.all(foreignFiles.map(({ name }) => readFile(join(index, name)))), foreignBytes);
   assert.equal((await readdir(index)).filter((name) => name.includes('-pending-')).length, 0);
   t.diagnostic(JSON.stringify({ checkpoints, foreignFiles }));
