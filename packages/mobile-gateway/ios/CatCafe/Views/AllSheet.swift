@@ -43,6 +43,7 @@ struct AllSheet: View {
                 await app.refreshHome()
                 await fetch(reset: true)
             }
+            .toast(Bindable(app).toast)
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
@@ -148,6 +149,8 @@ struct AllSheet: View {
                     ForEach(everything) { conversation in
                         Button { pick(conversation) } label: { ConversationRowView(conversation: conversation) }
                             .buttonStyle(RowButtonStyle())
+                            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12))
+                            .contextMenu { homeToggle(conversation) }
                             .accessibilityIdentifier("row-\(conversation.id)")
                     }
                     if nextCursor != nil {
@@ -156,6 +159,20 @@ struct AllSheet: View {
                             .onAppear { Task { await fetch(reset: false) } }
                     }
                 }
+            }
+        }
+    }
+
+    /// Long-press in the full list: 「放进首页」 for a plain conversation, 「从首页拿掉」 for one on home.
+    @ViewBuilder private func homeToggle(_ conversation: Conversation) -> some View {
+        let onHome = conversation.presentation == .lead
+        Button(onHome ? "从首页拿掉" : "放进首页", systemImage: onHome ? "minus.circle" : "plus.circle") {
+            Task {
+                guard await app.setOnHome(conversation.id, !onHome) else { return }
+                if let index = everything.firstIndex(where: { $0.id == conversation.id }) {
+                    everything[index].presentation = onHome ? .plain : .lead
+                }
+                app.toast = onHome ? "从首页拿掉了" : "放进首页了"
             }
         }
     }

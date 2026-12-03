@@ -1,6 +1,7 @@
 import CatCafeKit
 import Foundation
 import Observation
+import SwiftUI
 import UIKit
 
 enum Route: Hashable {
@@ -40,6 +41,8 @@ final class AppModel {
     private(set) var homeError: String?
     private(set) var connection: ConnectionState = .connecting
     var path: [Route] = []
+    /// A short notice on home and the corner list (放进首页 / 从首页拿掉).
+    var toast: String?
 
     @ObservationIgnored let disk = DiskStore()
     @ObservationIgnored let avatars = AvatarCache()
@@ -51,6 +54,8 @@ final class AppModel {
     @ObservationIgnored private var openScreens: [String] = []
     @ObservationIgnored private var focusedConversationId: String?
     @ObservationIgnored private var waker: Waker?
+    /// Bumped whenever a home from the gateway lands, so a failed 从首页拿掉 does not undo newer truth.
+    @ObservationIgnored private var homeGeneration = 0
 
     init() {
         if let saved = pairingStore.load() {
@@ -158,8 +163,60 @@ final class AppModel {
 
     private func setHome(_ fresh: HomeResponse, raw: Data) {
         home = fresh
+        homeGeneration += 1
         serverSkewMs = fresh.serverTime - Date().epochMs
         disk.write(raw, key: "home.json")
+    }
+
+    // MARK: On home or off (the home label)
+
+    /// 「放进首页」 / 「从首页拿掉」. Taking a conversation off leaves home at once and comes back
+    /// if the gateway refuses; putting one on refetches home as soon as the gateway agrees.
+    /// Either way the next `GET /v1/home` or `home` event is the truth. Returns whether the gateway agreed.
+    @discardableResult
+    func setOnHome(_ id: String, _ onHome: Bool) async -> Bool {
+        guard let client else { return false }
+        let generation = homeGeneration
+        let taken = onHome ? nil : withAnimation(.easeOut(duration: 0.2)) { takeLineOff(id) }
+        do {
+            try await client.setHome(id, onHome: onHome)
+        } catch {
+            handle(error)
+            if let taken, homeGeneration == generation {
+                withAnimation(.easeOut(duration: 0.2)) { putLineBack(taken) }
+            }
+            toast = (onHome ? "没放进首页：" : "没从首页拿掉：") + Self.describe(error)
+            return false
+        }
+        stores[id]?.conversation?.presentation = onHome ? .lead : .plain
+        if onHome { await refreshHome() }
+        return true
+    }
+
+    private struct TakenLine {
+        var conversation: Conversation
+        var older: Bool
+        var index: Int
+    }
+
+    private func takeLineOff(_ id: String) -> TakenLine? {
+        if let index = home?.lines.firstIndex(where: { $0.id == id }), let line = home?.lines.remove(at: index) {
+            return TakenLine(conversation: line, older: false, index: index)
+        }
+        if let index = home?.olderLines.firstIndex(where: { $0.id == id }), let line = home?.olderLines.remove(at: index) {
+            return TakenLine(conversation: line, older: true, index: index)
+        }
+        return nil
+    }
+
+    private func putLineBack(_ taken: TakenLine) {
+        guard var current = home, !(current.lines + current.olderLines).contains(where: { $0.id == taken.conversation.id }) else { return }
+        if taken.older {
+            current.olderLines.insert(taken.conversation, at: min(taken.index, current.olderLines.count))
+        } else {
+            current.lines.insert(taken.conversation, at: min(taken.index, current.lines.count))
+        }
+        home = current
     }
 
     // MARK: Conversations

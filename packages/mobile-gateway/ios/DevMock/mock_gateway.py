@@ -21,7 +21,10 @@ Dev-only behaviour, to reach every state of the app from the simulator:
 - A message containing 慢 makes the streamed reply slow (about 20 seconds).
 - Stop answers 200 for the current run; a message containing 新一轮 starts a new
   run behind the app's back, so the next stop gets 409 execution_replaced.
-- A message containing 清空指挥 empties home.lines/olderLines (the empty state).
+- A message containing 清空指挥 takes every conversation off home (the empty state).
+- PUT /v1/conversations/:id/home {"onHome": bool} flips the conversation's
+  presentation, moves it into or out of home.lines/olderLines (it stays in the
+  full list) and pushes a home event, like the gateway's home label.
 """
 
 import argparse
@@ -282,6 +285,46 @@ class State:
                 target["status"] = status
         self.emit("status", {"conversationId": cid, "status": status})
 
+    def home_body(self):
+        with self.lock:
+            body = copy.deepcopy(self.home)
+        body["serverTime"] = now_ms()
+        return body
+
+    def set_presentation(self, cid, presentation):
+        """The conversation everywhere it shows: the full list, children, groups, the corner list."""
+        if cid in self.conversations:
+            self.conversations[cid]["presentation"] = presentation
+        for slot in self.home["talking"]:
+            target = slot["latest"] if slot.get("kind") == "group" else slot
+            if target["id"] == cid:
+                target["presentation"] = presentation
+
+    def put_on_home(self, cid, on_home):
+        """Like adding or removing the home label: the conversation joins or leaves home.lines
+        (active: the owner spoke in the last 7 days, or something under it runs) or olderLines."""
+        with self.lock:
+            self.set_presentation(cid, "lead" if on_home else "plain")
+            lines = [c for c in self.home["lines"] if c["id"] != cid]
+            older = [c for c in self.home.get("olderLines", []) if c["id"] != cid]
+            if on_home:
+                line = {k: v for k, v in copy.deepcopy(self.conversations[cid]).items() if k != "parentId"}
+                # Measured on the fixture's clock (STATE.home keeps the fixture serverTime), so the
+                # fixture's conversations go back where they were; anything said today counts as active.
+                week_before = self.home["serverTime"] - 7 * 24 * 3600 * 1000
+                active = (line.get("lastHumanAt") or 0) >= week_before or line.get("running", 0) > 0
+                into = lines if active else older
+                into.append(line)
+                into.sort(key=lambda c: (-(c.get("lastHumanAt") or 0), not c.get("pinned")))
+            self.home["lines"], self.home["olderLines"] = lines, older
+            target = (self.home.get("composeTarget") or {}).get("conversationId")
+            remaining = lines + older
+            if target not in {c["id"] for c in remaining}:
+                last = max(remaining, key=lambda c: c.get("lastHumanAt") or 0, default=None)
+                name = re.sub(r"[「」]", "", last["title"])[:6] if last else ""
+                self.home["composeTarget"] = {"conversationId": last["id"], "label": f"跟「{name}」说"} if last else None
+        self.emit("home", self.home_body())
+
     def add_message(self, msg, replaces=None):
         with self.lock:
             msgs = self.messages.setdefault(msg["conversationId"], [])
@@ -432,10 +475,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         if parts == ["v1", "home"]:
-            with STATE.lock:
-                body = copy.deepcopy(STATE.home)
-            body["serverTime"] = now_ms()
-            return self.send_json(200, body)
+            return self.send_json(200, STATE.home_body())
         if parts == ["v1", "events"]:
             return self.stream(self.headers.get("Last-Event-ID"))
         if parts == ["v1", "conversations"]:
@@ -477,6 +517,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_message(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "stop":
             return self.stop(parts[2], body)
+        self.error(404, "bad_request", "没有这个口")
+
+    def do_PUT(self):
+        if self.offline():
+            return
+        parts = [unquote(p) for p in urlparse(self.path).path.strip("/").split("/")]
+        body = self.body()
+        if not self.authorized():
+            return
+        if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "home":
+            return self.set_home(parts[2], body)
         self.error(404, "bad_request", "没有这个口")
 
     # -- endpoints --------------------------------------------------------
@@ -567,14 +618,14 @@ class Handler(BaseHTTPRequestHandler):
                     STATE.lock.notify_all()
                 return
             if "清空指挥" in text:
-                # Dev only: home with no lead conversations, for the empty state.
+                # Dev only: every conversation off home, for the empty state.
                 with STATE.lock:
+                    for line in STATE.home["lines"] + STATE.home["olderLines"]:
+                        STATE.set_presentation(line["id"], "plain")
                     STATE.home["lines"] = []
                     STATE.home["olderLines"] = []
                     STATE.home["composeTarget"] = None
-                    body = copy.deepcopy(STATE.home)
-                body["serverTime"] = now_ms()
-                STATE.emit("home", body)
+                STATE.emit("home", STATE.home_body())
                 return
             if "新一轮" in text:
                 status = STATE.conversations[cid]["status"]
@@ -586,6 +637,15 @@ class Handler(BaseHTTPRequestHandler):
             STATE.reply(cid, text)
 
         threading.Thread(target=later, daemon=True).start()
+
+    def set_home(self, cid, body):
+        on_home = body.get("onHome")
+        if not isinstance(on_home, bool):
+            return self.error(400, "bad_request", "onHome 要是 true 或 false")
+        if cid not in STATE.conversations:
+            return self.error(404, "conversation_not_found", "没有这条对话")
+        self.send_json(200, {"conversationId": cid, "onHome": on_home})
+        STATE.put_on_home(cid, on_home)
 
     def stop(self, cid, body):
         if not body.get("executionId") or not body.get("invocationId"):

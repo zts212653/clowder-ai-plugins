@@ -15,6 +15,8 @@ export interface UpstreamThread {
   readonly participants?: readonly string[];
   readonly preferredCats?: readonly string[];
   readonly unreadCount?: number;
+  /** Ids of the owner's labels on this thread; missing means none. */
+  readonly labels?: readonly string[];
   readonly deletedAt?: number | null;
   readonly systemKind?: unknown;
   readonly connectorHubState?: unknown;
@@ -28,6 +30,7 @@ export interface ThreadRecord {
   readonly lastActiveAt: number;
   readonly createdAt: number;
   readonly catHints: readonly string[];
+  readonly labels: readonly string[];
   unread: number;
 }
 
@@ -86,6 +89,7 @@ export function toThreadRecord(t: UpstreamThread, previous?: ThreadRecord): Thre
     lastActiveAt: t.lastActiveAt ?? previous?.lastActiveAt ?? 0,
     createdAt: t.createdAt ?? previous?.createdAt ?? 0,
     catHints: hints.length ? hints : (previous?.catHints ?? []),
+    labels: Array.isArray(t.labels) ? t.labels.filter((id): id is string => typeof id === 'string') : [],
     unread: t.unreadCount ?? previous?.unread ?? 0,
   };
 }
@@ -128,8 +132,13 @@ export class GatewayStore {
   groups: GroupRecord[] = [];
   needsYou: NeedsYouRecord[] = [];
   readonly activity = new Map<string, Map<string, CatActivity>>();
+  /** Id of the owner's home label (kept by HomeLabelKeeper); null when the owner has none: home is empty. */
+  homeLabelId: string | null = null;
   readonly #stats = new Map<string, ThreadStats>();
   readonly #seen = new Map<string, Map<string, number>>();
+  /** Counts thread upserts; a read that started at mark M does not overwrite a thread upserted after M. */
+  #threadWrites = 0;
+  readonly #upsertedAt = new Map<string, number>();
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -138,17 +147,36 @@ export class GatewayStore {
     return { name: cat?.name ?? catId, model: cat?.model ?? null };
   };
 
-  setThreads(list: readonly UpstreamThread[]): void {
+  /** The one place that decides whether a conversation is on home (a lead conversation): it carries the home label. */
+  isOnHome(threadId: string): boolean {
+    return this.homeLabelId !== null && (this.threads.get(threadId)?.labels.includes(this.homeLabelId) ?? false);
+  }
+
+  /** Take before an upstream thread read and pass to setThreads / upsertThread. */
+  threadsMark(): number {
+    return this.#threadWrites;
+  }
+
+  /**
+   * Replace the list with a full read that started at `readMark`. A thread upserted after that keeps
+   * its newer copy: the slow full list must not undo a label the owner just switched from the phone.
+   */
+  setThreads(list: readonly UpstreamThread[], readMark = this.#threadWrites): void {
+    const newer = (id: string) => (this.#upsertedAt.get(id) ?? 0) > readMark;
     const keep = new Set<string>();
     for (const t of list) {
       if (!isListedThread(t)) continue;
       keep.add(t.id);
-      this.threads.set(t.id, toThreadRecord(t, this.threads.get(t.id)));
+      if (!newer(t.id)) this.threads.set(t.id, toThreadRecord(t, this.threads.get(t.id)));
     }
-    for (const id of [...this.threads.keys()]) if (!keep.has(id)) this.threads.delete(id);
+    for (const id of [...this.threads.keys()]) if (!keep.has(id) && !newer(id)) this.threads.delete(id);
+    for (const [id, at] of this.#upsertedAt) if (at <= readMark) this.#upsertedAt.delete(id);
   }
 
-  upsertThread(t: UpstreamThread): void {
+  /** Take in one thread; with `readMark`, skipped when the thread was upserted again after that read started. */
+  upsertThread(t: UpstreamThread, readMark?: number): void {
+    if (readMark !== undefined && (this.#upsertedAt.get(t.id) ?? 0) > readMark) return;
+    this.#upsertedAt.set(t.id, ++this.#threadWrites);
     if (!isListedThread(t)) {
       this.threads.delete(t.id);
       return;
@@ -258,7 +286,7 @@ export class GatewayStore {
   quietInput(): QuietViewInput {
     const now = this.now();
     const windowStart = now - ACTIVITY_WINDOW_DAYS * DAY_MS;
-    const threads: QuietThread[] = [...this.threads.values()];
+    const threads: QuietThread[] = [...this.threads.values()].map((t) => ({ ...t, onHome: this.isOnHome(t.id) }));
     const ownerActivity = new Map<string, { count: number; lastAt: number | null }>();
     const catCounts = new Map<string, Map<string, number>>();
     for (const [threadId, s] of this.#stats) {

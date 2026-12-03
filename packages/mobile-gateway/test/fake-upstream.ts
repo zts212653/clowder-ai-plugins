@@ -10,6 +10,8 @@ export interface FakeState {
   groups: any[];
   decisions: any[];
   cats: any[];
+  /** The owner's thread labels `{id, name, color, sortOrder, createdBy, createdAt}`; threads carry `labels: string[]`. */
+  labels?: any[];
   cancel: (threadId: string, executionId: string, body: any) => { status: number; body: unknown };
 }
 
@@ -19,6 +21,10 @@ export interface FakeUpstream {
   readonly state: FakeState;
   readonly posts: any[];
   readonly cancels: any[];
+  /** `POST /api/labels` bodies (with the CSRF header the gateway sent). */
+  readonly labelWrites: any[];
+  /** `PATCH /api/threads/:id` bodies (with the CSRF header the gateway sent). */
+  readonly threadPatches: any[];
   /** Every write to /api/concierge/* (the gateway must never create the concierge conversation). */
   readonly conciergeWrites: string[];
   /** Forget every session, like an API restart, and drop every socket. */
@@ -34,7 +40,10 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const valid = new Set<string>();
   const posts: any[] = [];
   const cancels: any[] = [];
+  const labelWrites: any[] = [];
+  const threadPatches: any[] = [];
   const conciergeWrites: string[] = [];
+  const labels = () => (state.labels ??= []);
 
   const tokenOf = (req: IncomingMessage) => /cat_cafe_session=([^;]+)/.exec(req.headers.cookie ?? '')?.[1];
   const json = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
@@ -69,6 +78,29 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     if (req.method === 'GET' && single) {
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       return t ? json(res, 200, t) : json(res, 404, { error: 'Thread not found' });
+    }
+    if (req.method === 'PATCH' && single) {
+      // As the host at 04099914: `labels` replaces the whole set, ids are checked against the owner's labels.
+      const body = await read(req);
+      threadPatches.push({ threadId: decodeURIComponent(single[1]!), body, csrf: req.headers['x-csrf-token'] });
+      const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
+      if (!t) return json(res, 404, { error: 'Thread not found' });
+      const next = body.labels;
+      if (!Array.isArray(next) || next.length > 20 || next.some((id: unknown) => typeof id !== 'string'))
+        return json(res, 400, { error: 'Invalid request body' });
+      const invalid = next.filter((id: string) => !labels().some((l) => l.id === id));
+      if (invalid.length) return json(res, 400, { error: 'Invalid label IDs', invalidIds: invalid });
+      t.labels = [...next];
+      return json(res, 200, t);
+    }
+    if (req.method === 'GET' && path === '/api/labels') return json(res, 200, labels());
+    if (req.method === 'POST' && path === '/api/labels') {
+      const body = await read(req);
+      labelWrites.push({ body, csrf: req.headers['x-csrf-token'] });
+      if (typeof body.name !== 'string' || !body.name.trim() || !/^#[0-9a-fA-F]{6}$/.test(body.color ?? '')) return json(res, 400, { error: 'Invalid request body' });
+      const label = { id: `lbl_demo_new${labelWrites.length}`, name: body.name.trim(), color: body.color, sortOrder: 0, createdBy: 'default-user', createdAt: Date.now() };
+      labels().push(label);
+      return json(res, 201, label);
     }
     if (path === '/api/cats') return json(res, 200, { cats: state.cats });
     if (path.startsWith('/api/concierge/') && req.method !== 'GET') {
@@ -140,6 +172,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     state,
     posts,
     cancels,
+    labelWrites,
+    threadPatches,
     conciergeWrites,
     restart() {
       generation++;

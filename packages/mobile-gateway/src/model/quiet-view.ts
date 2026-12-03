@@ -6,7 +6,6 @@
  */
 
 import { DAY_MS } from '../constants.js';
-import { isLeadTitle } from './lead-title.js';
 
 /** How many slots the home shows. */
 export const QUIET_VIEW_SLOTS = 5;
@@ -17,8 +16,8 @@ export const ACTIVITY_WINDOW_DAYS = 10;
 
 export interface QuietThread {
   readonly id: string;
-  /** Lead conversations are told apart by their title (see lead.ts). */
-  readonly title: string | null;
+  /** Carries the home label: a lead conversation (decided once, by GatewayStore.isOnHome). */
+  readonly onHome: boolean;
   readonly parentId: string | null;
   readonly lastActiveAt: number;
   /** Ordered preference when message counts tie or are absent (preferred cats, then participants). */
@@ -143,7 +142,7 @@ export function descendantsOf(index: ThreadIndex, threadId: string): string[] {
 
 /** The cat with the most messages here in the window; ties and silence fall back to the hints. */
 export function leadingCat(
-  thread: QuietThread | undefined,
+  thread: Pick<QuietThread, 'catHints'> | undefined,
   counts: ReadonlyMap<string, number> | undefined,
 ): string | null {
   const hints = thread?.catHints ?? [];
@@ -292,7 +291,7 @@ export function buildQuietView(input: QuietViewInput): QuietView {
   const lines: LineView[] = [];
   const olderLines: LineView[] = [];
   for (const thread of input.threads) {
-    if (!isLeadTitle(thread.title)) continue;
+    if (!thread.onHome) continue;
     const line: LineView = {
       threadId: thread.id,
       lastHumanAt: activity(thread.id).lastAt,

@@ -12,7 +12,6 @@ import {
 import { mapNeedsYou } from '../model/needs-you.js';
 import { Presenter, statusFor } from '../model/present.js';
 import { agentEffect, type AgentEvent } from '../model/agent-events.js';
-import { isLeadTitle } from '../model/lead-title.js';
 import type { ConversationStatus, Message } from '../model/protocol.js';
 import { ACTIVITY_WINDOW_DAYS, descendantsOf, leadingCat } from '../model/quiet-view.js';
 import { applyActivity, KeyedThrottle, sameStatus, type ActivityEvent } from '../model/status.js';
@@ -20,6 +19,7 @@ import type { SseHub } from '../sse/hub.js';
 import type { UpstreamClient } from '../upstream/http.js';
 import { readCats, readDecisions, readExecutions, readGroups, readMessages, readSince, readThread, readThreads } from '../upstream/reads.js';
 import type { UpstreamEventName } from '../upstream/socket.js';
+import type { HomeLabelKeeper } from './home-label-keeper.js';
 import { Coalescer, guard, KeyedDebounce, mapLimit, type Logger } from './schedule.js';
 import { toCatInfo, type GatewayStore, type UpstreamThread } from './store.js';
 
@@ -36,6 +36,8 @@ export interface SyncOptions {
   readonly upstream: UpstreamClient;
   readonly store: GatewayStore;
   readonly hub: SseHub;
+  /** Which label is home; refreshed with the threads list. */
+  readonly homeLabel: HomeLabelKeeper;
   /** Conversations some paired device has open right now. */
   readonly focused: () => ReadonlySet<string>;
   readonly setRooms: (rooms: ReadonlySet<string>) => void;
@@ -160,19 +162,27 @@ export class Sync {
   }
 
   async #refreshThreads(): Promise<void> {
-    this.#o.store.setThreads(await readThreads(this.#o.upstream));
+    const { store, upstream, homeLabel, log } = this.#o;
+    const mark = store.threadsMark();
+    const [threads] = await Promise.all([
+      readThreads(upstream),
+      // At backfill and on every poll: a label renamed since is still found by its remembered id.
+      homeLabel.refresh().catch((error) => log('warn', 'mobile gateway: labels unavailable', { error: String(error) })),
+    ]);
+    store.setThreads(threads, mark);
   }
 
   async #refreshThread(threadId: string): Promise<void> {
+    const mark = this.#o.store.threadsMark();
     const thread = await readThread(this.#o.upstream, threadId);
-    if (thread) this.#o.store.upsertThread(thread);
+    if (thread) this.#o.store.upsertThread(thread, mark);
     else this.#o.store.threads.delete(threadId);
     this.changed();
   }
 
-  /** Lead conversations (title carries 「指挥」): their final messages always reach the phone. */
+  /** Lead conversations (on home: they carry the home label): their final messages always reach the phone. */
   #isLead(threadId: string): boolean {
-    return isLeadTitle(this.#o.store.threads.get(threadId)?.title);
+    return this.#o.store.isOnHome(threadId);
   }
 
   async #refreshGroups(): Promise<void> {
@@ -213,7 +223,12 @@ export class Sync {
 
   async #refreshMessages(threadId: string): Promise<void> {
     const fresh = this.#o.store.ingest(threadId, (await readMessages(this.#o.upstream, threadId, REFRESH_PAGE)).messages);
-    if (fresh.length) this.#announce(threadId, fresh);
+    if (!fresh.length) return;
+    this.#announce(threadId, fresh);
+    // The host sends no socket event when a thread's labels change (web menu or a cat's
+    // set_thread_metadata). A cat handed a matter labels the thread, then replies: re-read the
+    // thread (cheap) so it reaches home without waiting for the slow full-list poll.
+    this.#threadMeta.trigger(threadId);
   }
 
   /** Publish newly final messages to the phone, and count them as unread when nobody has it open. */

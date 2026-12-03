@@ -1,5 +1,6 @@
 /** The upstream REST reads the gateway uses (shapes checked against cat-cafe revision 04099914). */
 
+import type { OwnerLabel } from '../model/home-label.js';
 import type { UpstreamMessage } from '../model/messages.js';
 import type { UpstreamDecisionItem } from '../model/needs-you.js';
 import type { UpstreamCat, UpstreamExecution, UpstreamGroup, UpstreamThread } from '../state/store.js';
@@ -31,6 +32,12 @@ export async function readThread(upstream: UpstreamClient, threadId: string): Pr
     if (error instanceof UpstreamError && error.status === 404) return null;
     throw error;
   }
+}
+
+/** The owner's thread labels: a bare array `[{id, name, color, sortOrder, createdBy, createdAt}]` (about 2 KB). */
+export async function readLabels(upstream: UpstreamClient): Promise<OwnerLabel[]> {
+  const labels = await upstream.json<unknown>('GET', '/api/labels');
+  return Array.isArray(labels) ? labels.filter((l): l is OwnerLabel => typeof (l as OwnerLabel | null)?.id === 'string') : [];
 }
 
 /** The owner's hand-made groups (`{id: 'attention_…', name?, threadIds}`); no socket event announces changes. */

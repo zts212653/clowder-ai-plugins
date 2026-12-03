@@ -9,6 +9,7 @@ import { cursorFor, mapMessage } from '../model/messages.js';
 import type { Message } from '../model/protocol.js';
 import { PairingRejected, type DeviceRecord, type DeviceRegistry } from '../pairing/devices.js';
 import type { SseHub } from '../sse/hub.js';
+import type { HomeLabelKeeper } from '../state/home-label-keeper.js';
 import type { Logger } from '../state/schedule.js';
 import type { GatewayStore } from '../state/store.js';
 import type { Sync } from '../state/sync.js';
@@ -21,6 +22,7 @@ export interface RouteServices {
   readonly store: GatewayStore;
   readonly upstream: UpstreamClient;
   readonly hub: SseHub;
+  readonly homeLabel: HomeLabelKeeper;
   readonly devices: DeviceRegistry;
   /** deviceId → the conversation that device has open. */
   readonly focus: Map<string, string | null>;
@@ -191,6 +193,24 @@ export function createRoutes(s: RouteServices) {
     sendJson(res, 200, {});
   }
 
+  /** `PUT /v1/conversations/:id/home` `{"onHome": boolean}`: add or remove only the home label. */
+  async function setHome(threadId: string, device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req);
+    if (typeof body.onHome !== 'boolean') throw new HttpError(400, 'bad_request', 'onHome must be true or false');
+    // The body was read after the key check: a revoke may have landed meanwhile.
+    requireNotRevoked(device);
+    await requireConversation(threadId);
+    let found: boolean;
+    try {
+      found = await s.homeLabel.setOnHome(threadId, body.onHome);
+    } catch (error) {
+      throw upstreamFailure(error);
+    }
+    if (!found) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
+    s.sync.changed();
+    sendJson(res, 200, { conversationId: threadId, onHome: s.store.isOnHome(threadId) });
+  }
+
   async function avatar(catId: string, res: ServerResponse): Promise<void> {
     const cached = avatars.get(catId);
     let entry = cached && s.now() - cached.at < AVATAR_TTL_MS ? cached : undefined;
@@ -257,7 +277,7 @@ export function createRoutes(s: RouteServices) {
       if (!body) throw new HttpError(404, 'group_not_found', 'No such group');
       return sendJson(res, 200, body);
     }
-    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children))?$/);
+    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home))?$/);
     if (!conv) throw new HttpError(404, 'not_found', 'No such endpoint');
     const threadId = decodeURIComponent(conv[1]!);
     const sub = conv[3];
@@ -283,6 +303,7 @@ export function createRoutes(s: RouteServices) {
     }
     if (method === 'POST' && sub === 'messages') return sendMessage(threadId, req, res);
     if (method === 'POST' && sub === 'stop') return stop(threadId, req, res);
+    if (method === 'PUT' && sub === 'home') return setHome(threadId, device, req, res);
     if (method === 'GET' && sub === 'children') {
       await requireConversation(threadId);
       return sendJson(res, 200, s.sync.presenter().children(threadId));

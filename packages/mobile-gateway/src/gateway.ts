@@ -5,6 +5,7 @@ import { DEFAULT_PORT, FORBIDDEN_PORTS, UPSTREAM_API_BASE, UPSTREAM_WEB_BASE } f
 import { createRoutes } from './http/routes.js';
 import { DeviceRegistry, type KeyValueStorage } from './pairing/devices.js';
 import { SseHub } from './sse/hub.js';
+import { HomeLabelKeeper } from './state/home-label-keeper.js';
 import { guard, type Logger } from './state/schedule.js';
 import { GatewayStore } from './state/store.js';
 import { Sync } from './state/sync.js';
@@ -115,10 +116,12 @@ export class MobileGateway {
     let socket: UpstreamSocket | null = null;
     const upstream = new UpstreamClient({ baseUrl: this.options.upstreamBase ?? UPSTREAM_API_BASE });
     this.#upstream = upstream;
+    const homeLabel = new HomeLabelKeeper({ upstream, store, storage: this.host.storage, log: this.host.log });
     const sync = new Sync({
       upstream,
       store,
       hub,
+      homeLabel,
       focused: () => new Set([...focus.values()].filter((v): v is string => typeof v === 'string')),
       setRooms: (rooms) => socket?.setRooms(rooms),
       log: this.host.log,
@@ -130,6 +133,7 @@ export class MobileGateway {
       store,
       upstream,
       hub,
+      homeLabel,
       devices: this.devices,
       focus,
       ownerName: async () => {
