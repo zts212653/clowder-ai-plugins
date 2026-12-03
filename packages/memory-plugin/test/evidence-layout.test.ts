@@ -26,9 +26,11 @@ test('opens additive later evidence and preserves authored Matter history during
   original.exec(await readFile(new URL('./fixtures/compatible-evidence-v84.sql', import.meta.url), 'utf8'));
   original.exec(`INSERT INTO schema_version VALUES (84, '2026-11-30'), (88, '2026-12-01');
     ALTER TABLE memory_matter_requests ADD COLUMN later_metadata TEXT;
+    ALTER TABLE memory_matters ADD COLUMN description_author_role TEXT;
     INSERT INTO memory_matters(matter_id, owner_user_id, title, description, revision, status, created_at, updated_at,
       description_author_json) VALUES('old', 'owner', 'Title', 'Earlier copy', 1, 'active', 1, 1,
-      '{"kind":"agent","catId":"original-cat"}');`);
+      '{"kind":"agent","catId":"original-cat"}');
+    UPDATE memory_matters SET description_author_role='watcher' WHERE matter_id='old';`);
   original.close();
 
   const storage = await openMemoryStorage(options);
@@ -36,11 +38,18 @@ test('opens additive later evidence and preserves authored Matter history during
     const store = new MatterMemoryStore(storage.db);
     assert.deepEqual(store.get('owner', 'old')?.descriptionAuthor, { kind: 'agent', catId: 'original-cat' });
     assert.equal(store.get('neighbor', 'old'), null);
+    const role = storage.db.prepare("SELECT description_author_role FROM memory_matters WHERE matter_id='old'").pluck();
+    await storage.runWrite(() => store.write('owner', 'owner', {
+      operation: 'edit', matterId: 'old', expectedRevision: 1, title: 'Updated title', description: 'Earlier copy',
+      requestId: 'rename-test',
+    }, [], undefined, { kind: 'user', userId: 'owner' }));
+    assert.equal(role.get(), 'watcher');
     const receipt = await storage.runWrite(() => store.write('owner', 'owner', {
-      operation: 'edit', matterId: 'old', expectedRevision: 1, title: 'Title', description: 'New author',
+      operation: 'edit', matterId: 'old', expectedRevision: 2, title: 'Title', description: 'New author',
       requestId: 'edit-test',
     }, [], undefined, { kind: 'user', userId: 'owner' }));
-    assert.equal(receipt.matter.revision, 2);
+    assert.equal(receipt.matter.revision, 3);
+    assert.equal(role.get(), null);
     assert.deepEqual(store.get('owner', 'old')?.descriptionAuthor, { kind: 'user', userId: 'owner' });
     const claim = await storage.runWrite(() => storage.db.transaction(() => writeSearchAnswer(storage.db, 'owner', {
       kind: 'claim', producer: { kind: 'invocation', id: 'invocation', catId: 'cat' }, operationId: 'prepare',
@@ -54,6 +63,16 @@ test('opens additive later evidence and preserves authored Matter history during
     assert.equal(storage.db.prepare('SELECT MAX(version) FROM schema_version').pluck().get(), 88);
   } finally {
     await storage.close();
+  }
+
+  const legacyReader = new Database(path, { nativeBinding, readonly: true });
+  try {
+    assert.deepEqual(legacyReader.prepare("SELECT description_author_json, description_author_role FROM memory_matters WHERE matter_id='old'").get(), {
+      description_author_json: '{"kind":"user","userId":"owner"}',
+      description_author_role: null,
+    });
+  } finally {
+    legacyReader.close();
   }
 
   const missingTrigger = new Database(path, { nativeBinding });

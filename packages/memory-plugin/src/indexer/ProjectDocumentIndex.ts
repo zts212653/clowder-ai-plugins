@@ -30,6 +30,7 @@ import { PublishedDocumentSource } from "./PublishedDocumentSource.js";
 const INDEXING_VERSION = 16;
 const DOCUMENT_BATCH = 16;
 const CHECKPOINT = "published_document_checkpoint_v1";
+const REFRESH_FAILURE = "published_document_refresh_failure_v1";
 const KIND_PRIORITY: Partial<Record<EvidenceKind, number>> = {
 	feature: 4,
 	decision: 3,
@@ -174,7 +175,27 @@ export class ProjectDocumentIndex {
 		};
 		const result = this.#last.then(async () => {
 			await current();
-			return await this.project(current, paths, force, refresh);
+			if (!this.#published || paths) return this.project(current, paths, force, refresh);
+			const db = this.storage.db;
+			let indexed;
+			try {
+				indexed = await this.project(current, undefined, force, refresh);
+			} catch (error) {
+				await this.storage.runWrite(async () => {
+					await current();
+					db.prepare("INSERT OR REPLACE INTO embedding_meta (key, value) VALUES (?, ?)")
+						.run(REFRESH_FAILURE, this.#published!.root);
+				});
+				throw error;
+			}
+			if (db.prepare("SELECT 1 FROM embedding_meta WHERE key = ? AND value = ?").get(REFRESH_FAILURE, this.#published.root)) {
+				await this.storage.runWrite(async () => {
+					await current();
+					db.prepare("DELETE FROM embedding_meta WHERE key = ? AND value = ?")
+						.run(REFRESH_FAILURE, this.#published!.root);
+				});
+			}
+			return indexed;
 		});
 		this.#last = result.then(
 			() => undefined,

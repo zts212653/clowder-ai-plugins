@@ -168,7 +168,7 @@ async function activate(ports: MemoryHostPorts) {
     actions: {
       // Admission probe. Business-parameter free: a Host must be able to ask
       // "what do you speak?" before it trusts any business call.
-      [MEMORY_DESCRIBE_METHOD]: () => memoryDescriptor(Boolean(taste), Boolean(documents)),
+      [MEMORY_DESCRIBE_METHOD]: () => ({ ...memoryDescriptor(Boolean(taste), Boolean(documents)), matterDescriptionRoles: true }),
       [MEMORY_DISPATCH_METHOD]: (input: unknown) => {
         const operation = (input as { operation?: unknown } | null)?.operation;
         if (typeof operation === 'string') {

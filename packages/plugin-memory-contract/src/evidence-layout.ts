@@ -47,6 +47,15 @@ const requiredColumns = {
   vector_generations: 'id,fingerprint,state',
 };
 
+/** Some later layouts keep the legacy description role beside the canonical author. */
+export function hasMatterDescriptionRole(db: EvidenceLayoutReader): boolean {
+  const role = db.prepare("SELECT [notnull] AS required FROM pragma_table_info('memory_matters') WHERE name = 'description_author_role'").get() as
+    | { required: number }
+    | undefined;
+  if (role?.required) throw new Error('Memory cannot clear a required matter description author role');
+  return role !== undefined;
+}
+
 /** Later schema numbers are compatible only if they still expose the canonical V84 facts. */
 export function assertMemoryEvidenceLayout(db: EvidenceLayoutReader, role: 'host' | 'plugin'): void {
   const { version } = db.prepare('SELECT MAX(version) AS version FROM schema_version').get() as {
@@ -64,6 +73,7 @@ export function assertMemoryEvidenceLayout(db: EvidenceLayoutReader, role: 'host
     db.prepare('SELECT id, task_id, subject_key, outcome FROM task_run_ledger LIMIT 0');
     db.prepare('SELECT task_id, total, delivered, failed, skipped FROM task_run_stats LIMIT 0');
   }
+  hasMatterDescriptionRole(db);
   if (version === MEMORY_EVIDENCE_LAYOUT_VERSION) return;
 
   for (const [table, shape] of Object.entries(requiredColumns)) {
