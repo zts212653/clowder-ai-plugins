@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/agent-claude-code-sdk-candidate",
-  "version": "0.1.0-alpha.4",
+  "version": "0.1.0-alpha.5",
   "private": true,
   "type": "module",
   "files": ["dist/entrypoint.mjs", "dist/SDK-LICENSE.md", "agent-adapter-v2.json", "plugin.yaml", "README.md"],

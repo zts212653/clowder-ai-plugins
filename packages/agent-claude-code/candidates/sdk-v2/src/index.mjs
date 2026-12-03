@@ -1,10 +1,11 @@
 import { addAbortListener } from 'node:events';
+import { readClaudeSdkCatalog } from './catalog-probe.mjs';
 import { createSdkProcess } from './host-process.mjs';
 import { ClaudeSdkTurnInputState, consumedClientInputIds, createSdkUserMessage } from './turn-input-state.ts';
 
 const nativeIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
-export function createClaudeSdkAdapter(query) {
+export function createClaudeSdkAdapter(query, resolveSettings) {
   const sessions = new Map();
   const activeTurns = new Map();
   return {
@@ -15,6 +16,7 @@ export function createClaudeSdkAdapter(query) {
         if (!state) return { status: 'unavailable' };
         return state.version ? { status: state.status, version: state.version } : { status: state.status };
       },
+      catalog: (input, context) => readClaudeSdkCatalog(query, resolveSettings, input, context),
       openSession(input) {
         if (!input.instructions.trim() || activeTurns.has(input.sessionId)) {
           return { ok: false, code: 'failed', reason: 'Claude SDK session is unavailable' };
@@ -247,8 +249,8 @@ export function createClaudeSdkAdapter(query) {
 export default {
   create: () => ({
     async start() {
-      const { query } = await import('@anthropic-ai/claude-agent-sdk');
-      return createClaudeSdkAdapter(query);
+      const { query, resolveSettings } = await import('@anthropic-ai/claude-agent-sdk');
+      return createClaudeSdkAdapter(query, resolveSettings);
     },
   }),
 };
