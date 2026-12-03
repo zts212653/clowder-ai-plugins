@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -144,7 +144,9 @@ test('source discovery advances without requests and cancellation preserves the 
 
 test('pages the same scoped generation from the Host data directory after a restart', async (t) => {
   if (!process.getBuiltinModule?.('node:sqlite')) return t.skip('Host has no built-in SQLite');
-  let publication: 'success' | 'conflict' | 'exception' = 'success';
+  let publication = 'success';
+  let readUnavailable = false;
+  let casAttempts = 0;
   const root = await mkdtemp(join(tmpdir(), 'storage-index-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = join(root, 'src');
@@ -156,27 +158,36 @@ test('pages the same scoped generation from the Host data directory after a rest
     pluginInstanceId: 'instance',
     dataPath: index,
     storage: {
-      async get(key: string) { return entries.get(key); },
+      async get(key: string) {
+        if (key.startsWith('snapshot:v1:') && readUnavailable) throw new Error('fixture snapshot read failed');
+        return entries.get(key);
+      },
       async compareAndSet(key: string, expected: number | null, value: unknown) {
         if (key.startsWith('snapshot:v1:')) {
+          casAttempts++;
           if (publication === 'conflict') return { applied: false };
-          if (publication === 'exception') throw new Error('fixture snapshot storage failed');
+          if (publication.startsWith('unknown')) readUnavailable = true;
+          if (publication === 'exception' || publication === 'unknown-uncommitted')
+            throw new Error('fixture snapshot storage failed');
+          if ((entries.get(key)?.revision ?? null) !== expected) return { applied: false };
         }
         entries.set(key, { revision: (expected ?? 0) + 1, value });
+        if (key.startsWith('snapshot:v1:') && ['committed-exception', 'unknown-committed'].includes(publication))
+          throw new Error('fixture lost acknowledgement');
         return { applied: true };
       },
     },
     conversationStorage: { async startRead() { return { ...empty, roots: [{ path: source, category: 'log' }] }; } },
   };
-  const start = () => plugin.create().start(host);
+  const start = (pluginInstanceId = 'instance') => plugin.create().start({ ...host, pluginInstanceId });
   let active = start();
   t.after(() => active.stop());
-  const action = async (method: 'GET' | 'POST', path: string, body?: object, userId = 'owner') => {
+  const action = async (method: 'GET' | 'POST', path: string, body?: object, userId = 'owner', pluginInstanceId = 'instance') => {
     const response = await active.actions['storage-governance.scan'](
       { request: { method, path, body } },
       undefined,
       {
-        kind: 'owner-http-request', userId, pluginInstanceId: 'instance',
+        kind: 'owner-http-request', userId, pluginInstanceId,
         operation: method === 'GET' ? 'read' : 'write', assertCurrent: async () => {},
       },
     );
@@ -223,16 +234,42 @@ test('pages the same scoped generation from the Host data directory after a rest
 
   const baseline = await action('GET', 'overview');
   const baselinePage = await action('POST', 'scan', unfiltered);
-  for (const failure of ['conflict', 'exception'] as const) {
-    await writeFile(join(source, failure + '.log'), 'new bytes');
-    publication = failure;
+  const indexFiles = async () => Promise.all((await readdir(index)).filter((name) => name.endsWith('.sqlite'))
+    .sort().map(async (name) => ({ name, bytes: (await stat(join(index, name))).size })));
+  const baselineDisk = await indexFiles();
+  const refresh = async (userId = 'owner', pluginInstanceId = 'instance') => {
     await delay(5);
-    await action('POST', 'scan');
-    let result = await action('GET', 'overview');
-    for (let i = 0; result.job.state === 'running' && i < 100; i++) {
+    await action('POST', 'scan', undefined, userId, pluginInstanceId);
+    let result = await action('GET', 'overview', undefined, userId, pluginInstanceId);
+    for (let attempt = 0; result.job.state === 'running' && attempt < 100; attempt++) {
       await delay(10);
-      result = await action('GET', 'overview');
+      result = await action('GET', 'overview', undefined, userId, pluginInstanceId);
     }
+    return result;
+  };
+  assert.equal((await refresh('another-owner')).job.state, 'ready');
+  active.stop();
+  active = start('another-instance');
+  assert.equal((await refresh('owner', 'another-instance')).job.state, 'ready');
+  active.stop();
+  active = start();
+  const foreignFiles = (await indexFiles()).filter((file) => file.name !== baselineDisk[0].name);
+  assert.equal(foreignFiles.length, 2);
+  const foreignBytes = await Promise.all(foreignFiles.map(({ name }) => readFile(join(index, name))));
+  const ownerFiles = async () => (await indexFiles()).filter(({ name }) => !foreignFiles.some((file) => file.name === name));
+  const checkpoints: { stage: string; files: number; bytes: number }[] = [];
+  const record = async (stage: string) => {
+    const files = await ownerFiles();
+    checkpoints.push({ stage, files: files.length, bytes: files.reduce((bytes, file) => bytes + file.bytes, 0) });
+    return files;
+  };
+  const hostBaseline = new Map(entries);
+  await record('baseline');
+  const failureDisks = [];
+  for (const [attempt, failure] of ['conflict', 'exception', 'exception'].entries()) {
+    await writeFile(join(source, 'failure-' + attempt + '.log'), 'new bytes');
+    publication = failure;
+    const result = await refresh();
     assert.equal(result.job.state, 'error', failure);
     assert.equal(result.job.error, 'snapshot-commit-failed');
     assert.equal(result.scannedAt, baseline.scannedAt);
@@ -243,21 +280,74 @@ test('pages the same scoped generation from the Host data directory after a rest
     assert.equal(afterRestart.scannedAt, baseline.scannedAt);
     assert.equal(afterRestart.detailsAvailable, true);
     assert.deepEqual(await action('POST', 'scan', unfiltered), baselinePage);
+    failureDisks.push(await record(failure + ' after restart'));
   }
+  assert.deepEqual(failureDisks, Array(3).fill(baselineDisk));
+  assert.deepEqual(entries, hostBaseline);
+
+  publication = 'unknown-uncommitted';
+  const unknown = await refresh();
+  assert.equal(unknown.job.error, 'snapshot-commit-failed');
+  const uncertain = await record('authority unavailable');
+  assert.equal(uncertain.length, 2);
+  const attemptsAtFailure = casAttempts;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    active.stop();
+    active = start();
+    assert.equal((await refresh()).job.error, 'snapshot-commit-failed');
+    assert.equal(casAttempts, attemptsAtFailure);
+    assert.deepEqual(await record('unavailable retry after restart'), uncertain);
+  }
+  readUnavailable = false;
+  assert.deepEqual(await action('POST', 'scan', unfiltered), baselinePage);
+  publication = 'conflict';
+  assert.equal((await refresh()).job.error, 'snapshot-commit-failed');
+  assert.deepEqual(await record('confirmed uncommitted after restart'), baselineDisk);
+  assert.deepEqual(entries, hostBaseline);
+
+  publication = 'committed-exception';
+  const verified = await refresh();
+  assert.equal(verified.job.state, 'ready');
+  assert.notEqual(verified.scannedAt, baseline.scannedAt);
+  for (let i = 0; (await ownerFiles()).length > 1 && i < 100; i++) await delay(10);
+  const committed = await record('committed despite lost acknowledgement');
+  assert.equal(committed.length, 1);
+  assert.ok(committed[0].name.endsWith('-' + verified.scannedAt.replace(/[^0-9]/g, '') + '.sqlite'));
+  active.stop();
+  active = start();
+  assert.equal((await action('GET', 'overview')).scannedAt, verified.scannedAt);
+  assert.equal((await action('POST', 'scan', unfiltered)).total, 4);
+
+  publication = 'unknown-committed';
+  await writeFile(join(source, 'ambiguous.log'), 'new bytes');
+  assert.equal((await refresh()).job.error, 'snapshot-commit-failed');
+  assert.equal((await record('committed while authority unavailable')).length, 2);
+  active.stop();
+  active = start();
+  readUnavailable = false;
+  const recovered = await action('GET', 'overview');
+  assert.notEqual(recovered.scannedAt, verified.scannedAt);
+  assert.equal(recovered.detailsAvailable, true);
+  assert.equal((await action('POST', 'scan', unfiltered)).total, 5);
+  // A failed retry reconciles the marker without removing the generation now pointed to by the Host.
+  publication = 'conflict';
+  assert.equal((await refresh()).job.error, 'snapshot-commit-failed');
+  assert.equal((await record('confirmed committed after restart')).length, 2);
+  assert.equal((await action('GET', 'overview')).scannedAt, recovered.scannedAt);
+  assert.equal((await action('POST', 'scan', unfiltered)).total, 5);
 
   publication = 'success';
-  await delay(5);
-  await action('POST', 'scan');
-  let retried = await action('GET', 'overview');
-  for (let i = 0; retried.job.state === 'running' && i < 100; i++) {
-    await delay(10);
-    retried = await action('GET', 'overview');
-  }
+  const retried = await refresh();
   assert.equal(retried.job.state, 'ready');
-  assert.notEqual(retried.scannedAt, baseline.scannedAt);
-  assert.equal((await action('POST', 'scan', unfiltered)).total, 3);
+  assert.notEqual(retried.scannedAt, recovered.scannedAt);
+  assert.equal((await action('POST', 'scan', unfiltered)).total, 5);
+  for (let i = 0; (await ownerFiles()).length > 1 && i < 100; i++) await delay(10);
   active.stop();
   active = start();
   assert.equal((await action('GET', 'overview')).scannedAt, retried.scannedAt);
-  assert.equal((await action('POST', 'scan', unfiltered)).total, 3);
+  assert.equal((await action('POST', 'scan', unfiltered)).total, 5);
+  assert.equal((await record('successful retry after restart')).length, 1);
+  assert.deepEqual(await Promise.all(foreignFiles.map(({ name }) => readFile(join(index, name)))), foreignBytes);
+  assert.equal((await readdir(index)).filter((name) => name.includes('-pending-')).length, 0);
+  t.diagnostic(JSON.stringify({ checkpoints, foreignFiles }));
 });

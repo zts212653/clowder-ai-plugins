@@ -88,64 +88,66 @@ export default {
           const running = scans.get(userId);
           const signal = scanSignals.get(userId)?.signal;
           if (running?.state !== 'running' || !signal || signal.aborted) return;
+          const fail = (error: string) => {
+            if (signal.aborted) return;
+            readStages.delete(userId);
+            scanSignals.delete(userId);
+            scans.set(userId, { state: 'error', error });
+          };
+          const key = snapshotKey(userId);
+          const storage = host.storage;
+          // undefined is a confirmed missing snapshot. null means its state could not be read.
+          const readSnapshot = () => Promise.resolve().then(() => storage?.get(key)).catch(() => null);
+          const generationOf = (saved: Awaited<ReturnType<typeof readSnapshot>>) => {
+            if (saved === undefined) return null;
+            const generation = isRecord(saved?.value) ? saved.value.scannedAt : undefined;
+            if (typeof generation === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(generation)
+              && Number.isFinite(Date.parse(generation))) return generation;
+          };
           void scanStorage(input, signal, (progress) => {
             running.progress = progress;
-          }).then(indexStorage).then(
-            async (index) => {
-              if (!signal.aborted) {
-                const key = snapshotKey(userId);
-                const saved = await host.storage?.get(key).catch(() => undefined);
-                const previous = published.has(userId) || isRecord(saved?.value);
-                if (signal.aborted) return;
-                if (previous && index.summary.coverageFailures > 0) {
-                  readStages.delete(userId);
-                  scanSignals.delete(userId);
-                  scans.set(userId, { state: 'error', error: 'scan-incomplete' });
-                  return;
-                }
-                const disk = diskIndex(key);
-                const indexed = disk ? await disk.save(index, signal).then(() => true, () => false) : false;
-                if (signal.aborted) return;
-                if (disk && !indexed && previous) {
-                  readStages.delete(userId);
-                  scanSignals.delete(userId);
-                  scans.set(userId, { state: 'error', error: 'detail-index-unavailable' });
-                  return;
-                }
-                running.progress.phase = 'publishing';
-                const storage = host.storage;
-                if (storage) {
-                  const committed = await Promise.resolve()
-                    .then(() => storage.compareAndSet(key, saved?.revision ?? null, overviewOf(index)))
-                    .catch(() => undefined);
-                  if (!committed?.applied) {
-                    if (!signal.aborted) {
-                      readStages.delete(userId);
-                      scanSignals.delete(userId);
-                      scans.set(userId, { state: 'error', error: 'snapshot-commit-failed' });
-                    }
-                    return;
-                  }
-                }
-                await saveDuration(userId, Math.max(1, Date.now() - running.startedAt)).catch(() => undefined);
-                if (signal.aborted) return;
-                readStages.delete(userId);
-                scanSignals.delete(userId);
-                published.set(userId, index);
-                scans.set(userId, { state: 'ready' });
-                if (indexed && storage) {
-                  void disk?.retain(index.summary.scannedAt).catch(() => undefined);
-                }
-              }
-            },
-            () => {
-              if (!signal.aborted) {
-                readStages.delete(userId);
-                scanSignals.delete(userId);
-                scans.set(userId, { state: 'error', error: 'scan-failed' });
-              }
-            },
-          );
+          }).then(indexStorage).then(async (index) => {
+            if (signal.aborted) return;
+            const saved = await readSnapshot();
+            if (signal.aborted) return;
+            const previous = published.has(userId) || isRecord(saved?.value);
+            if (previous && index.summary.coverageFailures > 0) return fail('scan-incomplete');
+            if (saved === null) return fail('snapshot-commit-failed');
+
+            const disk = diskIndex(key);
+            running.progress.phase = 'publishing';
+            const priorGeneration = generationOf(saved);
+            if (disk && storage) {
+              if (priorGeneration === undefined) return fail('snapshot-commit-failed');
+              const reconciled = await disk.settle(priorGeneration).then(() => true, () => false);
+              if (!reconciled) return fail('detail-index-unavailable');
+            }
+            if (signal.aborted) return;
+            // Even a same-millisecond scan must have a distinct authoritative identity.
+            if (priorGeneration && index.summary.scannedAt <= priorGeneration) {
+              index.summary.scannedAt = new Date(Date.parse(priorGeneration) + 1).toISOString();
+            }
+            const indexed = disk ? await (storage ? disk.stage(index, signal) : disk.save(index, signal))
+              .then(() => true, () => false) : false;
+            if (signal.aborted) return;
+            if (disk && !indexed && previous) return fail('detail-index-unavailable');
+            const generation = index.summary.scannedAt;
+            if (storage) {
+              const committed = await Promise.resolve()
+                .then(() => storage.compareAndSet(key, saved?.revision ?? null, overviewOf(index)))
+                .catch(() => undefined);
+              const actual = committed?.applied ? generation : generationOf(await readSnapshot());
+              if (indexed && actual !== undefined) await disk?.settle(actual).catch(() => undefined);
+              if (actual !== generation) return fail('snapshot-commit-failed');
+            }
+            await saveDuration(userId, Math.max(1, Date.now() - running.startedAt)).catch(() => undefined);
+            if (signal.aborted) return;
+            readStages.delete(userId);
+            scanSignals.delete(userId);
+            published.set(userId, index);
+            scans.set(userId, { state: 'ready' });
+            if (indexed && storage) void disk?.retain(generation).catch(() => undefined);
+          }).catch(() => fail('scan-failed'));
         };
         async function finishBackgroundRead(userId: string, getRead: () => Promise<ReadState>, signal: AbortSignal) {
           try {

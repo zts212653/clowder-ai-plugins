@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import type { indexStorage } from './pages.js';
@@ -110,6 +110,41 @@ export function localIndex(dataPath: string | undefined, scopeKey: string) {
     }
   }
 
+  // An empty directory records the exact staged generation across worker restarts.
+  const pendingPrefix = prefix + 'pending-';
+
+  async function settle(committed: string | null) {
+    const entries = await readdir(directory, { withFileTypes: true }).catch((error) => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    const current = committed === null ? null : basename(committed);
+    await Promise.all(entries.filter((entry) => entry.isDirectory() && entry.name.startsWith(pendingPrefix)
+      && /^\d{17}$/.test(entry.name.slice(pendingPrefix.length))).map(async ({ name }) => {
+      const candidate = prefix + name.slice(pendingPrefix.length) + '.sqlite';
+      if (candidate !== current) await rm(join(directory, candidate), { force: true });
+      await rmdir(join(directory, name));
+    }));
+  }
+
+  async function stage(index: Index, signal: AbortSignal) {
+    const generation = index.summary.scannedAt;
+    await mkdir(directory, { recursive: true });
+    // A candidate must never overwrite a committed or otherwise existing index.
+    const file = filename(generation);
+    await writeFile(file, '', { flag: 'wx' });
+    const marker = join(directory, pendingPrefix + generation.replace(/[^0-9]/g, ''));
+    await mkdir(marker).catch(async (error) => {
+      await rm(file, { force: true });
+      throw error;
+    });
+    await save(index, signal).catch(async (error) => {
+      await rm(file, { force: true });
+      await rmdir(marker);
+      throw error;
+    });
+  }
+
   function has(generation: string) {
     let db: Database | undefined;
     try {
@@ -211,7 +246,7 @@ export function localIndex(dataPath: string | undefined, scopeKey: string) {
       .map((name) => rm(join(directory, name), { force: true })));
   }
 
-  return { save, has, page, retain };
+  return { save, stage, settle, has, page, retain };
 }
 
 const pathKey = (path: string) => process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path);
