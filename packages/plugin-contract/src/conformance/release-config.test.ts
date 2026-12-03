@@ -219,10 +219,11 @@ function assertAuthorizedTokenPublicationBaseline(workflow: string, action = pre
   );
   assert.match(workflow, /^      id-token: write$/m);
   assert.match(
-    namedWorkflowStep(workflow, 'Publish feedback prerelease'),
+    namedWorkflowStep(workflow, 'Publish feedback'),
     /^          npm-token: ''$/m,
     'feedback must use OIDC without falling back to a personal npm token',
   );
+  assert.match(namedWorkflowStep(workflow, 'Publish feedback'), /^          allowed-stable-version: '0\.1\.0'$/m);
   assert.equal(
     workflow.match(/npm-token: \$\{\{ secrets\.NPM_TOKEN \}\}/g)?.length,
     publishedPackageDirectories(workflow).length - 2,
