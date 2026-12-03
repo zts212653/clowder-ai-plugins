@@ -6,6 +6,7 @@ import type {
   PluginThreadSummary,
 } from '@clowder-ai/plugin-sdk';
 import type { SuperagentHost } from '../src/runtime.js';
+import type { Preferences } from '../src/state.js';
 
 interface Fixture {
   host: SuperagentHost;
@@ -17,13 +18,8 @@ interface Fixture {
   history: Map<string, PluginThreadMessage[]>;
   messages: Map<string, PluginMessage>;
   config: Map<string, string>;
-  preferences: {
-    v: number;
-    enabled: boolean;
-    name: string;
-    responsibility: string;
-  };
-  seed: () => ReturnType<SuperagentHost['storage']['set']>;
+  preferences: Preferences;
+  seed: (value?: Preferences) => ReturnType<SuperagentHost['storage']['set']>;
   caller: (threadId: string, catId?: string) => PluginActionContext;
 }
 
@@ -73,9 +69,11 @@ export function fixture(): Fixture {
     },
     threads: {
       get: async (id) => threads.get(id) ?? null,
-      list: async () => [...threads.values()],
+      list: async (options) => [...threads.values()].filter((thread) =>
+        !options?.threadIds || options.threadIds.includes(thread.id)),
       readMessages: async (id) => history.get(id) ?? [],
       create: async (input) => {
+        if ('internal' in input) throw new TypeError('Unknown thread creation option');
         const id = `thread-${threads.size}`;
         const thread = {
           id,
@@ -83,7 +81,7 @@ export function fixture(): Fixture {
           deepLinkUrl: `http://localhost/?threadId=${id}`,
           createdAt: 1,
           lastActiveAt: 1,
-          preferredCats: [],
+          preferredCats: input.participants ?? [],
           featureRefs: [],
           projectRef: '/isolated/sample',
         };
@@ -91,6 +89,7 @@ export function fixture(): Fixture {
         return thread;
       },
       update: async (id, patch) => {
+        if ('internal' in patch) throw new TypeError('Unknown thread update option');
         const previous = threads.get(id);
         if (!previous) throw new Error('Unknown thread');
         const next = { ...previous, ...patch };
@@ -194,13 +193,23 @@ export function fixture(): Fixture {
       },
     },
   };
-  const preferences = {
+  const preferences: Preferences = {
     v: 1,
     enabled: true,
+    started: false,
+    coordinatorId: 'coordinator',
+    workerIds: ['worker'],
+    threadIds: ['source-a', 'source-b'],
     name: '我的助手',
     responsibility: 'Investigate, implement and verify entrusted sample work. Ask for decisions.',
   };
-  const seed = () => host.storage.set('preferences', preferences);
+  const seed = ({ coordinatorId, workerIds, threadIds, ...stored } = preferences) => {
+    if (coordinatorId) config.set('coordinatorId', coordinatorId);
+    else config.delete('coordinatorId');
+    config.set('workerIds', JSON.stringify(workerIds));
+    config.set('threadIds', JSON.stringify(threadIds));
+    return host.storage.set('preferences', stored);
+  };
   const caller = (threadId: string, catId = 'coordinator'): PluginActionContext => ({
     catId,
     threadId,

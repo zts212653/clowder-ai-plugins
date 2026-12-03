@@ -7,6 +7,7 @@ import { advanceInbox, clearRecoveredError, holdPolicyPlan, observe } from './in
 import { coordinatorInstructions } from './instructions.js';
 import { audit, patrol } from './patrol.js';
 import { authorizationFor, followsEvents, readPolicy, routingAllowed, supervisionFor } from './policy.js';
+import { watchScope } from './scope.js';
 import { createSettings } from './settings.js';
 import {
   editQueue,
@@ -22,7 +23,9 @@ import {
   saveOnce,
   workSchema,
 } from './state.js';
-import { applyPlan, clearWorkQuestions, findWork, publish, recordDelivery, send } from './work.js';
+import {
+  applyPlan, briefResult, clearWorkQuestions, findWork, isHumanIntake, publish, recordDelivery, send, wasMemberAdmission,
+} from './work.js';
 
 /** The zero-LLM patrol re-reads every tracked source at most this often. */
 const PATROL_INTERVAL_MS = 30_000;
@@ -41,6 +44,7 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
   let stopped = false;
   let tail = Promise.resolve();
   let reconciliation = Promise.resolve();
+  let introducedMainThreadId: string | undefined;
   const subscribed = new Set<string>();
   const publishPatrolNotice = async (threadId: string, notice: { id: string; text: string }) => {
     await send(host, threadId, `patrol:${notice.id}`, notice.text);
@@ -50,7 +54,10 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
   const current = () => {
     if (stopped) throw new Error('Superagent stopped');
   };
-  const preferences = () => readPreferences(host);
+  const preferences = async () => {
+    const pref = await readPreferences(host);
+    return { ...pref, ...await watchScope(host, pref) };
+  };
   const reconcile = () => {
     const run = reconciliation.then(async () => {
       current();
@@ -64,14 +71,27 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
         runtime = { ...runtime, mainThreadId: main.id };
         await host.storage.set('runtime', runtime);
       }
-      if (runtime.mainThreadId && pref.coordinatorId) {
+      let coordinationThreadId: string | undefined;
+      if (runtime.mainThreadId) {
         const main = await host.threads.get(runtime.mainThreadId);
         if (!main) throw new Error('Bot conversation unavailable');
-        if (main.title !== pref.name || JSON.stringify(main.preferredCats) !== JSON.stringify([pref.coordinatorId]))
-          await host.threads.update(main.id, {
-            title: pref.name,
-            preferredCats: [pref.coordinatorId],
-          });
+        const preferredCats = pref.coordinatorId ? [pref.coordinatorId] : [];
+        if (main.title !== pref.name || JSON.stringify(main.preferredCats) !== JSON.stringify(preferredCats))
+          await host.threads.update(main.id, { title: pref.name, preferredCats });
+        const title = `${pref.name} · 内部协调`;
+        if (!runtime.coordinationThreadId && pref.coordinatorId) {
+          const coordination = await host.threads.create({ title, parentThreadId: main.id, participants: preferredCats });
+          runtime = { ...runtime, coordinationThreadId: coordination.id };
+          await host.storage.set('runtime', runtime);
+        }
+        if (runtime.coordinationThreadId) {
+          const coordination = await host.threads.get(runtime.coordinationThreadId);
+          if (coordination) {
+            coordinationThreadId = coordination.id;
+            if (coordination.title !== title || JSON.stringify(coordination.preferredCats) !== JSON.stringify(preferredCats))
+              await host.threads.update(coordination.id, { title, preferredCats });
+          }
+        }
       }
       const works = await records(host, 'work', workSchema);
       const wanted = new Set([
@@ -90,7 +110,19 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
         });
         subscribed.add(id);
       }
-      return { pref, runtime, works, policy };
+      if (runtime.mainThreadId && pref.coordinatorId && introducedMainThreadId !== runtime.mainThreadId &&
+          policy.mode !== 'observe' && policy.mode !== 'paused') {
+        const status = runtime.error
+          ? '上轮跟进未完成，原事件与工作已保留。请到插件设置的“恢复处理”重试本次判断。'
+          : pref.enabled
+            ? `正在值守你选定的 ${pref.threadIds.length} 个会话。`
+            : pref.started
+              ? '当前已暂停新接单与派发，已有工作与历史保留。'
+              : '请在插件设置中选好助手、执行成员和会话，再确认开始跟进。';
+        await send(host, runtime.mainThreadId, `introduction:${runtime.mainThreadId}`, `「${pref.name}」助手会话已准备好。\n${status}`);
+        introducedMainThreadId = runtime.mainThreadId;
+      }
+      return { pref, runtime, works, policy, coordinationThreadId };
     });
     reconciliation = run.then(
       () => undefined,
@@ -101,12 +133,19 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
   const tick = () => {
     const run = tail.then(async () => {
       current();
-      const { pref, runtime, works, policy } = await reconcile();
+      const { pref, runtime, works, policy, coordinationThreadId } = await reconcile();
       if (!runtime.mainThreadId) return;
       for (const report of await queued(host, 'reports', 'report:', reportSchema)) {
         current();
         const key = `${report.invocationId}:${report.reportId}`;
         if (report.applied) {
+          await editQueue(host, 'reports', key, false);
+          continue;
+        }
+        const retained = works.find((work) => work.taskId === report.workId || work.key === report.workId);
+        if (retained && await wasMemberAdmission(host, retained)) {
+          await host.storage.set(`refused-report:${key}`, { workId: report.workId, reason: 'non-user-admission' });
+          await host.storage.set(`report:${key}`, { ...report, applied: true });
           await editQueue(host, 'reports', key, false);
           continue;
         }
@@ -124,8 +163,8 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
                 runtime.mainThreadId,
                 work,
                 key,
-                `${work.title}：${report.content}`,
-                report.kind === 'result' ? 'result' : report.kind === 'question',
+                report.content,
+                report.kind === 'result' ? 'result' : report.kind === 'question' ? 'question' : 'error',
               );
         if (task.entrustedWork?.closure.state === 'open')
           await host.tasks.update(task.id, {
@@ -133,7 +172,7 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
             entrustedWork: {
               expectedRevision: task.entrustedWork.revision,
               progress: {
-                summary: report.content,
+                summary: briefResult(report.content),
                 nextStep:
                   report.kind === 'result'
                     ? '等待用户验收'
@@ -207,7 +246,7 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
         await editQueue(host, 'plans', plan.eventId, false);
       }
       current();
-      await advanceInbox(host, pref, runtime.mainThreadId, current);
+      await advanceInbox(host, pref, runtime.mainThreadId, current, coordinationThreadId);
     });
     const completed = run.then(() => clearRecoveredError(host));
     tail = completed.then(
@@ -245,7 +284,7 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
         current();
         if (!isPluginDeliveryInput(input)) throw new Error('Invalid Superagent delivery');
         const { pref, runtime } = await reconcile();
-        await observe(host, input, pref, runtime.mainThreadId);
+        if (input.threadId !== runtime.coordinationThreadId) await observe(host, input, pref, runtime.mainThreadId);
         return { deliveryId: input.deliveryId };
       },
       'superagent.tick': tick,
@@ -255,7 +294,8 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
           throw new Error('Superagent requires an ordinary member invocation');
         await context.assertCurrent();
         const { pref, runtime, works } = await reconcile();
-        const coordinator = context.catId === pref.coordinatorId && context.threadId === runtime.mainThreadId;
+        const coordinator = context.catId === pref.coordinatorId &&
+          (context.threadId === runtime.mainThreadId || context.threadId === runtime.coordinationThreadId);
         const selected = coordinator
           ? works
           : works.filter((work) => work.workerId === context.catId && work.threadId === context.threadId);
@@ -297,7 +337,7 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
         if (
           !context ||
           context.toolExecutionPolicy ||
-          context.threadId !== runtime?.mainThreadId ||
+          (context.threadId !== runtime?.mainThreadId && context.threadId !== runtime?.coordinationThreadId) ||
           context.catId !== pref.coordinatorId
         )
           throw new Error('Only the configured coordinator can route work');
@@ -308,8 +348,21 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
         const event = inboxSchema.parse(eventEntry.value);
         if (event.consoleIntent === 'reply' && plan.decisions.some((decision) => decision.kind !== 'ignore'))
           throw new Error('这次指挥台确认仅授权对话回复。');
+        const actor = event.delivery.envelope.actor;
+        const ownerConsole = actor.kind === 'plugin' && actor.id === host.pluginInstanceId &&
+          event.confirmedBy === context.userId && event.consoleIntent === 'route_work';
+        if (plan.decisions.some((decision) => decision.kind === 'start') && !ownerConsole &&
+            (actor.id !== context.userId || !(await isHumanIntake(host, event.delivery)))) {
+          throw new Error('新的工作必须来自当前用户的明确委托。');
+        }
         if (event.confirmedBy && plan.decisions.some((decision) => decision.kind === 'accept'))
           throw new Error('请通过工作验收按钮确认交付。');
+        const workIds = plan.decisions.flatMap((decision) => 'workId' in decision && decision.workId ? [decision.workId] : []);
+        if (workIds.length) {
+          const canonical = new Set((await records(host, 'work', workSchema)).map((work) => work.taskId));
+          if (workIds.some((id) => !canonical.has(id)))
+            throw new Error('workId 必须使用 inspect.works[].taskId 的 canonical Task 编号，不能使用内部 key');
+        }
         const policy = await readPolicy(host);
         const origin = event.delivery.threadId;
         const dispatches = plan.decisions.some((decision) => decision.kind === 'start' || decision.kind === 'follow_up');

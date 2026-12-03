@@ -12,7 +12,7 @@ import {
   snoozeBlocker,
 } from '../src/console.js';
 import { audit, patrol } from '../src/patrol.js';
-import { auditSchema, blockerSchema, type Preferences, reviewSchema } from '../src/state.js';
+import { auditSchema, blockerSchema, type Preferences, reviewSchema, runtimeSchema } from '../src/state.js';
 import { event, fixture } from './fixture.js';
 
 const owner = (f: ReturnType<typeof fixture>) => ({
@@ -54,15 +54,16 @@ async function withWork(f: ReturnType<typeof fixture>) {
   const runtime = await startSuperagent(f.host);
   await runtime.actions['superagent.observe'](event('console-work'));
   await runtime.actions['superagent.tick']({});
-  const main = [...f.sent.values()].find((m) => m.wake)!.threadId;
+  const coordinator = [...f.sent.values()].find((m) => m.wake)!.threadId;
   await runtime.actions['superagent.route'](
     {
       eventId: 'console-work',
       decisions: [{ kind: 'start', title: '导出修复', outcome: '修复导出', workerId: 'worker' }],
     },
-    f.caller(main),
+    f.caller(coordinator),
   );
   await runtime.actions['superagent.tick']({});
+  const main = runtimeSchema.parse(f.rows.get('runtime')?.value).mainThreadId!;
   return { runtime, main, task: [...f.tasks.values()][0] };
 }
 

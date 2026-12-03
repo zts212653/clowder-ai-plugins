@@ -10,7 +10,7 @@ export const preferencesSchema = z.object({
   enabled: z.boolean().default(false),
   started: z.boolean().default(false),
   responsibility: z.string().max(4000).default(''),
-  // The scope earlier versions saved here; it still applies to each key the configuration leaves unset.
+  // Older versions saved the scope here. A confirmed settings import copies it to Host configuration.
   coordinatorId: id.optional(),
   workerIds: z.array(id).optional(),
   threadIds: z.array(id).optional(),
@@ -29,11 +29,7 @@ export async function readPreferences(host: SuperagentHost): Promise<Preferences
   const saved = preferencesSchema.parse(row?.value ?? {});
   return {
     ...saved,
-    ...scopeSchema.parse({
-      coordinatorId: coordinatorId ?? saved.coordinatorId,
-      workerIds: workerIds ?? saved.workerIds,
-      threadIds: threadIds ?? saved.threadIds,
-    }),
+    ...scopeSchema.parse({ coordinatorId, workerIds, threadIds }),
   };
 }
 export async function editPreferences(
@@ -52,6 +48,7 @@ export async function editPreferences(
 export const runtimeSchema = z
   .object({
     mainThreadId: id.optional(),
+    coordinationThreadId: id.optional(),
     error: z.string().optional(),
     /** Command-center chat mirror cursor (last mirrored message timestamp). */
     chatSince: z.number().optional(),
@@ -79,6 +76,7 @@ export const inboxSchema = z
     wakeMessageId: id.optional(),
     confirmedBy: id.optional(),
     consoleIntent: z.enum(['reply', 'route_work']).optional(),
+    coordinationThreadId: id.optional(),
     receivedAt: z.number(),
   })
   .strict();
@@ -282,9 +280,13 @@ export async function editQueue(host: SuperagentHost, kind: QueueKind, id: strin
 
 export async function queued<T>(host: SuperagentHost, kind: QueueKind, prefix: string, schema: z.ZodType<T>) {
   const queue = queueSchema.parse((await host.storage.get('queue'))?.value ?? {});
-  return (await Promise.all(queue[kind].map((id) => read(host, `${prefix}${id}`, schema)))).filter(
-    (entry) => entry !== undefined,
-  );
+  const entries: T[] = [];
+  // Storage crosses the execution RPC boundary; a retained backlog must not fan out into one request per record.
+  for (const id of queue[kind]) {
+    const entry = await read(host, `${prefix}${id}`, schema);
+    if (entry !== undefined) entries.push(entry);
+  }
+  return entries;
 }
 
 export async function read<T>(host: SuperagentHost, key: string, schema: z.ZodType<T>) {

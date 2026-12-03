@@ -15,6 +15,37 @@ export function createSettings(
   current: () => void,
 ) {
   const actions: Record<string, PluginActionHandler> = {
+    async 'superagent.previous-scope'(_input, _caller, context) {
+      current();
+      await owner(context);
+      const { coordinatorId, workerIds, threadIds } = preferencesSchema.parse((await host.storage.get('preferences'))?.value ?? {});
+      const rows = [
+        { key: 'coordinatorId', label: '助手 Agent', ids: coordinatorId ? [coordinatorId] : undefined },
+        { key: 'workerIds', label: '执行 Agent', ids: workerIds },
+        { key: 'threadIds', label: '监听会话', ids: threadIds },
+      ].flatMap(({ key, label, ids }) => {
+        if (ids === undefined) return [];
+        const detail = ids.join('、') || '未选择';
+        return [{ key, label: key === 'coordinatorId' ? label : `${label}（${ids.length}）`,
+          detail: detail.length > 500 ? `${detail.slice(0, 499)}…` : detail }];
+      });
+      return { render: 'rows', data: { rows, empty: '没有上一版保存的成员或会话。' } };
+    },
+    async 'superagent.import-scope'(_input, _caller, context) {
+      current();
+      await owner(context, true);
+      const { coordinatorId, workerIds, threadIds } = preferencesSchema.parse((await host.storage.get('preferences'))?.value ?? {});
+      for (const threadId of threadIds ?? []) {
+        if (!(await host.threads.get(threadId))) throw new Error('旧范围中有会话已不可用，请在上方手动选择并保存。');
+      }
+      const targetValues = {
+        ...(coordinatorId === undefined ? {} : { coordinatorId }),
+        ...(workerIds === undefined ? {} : { workerIds: JSON.stringify(workerIds) }),
+        ...(threadIds === undefined ? {} : { threadIds: JSON.stringify(threadIds) }),
+      };
+      if (!Object.keys(targetValues).length) throw new Error('没有上一版保存的成员或会话。');
+      return { render: 'status', label: '已导入上一版选择，重新打开设置可核对或清空。', data: { imported: Object.keys(targetValues) }, targetValues };
+    },
     async 'superagent.enable'(_input, _caller, context) {
       current();
       await owner(context, true);

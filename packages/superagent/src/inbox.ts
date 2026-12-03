@@ -11,6 +11,7 @@ import {
   planSchema,
   proposalSchema,
   type Preferences,
+  type WorkLink,
   queued,
   read,
   records,
@@ -18,13 +19,24 @@ import {
   saveOnce,
   workSchema,
 } from './state.js';
-import { send } from './work.js';
+import { isHumanIntake, notification, send, wasMemberAdmission } from './work.js';
+
+async function needsCoordination(host: SuperagentHost, input: PluginMessageDelivery, work: WorkLink | undefined) {
+  const actor = input.envelope.actor;
+  if (actor.kind === 'user') return isHumanIntake(host, input);
+  if (actor.kind !== 'cat' || work?.workerId === actor.id) return false;
+  const response = (await host.threads.readMessages(input.threadId, { limit: 100 })).find(
+    (message) => message.id === input.envelope.messageId && message.sender.catId === actor.id,
+  )?.response;
+  return response !== undefined && response.status !== 'processing' && response.status !== 'completed';
+}
 
 export async function observe(
   host: SuperagentHost,
   input: PluginDeliveryInput,
   pref: Preferences,
   mainThreadId: string | undefined,
+  coordinationThreadId?: string,
 ) {
   // Execution-status IDs are opaque and are not the invocation IDs in response history.
   // The published terminal message supplies the exact response identity instead.
@@ -33,12 +45,13 @@ export async function observe(
   const work = works.find((entry) => entry.threadId === input.threadId);
   if (input.envelope.actor.kind === 'plugin' && input.envelope.actor.id === host.pluginInstanceId) return;
   if (
-    input.threadId === mainThreadId &&
+    (input.threadId === mainThreadId || input.threadId === coordinationThreadId) &&
     input.envelope.actor.kind === 'cat' &&
     input.envelope.actor.id === pref.coordinatorId
   )
     return;
   if (!pref.threadIds.includes(input.threadId) && input.threadId !== mainThreadId && !work) return;
+  if (work && await wasMemberAdmission(host, work)) return;
   if (work && input.envelope.actor.kind === 'cat' && input.envelope.actor.id === work.workerId) {
     const response = (await host.threads.readMessages(input.threadId, { limit: 100 })).find(
       (message) => message.id === input.envelope.messageId && message.sender.catId === work.workerId,
@@ -56,16 +69,13 @@ export async function observe(
       await editQueue(host, 'reports', `${response.executionId}:host-failure`, true);
       return;
     }
-    const message = await host.messaging.get(input.envelope.messageId);
-    const invocationId = message?.extra?.stream?.invocationId;
-    if (invocationId) {
-      const terminal = await read(host, `terminal:${invocationId}`, z.object({ workId: z.string() }));
-      if (terminal?.workId === work.taskId) return;
-    }
+    // Native reports own progress and results. Ordinary worker narration cannot wake the coordinator.
+    return;
   }
   const { policy } = await readPolicy(host);
   const source = work?.sourceThreadId ?? input.threadId;
-  if (policy.mode === 'observe' || supervisionFor(policy, source) !== 'managed') return;
+  if (policy.mode === 'observe' || supervisionFor(policy, source) !== 'managed' ||
+      !(await needsCoordination(host, input, work))) return;
   await enqueueIntake(host, input);
 }
 
@@ -175,13 +185,18 @@ export async function confirmPolicyPlan(
   return { proposal: applied };
 }
 
-export async function advanceInbox(host: SuperagentHost, pref: Preferences, mainThreadId: string, current: () => void) {
+export async function advanceInbox(
+  host: SuperagentHost,
+  pref: Preferences,
+  mainThreadId: string,
+  current: () => void,
+  coordinationThreadId?: string,
+) {
   if (!pref.coordinatorId) return;
   const inbox = await queued(host, 'inbox', 'inbox:', inboxSchema);
-  if (inbox.some((entry) => entry.phase === 'failed')) return;
   const routed = inbox.find((entry) => entry.phase === 'routed');
   if (routed) {
-    const response = (await host.threads.readMessages(mainThreadId, { limit: 100 })).find(
+    const response = (await host.threads.readMessages(routed.coordinationThreadId ?? mainThreadId, { limit: 100 })).find(
       (message) =>
         message.sender.catId === pref.coordinatorId &&
         message.response?.inputMessageIds.includes(routed.wakeMessageId ?? routed.delivery.envelope.messageId),
@@ -192,6 +207,11 @@ export async function advanceInbox(host: SuperagentHost, pref: Preferences, main
         await editQueue(host, 'inbox', routed.delivery.deliveryId, false);
         return;
       }
+      current();
+      await send(host, mainThreadId, `coordination-failure:${routed.delivery.deliveryId}:${routed.attempt}`,
+        await notification(host, routed.delivery.threadId, '跟进未完成',
+          '助手本轮未完成判断，原消息与已有工作已保留。',
+          '如需继续，请在插件设置的「恢复处理」中确认重试未完成的判断。'));
       await host.storage.set(`inbox:${routed.delivery.deliveryId}`, {
         ...routed,
         phase: 'failed',
@@ -212,7 +232,11 @@ export async function advanceInbox(host: SuperagentHost, pref: Preferences, main
     const source = work?.sourceThreadId ?? threadId;
     const applicable = pref.threadIds.includes(threadId) || threadId === mainThreadId || work;
     const action = next.consoleIntent === 'route_work' ? 'route_work' : 'reply';
-    if (!applicable || !followsEvents(policy, source) || authorizationFor(policy, action, source) === 'deny') {
+    const confirmedConsole = next.confirmedBy && next.delivery.envelope.actor.kind === 'plugin' &&
+      next.delivery.envelope.actor.id === host.pluginInstanceId;
+    if (!applicable || !followsEvents(policy, source) || authorizationFor(policy, action, source) === 'deny' ||
+        (work && await wasMemberAdmission(host, work)) ||
+        (!confirmedConsole && !(await needsCoordination(host, next.delivery, work)))) {
       await audit(host, {
         actor: 'system', action: 'policy_intake_skipped', summary: '会话范围或监管策略不再允许此事件唤醒协调成员。',
         refs: [source, `message:${next.delivery.envelope.messageId}`],
@@ -222,12 +246,14 @@ export async function advanceInbox(host: SuperagentHost, pref: Preferences, main
       continue;
     }
     let wakeMessageId = next.delivery.envelope.messageId;
+    const wakeThreadId = !next.confirmedBy && threadId !== mainThreadId
+      ? next.coordinationThreadId ?? coordinationThreadId ?? mainThreadId : mainThreadId;
     if (threadId !== mainThreadId || next.attempt > 0 || next.confirmedBy) {
       const dispatchId = `coordinate:${id}:${next.attempt}`;
       const request = {
         id: dispatchId,
         card: work?.taskId ? `work:${work.taskId}` : `intake:${id}`,
-        coordinatorThreadId: mainThreadId,
+        coordinatorThreadId: wakeThreadId,
         automatic: !next.confirmedBy && !next.attempt,
       };
       const reservation = await reserveWake(host, policy, request);
@@ -249,7 +275,7 @@ export async function advanceInbox(host: SuperagentHost, pref: Preferences, main
       current();
       const sent = await send(
         host,
-        mainThreadId,
+        wakeThreadId,
         dispatchId,
         next.confirmedBy
           ? [
@@ -258,7 +284,10 @@ export async function advanceInbox(host: SuperagentHost, pref: Preferences, main
               command,
             ].join('\n')
           : [
-              '所选会话有新的动态，请查看待处理事件；已有事项沿原工作继续。',
+              `Superagent 收到待处理事件：${JSON.stringify({
+                eventId: id, sourceThreadId: threadId, sourceMessageId: next.delivery.envelope.messageId,
+              })}`,
+              '先用 plugin_list_tools 读取 official.superagent，再通过 plugin_call 调用 superagent_inspect 和 superagent_route。已有事项沿原工作继续。',
               `允许处理的范围：${pref.responsibility}`,
               '越界操作与高风险动作须沿原授权入口处理。',
             ].join('\n'),
@@ -267,7 +296,7 @@ export async function advanceInbox(host: SuperagentHost, pref: Preferences, main
       wakeMessageId = sent.messageId;
       await completeWake(host, dispatchId, sent.messageId);
     }
-    await host.storage.set(`inbox:${id}`, { ...next, wakeMessageId, phase: 'routed' });
+    await host.storage.set(`inbox:${id}`, { ...next, wakeMessageId, coordinationThreadId: wakeThreadId, phase: 'routed' });
     return;
   }
 }
