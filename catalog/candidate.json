@@ -3144,16 +3144,16 @@
       "keywords": ["disk usage", "storage", "worktree", "存储", "工作树"],
       "versions": [
         {
-          "version": "0.1.0-alpha.20",
+          "version": "0.1.0-alpha.21",
           "contractVersion": "0.4.0-candidate.0",
           "manifestPath": "plugin.yaml",
           "artifact": {
             "kind": "npm",
             "packageName": "@clowder-ai/storage-governance",
-            "version": "0.1.0-alpha.20",
-            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/storage-governance/-/storage-governance-0.1.0-alpha.20.tgz",
-            "integrity": "sha512-+nU4kSwMI68bFeiXKx9ObCQXTmGo/ouTzdGWb45J94ieBsSREuzBkF0LKeM7ztiQMaroswK2cyLeb7AqXS2ZuA==",
-            "shasum": "d66270156103bab963b940a0b07361a8a52380ff",
+            "version": "0.1.0-alpha.21",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/storage-governance/-/storage-governance-0.1.0-alpha.21.tgz",
+            "integrity": "sha512-zfULf/b0hXo12ZG+KQy5Pa365+UnYY4rLpjNP9f+9DO4QCreuVkv9s6Q5f0sJjkh9Z0g2TnQYfVnbIz551Mitw==",
+            "shasum": "484e2c70f860ea0e730a02a7a849cf9a008e6d27",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/storage-governance"
