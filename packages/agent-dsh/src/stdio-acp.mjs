@@ -1,0 +1,179 @@
+import { createHash } from 'node:crypto';
+import { addAbortListener } from 'node:events';
+import { PassThrough } from 'node:stream';
+
+const encoder = new TextEncoder();
+
+class DshAcpError extends Error {
+  constructor({ code, data }) {
+    super('DeepSeek Harness ACP request rejected');
+    this.code = code;
+    this.data = data;
+  }
+}
+
+// Never expose raw ACP errors. Desktop diagnostics can include account details or local paths.
+export function dshOpenFailure(resume, error) {
+  if (!resume) return { ok: false, code: 'failed', reason: 'DeepSeek Harness could not open the native session' };
+  if (!(error instanceof DshAcpError) || error.code !== -32603)
+    return { ok: false, code: 'resume_unavailable', reason: 'DeepSeek Harness did not open the expected native session' };
+  const detail = typeof error.data?.details === 'string' ? error.data.details : '';
+  const reason = [
+    [/^mcp-client\([A-Za-z0-9_-]{1,32}\): initial connection or tool synchronization failed\b/, 'dsh_resume_mcp_startup: 恢复会话时工具服务启动失败，已保留原历史。'],
+    [/^session "[^"\r\n]{1,128}" is already owned by an active write handle$/, 'dsh_resume_write_lease: 原会话仍有写入者，已保留原历史。'],
+    [/^(EACCES|EPERM|EBUSY):/, 'dsh_resume_file_access: 无法打开原会话文件，已保留原历史。'],
+    [/^no adapter registered for provider "[^"\r\n]{1,128}"$/, 'dsh_resume_provider_unavailable: 原会话所用模型提供方未在当前成员启用，已保留原历史。'],
+    [/^pi-ai provider "[^"\r\n]{1,128}" has no configured model "[^"\r\n]{1,128}"$/, 'dsh_resume_model_unavailable: 原会话所用模型未在当前成员配置，已保留原历史。'],
+  ].find(([pattern]) => pattern.test(detail))?.[1];
+  // The exact Desktop reports missing journals as an internal error too.
+  return error.data?.reason === 'session_not_found' || error.data?.details?.code === 'ENOENT'
+    ? { ok: false, code: 'resume_unavailable' }
+    : { ok: false, code: 'failed', reason: reason ?? 'dsh_resume_unclassified: 原会话恢复失败，已保留原历史。' };
+}
+
+export function createDshStdioAcp(child, { cwd, configurationScope }) {
+  const pending = new Map();
+  let requestId = 0;
+  let nativeSessionId;
+  let configOptions;
+  let capabilities;
+  let updates;
+  let closed;
+  let dirty = false;
+
+  const write = (payload) => child.write(encoder.encode(JSON.stringify({ jsonrpc: '2.0', ...payload }) + '\n'));
+  function close(error) {
+    closed ??= error;
+    for (const request of pending.values()) request.reject(closed);
+    pending.clear();
+  }
+  function request(method, params, signal) {
+    if (closed) return Promise.reject(closed);
+    signal?.throwIfAborted();
+    const id = ++requestId;
+    const response = Promise.withResolvers();
+    pending.set(id, response);
+    const abort = signal && addAbortListener(signal, () => {
+      if (pending.delete(id)) response.reject(signal.reason);
+    });
+    void write({ id, method, params }).catch((error) => {
+      if (pending.delete(id)) response.reject(error);
+    });
+    return response.promise.finally(() => abort?.[Symbol.dispose]());
+  }
+  async function read() {
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for await (const chunk of child.stdout) {
+      buffer += decoder.decode(chunk, { stream: true });
+      let end;
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 1);
+        if (!line.trim()) continue;
+        const { id, method, params, result, error } = JSON.parse(line);
+        if (method && id !== undefined) {
+          if (method === 'session/request_permission') {
+            const options = params.options ?? [];
+            const rejected = options.find(({ kind }) => kind === 'reject_once') ??
+              options.find(({ kind }) => kind === 'reject_always') ??
+              options.find(({ optionId }) => optionId === 'reject');
+            await write({ id, result: { outcome: rejected
+              ? { outcome: 'selected', optionId: rejected.optionId }
+              : { outcome: 'cancelled' } } });
+          } else {
+            await write({ id, error: { code: -32601, message: 'Unsupported ACP method' } });
+          }
+        } else if (method === 'session/update') {
+          if (params.sessionId === nativeSessionId) updates?.write({ kind: 'update', update: params });
+        } else if (!method && pending.has(id)) {
+          const response = pending.get(id);
+          pending.delete(id);
+          if (error) response.reject(new DshAcpError(error));
+          else response.resolve(result);
+        }
+      }
+    }
+    close(new Error('DeepSeek Harness ACP pipe closed'));
+  }
+  async function drainStderr() {
+    for await (const _chunk of child.stderr) {
+      // Drain provider diagnostics without recording arbitrary native content.
+    }
+  }
+  void read().catch(close);
+  void drainStderr().catch(close);
+
+  const configuration = () => ({
+    nativeSessionId,
+    preferenceScope: createHash('sha256').update(JSON.stringify([configurationScope, nativeSessionId])).digest('hex'),
+    configOptions,
+  });
+  const cancel = () => write({ method: 'session/cancel', params: { sessionId: nativeSessionId } });
+  return {
+    async open(resumeNativeSessionId, signal) {
+      capabilities = (await request('initialize', { protocolVersion: 1 }, signal)).agentCapabilities;
+      const options = { cwd, mcpServers: [] };
+      const restored = await (resumeNativeSessionId
+        ? request('session/resume', { ...options, sessionId: resumeNativeSessionId }, signal)
+        : request('session/new', options, signal));
+      signal.throwIfAborted();
+      const actual = restored?.sessionId ?? (restored && resumeNativeSessionId);
+      if (typeof actual !== 'string' || !actual || (resumeNativeSessionId && actual !== resumeNativeSessionId))
+        throw new Error('DeepSeek Harness did not confirm the expected native session');
+      nativeSessionId = actual;
+      configOptions = restored.configOptions;
+      return nativeSessionId;
+    },
+    readConfiguration() {
+      return configuration();
+    },
+    async setConfiguration({ configId, value }, signal) {
+      const result = await request('session/set_config_option', { sessionId: nativeSessionId, configId, value }, signal);
+      if (Array.isArray(result?.configOptions)) configOptions = result.configOptions;
+      return { ...configuration(), configOptions: result?.configOptions };
+    },
+    prompt({ prompt }, signal) {
+      signal.throwIfAborted();
+      const stream = new PassThrough({ objectMode: true });
+      updates = stream;
+      const abort = addAbortListener(signal, () => {
+        if (!dirty) {
+          dirty = true;
+          void cancel().catch(() => {});
+        }
+        stream.end({ kind: 'terminal', stopReason: 'cancelled', finalResponse: false });
+      });
+      void request('session/prompt', {
+        sessionId: nativeSessionId, prompt: [{ type: 'text', text: prompt }],
+      }, signal).then(
+        (result) => stream.end({ kind: 'terminal', stopReason: result?.stopReason, finalResponse: true }),
+        (error) => {
+          dirty = true;
+          if (!signal.aborted) stream.destroy(error);
+        },
+      ).finally(() => {
+        abort[Symbol.dispose]();
+        updates = undefined;
+      });
+      return stream;
+    },
+    get needsReopen() {
+      return dirty || Boolean(closed);
+    },
+    async cancel() {
+      if (!updates || updates.destroyed || updates.writableEnded) return false;
+      dirty = true;
+      await cancel();
+      return true;
+    },
+    async release() {
+      try {
+        if (nativeSessionId && capabilities?.sessionCapabilities?.close && !closed)
+          await request('session/close', { sessionId: nativeSessionId }, AbortSignal.timeout(10_000));
+      } finally {
+        await child.terminate();
+      }
+    },
+  };
+}

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createDshStdioAcp, dshOpenFailure } from './stdio-acp.mjs';
 import { configureNativePreferences } from './native-preferences.mjs';
 
 const unavailable = {
@@ -17,6 +17,19 @@ function create() {
     start({ dataPath } = {}) {
       const sessions = new Map();
       const turns = new Map();
+      async function openNative(runtime, sessionId, resumeNativeSessionId, instructions, signal) {
+        const prepared = await runtime.prepare({ hostSessionId: sessionId, resumeNativeSessionId, instructions }, signal);
+        const child = await runtime.openProcess({ hostSessionId: sessionId, args: [] }, signal);
+        const acp = createDshStdioAcp(child, prepared);
+        try {
+          const nativeId = await acp.open(resumeNativeSessionId, signal);
+          return { acp, nativeId, instructions };
+        } catch (error) {
+          await acp.release().catch(() => {});
+          signal.throwIfAborted();
+          return dshOpenFailure(resumeNativeSessionId, error);
+        }
+      }
       return {
         actions: {
           describe: () => ({
@@ -80,65 +93,31 @@ function create() {
             };
           },
           async openSession(input, context) {
-            const acp = context?.nativeRuntime?.acp;
-            if (!acp)
+            const runtime = context?.nativeRuntime;
+            if (!runtime?.openProcess || !runtime.prepare)
               return { ok: false, code: 'failed', reason: unavailable.reason };
             const body = input.instructions;
-            if (!body.trim())
-              return {
-                ok: false,
-                code: 'failed',
-                reason: 'DeepSeek Harness identity is empty',
-              };
+            if (!body.trim() || sessions.has(input.sessionId))
+              return { ok: false, code: 'failed', reason: 'DeepSeek Harness session unavailable' };
             const resumeNativeSessionId = input.resume?.nativeSessionId;
-            const marker =
-              '<!-- clowder-l0:' +
-              createHash('sha256').update(body).digest('hex') +
-              ' -->';
-            const result = await acp.open(
-              {
-                hostSessionId: input.sessionId,
-                resumeNativeSessionId,
-                startup: {
-                  moduleUrl: new URL('./dsh-l0-series.mjs', import.meta.url)
-                    .href,
-                  config: { marker, body },
-                },
-              },
-              context.signal,
-            );
-            if (!result.ok)
-              return {
-                ok: false,
-                code: result.code,
-                reason:
-                  result.reason ?? 'DeepSeek Harness could not open the native session',
-              };
-            if (
-              resumeNativeSessionId &&
-              result.nativeSessionId !== resumeNativeSessionId
-            ) {
-              await acp.release(input.sessionId);
-              return {
-                ok: false,
-                code: 'resume_unavailable',
-                reason: 'DeepSeek Harness returned a different native session',
-              };
-            }
-            sessions.set(input.sessionId, result.nativeSessionId);
+            const session = await openNative(runtime, input.sessionId, resumeNativeSessionId, body, context.signal);
+            if (!session.acp) return session;
+            sessions.set(input.sessionId, session);
             return {
               ok: true,
               binding: {
                 state: 'bound',
-                nativeSessionId: result.nativeSessionId,
+                nativeSessionId: session.nativeId,
               },
             };
           },
           async *startTurn(input, context) {
-            const acp = context?.nativeRuntime?.acp;
-            const nativeId = sessions.get(input.sessionId);
-            if (!acp || !nativeId || turns.has(input.sessionId))
+            const session = sessions.get(input.sessionId);
+            const authorizeTurn = context?.nativeRuntime?.authorizeTurn;
+            if (!session || !authorizeTurn || turns.has(input.sessionId))
               throw new Error('DeepSeek Harness session unavailable');
+            let { acp } = session;
+            const { nativeId, instructions } = session;
             const controller = new AbortController();
             const signal = AbortSignal.any([context.signal, controller.signal]);
             turns.set(input.sessionId, {
@@ -148,8 +127,19 @@ function create() {
             let hasOutput = false;
             let messageUsage;
             try {
+              if (acp.needsReopen) {
+                await acp.release();
+                const reopened = await openNative(context.nativeRuntime, input.sessionId, nativeId, instructions, signal);
+                if (!reopened.acp) throw new Error(reopened.reason ?? 'DeepSeek Harness native session cannot be resumed');
+                sessions.set(input.sessionId, reopened);
+                acp = reopened.acp;
+              }
               if (input.preferences !== undefined)
                 await configureNativePreferences(acp, input.sessionId, nativeId, input.preferences, dataPath, signal);
+              const authorization = await authorizeTurn({
+                hostSessionId: input.sessionId, nativeSessionId: nativeId, prompt: input.prompt,
+              }, signal);
+              if (!authorization.ok) throw new Error('DeepSeek Harness turn not authorized');
               const stream = await acp.prompt(
                 { hostSessionId: input.sessionId, prompt: input.prompt },
                 signal,
@@ -207,9 +197,9 @@ function create() {
               turns.delete(input.sessionId);
             }
           },
-          async cancel(input, context) {
+          async cancel(input) {
             const turn = turns.get(input.sessionId);
-            const acp = context?.nativeRuntime?.acp;
+            const acp = sessions.get(input.sessionId)?.acp;
             if (!turn || !acp || turn.invocationId !== input.invocationId)
               return { ok: false, code: 'turn_ended' };
             if (!(await acp.cancel(input.sessionId)))
@@ -217,17 +207,20 @@ function create() {
             turn.controller.abort();
             return { ok: true };
           },
-          async release(input, context) {
+          async release(input) {
             turns.get(input.sessionId)?.controller.abort();
+            const session = sessions.get(input.sessionId);
             sessions.delete(input.sessionId);
-            await context?.nativeRuntime?.acp?.release(input.sessionId);
+            await session?.acp.release();
             return { ok: true };
           },
         },
-        stop() {
+        async stop() {
           for (const turn of turns.values()) turn.controller.abort();
           turns.clear();
+          const release = Promise.allSettled([...sessions.values()].map(({ acp }) => acp.release()));
           sessions.clear();
+          await release;
         },
       };
     },
