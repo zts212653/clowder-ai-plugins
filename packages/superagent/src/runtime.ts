@@ -1,7 +1,12 @@
 import { isPluginDeliveryInput } from '@clowder-ai/plugin-contract';
 import type { ModulePluginHostShape, PluginModuleActivationShape } from '@clowder-ai/plugin-sdk';
-import { advanceInbox, clearRecoveredError, observe } from './inbox.js';
+import { flushArtifactReviews } from './artifacts.js';
+import { createConsole } from './console.js';
+import { assertSourceGoalStages } from './gates.js';
+import { advanceInbox, clearRecoveredError, holdPolicyPlan, observe } from './inbox.js';
 import { coordinatorInstructions } from './instructions.js';
+import { audit, patrol } from './patrol.js';
+import { authorizationFor, followsEvents, readPolicy, routingAllowed, supervisionFor } from './policy.js';
 import { createSettings } from './settings.js';
 import {
   editQueue,
@@ -17,12 +22,18 @@ import {
   saveOnce,
   workSchema,
 } from './state.js';
-import { applyPlan, findWork, publish, send } from './work.js';
+import { applyPlan, clearWorkQuestions, findWork, publish, recordDelivery, send } from './work.js';
+
+/** The zero-LLM patrol re-reads every tracked source at most this often. */
+const PATROL_INTERVAL_MS = 30_000;
 
 export type SuperagentHost = Pick<ModulePluginHostShape, 'pluginInstanceId' | 'config' | 'log'> & {
   storage: Pick<ModulePluginHostShape['storage'], 'get' | 'set' | 'compareAndSet'>;
   messaging: Pick<ModulePluginHostShape['messaging'], 'get' | 'send' | 'subscribe' | 'unsubscribe'>;
-  threads: Pick<ModulePluginHostShape['threads'], 'get' | 'list' | 'create' | 'update' | 'readMessages'>;
+  threads: Pick<
+    ModulePluginHostShape['threads'],
+    'get' | 'list' | 'create' | 'update' | 'readMessages' | 'getCats'
+  >;
   tasks: Pick<ModulePluginHostShape['tasks'], 'get' | 'list' | 'create' | 'update'>;
 };
 
@@ -31,6 +42,11 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
   let tail = Promise.resolve();
   let reconciliation = Promise.resolve();
   const subscribed = new Set<string>();
+  const publishPatrolNotice = async (threadId: string, notice: { id: string; text: string }) => {
+    await send(host, threadId, `patrol:${notice.id}`, notice.text);
+    const { patrolNotice: _sent, ...runtime } = (await read(host, 'runtime', runtimeSchema)) ?? {};
+    await host.storage.set('runtime', runtime);
+  };
   const current = () => {
     if (stopped) throw new Error('Superagent stopped');
   };
@@ -38,7 +54,7 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
   const reconcile = () => {
     const run = reconciliation.then(async () => {
       current();
-      const pref = await preferences();
+      const [pref, { policy }] = await Promise.all([preferences(), readPolicy(host)]);
       let runtime = (await read(host, 'runtime', runtimeSchema)) ?? {};
       if (!runtime.mainThreadId && pref.coordinatorId) {
         const main = await host.threads.create({
@@ -57,9 +73,9 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
             preferredCats: [pref.coordinatorId],
           });
       }
-      const works = await records(host, 'work:', workSchema);
+      const works = await records(host, 'work', workSchema);
       const wanted = new Set([
-        ...(pref.enabled || pref.started ? pref.threadIds : []),
+        ...(pref.enabled || pref.started ? pref.threadIds.filter((id) => supervisionFor(policy, id) !== 'muted') : []),
         ...works.map((work) => work.threadId),
         ...(runtime.mainThreadId ? [runtime.mainThreadId] : []),
       ]);
@@ -74,7 +90,7 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
         });
         subscribed.add(id);
       }
-      return { pref, runtime, works };
+      return { pref, runtime, works, policy };
     });
     reconciliation = run.then(
       () => undefined,
@@ -85,7 +101,7 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
   const tick = () => {
     const run = tail.then(async () => {
       current();
-      const { pref, runtime } = await reconcile();
+      const { pref, runtime, works, policy } = await reconcile();
       if (!runtime.mainThreadId) return;
       for (const report of await queued(host, 'reports', 'report:', reportSchema)) {
         current();
@@ -109,7 +125,7 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
                 work,
                 key,
                 `${work.title}：${report.content}`,
-                report.kind === 'question' || report.kind === 'result',
+                report.kind === 'result' ? 'result' : report.kind === 'question',
               );
         if (task.entrustedWork?.closure.state === 'open')
           await host.tasks.update(task.id, {
@@ -128,17 +144,70 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
               },
             },
           });
+        if (report.kind !== 'question') await clearWorkQuestions(host, work, report.kind === 'result' ? key : undefined);
+        await recordDelivery(host, work, report.kind === 'result' ? message.messageId : undefined);
         await host.storage.set(`report:${key}`, { ...report, applied: true });
         await editQueue(host, 'reports', key, false);
       }
-      if (!pref.enabled || !pref.coordinatorId) return;
+      if (!pref.enabled || !pref.coordinatorId || policy.mode === 'paused') return;
+      const postPatrolNotice = async () => {
+        const latest = (await readPolicy(host)).policy;
+        return latest.mode !== 'observe' && latest.mode !== 'paused' &&
+          authorizationFor(latest, 'escalate_to_board', runtime.mainThreadId) === 'auto';
+      };
+      if (runtime.patrolNotice && await postPatrolNotice()) {
+        await publishPatrolNotice(runtime.mainThreadId, runtime.patrolNotice);
+      }
+      // The zero-LLM patrol re-derives blockers from their sources. It runs on a
+      // throttle so a 3s tick does not re-read every thread on every pass.
+      const now = Date.now();
+      if (!runtime.lastPatrolAt || now - runtime.lastPatrolAt >= PATROL_INTERVAL_MS) {
+        current();
+        const result = await patrol(host, pref, now, policy);
+        await flushArtifactReviews(host);
+        const surfaced = result.created.filter((row) => !row.snoozedUntil || row.snoozedUntil <= now);
+        let notice: { id: string; text: string } | undefined;
+        if (surfaced.length || result.resolved.length) {
+          const entry = await audit(host, {
+            actor: 'patrol',
+            action: 'patrol_reconciled',
+            summary: `巡检复核阻塞：新增或更新 ${surfaced.length} 项，自动收口 ${result.resolved.length} 项。`,
+            refs: [...surfaced.map((row) => row.id), ...result.resolved.map((row) => row.id)],
+          }, now);
+          const managed = (row: (typeof surfaced)[number]) => {
+            const work = row.workId ? works.find((item) => item.taskId === row.workId) : undefined;
+            const source = work?.sourceThreadId ?? row.threadId;
+            return !source || followsEvents(policy, source);
+          };
+          const additions = surfaced.filter(managed);
+          const closures = result.resolved.filter(managed);
+          if ((additions.length || closures.length) && await postPatrolNotice()) {
+            notice = {
+              id: entry.id,
+              text: [
+                `巡检复核阻塞：新增或更新 ${additions.length} 项，自动收口 ${closures.length} 项。`,
+                ...[
+                  ...additions.map((row) => `待跟进：${row.title}`),
+                  ...closures.map((row) => `已收口：${row.title}`),
+                ].slice(0, 8),
+              ].join('\n'),
+            };
+          }
+        }
+        await host.storage.set('runtime', {
+          ...(await read(host, 'runtime', runtimeSchema)) ?? {},
+          lastPatrolAt: now,
+          ...(notice ? { patrolNotice: notice } : {}),
+        });
+        if (notice) await publishPatrolNotice(runtime.mainThreadId, notice);
+      }
       for (const plan of await queued(host, 'plans', 'plan:', planSchema)) {
         current();
-        if (!plan.applied) await applyPlan(host, pref, runtime.mainThreadId, plan);
+        if (!plan.applied && !(await applyPlan(host, pref, runtime.mainThreadId, plan))) continue;
         await editQueue(host, 'plans', plan.eventId, false);
       }
       current();
-      await advanceInbox(host, pref, runtime.mainThreadId);
+      await advanceInbox(host, pref, runtime.mainThreadId, current);
     });
     const completed = run.then(() => clearRecoveredError(host));
     tail = completed.then(
@@ -171,6 +240,7 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
     },
     actions: {
       ...createSettings(host, preferences, reconcile, current),
+      ...createConsole(host, preferences, current),
       async 'superagent.observe'(input) {
         current();
         if (!isPluginDeliveryInput(input)) throw new Error('Invalid Superagent delivery');
@@ -214,7 +284,7 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
             ? {
                 inbox,
                 sources,
-                questions: (await records(host, 'question:', questionSchema)).filter((q) => !q.resolved),
+                questions: (await records(host, 'question', questionSchema)).filter((q) => !q.resolved),
               }
             : {}),
         };
@@ -232,8 +302,47 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
         )
           throw new Error('Only the configured coordinator can route work');
         await context.assertCurrent();
-        const event = await read(host, `inbox:${plan.eventId}`, inboxSchema);
-        if (!event) throw new Error('Unknown source event');
+        const eventKey = `inbox:${plan.eventId}`;
+        const eventEntry = await host.storage.get(eventKey);
+        if (!eventEntry) throw new Error('Unknown source event');
+        const event = inboxSchema.parse(eventEntry.value);
+        if (event.consoleIntent === 'reply' && plan.decisions.some((decision) => decision.kind !== 'ignore'))
+          throw new Error('这次指挥台确认仅授权对话回复。');
+        if (event.confirmedBy && plan.decisions.some((decision) => decision.kind === 'accept'))
+          throw new Error('请通过工作验收按钮确认交付。');
+        const policy = await readPolicy(host);
+        const origin = event.delivery.threadId;
+        const dispatches = plan.decisions.some((decision) => decision.kind === 'start' || decision.kind === 'follow_up');
+        const permission = authorizationFor(policy.policy, 'route_work', origin);
+        if (!followsEvents(policy.policy, origin) || (dispatches && permission === 'deny')) {
+          await context.assertCurrent();
+          await audit(host, {
+            actor: 'system', action: 'policy_work_denied',
+            summary: '当前监管策略禁止此次派发，保留原会话证据。',
+            refs: [origin, `message:${event.delivery.envelope.messageId}`],
+          }, event.receivedAt);
+          if (event.phase !== 'confirming' && event.phase !== 'done' &&
+              (await host.storage.compareAndSet(eventKey, eventEntry.revision, { ...event, phase: 'done' })).applied) {
+            await editQueue(host, 'inbox', plan.eventId, false);
+          }
+          return { accepted: false, reason: 'policy_denied', eventId: plan.eventId };
+        }
+        if (plan.decisions.some((decision) => decision.kind === 'start')) {
+          if (plan.decisions.some((decision) => decision.kind === 'start' && !pref.workerIds.includes(decision.workerId)))
+            throw new Error('Worker is outside configured scope');
+          await assertSourceGoalStages(host, pref, origin);
+        }
+        if (event.phase === 'confirming' || (dispatches && !routingAllowed(policy, {
+          threadId: origin, confirmed: Boolean(event.confirmedBy), ownerMessage: event.delivery.envelope.actor.kind === 'user',
+        }))) {
+          const confirmation = await holdPolicyPlan(host, plan, () => context.assertCurrent());
+          await audit(host, {
+            actor: 'system', action: 'policy_work_confirmation_requested',
+            summary: '派发等待主理人确认，原会话与工作判断已保留。',
+            refs: [origin, `message:${event.delivery.envelope.messageId}`, confirmation.proposalId],
+          }, event.receivedAt);
+          return confirmation;
+        }
         const before = await read(host, `plan:${plan.eventId}`, planSchema);
         if (before) {
           if (JSON.stringify(before.decisions) !== JSON.stringify(plan.decisions))
@@ -290,7 +399,7 @@ export async function startSuperagent(host: SuperagentHost): Promise<PluginModul
             threadId: runtime?.mainThreadId ?? null,
             status: runtime?.error ? 'error' : !ready ? 'setup' : pref.enabled ? 'listening' : 'paused',
             detail: runtime?.error,
-            badgeCount: (await records(host, 'question:', questionSchema)).filter((q) => !q.resolved).length,
+            badgeCount: (await records(host, 'question', questionSchema)).filter((q) => !q.resolved).length,
           }),
         };
       },

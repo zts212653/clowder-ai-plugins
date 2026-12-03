@@ -1,2 +1,5 @@
 plugin:
   entry: My assistant
+load:
+  loading: Opening the command console…
+  error: The command console could not be opened.

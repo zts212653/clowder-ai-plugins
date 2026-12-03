@@ -97,6 +97,21 @@ export function fixture(): Fixture {
         threads.set(id, next);
         return next;
       },
+      getCats: async (id) => {
+        const thread = threads.get(id);
+        const cat = (catId: string) => ({ catId, displayName: catId, aliases: [] as string[] });
+        const participants = (thread?.preferredCats ?? []).map((catId) => ({
+          ...cat(catId),
+          lastMessageAt: 1,
+          messageCount: 1,
+        }));
+        return {
+          participants,
+          routableNow: participants.map(({ catId, displayName, aliases }) => ({ catId, displayName, aliases })),
+          routableNotJoined: [],
+          notRoutable: [],
+        };
+      },
     },
     messaging: {
       get: async (id) => messages.get(id) ?? null,
@@ -122,7 +137,9 @@ export function fixture(): Fixture {
         'id' in selector
           ? (tasks.get(selector.id!) ?? null)
           : ([...tasks.values()].find((task) => task.subjectKey === selector.subjectKey) ?? null),
-      list: async () => [...tasks.values()],
+      list: async ({ threadId, kind }) => [...tasks.values()].filter(
+        (task) => (!threadId || task.threadId === threadId) && (!kind || task.kind === kind),
+      ),
       create: async (input) => {
         const previous = [...tasks.values()].find((task) => task.subjectKey === input.subjectKey);
         if (previous) return previous;
@@ -157,15 +174,17 @@ export function fixture(): Fixture {
       update: async (id, patch) => {
         const task = tasks.get(id);
         if (!task) return null;
+        const terminal = 'closure' in (patch.entrustedWork ?? {});
+        if (terminal && patch.status) throw new Error('Terminal closure cannot set task status');
         const next = {
           ...task,
-          ...(patch.status ? { status: patch.status } : {}),
+          status: terminal ? 'done' as const : patch.status ?? task.status,
           ...(task.entrustedWork
             ? {
                 entrustedWork: {
                   ...task.entrustedWork,
                   revision: task.entrustedWork.revision + 1,
-                  ...('closure' in (patch.entrustedWork ?? {}) ? { closure: { state: 'satisfied' } } : {}),
+                  ...(terminal ? { closure: { state: 'satisfied' } } : {}),
                 },
               }
             : {}),

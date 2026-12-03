@@ -101,7 +101,7 @@ test('configuration does not read member or conversation directories or retain r
   const runtime = await startSuperagent(f.host);
   try {
     await runtime.configRefresh?.();
-    for (const method of ['superagent.assistant', 'superagent.workers', 'superagent.settings', 'superagent.choose', 'superagent.page']) {
+    for (const method of ['superagent.assistant', 'superagent.workers', 'superagent.settings', 'superagent.choose']) {
       assert.equal(runtime.actions[method], undefined);
     }
     assert.equal(directoryReads, 0);

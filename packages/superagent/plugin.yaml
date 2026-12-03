@@ -1,5 +1,5 @@
 pluginId: official.superagent
-version: 0.1.0-alpha.5
+version: 0.1.0-alpha.7
 contractVersion: 0.4.0-candidate.0
 name: Superagent
 description:
@@ -101,6 +101,10 @@ features:
         id: report
       - type: webhook
         id: view-route
+      - type: webhook
+        id: console-page
+      - type: webhook
+        id: console-activity
 contributions:
   - type: identity
     id: superagent
@@ -312,3 +316,18 @@ contributions:
       - GET
     action:
       method: superagent.view
+  - type: webhook
+    id: console-page
+    path: superagent/page
+    methods:
+      - GET
+      - POST
+    action:
+      method: superagent.page
+  - type: webhook
+    id: console-activity
+    path: superagent/activity
+    methods:
+      - GET
+    action:
+      method: superagent.activity
