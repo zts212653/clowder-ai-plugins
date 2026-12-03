@@ -1,20 +1,31 @@
+import CryptoKit
 import XCTest
 
 /// Walks the first installable version end to end against `DevMock/mock_gateway.py`:
 /// pairing by the paste field; home with its lead conversations and the folded older ones;
-/// a lead conversation with folded and expanded earlier parts and the 看原线程 switch; every
-/// state of a conversation; links, groups, the children sheet; offline; the corner list;
-/// the home composer; long-press taking a conversation off home and putting it back from the
-/// full list; and home with no lead conversations.
+/// a lead conversation as bubbles with process cards, runs of one cat's replies, and the
+/// 看原对话 switch; every state of a conversation; links, groups, the children sheet; offline;
+/// the corner list; the home composer; the process card's 简略 / 细节 remembered on the host,
+/// a choice writing the draft without sending, and the send carrying the draft revision;
+/// long-press taking a conversation off home and putting it back from the full list; and home
+/// with no lead conversations.
 ///
 /// Needs the mock running and its link passed in (skipped otherwise):
 ///   TEST_RUNNER_CATCAFE_PAIR_LINK='catcafe://pair?...' xcodebuild test -only-testing:CatCafeUITests ...
 /// Screenshots are attached to the result bundle (and written to CATCAFE_SHOTS_DIR when set).
+/// What the app sent is read back from the mock's request log (`GET /dev/requests`).
 final class FirstVersionFlowTests: XCTestCase {
     private var app: XCUIApplication!
+    private var mock: MockGateway!
     private let main = "thread_demo_main"
     /// The fixture's 「学习」 conversation: a lead line by its home label, not by its title.
     private let learningId = "thread_demo_learning"
+    /// A lead line whose (mock) history has a reply in three bubbles with a process card and a
+    /// card with two choices, then a run of two replies from the same cat.
+    private let leadId = "thread_demo_lead_inference"
+    private let bubblesReply = "msg_demo_erence_1"
+    private let runStart = "msg_demo_erence_3"
+    private let toolsOnlyReply = "msg_demo_erence_4"
 
     func testFirstVersionFlow() throws {
         let env = ProcessInfo.processInfo.environment
@@ -22,6 +33,7 @@ final class FirstVersionFlowTests: XCTestCase {
             throw XCTSkip("Start DevMock/mock_gateway.py and pass TEST_RUNNER_CATCAFE_PAIR_LINK.")
         }
         continueAfterFailure = false
+        mock = try XCTUnwrap(MockGateway(link: link), "the pair link names the mock")
         app = XCUIApplication()
         app.launch()
 
@@ -51,22 +63,32 @@ final class FirstVersionFlowTests: XCTestCase {
         app.buttons["olderLines"].tap()
         sleep(1)
 
-        // 4–6. A lead conversation: earlier parts folded, one expanded, then 看原线程.
+        // 4–6. A lead conversation: the process folded into a brief card above the bubbles, one
+        // name plate per run of a cat's replies, then 看原对话 shows it plainly.
         mainLine.tap()
-        let fold = app.buttons["earlier-msg_demo_0203"]
-        must(fold, 10)
+        let card = element("process-msg_demo_0203")
+        must(card, 10)
+        must(text(containing: "目标是单卡 18 ms 以内"), 5)
+        XCTAssertTrue(text(containing: "4 次工具调用 · 42 秒").exists)
+        XCTAssertTrue(text(containing: "我去推理优化那条线看一下最新的对照").exists, "brief: the cat's own line")
+        XCTAssertTrue(app.buttons["processBrief-msg_demo_0203"].isSelected, "brief by default")
         sleep(2)
-        shot("04-lead-folded")
-        fold.tap()
-        must(text(containing: "我去推理优化那条线看一下最新的对照"), 5)
+        shot("04-lead-bubbles-process")
+        // 宪宪's replies from msg_demo_0104 to msg_demo_0150_after_4 are one run: one plate.
+        XCTAssertTrue(element("namePlate-msg_demo_0104").exists)
+        XCTAssertFalse(element("namePlate-msg_demo_0201").exists, "no plate inside a run")
+        XCTAssertTrue(element("namePlate-msg_demo_0203").exists, "a new run after the owner spoke")
+        app.swipeDown(velocity: .slow)
         sleep(1)
-        shot("05-lead-expanded")
+        shot("05-lead-reply-run")
+        app.swipeUp(velocity: .slow)
         app.buttons["originalToggle"].tap()
         sleep(1)
-        XCTAssertFalse(app.buttons["earlier-msg_demo_0203"].exists, "the original thread shows no folds")
-        shot("06-original-thread")
+        XCTAssertFalse(card.exists, "the original conversation shows no process cards")
+        XCTAssertTrue(text(containing: "我去推理优化那条线看一下最新的对照").exists, "earlier parts in full")
+        shot("06-original-conversation")
         app.buttons["originalToggle"].tap()
-        must(app.buttons["earlier-msg_demo_0203"], 5)
+        must(card, 5)
 
         // 7–9. A slow reply: thinking, words streaming in, then stop it.
         send("慢慢说：今晚能装上吗？")
@@ -99,10 +121,11 @@ final class FirstVersionFlowTests: XCTestCase {
 
         // 13. A Markdown link in a card opens that conversation at that message.
         let inline = app.links["看「总」那条"]
-        if !inline.waitForExistence(timeout: 3) || !inline.isHittable {
-            app.swipeDown(velocity: .slow)
-        }
         must(inline, 5)
+        for _ in 0..<5 where !inline.isHittable {
+            app.swipeDown(velocity: .slow)
+            sleep(1)
+        }
         inline.tap()
         must(text(containing: "网关插件做好了"), 10)
         sleep(2)
@@ -150,6 +173,12 @@ final class FirstVersionFlowTests: XCTestCase {
         must(app.buttons["allDone"], 10)
         sleep(2)
         shot("18-all-sheet")
+        // 最近在说 rows take the same long-press as the full list (left alone here).
+        app.buttons["talking-\(main)"].press(forDuration: 1.2)
+        must(app.buttons["从首页拿掉"], 5)
+        XCTAssertFalse(app.buttons["放进首页"].exists, "a conversation on home only offers 从首页拿掉")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)).tap() // the dimmed list below the menu
+        XCTAssertTrue(waitForDisappearance(app.buttons["从首页拿掉"], timeout: 3), "the menu closes without acting")
         let decision = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'needsYou-decision'")).firstMatch
         must(decision, 10)
         decision.tap()
@@ -172,14 +201,110 @@ final class FirstVersionFlowTests: XCTestCase {
         shot("20-sent-from-home")
         back()
 
-        // 21–22. Long-press a lead conversation on home → 从首页拿掉: it leaves at once, and stays
+        // 21. Another lead conversation: a reply in three bubbles under its brief process card,
+        // a card whose actions are choices, and a run of two replies with one name plate.
+        let leadLine = app.buttons["line-\(leadId)"]
+        must(leadLine, 10)
+        leadLine.tap()
+        must(element("process-\(bubblesReply)"), 10)
+        for bubble in ["今天推进了两件。", "A 队的对照跑完了，比上一轮快了 0.4 ms。", "B 队还在待命，等 A 队的结论再动。"] {
+            XCTAssertTrue(text(containing: bubble).exists, "bubble 「\(bubble)」")
+        }
+        XCTAssertTrue(text(containing: "7 次工具调用 · 1 分 40 秒").exists)
+        XCTAssertTrue(text(containing: "A 队的数出来了，我再看一眼 B 队").exists, "brief lines")
+        XCTAssertTrue(text(containing: "运行命令 ×2 · 读文件 ×1").exists, "the mechanical brief line")
+        XCTAssertTrue(app.buttons["processBrief-\(toolsOnlyReply)"].isSelected)
+        XCTAssertTrue(app.buttons["choice-现在就开跑"].exists)
+        XCTAssertTrue(app.buttons["cardLink-A 队的对照"].exists, "依据 links back")
+        XCTAssertTrue(element("namePlate-\(runStart)").exists)
+        XCTAssertFalse(element("namePlate-\(toolsOnlyReply)").exists, "one plate per run")
+        sleep(1)
+        shot("21-lead-bubbles-process-brief")
+
+        // 22–23. 细节 on one card switches every card in the conversation; each fetches its steps
+        // once (a spinner, then the steps and 「还有 N 次」; a failed fetch offers 重试).
+        _ = mock.call("POST", "dev/process-fail", body: ["messageId": toolsOnlyReply])
+        app.buttons["processDetail-\(toolsOnlyReply)"].tap()
+        let retry = app.buttons["processRetry-\(toolsOnlyReply)"]
+        must(retry, 5)
+        dismissKeyboard()
+        shot("22-process-detail-retry")
+        retry.tap()
+        must(element("processStep-\(toolsOnlyReply)-3"), 5)
+        must(element("processStep-\(bubblesReply)-5"), 5)
+        XCTAssertFalse(element("processStep-\(bubblesReply)-6").exists, "the mock sends 5 of the 7")
+        XCTAssertEqual(element("processMore-\(bubblesReply)").label, "还有 2 次")
+        XCTAssertTrue(app.buttons["processDetail-\(bubblesReply)"].isSelected, "one switch for the conversation")
+        reveal(element("processStep-\(bubblesReply)-1"))
+        sleep(1)
+        shot("23-process-detail")
+        let viewWrites = mock.requests().filter { $0.method == "PUT" && $0.path == "/v1/conversations/\(leadId)/process-view" }
+        XCTAssertEqual(viewWrites.compactMap { $0.body?["view"] as? String }, ["detail"], "remembered on the host")
+
+        // 24. Leave and come back: still 细节, from the host.
+        back()
+        must(leadLine, 10)
+        leadLine.tap()
+        must(element("process-\(bubblesReply)"), 10)
+        sleep(3) // the conversation fetch lands
+        XCTAssertTrue(app.buttons["processDetail-\(toolsOnlyReply)"].isSelected, "still 细节 after reopening")
+        must(element("processStep-\(toolsOnlyReply)-1"), 5)
+        shot("24-reopened-still-detail")
+
+        // 25. A choice writes 「<card title>：选「<label>」」 into the composer and the host draft,
+        // replacing what was typed (with 撤销), and sends nothing.
+        let sentence = "下一步：选「等 A 队的结论」"
+        let choice = app.buttons["choice-等 A 队的结论"]
+        let composerField = element("composerField")
+        let beforeChoice = mock.lastSeq()
+        composerField.tap()
+        composerField.typeText("先问一句")
+        dismissKeyboard()
+        reveal(choice)
+        choice.tap()
+        let undo = app.buttons["undoReplacedDraft"]
+        must(undo, 5)
+        XCTAssertEqual(composerField.value as? String, sentence)
+        sleep(1)
+        shot("25-choice-in-draft")
+        undo.tap()
+        XCTAssertEqual(composerField.value as? String, "先问一句", "撤销 puts back what was typed")
+        dismissKeyboard()
+        reveal(choice)
+        choice.tap()
+        XCTAssertEqual(composerField.value as? String, sentence)
+        XCTAssertTrue(choice.isSelected, "the choice the composer holds")
+        sleep(2) // the draft save lands
+        let afterChoice = mock.requests(since: beforeChoice)
+        XCTAssertFalse(afterChoice.contains { $0.method == "POST" && $0.path.hasSuffix("/messages") }, "a choice never sends")
+        let draftSaves = afterChoice.filter { $0.method == "PUT" && $0.path == "/v1/conversations/\(leadId)/draft" }
+        XCTAssertEqual(draftSaves.last?.body?["text"] as? String, sentence, "the choice is in the host draft")
+
+        // 26. Send: the message carries the draft revision (so the host clears that draft) and the composer empties.
+        let beforeSend = mock.lastSeq()
+        app.buttons["composerSend"].tap()
+        sleep(2)
+        let sends = mock.requests(since: beforeSend).filter { $0.method == "POST" && $0.path == "/v1/conversations/\(leadId)/messages" }
+        XCTAssertEqual(sends.count, 1)
+        XCTAssertEqual(sends.first?.body?["text"] as? String, sentence)
+        let lastSaveRevision = draftSaves.last?.body?["expectedRevision"] as? Int
+        XCTAssertNotNil(lastSaveRevision)
+        XCTAssertEqual(sends.first?.body?["draftRevision"] as? Int, lastSaveRevision.map { $0 + 1 },
+                       "the revision the last save returned")
+        XCTAssertNotEqual(composerField.value as? String, sentence, "the composer is empty again")
+        dismissKeyboard()
+        shot("26-sent-with-draft-revision")
+        sleep(3)
+        back()
+
+        // 27–28. Long-press a lead conversation on home → 从首页拿掉: it leaves at once, and stays
         // off after a pull to refresh and after the app starts again.
         let learning = app.buttons["line-\(learningId)"]
         must(learning, 10)
         learning.press(forDuration: 1.2)
         let takeOff = app.buttons["从首页拿掉"]
         must(takeOff, 5)
-        shot("21-home-long-press")
+        shot("27-home-long-press")
         takeOff.tap()
         XCTAssertTrue(waitForDisappearance(learning, timeout: 3), "taken off home at once")
         pullToRefresh()
@@ -189,9 +314,15 @@ final class FirstVersionFlowTests: XCTestCase {
         must(mainLine, 20)
         sleep(3)
         XCTAssertFalse(learning.exists, "still off home after the app starts again")
-        shot("22-off-home")
+        shot("28-off-home")
+        // The process view chosen in step 22 is still 细节 after the app starts again (from the host).
+        leadLine.tap()
+        must(element("process-\(bubblesReply)"), 10)
+        sleep(3)
+        XCTAssertTrue(app.buttons["processDetail-\(toolsOnlyReply)"].isSelected, "still 细节 after the app starts again")
+        back()
 
-        // 23. It is still in the full list; long-press it there → 放进首页.
+        // 29. It is still in the full list; long-press it there → 放进首页.
         app.buttons["allButton"].tap()
         must(app.buttons["allDone"], 10)
         let row = app.buttons["row-\(learningId)"]
@@ -200,18 +331,18 @@ final class FirstVersionFlowTests: XCTestCase {
         let putOn = app.buttons["放进首页"]
         must(putOn, 5)
         XCTAssertFalse(app.buttons["从首页拿掉"].exists, "a conversation off home only offers 放进首页")
-        shot("23-full-list-long-press")
+        shot("29-full-list-long-press")
         putOn.tap()
         must(app.staticTexts["放进首页了"], 5)
         app.buttons["allDone"].tap()
 
-        // 24. Back on home, and still there after a refresh.
+        // 30. Back on home, and still there after a refresh.
         must(learning, 10)
         pullToRefresh()
         XCTAssertTrue(learning.exists, "still on home after a refresh")
-        shot("24-back-on-home")
+        shot("30-back-on-home")
 
-        // 25. Home with no lead conversations (the mock takes every one off on 清空指挥).
+        // 31. Home with no lead conversations (the mock takes every one off on 清空指挥).
         mainLine.tap()
         must(element("composerField"), 10)
         send("清空指挥")
@@ -219,7 +350,7 @@ final class FirstVersionFlowTests: XCTestCase {
         back()
         must(element("emptyLines"), 10)
         sleep(1)
-        shot("25-home-no-lines")
+        shot("31-home-no-lines")
         XCTAssertFalse(app.buttons["homeComposeButton"].exists, "no composeTarget, no composer")
     }
 
@@ -267,6 +398,15 @@ final class FirstVersionFlowTests: XCTestCase {
         sleep(3)
     }
 
+    /// Scrolls a conversation back (towards older messages) until the element is on screen.
+    private func reveal(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<6 where !(element.exists && element.isHittable) {
+            app.swipeDown(velocity: .slow)
+            sleep(1)
+        }
+        XCTAssertTrue(element.exists && element.isHittable, "never scrolled to \(element)", file: file, line: line)
+    }
+
     /// Scrolls the list up until the element is on screen (the full list loads pages as it scrolls).
     private func scrollToHittable(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         for _ in 0..<10 where !(element.exists && element.isHittable) {
@@ -289,6 +429,77 @@ final class FirstVersionFlowTests: XCTestCase {
         add(attachment)
         if let dir = ProcessInfo.processInfo.environment["CATCAFE_SHOTS_DIR"] {
             try? screenshot.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+        }
+    }
+}
+
+/// The mock gateway's dev endpoints, over the certificate pinned by the pair link's `fp`.
+final class MockGateway: NSObject, URLSessionDelegate, @unchecked Sendable {
+    struct Request {
+        var seq: Int
+        var method: String
+        var path: String
+        var body: [String: Any]?
+    }
+
+    private let base: URL
+    private let fingerprint: String
+
+    init?(link: String) {
+        guard let items = URLComponents(string: link)?.queryItems,
+              let ip = items.first(where: { $0.name == "ip" })?.value,
+              let port = items.first(where: { $0.name == "p" })?.value,
+              let fp = items.first(where: { $0.name == "fp" })?.value,
+              let base = URL(string: "https://\(ip):\(port)/") else { return nil }
+        self.base = base
+        fingerprint = fp.lowercased()
+    }
+
+    /// What the app asked the mock for, in order (only those after `since`).
+    func requests(since: Int = 0) -> [Request] {
+        let json = call("GET", "dev/requests?since=\(since)") as? [String: Any]
+        let rows = json?["requests"] as? [[String: Any]] ?? []
+        return rows.map {
+            Request(seq: $0["seq"] as? Int ?? 0, method: $0["method"] as? String ?? "",
+                    path: $0["path"] as? String ?? "", body: $0["body"] as? [String: Any])
+        }
+    }
+
+    func lastSeq() -> Int { requests().last?.seq ?? 0 }
+
+    @discardableResult
+    func call(_ method: String, _ path: String, body: [String: Any]? = nil) -> Any? {
+        guard let url = URL(string: path, relativeTo: base) else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.httpMethod = method
+        if let body { request.httpBody = try? JSONSerialization.data(withJSONObject: body) }
+        let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let done = DispatchSemaphore(value: 0)
+        let box = Box()
+        session.dataTask(with: request) { data, _, _ in
+            box.data = data
+            done.signal()
+        }.resume()
+        _ = done.wait(timeout: .now() + 15)
+        return box.data.flatMap { try? JSONSerialization.jsonObject(with: $0) }
+    }
+
+    private final class Box: @unchecked Sendable {
+        var data: Data?
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard let trust = challenge.protectionSpace.serverTrust,
+              let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else {
+            return completionHandler(.cancelAuthenticationChallenge, nil)
+        }
+        let digest = SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map { String(format: "%02x", $0) }.joined()
+        if digest == fingerprint {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        } else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
         }
     }
 }

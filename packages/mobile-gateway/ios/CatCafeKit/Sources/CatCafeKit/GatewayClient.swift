@@ -111,8 +111,9 @@ public final class GatewayClient: @unchecked Sendable {
         return try decode(MessagesPage.self, data)
     }
 
-    public func send(_ id: String, clientId: String, text: String) async throws -> SendMessageResponse {
-        let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text))
+    /// `draftRevision` is the host draft revision the composer showed; the gateway clears that draft.
+    public func send(_ id: String, clientId: String, text: String, draftRevision: Int? = nil) async throws -> SendMessageResponse {
+        let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision))
         let (data, _) = try await perform("POST", path: ["v1", "conversations", id, "messages"], body: body)
         return try decode(SendMessageResponse.self, data)
     }
@@ -133,6 +134,33 @@ public final class GatewayClient: @unchecked Sendable {
         let body = try encoder.encode(SetHomeRequest(onHome: onHome))
         let (data, _) = try await perform("PUT", path: ["v1", "conversations", conversationId, "home"], body: body)
         return try decode(SetHomeResponse.self, data)
+    }
+
+    /// The detail of one reply's process card (its tool calls), fetched when the card shows detail.
+    public func processDetail(conversationId: String, messageId: String) async throws -> ProcessDetail {
+        let (data, _) = try await perform("GET", path: ["v1", "conversations", conversationId, "messages", messageId, "process"])
+        return try decode(ProcessDetail.self, data)
+    }
+
+    /// Remembers the process card view for a conversation on the host.
+    @discardableResult
+    public func setProcessView(_ conversationId: String, view: ProcessView) async throws -> SetProcessViewResponse {
+        let body = try encoder.encode(SetProcessViewRequest(view: view))
+        let (data, _) = try await perform("PUT", path: ["v1", "conversations", conversationId, "process-view"], body: body)
+        return try decode(SetProcessViewResponse.self, data)
+    }
+
+    /// Replaces the text of the host draft if it is still at `expectedRevision`; otherwise
+    /// returns the host draft as it is now (`409 draft_changed`).
+    public func saveDraft(_ conversationId: String, text: String, expectedRevision: Int) async throws -> DraftSaveResult {
+        let body = try encoder.encode(SaveDraftRequest(text: text, expectedRevision: expectedRevision))
+        let (data, response) = try await perform("PUT", path: ["v1", "conversations", conversationId, "draft"], body: body, passing: [409])
+        guard response.statusCode == 409 else { return .saved(try decode(Draft.self, data)) }
+        guard let changed = try? decoder.decode(DraftChangedBody.self, from: data), changed.code == "draft_changed",
+              let draft = changed.draft else {
+            throw httpError(status: 409, body: data)
+        }
+        return .draftChanged(draft)
     }
 
     public func children(_ id: String) async throws -> ConversationList {
@@ -244,8 +272,9 @@ public final class GatewayClient: @unchecked Sendable {
         return request
     }
 
+    /// `passing`: non-2xx statuses returned to the caller instead of thrown (it reads their body).
     private func perform(_ method: String, path: [String], query: [URLQueryItem] = [], body: Data? = nil,
-                         authorized: Bool = true, timeout: TimeInterval = 10) async throws -> (Data, HTTPURLResponse) {
+                         authorized: Bool = true, timeout: TimeInterval = 10, passing: Set<Int> = []) async throws -> (Data, HTTPURLResponse) {
         if authorized, deviceKey == nil { throw GatewayError.notPaired }
         var lastError: Error = GatewayError.unreachable("no address")
         for base in orderedBases() {
@@ -254,7 +283,9 @@ public final class GatewayClient: @unchecked Sendable {
                 let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse else { throw GatewayError.unreachable("not HTTP") }
                 preferredBase.withLock { $0 = base }
-                guard (200..<300).contains(http.statusCode) else { throw httpError(status: http.statusCode, body: data) }
+                guard (200..<300).contains(http.statusCode) || passing.contains(http.statusCode) else {
+                    throw httpError(status: http.statusCode, body: data)
+                }
                 return (data, http)
             } catch let error as GatewayError {
                 throw error

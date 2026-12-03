@@ -9,6 +9,7 @@ enum Palette {
     static let surface1 = Color(hex: 0xFCF7F0)    // work surface: conversation, home
     static let surface2 = Color(hex: 0xF7F2EA)    // chrome strips
     static let surface3 = Color(hex: 0xEFE9E3)    // owner bubble, selected
+    static let cocoa = Color(hex: 0xEFE2D4)       // the owner's bubble in the lead presentation
     static let hairline = Color(hex: 0xE5DFD5)
     static let hairlineStrong = Color(hex: 0xD8D1C6)
     static let ink = Color(hex: 0x141413)
