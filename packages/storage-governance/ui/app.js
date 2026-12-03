@@ -41,6 +41,7 @@
     archiveItems: document.getElementById('conversation-archive-items'),
     conversationTrash: document.getElementById('conversation-trash'),
     trashStatus: document.getElementById('conversation-trash-status'),
+    trashMore: document.getElementById('conversation-trash-more'),
     trashItems: document.getElementById('conversation-trash-items'),
   };
 
@@ -60,8 +61,8 @@
     conversationPath: [],
     filters: { query: '', volume: '', threadId: '', category: '' },
     archiveFilters: {},
-    archiveNextOffset: null,
-    archiveRead: 0,
+    archivePage: { nextOffset: null, read: 0 },
+    trashPage: { nextOffset: null, read: 0 },
     offset: 0,
     limit: 50,
     busy: false,
@@ -318,6 +319,9 @@
     if (body.error === 'sources-unavailable') return 'Host 未能读取会话存储来源。请稍后重试。';
     if (body.error === 'scan-incomplete') return '部分来源读取失败，仍显示上次可用的扫描结果。';
     if (body.error === 'detail-index-unavailable') return '本次文件明细写入失败，仍显示上次可用的扫描结果。';
+    if (body.error === 'snapshot-commit-failed') {
+      return state.summary ? '本次刷新未能保存，仍显示上次已提交的扫描结果。请重试。' : '扫描结果未能保存。请重试。';
+    }
     if (body.error === 'scan-failed') return '扫描没有完成。请重试；如果一直失败，检查 Host 日志。';
     return '扫描没有完成。请重试；如果一直失败，检查 Host 日志。';
   }
@@ -866,19 +870,26 @@
     var status = archived ? els.archiveStatus : els.trashStatus;
     var list = archived ? els.archiveItems : els.trashItems;
     var collection = archived ? 'archived' : 'trash';
-    var read = archived ? ++state.archiveRead : null;
+    var page = archived ? state.archivePage : state.trashPage;
+    var more = archived ? els.archiveMore : els.trashMore;
+    var read = ++page.read;
     var filters = state.archiveFilters;
-    if (archived) els.archiveMore.disabled = true;
+    if (!offset) {
+      page.nextOffset = null;
+      more.hidden = true;
+    }
+    more.disabled = true;
     try {
       var response = await request('POST', 'conversation-lifecycle', {
         action: archived ? 'list-archived' : 'list-trash',
         ...(archived ? filters : {}),
         ...(offset ? { offset: offset } : {}),
       });
-      if (archived && read !== state.archiveRead) return;
+      if (read !== page.read) return;
       if (!Array.isArray(response[collection])) {
-        status.textContent = response.reason === 'invalid-request' && archived
-          ? '当前宿主尚未提供归档筛选或分页。' : '当前宿主尚未提供此会话管理能力。';
+        status.textContent = response.reason === 'invalid-request' && (archived || offset)
+          ? (archived ? '当前宿主尚未提供归档筛选或分页。' : '当前宿主尚未提供回收站分页。')
+          : '当前宿主尚未提供此会话管理能力。';
         return;
       }
       status.textContent = response[collection].length || offset ? '' : archived
@@ -896,15 +907,13 @@
       });
       if (offset) list.append(...rows);
       else list.replaceChildren(...rows);
-      if (archived) {
-        state.archiveNextOffset = response.nextOffset ?? null;
-        els.archiveMore.hidden = state.archiveNextOffset === null;
-      }
+      page.nextOffset = response.nextOffset ?? null;
+      more.hidden = page.nextOffset === null;
     } catch {
-      if (archived && read !== state.archiveRead) return;
+      if (read !== page.read) return;
       status.textContent = '暂时无法读取会话列表。';
     } finally {
-      if (archived && read === state.archiveRead) els.archiveMore.disabled = false;
+      if (read === page.read) more.disabled = false;
     }
   }
 
@@ -1111,15 +1120,16 @@
     window.SGBridge.bindFormAction(els.archiveSearch, function () {
       var fields = new FormData(els.archiveSearch);
       state.archiveFilters = Object.fromEntries([...fields].map(([key, value]) => [key, value.trim()]).filter(([, value]) => value));
-      state.archiveNextOffset = null;
-      els.archiveMore.hidden = true;
       void readRetainedConversations(true);
     });
     els.archiveMore.addEventListener('click', function () {
-      if (state.archiveNextOffset !== null) void readRetainedConversations(true, state.archiveNextOffset);
+      if (state.archivePage.nextOffset !== null) void readRetainedConversations(true, state.archivePage.nextOffset);
     });
     els.conversationTrash.addEventListener('toggle', function () {
       if (els.conversationTrash.open) void readRetainedConversations(false);
+    });
+    els.trashMore.addEventListener('click', function () {
+      if (state.trashPage.nextOffset !== null) void readRetainedConversations(false, state.trashPage.nextOffset);
     });
     els.scanBtn.addEventListener('click', function () { void startScan(); });
     els.search.addEventListener('input', function () {

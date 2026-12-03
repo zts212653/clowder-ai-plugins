@@ -189,6 +189,20 @@ try {
   await waitFor("document.querySelector('#conversation-trash-status').textContent.includes('回收站为空')", 'restore receipt');
   pass('conversation restore exposes an occupied path and can retry');
 
+  await evaluate(`window.__sgTrash = Array.from({length:51}, (_, index) => ({
+    threadId:'trash-'+index, title:index === 50 ? '较早的第 51 条回收会话' : '近期回收会话 '+index
+  })); document.querySelector('#conversation-trash').open=false;`);
+  await evaluate("document.querySelector('#conversation-trash summary').click()");
+  await waitFor("document.querySelector('#conversation-trash-items').children.length===50", 'first trash page');
+  await evaluate("document.querySelector('#conversation-trash-more').click()");
+  await waitFor("document.querySelector('#conversation-trash-items').children.length===51", 'older trash records');
+  await evaluate("document.querySelector('#conversation-trash-items li:last-child button').click()");
+  await waitFor("document.querySelector('#storage-confirm').open && document.querySelector('#storage-confirm').textContent.includes('第 51 条')", 'older restore plan');
+  await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
+  await waitFor("document.querySelector('#conversation-trash-items').children.length===50 && document.querySelector('#conversation-trash-more').hidden", 'older item restored');
+  assert.ok(await evaluate("window.__sgRequests.some(r=>r.path==='conversation-lifecycle' && r.body.action==='plan' && r.body.threadId==='trash-50')"));
+  pass('trash loads the older 51st item and restores that exact record');
+
   const totals = await evaluate("Array.from(document.querySelectorAll('#totals .stat-value')).map(n=>n.textContent)");
   assert.ok(totals.some((value) => /TB|GB/.test(value)), `totals should show bytes: ${totals}`);
   assert.equal(await evaluate("document.querySelectorAll('#files-table tbody tr').length"), 50);
@@ -379,6 +393,13 @@ try {
   assert.match(await evaluate("document.querySelector('#progress').textContent"), /上次扫描|预计/u);
   await waitFor("/扫描完成/.test(document.querySelector('#notice').textContent)", 'second scan completion');
   pass('second scan uses the remembered duration for ETA');
+
+  await evaluate("window.__sgSnapshotCommitFailed = true; document.querySelector('#scan-btn').click()");
+  await waitFor("/本次刷新未能保存/.test(document.querySelector('#notice').textContent)", 'snapshot commit failure');
+  assert.equal(await evaluate("document.querySelectorAll('#files-table tbody tr').length"), 50);
+  await evaluate("window.__sgSnapshotCommitFailed = false; document.querySelector('#notice button').click()");
+  await waitFor("/扫描完成/.test(document.querySelector('#notice').textContent)", 'retry after publication error');
+  pass('failed publication keeps the displayed snapshot and offers a working retry');
 
   assert.deepEqual(errors, []);
   pass('no runtime exceptions');

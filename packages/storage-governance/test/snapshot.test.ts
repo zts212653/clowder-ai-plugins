@@ -144,6 +144,7 @@ test('source discovery advances without requests and cancellation preserves the 
 
 test('pages the same scoped generation from the Host data directory after a restart', async (t) => {
   if (!process.getBuiltinModule?.('node:sqlite')) return t.skip('Host has no built-in SQLite');
+  let publication: 'success' | 'conflict' | 'exception' = 'success';
   const root = await mkdtemp(join(tmpdir(), 'storage-index-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = join(root, 'src');
@@ -157,6 +158,10 @@ test('pages the same scoped generation from the Host data directory after a rest
     storage: {
       async get(key: string) { return entries.get(key); },
       async compareAndSet(key: string, expected: number | null, value: unknown) {
+        if (key.startsWith('snapshot:v1:')) {
+          if (publication === 'conflict') return { applied: false };
+          if (publication === 'exception') throw new Error('fixture snapshot storage failed');
+        }
         entries.set(key, { revision: (expected ?? 0) + 1, value });
         return { applied: true };
       },
@@ -215,4 +220,44 @@ test('pages the same scoped generation from the Host data directory after a rest
   assert.equal((await action('POST', 'scan', query)).total, 1);
   for (let i = 0; (await readdir(index)).includes(database) && i < 100; i++) await delay(10);
   assert.ok(!(await readdir(index)).includes(database), 'retired generations reclaim their disk space');
+
+  const baseline = await action('GET', 'overview');
+  const baselinePage = await action('POST', 'scan', unfiltered);
+  for (const failure of ['conflict', 'exception'] as const) {
+    await writeFile(join(source, failure + '.log'), 'new bytes');
+    publication = failure;
+    await delay(5);
+    await action('POST', 'scan');
+    let result = await action('GET', 'overview');
+    for (let i = 0; result.job.state === 'running' && i < 100; i++) {
+      await delay(10);
+      result = await action('GET', 'overview');
+    }
+    assert.equal(result.job.state, 'error', failure);
+    assert.equal(result.job.error, 'snapshot-commit-failed');
+    assert.equal(result.scannedAt, baseline.scannedAt);
+    assert.deepEqual(await action('POST', 'scan', unfiltered), baselinePage);
+    active.stop();
+    active = start();
+    const afterRestart = await action('GET', 'overview');
+    assert.equal(afterRestart.scannedAt, baseline.scannedAt);
+    assert.equal(afterRestart.detailsAvailable, true);
+    assert.deepEqual(await action('POST', 'scan', unfiltered), baselinePage);
+  }
+
+  publication = 'success';
+  await delay(5);
+  await action('POST', 'scan');
+  let retried = await action('GET', 'overview');
+  for (let i = 0; retried.job.state === 'running' && i < 100; i++) {
+    await delay(10);
+    retried = await action('GET', 'overview');
+  }
+  assert.equal(retried.job.state, 'ready');
+  assert.notEqual(retried.scannedAt, baseline.scannedAt);
+  assert.equal((await action('POST', 'scan', unfiltered)).total, 3);
+  active.stop();
+  active = start();
+  assert.equal((await action('GET', 'overview')).scannedAt, retried.scannedAt);
+  assert.equal((await action('POST', 'scan', unfiltered)).total, 3);
 });

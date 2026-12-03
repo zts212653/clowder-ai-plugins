@@ -115,16 +115,23 @@ const mock = `<script>
         var end = start + 50;
         reply = { archived: matches.slice(start, end), nextOffset: end < matches.length ? end : null };
       }
-      else if (command.action === 'list-trash') reply = {trash:window.__sgTrash};
+      else if (command.action === 'list-trash') {
+        var start = command.offset || 0;
+        var end = start + 50;
+        reply = { trash: window.__sgTrash.slice(start, end), nextOffset: end < window.__sgTrash.length ? end : null };
+      }
       else if (command.action === 'plan' && command.intent === 'unarchive')
         reply = {planId:'fixture-plan',title:window.__sgArchived[0].title};
-      else if (command.action === 'plan' && command.intent === 'restore')
-        reply = {planId:'fixture-restore',title:window.__sgTrash[0].title,transcript:true};
+      else if (command.action === 'plan' && command.intent === 'restore') {
+        var item = window.__sgTrash.find((row) => row.threadId === command.threadId);
+        window.__sgTrashRestore = item?.threadId;
+        reply = item ? {planId:'fixture-restore',title:item.title,transcript:true} : {reason:'thread-unavailable'};
+      }
       else if (command.action === 'apply' && command.operationId === command.planId) {
         reply = {state:'applied'};
         if (command.planId === 'fixture-restore') {
           if (window.__sgRestoreConflict) reply = {reason:'restore-path-occupied'};
-          else window.__sgTrash = [];
+          else window.__sgTrash = window.__sgTrash.filter((row) => row.threadId !== window.__sgTrashRestore);
         } else window.__sgArchived = [];
       } else reply = {reason:'invalid-request'};
     } else if (url.pathname === '/overview' &&
@@ -132,7 +139,8 @@ const mock = `<script>
       var summary = Object.assign({}, data.report);
       delete summary.files;
       delete summary.worktrees;
-      var job = mode === 'refreshing' ? { state: 'running', startedAt: Date.now() }
+      var job = window.__sgSnapshotCommitFailed ? { state: 'error', error: 'snapshot-commit-failed' }
+        : mode === 'refreshing' ? { state: 'running', startedAt: Date.now() }
         : mode === 'partial' ? { state: 'error', error: 'scan-incomplete' }
         : { state: 'ready' };
       reply = Object.assign(summary, { detailsAvailable: mode !== 'cached', job: job });

@@ -113,15 +113,27 @@ export default {
                   return;
                 }
                 running.progress.phase = 'publishing';
-                const committed = await host.storage?.compareAndSet(key, saved?.revision ?? null, overviewOf(index))
-                  .catch(() => undefined);
+                const storage = host.storage;
+                if (storage) {
+                  const committed = await Promise.resolve()
+                    .then(() => storage.compareAndSet(key, saved?.revision ?? null, overviewOf(index)))
+                    .catch(() => undefined);
+                  if (!committed?.applied) {
+                    if (!signal.aborted) {
+                      readStages.delete(userId);
+                      scanSignals.delete(userId);
+                      scans.set(userId, { state: 'error', error: 'snapshot-commit-failed' });
+                    }
+                    return;
+                  }
+                }
                 await saveDuration(userId, Math.max(1, Date.now() - running.startedAt)).catch(() => undefined);
                 if (signal.aborted) return;
                 readStages.delete(userId);
                 scanSignals.delete(userId);
                 published.set(userId, index);
                 scans.set(userId, { state: 'ready' });
-                if (indexed && committed?.applied) {
+                if (indexed && storage) {
                   void disk?.retain(index.summary.scannedAt).catch(() => undefined);
                 }
               }
