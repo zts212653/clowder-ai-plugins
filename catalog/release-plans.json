@@ -4,7 +4,7 @@
     {
       "pluginId": "official.storage-governance",
       "version": "0.1.0-alpha.23",
-      "integrity": "sha512-PNtYQSoFoJCoCvVtJbJnsQhpPg87dcr+hNf8F+YPBW7bxiSbAs08oLZVnFLvFsP/8yfiawRkhglLimvbPI/uMQ==",
+      "integrity": "sha512-NDnM680UgbZAXeOFiySZbNQzyN6jesB02xffYLUrcE6BoNUeG6xkmDftXEx8620rHsWuS0QQSypEFpjB1jWjwQ==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-07T08:00:00Z",
