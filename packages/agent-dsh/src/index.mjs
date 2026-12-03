@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { configureNativePreferences } from './native-preferences.mjs';
 
 const unavailable = {
   status: 'unavailable',
@@ -13,7 +14,7 @@ function modelName(value) {
 
 function create() {
   return {
-    start() {
+    start({ dataPath } = {}) {
       const sessions = new Map();
       const turns = new Map();
       return {
@@ -147,6 +148,8 @@ function create() {
             let hasOutput = false;
             let messageUsage;
             try {
+              if (input.preferences !== undefined)
+                await configureNativePreferences(acp, input.sessionId, nativeId, input.preferences, dataPath, signal);
               const stream = await acp.prompt(
                 { hostSessionId: input.sessionId, prompt: input.prompt },
                 signal,
