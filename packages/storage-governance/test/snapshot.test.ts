@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -318,34 +318,62 @@ test('pages the same scoped generation from the Host data directory after a rest
   assert.equal((await action('GET', 'overview')).scannedAt, verified.scannedAt);
   assert.equal((await action('POST', 'scan', unfiltered)).total, 4);
 
-  publication = 'unknown-committed';
-  await writeFile(join(source, 'ambiguous.log'), 'new bytes');
-  assert.equal((await refresh()).job.error, 'snapshot-commit-failed');
-  assert.equal((await record('committed while authority unavailable')).length, 2);
-  active.stop();
-  active = start();
-  readUnavailable = false;
-  const recovered = await action('GET', 'overview');
-  assert.notEqual(recovered.scannedAt, verified.scannedAt);
-  assert.equal(recovered.detailsAvailable, true);
-  assert.equal((await action('POST', 'scan', unfiltered)).total, 5);
-  // A failed retry reconciles the marker without removing the generation now pointed to by the Host.
+  let previousScannedAt = verified.scannedAt;
+  const duringOutageCounts = [];
+  const afterRecoveryCounts = [];
+  for (let round = 1; round <= 3; round++) {
+    publication = 'unknown-committed';
+    await writeFile(join(source, 'ambiguous-' + round + '.log'), 'new bytes');
+    assert.equal((await refresh()).job.error, 'snapshot-commit-failed');
+    duringOutageCounts.push((await record('commit with response and authority unavailable ' + round)).length);
+    active.stop();
+    active = start();
+    readUnavailable = false;
+    // Both cold entry points must converge before serving the recovered generation.
+    if (round === 2) assert.equal((await action('POST', 'scan', unfiltered)).total, 4 + round);
+    const recovered = round === 2 ? undefined : await action('GET', 'overview');
+    afterRecoveryCounts.push((await record('cold authority recovered ' + round)).length);
+    const current = recovered ?? await action('GET', 'overview');
+    assert.notEqual(current.scannedAt, previousScannedAt);
+    assert.equal(current.detailsAvailable, true);
+    const recoveredPage = await action('POST', 'scan', unfiltered);
+    assert.equal(recoveredPage.total, 4 + round);
+    assert.ok(recoveredPage.files.some((file: { path: string }) => file.path === join(source, 'ambiguous-' + round + '.log')));
+    previousScannedAt = current.scannedAt;
+  }
   publication = 'conflict';
   assert.equal((await refresh()).job.error, 'snapshot-commit-failed');
-  assert.equal((await record('confirmed committed after restart')).length, 2);
-  assert.equal((await action('GET', 'overview')).scannedAt, recovered.scannedAt);
-  assert.equal((await action('POST', 'scan', unfiltered)).total, 5);
+  const afterConflict = await record('definitive rejection after three recovered commits');
+  assert.equal((await action('GET', 'overview')).scannedAt, previousScannedAt);
+  assert.equal((await action('POST', 'scan', unfiltered)).total, 7);
+  if ([...afterRecoveryCounts, afterConflict.length].some((count) => count !== 1))
+    t.diagnostic(JSON.stringify({ checkpoints }));
+  assert.deepEqual([...afterRecoveryCounts, afterConflict.length], [1, 1, 1, 1]);
+  assert.deepEqual(duringOutageCounts, [2, 2, 2]);
+
+  // A cold read must not discard a marked candidate even if it sorts before the current pointer.
+  const currentFile = afterConflict[0].name;
+  const olderToken = '20200101000000000';
+  const olderFile = currentFile.replace(/\d{17}\.sqlite$/, olderToken + '.sqlite');
+  const marker = olderFile.replace(olderToken + '.sqlite', 'pending-' + olderToken);
+  await copyFile(join(index, currentFile), join(index, olderFile));
+  await mkdir(join(index, marker));
+  active.stop();
+  active = start();
+  assert.equal((await action('POST', 'scan', unfiltered)).total, 7);
+  assert.deepEqual(await readFile(join(index, olderFile)), await readFile(join(index, currentFile)));
+  assert.equal((await record('older marked candidate preserved by cold read')).length, 2);
 
   publication = 'success';
   const retried = await refresh();
   assert.equal(retried.job.state, 'ready');
-  assert.notEqual(retried.scannedAt, recovered.scannedAt);
-  assert.equal((await action('POST', 'scan', unfiltered)).total, 5);
+  assert.notEqual(retried.scannedAt, previousScannedAt);
+  assert.equal((await action('POST', 'scan', unfiltered)).total, 7);
   for (let i = 0; (await ownerFiles()).length > 1 && i < 100; i++) await delay(10);
   active.stop();
   active = start();
   assert.equal((await action('GET', 'overview')).scannedAt, retried.scannedAt);
-  assert.equal((await action('POST', 'scan', unfiltered)).total, 5);
+  assert.equal((await action('POST', 'scan', unfiltered)).total, 7);
   assert.equal((await record('successful retry after restart')).length, 1);
   assert.deepEqual(await Promise.all(foreignFiles.map(({ name }) => readFile(join(index, name)))), foreignBytes);
   assert.equal((await readdir(index)).filter((name) => name.includes('-pending-')).length, 0);

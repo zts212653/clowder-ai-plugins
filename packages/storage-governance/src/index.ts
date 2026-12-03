@@ -54,6 +54,12 @@ type Index = ReturnType<typeof indexStorage>;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
+function snapshotGeneration(value: unknown) {
+  const generation = isRecord(value) ? value.scannedAt : undefined;
+  if (typeof generation === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(generation)
+    && Number.isFinite(Date.parse(generation))) return generation;
+}
+
 function json(status: number, payload: object) {
   return { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
     body: JSON.stringify(payload) };
@@ -76,6 +82,17 @@ export default {
           'snapshot:v1:' + createHash('sha256').update(JSON.stringify([host.pluginInstanceId, userId])).digest('hex');
         const durationKey = (userId: string) => 'last-scan-duration:' + snapshotKey(userId);
         const diskIndex = (key: string) => localIndex(host.dataPath, key.slice('snapshot:v1:'.length));
+        // Coalesce cold overview and detail requests for the same authoritative generation.
+        const retained = new Map<string, { generation: string; task: Promise<void> }>();
+        function retain(key: string, disk: NonNullable<ReturnType<typeof localIndex>>, generation: string) {
+          const previous = retained.get(key);
+          if (previous?.generation === generation) return previous.task;
+          const task = disk.retain(generation).catch(() => {
+            if (retained.get(key)?.task === task) retained.delete(key);
+          });
+          retained.set(key, { generation, task });
+          return task;
+        }
         async function saveDuration(userId: string, duration: number) {
           previousDurations.set(userId, duration);
           const stored = await host.storage?.get(durationKey(userId));
@@ -98,12 +115,6 @@ export default {
           const storage = host.storage;
           // undefined is a confirmed missing snapshot. null means its state could not be read.
           const readSnapshot = () => Promise.resolve().then(() => storage?.get(key)).catch(() => null);
-          const generationOf = (saved: Awaited<ReturnType<typeof readSnapshot>>) => {
-            if (saved === undefined) return null;
-            const generation = isRecord(saved?.value) ? saved.value.scannedAt : undefined;
-            if (typeof generation === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(generation)
-              && Number.isFinite(Date.parse(generation))) return generation;
-          };
           void scanStorage(input, signal, (progress) => {
             running.progress = progress;
           }).then(indexStorage).then(async (index) => {
@@ -116,11 +127,12 @@ export default {
 
             const disk = diskIndex(key);
             running.progress.phase = 'publishing';
-            const priorGeneration = generationOf(saved);
+            const priorGeneration = saved === undefined ? null : snapshotGeneration(saved.value);
             if (disk && storage) {
               if (priorGeneration === undefined) return fail('snapshot-commit-failed');
               const reconciled = await disk.settle(priorGeneration).then(() => true, () => false);
               if (!reconciled) return fail('detail-index-unavailable');
+              if (priorGeneration && disk.has(priorGeneration)) await retain(key, disk, priorGeneration);
             }
             if (signal.aborted) return;
             // Even a same-millisecond scan must have a distinct authoritative identity.
@@ -136,8 +148,13 @@ export default {
               const committed = await Promise.resolve()
                 .then(() => storage.compareAndSet(key, saved?.revision ?? null, overviewOf(index)))
                 .catch(() => undefined);
-              const actual = committed?.applied ? generation : generationOf(await readSnapshot());
-              if (indexed && actual !== undefined) await disk?.settle(actual).catch(() => undefined);
+              const savedAfterWrite = committed?.applied ? undefined : await readSnapshot();
+              const actual = committed?.applied ? generation
+                : savedAfterWrite === undefined ? null : snapshotGeneration(savedAfterWrite?.value);
+              if (disk && indexed && actual !== undefined) {
+                await disk.settle(actual).catch(() => undefined);
+                if (actual && (actual === generation || disk.has(actual))) await retain(key, disk, actual);
+              }
               if (actual !== generation) return fail('snapshot-commit-failed');
             }
             await saveDuration(userId, Math.max(1, Date.now() - running.startedAt)).catch(() => undefined);
@@ -146,7 +163,6 @@ export default {
             scanSignals.delete(userId);
             published.set(userId, index);
             scans.set(userId, { state: 'ready' });
-            if (indexed && storage) void disk?.retain(generation).catch(() => undefined);
           }).catch(() => fail('scan-failed'));
         };
         async function finishBackgroundRead(userId: string, getRead: () => Promise<ReadState>, signal: AbortSignal) {
@@ -191,11 +207,12 @@ export default {
             const key = snapshotKey(owner.userId);
             const disk = diskIndex(key);
             const saved = disk ? await host.storage?.get(key).catch(() => undefined) : undefined;
-            if (disk && isRecord(saved?.value) && typeof saved.value.scannedAt === 'string') {
+            const generation = snapshotGeneration(saved?.value);
+            if (disk && generation) {
               await owner.assertCurrent();
-              const generation = saved.value.scannedAt;
               if (disk.has(generation)) {
                 const page = disk.page(generation, postQuery);
+                await retain(key, disk, generation);
                 return page ? json(200, page) : json(400, { error: 'invalid-page' });
               }
             }
@@ -289,7 +306,8 @@ export default {
 
           if (overviewOnly) {
             const current = published.get(owner.userId);
-            const saved = current ? undefined : await host.storage?.get(snapshotKey(owner.userId)).catch(() => undefined);
+            const key = snapshotKey(owner.userId);
+            const saved = current ? undefined : await host.storage?.get(key).catch(() => undefined);
             const registration = current || saved ? undefined : await sources?.registration?.().catch(() => undefined);
             await owner.assertCurrent();
             const summary = current ? overviewOf(current) : saved?.value;
@@ -298,7 +316,11 @@ export default {
               : { state: 'error', error: 'host-capability-unavailable' };
             const needsLegacyPoll = readStages.get(owner.userId) === 'sources';
             if (isRecord(summary) && typeof summary.scannedAt === 'string') {
-              const detailsAvailable = Boolean(sources && (current || diskIndex(snapshotKey(owner.userId))?.has(summary.scannedAt)));
+              const disk = !current && sources ? diskIndex(key) : undefined;
+              const generation = snapshotGeneration(summary);
+              const onDisk = Boolean(disk && generation && disk.has(generation));
+              if (onDisk && disk && generation) await retain(key, disk, generation);
+              const detailsAvailable = Boolean(sources && (current || onDisk));
               return json(200, { ...summary, state: 'ready', detailsAvailable, job, needsLegacyPoll });
             }
             return json(200, { state: job.state, job, needsLegacyPoll, registration });

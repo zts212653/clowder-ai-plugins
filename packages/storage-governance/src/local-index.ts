@@ -241,9 +241,12 @@ export function localIndex(dataPath: string | undefined, scopeKey: string) {
 
   async function retain(generation: string) {
     const current = basename(generation);
-    const names = await readdir(directory);
-    await Promise.all(names.filter((name) => name.startsWith(prefix) && /^\d{17}\.sqlite$/.test(name.slice(prefix.length)) && name < current)
-      .map((name) => rm(join(directory, name), { force: true })));
+    const names = new Set(await readdir(directory));
+    await Promise.all([...names].filter((name) => {
+      const token = name.slice(prefix.length, -'.sqlite'.length);
+      return name.startsWith(prefix) && /^\d{17}\.sqlite$/.test(name.slice(prefix.length))
+        && name < current && !names.has(pendingPrefix + token);
+    }).map((name) => rm(join(directory, name), { force: true })));
   }
 
   return { save, stage, settle, has, page, retain };
