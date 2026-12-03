@@ -1,0 +1,16 @@
+{
+  "name": "@clowder-ai/heinote",
+  "version": "0.1.0-alpha.10",
+  "description": "Open HeiNote in the Clowder workbench and connect its Agent API to MCP.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./src/index.js",
+  "files": ["src", "console", "assets", "README.en.md", "plugin.yaml", "npm-shrinkwrap.json"],
+  "engines": { "node": ">=22.18.0" },
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "dependencies": {
+    "@clowder-ai/plugin-sdk": "0.3.0-beta.2-candidate.14",
+    "@modelcontextprotocol/sdk": "1.26.0",
+    "zod": "3.25.76"
+  }
+}
