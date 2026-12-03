@@ -36,15 +36,20 @@ function create() {
               return { ok: false, code: 'failed', reason: 'Codex App Server transport unavailable' };
             }
             const expected = input.resume?.nativeSessionId;
+            const roleInstructions = expected && input.instructions?.trim() ? input.instructions : undefined;
             let rpc;
             try {
               context.signal.throwIfAborted();
               const process = await runtime.openProcess({ hostSessionId: input.sessionId, args: ['app-server'] }, context.signal);
               rpc = createAppServerRpc(process);
-              await rpc.request('initialize', {
+              const initialized = await rpc.request('initialize', {
                 clientInfo: { name: 'clowder-ai', title: 'Clowder AI', version: '1' },
-                capabilities: {},
+                capabilities: roleInstructions ? { experimentalApi: true } : {},
               });
+              if (roleInstructions && !/^clowder-ai\/0\.173\.0 /u.test(initialized?.userAgent)) {
+                await rpc.close().catch(() => undefined);
+                return { ok: false, code: 'failed', reason: 'Codex role-aware resume requires App Server 0.173.0' };
+              }
               await rpc.notify('initialized');
               const inspected = await rpc.request('config/read', { cwd: input.cwd, includeLayers: false }).catch(() => undefined);
               context.signal.throwIfAborted();
@@ -72,7 +77,12 @@ function create() {
               const id = result?.thread?.id;
               if (!nativeId(id) || (expected && id !== expected)) throw new Error('Codex native thread unavailable');
               context.signal.throwIfAborted();
-              sessions.set(input.sessionId, { rpc, nativeId: id, model: input.model, effort: input.effort });
+              sessions.set(input.sessionId, {
+                rpc, nativeId: id, model: input.model, effort: input.effort,
+                resumedRole: roleInstructions && {
+                  instructions: roleInstructions, model: result.model, effort: result.reasoningEffort,
+                },
+              });
               return { ok: true, binding: { state: 'bound', nativeSessionId: id } };
             } catch {
               await rpc?.close().catch(() => undefined);
@@ -111,11 +121,23 @@ function create() {
               context.signal.throwIfAborted();
               const model = Object.hasOwn(input, 'model') ? input.model : session.model;
               const effort = Object.hasOwn(input, 'effort') ? input.effort : session.effort;
+              const role = session.resumedRole;
+              const resolvedModel = model || role?.model;
+              if (role && !resolvedModel) throw new Error('Codex resumed thread did not provide an effective model');
+              // Cold replay omits the thread-level override from the first model request.
               const result = await session.rpc.request('turn/start', {
                 threadId: session.nativeId,
                 input: [{ type: 'text', text: input.prompt, text_elements: [] }],
-                ...(model ? { model } : {}),
-                ...(effort ? { effort } : {}),
+                ...(role ? {
+                  collaborationMode: {
+                    mode: 'default',
+                    settings: {
+                      model: resolvedModel,
+                      reasoning_effort: effort || role.effort || null,
+                      developer_instructions: role.instructions,
+                    },
+                  },
+                } : { ...(model ? { model } : {}), ...(effort ? { effort } : {}) }),
               });
               if (!nativeId(result?.turn?.id) || result.turn.status === 'failed')
                 throw new Error('Codex App Server did not acknowledge the turn');
