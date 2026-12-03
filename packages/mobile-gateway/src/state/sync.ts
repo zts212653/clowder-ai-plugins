@@ -253,7 +253,19 @@ export class Sync {
   /** The owner sent through the gateway: count it now and echo it with its clientId. */
   ownerSent(threadId: string, messageId: string, clientId: string, text: string, at: number): void {
     this.#o.store.noteOwnerSent(threadId, messageId, at);
-    const message: Message = { id: messageId, clientId, conversationId: threadId, author: { kind: 'user' }, text, at, quote: null, blocks: [], earlier: [] };
+    const message: Message = {
+      id: messageId,
+      clientId,
+      conversationId: threadId,
+      author: { kind: 'user' },
+      text,
+      at,
+      quote: null,
+      blocks: [],
+      earlier: [],
+      bubbles: [],
+      process: null,
+    };
     this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId: null });
     this.#needsYou.trigger('all');
     this.changed();

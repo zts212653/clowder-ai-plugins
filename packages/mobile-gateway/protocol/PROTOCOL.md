@@ -58,7 +58,7 @@ presentation, reached from links or from "它开出去的". A corner button open
   Other codes the app may see: `code_invalid`, `too_many_attempts`, `upstream_unavailable`,
   `upstream_error`, `queue_full`, `client_id_conflict`, `conversation_not_found`,
   `conversation_deleting`, `stop_unavailable`, `group_not_found`, `avatar_not_found`,
-  `bad_cursor`, `bad_request`, `body_too_large`. Unknown codes are shown with `message`.
+  `bad_cursor`, `bad_request`, `body_too_large`, `message_not_found`, `draft_changed`. Unknown codes are shown with `message`.
 
 ## Pairing
 
@@ -80,7 +80,7 @@ The code expires after 5 minutes and works once.
 | `GET /v1/home` | Where the app opens: the lead conversations, plus the data for the corner list (fixture `home.json`) |
 | `GET /v1/conversations/:id` | Open one conversation: header, latest messages, children summary (fixture `conversation.json`) |
 | `GET /v1/conversations/:id/messages?before=<messageId>&limit=<n>` | Older messages, newest last → `{"messages": [...], "hasMore": bool}` |
-| `POST /v1/conversations/:id/messages` | Send `{"clientId": "<UUID>", "text": "..."}` → `202 {"clientId", "messageId"}`; resending the same `clientId` does not duplicate. `clientId` is a UUID compared case-insensitively; the gateway normalizes it to lowercase in every response and event. |
+| `POST /v1/conversations/:id/messages` | Send `{"clientId": "<UUID>", "text": "..."}` → `202 {"clientId", "messageId"}`; resending the same `clientId` does not duplicate. `clientId` is a UUID compared case-insensitively; the gateway normalizes it to lowercase in every response and event. An optional `"draftRevision": <n>` (the host draft revision the composer showed) makes the gateway clear that draft once the message is accepted; a draft typed since is left alone. |
 | `POST /v1/conversations/:id/stop` | `{"executionId", "invocationId"}` (both required) → `200 {}` or `409 {"code": "execution_replaced" \| "execution_not_active"}` |
 | `PUT /v1/conversations/:id/home` | `{"onHome": true \| false}`: put the conversation on home or take it off → `200 {"conversationId", "onHome"}`; a `home` event follows. The API replaces a thread's labels as a whole set, so the gateway reads the conversation's current labels, adds or removes only the home label and writes the rest back unchanged |
 | `GET /v1/conversations/:id/messages/:messageId/process` | The detail of one reply's process card, fetched when the card is shown in detail → `{"messageId", "steps": [{"tool", "summary", "status": "ok" \| "error" \| "running", "at"}], "more": <n>}`; at most 80 steps, `more` counts the rest |
