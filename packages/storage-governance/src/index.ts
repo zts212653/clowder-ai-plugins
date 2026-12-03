@@ -104,16 +104,14 @@ export default {
         async function readPublished(userId: string, key: string) {
           const previous = published.get(userId);
           const pending = awaiting.get(userId);
-          if (previous && !pending) return { current: previous, summary: previous.summary };
+          if (previous && !pending) return previous.summary;
           const saved = await readSnapshot(key);
           if (published.get(userId) !== previous || awaiting.get(userId) !== pending) {
-            const current = published.get(userId);
-            return { current, summary: current?.summary };
+            return published.get(userId)?.summary;
           }
           const summary = snapshotSummary(saved?.value);
           if (saved === undefined) awaiting.delete(userId);
-          const current = summary ? acceptSnapshot(userId, key, summary) : previous;
-          return { current, summary: current?.summary ?? summary };
+          return (summary ? acceptSnapshot(userId, key, summary) : previous)?.summary ?? summary;
         }
         // Coalesce cold overview and detail requests for the same authoritative generation.
         const retained = new Map<string, { generation: string; task: Promise<void> }>();
@@ -248,8 +246,10 @@ export default {
           const postQuery = isRecord(body.query) ? body.query : undefined;
           if (method === 'POST' && postQuery) {
             const key = snapshotKey(owner.userId);
-            const { current } = await readPublished(owner.userId, key);
+            await readPublished(owner.userId, key);
             await owner.assertCurrent();
+            // Another request may have confirmed and retired the previous generation while we waited.
+            const current = published.get(owner.userId);
             if (current?.index) return pageOf(current.index, postQuery);
             const generation = current?.summary.scannedAt;
             const disk = diskIndex(key);
@@ -260,7 +260,7 @@ export default {
                 return page ? json(200, page) : json(400, { error: 'invalid-page' });
               }
             }
-            return json(200, state ?? { state: 'idle' });
+            return json(200, scans.get(owner.userId) ?? { state: 'idle' });
           }
 
           if (method === 'POST' && sources) {
@@ -350,9 +350,11 @@ export default {
 
           if (overviewOnly) {
             const key = snapshotKey(owner.userId);
-            const { current, summary } = await readPublished(owner.userId, key);
-            const registration = summary ? undefined : await sources?.registration?.().catch(() => undefined);
+            const observed = await readPublished(owner.userId, key);
+            const registration = observed ? undefined : await sources?.registration?.().catch(() => undefined);
             await owner.assertCurrent();
+            const current = published.get(owner.userId);
+            const summary = current?.summary ?? observed;
             const currentJob = scans.get(owner.userId);
             const pending = awaiting.get(owner.userId);
             const job = !sources ? { state: 'error', error: 'host-capability-unavailable' }

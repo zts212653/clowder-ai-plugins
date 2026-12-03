@@ -182,13 +182,13 @@ test('pages the same scoped generation from the Host data directory after a rest
   const start = (pluginInstanceId = 'instance') => plugin.create().start({ ...host, pluginInstanceId });
   let active = start();
   t.after(() => active.stop());
-  const action = async (method: 'GET' | 'POST', path: string, body?: object, userId = 'owner', pluginInstanceId = 'instance') => {
+  const action = async (method: 'GET' | 'POST', path: string, body?: object, userId = 'owner', pluginInstanceId = 'instance', assertCurrent: () => Promise<void> = async () => {}) => {
     const response = await active.actions['storage-governance.scan'](
       { request: { method, path, body } },
       undefined,
       {
         kind: 'owner-http-request', userId, pluginInstanceId,
-        operation: method === 'GET' ? 'read' : 'write', assertCurrent: async () => {},
+        operation: method === 'GET' ? 'read' : 'write', assertCurrent,
       },
     );
     assert.equal(response.status, 200);
@@ -419,6 +419,27 @@ test('pages the same scoped generation from the Host data directory after a rest
     { entry: 'overview', offlineOverview: true, offlineRows: 7, expectedRows: 7, settledJob: 'ready' },
     { entry: 'page', offlineOverview: true, offlineRows: 8, expectedRows: 8, settledJob: 'ready' },
   ]);
+  publication = 'unknown-committed';
+  await writeFile(join(source, 'concurrent-readback.log'), 'new bytes');
+  assert.equal((await refresh()).job.confirming, true);
+  let checks = 0;
+  const paused = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const detail = action('POST', 'scan', unfiltered, 'owner', 'instance', async () => {
+    if (++checks === 2) {
+      paused.resolve();
+      await resume.promise;
+    }
+  });
+  await paused.promise;
+  readUnavailable = false;
+  const concurrentOverview = await action('GET', 'overview').finally(() => resume.resolve());
+  assert.equal(concurrentOverview.job.state, 'ready');
+  const concurrentDetail = await detail;
+  assert.equal(concurrentDetail.scannedAt, concurrentOverview.scannedAt);
+  assert.equal(concurrentDetail.total, 10);
+  publication = 'conflict';
+  assert.equal((await refresh()).job.state, 'error');
   assert.deepEqual(await Promise.all(foreignFiles.map(({ name }) => readFile(join(index, name)))), foreignBytes);
   assert.equal((await readdir(index)).filter((name) => name.includes('-pending-')).length, 0);
   t.diagnostic(JSON.stringify({ checkpoints, foreignFiles }));
