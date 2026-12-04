@@ -26,7 +26,7 @@ test('starts through the Host port, filters foreign frames, and cold resumes the
     model: 'next',
     effort: 'high',
   });
-  assert.equal(writes.find((message) => message.id === 'approval').error.code, -32601);
+  assert.deepEqual(writes.find((message) => message.id === 'approval').result, { decision: 'decline' });
   assert.deepEqual(await Array.fromAsync(f.actions.startTurn(turn, f.context)), [
     { type: 'output', text: '你好，猫' },
     { type: 'done', outcome: 'completed' },

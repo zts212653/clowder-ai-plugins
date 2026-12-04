@@ -1,6 +1,19 @@
 const REQUEST_TIMEOUT_MS = 30_000;
 const EXIT_GRACE_MS = 2_000;
 
+class AppServerRejection extends Error {
+  constructor(error) {
+    super('Codex App Server rejected the request');
+    if (error?.code === -32600 && typeof error.message === 'string') {
+      this.missingRolloutId = /^no rollout found for thread id ([a-f0-9-]+)$/iu.exec(error.message.trim())?.[1];
+    }
+  }
+}
+
+export function isMissingSavedThread(error, expected) {
+  return error instanceof AppServerRejection && error.missingRolloutId !== undefined && error.missingRolloutId === expected;
+}
+
 export function createAppServerRpc(process) {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
@@ -9,6 +22,7 @@ export function createAppServerRpc(process) {
   void exit.catch(() => undefined);
   let nextId = 1;
   let onEvent;
+  let onQuestion;
   let closed = false;
   let closing;
 
@@ -25,8 +39,15 @@ export function createAppServerRpc(process) {
     if (!message || typeof message !== 'object') return;
     if (typeof message.method === 'string') {
       if (typeof message.id === 'number' || typeof message.id === 'string') {
-        // The first transport slice has no Host interaction grant.
-        await write({ id: message.id, error: { code: -32601, message: 'Server request unsupported by this adapter' } });
+        const decision = ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(message.method)
+          ? 'decline' : ['execCommandApproval', 'applyPatchApproval'].includes(message.method) ? 'denied' : undefined;
+        if (decision) await write({ id: message.id, result: { decision } });
+        else if (message.method === 'item/tool/requestUserInput' && onQuestion) {
+          // A native turn acknowledgment may immediately follow the request on this pipe.
+          void onQuestion(message).then(response => {
+            if (response && !closed) return write({ id: message.id, ...response });
+          }).catch(finish);
+        } else await write({ id: message.id, error: { code: -32601, message: 'Server request unsupported by this adapter' } });
       } else {
         onEvent?.(message);
       }
@@ -34,7 +55,7 @@ export function createAppServerRpc(process) {
     }
     const waiter = pending.get(message.id);
     if (!waiter) return;
-    if (Object.hasOwn(message, 'error')) waiter.reject(new Error('Codex App Server rejected the request'));
+    if (Object.hasOwn(message, 'error')) waiter.reject(new AppServerRejection(message.error));
     else if (Object.hasOwn(message, 'result')) waiter.resolve(message.result);
   };
 
@@ -81,6 +102,12 @@ export function createAppServerRpc(process) {
       if (closed) listener(null);
       return () => {
         if (onEvent === listener) onEvent = undefined;
+      };
+    },
+    subscribeQuestions(listener) {
+      onQuestion = listener;
+      return () => {
+        if (onQuestion === listener) onQuestion = undefined;
       };
     },
     close(force = false) {

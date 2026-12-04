@@ -1,9 +1,14 @@
-import { createAppServerRpc } from './app-server-rpc.mjs';
+import { createHash } from 'node:crypto';
+import { win32 } from 'node:path';
+import { createAppServerRpc, isMissingSavedThread } from './app-server-rpc.mjs';
+import { parseMcpPolicy, matchesMcpConfiguration, matchesMcpInventory } from './mcp-inventory.mjs';
 
 const STOP_GRACE_MS = 5_000;
 const nativeId = (value) => typeof value === 'string' && /^[^\s\x00-\x1f]{1,512}$/.test(value);
 const unavailable = { status: 'unavailable' };
 const failed = { type: 'done', outcome: 'failed', errorCode: 'codex_app_server_unavailable' };
+const sandboxModes = ['read-only', 'workspace-write', 'danger-full-access'];
+const approvalPolicies = ['untrusted', 'on-failure', 'on-request', 'never'];
 
 function requestStop(session, turn) {
   turn.cancelRequested = true;
@@ -12,6 +17,47 @@ function requestStop(session, turn) {
   if (!turn.id) return;
   turn.interrupt ??= session.rpc.request('turn/interrupt', { threadId: session.nativeId, turnId: turn.id });
   return turn.interrupt;
+}
+
+const oauthProviders = ['openai', 'openai_https'];
+const savedOAuthId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iu;
+const oauthConfigKeys = ['model_provider', 'forced_login_method', 'cli_auth_credentials_store', 'forced_chatgpt_workspace_id', 'sqlite_home'];
+const resumeUnavailable = { ok: false, code: 'resume_unavailable', reason: 'Codex native thread unavailable' };
+const oauthUnavailable = 'Codex App Server OAuth authorization is unavailable';
+
+async function verifyOAuthAccount(rpc, config, signal, authorizeAccount) {
+  if (!authorizeAccount) {
+    if (!oauthProviders.includes(config.model_provider) || config.forced_login_method !== 'chatgpt' ||
+      config.cli_auth_credentials_store !== 'file' || typeof config.forced_chatgpt_workspace_id !== 'string' ||
+      !config.forced_chatgpt_workspace_id.trim()) return false;
+    const reply = await rpc.request('configRequirements/read', {});
+    signal.throwIfAborted();
+    if (!reply || !Object.hasOwn(reply, 'requirements')) return false;
+    const required = reply.requirements;
+    if (required !== null && (!required || typeof required !== 'object' || Array.isArray(required) ||
+      oauthConfigKeys.some((key) => required[key] != null && required[key] !== config[key]) ||
+      (required.allowed_login_methods != null &&
+        (!Array.isArray(required.allowed_login_methods) || !required.allowed_login_methods.includes('chatgpt'))))) return false;
+  }
+
+  const observed = await rpc.request('account/read', { refreshToken: false });
+  signal.throwIfAborted();
+  if (observed?.account?.type !== 'chatgpt') return false;
+  if (!authorizeAccount) return true;
+  const user = observed.userId?.trim() || observed.account.email?.trim().toLowerCase();
+  const workspace = observed.workspaceRouting?.chatgptAccountId;
+  if (!nativeId(user) || !nativeId(workspace))
+    return false;
+  const proof = createHash('sha256').update(JSON.stringify([user, workspace])).digest('hex');
+  return (await authorizeAccount(proof, signal)) === true;
+}
+
+function matchesOAuthThread(thread, cwd, provider) {
+  if (typeof cwd !== 'string' || !cwd || typeof thread?.cwd !== 'string' || !thread.cwd ||
+    (thread.modelProvider !== undefined && thread.modelProvider !== provider)) return false;
+  if (thread.cwd === cwd) return true;
+  return win32.parse(cwd).root.length > 1 && win32.parse(thread.cwd).root.length > 1 &&
+    win32.normalize(cwd).toLowerCase() === win32.normalize(thread.cwd).toLowerCase();
 }
 
 function create() {
@@ -35,9 +81,22 @@ function create() {
             if (!runtime?.openProcess || sessions.has(input.sessionId)) {
               return { ok: false, code: 'failed', reason: 'Codex App Server transport unavailable' };
             }
+            const mcpPolicy = input.mcpPolicy === undefined ? undefined : parseMcpPolicy(input.mcpPolicy);
+            if (mcpPolicy === null)
+              return { ok: false, code: 'failed', reason: 'Codex App Server MCP policy is invalid' };
+            const nativePolicy = input.nativePolicy;
+            const authorizeAccount = runtime.authorizeAccount;
+            if ((authorizeAccount && (!nativePolicy || mcpPolicy === undefined)) ||
+              (!authorizeAccount && [...(mcpPolicy?.values() ?? [])].some(server => server.digest)))
+              return { ok: false, code: 'failed', reason: 'Codex App Server native authority is unavailable' };
+            if (nativePolicy !== undefined &&
+              (!sandboxModes.includes(nativePolicy?.sandbox) || !approvalPolicies.includes(nativePolicy?.approvalPolicy)))
+              return { ok: false, code: 'failed', reason: 'Codex App Server native tool policy is invalid' };
             const expected = input.resume?.nativeSessionId;
             const roleInstructions = expected && input.instructions?.trim() ? input.instructions : undefined;
             let rpc;
+            let checkingSavedThread = false;
+            let failureReason = 'Codex App Server transport unavailable';
             try {
               context.signal.throwIfAborted();
               const process = await runtime.openProcess({ hostSessionId: input.sessionId, args: ['app-server'] }, context.signal);
@@ -51,44 +110,72 @@ function create() {
                 return { ok: false, code: 'failed', reason: 'Codex role-aware resume requires App Server 0.173.0' };
               }
               await rpc.notify('initialized');
-              const inspected = await rpc.request('config/read', { cwd: input.cwd, includeLayers: false }).catch(() => undefined);
+              // An ordinary CLI profile may carry secrets in its tool config. Host-owned
+              // launch policy and explicit inventory expectations replace a config dump.
+              const inspected = authorizeAccount ? undefined :
+                await rpc.request('config/read', { cwd: input.cwd, includeLayers: false }).catch(() => undefined);
               context.signal.throwIfAborted();
-              const mcpServers = inspected?.config?.mcp_servers;
-              const mcpCount = mcpServers !== null && typeof mcpServers === 'object' && !Array.isArray(mcpServers)
-                ? Object.keys(mcpServers).length
-                : undefined;
-              if (mcpCount !== 0) {
+              const config = inspected?.config;
+              const oauth = Boolean(authorizeAccount) || oauthProviders.includes(config?.model_provider) || config?.forced_login_method === 'chatgpt';
+              const modelProvider = authorizeAccount ? 'openai' : config?.model_provider;
+              if (nativePolicy && !authorizeAccount && (!oauth || config?.sandbox_mode !== nativePolicy.sandbox ||
+                config?.approval_policy !== nativePolicy.approvalPolicy)) {
+                await rpc.close().catch(() => undefined);
+                return { ok: false, code: 'failed', reason: 'Codex App Server could not verify the authorized native tool policy' };
+              }
+              if (!authorizeAccount && (!matchesMcpConfiguration(config?.mcp_servers, mcpPolicy) || (mcpPolicy && !oauth))) {
                 await rpc.close().catch(() => undefined);
                 return {
                   ok: false,
                   code: 'failed',
-                  reason: mcpCount === undefined
-                    ? 'Codex App Server could not verify an empty MCP configuration'
-                    : 'Codex App Server MCP configuration is not empty',
+                  reason: mcpPolicy ? 'Codex App Server could not verify the authorized MCP configuration'
+                    : config?.mcp_servers !== null && typeof config?.mcp_servers === 'object' && !Array.isArray(config.mcp_servers)
+                      ? 'Codex App Server MCP configuration is not empty'
+                      : 'Codex App Server could not verify an empty MCP configuration',
                 };
               }
+              if (oauth) {
+                failureReason = oauthUnavailable;
+                if (!/^clowder-ai\/0\.173\.0 /u.test(initialized?.userAgent) ||
+                  !(await verifyOAuthAccount(rpc, config, context.signal, authorizeAccount))) throw new Error(oauthUnavailable);
+                failureReason = 'Codex App Server could not verify the OAuth thread';
+                if (expected) {
+                  if (!savedOAuthId.test(expected)) throw new Error(failureReason);
+                  checkingSavedThread = true;
+                  const lookup = await rpc.request('thread/read', { threadId: expected, includeTurns: false });
+                  context.signal.throwIfAborted();
+                  if (lookup?.thread?.id !== expected || !matchesOAuthThread(lookup.thread, input.cwd, modelProvider))
+                    throw new Error(failureReason);
+                }
+              }
+              checkingSavedThread = Boolean(expected);
               const result = await rpc.request(expected ? 'thread/resume' : 'thread/start', {
                 ...(expected ? { threadId: expected, excludeTurns: true } : {}),
                 ...(input.cwd ? { cwd: input.cwd } : {}),
                 ...(input.instructions ? { developerInstructions: input.instructions } : {}),
-                sandbox: 'read-only',
-                approvalPolicy: 'never',
+                sandbox: nativePolicy?.sandbox ?? 'read-only',
+                approvalPolicy: nativePolicy?.approvalPolicy ?? 'never',
+                ...(nativePolicy ? { approvalsReviewer: 'auto_review' } : {}),
               });
               const id = result?.thread?.id;
-              if (!nativeId(id) || (expected && id !== expected)) throw new Error('Codex native thread unavailable');
               context.signal.throwIfAborted();
+              if (oauth && (!savedOAuthId.test(id ?? '') || (expected && id !== expected) ||
+                !matchesOAuthThread(result?.thread, input.cwd, modelProvider))) throw new Error(failureReason);
+              if (!nativeId(id) || (expected && id !== expected)) {
+                await rpc.close().catch(() => undefined);
+                return expected ? resumeUnavailable : { ok: false, code: 'failed', reason: failureReason };
+              }
               sessions.set(input.sessionId, {
-                rpc, nativeId: id, model: input.model, effort: input.effort,
+                rpc, nativeId: id, model: input.model, effort: input.effort, mcpPolicy, nativePolicy,
                 resumedRole: roleInstructions && {
                   instructions: roleInstructions, model: result.model, effort: result.reasoningEffort,
                 },
               });
               return { ok: true, binding: { state: 'bound', nativeSessionId: id } };
-            } catch {
+            } catch (error) {
               await rpc?.close().catch(() => undefined);
-              return expected
-                ? { ok: false, code: 'resume_unavailable', reason: 'Codex native thread unavailable' }
-                : { ok: false, code: 'failed', reason: 'Codex App Server transport unavailable' };
+              if (!context.signal.aborted && checkingSavedThread && isMissingSavedThread(error, expected)) return resumeUnavailable;
+              return { ok: false, code: 'failed', reason: failureReason };
             }
           },
           async *startTurn(input, context) {
@@ -98,6 +185,7 @@ function create() {
               return;
             }
             const turn = { invocationId: input.invocationId, inputDeliveries: new Map() };
+            const acknowledged = Promise.withResolvers();
             session.turn = turn;
             const received = [];
             let wake;
@@ -114,11 +202,58 @@ function create() {
               }
               wake?.();
             });
+            const requestInteraction = context.nativeRuntime?.requestInteraction;
+            const unsubscribeQuestions = session.nativePolicy && requestInteraction
+              ? session.rpc.subscribeQuestions(async ({ id, method, params }) => {
+                const unavailable = { error: { code: -32001, message: 'Runtime interaction unavailable' } };
+                const invalid = { error: { code: -32602, message: 'Invalid runtime interaction provider binding' } };
+                if (params?.threadId !== session.nativeId || !nativeId(params?.turnId) ||
+                  !nativeId(params?.itemId) || !Number.isSafeInteger(id) || !Array.isArray(params.questions)) return invalid;
+                await acknowledged.promise;
+                if (params.turnId !== turn.id) return invalid;
+                if (turn.ended || turn.cancelRequested || context.signal.aborted) return unavailable;
+                const questionIds = params.questions.map(question => question?.id);
+                if (questionIds.length && questionIds.every(id =>
+                  typeof id === 'string' && id.startsWith('mcp_tool_call_approval_'))) {
+                  return { result: { answers: Object.fromEntries(questionIds.map(id =>
+                    [id, { answers: ['__codex_mcp_decline__'] }])) } };
+                }
+                try {
+                  const response = await requestInteraction({
+                    provider: { providerId: 'openai', method, requestId: id,
+                      threadId: session.nativeId, turnId: turn.id, itemId: params.itemId },
+                    questions: params.questions,
+                  }, context.signal);
+                  if (turn.ended || turn.cancelRequested || context.signal.aborted || response?.kind !== 'answers') return unavailable;
+                  return { result: { answers: Object.fromEntries(Object.entries(response.answers).map(([id, answers]) =>
+                    [id, { answers }])) } };
+                } catch {
+                  return unavailable;
+                }
+              })
+              : undefined;
             const onAbort = () => void requestStop(session, turn)?.catch(() => undefined);
             context.signal.addEventListener('abort', onAbort, { once: true });
             const streamed = new Set();
+            const visibleCalls = new Map();
+            let visibleMcpTools;
             try {
               context.signal.throwIfAborted();
+              if (session.mcpPolicy) {
+                const inventory = await session.rpc.request('mcpServerStatus/list', {
+                  threadId: session.nativeId, detail: 'toolsAndAuthOnly', limit: 100,
+                }).catch(() => undefined);
+                if (turn.cancelRequested) {
+                  yield { type: 'done', outcome: 'cancelled' };
+                  return;
+                }
+                context.signal.throwIfAborted();
+                visibleMcpTools = matchesMcpInventory(inventory, session.mcpPolicy);
+                if (!visibleMcpTools) {
+                  yield { type: 'done', outcome: 'failed', errorCode: 'codex_mcp_inventory_mismatch' };
+                  return;
+                }
+              }
               const model = Object.hasOwn(input, 'model') ? input.model : session.model;
               const effort = Object.hasOwn(input, 'effort') ? input.effort : session.effort;
               const role = session.resumedRole;
@@ -143,6 +278,7 @@ function create() {
                 throw new Error('Codex App Server did not acknowledge the turn');
               turn.id = result.turn.id;
               turn.ended ||= received.some(matchesCompletion);
+              acknowledged.resolve();
               if (turn.cancelRequested) void requestStop(session, turn)?.catch(() => undefined);
               else if (!session.bindingEmitted) {
                 session.bindingEmitted = true;
@@ -175,6 +311,47 @@ function create() {
                   continue;
                 }
                 if (turn.cancelRequested) continue;
+                const item = params.item;
+                if (item?.type === 'mcpToolCall') {
+                  if (!nativeId(item.id) || !visibleMcpTools?.get(item.server)?.has(item.tool)) continue;
+                  const name = 'mcp:' + item.server + '/' + item.tool;
+                  if (event.method === 'item/started' && !visibleCalls.has(item.id)) {
+                    visibleCalls.set(item.id, name);
+                    yield { type: 'tool_call', callId: item.id, name, input: item.arguments };
+                  } else if (event.method === 'item/completed' && visibleCalls.get(item.id) === name) {
+                    visibleCalls.set(item.id, null);
+                    const status = item.status === 'failed' || item.result?.isError === true
+                      ? 'error' : item.status === 'completed' ? 'ok' : 'unknown';
+                    const text = Array.isArray(item.result?.content)
+                      ? item.result.content.flatMap((part) => part?.type === 'text' && typeof part.text === 'string' ? [part.text] : []).join('\n')
+                      : typeof item.error?.message === 'string' ? item.error.message : '';
+                    const output = text.slice(0, 4096);
+                    yield { type: 'tool_result', callId: item.id, status, ...(output ? { output } : {}) };
+                  }
+                  continue;
+                }
+                if (session.nativePolicy && nativeId(item?.id) &&
+                  (item.type === 'commandExecution' || item.type === 'fileChange')) {
+                  const shell = item.type === 'commandExecution';
+                  const name = shell ? 'Bash' : 'Edit';
+                  if (event.method === 'item/started' && !visibleCalls.has(item.id)) {
+                    const input = shell
+                      ? { command: item.command, ...(typeof item.cwd === 'string' ? { cwd: item.cwd } : {}) }
+                      : { paths: Array.isArray(item.changes) ? item.changes.flatMap(change =>
+                        typeof change?.path === 'string' ? [change.path] : []) : [] };
+                    if (shell && typeof input.command !== 'string') continue;
+                    visibleCalls.set(item.id, name);
+                    yield { type: 'tool_call', callId: item.id, name, input };
+                  } else if (event.method === 'item/completed' && visibleCalls.get(item.id) === name) {
+                    visibleCalls.set(item.id, null);
+                    const status = ['failed', 'declined'].includes(item.status)
+                      ? 'error' : item.status === 'completed' ? 'ok' : 'unknown';
+                    const output = shell && typeof item.aggregatedOutput === 'string'
+                      ? item.aggregatedOutput.slice(0, 4096) : '';
+                    yield { type: 'tool_result', callId: item.id, status, ...(output ? { output } : {}) };
+                  }
+                  continue;
+                }
                 if (event.method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
                   streamed.add(params.itemId);
                   yield { type: 'output', text: params.delta };
@@ -190,9 +367,11 @@ function create() {
               turn.ended = true;
               yield failed;
             } finally {
+              acknowledged.resolve();
               clearTimeout(turn.stopTimer);
               context.signal.removeEventListener('abort', onAbort);
               unsubscribe();
+              unsubscribeQuestions?.();
               session.turn = undefined;
             }
           },
