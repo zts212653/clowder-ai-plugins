@@ -4,18 +4,18 @@ import { mkdtempDisposable } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import plugin from '../src/index.mjs';
+import { dshStdioFixture, textUpdate } from './dsh-stdio-fixture.mjs';
 
 const defaultModel = JSON.stringify(['fixture', 'native-default']);
 const overrideModel = JSON.stringify(['fixture', 'member-override']);
 const hostSessionId = 'host-record';
 const nativeSessionId = 'original-native';
 
-function makeNative({ model = defaultModel, effort = 'high' } = {}) {
+function makeNative({ model = defaultModel, effort = 'high', confirmConfiguration = true } = {}) {
   const calls = [];
   const live = { model, effort };
   const describe = () => ({
-    nativeSessionId,
-    preferenceScope: 'a'.repeat(64),
+    sessionId: nativeSessionId,
     configOptions: [
       {
         id: 'model', category: 'model', currentValue: live.model,
@@ -27,49 +27,38 @@ function makeNative({ model = defaultModel, effort = 'high' } = {}) {
       },
     ],
   });
-  return {
-    calls,
-    context: {
-      signal: new AbortController().signal,
-      nativeRuntime: {
-        acp: {
-          async open({ hostSessionId: id, resumeNativeSessionId }) {
-            assert.equal(id, hostSessionId);
-            calls.push(['open', resumeNativeSessionId]);
-            return { ok: true, nativeSessionId };
-          },
-          async readConfiguration(id) {
-            assert.equal(id, hostSessionId);
-            return describe();
-          },
-          async setConfiguration({ hostSessionId: id, configId, value }) {
-            assert.equal(id, hostSessionId);
-            calls.push(['configure', configId, value]);
-            if (configId === 'model') {
-              live.model = value;
-              live.effort = 'high';
-            } else {
-              assert.equal(configId, 'reasoning_effort');
-              live.effort = value;
-            }
-            return describe();
-          },
-          async *prompt({ hostSessionId: id }) {
-            assert.equal(id, hostSessionId);
-            calls.push(['prompt', nativeSessionId, live.model, live.effort]);
-            yield {
-              kind: 'update',
-              update: {
-                sessionId: nativeSessionId,
-                update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'reply' } },
-              },
-            };
-            yield { kind: 'terminal', stopReason: 'end_turn', finalResponse: true };
-          },
-        },
+  const open = ({ params, reply }) => {
+    calls.push(['open', params.sessionId]);
+    reply(describe());
+  };
+  const { context } = dshStdioFixture({
+    nativeId: nativeSessionId,
+    prepare: ({ hostSessionId: id }) => assert.equal(id, hostSessionId),
+    methods: {
+      'session/new': open,
+      'session/resume': open,
+      'session/set_config_option': ({ params, reply }) => {
+        const { sessionId, configId, value } = params;
+        assert.equal(sessionId, nativeSessionId);
+        calls.push([confirmConfiguration ? 'configure' : 'unconfirmed', configId, value]);
+        if (confirmConfiguration && configId === 'model') {
+          live.model = value;
+          live.effort = 'high';
+        } else if (confirmConfiguration) {
+          assert.equal(configId, 'reasoning_effort');
+          live.effort = value;
+        }
+        reply(describe());
+      },
+      'session/prompt': ({ params, update, reply }) => {
+        assert.equal(params.sessionId, nativeSessionId);
+        calls.push(['prompt', nativeSessionId, live.model, live.effort]);
+        update(textUpdate('reply'));
+        reply({ stopReason: 'end_turn' });
       },
     },
-  };
+  });
+  return { calls, context };
 }
 
 async function runTurn(actions, context, preferences, invocationId) {
@@ -89,7 +78,7 @@ test('DSH applies saved preferences and cold-clears on the same original native 
   const initial = plugin.create().start(host);
   assert.equal((await initial.actions.openSession({ sessionId: hostSessionId, instructions: 'identity' }, context)).ok, true);
   await runTurn(initial.actions, context, { model: overrideModel, effort: 'low' }, 'initial');
-  initial.stop();
+  await initial.stop();
 
   const restarted = plugin.create().start(host);
   assert.equal((await restarted.actions.openSession({
@@ -145,7 +134,7 @@ test('DSH restores a legacy conversation to its original observed effort after a
   const open = { sessionId: hostSessionId, instructions: 'identity', resume: { nativeSessionId, onUnavailable: 'fail' } };
   assert.equal((await initial.actions.openSession(open, context)).ok, true);
   await runTurn(initial.actions, context, { effort: 'high' }, 'explicit');
-  initial.stop();
+  await initial.stop();
 
   const restarted = plugin.create().start(host);
   assert.equal((await restarted.actions.openSession(open, context)).ok, true);
@@ -161,12 +150,7 @@ test('DSH restores a legacy conversation to its original observed effort after a
 });
 
 test('DSH sends no prompt if its native model acknowledgement reports a different value', async () => {
-  const { calls, context } = makeNative();
-  const acp = context.nativeRuntime.acp;
-  acp.setConfiguration = async ({ hostSessionId: id, configId, value }) => {
-    calls.push(['unconfirmed', configId, value]);
-    return acp.readConfiguration(id);
-  };
+  const { calls, context } = makeNative({ confirmConfiguration: false });
   await using directory = await mkdtempDisposable(join(tmpdir(), 'dsh-preference-test-'));
   const { actions } = plugin.create().start({ dataPath: directory.path });
   assert.equal((await actions.openSession({ sessionId: hostSessionId, instructions: 'identity' }, context)).ok, true);

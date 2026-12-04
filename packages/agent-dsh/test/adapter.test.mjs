@@ -1,226 +1,151 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import plugin from '../src/index.mjs';
+import { dshStdioFixture, textUpdate } from './dsh-stdio-fixture.mjs';
 
-test('DSH forwards a classified Host resume failure without requesting a new session', async () => {
-  const { actions } = plugin.create().start();
-  const reason =
-    'dsh_resume_file_access: 无法打开原会话文件（EBUSY），已保留原历史。';
-  const native = [];
-  const result = await actions.openSession(
-    { sessionId: 'host', instructions: 'identity', resume: { nativeSessionId: 'old-id' } },
-    {
-      signal: new AbortController().signal,
-      nativeRuntime: {
-        acp: {
-          async open({ resumeNativeSessionId }) {
-            native.push(resumeNativeSessionId);
-            return { ok: false, code: 'failed', reason };
-          },
-        },
-      },
+const open = { sessionId: 'host', instructions: 'identity' };
+const input = { sessionId: 'host', invocationId: 'turn', prompt: 'new message' };
+
+const actionsFor = (t) => {
+  const worker = plugin.create().start();
+  t.after(() => worker.stop());
+  return worker.actions;
+};
+
+test('DSH classifies native resume failure without exposing details or starting a new session', async (t) => {
+  const actions = actionsFor(t);
+  const { context, requests, terminated } = dshStdioFixture({
+    methods: {
+      'session/resume': ({ fail }) => fail({
+        code: -32603, message: 'native failure',
+        data: { details: 'EBUSY: C:/synthetic-private/old-session.jsonl' },
+      }),
     },
-  );
-  assert.deepEqual(result, { ok: false, code: 'failed', reason });
-  assert.deepEqual(native, ['old-id']);
+  });
+  assert.deepEqual(await actions.openSession({ ...open, resume: { nativeSessionId: 'old-id' } }, context), {
+    ok: false, code: 'failed', reason: 'dsh_resume_file_access: 无法打开原会话文件，已保留原历史。',
+  });
+  assert.deepEqual(requests.map(([method]) => method), ['initialize', 'session/resume']);
+  assert.equal(requests[1][1].sessionId, 'old-id');
+  assert.deepEqual(terminated, ['host']);
 });
 
-test('DSH requests a startup system identity instead of prepending it to the user prompt', async () => {
-  const { actions } = plugin.create().start();
-  const context = {
-    signal: new AbortController().signal,
-    nativeRuntime: {
-      acp: {
-        async open({ hostSessionId, resumeNativeSessionId, startup }) {
-          assert.equal(hostSessionId, 'host');
-          assert.equal(resumeNativeSessionId, 'native');
-          assert.equal(startup.config.body, 'identity');
-          assert.match(
-            startup.config.marker,
-            /^<!-- clowder-l0:[a-f0-9]{64} -->$/,
-          );
-          assert.match(startup.moduleUrl, /\/dsh-l0-series\.mjs$/);
-          return { ok: true, nativeSessionId: 'native' };
-        },
-        async *prompt(input) {
-          assert.deepEqual(input, {
-            hostSessionId: 'host',
-            prompt: 'new message',
-          });
-          yield {
-            kind: 'update',
-            update: {
-              sessionId: 'native',
-              update: {
-                sessionUpdate: 'agent_message_chunk',
-                content: { type: 'text', text: 'reply' },
-              },
-            },
-          };
-          yield {
-            kind: 'update',
-            update: {
-              sessionId: 'native',
-              update: { sessionUpdate: 'usage_update', used: 12, size: 50 },
-            },
-          };
-          yield {
-            kind: 'terminal',
-            stopReason: 'end_turn',
-            finalResponse: true,
-          };
-        },
+test('DSH prepares startup identity and sends only the admitted user prompt', async (t) => {
+  const actions = actionsFor(t);
+  const { context, requests } = dshStdioFixture({
+    prepare: (coordinates) => assert.deepEqual(coordinates, {
+      hostSessionId: 'host', resumeNativeSessionId: 'native', instructions: 'identity',
+    }),
+    authorizeTurn: async (coordinates) => {
+      assert.deepEqual(coordinates, { hostSessionId: 'host', nativeSessionId: 'native', prompt: 'new message' });
+      assert.equal(requests.some(([method]) => method === 'session/prompt'), false);
+      return { ok: true };
+    },
+    methods: {
+      'session/prompt': ({ params, update, reply }) => {
+        assert.deepEqual(params, { sessionId: 'native', prompt: [{ type: 'text', text: 'new message' }] });
+        update(textUpdate('reply'));
+        update({ sessionUpdate: 'usage_update', used: 12, size: 50 });
+        reply({ stopReason: 'end_turn' });
       },
     },
-  };
+  });
   assert.equal(actions.describe().capabilities.quota.status, 'unsupported');
-  const input = {
-    sessionId: 'host',
-    instructions: 'identity',
-    resume: { nativeSessionId: 'native' },
-  };
-  assert.deepEqual(await actions.openSession(input, context), {
-    ok: true,
-    binding: { state: 'bound', nativeSessionId: 'native' },
+  assert.deepEqual(await actions.openSession({ ...open, resume: { nativeSessionId: 'native' } }, context), {
+    ok: true, binding: { state: 'bound', nativeSessionId: 'native' },
   });
-  assert.deepEqual(
-    await Array.fromAsync(
-      actions.startTurn(
-        {
-          sessionId: 'host',
-          invocationId: 'one',
-          prompt: 'new message',
-        },
-        context,
-      ),
-    ),
-    [
-      { type: 'output', text: 'reply' },
-      {
-        type: 'done',
-        outcome: 'completed',
-        messageUsage: {
-          contextUsedTokens: 12,
-          lastTurnInputTokens: 12,
-          contextWindowSize: 50,
-        },
-      },
-    ],
-  );
+  assert.deepEqual(await Array.fromAsync(actions.startTurn(input, context)), [
+    { type: 'output', text: 'reply' },
+    { type: 'done', outcome: 'completed', messageUsage: {
+      contextUsedTokens: 12, lastTurnInputTokens: 12, contextWindowSize: 50,
+    } },
+  ]);
 });
 
-test('DSH releases a wrong resume binding and requires a final native prompt response', async () => {
-  const { actions } = plugin.create().start();
-  const closed = [];
-  const context = {
-    signal: new AbortController().signal,
-    nativeRuntime: {
-      acp: {
-        async open() {
-          return { ok: true, nativeSessionId: 'actual' };
-        },
-        async release(id) {
-          closed.push(id);
-        },
-        async *prompt() {
-          yield {
-            kind: 'terminal',
-            stopReason: 'end_turn',
-            finalResponse: false,
-          };
-        },
+test('DSH releases a wrong resume binding and rejects an unknown native stop reason', async (t) => {
+  const actions = actionsFor(t);
+  const { context, requests, terminated } = dshStdioFixture({
+    nativeId: 'actual',
+    methods: {
+      'session/prompt': ({ update, reply }) => {
+        update(textUpdate('prefix'));
+        reply({ stopReason: 'future_stop_reason' });
       },
     },
-  };
-  const input = { sessionId: 'host', instructions: 'identity' };
-  assert.equal(
-    (
-      await actions.openSession(
-        { ...input, resume: { nativeSessionId: 'other' } },
-        context,
-      )
-    ).code,
-    'resume_unavailable',
-  );
-  assert.deepEqual(closed, ['host']);
-  assert.equal((await actions.openSession(input, context)).ok, true);
-  const output = await Array.fromAsync(
-    actions.startTurn(
-      { sessionId: 'host', invocationId: 'test', prompt: 'hello' },
-      context,
-    ),
-  );
-  assert.deepEqual(output, [{ type: 'done', outcome: 'failed' }]);
+  });
+  assert.equal((await actions.openSession({ ...open, resume: { nativeSessionId: 'other' } }, context)).code, 'resume_unavailable');
+  assert.deepEqual(terminated, ['host']);
+  assert.deepEqual(requests.map(([method]) => method), ['initialize', 'session/resume']);
+  assert.equal((await actions.openSession(open, context)).ok, true);
+  assert.deepEqual(await Array.fromAsync(actions.startTurn(input, context)), [
+    { type: 'output', text: 'prefix' }, { type: 'done', outcome: 'failed' },
+  ]);
 });
 
-test('DSH cancels only the requested turn and never completes it successfully', async () => {
-  const { actions } = plugin.create().start();
-  const cancelled = [];
-  const context = {
-    signal: new AbortController().signal,
-    nativeRuntime: {
-      acp: {
-        async open() {
-          return { ok: true, nativeSessionId: 'native' };
-        },
-        async *prompt() {
-          yield {
-            kind: 'update',
-            update: {
-              sessionId: 'native',
-              update: {
-                sessionUpdate: 'agent_message_chunk',
-                content: { type: 'text', text: 'prefix' },
-              },
-            },
-          };
-          yield {
-            kind: 'terminal',
-            stopReason: 'end_turn',
-            finalResponse: true,
-          };
-        },
-        async cancel(id) {
-          cancelled.push(id);
-          return true;
-        },
+test('DSH never completes a prompt that loses the native pipe before a terminal response', async (t) => {
+  const actions = actionsFor(t);
+  const { context } = dshStdioFixture({ methods: { 'session/prompt': ({ stdout }) => stdout.end() } });
+  assert.equal((await actions.openSession(open, context)).ok, true);
+  await assert.rejects(Array.fromAsync(actions.startTurn(input, context)), /ACP pipe closed/);
+});
+
+test('DSH rejects missing grants and a refused turn before sending a native prompt', async (t) => {
+  const actions = actionsFor(t);
+  const { context, requests } = dshStdioFixture({ authorizeTurn: async () => ({ ok: false }) });
+  const { prepare, openProcess } = context.nativeRuntime;
+  for (const nativeRuntime of [undefined, { prepare }, { openProcess }]) {
+    assert.equal((await actions.openSession(open, { ...context, nativeRuntime })).ok, false);
+  }
+  assert.deepEqual(requests, []);
+  assert.equal((await actions.openSession(open, context)).ok, true);
+  await assert.rejects(Array.fromAsync(actions.startTurn(input, {
+    ...context, nativeRuntime: { prepare, openProcess },
+  })), /session unavailable/);
+  await assert.rejects(Array.fromAsync(actions.startTurn(input, context)), /turn not authorized/);
+  assert.deepEqual(requests.map(([method]) => method), ['initialize', 'session/new']);
+});
+
+test('DSH refuses native tool permissions even during an admitted prompt', async (t) => {
+  const actions = actionsFor(t);
+  const options = [
+    { optionId: 'allow', kind: 'allow_once' },
+    { optionId: 'refuse', kind: 'reject_once' },
+  ];
+  const { context, responses } = dshStdioFixture({
+    methods: {
+      'session/prompt': ({ update, reply, send }) => {
+        send({ id: 81, method: 'session/request_permission', params: { options } });
+        send({ id: 82, method: 'session/request_permission', params: { options: options.slice(0, 1) } });
+        update(textUpdate('reply'));
+        reply({ stopReason: 'end_turn' });
       },
     },
-  };
-  assert.equal(
-    (
-      await actions.openSession(
-        { sessionId: 'host', instructions: 'identity' },
-        context,
-      )
-    ).ok,
-    true,
-  );
-  const turn = actions.startTurn(
-    { sessionId: 'host', invocationId: 'expected', prompt: 'hello' },
-    context,
-  );
-  assert.deepEqual((await turn.next()).value, {
-    type: 'output',
-    text: 'prefix',
   });
-  assert.deepEqual(
-    await actions.cancel({ sessionId: 'host', invocationId: 'stale' }, context),
-    {
-      ok: false,
-      code: 'turn_ended',
+  assert.equal((await actions.openSession(open, context)).ok, true);
+  assert.equal((await Array.fromAsync(actions.startTurn(input, context))).at(-1).outcome, 'completed');
+  assert.deepEqual(responses.map(({ id, result }) => [id, result.outcome]), [
+    [81, { outcome: 'selected', optionId: 'refuse' }],
+    [82, { outcome: 'cancelled' }],
+  ]);
+});
+
+test('DSH cancels only the requested turn and never completes it successfully', async (t) => {
+  const actions = actionsFor(t);
+  const { context, requests } = dshStdioFixture({
+    methods: {
+      'session/prompt': ({ update }) => update(textUpdate('prefix')),
+      'session/cancel': () => {},
     },
-  );
-  assert.deepEqual(
-    await actions.cancel(
-      { sessionId: 'host', invocationId: 'expected' },
-      context,
-    ),
-    { ok: true },
-  );
-  assert.deepEqual(cancelled, ['host']);
-  assert.deepEqual(await Array.fromAsync(turn), [
-    { type: 'done', outcome: 'cancelled' },
+  });
+  assert.equal((await actions.openSession(open, context)).ok, true);
+  const turn = actions.startTurn(input, context);
+  assert.deepEqual((await turn.next()).value, { type: 'output', text: 'prefix' });
+  assert.deepEqual(await actions.cancel({ sessionId: 'host', invocationId: 'stale' }, context), { ok: false, code: 'turn_ended' });
+  assert.equal(requests.some(([method]) => method === 'session/cancel'), false);
+  assert.deepEqual(await actions.cancel(input, context), { ok: true });
+  assert.deepEqual(await Array.fromAsync(turn), [{ type: 'done', outcome: 'cancelled' }]);
+  assert.deepEqual(requests.filter(([method]) => method === 'session/cancel'), [
+    ['session/cancel', { sessionId: 'native' }],
   ]);
 });
 
