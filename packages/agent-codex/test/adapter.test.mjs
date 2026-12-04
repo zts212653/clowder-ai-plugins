@@ -58,3 +58,116 @@ test('Codex exec rejects an unapproved resume and requires a native terminal eve
     { type: 'done', outcome: 'failed' },
   ]);
 });
+
+test('Codex projects only the admitted scoped MCP server and never publishes its ephemeral thread ID', async () => {
+  const { actions } = plugin.create().start();
+  const admitted = { id: 'call-1', type: 'mcp_tool_call', server: 'member_tools', tool: 'probe', arguments: { marker: true } };
+  const failed = { ...admitted, id: 'call-2' };
+  const foreign = { ...admitted, id: 'foreign-id', server: 'ambient_tools' };
+  const nativeOutcome = {
+    ...admitted,
+    status: 'completed',
+    result: { content: [{ type: 'text', text: 'admitted-output' }, { type: 'image', data: 'omitted-image' }] },
+  };
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ scopedMcpServer: 'member_tools' }),
+      async *run(plan) {
+        assert.equal(plan.args[0], 'exec');
+        assert.ok(!plan.args.includes('resume'));
+        for (const value of [
+          { type: 'thread.started', thread_id: 'ephemeral-thread' },
+          { type: 'item.started', item: foreign },
+          { type: 'item.completed', item: { ...foreign, status: 'completed' } },
+          { type: 'item.started', item: { id: 'cmd', type: 'command_execution', command: 'not an MCP tool' } },
+          { type: 'item.completed', item: { ...nativeOutcome, id: 'orphan' } },
+          { type: 'item.started', item: admitted },
+          { type: 'item.started', item: admitted },
+          { type: 'item.completed', item: { ...nativeOutcome, tool: 'different_tool' } },
+          { type: 'item.completed', item: nativeOutcome },
+          { type: 'item.completed', item: nativeOutcome },
+          { type: 'item.started', item: failed },
+          { type: 'item.completed', item: { ...failed, status: 'failed', error: { message: 'tool-error' } } },
+          { type: 'item.completed', item: { id: 'answer', type: 'agent_message', text: 'hello' } },
+          { type: 'turn.completed', usage: { input_tokens: 4 } },
+        ]) yield { kind: 'record', value };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  const session = { sessionId: 'scoped', instructions: 'approved role' };
+  assert.deepEqual(await actions.openSession(session, context), { ok: true, binding: { state: 'pending_first_input' } });
+  assert.deepEqual(await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'scope-invocation', prompt: 'hello' }, context)), [
+    { type: 'tool_call', callId: 'call-1', name: 'mcp:member_tools/probe', input: { marker: true } },
+    { type: 'tool_result', callId: 'call-1', status: 'ok', output: 'admitted-output' },
+    { type: 'tool_call', callId: 'call-2', name: 'mcp:member_tools/probe', input: { marker: true } },
+    { type: 'tool_result', callId: 'call-2', status: 'error', output: 'tool-error' },
+    { type: 'output', text: 'hello' },
+    { type: 'done', outcome: 'completed', messageUsage: { inputTokens: 4 } },
+  ]);
+});
+
+test('Codex accepts MCP scope only from the native grant and a scoped lease cannot resume ordinary history', async () => {
+  const { actions } = plugin.create().start();
+  const item = { id: 'call-1', type: 'mcp_tool_call', server: 'member_tools', tool: 'probe' };
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ nativeSessionId: 'ordinary-native-id' }),
+      async *run() {
+        yield { kind: 'record', value: { type: 'item.started', item } };
+        yield { kind: 'record', value: { type: 'item.completed', item: { ...item, status: 'completed' } } };
+        yield { kind: 'record', value: { type: 'turn.completed' } };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  const session = { sessionId: 'ordinary', instructions: 'identity', scopedMcpServer: 'member_tools' };
+  assert.equal((await actions.openSession(session, context)).ok, true);
+  const events = await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'ordinary-invocation', prompt: 'hello' }, context));
+  assert.deepEqual(events.map(({ type }) => type), ['done']);
+  const corruptedGrant = {
+    ...context,
+    nativeRuntime: {
+      ...context.nativeRuntime,
+      prepare: async () => ({ nativeSessionId: 'ordinary-native-id', scopedMcpServer: 'member_tools' }),
+    },
+  };
+  const reply = await actions.openSession({
+    ...session, resume: { nativeSessionId: 'ordinary-native-id' },
+  }, corruptedGrant);
+  assert.equal(reply.code, 'resume_unavailable');
+});
+
+test('Codex scoped cancellation reaches the native run and suppresses late tool output', async () => {
+  const { actions } = plugin.create().start();
+  let runSignal;
+  const tool = { id: 'call-1', type: 'mcp_tool_call', server: 'member_tools', tool: 'probe' };
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ scopedMcpServer: 'member_tools' }),
+      async *run(_plan, signal) {
+        runSignal = signal;
+        yield { kind: 'record', value: { type: 'thread.started', thread_id: 'ephemeral' } };
+        yield { kind: 'record', value: { type: 'item.started', item: tool } };
+        assert.equal(signal.aborted, true);
+        yield { kind: 'record', value: { type: 'item.completed', item: { ...tool, status: 'completed' } } };
+        yield { kind: 'exit', code: null };
+      },
+    },
+  };
+  const session = { sessionId: 'scoped-cancel', instructions: 'identity' };
+  assert.equal((await actions.openSession(session, context)).ok, true);
+  const input = { ...session, invocationId: 'owned-invocation', prompt: 'hello' };
+  const stream = actions.startTurn(input, context);
+  assert.equal((await stream.next()).value.type, 'tool_call');
+  assert.deepEqual(actions.cancel({ ...input, invocationId: 'foreign' }), { ok: false, code: 'turn_ended' });
+  assert.equal(runSignal.aborted, false);
+  assert.deepEqual(actions.cancel(input), { ok: true });
+  assert.deepEqual((await stream.next()).value, { type: 'done', outcome: 'cancelled' });
+  assert.equal((await stream.next()).done, true);
+  assert.deepEqual(actions.release(session), { ok: true });
+  await assert.rejects(Array.fromAsync(actions.startTurn(input, context)), /unavailable/i);
+});

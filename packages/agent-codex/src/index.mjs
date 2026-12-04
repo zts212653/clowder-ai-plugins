@@ -45,16 +45,18 @@ function create() {
               resumeNativeSessionId: nativeSessionId,
               instructions: input.instructions,
             }, context.signal);
-            if (nativeSessionId && prepared.nativeSessionId !== nativeSessionId)
+            const scopedMcpServer = prepared.scopedMcpServer;
+            if (nativeSessionId && (scopedMcpServer || prepared.nativeSessionId !== nativeSessionId))
               return { ok: false, code: 'resume_unavailable', reason: 'Codex session identity unavailable' };
-            sessions.set(input.sessionId, { nativeSessionId, model: input.model, instructions: input.instructions });
+            sessions.set(input.sessionId, { nativeSessionId, model: input.model, instructions: input.instructions, scopedMcpServer });
             const binding = nativeSessionId ? { state: 'bound', nativeSessionId } : { state: 'pending_first_input' };
             return { ok: true, binding };
           },
           async *startTurn(input, context) {
             const runtime = context?.nativeRuntime;
             const session = sessions.get(input.sessionId);
-            if (!runtime?.run || !session || turns.has(input.sessionId)) throw new Error('Codex session unavailable');
+            if (!runtime?.run || !session || turns.has(input.sessionId) || (session.scopedMcpServer && session.nativeSessionId))
+              throw new Error('Codex session unavailable');
             const controller = new AbortController();
             const signal = AbortSignal.any([context.signal, controller.signal]);
             turns.set(input.sessionId, { invocationId: input.invocationId, controller });
@@ -62,6 +64,7 @@ function create() {
             let failed = false;
             let usage;
             const streamed = new Set();
+            const scopedCalls = new Map();
             try {
               const args = session.nativeSessionId ? ['exec', 'resume', session.nativeSessionId] : ['exec'];
               args.push('--json', '-c', `developer_instructions=${JSON.stringify(session.instructions)}`);
@@ -81,7 +84,27 @@ function create() {
                     throw new Error('Unexpected Codex native session');
                   if (!session.nativeSessionId) {
                     session.nativeSessionId = value.thread_id;
-                    yield { type: 'native_bound', nativeSessionId: value.thread_id };
+                    if (!session.scopedMcpServer) yield { type: 'native_bound', nativeSessionId: value.thread_id };
+                  }
+                } else if (session.scopedMcpServer && value?.item?.type === 'mcp_tool_call' && value.item.server === session.scopedMcpServer) {
+                  const { id, server, tool, arguments: args, result, status, error } = value.item;
+                  if (typeof id !== 'string' || !id || id.length > 512 || typeof tool !== 'string' || !tool) continue;
+                  const name = 'mcp:' + server + '/' + tool;
+                  if (name.length > 512) continue;
+                  if (value.type === 'item.started' && !scopedCalls.has(id)) {
+                    scopedCalls.set(id, name);
+                    yield { type: 'tool_call', callId: id, name, ...(args === undefined ? {} : { input: args }) };
+                  } else if (value.type === 'item.completed' && scopedCalls.get(id) === name) {
+                    scopedCalls.set(id, null);
+                    const parts = Array.isArray(result?.content)
+                      ? result.content.flatMap((entry) => entry?.type === 'text' && typeof entry.text === 'string' ? [entry.text] : [])
+                      : [];
+                    const failure = typeof result?.Err === 'string' ? result.Err : error?.message;
+                    const output = (parts.join('\n') || (typeof failure === 'string' ? failure : '')).slice(0, 8192);
+                    const resultStatus = status === 'failed' || status === 'error' || result?.isError === true
+                      ? 'error'
+                      : status === 'completed' ? 'ok' : 'unknown';
+                    yield { type: 'tool_result', callId: id, status: resultStatus, ...(output ? { output } : {}) };
                   }
                 } else if (value?.type === 'item.agent_message.delta' && typeof value.item_id === 'string' && typeof value.delta === 'string') {
                   streamed.add(value.item_id);

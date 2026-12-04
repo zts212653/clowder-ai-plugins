@@ -1,0 +1,11 @@
+pluginId: local.agent-opencode-run-json-candidate
+version: 0.1.0-alpha.1
+contractVersion: 0.4.0-candidate.2
+name: OpenCode Run JSON Candidate
+features:
+  - id: opencode-run-json
+    name: OpenCode Run JSON
+    resources: []
+runtime:
+  transport: builtin
+  entrypoint: src/index.mjs

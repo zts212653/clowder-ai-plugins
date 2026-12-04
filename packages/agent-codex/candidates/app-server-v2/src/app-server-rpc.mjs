@@ -1,0 +1,135 @@
+const REQUEST_TIMEOUT_MS = 30_000;
+const EXIT_GRACE_MS = 2_000;
+
+class AppServerRejection extends Error {
+  constructor(error) {
+    super('Codex App Server rejected the request');
+    if (error?.code === -32600 && typeof error.message === 'string') {
+      this.missingRolloutId = /^no rollout found for thread id ([a-f0-9-]+)$/iu.exec(error.message.trim())?.[1];
+    }
+  }
+}
+
+export function isMissingSavedThread(error, expected) {
+  return error instanceof AppServerRejection && error.missingRolloutId !== undefined && error.missingRolloutId === expected;
+}
+
+export function createAppServerRpc(process) {
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const pending = new Map();
+  const exit = Array.fromAsync(process.exit);
+  void exit.catch(() => undefined);
+  let nextId = 1;
+  let onEvent;
+  let onQuestion;
+  let closed = false;
+  let closing;
+
+  const write = (message) => process.write(encoder.encode(JSON.stringify(message) + '\n'));
+  const finish = () => {
+    if (closed) return;
+    closed = true;
+    for (const { reject } of pending.values()) reject(new Error('Codex App Server connection closed'));
+    onEvent?.(null);
+  };
+  const dispatch = async (line) => {
+    if (!line.trim()) return;
+    const message = JSON.parse(line);
+    if (!message || typeof message !== 'object') return;
+    if (typeof message.method === 'string') {
+      if (typeof message.id === 'number' || typeof message.id === 'string') {
+        const decision = ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(message.method)
+          ? 'decline' : ['execCommandApproval', 'applyPatchApproval'].includes(message.method) ? 'denied' : undefined;
+        if (decision) await write({ id: message.id, result: { decision } });
+        else if (message.method === 'item/tool/requestUserInput' && onQuestion) {
+          // A native turn acknowledgment may immediately follow the request on this pipe.
+          void onQuestion(message).then(response => {
+            if (response && !closed) return write({ id: message.id, ...response });
+          }).catch(finish);
+        } else await write({ id: message.id, error: { code: -32601, message: 'Server request unsupported by this adapter' } });
+      } else {
+        onEvent?.(message);
+      }
+      return;
+    }
+    const waiter = pending.get(message.id);
+    if (!waiter) return;
+    if (Object.hasOwn(message, 'error')) waiter.reject(new AppServerRejection(message.error));
+    else if (Object.hasOwn(message, 'result')) waiter.resolve(message.result);
+  };
+
+  void (async () => {
+    let partial = '';
+    for await (const chunk of process.stdout) {
+      partial += decoder.decode(chunk, { stream: true });
+      const lines = partial.split('\n');
+      partial = lines.pop();
+      for (const line of lines) await dispatch(line);
+    }
+    await dispatch(partial + decoder.decode());
+  })().catch(() => undefined).finally(finish);
+  void (async () => {
+    for await (const _chunk of process.stderr) {
+      // Drain the pipe without forwarding provider diagnostics.
+    }
+  })().catch(() => undefined);
+
+  return {
+    notify(method) {
+      return write({ method });
+    },
+    async request(method, params) {
+      if (closed) throw new Error('Codex App Server connection closed');
+      const id = nextId++;
+      const response = Promise.withResolvers();
+      pending.set(id, response);
+      let timer;
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Codex App Server request timed out')), REQUEST_TIMEOUT_MS);
+        timer.unref?.();
+      });
+      try {
+        const exchange = Promise.all([write({ id, method, params }), response.promise]);
+        return (await Promise.race([exchange, timeout]))[1];
+      } finally {
+        clearTimeout(timer);
+        pending.delete(id);
+      }
+    },
+    subscribe(listener) {
+      onEvent = listener;
+      if (closed) listener(null);
+      return () => {
+        if (onEvent === listener) onEvent = undefined;
+      };
+    },
+    subscribeQuestions(listener) {
+      onQuestion = listener;
+      return () => {
+        if (onQuestion === listener) onQuestion = undefined;
+      };
+    },
+    close(force = false) {
+      closing ??= (async () => {
+        let timer;
+        try {
+          const grace = new Promise((resolve) => {
+            timer = setTimeout(() => resolve(false), EXIT_GRACE_MS);
+            timer.unref?.();
+          });
+          if (!force) {
+            const orderly = process.endInput().then(() => exit).then(() => true, () => false);
+            if (await Promise.race([orderly, grace])) return;
+          }
+          await process.terminate();
+          await exit;
+        } finally {
+          clearTimeout(timer);
+          finish();
+        }
+      })();
+      return closing;
+    },
+  };
+}

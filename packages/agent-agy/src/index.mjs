@@ -1,4 +1,5 @@
 import { basename, dirname } from 'node:path';
+import { createAgyStdioAcp } from './acp-stdio.mjs';
 import { streamAgyAcpTurn } from './acp-turn.mjs';
 import {
   encodeAgyStreamJsonUserMessage,
@@ -18,6 +19,23 @@ function create() {
     start() {
       const sessions = new Map();
       const turns = new Map();
+      async function openAcp(runtime, hostSessionId, resumeId, signal) {
+        const child = await runtime.openProcess({ hostSessionId, args: [] }, signal);
+        const acp = createAgyStdioAcp(child);
+        try {
+          const nativeSessionId = await acp.open(
+            resumeId,
+            (capabilities) => runtime.acpStdio.plan({ hostSessionId, capabilities }, signal),
+            signal,
+          );
+          await runtime.acpStdio.bind({ hostSessionId, nativeSessionId }, signal);
+          return { carrier: 'acp', acp, nativeSessionId };
+        } catch (error) {
+          await acp.release().catch(() => {});
+          signal.throwIfAborted();
+          throw error;
+        }
+      }
       return {
         actions: {
           describe: () => ({
@@ -42,7 +60,7 @@ function create() {
           },
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
-            if (!runtime?.acp && !runtime?.prepare)
+            if (!runtime?.openProcess && !runtime?.prepare)
               return { ok: false, code: 'failed', reason: unavailable.reason };
             if (!input.instructions.trim())
               return {
@@ -58,19 +76,20 @@ function create() {
                 reason: 'Invalid Antigravity conversation ID',
               };
             }
-            if (runtime.acp) {
-              const opened = await runtime.acp.open(
-                { hostSessionId: input.sessionId, resumeNativeSessionId: nativeSessionId },
-                context.signal,
-              );
-              if (!opened.ok)
-                return { ok: false, code: opened.code, reason: 'Antigravity ACP session unavailable' };
-              if (!nativeKey.test(opened.nativeSessionId) || (nativeSessionId && opened.nativeSessionId !== nativeSessionId)) {
-                await runtime.acp.release(input.sessionId);
-                return { ok: false, code: nativeSessionId ? 'resume_unavailable' : 'failed', reason: 'Unexpected Antigravity ACP session' };
+            if (runtime.openProcess && runtime.acpStdio) {
+              try {
+                const session = await openAcp(runtime, input.sessionId, nativeSessionId, context.signal);
+                sessions.set(input.sessionId, session);
+                return { ok: true, binding: { state: 'bound', nativeSessionId: session.nativeSessionId } };
+              } catch {
+                context.signal.throwIfAborted();
+                return {
+                  ok: false, code: nativeSessionId ? 'resume_unavailable' : 'failed', reason: 'Antigravity ACP session unavailable',
+                };
               }
-              sessions.set(input.sessionId, { carrier: 'acp', nativeSessionId: opened.nativeSessionId });
-              return { ok: true, binding: { state: 'bound', nativeSessionId: opened.nativeSessionId } };
+            }
+            if (!runtime.prepare || runtime.openProcess) {
+              return { ok: false, code: 'failed', reason: unavailable.reason };
             }
             const prepared = await runtime.prepare(
               {
@@ -132,9 +151,9 @@ function create() {
             };
           },
           async *startTurn(input, context) {
-            const session = sessions.get(input.sessionId);
+            let session = sessions.get(input.sessionId);
             const runtime = context?.nativeRuntime;
-            if (!session || turns.has(input.sessionId) || (session.carrier === 'acp' ? !runtime?.acp : !runtime?.run))
+            if (!session || turns.has(input.sessionId) || (session.carrier === 'acp' ? !runtime?.acpStdio : !runtime?.run))
               throw new Error('Antigravity session unavailable');
             const controller = new AbortController();
             const signal = AbortSignal.any([context.signal, controller.signal]);
@@ -144,9 +163,22 @@ function create() {
             });
             if (session.carrier === 'acp') {
               try {
-                yield* streamAgyAcpTurn(runtime.acp, input, session.nativeSessionId, signal);
+                if (session.acp.needsReopen) {
+                  await session.acp.release();
+                  session = await openAcp(runtime, input.sessionId, session.nativeSessionId, signal);
+                  sessions.set(input.sessionId, session);
+                }
+                const { acp, nativeSessionId } = session;
+                await runtime.acpStdio.authorize({ hostSessionId: input.sessionId, nativeSessionId, prompt: input.prompt }, signal);
+                yield* streamAgyAcpTurn({
+                  prompt: (value, signal) => acp.prompt({
+                    ...value,
+                    permission: (requestId, params) => runtime.acpStdio.permission({ requestId, params }, signal),
+                  }, signal),
+                }, input, nativeSessionId, signal);
               } finally {
                 turns.delete(input.sessionId);
+                await runtime.acpStdio.finish?.();
               }
               return;
             }
@@ -229,12 +261,12 @@ function create() {
               turns.delete(input.sessionId);
             }
           },
-          cancel(input, context) {
+          cancel(input) {
             const turn = turns.get(input.sessionId);
             if (!turn || turn.invocationId !== input.invocationId)
               return { ok: false, code: 'turn_ended' };
             if (sessions.get(input.sessionId)?.carrier === 'acp') {
-              const acp = context?.nativeRuntime?.acp;
+              const acp = sessions.get(input.sessionId)?.acp;
               if (!acp) return { ok: false, code: 'turn_ended' };
               return acp.cancel(input.sessionId).then((cancelled) => {
                 if (!cancelled) return { ok: false, code: 'turn_ended' };
@@ -245,21 +277,22 @@ function create() {
             turn.controller.abort();
             return { ok: true };
           },
-          release(input, context) {
+          release(input) {
             turns.get(input.sessionId)?.controller.abort();
             const session = sessions.get(input.sessionId);
             sessions.delete(input.sessionId);
             if (session?.carrier === 'acp') {
-              if (!context?.nativeRuntime?.acp) return {ok: false, code: 'failed'};
-              return context.nativeRuntime.acp.release(input.sessionId).then(() => ({ ok: true }));
+              return session.acp.release().then(() => ({ ok: true }));
             }
             return { ok: true };
           },
         },
-        stop() {
+        async stop() {
           for (const turn of turns.values()) turn.controller.abort();
           turns.clear();
+          const stopping = Promise.allSettled([...sessions.values()].flatMap(({ acp }) => acp ? [acp.release()] : []));
           sessions.clear();
+          await stopping;
         },
       };
     },

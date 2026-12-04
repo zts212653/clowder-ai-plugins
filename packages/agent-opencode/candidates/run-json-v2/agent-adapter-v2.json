@@ -1,0 +1,5 @@
+{
+  "protocolVersion": 2,
+  "id": "opencode-run-json",
+  "operations": ["describe", "detect", "openSession", "startTurn", "cancel", "release"]
+}

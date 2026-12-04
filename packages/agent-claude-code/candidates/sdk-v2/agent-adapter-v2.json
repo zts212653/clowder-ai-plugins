@@ -1,0 +1,5 @@
+{
+  "protocolVersion": 2,
+  "id": "claude-sdk",
+  "operations": ["describe", "detect", "catalog", "openSession", "startTurn", "input", "cancel", "release"]
+}

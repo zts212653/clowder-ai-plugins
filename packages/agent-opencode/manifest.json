@@ -1,0 +1,20 @@
+{
+  "pluginId": "official.agent-opencode",
+  "version": "0.1.0-alpha.1",
+  "contractVersion": "0.4.0-candidate.0",
+  "name": "OpenCode",
+  "description": "连接本机已安装并登录的 OpenCode，从角色设置绑定后在对话中使用。",
+  "features": [
+    { "id": "opencode", "name": "OpenCode", "resources": [], "capabilities": ["plugin.config.read"] }
+  ],
+  "configuration": [
+    {
+      "key": "connection",
+      "label": "OpenCode 连接",
+      "kind": "string",
+      "required": false,
+      "default": "{}",
+      "description": "默认使用 opencode acp。可为当前项目指定可执行文件路径。"
+    }
+  ]
+}
