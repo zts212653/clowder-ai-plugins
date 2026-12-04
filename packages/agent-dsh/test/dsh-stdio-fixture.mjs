@@ -35,7 +35,7 @@ export function dshStdioFixture({ nativeId = 'native', prepare, authorizeTurn, m
               const reply = (result) => send({ id, result });
               const fail = (error) => send({ id, error });
               const update = (value) => send({ method: 'session/update', params: { sessionId: nativeId, update: value } });
-              if (Object.hasOwn(methods, method)) return methods[method]({ params, reply, fail, update, send, stdout });
+              if (Object.hasOwn(methods, method)) return methods[method]({ id, params, reply, fail, update, send, stdout });
               if (method === 'initialize') return reply({ protocolVersion: 1, agentCapabilities: {} });
               if (method === 'session/resume' || method === 'session/new') return reply({ sessionId: nativeId });
               assert.fail('unexpected native RPC: ' + method);

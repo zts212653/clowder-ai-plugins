@@ -136,6 +136,8 @@ test('DSH does not settle a prompt from an unmatched or malformed native error',
       stdout.end();
     }, /ACP pipe closed/],
     [({ fail }) => fail({ code: -32603 }), /ACP request rejected/],
+    [({ id, send }) => send({ id, method: null, error: { code: -32603, message: 'mixed request frame' } }), /ACP request rejected/],
+    [({ id, send }) => send({ id, params: {}, error: { code: -32603, message: 'mixed parameters' } }), /ACP request rejected/],
   ]) {
     const actions = actionsFor(t);
     const { context } = dshStdioFixture({ methods: { 'session/prompt': handle } });

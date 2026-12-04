@@ -72,7 +72,8 @@ export function createDshStdioAcp(child, { cwd, configurationScope }) {
         const line = buffer.slice(0, end);
         buffer = buffer.slice(end + 1);
         if (!line.trim()) continue;
-        const { jsonrpc, id, method, params, result, error } = JSON.parse(line);
+        const frame = JSON.parse(line);
+        const { jsonrpc, id, method, params, result, error } = frame;
         if (method && id !== undefined) {
           if (method === 'session/request_permission') {
             const options = params.options ?? [];
@@ -90,8 +91,11 @@ export function createDshStdioAcp(child, { cwd, configurationScope }) {
         } else if (!method && pending.has(id)) {
           const response = pending.get(id);
           pending.delete(id);
-          if (error) response.reject(new DshAcpError(error, jsonrpc === '2.0' && result === undefined));
-          else response.resolve(result);
+          if (error) {
+            const confirmed = jsonrpc === '2.0' &&
+              !Object.hasOwn(frame, 'method') && !Object.hasOwn(frame, 'params') && !Object.hasOwn(frame, 'result');
+            response.reject(new DshAcpError(error, confirmed));
+          } else response.resolve(result);
         }
       }
     }
