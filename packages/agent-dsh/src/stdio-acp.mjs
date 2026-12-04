@@ -5,10 +5,11 @@ import { PassThrough } from 'node:stream';
 const encoder = new TextEncoder();
 
 class DshAcpError extends Error {
-  constructor({ code, data }) {
+  constructor({ code, data, message }, confirmedEnvelope) {
     super('DeepSeek Harness ACP request rejected');
     this.code = code;
     this.data = data;
+    this.confirmed = confirmedEnvelope && Number.isSafeInteger(code) && typeof message === 'string';
   }
 }
 
@@ -71,7 +72,7 @@ export function createDshStdioAcp(child, { cwd, configurationScope }) {
         const line = buffer.slice(0, end);
         buffer = buffer.slice(end + 1);
         if (!line.trim()) continue;
-        const { id, method, params, result, error } = JSON.parse(line);
+        const { jsonrpc, id, method, params, result, error } = JSON.parse(line);
         if (method && id !== undefined) {
           if (method === 'session/request_permission') {
             const options = params.options ?? [];
@@ -89,7 +90,7 @@ export function createDshStdioAcp(child, { cwd, configurationScope }) {
         } else if (!method && pending.has(id)) {
           const response = pending.get(id);
           pending.delete(id);
-          if (error) response.reject(new DshAcpError(error));
+          if (error) response.reject(new DshAcpError(error, jsonrpc === '2.0' && result === undefined));
           else response.resolve(result);
         }
       }
@@ -150,7 +151,12 @@ export function createDshStdioAcp(child, { cwd, configurationScope }) {
         (result) => stream.end({ kind: 'terminal', stopReason: result?.stopReason, finalResponse: true }),
         (error) => {
           dirty = true;
-          if (!signal.aborted) stream.destroy(error);
+          if (signal.aborted) return;
+          if (error instanceof DshAcpError && error.confirmed) {
+            stream.end({ kind: 'terminal', finalResponse: true, errorCode: 'dsh_prompt_rejected' });
+          } else {
+            stream.destroy(error);
+          }
         },
       ).finally(() => {
         abort[Symbol.dispose]();

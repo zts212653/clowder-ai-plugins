@@ -82,11 +82,66 @@ test('DSH releases a wrong resume binding and rejects an unknown native stop rea
   ]);
 });
 
+test('DSH ends an explicitly rejected prompt, then releases its writer and resumes only the original native ID', async (t) => {
+  const actions = actionsFor(t);
+  const prompts = [];
+  const { context, requests, terminated } = dshStdioFixture({
+    methods: {
+      'session/prompt': ({ params, fail, update, reply }) => {
+        prompts.push(params.prompt[0].text);
+        if (prompts.length === 1) {
+          fail({ code: -32603, message: 'private native details', data: { details: 'C:/fixture/private.jsonl' } });
+          return;
+        }
+        assert.deepEqual(terminated, ['host']);
+        update(textUpdate('same native history'));
+        reply({ stopReason: 'end_turn' });
+      },
+    },
+  });
+  assert.deepEqual(await actions.openSession({ ...open, resume: { nativeSessionId: 'native' } }, context), {
+    ok: true, binding: { state: 'bound', nativeSessionId: 'native' },
+  });
+  assert.deepEqual(await Array.fromAsync(actions.startTurn(input, context)), [
+    { type: 'error', code: 'dsh_prompt_rejected', message: 'DeepSeek Harness ACP request rejected', disposition: 'terminal' },
+    { type: 'done', outcome: 'failed', errorCode: 'dsh_prompt_rejected' },
+  ]);
+  assert.deepEqual(prompts, ['new message']);
+  assert.deepEqual(await Array.fromAsync(actions.startTurn({ ...input, invocationId: 'next', prompt: 'follow-up' }, context)), [
+    { type: 'output', text: 'same native history' },
+    { type: 'done', outcome: 'completed' },
+  ]);
+  assert.deepEqual(prompts, ['new message', 'follow-up']);
+  assert.deepEqual(requests.map(([method]) => method), [
+    'initialize', 'session/resume', 'session/prompt', 'initialize', 'session/resume', 'session/prompt',
+  ]);
+  assert.deepEqual(requests.filter(([method]) => method === 'session/resume').map(([, { sessionId }]) => sessionId), [
+    'native', 'native',
+  ]);
+  await actions.release(open);
+  assert.deepEqual(terminated, ['host', 'host']);
+});
+
 test('DSH never completes a prompt that loses the native pipe before a terminal response', async (t) => {
   const actions = actionsFor(t);
   const { context } = dshStdioFixture({ methods: { 'session/prompt': ({ stdout }) => stdout.end() } });
   assert.equal((await actions.openSession(open, context)).ok, true);
   await assert.rejects(Array.fromAsync(actions.startTurn(input, context)), /ACP pipe closed/);
+});
+
+test('DSH does not settle a prompt from an unmatched or malformed native error', async (t) => {
+  for (const [handle, expected] of [
+    [({ send, stdout }) => {
+      send({ id: 100, error: { code: -32603, message: 'wrong request' } });
+      stdout.end();
+    }, /ACP pipe closed/],
+    [({ fail }) => fail({ code: -32603 }), /ACP request rejected/],
+  ]) {
+    const actions = actionsFor(t);
+    const { context } = dshStdioFixture({ methods: { 'session/prompt': handle } });
+    assert.equal((await actions.openSession(open, context)).ok, true);
+    await assert.rejects(Array.fromAsync(actions.startTurn(input, context)), expected);
+  }
 });
 
 test('DSH rejects missing grants and a refused turn before sending a native prompt', async (t) => {

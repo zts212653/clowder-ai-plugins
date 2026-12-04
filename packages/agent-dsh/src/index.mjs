@@ -146,6 +146,13 @@ function create() {
               );
               for await (const frame of stream) {
                 if (frame.kind === 'terminal') {
+                  const errorCode = signal.aborted ? undefined : frame.errorCode;
+                  if (errorCode) yield {
+                    type: 'error',
+                    code: errorCode,
+                    message: 'DeepSeek Harness ACP request rejected',
+                    disposition: 'terminal',
+                  };
                   const completed =
                     frame.finalResponse &&
                     frame.stopReason === 'end_turn' &&
@@ -158,6 +165,7 @@ function create() {
                         : completed
                           ? 'completed'
                           : 'failed',
+                    ...(errorCode ? { errorCode } : {}),
                     ...(messageUsage ? { messageUsage } : {}),
                   };
                   return;
