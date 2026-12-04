@@ -23,6 +23,7 @@ export function createAppServerRpc(process) {
   let nextId = 1;
   let onEvent;
   let onQuestion;
+  let onWatcherTool;
   let closed = false;
   let closing;
 
@@ -46,6 +47,11 @@ export function createAppServerRpc(process) {
           // A native turn acknowledgment may immediately follow the request on this pipe.
           void onQuestion(message).then(response => {
             if (response && !closed) return write({ id: message.id, ...response });
+          }).catch(finish);
+        } else if (message.method === 'item/tool/call' && onWatcherTool) {
+          // A tool request can precede its turn/start reply on the same pipe.
+          void onWatcherTool(message.params).then(result => {
+            if (!closed) return write({ id: message.id, result });
           }).catch(finish);
         } else await write({ id: message.id, error: { code: -32601, message: 'Server request unsupported by this adapter' } });
       } else {
@@ -104,6 +110,10 @@ export function createAppServerRpc(process) {
         if (onEvent === listener) onEvent = undefined;
       };
     },
+    subscribeWatcherTools(listener) {
+      onWatcherTool = listener;
+      return () => { if (onWatcherTool === listener) onWatcherTool = undefined; };
+    },
     subscribeQuestions(listener) {
       onQuestion = listener;
       return () => {
@@ -133,3 +143,4 @@ export function createAppServerRpc(process) {
     },
   };
 }
+

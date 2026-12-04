@@ -13,3 +13,12 @@ Host 通过 `nativeRuntime.openProcess` 启动并持有本机 `codex app-server`
 0.1.0-alpha.6 在 Host 授予已选托管 OAuth 账号的进程后，先在同一连接核对有效配置和账号，再读取并续接确切旧线程。无旧线程请求仅在 Host 单独授权后另起。只有匹配原 ID 的明确旧记录缺失可报告续接不可用。账号、协议或临时故障同样保留旧绑定。
 
 0.1.0-alpha.7 草案允许未来 Host 显式提供不含秘密的 MCP 服务器、审批模式及工具清单。Worker 在原生线程打开前核对配置，模型开始前核对同线程的工具清单。此草案需配套新的 Host 授权及真实环境验收。
+
+## Bounded watcher
+
+For the Host-approved Codex watcher, the Worker starts a read-only App Server
+session using the Host's scoped budget endpoint and declared dynamic tools.
+The Host keeps checkpoint and tool admission ownership. A recovery-only turn
+can finish without a model request. Ordinary role invocations keep their own
+launch policy and tool inventory.
+

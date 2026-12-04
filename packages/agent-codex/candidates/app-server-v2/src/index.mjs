@@ -1,3 +1,4 @@
+import { prepareWatcherPlan, watcherHistoryCall, watcherToolHandler, watcherUsage } from './watcher-session.mjs';
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
 import { createAppServerRpc, isMissingSavedThread } from './app-server-rpc.mjs';
@@ -86,7 +87,11 @@ function create() {
               return { ok: false, code: 'failed', reason: 'Codex App Server MCP policy is invalid' };
             const nativePolicy = input.nativePolicy;
             const authorizeAccount = runtime.authorizeAccount;
-            if ((authorizeAccount && (!nativePolicy || mcpPolicy === undefined)) ||
+            const watcher = runtime.watcher;
+            if (watcher && (!authorizeAccount || typeof watcher.prepare !== 'function' || mcpPolicy?.size > 0 ||
+                (nativePolicy && (nativePolicy.sandbox !== 'read-only' || nativePolicy.approvalPolicy !== 'never'))))
+              return { ok: false, code: 'failed', reason: 'Codex watcher launch policy unavailable' };
+            if ((authorizeAccount && !watcher && (!nativePolicy || mcpPolicy === undefined)) ||
               (!authorizeAccount && [...(mcpPolicy?.values() ?? [])].some(server => server.digest)))
               return { ok: false, code: 'failed', reason: 'Codex App Server native authority is unavailable' };
             if (nativePolicy !== undefined &&
@@ -103,7 +108,7 @@ function create() {
               rpc = createAppServerRpc(process);
               const initialized = await rpc.request('initialize', {
                 clientInfo: { name: 'clowder-ai', title: 'Clowder AI', version: '1' },
-                capabilities: roleInstructions ? { experimentalApi: true } : {},
+                capabilities: watcher || roleInstructions ? { experimentalApi: true } : {},
               });
               if (roleInstructions && !/^clowder-ai\/0\.173\.0 /u.test(initialized?.userAgent)) {
                 await rpc.close().catch(() => undefined);
@@ -117,7 +122,8 @@ function create() {
               context.signal.throwIfAborted();
               const config = inspected?.config;
               const oauth = Boolean(authorizeAccount) || oauthProviders.includes(config?.model_provider) || config?.forced_login_method === 'chatgpt';
-              const modelProvider = authorizeAccount ? 'openai' : config?.model_provider;
+              let watcherPlan;
+              let modelProvider = authorizeAccount ? 'openai' : config?.model_provider;
               if (nativePolicy && !authorizeAccount && (!oauth || config?.sandbox_mode !== nativePolicy.sandbox ||
                 config?.approval_policy !== nativePolicy.approvalPolicy)) {
                 await rpc.close().catch(() => undefined);
@@ -138,6 +144,12 @@ function create() {
                 failureReason = oauthUnavailable;
                 if (!/^clowder-ai\/0\.173\.0 /u.test(initialized?.userAgent) ||
                   !(await verifyOAuthAccount(rpc, config, context.signal, authorizeAccount))) throw new Error(oauthUnavailable);
+                if (watcher) {
+                  failureReason = 'Codex watcher configuration unavailable';
+                  watcherPlan = await prepareWatcherPlan(watcher);
+                  modelProvider = watcherPlan.config.model_provider;
+                  context.signal.throwIfAborted();
+                }
                 failureReason = 'Codex App Server could not verify the OAuth thread';
                 if (expected) {
                   if (!savedOAuthId.test(expected)) throw new Error(failureReason);
@@ -152,7 +164,12 @@ function create() {
               const result = await rpc.request(expected ? 'thread/resume' : 'thread/start', {
                 ...(expected ? { threadId: expected, excludeTurns: true } : {}),
                 ...(input.cwd ? { cwd: input.cwd } : {}),
-                ...(input.instructions ? { developerInstructions: input.instructions } : {}),
+                ...(watcherPlan ? {
+                  baseInstructions: watcherPlan.instructions, developerInstructions: '', config: watcherPlan.config,
+                  ...(input.model ? { model: input.model } : {}),
+                  ...(!expected ? { dynamicTools: watcherPlan.tools.map(t => ({ type: 'function', name: t.name,
+                    description: t.description ?? '', inputSchema: t.inputSchema })) } : {}),
+                } : input.instructions ? { developerInstructions: input.instructions } : {}),
                 sandbox: nativePolicy?.sandbox ?? 'read-only',
                 approvalPolicy: nativePolicy?.approvalPolicy ?? 'never',
                 ...(nativePolicy ? { approvalsReviewer: 'auto_review' } : {}),
@@ -167,7 +184,8 @@ function create() {
               }
               sessions.set(input.sessionId, {
                 rpc, nativeId: id, model: input.model, effort: input.effort, mcpPolicy, nativePolicy,
-                resumedRole: roleInstructions && {
+                watcher: watcherPlan,
+                resumedRole: !watcher && roleInstructions && {
                   instructions: roleInstructions, model: result.model, effort: result.reasoningEffort,
                 },
               });
@@ -184,6 +202,14 @@ function create() {
               yield failed;
               return;
             }
+            const watcher = session.watcher;
+            const watcherPort = context.nativeRuntime?.watcher;
+            if (Boolean(watcher) !== Boolean(watcherPort) ||
+              (watcher && ['beforeTurn', 'accepted', 'callTool', 'completed'].some(key => typeof watcherPort[key] !== 'function'))) {
+              yield failed;
+              return;
+            }
+            const usage = watcher ? watcherUsage() : undefined;
             const turn = { invocationId: input.invocationId, inputDeliveries: new Map() };
             const acknowledged = Promise.withResolvers();
             session.turn = turn;
@@ -203,7 +229,10 @@ function create() {
               wake?.();
             });
             const requestInteraction = context.nativeRuntime?.requestInteraction;
-            const unsubscribeQuestions = session.nativePolicy && requestInteraction
+            const unsubscribeWatcher = watcher ? session.rpc.subscribeWatcherTools(
+              watcherToolHandler(session, turn, watcherPort, acknowledged.promise, context.signal),
+            ) : undefined;
+            const unsubscribeQuestions = !watcher && session.nativePolicy && requestInteraction
               ? session.rpc.subscribeQuestions(async ({ id, method, params }) => {
                 const unavailable = { error: { code: -32001, message: 'Runtime interaction unavailable' } };
                 const invalid = { error: { code: -32602, message: 'Invalid runtime interaction provider binding' } };
@@ -239,7 +268,19 @@ function create() {
             let visibleMcpTools;
             try {
               context.signal.throwIfAborted();
-              if (session.mcpPolicy) {
+              if (watcher) {
+                yield { type: 'native_bound', nativeSessionId: session.nativeId };
+                session.bindingEmitted = true;
+                context.signal.throwIfAborted();
+                if (turn.cancelRequested) { yield { type: 'done', outcome: 'cancelled' }; return; }
+                const proceed = await watcherHistoryCall(session, context.signal, history =>
+                  watcherPort.beforeTurn({ threadId: session.nativeId, history }));
+                context.signal.throwIfAborted();
+                if (turn.cancelRequested) { yield { type: 'done', outcome: 'cancelled' }; return; }
+                if (proceed === false) { yield { type: 'done', outcome: 'completed' }; return; }
+                if (proceed !== true) throw new Error('Watcher turn admission unavailable');
+              }
+              if (session.mcpPolicy || watcher) {
                 const inventory = await session.rpc.request('mcpServerStatus/list', {
                   threadId: session.nativeId, detail: 'toolsAndAuthOnly', limit: 100,
                 }).catch(() => undefined);
@@ -248,7 +289,7 @@ function create() {
                   return;
                 }
                 context.signal.throwIfAborted();
-                visibleMcpTools = matchesMcpInventory(inventory, session.mcpPolicy);
+                visibleMcpTools = matchesMcpInventory(inventory, session.mcpPolicy ?? new Map());
                 if (!visibleMcpTools) {
                   yield { type: 'done', outcome: 'failed', errorCode: 'codex_mcp_inventory_mismatch' };
                   return;
@@ -263,6 +304,7 @@ function create() {
               const result = await session.rpc.request('turn/start', {
                 threadId: session.nativeId,
                 input: [{ type: 'text', text: input.prompt, text_elements: [] }],
+                ...(watcher ? { outputSchema: watcher.outputSchema } : {}),
                 ...(role ? {
                   collaborationMode: {
                     mode: 'default',
@@ -278,6 +320,7 @@ function create() {
                 throw new Error('Codex App Server did not acknowledge the turn');
               turn.id = result.turn.id;
               turn.ended ||= received.some(matchesCompletion);
+              if (watcher) await watcherPort.accepted({ threadId: session.nativeId, turnId: turn.id });
               acknowledged.resolve();
               if (turn.cancelRequested) void requestStop(session, turn)?.catch(() => undefined);
               else if (!session.bindingEmitted) {
@@ -295,6 +338,15 @@ function create() {
                 const params = event.params;
                 if (matchesCompletion(event)) {
                   const status = params.turn.status;
+                  if (watcher && status === 'completed') {
+                    if (turn.cancelRequested || context.signal.aborted) {
+                      yield { type: 'done', outcome: 'cancelled' };
+                      return;
+                    }
+                    await watcherHistoryCall(session, context.signal, history =>
+                      watcherPort.completed({ threadId: session.nativeId, turnId: turn.id, history,
+                        ...(usage.value ? { usage: usage.value } : {}) }));
+                  }
                   yield {
                     type: 'done',
                     outcome: status === 'completed' ? 'completed' : status === 'interrupted' ? 'cancelled' : 'failed',
@@ -302,6 +354,7 @@ function create() {
                   return;
                 }
                 if (params.turnId !== turn.id) continue;
+                if (usage && event.method === 'thread/tokenUsage/updated') usage.observe(params.tokenUsage);
                 const delivery = event.method === 'item/completed' && params.item?.type === 'userMessage'
                   ? turn.inputDeliveries.get(params.item.clientId)
                   : undefined;
@@ -364,6 +417,10 @@ function create() {
               }
               yield failed;
             } catch {
+              if (watcher && !turn.ended) {
+                if (turn.id) await requestStop(session, turn).catch(() => undefined);
+                await session.rpc.close(true).catch(() => undefined);
+              }
               turn.ended = true;
               yield failed;
             } finally {
@@ -372,6 +429,7 @@ function create() {
               context.signal.removeEventListener('abort', onAbort);
               unsubscribe();
               unsubscribeQuestions?.();
+              unsubscribeWatcher?.();
               session.turn = undefined;
             }
           },
@@ -381,6 +439,7 @@ function create() {
             if (!turn?.id || turn.invocationId !== invocationId || turn.ended || turn.cancelRequested)
               return { status: 'turn_ended' };
 
+            if (session.watcher) return { status: 'rejected', reason: 'invalid_input' };
             const hasText = text.trim().length > 0;
             const imagePaths = (images ?? []).filter((path) => path.length > 0);
             if (!hasText && imagePaths.length === 0) return { status: 'rejected', reason: 'invalid_input' };
@@ -440,3 +499,4 @@ function create() {
 }
 
 export default { create };
+

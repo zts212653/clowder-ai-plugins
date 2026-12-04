@@ -1,0 +1,89 @@
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+export async function prepareWatcherPlan(port) {
+  const plan = await port.prepare();
+  const config = plan?.config;
+  const provider = config?.model_providers?.[config.model_provider];
+  const endpoint = typeof provider?.base_url === 'string' ? URL.parse(provider.base_url) : null;
+  if (typeof plan?.instructions !== 'string' || !object(plan.outputSchema) ||
+      !Array.isArray(plan.tools) || plan.tools.some(tool =>
+        typeof tool?.name !== 'string' || !tool.name || !object(tool.inputSchema)) ||
+      !endpoint || endpoint.protocol !== 'http:' || endpoint.hostname !== '127.0.0.1' || !endpoint.port ||
+      endpoint.username || endpoint.password || config.model_context_window !== 30000 ||
+      provider.supports_websockets !== false || !object(config.mcp_servers) ||
+      Object.values(config.mcp_servers).some(server => server?.enabled !== false))
+    throw new Error('Invalid bounded watcher plan');
+  return plan;
+}
+
+// The Host can inspect only this native thread and prune only its verified last turn.
+export async function watcherHistoryCall(session, signal, invoke) {
+  let active = true;
+  const current = () => {
+    signal.throwIfAborted();
+    if (!active) throw new Error('Watcher history callback has ended');
+  };
+  const read = async () => {
+    current();
+    const result = await session.rpc.request('thread/read', { threadId: session.nativeId, includeTurns: true });
+    current();
+    if (result?.thread?.id !== session.nativeId || !Array.isArray(result.thread.turns))
+      throw new Error('Watcher native history unavailable');
+    return result;
+  };
+  try {
+    return await invoke({
+      read,
+      async revert(beforeTurnId) {
+        const { thread } = await read();
+        if (typeof beforeTurnId !== 'string' || !beforeTurnId || thread.turns.at(-1)?.id !== beforeTurnId)
+          throw new Error('Watcher native tail changed');
+        current();
+        return session.rpc.request('thread/revert', { threadId: session.nativeId, beforeTurnId });
+      },
+    });
+  } finally {
+    active = false;
+  }
+}
+
+export function watcherToolHandler(session, turn, port, acknowledged, signal) {
+  const refused = { success: false, contentItems: [{ type: 'inputText', text: 'Watcher tool unavailable. Finish the checkpoint using the available observations.' }] };
+  return async params => {
+    if (params?.threadId !== session.nativeId || typeof params.turnId !== 'string' ||
+        typeof params.callId !== 'string' || !params.callId ||
+        !session.watcher.tools.some(tool => tool.name === params.tool)) return refused;
+    await acknowledged;
+    if (params.turnId !== turn.id || turn.ended || turn.cancelRequested || signal.aborted) return refused;
+    try {
+      return await port.callTool({ threadId: session.nativeId, turnId: turn.id, callId: params.callId,
+        tool: params.tool, arguments: params.arguments });
+    } catch {
+      return refused;
+    }
+  };
+}
+
+// Native totals span cold resumes. The first request reveals this turn's preexisting total.
+export function watcherUsage() {
+  let baseline, value;
+  return {
+    get value() { return value; },
+    observe(usage) {
+      if (!object(usage?.last) || !object(usage?.total)) return;
+      const first = baseline === undefined;
+      baseline ??= {};
+      const current = {};
+      for (const [native, field] of [['inputTokens', 'input_tokens'], ['outputTokens', 'output_tokens'], ['cachedInputTokens', 'cached_input_tokens']]) {
+        const last = usage.last[native], total = usage.total[native];
+        if (!Number.isSafeInteger(last) || !Number.isSafeInteger(total) || last < 0 || total < last) continue;
+        if (first) baseline[field] = total - last;
+        if (baseline[field] === undefined) continue;
+        if (total < baseline[field]) throw new Error('Watcher usage total regressed');
+        current[field] = total - baseline[field];
+      }
+      value = current;
+    },
+  };
+}
+
