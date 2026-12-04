@@ -30,4 +30,17 @@ Open Plugin Manager in your local Host, choose the local archive upload action, 
 
 The three `local.*` identities belong to the tested V2 candidates in the Codex, Claude Code and OpenCode source trees. Native authorization uses the exact contribution and archive digest. [Versioned SHA-512 pins](../scripts/pack-h9-agents.mjs)
 
-The official npm registry returned 404 for these six exact package/version pairs on 2026-12-04. The installation path for this pair is local archive upload. Public npm and live catalog activation have no announced release date. The DSH member settings UI and Windows recovery work have their own reviews in [Host #2139](https://github.com/zts212653/clowder-ai/pull/2139) and [Host #2207](https://github.com/zts212653/clowder-ai/pull/2207).
+## Host coverage and release status
+
+For the six Agent adapters, merge [#2267](https://github.com/zts212653/clowder-ai/pull/2267) into upstream `next`, build that checkout, then install the six archives from plugin PR #258. From a clean Host checkout on a local branch based on `next`:
+
+```sh
+git fetch https://github.com/zts212653/clowder-ai.git refs/pull/2267/head
+git merge --no-edit FETCH_HEAD
+```
+
+The Windows validation merged the H9 tree with upstream `next@e86a0c88c` cleanly and installed all six archives in a fresh Host project. Individual accounts, native CLI versions and existing conversations still affect model invocation. On Windows, the OpenCode Run JSON adapter admits the verified 2.4.3 and 2.4.4 executable digests.
+
+Two adjacent Host PRs extend this experience. [#2139](https://github.com/zts212653/clowder-ai/pull/2139) covers additional DSH member settings, including model, effort and Fast display. [#2207](https://github.com/zts212653/clowder-ai/pull/2207) covers additional Windows ACP stop and recovery behavior. Both are optional for the six-archive installation described above. Developers who require the full behavior of those two PRs must reconcile the overlapping Host changes. At heads `5bdf821e3` and `e310b6a94`, each produced merge conflicts with H9. A clean three-PR merge has not been demonstrated.
+
+On 2026-12-04 the official npm registry returned 404 for all six exact package/version pairs. Public npm release and live catalog activation have no announced date. The plugin repository requires a real first-publication receipt and package-specific Trusted Publisher verification for new public packages. The Typecheck + Conformance job on #258 stopped at that gate for AGY. Local archive installation uses the verified bytes directly. [Publication requirements](npm-publication.md)
