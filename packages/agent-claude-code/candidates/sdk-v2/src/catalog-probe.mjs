@@ -32,24 +32,8 @@ function projectDefaults(model, effort) {
   };
 }
 
-function projectSettings(response) {
-  const raw = response?.effective;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const env = projectDefaults(raw.env?.ANTHROPIC_MODEL, raw.env?.CLAUDE_CODE_EFFORT_LEVEL);
-  const modelSettings = raw.modelSettings && typeof raw.modelSettings === 'object' && !Array.isArray(raw.modelSettings)
-    ? Object.fromEntries(Object.entries(raw.modelSettings).slice(0, 256).flatMap(([id, item]) =>
-      modelId(id) && effortValues.has(item?.effortLevel) ? [[id, { effortLevel: item.effortLevel }]] : []))
-    : {};
-  return {
-    ...(modelId(raw.model) && { model: raw.model }),
-    ...(effortValues.has(raw.effortLevel) && { effortLevel: raw.effortLevel }),
-    ...(Object.keys(env).length && { env }),
-    modelSettings,
-  };
-}
-
-/** The Host approves the cwd for the settings read and a separate, one-use native model probe. */
-export async function readClaudeSdkCatalog(query, resolveSettings, { requestId, cwd, environmentDefaults }, context) {
+/** Only the disposable original CLI supplies catalog data. */
+export async function readClaudeSdkCatalog(query, { requestId, cwd, environmentDefaults }, context) {
   const native = context?.nativeRuntime;
   if (typeof native?.openProcess !== 'function' || typeof requestId !== 'string' || !requestId ||
       typeof cwd !== 'string' || !isAbsolute(cwd) || !context.signal)
@@ -67,37 +51,33 @@ export async function readClaudeSdkCatalog(query, resolveSettings, { requestId, 
   let opened = false;
   let session;
   let models;
-  let settings;
   try {
-    [models, settings] = await Promise.all([
-      read(() => {
-        session = query({ prompt: noPrompts(), options: {
-          cwd,
-          abortController: controller,
-          pathToClaudeCodeExecutable: 'claude',
-          env: {},
-          settingSources: [],
-          persistSession: false,
-          permissionMode: 'plan',
-          tools: [],
-          mcpServers: {},
-          strictMcpConfig: true,
-          spawnClaudeCodeProcess({ args, signal }) {
-            if (child) throw new Error('Claude SDK catalog requested more than one process');
-            const launch = AbortSignal.any([controller.signal, signal]);
-            child = createSdkProcess(async () => {
-              launch.throwIfAborted();
-              const lease = await native.openProcess({ hostSessionId: requestId, args }, launch);
-              opened = true;
-              return lease;
-            });
-            return child.process;
-          },
-        } });
-        return session.supportedModels();
-      }),
-      read(() => resolveSettings({ cwd, settingSources: ['user', 'project', 'local'] })),
-    ]);
+    models = await read(() => {
+      session = query({ prompt: noPrompts(), options: {
+        cwd,
+        abortController: controller,
+        pathToClaudeCodeExecutable: 'claude',
+        env: {},
+        settingSources: [],
+        persistSession: false,
+        permissionMode: 'plan',
+        tools: [],
+        mcpServers: {},
+        strictMcpConfig: true,
+        spawnClaudeCodeProcess({ args, signal }) {
+          if (child) throw new Error('Claude SDK catalog requested more than one process');
+          const launch = AbortSignal.any([controller.signal, signal]);
+          child = createSdkProcess(async () => {
+            launch.throwIfAborted();
+            const lease = await native.openProcess({ hostSessionId: requestId, args }, launch);
+            opened = true;
+            return lease;
+          });
+          return child.process;
+        },
+      } });
+      return session.supportedModels();
+    });
   } finally {
     clearTimeout(timeout);
     cancellation[Symbol.dispose]();
@@ -108,8 +88,6 @@ export async function readClaudeSdkCatalog(query, resolveSettings, { requestId, 
     if (opened && !exit) throw new Error('Claude SDK catalog process exit unconfirmed');
   }
   if (context.signal.aborted) throw new Error('Claude SDK catalog request ended');
-  const safeSettings = projectSettings(settings);
   const env = projectDefaults(environmentDefaults?.model, environmentDefaults?.effort);
-  return { models: projectModels(models), ...(safeSettings && { settings: safeSettings }),
-    ...(Object.keys(env).length && { env }) };
+  return { models: projectModels(models), ...(Object.keys(env).length && { env }) };
 }

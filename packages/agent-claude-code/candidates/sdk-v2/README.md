@@ -13,3 +13,7 @@
 0.1.0-alpha.4 支持在同一 SDK 查询内先打断、再补发。只有已请求打断的原生输入与后续补发成功都得到确认，才把预期打断计入已完成；真实失败仍保留。
 
 0.1.0-alpha.5 增加只读模型目录操作。Host 为查询单独授权原生进程，候选包通过 SDK 获取模型列表，并独立读取用户、项目和本地配置的模型及档位默认值。原生 CLI 初始化失败时仍可返回配置结果。
+
+0.1.0-alpha.6 adds an opt-in native Read test mode using the CLI default permission mode. The Host must approve the exact installer digest, owner, role, account revision, project and working directory. The default continues the tool-free SDK path. Windows native Read approval and path behavior must be verified before production use.
+
+原生模型目录仅使用 Host 审批的一次性 CLI 能力查询。目录不会读取用户或项目的 Claude settings。使用托管账号的模型继续由账号配置提供。

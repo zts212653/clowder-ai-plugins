@@ -1,11 +1,13 @@
 import { addAbortListener } from 'node:events';
+import { isDeepStrictEqual } from 'node:util';
 import { readClaudeSdkCatalog } from './catalog-probe.mjs';
 import { createSdkProcess } from './host-process.mjs';
+import { nativeProfileInitError, nativeProfileSdkOptions, readNativeProfileLaunch, readNativeProfileToolEvents } from './native-profile-launch.mjs';
 import { ClaudeSdkTurnInputState, consumedClientInputIds, createSdkUserMessage } from './turn-input-state.ts';
 
 const nativeIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
-export function createClaudeSdkAdapter(query, resolveSettings) {
+export function createClaudeSdkAdapter(query) {
   const sessions = new Map();
   const activeTurns = new Map();
   return {
@@ -16,8 +18,8 @@ export function createClaudeSdkAdapter(query, resolveSettings) {
         if (!state) return { status: 'unavailable' };
         return state.version ? { status: state.status, version: state.version } : { status: state.status };
       },
-      catalog: (input, context) => readClaudeSdkCatalog(query, resolveSettings, input, context),
-      openSession(input) {
+      catalog: (input, context) => readClaudeSdkCatalog(query, input, context),
+      openSession(input, context) {
         if (!input.instructions.trim() || activeTurns.has(input.sessionId)) {
           return { ok: false, code: 'failed', reason: 'Claude SDK session is unavailable' };
         }
@@ -25,7 +27,13 @@ export function createClaudeSdkAdapter(query, resolveSettings) {
         if (nativeId && !nativeIdPattern.test(nativeId)) {
           return { ok: false, code: 'resume_unavailable', reason: 'Invalid Claude SDK session ID' };
         }
-        sessions.set(input.sessionId, { ...input, nativeId });
+        const previous = sessions.get(input.sessionId);
+        const nativeProfileLaunch = readNativeProfileLaunch(input.nativeProfileLaunch);
+        if ((input.nativeProfileLaunch !== undefined && (!nativeProfileLaunch || !context?.nativeRuntime?.openProcess))
+          || (previous && !isDeepStrictEqual(previous.nativeProfileLaunch, nativeProfileLaunch))) {
+          return { ok: false, code: 'failed', reason: 'Claude native profile grant is unavailable' };
+        }
+        sessions.set(input.sessionId, { ...input, nativeId, nativeProfileLaunch });
         // The v2 Host projects its requested binding. The SDK must confirm it before any output escapes.
         return { ok: true, binding: nativeId ? { state: 'bound', nativeSessionId: nativeId } : { state: 'pending_first_input' } };
       },
@@ -36,6 +44,16 @@ export function createClaudeSdkAdapter(query, resolveSettings) {
           yield { type: 'done', outcome: 'failed', errorCode: 'claude_sdk_session_unavailable' };
           return;
         }
+        if (input.nativeToolMode !== undefined && input.nativeToolMode !== 'native-read') {
+          yield { type: 'done', outcome: 'failed', errorCode: 'claude_sdk_tool_mode_unsupported' };
+          return;
+        }
+        const nativeProfile = session.nativeProfileLaunch;
+        if (nativeProfile?.profileProof !== input.nativeProfileProof || (nativeProfile && input.nativeToolMode !== undefined)) {
+          yield { type: 'done', outcome: 'failed', errorCode: 'claude_sdk_native_profile_grant_mismatch' };
+          return;
+        }
+        const nativeRead = input.nativeToolMode === 'native-read';
         const controller = new AbortController();
         if (context.signal.aborted) controller.abort(context.signal.reason);
         const cancellation = addAbortListener(context.signal, () => controller.abort(context.signal.reason));
@@ -55,6 +73,7 @@ export function createClaudeSdkAdapter(query, resolveSettings) {
         let queryStream;
         let failed = false;
         const pendingReplacements = new Set();
+        const pendingReadCalls = new Set();
         const messageUsage = {};
         let settled = false;
         let exit;
@@ -72,11 +91,13 @@ export function createClaudeSdkAdapter(query, resolveSettings) {
               model: session.model,
               effort: session.effort,
               ...(resume ? { resume } : {}),
-              tools: [],
-              mcpServers: {},
-              strictMcpConfig: true,
-              settingSources: [],
-              permissionMode: 'plan',
+              ...(nativeProfile ? nativeProfileSdkOptions(nativeProfile) : {
+                tools: nativeRead ? ['Read'] : [],
+                mcpServers: {},
+                strictMcpConfig: true,
+                settingSources: [],
+                permissionMode: nativeRead ? 'default' : 'plan',
+              }),
               spawnClaudeCodeProcess({ args, signal: spawnSignal }) {
                 if (turn.child) throw new Error('Claude SDK requested more than one process');
                 turn.child = createSdkProcess(() => runtime.openProcess({ hostSessionId: input.sessionId, args }, spawnSignal));
@@ -93,6 +114,10 @@ export function createClaudeSdkAdapter(query, resolveSettings) {
               if (typeof id !== 'string' || !nativeIdPattern.test(id) || (session.nativeId && session.nativeId !== id)) {
                 errorCode = 'claude_sdk_native_session_mismatch';
                 break;
+              }
+              if (nativeProfile) {
+                const initError = nativeProfileInitError(nativeProfile, event);
+                if (initError) { errorCode = initError; break; }
               }
               const firstBinding = !session.nativeId;
               session.nativeId = id;
@@ -114,9 +139,20 @@ export function createClaudeSdkAdapter(query, resolveSettings) {
             }
             if (signal.aborted) break;
             turn.inputs.observeSessionState(event);
+            if (nativeProfile) yield* readNativeProfileToolEvents(event);
             if (event.type === 'assistant') {
               for (const content of event.message.content) {
                 if (content.type === 'text' && content.text) yield { type: 'output', text: content.text };
+                if (nativeRead && content.type === 'tool_use' && content.name === 'Read' && !pendingReadCalls.has(content.id)) {
+                  pendingReadCalls.add(content.id);
+                  yield { type: 'tool_call', callId: content.id, name: content.name };
+                }
+              }
+            } else if (nativeRead && event.type === 'user' && Array.isArray(event.message.content)) {
+              for (const content of event.message.content) {
+                if (content.type === 'tool_result' && pendingReadCalls.delete(content.tool_use_id)) {
+                  yield { type: 'tool_result', callId: content.tool_use_id, status: content.is_error ? 'error' : 'ok' };
+                }
               }
             } else if (event.type === 'result') {
               const consumed = consumedClientInputIds(event);
@@ -249,8 +285,8 @@ export function createClaudeSdkAdapter(query, resolveSettings) {
 export default {
   create: () => ({
     async start() {
-      const { query, resolveSettings } = await import('@anthropic-ai/claude-agent-sdk');
-      return createClaudeSdkAdapter(query, resolveSettings);
+      const { query } = await import('@anthropic-ai/claude-agent-sdk');
+      return createClaudeSdkAdapter(query);
     },
   }),
 };
