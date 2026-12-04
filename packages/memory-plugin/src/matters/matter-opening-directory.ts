@@ -15,7 +15,7 @@ const directoryWorkBudgetMs = 1500;
 const log = console;
 type OpeningItem = Pick<
   MatterCatalogItem,
-  'matterId' | 'title' | 'revision' | 'entryCount' | 'summaryStatus' | 'descriptionAuthor'
+  'matterId' | 'title' | 'revision' | 'entryCount' | 'summaryStatus' | 'descriptionAuthor' | 'descriptionAuthorRole'
 > & {
   threadSource?: '含本线程来源';
   contextHint?: string;
@@ -32,7 +32,7 @@ function render(items: OpeningItem[], nextCursor?: string, ageSeconds?: number, 
       readRef: { kind: 'matter', matterId: item.matterId, expectedRevision: item.revision },
       ...(item.contextHint
         ? {
-            contextHintLabel: `猫的归纳（r${item.revision}；作者：${item.descriptionAuthor?.kind === 'agent' ? item.descriptionAuthor.catId : item.descriptionAuthor?.kind === 'user' ? '用户' : '未知'}）`,
+            contextHintLabel: `猫的归纳（r${item.revision}；作者：${item.descriptionAuthorRole === 'watcher' ? '守望猫' : item.descriptionAuthor?.kind === 'agent' ? item.descriptionAuthor.catId : item.descriptionAuthor?.kind === 'user' ? '用户' : '未知'}）`,
           }
         : { readHint: '归纳未附；按ID读取' }),
     })),
@@ -121,6 +121,7 @@ export async function matterOpeningDirectory(
       revision: page.revision,
       entryCount: page.entryCount,
       ...(page.descriptionAuthor ? { descriptionAuthor: page.descriptionAuthor } : {}),
+      ...(page.descriptionAuthorRole ? { descriptionAuthorRole: page.descriptionAuthorRole } : {}),
       ...(page.hasThreadSource ? { threadSource: '含本线程来源' } : {}),
       ...(page.summaryStatus ? { summaryStatus: page.summaryStatus } : {}),
     };

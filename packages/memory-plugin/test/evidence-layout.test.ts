@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { matterOutputSchemas } from '@clowder-ai/plugin-memory-contract/matter';
 import { writeSearchAnswer } from '@clowder-ai/plugin-memory-contract/search-answer';
 import { maintainSummaryProjection } from '@clowder-ai/plugin-memory-contract/summary-writes';
 import Database from 'better-sqlite3';
@@ -11,10 +12,80 @@ import { EntityRegistryStore } from '../src/entity/EntityRegistry.js';
 import type { MemoryHostPorts } from '../src/host-port.js';
 import { MatterMemoryStore } from '../src/matters/MatterMemoryStore.js';
 import { openMemoryStorage } from '../dist/open-memory-storage.js';
+import { createMatterDispatch } from '../dist/operations/matter.js';
 
 const nativeBinding = fileURLToPath(new URL(
   `../dist/native/${process.platform}-${process.arch}-abi${process.versions.modules}.node`, import.meta.url,
 ));
+
+test('later Matter pages and directories tell cats the author role without disclosing the watcher', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'memory-watcher-layout-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, 'evidence.sqlite');
+  const original = new Database(path, { nativeBinding });
+  original.exec(await readFile(new URL('./fixtures/compatible-evidence-v84.sql', import.meta.url), 'utf8'));
+  original.exec(`INSERT INTO schema_version VALUES (84, '2026-11-30'), (89, '2026-12-01');
+    ALTER TABLE memory_matters ADD COLUMN description_author_role TEXT;
+    INSERT INTO memory_matters(matter_id, owner_user_id, title, description, revision, status, created_at, updated_at,
+      description_author_json, description_author_role) VALUES
+      ('watcher-page', 'owner', 'Earlier notes', 'Watcher summary', 1, 'active', 1, 1,
+       '{"kind":"agent","catId":"watcher-private-id"}', 'watcher'),
+      ('ordinary-page', 'owner', 'Newer notes', 'Ordinary summary', 1, 'active', 2, 2,
+       '{"kind":"agent","catId":"ordinary-cat"}', NULL);
+    INSERT INTO memory_matter_entries(entry_id, matter_id, source_key, source_json, status, created_at) VALUES
+      ('a', 'watcher-page', 'first', '{"kind":"thread","threadId":"thread-1","origin":"explicit"}', 'active', 1),
+      ('b', 'watcher-page', 'second', '{"kind":"thread","threadId":"thread-2","origin":"explicit"}', 'active', 1);`);
+  original.close();
+
+  const storage = await openMemoryStorage({ memoryDatabase: { canonicalPath: path, storageFormat: 1 },
+    memoryData: { dataDir: root, eventDbPath: ':memory:' } } as MemoryHostPorts);
+  try {
+    const dispatch = createMatterDispatch(storage, {
+      caller: async () => ({ userId: 'owner', viewer: { type: 'cat', catId: 'reader' }, invocationId: 'turn', threadId: 'thread-1' }),
+      assertCurrent: async () => {}, publishMatterChange: async () => {},
+      canReadThread: async () => true, readMessage: async () => null,
+      currentTrigger: async () => ({ status: 'ordinary' }),
+    });
+    const read = async (cursor?: string) => matterOutputSchemas['matter.read'].parse(await dispatch({
+      operation: 'matter.read', input: { matterId: 'watcher-page', options: { limit: 1, cursor } },
+    }));
+    const first = await read();
+    assert.ok(first.nextCursor);
+    assert.equal(first.matter.descriptionAuthorRole, 'watcher');
+    assert.equal(first.matter.descriptionAuthor, undefined);
+    const next = await read(first.nextCursor);
+    assert.deepEqual(next.matter, first.matter);
+    assert.equal(next.entries[0]?.entryId, 'b');
+
+    for (const operation of ['matter.project', 'matter.read_for_invocation'] as const) {
+      const result = matterOutputSchemas[operation].parse(await dispatch({
+        operation, input: { matterId: 'watcher-page', ...(operation === 'matter.read_for_invocation' ? { options: {} } : {}) },
+      }));
+      assert.deepEqual(result?.matter, first.matter);
+    }
+    const catalog = async (cursor?: string) => matterOutputSchemas['matter.catalog'].parse(await dispatch({
+      operation: 'matter.catalog', input: { limit: 1, cursor },
+    }));
+    const directoryPage = await catalog();
+    assert.ok(directoryPage.nextCursor);
+    assert.deepEqual(directoryPage.items.map((item) => item.matterId), ['watcher-page']);
+    const related = directoryPage.items[0]!;
+    assert.ok(!('unavailable' in related));
+    assert.equal(related.descriptionAuthorRole, 'watcher');
+    assert.equal(related.descriptionAuthor, undefined);
+    const ordinary = (await catalog(directoryPage.nextCursor)).items[0]!;
+    assert.ok(!('unavailable' in ordinary));
+    assert.deepEqual(ordinary.descriptionAuthor, { kind: 'agent', catId: 'ordinary-cat' });
+    assert.equal(ordinary.descriptionAuthorRole, undefined);
+
+    const opening = matterOutputSchemas['matter.opening'].parse(await dispatch({ operation: 'matter.opening', input: {} }));
+    assert.match(opening, /"descriptionAuthorRole":"watcher"/);
+    assert.match(opening, /作者：守望猫/);
+    assert.doesNotMatch(opening, /watcher-private-id/);
+  } finally {
+    await storage.close();
+  }
+});
 
 test('opens additive later evidence and preserves authored Matter history during new writes', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'memory-evidence-layout-'));

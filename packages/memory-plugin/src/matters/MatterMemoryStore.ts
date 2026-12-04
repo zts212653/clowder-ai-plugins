@@ -214,6 +214,7 @@ export class MatterMemoryStore {
         if (matter.description !== input.description) {
           matter.description = input.description;
           matter.descriptionAuthor = writer;
+          delete matter.descriptionAuthorRole;
           matter.descriptionEntryId = undefined;
         }
         break;
@@ -232,6 +233,7 @@ export class MatterMemoryStore {
             if (description !== matter.description) {
               matter.description = description;
               matter.descriptionAuthor = description ? writer : undefined;
+              delete matter.descriptionAuthorRole;
             }
           }
           matter.descriptionEntryId = matter.description ? previous.supersededBy : undefined;

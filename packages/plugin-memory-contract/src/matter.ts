@@ -176,6 +176,8 @@ export interface MemoryMatter {
   description: string;
   /** Absent on historical records; never infer it from an original message's speaker. */
   descriptionAuthor?: MessageFrom;
+  /** A watcher-authored description can be attributed by role without revealing its author. */
+  descriptionAuthorRole?: 'watcher';
   revision: number;
   status: 'active' | 'retired';
   createdAt: number;
@@ -355,6 +357,7 @@ const matterEntry = z.object({
 const matterIdentity = z.object({ matterId, revision, status: matterStatus });
 const matterRecord = matterIdentity.extend({
   title: z.string(), description: z.string(), descriptionAuthor: messageAuthor.optional(),
+  descriptionAuthorRole: z.literal('watcher').optional(),
   createdAt: z.number(), updatedAt: z.number(),
 });
 const summaryStatus = z.literal('sources_changed').optional();

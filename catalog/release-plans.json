@@ -3,6 +3,17 @@
   "releases": [
     {
       "pluginId": "official.memory",
+      "version": "0.1.0-candidate.43",
+      "integrity": "sha512-PkXWNew1nef8hkOhQxq5Ycbuufbr/3cpjtXaAZS4LkGE8SawQvff+P8wcrphVIM+1Zvm82GRQhLE4nXNTs3D7A==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-08T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Preserve anonymous Watcher attribution when reading later Matter pages and directories. Keep first npm publication and directory activation gated.",
+      "condition": "Confirm the exact archive on the native matrix and paired Host #2056 in Windows Owner Manager, then match registry integrity before catalog activation."
+    },
+    {
+      "pluginId": "official.memory",
       "version": "0.1.0-candidate.42",
       "integrity": "sha512-MawFvEe/DaQrPSYg6GCCs06n0/hZg4Qtg037zn1dOz+8fBC/5mB0SRfXY4i0uO6fOVSEl0kIWJ6rQ/Bf6hTuvw==",
       "disposition": "defer",
