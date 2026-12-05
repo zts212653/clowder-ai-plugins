@@ -8,6 +8,7 @@ import { DeviceRegistry, type KeyValueStorage } from './pairing/devices.js';
 import { SseHub } from './sse/hub.js';
 import { LabelKeeper } from './state/label-keeper.js';
 import { guard, type Logger } from './state/schedule.js';
+import { nextRun } from './state/run-counter.js';
 import { GatewayStore } from './state/store.js';
 import { Sync } from './state/sync.js';
 import { ensureCertificate } from './tls/cert-store.js';
@@ -113,13 +114,14 @@ export class MobileGateway {
     const cert = await ensureCertificate(this.host.dataPath, { hostname: macHostname(), ipAddresses: lanAddresses() });
     const focus = new Map<string, string | null>();
     this.#focus = focus;
-    const store = new GatewayStore(now);
+    const store = new GatewayStore(now, await nextRun(this.host.dataPath));
     const hub = new SseHub({ focusOf: (deviceId) => focus.get(deviceId) ?? null });
     this.#hub = hub;
     let socket: UpstreamSocket | null = null;
     const upstream = new UpstreamClient({ baseUrl: this.options.upstreamBase ?? UPSTREAM_API_BASE });
     this.#upstream = upstream;
-    const labels = new LabelKeeper({ upstream, store, log: this.host.log });
+    // Bound late: the keeper is made before Sync, and only calls this once Sync reads the labels.
+    const labels = new LabelKeeper({ upstream, store, log: this.host.log, onChange: () => sync.changed() });
     const sync = new Sync({
       upstream,
       store,

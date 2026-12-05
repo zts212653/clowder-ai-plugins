@@ -24,6 +24,11 @@ export interface FakeState {
   constellationStatus?: number;
   /** Answer `GET /api/labels` with this status instead (the labels read failing). */
   labelsStatus?: number;
+  /**
+   * Runs after a labels read's answer was made (status and list as of the request) and before it is sent:
+   * a promise holds it, so an old read can land after newer ones.
+   */
+  holdLabels?: () => Promise<void> | undefined;
   /** Avatar images served by the web as `image/png`, by path (`/avatars/opus.png` is always a tiny PNG). */
   avatars?: Map<string, Buffer>;
   /** Answer `POST /api/home/waiting/snooze` with this status instead of 200 (a function decides per call). */
@@ -271,8 +276,11 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       return answer(404, { error: 'not found' });
     }
     if (req.method === 'GET' && path === '/api/labels') {
-      labelReads.push(state.labelsStatus ?? 200);
-      return state.labelsStatus ? json(res, state.labelsStatus, { error: 'unavailable' }) : json(res, 200, labels());
+      const status = state.labelsStatus ?? 200;
+      const answer = status === 200 ? structuredClone(labels()) : { error: 'unavailable' };
+      labelReads.push(status);
+      await state.holdLabels?.();
+      return json(res, status, answer);
     }
     if (req.method === 'POST' && path === '/api/labels') {
       const body = await read(req);

@@ -69,7 +69,13 @@ const UNPIN = { labelByName: { name: '首页', present: false } };
  * `PATCH /api/threads/:id` with `labelByName` (as cat-cafe #7880). Anything else, a thread read included,
  * fails the test: the pin is one atomic write. `readLabels` may answer a read itself (a slow one).
  */
-function fakeHost(labels: () => any[], threads: Map<string, { id: string; title: string; labels: string[] }>, readLabels?: () => unknown) {
+function fakeHost(
+  labels: () => any[],
+  threads: Map<string, { id: string; title: string; labels: string[] }>,
+  readLabels?: () => unknown,
+  /** Runs after a PATCH was applied and before its answer is sent: a promise holds the answer. */
+  holdPatch?: () => Promise<void> | undefined,
+) {
   const patches: Array<[string, unknown]> = [];
   const upstream = {
     async json(method: string, path: string, body?: { labelByName?: unknown }) {
@@ -81,7 +87,9 @@ function fakeHost(labels: () => any[], threads: Map<string, { id: string; title:
         if (!thread) throw new UpstreamError(404, { error: 'Thread not found' }, 'not found');
         const done = applyLabelByName(labels(), thread, body?.labelByName, () => 'lbl_demo_created');
         if (done.status !== 200) throw new UpstreamError(done.status, { error: done.error }, 'refused');
-        return structuredClone(thread);
+        const answer = structuredClone(thread);
+        await holdPatch?.();
+        return answer;
       }
       throw new Error(`unexpected ${method} ${path}`);
     },
@@ -206,4 +214,115 @@ test('a pin whose labels read failed keeps its state against a labels read that 
   } finally {
     keeper.stop();
   }
+});
+
+const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
+
+test('an unpin whose labels read lands late cannot clear the pin written after it (reviewer\'s repro)', async () => {
+  const store = new GatewayStore();
+  const labels: any[] = []; // no 「首页」 yet: the pin creates it
+  let releaseOld!: () => void;
+  let reads = 0;
+  const host = fakeHost(() => labels, threadsOf([['thread_demo_a', []]]), () => {
+    reads++;
+    if (reads === 1) {
+      const asNow = structuredClone(labels); // the unpin's read is made now (no 「首页」) and lands late
+      return new Promise((r) => (releaseOld = () => r(asNow)));
+    }
+    if (reads === 2) return Promise.reject(new UpstreamError(503, { error: 'unavailable' }, 'labels unavailable'));
+    return undefined;
+  });
+  const keeper = new LabelKeeper({ upstream: host.upstream, store, log: silentLog });
+  try {
+    store.setThreads([{ id: 'thread_demo_a', labels: [] }]);
+    const unpin = keeper.setOnHome('thread_demo_a', false);
+    await tick();
+    const pin = keeper.setOnHome('thread_demo_a', true);
+    await tick(50);
+    releaseOld();
+    assert.deepEqual(await Promise.all([unpin, pin]), [true, true]);
+    assert.equal(store.isOnHome('thread_demo_a'), true); // the host has 「首页」 on it: home must say pinned
+  } finally {
+    keeper.stop();
+  }
+});
+
+test('two writes for one conversation reach the host one after another, so their answers cannot cross', async () => {
+  const store = new GatewayStore();
+  const labels: any[] = [{ id: 'lbl_demo_home', name: '首页' }];
+  const threads = threadsOf([['thread_demo_a', []]]);
+  let releaseFirst!: () => void;
+  let patches = 0;
+  const host = fakeHost(() => labels, threads, undefined, () => (++patches === 1 ? new Promise<void>((r) => (releaseFirst = r)) : undefined));
+  const keeper = new LabelKeeper({ upstream: host.upstream, store, log: silentLog });
+  try {
+    await keeper.refresh();
+    store.setThreads([...threads.values()]);
+    const pin = keeper.setOnHome('thread_demo_a', true); // its answer is held
+    await tick();
+    const unpin = keeper.setOnHome('thread_demo_a', false);
+    await tick(50);
+    assert.equal(host.patches.length, 1); // the unpin waits for the pin's answer
+    releaseFirst();
+    await Promise.all([pin, unpin]);
+    assert.deepEqual([threads.get('thread_demo_a')!.labels, store.threads.get('thread_demo_a')!.labels, store.isOnHome('thread_demo_a')], [[], [], false]);
+  } finally {
+    keeper.stop();
+  }
+});
+
+test('while the labels keep failing after a pin, they are read again 1 s, 2 s, 4 s … at most 60 s apart until one succeeds; that read tells home', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = new GatewayStore();
+  const labels: any[] = [];
+  let failing = true;
+  let reads = 0;
+  const host = fakeHost(() => labels, threadsOf([['thread_demo_a', []]]), () => {
+    reads++;
+    return failing ? Promise.reject(new UpstreamError(503, { error: 'unavailable' }, 'labels unavailable')) : undefined;
+  });
+  let changes = 0;
+  const keeper = new LabelKeeper({ upstream: host.upstream, store, log: silentLog, onChange: () => changes++ });
+  const advance = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+  try {
+    store.setThreads([{ id: 'thread_demo_a', labels: [] }]);
+    await keeper.setOnHome('thread_demo_a', true); // its labels read fails: pinned by the answered state
+    assert.deepEqual([reads, store.isOnHome('thread_demo_a')], [1, true]);
+    const seen: number[] = [];
+    for (const wait of [1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000]) {
+      await advance(wait - 1);
+      seen.push(reads);
+      await advance(1);
+    }
+    assert.deepEqual(seen, [1, 2, 3, 4, 5, 6, 7, 8]); // each retry waited exactly as long as planned
+    assert.equal(reads, 9);
+    failing = false;
+    changes = 0;
+    await advance(60000);
+    assert.deepEqual([reads, store.pinOverrides.size, store.homeLabelIds, changes > 0], [10, 0, ['lbl_demo_created'], true]);
+    await advance(600_000);
+    assert.equal(reads, 10); // nothing left to wait for: no more reads
+  } finally {
+    keeper.stop();
+  }
+});
+
+test('stop() cancels the retries', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = new GatewayStore();
+  let reads = 0;
+  const host = fakeHost(() => [], threadsOf([['thread_demo_a', []]]), () => {
+    reads++;
+    return Promise.reject(new UpstreamError(503, { error: 'unavailable' }, 'labels unavailable'));
+  });
+  const keeper = new LabelKeeper({ upstream: host.upstream, store, log: silentLog });
+  store.setThreads([{ id: 'thread_demo_a', labels: [] }]);
+  await keeper.setOnHome('thread_demo_a', true);
+  keeper.stop();
+  t.mock.timers.tick(120_000);
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.equal(reads, 1);
 });

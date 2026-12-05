@@ -94,9 +94,9 @@ async function boot(fake: FakeState) {
     put: async (id: string, body: unknown) => {
       const res = await call(g.port, 'PUT', `/v1/conversations/${id}/home`, { key: g.key, body });
       if (res.status !== 200) return { ...res, run: undefined, version: undefined };
-      assert.ok(typeof res.body.run === 'string' && Number.isSafeInteger(res.body.version), `run and version in ${JSON.stringify(res.body)}`);
+      assert.ok(Number.isSafeInteger(res.body.run) && Number.isSafeInteger(res.body.version), `run and version in ${JSON.stringify(res.body)}`);
       const { run, version, ...rest } = res.body;
-      return { ...res, body: rest, run: run as string, version: version as number };
+      return { ...res, body: rest, run: run as number, version: version as number };
     },
     /** The full list's pinned conversations, sorted. */
     pinned: async () => (await g.all()).filter((c) => c.homePinned).map((c) => c.id).sort(),
@@ -253,7 +253,7 @@ test('「首页」 pins to home and 「指挥」 leads, switched from the phone'
     const lastOfRun = await g.home();
     await g.restart(); // a new gateway: it reads the labels by name again
     const firstOfRun = await g.home();
-    assert.notEqual(firstOfRun.run, lastOfRun.run); // a new run, counting from 1 again
+    assert.equal(firstOfRun.run, lastOfRun.run + 1); // the next run, counting from 1 again
     assert.ok(firstOfRun.version < lastOfRun.version, `${firstOfRun.version} < ${lastOfRun.version}`);
     assert.deepEqual(await g.pinned(), [TAGGED]);
     assert.deepEqual([(await presentations())[MAIN], (await presentations())[TAGGED]], ['plain', 'lead']);
@@ -333,6 +333,46 @@ test('an unpin the host made shows as unpinned even when the labels read after i
   const during = await g.home();
   assert.deepEqual([starOf(during, MAIN).homePinned, during.version > off.version!], [false, true]);
   assert.equal((await g.all()).find((c) => c.id === MAIN)?.homePinned, false);
+});
+
+test('end to end: an unpin whose labels read lands late cannot clear the pin sent right after it (reviewer\'s repro)', async (t) => {
+  const g = await boot(state(false)); // no 「首页」 yet: the pin creates it
+  t.after(g.close);
+  await g.home();
+  let release!: () => void;
+  let held = false;
+  g.upstream.state.holdLabels = () => (held ? undefined : ((held = true), new Promise<void>((r) => (release = r))));
+  const reads = g.upstream.labelReads.length;
+  const unpin = g.put(LEARN, { onHome: false });
+  await until(() => g.upstream.labelReads.length > reads); // its labels read is made (no 「首页」) and held
+  g.upstream.state.labelsStatus = 503;
+  const pin = g.put(LEARN, { onHome: true }); // the phone pins again right away
+  await new Promise((r) => setTimeout(r, 150));
+  release();
+  const [off, on] = await Promise.all([unpin, pin]);
+  assert.deepEqual([off.status, on.status, on.version! > off.version!], [200, 200, true]);
+  const created = g.upstream.state.labels!.find((l) => l.name === '首页');
+  assert.deepEqual(g.thread(LEARN).labels, [WORK, created.id]); // the host has it pinned
+  assert.equal(starOf(await g.home(), LEARN).homePinned, true);
+});
+
+test('when a labels read changes what home shows, a home event goes out (reviewer\'s repro)', async (t) => {
+  const g = await boot(state(false));
+  t.after(g.close);
+  await g.home();
+  const sse = events(g.port, g.key);
+  await new Promise((r) => setTimeout(r, 3000)); // start-up refreshes are over: only what follows publishes
+  g.upstream.state.labelsStatus = 503;
+  const on = await g.put(LEARN, { onHome: true }); // pinned by the answered state while the labels fail
+  // Before that publish goes out: the desktop unpins it, the thread is read again (hidden by the answered state) …
+  g.thread(LEARN).labels = [WORK];
+  assert.equal((await call(g.port, 'GET', `/v1/conversations/${LEARN}`, { key: g.key })).body.conversation.homePinned, true);
+  const pinned = await sse.waitFor((e) => e.event === 'home' && starOf(e.data, LEARN)?.homePinned === true); // published while the labels fail
+  delete g.upstream.state.labelsStatus; // … and only a retry after that publish reads the labels again
+  const shown = await sse.waitFor((e) => e.event === 'home' && Number(e.id) > Number(pinned.id) && starOf(e.data, LEARN)?.homePinned === false, 9000);
+  assert.ok(shown.data.version > on.version!);
+  assert.equal(starOf(await g.home(), LEARN).homePinned, false);
+  sse.close();
 });
 
 test('with no 「首页」 label nothing is pinned, and the first PUT on creates it, then labels the conversation', async (t) => {
