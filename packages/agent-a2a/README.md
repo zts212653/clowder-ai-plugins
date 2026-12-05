@@ -1,3 +1,5 @@
-# HTTP A2A
+# HTTP A2A 接入插件
 
-Clowder AI 的内置 HTTP A2A 插件使用 JSON-RPC `tasks/send` 调用远端成员。Host 为单次调用绑定 HTTP 地址与凭据。已派发任务在取消本地等待后仍需远端确认终止。
+[English](README.en.md)
+
+Clowder AI 的内置 HTTP A2A 插件使用 JSON-RPC `tasks/send` 调用远端成员。Host 为每次请求绑定远端地址和凭据。任务派发后，取消本地等待时，由远端确认任务是否终止。

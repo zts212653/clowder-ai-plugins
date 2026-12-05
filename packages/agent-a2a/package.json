@@ -19,6 +19,7 @@
     "plugin.yaml",
     "agent-adapter-v2.json",
     "README.md",
+    "README.en.md",
     "npm-shrinkwrap.json"
   ],
   "scripts": {
