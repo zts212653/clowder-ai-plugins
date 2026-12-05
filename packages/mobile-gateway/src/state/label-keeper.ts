@@ -1,4 +1,4 @@
-import { HOME_LABEL_COLOR, HOME_LABEL_NAME, LEAD_LABEL_NAME, labelIdsNamed } from '../model/labels.js';
+import { HOME_LABEL_COLOR, HOME_LABEL_NAME, LEAD_LABEL_NAME, labelIdsNamed, type OwnerLabel } from '../model/labels.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
 import { readLabels } from '../upstream/reads.js';
 import type { Logger } from './schedule.js';
@@ -8,13 +8,13 @@ export interface LabelKeeperOptions {
   readonly upstream: UpstreamClient;
   readonly store: GatewayStore;
   readonly log: Logger;
-  /** What home shows may have changed: a labels read settled other ids, or dropped an answered state. */
+  /** What home shows may have changed: a labels read settled other ids, or cleared a write's state. */
   readonly onChange?: () => void;
 }
 
 type LabelField = 'homeLabelIds' | 'leadLabelIds';
 
-/** While an answered state waits for a labels read, reads are tried again after 1 s, doubling to 60 s. */
+/** While a write's state waits for a labels read that keeps failing: again after 1 s, doubling to 60 s. */
 const RETRY_FIRST_MS = 1000;
 const RETRY_MAX_MS = 60_000;
 
@@ -25,17 +25,19 @@ const RETRY_MAX_MS = 60_000;
  * meaning anything here, a new one with the name takes over, and two with the same name both count.
  * Only 「首页」 is switched from the phone, and the host does the switching (and any creating).
  *
- * Order: labels reads count in the order they started, and one that started before the last one applied
- * is older news and is dropped. Writes for one conversation go to the host one after another, so their
- * answers cannot cross; a write's answer then wins over any thread read that started before it landed
- * (GatewayStore.upsertThread).
+ * Two rules keep answers that arrive out of order from undoing newer ones:
+ * - Labels reads are single-flight: at most one is in flight, and asks made meanwhile share one more read
+ *   right after it. Reads never overlap, so each applies in the order the host served it.
+ * - A write the host accepted is the truth for that conversation (`store.pinOverrides`) until a labels
+ *   read that started after it succeeds; only such a read clears it.
  */
 export class LabelKeeper {
   readonly #o: LabelKeeperOptions;
-  /** Labels reads started, and the start number of the last one applied. */
+  /** Labels reads started (a read's number); a write's state remembers the count when it was set. */
   #reads = 0;
-  #applied = 0;
-  /** Per conversation, the last write queued (settled, never rejecting). */
+  #inFlight: Promise<void> | null = null;
+  #next: Promise<void> | null = null;
+  /** Per conversation, the last write's PATCH (settled, never rejecting): writes go to the host one by one. */
   readonly #writes = new Map<string, Promise<unknown>>();
   #retryTimer: ReturnType<typeof setTimeout> | null = null;
   #retryDelay = RETRY_FIRST_MS;
@@ -51,39 +53,60 @@ export class LabelKeeper {
     this.#retryTimer = null;
   }
 
+  /**
+   * Read the owner's labels (about 2 KB) and settle both by name. Resolves once a read that started after
+   * this call has applied; rejects when that read failed.
+   */
+  refresh(): Promise<void> {
+    if (!this.#inFlight) return this.#read();
+    this.#next ??= this.#inFlight.then(
+      () => this.#readNext(),
+      () => this.#readNext(),
+    );
+    return this.#next;
+  }
+
+  #readNext(): Promise<void> {
+    this.#next = null;
+    return this.#read();
+  }
+
+  #read(): Promise<void> {
+    const number = ++this.#reads;
+    const read = (async () => {
+      let labels: OwnerLabel[];
+      try {
+        labels = await readLabels(this.#o.upstream);
+      } catch (error) {
+        this.#scheduleRetry();
+        throw error;
+      }
+      this.#apply(labels, number);
+    })().finally(() => {
+      if (this.#inFlight === read) this.#inFlight = null;
+    });
+    this.#inFlight = read;
+    return read;
+  }
+
+  #apply(labels: readonly OwnerLabel[], number: number): void {
+    let changed = this.#settle('homeLabelIds', labelIdsNamed(labels, HOME_LABEL_NAME));
+    changed = this.#settle('leadLabelIds', labelIdsNamed(labels, LEAD_LABEL_NAME)) || changed;
+    const overrides = this.#o.store.pinOverrides;
+    for (const [threadId, o] of overrides) {
+      if (o.read >= number) continue; // set while this read was already under way
+      overrides.delete(threadId);
+      changed = true;
+    }
+    this.#retryDelay = RETRY_FIRST_MS;
+    if (changed) this.#o.onChange?.();
+  }
+
   #settle(field: LabelField, ids: readonly string[]): boolean {
     const now = this.#o.store[field];
     if (now.length === ids.length && now.every((id, i) => id === ids[i])) return false;
     this.#o.store[field] = ids;
     return true;
-  }
-
-  /**
-   * Re-read the owner's labels (about 2 KB) and settle both by name; throws when the API does not answer.
-   * An answered state (`store.pinOverrides`) gives way only to a read that started after it was set.
-   */
-  async refresh(): Promise<void> {
-    const started = ++this.#reads;
-    let labels;
-    try {
-      labels = await readLabels(this.#o.upstream);
-    } catch (error) {
-      this.#scheduleRetry();
-      throw error;
-    }
-    if (started < this.#applied) return;
-    this.#applied = started;
-    let changed = this.#settle('homeLabelIds', labelIdsNamed(labels, HOME_LABEL_NAME));
-    changed = this.#settle('leadLabelIds', labelIdsNamed(labels, LEAD_LABEL_NAME)) || changed;
-    const overrides = this.#o.store.pinOverrides;
-    for (const [threadId, o] of overrides) {
-      if (o.read >= started) continue;
-      overrides.delete(threadId);
-      changed = true;
-    }
-    this.#retryDelay = RETRY_FIRST_MS;
-    this.#scheduleRetry(); // an answered state set while this read ran still waits for a newer one
-    if (changed) this.#o.onChange?.();
   }
 
   #scheduleRetry(): void {
@@ -102,11 +125,10 @@ export class LabelKeeper {
    * name under the owner's label lock (cat-cafe `labelByName`, the same rule as above). A pin adds the
    * first 「首页」 unless the conversation carries one already, and creates 「首页」 when the owner has none;
    * an unpin removes every 「首页」. The gateway never reads and writes back the whole label set, so a label
-   * someone adds meanwhile stays. The store takes the thread as the host returns it, and the labels are
-   * read again after a pin and an unpin alike: a pin may have created 「首页」, and the desktop may have
-   * renamed one, which changes the ids that count. The host has already applied the write, so a labels
-   * read that fails does not fail it: the conversation keeps the answered state in every home until a
-   * newer labels read succeeds. False when the host has no such conversation.
+   * someone adds meanwhile stays. Once the host accepted it, the store takes the thread it returned and the
+   * asked state stands for the conversation; the answer does not wait for the labels read asked for next
+   * (a pin may have created 「首页」, the desktop may have renamed one). False when the host has no such
+   * conversation.
    */
   setOnHome(threadId: string, onHome: boolean): Promise<boolean> {
     const before = this.#writes.get(threadId) ?? Promise.resolve();
@@ -129,13 +151,8 @@ export class LabelKeeper {
       throw error;
     }
     this.#o.store.upsertThread(fresh);
-    try {
-      await this.refresh();
-    } catch (error) {
-      this.#o.store.pinOverrides.set(threadId, { onHome, read: this.#reads });
-      this.#o.log('warn', 'mobile gateway: labels unavailable after a pin; reading them again shortly', { error: String(error) });
-      this.#scheduleRetry();
-    }
+    this.#o.store.pinOverrides.set(threadId, { onHome, read: this.#reads });
+    this.refresh().catch((error) => this.#o.log('warn', 'mobile gateway: labels unavailable after a pin; reading them again shortly', { error: String(error) }));
     return isListedThread(fresh);
   }
 }

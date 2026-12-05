@@ -29,6 +29,8 @@ export interface FakeState {
    * a promise holds it, so an old read can land after newer ones.
    */
   holdLabels?: () => Promise<void> | undefined;
+  /** Runs when a labels read arrives, before the host looks at the labels: a promise makes the host serve it later. */
+  holdBeforeLabels?: () => Promise<void> | undefined;
   /** Avatar images served by the web as `image/png`, by path (`/avatars/opus.png` is always a tiny PNG). */
   avatars?: Map<string, Buffer>;
   /** Answer `POST /api/home/waiting/snooze` with this status instead of 200 (a function decides per call). */
@@ -56,8 +58,10 @@ export interface FakeUpstream {
   readonly threadPatches: any[];
   /** `GET /api/threads/:id` reads, by thread id. */
   readonly threadReads: string[];
-  /** `GET /api/labels` reads, by the status answered. */
+  /** `GET /api/labels` reads, by the status answered (counted when the host serves them). */
   readonly labelReads: number[];
+  /** `GET /api/labels` requests that arrived (counted at once, held or not). */
+  readonly labelRequests: () => number;
   /** `PUT`/`DELETE /api/threads/:id/composer-draft` requests `{method, threadId, body, csrf, status}`. */
   readonly draftWrites: any[];
   /** `GET /api/messages` reads `{threadId, limit, before}`. */
@@ -166,6 +170,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const threadPatches: any[] = [];
   const threadReads: string[] = [];
   const labelReads: number[] = [];
+  let labelRequests = 0;
   const draftWrites: any[] = [];
   const messageReads: Array<{ threadId: string; limit: number; before: string | null }> = [];
   const conciergeWrites: string[] = [];
@@ -276,6 +281,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       return answer(404, { error: 'not found' });
     }
     if (req.method === 'GET' && path === '/api/labels') {
+      labelRequests++;
+      await state.holdBeforeLabels?.();
       const status = state.labelsStatus ?? 200;
       const answer = status === 200 ? structuredClone(labels()) : { error: 'unavailable' };
       labelReads.push(status);
@@ -383,6 +390,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     threadPatches,
     threadReads,
     labelReads,
+    labelRequests: () => labelRequests,
     draftWrites,
     messageReads,
     conciergeWrites,

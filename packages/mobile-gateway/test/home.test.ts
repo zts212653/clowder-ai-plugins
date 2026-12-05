@@ -375,6 +375,71 @@ test('when a labels read changes what home shows, a home event goes out (reviewe
   sse.close();
 });
 
+/** Hold the first labels read that reaches the host from now on; `held` resolves when it arrived. */
+function holdFirstLabelsRead(g: { upstream: { state: { holdBeforeLabels?: () => Promise<void> | undefined } } }) {
+  let release!: () => void;
+  let arrived!: () => void;
+  const held = new Promise<void>((r) => (arrived = r));
+  const gate = new Promise<void>((r) => (release = r));
+  let first = true;
+  g.upstream.state.holdBeforeLabels = () => {
+    if (!first) return undefined;
+    first = false;
+    arrived();
+    return gate;
+  };
+  return { held, release };
+}
+
+test('review r8: a labels read sent earlier but served later, with the desktop\'s new 「首页」, is the one home goes by', async (t) => {
+  const g = await boot(state(true));
+  t.after(g.close);
+  await g.home();
+  const hold = holdFirstLabelsRead(g);
+  const earlier = g.put(MAIN, { onHome: false });
+  await hold.held; // its labels read reached the host, which serves it later
+  const later = await g.put(TAGGED_LEARN, { onHome: false });
+  assert.equal(later.status, 200);
+  // The desktop renames 「首页」 and makes a new one after the later write, before the held read is served.
+  g.upstream.state.labels!.find((l) => l.id === HOME).name = '示例：已改名';
+  g.upstream.state.labels!.push(label('lbl_demo_new_home', '首页'));
+  g.thread(PLAIN).labels = [WORK, 'lbl_demo_new_home'];
+  hold.release();
+  assert.equal((await earlier).status, 200);
+  const pinnedNow = async () => (await call(g.port, 'GET', `/v1/conversations/${PLAIN}`, { key: g.key })).body.conversation.homePinned === true;
+  await until(pinnedNow, 3000); // the host's newest labels name the new 「首页」
+});
+
+test('review r8: a pin answers at once while the labels read after it hangs; home shows it, a second write is not blocked, and the read clears it later', async (t) => {
+  const g = await boot(state(false));
+  t.after(g.close);
+  await g.home();
+  const sse = events(g.port, g.key);
+  await new Promise((r) => setTimeout(r, 50));
+  const hold = holdFirstLabelsRead(g);
+  const startedAt = Date.now();
+  const on = await g.put(LEARN, { onHome: true });
+  assert.deepEqual([on.status, Date.now() - startedAt < 1000], [200, true]); // the phone gives up after 10 s
+  await hold.held;
+  assert.equal(starOf(await g.home(), LEARN).homePinned, true); // the host has it: home says so meanwhile
+  const requests = g.upstream.labelRequests();
+  const again = Date.now();
+  const second = await g.put(LEARN, { onHome: true }); // the same conversation: not stuck behind the hanging read
+  assert.deepEqual([second.status, Date.now() - again < 1000], [200, true]);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(g.upstream.labelRequests(), requests); // one labels read at a time: the next waits for the hanging one
+  g.thread(LEARN).labels = [WORK]; // the desktop unpins it meanwhile; read again, it is still hidden by the write
+  assert.equal((await call(g.port, 'GET', `/v1/conversations/${LEARN}`, { key: g.key })).body.conversation.homePinned, true);
+  const pinned = await sse.waitFor((e) => e.event === 'home' && starOf(e.data, LEARN)?.homePinned === true);
+  hold.release();
+  await until(() => g.upstream.labelRequests() === requests + 1); // then exactly one more read, after it
+  const shown = await sse.waitFor((e) => e.event === 'home' && Number(e.id) > Number(pinned.id) && starOf(e.data, LEARN)?.homePinned === false, 6000);
+  assert.ok(shown.data.version > second.version!);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(g.upstream.labelRequests(), requests + 1);
+  sse.close();
+});
+
 test('with no 「首页」 label nothing is pinned, and the first PUT on creates it, then labels the conversation', async (t) => {
   const g = await boot(state(false));
   t.after(g.close);

@@ -110,11 +110,12 @@ test('a labels read that started before the host created 「首页」 on a pin d
   const poll = keeper.refresh();
   await new Promise((r) => setTimeout(r, 10));
   store.setThreads([{ id: 'thread_demo_a', labels: [] }]);
-  assert.equal(await keeper.setOnHome('thread_demo_a', true), true);
-  assert.deepEqual([host.patches, store.homeLabelIds], [[['thread_demo_a', PIN]], ['lbl_demo_created']]); // created by the host, read back once
+  assert.equal(await keeper.setOnHome('thread_demo_a', true), true); // answered without waiting for the labels
+  assert.deepEqual([host.patches, reads, store.isOnHome('thread_demo_a')], [[['thread_demo_a', PIN]], 1, true]); // its read waits for the slow one
   releaseStale([]);
   await poll;
-  assert.deepEqual([store.homeLabelIds, store.isOnHome('thread_demo_a')], [['lbl_demo_created'], true]);
+  await keeper.refresh(); // the read asked for after the pin (shared with this ask) has run by now
+  assert.deepEqual([store.homeLabelIds, store.pinOverrides.size, store.isOnHome('thread_demo_a')], [['lbl_demo_created'], 0, true]);
 });
 
 test('the labels are the ones named 「首页」 and 「指挥」 now: renamed ones lose their meaning, pins go by the name', async () => {
@@ -290,6 +291,7 @@ test('while the labels keep failing after a pin, they are read again 1 s, 2 s, 4
   try {
     store.setThreads([{ id: 'thread_demo_a', labels: [] }]);
     await keeper.setOnHome('thread_demo_a', true); // its labels read fails: pinned by the answered state
+    for (let i = 0; i < 20; i++) await Promise.resolve(); // that failure schedules the first retry
     assert.deepEqual([reads, store.isOnHome('thread_demo_a')], [1, true]);
     const seen: number[] = [];
     for (const wait of [1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000]) {
@@ -325,4 +327,30 @@ test('stop() cancels the retries', async (t) => {
   t.mock.timers.tick(120_000);
   for (let i = 0; i < 20; i++) await Promise.resolve();
   assert.equal(reads, 1);
+});
+
+test('labels reads are single-flight: while one runs, more refreshes send nothing, then exactly one more read after it', async () => {
+  const store = new GatewayStore();
+  let calls = 0;
+  let answerFirst!: (labels: unknown[]) => void;
+  const host = fakeHost(() => [{ id: 'lbl_demo_home', name: '首页' }], threadsOf([]), () => {
+    calls++;
+    return calls === 1 ? new Promise((r) => (answerFirst = r)) : undefined;
+  });
+  const keeper = new LabelKeeper({ upstream: host.upstream, store, log: silentLog });
+  try {
+    const first = keeper.refresh();
+    await tick();
+    const more = [keeper.refresh(), keeper.refresh(), keeper.refresh()];
+    await tick(50);
+    assert.equal(calls, 1); // nothing more is sent while the first read runs
+    answerFirst([]);
+    await Promise.all([first, ...more]);
+    assert.equal(calls, 2); // the asks made meanwhile share one read that started after the first ended
+    assert.deepEqual(store.homeLabelIds, ['lbl_demo_home']); // and that later read is what the store has
+    await tick(50);
+    assert.equal(calls, 2);
+  } finally {
+    keeper.stop();
+  }
 });

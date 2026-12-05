@@ -35,7 +35,7 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
       throw upstreamFailure(error);
     }
     if (!found) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
-    const version = s.store.nextHomeVersion(); // the store has the thread with its new labels (and, read again, their ids)
+    const version = s.store.nextHomeVersion(); // the store has the thread the host returned and the asked state for it
     s.sync.changed(); // the pin shows (and unfolds) at once, from the live label
     s.sync.homeData.soon(); // then the host ranks again
     // The host's toggle by name guarantees the outcome, so the answer is what was asked.
