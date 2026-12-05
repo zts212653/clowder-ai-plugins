@@ -34,6 +34,7 @@ async function* runTurn(session, input, context) {
       sessionId: expected,
       model: input.model ?? session.model,
       transportArgs: ['--standalone'],
+      approvalFlag: '--auto',
     });
     signal.throwIfAborted();
     const process = await context.nativeRuntime.openProcess({ hostSessionId: input.sessionId, args }, signal);

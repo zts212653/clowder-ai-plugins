@@ -171,3 +171,39 @@ test('Codex scoped cancellation reaches the native run and suppresses late tool 
   assert.deepEqual(actions.release(session), { ok: true });
   await assert.rejects(Array.fromAsync(actions.startTurn(input, context)), /unavailable/i);
 });
+
+test('Codex streams command execution and general MCP tool calls only when Host grants allowTools', async () => {
+  const { actions } = plugin.create().start();
+  const cmd = { id: 'cmd-1', type: 'command_execution', command: 'echo hi', aggregated_output: 'hi', exit_code: 0, status: 'completed' };
+  const mcp = { id: 'mcp-1', type: 'mcp_tool_call', server: 'cat-cafe', tool: 'search', status: 'completed', result: { content: [{ type: 'text', text: 'found' }] } };
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ allowTools: true }),
+      async *run() {
+        for (const value of [
+          { type: 'thread.started', thread_id: 'native-cli-1' },
+          { type: 'item.started', item: cmd },
+          { type: 'item.completed', item: cmd },
+          { type: 'item.started', item: mcp },
+          { type: 'item.completed', item: mcp },
+          { type: 'item.completed', item: { id: 'ans', type: 'agent_message', text: 'ok' } },
+          { type: 'turn.completed', usage: { input_tokens: 5, output_tokens: 2 } },
+        ]) yield { kind: 'record', value };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  const open = await actions.openSession({ sessionId: 'cli-1', instructions: 'sys' }, context);
+  assert.equal(open.ok, true);
+  const events = await Array.fromAsync(actions.startTurn({ sessionId: 'cli-1', invocationId: 'inv-cli', prompt: 'hi' }, context));
+  assert.deepEqual(events.map((e) => e.type), [
+    'native_bound',
+    'tool_call',
+    'tool_result',
+    'tool_call',
+    'tool_result',
+    'output',
+    'done',
+  ]);
+});

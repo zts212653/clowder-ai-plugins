@@ -1,7 +1,9 @@
-# OpenCode Agent 插件
+# OpenCode ACP 接入插件
 
-使用运行 Clowder AI 的电脑上已安装并登录的 OpenCode。安装插件并启用后，在成员设置的「使用工具」中选择 OpenCode，再保存角色。对话中可直接向该角色发送消息。
+[English](README.en.md)
 
-默认命令为 `opencode acp`。需要指定可执行文件路径时，在插件的「OpenCode 连接」中保存覆盖。项目目录、角色身份、获准的 Clowder MCP 服务及 ACP 进程生命周期由 Host 提供。OpenCode 继续使用本机的账号和模型配置。
+在运行 Clowder AI 的电脑上安装并登录 OpenCode。在插件管理器上传配对归档并启用，然后在成员设置中选择 OpenCode 和 ACP。向该成员发消息即可开始会话。
 
-声明引用为 `plugin:official.agent-opencode/opencode`，需要支持声明式 ACP Provider 的 Host。保留原生历史的前提是 OpenCode 在现有配置和同一项目目录下能读到对应会话。存量成员绑定的迁移由 Host 执行。
+插件使用 `opencode acp`。配套 Host 按已保存的成员设置授权账号、项目目录、模型和 MCP 工具。当原会话在当前账号和工作区内可读时，插件按原生会话 ID 续接。用户可从对话界面取消正在运行的回合。
+
+插件贡献标识为 `official.agent-opencode/opencode`。

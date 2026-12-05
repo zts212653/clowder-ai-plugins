@@ -46,9 +46,16 @@ function create() {
               instructions: input.instructions,
             }, context.signal);
             const scopedMcpServer = prepared.scopedMcpServer;
-            if (nativeSessionId && (scopedMcpServer || prepared.nativeSessionId !== nativeSessionId))
+            const allowTools = Boolean(prepared.allowTools) && !scopedMcpServer;
+            if (nativeSessionId && (scopedMcpServer || (!allowTools && prepared.nativeSessionId !== nativeSessionId)))
               return { ok: false, code: 'resume_unavailable', reason: 'Codex session identity unavailable' };
-            sessions.set(input.sessionId, { nativeSessionId, model: input.model, instructions: input.instructions, scopedMcpServer });
+            sessions.set(input.sessionId, {
+              nativeSessionId,
+              model: input.model,
+              instructions: input.instructions,
+              scopedMcpServer,
+              allowTools,
+            });
             const binding = nativeSessionId ? { state: 'bound', nativeSessionId } : { state: 'pending_first_input' };
             return { ok: true, binding };
           },
@@ -86,15 +93,21 @@ function create() {
                     session.nativeSessionId = value.thread_id;
                     if (!session.scopedMcpServer) yield { type: 'native_bound', nativeSessionId: value.thread_id };
                   }
-                } else if (session.scopedMcpServer && value?.item?.type === 'mcp_tool_call' && value.item.server === session.scopedMcpServer) {
+                } else if (
+                  value?.item?.type === 'mcp_tool_call' &&
+                  (session.scopedMcpServer ? value.item.server === session.scopedMcpServer : session.allowTools)
+                ) {
                   const { id, server, tool, arguments: args, result, status, error } = value.item;
                   if (typeof id !== 'string' || !id || id.length > 512 || typeof tool !== 'string' || !tool) continue;
-                  const name = 'mcp:' + server + '/' + tool;
+                  const name = 'mcp:' + (server || 'mcp') + '/' + tool;
                   if (name.length > 512) continue;
                   if (value.type === 'item.started' && !scopedCalls.has(id)) {
                     scopedCalls.set(id, name);
                     yield { type: 'tool_call', callId: id, name, ...(args === undefined ? {} : { input: args }) };
-                  } else if (value.type === 'item.completed' && scopedCalls.get(id) === name) {
+                  } else if (
+                    value.type === 'item.completed' &&
+                    (scopedCalls.get(id) === name || (session.allowTools && !scopedCalls.has(id)))
+                  ) {
                     scopedCalls.set(id, null);
                     const parts = Array.isArray(result?.content)
                       ? result.content.flatMap((entry) => entry?.type === 'text' && typeof entry.text === 'string' ? [entry.text] : [])
@@ -106,6 +119,18 @@ function create() {
                       : status === 'completed' ? 'ok' : 'unknown';
                     yield { type: 'tool_result', callId: id, status: resultStatus, ...(output ? { output } : {}) };
                   }
+                } else if (session.allowTools && value?.item?.type === 'command_execution') {
+                  const { id, command, aggregated_output, exit_code, status } = value.item;
+                  if (typeof id !== 'string' || !id || id.length > 512) continue;
+                  if (value.type === 'item.started' && !scopedCalls.has(id)) {
+                    scopedCalls.set(id, 'bash');
+                    yield { type: 'tool_call', callId: id, name: 'bash', ...(typeof command === 'string' ? { input: { command } } : {}) };
+                  } else if (value.type === 'item.completed') {
+                    scopedCalls.set(id, null);
+                    const failedCmd = status === 'failed' || (typeof exit_code === 'number' && exit_code !== 0);
+                    const output = typeof aggregated_output === 'string' ? aggregated_output.slice(0, 8192) : '';
+                    yield { type: 'tool_result', callId: id, status: failedCmd ? 'error' : 'ok', ...(output ? { output } : {}) };
+                  }
                 } else if (value?.type === 'item.agent_message.delta' && typeof value.item_id === 'string' && typeof value.delta === 'string') {
                   streamed.add(value.item_id);
                   yield { type: 'output', text: value.delta };
@@ -116,6 +141,8 @@ function create() {
                   completed = true;
                 } else if (value?.type === 'turn.failed') {
                   failed = true;
+                  const msg = typeof value.error?.message === 'string' ? value.error.message.trim() : '';
+                  if (msg) yield { type: 'error', code: 'turn_failed', disposition: 'terminal', message: msg.slice(0, 600) };
                 }
               }
             } finally {

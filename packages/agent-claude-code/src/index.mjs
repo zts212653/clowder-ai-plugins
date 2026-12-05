@@ -122,10 +122,41 @@ function create() {
                   for (const block of value.message.content) {
                     if (block?.type === 'text' && typeof block.text === 'string' && block.text) {
                       yield { type: 'output', text: block.text };
+                    } else if (block?.type === 'tool_use' && typeof block.id === 'string' && block.id && typeof block.name === 'string' && block.name) {
+                      yield {
+                        type: 'tool_call',
+                        callId: block.id,
+                        name: block.name,
+                        ...(block.input === undefined ? {} : { input: block.input }),
+                      };
+                    }
+                  }
+                } else if (value?.type === 'user' && Array.isArray(value.message?.content)) {
+                  for (const block of value.message.content) {
+                    if (block?.type === 'tool_result' && typeof block.tool_use_id === 'string' && block.tool_use_id) {
+                      const rawOutput = Array.isArray(block.content)
+                        ? block.content.map((entry) => (typeof entry?.text === 'string' ? entry.text : '')).filter(Boolean).join('\n')
+                        : typeof block.content === 'string'
+                          ? block.content
+                          : '';
+                      yield {
+                        type: 'tool_result',
+                        callId: block.tool_use_id,
+                        status: block.is_error === true ? 'error' : 'ok',
+                        ...(rawOutput ? { output: rawOutput.slice(0, 8192) } : {}),
+                      };
                     }
                   }
                 } else if (value?.type === 'result') {
                   terminal = value;
+                  if (value.is_error && typeof value.result === 'string' && value.result.trim()) {
+                    yield {
+                      type: 'error',
+                      code: typeof value.subtype === 'string' ? value.subtype : 'claude_cli_error',
+                      disposition: 'terminal',
+                      message: value.result.trim().slice(0, 600),
+                    };
+                  }
                 }
               }
             } finally {

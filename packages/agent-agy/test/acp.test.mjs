@@ -60,6 +60,15 @@ function savedAcpFixture(calls, { sessionId, resumeId, returnedId = nativeSessio
             } else {
               assert.equal(message.id, permissionRequestId);
               assert.ok(turn, 'permission response must belong to an open prompt');
+              if (permission === 'allow-once') {
+                send({ method: 'session/update', params: {
+                  sessionId: nativeSessionId,
+                  update: {
+                    sessionUpdate: 'tool_call', toolCallId: 'read', title: 'read_file', status: 'completed',
+                    rawInput: { path: 'notes.txt' }, rawOutput: 'fixtures',
+                  },
+                } });
+              }
               send({ method: 'session/update', params: {
                 sessionId: nativeSessionId,
                 update: {
@@ -123,6 +132,10 @@ test('saved ACP opens two distinct Host sessions with one native conversation', 
     assert.deepEqual(
       await Array.fromAsync(actions.startTurn({ sessionId, invocationId: sessionId, prompt }, context)),
       [
+        ...(permission === 'allow-once' ? [
+          { type: 'tool_call', callId: 'read', name: 'read_file', input: { path: 'notes.txt' } },
+          { type: 'tool_result', callId: 'read', status: 'ok', output: 'fixtures' },
+        ] : []),
         { type: 'output', text: prompt + ' acknowledged' },
         { type: 'done', outcome: 'completed' },
       ],

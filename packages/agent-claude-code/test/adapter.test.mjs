@@ -163,3 +163,51 @@ test('actual Claude Code prints and resumes with its original ID, history and sy
   assert.match(JSON.stringify(handled[1].messages), /loopback-claude-reply-1/);
   assert.match(JSON.stringify(handled[1].messages), /CLAUDE_SECOND_FIXTURE/);
 });
+
+test('Claude Code streams tool_use, tool_result, and result errors cleanly', async () => {
+  const { actions } = plugin.create().start();
+  const session = { sessionId: 'tools-1', instructions: 'fixture role' };
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ agentFile: 'private-file' }),
+      async *run() {
+        for (const value of [
+          { type: 'system', subtype: 'init', session_id: nativeId },
+          {
+            type: 'assistant',
+            session_id: nativeId,
+            message: {
+              content: [
+                { type: 'tool_use', id: 'tu-1', name: 'Read', input: { file_path: 'README.md' } },
+              ],
+            },
+          },
+          {
+            type: 'user',
+            session_id: nativeId,
+            message: { content: [{ type: 'tool_result', tool_use_id: 'tu-1', content: 'hello world' }] },
+          },
+          {
+            type: 'assistant',
+            session_id: nativeId,
+            message: { content: [{ type: 'text', text: 'Done reading.' }] },
+          },
+          { type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 10, output_tokens: 5 } },
+        ])
+          yield { kind: 'record', value };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  assert.equal((await actions.openSession(session, context)).ok, true);
+  const events = await Array.fromAsync(actions.startTurn({ sessionId: session.sessionId, invocationId: 'inv-1', prompt: 'hi' }, context));
+  assert.deepEqual(
+    events.map((e) => e.type),
+    ['native_bound', 'tool_call', 'tool_result', 'output', 'done'],
+  );
+  assert.equal(events[1].name, 'Read');
+  assert.equal(events[2].status, 'ok');
+  assert.equal(events[3].text, 'Done reading.');
+  assert.equal(events[4].outcome, 'completed');
+});

@@ -1,6 +1,7 @@
 {
   "name": "@clowder-ai/agent-codex",
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0-alpha.4",
+  "private": true,
   "description": "Codex native CLI adapter for Clowder AI",
   "type": "module",
   "license": "MIT",

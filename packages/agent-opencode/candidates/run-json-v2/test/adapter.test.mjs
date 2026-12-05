@@ -50,7 +50,7 @@ test('runs once through the Host port and binds before emitting decoded output a
     { type: 'done', outcome: 'completed', messageUsage: { inputTokens: 8, lastTurnInputTokens: 8, outputTokens: 2, cacheReadTokens: 5 } },
   ]);
   assert.deepEqual(f.started, [{ hostSessionId: member.sessionId,
-    args: ['run', '--standalone', '-m', 'qa/fixture', '--format', 'json', '--', '--literal hello'] }]);
+    args: ['run', '--standalone', '-m', 'qa/fixture', '--format', 'json', '--auto', '--', '--literal hello'] }]);
   assert.equal(f.terminated, 0);
 });
 
@@ -62,7 +62,9 @@ test('resumes the requested native ID without opening a different session', asyn
   assert.deepEqual(await Array.fromAsync(f.actions.startTurn(turn, f.context)), [
     { type: 'output', text: 'continued' }, { type: 'done', outcome: 'completed' },
   ]);
-  assert.deepEqual(f.started[0].args.slice(0, 4), ['run', '--standalone', '--session', nativeId]);
+  assert.deepEqual(f.started[0].args, [
+    'run', '--standalone', '--session', nativeId, '-m', 'qa/fixture', '--format', 'json', '--auto', '--', '--literal hello',
+  ]);
   assert.equal(f.started.length, 1);
 });
 

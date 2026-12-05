@@ -34,6 +34,17 @@ test('Antigravity qualifies one conversation and resumes through the NDJSON port
         launches.push(input);
         for (const value of [
           initial,
+          {
+            event: 'step_update',
+            step_update: {
+              conversation_id: nativeSessionId,
+              step_index: 4,
+              step_type: 'tool',
+              state: 'DONE',
+              tool_name: 'read_file',
+              tool_info: { parameters: { path: 'notes.txt' }, output: 'fixtures' },
+            },
+          },
           result(nativeSessionId, 'fixture output'),
         ])
           yield { kind: 'record', value };
@@ -55,6 +66,8 @@ test('Antigravity qualifies one conversation and resumes through the NDJSON port
   );
   assert.deepEqual(first, [
     { type: 'native_bound', nativeSessionId },
+    { type: 'tool_call', callId: 'agy-step-4', name: 'read_file', input: { path: 'notes.txt' } },
+    { type: 'tool_result', callId: 'agy-step-4', status: 'ok', output: 'fixtures' },
     { type: 'output', text: 'fixture output' },
     { type: 'done', outcome: 'completed' },
   ]);

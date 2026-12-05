@@ -1,5 +1,8 @@
+import { projectAcpTools } from './acp-tool-events.mjs';
+
 export async function* streamAgyAcpTurn(acp, input, nativeId, signal) {
   let hasOutput = false;
+  const tools = new Map();
   try {
     const stream = await acp.prompt(
       { hostSessionId: input.sessionId, prompt: input.prompt },
@@ -18,9 +21,11 @@ export async function* streamAgyAcpTurn(acp, input, nativeId, signal) {
       }
       if (frame.update.sessionId !== nativeId)
         throw new Error('Unexpected Antigravity ACP update');
-      const { sessionUpdate, content } = frame.update.update;
+      if (signal.aborted) continue;
+      const update = frame.update.update;
+      const { sessionUpdate, content } = update;
+      yield* projectAcpTools(update, tools);
       if (
-        !signal.aborted &&
         sessionUpdate === 'agent_message_chunk' &&
         content?.type === 'text' &&
         content.text

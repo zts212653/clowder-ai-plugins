@@ -423,41 +423,6 @@ jobs:
           package-directory: packages/plugin-sdk
           npm-token: ${{ secrets.NPM_TOKEN }}
 
-      - name: Publish Antigravity adapter prerelease
-        if: ${{ !cancelled() && steps.build_agent_agy.outcome == 'success' }}
-        uses: ./.github/actions/publish-prerelease
-        with:
-          package-directory: packages/agent-agy
-          npm-token: ${{ secrets.NPM_TOKEN }}
-
-      - name: Publish Claude Code adapter prerelease
-        if: ${{ !cancelled() && steps.build_agent_claude_code.outcome == 'success' }}
-        uses: ./.github/actions/publish-prerelease
-        with:
-          package-directory: packages/agent-claude-code
-          npm-token: ${{ secrets.NPM_TOKEN }}
-
-      - name: Publish Codex adapter prerelease
-        if: ${{ !cancelled() && steps.build_agent_codex.outcome == 'success' }}
-        uses: ./.github/actions/publish-prerelease
-        with:
-          package-directory: packages/agent-codex
-          npm-token: ${{ secrets.NPM_TOKEN }}
-
-      - name: Publish DeepSeek Harness adapter prerelease
-        if: ${{ !cancelled() && steps.build_agent_dsh.outcome == 'success' }}
-        uses: ./.github/actions/publish-prerelease
-        with:
-          package-directory: packages/agent-dsh
-          npm-token: ${{ secrets.NPM_TOKEN }}
-
-      - name: Publish Kimi adapter prerelease
-        if: ${{ !cancelled() && steps.build_agent_kimi.outcome == 'success' }}
-        uses: ./.github/actions/publish-prerelease
-        with:
-          package-directory: packages/agent-kimi
-          npm-token: ${{ secrets.NPM_TOKEN }}
-
       - name: Publish feedback
         if: ${{ !cancelled() && steps.build_feedback.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease

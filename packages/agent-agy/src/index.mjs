@@ -211,8 +211,19 @@ function create() {
                     frame.code === 0 &&
                     turn.outcome === 'ok' &&
                     Boolean(session.nativeSessionId);
-                  if (success && !signal.aborted)
-                    yield { type: 'output', text: turn.finalText };
+                  if (!signal.aborted) {
+                    for (const call of turn.toolCalls) {
+                      const callId = 'agy-step-' + call.stepIndex;
+                      yield { type: 'tool_call', callId, name: call.toolName.slice(0, 512), input: call.parameters };
+                      const status = call.errorMessage || call.state === 'ERROR' ? 'error' : call.state === 'DONE' ? 'ok' : 'unknown';
+                      const output = call.output || call.errorMessage;
+                      yield {
+                        type: 'tool_result', callId, status,
+                        ...(output ? { output: output.slice(0, 8192) } : {}),
+                      };
+                    }
+                    if (success) yield { type: 'output', text: turn.finalText };
+                  }
                   const usage = turn.turnUsage;
                   const messageUsage = usage && {
                     inputTokens: usage.inputTokens,

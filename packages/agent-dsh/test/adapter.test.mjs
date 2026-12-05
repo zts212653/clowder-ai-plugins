@@ -44,6 +44,8 @@ test('DSH prepares startup identity and sends only the admitted user prompt', as
     methods: {
       'session/prompt': ({ params, update, reply }) => {
         assert.deepEqual(params, { sessionId: 'native', prompt: [{ type: 'text', text: 'new message' }] });
+        update({ sessionUpdate: 'tool_call', toolCallId: 'read', title: 'read_file', rawInput: { path: 'notes.txt' } });
+        update({ sessionUpdate: 'tool_call_update', toolCallId: 'read', status: 'completed', rawOutput: 'fixtures' });
         update(textUpdate('reply'));
         update({ sessionUpdate: 'usage_update', used: 12, size: 50 });
         reply({ stopReason: 'end_turn' });
@@ -55,6 +57,8 @@ test('DSH prepares startup identity and sends only the admitted user prompt', as
     ok: true, binding: { state: 'bound', nativeSessionId: 'native' },
   });
   assert.deepEqual(await Array.fromAsync(actions.startTurn(input, context)), [
+    { type: 'tool_call', callId: 'read', name: 'read_file', input: { path: 'notes.txt' } },
+    { type: 'tool_result', callId: 'read', status: 'ok', output: 'fixtures' },
     { type: 'output', text: 'reply' },
     { type: 'done', outcome: 'completed', messageUsage: {
       contextUsedTokens: 12, lastTurnInputTokens: 12, contextWindowSize: 50,

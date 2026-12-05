@@ -51,7 +51,11 @@ function create() {
                 return { ok: true, binding: { state: 'bound', nativeSessionId: opened.nativeSessionId } };
               }
               if (opened.code !== 'resume_unavailable' || !runtime.prepare)
-                return { ok: false, code: 'failed', reason: 'Kimi workspace mode requires a new or previously approved workspace session' };
+                return {
+                  ok: false,
+                  code: opened.code === 'resume_unavailable' ? 'resume_unavailable' : 'failed',
+                  reason: opened.reason || 'Kimi ACP session is unavailable',
+                };
             }
             if (!runtime?.prepare) return { ok: false, code: 'failed', reason: portMissing.reason };
             // Match the fingerprint format used by existing Kimi members.

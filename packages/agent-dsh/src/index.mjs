@@ -1,3 +1,4 @@
+import { projectAcpTools } from './acp-tool-events.mjs';
 import { createDshStdioAcp, dshOpenFailure } from './stdio-acp.mjs';
 import { configureNativePreferences } from './native-preferences.mjs';
 
@@ -126,6 +127,7 @@ function create() {
             });
             let hasOutput = false;
             let messageUsage;
+            const tools = new Map();
             try {
               if (acp.needsReopen) {
                 await acp.release();
@@ -172,8 +174,10 @@ function create() {
                 }
                 if (frame.update.sessionId !== nativeId)
                   throw new Error('Unexpected DeepSeek Harness native session');
-                const { sessionUpdate, content, used, size } =
-                  frame.update.update;
+                if (signal.aborted) continue;
+                const update = frame.update.update;
+                const { sessionUpdate, content, used, size } = update;
+                yield* projectAcpTools(update, tools);
                 if (sessionUpdate === 'usage_update') {
                   messageUsage = {
                     ...(Number.isSafeInteger(used) && used >= 0
@@ -185,7 +189,6 @@ function create() {
                   };
                 }
                 if (
-                  !signal.aborted &&
                   sessionUpdate === 'agent_message_chunk' &&
                   content?.type === 'text' &&
                   content.text
