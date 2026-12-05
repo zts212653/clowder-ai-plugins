@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import plugin from '../src/index.mjs';
+import plugin from '../src/adapter.mjs';
 
 const nativeSessionId = 'gemini-fixture-907';
 const model = 'gemini-fixture';

@@ -1,0 +1,43 @@
+{
+  "protocolVersion": 2,
+  "adapters": [
+    {
+      "id": "codex",
+      "clientId": "openai",
+      "carriers": [
+        "cli"
+      ],
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release"
+      ]
+    },
+    {
+      "id": "codex-app-server",
+      "clientId": "openai",
+      "carriers": [
+        "app_server"
+      ],
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release",
+        "input"
+      ],
+      "legacyRefs": [
+        "plugin:local.agent-codex-app-server-candidate/codex-app-server"
+      ],
+      "capabilities": {
+        "interaction": true,
+        "watcher": true
+      }
+    }
+  ]
+}

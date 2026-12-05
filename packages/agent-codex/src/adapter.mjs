@@ -1,0 +1,160 @@
+const unavailable = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
+
+function projectUsage(raw) {
+  const tokenCounts = [
+    ['inputTokens', raw?.input_tokens],
+    ['outputTokens', raw?.output_tokens],
+    ['cacheReadTokens', raw?.cached_input_tokens],
+  ].filter(([, value]) => Number.isSafeInteger(value) && value >= 0);
+  return Object.fromEntries(tokenCounts);
+}
+
+function create() {
+  return {
+    start() {
+      const sessions = new Map();
+      const turns = new Map();
+      return {
+        actions: {
+          describe: () => ({ title: 'Codex' }),
+          async detect(_input, context) {
+            const state = await context?.nativeRuntime?.inspect?.(context.signal) ?? unavailable;
+            return state;
+          },
+          async openSession(input, context) {
+            const runtime = context?.nativeRuntime;
+            if (!runtime?.prepare) return { ok: false, code: 'failed', reason: unavailable.reason };
+            if (!input.instructions.trim()) return { ok: false, code: 'failed', reason: 'Codex identity is empty' };
+            const nativeSessionId = input.resume?.nativeSessionId;
+            const prepared = await runtime.prepare({
+              hostSessionId: input.sessionId,
+              resumeNativeSessionId: nativeSessionId,
+              instructions: input.instructions,
+            }, context.signal);
+            const scopedMcpServer = prepared.scopedMcpServer;
+            const allowTools = Boolean(prepared.allowTools) && !scopedMcpServer;
+            if (nativeSessionId && (scopedMcpServer || (!allowTools && prepared.nativeSessionId !== nativeSessionId)))
+              return { ok: false, code: 'resume_unavailable', reason: 'Codex session identity unavailable' };
+            sessions.set(input.sessionId, {
+              nativeSessionId,
+              model: input.model,
+              instructions: input.instructions,
+              scopedMcpServer,
+              allowTools,
+            });
+            const binding = nativeSessionId ? { state: 'bound', nativeSessionId } : { state: 'pending_first_input' };
+            return { ok: true, binding };
+          },
+          async *startTurn(input, context) {
+            const runtime = context?.nativeRuntime;
+            const session = sessions.get(input.sessionId);
+            if (!runtime?.run || !session || turns.has(input.sessionId) || (session.scopedMcpServer && session.nativeSessionId))
+              throw new Error('Codex session unavailable');
+            const controller = new AbortController();
+            const signal = AbortSignal.any([context.signal, controller.signal]);
+            turns.set(input.sessionId, { invocationId: input.invocationId, controller });
+            let completed = false;
+            let failed = false;
+            let usage;
+            const streamed = new Set();
+            const scopedCalls = new Map();
+            try {
+              const args = session.nativeSessionId ? ['exec', 'resume', session.nativeSessionId] : ['exec'];
+              args.push('--json', '-c', `developer_instructions=${JSON.stringify(session.instructions)}`);
+              if (session.model) args.push('--model', session.model);
+              args.push('--', '-');
+              const stream = await runtime.run({ hostSessionId: input.sessionId, args, stdin: input.prompt }, signal);
+              for await (const frame of stream) {
+                if (frame.kind === 'exit') {
+                  const outcome = signal.aborted ? 'cancelled' : frame.code === 0 && completed && !failed ? 'completed' : 'failed';
+                  yield { type: 'done', outcome, ...(usage ? { messageUsage: usage } : {}) };
+                  return;
+                }
+                if (signal.aborted) continue;
+                const value = frame.value;
+                if (value?.type === 'thread.started' && typeof value.thread_id === 'string' && value.thread_id) {
+                  if (session.nativeSessionId && session.nativeSessionId !== value.thread_id)
+                    throw new Error('Unexpected Codex native session');
+                  if (!session.nativeSessionId) {
+                    session.nativeSessionId = value.thread_id;
+                    if (!session.scopedMcpServer) yield { type: 'native_bound', nativeSessionId: value.thread_id };
+                  }
+                } else if (
+                  value?.item?.type === 'mcp_tool_call' &&
+                  (session.scopedMcpServer ? value.item.server === session.scopedMcpServer : session.allowTools)
+                ) {
+                  const { id, server, tool, arguments: args, result, status, error } = value.item;
+                  if (typeof id !== 'string' || !id || id.length > 512 || typeof tool !== 'string' || !tool) continue;
+                  const name = 'mcp:' + (server || 'mcp') + '/' + tool;
+                  if (name.length > 512) continue;
+                  if (value.type === 'item.started' && !scopedCalls.has(id)) {
+                    scopedCalls.set(id, name);
+                    yield { type: 'tool_call', callId: id, name, ...(args === undefined ? {} : { input: args }) };
+                  } else if (
+                    value.type === 'item.completed' &&
+                    (scopedCalls.get(id) === name || (session.allowTools && !scopedCalls.has(id)))
+                  ) {
+                    scopedCalls.set(id, null);
+                    const parts = Array.isArray(result?.content)
+                      ? result.content.flatMap((entry) => entry?.type === 'text' && typeof entry.text === 'string' ? [entry.text] : [])
+                      : [];
+                    const failure = typeof result?.Err === 'string' ? result.Err : error?.message;
+                    const output = (parts.join('\n') || (typeof failure === 'string' ? failure : '')).slice(0, 8192);
+                    const resultStatus = status === 'failed' || status === 'error' || result?.isError === true
+                      ? 'error'
+                      : status === 'completed' ? 'ok' : 'unknown';
+                    yield { type: 'tool_result', callId: id, status: resultStatus, ...(output ? { output } : {}) };
+                  }
+                } else if (session.allowTools && value?.item?.type === 'command_execution') {
+                  const { id, command, aggregated_output, exit_code, status } = value.item;
+                  if (typeof id !== 'string' || !id || id.length > 512) continue;
+                  if (value.type === 'item.started' && !scopedCalls.has(id)) {
+                    scopedCalls.set(id, 'bash');
+                    yield { type: 'tool_call', callId: id, name: 'bash', ...(typeof command === 'string' ? { input: { command } } : {}) };
+                  } else if (value.type === 'item.completed') {
+                    scopedCalls.set(id, null);
+                    const failedCmd = status === 'failed' || (typeof exit_code === 'number' && exit_code !== 0);
+                    const output = typeof aggregated_output === 'string' ? aggregated_output.slice(0, 8192) : '';
+                    yield { type: 'tool_result', callId: id, status: failedCmd ? 'error' : 'ok', ...(output ? { output } : {}) };
+                  }
+                } else if (value?.type === 'item.agent_message.delta' && typeof value.item_id === 'string' && typeof value.delta === 'string') {
+                  streamed.add(value.item_id);
+                  yield { type: 'output', text: value.delta };
+                } else if (value?.type === 'item.completed' && value.item?.type === 'agent_message' && typeof value.item.text === 'string') {
+                  if (!streamed.has(value.item.id)) yield { type: 'output', text: value.item.text };
+                } else if (value?.type === 'turn.completed') {
+                  usage = projectUsage(value.usage);
+                  completed = true;
+                } else if (value?.type === 'turn.failed') {
+                  failed = true;
+                  const msg = typeof value.error?.message === 'string' ? value.error.message.trim() : '';
+                  if (msg) yield { type: 'error', code: 'turn_failed', disposition: 'terminal', message: msg.slice(0, 600) };
+                }
+              }
+            } finally {
+              turns.delete(input.sessionId);
+            }
+          },
+          cancel(input) {
+            const turn = turns.get(input.sessionId);
+            if (!turn || turn.invocationId !== input.invocationId) return { ok: false, code: 'turn_ended' };
+            turn.controller.abort();
+            return { ok: true };
+          },
+          release(input) {
+            turns.get(input.sessionId)?.controller.abort();
+            sessions.delete(input.sessionId);
+            return { ok: true };
+          },
+        },
+        stop() {
+          for (const turn of turns.values()) turn.controller.abort();
+          turns.clear();
+          sessions.clear();
+        },
+      };
+    },
+  };
+}
+
+export default { create };

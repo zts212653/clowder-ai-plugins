@@ -1,8 +1,8 @@
 {
   "name": "@clowder-ai/agent-claude-code",
-  "version": "0.1.0-alpha.3",
+  "version": "0.2.0-alpha.1",
   "private": true,
-  "description": "Claude Code print-mode adapter for Clowder AI",
+  "description": "Adapt native Claude Code CLI and SDK sessions.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -11,13 +11,26 @@
     "directory": "packages/agent-claude-code"
   },
   "exports": {
-    ".": "./src/index.mjs",
+    ".": "./dist/entrypoint.mjs",
     "./manifest": "./plugin.yaml"
   },
-  "files": ["src", "assets", "plugin.yaml", "agent-adapter.json", "README.md", "README.en.md", "npm-shrinkwrap.json"],
+  "files": [
+    "assets",
+    "plugin.yaml",
+    "agent-adapter-v2.json",
+    "README.md",
+    "README.en.md",
+    "npm-shrinkwrap.json",
+    "dist/entrypoint.mjs",
+    "dist/SDK-LICENSE.md"
+  ],
   "scripts": {
-    "build": "node --check src/index.mjs",
-    "test": "node --test test/*.test.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/build.mjs && node --test test/*.test.mjs test/sdk/*.test.mjs",
     "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.285",
+    "esbuild": "0.27.2"
   }
 }

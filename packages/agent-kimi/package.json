@@ -1,8 +1,8 @@
 {
   "name": "@clowder-ai/agent-kimi",
-  "version": "0.1.0-alpha.5",
+  "version": "0.2.0-alpha.1",
   "private": true,
-  "description": "Kimi Code adapter for Clowder AI",
+  "description": "Adapt native Kimi Code CLI and ACP sessions.",
   "type": "module",
   "license": "MIT",
   "exports": {
@@ -13,7 +13,7 @@
     "src",
     "assets",
     "plugin.yaml",
-    "agent-adapter.json",
+    "agent-adapter-v2.json",
     "README.md",
     "README.en.md",
     "npm-shrinkwrap.json"

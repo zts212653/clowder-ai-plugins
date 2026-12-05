@@ -1,14 +1,14 @@
 pluginId: official.agent-dsh
-version: 0.1.0-alpha.9
-contractVersion: 0.4.0-candidate.0
+version: 0.2.0-alpha.1
+contractVersion: 0.4.0-candidate.2
 name: DeepSeek Harness
 icon:
   type: png
   src: assets/icon.png
 description:
-  default: DeepSeek Harness Desktop 的原生 ACP 接入。
+  default: 接入 DeepSeek Harness Desktop 和独立 ACP 原生会话。
   translations:
-    en: Adapt DeepSeek Harness Desktop ACP sessions.
+    en: Adapt DeepSeek Harness Desktop and standalone ACP sessions.
 features:
   - id: dsh
     name: DeepSeek Harness

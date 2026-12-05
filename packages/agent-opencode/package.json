@@ -1,8 +1,8 @@
 {
   "name": "@clowder-ai/agent-opencode",
-  "version": "0.1.0-alpha.3",
+  "version": "0.2.0-alpha.1",
   "private": true,
-  "description": "OpenCode ACP adapter for Clowder AI",
+  "description": "Adapt native OpenCode CLI and ACP sessions.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -14,10 +14,17 @@
     ".": "./src/index.mjs",
     "./manifest": "./plugin.yaml"
   },
-  "files": ["src", "plugin.yaml", "agent-adapter.json", "README.md", "README.en.md", "npm-shrinkwrap.json"],
+  "files": [
+    "src",
+    "plugin.yaml",
+    "agent-adapter-v2.json",
+    "README.md",
+    "README.en.md",
+    "npm-shrinkwrap.json"
+  ],
   "scripts": {
     "build": "node --check src/index.mjs",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test test/*.test.mjs test/run-json/*.test.mjs",
     "typecheck": "node --check src/index.mjs",
     "lint": "node --check src/index.mjs",
     "prepack": "npm run build"

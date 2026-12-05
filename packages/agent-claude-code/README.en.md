@@ -1,9 +1,7 @@
 # Claude Code Agent adapter
 
-[Chinese](README.md)
+[简体中文](README.md)
 
-This alpha runs Claude Code print-mode sessions through the Host Agent Adapter v1 contract. The Host grants version detection, a private identity file and a scoped native process. Prompts travel through stdin. The adapter projects native session IDs, assistant text, terminal outcomes and reported usage.
+This bundled adapter supports Claude Code print-mode CLI and SDK sessions. The CLI uses Host-controlled stdin and stream JSON. The SDK provides model discovery, turn input and native read receipts, with process and tool authority granted by the Host.
 
-This carrier runs with tools and MCP disabled. The SDK, interactive carriers, login, model discovery and quota have separate product acceptance requirements.
-
-This version is a candidate for the paired Host. Once the official catalog lists it, install and enable it in Settings → Plugins, then select the client in member settings. To resume after disabling it, enable the same plugin entry.
+Manage the bundled plugin in Settings → Plugins on the paired Host. Choose the client and carrier in member settings.

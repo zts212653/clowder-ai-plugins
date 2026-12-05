@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtempDisposable } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import plugin from '../src/index.mjs';
+import plugin from '../src/adapter.mjs';
 import { dshStdioFixture, textUpdate } from './dsh-stdio-fixture.mjs';
 
 const defaultModel = JSON.stringify(['fixture', 'native-default']);

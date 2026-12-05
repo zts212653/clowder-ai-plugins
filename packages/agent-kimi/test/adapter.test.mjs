@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import worker from '../src/index.mjs';
+import worker from '../src/adapter.mjs';
 
 const contextFor = (nativeRuntime) => ({ nativeRuntime, signal: new AbortController().signal });
 const fixture = () => worker.create().start();
@@ -11,8 +11,8 @@ const identityFingerprint = createHash('sha256').update('identity').digest('hex'
 
 test('reports missing Host grant and refuses unverified native resume', async () => {
   const { actions } = fixture();
-  const [candidate] = (await actions.detect({})).candidates;
-  assert.equal(candidate.state.status, 'unavailable');
+  const detection = await actions.detect({});
+  assert.equal(detection.status, 'unavailable');
   const input = { sessionId: 'host-1', instructions: 'identity', resume: { nativeSessionId: 'previous' } };
   const missing = await actions.openSession(input);
   assert.deepEqual(missing, { ok: false, code: 'failed', reason: 'native_runtime_port_unavailable' });
@@ -61,7 +61,7 @@ test('launches a new session with its agent file then resumes the bound native I
       yield exit(0);
     },
   });
-  assert.equal((await actions.detect({}, ctx)).candidates[0].state.version, '0.38.0');
+  assert.equal((await actions.detect({}, ctx)).version, '0.38.0');
   const opened = await actions.openSession({ sessionId: 'host-1', instructions: 'identity' }, ctx);
   assert.deepEqual(opened.binding, { state: 'pending_first_input' });
   const input = { sessionId: 'host-1', invocationId: 'turn-1', prompt: 'hello' };

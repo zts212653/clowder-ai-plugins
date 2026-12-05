@@ -1,0 +1,38 @@
+{
+  "protocolVersion": 2,
+  "adapters": [
+    {
+      "id": "opencode",
+      "clientId": "opencode",
+      "carriers": [
+        "acp"
+      ],
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release"
+      ]
+    },
+    {
+      "id": "opencode-run-json",
+      "clientId": "opencode",
+      "carriers": [
+        "cli"
+      ],
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release"
+      ],
+      "legacyRefs": [
+        "plugin:local.agent-opencode-run-json-candidate/opencode-run-json"
+      ]
+    }
+  ]
+}

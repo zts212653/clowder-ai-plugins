@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 
-import plugin from '../src/index.mjs';
+import plugin from '../src/adapter.mjs';
 
 const executable = process.env.CLOWDER_CLAUDE_CANDIDATE_EXECUTABLE;
 const nativeId = 'd430167d-c10d-4364-9fce-1466017536e7';

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import plugin from '../src/index.mjs';
+import plugin from '../src/adapter.mjs';
 import { dshStdioFixture, textUpdate } from './dsh-stdio-fixture.mjs';
 
 const open = { sessionId: 'host', instructions: 'identity' };
@@ -52,7 +52,7 @@ test('DSH prepares startup identity and sends only the admitted user prompt', as
       },
     },
   });
-  assert.equal(actions.describe().capabilities.quota.status, 'unsupported');
+  assert.equal(actions.quota, undefined);
   assert.deepEqual(await actions.openSession({ ...open, resume: { nativeSessionId: 'native' } }, context), {
     ok: true, binding: { state: 'bound', nativeSessionId: 'native' },
   });
@@ -215,21 +215,20 @@ test('model catalog keeps the ACP provider/model key distinct from the visible n
   const values = ['alpha', 'beta'].map((id) => ({
     id, models: [{ id: 'flash', label: 'Flash' }],
   }));
-  const response = actions.modelCatalog({ provider: 'alpha', model: 'flash', providers: values });
+  const response = actions.catalog({ provider: 'alpha', model: 'flash', providers: values });
   assert.deepEqual(response.models, [
     { value: '["alpha","flash"]', label: 'Flash · alpha' },
     { value: '["beta","flash"]', label: 'Flash · beta' },
   ]);
   assert.equal(response.defaultModel, response.models[0].value);
   assert.equal(response.defaultModelLabel, response.models[0].label);
-  assert.equal(actions.describe().capabilities.modelCatalog.status, 'supported');
-  assert.equal(actions.modelCatalog({ providers: [] }).status, 'unavailable');
+  assert.equal(actions.catalog({ providers: [] }).status, 'unavailable');
 });
 
 test('the installed adapter labels array and serialized saved routes without promoting a removed choice', () => {
   const { actions } = plugin.create().start();
   for (const savedModel of [['owner', 'old'], ' ["owner", "old"] ']) {
-    const catalog = actions.modelCatalog({ providers: [], savedModel });
+    const catalog = actions.catalog({ providers: [], savedModel });
     assert.deepEqual(catalog.models, []);
     assert.equal(catalog.selectedModel, typeof savedModel === 'string' ? savedModel : JSON.stringify(savedModel));
     assert.equal(catalog.selectedModelLabel, 'old · owner');
@@ -240,14 +239,14 @@ test('the installed adapter labels array and serialized saved routes without pro
 test('opaque JSON in model names never becomes human-readable catalog text', () => {
   const { actions } = plugin.create().start();
   const savedModel = ' {"provider":"retired","model":"old"} ';
-  const result = actions.modelCatalog({
+  const result = actions.catalog({
     savedModel,
     providers: [{id:'owner',models:[{id:'flash',label:'{"legacy":"value"}'}]}],
   });
   assert.equal(result.models[0].label, 'flash · owner');
   assert.equal(result.models[0].value, '["owner","flash"]');
   assert.equal(result.selectedModelLabel, undefined);
-  assert.equal(actions.modelCatalog({providers:[], savedModel:{provider:'legacy'}}).selectedModelLabel, undefined);
+  assert.equal(actions.catalog({providers:[], savedModel:{provider:'legacy'}}).selectedModelLabel, undefined);
 });
 
 test('DSH worker keeps the exact CLI identity under the Host-owned ACP transport', async (t) => {

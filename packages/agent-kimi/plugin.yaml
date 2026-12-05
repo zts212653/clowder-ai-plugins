@@ -1,14 +1,14 @@
 pluginId: official.agent-kimi
-version: 0.1.0-alpha.5
-contractVersion: 0.4.0-candidate.0
+version: 0.2.0-alpha.1
+contractVersion: 0.4.0-candidate.2
 name: Kimi Code
 icon:
   type: png
   src: assets/icon.png
 description:
-  default: 提供 Kimi Code 检测、会话和额度适配。
+  default: 接入 Kimi Code CLI 和 ACP 原生会话。
   translations:
-    en: Adapt Kimi Code discovery, sessions, and quota.
+    en: Adapt native Kimi Code CLI and ACP sessions.
 features:
   - id: kimi
     name: Kimi Code

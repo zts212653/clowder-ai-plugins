@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import plugin from '../src/index.mjs';
+import plugin from '../src/adapter.mjs';
 
 const fixtureDir = process.env.CLOWDER_AGY_NATIVE_FIXTURES;
 const nativeSessionId = 'fixture-native-1';

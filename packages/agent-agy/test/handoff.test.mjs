@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import plugin from '../src/index.mjs';
+import plugin from '../src/adapter.mjs';
 
 const agentName = 'cat-cafe-host-qa-readonly';
 const agentFile = join('profile', agentName, 'agent.md');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import plugin from '../src/index.mjs';
+import plugin from '../src/adapter.mjs';
 
 test('Codex exec binds its native identifier, streams once, forwards usage, and resumes over stdin', async () => {
   const { actions } = plugin.create().start();
@@ -22,7 +22,7 @@ test('Codex exec binds its native identifier, streams once, forwards usage, and 
       },
     },
   };
-  assert.equal((await actions.detect({}, context)).candidates[0].state.version, '0.169.1');
+  assert.equal((await actions.detect({}, context)).version, '0.169.1');
   const sessionId = 'host-session';
   const open = await actions.openSession({ sessionId, instructions: 'identity' }, context);
   assert.deepEqual(open, { ok: true, binding: { state: 'pending_first_input' } });

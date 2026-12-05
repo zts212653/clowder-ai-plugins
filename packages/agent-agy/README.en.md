@@ -1,11 +1,7 @@
 # Antigravity Agent adapter
 
-[Chinese](README.md)
+[简体中文](README.md)
 
-The adapter handles Antigravity CLI stream-json framing, native session identity and turn outcomes. The Host provides a private identity file under the selected account's profile and authorizes the executable, profile and working directory.
+This bundled adapter supports Antigravity CLI stream JSON and ACP sessions. The Host grants the selected member configuration, account, executable and workspace.
 
-AGY members with a saved Google ACP configuration can reuse that personal subscription profile. The paired Host supplies the member identity and selected model. Text conversations can resume by native session ID. Managed native CLI accounts continue to use stream JSON.
-
-Current tests cover protocol replay and version detection. Live account routing, approvals, warm turns, login and quota still require product acceptance.
-
-This version is a candidate for the paired Host. Once the official catalog lists it, install and enable it in Settings → Plugins, then select the client in member settings. To resume after disabling it, enable the same plugin entry.
+Manage the bundled plugin in Settings → Plugins on the paired Host. Choose the client and carrier in member settings.

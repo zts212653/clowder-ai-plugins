@@ -1,14 +1,17 @@
 pluginId: official.agent-opencode
-version: 0.1.0-alpha.3
-contractVersion: 0.4.0-candidate.0
+version: 0.2.0-alpha.1
+contractVersion: 0.4.0-candidate.2
 name: OpenCode
 description:
-  default: 提供 OpenCode ACP 检测和原生会话适配。
+  default: 接入 OpenCode CLI 和 ACP 原生会话。
   translations:
-    en: Adapt OpenCode ACP discovery and native sessions.
+    en: Adapt native OpenCode CLI and ACP sessions.
 features:
   - id: opencode
     name: OpenCode
+    resources: []
+  - id: opencode-run-json
+    name: OpenCode Run JSON
     resources: []
 runtime:
   transport: builtin

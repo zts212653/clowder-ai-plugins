@@ -1,0 +1,22 @@
+{
+  "protocolVersion": 2,
+  "adapters": [
+    {
+      "id": "kimi",
+      "clientId": "kimi",
+      "carriers": [
+        "cli",
+        "acp"
+      ],
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release",
+        "quota"
+      ]
+    }
+  ]
+}

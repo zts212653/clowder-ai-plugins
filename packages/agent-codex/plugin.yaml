@@ -1,17 +1,20 @@
 pluginId: official.agent-codex
-version: 0.1.0-alpha.4
-contractVersion: 0.4.0-candidate.0
+version: 0.2.0-alpha.1
+contractVersion: 0.4.0-candidate.2
 name: Codex
 icon:
   type: png
   src: assets/icon.png
 description:
-  default: Codex exec 的原生会话接入。
+  default: 接入 Codex CLI 和 App Server 原生会话。
   translations:
-    en: Adapt native Codex exec sessions.
+    en: Adapt native Codex CLI and App Server sessions.
 features:
   - id: codex
     name: Codex
+    resources: []
+  - id: codex-app-server
+    name: Codex App Server
     resources: []
 runtime:
   transport: builtin

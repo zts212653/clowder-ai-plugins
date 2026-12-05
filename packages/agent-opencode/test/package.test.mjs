@@ -2,21 +2,24 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import plugin from '../src/index.mjs';
+import plugin from '../src/adapter.mjs';
 
 const artifact = process.env.OPENCODE_PACKAGE_DIR;
 const read = (file) =>
   readFile(artifact ? join(resolve(artifact), file) : new URL(`../${file}`, import.meta.url), 'utf8');
 
-test('OpenCode package declares a V1 agent-adapter plugin', async () => {
+test('OpenCode package declares ACP and CLI in one agent-adapter package', async () => {
   const pkg = JSON.parse(await read('package.json'));
-  const adapter = JSON.parse(await read('agent-adapter.json'));
+  const adapter = JSON.parse(await read('agent-adapter-v2.json'));
   const manifest = await read('plugin.yaml');
   assert.equal(pkg.name, '@clowder-ai/agent-opencode');
   assert.match(manifest, /pluginId:\s*official\.agent-opencode/);
-  assert.equal(adapter.id, 'opencode');
-  assert.equal(adapter.protocolVersion, 1);
-  assert.deepEqual(adapter.operations, ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release']);
+  assert.equal(adapter.protocolVersion, 2);
+  assert.deepEqual(adapter.adapters.map(({ id, carriers }) => [id, carriers]), [
+    ['opencode', ['acp']],
+    ['opencode-run-json', ['cli']],
+  ]);
+  assert.deepEqual(adapter.adapters[0].operations, ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release']);
 });
 
 test('OpenCode ACP adapter handles openSession, tool events, text output, cancel, and release', async () => {
@@ -55,7 +58,7 @@ test('OpenCode ACP adapter handles openSession, tool events, text output, cancel
       },
     },
   };
-  assert.equal((await actions.detect({}, context)).candidates[0].state.version, '2.4.4');
+  assert.equal((await actions.detect({}, context)).version, '2.4.4');
   const open = await actions.openSession({ sessionId: 's1', instructions: 'sys' }, context);
   assert.deepEqual(open, { ok: true, binding: { state: 'bound', nativeSessionId: 'oc-session-1' } });
   const events = await Array.fromAsync(actions.startTurn({ sessionId: 's1', invocationId: 'inv-1', prompt: 'hi' }, context));

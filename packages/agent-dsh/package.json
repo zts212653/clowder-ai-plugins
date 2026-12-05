@@ -1,8 +1,8 @@
 {
   "name": "@clowder-ai/agent-dsh",
-  "version": "0.1.0-alpha.9",
+  "version": "0.2.0-alpha.1",
   "private": true,
-  "description": "DeepSeek Harness Desktop ACP adapter for Clowder AI",
+  "description": "Adapt DeepSeek Harness Desktop and standalone ACP sessions.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -14,7 +14,15 @@
     ".": "./src/index.mjs",
     "./manifest": "./plugin.yaml"
   },
-  "files": ["src", "assets", "plugin.yaml", "agent-adapter.json", "README.md", "README.en.md", "npm-shrinkwrap.json"],
+  "files": [
+    "src",
+    "assets",
+    "plugin.yaml",
+    "agent-adapter-v2.json",
+    "README.md",
+    "README.en.md",
+    "npm-shrinkwrap.json"
+  ],
   "scripts": {
     "build": "node --check src/index.mjs",
     "test": "node --test test/*.test.mjs",

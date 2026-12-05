@@ -1,9 +1,7 @@
-# OpenCode ACP adapter
+# OpenCode adapter
 
-[Chinese](README.md)
+[简体中文](README.md)
 
-Install and sign in to OpenCode on the computer running Clowder AI. Upload and enable the paired archive in Plugin Manager, then choose OpenCode and ACP in member settings. Send a message to the member to start a conversation.
+This bundled adapter supports `opencode acp` and CLI Run JSON. The Host authorizes the member account, directory, model and MCP tools. Native resume uses the authorized native session ID, and running turns can be cancelled from chat.
 
-The adapter uses `opencode acp`. The paired Host authorizes the account, workspace, model, and MCP tools from the saved member settings. The adapter resumes the original native session when that session is readable under the saved account and workspace. You can stop an active turn from the conversation.
-
-The plugin contribution is `official.agent-opencode/opencode`.
+Manage the bundled plugin in Settings → Plugins on the paired Host. Choose the client and carrier in member settings.
