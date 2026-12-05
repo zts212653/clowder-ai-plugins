@@ -229,7 +229,7 @@ struct WaitingRowCard: View {
         HStack(spacing: 10) {
             if let cat = item.cat { AvatarView(cat: cat, size: 30) }
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.line)
+                Text(MarkdownBlock.plainLine(item.line))
                     .font(.system(size: 14.5, weight: .semibold))
                     .foregroundStyle(Palette.ink)
                     .lineLimit(2)

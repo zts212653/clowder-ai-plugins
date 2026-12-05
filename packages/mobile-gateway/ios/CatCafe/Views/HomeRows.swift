@@ -57,7 +57,7 @@ struct StarRow: View {
     }
 
     private var line: Text {
-        let rest = star.note?.text ?? (star.waiting != nil ? waitingLine : nil)
+        let rest = star.note?.text ?? (star.waiting != nil ? waitingLine.map(MarkdownBlock.plainLine) : nil)
         if star.waiting != nil {
             return Text("● ").foregroundColor(Palette.waitingDot)
                 + Text("待你处理").foregroundColor(Palette.ink).fontWeight(.medium)
@@ -126,7 +126,7 @@ struct WaitingCard: View {
             if let cat = item.cat { AvatarView(cat: cat, size: 18, ring: false) }
             (item.cat.map { Text($0.name) } ?? Text("猫")).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.ink).lineLimit(1)
                 .fixedSize()
-            Text(item.line).font(.system(size: 13)).foregroundStyle(Palette.muted).lineLimit(1)
+            Text(MarkdownBlock.plainLine(item.line)).font(.system(size: 13)).foregroundStyle(Palette.muted).lineLimit(1)
             Spacer(minLength: 4)
             Text(TimeText.ago(item.at, nowMs: nowMs)).font(.system(size: 12)).foregroundStyle(Palette.faint).lineLimit(1).fixedSize()
         }

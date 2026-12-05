@@ -176,7 +176,7 @@ struct PeekOverlay: View {
         let chip = peek.mention != nil
         return VStack(alignment: .leading, spacing: 6) {
             (chip ? Text("@你 ").font(.system(size: 11, weight: .semibold)).foregroundColor(openColor) : Text("最新 · ").font(.system(size: 12)).foregroundColor(secondary))
-                + Text(text).font(.system(size: 13.5)).foregroundColor(ink)
+                + Text(chip ? MessageText.inline(text) : AttributedString(text)).font(.system(size: 13.5)).foregroundColor(ink)
             if peek.moreWaiting > 0 {
                 Text("这里还有 \(peek.moreWaiting) 件在等你").font(.system(size: 12)).foregroundStyle(secondary)
             }
