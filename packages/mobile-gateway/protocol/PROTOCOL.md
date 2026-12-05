@@ -13,22 +13,34 @@ under `docs/evidence/2026-11-29-f124-phone-north-star/`, and the front-desk reco
 
 ## What the app shows
 
-The home screen lists the household's **lead conversations**: the conversation that leads
-each big matter, each with the cat following it. A conversation is a lead conversation when it
-carries the **home label**: the owner's thread label named 「首页」 (`HOME_LABEL_NAME`,
-`packages/mobile-gateway/src/model/home-label.ts`). It is an ordinary Cat Café thread label, so
-the same mark is visible and switchable in three places: the web's thread menu, the cats (a cat
-the owner hands a matter to sets it with `cat_cafe_set_thread_metadata`), and this app (long-press
-a conversation: 「从首页拿掉」 on home, 「放进首页」 or 「从首页拿掉」 in the full list). Titles are only
-names; the gateway never reads tags in titles, so a conversation the owner took off home stays
-off whatever its title says.
+Home lists the owner's **stars**: the conversations he goes back to, in the order the host ranks
+them, each under a short name and one line on where it stands. The host computes this once for the
+desktop and the phone (`GET /api/home/constellation`, cat-cafe F124 data contract v1): a score from
+the days he spoke there (a fast and a slow decay), a regular rhythm that is due, how many
+conversations under it moved lately, and whether a cat is waiting for him. The gateway passes the
+ranking through and adds what it knows live (who is running, what the lead cat is doing); the app
+does not re-sort or re-filter.
 
-The gateway finds the label by name the first time and then remembers its id, so renaming the
-label later keeps the same conversations on home. When the owner has no such label yet, home is
-empty and the first 「放进首页」 creates it.
+- The first `HOME_ROWS` (12) stars are the home list; the rest fold under one "更多" row. A
+  conversation carrying the owner's label 「首页」 (`HOME_LABEL_NAME`) is **pinned to home**: it
+  never folds, whatever its score. Pinning is the long-press card's "⋯ → 固定到首页"; the web's
+  thread menu and the cats (`cat_cafe_set_thread_metadata`) switch the same label.
+- Above the list, one merged card says how many cats are waiting for the owner, with the first
+  line of each @-mention or approval. Every waiting item can be put off for three days
+  (**Not now**, 「以后再说」); the host keeps that and the desktop hides it too.
+- Long-pressing a row peeks: the cat's @-mention in its own words when it is waiting for him,
+  else the status line. Swipe left = Not now, right or tap = open.
+- Pulling down at the top of the list opens the **sky**: the same stars drawn as a constellation
+  (size and distance from the centre by rank, an amber ring when a cat is waiting, small moons for
+  the conversations opened from it). Pushing up closes it.
 
-Opening a lead conversation shows it in the **lead presentation** (decided by the owner on
-2026-11-30; the desktop shows lead conversations the same way):
+The gateway finds a label by name the first time and then remembers its id, so renaming the label
+later keeps the same meaning. When the owner has no 「首页」 label yet, the first pin creates it.
+
+A conversation carrying the owner's label 「指挥」 (`LEAD_LABEL_NAME`) is a **lead conversation**.
+Opening it shows the **lead presentation** (decided by the owner on 2026-11-30; the desktop shows
+lead conversations the same way). The gateway never creates this label and never reads tags in
+titles:
 
 - Each cat reply reads like text messages: its final part is shown as a run of bubbles, one per
   paragraph (`bubbles`), from the same cat in a row grouped together.
@@ -77,12 +89,13 @@ The code expires after 5 minutes and works once.
 
 | Method and path | Purpose |
 |---|---|
-| `GET /v1/home` | Where the app opens: the lead conversations, plus the data for the corner list (fixture `home.json`) |
+| `GET /v1/home` | Where the app opens: the stars, the waiting items, plus the data for the corner list (fixture `home.json`) |
 | `GET /v1/conversations/:id` | Open one conversation: header, latest messages, children summary (fixture `conversation.json`) |
 | `GET /v1/conversations/:id/messages?before=<messageId>&limit=<n>` | Older messages, newest last → `{"messages": [...], "hasMore": bool}` |
 | `POST /v1/conversations/:id/messages` | Send `{"clientId": "<UUID>", "text": "..."}` → `202 {"clientId", "messageId", "draftRevision"}`; resending the same `clientId` does not duplicate. `clientId` is a UUID compared case-insensitively; the gateway normalizes it to lowercase in every response and event. An optional `"draftRevision": <n>` (the host draft revision the composer showed) makes the gateway take the sent text out of that draft once the message is accepted, keeping its attachments and reply target and leaving a draft changed since alone. The 202's `draftRevision` is the host draft revision after this, or `null` when the send carried none or the gateway could not read the draft; the app takes it as its draft revision. |
 | `POST /v1/conversations/:id/stop` | `{"executionId", "invocationId"}` (both required) → `200 {}` or `409 {"code": "execution_replaced" \| "execution_not_active"}` |
-| `PUT /v1/conversations/:id/home` | `{"onHome": true \| false}`: put the conversation on home or take it off → `200 {"conversationId", "onHome"}`; a `home` event follows. The API replaces a thread's labels as a whole set, so the gateway reads the conversation's current labels, adds or removes only the home label and writes the rest back unchanged |
+| `PUT /v1/conversations/:id/home` | `{"onHome": true \| false}`: pin the conversation to home or unpin it (add or remove the 「首页」 label) → `200 {"conversationId", "onHome"}`; a `home` event follows once the host ranked it again. The API replaces a thread's labels as a whole set, so the gateway reads the conversation's current labels, adds or removes only the home label and writes the rest back unchanged |
+| `POST /v1/waiting/snooze` | `{"ids": ["<waiting id>", ...]}` (1 to 50 ids from `home.waiting`): Not now for three days → `200 {"snoozedUntil"}`; the gateway forwards to the host (`POST /api/home/waiting/snooze`), then a `home` event follows without them |
 | `GET /v1/conversations/:id/messages/:messageId/process` | The detail of one reply's process card, fetched when the card is shown in detail → `{"messageId", "steps": [{"tool", "summary", "status": "ok" \| "error" \| "running", "at"}], "more": <n>}`; at most 80 steps, `more` counts the rest |
 | `PUT /v1/conversations/:id/process-view` | `{"view": "brief" \| "detail"}` → `200 {"conversationId", "processView"}`. Stored on the host thread (`bubbleCli`: brief = `collapsed`, detail = `expanded`) |
 | `PUT /v1/conversations/:id/draft` | `{"text", "expectedRevision"}` → `200 {"text", "revision"}`, or `409 {"code": "draft_changed", "draft": {"text", "revision"}}` when the host draft changed since (another device typed). The host draft also holds attachments and a reply target; the gateway keeps them and only replaces the text. An empty `text` clears the text |
@@ -112,9 +125,9 @@ The code expires after 5 minutes and works once.
 }
 ```
 
-- `presentation` is `"lead"` exactly when the conversation carries the home label, `"plain"`
-  otherwise; the app picks the presentation from it, and the long-press menu offers
-  「从首页拿掉」 for `"lead"` and 「放进首页」 for `"plain"`.
+- `presentation` is `"lead"` exactly when the conversation carries the 「指挥」 label, `"plain"`
+  otherwise; the app picks the presentation from it.
+- `needsYou` counts the waiting items (`home.waiting`) in this conversation.
 - `cat` is the cat that leads this conversation (most messages in the last 10 days). It is
   `null` when a conversation has no cat at all.
 - `status.kind` is one of `idle`, `thinking`, `working`, `replying`, `replied`, `error`.
@@ -186,18 +199,34 @@ The code expires after 5 minutes and works once.
 
 `GET /v1/home`:
 
-- `lines`: the active lead conversations, owner-last-message first (pinned first among
-  equals), each a `Conversation` with `"presentation": "lead"`. Active means the owner spoke
-  in it within the last 7 days or something under it is running now.
-- `olderLines`: the other lead conversations, same shape and order. The app folds them into
-  one row 「更早的 N 条 ›」 at the bottom of home. Both lists come from the same shared
-  function in the gateway; the app does not re-sort or re-filter.
-- `composeTarget`: where the bottom composer on home sends: the lead conversation the owner
-  spoke in last, or `null` when there is none.
-- For the corner list (secondary): `needsYou`, `talking` and `working` as before (the
-  shared quiet-view function).
-  - `needsYou`: @you, waiting for your decision (`decision`, with `choices` only when the
-    cat gave structured options), errors (`error`). Each item points at a conversation and a message.
+- `stars`: the host's ranking, best first (at most 24), each a `Conversation` plus:
+  - `name`: the short name the host's status cat wrote from the owner's first words in it, or the
+    title until it wrote one. Home rows and the sky use `name`; the conversation screen uses `title`.
+  - `rank` (1 is first), `folded` (past the first 12 and not pinned: the list puts it under "更多",
+    the sky draws it on the outer ring), `homePinned` (carries 「首页」).
+  - `note`: `{"text", "asOf"}`, the status cat's one line on where it stands (dates written out, no
+    internal codes), or `null` until it wrote one; the app then shows `status`.
+  - `waiting`: `{"count", "oldestAt"}` or `null`, the waiting items in it.
+  - `lastActiveAt`; `lastHumanAt` is the host's "owner last spoke here".
+  - `why`: why it is here, for small chips: `{"kind": "visits", "days14", "days60"}`,
+    `{"kind": "rhythm", "everyDays", "due"}`, `{"kind": "galaxy", "activeKids14d"}`,
+    `{"kind": "waiting"}`, `{"kind": "pinned"}`. The app skips kinds it does not know.
+  - `kids`: up to 14 conversations opened from it, the sky's moons:
+    `{"id", "title", "lastActiveAt", "running", "waiting"}`.
+  - `cat` is the cat that spoke there last (the host's `leadCatId`), `running` and `status` are
+    the gateway's live view as for every `Conversation`.
+- `starsAsOf`: when the host computed the stars, or `null` when the gateway has not got them yet
+  (the host is older than this or did not answer): the app says so instead of showing an empty home.
+- `waiting`: the merged waiting card and the peek cards, in the host's order:
+  `{"id", "kind": "mention" | "approval", "conversationId", "conversationName", "cat", "line", "text", "messageId", "at"}`.
+  `line` is the first line under the @ (at most 40 characters; an approval's title), `text` the
+  message after the @ (at most 600 characters) for the peek card. `conversationName` is the star's
+  `name` when the conversation is a star, else its title. Not now: `POST /v1/waiting/snooze`.
+- `allCount`: how many conversations the full list has.
+- `composeTarget`: where the bottom composer on home sends: the star the owner spoke in last, or
+  `null` when there is none.
+- For the corner list (secondary): `talking` and `working` as before (the shared quiet-view
+  function).
   - `talking`: up to 5 slots, newest owner message first, `{"kind": "conversation", ...}` or a
     group `{"kind": "group", "id", "name", "conversationCount", "latest", "running", "needsYou", "unread", "lastHumanAt", "pinned"}`.
   - `working`: running conversations opened from a `talking` conversation or belonging to a
@@ -214,6 +243,6 @@ is sent every 15 seconds.
 |---|---|---|
 | `status` | `{"conversationId", "status"}` | The lead cat of a conversation changed what it is doing; at most once a second per conversation |
 | `delta` | `{"conversationId", "streamId", "catId", "text", "mode": "append" \| "replace"}` | Words of a reply as they arrive; only for the focused conversation |
-| `message` | `{"conversationId", "message", "replacesStreamId"}` | A message became final: for the focused conversation and the lead conversations; the owner's own sends always echo |
+| `message` | `{"conversationId", "message", "replacesStreamId"}` | A message became final: for the focused conversation and the home rows (stars not folded); the owner's own sends always echo |
 | `home` | the same body as `GET /v1/home` | Anything in `GET /v1/home` changed |
 | `reset` | `{}` | The gateway lost track (for example the API restarted); refetch home and the open conversation |
