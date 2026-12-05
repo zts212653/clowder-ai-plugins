@@ -38,7 +38,8 @@
         "interaction": true,
         "watcher": true,
         "watcherPanel": true,
-        "liveCompanion": true
+        "liveCompanion": true,
+        "memoryCuration": true
       }
     }
   ]
