@@ -194,6 +194,7 @@ export class Presenter {
     return {
       v: 1,
       serverTime: this.input.now,
+      run: this.store.run,
       version: this.store.nextHomeVersion(),
       stars: stars.map((s) => this.#star(s)),
       starsAsOf: data?.generatedAt ?? null,

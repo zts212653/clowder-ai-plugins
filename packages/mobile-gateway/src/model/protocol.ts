@@ -114,7 +114,9 @@ export interface WaitingItem {
 export interface Home {
   readonly v: 1;
   readonly serverTime: number;
-  /** Grows with every home the gateway builds (clock-seeded in microseconds): the app keeps the highest. */
+  /** This gateway start; versions count within it (a new run starts again at 1). */
+  readonly run: string;
+  /** One more for every home built and every write answered in this run: the app keeps the highest. */
   readonly version: number;
   /** The host's ranking, best first. */
   readonly stars: readonly Star[];

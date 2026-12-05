@@ -22,6 +22,8 @@ export interface FakeState {
   constellation?: any;
   /** Answer `GET /api/home/constellation` with this status instead; 503 is the host's "reader not wired yet". */
   constellationStatus?: number;
+  /** Answer `GET /api/labels` with this status instead (the labels read failing). */
+  labelsStatus?: number;
   /** Avatar images served by the web as `image/png`, by path (`/avatars/opus.png` is always a tiny PNG). */
   avatars?: Map<string, Buffer>;
   /** Answer `POST /api/home/waiting/snooze` with this status instead of 200 (a function decides per call). */
@@ -265,7 +267,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       }
       return answer(404, { error: 'not found' });
     }
-    if (req.method === 'GET' && path === '/api/labels') return json(res, 200, labels());
+    if (req.method === 'GET' && path === '/api/labels') return state.labelsStatus ? json(res, state.labelsStatus, { error: 'unavailable' }) : json(res, 200, labels());
     if (req.method === 'POST' && path === '/api/labels') {
       const body = await read(req);
       labelWrites.push({ body, csrf: req.headers['x-csrf-token'], via: 'POST' });

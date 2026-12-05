@@ -132,6 +132,7 @@ export class Sync {
     this.#threadMeta.stop();
     this.#executions.stop();
     this.homeData.stop();
+    this.#o.labels.stop();
     this.#home.stop();
     this.#status.dispose();
   }
@@ -282,7 +283,7 @@ export class Sync {
     const home = presenter.home();
     this.#updateRooms(presenter);
     // Every build has a new time and version; only a change in what home shows is published.
-    const { serverTime: _time, version: _version, ...rest } = home;
+    const { serverTime: _time, run: _run, version: _version, ...rest } = home;
     const json = JSON.stringify(rest);
     if (json === this.#lastHomeJson) return;
     this.#lastHomeJson = json;

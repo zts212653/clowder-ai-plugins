@@ -90,13 +90,13 @@ async function boot(fake: FakeState) {
     thread: (id: string) => upstream.state.threads.find((t) => t.id === id),
     home: async () => (await call(g.port, 'GET', '/v1/home', { key: g.key })).body,
     all: async () => (await call(g.port, 'GET', '/v1/conversations?scope=all', { key: g.key })).body.conversations as any[],
-    /** A pin or unpin; a 200 always carries the write's version, kept apart so bodies compare as before. */
+    /** A pin or unpin; a 200 always carries the write's run and version, kept apart so bodies compare as before. */
     put: async (id: string, body: unknown) => {
       const res = await call(g.port, 'PUT', `/v1/conversations/${id}/home`, { key: g.key, body });
-      if (res.status !== 200) return { ...res, version: undefined };
-      assert.ok(Number.isSafeInteger(res.body.version), `version in ${JSON.stringify(res.body)}`);
-      const { version, ...rest } = res.body;
-      return { ...res, body: rest, version: version as number };
+      if (res.status !== 200) return { ...res, run: undefined, version: undefined };
+      assert.ok(typeof res.body.run === 'string' && Number.isSafeInteger(res.body.version), `run and version in ${JSON.stringify(res.body)}`);
+      const { run, version, ...rest } = res.body;
+      return { ...res, body: rest, run: run as string, version: version as number };
     },
     /** The full list's pinned conversations, sorted. */
     pinned: async () => (await g.all()).filter((c) => c.homePinned).map((c) => c.id).sort(),
@@ -183,6 +183,7 @@ test('「首页」 pins to home and 「指挥」 leads, switched from the phone'
     assert.ok(on.version! > before.version, `${on.version} > ${before.version}`);
     const after = await g.home();
     assert.ok(after.version > on.version!);
+    assert.deepEqual([on.run, after.run], [before.run, before.run]); // all in the gateway's one run
     assert.equal(starOf(after, PLAIN).homePinned, true); // built after the write: it shows the new label
     const event = await sse.waitFor((e) => e.event === 'home' && starOf(e.data, PLAIN)?.homePinned === true);
     assert.ok(event.data.version > on.version!);
@@ -249,7 +250,11 @@ test('「首页」 pins to home and 「指挥」 leads, switched from the phone'
     const presentations = async () => Object.fromEntries((await g.all()).map((c) => [c.id, c.presentation]));
     assert.deepEqual([(await presentations())[MAIN], (await presentations())[TAGGED]], ['plain', 'lead']);
 
+    const lastOfRun = await g.home();
     await g.restart(); // a new gateway: it reads the labels by name again
+    const firstOfRun = await g.home();
+    assert.notEqual(firstOfRun.run, lastOfRun.run); // a new run, counting from 1 again
+    assert.ok(firstOfRun.version < lastOfRun.version, `${firstOfRun.version} < ${lastOfRun.version}`);
     assert.deepEqual(await g.pinned(), [TAGGED]);
     assert.deepEqual([(await presentations())[MAIN], (await presentations())[TAGGED]], ['plain', 'lead']);
   });
@@ -274,6 +279,36 @@ test('two labels named 「首页」 and two named 「指挥」 (the web does not
   assert.deepEqual(on.body, { conversationId: TAGGED_LEARN, onHome: true });
   assert.deepEqual(g.thread(TAGGED_LEARN).labels, [HOME]); // the first 「首页」 in the owner's list
   assert.equal(g.upstream.labelWrites.length, 0);
+});
+
+test('after a pin or an unpin the labels are read by name again: a 「首页」 renamed on the desktop no longer counts', async (t) => {
+  const g = await boot(state(true));
+  t.after(g.close);
+  assert.equal(starOf(await g.home(), MAIN).homePinned, true);
+  // On the desktop: 「首页」 renamed, a new 「首页」 made, and MAIN carries both.
+  g.upstream.state.labels!.find((l) => l.id === HOME).name = '示例：常看';
+  g.upstream.state.labels!.push(label('lbl_demo_new_home', '首页'));
+  g.thread(MAIN).labels = [HOME, 'lbl_demo_new_home', LEAD];
+  const off = await g.put(MAIN, { onHome: false });
+  assert.deepEqual([off.status, off.body], [200, { conversationId: MAIN, onHome: false }]);
+  assert.deepEqual(g.thread(MAIN).labels, [HOME, LEAD]); // the host removed the 「首页」 it has now
+  const after = await g.home();
+  assert.deepEqual([starOf(after, MAIN).homePinned, after.version > off.version!], [false, true]);
+  assert.equal((await g.all()).find((c) => c.id === MAIN)?.homePinned, false);
+});
+
+test('a pin the host made is a success even when the labels read after it fails; a later read fixes home', async (t) => {
+  const g = await boot(state(false)); // no 「首页」 yet: the pin creates it, so its id is only known from a labels read
+  t.after(g.close);
+  g.upstream.state.labelsStatus = 503;
+  const on = await g.put(LEARN, { onHome: true });
+  assert.deepEqual([on.status, on.body], [200, { conversationId: LEARN, onHome: true }]);
+  assert.ok(Number.isSafeInteger(on.version));
+  const created = g.upstream.state.labels!.find((l) => l.name === '首页');
+  assert.deepEqual(g.thread(LEARN).labels, [WORK, created.id]);
+  delete g.upstream.state.labelsStatus; // the labels answer again: the gateway tries once more by itself
+  await until(async () => starOf(await g.home(), LEARN).homePinned === true, 5000);
+  assert.deepEqual(await g.pinned(), [LEARN]);
 });
 
 test('with no 「首页」 label nothing is pinned, and the first PUT on creates it, then labels the conversation', async (t) => {

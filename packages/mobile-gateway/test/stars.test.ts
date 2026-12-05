@@ -223,6 +223,7 @@ test('home passes the host stars and waiting items through, with what the gatewa
     const before = Math.max(0, ...sse.list().map((e) => Number(e.id)));
     assert.equal(res.status, 200);
     assert.ok(Number.isSafeInteger(res.body.version) && res.body.version > builtBefore, `${res.body.version} > ${builtBefore}`);
+    assert.equal(res.body.run, (await g.home()).run); // the same run as the homes around it
     assert.ok(Math.abs(res.body.snoozedUntil - (Date.now() + SNOOZE_MS)) < 10_000);
     // The host's local-write guard: owner session, CSRF, and the local Hub's (loopback) Origin.
     const forwarded = g.upstream.snoozes.at(-1);

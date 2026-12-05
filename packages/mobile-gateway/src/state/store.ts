@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { DAY_MS } from '../constants.js';
 import { isFolded, listedStars, type HomeData } from '../model/home-data.js';
 import { classifyMessage, catIdOf, mapMessage, type CatNames, type UpstreamMessage } from '../model/messages.js';
@@ -147,14 +148,15 @@ export class GatewayStore {
   /** Counts thread upserts; a read that started at mark M does not overwrite a thread upserted after M. */
   #threadWrites = 0;
   readonly #upsertedAt = new Map<string, number>();
+  /** This gateway start (a store lives for one start): a new run counts its versions from 1 again. */
+  readonly run = randomBytes(8).toString('hex');
   #homeVersion = 0;
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  /** The next home's version: strictly above the last, seeded from the clock in microseconds like the SSE event ids. */
+  /** The next version of this run, for a home built or a write answered: one more each time, no clock. */
   nextHomeVersion(): number {
-    this.#homeVersion = Math.max(this.now() * 1000, this.#homeVersion + 1);
-    return this.#homeVersion;
+    return ++this.#homeVersion;
   }
 
   catNames: CatNames = (catId) => {

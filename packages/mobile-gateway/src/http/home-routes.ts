@@ -17,9 +17,9 @@ export interface HomeRouteGuards {
 
 /**
  * The routes that change what home shows: pinning a conversation, and Not now for waiting items. Each
- * write answers with a version from the home-version counter, taken once the store reflects the write:
- * every home built before it has a lower version and every home built after it a higher one, so the app
- * knows which homes already show its write.
+ * write answers with the gateway's run and the next version of that run, taken once the store reflects
+ * the write: every home of the run built before it has a lower version and every one built after it a
+ * higher one, so the app knows which homes already show its write.
  */
 export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
   /** `PUT /v1/conversations/:id/home` `{"onHome": boolean}`: one atomic toggle of 「首页」 by name on the host. */
@@ -35,10 +35,11 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
       throw upstreamFailure(error);
     }
     if (!found) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
-    const version = s.store.nextHomeVersion(); // the store has the thread with its new labels (and their ids)
+    const version = s.store.nextHomeVersion(); // the store has the thread with its new labels (and, read again, their ids)
     s.sync.changed(); // the pin shows (and unfolds) at once, from the live label
     s.sync.homeData.soon(); // then the host ranks again
-    sendJson(res, 200, { conversationId: threadId, onHome: s.store.isOnHome(threadId), version });
+    // The host's toggle by name guarantees the outcome, so the answer is what was asked.
+    sendJson(res, 200, { conversationId: threadId, onHome: body.onHome, run: s.store.run, version });
   }
 
   /**
@@ -61,7 +62,7 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
       throw upstreamFailure(error, false);
     }
     s.sync.homeData.snoozed(forward);
-    sendJson(res, 200, { snoozedUntil, version: s.store.nextHomeVersion() }); // the ids are out of the copy
+    sendJson(res, 200, { snoozedUntil, run: s.store.run, version: s.store.nextHomeVersion() }); // the ids are out of the copy
   }
 
   return { setHome, snooze };
