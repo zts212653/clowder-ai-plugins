@@ -22,7 +22,7 @@ export interface HomeRouteGuards {
  * knows which homes already show its write.
  */
 export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
-  /** `PUT /v1/conversations/:id/home` `{"onHome": boolean}`: add or remove only the 「首页」 label. */
+  /** `PUT /v1/conversations/:id/home` `{"onHome": boolean}`: one atomic toggle of 「首页」 by name on the host. */
   async function setHome(threadId: string, device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = await readJson(req);
     if (typeof body.onHome !== 'boolean') throw new HttpError(400, 'bad_request', 'onHome must be true or false');
@@ -35,7 +35,7 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
       throw upstreamFailure(error);
     }
     if (!found) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
-    const version = s.store.nextHomeVersion(); // the store has the thread with its new labels
+    const version = s.store.nextHomeVersion(); // the store has the thread with its new labels (and their ids)
     s.sync.changed(); // the pin shows (and unfolds) at once, from the live label
     s.sync.homeData.soon(); // then the host ranks again
     sendJson(res, 200, { conversationId: threadId, onHome: s.store.isOnHome(threadId), version });

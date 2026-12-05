@@ -1,6 +1,6 @@
-import { HOME_LABEL_COLOR, HOME_LABEL_NAME, LEAD_LABEL_NAME, labelIdsNamed, withHomePin, type OwnerLabel } from '../model/labels.js';
+import { HOME_LABEL_COLOR, HOME_LABEL_NAME, LEAD_LABEL_NAME, labelIdsNamed } from '../model/labels.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
-import { readLabels, readThread } from '../upstream/reads.js';
+import { readLabels } from '../upstream/reads.js';
 import type { Logger } from './schedule.js';
 import { isListedThread, type GatewayStore, type UpstreamThread } from './store.js';
 
@@ -17,13 +17,12 @@ type LabelField = 'homeLabelIds' | 'leadLabelIds';
  * conversation; `store.leadLabelIds`), protocol v1 "What the app shows". On every labels read each is
  * every label whose trimmed name is that name now, the host projection's own rule: a renamed label stops
  * meaning anything here, a new one with the name takes over, and two with the same name both count.
- * Only 「首页」 is ever created (the first pin), and only 「首页」 is switched from the phone.
+ * Only 「首页」 is switched from the phone, and the host does the switching (and any creating).
  */
 export class LabelKeeper {
   readonly #o: LabelKeeperOptions;
   /** Bumped whenever an id changes; a labels read only counts if no change landed while it ran. */
   #generation = 0;
-  #creating: Promise<string> | null = null;
 
   constructor(options: LabelKeeperOptions) {
     this.#o = options;
@@ -40,49 +39,32 @@ export class LabelKeeper {
   async refresh(): Promise<void> {
     const generation = this.#generation;
     const labels = await readLabels(this.#o.upstream);
-    // A read that started before the home label was created must not clear it again.
+    // A read that started before a pin created 「首页」 must not clear it again.
     if (generation !== this.#generation) return;
     this.#settle('homeLabelIds', labelIdsNamed(labels, HOME_LABEL_NAME));
     this.#settle('leadLabelIds', labelIdsNamed(labels, LEAD_LABEL_NAME));
   }
 
-  /** Every 「首页」 label id, creating one when the owner has none (the first pin). Never empty. */
-  async ensureHome(): Promise<readonly string[]> {
-    await this.refresh();
-    const existing = this.#o.store.homeLabelIds;
-    if (existing.length) return existing;
-    this.#creating ??= this.#createHome().finally(() => {
-      this.#creating = null;
-    });
-    return [await this.#creating];
-  }
-
-  async #createHome(): Promise<string> {
-    const label = await this.#o.upstream.json<OwnerLabel | null>('POST', '/api/labels', { name: HOME_LABEL_NAME, color: HOME_LABEL_COLOR });
-    if (typeof label?.id !== 'string' || !label.id) throw new UpstreamError(502, label, 'Cat Café created the home label without an id');
-    this.#settle('homeLabelIds', [label.id]);
-    return label.id;
-  }
-
   /**
-   * Pin a conversation to home or unpin it. The API replaces a thread's labels as a whole set, so
-   * this re-reads the labels and the thread (a cached copy could drop a label someone just added),
-   * pins with the first label named 「首页」 (none added when it carries one already) or unpins by removing
-   * every label named 「首页」, and writes the rest back unchanged; nothing is written when nothing
-   * changes. The store takes the thread as the API returns it. False when the API does not have the
+   * Pin a conversation to home or unpin it: one atomic write on the host, which toggles the label by its
+   * name under the owner's label lock (cat-cafe `labelByName`, the same rule as above). A pin adds the
+   * first 「首页」 unless the conversation carries one already, and creates 「首页」 when the owner has none;
+   * an unpin removes every 「首页」. The gateway never reads and writes back the whole label set, so a label
+   * someone adds meanwhile stays. The store takes the thread as the host returns it, and after a pin the
+   * labels are read again (the host may just have created 「首页」). False when the host has no such
    * conversation.
    */
   async setOnHome(threadId: string, onHome: boolean): Promise<boolean> {
-    const homeIds = onHome ? await this.ensureHome() : await this.refresh().then(() => this.#o.store.homeLabelIds);
-    const thread = await readThread(this.#o.upstream, threadId);
-    if (!thread || !isListedThread(thread)) return false;
-    const current = (thread.labels ?? []).filter((id): id is string => typeof id === 'string');
-    const next = withHomePin(current, homeIds, onHome);
-    const changed = next.length !== current.length || next.some((id, i) => id !== current[i]);
-    const fresh = changed
-      ? await this.#o.upstream.json<UpstreamThread>('PATCH', `/api/threads/${encodeURIComponent(threadId)}`, { labels: next })
-      : thread;
+    const labelByName = { name: HOME_LABEL_NAME, present: onHome, ...(onHome ? { createIfMissing: { color: HOME_LABEL_COLOR } } : {}) };
+    let fresh: UpstreamThread;
+    try {
+      fresh = await this.#o.upstream.json<UpstreamThread>('PATCH', `/api/threads/${encodeURIComponent(threadId)}`, { labelByName });
+    } catch (error) {
+      if (error instanceof UpstreamError && error.status === 404) return false;
+      throw error;
+    }
     this.#o.store.upsertThread(fresh);
-    return true;
+    if (onHome) await this.refresh();
+    return isListedThread(fresh);
   }
 }

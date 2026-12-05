@@ -43,10 +43,12 @@ export interface FakeUpstream {
   readonly state: FakeState;
   readonly posts: any[];
   readonly cancels: any[];
-  /** `POST /api/labels` bodies (with the CSRF header the gateway sent). */
+  /** Labels created `{body: {name, color}, csrf, via: 'POST' | 'labelByName'}`: by `POST /api/labels` or a pin's `createIfMissing`. */
   readonly labelWrites: any[];
   /** `PATCH /api/threads/:id` bodies (with the CSRF header the gateway sent). */
   readonly threadPatches: any[];
+  /** `GET /api/threads/:id` reads, by thread id. */
+  readonly threadReads: string[];
   /** `PUT`/`DELETE /api/threads/:id/composer-draft` requests `{method, threadId, body, csrf, status}`. */
   readonly draftWrites: any[];
   /** `GET /api/messages` reads `{threadId, limit, before}`. */
@@ -69,6 +71,43 @@ export interface FakeUpstream {
  * with no status and no owner time, running moons, one mention and one approval.
  */
 export const HOST_SAMPLE = JSON.parse(readFileSync(new URL('./f124-home-constellation-v1.json', import.meta.url), 'utf8'));
+
+/**
+ * The host's `labelByName` toggle (cat-cafe #7880), run on one thread under the owner's label lock. The
+ * body is strict: `{name (1-20 after trim), present, createIfMissing?: {color: '#RRGGBB'}}`. present:
+ * a thread carrying any label with that name stays as it is, else the first one in the owner's list is
+ * added (created first with `createIfMissing`, else 404 'Label not found'). absent: every label with that
+ * name leaves. More than 20 labels is a 400. Names match exactly, as on the host.
+ */
+export function applyLabelByName(
+  labels: any[],
+  thread: { labels?: string[] },
+  op: unknown,
+  newId: () => string,
+): { status: number; error?: string; created?: { id: string; name: string; color: string } } {
+  const o = op as Record<string, unknown> | null;
+  const color = (o?.createIfMissing as Record<string, unknown> | undefined)?.color;
+  const name = typeof o?.name === 'string' ? o.name.trim() : '';
+  const strict =
+    o !== null && typeof o === 'object' && Object.keys(o).every((k) => ['name', 'present', 'createIfMissing'].includes(k)) &&
+    (o.createIfMissing === undefined || (Object.keys(o.createIfMissing as object).every((k) => k === 'color') && typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color)));
+  if (!strict || !name || name.length > 20 || typeof o!.present !== 'boolean') return { status: 400, error: 'Invalid request body' };
+  const current = thread.labels ?? [];
+  let matching = labels.filter((l) => l.name === name).map((l) => l.id as string);
+  let created: { id: string; name: string; color: string } | undefined;
+  if (o!.present && !matching.length) {
+    if (typeof color !== 'string') return { status: 404, error: 'Label not found' };
+    created = { id: newId(), name, color };
+    labels.push({ ...created, sortOrder: labels.length, createdBy: 'default-user', createdAt: Date.now() });
+    matching = [created.id];
+  }
+  const next = o!.present
+    ? current.some((id) => matching.includes(id)) ? current : [...current, matching[0]!]
+    : current.filter((id) => !matching.includes(id));
+  if (next.length > 20) return { status: 400, error: 'Too many labels on thread (max 20)' };
+  thread.labels = [...next];
+  return { status: 200, ...(created ? { created } : {}) };
+}
 
 /** As the host's local-write guard: a write must name a loopback `Origin`. */
 function loopbackOrigin(value: unknown): boolean {
@@ -116,6 +155,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const cancels: any[] = [];
   const labelWrites: any[] = [];
   const threadPatches: any[] = [];
+  const threadReads: string[] = [];
   const draftWrites: any[] = [];
   const messageReads: Array<{ threadId: string; limit: number; before: string | null }> = [];
   const conciergeWrites: string[] = [];
@@ -161,26 +201,28 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     if (req.method === 'GET' && path === '/api/threads') return json(res, 200, { threads: state.threads });
     const single = path.match(/^\/api\/threads\/([^/]+)$/);
     if (req.method === 'GET' && single) {
+      threadReads.push(decodeURIComponent(single[1]!));
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       return t ? json(res, 200, t) : json(res, 404, { error: 'Thread not found' });
     }
     if (req.method === 'PATCH' && single) {
-      // As the host: `labels` replaces the whole set, ids are checked against the owner's labels (04099914);
-      // `bubbleCli` is one of global/expanded/collapsed (7b7d2eb5ce); at least one field.
+      // As the host: `bubbleCli` is one of global/expanded/collapsed (7b7d2eb5ce); `labelByName` toggles a
+      // label by name atomically (#7880). The host still takes a whole `labels` set from legacy callers, but
+      // that write races with the desktop, so the gateway must never send one: the fake refuses it.
       const body = await read(req);
-      threadPatches.push({ threadId: decodeURIComponent(single[1]!), body, csrf: req.headers['x-csrf-token'] });
+      const csrf = req.headers['x-csrf-token'];
+      threadPatches.push({ threadId: decodeURIComponent(single[1]!), body, csrf });
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       if (!t) return json(res, 404, { error: 'Thread not found' });
-      const next = body.labels;
+      if (body.labels !== undefined) return json(res, 400, { error: 'fake: the gateway must not write a thread\'s whole label set' });
       const view = body.bubbleCli;
-      if (next === undefined && view === undefined) return json(res, 400, { error: 'Invalid request body' });
+      if (Object.keys(body).some((k) => k !== 'bubbleCli' && k !== 'labelByName') || (view === undefined && body.labelByName === undefined))
+        return json(res, 400, { error: 'Invalid request body' });
       if (view !== undefined && !['global', 'expanded', 'collapsed'].includes(view)) return json(res, 400, { error: 'Invalid request body' });
-      if (next !== undefined) {
-        if (!Array.isArray(next) || next.length > 20 || next.some((id: unknown) => typeof id !== 'string'))
-          return json(res, 400, { error: 'Invalid request body' });
-        const invalid = next.filter((id: string) => !labels().some((l) => l.id === id));
-        if (invalid.length) return json(res, 400, { error: 'Invalid label IDs', invalidIds: invalid });
-        t.labels = [...next];
+      if (body.labelByName !== undefined) {
+        const done = applyLabelByName(labels(), t, body.labelByName, () => `lbl_demo_new${labelWrites.length + 1}`);
+        if (done.created) labelWrites.push({ body: { name: done.created.name, color: done.created.color }, csrf, via: 'labelByName' });
+        if (done.status !== 200) return json(res, done.status, { error: done.error });
       }
       if (view !== undefined) t.bubbleCli = view;
       return json(res, 200, t);
@@ -226,7 +268,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     if (req.method === 'GET' && path === '/api/labels') return json(res, 200, labels());
     if (req.method === 'POST' && path === '/api/labels') {
       const body = await read(req);
-      labelWrites.push({ body, csrf: req.headers['x-csrf-token'] });
+      labelWrites.push({ body, csrf: req.headers['x-csrf-token'], via: 'POST' });
       if (typeof body.name !== 'string' || !body.name.trim() || !/^#[0-9a-fA-F]{6}$/.test(body.color ?? '')) return json(res, 400, { error: 'Invalid request body' });
       const label = { id: `lbl_demo_new${labelWrites.length}`, name: body.name.trim(), color: body.color, sortOrder: 0, createdBy: 'default-user', createdAt: Date.now() };
       labels().push(label);
@@ -323,6 +365,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     cancels,
     labelWrites,
     threadPatches,
+    threadReads,
     draftWrites,
     messageReads,
     conciergeWrites,

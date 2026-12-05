@@ -141,15 +141,18 @@ test('「首页」 pins to home and 「指挥」 leads, switched from the phone'
     assert.deepEqual([header.presentation, header.homePinned], ['plain', true]);
   });
 
-  await t.test('PUT on adds only 「首页」 to a fresh read of the labels and unfolds the star at once; the host is read again; PUT off undoes it', async () => {
+  await t.test('PUT is one atomic toggle by name on the host, never a read-then-write of the label set: other labels survive; the star unfolds at once; PUT off undoes it', async () => {
     const sse = events(g.port, g.key);
     await new Promise((r) => setTimeout(r, 50));
-    // A label someone added that the gateway has not seen: the whole-set write must keep it.
+    // A label the desktop added that the gateway has not seen: it survives, the gateway never writes the whole set.
     g.upstream.state.labels!.push(label('lbl_demo_fresh', '示例：刚加的'));
     g.thread(PLAIN).labels = [WORK, 'lbl_demo_fresh'];
     const reads = g.upstream.constellationReads.length;
+    const threadReads = g.upstream.threadReads.length;
     const on = await g.put(PLAIN, { onHome: true });
     assert.deepEqual([on.status, on.body], [200, { conversationId: PLAIN, onHome: true }]);
+    assert.deepEqual(g.upstream.threadPatches.at(-1).body, { labelByName: { name: '首页', present: true, createIfMissing: { color: HOME_LABEL_COLOR } } });
+    assert.equal(g.upstream.threadReads.length, threadReads); // no read of the thread first
     assert.deepEqual(g.thread(PLAIN).labels, [WORK, 'lbl_demo_fresh', HOME]);
     assert.ok(g.upstream.threadPatches.at(-1).csrf);
     // Still ranked 14th by the host, but pinned now: on the home list, not under "更多".
@@ -159,13 +162,13 @@ test('「首页」 pins to home and 「指挥」 leads, switched from the phone'
     await until(() => g.upstream.constellationReads.length > reads); // the host ranks it again
     assert.ok((await g.pinned()).includes(PLAIN));
 
-    const patches = g.upstream.threadPatches.length;
     const again = await g.put(PLAIN, { onHome: true });
     assert.deepEqual([again.status, again.body], [200, { conversationId: PLAIN, onHome: true }]);
-    assert.equal(g.upstream.threadPatches.length, patches); // already pinned: nothing written
+    assert.deepEqual(g.thread(PLAIN).labels, [WORK, 'lbl_demo_fresh', HOME]); // already pinned: the host changes nothing
 
     const off = await g.put(PLAIN, { onHome: false });
     assert.deepEqual([off.status, off.body], [200, { conversationId: PLAIN, onHome: false }]);
+    assert.deepEqual(g.upstream.threadPatches.at(-1).body, { labelByName: { name: '首页', present: false } });
     assert.deepEqual(g.thread(PLAIN).labels, [WORK, 'lbl_demo_fresh']);
     await sse.waitFor((e) => e.event === 'home' && Number(e.id) > Number(shown.id) && starOf(e.data, PLAIN)?.folded === true);
     assert.equal((await call(g.port, 'GET', `/v1/conversations/${PLAIN}`, { key: g.key })).body.conversation.homePinned, false);
@@ -239,10 +242,9 @@ test('「首页」 pins to home and 「指挥」 leads, switched from the phone'
     assert.deepEqual(g.thread(TAGGED).labels, ['lbl_demo_new_lead', 'lbl_demo_new_home']); // the label named 首页 now
     assert.equal(g.upstream.labelWrites.length, writes); // found, not created
     // MAIN still carries the renamed label: it is no longer pinned, and unpinning leaves that label alone.
-    const patches = g.upstream.threadPatches.length;
     const off = await g.put(MAIN, { onHome: false });
     assert.deepEqual(off.body, { conversationId: MAIN, onHome: false });
-    assert.deepEqual([g.thread(MAIN).labels, g.upstream.threadPatches.length], [[HOME, LEAD], patches]);
+    assert.deepEqual(g.thread(MAIN).labels, [HOME, LEAD]);
     assert.deepEqual(await g.pinned(), [TAGGED]);
     const presentations = async () => Object.fromEntries((await g.all()).map((c) => [c.id, c.presentation]));
     assert.deepEqual([(await presentations())[MAIN], (await presentations())[TAGGED]], ['plain', 'lead']);
@@ -280,15 +282,17 @@ test('with no 「首页」 label nothing is pinned, and the first PUT on creates
   assert.deepEqual(await g.pinned(), []);
   assert.deepEqual((await g.home()).stars.map((c: any) => [c.id, c.folded]), [[MAIN, false], [LEARN, false], [PLAIN, true]]);
 
-  const off = await g.put(LEARN, { onHome: false }); // nothing to remove: nothing written
+  const off = await g.put(LEARN, { onHome: false }); // nothing to remove: the host changes nothing
   assert.deepEqual([off.status, off.body], [200, { conversationId: LEARN, onHome: false }]);
-  assert.deepEqual([g.upstream.labelWrites.length, g.upstream.threadPatches.length], [0, 0]);
+  assert.deepEqual([g.upstream.labelWrites.length, g.thread(LEARN).labels], [0, [WORK]]);
 
-  const on = await g.put(LEARN, { onHome: true });
-  assert.deepEqual([on.status, on.body], [200, { conversationId: LEARN, onHome: true }]);
-  assert.equal(g.upstream.labelWrites.length, 1);
-  assert.deepEqual(g.upstream.labelWrites[0].body, { name: '首页', color: HOME_LABEL_COLOR });
+  const on = await g.put(LEARN, { onHome: true }); // the host creates 「首页」 in the same write
+  assert.deepEqual([on.status, on.body], [200, { conversationId: LEARN, onHome: true }]); // the gateway read the new label's id
+  assert.deepEqual(g.upstream.threadPatches.at(-1).body, { labelByName: { name: '首页', present: true, createIfMissing: { color: HOME_LABEL_COLOR } } });
+  assert.deepEqual(g.upstream.labelWrites.map((w) => [w.via, w.body]), [['labelByName', { name: '首页', color: HOME_LABEL_COLOR }]]);
   assert.ok(g.upstream.labelWrites[0].csrf);
+  const after = await g.home(); // built after the write: it knows the new label already
+  assert.deepEqual([starOf(after, LEARN).homePinned, after.version > on.version!], [true, true]);
   const created = g.upstream.state.labels!.find((l) => l.name === '首页');
   assert.deepEqual(g.thread(LEARN).labels, [WORK, created.id]);
   assert.deepEqual(await g.pinned(), [LEARN]);

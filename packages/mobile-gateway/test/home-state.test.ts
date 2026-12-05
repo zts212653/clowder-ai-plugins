@@ -2,9 +2,11 @@
 // All data is made up.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { HOME_LABEL_COLOR } from '../src/model/labels.ts';
 import { LabelKeeper } from '../src/state/label-keeper.ts';
 import { GatewayStore } from '../src/state/store.ts';
-import type { UpstreamClient } from '../src/upstream/http.ts';
+import { UpstreamError, type UpstreamClient } from '../src/upstream/http.ts';
+import { applyLabelByName } from './fake-upstream.ts';
 import { silentLog } from './helpers.ts';
 
 const HOME = 'lbl_demo_home';
@@ -59,108 +61,100 @@ test('pinned is the 「首页」 label and lead is the 「指挥」 label, each 
   );
 });
 
-function fakeLabels(answer: () => unknown[] | Promise<unknown[]>) {
-  const posts: unknown[] = [];
-  const upstream = {
-    async json(method: string, path: string, body?: unknown) {
-      if (method === 'GET' && path === '/api/labels') return answer();
-      if (method === 'POST' && path === '/api/labels') {
-        posts.push(body);
-        return { id: 'lbl_demo_created', name: '首页', color: '#E8A33D' };
-      }
-      throw new Error(`unexpected ${method} ${path}`);
-    },
-  } as unknown as UpstreamClient;
-  return { upstream, posts };
-}
+const PIN = { labelByName: { name: '首页', present: true, createIfMissing: { color: HOME_LABEL_COLOR } } };
+const UNPIN = { labelByName: { name: '首页', present: false } };
 
-test('a labels read that started before the home label was created does not clear it', async () => {
-  const store = new GatewayStore();
-  let releaseStale!: (labels: unknown[]) => void;
-  let reads = 0;
-  // The first read is slow and answers with the list from before the label existed.
-  const { upstream } = fakeLabels(() => (++reads === 1 ? new Promise((r) => (releaseStale = r)) : []));
-  const keeper = new LabelKeeper({ upstream, store, log: silentLog });
-  const poll = keeper.refresh();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(await keeper.ensureHome(), ['lbl_demo_created']);
-  releaseStale([]);
-  await poll;
-  assert.deepEqual(store.homeLabelIds, ['lbl_demo_created']);
-});
-
-test('the labels are the ones named 「首页」 and 「指挥」 now: renamed ones lose their meaning, pins write the new one', async () => {
-  const store = new GatewayStore();
-  let labels: unknown[] = [{ id: 'lbl_demo_old_home', name: '首页' }, { id: 'lbl_demo_old_lead', name: '指挥' }];
-  const thread = { id: 'thread_demo_a', title: '示例 A', labels: ['lbl_demo_old_home'] };
-  const written: string[][] = [];
-  const posts: unknown[] = [];
+/**
+ * A host with the owner's labels (`labels()`, the live list) and some threads: `GET /api/labels` and
+ * `PATCH /api/threads/:id` with `labelByName` (as cat-cafe #7880). Anything else, a thread read included,
+ * fails the test: the pin is one atomic write. `readLabels` may answer a read itself (a slow one).
+ */
+function fakeHost(labels: () => any[], threads: Map<string, { id: string; title: string; labels: string[] }>, readLabels?: () => unknown) {
+  const patches: Array<[string, unknown]> = [];
   const upstream = {
-    async json(method: string, path: string, body?: { labels: string[] }) {
-      if (method === 'GET' && path === '/api/labels') return labels;
-      if (method === 'POST' && path === '/api/labels') posts.push(body);
-      if (method === 'GET' && path === `/api/threads/${thread.id}`) return structuredClone(thread);
-      if (method === 'PATCH' && path === `/api/threads/${thread.id}`) {
-        written.push(body!.labels);
-        thread.labels = body!.labels;
+    async json(method: string, path: string, body?: { labelByName?: unknown }) {
+      if (method === 'GET' && path === '/api/labels') return readLabels?.() ?? structuredClone(labels());
+      const id = decodeURIComponent(path.replace('/api/threads/', ''));
+      const thread = threads.get(id);
+      if (method === 'PATCH' && path.startsWith('/api/threads/')) {
+        patches.push([id, body]);
+        if (!thread) throw new UpstreamError(404, { error: 'Thread not found' }, 'not found');
+        const done = applyLabelByName(labels(), thread, body?.labelByName, () => 'lbl_demo_created');
+        if (done.status !== 200) throw new UpstreamError(done.status, { error: done.error }, 'refused');
         return structuredClone(thread);
       }
       throw new Error(`unexpected ${method} ${path}`);
     },
   } as unknown as UpstreamClient;
-  const keeper = new LabelKeeper({ upstream, store, log: silentLog });
+  return { upstream, patches };
+}
+
+const threadsOf = (entries: Array<[string, string[]]>) => new Map(entries.map(([id, labels]) => [id, { id, title: '示例', labels }]));
+
+test('a labels read that started before the host created 「首页」 on a pin does not clear it', async () => {
+  const store = new GatewayStore();
+  const labels: any[] = [];
+  let releaseStale!: (labels: unknown[]) => void;
+  let reads = 0;
+  // The first read is slow and answers with the list from before the label existed.
+  const host = fakeHost(() => labels, threadsOf([['thread_demo_a', []]]), () => (++reads === 1 ? new Promise((r) => (releaseStale = r)) : undefined));
+  const keeper = new LabelKeeper({ upstream: host.upstream, store, log: silentLog });
+  const poll = keeper.refresh();
+  await new Promise((r) => setTimeout(r, 10));
+  store.setThreads([{ id: 'thread_demo_a', labels: [] }]);
+  assert.equal(await keeper.setOnHome('thread_demo_a', true), true);
+  assert.deepEqual([host.patches, store.homeLabelIds], [[['thread_demo_a', PIN]], ['lbl_demo_created']]); // created by the host, read back once
+  releaseStale([]);
+  await poll;
+  assert.deepEqual([store.homeLabelIds, store.isOnHome('thread_demo_a')], [['lbl_demo_created'], true]);
+});
+
+test('the labels are the ones named 「首页」 and 「指挥」 now: renamed ones lose their meaning, pins go by the name', async () => {
+  const store = new GatewayStore();
+  let labels: any[] = [{ id: 'lbl_demo_old_home', name: '首页' }, { id: 'lbl_demo_old_lead', name: '指挥' }];
+  const threads = threadsOf([['thread_demo_a', ['lbl_demo_old_home']]]);
+  const host = fakeHost(() => labels, threads);
+  const keeper = new LabelKeeper({ upstream: host.upstream, store, log: silentLog });
   await keeper.refresh();
   assert.deepEqual([store.homeLabelIds, store.leadLabelIds], [['lbl_demo_old_home'], ['lbl_demo_old_lead']]);
 
-  // The owner renamed both labels and made new ones with the old names (on the web).
+  // The owner renamed both labels and made a new one with the old home name (on the web).
   labels = [
     { id: 'lbl_demo_old_home', name: '示例：工作' },
-    { id: 'lbl_demo_new_home', name: ' 首页 ' },
+    { id: 'lbl_demo_new_home', name: '首页' },
     { id: 'lbl_demo_old_lead', name: '示例：带队' },
   ];
   await keeper.refresh();
   assert.deepEqual([store.homeLabelIds, store.leadLabelIds], [['lbl_demo_new_home'], []]); // a renamed 「指挥」 no longer leads
-  assert.equal(await keeper.setOnHome(thread.id, true), true);
-  assert.equal(await keeper.setOnHome(thread.id, false), true);
-  assert.deepEqual(written, [['lbl_demo_old_home', 'lbl_demo_new_home'], ['lbl_demo_old_home']]); // the renamed label stays on the thread
+  const states: string[][] = [];
+  for (const on of [true, false]) {
+    assert.equal(await keeper.setOnHome('thread_demo_a', on), true);
+    states.push([...threads.get('thread_demo_a')!.labels]);
+  }
+  assert.deepEqual(states, [['lbl_demo_old_home', 'lbl_demo_new_home'], ['lbl_demo_old_home']]); // the renamed label stays on the thread
+  assert.deepEqual(host.patches.map(([, body]) => body), [PIN, UNPIN]);
 
   labels = [...labels, { id: 'lbl_demo_new_lead', name: '指挥' }];
   await keeper.refresh();
-  assert.deepEqual([store.leadLabelIds, posts], [['lbl_demo_new_lead'], []]); // found, never created
+  assert.deepEqual(store.leadLabelIds, ['lbl_demo_new_lead']);
 });
 
-test('two labels named 「首页」 (or 「指挥」): either one counts, unpin removes every one, pin writes the first', async () => {
+test('two labels named 「首页」 (or 「指挥」): either one counts, unpin removes every one, pin adds the first', async () => {
   const store = new GatewayStore();
   const labels = [
     { id: 'lbl_demo_home_1', name: '首页' },
     { id: 'lbl_demo_work', name: '示例：工作' },
-    { id: 'lbl_demo_home_2', name: ' 首页 ' },
+    { id: 'lbl_demo_home_2', name: '首页' },
     { id: 'lbl_demo_lead_1', name: '指挥' },
     { id: 'lbl_demo_lead_2', name: '指挥' },
   ];
-  const threads = new Map(
-    [
-      ['thread_demo_second', ['lbl_demo_home_2']],
-      ['thread_demo_both', ['lbl_demo_home_1', 'lbl_demo_work', 'lbl_demo_home_2', 'lbl_demo_lead_2']],
-      ['thread_demo_neither', ['lbl_demo_work']],
-    ].map(([id, ids]) => [id as string, { id: id as string, title: '示例', labels: ids as string[] }]),
-  );
-  const written: Array<[string, string[]]> = [];
-  const upstream = {
-    async json(method: string, path: string, body?: { labels: string[] }) {
-      if (method === 'GET' && path === '/api/labels') return labels;
-      const id = decodeURIComponent(path.replace('/api/threads/', ''));
-      const thread = threads.get(id);
-      if (method === 'GET' && thread) return structuredClone(thread);
-      if (method === 'PATCH' && thread) {
-        written.push([id, body!.labels]);
-        thread.labels = body!.labels;
-        return structuredClone(thread);
-      }
-      throw new Error(`unexpected ${method} ${path}`);
-    },
-  } as unknown as UpstreamClient;
-  const keeper = new LabelKeeper({ upstream, store, log: silentLog });
+  const threads = threadsOf([
+    ['thread_demo_second', ['lbl_demo_home_2']],
+    ['thread_demo_both', ['lbl_demo_home_1', 'lbl_demo_work', 'lbl_demo_home_2', 'lbl_demo_lead_2']],
+    ['thread_demo_neither', ['lbl_demo_work']],
+  ]);
+  const host = fakeHost(() => labels, threads);
+  const keeper = new LabelKeeper({ upstream: host.upstream, store, log: silentLog });
   await keeper.refresh();
   store.setThreads([...threads.values()]);
   assert.deepEqual(
@@ -171,12 +165,17 @@ test('two labels named 「首页」 (or 「指挥」): either one counts, unpin 
       ['thread_demo_neither', false, false],
     ],
   );
-  await keeper.setOnHome('thread_demo_second', true); // already pinned: nothing written
+  await keeper.setOnHome('thread_demo_second', true); // already pinned: the host changes nothing
   await keeper.setOnHome('thread_demo_both', false);
   await keeper.setOnHome('thread_demo_neither', true);
-  assert.deepEqual(written, [
-    ['thread_demo_both', ['lbl_demo_work', 'lbl_demo_lead_2']], // every 「首页」 off, the rest kept in order
-    ['thread_demo_neither', ['lbl_demo_work', 'lbl_demo_home_1']], // the first 「首页」 in the owner's list
-  ]);
+  assert.deepEqual(
+    [...threads.values()].map((t) => t.labels),
+    [
+      ['lbl_demo_home_2'],
+      ['lbl_demo_work', 'lbl_demo_lead_2'], // every 「首页」 off, the rest kept in order
+      ['lbl_demo_work', 'lbl_demo_home_1'], // the first 「首页」 in the owner's list
+    ],
+  );
   assert.deepEqual([store.isOnHome('thread_demo_both'), store.isOnHome('thread_demo_neither')], [false, true]);
+  assert.equal(await keeper.setOnHome('thread_demo_missing', true), false); // the host has no such thread
 });
