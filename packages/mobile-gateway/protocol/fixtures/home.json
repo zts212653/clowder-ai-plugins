@@ -743,7 +743,7 @@
   "allCount": 36,
   "composeTarget": {
     "conversationId": "thread_demo_main",
-    "label": "跟「家里的大事」说"
+    "name": "家里的大事"
   },
   "talking": [
     {

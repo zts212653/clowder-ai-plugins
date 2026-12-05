@@ -34,8 +34,9 @@ does not re-sort or re-filter.
   (size and distance from the centre by rank, an amber ring when a cat is waiting, small moons for
   the conversations opened from it). Pushing up closes it.
 
-The gateway finds a label by name the first time and then remembers its id, so renaming the label
-later keeps the same meaning. When the owner has no 「首页」 label yet, the first pin creates it.
+The gateway finds both labels by their current name on every labels read, the same rule as the host
+and the desktop: renaming 「首页」 to something else unpins everything it was on, and a label newly
+named 「首页」 is the one that counts. When the owner has no 「首页」 label yet, the first pin creates it.
 
 A conversation carrying the owner's label 「指挥」 (`LEAD_LABEL_NAME`) is a **lead conversation**.
 Opening it shows the **lead presentation** (decided by the owner on 2026-11-30; the desktop shows
@@ -95,7 +96,7 @@ The code expires after 5 minutes and works once.
 | `POST /v1/conversations/:id/messages` | Send `{"clientId": "<UUID>", "text": "..."}` → `202 {"clientId", "messageId", "draftRevision"}`; resending the same `clientId` does not duplicate. `clientId` is a UUID compared case-insensitively; the gateway normalizes it to lowercase in every response and event. An optional `"draftRevision": <n>` (the host draft revision the composer showed) makes the gateway take the sent text out of that draft once the message is accepted, keeping its attachments and reply target and leaving a draft changed since alone. The 202's `draftRevision` is the host draft revision after this, or `null` when the send carried none or the gateway could not read the draft; the app takes it as its draft revision. |
 | `POST /v1/conversations/:id/stop` | `{"executionId", "invocationId"}` (both required) → `200 {}` or `409 {"code": "execution_replaced" \| "execution_not_active"}` |
 | `PUT /v1/conversations/:id/home` | `{"onHome": true \| false}`: pin the conversation to home or unpin it (add or remove the 「首页」 label) → `200 {"conversationId", "onHome"}`; a `home` event follows once the host ranked it again. The API replaces a thread's labels as a whole set, so the gateway reads the conversation's current labels, adds or removes only the home label and writes the rest back unchanged |
-| `POST /v1/waiting/snooze` | `{"ids": ["<waiting id>", ...]}` (1 to 50 ids from `home.waiting`): Not now for three days → `200 {"snoozedUntil"}`; the gateway forwards to the host (`POST /api/home/waiting/snooze`), then a `home` event follows without them |
+| `POST /v1/waiting/snooze` | `{"ids": ["<waiting id>", ...]}` (1 to 1000 ids from `home.waiting`, each at most 600 characters; repeats count once): Not now for three days → `200 {"snoozedUntil"}`; then a `home` event follows without them. The gateway forwards to the host (`POST /api/home/waiting/snooze`) in batches of at most 200, one after another; if a batch fails it answers that error, the batches before it stay put off, and the next `home` shows which ones |
 | `GET /v1/conversations/:id/messages/:messageId/process` | The detail of one reply's process card, fetched when the card is shown in detail → `{"messageId", "steps": [{"tool", "summary", "status": "ok" \| "error" \| "running", "at"}], "more": <n>}`; at most 80 steps, `more` counts the rest |
 | `PUT /v1/conversations/:id/process-view` | `{"view": "brief" \| "detail"}` → `200 {"conversationId", "processView"}`. Stored on the host thread (`bubbleCli`: brief = `collapsed`, detail = `expanded`) |
 | `PUT /v1/conversations/:id/draft` | `{"text", "expectedRevision"}` → `200 {"text", "revision"}`, or `409 {"code": "draft_changed", "draft": {"text", "revision"}}` when the host draft changed since (another device typed). The host draft also holds attachments and a reply target; the gateway keeps them and only replaces the text. An empty `text` clears the text |
@@ -226,8 +227,9 @@ The code expires after 5 minutes and works once.
   message after the @ (at most 600 characters) for the peek card. `conversationName` is the star's
   `name` when the conversation is a star, else its title. Not now: `POST /v1/waiting/snooze`.
 - `allCount`: how many conversations the full list has.
-- `composeTarget`: where the bottom composer on home sends: the star the owner spoke in last, or
-  `null` when there is none.
+- `composeTarget`: `{"conversationId", "name"}`, where the bottom composer on home sends: the star the
+  owner spoke in last (`name` is its star name; the app writes the button label in its own
+  language), or `null` when there is none.
 - For the corner list (secondary): `talking` and `working` as before (the shared quiet-view
   function).
   - `talking`: up to 5 slots, newest owner message first, `{"kind": "conversation", ...}` or a
