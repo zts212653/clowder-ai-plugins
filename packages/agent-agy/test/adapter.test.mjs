@@ -114,6 +114,62 @@ test('Antigravity qualifies one conversation and resumes through the NDJSON port
   );
 });
 
+test('Antigravity distinguishes native terminal denial from an individual tool error', async () => {
+  const explanation = 'The protected operation was refused; here is what I found.';
+  const refusedTool = {
+    event: 'step_update',
+    step_update: {
+      conversation_id: nativeSessionId,
+      step_index: 1,
+      step_type: 'tool',
+      state: 'ERROR',
+      tool_name: 'run_command',
+      tool_info: { error: { message: 'Protected operation denied' } },
+    },
+  };
+  for (const [denied, response, expectedOutput, outcome, initId] of [
+    [[{ action: 'run_command' }], explanation, explanation, 'failed', nativeSessionId],
+    [[{ action: 'run_command' }], '', '', 'failed', nativeSessionId],
+    [[{ action: 'run_command' }], explanation, '', 'failed', undefined],
+    [[], explanation, explanation, 'completed', nativeSessionId],
+  ]) {
+    const { actions } = plugin.create().start();
+    const context = {
+      signal: new AbortController().signal,
+      nativeRuntime: {
+        prepare: async () => ({ agentFile: join('profile', 'cat-agent', 'agent.md') }),
+        async *run() {
+          for (const value of [
+            { ...initial, conversation_id: initId },
+            refusedTool,
+            result(nativeSessionId, response, denied),
+          ]) {
+            yield { kind: 'record', value };
+          }
+          yield { kind: 'exit', code: 0 };
+        },
+      },
+    };
+    const session = { sessionId: 'permission-fixture', instructions: 'fixture L0' };
+    assert.equal((await actions.openSession(session, context)).ok, true);
+    const observed = await Array.fromAsync(
+      actions.startTurn({ ...session, invocationId: 'one', prompt: 'hello' }, context),
+    );
+    assert.deepEqual(observed.at(-1), {
+      type: 'done',
+      outcome,
+      ...(denied.length ? { errorCode: 'native_permission_denied' } : {}),
+    });
+    assert.deepEqual(
+      observed.filter(({ type }) => type === 'output'),
+      expectedOutput ? [{ type: 'output', text: expectedOutput }] : [],
+    );
+    assert.deepEqual(observed.find(({ type }) => type === 'tool_result'), {
+      type: 'tool_result', callId: 'agy-step-1', status: 'error', output: 'Protected operation denied',
+    });
+  }
+});
+
 for (const [fixture, outcome, errorCode] of [
   ['resume-turn', 'completed', undefined],
   ['denied-mcp-turn', 'failed', 'native_permission_denied'],

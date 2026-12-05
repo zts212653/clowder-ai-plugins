@@ -223,7 +223,7 @@ function decideOutcome(result, deniedActions, anomalies, finalText) {
   if (anomalies.length > 0) return 'protocol_error';
   if (!result) return 'incomplete';
   if (result.status !== 'SUCCESS' || result.error) return 'error';
-  if (deniedActions.length > 0 && !finalText.trim()) return 'denied';
+  if (deniedActions.length > 0) return 'denied';
   return finalText.trim() === '' ? 'empty' : 'ok';
 }
 function accumulateTurn(events) {

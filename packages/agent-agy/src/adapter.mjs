@@ -226,16 +226,17 @@ function create() {
                     deniedTerminalPatterns.some((pattern) => pattern.test(error)),
                   );
                   const terminal = events.at(-1);
-                  const unconfirmed =
-                    turn.outcome === 'unconfirmed' &&
-                    !turn.deniedActions.length &&
+                  const associatedResponse =
                     events[0]?.kind === 'init' &&
                     initConversationId === session.nativeSessionId &&
                     terminal?.kind === 'result' &&
                     terminal.conversationId === session.nativeSessionId &&
                     terminal.hasResponse &&
                     events.slice(1, -1).every((event) => event.kind === 'step');
-                  const success = frame.code === 0 && Boolean(session.nativeSessionId) && (turn.outcome === 'ok' || unconfirmed);
+                  const cleanExit = frame.code === 0 && Boolean(session.nativeSessionId);
+                  const unconfirmed = turn.outcome === 'unconfirmed' && !turn.deniedActions.length && associatedResponse;
+                  const success = cleanExit && (turn.outcome === 'ok' || unconfirmed);
+                  const denialExplanation = cleanExit && turn.outcome === 'denied' && associatedResponse && turn.finalText.trim();
                   if (!signal.aborted) {
                     for (const call of turn.toolCalls) {
                       const callId = 'agy-step-' + call.stepIndex;
@@ -247,7 +248,7 @@ function create() {
                         ...(output ? { output: output.slice(0, 8192) } : {}),
                       };
                     }
-                    if (success) {
+                    if (success || denialExplanation) {
                       if (unconfirmed) yield { type: 'status', detail: 'AGY 部分步骤身份未确认，已保留完整回复。' };
                       yield { type: 'output', text: turn.finalText };
                     }
