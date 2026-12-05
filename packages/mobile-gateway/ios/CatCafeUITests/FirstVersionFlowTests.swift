@@ -560,6 +560,24 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertEqual(writes.compactMap { $0.body?["onHome"] as? Bool }, [true, false], "written in the order asked")
         XCTAssertFalse(pinRow.label.contains("已固定"), "unpinned, as last asked")
 
+        // 32f. Round 6: the gateway starts again while the app is closed (a new run, counting from 1)
+        // and the desktop puts an item off meanwhile. The app opens on its cached home, whose version
+        // is higher; the new run's first home still wins, with no event to say so.
+        mock.call("POST", "dev/reset-home")
+        must(app.buttons["waiting-wait_demo_launch"], 10)
+        sleep(1) // the cache is written
+        app.terminate()
+        mock.call("POST", "dev/restart", body: ["putOff": ["wait_demo_launch"]])
+        let seqBeforeColdStart = mock.lastSeq()
+        app.launch()
+        must(mainLine, 20)
+        let homeReadAt = Date()
+        while !mock.requests(since: seqBeforeColdStart).contains(where: { $0.method == "GET" && $0.path.hasPrefix("/v1/home") }),
+              Date().timeIntervalSince(homeReadAt) < 15 { usleep(200_000) }
+        XCTAssertTrue(waitForDisappearance(app.buttons["waiting-wait_demo_launch"], timeout: 5),
+                      "the new run's first home replaced the cached one")
+        shot("32f-new-run-after-cold-start")
+
         // 33. Home with no stars, then a host that has no home data yet (the mock's 清空首页 / 旧主机).
         must(mainLine, 10)
         mainLine.tap()

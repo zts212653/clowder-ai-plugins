@@ -54,6 +54,8 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
 - POST /dev/offline {"seconds"}: drops every connection for that long, like 断网.
 - POST /dev/home-delay {"ms"}: the next GET /v1/home takes the home as it is when the request
   comes and answers it ms later (an old read that answers late).
+- POST /dev/restart {"putOff": [waiting ids]}: as if the gateway started again: a new run whose
+  versions count from 1, with those waiting items put off on the desktop meanwhile.
 """
 
 import argparse
@@ -227,6 +229,7 @@ class State:
         self.process_fail_once = set()  # message ids whose next process fetch fails
         self.snooze_delay_ms = 0          # dev: the next Not now answers after this long
         self.home_delay_ms = 0
+        self.run = secrets.token_hex(8)  # like the gateway: a new run each start, versions from 1
         self.home_version = 0
         self.snooze_fail_once = False     # dev: the next Not now answers 503
         self.pin_delay_ms = 0             # dev: the next pin or unpin is written this late            # dev: the next home read answers this late, with the home of when it came
@@ -417,6 +420,7 @@ class State:
     def home_body(self):
         with self.lock:
             body = copy.deepcopy(self.home)
+            body["run"] = self.run
             body["version"] = self.next_version()
         body["serverTime"] = now_ms()
         return body
@@ -431,10 +435,24 @@ class State:
                 target["presentation"] = presentation
 
     def next_version(self):
-        """Like the gateway: every home built and every write get a higher version than the one before."""
+        """Like the gateway: every home built and every write count one up within the run (no clock)."""
         with self.lock:
-            self.home_version = max(time.time_ns() // 1000, self.home_version + 1)
+            self.home_version += 1
             return self.home_version
+
+    def restart(self, put_off):
+        """Dev: the gateway started again (a new run, versions from 1); meanwhile the desktop put off
+        `put_off`. No home is pushed: the app reads one when it connects."""
+        with self.lock:
+            self.run = secrets.token_hex(8)
+            self.home_version = 0
+            self.home["waiting"] = [w for w in self.home["waiting"] if w["id"] not in put_off]
+            for star in self.home["stars"]:
+                left = [w for w in self.home["waiting"] if w["conversationId"] == star["id"]]
+                star["needsYou"] = len(left)
+                star["waiting"] = {"count": len(left), "oldestAt": min(w["at"] for w in left)} if left else None
+                if not left:
+                    star["why"] = [w for w in star["why"] if w["kind"] != "waiting"]
 
     def put_on_home(self, cid, on_home):
         """Like adding or removing the 「首页」 label: homePinned everywhere the conversation shows;
@@ -727,6 +745,9 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["dev", "reset-home"]:
             STATE.reset_home()
             return self.send_json(200, {})
+        if parts == ["dev", "restart"]:
+            STATE.restart(set(body.get("putOff", [])))
+            return self.send_json(200, {})
         if parts == ["dev", "process-fail"]:
             STATE.process_fail_once.add(body.get("messageId"))
             return self.send_json(200, {})
@@ -755,7 +776,7 @@ class Handler(BaseHTTPRequestHandler):
                 STATE.snooze_fail_once = False
                 return self.error(503, "upstream_unavailable", "Cat Café is not reachable on this Mac right now")
             until, version = STATE.snooze(set(ids))
-            return self.send_json(200, {"snoozedUntil": until, "version": version})
+            return self.send_json(200, {"snoozedUntil": until, "run": STATE.run, "version": version})
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "messages":
             return self.send_message(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "stop":
@@ -952,7 +973,7 @@ class Handler(BaseHTTPRequestHandler):
         if delay:
             time.sleep(delay / 1000)  # dev: a slow pin, so a second one could overtake it
         version = STATE.put_on_home(cid, on_home)
-        self.send_json(200, {"conversationId": cid, "onHome": on_home, "version": version})
+        self.send_json(200, {"conversationId": cid, "onHome": on_home, "run": STATE.run, "version": version})
 
     def stop(self, cid, body):
         if not body.get("executionId") or not body.get("invocationId"):

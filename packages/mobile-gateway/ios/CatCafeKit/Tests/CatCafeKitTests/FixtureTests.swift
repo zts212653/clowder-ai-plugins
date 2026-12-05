@@ -55,6 +55,8 @@ final class FixtureTests: XCTestCase {
 
     func testHomeDecodes() throws {
         let home = try decoder.decode(HomeResponse.self, from: Fixtures.data("home.json"))
+        XCTAssertEqual(home.run, "demo0run0000000a")
+        XCTAssertEqual(home.version, 42)
         XCTAssertEqual(home.v, 1)
 
         // Home is the host's ranking, in its order (the app does not re-sort).

@@ -443,7 +443,8 @@ public enum TalkingSlot: Codable, Hashable, Sendable, Identifiable {
 public struct HomeResponse: Codable, Hashable, Sendable {
     public var v: Int
     public var serverTime: EpochMs
-    /// Increases with every home the gateway builds; 0 from a gateway or cache that had none.
+    /// The gateway's run (a random id per start) and its counter within that run; "" and 0 when unknown.
+    public var run: String
     public var version: Int64
     /// The host's ranking, best first. The app does not re-sort or re-filter it.
     public var stars: [HomeStar]
@@ -458,12 +459,13 @@ public struct HomeResponse: Codable, Hashable, Sendable {
     public var talking: [TalkingSlot]
     public var working: [WorkingItem]
 
-    enum CodingKeys: String, CodingKey { case v, serverTime, version, stars, starsAsOf, waiting, allCount, composeTarget, talking, working }
+    enum CodingKeys: String, CodingKey { case v, serverTime, run, version, stars, starsAsOf, waiting, allCount, composeTarget, talking, working }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         v = try c.decode(Int.self, forKey: .v)
         serverTime = try c.decode(EpochMs.self, forKey: .serverTime)
+        run = try c.decodeIfPresent(String.self, forKey: .run) ?? ""
         version = try c.decodeIfPresent(Int64.self, forKey: .version) ?? 0
         stars = try c.decodeIfPresent([HomeStar].self, forKey: .stars) ?? []
         starsAsOf = try c.decodeIfPresent(EpochMs.self, forKey: .starsAsOf)
@@ -849,19 +851,22 @@ struct SnoozeRequest: Encodable {
 public struct SnoozeResponse: Codable, Hashable, Sendable {
     /// Until when the host hides them.
     public var snoozedUntil: EpochMs
-    /// Every home built after this write has a higher version.
+    /// The run and version of this write: later homes of that run have a higher version.
+    public var run: String
     public var version: Int64
 }
 
 public struct SetHomeResponse: Codable, Hashable, Sendable {
     public var conversationId: String
     public var onHome: Bool
-    /// Every home built after this write has a higher version.
+    /// The run and version of this write: later homes of that run have a higher version.
+    public var run: String
     public var version: Int64
 
-    public init(conversationId: String, onHome: Bool, version: Int64) {
+    public init(conversationId: String, onHome: Bool, run: String, version: Int64) {
         self.conversationId = conversationId
         self.onHome = onHome
+        self.run = run
         self.version = version
     }
 }

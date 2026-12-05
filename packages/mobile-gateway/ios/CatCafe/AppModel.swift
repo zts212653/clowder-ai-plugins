@@ -223,7 +223,7 @@ final class AppModel {
             toast = (pinned ? String(localized: "没能固定到首页：") : String(localized: "没能取消固定：")) + Self.describe(error)
             return false
         }
-        ledger.pinSucceeded(id, action: action, version: answer.version)
+        ledger.pinSucceeded(id, action: action, run: answer.run, version: answer.version)
         show()
         saveSettled()
         stores[id]?.conversation?.homePinned = pinned
@@ -244,7 +244,7 @@ final class AppModel {
         for (index, batch) in batches.enumerated() {
             do {
                 let answer = try await client.snooze(batch.map(\.id))
-                ledger.succeeded(batch.map(\.id), version: answer.version)
+                ledger.succeeded(batch.map(\.id), run: answer.run, version: answer.version)
                 saveSettled()
             } catch {
                 handle(error)
@@ -461,8 +461,8 @@ final class AppModel {
         case .message(let m):
             stores[m.conversationId]?.apply(message: m)
         case .reset:
-            // The gateway started again or lost track; its clock may have gone back.
-            ledger.forgetOrder()
+            // The gateway lost track (or started again): read everything again. Homes carry the
+            // gateway's run, so the ledger needs no telling which ones came later.
             Task { await refreshAfterReconnect() }
         case .unknown:
             break
