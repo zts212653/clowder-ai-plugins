@@ -128,7 +128,15 @@ public final class GatewayClient: @unchecked Sendable {
         }
     }
 
-    /// Puts a conversation on home (`onHome: true`) or takes it off. A `home` event follows.
+    /// Not now: the host hides these waiting items for three days (the desktop too). A `home` event follows.
+    @discardableResult
+    public func snooze(_ waitingIds: [String]) async throws -> SnoozeResponse {
+        let body = try encoder.encode(SnoozeRequest(ids: waitingIds))
+        let (data, _) = try await perform("POST", path: ["v1", "waiting", "snooze"], body: body)
+        return try decode(SnoozeResponse.self, data)
+    }
+
+    /// Pins a conversation to home (`onHome: true`, the 「首页」 label) or unpins it. A `home` event follows.
     @discardableResult
     public func setHome(_ conversationId: String, onHome: Bool) async throws -> SetHomeResponse {
         let body = try encoder.encode(SetHomeRequest(onHome: onHome))

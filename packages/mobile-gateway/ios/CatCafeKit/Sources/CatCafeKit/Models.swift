@@ -133,12 +133,14 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
     public var lastHumanAt: EpochMs?
     /// Present on children and full-list items when the gateway knows the parent.
     public var parentId: String?
-    /// `lead` exactly when the conversation carries the home label (it is on home), `plain` otherwise.
+    /// `lead` exactly when the conversation carries the 「指挥」 label, `plain` otherwise.
     public var presentation: Presentation
+    /// Carries the 「首页」 label: pinned to home, it never folds under "更多".
+    public var homePinned: Bool
 
     public init(id: String, title: String, pinned: Bool = false, cat: CatRef?, status: ConversationStatus,
                 running: Int = 0, needsYou: Int = 0, unread: Int = 0, lastHumanAt: EpochMs? = nil, parentId: String? = nil,
-                presentation: Presentation = .plain) {
+                presentation: Presentation = .plain, homePinned: Bool = false) {
         self.id = id
         self.title = title
         self.pinned = pinned
@@ -150,10 +152,11 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
         self.lastHumanAt = lastHumanAt
         self.parentId = parentId
         self.presentation = presentation
+        self.homePinned = homePinned
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, pinned, cat, status, running, needsYou, unread, lastHumanAt, parentId, presentation
+        case id, title, pinned, cat, status, running, needsYou, unread, lastHumanAt, parentId, presentation, homePinned
     }
 
     public init(from decoder: Decoder) throws {
@@ -169,27 +172,169 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
         lastHumanAt = try c.decodeIfPresent(EpochMs.self, forKey: .lastHumanAt)
         parentId = try c.decodeIfPresent(String.self, forKey: .parentId)
         presentation = try c.decodeIfPresent(Presentation.self, forKey: .presentation) ?? .plain
+        homePinned = try c.decodeIfPresent(Bool.self, forKey: .homePinned) ?? false
     }
 }
 
 // MARK: - Home
 
-public struct Choice: Codable, Hashable, Sendable, Identifiable {
-    public var id: String
-    public var label: String
+/// Why a star is on home: small chips under its peek bubble. Kinds this build does not know decode as `.other`.
+public enum HomeReason: Codable, Hashable, Sendable {
+    case visits(days14: Int, days60: Int)
+    case rhythm(everyDays: Int, due: Bool)
+    case galaxy(activeKids14d: Int)
+    case waiting
+    case pinned
+    case other(String)
+
+    private enum Keys: String, CodingKey { case kind, days14, days60, everyDays, due, activeKids14d }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let kind = try c.decode(String.self, forKey: .kind)
+        switch kind {
+        case "visits": self = .visits(days14: try c.decode(Int.self, forKey: .days14), days60: try c.decode(Int.self, forKey: .days60))
+        case "rhythm": self = .rhythm(everyDays: try c.decode(Int.self, forKey: .everyDays), due: try c.decode(Bool.self, forKey: .due))
+        case "galaxy": self = .galaxy(activeKids14d: try c.decode(Int.self, forKey: .activeKids14d))
+        case "waiting": self = .waiting
+        case "pinned": self = .pinned
+        default: self = .other(kind)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .visits(let d14, let d60):
+            try c.encode("visits", forKey: .kind); try c.encode(d14, forKey: .days14); try c.encode(d60, forKey: .days60)
+        case .rhythm(let every, let due):
+            try c.encode("rhythm", forKey: .kind); try c.encode(every, forKey: .everyDays); try c.encode(due, forKey: .due)
+        case .galaxy(let kids):
+            try c.encode("galaxy", forKey: .kind); try c.encode(kids, forKey: .activeKids14d)
+        case .waiting: try c.encode("waiting", forKey: .kind)
+        case .pinned: try c.encode("pinned", forKey: .kind)
+        case .other(let kind): try c.encode(kind, forKey: .kind)
+        }
+    }
 }
 
-public struct NeedsYouItem: Codable, Hashable, Sendable, Identifiable {
+/// A conversation opened from a star: one of its moons in the sky.
+public struct StarKid: Codable, Hashable, Sendable, Identifiable {
     public var id: String
-    /// `mention`, `decision` or `error` today; kept as a string so a new kind still decodes.
+    public var title: String
+    public var lastActiveAt: EpochMs
+    public var running: Bool
+    public var waiting: Bool
+
+    public init(id: String, title: String, lastActiveAt: EpochMs, running: Bool = false, waiting: Bool = false) {
+        self.id = id
+        self.title = title
+        self.lastActiveAt = lastActiveAt
+        self.running = running
+        self.waiting = waiting
+    }
+}
+
+/// One of the host's ranked conversations: a home row and a star in the sky.
+public struct HomeStar: Codable, Hashable, Sendable, Identifiable {
+    public struct Note: Codable, Hashable, Sendable {
+        public var text: String
+        public var asOf: EpochMs
+    }
+
+    public struct Waiting: Codable, Hashable, Sendable {
+        public var count: Int
+        public var oldestAt: EpochMs
+    }
+
+    public var conversation: Conversation
+    /// The short name the host's status cat wrote (or the title until it wrote one).
+    public var name: String
+    public var rank: Int
+    /// Past the first twelve and not pinned: folded under "更多" on the list, the outer ring in the sky.
+    public var folded: Bool
+    /// The status cat's one line on where it stands; nil until it wrote one.
+    public var note: Note?
+    public var waiting: Waiting?
+    public var lastActiveAt: EpochMs
+    public var why: [HomeReason]
+    public var kids: [StarKid]
+
+    public var id: String { conversation.id }
+    public var homePinned: Bool {
+        get { conversation.homePinned }
+        set { conversation.homePinned = newValue }
+    }
+
+    enum CodingKeys: String, CodingKey { case name, rank, folded, note, waiting, lastActiveAt, why, kids }
+
+    public init(conversation: Conversation, name: String, rank: Int, folded: Bool = false, note: Note? = nil, waiting: Waiting? = nil,
+                lastActiveAt: EpochMs, why: [HomeReason] = [], kids: [StarKid] = []) {
+        self.conversation = conversation
+        self.name = name
+        self.rank = rank
+        self.folded = folded
+        self.note = note
+        self.waiting = waiting
+        self.lastActiveAt = lastActiveAt
+        self.why = why
+        self.kids = kids
+    }
+
+    public init(from decoder: Decoder) throws {
+        conversation = try Conversation(from: decoder)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? conversation.title
+        rank = try c.decode(Int.self, forKey: .rank)
+        folded = try c.decodeIfPresent(Bool.self, forKey: .folded) ?? false
+        note = try c.decodeIfPresent(Note.self, forKey: .note)
+        waiting = try c.decodeIfPresent(Waiting.self, forKey: .waiting)
+        lastActiveAt = try c.decodeIfPresent(EpochMs.self, forKey: .lastActiveAt) ?? 0
+        why = try c.decodeIfPresent([HomeReason].self, forKey: .why) ?? []
+        kids = try c.decodeIfPresent([StarKid].self, forKey: .kids) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try conversation.encode(to: encoder)
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(rank, forKey: .rank)
+        try c.encode(folded, forKey: .folded)
+        try c.encodeIfPresent(note, forKey: .note)
+        try c.encodeIfPresent(waiting, forKey: .waiting)
+        try c.encode(lastActiveAt, forKey: .lastActiveAt)
+        try c.encode(why, forKey: .why)
+        try c.encode(kids, forKey: .kids)
+    }
+}
+
+/// A cat waiting for the owner: an @-mention or an approval. The merged card and the peek cards.
+public struct WaitingItem: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    /// `mention` or `approval` today; kept as a string so a new kind still decodes.
     public var kind: String
     public var conversationId: String
-    public var conversationTitle: String
+    public var conversationName: String
     public var cat: CatRef?
-    public var summary: String
+    /// The first line under the @ (an approval's title).
+    public var line: String
+    /// The message after the @, for the peek card.
+    public var text: String
     public var messageId: String?
     public var at: EpochMs
-    public var choices: [Choice]?
+
+    public init(id: String, kind: String, conversationId: String, conversationName: String, cat: CatRef?, line: String, text: String,
+                messageId: String?, at: EpochMs) {
+        self.id = id
+        self.kind = kind
+        self.conversationId = conversationId
+        self.conversationName = conversationName
+        self.cat = cat
+        self.line = line
+        self.text = text
+        self.messageId = messageId
+        self.at = at
+    }
 }
 
 public struct WorkingItem: Codable, Hashable, Sendable, Identifiable {
@@ -284,38 +429,82 @@ public enum TalkingSlot: Codable, Hashable, Sendable, Identifiable {
 public struct HomeResponse: Codable, Hashable, Sendable {
     public var v: Int
     public var serverTime: EpochMs
-    /// The lead conversations, owner-last-message first (pinned first among equals). The home screen.
-    public var lines: [Conversation]
-    /// Lead conversations that went quiet, same shape and order; home folds them into one row.
-    public var olderLines: [Conversation]
-    /// Where the home composer sends: the lead conversation the owner spoke in last, or nil.
+    /// The host's ranking, best first. The app does not re-sort or re-filter it.
+    public var stars: [HomeStar]
+    /// When the host computed the stars; nil when the gateway has not got them (an older host).
+    public var starsAsOf: EpochMs?
+    /// The merged waiting card, in the host's order.
+    public var waiting: [WaitingItem]
+    public var allCount: Int
+    /// Where the home composer sends: the star the owner spoke in last, or nil.
     public var composeTarget: ComposeTarget?
     // For the corner list.
-    public var needsYou: [NeedsYouItem]
     public var talking: [TalkingSlot]
     public var working: [WorkingItem]
 
-    enum CodingKeys: String, CodingKey { case v, serverTime, lines, olderLines, composeTarget, needsYou, talking, working }
+    enum CodingKeys: String, CodingKey { case v, serverTime, stars, starsAsOf, waiting, allCount, composeTarget, talking, working }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         v = try c.decode(Int.self, forKey: .v)
         serverTime = try c.decode(EpochMs.self, forKey: .serverTime)
-        lines = try c.decodeIfPresent([Conversation].self, forKey: .lines) ?? []
-        olderLines = try c.decodeIfPresent([Conversation].self, forKey: .olderLines) ?? []
+        stars = try c.decodeIfPresent([HomeStar].self, forKey: .stars) ?? []
+        starsAsOf = try c.decodeIfPresent(EpochMs.self, forKey: .starsAsOf)
+        waiting = try c.decodeIfPresent([WaitingItem].self, forKey: .waiting) ?? []
+        allCount = try c.decodeIfPresent(Int.self, forKey: .allCount) ?? 0
         composeTarget = try c.decodeIfPresent(ComposeTarget.self, forKey: .composeTarget)
-        needsYou = try c.decodeIfPresent([NeedsYouItem].self, forKey: .needsYou) ?? []
         talking = try c.decodeIfPresent([TalkingSlot].self, forKey: .talking) ?? []
         working = try c.decodeIfPresent([WorkingItem].self, forKey: .working) ?? []
     }
 
+    /// Home rows: the stars that do not fold, in the host's order.
+    public var rows: [HomeStar] { stars.filter { !$0.folded } }
+    /// Stars folded under "更多".
+    public var more: [HomeStar] { stars.filter(\.folded) }
+
+    /// How many different cats are waiting (a waiting item without a cat counts once).
+    public var waitingCats: Int {
+        Set(waiting.map { $0.cat?.id ?? "" }).count
+    }
+
+    /// The waiting items in one conversation, in the host's order.
+    public func waiting(in conversationId: String) -> [WaitingItem] {
+        waiting.filter { $0.conversationId == conversationId }
+    }
+
+    /// Takes waiting items out at once (Not now); the next home is the truth.
+    public mutating func removeWaiting(_ ids: Set<String>) {
+        let gone = waiting.filter { ids.contains($0.id) }
+        guard !gone.isEmpty else { return }
+        waiting.removeAll { ids.contains($0.id) }
+        var lessBy: [String: Int] = [:]
+        for item in gone { lessBy[item.conversationId, default: 0] += 1 }
+        for index in stars.indices {
+            guard let less = lessBy[stars[index].id] else { continue }
+            let left = max(0, stars[index].conversation.needsYou - less)
+            stars[index].conversation.needsYou = left
+            stars[index].waiting = left == 0 ? nil : stars[index].waiting.map { HomeStar.Waiting(count: left, oldestAt: $0.oldestAt) }
+            if left == 0 { stars[index].why.removeAll { $0 == .waiting } }
+            for k in stars[index].kids.indices where !waiting.contains(where: { $0.conversationId == stars[index].kids[k].id }) {
+                stars[index].kids[k].waiting = false
+            }
+        }
+    }
+
+    /// Pins or unpins a star at once; a star past the first twelve folds again when unpinned.
+    public mutating func setHomePinned(_ pinned: Bool, for conversationId: String) {
+        for index in stars.indices where stars[index].id == conversationId {
+            stars[index].homePinned = pinned
+            stars[index].folded = !pinned && stars[index].rank > Self.homeRows
+        }
+    }
+
+    public static let homeRows = 12
+
     /// Applies a `status` event to every place this conversation shows on home.
     public mutating func apply(status: ConversationStatus, to conversationId: String) {
-        for index in lines.indices where lines[index].id == conversationId {
-            lines[index].status = status
-        }
-        for index in olderLines.indices where olderLines[index].id == conversationId {
-            olderLines[index].status = status
+        for index in stars.indices where stars[index].id == conversationId {
+            stars[index].conversation.status = status
         }
         for index in talking.indices {
             switch talking[index] {
@@ -627,6 +816,15 @@ public struct FocusRequest: Codable, Hashable, Sendable {
 /// `PUT /v1/conversations/:id/home`: put the conversation on home or take it off.
 public struct SetHomeRequest: Codable, Hashable, Sendable {
     public var onHome: Bool
+}
+
+struct SnoozeRequest: Encodable {
+    var ids: [String]
+}
+
+public struct SnoozeResponse: Codable, Hashable, Sendable {
+    /// Until when the host hides them.
+    public var snoozedUntil: EpochMs
 }
 
 public struct SetHomeResponse: Codable, Hashable, Sendable {
