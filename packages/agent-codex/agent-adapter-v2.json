@@ -13,7 +13,8 @@
         "openSession",
         "startTurn",
         "cancel",
-        "release"
+        "release",
+        "login"
       ]
     },
     {

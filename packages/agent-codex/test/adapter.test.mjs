@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import plugin from '../src/adapter.mjs';
+import packaged from '../src/index.mjs';
+
+test('only the Codex CLI contribution plans managed login without an execution port', () => {
+  const { actions } = packaged.create().start();
+  const inaccessibleNativeRuntime = new Proxy({}, {
+    get() {
+      assert.fail('a credential-free login plan must not access a native port');
+    },
+  });
+  assert.deepEqual(
+    actions['codex.login']({ args: ['untrusted'] }, { nativeRuntime: inaccessibleNativeRuntime }),
+    ['-c', 'cli_auth_credentials_store="file"', 'login'],
+  );
+  assert.equal(Object.hasOwn(actions, 'codex-app-server.login'), false);
+});
 
 test('Codex exec binds its native identifier, streams once, forwards usage, and resumes over stdin', async () => {
   const { actions } = plugin.create().start();

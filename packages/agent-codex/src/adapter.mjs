@@ -17,6 +17,7 @@ function create() {
       return {
         actions: {
           describe: () => ({ title: 'Codex' }),
+          login: () => ['-c', 'cli_auth_credentials_store="file"', 'login'],
           async detect(_input, context) {
             const state = await context?.nativeRuntime?.inspect?.(context.signal) ?? unavailable;
             return state;
