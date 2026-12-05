@@ -25,7 +25,7 @@ Open Plugin Manager in your local Host, choose the local archive upload action, 
 | Claude Code | SDK | `local.agent-claude-code-sdk-candidate/claude-sdk` | `0.1.0-alpha.9` |
 | Codex | CLI | `official.agent-codex/codex` | `0.1.0-alpha.4` |
 | Codex | App Server | `local.agent-codex-app-server-candidate/codex-app-server` | `0.1.0-alpha.15` |
-| Antigravity | CLI, ACP | `official.agent-agy/agy` | `0.1.0-alpha.5` |
+| Antigravity | CLI, ACP | `official.agent-agy/agy` | `0.1.0-alpha.6` |
 | Kimi | CLI, ACP | `official.agent-kimi/kimi` | `0.1.0-alpha.5` |
 | OpenCode | CLI | `local.agent-opencode-run-json-candidate/opencode-run-json` | `0.1.0-alpha.2` |
 | OpenCode | ACP | `official.agent-opencode/opencode` | `0.1.0-alpha.3` |

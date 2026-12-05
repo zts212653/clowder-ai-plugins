@@ -13,9 +13,9 @@ assert.ok(npm, 'Run npm run pack:h9-agents from the plugin repository.');
 const packages = [
   [
     'agent-agy',
-    '0.1.0-alpha.5',
-    'sha512-Ee62SZuU2w8ZpFWHa2rpYU7KlWwXq9GNzrsTz5A7C6e/gS1ImEDYdnrnMbycYXjlnuiJT3j/nZ7KW9K4/nvT3Q==',
-    'sha512-QyHzemW1GHLq5GDZa3YcImhHdOu+DQI6CyG7AaolvPfT3ZtkWJU5Qxcbr2Sqwa4VvJ083XmL6FqcIhQ5h9cDJA==',
+    '0.1.0-alpha.6',
+    'sha512-lzv3Fq0jx4oAvViU3bUiAGEztGMHMkHWnSZsNc8vOFQkVC549RVnBvhYDhnoBNvNGNZtREdn1tE7ayrivVeRyQ==',
+    'sha512-puzfP5CgK9ylEftzQZSZwVg2lrUG2jnNe+Qwcbfldteutzcb93ACvmJtrTOO9x2W1Z8ekszHuDaWFLtL8jHbGw==',
   ],
   [
     'agent-claude-code',

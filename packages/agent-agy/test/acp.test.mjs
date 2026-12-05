@@ -180,3 +180,49 @@ test('saved ACP rejects a different resumed native ID without switching authenti
     ['terminate', sessionId],
   ]);
 });
+
+test('saved AGY ACP can use the Host-owned transport when its MCP sources require private credentials', async () => {
+  const { actions } = plugin.create().start();
+  const input = { sessionId: 'approved-mcp', instructions: 'frozen role', resume: { nativeSessionId } };
+  const calls = [];
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      acp: {
+        async open(request) {
+          calls.push('open');
+          assert.deepEqual(request, { hostSessionId: input.sessionId, resumeNativeSessionId: nativeSessionId });
+          return { ok: true, nativeSessionId };
+        },
+        async *prompt(request) {
+          calls.push('prompt');
+          assert.deepEqual(request, { hostSessionId: input.sessionId, prompt: 'read note' });
+          yield { kind: 'update', update: { sessionId: nativeSessionId, update: {
+            sessionUpdate: 'tool_call', toolCallId: 'read', title: 'mcp_note', status: 'completed',
+            rawOutput: 'note fixture',
+          } } };
+          yield { kind: 'update', update: { sessionId: nativeSessionId, update: {
+            sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'note fixture' },
+          } } };
+          yield { kind: 'terminal', stopReason: 'end_turn', finalResponse: true };
+        },
+        async release(sessionId) {
+          calls.push('release');
+          assert.equal(sessionId, input.sessionId);
+        },
+      },
+    },
+  };
+  assert.deepEqual(await actions.openSession(input, context), { ok: true, binding: { state: 'bound', nativeSessionId } });
+  assert.deepEqual(
+    await Array.fromAsync(actions.startTurn({ sessionId: input.sessionId, invocationId: 'turn', prompt: 'read note' }, context)),
+    [
+      { type: 'tool_call', callId: 'read', name: 'mcp_note' },
+      { type: 'tool_result', callId: 'read', status: 'ok', output: 'note fixture' },
+      { type: 'output', text: 'note fixture' },
+      { type: 'done', outcome: 'completed' },
+    ],
+  );
+  assert.deepEqual(await actions.release({ sessionId: input.sessionId }, context), { ok: true });
+  assert.deepEqual(calls, ['open', 'prompt', 'release']);
+});
