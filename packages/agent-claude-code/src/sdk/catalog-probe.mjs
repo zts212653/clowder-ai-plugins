@@ -16,24 +16,59 @@ function projectModels(raw) {
     const resolvedModel = modelId(model.resolvedModel);
     const displayName = nonEmpty(model.displayName, 256);
     const description = nonEmpty(model.description, 1024);
-    return [{ value, ...(resolvedModel && { resolvedModel }), ...(displayName && { displayName }),
-      ...(description && { description }), ...(typeof model.supportsEffort === 'boolean' && { supportsEffort: model.supportsEffort }),
-      ...(Array.isArray(model.supportedEffortLevels) && {
-        supportedEffortLevels: [...new Set(model.supportedEffortLevels.filter((value) => effortValues.has(value)))],
-      }),
+    const efforts = model.supportsEffort === false
+      ? []
+      : Array.isArray(model.supportedEffortLevels)
+        ? [...new Set(model.supportedEffortLevels.filter((value) => effortValues.has(value)))]
+          .map((value) => ({ value, label: value }))
+        : undefined;
+    return [{ value, label: displayName ?? value, ...(resolvedModel && { resolvedModel }),
+      ...(description && { description }), ...(efforts && { efforts }),
     }];
   }) : [];
 }
 
-function projectDefaults(model, effort) {
+function configuredEffort(value) {
+  return effortValues.has(value) || value === 'auto' ? value : undefined;
+}
+
+function projectDefaults(models, settings, requestedModel, environmentDefaults) {
+  const sources = Array.isArray(settings) ? settings : [];
+  const firstValue = (read) => sources.map(read).find((value) => value !== undefined);
+  const findChoice = (value) =>
+    value ? models.find((row) => row.value === value || row.resolvedModel === value) : undefined;
+  const resolveModel = (model) => {
+    const id = model?.replace(/\[1m\]$/i, '');
+    return id && (models.find((row) => row.value === id)?.resolvedModel ?? id);
+  };
+  const defaultModel = modelId(environmentDefaults?.model)
+    ?? firstValue((source) => modelId(source?.env?.ANTHROPIC_MODEL))
+    ?? firstValue((source) => modelId(source?.model));
+  const envEffort = configuredEffort(environmentDefaults?.effort)
+    ?? firstValue((source) => configuredEffort(source?.env?.CLAUDE_CODE_EFFORT_LEVEL));
+  const effortFor = (model) => {
+    const id = resolveModel(model);
+    return envEffort ?? firstValue((source) =>
+      configuredEffort(id && source?.modelSettings?.[id]?.effortLevel)
+      ?? configuredEffort(source?.effortLevel));
+  };
+  const selection = modelId(requestedModel) ?? defaultModel;
+  const defaultEffort = effortFor(defaultModel);
+  const selectedEffort = effortFor(selection);
   return {
-    ...(modelId(model) && { ANTHROPIC_MODEL: model }),
-    ...(effortValues.has(effort) && { CLAUDE_CODE_EFFORT_LEVEL: effort }),
+    ...(defaultModel && {
+      defaultModel,
+      defaultModelLabel: (findChoice(defaultModel) ?? findChoice(resolveModel(defaultModel)))?.label ?? defaultModel,
+      defaultModelSource: 'tool_config',
+    }),
+    ...(defaultEffort && { defaultEffort, defaultEffortSource: 'tool_config' }),
+    ...(selection && { selectedModel: selection }),
+    ...(selectedEffort && { selectedEffort, selectedEffortSource: 'tool_config' }),
   };
 }
 
 /** Only the disposable original CLI supplies catalog data. */
-export async function readClaudeSdkCatalog(query, { requestId, cwd, environmentDefaults }, context) {
+export async function readClaudeSdkCatalog(query, { requestId, cwd, requestedModel, settings, environmentDefaults }, context) {
   const native = context?.nativeRuntime;
   if (typeof native?.openProcess !== 'function' || typeof requestId !== 'string' || !requestId ||
       typeof cwd !== 'string' || !isAbsolute(cwd) || !context.signal)
@@ -88,6 +123,11 @@ export async function readClaudeSdkCatalog(query, { requestId, cwd, environmentD
     if (opened && !exit) throw new Error('Claude SDK catalog process exit unconfirmed');
   }
   if (context.signal.aborted) throw new Error('Claude SDK catalog request ended');
-  const env = projectDefaults(environmentDefaults?.model, environmentDefaults?.effort);
-  return { models: projectModels(models), ...(Object.keys(env).length && { env }) };
+  const catalog = projectModels(models);
+  return {
+    status: catalog.length ? 'live' : 'unavailable',
+    models: catalog,
+    ...(!catalog.length && { message: 'discovery_failed' }),
+    ...projectDefaults(catalog, settings, requestedModel, environmentDefaults),
+  };
 }

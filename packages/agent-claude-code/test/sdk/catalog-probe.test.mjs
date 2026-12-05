@@ -69,9 +69,12 @@ test('the activated adapter uses the locked SDK through the approved process and
   assert.equal(stopped, true);
   assert.deepEqual(frames.map((frame) => frame.request.subtype), ['initialize']);
   assert.deepEqual(response, {
-    models: [{ value: 'opus', displayName: 'Opus', description: 'Protocol fixture', resolvedModel: 'claude-opus-4-6',
-      supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'max'] }],
-    env: { ANTHROPIC_MODEL: 'env-model', CLAUDE_CODE_EFFORT_LEVEL: 'max' },
+    status: 'live',
+    models: [{ value: 'opus', label: 'Opus', description: 'Protocol fixture', resolvedModel: 'claude-opus-4-6',
+      efforts: ['low', 'medium', 'high', 'max'].map((value) => ({ value, label: value })) }],
+    defaultModel: 'env-model', defaultModelLabel: 'env-model', defaultModelSource: 'tool_config',
+    defaultEffort: 'max', defaultEffortSource: 'tool_config', selectedModel: 'env-model',
+    selectedEffort: 'max', selectedEffortSource: 'tool_config',
   });
   assert.ok(!JSON.stringify(response).includes('never-forward'));
 });
@@ -88,12 +91,55 @@ test('only the CLI controls model capabilities, and an unavailable CLI stays una
     return { supportedModels: async () => [{ ...model, supportsEffort: false }], close() {} };
   };
   const modelsOnly = await createClaudeSdkAdapter(positive).actions.catalog(scope, context);
-  assert.equal(modelsOnly.models[0].supportsEffort, false);
+  assert.deepEqual(modelsOnly.models[0].efforts, []);
   assert.equal(modelsOnly.settings, undefined);
   const unavailable = await createClaudeSdkAdapter(() => { throw new Error('never-forward-failure'); }).actions.catalog(scope, context);
-  assert.deepEqual(unavailable, { models: [], env: { ANTHROPIC_MODEL: 'env-model', CLAUDE_CODE_EFFORT_LEVEL: 'max' } });
+  assert.equal(unavailable.status, 'unavailable');
+  assert.equal(unavailable.message, 'discovery_failed');
+  assert.deepEqual(unavailable.models, []);
+  assert.equal(unavailable.defaultModel, 'env-model');
 });
 
+test('catalog projects aliases, 1m, scoped effort defaults and explicit auto without a model request', async () => {
+  const sonnet = { value: 'sonnet', displayName: 'Sonnet', resolvedModel: 'claude-sonnet-5', supportsEffort: true,
+    supportedEffortLevels: ['low', 'xhigh', 'xhigh', 'not-an-effort'] };
+  const haiku = { value: 'haiku', supportsEffort: false };
+  const queryFixture = () => ({ supportedModels: async () => [model, sonnet, haiku, { value: 'custom' }], close() {} });
+  const context = { signal: new AbortController().signal, nativeRuntime: {
+    openProcess: () => assert.fail('pure metadata fixture cannot launch a process'),
+  } };
+  const adapter = createClaudeSdkAdapter(queryFixture);
+  const input = {
+    cwd: scope.cwd, requestId: scope.requestId, requestedModel: 'sonnet',
+    settings: [
+      { model: 'opus[1M]', modelSettings: { 'claude-opus-4-6': { effortLevel: 'max' } } },
+      { modelSettings: { 'claude-sonnet-5': { effortLevel: 'xhigh' } }, effortLevel: 'medium' },
+      { effortLevel: 'low', env: { SECRET: 'never-forward-setting' } },
+    ],
+  };
+  const result = await adapter.actions.catalog(input, context);
+  assert.equal(result.status, 'live');
+  assert.equal(result.defaultModel, 'opus[1M]');
+  assert.equal(result.defaultModelLabel, 'Opus');
+  assert.equal(result.defaultEffort, 'max');
+  assert.equal(result.defaultEffortSource, 'tool_config');
+  assert.equal(result.selectedModel, 'sonnet');
+  assert.equal(result.selectedEffort, 'xhigh');
+  assert.deepEqual(result.models[1].efforts, [{ value: 'low', label: 'low' }, { value: 'xhigh', label: 'xhigh' }]);
+  assert.deepEqual(result.models[2].efforts, []);
+  assert.equal(result.models[3].efforts, undefined);
+  assert.ok(!JSON.stringify(result).includes('never-forward'));
+  const overridden = await adapter.actions.catalog({
+    ...input, environmentDefaults: { model: 'sonnet[1m]', effort: 'auto' },
+  }, context);
+  assert.equal(overridden.defaultModel, 'sonnet[1m]');
+  assert.equal(overridden.defaultModelLabel, 'Sonnet');
+  assert.equal(overridden.defaultEffort, 'auto');
+  assert.equal(overridden.selectedEffort, 'auto');
+  const noDefaults = await adapter.actions.catalog({ cwd: scope.cwd, requestId: scope.requestId }, context);
+  assert.equal(noDefaults.defaultModel, undefined);
+  assert.equal(noDefaults.defaultModelLabel, undefined);
+});
 test('CLI initialization exit returns no models or settings', { timeout: 5_000 }, async () => {
   const exited = Promise.withResolvers();
   const stdout = new PassThrough();
@@ -112,6 +158,7 @@ test('CLI initialization exit returns no models or settings', { timeout: 5_000 }
   } };
   const response = await readClaudeSdkCatalog(query, scope, context);
   assert.equal(calls, 1);
+  assert.equal(response.status, 'unavailable');
   assert.deepEqual(response.models, []);
   assert.equal(response.settings, undefined);
 });
