@@ -228,6 +228,9 @@ The code expires after 5 minutes and works once.
     `{"id", "title", "lastActiveAt", "running", "waiting"}`.
   - `cat` is the cat that spoke there last (the host's `leadCatId`), `running` and `status` are
     the gateway's live view as for every `Conversation`.
+- `version`: increases with every home the gateway builds (seeded from its clock in microseconds, so it
+  keeps increasing across gateway restarts). A home with a lower version than one the app already
+  has was built earlier and is not used, whichever way it arrived (a read answering late, an event).
 - `starsAsOf`: when the host computed the stars, or `null` when the gateway has not got them yet
   (the host is older than this or did not answer): the app says so instead of showing an empty home.
 - `waiting`: the merged waiting card and the peek cards, in the host's order:
@@ -245,6 +248,23 @@ The code expires after 5 minutes and works once.
     group `{"kind": "group", "id", "name", "conversationCount", "latest", "running", "needsYou", "unread", "lastHumanAt", "pinned"}`.
   - `working`: running conversations opened from a `talking` conversation or belonging to a
     `talking` group (`parentId` is then `group:<id>`).
+
+### What the app shows while the owner's actions cross reads
+
+The app keeps the gateway's newest home (by `version`) and the owner's actions that have not settled,
+and always shows the one computed from the other:
+
+- **Not now** on its way: the items are hidden. When it went through, they stay hidden until a home no
+  longer lists them (the host took them); if a later home lists them again (three days on), they show.
+  When it failed, nothing is put back by hand: the items show again as the newest home lists them,
+  and not at all if it no longer does.
+- **Pin / unpin**: each action has its own number; the conversation shows the newest action's ask
+  until that action fails (then the newest home's state) or a home shows it. An older action's answer
+  never settles a newer one.
+- **Statuses** from events update the newest home; the shown home is computed again.
+- **The cache** keeps the newest home with the actions that went through applied (not ones still on
+  their way, whose result is unknown if the app is closed meanwhile), rewritten whenever one settles.
+  A cold start with no network shows it.
 
 ## Events (`GET /v1/events`)
 
