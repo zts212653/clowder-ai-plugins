@@ -1,4 +1,5 @@
 import { prepareWatcherPlan, watcherHistoryCall, watcherToolHandler, watcherUsage } from './watcher-session.mjs';
+import { matchesLiveMcpInventory, runLiveSession } from './live-session.mjs';
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
 import { createAppServerRpc, isMissingSavedThread } from './app-server-rpc.mjs';
@@ -88,10 +89,18 @@ function create() {
             const nativePolicy = input.nativePolicy;
             const authorizeAccount = runtime.authorizeAccount;
             const watcher = runtime.watcher;
+            const liveMcpServers = input.liveMcpServers;
+            if (liveMcpServers !== undefined && (
+              watcher || mcpPolicy !== undefined || !authorizeAccount ||
+              nativePolicy?.sandbox !== 'read-only' || nativePolicy.approvalPolicy !== 'never' ||
+              !Array.isArray(liveMcpServers) || liveMcpServers.length > 16 ||
+              liveMcpServers.some(name => typeof name !== 'string' || !/^[a-z0-9-]{1,64}$/u.test(name)) ||
+              new Set(liveMcpServers).size !== liveMcpServers.length
+            )) return { ok: false, code: 'failed', reason: 'Codex Live launch policy unavailable' };
             if (watcher && (!authorizeAccount || typeof watcher.prepare !== 'function' || mcpPolicy?.size > 0 ||
                 (nativePolicy && (nativePolicy.sandbox !== 'read-only' || nativePolicy.approvalPolicy !== 'never'))))
               return { ok: false, code: 'failed', reason: 'Codex watcher launch policy unavailable' };
-            if ((authorizeAccount && !watcher && (!nativePolicy || mcpPolicy === undefined)) ||
+            if ((authorizeAccount && !watcher && liveMcpServers === undefined && (!nativePolicy || mcpPolicy === undefined)) ||
               (!authorizeAccount && [...(mcpPolicy?.values() ?? [])].some(server => server.digest)))
               return { ok: false, code: 'failed', reason: 'Codex App Server native authority is unavailable' };
             if (nativePolicy !== undefined &&
@@ -108,7 +117,7 @@ function create() {
               rpc = createAppServerRpc(process);
               const initialized = await rpc.request('initialize', {
                 clientInfo: { name: 'clowder-ai', title: 'Clowder AI', version: '1' },
-                capabilities: watcher || roleInstructions ? { experimentalApi: true } : {},
+                capabilities: watcher || liveMcpServers !== undefined || roleInstructions ? { experimentalApi: true } : {},
               });
               if (roleInstructions && !/^clowder-ai\/0\.173\.0 /u.test(initialized?.userAgent)) {
                 await rpc.close().catch(() => undefined);
@@ -184,7 +193,7 @@ function create() {
               }
               sessions.set(input.sessionId, {
                 rpc, nativeId: id, model: input.model, effort: input.effort, mcpPolicy, nativePolicy,
-                watcher: watcherPlan,
+                watcher: watcherPlan, liveMcpServers,
                 resumedRole: !watcher && roleInstructions && {
                   instructions: roleInstructions, model: result.model, effort: result.reasoningEffort,
                 },
@@ -200,6 +209,46 @@ function create() {
             const session = sessions.get(input.sessionId);
             if (!session || session.turn) {
               yield failed;
+              return;
+            }
+            const live = context.nativeRuntime?.live;
+            if (Boolean(live) !== Boolean(session.liveMcpServers)) {
+              yield failed;
+              return;
+            }
+            if (live) {
+              const turn = { invocationId: input.invocationId, live: true };
+              session.turn = turn;
+              try {
+                const inventory = await session.rpc.request('mcpServerStatus/list', {
+                  threadId: session.nativeId, detail: 'toolsAndAuthOnly', limit: 100,
+                }).catch(() => undefined);
+                context.signal.throwIfAborted();
+                if (!matchesLiveMcpInventory(inventory, session.liveMcpServers)) {
+                  yield { type: 'done', outcome: 'failed', errorCode: 'codex_mcp_inventory_mismatch' };
+                  return;
+                }
+                const model = input.model ?? session.model ?? session.resumedRole?.model;
+                const effort = input.effort ?? session.effort ?? session.resumedRole?.effort;
+                const role = session.resumedRole;
+                if (role && !model) throw new Error('Codex resumed Live thread did not provide an effective model');
+                yield* runLiveSession({
+                  rpc: session.rpc, live, signal: context.signal,
+                  scope: { hostSessionId: input.sessionId, nativeSessionId: session.nativeId },
+                  initialTurn: {
+                    threadId: session.nativeId, input: [{ type: 'text', text: input.prompt, text_elements: [] }],
+                    ...(role ? { collaborationMode: { mode: 'default', settings: {
+                      model, reasoning_effort: effort || null, developer_instructions: role.instructions,
+                    } } } : { ...(model ? { model } : {}), ...(effort ? { effort } : {}) }),
+                  },
+                });
+              } catch {
+                if (context.signal.aborted || turn.cancelRequested) yield { type: 'done', outcome: 'cancelled' };
+                else yield failed;
+              } finally {
+                await session.rpc.close(Boolean(turn.cancelRequested)).catch(() => undefined);
+                session.turn = undefined;
+              }
               return;
             }
             const watcher = session.watcher;
@@ -451,6 +500,7 @@ function create() {
           },
           async input({ sessionId, invocationId, deliveryId, text, images }) {
             const session = sessions.get(sessionId);
+            if (session?.liveMcpServers) return { status: 'rejected', reason: 'invalid_input' };
             const turn = session?.turn;
             if (!turn?.id || turn.invocationId !== invocationId || turn.ended || turn.cancelRequested)
               return { status: 'turn_ended' };
@@ -486,7 +536,10 @@ function create() {
             const turn = session?.turn;
             if (!turn || turn.invocationId !== invocationId) return { ok: false, code: 'turn_ended' };
             try {
-              await requestStop(session, turn);
+              if (turn.live) {
+                turn.cancelRequested = true;
+                await session.rpc.close(true);
+              } else await requestStop(session, turn);
               return { ok: true };
             } catch {
               return { ok: false, code: 'failed' };
