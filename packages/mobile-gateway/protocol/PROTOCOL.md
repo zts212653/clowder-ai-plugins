@@ -98,8 +98,8 @@ The code expires after 5 minutes and works once.
 | `GET /v1/conversations/:id/messages?before=<messageId>&limit=<n>` | Older messages, newest last → `{"messages": [...], "hasMore": bool}` |
 | `POST /v1/conversations/:id/messages` | Send `{"clientId": "<UUID>", "text": "..."}` → `202 {"clientId", "messageId", "draftRevision"}`; resending the same `clientId` does not duplicate. `clientId` is a UUID compared case-insensitively; the gateway normalizes it to lowercase in every response and event. An optional `"draftRevision": <n>` (the host draft revision the composer showed) makes the gateway take the sent text out of that draft once the message is accepted, keeping its attachments and reply target and leaving a draft changed since alone. The 202's `draftRevision` is the host draft revision after this, or `null` when the send carried none or the gateway could not read the draft; the app takes it as its draft revision. |
 | `POST /v1/conversations/:id/stop` | `{"executionId", "invocationId"}` (both required) → `200 {}` or `409 {"code": "execution_replaced" \| "execution_not_active"}` |
-| `PUT /v1/conversations/:id/home` | `{"onHome": true \| false}`: pin the conversation to home or unpin it (add or remove the 「首页」 label) → `200 {"conversationId", "onHome"}`; a `home` event follows once the host ranked it again. The API replaces a thread's labels as a whole set, so the gateway reads the conversation's current labels, adds or removes only the home label and writes the rest back unchanged |
-| `POST /v1/waiting/snooze` | `{"ids": ["<waiting id>", ...]}` (1 to 200 ids from `home.waiting`, the host's per-call limit; each at most 600 characters; repeats count once): Not now for three days → `200 {"snoozedUntil"}`; then a `home` event follows without them. The gateway forwards them to the host (`POST /api/home/waiting/snooze`) in one call. The app puts off longer lists (「全部以后再说」) in requests of at most 200, one after another: when one fails, the ones before it stay put off and the rest come back |
+| `PUT /v1/conversations/:id/home` | `{"onHome": true \| false}`: pin the conversation to home or unpin it (add or remove the 「首页」 label) → `200 {"conversationId", "onHome", "version"}`; every home built after this write has a higher `version`; a `home` event follows once the host ranked it again. The API replaces a thread's labels as a whole set, so the gateway reads the conversation's current labels, adds or removes only the home label and writes the rest back unchanged |
+| `POST /v1/waiting/snooze` | `{"ids": ["<waiting id>", ...]}` (1 to 200 ids from `home.waiting`, the host's per-call limit; each at most 600 characters; repeats count once): Not now for three days → `200 {"snoozedUntil", "version"}` (every home built after this write has a higher `version`); then a `home` event follows without them. The gateway forwards them to the host (`POST /api/home/waiting/snooze`) in one call. The app puts off longer lists (「全部以后再说」) in requests of at most 200, one after another: when one fails, the ones before it stay put off and the rest come back |
 | `GET /v1/conversations/:id/messages/:messageId/process` | The detail of one reply's process card, fetched when the card is shown in detail → `{"messageId", "steps": [{"tool", "summary", "status": "ok" \| "error" \| "running", "at"}], "more": <n>}`; at most 80 steps, `more` counts the rest |
 | `PUT /v1/conversations/:id/process-view` | `{"view": "brief" \| "detail"}` → `200 {"conversationId", "processView"}`. Stored on the host thread (`bubbleCli`: brief = `collapsed`, detail = `expanded`) |
 | `PUT /v1/conversations/:id/draft` | `{"text", "expectedRevision"}` → `200 {"text", "revision"}`, or `409 {"code": "draft_changed", "draft": {"text", "revision"}}` when the host draft changed since (another device typed). The host draft also holds attachments and a reply target; the gateway keeps them and only replaces the text. An empty `text` clears the text |
@@ -107,7 +107,7 @@ The code expires after 5 minutes and works once.
 | `GET /v1/groups/:id` | One of the owner's groups and its conversations, owner-last-message first (fixture `group.json`) |
 | `GET /v1/conversations?scope=all&cursor=` | The full list, 50 per page → `{"conversations": [...], "nextCursor": "..." \| null}` (groups are not in this list) |
 | `POST /v1/focus` | `{"conversationId": "..." \| null}`: which conversation is open, so `delta` events are sent for it |
-| `GET /v1/avatars/:catId` | The cat's avatar image |
+| `GET /v1/avatars/:catId` | The cat's avatar image, at most 256 px on its longer side (PNG) |
 | `GET /v1/events` | Server-Sent Events, see below. Reconnect with `Last-Event-ID` |
 
 ## Objects
@@ -252,19 +252,23 @@ The code expires after 5 minutes and works once.
 ### What the app shows while the owner's actions cross reads
 
 The app keeps the gateway's newest home (by `version`) and the owner's actions that have not settled,
-and always shows the one computed from the other:
+and always shows the one computed from the other. An action is **confirmed** by a home whose
+`version` is higher than the `version` its answer carried: that home was built after the write, so
+it shows it (or what changed after it). Nothing else counts as confirmation.
 
-- **Not now** on its way: the items are hidden. When it went through, they stay hidden until a home no
-  longer lists them (the host took them); if a later home lists them again (three days on), they show.
-  When it failed, nothing is put back by hand: the items show again as the newest home lists them,
-  and not at all if it no longer does.
-- **Pin / unpin**: each action has its own number; the conversation shows the newest action's ask
-  until that action fails (then the newest home's state) or a home shows it. An older action's answer
-  never settles a newer one.
+- **Not now** on its way: the items are hidden. When it went through, they stay hidden until a home
+  confirms it; if a later home lists them again (three days on), they show. When it failed, nothing is
+  put back by hand: the items show again as the newest home lists them, and not at all if it no
+  longer does.
+- **Pin / unpin**: the app sends one at a time per conversation, in the order the owner asked, so the
+  last one asked is the last one written. Each is kept until it fails (then dropped) or a home
+  confirms it; the conversation shows the newest one kept.
 - **Statuses** from events update the newest home; the shown home is computed again.
 - **The cache** keeps the newest home with the actions that went through applied (not ones still on
   their way, whose result is unknown if the app is closed meanwhile), rewritten whenever one settles.
   A cold start with no network shows it.
+- After a `reset` event (the gateway started again, or lost track) the next home is used whatever its
+  `version`: a restarted gateway may count from a clock that went back.
 
 ## Events (`GET /v1/events`)
 
