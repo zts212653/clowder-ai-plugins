@@ -20,7 +20,8 @@
         "text": "在跑命令",
         "at": 1795958060000,
         "executionId": "exec_demo_1",
-        "invocationId": "inv_demo_1"
+        "invocationId": "inv_demo_1",
+        "key": "tool.runCommand"
       },
       "running": 2,
       "needsYou": 0,
@@ -42,7 +43,8 @@
       "status": {
         "kind": "idle",
         "text": "安静",
-        "at": 1795940060000
+        "at": 1795940060000,
+        "key": "idle"
       },
       "running": 0,
       "needsYou": 0,

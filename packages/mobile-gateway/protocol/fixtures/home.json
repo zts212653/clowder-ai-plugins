@@ -15,7 +15,8 @@
       "status": {
         "kind": "replied",
         "text": "刚回",
-        "at": 1795959060000
+        "at": 1795959060000,
+        "key": "replied"
       },
       "running": 1,
       "needsYou": 1,
@@ -112,7 +113,8 @@
         "text": "在跑命令",
         "at": 1795958000000,
         "executionId": "exec_demo_2",
-        "invocationId": "inv_demo_2"
+        "invocationId": "inv_demo_2",
+        "key": "tool.runCommand"
       },
       "running": 3,
       "needsYou": 0,
@@ -179,7 +181,8 @@
         "text": "在读文件",
         "at": 1795957000000,
         "executionId": "exec_demo_3",
-        "invocationId": "inv_demo_3"
+        "invocationId": "inv_demo_3",
+        "key": "tool.readFile"
       },
       "running": 2,
       "needsYou": 1,
@@ -239,7 +242,8 @@
       "status": {
         "kind": "idle",
         "text": "安静",
-        "at": 1795873600000
+        "at": 1795873600000,
+        "key": "idle"
       },
       "running": 0,
       "needsYou": 1,
@@ -284,7 +288,8 @@
       "status": {
         "kind": "replied",
         "text": "刚回",
-        "at": 1795945600000
+        "at": 1795945600000,
+        "key": "replied"
       },
       "running": 0,
       "needsYou": 0,
@@ -328,7 +333,8 @@
       "status": {
         "kind": "idle",
         "text": "安静",
-        "at": 1795355200000
+        "at": 1795355200000,
+        "key": "idle"
       },
       "running": 0,
       "needsYou": 0,
@@ -372,7 +378,8 @@
       "status": {
         "kind": "replied",
         "text": "刚回",
-        "at": 1795938400000
+        "at": 1795938400000,
+        "key": "replied"
       },
       "running": 0,
       "needsYou": 0,
@@ -419,7 +426,8 @@
       "status": {
         "kind": "idle",
         "text": "安静",
-        "at": 1795787200000
+        "at": 1795787200000,
+        "key": "idle"
       },
       "running": 0,
       "needsYou": 0,
@@ -455,7 +463,8 @@
       "status": {
         "kind": "replied",
         "text": "刚回",
-        "at": 1795931200000
+        "at": 1795931200000,
+        "key": "replied"
       },
       "running": 0,
       "needsYou": 0,
@@ -506,7 +515,8 @@
       "status": {
         "kind": "idle",
         "text": "安静",
-        "at": 1795441600000
+        "at": 1795441600000,
+        "key": "idle"
       },
       "running": 0,
       "needsYou": 0,
@@ -550,7 +560,8 @@
       "status": {
         "kind": "idle",
         "text": "安静",
-        "at": 1795614400000
+        "at": 1795614400000,
+        "key": "idle"
       },
       "running": 0,
       "needsYou": 0,
@@ -589,7 +600,8 @@
       "status": {
         "kind": "idle",
         "text": "安静",
-        "at": 1795182400000
+        "at": 1795182400000,
+        "key": "idle"
       },
       "running": 0,
       "needsYou": 0,
@@ -628,7 +640,8 @@
       "status": {
         "kind": "idle",
         "text": "安静",
-        "at": 1790344000000
+        "at": 1790344000000,
+        "key": "idle"
       },
       "running": 0,
       "needsYou": 0,
@@ -662,7 +675,8 @@
       "status": {
         "kind": "idle",
         "text": "安静",
-        "at": 1794923200000
+        "at": 1794923200000,
+        "key": "idle"
       },
       "running": 0,
       "needsYou": 0,
@@ -760,7 +774,8 @@
       "status": {
         "kind": "replied",
         "text": "刚回",
-        "at": 1795959060000
+        "at": 1795959060000,
+        "key": "replied"
       },
       "running": 6,
       "needsYou": 0,
@@ -789,7 +804,8 @@
           "text": "在跑命令",
           "at": 1795958060000,
           "executionId": "exec_demo_1",
-          "invocationId": "inv_demo_1"
+          "invocationId": "inv_demo_1",
+          "key": "tool.runCommand"
         },
         "running": 2,
         "needsYou": 0,
