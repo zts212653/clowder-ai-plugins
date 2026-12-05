@@ -58,8 +58,10 @@ export class LabelKeeper {
    * this call has applied; rejects when that read failed.
    */
   refresh(): Promise<void> {
+    // A read already queued has not started yet, even when the one before it just ended: join it.
+    if (this.#next) return this.#next;
     if (!this.#inFlight) return this.#read();
-    this.#next ??= this.#inFlight.then(
+    this.#next = this.#inFlight.then(
       () => this.#readNext(),
       () => this.#readNext(),
     );

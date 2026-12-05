@@ -329,6 +329,31 @@ test('stop() cancels the retries', async (t) => {
   assert.equal(reads, 1);
 });
 
+test('a refresh asked for just as the in-flight read ends joins the read queued after it: never two at once', async () => {
+  const store = new GatewayStore();
+  let calls = 0;
+  const answers: Array<(labels: unknown[]) => void> = [];
+  const host = fakeHost(() => [{ id: 'lbl_demo_home', name: '首页' }], threadsOf([]), () => {
+    calls++;
+    return new Promise((r) => answers.push(r));
+  });
+  const keeper = new LabelKeeper({ upstream: host.upstream, store, log: silentLog });
+  try {
+    const first = keeper.refresh();
+    const late = first.then(() => keeper.refresh()); // a caller woken by the first read asks again at once
+    await tick();
+    const queued = keeper.refresh(); // asked while the first runs: one more read after it
+    answers[0]!([]);
+    await tick(50);
+    assert.equal(calls, 2); // the late ask joined the queued read instead of starting its own
+    answers[1]!([]);
+    await Promise.all([first, queued, late]);
+    assert.equal(calls, 2);
+  } finally {
+    keeper.stop();
+  }
+});
+
 test('labels reads are single-flight: while one runs, more refreshes send nothing, then exactly one more read after it', async () => {
   const store = new GatewayStore();
   let calls = 0;
