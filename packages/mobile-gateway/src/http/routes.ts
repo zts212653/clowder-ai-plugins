@@ -85,7 +85,6 @@ export function createRoutes(s: RouteServices) {
       throw upstreamFailure(error);
     }
     if (!thread) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
-    s.sync.changed();
   }
 
   /** The host draft for the conversation read; a draft the host cannot give never fails the read. */

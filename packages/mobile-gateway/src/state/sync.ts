@@ -82,6 +82,8 @@ export class Sync {
     this.#threadMeta = new KeyedDebounce(500, (id) => this.#refreshThread(id), log);
     this.#executions = new KeyedDebounce(800, () => this.#executionsRead.run(), log);
     this.homeData = new HomeDataSync({ upstream: options.upstream, store: options.store, log, changed: () => this.changed() });
+    // Threads, label ids and pin states: the store tells us whenever they change (whoever changed them).
+    options.store.listen(() => this.changed());
     this.#home = new Coalescer(HOME_DEBOUNCE_MS, HOME_MIN_INTERVAL_MS, () => this.#publishHome(), log);
     this.#status = new KeyedThrottle((conversationId, status) => {
       this.#o.hub.publish('status', { conversationId, status });
@@ -127,7 +129,7 @@ export class Sync {
     this.#every(HOME_DATA_POLL_MS, () => this.homeData.soon());
     // Group changes are not announced on the socket.
     this.#every(GROUPS_POLL_MS, () => this.#groups.run().then(() => this.changed()));
-    this.#every(THREADS_POLL_MS, () => this.#threads.run().then(() => this.changed()));
+    this.#every(THREADS_POLL_MS, () => this.#threads.run());
     this.#every(CATS_POLL_MS, () => this.#cats.run());
     this.changed();
   }
@@ -185,7 +187,6 @@ export class Sync {
 
   async #refreshThread(threadId: string): Promise<void> {
     await readThreadInto(this.#o.store, this.#o.upstream, threadId);
-    this.changed();
   }
 
   async #readGroups(): Promise<void> {
@@ -389,7 +390,6 @@ export class Sync {
       case 'thread_created':
         if (typeof p.id === 'string') {
           this.#o.store.upsertThread(p as unknown as UpstreamThread);
-          this.changed();
         }
         return;
       case 'thread_updated':

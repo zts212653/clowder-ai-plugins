@@ -283,7 +283,8 @@ test('while the labels keep failing after a pin, they are read again 1 s, 2 s, 4
     return failing ? Promise.reject(new UpstreamError(503, { error: 'unavailable' }, 'labels unavailable')) : undefined;
   });
   let changes = 0;
-  const keeper = new LabelKeeper({ upstream: host.upstream, store, log: silentLog, onChange: () => changes++ });
+  store.listen(() => changes++); // the store tells whoever listens (Sync) when what home shows may have changed
+  const keeper = new LabelKeeper({ upstream: host.upstream, store, log: silentLog });
   const advance = async (ms: number) => {
     t.mock.timers.tick(ms);
     for (let i = 0; i < 20; i++) await Promise.resolve();

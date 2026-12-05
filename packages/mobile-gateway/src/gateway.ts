@@ -120,8 +120,7 @@ export class MobileGateway {
     let socket: UpstreamSocket | null = null;
     const upstream = new UpstreamClient({ baseUrl: this.options.upstreamBase ?? UPSTREAM_API_BASE });
     this.#upstream = upstream;
-    // Bound late: the keeper is made before Sync, and only calls this once Sync reads the labels.
-    const labels = new LabelKeeper({ upstream, store, log: this.host.log, onChange: () => sync.changed() });
+    const labels = new LabelKeeper({ upstream, store, log: this.host.log });
     const sync = new Sync({
       upstream,
       store,

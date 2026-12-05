@@ -4,6 +4,7 @@ import { classifyMessage, catIdOf, mapMessage, type CatNames, type UpstreamMessa
 import type { Message } from '../model/protocol.js';
 import { ACTIVITY_WINDOW_DAYS, type QuietThread, type QuietViewInput } from '../model/quiet-view.js';
 import type { CatActivity } from '../model/status.js';
+import { PinStates } from './pin-states.js';
 import {
   isListedThread,
   toExecutionRecord,
@@ -37,16 +38,13 @@ export class GatewayStore {
   /** The host's last good home data (stars and waiting items); null until it answered once. */
   homeData: HomeData | null = null;
   readonly activity = new Map<string, Map<string, CatActivity>>();
-  /** Ids of every owner label named 「首页」 (kept by LabelKeeper); empty when there is none: nothing is pinned. */
+  /** Ids of every owner label named 「首页」 (set by LabelKeeper); empty when there is none: nothing is pinned. */
   homeLabelIds: readonly string[] = [];
-  /** Ids of every owner label named 「指挥」 (kept by LabelKeeper); empty when there is none: nothing leads. */
+  /** Ids of every owner label named 「指挥」 (set by LabelKeeper); empty when there is none: nothing leads. */
   leadLabelIds: readonly string[] = [];
-  /**
-   * Pins and unpins the host made whose labels read then failed: conversation → the answered state, so
-   * every home built after the write shows it. `read` is the labels read count when it was set; LabelKeeper
-   * drops it at the first labels read started after that which succeeds.
-   */
-  readonly pinOverrides = new Map<string, { readonly onHome: boolean; readonly read: number }>();
+  readonly #listeners: Array<() => void> = [];
+  /** Pins and unpins the host accepted, standing until the store knows the conversation after them (pin-states.ts). */
+  readonly pinOverrides = new PinStates(() => this.#notify());
   readonly #stats = new Map<string, ThreadStats>();
   readonly #seen = new Map<string, Map<string, number>>();
   /** Counts thread writes (anything taken in for a thread); per thread, the count when it was last written. */
@@ -91,9 +89,31 @@ export class GatewayStore {
       .map((s) => s.threadId);
   }
 
+  /** Threads, label ids or pin states changed: what home shows may have changed. */
+  listen(listener: () => void): void {
+    this.#listeners.push(listener);
+  }
+
+  #notify(): void {
+    for (const listener of this.#listeners) listener();
+  }
+
+  /** Settle the ids of one of the two labels from a labels read; tells the listeners when they changed. */
+  setLabelIds(field: 'homeLabelIds' | 'leadLabelIds', ids: readonly string[]): void {
+    const now = this[field];
+    if (now.length === ids.length && now.every((id, i) => id === ids[i])) return;
+    this[field] = ids;
+    this.#notify();
+  }
+
   /** Take when a thread read (or a thread write) is sent, and pass with what it brings (see thread-reads.ts). */
   threadsMark(): number {
     return this.#threadWrites;
+  }
+
+  /** A mark later than every thread read sent so far: a read sent from now on is at or after it. */
+  threadsMarkAfterNow(): number {
+    return ++this.#threadWrites;
   }
 
   #newer(id: string, readMark: number): boolean {
@@ -121,12 +141,14 @@ export class GatewayStore {
       }
       this.threads.set(t.id, toThreadRecord(t, this.threads.get(t.id)));
       this.#written(t.id);
+      this.pinOverrides.threadTaken(t.id, readMark);
     }
     for (const id of [...this.threads.keys()]) {
       if (listed.has(id)) continue;
       if (this.#newer(id, readMark)) again.push(id);
       else this.forgetThread(id, readMark);
     }
+    this.#notify();
     return again;
   }
 
@@ -140,6 +162,8 @@ export class GatewayStore {
     this.#written(t.id);
     if (!isListedThread(t)) this.threads.delete(t.id);
     else this.threads.set(t.id, toThreadRecord(t, this.threads.get(t.id)));
+    this.pinOverrides.threadTaken(t.id, readMark);
+    this.#notify();
     return true;
   }
 
@@ -148,6 +172,8 @@ export class GatewayStore {
     if (this.#newer(id, readMark)) return false;
     this.#written(id);
     this.threads.delete(id);
+    this.pinOverrides.drop(id);
+    this.#notify();
     return true;
   }
 

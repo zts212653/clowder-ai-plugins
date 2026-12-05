@@ -34,6 +34,10 @@ export interface FakeState {
   /** The same for a read of one thread (`GET /api/threads/:id`) and of the whole list (`GET /api/threads`). */
   holdBeforeThread?: (threadId: string) => Promise<void> | undefined;
   holdBeforeThreads?: () => Promise<void> | undefined;
+  /** Runs when a thread PATCH arrives, before the host applies it: a promise makes the host apply it later. */
+  holdBeforePatch?: (threadId: string) => Promise<void> | undefined;
+  /** Answer a read of this thread with this status instead (undefined: as usual). */
+  threadReadStatus?: (threadId: string) => number | undefined;
   /** Avatar images served by the web as `image/png`, by path (`/avatars/opus.png` is always a tiny PNG). */
   avatars?: Map<string, Buffer>;
   /** Answer `POST /api/home/waiting/snooze` with this status instead of 200 (a function decides per call). */
@@ -224,6 +228,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     if (req.method === 'GET' && single) {
       threadReads.push(decodeURIComponent(single[1]!));
       await state.holdBeforeThread?.(decodeURIComponent(single[1]!));
+      const failing = state.threadReadStatus?.(decodeURIComponent(single[1]!));
+      if (failing) return json(res, failing, { error: 'unavailable' });
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       return t ? json(res, 200, t) : json(res, 404, { error: 'Thread not found' });
     }
@@ -234,6 +240,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const body = await read(req);
       const csrf = req.headers['x-csrf-token'];
       threadPatches.push({ threadId: decodeURIComponent(single[1]!), body, csrf });
+      await state.holdBeforePatch?.(decodeURIComponent(single[1]!));
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       if (!t) return json(res, 404, { error: 'Thread not found' });
       if (body.labels !== undefined) return json(res, 400, { error: 'fake: the gateway must not write a thread\'s whole label set' });

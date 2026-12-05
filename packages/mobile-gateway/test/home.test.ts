@@ -505,6 +505,115 @@ test('review r9: the full threads read held across a pin, served after a desktop
   assert.equal((await g.all()).find((c) => c.id === LEARN)?.homePinned, false);
 });
 
+/** The host has 「首页」 on this thread now. */
+const hostPinned = (g: { upstream: { state: any } }, id: string) =>
+  g.upstream.state.threads.find((x: any) => x.id === id).labels.some((l: string) => g.upstream.state.labels.some((x: any) => x.id === l && x.name === '首页'));
+
+/**
+ * A pin whose PATCH is held while the phone opens the conversation: that open's thread read lands first, so
+ * the pin's answer may be older than it and is not taken; the gateway reads the thread again.
+ */
+async function pinAcrossAnOpen(g: any, fake: FakeState) {
+  const patch = holdOnce();
+  fake.holdBeforePatch = (id) => (id === LEARN ? patch.take() : undefined);
+  const write = g.put(LEARN, { onHome: true });
+  await patch.held;
+  const opened = await call(g.port, 'GET', `/v1/conversations/${LEARN}`, { key: g.key });
+  assert.equal(opened.body.conversation.homePinned, false);
+  return { patch, write };
+}
+
+test('review r10: the pin stands until the labels and the conversation are both read after it (labels first, re-read held)', async (t) => {
+  const fake = state(false);
+  const g = await boot(fake);
+  t.after(g.close);
+  await g.home();
+  const { patch, write } = await pinAcrossAnOpen(g, fake);
+  const reread = holdOnce();
+  fake.holdBeforeThread = (id) => (id === LEARN ? reread.take() : undefined);
+  const labelsBefore = g.upstream.labelReads.length;
+  patch.release();
+  await reread.held; // the answer was not taken: the thread is read again, and that read is held
+  const on = await write;
+  assert.equal(on.status, 200);
+  await until(() => g.upstream.labelReads.length > labelsBefore, 3000);
+  await new Promise((r) => setTimeout(r, 100));
+  const during = await g.home(); // the labels are read, the conversation is not yet
+  assert.deepEqual([hostPinned(g, LEARN), during.version > on.version!, starOf(during, LEARN).homePinned], [true, true, true]);
+  reread.release();
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(starOf(await g.home(), LEARN).homePinned, true);
+});
+
+test('review r10: once the re-read lands the pin gives way to it, and the phone is told (desktop unpinned meanwhile)', async (t) => {
+  const fake = state(false);
+  const g = await boot(fake);
+  t.after(g.close);
+  await g.home();
+  const sse = events(g.port, g.key);
+  await new Promise((r) => setTimeout(r, 2500)); // start-up publishes are over
+  const { patch, write } = await pinAcrossAnOpen(g, fake);
+  const reread = holdOnce();
+  fake.holdBeforeThread = (id) => (id === LEARN ? reread.take() : undefined);
+  patch.release();
+  await reread.held;
+  const on = await write;
+  const pinned = await sse.waitFor((e) => e.event === 'home' && starOf(e.data, LEARN)?.homePinned === true);
+  await new Promise((r) => setTimeout(r, 2500)); // the labels read is long done; the pin still stands
+  assert.equal(starOf(await g.home(), LEARN).homePinned, true);
+  g.thread(LEARN).labels = [WORK]; // the desktop unpins it before the re-read is served
+  reread.release();
+  const shown = await sse.waitFor((e) => e.event === 'home' && Number(e.id) > Number(pinned.id) && starOf(e.data, LEARN)?.homePinned === false, 6000);
+  assert.ok(shown.data.version > on.version!);
+  sse.close();
+});
+
+test('review r10: when the conversation re-read fails the pin stands, it is retried after 1 s, 2 s …, and gives way once it lands', async (t) => {
+  const fake = state(false);
+  const g = await boot(fake);
+  t.after(g.close);
+  await g.home();
+  const sse = events(g.port, g.key);
+  await new Promise((r) => setTimeout(r, 2500));
+  const { patch, write } = await pinAcrossAnOpen(g, fake);
+  let failing = true;
+  fake.threadReadStatus = (id) => (id === LEARN && failing ? 503 : undefined);
+  const reads = () => g.upstream.threadReads.filter((id: string) => id === LEARN).length;
+  const before = reads();
+  patch.release();
+  assert.equal((await write).status, 200);
+  await until(() => reads() > before); // the re-read was tried, and failed
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.ok(reads() >= before + 2, `retried: ${reads() - before} reads`); // tried again after about 1 s
+  assert.equal(starOf(await g.home(), LEARN).homePinned, true);
+  const pinned = await sse.waitFor((e) => e.event === 'home' && starOf(e.data, LEARN)?.homePinned === true);
+  g.thread(LEARN).labels = [WORK]; // the desktop unpins it
+  failing = false; // the next try lands
+  const shown = await sse.waitFor((e) => e.event === 'home' && Number(e.id) > Number(pinned.id) && starOf(e.data, LEARN)?.homePinned === false, 8000);
+  assert.ok(shown);
+  sse.close();
+});
+
+test('review r10: the other order: the conversation re-read lands first, the labels read is held: the pin stands until the labels land', async (t) => {
+  const fake = state(false);
+  const g = await boot(fake);
+  t.after(g.close);
+  await g.home();
+  const { patch, write } = await pinAcrossAnOpen(g, fake);
+  const labels = holdFirstLabelsRead(g);
+  const reads = () => g.upstream.threadReads.filter((id: string) => id === LEARN).length;
+  const before = reads();
+  patch.release();
+  assert.equal((await write).status, 200);
+  await labels.held;
+  await until(() => reads() > before); // the conversation is read again and lands
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(starOf(await g.home(), LEARN).homePinned, true); // the new 「首页」 id is not known yet: the pin stands
+  labels.release();
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(starOf(await g.home(), LEARN).homePinned, true); // now from the labels and the thread
+});
+
 test('with no 「首页」 label nothing is pinned, and the first PUT on creates it, then labels the conversation', async (t) => {
   const g = await boot(state(false));
   t.after(g.close);

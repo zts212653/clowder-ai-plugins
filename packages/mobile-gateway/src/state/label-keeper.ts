@@ -3,19 +3,15 @@ import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
 import { readLabels } from '../upstream/reads.js';
 import { SingleFlight, type Logger } from './schedule.js';
 import { isListedThread, type GatewayStore, type UpstreamThread } from './store.js';
-import { takeThreadAnswer } from './thread-reads.js';
+import { readThreadInto } from './thread-reads.js';
 
 export interface LabelKeeperOptions {
   readonly upstream: UpstreamClient;
   readonly store: GatewayStore;
   readonly log: Logger;
-  /** What home shows may have changed: a labels read settled other ids, or cleared a write's state. */
-  readonly onChange?: () => void;
 }
 
-type LabelField = 'homeLabelIds' | 'leadLabelIds';
-
-/** While a write's state waits for a labels read that keeps failing: again after 1 s, doubling to 60 s. */
+/** While a write's state waits for a read that keeps failing: again after 1 s, doubling to 60 s. */
 const RETRY_FIRST_MS = 1000;
 const RETRY_MAX_MS = 60_000;
 
@@ -29,8 +25,9 @@ const RETRY_MAX_MS = 60_000;
  * Two rules keep answers that arrive out of order from undoing newer ones:
  * - Labels reads are single-flight: at most one is in flight, and asks made meanwhile share one more read
  *   right after it. Reads never overlap, so each applies in the order the host served it.
- * - A write the host accepted is the truth for that conversation (`store.pinOverrides`) until a labels
- *   read that started after it succeeds; only such a read clears it.
+ * - A write the host accepted stands for its conversation (`store.pinOverrides`, see pin-states.ts) until
+ *   both its labels and the conversation itself are known as of after it.
+ * The store tells Sync about every change it takes in; nothing here publishes.
  */
 export class LabelKeeper {
   readonly #o: LabelKeeperOptions;
@@ -70,36 +67,34 @@ export class LabelKeeper {
       this.#scheduleRetry();
       throw error;
     }
-    this.#apply(labels, number);
-  }
-
-  #apply(labels: readonly OwnerLabel[], number: number): void {
-    let changed = this.#settle('homeLabelIds', labelIdsNamed(labels, HOME_LABEL_NAME));
-    changed = this.#settle('leadLabelIds', labelIdsNamed(labels, LEAD_LABEL_NAME)) || changed;
-    const overrides = this.#o.store.pinOverrides;
-    for (const [threadId, o] of overrides) {
-      if (o.read >= number) continue; // set while this read was already under way
-      overrides.delete(threadId);
-      changed = true;
-    }
+    const { store } = this.#o;
+    store.setLabelIds('homeLabelIds', labelIdsNamed(labels, HOME_LABEL_NAME));
+    store.setLabelIds('leadLabelIds', labelIdsNamed(labels, LEAD_LABEL_NAME));
+    store.pinOverrides.labelsRead(number);
     this.#retryDelay = RETRY_FIRST_MS;
-    if (changed) this.#o.onChange?.();
   }
 
-  #settle(field: LabelField, ids: readonly string[]): boolean {
-    const now = this.#o.store[field];
-    if (now.length === ids.length && now.every((id, i) => id === ids[i])) return false;
-    this.#o.store[field] = ids;
-    return true;
+  /** Read a conversation again after a write whose answer was not taken (it may be older than the store). */
+  #readThread(threadId: string): void {
+    readThreadInto(this.#o.store, this.#o.upstream, threadId).then(
+      () => (this.#retryDelay = RETRY_FIRST_MS),
+      (error) => {
+        this.#o.log('warn', 'mobile gateway: thread read failed', { threadId, error: String(error) });
+        this.#scheduleRetry();
+      },
+    );
   }
 
+  /** While a write's state waits and a read it needs failed: retry what is still missing, with backoff. */
   #scheduleRetry(): void {
     if (this.#stopped || this.#retryTimer || !this.#o.store.pinOverrides.size) return;
     const delay = this.#retryDelay;
     this.#retryDelay = Math.min(delay * 2, RETRY_MAX_MS);
     this.#retryTimer = setTimeout(() => {
       this.#retryTimer = null;
-      this.refresh().catch(() => {}); // a failed read schedules the next try itself
+      const waiting = [...this.#o.store.pinOverrides.entries()];
+      if (waiting.some(([, state]) => !state.labelsAfter)) this.refresh().catch(() => {}); // a failure schedules the next try
+      for (const [threadId, state] of waiting) if (state.threadFrom !== null) this.#readThread(threadId);
     }, delay);
     this.#retryTimer.unref?.();
   }
@@ -109,10 +104,10 @@ export class LabelKeeper {
    * name under the owner's label lock (cat-cafe `labelByName`, the same rule as above). A pin adds the
    * first 「首页」 unless the conversation carries one already, and creates 「首页」 when the owner has none;
    * an unpin removes every 「首页」. The gateway never reads and writes back the whole label set, so a label
-   * someone adds meanwhile stays. Once the host accepted it, the store takes the thread it returned and the
-   * asked state stands for the conversation; the answer does not wait for the labels read asked for next
-   * (a pin may have created 「首页」, the desktop may have renamed one). False when the host has no such
-   * conversation.
+   * someone adds meanwhile stays. Once the host accepted it, the asked state stands for the conversation
+   * and the answer goes out at once; the labels are read next (a pin may have created 「首页」, the desktop
+   * may have renamed one), and the conversation too when its answer could not be taken. False when the
+   * host has no such conversation.
    */
   setOnHome(threadId: string, onHome: boolean): Promise<boolean> {
     const before = this.#writes.get(threadId) ?? Promise.resolve();
@@ -126,20 +121,22 @@ export class LabelKeeper {
   }
 
   async #write(threadId: string, onHome: boolean): Promise<boolean> {
+    const { store, upstream } = this.#o;
     const labelByName = { name: HOME_LABEL_NAME, present: onHome, ...(onHome ? { createIfMissing: { color: HOME_LABEL_COLOR } } : {}) };
     let fresh: UpstreamThread;
-    const sent = this.#o.store.threadsMark();
+    const sent = store.threadsMark();
     try {
-      fresh = await this.#o.upstream.json<UpstreamThread>('PATCH', `/api/threads/${encodeURIComponent(threadId)}`, { labelByName });
+      fresh = await upstream.json<UpstreamThread>('PATCH', `/api/threads/${encodeURIComponent(threadId)}`, { labelByName });
     } catch (error) {
       if (error instanceof UpstreamError && error.status === 404) return false;
       throw error;
     }
-    // Taken at once unless another answer for the thread landed meanwhile (then it is read again).
-    void takeThreadAnswer(this.#o.store, this.#o.upstream, fresh, sent).catch((error) =>
-      this.#o.log('warn', 'mobile gateway: thread read failed', { error: String(error) }),
-    );
-    this.#o.store.pinOverrides.set(threadId, { onHome, read: this.#reads });
+    const arrived = store.threadsMarkAfterNow();
+    // Taken unless another answer for the conversation landed meanwhile; then it is read again, and only a
+    // read sent from now on counts as knowing it after this write.
+    const taken = store.upsertThread(fresh, sent);
+    store.pinOverrides.set(threadId, { onHome, read: this.#reads, threadFrom: taken ? null : arrived });
+    if (!taken) this.#readThread(threadId);
     this.refresh().catch((error) => this.#o.log('warn', 'mobile gateway: labels unavailable after a pin; reading them again shortly', { error: String(error) }));
     return isListedThread(fresh);
   }
