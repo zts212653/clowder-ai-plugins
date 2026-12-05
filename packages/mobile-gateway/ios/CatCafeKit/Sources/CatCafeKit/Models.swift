@@ -849,15 +849,20 @@ struct SnoozeRequest: Encodable {
 public struct SnoozeResponse: Codable, Hashable, Sendable {
     /// Until when the host hides them.
     public var snoozedUntil: EpochMs
+    /// Every home built after this write has a higher version.
+    public var version: Int64
 }
 
 public struct SetHomeResponse: Codable, Hashable, Sendable {
     public var conversationId: String
     public var onHome: Bool
+    /// Every home built after this write has a higher version.
+    public var version: Int64
 
-    public init(conversationId: String, onHome: Bool) {
+    public init(conversationId: String, onHome: Bool, version: Int64) {
         self.conversationId = conversationId
         self.onHome = onHome
+        self.version = version
     }
 }
 

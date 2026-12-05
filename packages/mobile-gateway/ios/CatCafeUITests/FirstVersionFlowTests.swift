@@ -538,6 +538,28 @@ final class FirstVersionFlowTests: XCTestCase {
         shot("32d-failed-not-now-offline-restart")
         XCTAssertTrue(waitForDisappearance(element("offlineBar"), timeout: 60), "never reconnected")
 
+        // 32e. Pin, then unpin while the pin is still being written: the Mac gets them in that order
+        // and ends up unpinned, as the owner last asked.
+        let pinRow = element("star-thread_demo_garden")
+        scrollToHittable(pinRow)
+        mock.call("POST", "dev/pin-delay", body: ["ms": 3000])
+        let seqBeforePins = mock.lastSeq()
+        pinRow.press(forDuration: 0.8)
+        must(element("peekCard"), 5)
+        app.buttons["peekMore"].tap()
+        must(app.buttons["固定到首页"], 3)
+        app.buttons["固定到首页"].tap()
+        XCTAssertTrue(waitForDisappearance(element("peekCard"), timeout: 3))
+        pinRow.press(forDuration: 0.8)
+        must(element("peekCard"), 5)
+        app.buttons["peekMore"].tap()
+        must(app.buttons["取消固定"], 3)
+        app.buttons["取消固定"].tap()
+        sleep(6)
+        let writes = mock.requests(since: seqBeforePins).filter { $0.path == "/v1/conversations/thread_demo_garden/home" }
+        XCTAssertEqual(writes.compactMap { $0.body?["onHome"] as? Bool }, [true, false], "written in the order asked")
+        XCTAssertFalse(pinRow.label.contains("已固定"), "unpinned, as last asked")
+
         // 33. Home with no stars, then a host that has no home data yet (the mock's 清空首页 / 旧主机).
         must(mainLine, 10)
         mainLine.tap()

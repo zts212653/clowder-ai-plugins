@@ -50,6 +50,7 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
 - POST /dev/snooze-delay {"ms"}: the next Not now answers after ms, pushing a home that still
   lists its items halfway through (a home sent while the request is on its way).
 - POST /dev/snooze-fail: the next Not now answers 503 upstream_unavailable.
+- POST /dev/pin-delay {"ms"}: the next pin or unpin is written that late.
 - POST /dev/offline {"seconds"}: drops every connection for that long, like 断网.
 - POST /dev/home-delay {"ms"}: the next GET /v1/home takes the home as it is when the request
   comes and answers it ms later (an old read that answers late).
@@ -227,7 +228,8 @@ class State:
         self.snooze_delay_ms = 0          # dev: the next Not now answers after this long
         self.home_delay_ms = 0
         self.home_version = 0
-        self.snooze_fail_once = False     # dev: the next Not now answers 503            # dev: the next home read answers this late, with the home of when it came
+        self.snooze_fail_once = False     # dev: the next Not now answers 503
+        self.pin_delay_ms = 0             # dev: the next pin or unpin is written this late            # dev: the next home read answers this late, with the home of when it came
         self.requests = []            # what the app asked, for GET /dev/requests
         self.children = {}            # id -> [Conversation]
         self.groups = {}              # id -> (info, [conversation ids])
@@ -415,9 +417,7 @@ class State:
     def home_body(self):
         with self.lock:
             body = copy.deepcopy(self.home)
-            # Like the gateway: every home built gets a higher version than the one before.
-            self.home_version = max(time.time_ns() // 1000, self.home_version + 1)
-            body["version"] = self.home_version
+            body["version"] = self.next_version()
         body["serverTime"] = now_ms()
         return body
 
@@ -429,6 +429,12 @@ class State:
             target = slot["latest"] if slot.get("kind") == "group" else slot
             if target["id"] == cid:
                 target["presentation"] = presentation
+
+    def next_version(self):
+        """Like the gateway: every home built and every write get a higher version than the one before."""
+        with self.lock:
+            self.home_version = max(time.time_ns() // 1000, self.home_version + 1)
+            return self.home_version
 
     def put_on_home(self, cid, on_home):
         """Like adding or removing the 「首页」 label: homePinned everywhere the conversation shows;
@@ -446,7 +452,9 @@ class State:
                     star["folded"] = star["rank"] > HOME_ROWS and not on_home
                     kinds = [w for w in star["why"] if w["kind"] != "pinned"]
                     star["why"] = kinds + ([{"kind": "pinned"}] if on_home else [])
+        version = self.next_version()  # after the write, before any home that shows it
         self.emit("home", self.home_body())
+        return version
 
     def add_waiting(self, count, cid):
         """Dev: many made-up waiting items in one conversation, for putting off a long list."""
@@ -486,8 +494,9 @@ class State:
                         star["why"] = [w for w in star["why"] if w["kind"] != "waiting"]
                 for kid in star.get("kids", []):
                     kid["waiting"] = any(w["conversationId"] == kid["id"] for w in self.home["waiting"])
+        version = self.next_version()
         self.emit("home", self.home_body())
-        return now_ms() + 3 * 24 * 3600 * 1000
+        return now_ms() + 3 * 24 * 3600 * 1000, version
 
     def add_message(self, msg, replaces=None):
         if msg["author"].get("kind") == "cat":
@@ -698,6 +707,9 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["dev", "many-waiting"]:
             STATE.add_waiting(int(body.get("count", 0)), body.get("conversationId", "thread_demo_main"))
             return self.send_json(200, {})
+        if parts == ["dev", "pin-delay"]:
+            STATE.pin_delay_ms = int(body.get("ms", 0))
+            return self.send_json(200, {})
         if parts == ["dev", "snooze-fail"]:
             STATE.snooze_fail_once = True
             return self.send_json(200, {})
@@ -742,7 +754,8 @@ class Handler(BaseHTTPRequestHandler):
             if STATE.snooze_fail_once:
                 STATE.snooze_fail_once = False
                 return self.error(503, "upstream_unavailable", "Cat Café is not reachable on this Mac right now")
-            return self.send_json(200, {"snoozedUntil": STATE.snooze(set(ids))})
+            until, version = STATE.snooze(set(ids))
+            return self.send_json(200, {"snoozedUntil": until, "version": version})
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "messages":
             return self.send_message(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "stop":
@@ -935,8 +948,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(400, "bad_request", "onHome 要是 true 或 false")
         if cid not in STATE.conversations:
             return self.error(404, "conversation_not_found", "没有这条对话")
-        self.send_json(200, {"conversationId": cid, "onHome": on_home})
-        STATE.put_on_home(cid, on_home)
+        delay, STATE.pin_delay_ms = STATE.pin_delay_ms, 0
+        if delay:
+            time.sleep(delay / 1000)  # dev: a slow pin, so a second one could overtake it
+        version = STATE.put_on_home(cid, on_home)
+        self.send_json(200, {"conversationId": cid, "onHome": on_home, "version": version})
 
     def stop(self, cid, body):
         if not body.get("executionId") or not body.get("invocationId"):

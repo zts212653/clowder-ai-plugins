@@ -56,6 +56,8 @@ final class AppModel {
     @ObservationIgnored private var waker: Waker?
     /// Which home to show while Not now requests and home reads cross (CatCafeKit `HomeLedger`).
     @ObservationIgnored private var ledger = HomeLedger()
+    /// The pin write in progress per conversation; the next one waits for it.
+    @ObservationIgnored private var pinWrites: [String: Task<Bool, Never>] = [:]
 
     init() {
         if let saved = pairingStore.load() {
@@ -192,11 +194,27 @@ final class AppModel {
     /// gateway refuses; the next `GET /v1/home` or `home` event is the truth. Returns whether it agreed.
     @discardableResult
     func setHomePinned(_ id: String, _ pinned: Bool) async -> Bool {
-        guard let client else { return false }
+        guard client != nil else { return false }
         let action = ledger.beginPin(id, pinned)
         show(animated: true)
+        // One write at a time per conversation, in the order asked: the last one asked is the last
+        // one the Mac writes.
+        let previous = pinWrites[id]
+        let write = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            return await self?.writePin(id, pinned, action: action) ?? false
+        }
+        pinWrites[id] = write
+        let done = await write.value
+        if pinWrites[id] == write { pinWrites[id] = nil }
+        return done
+    }
+
+    private func writePin(_ id: String, _ pinned: Bool, action: Int) async -> Bool {
+        guard let client else { return false }
+        let answer: SetHomeResponse
         do {
-            try await client.setHome(id, onHome: pinned)
+            answer = try await client.setHome(id, onHome: pinned)
         } catch {
             handle(error)
             ledger.pinFailed(id, action: action)
@@ -205,7 +223,7 @@ final class AppModel {
             toast = (pinned ? String(localized: "没能固定到首页：") : String(localized: "没能取消固定：")) + Self.describe(error)
             return false
         }
-        ledger.pinSucceeded(id, action: action)
+        ledger.pinSucceeded(id, action: action, version: answer.version)
         show()
         saveSettled()
         stores[id]?.conversation?.homePinned = pinned
@@ -225,8 +243,8 @@ final class AppModel {
         let batches = stride(from: 0, to: items.count, by: Self.snoozeBatch).map { Array(items[$0..<min($0 + Self.snoozeBatch, items.count)]) }
         for (index, batch) in batches.enumerated() {
             do {
-                try await client.snooze(batch.map(\.id))
-                ledger.succeeded(batch.map(\.id))
+                let answer = try await client.snooze(batch.map(\.id))
+                ledger.succeeded(batch.map(\.id), version: answer.version)
                 saveSettled()
             } catch {
                 handle(error)
@@ -443,6 +461,8 @@ final class AppModel {
         case .message(let m):
             stores[m.conversationId]?.apply(message: m)
         case .reset:
+            // The gateway started again or lost track; its clock may have gone back.
+            ledger.forgetOrder()
             Task { await refreshAfterReconnect() }
         case .unknown:
             break
