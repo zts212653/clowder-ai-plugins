@@ -111,6 +111,11 @@ export interface WaitingItem {
   readonly at: number;
 }
 
+/** An item left waiting for seven days or more: shaped like a waiting item, plus when it reached seven days. */
+export interface StaleItem extends WaitingItem {
+  readonly staleSince: number;
+}
+
 export interface Home {
   readonly v: 1;
   readonly serverTime: number;
@@ -123,6 +128,8 @@ export interface Home {
   /** When the host computed the stars; null while the gateway has none. */
   readonly starsAsOf: number | null;
   readonly waiting: readonly WaitingItem[];
+  /** In the host's order; not repeated in `waiting`. */
+  readonly stale: readonly StaleItem[];
   /** How many conversations the full list has (the host's count). */
   readonly allCount: number;
   /** The star the owner spoke in last (its `name`; the app words the button in its own language); null when there is none. */

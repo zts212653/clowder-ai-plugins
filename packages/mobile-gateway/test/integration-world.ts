@@ -148,6 +148,9 @@ export function state(): FakeState {
         },
         { id: 'wait_demo_learn', kind: 'approval', threadId: LEARN, messageId: 'msg_demo_card', catId: 'gemini-neon', line: '示例：收进总账吗', text: '示例：收进总账吗？', at: now - 8 * MIN },
       ],
+      stale: [
+        { id: 'wait_demo_old', kind: 'mention', threadId: QUIET, messageId: 'msg_demo_old_ask', catId: 'opus55', line: '示例：这个还要吗', text: '示例：这个还要吗？', at: now - 9 * DAY, staleSince: now - 2 * DAY },
+      ],
     },
     cancel: () => ({ status: 200, body: { ok: true, cancelled: true } }),
   };

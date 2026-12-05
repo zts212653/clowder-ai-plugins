@@ -40,6 +40,8 @@ export interface FakeState {
   threadReadStatus?: (threadId: string) => number | undefined;
   /** Avatar images served by the web as `image/png`, by path (`/avatars/opus.png` is always a tiny PNG). */
   avatars?: Map<string, Buffer>;
+  /** Answer `POST /api/home/stale/dismiss` with this status instead of 200. */
+  dismissStatus?: number;
   /** Answer `POST /api/home/waiting/snooze` with this status instead of 200 (a function decides per call). */
   snoozeStatus?: number | ((ids: string[]) => number);
   /** The owner's thread labels `{id, name, color, sortOrder, createdBy, createdAt}`; threads carry `labels: string[]`. */
@@ -79,6 +81,8 @@ export interface FakeUpstream {
   readonly constellationReads: string[];
   /** `POST /api/home/waiting/snooze` requests `{body, csrf, origin, status}`. */
   readonly snoozes: any[];
+  /** `POST /api/home/stale/dismiss` requests `{body, csrf, origin, status}`. */
+  readonly dismissals: any[];
   /** Forget every session, like an API restart, and drop every socket. */
   restart(): void;
   roomSize(room: string): Promise<number>;
@@ -184,6 +188,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const constellationReads: string[] = [];
   const snoozes: any[] = [];
   const snoozed = new Set<string>();
+  const dismissals: any[] = [];
+  const dismissed = new Set<string>();
   if (state.constellation === undefined) state.constellation = structuredClone(HOST_SAMPLE);
   const labels = () => (state.labels ??= []);
   const drafts = () => (state.drafts ??= new Map());
@@ -324,7 +330,11 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (status) return json(res, status, { error: status === 503 ? 'HOME_CONSTELLATION_NOT_READY' : 'unavailable' });
       const body = state.constellation;
       if (body === null) return json(res, 404, { error: 'not found' });
-      return json(res, 200, Array.isArray(body?.waiting) ? { ...body, waiting: body.waiting.filter((w: any) => !snoozed.has(w?.id)) } : body);
+      if (!body || typeof body !== 'object') return json(res, 200, body);
+      const out = { ...body };
+      if (Array.isArray(body.waiting)) out.waiting = body.waiting.filter((w: any) => !snoozed.has(w?.id));
+      if (Array.isArray(body.stale)) out.stale = body.stale.filter((w: any) => !dismissed.has(w?.id));
+      return json(res, 200, out);
     }
     if (req.method === 'POST' && path === '/api/home/waiting/snooze') {
       const body = await read(req);
@@ -336,6 +346,16 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (status !== 200) return json(res, status, { error: 'unavailable' });
       for (const id of body.ids ?? []) snoozed.add(id);
       return json(res, 200, { snoozedUntil: Date.now() + SNOOZE_MS });
+    }
+    if (req.method === 'POST' && path === '/api/home/stale/dismiss') {
+      // As the host's next home PR describes it: owner session, CSRF and a local Origin; closes the items, wakes no cat.
+      const body = await read(req);
+      const origin = req.headers.origin;
+      const status = !loopbackOrigin(origin) ? 403 : (state.dismissStatus ?? 200);
+      dismissals.push({ body, csrf: req.headers['x-csrf-token'], origin, status });
+      if (status !== 200) return json(res, status, { error: 'unavailable' });
+      for (const id of body.ids ?? []) dismissed.add(id);
+      return json(res, 200, { dismissed: (body.ids ?? []).length });
     }
     if (req.method === 'GET' && path === '/api/messages') {
       const threadId = url.searchParams.get('threadId') ?? 'default';
@@ -410,6 +430,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     conciergeWrites,
     constellationReads,
     snoozes,
+    dismissals,
     restart() {
       generation++;
       valid.clear();

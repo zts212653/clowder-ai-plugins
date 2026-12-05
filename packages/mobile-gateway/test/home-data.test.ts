@@ -58,10 +58,41 @@ test('a v1 body is taken in host order; unknown why kinds, malformed entries and
   assert.deepEqual(data.waiting.map((w) => w.id), ['wait_demo_1']);
 });
 
+test('stale items: the host\'s order, each a waiting item plus when it reached a week; malformed ones and ones without a valid staleSince left out', () => {
+  const stale = (id: string, threadId: string, at: number, staleSince: unknown) => ({ ...waitingItem(id, threadId, at), staleSince });
+  const data = parseHomeData({
+    v: 1,
+    generatedAt: AT,
+    allCount: 1,
+    stars: [],
+    waiting: [waitingItem('wait_demo_now', 'thread_demo_a', AT - 1000)],
+    stale: [
+      stale('stale_demo_b', 'thread_demo_b', AT - 9 * 86_400_000, AT - 2 * 86_400_000),
+      stale('stale_demo_a', 'thread_demo_a', AT - 8 * 86_400_000, AT - 86_400_000),
+      stale('stale_demo_nostamp', 'thread_demo_a', AT, undefined),
+      stale('stale_demo_badstamp', 'thread_demo_a', AT, 'yesterday'),
+      { id: 'stale_demo_broken', staleSince: AT },
+    ],
+  })!;
+  assert.deepEqual(data.stale.map((w) => [w.id, w.threadId, w.staleSince]), [
+    ['stale_demo_b', 'thread_demo_b', AT - 2 * 86_400_000],
+    ['stale_demo_a', 'thread_demo_a', AT - 86_400_000],
+  ]);
+  assert.deepEqual(data.stale[0], { ...waitingOfTest('stale_demo_b', 'thread_demo_b', AT - 9 * 86_400_000), staleSince: AT - 2 * 86_400_000 });
+  assert.deepEqual(data.waiting.map((w) => w.id), ['wait_demo_now']);
+  // A host without the field yet: no stale items.
+  assert.deepEqual(parseHomeData({ v: 1, generatedAt: AT, stars: [], waiting: [] })!.stale, []);
+});
+
+/** What the parser keeps of `waitingItem(…)`. */
+function waitingOfTest(id: string, threadId: string, at: number) {
+  return { id, kind: 'mention', threadId, messageId: `msg_${id}`, catId: 'opus55', line: `示例：${id}`, text: `示例：${id} 的全文`, at };
+}
+
 test('a body that is not contract v1 is not used', () => {
   for (const body of [null, [], {}, { v: 2, generatedAt: AT, stars: [], waiting: [] }, { v: 1, stars: [], waiting: [] }, { v: 1, generatedAt: AT, stars: {}, waiting: [] }])
     assert.equal(parseHomeData(body), null, JSON.stringify(body));
-  assert.deepEqual(parseHomeData({ v: 1, generatedAt: AT, stars: [], waiting: [] }), { generatedAt: AT, stars: [], waiting: [], allCount: 0 });
+  assert.deepEqual(parseHomeData({ v: 1, generatedAt: AT, stars: [], waiting: [] }), { generatedAt: AT, stars: [], waiting: [], stale: [], allCount: 0 });
 });
 
 test('folded: past the first 12 and not pinned to home', () => {

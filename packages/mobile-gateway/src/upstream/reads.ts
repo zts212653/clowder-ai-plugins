@@ -60,6 +60,14 @@ export async function readConstellation(upstream: UpstreamClient): Promise<HomeD
  * guards this write as a direct-local Hub write: besides the owner session and CSRF it wants a loopback
  * `Origin`, so the call names the local web origin (`hubOrigin`, the Hub the owner uses on this Mac).
  */
+/**
+ * 「不处理」 for these stale items: the host closes them like the inbox's ignore and wakes no cat. The same
+ * local-write guard as Not now (owner session, CSRF, a loopback `Origin`).
+ */
+export async function dismissStale(upstream: UpstreamClient, ids: readonly string[], reason: string | null, hubOrigin: string): Promise<void> {
+  await upstream.json<unknown>('POST', '/api/home/stale/dismiss', { ids, ...(reason ? { reason } : {}) }, { origin: hubOrigin });
+}
+
 export async function snoozeWaiting(upstream: UpstreamClient, ids: readonly string[], hubOrigin: string): Promise<number> {
   const res = await upstream.json<{ snoozedUntil?: unknown } | null>('POST', '/api/home/waiting/snooze', { ids }, { origin: hubOrigin });
   const until = res?.snoozedUntil;
