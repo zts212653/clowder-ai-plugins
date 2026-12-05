@@ -1,4 +1,4 @@
-import { prepareWatcherPlan, watcherHistoryCall, watcherToolHandler, watcherUsage } from './watcher-session.mjs';
+import { appServerTurnUsage, prepareWatcherPlan, watcherHistoryCall, watcherToolHandler } from './watcher-session.mjs';
 import { matchesLiveMcpInventory, runLiveSession } from './live-session.mjs';
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
@@ -259,7 +259,7 @@ function create() {
               return;
             }
             const panel = watcher?.mode === 'panel';
-            const usage = watcher && !panel ? watcherUsage() : undefined;
+            const usage = panel ? undefined : appServerTurnUsage(Boolean(watcher));
             const turn = { invocationId: input.invocationId, inputDeliveries: new Map() };
             const acknowledged = Promise.withResolvers();
             session.turn = turn;
@@ -412,9 +412,11 @@ function create() {
                       watcherPort.completed({ threadId: session.nativeId, turnId: turn.id, history,
                         ...(usage?.value ? { usage: usage.value } : {}) }));
                   }
+                  const messageUsage = watcher ? undefined : usage?.messageUsage;
                   yield {
                     type: 'done',
                     outcome: status === 'completed' ? 'completed' : status === 'interrupted' ? 'cancelled' : 'failed',
+                    ...(messageUsage ? { messageUsage } : {}),
                   };
                   return;
                 }

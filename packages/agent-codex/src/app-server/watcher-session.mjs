@@ -74,24 +74,37 @@ export function watcherToolHandler(session, turn, port, acknowledged, signal, on
 }
 
 // Native totals span cold resumes. The first request reveals this turn's preexisting total.
-export function watcherUsage() {
+export function appServerTurnUsage(strictTotals) {
   let baseline, value;
   return {
     get value() { return value; },
+    get messageUsage() {
+      if (!value) return undefined;
+      const { input_tokens, output_tokens, cached_input_tokens } = value;
+      return {
+        ...(input_tokens === undefined ? {} : { inputTokens: input_tokens }),
+        ...(output_tokens === undefined ? {} : { outputTokens: output_tokens }),
+        ...(cached_input_tokens === undefined ? {} : { cacheReadTokens: cached_input_tokens }),
+      };
+    },
     observe(usage) {
       if (!object(usage?.last) || !object(usage?.total)) return;
       const first = baseline === undefined;
       baseline ??= {};
-      const current = {};
+      const current = strictTotals ? {} : { ...value };
       for (const [native, field] of [['inputTokens', 'input_tokens'], ['outputTokens', 'output_tokens'], ['cachedInputTokens', 'cached_input_tokens']]) {
         const last = usage.last[native], total = usage.total[native];
         if (!Number.isSafeInteger(last) || !Number.isSafeInteger(total) || last < 0 || total < last) continue;
         if (first) baseline[field] = total - last;
         if (baseline[field] === undefined) continue;
-        if (total < baseline[field]) throw new Error('Watcher usage total regressed');
-        current[field] = total - baseline[field];
+        if (total < baseline[field]) {
+          if (strictTotals) throw new Error('Watcher usage total regressed');
+          continue;
+        }
+        const measured = total - baseline[field];
+        if (strictTotals || measured >= (current[field] ?? 0)) current[field] = measured;
       }
-      value = current;
+      if (strictTotals || Object.keys(current).length) value = current;
     },
   };
 }
