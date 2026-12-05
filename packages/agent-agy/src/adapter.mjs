@@ -13,6 +13,12 @@ const unavailable = {
 };
 const nativeKey = /^[a-z0-9][a-z0-9_-]{0,127}$/i;
 
+const deniedTerminalPatterns = [
+  /\b(?:401|403|UNAUTHENTICATED|UNAUTHORIZED|PERMISSION_DENIED)\b|permission denied/i,
+  /invalid api key|authentication (?:failed|required|interrupted)|profile is not authenticated|Not logged in/i,
+  /forbidden.*api|provided authorization grant is invalid/i,
+  /flagged for possible cybersecurity risk|Your previous response was blocked by content safety filters/i,
+];
 function create() {
   return {
     start() {
@@ -204,6 +210,7 @@ function create() {
             if (session.nativeSessionId)
               args.push('--conversation', session.nativeSessionId);
             const events = [];
+            let initConversationId;
             try {
               const stream = await runtime.run(
                 {
@@ -215,11 +222,20 @@ function create() {
               );
               for await (const frame of stream) {
                 if (frame.kind === 'exit') {
-                  const turn = summarizeAgyStreamJsonTurn(events);
-                  const success =
-                    frame.code === 0 &&
-                    turn.outcome === 'ok' &&
-                    Boolean(session.nativeSessionId);
+                  const turn = summarizeAgyStreamJsonTurn(events, (error) =>
+                    deniedTerminalPatterns.some((pattern) => pattern.test(error)),
+                  );
+                  const terminal = events.at(-1);
+                  const unconfirmed =
+                    turn.outcome === 'unconfirmed' &&
+                    !turn.deniedActions.length &&
+                    events[0]?.kind === 'init' &&
+                    initConversationId === session.nativeSessionId &&
+                    terminal?.kind === 'result' &&
+                    terminal.conversationId === session.nativeSessionId &&
+                    terminal.hasResponse &&
+                    events.slice(1, -1).every((event) => event.kind === 'step');
+                  const success = frame.code === 0 && Boolean(session.nativeSessionId) && (turn.outcome === 'ok' || unconfirmed);
                   if (!signal.aborted) {
                     for (const call of turn.toolCalls) {
                       const callId = 'agy-step-' + call.stepIndex;
@@ -231,7 +247,10 @@ function create() {
                         ...(output ? { output: output.slice(0, 8192) } : {}),
                       };
                     }
-                    if (success) yield { type: 'output', text: turn.finalText };
+                    if (success) {
+                      if (unconfirmed) yield { type: 'status', detail: 'AGY 部分步骤身份未确认，已保留完整回复。' };
+                      yield { type: 'output', text: turn.finalText };
+                    }
                   }
                   const usage = turn.turnUsage;
                   const messageUsage = usage && {
@@ -259,6 +278,7 @@ function create() {
                   JSON.stringify(frame.value),
                 );
                 if (!event) continue;
+                if (event.kind === 'init') initConversationId = frame.value.conversation_id;
                 if (event.conversationId) {
                   if (
                     !nativeKey.test(event.conversationId) ||
