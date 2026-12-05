@@ -495,6 +495,28 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertEqual(sizes, [200, 200, 51], "450 made-up items plus the one left from the fixture")
         shot("32b-snoozed-all")
 
+        // 32c. An old home read that answers after a Not now went through does not bring the item
+        // back: the app starts again, its first read is held 6 s with the home as it was, and the
+        // item is put off meanwhile from the cached home.
+        mock.call("POST", "dev/reset-home")
+        must(app.buttons["waiting-wait_demo_launch"], 10)
+        mock.call("POST", "dev/home-delay", body: ["ms": 6000])
+        app.terminate()
+        app.launch()
+        let lateItem = app.buttons["waiting-wait_demo_launch"]
+        must(lateItem, 10)
+        lateItem.tap()
+        must(element("peekCard"), 5)
+        element("peekCard").swipeLeft(velocity: .fast)
+        XCTAssertTrue(waitForDisappearance(lateItem, timeout: 3))
+        sleep(7) // the held read has answered by now
+        XCTAssertFalse(lateItem.exists, "the late read did not bring it back")
+        app.terminate()
+        app.launch()
+        must(mainLine, 20)
+        sleep(2)
+        XCTAssertFalse(app.buttons["waiting-wait_demo_launch"].exists, "nor did the cache")
+
         // 33. Home with no stars, then a host that has no home data yet (the mock's 清空首页 / 旧主机).
         must(mainLine, 10)
         mainLine.tap()

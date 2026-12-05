@@ -49,6 +49,8 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
 - POST /dev/many-waiting {"count", "conversationId"}: that many made-up waiting items.
 - POST /dev/snooze-delay {"ms"}: the next Not now answers after ms, pushing a home that still
   lists its items halfway through (a home sent while the request is on its way).
+- POST /dev/home-delay {"ms"}: the next GET /v1/home takes the home as it is when the request
+  comes and answers it ms later (an old read that answers late).
 """
 
 import argparse
@@ -221,6 +223,7 @@ class State:
         self.drafts = {}              # id -> {"text", "revision"}
         self.process_fail_once = set()  # message ids whose next process fetch fails
         self.snooze_delay_ms = 0          # dev: the next Not now answers after this long
+        self.home_delay_ms = 0            # dev: the next home read answers this late, with the home of when it came
         self.requests = []            # what the app asked, for GET /dev/requests
         self.children = {}            # id -> [Conversation]
         self.groups = {}              # id -> (info, [conversation ids])
@@ -647,7 +650,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         if parts == ["v1", "home"]:
-            return self.send_json(200, STATE.home_body())
+            body = STATE.home_body()
+            delay, STATE.home_delay_ms = STATE.home_delay_ms, 0
+            if delay:
+                time.sleep(delay / 1000)
+            return self.send_json(200, body)
         if parts == ["v1", "events"]:
             return self.stream(self.headers.get("Last-Event-ID"))
         if parts == ["v1", "conversations"]:
@@ -683,6 +690,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.desktop_draft(body)
         if parts == ["dev", "many-waiting"]:
             STATE.add_waiting(int(body.get("count", 0)), body.get("conversationId", "thread_demo_main"))
+            return self.send_json(200, {})
+        if parts == ["dev", "home-delay"]:
+            STATE.home_delay_ms = int(body.get("ms", 0))
             return self.send_json(200, {})
         if parts == ["dev", "snooze-delay"]:
             STATE.snooze_delay_ms = int(body.get("ms", 0))

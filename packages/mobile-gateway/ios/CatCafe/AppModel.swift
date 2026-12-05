@@ -54,12 +54,8 @@ final class AppModel {
     @ObservationIgnored private var openScreens: [String] = []
     @ObservationIgnored private var focusedConversationId: String?
     @ObservationIgnored private var waker: Waker?
-    /// Bumped whenever a home from the gateway lands, so a failed pin does not undo newer truth.
-    @ObservationIgnored private var homeGeneration = 0
-    /// Waiting items with a Not now on its way to the Mac.
-    @ObservationIgnored private var pendingSnooze: Set<String> = []
-    /// The waiting items the gateway's latest home listed (before hiding the pending ones).
-    @ObservationIgnored private var serverWaiting: Set<String> = []
+    /// Which home to show while Not now requests and home reads cross (CatCafeKit `HomeLedger`).
+    @ObservationIgnored private var ledger = HomeLedger()
 
     init() {
         if let saved = pairingStore.load() {
@@ -68,7 +64,7 @@ final class AppModel {
             phase = .paired
             if let data = disk.read(key: "home.json"), let cached = try? JSONDecoder().decode(HomeResponse.self, from: data) {
                 home = cached
-                serverWaiting = Set(cached.waiting.map(\.id))
+                ledger = HomeLedger(server: cached)
             }
             avatars.client = client
         } else {
@@ -88,6 +84,7 @@ final class AppModel {
         disk.removeAll()
         stores = [:]
         home = nil
+        ledger = HomeLedger()
         lastEventId = nil
         paired = gateway
         client = GatewayClient(endpoint: link.endpoint, deviceKey: response.deviceKey)
@@ -105,6 +102,7 @@ final class AppModel {
         disk.removeAll()
         stores = [:]
         home = nil
+        ledger = HomeLedger()
         client = nil
         paired = nil
         lastEventId = nil
@@ -150,8 +148,8 @@ final class AppModel {
         guard let client else { return }
         for attempt in 0..<8 {
             do {
-                let (fresh, raw) = try await client.home()
-                setHome(fresh, raw: raw)
+                let (fresh, _) = try await client.home()
+                setHome(fresh)
                 homeError = nil
                 return
             } catch GatewayError.http(503, "warming_up", _) where attempt < 7 {
@@ -166,16 +164,13 @@ final class AppModel {
         }
     }
 
-    private func setHome(_ fresh: HomeResponse, raw: Data) {
-        serverWaiting = Set(fresh.waiting.map(\.id))
-        var shown = fresh
-        // A Not now still on its way: the Mac has not taken it yet, so a home sent meanwhile still
-        // lists those items. They stay hidden until the request settles.
-        shown.removeWaiting(pendingSnooze)
+    /// A home from the gateway (a read or an event). An older one than in hand is dropped; items put
+    /// off stay hidden (see `HomeLedger`); the cache keeps what is shown.
+    private func setHome(_ fresh: HomeResponse) {
+        guard let shown = ledger.receive(fresh) else { return }
         home = shown
-        homeGeneration += 1
         serverSkewMs = fresh.serverTime - Date().epochMs
-        disk.write(raw, key: "home.json")
+        if let data = try? JSONEncoder().encode(shown) { disk.write(data, key: "home.json") }
     }
 
     // MARK: Pin to home and Not now
@@ -185,18 +180,20 @@ final class AppModel {
     @discardableResult
     func setHomePinned(_ id: String, _ pinned: Bool) async -> Bool {
         guard let client else { return false }
-        let generation = homeGeneration
+        ledger.beginPin(id, pinned)
         withAnimation(.easeOut(duration: 0.2)) { home?.setHomePinned(pinned, for: id) }
         do {
             try await client.setHome(id, onHome: pinned)
         } catch {
             handle(error)
-            if homeGeneration == generation {
-                withAnimation(.easeOut(duration: 0.2)) { home?.setHomePinned(!pinned, for: id) }
-            }
+            ledger.pinFailed(id)
+            // Back to what the Mac's newest home says, not simply the opposite of the ask.
+            let truth = ledger.server?.stars.first { $0.id == id }?.homePinned ?? !pinned
+            withAnimation(.easeOut(duration: 0.2)) { home?.setHomePinned(truth, for: id) }
             toast = (pinned ? String(localized: "没能固定到首页：") : String(localized: "没能取消固定：")) + Self.describe(error)
             return false
         }
+        ledger.pinSucceeded(id)
         stores[id]?.conversation?.homePinned = pinned
         toast = pinned ? String(localized: "已固定到首页") : String(localized: "已取消固定")
         return true
@@ -205,23 +202,24 @@ final class AppModel {
     /// Not now: the waiting items leave home at once and the host hides them for three days (the
     /// desktop too). A long list (「全部以后再说」) goes in requests of at most `snoozeBatch`, one
     /// after another. When one fails or the Mac cannot be reached, it and the ones after it come
-    /// back at once (the ones before stay put off), but only those the gateway's latest home still
-    /// lists; then home is fetched again for the truth.
+    /// back at once as the Mac's newest home lists them (the ones before stay put off); then home is
+    /// fetched again for the truth. `HomeLedger` keeps them hidden from reads that cross.
     func snooze(_ items: [WaitingItem]) async {
-        guard let client, let before = home, !items.isEmpty else { return }
-        pendingSnooze.formUnion(items.map(\.id))
+        guard let client, home != nil, !items.isEmpty else { return }
+        ledger.begin(items.map(\.id))
         withAnimation(.easeOut(duration: 0.2)) { home?.removeWaiting(Set(items.map(\.id))) }
         let batches = stride(from: 0, to: items.count, by: Self.snoozeBatch).map { Array(items[$0..<min($0 + Self.snoozeBatch, items.count)]) }
         for (index, batch) in batches.enumerated() {
             do {
                 try await client.snooze(batch.map(\.id))
-                pendingSnooze.subtract(batch.map(\.id))
+                ledger.succeeded(batch.map(\.id))
             } catch {
                 handle(error)
                 let unsent = batches[index...].flatMap { $0 }
-                pendingSnooze.subtract(unsent.map(\.id))
-                let back = unsent.filter { serverWaiting.contains($0.id) }
-                withAnimation(.easeOut(duration: 0.2)) { home?.reinstateWaiting(back, from: before) }
+                let back = ledger.failed(unsent.map(\.id))
+                if let server = ledger.server {
+                    withAnimation(.easeOut(duration: 0.2)) { home?.reinstateWaiting(back, from: server) }
+                }
                 toast = String(localized: "没能推迟：") + Self.describe(error)
                 await refreshHome()
                 return
@@ -421,7 +419,7 @@ final class AppModel {
         guard let typed = try? GatewayEvent(event) else { return }
         switch typed {
         case .home(let fresh):
-            setHome(fresh, raw: Data(event.data.utf8))
+            setHome(fresh)
         case .status(let s):
             home?.apply(status: s.status, to: s.conversationId)
             stores[s.conversationId]?.apply(status: s.status)
