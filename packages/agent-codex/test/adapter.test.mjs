@@ -17,6 +17,30 @@ test('only the Codex CLI contribution plans managed login without an execution p
   assert.equal(Object.hasOwn(actions, 'codex-app-server.login'), false);
 });
 
+test('only the CLI contribution consumes one pre-authorized catalog read', async () => {
+  const { actions } = packaged.create().start();
+  const signal = new AbortController().signal;
+  let calls = 0;
+  const catalog = await actions['codex.catalog'](
+    { model: 'edited-by-request', args: ['do-not-run'] },
+    {
+      signal,
+      nativeRuntime: {
+        async readCatalog(...input) {
+          assert.deepEqual(input, [signal]);
+          calls++;
+          return { models: [{ visibility: 'list', slug: 'shown' }] };
+        },
+      },
+    },
+  );
+  assert.deepEqual(catalog, { status: 'live', models: [{ value: 'shown', label: 'shown' }] });
+  assert.equal(calls, 1);
+  assert.equal(Object.hasOwn(actions, 'codex-app-server.catalog'), false);
+  await assert.rejects(actions['codex.catalog']({}, { signal }), /catalog_unavailable/);
+});
+
+
 test('Codex exec binds its native identifier, streams once, forwards usage, and resumes over stdin', async () => {
   const { actions } = plugin.create().start();
   const records = [];

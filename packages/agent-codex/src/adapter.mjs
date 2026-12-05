@@ -1,3 +1,5 @@
+import { parseCodexModelCatalog } from './model-catalog.mjs';
+
 const unavailable = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
 
 function projectUsage(raw) {
@@ -18,6 +20,11 @@ function create() {
         actions: {
           describe: () => ({ title: 'Codex' }),
           login: () => ['-c', 'cli_auth_credentials_store="file"', 'login'],
+          async catalog(_input, context) {
+            const nativeRuntime = context?.nativeRuntime;
+            if (!nativeRuntime?.readCatalog) throw new Error('catalog_unavailable');
+            return parseCodexModelCatalog(await nativeRuntime.readCatalog(context.signal));
+          },
           async detect(_input, context) {
             const state = await context?.nativeRuntime?.inspect?.(context.signal) ?? unavailable;
             return state;
