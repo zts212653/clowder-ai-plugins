@@ -1,0 +1,285 @@
+import { isAbsolute } from 'node:path';
+import {
+  MEMORY_PROTOCOL_MAJOR,
+  MEMORY_REQUIRED_OPERATIONS,
+  MEMORY_SEARCH_OPERATIONS,
+  MEMORY_STORAGE_FORMAT,
+  type MemoryDescriptor,
+} from '@clowder-ai/plugin-memory-contract';
+import { entityOutputSchemas } from '@clowder-ai/plugin-memory-contract/entity';
+import { eventOutputSchemas } from '@clowder-ai/plugin-memory-contract/event';
+import { INDEX_DOCUMENTS_COMMIT, INDEX_DOCUMENTS_MAINTAIN, INDEX_PROJECT_DOCUMENTS, INDEX_SUMMARY_COMMIT, INDEX_SUMMARY_MAINTAIN, INDEX_THREADS_RECALL, INDEX_THREADS_WRITE, INDEX_VECTORS_COMMIT, INDEX_VECTORS_PREPARE, INDEX_VECTORS_FINISH, INDEX_VECTORS_MAINTAIN, memoryProjectDocuments, memoryProjectIndexResponses } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { matterOutputSchemas } from '@clowder-ai/plugin-memory-contract/matter';
+import {
+  CAPSULE_APPROVAL_OPERATION,
+  CORPUS_APPROVAL_OPERATION,
+  PRIMER_APPROVAL_OPERATION,
+  profileOutputSchemas,
+} from '@clowder-ai/plugin-memory-contract/profile';
+import { SEARCH_ANSWER_WRITE } from '@clowder-ai/plugin-memory-contract/search-answer';
+import { tasteBrowseOutputSchemas, tasteWriteOutputSchemas } from '@clowder-ai/plugin-memory-contract/taste';
+import {
+  definePlugin,
+  definePluginModule,
+  type ModulePluginHostShape,
+  type PluginModuleEntrypoint,
+} from '@clowder-ai/plugin-sdk';
+
+import type { MemoryHostPorts } from './host-port.js';
+import { openMemoryStorage } from './open-memory-storage.js';
+import { dispatchMemory } from './operations/dispatch.js';
+import { createEntityDispatch } from './operations/entity.js';
+import { dispatchEvent } from './operations/event.js';
+import { ProjectDocumentIndex } from './indexer/ProjectDocumentIndex.js';
+import { dispatchIndexDocuments, dispatchIndexMaintenance } from './operations/index-documents.js';
+import { dispatchThreadIndexWrite, dispatchThreadRecall } from './operations/index-threads.js';
+import { dispatchSummaryCommit, dispatchSummaryMaintenance } from './operations/index-summary.js';
+import { dispatchIndexVectorsCommit } from './operations/index-vectors.js';
+import { dispatchIndexStatus } from './operations/index-status.js';
+import { ThreadKvOperations } from './operations/kv.js';
+import { createMatterDispatch } from './operations/matter.js';
+import { dispatchProfileApproval } from './operations/profile-approval.js';
+import { dispatchProfile } from './operations/profile.js';
+import { dispatchProjectIndex } from './operations/project-index-state.js';
+import {
+  dispatchCueInvocation,
+  dispatchRecallAnchors,
+  dispatchRecallCandidate,
+  dispatchRecallEvent,
+  dispatchRecallStats,
+  dispatchRecallTimeline,
+} from './operations/recall-read.js';
+import { dispatchRecallPersist } from './operations/recall-write.js';
+import { dispatchSearchAnswerWrite } from './operations/search-answer-write.js';
+import { SearchOperations } from './operations/search.js';
+import { createTasteWriteDispatch } from './operations/taste-write.js';
+import { createTasteDispatch } from './operations/taste.js';
+import { FileProfileRepository } from './profile/FileProfileRepository.js';
+import { ProfileMemoryLifecycleStore } from './profile/ProfileMemoryLifecycleStore.js';
+
+/** The internal admission call made between loading actions and declaring healthy. */
+export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
+
+/** The single typed business entry point. */
+export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
+
+function memoryDescriptor(tasteReady: boolean, projectReady: boolean): MemoryDescriptor {
+  return {
+    protocolMajor: MEMORY_PROTOCOL_MAJOR,
+    operations: [
+      ...MEMORY_REQUIRED_OPERATIONS,
+      ...MEMORY_SEARCH_OPERATIONS,
+      'index.status',
+      INDEX_DOCUMENTS_COMMIT,
+      INDEX_DOCUMENTS_MAINTAIN,
+      ...(projectReady ? [INDEX_PROJECT_DOCUMENTS, INDEX_SUMMARY_COMMIT, INDEX_SUMMARY_MAINTAIN, INDEX_THREADS_RECALL, INDEX_THREADS_WRITE, INDEX_VECTORS_COMMIT, INDEX_VECTORS_PREPARE, INDEX_VECTORS_FINISH, INDEX_VECTORS_MAINTAIN] : []),
+      'recall.stats',
+      'recall.timeline',
+      'recall.event',
+      'recall.candidate',
+      'recall.persist',
+      'recall.anchors',
+      'recall.anchors.refresh',
+      'cue.invocation',
+      SEARCH_ANSWER_WRITE,
+      ...Object.keys(memoryProjectIndexResponses),
+      ...Object.keys(matterOutputSchemas),
+      ...Object.keys(eventOutputSchemas),
+      ...Object.keys(profileOutputSchemas),
+      CAPSULE_APPROVAL_OPERATION,
+      CORPUS_APPROVAL_OPERATION,
+      PRIMER_APPROVAL_OPERATION,
+      ...Object.keys(entityOutputSchemas),
+      ...(tasteReady ? [...Object.keys(tasteBrowseOutputSchemas), ...Object.keys(tasteWriteOutputSchemas)] : []),
+    ],
+    storageFormat: MEMORY_STORAGE_FORMAT,
+  };
+}
+
+function requireMemoryPorts(host: ModulePluginHostShape): MemoryHostPorts {
+  const ports = host as ModulePluginHostShape & {
+    memoryDatabase?: Partial<MemoryHostPorts['memoryDatabase']>;
+    memoryData?: Partial<MemoryHostPorts['memoryData']>;
+    memoryThreadKv?: Partial<MemoryHostPorts['memoryThreadKv']>;
+    memoryEmbedding?: Partial<MemoryHostPorts['memoryEmbedding']>;
+    memorySource?: Partial<MemoryHostPorts['memorySource']>;
+  };
+  for (const [name, methods] of [
+    ['memoryThreadKv', ['get', 'list', 'compareAndSet', 'delete']],
+    ['memorySource', ['caller', 'assertCurrent', 'publishMatterChange', 'canReadThread', 'readMessage', 'currentTrigger']],
+  ] as const) {
+    const port = ports[name] as Record<string, unknown> | undefined;
+    if (!port || methods.some((method) => typeof port[method] !== 'function')) {
+      throw new TypeError(`memory plugin requires the authorized Host ${name} port`);
+    }
+  }
+  const { memoryDatabase, memoryData } = ports;
+  if (ports.memoryEmbedding !== undefined && typeof ports.memoryEmbedding?.embedQuery !== 'function') {
+    throw new TypeError('memory plugin requires a valid Host memoryEmbedding port when supplied');
+  }
+  if (memoryDatabase?.storageFormat !== MEMORY_STORAGE_FORMAT || !isAbsolute(memoryDatabase.canonicalPath ?? '')) {
+    throw new TypeError('memory plugin requires the canonical Host evidence DB and storage format');
+  }
+  if (
+    !isAbsolute(memoryData?.dataDir ?? '') ||
+    (memoryData?.eventDbPath !== ':memory:' && !isAbsolute(memoryData?.eventDbPath ?? '')) ||
+    (memoryData?.tasteProjectRoot !== undefined && !isAbsolute(memoryData.tasteProjectRoot))
+  ) {
+    throw new TypeError('memory plugin requires the canonical Host Profile and Event data locations');
+  }
+  return ports as ModulePluginHostShape & MemoryHostPorts;
+}
+
+async function activate(ports: MemoryHostPorts) {
+  const storage = await openMemoryStorage(ports);
+  const { memorySource, memoryData } = ports;
+  const kv = new ThreadKvOperations(ports.memoryThreadKv);
+  const matter = createMatterDispatch(storage, memorySource);
+  const entity = createEntityDispatch(storage, memorySource);
+  const taste = memoryData.tasteProjectRoot && createTasteDispatch(storage.db, memoryData.tasteProjectRoot, memorySource);
+  const profileRepository = new FileProfileRepository({ dataDir: memoryData.dataDir });
+  const profile = new ProfileMemoryLifecycleStore({
+    db: storage.db,
+    repository: profileRepository,
+  });
+  const search = new SearchOperations(storage.db, ports.memoryEmbedding, () => memorySource.assertCurrent());
+  const projectIndexClaims = new Set<string>();
+  const documents = memoryData.projectIndex && new ProjectDocumentIndex(storage, memoryData.projectIndex);
+  const tasteWriter = memoryData.tasteProjectRoot && createTasteWriteDispatch(
+    storage, memoryData.tasteProjectRoot, memorySource, {
+      publisherName: memoryData.tastePublisherName,
+      onPublished: documents ? () => {
+        void documents.rebuild().catch((error) => console.warn('[memory] Taste projection refresh failed', error));
+      } : undefined,
+    },
+  );
+  try {
+    if (tasteWriter && memoryData.tasteOwnerUserId) await tasteWriter.importCandidates(memoryData.tasteOwnerUserId);
+  } catch (error) {
+    console.warn('[memory] Taste takeaway candidate import failed', error);
+  }
+  const pendingTasteWrites = new Set<Promise<unknown>>();
+  return {
+    dispose: async () => {
+      await Promise.allSettled(pendingTasteWrites);
+      await documents?.close();
+      await storage.close();
+    },
+    actions: {
+      // Admission probe. Business-parameter free: a Host must be able to ask
+      // "what do you speak?" before it trusts any business call.
+      [MEMORY_DESCRIBE_METHOD]: () => ({ ...memoryDescriptor(Boolean(taste), Boolean(documents)), matterDescriptionRoles: true }),
+      [MEMORY_DISPATCH_METHOD]: (input: unknown) => {
+        const operation = (input as { operation?: unknown } | null)?.operation;
+        if (typeof operation === 'string') {
+          if (operation === INDEX_DOCUMENTS_COMMIT) return dispatchIndexDocuments(storage, memorySource, input);
+          if (operation === INDEX_DOCUMENTS_MAINTAIN) return dispatchIndexMaintenance(storage, memorySource, input);
+          if (operation === INDEX_THREADS_RECALL && memoryData.projectIndex) {
+            return dispatchThreadRecall(storage, memorySource, memoryData.projectIndex.ownerUserId, input);
+          }
+          if (operation === INDEX_THREADS_WRITE && memoryData.projectIndex) {
+            return dispatchThreadIndexWrite(storage, memorySource, memoryData.projectIndex.ownerUserId, input);
+          }
+          if (operation === INDEX_SUMMARY_COMMIT && memoryData.projectIndex) {
+            return dispatchSummaryCommit(storage, memorySource, memoryData.projectIndex.ownerUserId, input);
+          }
+          if (operation === INDEX_SUMMARY_MAINTAIN && memoryData.projectIndex) {
+            return dispatchSummaryMaintenance(storage, memorySource, memoryData.projectIndex.ownerUserId, input);
+          }
+          if ((operation === INDEX_VECTORS_COMMIT || operation === INDEX_VECTORS_PREPARE || operation === INDEX_VECTORS_FINISH || operation === INDEX_VECTORS_MAINTAIN) && memoryData.projectIndex) {
+            return dispatchIndexVectorsCommit(storage, memorySource, memoryData.projectIndex.ownerUserId, input);
+          }
+          if (operation === 'index.status') return dispatchIndexStatus(storage.db, input);
+          if (operation === 'recall.stats') return dispatchRecallStats(storage.db, input);
+          if (operation === 'recall.timeline') return dispatchRecallTimeline(storage.db, memorySource, input);
+          if (operation === 'recall.event') return dispatchRecallEvent(storage.db, input);
+          if (operation === 'recall.candidate') return dispatchRecallCandidate(storage.db, input);
+          if (operation === 'recall.persist') return dispatchRecallPersist(storage, memorySource, input);
+          if (operation === 'recall.anchors' || operation === 'recall.anchors.refresh') {
+            return dispatchRecallAnchors(storage, memorySource, input);
+          }
+          if (operation === SEARCH_ANSWER_WRITE) return dispatchSearchAnswerWrite(storage, memorySource, input);
+          if (operation === 'cue.invocation') return dispatchCueInvocation(storage.db, memorySource, input);
+          if (operation === INDEX_PROJECT_DOCUMENTS && documents) {
+            const request = memoryProjectDocuments.parse(input).input;
+            return memorySource.caller().then(async ({userId,viewer}) => {
+              if (viewer.type !== 'user' || userId !== memoryData.projectIndex?.ownerUserId) {
+                throw new Error('project_index_owner_required');
+              }
+              await memorySource.assertCurrent();
+              switch (request.kind) {
+                case 'start':
+                  documents.start();
+                  return null;
+                case 'rebuild':
+                  return documents.rebuild(request.force, () => memorySource.assertCurrent());
+                case 'update':
+                  return documents.update(request.paths, () => memorySource.assertCurrent());
+                case 'exclude':
+                  documents.addExcludes(request.paths);
+                  return documents.rebuild(false, () => memorySource.assertCurrent());
+              }
+            });
+          }
+          if (operation.startsWith('index.project.')) {
+            return dispatchProjectIndex(storage, projectIndexClaims, () => memorySource.assertCurrent(), input);
+          }
+          if (operation.startsWith('matter.')) return matter(input);
+          if (operation.startsWith('event.')) return dispatchEvent(storage.events, memorySource, input);
+          if (
+            operation === CAPSULE_APPROVAL_OPERATION ||
+            operation === CORPUS_APPROVAL_OPERATION ||
+            operation === PRIMER_APPROVAL_OPERATION
+          ) {
+            return dispatchProfileApproval(profileRepository, storage, memorySource, input);
+          }
+          if (operation.startsWith('profile.')) return dispatchProfile(profile, storage, memorySource, input);
+          if (operation.startsWith('entity.')) return entity(input);
+          if (tasteWriter && Object.hasOwn(tasteWriteOutputSchemas, operation)) {
+            // SDK stops admission before disposal. Let a publication which reached
+            // origin finish its durable evidence before closing the database.
+            const pending = tasteWriter.dispatch(input);
+            pendingTasteWrites.add(pending);
+            return pending.finally(() => pendingTasteWrites.delete(pending));
+          }
+          if (operation.startsWith('taste.') && taste) return taste(input);
+        }
+        return dispatchMemory(kv, search, input);
+      },
+    },
+  };
+}
+
+export function createMemoryPluginModule(): PluginModuleEntrypoint {
+  return {
+    create: (manifest) => {
+      // Ports are bound per created definition, never shared across
+      // installations: a second Host must not inherit the first Host's grant.
+      let ports: MemoryHostPorts | undefined;
+      const definition = definePluginModule(() =>
+        definePlugin({
+          manifest,
+          activate: {
+            memory: () => activate(requireBoundPorts(ports)),
+          },
+        }),
+      ).create(manifest);
+      return {
+        ...definition,
+        start: (host) => {
+          ports = requireMemoryPorts(host);
+          return definition.start(host);
+        },
+      };
+    },
+  };
+}
+
+function requireBoundPorts(ports: MemoryHostPorts | undefined): MemoryHostPorts {
+  if (ports === undefined) {
+    throw new TypeError('memory plugin requires Host-supplied authorized memory ports');
+  }
+  return ports;
+}
+
+export default createMemoryPluginModule();
