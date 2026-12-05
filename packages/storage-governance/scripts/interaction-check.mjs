@@ -1,15 +1,26 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const chromePath = process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const preview = join(root, 'test-output', 'preview.html');
+const preview = await readFile(join(root, 'test-output', 'preview.html'));
 const profile = join(root, 'test-output', 'chrome-cdp-profile');
 const port = 9333;
 const errors = [];
+const previewServer = createServer((_request, response) => {
+  response.writeHead(200, {
+    'content-type': 'text/html; charset=utf-8',
+    'content-security-policy': 'sandbox allow-scripts',
+  }).end(preview);
+});
+previewServer.listen(0, '127.0.0.1').unref();
+await once(previewServer, 'listening');
+const previewUrl = 'http://127.0.0.1:' + previewServer.address().port + '/preview.html';
 
 const chrome = spawn(
   chromePath,
@@ -21,7 +32,7 @@ const chrome = spawn(
     `--remote-debugging-port=${port}`,
     `--user-data-dir=${profile}`,
     '--window-size=1440,2200',
-    `file:///${preview.replaceAll('\\', '/')}`,
+    previewUrl,
   ],
   { stdio: 'ignore' },
 );
@@ -101,7 +112,6 @@ async function screenshot(name) {
 try {
   await send('Runtime.enable');
   await send('Page.enable');
-  const previewUrl = 'file:///' + preview.replaceAll('\\', '/');
   await send('Page.navigate', { url: previewUrl + '?state=empty' });
   await waitFor("document.querySelector('#empty .empty-title')?.textContent === '还没有扫描结果'", 'empty page');
   assert.equal(await evaluate("[...document.querySelectorAll('button')].filter(button => !button.closest('[hidden]') && button.textContent === '开始扫描').length"), 1);
@@ -109,8 +119,9 @@ try {
   await send('Page.navigate', { url: previewUrl });
   await waitFor("document.querySelector('#totals .stat-value') !== null", 'initial screen');
   const initialRequests = await evaluate("window.__sgRequests || []");
-  assert.ok(initialRequests.some((request) => request.method === 'GET' && request.path === 'scan'));
-  assert.equal(initialRequests.filter((request) => request.method === 'POST').length, 0, 'opening must use the GET scan first page');
+  assert.ok(initialRequests.some((request) => request.method === 'GET' && request.path === 'overview'));
+  assert.ok(initialRequests.every((request) => request.method !== 'POST' || request.body?.query),
+    'opening must never start a scan implicitly');
 
   await evaluate("document.querySelector('#retention summary').click()");
   await waitFor("document.querySelectorAll('.retention-row').length===2",'account quarantine');
@@ -130,6 +141,67 @@ try {
   assert.deepEqual(changes[1],{action:'purge',id:changes[1].id,confirmItemId:changes[1].id});
   await evaluate("document.querySelector('#retention summary').click()");
   pass('quarantine dialog cancellation, exact original-path restoration and confirmed single-item purge');
+  await evaluate("document.querySelector('#worktree-policy summary').click()");
+  await waitFor("document.querySelector('#worktree-policy-settings').hidden === false", 'policy settings');
+  assert.equal(await evaluate("document.querySelector('#worktree-policy-auto').checked"), false);
+  await evaluate("document.querySelector('#worktree-retain').value='0'; document.querySelector('#worktree-policy-preview button').click()");
+  await waitFor("document.querySelector('#worktree-policy-status').textContent === '预演完成。'", 'policy preview');
+  assert.match(await evaluate("document.querySelector('#worktree-policy-results').textContent"), /保留 · 活跃工位/u);
+  assert.match(await evaluate("document.querySelector('#worktree-policy-results').textContent"), /工位文件写入/u);
+  assert.match(await evaluate("document.querySelector('#worktree-policy-results').textContent"), /建议隔离 · 已合入工位/u);
+  assert.deepEqual(await evaluate("window.__sgRequests.find(r=>r.body?.action==='preview').body"), { action: 'preview', retain: 0 });
+  await evaluate("document.querySelector('#worktree-policy-auto').click(); document.querySelector('#worktree-policy-save').click()");
+  await waitFor("document.querySelector('#worktree-policy-status').textContent === '自动隔离已启用。'", 'policy save receipt');
+  await evaluate("document.querySelector('#worktree-policy-results button').click()");
+  await waitFor("document.querySelector('#storage-confirm').open", 'single worktree isolation');
+  await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
+  await waitFor("document.querySelector('#worktree-policy-status').textContent.includes('已隔离')", 'isolation receipt');
+  assert.equal(await evaluate("window.__sgRequests.find(r=>r.body?.action==='isolate').body.confirmItemId"), 'fixture-isolate');
+  await evaluate("document.querySelector('#worktree-policy summary').click()");
+  pass('a zero retention preview leaves protected worktrees visible');
+  await evaluate("document.querySelector('#conversation-archives summary').click()");
+  await waitFor("document.querySelector('#conversation-archive-items button')", 'archived conversations');
+  await evaluate("document.querySelector('#conversation-archive-items button').click()");
+  await waitFor("document.querySelector('#storage-confirm').open", 'unarchive confirmation');
+  await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
+  await waitFor("document.querySelector('#conversation-archive-status').textContent.includes('没有已归档会话')", 'unarchive receipt');
+  pass('an archived conversation requires explicit confirmation before returning to the list');
+  await evaluate(`window.__sgArchived=Array.from({length:51}, (_,i)=>({
+    threadId:'fixture-'+i,title:'存量归档 '+i,projectPath:i===50?'项目/复核':'项目/近期'
+  })); document.querySelector('#conversation-archive-search button').click()`);
+  await waitFor("document.querySelector('#conversation-archive-items').children.length===50", 'first archive page');
+  await evaluate("document.querySelector('#conversation-archive-more').click()");
+  await waitFor("document.querySelector('#conversation-archive-items').children.length===51", 'load older archives');
+  await evaluate(`const archiveFilter=document.querySelector('#conversation-archive-search');
+    archiveFilter.elements.query.value='存量归档'; archiveFilter.elements.project.value='复核';
+    archiveFilter.elements.project.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`);
+  await waitFor("document.querySelector('#conversation-archive-items').children.length===1 && document.querySelector('#conversation-archive-items').textContent.includes('项目/复核')", 'search beyond the first archive page');
+  pass('archive filtering searches older owned rows and preserves paging');
+  await evaluate("window.__sgRestoreConflict=true; document.querySelector('#conversation-trash summary').click()");
+  await waitFor("document.querySelector('#conversation-trash-items button')", 'conversation trash');
+  await evaluate("document.querySelector('#conversation-trash-items button').click()");
+  await waitFor("document.querySelector('#storage-confirm').open", 'restore plan');
+  await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
+  await waitFor("document.querySelector('#notice').textContent.includes('原执行记录路径已被占用')", 'restore conflict');
+  await evaluate("window.__sgRestoreConflict=false; document.querySelector('#conversation-trash-items button').click()");
+  await waitFor("document.querySelector('#storage-confirm').open", 'new restore plan');
+  await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
+  await waitFor("document.querySelector('#conversation-trash-status').textContent.includes('回收站为空')", 'restore receipt');
+  pass('conversation restore exposes an occupied path and can retry');
+
+  await evaluate(`window.__sgTrash = Array.from({length:51}, (_, index) => ({
+    threadId:'trash-'+index, title:index === 50 ? '较早的第 51 条回收会话' : '近期回收会话 '+index
+  })); document.querySelector('#conversation-trash').open=false;`);
+  await evaluate("document.querySelector('#conversation-trash summary').click()");
+  await waitFor("document.querySelector('#conversation-trash-items').children.length===50", 'first trash page');
+  await evaluate("document.querySelector('#conversation-trash-more').click()");
+  await waitFor("document.querySelector('#conversation-trash-items').children.length===51", 'older trash records');
+  await evaluate("document.querySelector('#conversation-trash-items li:last-child button').click()");
+  await waitFor("document.querySelector('#storage-confirm').open && document.querySelector('#storage-confirm').textContent.includes('第 51 条')", 'older restore plan');
+  await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
+  await waitFor("document.querySelector('#conversation-trash-items').children.length===50 && document.querySelector('#conversation-trash-more').hidden", 'older item restored');
+  assert.ok(await evaluate("window.__sgRequests.some(r=>r.path==='conversation-lifecycle' && r.body.action==='plan' && r.body.threadId==='trash-50')"));
+  pass('trash loads the older 51st item and restores that exact record');
 
   const totals = await evaluate("Array.from(document.querySelectorAll('#totals .stat-value')).map(n=>n.textContent)");
   assert.ok(totals.some((value) => /TB|GB/.test(value)), `totals should show bytes: ${totals}`);
@@ -236,7 +308,7 @@ try {
   pass('clear filters resets the thread filter');
 
   const pageRequests = (await evaluate("window.__sgRequests || []"))
-    .filter((request) => request.method === 'POST' && request.body && request.body.query);
+    .filter((request) => request.path === 'scan' && request.method === 'POST' && request.body?.query);
   assert.ok(pageRequests.length > 0);
   assert.ok(pageRequests.every((request) => request.body.query.summary === 'false'));
 
@@ -322,9 +394,17 @@ try {
   await waitFor("/扫描完成/.test(document.querySelector('#notice').textContent)", 'second scan completion');
   pass('second scan uses the remembered duration for ETA');
 
+  await evaluate("window.__sgSnapshotCommitFailed = true; document.querySelector('#scan-btn').click()");
+  await waitFor("/本次刷新未能保存/.test(document.querySelector('#notice').textContent)", 'snapshot commit failure');
+  assert.equal(await evaluate("document.querySelectorAll('#files-table tbody tr').length"), 50);
+  await evaluate("window.__sgSnapshotCommitFailed = false; document.querySelector('#notice button').click()");
+  await waitFor("/扫描完成/.test(document.querySelector('#notice').textContent)", 'retry after publication error');
+  pass('failed publication keeps the displayed snapshot and offers a working retry');
+
   assert.deepEqual(errors, []);
   pass('no runtime exceptions');
 } finally {
+  previewServer.close();
   socket.close();
   chrome.kill();
 }

@@ -25,23 +25,61 @@
       <summary id="retention-title">我的隔离工位</summary>
       <div class="section-head">
         <button class="btn ghost" id="retention-refresh" type="button">刷新隔离清单</button></div>
-      <p class="section-note">已合入、空闲超过七天且未置顶的工位会进入隔离区。可恢复到原路径。隔离满十四天后，可逐项确认永久清理。</p>
+      <p class="section-note">工位可恢复到原路径。隔离满十四天后，可逐项确认永久清理。</p>
       <p id="retention-status" role="status">正在读取隔离工位…</p>
       <ul id="retention-items" class="retention-list"></ul>
     </details>
-    <dialog id="retention-confirm" aria-labelledby="retention-confirm-title" aria-describedby="retention-target">
-      <form method="dialog">
-        <h2 class="section-title" id="retention-confirm-title">永久清理这个工位？</h2>
-        <p id="retention-target" class="retention-path"></p>
-        <p>清理后无法从隔离区恢复。宿主会再次核对账号、进程占用与文件变更。</p>
-        <div class="head-actions"><button class="btn ghost" value="cancel" autofocus>取消</button>
-          <button class="btn ghost danger-text" id="retention-purge" value="purge">确认永久清理此项</button></div>
+    <details class="section" id="worktree-policy">
+      <summary>工位保留预演</summary>
+      <form id="worktree-policy-preview" class="head-actions">
+        <label for="worktree-retain">每项目保留数</label>
+        <input class="input" id="worktree-retain" type="number" min="0" max="1000" value="15" required>
+        <button class="btn ghost" type="button">预演</button>
       </form>
+      <div id="worktree-policy-settings" class="head-actions" hidden>
+        <label><input id="worktree-policy-auto" type="checkbox"> 自动隔离超出保留数的合格工位</label>
+        <label><input id="worktree-policy-prompt" type="checkbox" checked> 手动隔离前确认</label>
+        <button id="worktree-policy-save" class="btn primary" type="button">保存设置</button>
+      </div>
+      <p class="section-note" id="worktree-policy-status" role="status"></p>
+      <div id="worktree-policy-results"></div>
+    </details>
+    <details class="section" id="conversation-archives">
+      <summary>已归档会话</summary>
+      <form class="head-actions" id="conversation-archive-search">
+        <label>会话名称 <input class="input" name="query" type="search" maxlength="200"></label>
+        <label>项目路径 <input class="input" name="project" type="search" maxlength="500"></label>
+        <button class="btn ghost" type="button">筛选</button>
+      </form>
+      <p class="section-note" id="conversation-archive-status" role="status"></p>
+      <ul id="conversation-archive-items" class="retention-list"></ul>
+      <button class="btn ghost" id="conversation-archive-more" type="button" hidden>加载更多归档</button>
+    </details>
+    <details class="section" id="conversation-trash">
+      <summary>会话回收站</summary>
+      <p class="section-note" id="conversation-trash-status" role="status"></p>
+      <ul id="conversation-trash-items" class="retention-list"></ul>
+      <button class="btn ghost" id="conversation-trash-more" type="button" hidden>加载更多回收会话</button>
+    </details>
+    <dialog id="retention-confirm" aria-labelledby="retention-confirm-title" aria-describedby="retention-target">
+      <h2 class="section-title" id="retention-confirm-title">永久清理这个工位？</h2>
+      <p id="retention-target" class="retention-path"></p>
+      <p>清理后无法从隔离区恢复。宿主会再次核对账号、进程占用与文件变更。</p>
+      <div class="head-actions"><button class="btn ghost" type="button" value="cancel" autofocus>取消</button>
+        <button class="btn ghost danger-text" id="retention-purge" type="button" value="purge">确认永久清理此项</button></div>
+    </dialog>
+    <dialog id="storage-confirm" aria-labelledby="storage-confirm-message">
+      <p id="storage-confirm-message"></p>
+      <div class="head-actions">
+        <button class="btn ghost" type="button" value="cancel" autofocus>取消</button>
+        <button class="btn primary" type="button" value="confirm">确认</button>
+      </div>
     </dialog>
 
     <div id="notice" class="notice-slot" aria-live="polite"></div>
     <div id="progress" class="progress-slot"></div>
     <div id="empty" class="empty-slot" hidden></div>
+    <div id="registered-sources" class="fold-slot" hidden></div>
 
     <div id="data" class="data" hidden>
       <div id="totals"></div>
