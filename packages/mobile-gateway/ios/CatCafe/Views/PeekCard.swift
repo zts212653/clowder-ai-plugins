@@ -36,7 +36,7 @@ extension Peek {
                       snooze: waiting, conversationId: star.id, conversationTitle: conversation.title, focusMessageId: first.messageId,
                       homePinned: star.homePinned, moreWaiting: waiting.count - 1, starId: star.id)
         } else {
-            let latest = star.note?.text ?? (conversation.cat.map { "\($0.name) · " } ?? "") + conversation.status.text
+            let latest = star.note?.text ?? (conversation.cat.map { "\($0.name) · " } ?? "") + conversation.status.displayText
             self.init(cat: conversation.cat, title: star.name, since: TimeText.ago(star.lastActiveAt, nowMs: nowMs), mention: nil,
                       latest: latest.isEmpty ? String(localized: "还没有近况") : latest, conversationId: star.id, conversationTitle: conversation.title,
                       homePinned: star.homePinned, starId: star.id)

@@ -471,6 +471,30 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertEqual(mock.requests(since: seqBeforePin).filter { $0.path == "/v1/conversations/thread_demo_reconnect/home" }.compactMap { $0.body?["onHome"] as? Bool }, [true, false])
         app.buttons["allDone"].tap()
 
+        // 32a. A Not now still on its way: a home the Mac sends meanwhile still lists the item, and
+        // the item stays hidden; it does not flash back.
+        must(mainLine, 10)
+        let ledger = app.buttons["waiting-wait_demo_ledger"]
+        must(ledger, 10)
+        mock.call("POST", "dev/snooze-delay", body: ["ms": 3000])
+        ledger.tap()
+        must(element("peekCard"), 5)
+        element("peekCard").swipeLeft(velocity: .fast)
+        sleep(2) // the mock has pushed its in-between home by now
+        XCTAssertFalse(ledger.exists, "hidden while the Not now is on its way")
+        sleep(3)
+        XCTAssertFalse(ledger.exists, "still hidden once the Mac took it")
+
+        // 32b. 「全部以后再说」 on a long list goes in requests of at most 200, all of them.
+        mock.call("POST", "dev/many-waiting", body: ["count": 450, "conversationId": main])
+        must(app.buttons["waitingMore"], 10)
+        let seqBeforeAll = mock.lastSeq()
+        app.buttons["snoozeAll"].tap()
+        XCTAssertTrue(waitForDisappearance(element("waitingCard"), timeout: 15), "every item put off")
+        let sizes = mock.requests(since: seqBeforeAll).filter { $0.path == "/v1/waiting/snooze" }.map { ($0.body?["ids"] as? [Any])?.count ?? 0 }
+        XCTAssertEqual(sizes, [200, 200, 51], "450 made-up items plus the one left from the fixture")
+        shot("32b-snoozed-all")
+
         // 33. Home with no stars, then a host that has no home data yet (the mock's 清空首页 / 旧主机).
         must(mainLine, 10)
         mainLine.tap()

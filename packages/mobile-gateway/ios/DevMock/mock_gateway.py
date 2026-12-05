@@ -26,8 +26,8 @@ Dev-only behaviour, to reach every state of the app from the simulator:
 - PUT /v1/conversations/:id/home {"onHome": bool} pins or unpins the conversation
   (homePinned everywhere it shows; a star past the first twelve folds again when
   unpinned) and pushes a home event, like the gateway's 「首页」 label.
-- POST /v1/waiting/snooze {"ids"} takes those waiting items off home (Not now)
-  and pushes a home event.
+- POST /v1/waiting/snooze {"ids"} (1 to 200, like the gateway) takes those waiting
+  items off home (Not now) and pushes a home event.
 - Lead presentation: every message carries `bubbles` and `process` (made up from
   its earlier parts); GET .../messages/:mid/process answers after a short pause
   with up to 5 made-up steps and counts the rest in `more`; PUT .../process-view
@@ -46,6 +46,9 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
 - POST /dev/process-fail {"messageId"}: the next process detail fetch of that
   message answers 503 once (the card's error line and 重试).
 - POST /dev/reset-home: home as the fixture has it again (after 清空首页, Not now, pins).
+- POST /dev/many-waiting {"count", "conversationId"}: that many made-up waiting items.
+- POST /dev/snooze-delay {"ms"}: the next Not now answers after ms, pushing a home that still
+  lists its items halfway through (a home sent while the request is on its way).
 """
 
 import argparse
@@ -217,6 +220,7 @@ class State:
         self.process_views = {}       # id -> "brief" | "detail"
         self.drafts = {}              # id -> {"text", "revision"}
         self.process_fail_once = set()  # message ids whose next process fetch fails
+        self.snooze_delay_ms = 0          # dev: the next Not now answers after this long
         self.requests = []            # what the app asked, for GET /dev/requests
         self.children = {}            # id -> [Conversation]
         self.groups = {}              # id -> (info, [conversation ids])
@@ -432,6 +436,23 @@ class State:
                     star["folded"] = star["rank"] > HOME_ROWS and not on_home
                     kinds = [w for w in star["why"] if w["kind"] != "pinned"]
                     star["why"] = kinds + ([{"kind": "pinned"}] if on_home else [])
+        self.emit("home", self.home_body())
+
+    def add_waiting(self, count, cid):
+        """Dev: many made-up waiting items in one conversation, for putting off a long list."""
+        with self.lock:
+            star = next((x for x in self.home["stars"] if x["id"] == cid), None)
+            base = now_ms() - 3600_000
+            for i in range(count):
+                self.home["waiting"].append({
+                    "id": f"wait_demo_bulk_{i:04d}", "kind": "mention", "conversationId": cid,
+                    "conversationName": star["name"] if star else cid, "cat": star["cat"] if star else None,
+                    "line": f"示例：第 {i + 1} 件", "text": f"示例：第 {i + 1} 件等你看。", "messageId": None, "at": base - i * 1000,
+                })
+            if star:
+                own = [w for w in self.home["waiting"] if w["conversationId"] == cid]
+                star["needsYou"] = len(own)
+                star["waiting"] = {"count": len(own), "oldestAt": min(w["at"] for w in own)}
         self.emit("home", self.home_body())
 
     def reset_home(self):
@@ -660,6 +681,12 @@ class Handler(BaseHTTPRequestHandler):
         body = self.body()
         if parts == ["dev", "draft"]:
             return self.desktop_draft(body)
+        if parts == ["dev", "many-waiting"]:
+            STATE.add_waiting(int(body.get("count", 0)), body.get("conversationId", "thread_demo_main"))
+            return self.send_json(200, {})
+        if parts == ["dev", "snooze-delay"]:
+            STATE.snooze_delay_ms = int(body.get("ms", 0))
+            return self.send_json(200, {})
         if parts == ["dev", "reset-home"]:
             STATE.reset_home()
             return self.send_json(200, {})
@@ -678,8 +705,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {})
         if parts == ["v1", "waiting", "snooze"]:
             ids = body.get("ids")
-            if not isinstance(ids, list) or not ids or not all(isinstance(i, str) and i for i in ids):
-                return self.error(400, "bad_request", "ids 要是一组等你的件")
+            if not isinstance(ids, list) or not 1 <= len(set(ids)) <= 200 or not all(isinstance(i, str) and 0 < len(i) <= 600 for i in ids):
+                return self.error(400, "bad_request", "ids must be 1 to 200 waiting ids of at most 600 characters")
+            delay = STATE.snooze_delay_ms
+            if delay:
+                # Dev: a slow Not now, with a home pushed meanwhile that still lists the items.
+                STATE.snooze_delay_ms = 0
+                time.sleep(delay / 2000)
+                STATE.emit("home", STATE.home_body())
+                time.sleep(delay / 2000)
             return self.send_json(200, {"snoozedUntil": STATE.snooze(set(ids))})
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "messages":
             return self.send_message(parts[2], body)

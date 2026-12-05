@@ -91,13 +91,21 @@ public struct ConversationStatus: Codable, Hashable, Sendable {
     public var at: EpochMs?
     public var executionId: String?
     public var invocationId: String?
+    /// Names `text` when it is one of the gateway's own phrases (`idle`, `tool.runCommand`, …), so the
+    /// app can show it in its own language; nil when `text` is the cat's own words.
+    public var key: String?
+    /// The one value a keyed phrase takes: the cat a run is handed to, for `handoff`.
+    public var arg: String?
 
-    public init(kind: StatusKind, text: String, at: EpochMs? = nil, executionId: String? = nil, invocationId: String? = nil) {
+    public init(kind: StatusKind, text: String, at: EpochMs? = nil, executionId: String? = nil, invocationId: String? = nil,
+                key: String? = nil, arg: String? = nil) {
         self.kind = kind
         self.text = text
         self.at = at
         self.executionId = executionId
         self.invocationId = invocationId
+        self.key = key
+        self.arg = arg
     }
 
     /// Both ids the stop call needs, present only while a run is active.
@@ -483,47 +491,41 @@ public struct HomeResponse: Codable, Hashable, Sendable {
         let gone = waiting.filter { ids.contains($0.id) }
         guard !gone.isEmpty else { return }
         waiting.removeAll { ids.contains($0.id) }
-        var lessBy: [String: Int] = [:]
-        for item in gone { lessBy[item.conversationId, default: 0] += 1 }
-        for index in stars.indices {
-            guard let less = lessBy[stars[index].id] else { continue }
-            let left = max(0, stars[index].conversation.needsYou - less)
-            stars[index].conversation.needsYou = left
-            stars[index].waiting = left == 0 ? nil : stars[index].waiting.map { HomeStar.Waiting(count: left, oldestAt: $0.oldestAt) }
-            if left == 0 { stars[index].why.removeAll { $0 == .waiting } }
-        }
-        // A moon stops glowing only when its own items were put off and none of its items is left.
-        let goneThreads = Set(gone.map(\.conversationId))
-        for index in stars.indices {
-            for k in stars[index].kids.indices {
-                let kid = stars[index].kids[k].id
-                if goneThreads.contains(kid), !waiting.contains(where: { $0.conversationId == kid }) {
-                    stars[index].kids[k].waiting = false
-                }
-            }
-        }
+        recountWaiting(in: Set(gone.map(\.conversationId)), reasonsFrom: nil)
     }
 
-    /// Puts waiting items back after a failed Not now: the items in the host's order, and each
-    /// affected star's waiting summary, count, reasons and moons as `before` had them. Anything
-    /// else that changed since (a status, a pin) is kept.
+    /// Puts waiting items back after a failed Not now, in the host's order (`before`). Only what
+    /// these items own is touched: their conversations' counts and marks are counted again from
+    /// the items now on home, so another Not now that went through meanwhile stays done, and
+    /// anything else that changed (a status, a pin) is kept.
     public mutating func reinstateWaiting(_ items: [WaitingItem], from before: HomeResponse) {
-        let ids = Set(items.map(\.id))
-        let missing = ids.subtracting(waiting.map(\.id))
-        guard !missing.isEmpty else { return }
-        let kept = Set(waiting.map(\.id))
-        waiting = before.waiting.filter { kept.contains($0.id) || missing.contains($0.id) }
-            + waiting.filter { item in !before.waiting.contains { $0.id == item.id } }
-        let touched = Set(items.filter { missing.contains($0.id) }.map(\.conversationId))
-        for index in stars.indices {
-            guard let old = before.stars.first(where: { $0.id == stars[index].id }) else { continue }
-            if touched.contains(stars[index].id) {
-                stars[index].waiting = old.waiting
-                stars[index].conversation.needsYou = old.conversation.needsYou
-                stars[index].why = old.why
+        let present = Set(waiting.map(\.id))
+        let back = items.filter { !present.contains($0.id) }
+        guard !back.isEmpty else { return }
+        let order = Dictionary(before.waiting.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { a, _ in a })
+        waiting = (waiting + back).enumerated()
+            .sorted { (order[$0.element.id] ?? Int.max, $0.offset) < (order[$1.element.id] ?? Int.max, $1.offset) }
+            .map(\.element)
+        recountWaiting(in: Set(back.map(\.conversationId)), reasonsFrom: before)
+    }
+
+    /// The waiting marks of these conversations, counted from the items on home: a star's own summary,
+    /// count and "waiting" reason; a moon's ring. Conversations not listed keep what the host sent.
+    private mutating func recountWaiting(in threads: Set<String>, reasonsFrom before: HomeResponse?) {
+        for index in stars.indices where threads.contains(stars[index].id) {
+            let own = waiting(in: stars[index].id)
+            stars[index].conversation.needsYou = own.count
+            stars[index].waiting = own.map(\.at).min().map { HomeStar.Waiting(count: own.count, oldestAt: $0) }
+            if own.isEmpty {
+                stars[index].why.removeAll { $0 == .waiting }
+            } else if !stars[index].why.contains(.waiting) {
+                let place = before?.stars.first { $0.id == stars[index].id }?.why.firstIndex(of: .waiting)
+                stars[index].why.insert(.waiting, at: min(place ?? stars[index].why.count, stars[index].why.count))
             }
-            for k in stars[index].kids.indices where touched.contains(stars[index].kids[k].id) {
-                stars[index].kids[k].waiting = old.kids.first { $0.id == stars[index].kids[k].id }?.waiting ?? stars[index].kids[k].waiting
+        }
+        for index in stars.indices {
+            for k in stars[index].kids.indices where threads.contains(stars[index].kids[k].id) {
+                stars[index].kids[k].waiting = waiting.contains { $0.conversationId == stars[index].kids[k].id }
             }
         }
     }

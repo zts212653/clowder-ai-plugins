@@ -56,6 +56,10 @@ final class AppModel {
     @ObservationIgnored private var waker: Waker?
     /// Bumped whenever a home from the gateway lands, so a failed pin does not undo newer truth.
     @ObservationIgnored private var homeGeneration = 0
+    /// Waiting items with a Not now on its way to the Mac.
+    @ObservationIgnored private var pendingSnooze: Set<String> = []
+    /// The waiting items the gateway's latest home listed (before hiding the pending ones).
+    @ObservationIgnored private var serverWaiting: Set<String> = []
 
     init() {
         if let saved = pairingStore.load() {
@@ -64,6 +68,7 @@ final class AppModel {
             phase = .paired
             if let data = disk.read(key: "home.json"), let cached = try? JSONDecoder().decode(HomeResponse.self, from: data) {
                 home = cached
+                serverWaiting = Set(cached.waiting.map(\.id))
             }
             avatars.client = client
         } else {
@@ -162,7 +167,12 @@ final class AppModel {
     }
 
     private func setHome(_ fresh: HomeResponse, raw: Data) {
-        home = fresh
+        serverWaiting = Set(fresh.waiting.map(\.id))
+        var shown = fresh
+        // A Not now still on its way: the Mac has not taken it yet, so a home sent meanwhile still
+        // lists those items. They stay hidden until the request settles.
+        shown.removeWaiting(pendingSnooze)
+        home = shown
         homeGeneration += 1
         serverSkewMs = fresh.serverTime - Date().epochMs
         disk.write(raw, key: "home.json")
@@ -193,26 +203,36 @@ final class AppModel {
     }
 
     /// Not now: the waiting items leave home at once and the host hides them for three days (the
-    /// desktop too). If the gateway refuses or cannot be reached, they come back here at once
-    /// (unless a newer home already landed), then home is fetched again for the truth.
+    /// desktop too). A long list (「全部以后再说」) goes in requests of at most `snoozeBatch`, one
+    /// after another. When one fails or the Mac cannot be reached, it and the ones after it come
+    /// back at once (the ones before stay put off), but only those the gateway's latest home still
+    /// lists; then home is fetched again for the truth.
     func snooze(_ items: [WaitingItem]) async {
         guard let client, let before = home, !items.isEmpty else { return }
-        let generation = homeGeneration
+        pendingSnooze.formUnion(items.map(\.id))
         withAnimation(.easeOut(duration: 0.2)) { home?.removeWaiting(Set(items.map(\.id))) }
-        do {
-            try await client.snooze(items.map(\.id))
-        } catch {
-            handle(error)
-            if homeGeneration == generation {
-                withAnimation(.easeOut(duration: 0.2)) { home?.reinstateWaiting(items, from: before) }
+        let batches = stride(from: 0, to: items.count, by: Self.snoozeBatch).map { Array(items[$0..<min($0 + Self.snoozeBatch, items.count)]) }
+        for (index, batch) in batches.enumerated() {
+            do {
+                try await client.snooze(batch.map(\.id))
+                pendingSnooze.subtract(batch.map(\.id))
+            } catch {
+                handle(error)
+                let unsent = batches[index...].flatMap { $0 }
+                pendingSnooze.subtract(unsent.map(\.id))
+                let back = unsent.filter { serverWaiting.contains($0.id) }
+                withAnimation(.easeOut(duration: 0.2)) { home?.reinstateWaiting(back, from: before) }
+                toast = String(localized: "没能推迟：") + Self.describe(error)
+                await refreshHome()
+                return
             }
-            toast = String(localized: "没能推迟：") + Self.describe(error)
-            await refreshHome()
-            return
         }
         let cats = Set(items.compactMap { $0.cat?.name })
         toast = cats.count == 1 ? String(localized: "以后再说 · \(cats.first!) 3 天后再来提醒") : String(localized: "以后再说 · 3 天后再来提醒")
     }
+
+    /// Ids per Not now request: the host's per-call limit (protocol v1, `POST /v1/waiting/snooze`).
+    static let snoozeBatch = 200
 
     // MARK: Conversations
 
@@ -259,7 +279,7 @@ final class AppModel {
         }
         if let item = home.working.first(where: { $0.id == id }) {
             return Conversation(id: item.id, title: item.title, cat: item.cat,
-                                status: ConversationStatus(kind: .working, text: "在干活"), parentId: item.parentId)
+                                status: ConversationStatus(kind: .working, text: "在干活", key: "working"), parentId: item.parentId)
         }
         if let item = home.waiting.first(where: { $0.conversationId == id }) {
             return Conversation(id: id, title: item.conversationName, cat: item.cat, status: ConversationStatus(kind: .idle, text: ""))
@@ -439,12 +459,14 @@ final class AppModel {
 
     static func describe(_ error: Error) -> String {
         switch error {
-        case GatewayError.unreachable: "连不上家里的 Mac"
-        case GatewayError.certificateMismatch: "家里 Mac 的证书对不上，可能不是配对时那台"
+        case GatewayError.unreachable: String(localized: "连不上家里的 Mac")
+        case GatewayError.certificateMismatch: String(localized: "家里 Mac 的证书对不上，可能不是配对时那台")
+        case GatewayError.http(_, "upstream_unavailable", _): String(localized: "Mac 上的 Cat Café 现在没响应")
+        case GatewayError.http(_, "warming_up", _): String(localized: "家里的 Mac 刚启动，正在准备…")
         case GatewayError.http(_, _, let message?) where !message.isEmpty: message
-        case GatewayError.http(let status, let code, nil): "出错了（\(status)\(code.map { " \($0)" } ?? "")）"
-        case GatewayError.decoding: "家里传来的数据这一版看不懂"
-        default: "出错了"
+        case GatewayError.http(let status, let code, nil): String(localized: "出错了（\(status)\(code.map { " \($0)" } ?? "")）")
+        case GatewayError.decoding: String(localized: "家里传来的数据这一版看不懂")
+        default: String(localized: "出错了")
         }
     }
 }

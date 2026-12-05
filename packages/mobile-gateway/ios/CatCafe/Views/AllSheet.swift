@@ -125,7 +125,7 @@ struct AllSheet: View {
                         Button {
                             pick(app.knownConversation(item.id) ?? Conversation(
                                 id: item.id, title: item.title, cat: item.cat,
-                                status: ConversationStatus(kind: .working, text: "在干活"), parentId: item.parentId))
+                                status: ConversationStatus(kind: .working, text: "在干活", key: "working"), parentId: item.parentId))
                         } label: {
                             WorkingRowView(item: item, nowMs: app.nowMs)
                         }
@@ -286,7 +286,7 @@ struct GroupRowView: View {
                 (Text("最近：\(group.latest.title)").foregroundColor(Palette.muted)
                     + Text(group.latest.cat.map { " · \($0.name)" } ?? "").foregroundColor(Palette.body)
                     + Text(" · ").foregroundColor(Palette.muted)
-                    + Text(group.latest.status.text).foregroundColor(Palette.statusColor(group.latest.status.kind)))
+                    + Text(group.latest.status.displayText).foregroundColor(Palette.statusColor(group.latest.status.kind)))
                     .font(Fonts.rowSub)
                     .lineLimit(1)
             }

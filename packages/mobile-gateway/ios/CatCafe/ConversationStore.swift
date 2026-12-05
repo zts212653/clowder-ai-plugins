@@ -157,7 +157,7 @@ final class ConversationStore {
             pending.map { ($0.createdAt, .pending($0)) } + streams.map { ($0.startedAt, .stream($0)) }
         rows += local.sorted { $0.0 < $1.0 }.map(\.1)
         if streams.isEmpty, let status = conversation?.status, status.kind.isActive {
-            rows.append(.thinking(status.text))
+            rows.append(.thinking(status.displayText))
         }
         return rows
     }

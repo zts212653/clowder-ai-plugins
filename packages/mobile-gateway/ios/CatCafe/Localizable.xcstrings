@@ -73,6 +73,16 @@
         }
       }
     },
+    "Mac 上的 Cat Café 现在没响应": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cat Café on your Mac isn't responding"
+          }
+        }
+      }
+    },
     "← 全部": {
       "localizations": {
         "en": {
@@ -215,12 +225,42 @@
         }
       }
     },
+    "出错了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Something went wrong"
+          }
+        }
+      }
+    },
+    "出错了（%lld%@）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Something went wrong (%lld%@)"
+          }
+        }
+      }
+    },
     "刚刚": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "now"
+          }
+        }
+      }
+    },
+    "刚回": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Just replied"
           }
         }
       }
@@ -245,12 +285,202 @@
         }
       }
     },
+    "在交给%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handing over to %@"
+          }
+        }
+      }
+    },
+    "在列计划": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planning"
+          }
+        }
+      }
+    },
+    "在发消息": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending a message"
+          }
+        }
+      }
+    },
+    "在回你": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replying"
+          }
+        }
+      }
+    },
+    "在干活": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Working"
+          }
+        }
+      }
+    },
+    "在想…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thinking…"
+          }
+        }
+      }
+    },
+    "在搜代码": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Searching code"
+          }
+        }
+      }
+    },
+    "在搜记忆": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Searching memory"
+          }
+        }
+      }
+    },
+    "在改代码": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Editing code"
+          }
+        }
+      }
+    },
+    "在查网页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browsing the web"
+          }
+        }
+      }
+    },
+    "在派活": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handing out work"
+          }
+        }
+      }
+    },
+    "在画图": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drawing"
+          }
+        }
+      }
+    },
     "在等你": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Waiting for you"
+          }
+        }
+      }
+    },
+    "在等外部": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting on something outside"
+          }
+        }
+      }
+    },
+    "在读文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading files"
+          }
+        }
+      }
+    },
+    "在跑命令": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running a command"
+          }
+        }
+      }
+    },
+    "安静": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quiet"
+          }
+        }
+      }
+    },
+    "家里 Mac 的证书对不上，可能不是配对时那台": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac's certificate doesn't match; it may not be the Mac you paired with"
+          }
+        }
+      }
+    },
+    "家里传来的数据这一版看不懂": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This version can't read what your Mac sent"
+          }
+        }
+      }
+    },
+    "家里的 Mac 刚启动，正在准备…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac just started and is getting ready…"
           }
         }
       }
@@ -651,6 +881,16 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "连不上家里的 Mac": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't reach your Mac"
           }
         }
       }

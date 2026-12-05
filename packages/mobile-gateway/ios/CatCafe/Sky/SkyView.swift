@@ -25,7 +25,6 @@ struct SkyView: View {
     @State private var held = false
     @State private var holdTask: Task<Void, Never>?
 
-    private static let pushUp: CGFloat = 90
 
     var body: some View {
         GeometryReader { geo in
@@ -112,14 +111,11 @@ struct SkyView: View {
                 holdTask?.cancel()
                 scene.pressedId = nil
                 defer { downAt = nil }
-                if held { return }
-                let dy = value.translation.height, dx = value.translation.width
-                if -dy > Self.pushUp, abs(dy) > abs(dx) {
-                    onClose()
-                    return
+                switch SkyPress.outcome(dx: value.translation.width, dy: value.translation.height, moved: moved, held: held) {
+                case .close: onClose()
+                case .tap: tap(value.location)
+                case .none: break
                 }
-                guard !moved else { return }
-                tap(value.location)
             }
     }
 
@@ -224,7 +220,7 @@ struct SkyView: View {
                         Spacer(minLength: 4)
                         Text(TimeText.ago(star.lastActiveAt, nowMs: app.nowMs)).font(.system(size: 12)).foregroundStyle(soft)
                     }
-                    Text(star.note?.text ?? star.conversation.status.text)
+                    Text(star.note?.text ?? star.conversation.status.displayText)
                         .font(.system(size: 13.5)).foregroundStyle(ink).lineLimit(4).fixedSize(horizontal: false, vertical: true)
                     let chips = star.why.compactMap(Self.reason)
                     if !chips.isEmpty {

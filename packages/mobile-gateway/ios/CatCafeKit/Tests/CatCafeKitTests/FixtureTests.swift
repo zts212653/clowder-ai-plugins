@@ -333,4 +333,53 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(home.stars[2].waiting, before.stars[2].waiting)
         XCTAssertEqual(home.stars[0].conversation.status, thinking, "newer state is kept")
     }
+
+    /// Two Not nows at once: B goes through, A fails and comes back. Counts follow the items that are
+    /// actually on home, not a snapshot taken before either of them.
+    func testInterleavedNotNowInOneConversationKeepsTheOtherResult() throws {
+        var start = try decoder.decode(HomeResponse.self, from: Fixtures.data("home.json"))
+        var second = start.waiting.first { $0.id == "wait_demo_rank" }!
+        second.id = "wait_demo_rank_2"
+        second.at -= 60_000
+        start.waiting.append(second)
+        start.stars[0].waiting = .init(count: 2, oldestAt: second.at)
+        start.stars[0].conversation.needsYou = 2
+        let a = start.waiting.first { $0.id == "wait_demo_rank" }!
+        var home = start
+        home.removeWaiting([a.id])           // A sent
+        home.removeWaiting([second.id])      // B sent, and the host takes it
+        home.reinstateWaiting([a], from: start) // A failed
+        XCTAssertEqual(home.waiting(in: "thread_demo_main").map(\.id), ["wait_demo_rank"])
+        XCTAssertEqual(home.stars[0].waiting, .init(count: 1, oldestAt: a.at))
+        XCTAssertEqual(home.stars[0].conversation.needsYou, 1)
+        XCTAssertTrue(home.stars[0].why.contains(.waiting))
+        home.removeWaiting([a.id])
+        XCTAssertNil(home.stars[0].waiting, "no waiting mark left behind")
+        XCTAssertEqual(home.stars[0].conversation.needsYou, 0)
+        XCTAssertFalse(home.stars[0].why.contains(.waiting))
+    }
+
+    func testInterleavedNotNowAcrossConversationsKeepsTheOtherResult() throws {
+        let start = try decoder.decode(HomeResponse.self, from: Fixtures.data("home.json"))
+        let a = start.waiting.first { $0.id == "wait_demo_rank" }!     // thread_demo_main
+        let b = start.waiting.first { $0.id == "wait_demo_ledger" }!   // thread_demo_learning
+        var home = start
+        home.removeWaiting([a.id])
+        home.removeWaiting([b.id])
+        home.reinstateWaiting([a], from: start)
+        XCTAssertEqual(home.waiting.map(\.id), ["wait_demo_launch", "wait_demo_rank"])
+        XCTAssertEqual(home.stars[0].waiting?.count, 1)
+        XCTAssertNil(home.stars[2].waiting, "B went through: its conversation stays clear")
+        XCTAssertEqual(home.stars[2].conversation.needsYou, 0)
+        XCTAssertFalse(home.stars[2].why.contains(.waiting))
+    }
+
+    func testStatusKeyNamesTheGatewaysOwnPhrase() throws {
+        let json = #"[{"kind":"working","text":"在跑命令","key":"tool.runCommand"},{"kind":"working","text":"在核对 A 队的数"},{"kind":"working","text":"在交给示例猫","key":"handoff","arg":"示例猫"}]"#
+        let statuses = try decoder.decode([ConversationStatus].self, from: Data(json.utf8))
+        XCTAssertEqual(statuses[0].key, "tool.runCommand")
+        XCTAssertNil(statuses[1].key, "the cat's own words carry no key")
+        XCTAssertEqual(statuses[1].text, "在核对 A 队的数")
+        XCTAssertEqual([statuses[2].key, statuses[2].arg], ["handoff", "示例猫"])
+    }
 }
