@@ -276,6 +276,27 @@ test('home passes the host stars and waiting items through, with what the gatewa
     assert.deepEqual(g.upstream.snoozes.slice(calls).map((x) => x.body.ids), [many]);
     assert.deepEqual(await ours(), []);
   });
+
+  await t.test('every home has a version: a home published after a read is newer, and an unchanged home is not published again', async () => {
+    const sse = events(g.port, g.key);
+    await new Promise((r) => setTimeout(r, 50));
+    const read = await g.home();
+    assert.ok(Number.isSafeInteger(read.version));
+    g.upstream.state.constellation.waiting.push(waitingItem('wait_demo_version', 'mention', ROW12, 'opus55', Date.now()));
+    g.mention(ROW12);
+    const pushed = await sse.waitFor((e) => e.event === 'home' && e.data.waiting.some((w: any) => w.id === 'wait_demo_version'));
+    assert.ok(pushed.data.version > read.version, `${pushed.data.version} > ${read.version}`);
+    // The host answers the same again: a new build (and a new version), but nothing to publish.
+    const published = () => sse.list().filter((e) => e.event === 'home').length;
+    const before = published();
+    const reads = g.upstream.constellationReads.length;
+    g.mention(ROW12);
+    await until(() => g.upstream.constellationReads.length > reads);
+    await new Promise((r) => setTimeout(r, 2600)); // past the home coalescer's debounce and interval
+    assert.equal(published(), before);
+    assert.ok((await g.home()).version > pushed.data.version);
+    sse.close();
+  });
 });
 
 const homeDataLines = (logs: Array<{ level: string; message: string }>) => logs.filter((l) => l.message.includes('home data'));

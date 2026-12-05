@@ -281,7 +281,8 @@ export class Sync {
     const presenter = this.presenter();
     const home = presenter.home();
     this.#updateRooms(presenter);
-    const { serverTime: _ignored, ...rest } = home;
+    // Every build has a new time and version; only a change in what home shows is published.
+    const { serverTime: _time, version: _version, ...rest } = home;
     const json = JSON.stringify(rest);
     if (json === this.#lastHomeJson) return;
     this.#lastHomeJson = json;

@@ -147,8 +147,15 @@ export class GatewayStore {
   /** Counts thread upserts; a read that started at mark M does not overwrite a thread upserted after M. */
   #threadWrites = 0;
   readonly #upsertedAt = new Map<string, number>();
+  #homeVersion = 0;
 
   constructor(private readonly now: () => number = Date.now) {}
+
+  /** The next home's version: strictly above the last, seeded from the clock in microseconds like the SSE event ids. */
+  nextHomeVersion(): number {
+    this.#homeVersion = Math.max(this.now() * 1000, this.#homeVersion + 1);
+    return this.#homeVersion;
+  }
 
   catNames: CatNames = (catId) => {
     const cat = this.cats.get(catId);
