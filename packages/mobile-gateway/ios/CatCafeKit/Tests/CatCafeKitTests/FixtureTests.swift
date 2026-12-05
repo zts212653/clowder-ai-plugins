@@ -55,28 +55,42 @@ final class FixtureTests: XCTestCase {
 
     func testHomeDecodes() throws {
         let home = try decoder.decode(HomeResponse.self, from: Fixtures.data("home.json"))
+        XCTAssertEqual(home.run, 3)
+        XCTAssertEqual(home.version, 42)
         XCTAssertEqual(home.v, 1)
 
-        // Home is the lead conversations, in the gateway's order (the app does not re-sort).
-        XCTAssertEqual(home.lines.map(\.id), ["thread_demo_main", "thread_demo_lead_inference", "thread_demo_learning"])
-        XCTAssertEqual(home.lines[2].title, "「学习」示例模型优化", "titles are only names; the home label puts it here")
-        XCTAssertTrue(home.lines.allSatisfy { $0.presentation == .lead })
-        XCTAssertEqual(home.lines[0].title, "「总」「指挥」家里的大事")
-        XCTAssertEqual(home.lines[0].cat?.nameWithModel, "宪宪 · Opus 5.5")
-        XCTAssertEqual(home.lines[0].running, 6)
-        XCTAssertTrue(home.lines[1].pinned)
-        XCTAssertEqual(home.lines[1].status.stoppableRun?.executionId, "exec_demo_3")
-        XCTAssertEqual(home.lines[1].unread, 1)
-        XCTAssertEqual(home.olderLines.map(\.id), ["thread_demo_lead_old"])
-        XCTAssertEqual(home.olderLines[0].presentation, .lead)
-        XCTAssertEqual(home.olderLines[0].status.kind, .idle)
-        XCTAssertEqual(home.composeTarget, ComposeTarget(conversationId: "thread_demo_main", label: "跟「总」说"))
+        // Home is the host's ranking, in its order (the app does not re-sort).
+        XCTAssertEqual(home.stars.map(\.rank), Array(1...14))
+        XCTAssertEqual(home.rows.count, 13, "the first twelve plus a pinned star past them")
+        XCTAssertEqual(home.more.map(\.id), ["thread_demo_shop"])
+        let main = home.stars[0]
+        XCTAssertEqual(main.name, "家里的大事")
+        XCTAssertEqual(main.conversation.title, "「总」「指挥」家里的大事", "the screen keeps the title; rows use the name")
+        XCTAssertEqual(main.conversation.presentation, .lead)
+        XCTAssertTrue(main.homePinned)
+        XCTAssertEqual(main.conversation.cat?.nameWithModel, "宪宪 · Opus 5.5")
+        XCTAssertEqual(main.waiting?.count, 1)
+        XCTAssertEqual(main.conversation.needsYou, 1)
+        XCTAssertEqual(main.note?.text, "12 月 4 日 首页改版拆成三包，都已开工")
+        XCTAssertEqual(main.why.first, .visits(days14: 11, days60: 30))
+        XCTAssertEqual(main.kids.count, 6)
+        XCTAssertTrue(main.kids[0].running)
+        XCTAssertEqual(home.stars[1].conversation.status.stoppableRun?.executionId, "exec_demo_2")
+        XCTAssertNil(home.stars[7].note, "no status line yet")
+        let pinnedLate = home.stars[12]
+        XCTAssertTrue(pinnedLate.homePinned && !pinnedLate.folded, "a pinned star never folds")
+        XCTAssertEqual(home.composeTarget, ComposeTarget(conversationId: "thread_demo_main", name: "家里的大事"))
+        XCTAssertEqual(home.allCount, 36)
+        XCTAssertNotNil(home.starsAsOf)
+
+        // The merged waiting card.
+        XCTAssertEqual(home.waiting.map(\.kind), ["mention", "approval", "mention"])
+        XCTAssertEqual(home.waitingCats, 3)
+        XCTAssertEqual(home.waiting[0].conversationName, "上线前检查")
+        XCTAssertEqual(home.waiting[0].cat?.name, "小狐狸")
+        XCTAssertEqual(home.waiting(in: "thread_demo_main").map(\.id), ["wait_demo_rank"])
 
         // The corner list.
-        XCTAssertEqual(home.needsYou.map(\.kind), ["mention", "decision"])
-        XCTAssertNil(home.needsYou[0].choices)
-        XCTAssertEqual(home.needsYou[1].choices?.map(\.label), ["收", "先不收"])
-        XCTAssertEqual(home.needsYou[1].messageId, "msg_demo_0107")
         XCTAssertLessThanOrEqual(home.talking.count, 5)
         guard case .conversation(let first) = home.talking.first else { return XCTFail("first slot should be a conversation") }
         XCTAssertEqual(first.id, "thread_demo_main")
@@ -95,14 +109,14 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(detail, try decoder.decode(ConversationDetail.self, from: JSONEncoder().encode(detail)))
     }
 
-    func testStatusEventUpdatesLinesAndSlots() throws {
+    func testStatusEventUpdatesStarsAndSlots() throws {
         var home = try decoder.decode(HomeResponse.self, from: Fixtures.data("home.json"))
         let thinking = ConversationStatus(kind: .thinking, text: "在想…", at: 1, executionId: "e", invocationId: "i")
         home.apply(status: thinking, to: "thread_demo_main")
         home.apply(status: thinking, to: "thread_demo_team_a")
         home.apply(status: thinking, to: "thread_demo_lead_old")
-        XCTAssertEqual(home.lines[0].status, thinking)
-        XCTAssertEqual(home.olderLines[0].status, thinking)
+        XCTAssertEqual(home.stars[0].conversation.status, thinking)
+        XCTAssertEqual(home.stars[12].conversation.status, thinking)
         guard case .conversation(let first) = home.talking[0], case .group(let group) = home.talking[1] else {
             return XCTFail("unexpected slot order")
         }
@@ -228,14 +242,15 @@ final class FixtureTests: XCTestCase {
 
     func testNullCatsUnknownKindsAndMissingFieldsStillDecode() throws {
         let home = """
-        {"v":1,"serverTime":1,"needsYou":[],"composeTarget":null,
+        {"v":1,"serverTime":1,"composeTarget":null,
          "working":[{"id":"w","title":"w","parentId":null,"cat":null,"startedAt":1}],
          "talking":[{"kind":"board","id":"b1"},
                     {"id":"t1","title":"x","cat":null,"status":{"kind":"napping","text":"睡觉"}}]}
         """
         let decoded = try decoder.decode(HomeResponse.self, from: Data(home.utf8))
-        XCTAssertEqual(decoded.lines, [], "a home without lines decodes with none")
-        XCTAssertEqual(decoded.olderLines, [])
+        XCTAssertEqual(decoded.stars, [], "a home from a gateway without stars decodes with none")
+        XCTAssertNil(decoded.starsAsOf)
+        XCTAssertEqual(decoded.waiting, [])
         XCTAssertNil(decoded.composeTarget)
         XCTAssertNil(decoded.working[0].cat)
         XCTAssertEqual(decoded.talking.first, .unknown(kind: "board", id: "b1"))
@@ -273,5 +288,42 @@ final class FixtureTests: XCTestCase {
     func testFocusRequestSendsExplicitNull() throws {
         let data = try JSONEncoder().encode(FocusRequest(conversationId: nil))
         XCTAssertEqual(String(decoding: data, as: UTF8.self), #"{"conversationId":null}"#)
+    }
+
+    func testNotNowTakesWaitingOutAtOnce() throws {
+        var home = try decoder.decode(HomeResponse.self, from: Fixtures.data("home.json"))
+        home.removeWaiting(["wait_demo_rank"])
+        XCTAssertEqual(home.waiting.map(\.id), ["wait_demo_launch", "wait_demo_ledger"])
+        XCTAssertNil(home.stars[0].waiting)
+        XCTAssertEqual(home.stars[0].conversation.needsYou, 0)
+        XCTAssertFalse(home.stars[0].why.contains(.waiting))
+        XCTAssertEqual(home.stars[2].waiting?.count, 1, "other conversations keep theirs")
+        XCTAssertTrue(home.stars[0].kids.first { $0.id == "thread_demo_kid_api" }!.waiting,
+                      "a moon the host marks waiting keeps its ring when someone else's item is put off")
+    }
+    func testStatusKeyNamesTheGatewaysOwnPhrase() throws {
+        let json = #"[{"kind":"working","text":"在跑命令","key":"tool.runCommand"},{"kind":"working","text":"在核对 A 队的数"},{"kind":"working","text":"在交给示例猫","key":"handoff","arg":"示例猫"}]"#
+        let statuses = try decoder.decode([ConversationStatus].self, from: Data(json.utf8))
+        XCTAssertEqual(statuses[0].key, "tool.runCommand")
+        XCTAssertNil(statuses[1].key, "the cat's own words carry no key")
+        XCTAssertEqual(statuses[1].text, "在核对 A 队的数")
+        XCTAssertEqual([statuses[2].key, statuses[2].arg], ["handoff", "示例猫"])
+    }
+
+    func testPinningAStarPastTheFirstTwelveUnfoldsIt() throws {
+        var home = try decoder.decode(HomeResponse.self, from: Fixtures.data("home.json"))
+        home.setHomePinned(true, for: "thread_demo_shop")
+        XCTAssertEqual(home.more, [])
+        home.setHomePinned(false, for: "thread_demo_shop")
+        home.setHomePinned(false, for: "thread_demo_lead_old")
+        XCTAssertEqual(home.more.map(\.id), ["thread_demo_lead_old", "thread_demo_shop"])
+        home.setHomePinned(false, for: "thread_demo_main")
+        XCTAssertFalse(home.stars[0].folded, "rank 1 stays a row unpinned")
+    }
+
+    func testUnknownReasonKindsDecode() throws {
+        let json = #"[{"kind":"visits","days14":1,"days60":2},{"kind":"moon-phase","x":1},{"kind":"rhythm","everyDays":7,"due":true}]"#
+        let reasons = try decoder.decode([HomeReason].self, from: Data(json.utf8))
+        XCTAssertEqual(reasons, [.visits(days14: 1, days60: 2), .other("moon-phase"), .rhythm(everyDays: 7, due: true)])
     }
 }

@@ -100,3 +100,39 @@ export async function mapLimit<T>(items: readonly T[], limit: number, fn: (item:
   });
   await Promise.all(workers);
 }
+
+/**
+ * At most one run of `work` at a time. An ask while one runs shares a single run right after it (asks
+ * made before that one starts join it), and resolves once a run that started after the ask has ended.
+ * Reads that never overlap apply in the order the host served them.
+ */
+export class SingleFlight {
+  #running: Promise<void> | null = null;
+  #queued: Promise<void> | null = null;
+
+  constructor(private readonly work: () => Promise<void>) {}
+
+  run(): Promise<void> {
+    if (this.#queued) return this.#queued;
+    if (!this.#running) return this.#start();
+    const queued = this.#running.then(
+      () => this.#startQueued(),
+      () => this.#startQueued(),
+    );
+    this.#queued = queued;
+    return queued;
+  }
+
+  #startQueued(): Promise<void> {
+    this.#queued = null;
+    return this.#start();
+  }
+
+  #start(): Promise<void> {
+    const running = this.work().finally(() => {
+      if (this.#running === running) this.#running = null;
+    });
+    this.#running = running;
+    return running;
+  }
+}

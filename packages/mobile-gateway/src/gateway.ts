@@ -2,11 +2,13 @@ import { createServer, type Server } from 'node:https';
 import type { Socket } from 'node:net';
 import { hostname, networkInterfaces, userInfo } from 'node:os';
 import { DEFAULT_PORT, FORBIDDEN_PORTS, UPSTREAM_API_BASE, UPSTREAM_WEB_BASE } from './constants.js';
+import { sipsThumbnail, type AvatarResizer } from './http/avatars.js';
 import { createRoutes } from './http/routes.js';
 import { DeviceRegistry, type KeyValueStorage } from './pairing/devices.js';
 import { SseHub } from './sse/hub.js';
-import { HomeLabelKeeper } from './state/home-label-keeper.js';
+import { LabelKeeper } from './state/label-keeper.js';
 import { guard, type Logger } from './state/schedule.js';
+import { nextRun } from './state/run-counter.js';
 import { GatewayStore } from './state/store.js';
 import { Sync } from './state/sync.js';
 import { ensureCertificate } from './tls/cert-store.js';
@@ -28,6 +30,8 @@ export interface GatewayOptions {
   readonly bindHost?: string;
   readonly listenPort?: number;
   readonly now?: () => number;
+  /** Avatar thumbnails; macOS `sips` by default (the gateway runs on the owner's Mac; tests pass a fake). */
+  readonly resizeAvatar?: AvatarResizer;
 }
 
 export type GatewayState = 'starting' | 'running' | 'error' | 'stopped';
@@ -110,18 +114,18 @@ export class MobileGateway {
     const cert = await ensureCertificate(this.host.dataPath, { hostname: macHostname(), ipAddresses: lanAddresses() });
     const focus = new Map<string, string | null>();
     this.#focus = focus;
-    const store = new GatewayStore(now);
+    const store = new GatewayStore(now, await nextRun(this.host.dataPath));
     const hub = new SseHub({ focusOf: (deviceId) => focus.get(deviceId) ?? null });
     this.#hub = hub;
     let socket: UpstreamSocket | null = null;
     const upstream = new UpstreamClient({ baseUrl: this.options.upstreamBase ?? UPSTREAM_API_BASE });
     this.#upstream = upstream;
-    const homeLabel = new HomeLabelKeeper({ upstream, store, storage: this.host.storage, log: this.host.log });
+    const labels = new LabelKeeper({ upstream, store, log: this.host.log });
     const sync = new Sync({
       upstream,
       store,
       hub,
-      homeLabel,
+      labels,
       focused: () => new Set([...focus.values()].filter((v): v is string => typeof v === 'string')),
       setRooms: (rooms) => socket?.setRooms(rooms),
       log: this.host.log,
@@ -133,7 +137,7 @@ export class MobileGateway {
       store,
       upstream,
       hub,
-      homeLabel,
+      labels,
       devices: this.devices,
       focus,
       ownerName: async () => {
@@ -146,6 +150,7 @@ export class MobileGateway {
         }
       },
       webBase: this.options.webBase ?? UPSTREAM_WEB_BASE,
+      resizeAvatar: this.options.resizeAvatar ?? sipsThumbnail,
       log: this.host.log,
       now,
     });

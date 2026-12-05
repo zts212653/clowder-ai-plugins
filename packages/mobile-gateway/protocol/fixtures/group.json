@@ -20,13 +20,15 @@
         "text": "在跑命令",
         "at": 1795958060000,
         "executionId": "exec_demo_1",
-        "invocationId": "inv_demo_1"
+        "invocationId": "inv_demo_1",
+        "key": "tool.runCommand"
       },
       "running": 2,
       "needsYou": 0,
       "unread": 1,
       "lastHumanAt": 1795958000000,
-      "presentation": "plain"
+      "presentation": "plain",
+      "homePinned": false
     },
     {
       "id": "thread_demo_team_b",
@@ -41,13 +43,15 @@
       "status": {
         "kind": "idle",
         "text": "安静",
-        "at": 1795940060000
+        "at": 1795940060000,
+        "key": "idle"
       },
       "running": 0,
       "needsYou": 0,
       "unread": 0,
       "lastHumanAt": 1795940000000,
-      "presentation": "plain"
+      "presentation": "plain",
+      "homePinned": false
     }
   ]
 }

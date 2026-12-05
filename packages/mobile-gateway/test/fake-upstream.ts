@@ -1,18 +1,47 @@
+import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Server as SocketServer } from 'socket.io';
 
 /**
  * A tiny stand-in for the Cat Café API (REST + socket.io) with the shapes the gateway reads at 04099914;
- * thread `bubbleCli`, message `toolEvents` and the composer draft as at 7b7d2eb5ce.
+ * thread `bubbleCli`, message `toolEvents` and the composer draft as at 7b7d2eb5ce; the home data as in
+ * the cat-cafe F124 data contract v1.
  */
 export interface FakeState {
   threads: any[];
   messages: Map<string, any[]>;
   executions: any[];
   groups: any[];
-  decisions: any[];
   cats: any[];
+  /**
+   * The body of `GET /api/home/constellation` (build stars with `hostStar`). Left out: the host's own
+   * contract sample (`HOST_SAMPLE`); null: 404, like a host older than the contract. Waiting items
+   * snoozed through the fake are left out, as the host does.
+   */
+  constellation?: any;
+  /** Answer `GET /api/home/constellation` with this status instead; 503 is the host's "reader not wired yet". */
+  constellationStatus?: number;
+  /** Answer `GET /api/labels` with this status instead (the labels read failing). */
+  labelsStatus?: number;
+  /**
+   * Runs after a labels read's answer was made (status and list as of the request) and before it is sent:
+   * a promise holds it, so an old read can land after newer ones.
+   */
+  holdLabels?: () => Promise<void> | undefined;
+  /** Runs when a labels read arrives, before the host looks at the labels: a promise makes the host serve it later. */
+  holdBeforeLabels?: () => Promise<void> | undefined;
+  /** The same for a read of one thread (`GET /api/threads/:id`) and of the whole list (`GET /api/threads`). */
+  holdBeforeThread?: (threadId: string) => Promise<void> | undefined;
+  holdBeforeThreads?: () => Promise<void> | undefined;
+  /** Runs when a thread PATCH arrives, before the host applies it: a promise makes the host apply it later. */
+  holdBeforePatch?: (threadId: string) => Promise<void> | undefined;
+  /** Answer a read of this thread with this status instead (undefined: as usual). */
+  threadReadStatus?: (threadId: string) => number | undefined;
+  /** Avatar images served by the web as `image/png`, by path (`/avatars/opus.png` is always a tiny PNG). */
+  avatars?: Map<string, Buffer>;
+  /** Answer `POST /api/home/waiting/snooze` with this status instead of 200 (a function decides per call). */
+  snoozeStatus?: number | ((ids: string[]) => number);
   /** The owner's thread labels `{id, name, color, sortOrder, createdBy, createdAt}`; threads carry `labels: string[]`. */
   labels?: any[];
   /** Owner composer drafts by thread: `{revision, text, contentBlocks?, replyTo?, updatedAt}` (a cleared one keeps its revision). */
@@ -30,20 +59,111 @@ export interface FakeUpstream {
   readonly state: FakeState;
   readonly posts: any[];
   readonly cancels: any[];
-  /** `POST /api/labels` bodies (with the CSRF header the gateway sent). */
+  /** Labels created `{body: {name, color}, csrf, via: 'POST' | 'labelByName'}`: by `POST /api/labels` or a pin's `createIfMissing`. */
   readonly labelWrites: any[];
   /** `PATCH /api/threads/:id` bodies (with the CSRF header the gateway sent). */
   readonly threadPatches: any[];
+  /** `GET /api/threads/:id` reads, by thread id. */
+  readonly threadReads: string[];
+  /** `GET /api/labels` reads, by the status answered (counted when the host serves them). */
+  readonly labelReads: number[];
+  /** `GET /api/labels` requests that arrived (counted at once, held or not). */
+  readonly labelRequests: () => number;
   /** `PUT`/`DELETE /api/threads/:id/composer-draft` requests `{method, threadId, body, csrf, status}`. */
   readonly draftWrites: any[];
   /** `GET /api/messages` reads `{threadId, limit, before}`. */
   readonly messageReads: Array<{ threadId: string; limit: number; before: string | null }>;
   /** Every write to /api/concierge/* (the gateway must never create the concierge conversation). */
   readonly conciergeWrites: string[];
+  /** `GET /api/home/constellation` query strings, one per read. */
+  readonly constellationReads: string[];
+  /** `POST /api/home/waiting/snooze` requests `{body, csrf, origin, status}`. */
+  readonly snoozes: any[];
   /** Forget every session, like an API restart, and drop every socket. */
   restart(): void;
   roomSize(room: string): Promise<number>;
   close(): Promise<void>;
+}
+
+/**
+ * The host's synthetic contract sample (cat-cafe `packages/api/test/fixtures/f124-home-constellation-v1.json`,
+ * copied unchanged): 14 stars over threads `fixture-thread-1` … `-14`, every `why` kind, a pinned star
+ * with no status and no owner time, running moons, one mention and one approval.
+ */
+export const HOST_SAMPLE = JSON.parse(readFileSync(new URL('./f124-home-constellation-v1.json', import.meta.url), 'utf8'));
+
+/**
+ * The host's `labelByName` toggle (cat-cafe #7880), run on one thread under the owner's label lock. The
+ * body is strict: `{name (1-20 after trim), present, createIfMissing?: {color: '#RRGGBB'}}`. present:
+ * a thread carrying any label with that name stays as it is, else the first one in the owner's list is
+ * added (created first with `createIfMissing`, else 404 'Label not found'). absent: every label with that
+ * name leaves. More than 20 labels is a 400. Names match exactly, as on the host.
+ */
+export function applyLabelByName(
+  labels: any[],
+  thread: { labels?: string[] },
+  op: unknown,
+  newId: () => string,
+): { status: number; error?: string; created?: { id: string; name: string; color: string } } {
+  const o = op as Record<string, unknown> | null;
+  const color = (o?.createIfMissing as Record<string, unknown> | undefined)?.color;
+  const name = typeof o?.name === 'string' ? o.name.trim() : '';
+  const strict =
+    o !== null && typeof o === 'object' && Object.keys(o).every((k) => ['name', 'present', 'createIfMissing'].includes(k)) &&
+    (o.createIfMissing === undefined || (Object.keys(o.createIfMissing as object).every((k) => k === 'color') && typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color)));
+  if (!strict || !name || name.length > 20 || typeof o!.present !== 'boolean') return { status: 400, error: 'Invalid request body' };
+  const current = thread.labels ?? [];
+  let matching = labels.filter((l) => l.name === name).map((l) => l.id as string);
+  let created: { id: string; name: string; color: string } | undefined;
+  if (o!.present && !matching.length) {
+    if (typeof color !== 'string') return { status: 404, error: 'Label not found' };
+    created = { id: newId(), name, color };
+    labels.push({ ...created, sortOrder: labels.length, createdBy: 'default-user', createdAt: Date.now() });
+    matching = [created.id];
+  }
+  const next = o!.present
+    ? current.some((id) => matching.includes(id)) ? current : [...current, matching[0]!]
+    : current.filter((id) => !matching.includes(id));
+  if (next.length > 20) return { status: 400, error: 'Too many labels on thread (max 20)' };
+  thread.labels = [...next];
+  return { status: 200, ...(created ? { created } : {}) };
+}
+
+/** As the host's local-write guard: a write must name a loopback `Origin`. */
+function loopbackOrigin(value: unknown): boolean {
+  try {
+    return typeof value === 'string' && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(value).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Three days, as the host snoozes. */
+export const SNOOZE_MS = 3 * 24 * 60 * 60_000;
+
+/**
+ * One host star (contract v1); everything not given is a
+ * plain star nobody is waiting in.
+ */
+export function hostStar(threadId: string, rank: number, extra: Record<string, unknown> & { ownerLastAt?: number | null } = {}) {
+  const { ownerLastAt = null, ...rest } = extra;
+  return {
+    threadId,
+    rank,
+    score: 100 - rank,
+    name: `示例星 ${rank}`,
+    nameSource: 'status-cat',
+    leadCatId: null,
+    pinned: false,
+    ownerLastAt,
+    lastActiveAt: 1_795_000_000_000,
+    runningCount: 0,
+    waiting: null,
+    why: [],
+    status: null,
+    kids: [],
+    ...rest,
+  };
 }
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
@@ -55,9 +175,16 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const cancels: any[] = [];
   const labelWrites: any[] = [];
   const threadPatches: any[] = [];
+  const threadReads: string[] = [];
+  const labelReads: number[] = [];
+  let labelRequests = 0;
   const draftWrites: any[] = [];
   const messageReads: Array<{ threadId: string; limit: number; before: string | null }> = [];
   const conciergeWrites: string[] = [];
+  const constellationReads: string[] = [];
+  const snoozes: any[] = [];
+  const snoozed = new Set<string>();
+  if (state.constellation === undefined) state.constellation = structuredClone(HOST_SAMPLE);
   const labels = () => (state.labels ??= []);
   const drafts = () => (state.drafts ??= new Map());
   // As the host: the store keeps companion metadata out of the HTTP shape; the owner sees the rest.
@@ -78,9 +205,10 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://fake');
     const path = url.pathname;
-    if (path === '/avatars/opus.png') {
+    const avatar = path === '/avatars/opus.png' ? PNG : state.avatars?.get(path);
+    if (avatar) {
       res.writeHead(200, { 'content-type': 'image/png' });
-      res.end(PNG);
+      res.end(avatar);
       return;
     }
     if (path === '/api/session') {
@@ -92,29 +220,38 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     }
     const token = tokenOf(req);
     if (!token || !valid.has(token)) return json(res, 401, { error: 'Identity required' });
-    if (req.method === 'GET' && path === '/api/threads') return json(res, 200, { threads: state.threads });
+    if (req.method === 'GET' && path === '/api/threads') {
+      await state.holdBeforeThreads?.();
+      return json(res, 200, { threads: state.threads });
+    }
     const single = path.match(/^\/api\/threads\/([^/]+)$/);
     if (req.method === 'GET' && single) {
+      threadReads.push(decodeURIComponent(single[1]!));
+      await state.holdBeforeThread?.(decodeURIComponent(single[1]!));
+      const failing = state.threadReadStatus?.(decodeURIComponent(single[1]!));
+      if (failing) return json(res, failing, { error: 'unavailable' });
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       return t ? json(res, 200, t) : json(res, 404, { error: 'Thread not found' });
     }
     if (req.method === 'PATCH' && single) {
-      // As the host: `labels` replaces the whole set, ids are checked against the owner's labels (04099914);
-      // `bubbleCli` is one of global/expanded/collapsed (7b7d2eb5ce); at least one field.
+      // As the host: `bubbleCli` is one of global/expanded/collapsed (7b7d2eb5ce); `labelByName` toggles a
+      // label by name atomically (#7880). The host still takes a whole `labels` set from legacy callers, but
+      // that write races with the desktop, so the gateway must never send one: the fake refuses it.
       const body = await read(req);
-      threadPatches.push({ threadId: decodeURIComponent(single[1]!), body, csrf: req.headers['x-csrf-token'] });
+      const csrf = req.headers['x-csrf-token'];
+      threadPatches.push({ threadId: decodeURIComponent(single[1]!), body, csrf });
+      await state.holdBeforePatch?.(decodeURIComponent(single[1]!));
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       if (!t) return json(res, 404, { error: 'Thread not found' });
-      const next = body.labels;
+      if (body.labels !== undefined) return json(res, 400, { error: 'fake: the gateway must not write a thread\'s whole label set' });
       const view = body.bubbleCli;
-      if (next === undefined && view === undefined) return json(res, 400, { error: 'Invalid request body' });
+      if (Object.keys(body).some((k) => k !== 'bubbleCli' && k !== 'labelByName') || (view === undefined && body.labelByName === undefined))
+        return json(res, 400, { error: 'Invalid request body' });
       if (view !== undefined && !['global', 'expanded', 'collapsed'].includes(view)) return json(res, 400, { error: 'Invalid request body' });
-      if (next !== undefined) {
-        if (!Array.isArray(next) || next.length > 20 || next.some((id: unknown) => typeof id !== 'string'))
-          return json(res, 400, { error: 'Invalid request body' });
-        const invalid = next.filter((id: string) => !labels().some((l) => l.id === id));
-        if (invalid.length) return json(res, 400, { error: 'Invalid label IDs', invalidIds: invalid });
-        t.labels = [...next];
+      if (body.labelByName !== undefined) {
+        const done = applyLabelByName(labels(), t, body.labelByName, () => `lbl_demo_new${labelWrites.length + 1}`);
+        if (done.created) labelWrites.push({ body: { name: done.created.name, color: done.created.color }, csrf, via: 'labelByName' });
+        if (done.status !== 200) return json(res, done.status, { error: done.error });
       }
       if (view !== undefined) t.bubbleCli = view;
       return json(res, 200, t);
@@ -157,10 +294,18 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       }
       return answer(404, { error: 'not found' });
     }
-    if (req.method === 'GET' && path === '/api/labels') return json(res, 200, labels());
+    if (req.method === 'GET' && path === '/api/labels') {
+      labelRequests++;
+      await state.holdBeforeLabels?.();
+      const status = state.labelsStatus ?? 200;
+      const answer = status === 200 ? structuredClone(labels()) : { error: 'unavailable' };
+      labelReads.push(status);
+      await state.holdLabels?.();
+      return json(res, status, answer);
+    }
     if (req.method === 'POST' && path === '/api/labels') {
       const body = await read(req);
-      labelWrites.push({ body, csrf: req.headers['x-csrf-token'] });
+      labelWrites.push({ body, csrf: req.headers['x-csrf-token'], via: 'POST' });
       if (typeof body.name !== 'string' || !body.name.trim() || !/^#[0-9a-fA-F]{6}$/.test(body.color ?? '')) return json(res, 400, { error: 'Invalid request body' });
       const label = { id: `lbl_demo_new${labelWrites.length}`, name: body.name.trim(), color: body.color, sortOrder: 0, createdBy: 'default-user', createdAt: Date.now() };
       labels().push(label);
@@ -173,7 +318,25 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     }
     if (path === '/api/executions/active') return json(res, 200, { scope: 'all', executions: state.executions, waits: [] });
     if (path === '/api/config/thread-attention') return json(res, 200, { groups: state.groups, aliases: {}, open: {} });
-    if (path === '/api/concierge/work/decisions') return json(res, 200, { version: 1, status: 'available', items: state.decisions, page: { offset: 0, limit: 20, hasMore: false } });
+    if (req.method === 'GET' && path === '/api/home/constellation') {
+      constellationReads.push(url.search);
+      const status = state.constellationStatus;
+      if (status) return json(res, status, { error: status === 503 ? 'HOME_CONSTELLATION_NOT_READY' : 'unavailable' });
+      const body = state.constellation;
+      if (body === null) return json(res, 404, { error: 'not found' });
+      return json(res, 200, Array.isArray(body?.waiting) ? { ...body, waiting: body.waiting.filter((w: any) => !snoozed.has(w?.id)) } : body);
+    }
+    if (req.method === 'POST' && path === '/api/home/waiting/snooze') {
+      const body = await read(req);
+      const origin = req.headers.origin;
+      const wanted = state.snoozeStatus;
+      const status = !loopbackOrigin(origin) ? 403 : typeof wanted === 'function' ? wanted(body.ids ?? []) : (wanted ?? 200);
+      snoozes.push({ body, csrf: req.headers['x-csrf-token'], origin, status });
+      if (status === 403) return json(res, 403, { error: 'Plugin write endpoint requires direct localhost Hub access' });
+      if (status !== 200) return json(res, status, { error: 'unavailable' });
+      for (const id of body.ids ?? []) snoozed.add(id);
+      return json(res, 200, { snoozedUntil: Date.now() + SNOOZE_MS });
+    }
     if (req.method === 'GET' && path === '/api/messages') {
       const threadId = url.searchParams.get('threadId') ?? 'default';
       const limit = Number(url.searchParams.get('limit') ?? 50);
@@ -239,9 +402,14 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     cancels,
     labelWrites,
     threadPatches,
+    threadReads,
+    labelReads,
+    labelRequests: () => labelRequests,
     draftWrites,
     messageReads,
     conciergeWrites,
+    constellationReads,
+    snoozes,
     restart() {
       generation++;
       valid.clear();

@@ -1,124 +1,24 @@
 import { DAY_MS } from '../constants.js';
+import { isFolded, listedStars, type HomeData } from '../model/home-data.js';
 import { classifyMessage, catIdOf, mapMessage, type CatNames, type UpstreamMessage } from '../model/messages.js';
-import type { NeedsYouRecord } from '../model/needs-you.js';
 import type { Message } from '../model/protocol.js';
-import { ACTIVITY_WINDOW_DAYS, type QuietGroup, type QuietThread, type QuietViewInput, type RunningExecution } from '../model/quiet-view.js';
+import { ACTIVITY_WINDOW_DAYS, type QuietThread, type QuietViewInput } from '../model/quiet-view.js';
 import type { CatActivity } from '../model/status.js';
+import { PinStates } from './pin-states.js';
+import {
+  isListedThread,
+  toExecutionRecord,
+  toThreadRecord,
+  type CatInfo,
+  type ExecutionRecord,
+  type GroupRecord,
+  type ThreadRecord,
+  type UpstreamExecution,
+  type UpstreamGroup,
+  type UpstreamThread,
+} from './records.js';
 
-export interface UpstreamThread {
-  readonly id: string;
-  readonly title?: string | null;
-  readonly parentThreadId?: string | null;
-  readonly pinned?: boolean;
-  readonly lastActiveAt?: number;
-  readonly createdAt?: number;
-  readonly participants?: readonly string[];
-  readonly preferredCats?: readonly string[];
-  readonly unreadCount?: number;
-  /** Ids of the owner's labels on this thread; missing means none. */
-  readonly labels?: readonly string[];
-  /** How the thread shows tool output: the web's per-thread setting, also the phone's process view. Missing means `global`. */
-  readonly bubbleCli?: 'global' | 'expanded' | 'collapsed';
-  readonly deletedAt?: number | null;
-  readonly systemKind?: unknown;
-  readonly connectorHubState?: unknown;
-}
-
-export interface ThreadRecord {
-  readonly id: string;
-  readonly title: string | null;
-  readonly parentId: string | null;
-  readonly pinned: boolean;
-  readonly lastActiveAt: number;
-  readonly createdAt: number;
-  readonly catHints: readonly string[];
-  readonly labels: readonly string[];
-  /** The host's `bubbleCli` (null when unset); `expanded` is the phone's `detail` process view. */
-  readonly bubbleCli: string | null;
-  unread: number;
-}
-
-export interface UpstreamCat {
-  readonly id: string;
-  readonly name?: string;
-  readonly displayName?: string;
-  readonly nickname?: string;
-  readonly variantLabel?: string;
-  readonly avatar?: string;
-}
-
-export interface CatInfo {
-  readonly id: string;
-  readonly name: string;
-  readonly model: string | null;
-  readonly avatar: string | null;
-}
-
-export interface UpstreamGroup {
-  readonly id: string;
-  readonly name?: string;
-  readonly threadIds?: readonly string[];
-}
-
-export interface GroupRecord extends QuietGroup {
-  readonly name: string | null;
-}
-
-export interface ExecutionRecord extends RunningExecution {
-  readonly invocationId: string | null;
-  readonly cancelable: boolean;
-}
-
-export interface UpstreamExecution {
-  readonly executionId?: string;
-  readonly turnInvocationId?: string;
-  readonly threadId?: string;
-  readonly catId?: string;
-  readonly startedAt?: number;
-  readonly cancelability?: { readonly state?: string };
-}
-
-/** Whether a thread belongs on any phone list at all. */
-export function isListedThread(t: UpstreamThread): boolean {
-  return !t.deletedAt && !t.systemKind && !t.connectorHubState && typeof t.id === 'string';
-}
-
-export function toThreadRecord(t: UpstreamThread, previous?: ThreadRecord): ThreadRecord {
-  const hints = [...(t.preferredCats ?? []), ...(t.participants ?? [])].filter((v, i, a) => a.indexOf(v) === i);
-  return {
-    id: t.id,
-    title: t.title ?? previous?.title ?? null,
-    parentId: t.parentThreadId ?? previous?.parentId ?? null,
-    pinned: t.pinned ?? previous?.pinned ?? false,
-    lastActiveAt: t.lastActiveAt ?? previous?.lastActiveAt ?? 0,
-    createdAt: t.createdAt ?? previous?.createdAt ?? 0,
-    catHints: hints.length ? hints : (previous?.catHints ?? []),
-    labels: Array.isArray(t.labels) ? t.labels.filter((id): id is string => typeof id === 'string') : [],
-    bubbleCli: typeof t.bubbleCli === 'string' ? t.bubbleCli : null,
-    unread: t.unreadCount ?? previous?.unread ?? 0,
-  };
-}
-
-export function toCatInfo(c: UpstreamCat): CatInfo {
-  return {
-    id: c.id,
-    name: c.nickname?.trim() || c.displayName?.trim() || c.name?.trim() || c.id,
-    model: c.variantLabel?.trim() || null,
-    avatar: c.avatar?.trim() || null,
-  };
-}
-
-export function toExecutionRecord(e: UpstreamExecution): ExecutionRecord | null {
-  if (!e.executionId || !e.threadId || !e.catId) return null;
-  return {
-    executionId: e.executionId,
-    threadId: e.threadId,
-    catId: e.catId,
-    startedAt: e.startedAt ?? 0,
-    invocationId: e.turnInvocationId ?? null,
-    cancelable: e.cancelability?.state === 'cancelable',
-  };
-}
+export * from './records.js';
 
 interface ThreadStats {
   owner: number[];
@@ -135,58 +35,146 @@ export class GatewayStore {
   readonly cats = new Map<string, CatInfo>();
   executions = new Map<string, ExecutionRecord>();
   groups: GroupRecord[] = [];
-  needsYou: NeedsYouRecord[] = [];
+  /** The host's last good home data (stars and waiting items); null until it answered once. */
+  homeData: HomeData | null = null;
   readonly activity = new Map<string, Map<string, CatActivity>>();
-  /** Id of the owner's home label (kept by HomeLabelKeeper); null when the owner has none: home is empty. */
-  homeLabelId: string | null = null;
+  /** Ids of every owner label named 「首页」 (set by LabelKeeper); empty when there is none: nothing is pinned. */
+  homeLabelIds: readonly string[] = [];
+  /** Ids of every owner label named 「指挥」 (set by LabelKeeper); empty when there is none: nothing leads. */
+  leadLabelIds: readonly string[] = [];
+  readonly #listeners: Array<() => void> = [];
+  /** Pins and unpins the host accepted, standing until the store knows the conversation after them (pin-states.ts). */
+  readonly pinOverrides = new PinStates(() => this.#notify());
   readonly #stats = new Map<string, ThreadStats>();
   readonly #seen = new Map<string, Map<string, number>>();
-  /** Counts thread upserts; a read that started at mark M does not overwrite a thread upserted after M. */
+  /** Counts thread writes (anything taken in for a thread); per thread, the count when it was last written. */
   #threadWrites = 0;
   readonly #upsertedAt = new Map<string, number>();
+  #homeVersion = 0;
 
-  constructor(private readonly now: () => number = Date.now) {}
+  /** `run`: this gateway start (see run-counter.ts; a store lives for one start). Its versions count from 1. */
+  constructor(
+    private readonly now: () => number = Date.now,
+    readonly run: number = 1,
+  ) {}
+
+  /** The next version of this run, for a home built or a write answered: one more each time, no clock. */
+  nextHomeVersion(): number {
+    return ++this.#homeVersion;
+  }
 
   catNames: CatNames = (catId) => {
     const cat = this.cats.get(catId);
     return { name: cat?.name ?? catId, model: cat?.model ?? null };
   };
 
-  /** The one place that decides whether a conversation is on home (a lead conversation): it carries the home label. */
-  isOnHome(threadId: string): boolean {
-    return this.homeLabelId !== null && (this.threads.get(threadId)?.labels.includes(this.homeLabelId) ?? false);
+  #carriesAny(threadId: string, labelIds: readonly string[]): boolean {
+    return this.threads.get(threadId)?.labels.some((id) => labelIds.includes(id)) ?? false;
   }
 
-  /** Take before an upstream thread read and pass to setThreads / upsertThread. */
+  /** The one place that decides whether a conversation is pinned to home: it carries a label named 「首页」. */
+  isOnHome(threadId: string): boolean {
+    return this.pinOverrides.get(threadId)?.onHome ?? this.#carriesAny(threadId, this.homeLabelIds);
+  }
+
+  /** The one place that decides whether a conversation is a lead conversation: it carries a label named 「指挥」. */
+  isLead(threadId: string): boolean {
+    return this.#carriesAny(threadId, this.leadLabelIds);
+  }
+
+  /** The home list itself: listed stars that are not folded, in host order (their final messages reach the phone). */
+  homeRows(): string[] {
+    return listedStars(this.homeData, this.threads)
+      .filter((s) => !isFolded(s.rank, this.isOnHome(s.threadId)))
+      .map((s) => s.threadId);
+  }
+
+  /** Threads, label ids or pin states changed: what home shows may have changed. */
+  listen(listener: () => void): void {
+    this.#listeners.push(listener);
+  }
+
+  #notify(): void {
+    for (const listener of this.#listeners) listener();
+  }
+
+  /** Settle the ids of one of the two labels from a labels read; tells the listeners when they changed. */
+  setLabelIds(field: 'homeLabelIds' | 'leadLabelIds', ids: readonly string[]): void {
+    const now = this[field];
+    if (now.length === ids.length && now.every((id, i) => id === ids[i])) return;
+    this[field] = ids;
+    this.#notify();
+  }
+
+  /** Take when a thread read (or a thread write) is sent, and pass with what it brings (see thread-reads.ts). */
   threadsMark(): number {
     return this.#threadWrites;
   }
 
-  /**
-   * Replace the list with a full read that started at `readMark`. A thread upserted after that keeps
-   * its newer copy: the slow full list must not undo a label the owner just switched from the phone.
-   */
-  setThreads(list: readonly UpstreamThread[], readMark = this.#threadWrites): void {
-    const newer = (id: string) => (this.#upsertedAt.get(id) ?? 0) > readMark;
-    const keep = new Set<string>();
-    for (const t of list) {
-      if (!isListedThread(t)) continue;
-      keep.add(t.id);
-      if (!newer(t.id)) this.threads.set(t.id, toThreadRecord(t, this.threads.get(t.id)));
-    }
-    for (const id of [...this.threads.keys()]) if (!keep.has(id) && !newer(id)) this.threads.delete(id);
-    for (const [id, at] of this.#upsertedAt) if (at <= readMark) this.#upsertedAt.delete(id);
+  /** A mark later than every thread read sent so far: a read sent from now on is at or after it. */
+  threadsMarkAfterNow(): number {
+    return ++this.#threadWrites;
   }
 
-  /** Take in one thread; with `readMark`, skipped when the thread was upserted again after that read started. */
-  upsertThread(t: UpstreamThread, readMark?: number): void {
-    if (readMark !== undefined && (this.#upsertedAt.get(t.id) ?? 0) > readMark) return;
-    this.#upsertedAt.set(t.id, ++this.#threadWrites);
-    if (!isListedThread(t)) {
-      this.threads.delete(t.id);
-      return;
+  #newer(id: string, readMark: number): boolean {
+    return (this.#upsertedAt.get(id) ?? 0) > readMark;
+  }
+
+  #written(id: string): void {
+    this.#upsertedAt.set(id, ++this.#threadWrites);
+  }
+
+  /**
+   * Take in the full list, read at `readMark`. A thread written after that (a write's answer, a newer read)
+   * is left as it is and returned: the list may be older for it, so the caller reads it again; so is one
+   * the list lacks. Every thread applied counts as a write, so an older single read is not applied over it.
+   */
+  setThreads(list: readonly UpstreamThread[], readMark = this.#threadWrites): string[] {
+    const listed = new Set<string>();
+    const again: string[] = [];
+    for (const t of list) {
+      if (!isListedThread(t)) continue;
+      listed.add(t.id);
+      if (this.#newer(t.id, readMark)) {
+        again.push(t.id);
+        continue;
+      }
+      this.threads.set(t.id, toThreadRecord(t, this.threads.get(t.id)));
+      this.#written(t.id);
+      this.pinOverrides.threadTaken(t.id, readMark);
     }
-    this.threads.set(t.id, toThreadRecord(t, this.threads.get(t.id)));
+    for (const id of [...this.threads.keys()]) {
+      if (listed.has(id)) continue;
+      if (this.#newer(id, readMark)) again.push(id);
+      else this.forgetThread(id, readMark);
+    }
+    this.#notify();
+    return again;
+  }
+
+  /**
+   * Take in one thread from the host. With `readMark` (taken when its read or write was sent), it is not
+   * applied when a write for that thread landed meanwhile: false, read it again. A thread that is not
+   * listed (deleted, system) leaves the store.
+   */
+  upsertThread(t: UpstreamThread, readMark?: number): boolean {
+    if (readMark !== undefined && this.#newer(t.id, readMark)) return false;
+    this.#written(t.id);
+    if (!isListedThread(t)) this.threads.delete(t.id);
+    else this.threads.set(t.id, toThreadRecord(t, this.threads.get(t.id)));
+    this.pinOverrides.threadTaken(t.id, readMark);
+    this.#notify();
+    return true;
+  }
+
+  /** The host does not have this thread (a read sent at `readMark`): forgotten, unless a write landed since. */
+  forgetThread(id: string, readMark: number): boolean {
+    if (this.#newer(id, readMark)) return false;
+    this.#written(id);
+    this.threads.delete(id);
+    this.pinOverrides.drop(id);
+    this.#notify();
+    return true;
   }
 
   setGroups(list: readonly UpstreamGroup[]): void {
@@ -291,7 +279,7 @@ export class GatewayStore {
   quietInput(): QuietViewInput {
     const now = this.now();
     const windowStart = now - ACTIVITY_WINDOW_DAYS * DAY_MS;
-    const threads: QuietThread[] = [...this.threads.values()].map((t) => ({ ...t, onHome: this.isOnHome(t.id) }));
+    const threads: QuietThread[] = [...this.threads.values()];
     const ownerActivity = new Map<string, { count: number; lastAt: number | null }>();
     const catCounts = new Map<string, Map<string, number>>();
     for (const [threadId, s] of this.#stats) {

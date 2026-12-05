@@ -17,11 +17,11 @@ final class GatewayClientTests: XCTestCase {
     }
 
     func testSetHomeSendsPutWithTheFlag() async throws {
-        StubProtocol.answer(status: 200, body: #"{"conversationId":"thread_demo_learning","onHome":false}"#)
+        StubProtocol.answer(status: 200, body: #"{"conversationId":"thread_demo_learning","onHome":false,"run":1,"version":42}"#)
         let response = try await client().setHome("thread_demo_learning", onHome: false)
-        XCTAssertEqual(response, SetHomeResponse(conversationId: "thread_demo_learning", onHome: false))
+        XCTAssertEqual(response, SetHomeResponse(conversationId: "thread_demo_learning", onHome: false, run: 1, version: 42))
 
-        StubProtocol.answer(status: 200, body: #"{"conversationId":"thread_demo_learning","onHome":true}"#)
+        StubProtocol.answer(status: 200, body: #"{"conversationId":"thread_demo_learning","onHome":true,"run":1,"version":43}"#)
         try await client().setHome("thread_demo_learning", onHome: true)
 
         let sent = StubProtocol.recorded

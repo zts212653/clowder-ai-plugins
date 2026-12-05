@@ -1,7 +1,7 @@
 import { ALL_PAGE } from '../constants.js';
 import type { GatewayStore } from '../state/store.js';
-import { leadShortName } from './home-label.js';
-import type { CatRef, Conversation, ConversationStatus, GroupSlot, Home, NeedsYouItem, TalkingSlot, WorkingItem } from './protocol.js';
+import { isFolded, listedStars, type HomeStar } from './home-data.js';
+import type { CatRef, Conversation, ConversationStatus, GroupSlot, Home, Star, TalkingSlot, WaitingItem, WorkingItem } from './protocol.js';
 import { buildQuietView, descendantsOf, indexThreads, leadingCat, type QuietView, type QuietViewInput, type ThreadIndex } from './quiet-view.js';
 import { composeStatus, conversationStatus } from './status.js';
 
@@ -47,12 +47,15 @@ export class Presenter {
   readonly input: QuietViewInput;
   readonly index: ThreadIndex;
   readonly #running: Set<string>;
+  /** Waiting items per conversation (the host's list, after any Not now this gateway passed on). */
+  readonly #waiting = new Map<string, number>();
   #view: QuietView | null = null;
 
   constructor(private readonly store: GatewayStore) {
     this.input = store.quietInput();
     this.index = indexThreads(this.input.threads);
     this.#running = new Set(this.input.running.map((r) => r.threadId));
+    for (const w of store.homeData?.waiting ?? []) this.#waiting.set(w.threadId, (this.#waiting.get(w.threadId) ?? 0) + 1);
   }
 
   get view(): QuietView {
@@ -78,10 +81,6 @@ export class Presenter {
     return statusFor(this.store, threadId, this.leadCatId(threadId));
   }
 
-  needsYouCount(threadId: string): number {
-    return this.store.needsYou.filter((n) => n.conversationId === threadId).length;
-  }
-
   conversation(threadId: string): Conversation {
     const thread = this.store.threads.get(threadId);
     return {
@@ -91,10 +90,11 @@ export class Presenter {
       cat: this.cat(this.leadCatId(threadId)),
       status: this.status(threadId),
       running: this.runningUnder(threadId),
-      needsYou: this.needsYouCount(threadId),
+      needsYou: this.#waiting.get(threadId) ?? 0,
       unread: thread?.unread ?? 0,
       lastHumanAt: this.store.ownerLastAt(threadId),
-      presentation: this.index.byId.get(threadId)?.onHome ? 'lead' : 'plain',
+      presentation: this.store.isLead(threadId) ? 'lead' : 'plain',
+      homePinned: this.store.isOnHome(threadId),
     };
   }
 
@@ -123,41 +123,86 @@ export class Presenter {
     return group;
   }
 
-  needsYouItems(): NeedsYouItem[] {
-    return this.store.needsYou.map((n) => ({
-      id: n.id,
-      kind: n.kind,
-      conversationId: n.conversationId,
-      conversationTitle: n.conversationTitle ?? (this.store.threads.get(n.conversationId)?.title?.trim() || UNTITLED),
-      cat: this.cat(n.catId),
-      summary: n.summary,
-      messageId: n.messageId,
-      at: n.at,
-      choices: n.choices ? n.choices.map((c) => ({ ...c })) : null,
+  #title(threadId: string): string {
+    return this.store.threads.get(threadId)?.title?.trim() || UNTITLED;
+  }
+
+  /** Home rows and the sky use the host's short name; the title stands in until the status cat wrote one. */
+  #starName(star: HomeStar): string {
+    return star.name ?? this.#title(star.threadId);
+  }
+
+  /**
+   * One of the host's stars: the usual conversation plus where it stands on home. Pinning is the live
+   * label, so a pin shows (and unfolds) before the host ranks again; `lastActiveAt` also takes the
+   * gateway's own knowledge, since the home data is not re-read for every message.
+   */
+  #star(star: HomeStar): Star {
+    const base = this.conversation(star.threadId);
+    const seen = Math.max(this.store.threads.get(star.threadId)?.lastActiveAt ?? 0, this.store.lastOf(star.threadId)?.at ?? 0);
+    return {
+      ...base,
+      cat: star.leadCatId ? this.cat(star.leadCatId) : base.cat,
+      lastHumanAt: star.ownerLastAt,
+      name: this.#starName(star),
+      rank: star.rank,
+      folded: isFolded(star.rank, base.homePinned),
+      note: star.status ? { text: star.status.text, asOf: star.status.asOf } : null,
+      waiting: star.waiting ? { count: star.waiting.count, oldestAt: star.waiting.oldestAt } : null,
+      lastActiveAt: Math.max(star.lastActiveAt, seen),
+      why: star.why.map((w) => ({ ...w })),
+      kids: star.kids.map((k) => ({
+        id: k.threadId,
+        title: k.title.trim() || UNTITLED,
+        lastActiveAt: k.lastActiveAt,
+        running: k.running || this.#running.has(k.threadId),
+        waiting: k.waiting,
+      })),
+    };
+  }
+
+  /** The waiting items in the host's order, each named the way home names its conversation. */
+  waiting(): WaitingItem[] {
+    const data = this.store.homeData;
+    const names = new Map((data?.stars ?? []).map((s) => [s.threadId, this.#starName(s)] as const));
+    return (data?.waiting ?? []).map((w) => ({
+      id: w.id,
+      kind: w.kind,
+      conversationId: w.threadId,
+      conversationName: names.get(w.threadId) ?? this.#title(w.threadId),
+      cat: this.cat(w.catId),
+      line: w.line,
+      text: w.text,
+      messageId: w.messageId,
+      at: w.at,
     }));
   }
 
   home(): Home {
     const view = this.view;
+    const data = this.store.homeData;
     const working: WorkingItem[] = view.working.map((w) => ({
       id: w.threadId,
-      title: this.store.threads.get(w.threadId)?.title?.trim() || UNTITLED,
+      title: this.#title(w.threadId),
       parentId: w.parentId,
       cat: this.cat(w.leadCatId),
       startedAt: w.startedAt,
     }));
-    const composeTarget: Home['composeTarget'] = view.composeTarget
-      ? { conversationId: view.composeTarget, label: `跟「${leadShortName(this.store.threads.get(view.composeTarget)?.title)}」说` }
-      : null;
+    const stars = listedStars(data, this.store.threads);
+    // The star the owner spoke in last; among equals the host's order decides.
+    const target = stars.reduce<HomeStar | null>((best, s) => (s.ownerLastAt !== null && s.ownerLastAt > (best?.ownerLastAt ?? -Infinity) ? s : best), null);
     return {
       v: 1,
       serverTime: this.input.now,
-      needsYou: this.needsYouItems(),
+      run: this.store.run,
+      version: this.store.nextHomeVersion(),
+      stars: stars.map((s) => this.#star(s)),
+      starsAsOf: data?.generatedAt ?? null,
+      waiting: this.waiting(),
+      allCount: data?.allCount ?? 0,
+      composeTarget: target ? { conversationId: target.threadId, name: this.#starName(target) } : null,
       talking: view.talking.map((slot) => this.#slot(slot)),
       working,
-      composeTarget,
-      lines: view.lines.map((l) => this.conversation(l.threadId)),
-      olderLines: view.olderLines.map((l) => this.conversation(l.threadId)),
     };
   }
 

@@ -16,7 +16,7 @@ import { call } from './https-client.ts';
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 const now = Date.now();
-const HOME = 'lbl_demo_home';
+const LEAD_LABEL = 'lbl_demo_lead'; // the owner's 「指挥」 label: LEAD is a lead conversation
 const LEAD = 'thread_demo_lead';
 const OTHER = 'thread_demo_other';
 const OLD = 'thread_demo_old'; // quiet for weeks: not read at start, so its messages are not known to the gateway
@@ -57,9 +57,9 @@ function tools(n: number, start: number, open = 0) {
 function state(): FakeState {
   return {
     cats: [{ id: 'opus55', nickname: '宪宪', variantLabel: 'Opus 5.5' }],
-    labels: [{ id: HOME, name: '首页', color: '#E8A33D', sortOrder: 0, createdBy: 'default-user', createdAt: now - 90 * DAY }],
+    labels: [{ id: LEAD_LABEL, name: '「指挥」', color: '#3D7BE8', sortOrder: 0, createdBy: 'default-user', createdAt: now - 90 * DAY }],
     threads: [
-      { id: LEAD, title: '示例：家里的大事', lastActiveAt: now - MIN, participants: ['opus55'], labels: [HOME] },
+      { id: LEAD, title: '示例：家里的大事', lastActiveAt: now - MIN, participants: ['opus55'], labels: [LEAD_LABEL] },
       { id: OTHER, title: '示例：普通的线', lastActiveAt: now - 2 * MIN, participants: ['opus55'], bubbleCli: 'collapsed' },
       { id: OLD, title: '示例：很久没说话的线', lastActiveAt: now - 40 * DAY, participants: ['opus55'] },
     ],
@@ -88,7 +88,6 @@ function state(): FakeState {
     ]),
     executions: [],
     groups: [],
-    decisions: [],
     cancel: () => ({ status: 200, body: {} }),
   };
 }
@@ -133,6 +132,7 @@ test('lead presentation: process detail, process view and the host draft', async
     assert.equal((byId.get('msg_demo_lead_plain') as any).process, null);
     assert.deepEqual([(byId.get('msg_demo_lead_1') as any).bubbles, (byId.get('msg_demo_lead_1') as any).process], [[], null]);
     assert.deepEqual([body.processView, body.draft], ['brief', { text: '示例：草稿', revision: 3 }]);
+    assert.deepEqual([body.conversation.presentation, (await g.open(OTHER)).conversation.presentation], ['lead', 'plain']);
     assert.ok(!JSON.stringify(body).includes('参数不该到手机'), 'call arguments never reach the phone');
   });
 

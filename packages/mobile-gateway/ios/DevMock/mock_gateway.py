@@ -21,10 +21,13 @@ Dev-only behaviour, to reach every state of the app from the simulator:
 - A message containing 慢 makes the streamed reply slow (about 20 seconds).
 - Stop answers 200 for the current run; a message containing 新一轮 starts a new
   run behind the app's back, so the next stop gets 409 execution_replaced.
-- A message containing 清空指挥 takes every conversation off home (the empty state).
-- PUT /v1/conversations/:id/home {"onHome": bool} flips the conversation's
-  presentation, moves it into or out of home.lines/olderLines (it stays in the
-  full list) and pushes a home event, like the gateway's home label.
+- A message containing 清空首页 empties the stars and the waiting card (the empty
+  state); one containing 旧主机 also drops `starsAsOf` (a host without home data).
+- PUT /v1/conversations/:id/home {"onHome": bool} pins or unpins the conversation
+  (homePinned everywhere it shows; a star past the first twelve folds again when
+  unpinned) and pushes a home event, like the gateway's 「首页」 label.
+- POST /v1/waiting/snooze {"ids"} (1 to 200, like the gateway) takes those waiting
+  items off home (Not now) and pushes a home event.
 - Lead presentation: every message carries `bubbles` and `process` (made up from
   its earlier parts); GET .../messages/:mid/process answers after a short pause
   with up to 5 made-up steps and counts the rest in `more`; PUT .../process-view
@@ -42,6 +45,18 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
   would (bumps the revision), so the phone's next save gets 409 draft_changed.
 - POST /dev/process-fail {"messageId"}: the next process detail fetch of that
   message answers 503 once (the card's error line and 重试).
+- POST /dev/reset-home: home as the fixture has it again (after 清空首页, Not now, pins).
+- POST /dev/many-waiting {"count", "conversationId"}: that many made-up waiting items.
+- POST /dev/snooze-delay {"ms"}: the next Not now answers after ms, pushing a home that still
+  lists its items halfway through (a home sent while the request is on its way).
+- POST /dev/snooze-fail: the next Not now answers 503 upstream_unavailable.
+- POST /dev/pin-delay {"ms"}: the next pin or unpin is written that late.
+- POST /dev/offline {"seconds"}: drops every connection for that long, like 断网.
+- POST /dev/home-delay {"ms"}: the next GET /v1/home takes the home as it is when the request
+  comes and answers it ms later (an old read that answers late).
+- POST /dev/restart {"putOff": [waiting ids], "push": bool}: as if the gateway started again: the next
+  run, whose versions count from 1, with those waiting items put off on the desktop meanwhile; with
+  "push", its first home goes out as an event at once.
 """
 
 import argparse
@@ -64,11 +79,28 @@ from urllib.parse import parse_qs, unquote, urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.normpath(os.path.join(HERE, "..", "..", "protocol", "fixtures"))
 ACTIVE = ("thinking", "working", "replying")
+CONV_KEYS = ("id", "title", "pinned", "cat", "status", "running", "needsYou", "unread", "lastHumanAt", "presentation", "homePinned")
+HOME_ROWS = 12
 
 
 def load_fixture(name):
     with open(os.path.join(FIXTURES, name), encoding="utf-8") as f:
         return json.load(f) if name.endswith(".json") else f.read()
+
+
+TIME_KEYS = {"at", "lastActiveAt", "lastHumanAt", "oldestAt", "asOf", "startedAt", "starsAsOf", "serverTime"}
+
+
+def shift_times(node, delta):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in TIME_KEYS and isinstance(value, int):
+                node[key] = value + delta
+            else:
+                shift_times(value, delta)
+    elif isinstance(node, list):
+        for value in node:
+            shift_times(value, delta)
 
 
 def now_ms():
@@ -177,6 +209,9 @@ class State:
     def __init__(self):
         self.lock = threading.Condition()
         self.home = load_fixture("home.json")
+        # The fixture's clock is fixed; move home's times to now so "5 小时" and "昨天" read as they would.
+        self.time_shift = now_ms() - self.home["serverTime"]
+        shift_times(self.home, self.time_shift)
         self.group_fixture = load_fixture("group.json")
         self.pair = load_fixture("pair.response.json")
         self.device_key = self.pair["deviceKey"]
@@ -193,6 +228,14 @@ class State:
         self.process_views = {}       # id -> "brief" | "detail"
         self.drafts = {}              # id -> {"text", "revision"}
         self.process_fail_once = set()  # message ids whose next process fetch fails
+        self.snooze_delay_ms = 0          # dev: the next Not now answers after this long
+        self.home_delay_ms = 0
+        # The gateway counts its starts in its data folder; the mock keeps none, so it starts from the
+        # clock in seconds (each mock start orders after the last), then counts up on /dev/restart.
+        self.run = int(time.time())
+        self.home_version = 0
+        self.snooze_fail_once = False     # dev: the next Not now answers 503
+        self.pin_delay_ms = 0             # dev: the next pin or unpin is written this late            # dev: the next home read answers this late, with the home of when it came
         self.requests = []            # what the app asked, for GET /dev/requests
         self.children = {}            # id -> [Conversation]
         self.groups = {}              # id -> (info, [conversation ids])
@@ -210,10 +253,17 @@ class State:
         detail = load_fixture("conversation.json")
         main_convo = self._add_conversation(detail["conversation"])
         self.messages[main_convo["id"]] = self._main_history(main_convo["id"]) + detail["messages"]
-        for line in self.home["lines"] + self.home.get("olderLines", []):
-            convo = self._add_conversation(line)
+        for star in self.home["stars"]:
+            convo = self._add_conversation({k: star[k] for k in CONV_KEYS if k in star})
             if convo["id"] not in self.messages:
-                self.messages[convo["id"]] = self._lead_history(convo)
+                self.messages[convo["id"]] = self._lead_history(convo) if convo["presentation"] == "lead" else self._small_history(convo)
+            for kid in star.get("kids", []):
+                self._add_conversation({
+                    "id": kid["id"], "title": kid["title"], "pinned": False, "cat": star["cat"],
+                    "status": {"kind": "working" if kid["running"] else "idle", "text": "在干活" if kid["running"] else "安静",
+                               "at": kid["lastActiveAt"]},
+                    "running": 0, "needsYou": 0, "unread": 0, "lastHumanAt": None, "parentId": star["id"],
+                })
 
         for slot in self.home["talking"]:
             self._add_conversation(slot["latest"] if slot.get("kind") == "group" else slot)
@@ -226,9 +276,9 @@ class State:
                            "executionId": f"exec_{item['id'][-6:]}", "invocationId": f"inv_{item['id'][-6:]}"},
                 "running": 0, "needsYou": 0, "unread": 0, "lastHumanAt": None,
             })
-        for item in self.home["needsYou"]:
+        for item in self.home["waiting"]:
             self._add_conversation({
-                "id": item["conversationId"], "title": item["conversationTitle"], "pinned": False, "cat": item["cat"],
+                "id": item["conversationId"], "title": item["conversationName"], "pinned": False, "cat": item["cat"],
                 "status": {"kind": "idle", "text": "等你", "at": item["at"]},
                 "running": 0, "needsYou": 1, "unread": 0, "lastHumanAt": None,
             })
@@ -255,10 +305,9 @@ class State:
         for cid, convo in self.conversations.items():
             if cid not in self.messages:
                 self.messages[cid] = self._small_history(convo)
-        for item in self.home["needsYou"]:
-            self._plant(item["conversationId"], item["messageId"], item["cat"],
-                        "@你 " + item["summary"] + ("\n\n" + " / ".join(c["label"] for c in item["choices"]) if item.get("choices") else ""),
-                        item["at"])
+        for item in self.home["waiting"]:
+            # On the fixture's own clock, so the conversations' histories stay as the fixtures have them.
+            self._plant(item["conversationId"], item["messageId"], item["cat"], "@你 " + item["text"], item["at"] - self.time_shift)
         # The card in 「总」 links to this message.
         self._plant(main, "msg_demo_0150", XIANXIAN,
                     "手机 App 第一版：**网关插件做好了**，App 在写。\n\n- 配对和证书固定：好了\n- 断线重连：在测", 1795958800000)
@@ -366,11 +415,16 @@ class State:
             target = slot["latest"] if slot.get("kind") == "group" else slot
             if target["id"] == cid:
                 target["status"] = status
+        for star in self.home["stars"]:
+            if star["id"] == cid:
+                star["status"] = status
         self.emit("status", {"conversationId": cid, "status": status})
 
     def home_body(self):
         with self.lock:
             body = copy.deepcopy(self.home)
+            body["run"] = self.run
+            body["version"] = self.next_version()
         body["serverTime"] = now_ms()
         return body
 
@@ -383,30 +437,89 @@ class State:
             if target["id"] == cid:
                 target["presentation"] = presentation
 
-    def put_on_home(self, cid, on_home):
-        """Like adding or removing the home label: the conversation joins or leaves home.lines
-        (active: the owner spoke in the last 7 days, or something under it runs) or olderLines."""
+    def next_version(self):
+        """Like the gateway: every home built and every write count one up within the run (no clock)."""
         with self.lock:
-            self.set_presentation(cid, "lead" if on_home else "plain")
-            lines = [c for c in self.home["lines"] if c["id"] != cid]
-            older = [c for c in self.home.get("olderLines", []) if c["id"] != cid]
-            if on_home:
-                line = {k: v for k, v in copy.deepcopy(self.conversations[cid]).items() if k != "parentId"}
-                # Measured on the fixture's clock (STATE.home keeps the fixture serverTime), so the
-                # fixture's conversations go back where they were; anything said today counts as active.
-                week_before = self.home["serverTime"] - 7 * 24 * 3600 * 1000
-                active = (line.get("lastHumanAt") or 0) >= week_before or line.get("running", 0) > 0
-                into = lines if active else older
-                into.append(line)
-                into.sort(key=lambda c: (-(c.get("lastHumanAt") or 0), not c.get("pinned")))
-            self.home["lines"], self.home["olderLines"] = lines, older
-            target = (self.home.get("composeTarget") or {}).get("conversationId")
-            remaining = lines + older
-            if target not in {c["id"] for c in remaining}:
-                last = max(remaining, key=lambda c: c.get("lastHumanAt") or 0, default=None)
-                name = re.sub(r"[「」]", "", last["title"])[:6] if last else ""
-                self.home["composeTarget"] = {"conversationId": last["id"], "label": f"跟「{name}」说"} if last else None
+            self.home_version += 1
+            return self.home_version
+
+    def restart(self, put_off, push=False):
+        """Dev: the gateway started again (the next run, versions from 1); meanwhile the desktop put off
+        `put_off`. No home is pushed: the app reads one when it connects."""
+        with self.lock:
+            self.run += 1
+            self.home_version = 0
+            self.home["waiting"] = [w for w in self.home["waiting"] if w["id"] not in put_off]
+            for star in self.home["stars"]:
+                left = [w for w in self.home["waiting"] if w["conversationId"] == star["id"]]
+                star["needsYou"] = len(left)
+                star["waiting"] = {"count": len(left), "oldestAt": min(w["at"] for w in left)} if left else None
+                if not left:
+                    star["why"] = [w for w in star["why"] if w["kind"] != "waiting"]
+        if push:
+            self.emit("home", self.home_body())
+
+    def put_on_home(self, cid, on_home):
+        """Like adding or removing the 「首页」 label: homePinned everywhere the conversation shows;
+        a star past the first twelve folds again when unpinned."""
+        with self.lock:
+            if cid in self.conversations:
+                self.conversations[cid]["homePinned"] = on_home
+            for slot in self.home["talking"]:
+                target = slot["latest"] if slot.get("kind") == "group" else slot
+                if target["id"] == cid:
+                    target["homePinned"] = on_home
+            for star in self.home["stars"]:
+                if star["id"] == cid:
+                    star["homePinned"] = on_home
+                    star["folded"] = star["rank"] > HOME_ROWS and not on_home
+                    kinds = [w for w in star["why"] if w["kind"] != "pinned"]
+                    star["why"] = kinds + ([{"kind": "pinned"}] if on_home else [])
+        version = self.next_version()  # after the write, before any home that shows it
         self.emit("home", self.home_body())
+        return version
+
+    def add_waiting(self, count, cid):
+        """Dev: many made-up waiting items in one conversation, for putting off a long list."""
+        with self.lock:
+            star = next((x for x in self.home["stars"] if x["id"] == cid), None)
+            base = now_ms() - 3600_000
+            for i in range(count):
+                self.home["waiting"].append({
+                    "id": f"wait_demo_bulk_{i:04d}", "kind": "mention", "conversationId": cid,
+                    "conversationName": star["name"] if star else cid, "cat": star["cat"] if star else None,
+                    "line": f"示例：第 {i + 1} 件", "text": f"示例：第 {i + 1} 件等你看。", "messageId": None, "at": base - i * 1000,
+                })
+            if star:
+                own = [w for w in self.home["waiting"] if w["conversationId"] == cid]
+                star["needsYou"] = len(own)
+                star["waiting"] = {"count": len(own), "oldestAt": min(w["at"] for w in own)}
+        self.emit("home", self.home_body())
+
+    def reset_home(self):
+        """Home as the fixture has it again (times moved to now), for a test that needs the stars."""
+        with self.lock:
+            self.home = load_fixture("home.json")
+            shift_times(self.home, self.time_shift)
+        self.emit("home", self.home_body())
+
+    def snooze(self, ids):
+        """Not now: the waiting items leave home (the host would bring them back in three days)."""
+        with self.lock:
+            gone = [w for w in self.home["waiting"] if w["id"] in ids]
+            self.home["waiting"] = [w for w in self.home["waiting"] if w["id"] not in ids]
+            for star in self.home["stars"]:
+                left = [w for w in self.home["waiting"] if w["conversationId"] == star["id"]]
+                if any(w["conversationId"] == star["id"] for w in gone):
+                    star["needsYou"] = len(left)
+                    star["waiting"] = {"count": len(left), "oldestAt": min(w["at"] for w in left)} if left else None
+                    if not left:
+                        star["why"] = [w for w in star["why"] if w["kind"] != "waiting"]
+                for kid in star.get("kids", []):
+                    kid["waiting"] = any(w["conversationId"] == kid["id"] for w in self.home["waiting"])
+        version = self.next_version()
+        self.emit("home", self.home_body())
+        return now_ms() + 3 * 24 * 3600 * 1000, version
 
     def add_message(self, msg, replaces=None):
         if msg["author"].get("kind") == "cat":
@@ -576,7 +689,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         if parts == ["v1", "home"]:
-            return self.send_json(200, STATE.home_body())
+            body = STATE.home_body()
+            delay, STATE.home_delay_ms = STATE.home_delay_ms, 0
+            if delay:
+                time.sleep(delay / 1000)
+            return self.send_json(200, body)
         if parts == ["v1", "events"]:
             return self.stream(self.headers.get("Last-Event-ID"))
         if parts == ["v1", "conversations"]:
@@ -610,6 +727,32 @@ class Handler(BaseHTTPRequestHandler):
         body = self.body()
         if parts == ["dev", "draft"]:
             return self.desktop_draft(body)
+        if parts == ["dev", "many-waiting"]:
+            STATE.add_waiting(int(body.get("count", 0)), body.get("conversationId", "thread_demo_main"))
+            return self.send_json(200, {})
+        if parts == ["dev", "pin-delay"]:
+            STATE.pin_delay_ms = int(body.get("ms", 0))
+            return self.send_json(200, {})
+        if parts == ["dev", "snooze-fail"]:
+            STATE.snooze_fail_once = True
+            return self.send_json(200, {})
+        if parts == ["dev", "offline"]:
+            STATE.offline_until = time.time() + float(body.get("seconds", 25))
+            with STATE.lock:
+                STATE.lock.notify_all()
+            return self.send_json(200, {})
+        if parts == ["dev", "home-delay"]:
+            STATE.home_delay_ms = int(body.get("ms", 0))
+            return self.send_json(200, {})
+        if parts == ["dev", "snooze-delay"]:
+            STATE.snooze_delay_ms = int(body.get("ms", 0))
+            return self.send_json(200, {})
+        if parts == ["dev", "reset-home"]:
+            STATE.reset_home()
+            return self.send_json(200, {})
+        if parts == ["dev", "restart"]:
+            STATE.restart(set(body.get("putOff", [])), bool(body.get("push")))
+            return self.send_json(200, {})
         if parts == ["dev", "process-fail"]:
             STATE.process_fail_once.add(body.get("messageId"))
             return self.send_json(200, {})
@@ -623,6 +766,22 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["v1", "focus"]:
             STATE.focus = body.get("conversationId")
             return self.send_json(200, {})
+        if parts == ["v1", "waiting", "snooze"]:
+            ids = body.get("ids")
+            if not isinstance(ids, list) or not 1 <= len(set(ids)) <= 200 or not all(isinstance(i, str) and 0 < len(i) <= 600 for i in ids):
+                return self.error(400, "bad_request", "ids must be 1 to 200 waiting ids of at most 600 characters")
+            delay = STATE.snooze_delay_ms
+            if delay:
+                # Dev: a slow Not now, with a home pushed meanwhile that still lists the items.
+                STATE.snooze_delay_ms = 0
+                time.sleep(delay / 2000)
+                STATE.emit("home", STATE.home_body())
+                time.sleep(delay / 2000)
+            if STATE.snooze_fail_once:
+                STATE.snooze_fail_once = False
+                return self.error(503, "upstream_unavailable", "Cat Café is not reachable on this Mac right now")
+            until, version = STATE.snooze(set(ids))
+            return self.send_json(200, {"snoozedUntil": until, "run": STATE.run, "version": version})
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "messages":
             return self.send_message(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "stop":
@@ -788,14 +947,14 @@ class Handler(BaseHTTPRequestHandler):
                 with STATE.lock:
                     STATE.lock.notify_all()
                 return
-            if "清空指挥" in text:
-                # Dev only: every conversation off home, for the empty state.
+            if "清空首页" in text or "旧主机" in text:
+                # Dev only: an empty home, or (旧主机) a host that has no home data yet.
                 with STATE.lock:
-                    for line in STATE.home["lines"] + STATE.home["olderLines"]:
-                        STATE.set_presentation(line["id"], "plain")
-                    STATE.home["lines"] = []
-                    STATE.home["olderLines"] = []
+                    STATE.home["stars"] = []
+                    STATE.home["waiting"] = []
                     STATE.home["composeTarget"] = None
+                    if "旧主机" in text:
+                        STATE.home["starsAsOf"] = None
                 STATE.emit("home", STATE.home_body())
                 return
             if "新一轮" in text:
@@ -815,8 +974,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(400, "bad_request", "onHome 要是 true 或 false")
         if cid not in STATE.conversations:
             return self.error(404, "conversation_not_found", "没有这条对话")
-        self.send_json(200, {"conversationId": cid, "onHome": on_home})
-        STATE.put_on_home(cid, on_home)
+        delay, STATE.pin_delay_ms = STATE.pin_delay_ms, 0
+        if delay:
+            time.sleep(delay / 1000)  # dev: a slow pin, so a second one could overtake it
+        version = STATE.put_on_home(cid, on_home)
+        self.send_json(200, {"conversationId": cid, "onHome": on_home, "run": STATE.run, "version": version})
 
     def stop(self, cid, body):
         if not body.get("executionId") or not body.get("invocationId"):

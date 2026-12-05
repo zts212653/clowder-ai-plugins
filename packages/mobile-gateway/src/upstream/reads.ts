@@ -1,8 +1,9 @@
 /** The upstream REST reads the gateway uses (shapes checked against cat-cafe revision 04099914; toolEvents and bubbleCli at 7b7d2eb5ce). */
 
-import type { OwnerLabel } from '../model/home-label.js';
+import { HOME_DATA_LIMIT } from '../constants.js';
+import { parseHomeData, type HomeData } from '../model/home-data.js';
+import type { OwnerLabel } from '../model/labels.js';
 import type { UpstreamMessage } from '../model/messages.js';
-import type { UpstreamDecisionItem } from '../model/needs-you.js';
 import type { UpstreamCat, UpstreamExecution, UpstreamGroup, UpstreamThread } from '../state/store.js';
 import { query, UpstreamError, type UpstreamClient } from './http.js';
 
@@ -12,9 +13,6 @@ export interface MessagePage {
   /** `timestamp:id` of the oldest message on the page, for the next `before`. */
   readonly historyPageCursor: string | null;
 }
-
-const DECISION_PAGE = 20; // the API's maximum page size
-const DECISION_MAX_PAGES = 3;
 
 export async function readCats(upstream: UpstreamClient): Promise<UpstreamCat[]> {
   return (await upstream.json<{ cats?: UpstreamCat[] }>('GET', '/api/cats')).cats ?? [];
@@ -49,18 +47,24 @@ export async function readExecutions(upstream: UpstreamClient): Promise<Upstream
   return (await upstream.json<{ executions?: UpstreamExecution[] }>('GET', '/api/executions/active?scope=all')).executions ?? [];
 }
 
-/** Owner-local decisions and @-mentions (needs the session; the identity header alone gets 401). */
-export async function readDecisions(upstream: UpstreamClient): Promise<UpstreamDecisionItem[]> {
-  const items: UpstreamDecisionItem[] = [];
-  for (let page = 0; page < DECISION_MAX_PAGES; page++) {
-    const res = await upstream.json<{ items?: UpstreamDecisionItem[]; page?: { hasMore?: boolean } }>(
-      'GET',
-      `/api/concierge/work/decisions${query({ view: 'unified', includeUserMentions: 'true', limit: DECISION_PAGE, offset: page * DECISION_PAGE })}`,
-    );
-    items.push(...(res.items ?? []));
-    if (!res.page?.hasMore) break;
-  }
-  return items;
+/**
+ * The host's shared home data (owner-local, cat-cafe F124 contract v1): ranked stars and what waits for
+ * the owner. Null when the host answered with a body that is not contract v1.
+ */
+export async function readConstellation(upstream: UpstreamClient): Promise<HomeData | null> {
+  return parseHomeData(await upstream.json<unknown>('GET', `/api/home/constellation${query({ limit: HOME_DATA_LIMIT })}`));
+}
+
+/**
+ * Not now for these waiting items (three days, kept by the host); returns when they come back. The host
+ * guards this write as a direct-local Hub write: besides the owner session and CSRF it wants a loopback
+ * `Origin`, so the call names the local web origin (`hubOrigin`, the Hub the owner uses on this Mac).
+ */
+export async function snoozeWaiting(upstream: UpstreamClient, ids: readonly string[], hubOrigin: string): Promise<number> {
+  const res = await upstream.json<{ snoozedUntil?: unknown } | null>('POST', '/api/home/waiting/snooze', { ids }, { origin: hubOrigin });
+  const until = res?.snoozedUntil;
+  if (typeof until !== 'number' || !Number.isFinite(until)) throw new UpstreamError(502, res, 'Cat Café snoozed without saying until when');
+  return until;
 }
 
 export async function readMessages(upstream: UpstreamClient, threadId: string, limit: number, before?: string): Promise<MessagePage> {

@@ -13,12 +13,9 @@ import {
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = 1_795_960_000_000;
 
-function thread(id: string, parentId: string | null = null, catHints: string[] = [], onHome = false): QuietThread {
-  return { id, onHome, parentId, lastActiveAt: NOW - DAY, catHints };
+function thread(id: string, parentId: string | null = null, catHints: string[] = []): QuietThread {
+  return { id, parentId, lastActiveAt: NOW - DAY, catHints };
 }
-
-/** A lead conversation: it carries the home label (the store decides; here the flag is given). */
-const lead = (id: string, parentId: string | null = null) => thread(id, parentId, [], true);
 
 function input(overrides: Partial<QuietViewInput> & { spoke?: Record<string, number | null>; counts?: Record<string, Record<string, number>> }): QuietViewInput {
   const ownerActivity = new Map(
@@ -113,13 +110,6 @@ test('working lists running threads opened from talking ones, all the way down, 
   assert.equal(main?.kind === 'conversation' && main.runningUnder.length, 2); // threads, not cats
 });
 
-test('compose target is the lead conversation the owner spoke in last, even a folded one; null without leads', () => {
-  const threads = [thread('plain-newest'), lead('lead-a'), lead('lead-old')];
-  assert.equal(buildQuietView(input({ threads, spoke: { 'plain-newest': NOW, 'lead-a': NOW - DAY, 'lead-old': NOW - 2 * DAY } })).composeTarget, 'lead-a');
-  assert.equal(buildQuietView(input({ threads, spoke: { 'plain-newest': NOW, 'lead-old': NOW - 30 * DAY } })).composeTarget, 'lead-old');
-  assert.equal(buildQuietView(input({ threads: [thread('a'), lead('never-spoken')], spoke: { a: NOW } })).composeTarget, null);
-});
-
 test('a group takes one slot for all its members; its time is the latest member message', () => {
   const threads = [thread('g1'), thread('g2'), thread('g3'), thread('solo')];
   const view = buildQuietView(
@@ -170,32 +160,8 @@ test('groups with fewer than two known members are ignored', () => {
   assert.deepEqual(ids(view), ['only']);
 });
 
-test('every lead conversation is on home: active ones in lines, the rest in olderLines', () => {
-  const threads = [
-    lead('warm'),
-    lead('cold'),
-    lead('cold-busy'),
-    thread('cold-busy-child', 'cold-busy'),
-    lead('never'),
-    thread('plain'),
-  ];
-  const view = buildQuietView(
-    input({ threads, spoke: { warm: NOW - 6 * DAY, cold: NOW - 8 * DAY, 'cold-busy': NOW - 9 * DAY, plain: NOW }, running: [run('cold-busy-child')] }),
-  );
-  assert.deepEqual(view.lines.map((l) => l.threadId), ['warm', 'cold-busy']);
-  assert.deepEqual(view.olderLines.map((l) => l.threadId), ['cold', 'never']);
-  assert.deepEqual(view.lines[1]?.runningUnder, ['cold-busy-child']);
-});
-
-test('lines order: owner last message first, pinned first among equals, then most recently active', () => {
-  const threads = [lead('a'), lead('b'), lead('c'), { ...lead('d'), lastActiveAt: NOW }];
-  const view = buildQuietView(input({ threads, spoke: { a: NOW - 2000, b: NOW - 1000, c: NOW - 2000, d: NOW - 2000 }, pinned: new Set(['c']) }));
-  assert.deepEqual(view.lines.map((l) => l.threadId), ['b', 'c', 'd', 'a']);
-  const older = buildQuietView(input({ threads: [lead('x'), lead('y')], spoke: {}, pinned: new Set(['y']) }));
-  assert.deepEqual(older.olderLines.map((l) => [l.threadId, l.pinned]), [['y', true], ['x', false]]);
-});
-
-test('lead conversations still take part in the corner list like any other', () => {
-  const view = buildQuietView(input({ threads: [lead('main')], spoke: { main: NOW } }));
+test('the corner list has no home rows of its own: those are the host\'s stars', () => {
+  const view = buildQuietView(input({ threads: [thread('main')], spoke: { main: NOW } }));
+  assert.deepEqual(Object.keys(view).sort(), ['retired', 'talking', 'working']);
   assert.deepEqual(ids(view), ['main']);
 });

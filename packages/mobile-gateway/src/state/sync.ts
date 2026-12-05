@@ -3,13 +3,12 @@ import {
   DAY_MS,
   EXECUTIONS_POLL_MS,
   GROUPS_POLL_MS,
+  HOME_DATA_POLL_MS,
   HOME_DEBOUNCE_MS,
   HOME_MIN_INTERVAL_MS,
-  NEEDS_YOU_POLL_MS,
   STATUS_THROTTLE_MS,
   THREADS_POLL_MS,
 } from '../constants.js';
-import { mapNeedsYou } from '../model/needs-you.js';
 import { Presenter, statusFor } from '../model/present.js';
 import { agentEffect, type AgentEvent } from '../model/agent-events.js';
 import type { ConversationStatus, Message } from '../model/protocol.js';
@@ -17,10 +16,12 @@ import { ACTIVITY_WINDOW_DAYS, descendantsOf, leadingCat } from '../model/quiet-
 import { applyActivity, KeyedThrottle, sameStatus, type ActivityEvent } from '../model/status.js';
 import type { SseHub } from '../sse/hub.js';
 import type { UpstreamClient } from '../upstream/http.js';
-import { readCats, readDecisions, readExecutions, readGroups, readMessages, readSince, readThread, readThreads } from '../upstream/reads.js';
+import { readCats, readExecutions, readGroups, readMessages, readSince, readThreads } from '../upstream/reads.js';
 import type { UpstreamEventName } from '../upstream/socket.js';
-import type { HomeLabelKeeper } from './home-label-keeper.js';
-import { Coalescer, guard, KeyedDebounce, mapLimit, type Logger } from './schedule.js';
+import { HomeDataSync } from './home-data-sync.js';
+import type { LabelKeeper } from './label-keeper.js';
+import { Coalescer, guard, KeyedDebounce, mapLimit, SingleFlight, type Logger } from './schedule.js';
+import { readThreadInto } from './thread-reads.js';
 import { toCatInfo, type GatewayStore, type UpstreamThread } from './store.js';
 
 // The gateway shares the API process: read history gently (cat replies carry tool events and can be large).
@@ -36,8 +37,8 @@ export interface SyncOptions {
   readonly upstream: UpstreamClient;
   readonly store: GatewayStore;
   readonly hub: SseHub;
-  /** Which label is home; refreshed with the threads list. */
-  readonly homeLabel: HomeLabelKeeper;
+  /** Which labels are 「首页」 and 「指挥」; refreshed with the threads list. */
+  readonly labels: LabelKeeper;
   /** Conversations some paired device has open right now. */
   readonly focused: () => ReadonlySet<string>;
   readonly setRooms: (rooms: ReadonlySet<string>) => void;
@@ -55,7 +56,8 @@ export class Sync {
   readonly #messages: KeyedDebounce;
   readonly #threadMeta: KeyedDebounce;
   readonly #executions: KeyedDebounce;
-  readonly #needsYou: KeyedDebounce;
+  /** The host's stars and waiting items. */
+  readonly homeData: HomeDataSync;
   readonly #home: Coalescer;
   readonly #status: KeyedThrottle<ConversationStatus>;
   readonly #lastStatus = new Map<string, ConversationStatus>();
@@ -65,6 +67,12 @@ export class Sync {
   #watched = new Set<string>();
   /** Threads shown in home slots (talking conversations and members of talking groups). */
   #slotThreads = new Set<string>();
+  // The whole-list reads are single-flight: they never overlap, so each applies in the order the host
+  // served it (the poll, the reconnect, the stop route and the debounces all ask through these).
+  readonly #cats = new SingleFlight(() => this.#readCats());
+  readonly #threads = new SingleFlight(() => this.#readThreads());
+  readonly #groups = new SingleFlight(() => this.#readGroups());
+  readonly #executionsRead = new SingleFlight(() => this.#readExecutions());
 
   constructor(options: SyncOptions) {
     this.#o = options;
@@ -72,8 +80,10 @@ export class Sync {
     const log = options.log;
     this.#messages = new KeyedDebounce(250, (id) => this.#refreshMessages(id), log);
     this.#threadMeta = new KeyedDebounce(500, (id) => this.#refreshThread(id), log);
-    this.#executions = new KeyedDebounce(800, () => this.#refreshExecutions(), log);
-    this.#needsYou = new KeyedDebounce(800, () => this.#refreshNeedsYou(), log);
+    this.#executions = new KeyedDebounce(800, () => this.#executionsRead.run(), log);
+    this.homeData = new HomeDataSync({ upstream: options.upstream, store: options.store, log, changed: () => this.changed() });
+    // Threads, label ids and pin states: the store tells us whenever they change (whoever changed them).
+    options.store.listen(() => this.changed());
     this.#home = new Coalescer(HOME_DEBOUNCE_MS, HOME_MIN_INTERVAL_MS, () => this.#publishHome(), log);
     this.#status = new KeyedThrottle((conversationId, status) => {
       this.#o.hub.publish('status', { conversationId, status });
@@ -116,11 +126,11 @@ export class Sync {
     this.#ready = true;
     for (const waiter of this.#readyWaiters.splice(0)) waiter();
     this.#every(EXECUTIONS_POLL_MS, () => this.#executions.trigger('all'));
-    this.#every(NEEDS_YOU_POLL_MS, () => this.#needsYou.trigger('all'));
+    this.#every(HOME_DATA_POLL_MS, () => this.homeData.soon());
     // Group changes are not announced on the socket.
-    this.#every(GROUPS_POLL_MS, () => this.#refreshGroups().then(() => this.changed()));
-    this.#every(THREADS_POLL_MS, () => this.#refreshThreads().then(() => this.changed()));
-    this.#every(CATS_POLL_MS, () => this.#refreshCats());
+    this.#every(GROUPS_POLL_MS, () => this.#groups.run().then(() => this.changed()));
+    this.#every(THREADS_POLL_MS, () => this.#threads.run());
+    this.#every(CATS_POLL_MS, () => this.#cats.run());
     this.changed();
   }
 
@@ -130,7 +140,8 @@ export class Sync {
     this.#messages.stop();
     this.#threadMeta.stop();
     this.#executions.stop();
-    this.#needsYou.stop();
+    this.homeData.stop();
+    this.#o.labels.stop();
     this.#home.stop();
     this.#status.dispose();
   }
@@ -144,7 +155,7 @@ export class Sync {
   async backfill(): Promise<void> {
     const { upstream, store } = this.#o;
     await upstream.session();
-    await Promise.all([this.#refreshCats(), this.#refreshThreads(), this.#refreshExecutions(false), this.#refreshGroups(), this.#refreshNeedsYou(false)]);
+    await Promise.all([this.#cats.run(), this.#threads.run(), this.#executionsRead.run(), this.#groups.run(), this.homeData.refresh()]);
     const since = this.#now() - ACTIVITY_WINDOW_DAYS * DAY_MS;
     const recent = [...store.threads.values()].filter((t) => t.lastActiveAt >= since).map((t) => t.id);
     await mapLimit(recent, BACKFILL_CONCURRENCY, (threadId) =>
@@ -157,35 +168,28 @@ export class Sync {
     );
   }
 
-  async #refreshCats(): Promise<void> {
+  async #readCats(): Promise<void> {
     for (const cat of await readCats(this.#o.upstream)) if (typeof cat?.id === 'string') this.#o.store.cats.set(cat.id, toCatInfo(cat));
   }
 
-  async #refreshThreads(): Promise<void> {
-    const { store, upstream, homeLabel, log } = this.#o;
+  async #readThreads(): Promise<void> {
+    const { store, upstream, labels, log } = this.#o;
     const mark = store.threadsMark();
     const [threads] = await Promise.all([
       readThreads(upstream),
-      // At backfill and on every poll: a label renamed since is still found by its remembered id.
-      homeLabel.refresh().catch((error) => log('warn', 'mobile gateway: labels unavailable', { error: String(error) })),
+      // At backfill and on every poll: the labels named 「首页」 and 「指挥」 now (a rename moves the meaning).
+      labels.refresh().catch((error) => log('warn', 'mobile gateway: labels unavailable', { error: String(error) })),
     ]);
-    store.setThreads(threads, mark);
+    // Threads written while the list was in flight: the list may be older for them, so read each again.
+    const again = store.setThreads(threads, mark);
+    await Promise.all(again.map((id) => readThreadInto(store, upstream, id).catch((error) => log('warn', 'mobile gateway: thread read failed', { error: String(error) }))));
   }
 
   async #refreshThread(threadId: string): Promise<void> {
-    const mark = this.#o.store.threadsMark();
-    const thread = await readThread(this.#o.upstream, threadId);
-    if (thread) this.#o.store.upsertThread(thread, mark);
-    else this.#o.store.threads.delete(threadId);
-    this.changed();
+    await readThreadInto(this.#o.store, this.#o.upstream, threadId);
   }
 
-  /** Lead conversations (on home: they carry the home label): their final messages always reach the phone. */
-  #isLead(threadId: string): boolean {
-    return this.#o.store.isOnHome(threadId);
-  }
-
-  async #refreshGroups(): Promise<void> {
+  async #readGroups(): Promise<void> {
     try {
       this.#o.store.setGroups(await readGroups(this.#o.upstream));
     } catch (error) {
@@ -193,7 +197,7 @@ export class Sync {
     }
   }
 
-  async #refreshExecutions(publish = true): Promise<void> {
+  async #readExecutions(): Promise<void> {
     const { store } = this.#o;
     store.setExecutions(await readExecutions(this.#o.upstream));
     // A `done` we did not hear (socket gap): a live cat with no run left has finished.
@@ -205,20 +209,9 @@ export class Sync {
         if (!stillRunning) cats.set(catId, applyActivity(activity, { type: 'done', at: now }));
       }
     }
-    if (publish) {
-      for (const threadId of this.#watched) this.#pushStatus(threadId);
-      this.changed();
-    }
-  }
-
-  async #refreshNeedsYou(publish = true): Promise<void> {
-    try {
-      this.#o.store.needsYou = mapNeedsYou(await readDecisions(this.#o.upstream));
-    } catch (error) {
-      this.#o.log('warn', 'mobile gateway: needs-you unavailable', { error: String(error) });
-      return;
-    }
-    if (publish) this.changed();
+    // At backfill nothing is watched yet and nothing publishes before ready.
+    for (const threadId of this.#watched) this.#pushStatus(threadId);
+    this.changed();
   }
 
   async #refreshMessages(threadId: string): Promise<void> {
@@ -227,13 +220,14 @@ export class Sync {
     this.#announce(threadId, fresh);
     // The host sends no socket event when a thread's labels change (web menu or a cat's
     // set_thread_metadata). A cat handed a matter labels the thread, then replies: re-read the
-    // thread (cheap) so it reaches home without waiting for the slow full-list poll.
+    // thread (cheap) so its pin and presentation show without waiting for the slow full-list poll.
     this.#threadMeta.trigger(threadId);
   }
 
   /** Publish newly final messages to the phone, and count them as unread when nobody has it open. */
   #announce(threadId: string, messages: readonly Message[]): void {
     const focusedNow = this.#o.focused().has(threadId);
+    const homeRow = this.#o.store.homeRows().includes(threadId);
     const thread = this.#o.store.threads.get(threadId);
     for (const message of messages) {
       let replacesStreamId: string | null = null;
@@ -244,8 +238,8 @@ export class Sync {
         if (thread && !focusedNow) thread.unread++;
       }
       if (message.author.kind === 'user' && thread) thread.unread = 0;
-      // `message` goes out for the open conversation and, always, for lead conversations.
-      if (focusedNow || this.#isLead(threadId)) this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId });
+      // `message` goes out for the open conversation and, always, for the home rows (stars not folded).
+      if (focusedNow || homeRow) this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId });
     }
     this.changed();
   }
@@ -267,22 +261,19 @@ export class Sync {
       process: null,
     };
     this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId: null });
-    this.#needsYou.trigger('all');
+    this.homeData.soon(); // answering a cat may clear what waits, and the owner spoke: the ranking moves
     this.changed();
   }
 
   /** Re-read running executions now (the stop route needs the current catId of an execution). */
   refreshExecutionsNow(): Promise<void> {
-    return this.#refreshExecutions();
+    return this.#executionsRead.run();
   }
 
   /** Make sure a thread the phone asks for is known; false when the API does not have it. */
   async loadThread(threadId: string): Promise<boolean> {
     if (this.#o.store.threads.has(threadId)) return true;
-    const thread = await readThread(this.#o.upstream, threadId);
-    if (!thread) return false;
-    this.#o.store.upsertThread(thread);
-    return this.#o.store.threads.has(threadId);
+    return (await readThreadInto(this.#o.store, this.#o.upstream, threadId)) !== null;
   }
 
   /** Something on the quiet view may have changed. */
@@ -294,7 +285,8 @@ export class Sync {
     const presenter = this.presenter();
     const home = presenter.home();
     this.#updateRooms(presenter);
-    const { serverTime: _ignored, ...rest } = home;
+    // Every build has a new time and version; only a change in what home shows is published.
+    const { serverTime: _time, run: _run, version: _version, ...rest } = home;
     const json = JSON.stringify(rest);
     if (json === this.#lastHomeJson) return;
     this.#lastHomeJson = json;
@@ -302,9 +294,9 @@ export class Sync {
   }
 
   /**
-   * Rooms: lead conversations (always: home lists them and their final messages are pushed), open
-   * conversations, talking conversations, members of talking groups, and everything opened from
-   * the slots (their running state feeds `working`).
+   * Rooms: the home rows (stars not folded: their final messages are pushed), open conversations,
+   * talking conversations, members of talking groups, and everything opened from the slots (their
+   * running state feeds `working`).
    */
   #updateRooms(presenter = this.presenter()): void {
     const view = presenter.view;
@@ -314,8 +306,7 @@ export class Sync {
       if (slot.kind === 'conversation') slots.add(slot.threadId);
       else for (const id of slot.memberIds) slots.add(id);
     }
-    const leads = [...view.lines, ...view.olderLines].map((l) => l.threadId);
-    const watched = new Set<string>([...leads, ...this.#o.focused(), ...slots]);
+    const watched = new Set<string>([...this.#o.store.homeRows(), ...this.#o.focused(), ...slots]);
     for (const id of slots) {
       for (const d of descendantsOf(index, id)) {
         if (watched.size >= MAX_ROOMS) break;
@@ -342,7 +333,7 @@ export class Sync {
     if (sameStatus(this.#lastStatus.get(threadId), status)) return;
     this.#lastStatus.set(threadId, status);
     this.#status.push(threadId, status);
-    if (this.#slotThreads.has(threadId) || this.#watched.has(threadId) || this.#isLead(threadId)) this.changed();
+    if (this.#slotThreads.has(threadId) || this.#watched.has(threadId)) this.changed();
   }
 
   #activity(threadId: string, catId: string, event: ActivityEvent): void {
@@ -363,9 +354,9 @@ export class Sync {
     this.#o.hub.publish('reset', {});
     this.#streams.clear();
     this.#executions.trigger('all');
-    this.#needsYou.trigger('all');
+    this.homeData.soon();
     guard(this.#o.log, 'reconnect refresh', async () => {
-      await Promise.all([this.#refreshThreads(), this.#refreshGroups()]);
+      await Promise.all([this.#threads.run(), this.#groups.run()]);
       for (const id of this.#watched) this.#messages.trigger(id);
       this.changed();
     });
@@ -389,17 +380,16 @@ export class Sync {
       case 'thread_message_appended':
       case 'messages_delivered':
         if (threadId) this.#messages.trigger(threadId);
-        if (p.mentionsUser) this.#needsYou.trigger('all');
+        if (p.mentionsUser) this.homeData.soon();
         return;
       case 'message_lifecycle_updated':
         if (threadId) this.#messages.trigger(threadId);
         if (p.commit) this.#executions.trigger('all');
-        if (p.mentionsUser) this.#needsYou.trigger('all');
+        if (p.mentionsUser) this.homeData.soon();
         return;
       case 'thread_created':
         if (typeof p.id === 'string') {
           this.#o.store.upsertThread(p as unknown as UpstreamThread);
-          this.changed();
         }
         return;
       case 'thread_updated':
