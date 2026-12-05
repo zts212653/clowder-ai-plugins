@@ -1,7 +1,6 @@
 {
   "name": "@clowder-ai/agent-agy",
   "version": "0.1.0-alpha.6",
-  "private": true,
   "description": "Antigravity CLI adapter for Clowder AI",
   "type": "module",
   "license": "MIT",

@@ -1,7 +1,6 @@
 {
   "name": "@clowder-ai/agent-opencode",
   "version": "0.1.0-alpha.3",
-  "private": true,
   "description": "OpenCode ACP adapter for Clowder AI",
   "type": "module",
   "license": "MIT",
