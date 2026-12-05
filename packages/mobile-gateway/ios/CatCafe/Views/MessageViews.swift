@@ -60,6 +60,8 @@ struct MarkdownView: View {
     let text: String
     var fontSize: CGFloat = 16
     var caret: Bool? = nil
+    /// Takes the full width (messages, cards); false hugs the text (bubbles).
+    var fill = true
 
     var body: some View {
         let streaming = caret != nil
@@ -70,7 +72,7 @@ struct MarkdownView: View {
             }
             if blocks.isEmpty, let caret { caretText(caret) }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
         .textSelection(.enabled)
     }
 
@@ -154,6 +156,8 @@ struct OwnerBubble: View {
     let quote: Quote?
     let meta: Meta
     var highlighted = false
+    /// Cocoa in the lead presentation, the selected surface in the plain one.
+    var fill = Palette.surface3
     var onRetry: (() -> Void)?
 
     var body: some View {
@@ -173,7 +177,7 @@ struct OwnerBubble: View {
             .padding(.vertical, 10)
             .background(
                 UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14, bottomTrailingRadius: 4, topTrailingRadius: 14)
-                    .fill(Palette.surface3)
+                    .fill(fill)
             )
             .overlay {
                 if highlighted {
@@ -267,12 +271,11 @@ struct AuthorLine: View {
     }
 }
 
-/// A cat's message: an optional quote, its Markdown text and cards, and its earlier parts
-/// shown per the presentation (folded on a lead conversation, in full on a plain one).
+/// A cat's message in the plain presentation: an optional quote, its earlier parts and its
+/// Markdown text, and its cards. (The lead presentation is `LeadReplyView`.)
 struct CatMessageView: View {
     let message: Message
     var author: CatRef?
-    var presentation: Presentation = .plain
     var highlighted = false
     var onLink: (InAppLink) -> Void
 
@@ -280,7 +283,7 @@ struct CatMessageView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let author { AuthorLine(cat: author, at: message.at) }
             if let quote = message.quote { QuoteBlock(text: quote.text) }
-            MessageContent(message: message, presentation: presentation, onLink: onLink)
+            MessageContent(message: message, onLink: onLink)
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 10)
@@ -298,41 +301,46 @@ struct CatMessageView: View {
     }
 }
 
-/// The body of a cat reply. Lead: 「前面还有 N 段话 ›」 above the final part, expanding inline.
-/// Plain: the earlier parts, then the final part, as consecutive messages.
+/// The body of a cat reply in the plain presentation: the earlier parts, then the final part,
+/// as consecutive messages, then its cards (their actions shown but not pressable).
 struct MessageContent: View {
     let message: Message
-    let presentation: Presentation
     var fontSize: CGFloat = 16
     var onLink: (InAppLink) -> Void
-    @State private var earlierOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if !message.earlier.isEmpty {
-                switch presentation {
-                case .lead:
-                    earlierToggle
-                    if earlierOpen {
-                        VStack(alignment: .leading, spacing: 12) {
-                            ForEach(Array(message.earlier.enumerated()), id: \.offset) { _, part in
-                                MarkdownView(text: part.text, fontSize: fontSize - 1)
-                            }
-                        }
-                        .padding(.leading, 12)
-                        .overlay(alignment: .leading) { Rectangle().fill(Palette.hairlineStrong).frame(width: 2) }
-                        .transition(.opacity)
-                    }
-                case .plain:
-                    ForEach(Array(message.earlier.enumerated()), id: \.offset) { _, part in
-                        MarkdownView(text: part.text, fontSize: fontSize)
-                            .padding(.bottom, 6)
-                    }
-                }
+            ForEach(Array(message.earlier.enumerated()), id: \.offset) { _, part in
+                MarkdownView(text: part.text, fontSize: fontSize)
+                    .padding(.bottom, 6)
             }
             if !message.text.isEmpty { MarkdownView(text: message.text, fontSize: fontSize) }
             ForEach(Array(message.blocks.enumerated()), id: \.offset) { _, block in
                 BlockView(block: block, onLink: onLink)
+            }
+        }
+    }
+}
+
+/// A reply's earlier parts behind 「前面还有 N 段话 ›」, expanding inline: the lead presentation's
+/// fold for replies that carry no process card (from gateways older than the process card).
+struct EarlierFold: View {
+    let message: Message
+    var fontSize: CGFloat = 16
+    @State private var earlierOpen = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            earlierToggle
+            if earlierOpen {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(message.earlier.enumerated()), id: \.offset) { _, part in
+                        MarkdownView(text: part.text, fontSize: fontSize - 1)
+                    }
+                }
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) { Rectangle().fill(Palette.hairlineStrong).frame(width: 2) }
+                .transition(.opacity)
             }
         }
     }
@@ -364,7 +372,6 @@ struct MessageContent: View {
 struct OtherCatFold: View {
     let message: Message
     let cat: CatRef
-    var presentation: Presentation = .plain
     var highlighted = false
     var onLink: (InAppLink) -> Void
     @State private var expanded = false
@@ -395,7 +402,7 @@ struct OtherCatFold: View {
             }
             .buttonStyle(.plain)
             if expanded {
-                MessageContent(message: message, presentation: presentation, fontSize: 15, onLink: onLink)
+                MessageContent(message: message, fontSize: 15, onLink: onLink)
             }
         }
         .padding(.horizontal, 10)
@@ -418,11 +425,13 @@ struct OtherCatFold: View {
 struct BlockView: View {
     let block: MessageBlock
     var onLink: (InAppLink) -> Void
+    /// Lead presentation: the card's actions are choices that write the draft.
+    var choices: CardView.Choices?
 
     var body: some View {
         switch block {
         case .card(let card):
-            CardView(card: card, onLink: onLink)
+            CardView(card: card, onLink: onLink, choices: choices)
         case .unsupported(let title):
             HStack(spacing: 7) {
                 Image(systemName: "rectangle.dashed").font(.system(size: 13))
@@ -439,10 +448,19 @@ struct BlockView: View {
 }
 
 /// A card a cat attached: title, Markdown body, label/value rows, links to conversations
-/// or groups, and actions that can only be done on the computer in this version.
+/// or groups, and its actions. In the lead presentation the actions are full-width choices
+/// that write the draft and the links read 「依据：…」; in the plain one the actions are shown
+/// but not pressable.
 struct CardView: View {
     let card: MessageBlock.Card
     var onLink: (InAppLink) -> Void
+    var choices: Choices?
+
+    struct Choices {
+        /// The composer holds this card's sentence for this choice now.
+        var chosen: (MessageBlock.Card, MessageBlock.Action) -> Bool
+        var choose: (MessageBlock.Card, MessageBlock.Action) -> Void
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -475,14 +493,27 @@ struct CardView: View {
                 .padding(.top, 9)
                 .overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 1) }
             }
-            if let links = card.links, !links.isEmpty {
-                FlowLayout(spacing: 8) {
-                    ForEach(Array(links.enumerated()), id: \.offset) { _, link in
-                        LinkChip(link: link, onLink: onLink)
+            if let choices, let actions = card.actions, !actions.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+                        ChoiceButton(label: action.label, chosen: choices.chosen(card, action)) {
+                            choices.choose(card, action)
+                        }
                     }
                 }
             }
-            if let actions = card.actions, !actions.isEmpty {
+            if let links = card.links, !links.isEmpty {
+                if choices != nil {
+                    SourceRow(links: links, onLink: onLink)
+                } else {
+                    FlowLayout(spacing: 8) {
+                        ForEach(Array(links.enumerated()), id: \.offset) { _, link in
+                            LinkChip(link: link, onLink: onLink)
+                        }
+                    }
+                }
+            }
+            if choices == nil, let actions = card.actions, !actions.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     FlowLayout(spacing: 8) {
                         ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
@@ -612,17 +643,29 @@ struct StreamingText: View {
     var author: CatRef?
     /// The caret blinks only while the cat is still on its run.
     var live: Bool
+    /// The lead presentation: the name plate, and the words in a bubble.
+    var lead = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let author { AuthorLine(cat: author) }
-            if live {
-                TimelineView(.periodic(from: .now, by: 0.5)) { context in
-                    MarkdownView(text: text, caret: Int(context.date.timeIntervalSinceReferenceDate * 2) % 2 == 0)
-                }
-            } else {
-                MarkdownView(text: text, caret: false)
+        VStack(alignment: .leading, spacing: lead ? 6 : 10) {
+            if let author {
+                if lead { NamePlate(cat: author) } else { AuthorLine(cat: author) }
             }
+            if lead {
+                words(fill: false).bubble()
+            } else {
+                words(fill: true)
+            }
+        }
+    }
+
+    @ViewBuilder private func words(fill: Bool) -> some View {
+        if live {
+            TimelineView(.periodic(from: .now, by: 0.5)) { context in
+                MarkdownView(text: text, caret: Int(context.date.timeIntervalSinceReferenceDate * 2) % 2 == 0, fill: fill)
+            }
+        } else {
+            MarkdownView(text: text, caret: false, fill: fill)
         }
     }
 }

@@ -2,7 +2,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { Server as SocketServer } from 'socket.io';
 
-/** A tiny stand-in for the Cat Café API (REST + socket.io) with the shapes the gateway reads at 04099914. */
+/**
+ * A tiny stand-in for the Cat Café API (REST + socket.io) with the shapes the gateway reads at 04099914;
+ * thread `bubbleCli`, message `toolEvents` and the composer draft as at 7b7d2eb5ce.
+ */
 export interface FakeState {
   threads: any[];
   messages: Map<string, any[]>;
@@ -10,6 +13,14 @@ export interface FakeState {
   groups: any[];
   decisions: any[];
   cats: any[];
+  /** The owner's thread labels `{id, name, color, sortOrder, createdBy, createdAt}`; threads carry `labels: string[]`. */
+  labels?: any[];
+  /** Owner composer drafts by thread: `{revision, text, contentBlocks?, replyTo?, updatedAt}` (a cleared one keeps its revision). */
+  drafts?: Map<string, any>;
+  /** Answer every composer-draft request with this status instead (for example 404 on an older host, or 503). */
+  draftStatus?: number;
+  /** Runs before a draft PUT/DELETE is applied: a test can type on "another device" in between. */
+  beforeDraftWrite?: (threadId: string) => void;
   cancel: (threadId: string, executionId: string, body: any) => { status: number; body: unknown };
 }
 
@@ -19,6 +30,14 @@ export interface FakeUpstream {
   readonly state: FakeState;
   readonly posts: any[];
   readonly cancels: any[];
+  /** `POST /api/labels` bodies (with the CSRF header the gateway sent). */
+  readonly labelWrites: any[];
+  /** `PATCH /api/threads/:id` bodies (with the CSRF header the gateway sent). */
+  readonly threadPatches: any[];
+  /** `PUT`/`DELETE /api/threads/:id/composer-draft` requests `{method, threadId, body, csrf, status}`. */
+  readonly draftWrites: any[];
+  /** `GET /api/messages` reads `{threadId, limit, before}`. */
+  readonly messageReads: Array<{ threadId: string; limit: number; before: string | null }>;
   /** Every write to /api/concierge/* (the gateway must never create the concierge conversation). */
   readonly conciergeWrites: string[];
   /** Forget every session, like an API restart, and drop every socket. */
@@ -34,7 +53,16 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const valid = new Set<string>();
   const posts: any[] = [];
   const cancels: any[] = [];
+  const labelWrites: any[] = [];
+  const threadPatches: any[] = [];
+  const draftWrites: any[] = [];
+  const messageReads: Array<{ threadId: string; limit: number; before: string | null }> = [];
   const conciergeWrites: string[] = [];
+  const labels = () => (state.labels ??= []);
+  const drafts = () => (state.drafts ??= new Map());
+  // As the host: the store keeps companion metadata out of the HTTP shape; the owner sees the rest.
+  const publicDraft = (threadId: string, d: any) => (d ? { version: 1, ownerUserId: 'default-user', threadId, ...structuredClone(d) } : null);
+  const DRAFT_KEYS = new Set(['expectedRevision', 'text', 'contentBlocks', 'replyTo']);
 
   const tokenOf = (req: IncomingMessage) => /cat_cafe_session=([^;]+)/.exec(req.headers.cookie ?? '')?.[1];
   const json = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
@@ -70,6 +98,74 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       return t ? json(res, 200, t) : json(res, 404, { error: 'Thread not found' });
     }
+    if (req.method === 'PATCH' && single) {
+      // As the host: `labels` replaces the whole set, ids are checked against the owner's labels (04099914);
+      // `bubbleCli` is one of global/expanded/collapsed (7b7d2eb5ce); at least one field.
+      const body = await read(req);
+      threadPatches.push({ threadId: decodeURIComponent(single[1]!), body, csrf: req.headers['x-csrf-token'] });
+      const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
+      if (!t) return json(res, 404, { error: 'Thread not found' });
+      const next = body.labels;
+      const view = body.bubbleCli;
+      if (next === undefined && view === undefined) return json(res, 400, { error: 'Invalid request body' });
+      if (view !== undefined && !['global', 'expanded', 'collapsed'].includes(view)) return json(res, 400, { error: 'Invalid request body' });
+      if (next !== undefined) {
+        if (!Array.isArray(next) || next.length > 20 || next.some((id: unknown) => typeof id !== 'string'))
+          return json(res, 400, { error: 'Invalid request body' });
+        const invalid = next.filter((id: string) => !labels().some((l) => l.id === id));
+        if (invalid.length) return json(res, 400, { error: 'Invalid label IDs', invalidIds: invalid });
+        t.labels = [...next];
+      }
+      if (view !== undefined) t.bubbleCli = view;
+      return json(res, 200, t);
+    }
+    const draftPath = path.match(/^\/api\/threads\/([^/]+)\/composer-draft$/);
+    if (draftPath) {
+      // As the host at 7b7d2eb5ce: revisioned compare-and-set; PUT replaces the whole draft (strict body); DELETE clears the text.
+      const threadId = decodeURIComponent(draftPath[1]!);
+      if (state.draftStatus) return json(res, state.draftStatus, { error: 'unavailable' });
+      const current = drafts().get(threadId);
+      const actualRevision = current?.revision ?? 0;
+      if (req.method === 'GET') return json(res, 200, { draft: publicDraft(threadId, current), revision: actualRevision });
+      const body = await read(req);
+      const write = { method: req.method, threadId, body, csrf: req.headers['x-csrf-token'], status: 200 };
+      draftWrites.push(write);
+      const answer = (status: number, out: unknown) => {
+        write.status = status;
+        return json(res, status, out);
+      };
+      if (!Number.isInteger(body.expectedRevision) || body.expectedRevision < 0) return answer(400, { error: 'Invalid request body' });
+      if (req.method === 'PUT' && (typeof body.text !== 'string' || Object.keys(body).some((k) => !DRAFT_KEYS.has(k))))
+        return answer(400, { error: 'Invalid request body' });
+      state.beforeDraftWrite?.(threadId);
+      const revisionNow = drafts().get(threadId)?.revision ?? 0;
+      if (revisionNow !== body.expectedRevision) return answer(409, { code: 'DRAFT_REVISION_MISMATCH', actualRevision: revisionNow });
+      if (req.method === 'PUT') {
+        const draft = {
+          revision: revisionNow + 1,
+          text: body.text,
+          ...(body.contentBlocks ? { contentBlocks: body.contentBlocks } : {}),
+          ...(body.replyTo ? { replyTo: body.replyTo } : {}),
+          updatedAt: Date.now(),
+        };
+        drafts().set(threadId, draft);
+        return answer(200, { draft: publicDraft(threadId, draft) });
+      }
+      if (req.method === 'DELETE') {
+        drafts().set(threadId, { revision: revisionNow + 1, text: '', updatedAt: Date.now() });
+        return answer(200, { cleared: true, revision: revisionNow + 1 });
+      }
+      return answer(404, { error: 'not found' });
+    }
+    if (req.method === 'GET' && path === '/api/labels') return json(res, 200, labels());
+    if (req.method === 'POST' && path === '/api/labels') {
+      const body = await read(req);
+      labelWrites.push({ body, csrf: req.headers['x-csrf-token'] });
+      if (typeof body.name !== 'string' || !body.name.trim() || !/^#[0-9a-fA-F]{6}$/.test(body.color ?? '')) return json(res, 400, { error: 'Invalid request body' });
+      const label = { id: `lbl_demo_new${labelWrites.length}`, name: body.name.trim(), color: body.color, sortOrder: 0, createdBy: 'default-user', createdAt: Date.now() };
+      labels().push(label);
+      return json(res, 201, label);
+    }
     if (path === '/api/cats') return json(res, 200, { cats: state.cats });
     if (path.startsWith('/api/concierge/') && req.method !== 'GET') {
       conciergeWrites.push(`${req.method} ${path}`);
@@ -82,6 +178,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const threadId = url.searchParams.get('threadId') ?? 'default';
       const limit = Number(url.searchParams.get('limit') ?? 50);
       const before = url.searchParams.get('before');
+      messageReads.push({ threadId, limit, before });
       let list = [...(state.messages.get(threadId) ?? [])].sort((a, b) => a.timestamp - b.timestamp);
       if (before) {
         const ts = Number(before.split(':')[0]);
@@ -140,6 +237,10 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     state,
     posts,
     cancels,
+    labelWrites,
+    threadPatches,
+    draftWrites,
+    messageReads,
     conciergeWrites,
     restart() {
       generation++;

@@ -15,8 +15,11 @@ import { call, events, until } from './https-client.ts';
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 const now = Date.now();
-const MAIN = 'thread_demo_main'; // lead (「指挥」)
-const LEARN = 'thread_demo_learning'; // lead (「学习」)
+// Lead conversations carry the owner's 「首页」 label; their titles are only names.
+const HOME = 'lbl_demo_home';
+const WORK = 'lbl_demo_work';
+const MAIN = 'thread_demo_main'; // lead
+const LEARN = 'thread_demo_learning'; // lead, with another label too
 const OLD_LEAD = 'thread_demo_lead_old'; // lead, owner silent for weeks
 const CHILD = 'thread_demo_phone';
 const TEAM_A = 'thread_demo_team_a';
@@ -33,14 +36,19 @@ function msg(threadId: string, kind: 'owner' | string, at: number, extra: Record
     : { id, timestamp: at, content: `示例：猫第 ${seq} 句`, type: 'assistant', from: { kind: 'agent', catId: kind }, catId: kind, threadId, ...extra };
 }
 
-/** A finished reply whose host layout splits an earlier part from the final part (no-phase cat). */
+/** Made-up call arguments: they must never reach the phone. */
+const TOOL_ARGS = '{"command":"cat /demo/示例-参数不该到手机.txt"}';
+
+/** A finished reply whose host layout splits an earlier part from the final part (no-phase cat), with one Read call. */
 function layered(threadId: string, catId: string, at: number, earlier: string, final: string) {
   const content = `${earlier}\n\n${final}`;
   const turn = `inv_demo_${++seq}`;
+  const use = { id: 'tool_demo_use', executionRef: turn, type: 'tool_use', label: `${catId} → Read`, toolName: 'Read', detail: TOOL_ARGS, timestamp: at - 3000, toolUseId: 'call_demo' };
+  const result = { id: 'tool_demo_result', executionRef: turn, type: 'tool_result', label: `${catId} → Read`, detail: '示例：120 行', timestamp: at - 1000, toolUseId: 'call_demo', status: 'ok', endTimeMs: at - 1000 };
   return msg(threadId, catId, at, {
     content,
     origin: 'stream',
-    toolEvents: [{ id: 'tool_demo', executionRef: turn }],
+    toolEvents: [use, result],
     lifecycle: { kind: 'response', status: 'completed', invocationId: turn },
     extra: {
       stream: { invocationId: `exec_${turn}`, turnInvocationId: turn },
@@ -56,7 +64,8 @@ function layered(threadId: string, catId: string, at: number, earlier: string, f
         ],
         order: [
           { kind: 'run', runId: 'early' },
-          { kind: 'tool', toolEventId: 'tool_demo', executionRef: turn },
+          { kind: 'tool', toolEventId: use.id, executionRef: turn },
+          { kind: 'tool', toolEventId: result.id, executionRef: turn },
           { kind: 'run', runId: 'final' },
         ],
       },
@@ -72,14 +81,18 @@ function state(): FakeState {
       { id: 'gemini-neon', displayName: '示例暹罗', nickname: '奶盖', variantLabel: 'Gemini 4 Neon', avatar: '/avatars/none.png' },
       { id: 'codex61-sol', displayName: '示例缅因', nickname: '小太阳', variantLabel: 'GPT-6.1 Sol', avatar: '/avatars/none.png' },
     ],
+    labels: [
+      { id: HOME, name: '首页', color: '#E8A33D', sortOrder: 0, createdBy: 'default-user', createdAt: now - 90 * DAY },
+      { id: WORK, name: '示例：工作', color: '#3D7BE8', sortOrder: 1, createdBy: 'default-user', createdAt: now - 80 * DAY },
+    ],
     threads: [
-      { id: MAIN, title: '「总」「指挥」家里的大事', pinned: false, lastActiveAt: now - MIN, createdAt: now - 100 * MIN, participants: ['opus55'], unreadCount: 0 },
-      { id: LEARN, title: '「学习」示例模型优化', pinned: true, lastActiveAt: now - 3 * MIN, createdAt: now - 200 * MIN, participants: ['gemini-neon'] },
-      { id: OLD_LEAD, title: '前端性能 整理思考 「指挥」', pinned: true, lastActiveAt: now - 30 * DAY, createdAt: now - 60 * DAY, participants: ['opus55'] },
+      { id: MAIN, title: '「总」「指挥」家里的大事', pinned: false, lastActiveAt: now - MIN, createdAt: now - 100 * MIN, participants: ['opus55'], unreadCount: 0, labels: [HOME] },
+      { id: LEARN, title: '「学习」示例模型优化', pinned: true, lastActiveAt: now - 3 * MIN, createdAt: now - 200 * MIN, participants: ['gemini-neon'], labels: [WORK, HOME] },
+      { id: OLD_LEAD, title: '前端性能 整理思考 「指挥」', pinned: true, lastActiveAt: now - 30 * DAY, createdAt: now - 60 * DAY, participants: ['opus55'], labels: [HOME] },
       { id: CHILD, title: '示例：手机 App 第一版', parentThreadId: MAIN, lastActiveAt: now - 2 * MIN, createdAt: now - 50 * MIN, participants: ['opus55'] },
       { id: TEAM_A, title: '「攻坚」示例推理优化｜A 队', lastActiveAt: now - 4 * MIN, createdAt: now - 90 * MIN, participants: ['codex61-sol'] },
       { id: TEAM_B, title: '「攻坚」示例推理优化｜B 队', lastActiveAt: now - 5 * MIN, createdAt: now - 80 * MIN, participants: ['codex61-sol'] },
-      { id: PLAIN, title: '这条不是「指挥」线', lastActiveAt: now - 6 * MIN, createdAt: now - 70 * MIN, participants: ['opus55'] },
+      { id: PLAIN, title: '「指挥」示例没有标签的线', lastActiveAt: now - 6 * MIN, createdAt: now - 70 * MIN, participants: ['opus55'], labels: [WORK] },
       { id: QUIET, title: '示例：没人说话的线', lastActiveAt: now - 40 * DAY, createdAt: now - 50 * DAY, participants: ['opus55'] },
       { id: 'thread_demo_system', title: 'system', lastActiveAt: now, systemKind: 'x' },
     ],
@@ -204,6 +217,9 @@ test('gateway end to end against a fake Cat Café', async (t) => {
     assert.deepEqual(res.body.children, { total: 1, running: 1 });
     const last = res.body.messages.at(-1);
     assert.deepEqual([last.text, last.earlier], ['示例：看完了，都接上了。', [{ text: '示例：我先去看一眼。' }]]);
+    assert.deepEqual([last.bubbles, last.process], [['示例：看完了，都接上了。'], { toolCalls: 1, durationMs: 2000, brief: ['示例：我先去看一眼。'] }]);
+    assert.deepEqual([res.body.processView, res.body.draft], ['brief', { text: '', revision: 0 }]);
+    assert.ok(!JSON.stringify(res.body).includes('参数不该到手机'));
     assert.deepEqual(last.blocks, [{ kind: 'card', title: '示例进展', body: '- A 队在跑。', tone: 'info', fields: [{ label: '现在', value: '18.8 ms' }], links: [{ label: 'A 队', conversationId: TEAM_A }] }]);
     assert.ok(res.body.messages.slice(0, -1).every((m: any) => m.earlier.length === 0));
     const older = await call(port, 'GET', `/v1/conversations/${MAIN}/messages?before=${encodeURIComponent(res.body.messages[1].id)}&limit=5`, { key });

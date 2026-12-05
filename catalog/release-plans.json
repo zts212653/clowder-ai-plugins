@@ -2,6 +2,39 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "pluginId": "official.storage-governance",
+      "version": "0.1.0-alpha.23",
+      "integrity": "sha512-NDnM680UgbZAXeOFiySZbNQzyN6jesB02xffYLUrcE6BoNUeG6xkmDftXEx8620rHsWuS0QQSypEFpjB1jWjwQ==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-07T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/280",
+      "reason": "The storage lifecycle requires the paired Host and completion of the independent acceptance.",
+      "condition": "Before a separate discovery review, verify the registry archive against this integrity and complete the paired Host review, linked-owner operations and isolated Windows acceptance."
+    },
+    {
+      "pluginId": "official.quick-phrases",
+      "version": "0.1.0",
+      "integrity": "sha512-4kyTRXa1VKwWDQ7gvhxXevtBSeC4/jP8lCX+LO0sZFQ1FeKyY3vDqTmNQDG1AcxDs3PI/IKISZztF0viheSEVg==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-03T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/252",
+      "reason": "Stable npm publication and catalog activation await a public release decision and a compatible downloadable PDL Host.",
+      "condition": "Record the public authorization for npm latest and the exact released Host. Install the matching archive through its manager, upgrade alpha.3 in place, select an existing phrase and read its saved text and usage count. Verify the old Host can still install its compatible version and exercise rollback before activation."
+    },
+    {
+      "pluginId": "official.github-operations",
+      "version": "0.1.0-alpha.49",
+      "integrity": "sha512-pHGD1DmEH/LeRa1LmdhiaTiBRUe05x0bXNw7EaSB80mcbAshHe9jBpadWO23Gk75DZHCcFCinW64Ex0yWDBFUA==",
+      "disposition": "defer",
+      "owner": "mindfn",
+      "reviewBy": "2026-12-12T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/issues/286",
+      "reason": "Ownership reads use optional SDK16/Host lex storage and keep bounded scans on older Hosts; this candidate also inherits the existing PDL console release boundary.",
+      "condition": "Publish the exact SDK 0.3.0-beta.2-candidate.16 first. Before catalog activation, release the paired PDL-capable public Host and verify this exact archive on it. Claim authoritative scope only when the optional ownership index is ready; instance upgrades remain owner-authorized."
+    },
+    {
       "pluginId": "official.memory",
       "version": "0.1.0-candidate.43",
       "integrity": "sha512-PkXWNew1nef8hkOhQxq5Ycbuufbr/3cpjtXaAZS4LkGE8SawQvff+P8wcrphVIM+1Zvm82GRQhLE4nXNTs3D7A==",

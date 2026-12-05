@@ -59,7 +59,7 @@ final class FixtureTests: XCTestCase {
 
         // Home is the lead conversations, in the gateway's order (the app does not re-sort).
         XCTAssertEqual(home.lines.map(\.id), ["thread_demo_main", "thread_demo_lead_inference", "thread_demo_learning"])
-        XCTAssertEqual(home.lines[2].title, "「学习」示例模型优化", "「学习」 is a lead tag too")
+        XCTAssertEqual(home.lines[2].title, "「学习」示例模型优化", "titles are only names; the home label puts it here")
         XCTAssertTrue(home.lines.allSatisfy { $0.presentation == .lead })
         XCTAssertEqual(home.lines[0].title, "「总」「指挥」家里的大事")
         XCTAssertEqual(home.lines[0].cat?.nameWithModel, "宪宪 · Opus 5.5")
@@ -118,7 +118,7 @@ final class FixtureTests: XCTestCase {
         XCTAssertTrue(detail.hasMore)
         XCTAssertEqual(detail.messages.map(\.author.kind), [.cat, .user, .cat])
         XCTAssertLessThan(detail.messages[0].at, detail.messages[2].at, "newest last")
-        XCTAssertEqual(detail.messages[1].clientId, "6F1C2B9E-2D4A-4C1B-9E0A-1B2C3D4E5F60")
+        XCTAssertEqual(detail.messages[1].clientId, "6f1c2b9e-2d4a-4c1b-9e0a-1b2c3d4e5f60")
         XCTAssertEqual(detail.messages[1].earlier, [], "owner messages have no earlier parts")
         XCTAssertEqual(detail.messages[2].quote?.sourceMessageId, "msg_demo_0202")
 
@@ -138,6 +138,75 @@ final class FixtureTests: XCTestCase {
         guard case .card(let progress) = detail.messages[2].blocks.first else { return XCTFail("third message carries a card") }
         XCTAssertEqual(progress.fields?.map(\.label), ["目标", "现在"])
         XCTAssertEqual(progress.links?.compactMap(InAppLink.init), [.conversation(id: "thread_demo_team_a", messageId: nil), .group(id: "group:demo_inference")])
+    }
+
+    func testLeadConversationDecodesBubblesProcessAndDraft() throws {
+        let detail = try decoder.decode(ConversationDetail.self, from: Fixtures.data("conversation.json"))
+        XCTAssertEqual(detail.processView, .brief)
+        XCTAssertEqual(detail.draft, Draft(text: "", revision: 0))
+
+        let away = detail.messages[0]
+        XCTAssertEqual(away.bubbles, ["你不在的这 3 小时，家里有三件事："])
+        XCTAssertEqual(away.bubbles.joined(separator: "\n\n"), away.text, "joining the bubbles gives the text back")
+        XCTAssertEqual(away.process, ProcessSummary(toolCalls: 6, durationMs: 95000,
+                                                    brief: ["我先读一下这几条线的现状页。", "读完了，手机线和推理优化线都有新进展。"]))
+        XCTAssertEqual(away.process?.headline, "6 次工具调用 · 1 分 35 秒")
+
+        let owner = detail.messages[1]
+        XCTAssertEqual(owner.bubbles, [], "owner messages have no bubbles")
+        XCTAssertNil(owner.process)
+        XCTAssertEqual(detail.messages[2].process?.toolCalls, 4)
+        XCTAssertEqual(detail.messages[2].process?.headline, "4 次工具调用 · 42 秒")
+    }
+
+    func testOlderEventsWithoutLeadFieldsStillDecode() throws {
+        let message = #"{"id":"m","conversationId":"c","author":{"kind":"cat","catId":"x","name":"x"},"text":"第一段\n\n第二段","at":1}"#
+        let m = try decoder.decode(Message.self, from: Data(message.utf8))
+        XCTAssertEqual(m.bubbles, [])
+        XCTAssertNil(m.process)
+        XCTAssertEqual(m.leadBubbles, ["第一段\n\n第二段"], "without bubbles the whole text is one bubble")
+        let empty = Message(id: "e", conversationId: "c", author: Author(kind: .cat, catId: "x"), text: " ", at: 1)
+        XCTAssertEqual(empty.leadBubbles, [], "a card-only reply has no bubble")
+
+        let detail = """
+        {"conversation":{"id":"thread_demo_x","title":"x","cat":null,"status":{"kind":"idle","text":""}},
+         "children":{"total":0,"running":0},"hasMore":false,"messages":[]}
+        """
+        let decoded = try decoder.decode(ConversationDetail.self, from: Data(detail.utf8))
+        XCTAssertEqual(decoded.processView, .brief, "a missing view is brief")
+        XCTAssertEqual(decoded.draft, .empty)
+
+        let odd = """
+        {"conversation":{"id":"thread_demo_x","title":"x","cat":null,"status":{"kind":"idle","text":""}},
+         "children":{"total":0,"running":0},"hasMore":false,"messages":[],
+         "processView":"global","draft":{"text":"半句"}}
+        """
+        let oddDetail = try decoder.decode(ConversationDetail.self, from: Data(odd.utf8))
+        XCTAssertEqual(oddDetail.processView, .brief, "a value this build does not know is brief")
+        XCTAssertEqual(oddDetail.draft, Draft(text: "半句", revision: 0))
+
+        let process = try decoder.decode(ProcessSummary.self, from: Data(#"{"toolCalls":3,"durationMs":null}"#.utf8))
+        XCTAssertEqual(process.brief, [])
+        XCTAssertEqual(process.headline, "3 次工具调用", "no duration when it is unknown")
+        XCTAssertEqual(ProcessSummary(toolCalls: 0, durationMs: 12_000, brief: ["先想一想"]).headline, "过程记录 · 12 秒",
+                       "earlier parts without tool calls")
+        XCTAssertEqual(ProcessSummary(toolCalls: 0, brief: ["先想一想"]).headline, "过程记录")
+        let steps = try decoder.decode(ProcessDetail.self, from: Data(#"{"messageId":"m","steps":[{"tool":"画图","summary":"","status":"queued"}]}"#.utf8))
+        XCTAssertEqual(steps.more, 0)
+        XCTAssertEqual(steps.steps[0].status, .unknown("queued"))
+    }
+
+    func testProcessDurationsAndChoiceSentences() {
+        XCTAssertEqual(ProcessSummary.durationText(ms: 400), "1 秒")
+        XCTAssertEqual(ProcessSummary.durationText(ms: 42_000), "42 秒")
+        XCTAssertEqual(ProcessSummary.durationText(ms: 100_000), "1 分 40 秒")
+        XCTAssertEqual(ProcessSummary.durationText(ms: 120_000), "2 分")
+        XCTAssertEqual(ProcessSummary.durationText(ms: 3_900_000), "1 小时 5 分")
+        XCTAssertEqual(ProcessSummary.durationText(ms: 7_200_000), "2 小时")
+
+        let card = MessageBlock.Card(title: "下一步", body: nil, tone: nil, fields: nil, links: nil,
+                                     actions: [MessageBlock.Action(label: "等 A 队的结论")])
+        XCTAssertEqual(card.draftSentence(for: card.actions![0]), "下一步：选「等 A 队的结论」")
     }
 
     func testGroupDecodes() throws {

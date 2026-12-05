@@ -26,7 +26,7 @@ export class MigratedIssueRuntime {
   constructor(private readonly context: FeatureContext, private readonly provider: GitHubTrackingProvider,
     private readonly selfLogin: () => string | undefined, private readonly now = Date.now,
     private readonly intervalMs = 60_000) { this.indexed = migratedIssueIndexOwner(context.storage); }
-  initialize(rebuild = false) { return this.indexed.initialize(rebuild); }
+  initialize(rebuild = false, scopeBackfill = false) { return this.indexed.initialize(rebuild, scopeBackfill); }
   async list(): Promise<readonly TaskItem[]> {
     return (await storageEntries(this.context.storage, MIGRATED_ISSUES, { signal: this.stopController.signal }))
       .flatMap(([key, entry]) => { try { return [decodeMigratedIssue(entry.value, key).task]; } catch { return []; } });

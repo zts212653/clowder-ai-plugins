@@ -507,6 +507,12 @@ test('main publishes the public dependency chain through one hardened action', (
   assert.ok(quickPhrasesStep, 'quick-phrases must retain its publication step after existing packages');
   assert.match(quickPhrasesStep, /npm-token: ''/, 'quick-phrases first publication must be OIDC-only');
   assert.doesNotMatch(quickPhrasesStep, /secrets\.NPM_TOKEN/);
+  assert.match(quickPhrasesStep, /steps\.build_quick_phrases\.outputs\.prerelease == 'true'/);
+  assert.doesNotMatch(quickPhrasesStep, /(?:allowed|latest)-stable-version:/);
+  const quickPlan = JSON.parse(readFileSync(new URL('../../../../catalog/release-plans.json', import.meta.url), 'utf8')).releases.find((row: { pluginId: string; version: string }) =>
+    row.pluginId === 'official.quick-phrases' && row.version === '0.1.0');
+  assert.equal(quickPlan?.disposition, 'defer');
+
   assert.match(
     releaseWorkflow,
     /^      - '\.github\/actions\/publish-prerelease\/\*\*'$/m,

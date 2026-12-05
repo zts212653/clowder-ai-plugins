@@ -270,6 +270,19 @@ test('getRead ready results page through more than one hundred rows', async (t) 
     const last = bodyOf(await pageRequest({ offset: '200', limit: '100' }));
     assert.equal((last.files as unknown[]).length, 50);
     assert.equal(last.nextOffset, undefined);
+    const filter = (offset: string) =>
+      active.actions['storage-governance.scan'](
+        { request: { method: 'POST', path: 'scan', body: { query: { query: 'file-', limit: '100', offset, count: false } } } },
+        undefined,
+        owner,
+      );
+    const firstFiltered = bodyOf(await filter('0'));
+    assert.equal((firstFiltered.files as unknown[]).length, 100);
+    assert.equal(firstFiltered.total, undefined);
+    assert.equal(firstFiltered.nextOffset, 100);
+    const lastFiltered = bodyOf(await filter('200'));
+    assert.equal((lastFiltered.files as unknown[]).length, 50);
+    assert.equal(lastFiltered.total, 250);
     const directGet = bodyOf(await call(active, 'GET', { offset: '200', limit: '100' }));
     assert.equal((directGet.files as unknown[]).length, 50);
     assert.equal(directGet.nextOffset, undefined);
@@ -299,7 +312,7 @@ test('records a completed scan duration and uses it after reopening the plugin',
   } finally {
     previous.stop();
   }
-  const estimate = samples.get('last-scan-duration:owner')?.value;
+  const estimate = [...samples.entries()].find(([key]) => key.startsWith('last-scan-duration:'))?.[1].value;
   assert.ok(typeof estimate === 'number' && estimate > 0);
   const current = create();
   try {

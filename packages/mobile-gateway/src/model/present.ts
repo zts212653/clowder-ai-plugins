@@ -1,6 +1,6 @@
 import { ALL_PAGE } from '../constants.js';
 import type { GatewayStore } from '../state/store.js';
-import { isLeadTitle, leadShortName } from './lead-title.js';
+import { leadShortName } from './home-label.js';
 import type { CatRef, Conversation, ConversationStatus, GroupSlot, Home, NeedsYouItem, TalkingSlot, WorkingItem } from './protocol.js';
 import { buildQuietView, descendantsOf, indexThreads, leadingCat, type QuietView, type QuietViewInput, type ThreadIndex } from './quiet-view.js';
 import { composeStatus, conversationStatus } from './status.js';
@@ -94,7 +94,7 @@ export class Presenter {
       needsYou: this.needsYouCount(threadId),
       unread: thread?.unread ?? 0,
       lastHumanAt: this.store.ownerLastAt(threadId),
-      presentation: isLeadTitle(thread?.title) ? 'lead' : 'plain',
+      presentation: this.index.byId.get(threadId)?.onHome ? 'lead' : 'plain',
     };
   }
 

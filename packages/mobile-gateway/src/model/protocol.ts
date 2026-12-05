@@ -29,7 +29,7 @@ export interface Conversation {
   readonly needsYou: number;
   readonly unread: number;
   readonly lastHumanAt: number | null;
-  /** `lead` for lead conversations (title carries 「指挥」), `plain` for all others. */
+  /** `lead` exactly when the conversation carries the home label (see home-label.ts), `plain` otherwise. */
   readonly presentation: Presentation;
 }
 
@@ -124,6 +124,32 @@ export interface Message {
   readonly blocks: readonly MessageBlock[];
   /** Earlier parts of a cat reply (the web's 收进执行记录 split); empty for everything else. */
   readonly earlier: ReadonlyArray<{ readonly text: string }>;
+  /** The final text as bubbles for the lead presentation (cat replies); empty for everything else. */
+  readonly bubbles: readonly string[];
+  /** The folded process card (cat replies with earlier parts or tool calls); null otherwise. */
+  readonly process: MessageProcess | null;
+}
+
+export interface MessageProcess {
+  readonly toolCalls: number;
+  readonly durationMs: number | null;
+  readonly brief: readonly string[];
+}
+
+/** One tool call of a reply (`GET .../messages/:messageId/process`); never carries the call's arguments. */
+export interface ProcessStep {
+  readonly tool: string;
+  readonly summary: string;
+  readonly status: 'ok' | 'error' | 'running';
+  readonly at: number;
+}
+
+export type ProcessView = 'brief' | 'detail';
+
+/** The host composer draft as the phone sees it: its text and revision (attachments and reply target stay on the host). */
+export interface ConversationDraft {
+  readonly text: string;
+  readonly revision: number;
 }
 
 export interface ProtocolError {

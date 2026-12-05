@@ -1,5 +1,5 @@
 pluginId: official.storage-governance
-version: 0.1.0-alpha.10
+version: 0.1.0-alpha.23
 contractVersion: 0.4.0-candidate.0
 name: 存储空间治理
 description:
@@ -14,7 +14,10 @@ steps:
 contributions:
   - { type: webhook, id: storage-governance.page, path: panel, methods: [GET], action: { method: storage-governance.panel } }
   - { type: webhook, id: storage-governance.scan, path: scan, methods: [GET, POST], action: { method: storage-governance.scan } }
+  - { type: webhook, id: storage-governance.overview, path: overview, methods: [GET], action: { method: storage-governance.scan } }
   - { type: webhook, id: storage-governance.retention, path: retention, methods: [GET, POST], action: { method: storage-governance.retention } }
+  - { type: webhook, id: storage-governance.worktree-policy, path: worktree-policy, methods: [POST], action: { method: storage-governance.retention } }
+  - { type: webhook, id: storage-governance.conversation-lifecycle, path: conversation-lifecycle, methods: [POST], action: { method: storage-governance.conversation-lifecycle } }
 features:
   - id: storage-governance
     name: 存储空间治理
@@ -22,7 +25,10 @@ features:
     contributions:
       - { type: webhook, id: storage-governance.page }
       - { type: webhook, id: storage-governance.scan }
+      - { type: webhook, id: storage-governance.overview }
       - { type: webhook, id: storage-governance.retention }
+      - { type: webhook, id: storage-governance.worktree-policy }
+      - { type: webhook, id: storage-governance.conversation-lifecycle }
 runtime:
   transport: builtin
   entrypoint: dist/index.js

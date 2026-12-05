@@ -232,7 +232,11 @@ export function createFeatureContextSession(
   const writeIndexed = adapter.storage?.compareAndSetIndexed?.bind(adapter.storage);
   const readDue = adapter.storage?.readDue?.bind(adapter.storage);
   const rebuildIndex = adapter.storage?.rebuildIndex?.bind(adapter.storage);
+  const queryByLexPrefix = adapter.storage?.queryByLexPrefix?.bind(adapter.storage);
+  const rebuildLexIndex = adapter.storage?.rebuildLexIndex?.bind(adapter.storage);
   const storage: PluginStorageHost = {
+    ...(queryByLexPrefix ? { queryByLexPrefix: (input: Parameters<typeof queryByLexPrefix>[0]) => runWhileActive(() => queryByLexPrefix(input)) } : {}),
+    ...(rebuildLexIndex ? { rebuildLexIndex: (input: Parameters<typeof rebuildLexIndex>[0]) => runWhileActive(() => rebuildLexIndex(input)) } : {}),
     ...(writeIndexed ? { compareAndSetIndexed: (...args: Parameters<typeof writeIndexed>) => runWhileActive(() => adapter.storage.compareAndSetIndexed!(...args)) } : {}),
     ...(readDue ? { readDue: (input: Parameters<typeof readDue>[0]) => runWhileActive(() => adapter.storage.readDue!(input)) } : {}),
     ...(rebuildIndex ? { rebuildIndex: (index: string) => runWhileActive(() => adapter.storage.rebuildIndex!(index)) } : {}),

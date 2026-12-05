@@ -7,6 +7,8 @@
  */
 
 import { blocksOf } from './blocks.js';
+import { splitBubbles } from './bubbles.js';
+import { processOf, type UpstreamToolEvent } from './process.js';
 import { splitReply } from './reply-split.js';
 import type { Message, MessageAuthor } from './protocol.js';
 
@@ -29,7 +31,7 @@ export interface UpstreamMessage {
   readonly timelineOrderAt?: number;
   readonly clientMessageId?: string;
   readonly origin?: string;
-  readonly toolEvents?: ReadonlyArray<{ readonly id?: unknown; readonly executionRef?: unknown }>;
+  readonly toolEvents?: readonly UpstreamToolEvent[];
   readonly isDraft?: boolean;
   readonly source?: { readonly connector?: string; readonly label?: string };
   readonly extra?: Readonly<Record<string, unknown>>;
@@ -141,6 +143,7 @@ export function mapMessage(m: UpstreamMessage, conversationId: string, cats: Cat
     const { name, model } = cats(catId);
     author = { kind: 'cat', catId, name, ...(model ? { model } : {}) };
   } else author = { kind: 'other', ...(m.source?.label ? { name: m.source.label } : {}) };
+  const earlier = split ? split.earlier.map((e) => ({ text: e.text })) : [];
   return {
     id: m.id,
     // A UUID compared case-insensitively; always lowercase toward the phone (protocol, send endpoint).
@@ -151,7 +154,9 @@ export function mapMessage(m: UpstreamMessage, conversationId: string, cats: Cat
     at: m.timestamp,
     quote,
     blocks,
-    earlier: split ? split.earlier.map((e) => ({ text: e.text })) : [],
+    earlier,
+    bubbles: cls === 'cat' ? splitBubbles(text) : [],
+    process: cls === 'cat' ? processOf(earlier, m.toolEvents) : null,
   };
 }
 
