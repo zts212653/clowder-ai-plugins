@@ -8,6 +8,7 @@ const nativeIdPattern = /^ses_[a-zA-Z0-9]+$/;
 const unavailable = { ok: false, code: 'resume_unavailable', reason: 'OpenCode native session unavailable' };
 const diagnostics = {
   resume_unavailable: unavailable.reason,
+  session_busy: 'OpenCode session is in use. Finish the active run and retry this session.',
   opencode_native_failed: 'OpenCode native turn failed',
   opencode_native_exit_unconfirmed: 'OpenCode native process exit is unconfirmed',
 };
@@ -93,8 +94,9 @@ async function* runTurn(session, input, context) {
       if (!result) failure = 'opencode_native_exit_unconfirmed';
       else if (result.code !== 0 || !bound) failure = expected && !bound ? 'resume_unavailable' : 'opencode_native_failed';
     }
-  } catch {
-    failure ??= 'opencode_native_failed';
+  } catch (error) {
+    const code = error?.code;
+    failure ??= code === 'session_busy' || code === 'resume_unavailable' ? code : 'opencode_native_failed';
   } finally {
     cancellation[Symbol.dispose]();
     try {

@@ -125,3 +125,27 @@ test('matching cancellation terminates once and waits for the Host cleanup', asy
   assert.deepEqual(await f.actions.release(member), { ok: true });
   assert.equal(terminations, 1);
 });
+
+test('reports an occupied native session from the Host process grant without forwarding its details', async (t) => {
+  const f = fixture([{ type: 'step_start', sessionID: nativeId }, { type: 'text', sessionID: nativeId, part: { text: 'continued' } }]);
+  t.after(f.stop);
+  const originalOpen = f.context.nativeRuntime.openProcess;
+  f.context.nativeRuntime.openProcess = async () => {
+    throw Object.assign(new Error('private local diagnostic'), { code: 'session_busy' });
+  };
+  await f.actions.openSession({ ...member, resume: { nativeSessionId: nativeId, onUnavailable: 'fail' } });
+  const occupied = await Array.fromAsync(f.actions.startTurn(turn, f.context));
+  assert.deepEqual(occupied.map((event) => [event.type, event.code ?? event.errorCode]), [
+    ['error', 'session_busy'],
+    ['done', 'session_busy'],
+  ]);
+  assert.doesNotMatch(occupied[0].message, /private local diagnostic/);
+  assert.equal(f.started.length, 0);
+  f.context.nativeRuntime.openProcess = originalOpen;
+  const resumed = await Array.fromAsync(f.actions.startTurn({ ...turn, invocationId: 'retry-turn' }, f.context));
+  assert.deepEqual(resumed, [
+    { type: 'output', text: 'continued' },
+    { type: 'done', outcome: 'completed' },
+  ]);
+  assert.ok(f.started[0].args.includes(nativeId));
+});
