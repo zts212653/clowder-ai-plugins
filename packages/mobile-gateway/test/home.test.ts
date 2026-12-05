@@ -90,7 +90,14 @@ async function boot(fake: FakeState) {
     thread: (id: string) => upstream.state.threads.find((t) => t.id === id),
     home: async () => (await call(g.port, 'GET', '/v1/home', { key: g.key })).body,
     all: async () => (await call(g.port, 'GET', '/v1/conversations?scope=all', { key: g.key })).body.conversations as any[],
-    put: (id: string, body: unknown) => call(g.port, 'PUT', `/v1/conversations/${id}/home`, { key: g.key, body }),
+    /** A pin or unpin; a 200 always carries the write's version, kept apart so bodies compare as before. */
+    put: async (id: string, body: unknown) => {
+      const res = await call(g.port, 'PUT', `/v1/conversations/${id}/home`, { key: g.key, body });
+      if (res.status !== 200) return { ...res, version: undefined };
+      assert.ok(Number.isSafeInteger(res.body.version), `version in ${JSON.stringify(res.body)}`);
+      const { version, ...rest } = res.body;
+      return { ...res, body: rest, version: version as number };
+    },
     /** The full list's pinned conversations, sorted. */
     pinned: async () => (await g.all()).filter((c) => c.homePinned).map((c) => c.id).sort(),
   };
@@ -162,6 +169,22 @@ test('「首页」 pins to home and 「指挥」 leads, switched from the phone'
     assert.deepEqual(g.thread(PLAIN).labels, [WORK, 'lbl_demo_fresh']);
     await sse.waitFor((e) => e.event === 'home' && Number(e.id) > Number(shown.id) && starOf(e.data, PLAIN)?.folded === true);
     assert.equal((await call(g.port, 'GET', `/v1/conversations/${PLAIN}`, { key: g.key })).body.conversation.homePinned, false);
+    sse.close();
+  });
+
+  await t.test('a pin answers with the version of its write: above every home built before it, below every home built after', async () => {
+    const sse = events(g.port, g.key);
+    await new Promise((r) => setTimeout(r, 50));
+    const before = await g.home();
+    const on = await g.put(PLAIN, { onHome: true });
+    assert.ok(on.version! > before.version, `${on.version} > ${before.version}`);
+    const after = await g.home();
+    assert.ok(after.version > on.version!);
+    assert.equal(starOf(after, PLAIN).homePinned, true); // built after the write: it shows the new label
+    const event = await sse.waitFor((e) => e.event === 'home' && starOf(e.data, PLAIN)?.homePinned === true);
+    assert.ok(event.data.version > on.version!);
+    const off = await g.put(PLAIN, { onHome: false });
+    assert.ok(off.version! > event.data.version);
     sse.close();
   });
 

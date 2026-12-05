@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:https';
 import type { Socket } from 'node:net';
 import { hostname, networkInterfaces, userInfo } from 'node:os';
 import { DEFAULT_PORT, FORBIDDEN_PORTS, UPSTREAM_API_BASE, UPSTREAM_WEB_BASE } from './constants.js';
+import { sipsThumbnail, type AvatarResizer } from './http/avatars.js';
 import { createRoutes } from './http/routes.js';
 import { DeviceRegistry, type KeyValueStorage } from './pairing/devices.js';
 import { SseHub } from './sse/hub.js';
@@ -28,6 +29,8 @@ export interface GatewayOptions {
   readonly bindHost?: string;
   readonly listenPort?: number;
   readonly now?: () => number;
+  /** Avatar thumbnails; macOS `sips` by default (the gateway runs on the owner's Mac; tests pass a fake). */
+  readonly resizeAvatar?: AvatarResizer;
 }
 
 export type GatewayState = 'starting' | 'running' | 'error' | 'stopped';
@@ -146,6 +149,7 @@ export class MobileGateway {
         }
       },
       webBase: this.options.webBase ?? UPSTREAM_WEB_BASE,
+      resizeAvatar: this.options.resizeAvatar ?? sipsThumbnail,
       log: this.host.log,
       now,
     });

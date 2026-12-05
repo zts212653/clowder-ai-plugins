@@ -34,6 +34,6 @@ pnpm --filter @clowder-ai/mobile-gateway test
 pnpm --filter @clowder-ai/mobile-gateway build
 ```
 
-The build bundles the gateway and the libraries it uses (`socket.io-client`, `qrcode`) into a single `dist/index.js` with esbuild, so the package has no runtime dependencies. The certificate is produced with `node:crypto` without spawning external commands. The tests run the gateway on random ports against a fake Cat Café API (HTTP and Socket.IO) through pairing, home, conversations, sending, stopping, live events, reconnecting after an API restart and revoking a device.
+The build bundles the gateway and the libraries it uses (`socket.io-client`, `qrcode`) into a single `dist/index.js` with esbuild, so the package has no runtime dependencies. The certificate is produced with `node:crypto` without spawning external commands. Cat avatars are shrunk with macOS's built-in `sips` to a PNG at most 256 px on the longer side before they go to the phone (its temporary files are removed right away; the tests use a fake resizer). The tests run the gateway on random ports against a fake Cat Café API (HTTP and Socket.IO) through pairing, home, conversations, sending, stopping, live events, reconnecting after an API restart and revoking a device.
 
 The manifest declares `contractVersion` `0.1.0` and validates against the Contract `0.3.3-candidate.1` manifest schema. Installation on a real Host, the macOS firewall prompt and certificate pinning in the phone app have not been verified yet.

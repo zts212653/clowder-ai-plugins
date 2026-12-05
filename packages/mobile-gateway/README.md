@@ -34,6 +34,6 @@ pnpm --filter @clowder-ai/mobile-gateway test
 pnpm --filter @clowder-ai/mobile-gateway build
 ```
 
-构建用 esbuild 把网关和它用到的库（`socket.io-client`、`qrcode`）打成一个 `dist/index.js`，包没有运行时依赖。证书用 `node:crypto` 生成，不调外部命令。测试里有一个假的猫咖 API（HTTP 和 Socket.IO），网关在随机端口上对着它跑完配对、首页、对话、发消息、停止、实时推送、断线重连和作废设备。
+构建用 esbuild 把网关和它用到的库（`socket.io-client`、`qrcode`）打成一个 `dist/index.js`，包没有运行时依赖。证书用 `node:crypto` 生成，不调外部命令。猫的头像先用 macOS 自带的 `sips` 缩成最长边 256 px 的 PNG 再给手机（临时文件用完就删，测试里换成假的缩图函数）。测试里有一个假的猫咖 API（HTTP 和 Socket.IO），网关在随机端口上对着它跑完配对、首页、对话、发消息、停止、实时推送、断线重连和作废设备。
 
 插件声明的 `contractVersion` 是 `0.1.0`，按 Contract `0.3.3-candidate.1` 的清单校验过。真机安装、macOS 防火墙弹窗和手机端的证书固定还没有在真实 Host 上验证。

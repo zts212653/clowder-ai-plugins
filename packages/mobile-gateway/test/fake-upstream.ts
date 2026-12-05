@@ -22,6 +22,8 @@ export interface FakeState {
   constellation?: any;
   /** Answer `GET /api/home/constellation` with this status instead; 503 is the host's "reader not wired yet". */
   constellationStatus?: number;
+  /** Avatar images served by the web as `image/png`, by path (`/avatars/opus.png` is always a tiny PNG). */
+  avatars?: Map<string, Buffer>;
   /** Answer `POST /api/home/waiting/snooze` with this status instead of 200 (a function decides per call). */
   snoozeStatus?: number | ((ids: string[]) => number);
   /** The owner's thread labels `{id, name, color, sortOrder, createdBy, createdAt}`; threads carry `labels: string[]`. */
@@ -141,9 +143,10 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://fake');
     const path = url.pathname;
-    if (path === '/avatars/opus.png') {
+    const avatar = path === '/avatars/opus.png' ? PNG : state.avatars?.get(path);
+    if (avatar) {
       res.writeHead(200, { 'content-type': 'image/png' });
-      res.end(PNG);
+      res.end(avatar);
       return;
     }
     if (path === '/api/session') {

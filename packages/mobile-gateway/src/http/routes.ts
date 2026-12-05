@@ -17,6 +17,7 @@ import type { Sync } from '../state/sync.js';
 import { readDraft, writeDraftText, type HostDraft } from '../upstream/draft.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
 import { findMessage, readMessages, readThread, type MessagePage } from '../upstream/reads.js';
+import { createAvatarRoute, type AvatarResizer } from './avatars.js';
 import { createHomeRoutes } from './home-routes.js';
 import { bearer, HttpError, readJson, sendError, sendJson, str, upstreamFailure } from './io.js';
 
@@ -31,14 +32,14 @@ export interface RouteServices {
   readonly focus: Map<string, string | null>;
   readonly ownerName: () => Promise<string>;
   readonly webBase: string;
+  /** Makes the small PNG the phone gets for a cat avatar. */
+  readonly resizeAvatar: AvatarResizer;
   readonly log: Logger;
   readonly now: () => number;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SENT_MEMORY = 2000;
-const AVATAR_TTL_MS = 10 * 60_000;
-const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
 const READY_WAIT_MS = 15_000;
 /** The host's limit for a draft's text. */
 const DRAFT_MAX_CHARS = 100_000;
@@ -48,7 +49,6 @@ const isRevision = (v: unknown): v is number => typeof v === 'number' && Number.
 export function createRoutes(s: RouteServices) {
   const pairFailures: number[] = [];
   const sent = new Map<string, { threadId: string; result: Promise<{ messageId: string; draftRevision: number | null }> }>();
-  const avatars = new Map<string, { at: number; type: string; body: Buffer }>();
 
   async function requireDevice(req: IncomingMessage): Promise<DeviceRecord> {
     const key = bearer(req);
@@ -312,27 +312,7 @@ export function createRoutes(s: RouteServices) {
     }
   }
 
-  async function avatar(catId: string, res: ServerResponse): Promise<void> {
-    const cached = avatars.get(catId);
-    let entry = cached && s.now() - cached.at < AVATAR_TTL_MS ? cached : undefined;
-    if (!entry) {
-      const path = s.store.cats.get(catId)?.avatar;
-      if (!path || !path.startsWith('/') || path.startsWith('//')) throw new HttpError(404, 'avatar_not_found', 'No avatar for this cat');
-      const fromApi = path.startsWith('/api/') || path.startsWith('/uploads/');
-      const session = fromApi ? await s.upstream.session().catch(() => null) : null;
-      const upstream = await s.upstream
-        .raw('GET', path, { ...(fromApi ? {} : { base: s.webBase }), headers: { accept: 'image/*', ...(session ? { cookie: session.cookie } : {}) } })
-        .catch(() => null);
-      const type = String(upstream?.headers['content-type'] ?? '');
-      if (!upstream || upstream.status !== 200 || !type.startsWith('image/') || upstream.body.length > AVATAR_MAX_BYTES)
-        throw new HttpError(404, 'avatar_not_found', 'No avatar for this cat');
-      entry = { at: s.now(), type, body: upstream.body };
-      avatars.set(catId, entry);
-    }
-    res.writeHead(200, { 'content-type': entry.type, 'content-length': entry.body.length, 'cache-control': 'private, max-age=3600' });
-    res.end(entry.body);
-  }
-
+  const avatar = createAvatarRoute(s);
   const home = createHomeRoutes(s, { requireNotRevoked, requireConversation });
 
   async function ready(): Promise<void> {

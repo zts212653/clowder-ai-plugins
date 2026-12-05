@@ -218,9 +218,11 @@ test('home passes the host stars and waiting items through, with what the gatewa
     await new Promise((r) => setTimeout(r, 50));
     g.upstream.state.constellationStatus = 500; // the re-read fails: only the gateway's own drop can hide them
     const reads = g.upstream.constellationReads.length;
+    const builtBefore = (await g.home()).version;
     const res = await g.snooze({ ids: ['wait_demo_main', 'wait_demo_other'] });
     const before = Math.max(0, ...sse.list().map((e) => Number(e.id)));
     assert.equal(res.status, 200);
+    assert.ok(Number.isSafeInteger(res.body.version) && res.body.version > builtBefore, `${res.body.version} > ${builtBefore}`);
     assert.ok(Math.abs(res.body.snoozedUntil - (Date.now() + SNOOZE_MS)) < 10_000);
     // The host's local-write guard: owner session, CSRF, and the local Hub's (loopback) Origin.
     const forwarded = g.upstream.snoozes.at(-1);
@@ -229,8 +231,10 @@ test('home passes the host stars and waiting items through, with what the gatewa
     const home = await g.home();
     assert.deepEqual(home.waiting.map((w: any) => w.id), ['wait_demo_gone', 'wait_demo_learn', 'wait_demo_new']);
     assert.deepEqual([home.stars[0].needsYou, home.stars[0].waiting], [0, null]);
+    assert.ok(home.version > res.body.version); // a home built after the write shows it and is newer
     const next = await sse.waitFor((e) => e.event === 'home' && Number(e.id) > before);
     assert.ok(!next.data.waiting.some((w: any) => w.id === 'wait_demo_main' || w.id === 'wait_demo_other'));
+    assert.ok(next.data.version > res.body.version); // built after the write
     await until(() => g.upstream.constellationReads.length > reads);
     assert.deepEqual((await g.home()).starsAsOf, now - 30_000); // the failed re-read kept the copy
     delete g.upstream.state.constellationStatus;

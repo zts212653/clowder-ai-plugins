@@ -15,7 +15,12 @@ export interface HomeRouteGuards {
   readonly requireConversation: (id: string) => Promise<void>;
 }
 
-/** The routes that change what home shows: pinning a conversation, and Not now for waiting items. */
+/**
+ * The routes that change what home shows: pinning a conversation, and Not now for waiting items. Each
+ * write answers with a version from the home-version counter, taken once the store reflects the write:
+ * every home built before it has a lower version and every home built after it a higher one, so the app
+ * knows which homes already show its write.
+ */
 export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
   /** `PUT /v1/conversations/:id/home` `{"onHome": boolean}`: add or remove only the 「首页」 label. */
   async function setHome(threadId: string, device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -30,9 +35,10 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
       throw upstreamFailure(error);
     }
     if (!found) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
+    const version = s.store.nextHomeVersion(); // the store has the thread with its new labels
     s.sync.changed(); // the pin shows (and unfolds) at once, from the live label
     s.sync.homeData.soon(); // then the host ranks again
-    sendJson(res, 200, { conversationId: threadId, onHome: s.store.isOnHome(threadId) });
+    sendJson(res, 200, { conversationId: threadId, onHome: s.store.isOnHome(threadId), version });
   }
 
   /**
@@ -55,7 +61,7 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
       throw upstreamFailure(error, false);
     }
     s.sync.homeData.snoozed(forward);
-    sendJson(res, 200, { snoozedUntil });
+    sendJson(res, 200, { snoozedUntil, version: s.store.nextHomeVersion() }); // the ids are out of the copy
   }
 
   return { setHome, snooze };

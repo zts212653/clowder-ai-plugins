@@ -158,7 +158,8 @@ export async function boot(fake: FakeState) {
   const dataPath = await mkdtemp(join(tmpdir(), 'mg-int-'));
   const storage = memoryStorage();
   const host = { dataPath, storage, config: { get: async () => undefined }, log: silentLog };
-  const definition = createMobileGatewayPlugin({ upstreamBase: upstream.url, webBase: upstream.url, bindHost: '127.0.0.1', listenPort: 0 }).create();
+  // CI has no sips: the "thumbnail" here is the image itself.
+  const definition = createMobileGatewayPlugin({ upstreamBase: upstream.url, webBase: upstream.url, bindHost: '127.0.0.1', listenPort: 0, resizeAvatar: async (image) => image }).create();
   const settings = definition.settings(host);
   const activation = await definition.start(host);
   const rows = (await settings.actions['mobile.devices']!({})) as any;
