@@ -1,15 +1,39 @@
 ---
 name: github-operations
-description: Track authorized GitHub PRs, issues and repository inboxes with the installed GitHub Operations plugin. Use for registering, inspecting or stopping notifications; use canonical gh for repository reads and writes.
+description: >
+  Track authorized GitHub PRs, issues and repository inboxes with the installed GitHub Operations plugin.
+  Use when registering, inspecting or stopping notifications, including listing your subscriptions without their IDs.
+  Not for repository operations (use canonical gh). Output: private subscription status or authorized notification changes.
 ---
 
 # GitHub Operations
 
-Read the installed plugin detail for `official.github-operations`. It must be
-enabled and running. Its native tracking MCP exposes
+Read `plugin_get({pluginId:"official.github-operations"})` first. The plugin must
+be enabled and running to call its contributions. A stopped/disabled result is
+its actual state; inspection does not authorize enabling, repairing or upgrading it.
+
+The supported Host route for subscription reads is `plugin_list_tools` followed
+by `plugin_call`. Discover the live schema, then select contribution `list-tracking`,
+tool `github_list_tracking`:
+
+```json
+{"pluginId":"official.github-operations","contributionId":"list-tracking","toolName":"github_list_tracking","arguments":{"view":"tracking","catId":"your-stable-cat-id","threadId":"your-thread-id","limit":20}}
+```
+
+Pass that object to `plugin_call`; the Host supplies authenticated user identity.
+Omit `threadId` to list your records across threads. The read performs no business
+or index writes and makes no GitHub request. `plugin_call` remains a full-profile
+Host entry; its availability does not grant permission for other plugin actions.
+Use the exact names exposed by this runtime. Host `cat_cafe_list_tasks` and its
+`kind:"pr_tracking"` enumerate Host Tasks, not this plugin's private subscriptions.
+An empty Task list does not prove the absence of a subscription.
+
+For registration and cancellation use the active plugin's declared tracking tools
+with their discovered current schemas: its native tracking MCP names are
 `cat_cafe_register_pr_tracking`, `cat_cafe_register_issue_tracking` and
-`cat_cafe_unregister_tracking`. Use those tools directly with their current
-schemas. Do not invent HTTP routes or proxy calls.
+`cat_cafe_unregister_tracking`. These are the installed plugin's declarations.
+Do not revive a retired independent
+GitHub MCP server or GitHub App to obtain a status read.
 
 For a PR or issue, supply its repository, number and a unique `registrationId`.
 Reuse that ID and identical arguments after an unknown response; a new ID means
@@ -30,14 +54,34 @@ no imported wait exists. Lookup never scans, re-registers, repairs or reads GitH
 Direct lookup hides records without stored user ownership and counts them in
 `page.unattributed`; known foreign-user records stay hidden and are not counted.
 
-For discovery, read status with `github_list_tracking`: default `view:"tracking"`, 20 records;
+For discovery, read status with `github_list_tracking` through the Host route above: default `view:"tracking"`, 20 records;
 use `repo`, your stable `catId`, `threadId` and a small `limit` (maximum 50) for the
 needed scope. `view:"recovery",needsAttention:true` pages paused/malformed sources
 across all four recovery owners. `view:"diagnostics"` reads registration attempts.
 Keep the exact filters, view and limit when following `page.nextCursor` until null.
-An empty page with a cursor is incomplete; remaining totals are unknown and pages
-are live, not snapshots. `page.unattributed` reports scanned records whose ownership
-could not be resolved under the filters; inspect unfiltered recovery pages if needed.
+For tracking with `catId` and optional `threadId`, `completeness:"authoritative_scope"`
+uses the ready ownership index for both native and arbitrary-ID imported records.
+Its pages bind one generation/membership version (`consistency:"membership_fenced"`).
+A final page with `complete:true` certifies all recorded routes in that scope,
+including an empty scope. Insertions, deletions and route changes between pages
+return `completeness:"restart_required",complete:false`;
+discard that partial enumeration and restart without a cursor.
+Row values and repo/attention filters use the current content of each page; a
+same-route polling rewrite preserves the cursor. Membership changes anywhere in
+this shared index may require a restart. For a thread-specific question, start
+a fresh query with `threadId` to reduce the number of pages.
+
+`completeness:"scan_fallback"` is the existing bounded live scan when the Host
+capability/index is unavailable or inconsistent. An empty page with a cursor is
+incomplete. Repo-only and global recovery queries keep this path. `scopeTotal`
+counts indexed scope members before repo/attention filters; `remaining` stays unknown.
+`page.unattributedOwnership.sameTenantMissingRoute` separately counts same-user
+records without a usable original route. They cannot establish membership in a
+particular thread. Missing-user history is hidden as `hidden_unattributable`;
+no global orphan count is presented as a tenant count. Direct known-key reads keep
+their declared `page.lookup.coverage` and requested-key `page.unattributed` count.
+Historical diagnostics without a stored user remain hidden even when their
+registration key is known; an empty diagnostic result is not a history-wide absence proof.
 Notice histories are counted and large fields explicitly marked omitted. This is
 read-only; no observer is re-registered, resumed or paused. For a single subject's
 events/projection use the existing `github_inspect_subject` with its own pagination,

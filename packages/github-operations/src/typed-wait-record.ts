@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { PluginStorageHost } from '@clowder-ai/plugin-sdk';
 import type { TaskItem, WaitTerminationEventV1 } from './business/model/index.js';
 import { reconcileWaitRecovery, waitRecoveryScore, type GitHubWaitRecoveryFacts } from './typed-wait-recovery.js';
+import { trackingScopeProjection } from './tracking-scope-index.js';
 export const WAIT_PREFIX = 'github.typed-wait.v1.';
 export const waitKey = (id: string) => WAIT_PREFIX + createHash('sha256').update(id).digest('hex');
 /** Native registration identity. Imported waits retain their original arbitrary Task IDs. */
@@ -39,5 +40,5 @@ export async function publishWaitRecord(storage: PluginStorageHost, name: string
   if (!storage.compareAndSetIndexed) throw new IndexedWaitStorageUnavailableError();
   const recovery = reconcileWaitRecovery(record.task, record.recovery, now, intervalMs);
   return storage.compareAndSetIndexed(name, revision, { ...record, recovery },
-    { index: recovery.index, score: waitRecoveryScore(record.task, recovery) });
+    { index: recovery.index, score: waitRecoveryScore(record.task, recovery), lex: trackingScopeProjection(record, name) });
 }

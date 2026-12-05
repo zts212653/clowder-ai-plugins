@@ -1,16 +1,16 @@
 {
   "name": "@clowder-ai/github-operations",
-  "version": "0.1.0-alpha.47",
+  "version": "0.1.0-alpha.49",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "@clowder-ai/github-operations",
-      "version": "0.1.0-alpha.47",
+      "version": "0.1.0-alpha.49",
       "license": "MIT",
       "dependencies": {
         "@clowder-ai/plugin-contract": "0.4.0-candidate.0",
-        "@clowder-ai/plugin-sdk": "0.3.0-beta.2-candidate.14",
+        "@clowder-ai/plugin-sdk": "0.3.0-beta.2-candidate.16",
         "zod": "3.25.76",
         "@modelcontextprotocol/sdk": "1.26.0",
         "fastify": "4.29.1"
@@ -43,9 +43,9 @@
       "engines": {
         "node": ">=20.0.0"
       },
-      "version": "0.3.0-beta.2-candidate.14",
-      "resolved": "https://registry.npmjs.org/@clowder-ai/plugin-sdk/-/plugin-sdk-0.3.0-beta.2-candidate.14.tgz",
-      "integrity": "sha512-VJUEdjWSrzDZhz5Gpa+qPb+w/iMEvmll6SFzDdwICWttxMLuT1uhEICwSvvNe1nrMAzO8kA3qbWW5lIaC/GtqA==",
+      "version": "0.3.0-beta.2-candidate.16",
+      "resolved": "https://registry.npmjs.org/@clowder-ai/plugin-sdk/-/plugin-sdk-0.3.0-beta.2-candidate.16.tgz",
+      "integrity": "sha512-ZgmI/HIwPnv7zj/cAkMFab86+MKafu6zshkLsg/AmiXxp+A87FtOPdkiyk5lXojaSLSIHSQJRje76r4YlTAY+g==",
       "dependencies": {
         "@clowder-ai/plugin-contract": "0.4.0-candidate.0"
       }

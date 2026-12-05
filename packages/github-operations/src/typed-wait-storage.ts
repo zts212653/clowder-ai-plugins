@@ -7,6 +7,7 @@ import { storagePages } from './storage-pages.js';
 
 import { WAIT_PREFIX as PREFIX, waitKey as key, decodeWaitTask as decode, publishWaitRecord, type WaitRecordV1 as RecordV1, type RegistrationRequest } from './typed-wait-record.js';
 import { GitHubWaitRecoveryStorage } from './typed-wait-recovery-storage.js';
+import { TRACKING_SCOPE_SCHEMA, trackingSubjectPrefix, trackingScopeProjection } from './tracking-scope-index.js';
 export type { RegistrationRequest } from './typed-wait-record.js';
 
 function requestKey(request: RegistrationRequest): string {
@@ -95,6 +96,25 @@ export class GitHubWaitStorage implements ITaskStore {
   recoveryDiagnostics() { return this.recovery.diagnostics(); }
 
   async getBySubject(subjectKey: string, owner?: { userId: string; catId: string; threadId: string }): Promise<TaskItem | null> {
+    if (owner && this.storage.queryByLexPrefix) {
+      const prefix = trackingSubjectPrefix(subjectKey, owner);
+      const page = await this.storage.queryByLexPrefix({ schema: TRACKING_SCOPE_SCHEMA, prefix, limit: 2 });
+      if (page.status === 'ready') {
+        const tasks: TaskItem[] = [];
+        let valid = true;
+        for (const [name, entry] of Object.entries(page.entries)) {
+          const task = decode(entry.value);
+          if (name !== key(task.id) || task.subjectKey !== subjectKey || task.userId !== owner.userId
+            || task.ownerCatId !== owner.catId || task.threadId !== owner.threadId
+            || !trackingScopeProjection(entry.value, name).keys.includes(prefix)) { valid = false; break; }
+          tasks.push(task);
+        }
+        if (valid) {
+          if (tasks.length > 1 || page.nextCursor) throw new Error('Ambiguous private tracking subject; retain records for owner inspection');
+          return tasks[0] ?? null;
+        }
+      }
+    }
     const matches = new Map<string, { revision: number; task: TaskItem }>();
     const revisions = new Map<string, number>();
     for await (const page of storagePages(this.storage, PREFIX)) {
