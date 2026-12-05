@@ -12,11 +12,12 @@ import { PairingRejected, type DeviceRecord, type DeviceRegistry } from '../pair
 import type { SseHub } from '../sse/hub.js';
 import type { LabelKeeper } from '../state/label-keeper.js';
 import type { Logger } from '../state/schedule.js';
-import { isListedThread, type GatewayStore, type UpstreamThread } from '../state/store.js';
+import type { GatewayStore, UpstreamThread } from '../state/store.js';
 import type { Sync } from '../state/sync.js';
 import { readDraft, writeDraftText, type HostDraft } from '../upstream/draft.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
-import { findMessage, readMessages, readThread, type MessagePage } from '../upstream/reads.js';
+import { findMessage, readMessages, type MessagePage } from '../upstream/reads.js';
+import { readThreadInto, takeThreadAnswer } from '../state/thread-reads.js';
 import { createAvatarRoute, type AvatarResizer } from './avatars.js';
 import { createHomeRoutes } from './home-routes.js';
 import { bearer, HttpError, readJson, sendError, sendJson, str, upstreamFailure } from './io.js';
@@ -76,15 +77,14 @@ export function createRoutes(s: RouteServices) {
    * (`bubbleCli`) change on the desktop, and opening a conversation should show both as they are now.
    */
   async function refreshConversation(threadId: string): Promise<void> {
-    const mark = s.store.threadsMark();
     let thread: UpstreamThread | null;
     try {
-      thread = await readThread(s.upstream, threadId);
+      // A read that overlapped a write for it is read again, so the answer is never older than that write.
+      thread = await readThreadInto(s.store, s.upstream, threadId);
     } catch (error) {
       throw upstreamFailure(error);
     }
-    if (!thread || !isListedThread(thread)) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
-    s.store.upsertThread(thread, mark);
+    if (!thread) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
     s.sync.changed();
   }
 
@@ -275,12 +275,13 @@ export function createRoutes(s: RouteServices) {
     requireNotRevoked(device);
     await requireConversation(threadId);
     let thread: UpstreamThread;
+    const sent = s.store.threadsMark();
     try {
       thread = await s.upstream.json<UpstreamThread>('PATCH', `/api/threads/${encodeURIComponent(threadId)}`, { bubbleCli: bubbleCliOf(body.view) });
     } catch (error) {
       throw upstreamFailure(error);
     }
-    s.store.upsertThread(thread);
+    void takeThreadAnswer(s.store, s.upstream, thread, sent).catch((error) => s.log('warn', 'mobile gateway: thread read failed', { error: String(error) }));
     sendJson(res, 200, { conversationId: threadId, processView: processViewOf(thread.bubbleCli) });
   }
 

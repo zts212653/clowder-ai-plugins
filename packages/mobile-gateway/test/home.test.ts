@@ -440,6 +440,71 @@ test('review r8: a pin answers at once while the labels read after it hangs; hom
   sse.close();
 });
 
+/** A hold that releases on demand and tells when the held request arrived (failing the test after 10 s). */
+function holdOnce() {
+  let release!: () => void;
+  let arrived!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const came = new Promise<void>((r) => (arrived = r));
+  let used = false;
+  const take = () => {
+    if (used) return undefined;
+    used = true;
+    arrived();
+    return gate;
+  };
+  const held = Promise.race([came, new Promise<never>((_, no) => setTimeout(() => no(new Error('the held request never came')), 10_000).unref())]);
+  return { take, held, release };
+}
+
+test('review r9: an open-conversation read served after a pin and a desktop unpin is the truth: it is read again, not dropped', async (t) => {
+  const fake = state(true);
+  fake.threads.find((x) => x.id === LEARN)!.labels = [WORK];
+  const g = await boot(fake);
+  t.after(g.close);
+  await g.home();
+  const hold = holdOnce();
+  fake.holdBeforeThread = (id) => (id === LEARN ? hold.take() : undefined);
+  const reading = call(g.port, 'GET', `/v1/conversations/${LEARN}`, { key: g.key });
+  await hold.held; // the open's thread read reached the host, which serves it later
+  const priorReads = g.upstream.labelReads.length;
+  const pin = await g.put(LEARN, { onHome: true });
+  assert.equal(pin.status, 200);
+  await until(() => g.upstream.labelReads.length > priorReads, 3000);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(starOf(await g.home(), LEARN).homePinned, true);
+  g.thread(LEARN).labels = [WORK]; // the desktop unpins it
+  hold.release();
+  const result = await reading;
+  assert.equal(result.status, 200);
+  const homeNow = starOf(await g.home(), LEARN).homePinned;
+  const reopened = await call(g.port, 'GET', `/v1/conversations/${LEARN}`, { key: g.key });
+  assert.deepEqual([result.body.conversation.homePinned, homeNow, reopened.body.conversation.homePinned], [false, false, false]);
+});
+
+test('review r9: the full threads read held across a pin, served after a desktop unpin, has that thread read again', async (t) => {
+  const fake = state(true);
+  fake.threads.find((x) => x.id === LEARN)!.labels = [WORK];
+  const g = await boot(fake);
+  t.after(g.close);
+  await g.home();
+  await until(async () => (await g.upstream.roomSize(`thread:${MAIN}`)) > 0); // the gateway's socket is up
+  const hold = holdOnce();
+  fake.holdBeforeThreads = () => hold.take();
+  g.upstream.restart(); // the API restarts: the gateway reconnects and reads the whole list again
+  await hold.held;
+  const priorReads = g.upstream.labelReads.length;
+  const pin = await g.put(LEARN, { onHome: true });
+  assert.equal(pin.status, 200);
+  await until(() => g.upstream.labelReads.length > priorReads, 3000);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(starOf(await g.home(), LEARN).homePinned, true);
+  g.thread(LEARN).labels = [WORK]; // the desktop unpins it
+  hold.release(); // the list is served now: it carries the unpinned thread
+  await until(async () => starOf(await g.home(), LEARN).homePinned === false, 5000);
+  assert.equal((await g.all()).find((c) => c.id === LEARN)?.homePinned, false);
+});
+
 test('with no 「首页」 label nothing is pinned, and the first PUT on creates it, then labels the conversation', async (t) => {
   const g = await boot(state(false));
   t.after(g.close);

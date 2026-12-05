@@ -16,11 +16,12 @@ import { ACTIVITY_WINDOW_DAYS, descendantsOf, leadingCat } from '../model/quiet-
 import { applyActivity, KeyedThrottle, sameStatus, type ActivityEvent } from '../model/status.js';
 import type { SseHub } from '../sse/hub.js';
 import type { UpstreamClient } from '../upstream/http.js';
-import { readCats, readExecutions, readGroups, readMessages, readSince, readThread, readThreads } from '../upstream/reads.js';
+import { readCats, readExecutions, readGroups, readMessages, readSince, readThreads } from '../upstream/reads.js';
 import type { UpstreamEventName } from '../upstream/socket.js';
 import { HomeDataSync } from './home-data-sync.js';
 import type { LabelKeeper } from './label-keeper.js';
-import { Coalescer, guard, KeyedDebounce, mapLimit, type Logger } from './schedule.js';
+import { Coalescer, guard, KeyedDebounce, mapLimit, SingleFlight, type Logger } from './schedule.js';
+import { readThreadInto } from './thread-reads.js';
 import { toCatInfo, type GatewayStore, type UpstreamThread } from './store.js';
 
 // The gateway shares the API process: read history gently (cat replies carry tool events and can be large).
@@ -66,6 +67,12 @@ export class Sync {
   #watched = new Set<string>();
   /** Threads shown in home slots (talking conversations and members of talking groups). */
   #slotThreads = new Set<string>();
+  // The whole-list reads are single-flight: they never overlap, so each applies in the order the host
+  // served it (the poll, the reconnect, the stop route and the debounces all ask through these).
+  readonly #cats = new SingleFlight(() => this.#readCats());
+  readonly #threads = new SingleFlight(() => this.#readThreads());
+  readonly #groups = new SingleFlight(() => this.#readGroups());
+  readonly #executionsRead = new SingleFlight(() => this.#readExecutions());
 
   constructor(options: SyncOptions) {
     this.#o = options;
@@ -73,7 +80,7 @@ export class Sync {
     const log = options.log;
     this.#messages = new KeyedDebounce(250, (id) => this.#refreshMessages(id), log);
     this.#threadMeta = new KeyedDebounce(500, (id) => this.#refreshThread(id), log);
-    this.#executions = new KeyedDebounce(800, () => this.#refreshExecutions(), log);
+    this.#executions = new KeyedDebounce(800, () => this.#executionsRead.run(), log);
     this.homeData = new HomeDataSync({ upstream: options.upstream, store: options.store, log, changed: () => this.changed() });
     this.#home = new Coalescer(HOME_DEBOUNCE_MS, HOME_MIN_INTERVAL_MS, () => this.#publishHome(), log);
     this.#status = new KeyedThrottle((conversationId, status) => {
@@ -119,9 +126,9 @@ export class Sync {
     this.#every(EXECUTIONS_POLL_MS, () => this.#executions.trigger('all'));
     this.#every(HOME_DATA_POLL_MS, () => this.homeData.soon());
     // Group changes are not announced on the socket.
-    this.#every(GROUPS_POLL_MS, () => this.#refreshGroups().then(() => this.changed()));
-    this.#every(THREADS_POLL_MS, () => this.#refreshThreads().then(() => this.changed()));
-    this.#every(CATS_POLL_MS, () => this.#refreshCats());
+    this.#every(GROUPS_POLL_MS, () => this.#groups.run().then(() => this.changed()));
+    this.#every(THREADS_POLL_MS, () => this.#threads.run().then(() => this.changed()));
+    this.#every(CATS_POLL_MS, () => this.#cats.run());
     this.changed();
   }
 
@@ -146,7 +153,7 @@ export class Sync {
   async backfill(): Promise<void> {
     const { upstream, store } = this.#o;
     await upstream.session();
-    await Promise.all([this.#refreshCats(), this.#refreshThreads(), this.#refreshExecutions(false), this.#refreshGroups(), this.homeData.refresh()]);
+    await Promise.all([this.#cats.run(), this.#threads.run(), this.#executionsRead.run(), this.#groups.run(), this.homeData.refresh()]);
     const since = this.#now() - ACTIVITY_WINDOW_DAYS * DAY_MS;
     const recent = [...store.threads.values()].filter((t) => t.lastActiveAt >= since).map((t) => t.id);
     await mapLimit(recent, BACKFILL_CONCURRENCY, (threadId) =>
@@ -159,11 +166,11 @@ export class Sync {
     );
   }
 
-  async #refreshCats(): Promise<void> {
+  async #readCats(): Promise<void> {
     for (const cat of await readCats(this.#o.upstream)) if (typeof cat?.id === 'string') this.#o.store.cats.set(cat.id, toCatInfo(cat));
   }
 
-  async #refreshThreads(): Promise<void> {
+  async #readThreads(): Promise<void> {
     const { store, upstream, labels, log } = this.#o;
     const mark = store.threadsMark();
     const [threads] = await Promise.all([
@@ -171,18 +178,17 @@ export class Sync {
       // At backfill and on every poll: the labels named 「首页」 and 「指挥」 now (a rename moves the meaning).
       labels.refresh().catch((error) => log('warn', 'mobile gateway: labels unavailable', { error: String(error) })),
     ]);
-    store.setThreads(threads, mark);
+    // Threads written while the list was in flight: the list may be older for them, so read each again.
+    const again = store.setThreads(threads, mark);
+    await Promise.all(again.map((id) => readThreadInto(store, upstream, id).catch((error) => log('warn', 'mobile gateway: thread read failed', { error: String(error) }))));
   }
 
   async #refreshThread(threadId: string): Promise<void> {
-    const mark = this.#o.store.threadsMark();
-    const thread = await readThread(this.#o.upstream, threadId);
-    if (thread) this.#o.store.upsertThread(thread, mark);
-    else this.#o.store.threads.delete(threadId);
+    await readThreadInto(this.#o.store, this.#o.upstream, threadId);
     this.changed();
   }
 
-  async #refreshGroups(): Promise<void> {
+  async #readGroups(): Promise<void> {
     try {
       this.#o.store.setGroups(await readGroups(this.#o.upstream));
     } catch (error) {
@@ -190,7 +196,7 @@ export class Sync {
     }
   }
 
-  async #refreshExecutions(publish = true): Promise<void> {
+  async #readExecutions(): Promise<void> {
     const { store } = this.#o;
     store.setExecutions(await readExecutions(this.#o.upstream));
     // A `done` we did not hear (socket gap): a live cat with no run left has finished.
@@ -202,10 +208,9 @@ export class Sync {
         if (!stillRunning) cats.set(catId, applyActivity(activity, { type: 'done', at: now }));
       }
     }
-    if (publish) {
-      for (const threadId of this.#watched) this.#pushStatus(threadId);
-      this.changed();
-    }
+    // At backfill nothing is watched yet and nothing publishes before ready.
+    for (const threadId of this.#watched) this.#pushStatus(threadId);
+    this.changed();
   }
 
   async #refreshMessages(threadId: string): Promise<void> {
@@ -261,16 +266,13 @@ export class Sync {
 
   /** Re-read running executions now (the stop route needs the current catId of an execution). */
   refreshExecutionsNow(): Promise<void> {
-    return this.#refreshExecutions();
+    return this.#executionsRead.run();
   }
 
   /** Make sure a thread the phone asks for is known; false when the API does not have it. */
   async loadThread(threadId: string): Promise<boolean> {
     if (this.#o.store.threads.has(threadId)) return true;
-    const thread = await readThread(this.#o.upstream, threadId);
-    if (!thread) return false;
-    this.#o.store.upsertThread(thread);
-    return this.#o.store.threads.has(threadId);
+    return (await readThreadInto(this.#o.store, this.#o.upstream, threadId)) !== null;
   }
 
   /** Something on the quiet view may have changed. */
@@ -353,7 +355,7 @@ export class Sync {
     this.#executions.trigger('all');
     this.homeData.soon();
     guard(this.#o.log, 'reconnect refresh', async () => {
-      await Promise.all([this.#refreshThreads(), this.#refreshGroups()]);
+      await Promise.all([this.#threads.run(), this.#groups.run()]);
       for (const id of this.#watched) this.#messages.trigger(id);
       this.changed();
     });

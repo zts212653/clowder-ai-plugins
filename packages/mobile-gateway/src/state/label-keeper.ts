@@ -1,8 +1,9 @@
 import { HOME_LABEL_COLOR, HOME_LABEL_NAME, LEAD_LABEL_NAME, labelIdsNamed, type OwnerLabel } from '../model/labels.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
 import { readLabels } from '../upstream/reads.js';
-import type { Logger } from './schedule.js';
+import { SingleFlight, type Logger } from './schedule.js';
 import { isListedThread, type GatewayStore, type UpstreamThread } from './store.js';
+import { takeThreadAnswer } from './thread-reads.js';
 
 export interface LabelKeeperOptions {
   readonly upstream: UpstreamClient;
@@ -35,8 +36,7 @@ export class LabelKeeper {
   readonly #o: LabelKeeperOptions;
   /** Labels reads started (a read's number); a write's state remembers the count when it was set. */
   #reads = 0;
-  #inFlight: Promise<void> | null = null;
-  #next: Promise<void> | null = null;
+  readonly #flight = new SingleFlight(() => this.#read());
   /** Per conversation, the last write's PATCH (settled, never rejecting): writes go to the host one by one. */
   readonly #writes = new Map<string, Promise<unknown>>();
   #retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -58,37 +58,19 @@ export class LabelKeeper {
    * this call has applied; rejects when that read failed.
    */
   refresh(): Promise<void> {
-    // A read already queued has not started yet, even when the one before it just ended: join it.
-    if (this.#next) return this.#next;
-    if (!this.#inFlight) return this.#read();
-    this.#next = this.#inFlight.then(
-      () => this.#readNext(),
-      () => this.#readNext(),
-    );
-    return this.#next;
+    return this.#flight.run();
   }
 
-  #readNext(): Promise<void> {
-    this.#next = null;
-    return this.#read();
-  }
-
-  #read(): Promise<void> {
+  async #read(): Promise<void> {
     const number = ++this.#reads;
-    const read = (async () => {
-      let labels: OwnerLabel[];
-      try {
-        labels = await readLabels(this.#o.upstream);
-      } catch (error) {
-        this.#scheduleRetry();
-        throw error;
-      }
-      this.#apply(labels, number);
-    })().finally(() => {
-      if (this.#inFlight === read) this.#inFlight = null;
-    });
-    this.#inFlight = read;
-    return read;
+    let labels: OwnerLabel[];
+    try {
+      labels = await readLabels(this.#o.upstream);
+    } catch (error) {
+      this.#scheduleRetry();
+      throw error;
+    }
+    this.#apply(labels, number);
   }
 
   #apply(labels: readonly OwnerLabel[], number: number): void {
@@ -146,13 +128,17 @@ export class LabelKeeper {
   async #write(threadId: string, onHome: boolean): Promise<boolean> {
     const labelByName = { name: HOME_LABEL_NAME, present: onHome, ...(onHome ? { createIfMissing: { color: HOME_LABEL_COLOR } } : {}) };
     let fresh: UpstreamThread;
+    const sent = this.#o.store.threadsMark();
     try {
       fresh = await this.#o.upstream.json<UpstreamThread>('PATCH', `/api/threads/${encodeURIComponent(threadId)}`, { labelByName });
     } catch (error) {
       if (error instanceof UpstreamError && error.status === 404) return false;
       throw error;
     }
-    this.#o.store.upsertThread(fresh);
+    // Taken at once unless another answer for the thread landed meanwhile (then it is read again).
+    void takeThreadAnswer(this.#o.store, this.#o.upstream, fresh, sent).catch((error) =>
+      this.#o.log('warn', 'mobile gateway: thread read failed', { error: String(error) }),
+    );
     this.#o.store.pinOverrides.set(threadId, { onHome, read: this.#reads });
     this.refresh().catch((error) => this.#o.log('warn', 'mobile gateway: labels unavailable after a pin; reading them again shortly', { error: String(error) }));
     return isListedThread(fresh);

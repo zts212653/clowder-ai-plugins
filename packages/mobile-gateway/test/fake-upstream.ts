@@ -31,6 +31,9 @@ export interface FakeState {
   holdLabels?: () => Promise<void> | undefined;
   /** Runs when a labels read arrives, before the host looks at the labels: a promise makes the host serve it later. */
   holdBeforeLabels?: () => Promise<void> | undefined;
+  /** The same for a read of one thread (`GET /api/threads/:id`) and of the whole list (`GET /api/threads`). */
+  holdBeforeThread?: (threadId: string) => Promise<void> | undefined;
+  holdBeforeThreads?: () => Promise<void> | undefined;
   /** Avatar images served by the web as `image/png`, by path (`/avatars/opus.png` is always a tiny PNG). */
   avatars?: Map<string, Buffer>;
   /** Answer `POST /api/home/waiting/snooze` with this status instead of 200 (a function decides per call). */
@@ -213,10 +216,14 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     }
     const token = tokenOf(req);
     if (!token || !valid.has(token)) return json(res, 401, { error: 'Identity required' });
-    if (req.method === 'GET' && path === '/api/threads') return json(res, 200, { threads: state.threads });
+    if (req.method === 'GET' && path === '/api/threads') {
+      await state.holdBeforeThreads?.();
+      return json(res, 200, { threads: state.threads });
+    }
     const single = path.match(/^\/api\/threads\/([^/]+)$/);
     if (req.method === 'GET' && single) {
       threadReads.push(decodeURIComponent(single[1]!));
+      await state.holdBeforeThread?.(decodeURIComponent(single[1]!));
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       return t ? json(res, 200, t) : json(res, 404, { error: 'Thread not found' });
     }
