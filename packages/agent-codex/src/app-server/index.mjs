@@ -209,11 +209,13 @@ function create() {
               yield failed;
               return;
             }
-            const usage = watcher ? watcherUsage() : undefined;
+            const panel = watcher?.mode === 'panel';
+            const usage = watcher && !panel ? watcherUsage() : undefined;
             const turn = { invocationId: input.invocationId, inputDeliveries: new Map() };
             const acknowledged = Promise.withResolvers();
             session.turn = turn;
             const received = [];
+            const panelToolReceipt = Symbol('panel tool receipt');
             let wake;
             let connectionClosed = false;
             const matchesCompletion = (event) =>
@@ -230,7 +232,12 @@ function create() {
             });
             const requestInteraction = context.nativeRuntime?.requestInteraction;
             const unsubscribeWatcher = watcher ? session.rpc.subscribeWatcherTools(
-              watcherToolHandler(session, turn, watcherPort, acknowledged.promise, context.signal),
+              watcherToolHandler(session, turn, watcherPort, acknowledged.promise, context.signal, panel ? (tool, result) => {
+                if (turn.ended || turn.cancelRequested || context.signal.aborted || !nativeId(tool.callId)) return;
+                received.push({ method: panelToolReceipt, params: { callId: tool.callId, name: tool.tool,
+                  status: result?.success === true ? 'ok' : 'error' } });
+                wake?.();
+              } : undefined),
             ) : undefined;
             const unsubscribeQuestions = !watcher && session.nativePolicy && requestInteraction
               ? session.rpc.subscribeQuestions(async ({ id, method, params }) => {
@@ -304,7 +311,7 @@ function create() {
               const result = await session.rpc.request('turn/start', {
                 threadId: session.nativeId,
                 input: [{ type: 'text', text: input.prompt, text_elements: [] }],
-                ...(watcher ? { outputSchema: watcher.outputSchema } : {}),
+                ...(watcher && !panel ? { outputSchema: watcher.outputSchema } : {}),
                 ...(role ? {
                   collaborationMode: {
                     mode: 'default',
@@ -335,6 +342,15 @@ function create() {
                   wake = undefined;
                   continue;
                 }
+                if (event.method === panelToolReceipt) {
+                  const { callId, name, status } = event.params;
+                  if (!visibleCalls.has(callId)) {
+                    visibleCalls.set(callId, null);
+                    yield { type: 'tool_call', callId, name };
+                    yield { type: 'tool_result', callId, status };
+                  }
+                  continue;
+                }
                 const params = event.params;
                 if (matchesCompletion(event)) {
                   const status = params.turn.status;
@@ -345,7 +361,7 @@ function create() {
                     }
                     await watcherHistoryCall(session, context.signal, history =>
                       watcherPort.completed({ threadId: session.nativeId, turnId: turn.id, history,
-                        ...(usage.value ? { usage: usage.value } : {}) }));
+                        ...(usage?.value ? { usage: usage.value } : {}) }));
                   }
                   yield {
                     type: 'done',

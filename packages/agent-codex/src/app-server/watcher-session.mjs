@@ -3,15 +3,21 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 export async function prepareWatcherPlan(port) {
   const plan = await port.prepare();
   const config = plan?.config;
-  const provider = config?.model_providers?.[config.model_provider];
-  const endpoint = typeof provider?.base_url === 'string' ? URL.parse(provider.base_url) : null;
   if (typeof plan?.instructions !== 'string' || !object(plan.outputSchema) ||
       !Array.isArray(plan.tools) || plan.tools.some(tool =>
         typeof tool?.name !== 'string' || !tool.name || !object(tool.inputSchema)) ||
-      !endpoint || endpoint.protocol !== 'http:' || endpoint.hostname !== '127.0.0.1' || !endpoint.port ||
-      endpoint.username || endpoint.password || config.model_context_window !== 30000 ||
-      provider.supports_websockets !== false || !object(config.mcp_servers) ||
-      Object.values(config.mcp_servers).some(server => server?.enabled !== false))
+      !object(config?.mcp_servers) || Object.values(config.mcp_servers).some(server => server?.enabled !== false))
+    throw new Error('Invalid bounded or panel watcher plan');
+  if (plan.mode === 'panel') {
+    if (config.model_provider !== 'openai' || config.model_providers !== undefined)
+      throw new Error('Invalid panel watcher plan');
+    return plan;
+  }
+  const provider = config.model_providers?.[config.model_provider];
+  const endpoint = typeof provider?.base_url === 'string' ? URL.parse(provider.base_url) : null;
+  if (plan.mode !== undefined || !endpoint || endpoint.protocol !== 'http:' || endpoint.hostname !== '127.0.0.1' ||
+      !endpoint.port || endpoint.username || endpoint.password || config.model_context_window !== 30000 ||
+      provider.supports_websockets !== false)
     throw new Error('Invalid bounded watcher plan');
   return plan;
 }
@@ -47,7 +53,7 @@ export async function watcherHistoryCall(session, signal, invoke) {
   }
 }
 
-export function watcherToolHandler(session, turn, port, acknowledged, signal) {
+export function watcherToolHandler(session, turn, port, acknowledged, signal, onResult) {
   const refused = { success: false, contentItems: [{ type: 'inputText', text: 'Watcher tool unavailable. Finish the checkpoint using the available observations.' }] };
   return async params => {
     if (params?.threadId !== session.nativeId || typeof params.turnId !== 'string' ||
@@ -56,8 +62,11 @@ export function watcherToolHandler(session, turn, port, acknowledged, signal) {
     await acknowledged;
     if (params.turnId !== turn.id || turn.ended || turn.cancelRequested || signal.aborted) return refused;
     try {
-      return await port.callTool({ threadId: session.nativeId, turnId: turn.id, callId: params.callId,
-        tool: params.tool, arguments: params.arguments });
+      const request = { threadId: session.nativeId, turnId: turn.id, callId: params.callId,
+        tool: params.tool, arguments: params.arguments };
+      const result = await port.callTool(request);
+      onResult?.(request, result);
+      return result;
     } catch {
       return refused;
     }

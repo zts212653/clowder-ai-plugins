@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import adapter from '../../src/app-server/index.mjs';
+import { prepareWatcherPlan, watcherToolHandler } from '../../src/app-server/watcher-session.mjs';
 
 const threadId = 'e91ef225-2806-4243-a769-000000000001';
 const turnId = 'turn-watcher-1';
@@ -60,7 +61,12 @@ async function fixture(t, options = {}) {
     async accepted(ids) { assert.deepEqual(ids, { threadId, turnId }); order.push('accepted'); if (options.acceptFails) throw new Error('binding not durable'); accepted.resolve(); },
     async callTool(params) { order.push('tool'); assert.equal(params.threadId, threadId); return { success: true, contentItems: [] }; },
     async completed({ threadId: seen, turnId: turn, usage, history }) {
-      assert.equal(seen, threadId); assert.equal(turn, turnId); assert.deepEqual(usage, { input_tokens: 15 }); order.push('completed');
+      assert.equal(seen, threadId); assert.equal(turn, turnId); order.push('completed');
+      if (options.plan?.mode === 'panel') {
+        assert.equal(usage, undefined);
+        return;
+      }
+      assert.deepEqual(usage, { input_tokens: 15 });
       assert.equal((await history.read()).thread.id, threadId);
       await assert.rejects(history.revert('other-turn'));
       await history.revert(turnId);
@@ -156,4 +162,52 @@ test('history port expires when the checkpoint callback returns', async t => {
   assert.deepEqual(Object.keys(expired).sort(), ['read', 'revert']);
   await assert.rejects(expired.read()); await assert.rejects(expired.revert(turnId));
   assert.ok(!f.calls.some(c => c.method === 'thread/read' || c.method === 'thread/revert'));
+});
+
+test('the Panel plan keeps all ambient MCP disabled without a bounded model endpoint', async () => {
+  const plan = {
+    mode: 'panel',
+    instructions: 'Watch the admitted thread',
+    tools: [{ name: 'cat_cafe_offer_suggestion', inputSchema: { type: 'object' } }],
+    outputSchema: {},
+    config: { model_provider: 'openai', mcp_servers: { ambient: { enabled: false } } },
+  };
+  const port = { prepare: async () => plan };
+  assert.equal(await prepareWatcherPlan(port), plan);
+  plan.config.mcp_servers.ambient.enabled = true;
+  await assert.rejects(prepareWatcherPlan(port), /Invalid .*watcher plan/);
+});
+
+test('a panel tool receipt only follows the scoped Host result', async () => {
+  const item = { threadId: 'native-1', turnId: 'turn-1', tool: 'cat_cafe_offer_suggestion', callId: 'call-1', arguments: {} };
+  const plan = { nativeId: item.threadId, watcher: { tools: [{ name: item.tool }] } };
+  const received = [];
+  const result = { success: true, contentItems: [] };
+  const handler = watcherToolHandler(
+    plan, { id: item.turnId }, { callTool: async (input) => { assert.deepEqual(input, item); return result; } },
+    Promise.resolve(), new AbortController().signal,
+    (...values) => received.push(values),
+  );
+  assert.equal(await handler(item), result);
+  assert.deepEqual(received, [[item, result]]);
+  await handler({ ...item, threadId: 'other' });
+  assert.equal(received.length, 1);
+});
+
+
+
+test('a panel round runs dynamic tools and emits only its admitted tool receipt without checkpoint RPC', async (t) => {
+  const f = await fixture(t, {
+    toolCall: 'watcher_read',
+    plan: { ...plan, mode: 'panel', config: { model_provider: 'openai', mcp_servers: {} } },
+  });
+  assert.equal(f.open.ok, true);
+  assert.deepEqual(await Array.fromAsync(f.start()), [
+    { type: 'native_bound', nativeSessionId: threadId },
+    { type: 'tool_call', name: 'watcher_read', callId: 'call-1' },
+    { type: 'tool_result', callId: 'call-1', status: 'ok' },
+    { type: 'done', outcome: 'completed' },
+  ]);
+  assert.equal(f.calls.find(({ method }) => method === 'turn/start').params.outputSchema, undefined);
+  assert.ok(!f.calls.some(({ method }) => method === 'thread/read' || method === 'thread/revert'));
 });
