@@ -81,7 +81,7 @@ function loopbackOrigin(value: unknown): boolean {
 export const SNOOZE_MS = 3 * 24 * 60 * 60_000;
 
 /**
- * One host star (contract v1). `ownerLastAt` is the host's `lastLandyAt`; everything not given is a
+ * One host star (contract v1); everything not given is a
  * plain star nobody is waiting in.
  */
 export function hostStar(threadId: string, rank: number, extra: Record<string, unknown> & { ownerLastAt?: number | null } = {}) {
@@ -94,7 +94,7 @@ export function hostStar(threadId: string, rank: number, extra: Record<string, u
     nameSource: 'status-cat',
     leadCatId: null,
     pinned: false,
-    lastLandyAt: ownerLastAt,
+    ownerLastAt,
     lastActiveAt: 1_795_000_000_000,
     runningCount: 0,
     waiting: null,

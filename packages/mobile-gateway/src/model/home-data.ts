@@ -35,7 +35,7 @@ export interface HomeStar {
   readonly name: string | null;
   /** The cat that spoke there last; null when the host does not know. */
   readonly leadCatId: string | null;
-  /** When the owner last spoke there (the host's `lastLandyAt`). */
+  /** When the owner last spoke there (the host's `ownerLastAt`). */
   readonly ownerLastAt: number | null;
   readonly lastActiveAt: number;
   readonly waiting: StarWaiting | null;
@@ -115,7 +115,7 @@ function starOf(v: unknown): HomeStar | null {
     rank: v.rank,
     name: textOrNull(v.name)?.trim() ?? null,
     leadCatId: textOrNull(v.leadCatId),
-    ownerLastAt: numberOrNull(v.lastLandyAt),
+    ownerLastAt: numberOrNull(v.ownerLastAt),
     lastActiveAt: v.lastActiveAt,
     waiting,
     why: Array.isArray(v.why) ? v.why.map(whyOf).filter(present) : [],
