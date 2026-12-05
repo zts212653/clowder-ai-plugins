@@ -40,6 +40,10 @@ test('keeps the same App Server live after the first turn, handles owner text an
     async close() { closed = true; },
   };
   const live = {
+    async authorizeStart(actual) {
+      assert.deepEqual(actual, scope);
+      return true;
+    },
     async attachAndHold(actual, peer) {
       assert.deepEqual(actual, scope);
       attached.resolve(peer);
@@ -76,6 +80,9 @@ test('keeps the same App Server live after the first turn, handles owner text an
   onEvent({ method: 'turn/started', params: { threadId: 'linked-child', turn: { id: 'child-turn' } } });
   onEvent({ method: 'turn/completed', params: { threadId: 'native', turn: { id: 'turn-1' } } });
   await firstTurnEnded.promise;
+  assert.deepEqual(await peer.request('turn/interrupt', { threadId: 'native', turnId: 'turn-1' }), {});
+  await assert.rejects(peer.request('turn/interrupt', { threadId: 'native', turnId: 'unverified' }), /outside the attached/);
+  assert.ok(!sent.some(([method]) => method === 'turn/interrupt'));
   assert.equal(closed, false);
   assert.equal(await peer.submitText('owner text', 'stored-message'), 'turn-2');
   onEvent({ method: 'item/completed', params: { threadId: 'linked-child', turnId: 'child-turn', item: {
@@ -164,6 +171,10 @@ test('the registered adapter requires exact Live authority and inventories it be
       const ended = Promise.withResolvers();
       const terminal = Promise.withResolvers();
       const live = {
+        async authorizeStart(scope) {
+          assert.deepEqual(scope, { hostSessionId: input.sessionId, nativeSessionId: threadId });
+          return true;
+        },
         async attachAndHold(scope, peer) {
           assert.deepEqual(scope, { hostSessionId: input.sessionId, nativeSessionId: threadId });
           attached.resolve(peer);

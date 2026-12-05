@@ -16,6 +16,7 @@ export function matchesLiveMcpInventory(inventory, names) {
 /** Own the realtime wire and input ordering in the Codex Worker for one admitted call. */
 export async function* runLiveSession({ rpc, scope, live, signal, initialTurn }) {
   let turnId;
+  let completedTurnId;
   let children;
   let boundaryOpen = false;
   let closed = false;
@@ -96,6 +97,11 @@ export async function* runLiveSession({ rpc, scope, live, signal, initialTurn })
   try {
     signal.throwIfAborted();
     yield { type: 'native_bound', nativeSessionId: threadId };
+    if (!(await live.authorizeStart(scope))) {
+      yield { type: 'done', outcome: 'cancelled' };
+      return;
+    }
+    signal.throwIfAborted();
     const accepted = await rpc.request('turn/start', initialTurn);
     turnId = accepted?.turn?.id;
     if (typeof turnId !== 'string' || !turnId || accepted.turn.status === 'failed') throw new Error('Live initial native turn unavailable');
@@ -107,10 +113,15 @@ export async function* runLiveSession({ rpc, scope, live, signal, initialTurn })
     });
     const attached = live.attachAndHold(scope, {
       async request(method, params) {
-        if (closed || params.threadId !== threadId ||
-            (!realtimeControls.has(method) && !(method === 'turn/interrupt' && params.turnId === turnId)))
-          throw new Error('Live RPC is outside the attached native thread');
-        return rpc.request(method, params);
+        if (!closed && params.threadId === threadId) {
+          if (realtimeControls.has(method)) return rpc.request(method, params);
+          if (method === 'turn/interrupt') {
+            if (turnId && params.turnId === turnId) return rpc.request(method, params);
+            // Host can request Stop while this exact terminal notification is still reaching it.
+            if (!turnId && completedTurnId && params.turnId === completedTurnId) return {};
+          }
+        }
+        throw new Error('Live RPC is outside the attached native thread');
       },
       async submitText(text, sourceMessageId) {
         if (closed || signal.aborted) throw new Error('Live call ended');
@@ -170,7 +181,10 @@ export async function* runLiveSession({ rpc, scope, live, signal, initialTurn })
       if (child.event) await live.observeSubexecution?.(child.event);
       if (params?.threadId !== threadId || child.scope !== 'root') continue;
       const completed = method === 'turn/completed' && params.turn?.id === turnId;
-      if (completed) turnId = undefined;
+      if (completed) {
+        completedTurnId = turnId;
+        turnId = undefined;
+      }
       await live.observe(next.notice);
       if (completed) await safeBoundary('turn_complete');
       else if (method === 'item/completed' && params.turnId === turnId && safeItemTypes.has(params.item?.type) &&
