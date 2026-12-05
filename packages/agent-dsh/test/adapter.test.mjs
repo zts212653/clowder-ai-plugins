@@ -249,3 +249,36 @@ test('opaque JSON in model names never becomes human-readable catalog text', () 
   assert.equal(result.selectedModelLabel, undefined);
   assert.equal(actions.modelCatalog({providers:[], savedModel:{provider:'legacy'}}).selectedModelLabel, undefined);
 });
+
+test('DSH worker keeps the exact CLI identity under the Host-owned ACP transport', async (t) => {
+  const actions = actionsFor(t);
+  const calls = [];
+  const acp = {
+    async open(input) {
+      calls.push(['open', input]);
+      return { ok: true, nativeSessionId: 'original' };
+    },
+    async *stream() {
+      yield { kind: 'update', update: { sessionId: 'original', update: textUpdate('portable reply') } };
+      yield { kind: 'terminal', stopReason: 'end_turn', finalResponse: true };
+    },
+    async prompt(input) {
+      calls.push(['prompt', input]);
+      return this.stream();
+    },
+    async release(id) { calls.push(['release', id]); },
+  };
+  const context = { nativeRuntime: { acp }, signal: new AbortController().signal };
+  assert.deepEqual(await actions.openSession({ ...open, resume: { nativeSessionId: 'original' } }, context), {
+    ok: true, binding: { state: 'bound', nativeSessionId: 'original' },
+  });
+  assert.deepEqual(await Array.fromAsync(actions.startTurn(input, context)), [
+    { type: 'output', text: 'portable reply' }, { type: 'done', outcome: 'completed' },
+  ]);
+  await actions.release(open, context);
+  assert.deepEqual(calls, [
+    ['open', { hostSessionId: 'host', resumeNativeSessionId: 'original' }],
+    ['prompt', { hostSessionId: 'host', prompt: 'new message' }],
+    ['release', 'host'],
+  ]);
+});

@@ -31,9 +31,9 @@ const packages = [
   ],
   [
     'agent-dsh',
-    '0.1.0-alpha.8',
-    'sha512-dROZMu05ftYVoNOX06z07V2ETZ26XjWvmLoAQocyk2Vpu5/VLXJkmiLrEN7bpg+u04VyDnn0KAR92tir2HOhsw==',
-    'sha512-l8f1bjsGOmye2J0T57ynRo1x19ToY3HilHV/3WXlojH+covbC8YN2qZlA24VCG27hoQR0Q7x5Ft9oLmIbWT8SA==',
+    '0.1.0-alpha.9',
+    'sha512-N/VpR/scCscT1ezJ61yQ3LF1K0k7F36AW892BQFnpD1cXNiEN9bMiWslX4DacVh/B9LniUWzS1eRacXj03wkwA==',
+    'sha512-sLuY5Z85E75/aJMKechAA8tUDPHrEibQKXM+n1O7eqIJ64EdxrAla07i5Kq4aRUxF45L11GTVDwC/RPLTaQWZQ==',
   ],
   [
     'agent-kimi',

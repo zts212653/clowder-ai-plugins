@@ -9,3 +9,5 @@ This alpha uses an isolated Desktop and a loopback model. The default launch gra
 This version is a candidate for the paired Host. Once the official catalog lists it, install and enable it in Settings → Plugins, then select the client in member settings. To resume after disabling it, enable the same plugin entry.
 
 Saved ACP routes display the model name and provider while retaining their full IDs. Removed models stay visible on existing members until a replacement is selected.
+
+Saved standalone DSH CLI members use the paired Host to verify the installed `@deepseek-ai/dsh` 0.2.1-rc.2 launcher and ACP profile on Windows, macOS, or Linux. The Host retains invocation-scoped MCP and tool approval authority. Windows Desktop keeps its separate native identity patch and process authorization.

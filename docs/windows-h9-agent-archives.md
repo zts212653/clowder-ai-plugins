@@ -29,7 +29,7 @@ Open Plugin Manager in your local Host, choose the local archive upload action, 
 | Kimi | CLI, ACP | `official.agent-kimi/kimi` | `0.1.0-alpha.5` |
 | OpenCode | CLI | `local.agent-opencode-run-json-candidate/opencode-run-json` | `0.1.0-alpha.2` |
 | OpenCode | ACP | `official.agent-opencode/opencode` | `0.1.0-alpha.3` |
-| DeepSeek Harness | ACP | `official.agent-dsh/dsh` | `0.1.0-alpha.8` |
+| DeepSeek Harness | ACP | `official.agent-dsh/dsh` | `0.1.0-alpha.9` |
 
 The three `local.*` identities belong to the V2 candidates in the Codex, Claude Code and OpenCode source trees. Native authorization uses the matching contribution and verified archive or package content digest. [Versioned SHA-512 pins](../scripts/pack-h9-agents.mjs)
 
