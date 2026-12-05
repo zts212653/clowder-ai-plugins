@@ -84,7 +84,7 @@ export function state(): FakeState {
     ],
     labels: [
       { id: HOME, name: '首页', color: '#E8A33D', sortOrder: 0, createdBy: 'default-user', createdAt: now - 90 * DAY },
-      { id: LEAD, name: '指挥', color: '#3D7BE8', sortOrder: 1, createdBy: 'default-user', createdAt: now - 90 * DAY },
+      { id: LEAD, name: '「指挥」', color: '#3D7BE8', sortOrder: 1, createdBy: 'default-user', createdAt: now - 90 * DAY },
       { id: WORK, name: '示例：工作', color: '#3D7BE8', sortOrder: 2, createdBy: 'default-user', createdAt: now - 80 * DAY },
     ],
     threads: [

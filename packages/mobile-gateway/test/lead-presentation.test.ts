@@ -57,7 +57,7 @@ function tools(n: number, start: number, open = 0) {
 function state(): FakeState {
   return {
     cats: [{ id: 'opus55', nickname: '宪宪', variantLabel: 'Opus 5.5' }],
-    labels: [{ id: LEAD_LABEL, name: '指挥', color: '#3D7BE8', sortOrder: 0, createdBy: 'default-user', createdAt: now - 90 * DAY }],
+    labels: [{ id: LEAD_LABEL, name: '「指挥」', color: '#3D7BE8', sortOrder: 0, createdBy: 'default-user', createdAt: now - 90 * DAY }],
     threads: [
       { id: LEAD, title: '示例：家里的大事', lastActiveAt: now - MIN, participants: ['opus55'], labels: [LEAD_LABEL] },
       { id: OTHER, title: '示例：普通的线', lastActiveAt: now - 2 * MIN, participants: ['opus55'], bubbleCli: 'collapsed' },

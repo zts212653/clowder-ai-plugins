@@ -42,6 +42,8 @@ labels. Renaming a label to something else takes its meaning away. 「指挥」 
 never created by the gateway.
 
 A conversation carrying the owner's label 「指挥」 (`LEAD_LABEL_NAME`) is a **lead conversation**.
+Exact names, as the owner's labels are named: the home label is `首页`; the lead label is `「指挥」`,
+its corner brackets part of the name (`指挥` without them is another label).
 Opening it shows the **lead presentation** (decided by the owner on 2026-11-30; the desktop shows
 lead conversations the same way). The gateway never creates this label and never reads tags in
 titles:

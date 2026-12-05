@@ -111,7 +111,7 @@ test('a labels read that started before the host created 「首页」 on a pin d
 
 test('the labels are the ones named 「首页」 and 「指挥」 now: renamed ones lose their meaning, pins go by the name', async () => {
   const store = new GatewayStore();
-  let labels: any[] = [{ id: 'lbl_demo_old_home', name: '首页' }, { id: 'lbl_demo_old_lead', name: '指挥' }];
+  let labels: any[] = [{ id: 'lbl_demo_old_home', name: '首页' }, { id: 'lbl_demo_old_lead', name: '「指挥」' }];
   const threads = threadsOf([['thread_demo_a', ['lbl_demo_old_home']]]);
   const host = fakeHost(() => labels, threads);
   const keeper = new LabelKeeper({ upstream: host.upstream, store, log: silentLog });
@@ -134,7 +134,7 @@ test('the labels are the ones named 「首页」 and 「指挥」 now: renamed o
   assert.deepEqual(states, [['lbl_demo_old_home', 'lbl_demo_new_home'], ['lbl_demo_old_home']]); // the renamed label stays on the thread
   assert.deepEqual(host.patches.map(([, body]) => body), [PIN, UNPIN]);
 
-  labels = [...labels, { id: 'lbl_demo_new_lead', name: '指挥' }];
+  labels = [...labels, { id: 'lbl_demo_new_lead', name: '「指挥」' }];
   await keeper.refresh();
   assert.deepEqual(store.leadLabelIds, ['lbl_demo_new_lead']);
 });
@@ -145,8 +145,8 @@ test('two labels named 「首页」 (or 「指挥」): either one counts, unpin 
     { id: 'lbl_demo_home_1', name: '首页' },
     { id: 'lbl_demo_work', name: '示例：工作' },
     { id: 'lbl_demo_home_2', name: '首页' },
-    { id: 'lbl_demo_lead_1', name: '指挥' },
-    { id: 'lbl_demo_lead_2', name: '指挥' },
+    { id: 'lbl_demo_lead_1', name: '「指挥」' },
+    { id: 'lbl_demo_lead_2', name: '「指挥」' },
   ];
   const threads = threadsOf([
     ['thread_demo_second', ['lbl_demo_home_2']],

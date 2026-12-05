@@ -48,7 +48,7 @@ function state(withHomeLabel: boolean): FakeState {
   ];
   return {
     cats: [{ id: 'opus55', nickname: '宪宪', variantLabel: 'Opus 5.5' }],
-    labels: [...(withHomeLabel ? [label(HOME, '首页', HOME_LABEL_COLOR)] : []), label(LEAD, '指挥'), label(WORK, '示例：工作')],
+    labels: [...(withHomeLabel ? [label(HOME, '首页', HOME_LABEL_COLOR)] : []), label(LEAD, '「指挥」'), label(WORK, '示例：工作')],
     threads,
     // The owner spoke in every one, newest first in list order: all five are corner-list slots (rooms joined).
     messages: new Map(threads.map((t, i) => [t.id, [msg(t.id, 'owner', now - (10 + i) * MIN), msg(t.id, 'opus55', now - (9 + i) * MIN)]])),
@@ -234,7 +234,7 @@ test('「首页」 pins to home and 「指挥」 leads, switched from the phone'
   await t.test('a renamed label loses its meaning: the labels named 首页 and 指挥 now are used, also after a restart', async () => {
     g.upstream.state.labels!.find((l) => l.id === HOME).name = '示例：常看';
     g.upstream.state.labels!.find((l) => l.id === LEAD).name = '示例：带队';
-    g.upstream.state.labels!.push(label('lbl_demo_new_home', '首页'), label('lbl_demo_new_lead', '指挥'));
+    g.upstream.state.labels!.push(label('lbl_demo_new_home', '首页'), label('lbl_demo_new_lead', '「指挥」'));
     g.thread(TAGGED).labels = ['lbl_demo_new_lead'];
     const writes = g.upstream.labelWrites.length;
     const on = await g.put(TAGGED, { onHome: true });
@@ -257,7 +257,7 @@ test('「首页」 pins to home and 「指挥」 leads, switched from the phone'
 
 test('two labels named 「首页」 and two named 「指挥」 (the web does not stop it): either counts on every list', async (t) => {
   const fake = state(true);
-  fake.labels!.push(label('lbl_demo_home_2', '首页'), label('lbl_demo_lead_2', '指挥'));
+  fake.labels!.push(label('lbl_demo_home_2', '首页'), label('lbl_demo_lead_2', '「指挥」'));
   fake.threads.find((x) => x.id === PLAIN)!.labels = [WORK, 'lbl_demo_home_2'];
   fake.threads.find((x) => x.id === TAGGED)!.labels = ['lbl_demo_lead_2'];
   fake.threads.find((x) => x.id === MAIN)!.labels = [HOME, WORK, 'lbl_demo_home_2', LEAD];
