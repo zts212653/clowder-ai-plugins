@@ -28,6 +28,12 @@ does not re-sort or re-filter.
 - Above the list, one merged card says how many cats are waiting for the owner, with the first
   line of each @-mention or approval. Every waiting item can be put off for three days
   (**Not now**, 「以后再说」); the host keeps that and the desktop hides it too.
+- An item left waiting for seven days wakes no cat; the host moves it to `stale`, and the card
+  ends with one row, 「N 件放了一周以上 ›」, that opens the list of them. Each can be dismissed
+  (「不处理」, with a reason or without; the host closes it like the inbox's ignore and wakes no
+  cat) or asked about (「问问」: its conversation opens with the cat's words quoted in the
+  composer and saved as the host draft; the cat wakes only when the owner sends). 「全部不处理」
+  dismisses the whole list.
 - Long-pressing a row peeks: the cat's @-mention in its own words when it is waiting for him,
   else the status line. Swipe left = Not now, right or tap = open.
 - Pulling down at the top of the list opens the **sky**: the same stars drawn as a constellation
@@ -101,6 +107,7 @@ The code expires after 5 minutes and works once.
 | `POST /v1/conversations/:id/messages` | Send `{"clientId": "<UUID>", "text": "..."}` → `202 {"clientId", "messageId", "draftRevision"}`; resending the same `clientId` does not duplicate. `clientId` is a UUID compared case-insensitively; the gateway normalizes it to lowercase in every response and event. An optional `"draftRevision": <n>` (the host draft revision the composer showed) makes the gateway take the sent text out of that draft once the message is accepted, keeping its attachments and reply target and leaving a draft changed since alone. The 202's `draftRevision` is the host draft revision after this, or `null` when the send carried none or the gateway could not read the draft; the app takes it as its draft revision. |
 | `POST /v1/conversations/:id/stop` | `{"executionId", "invocationId"}` (both required) → `200 {}` or `409 {"code": "execution_replaced" \| "execution_not_active"}` |
 | `PUT /v1/conversations/:id/home` | `{"onHome": true \| false}`: pin the conversation to home or unpin it (add or remove the 「首页」 label) → `200 {"conversationId", "onHome", "run", "version"}`; every home built after this write in that run has a higher `version`; a `home` event follows once the host ranked it again. The gateway asks the host to do it by the label's name in one step (`PATCH /api/threads/:id` with `labelByName`, the host's per-owner label lock): pinning adds the first 「首页」 only when none is there (creating it when the owner has none), unpinning takes off every 「首页」; other labels, including ones added meanwhile from another device, stay. Needs a host with that write (cat-cafe #7880) |
+| `POST /v1/stale/dismiss` | `{"ids": ["<stale id>", ...], "reason": "..."}` (1 to 200 ids from `home.stale`, each at most 600 characters, repeats count once; `reason` optional, at most 500 characters, left out when empty): 「不处理」 → `200 {"run", "version"}` (every home built after this write orders above them); then a `home` event follows without them. The gateway forwards them to the host (`POST /api/home/stale/dismiss {ids, reason?}`) in one call; no cat is woken. The app sends longer lists (「全部不处理」) in requests of at most 200, one after another, as for Not now |
 | `POST /v1/waiting/snooze` | `{"ids": ["<waiting id>", ...]}` (1 to 200 ids from `home.waiting`, the host's per-call limit; each at most 600 characters; repeats count once): Not now for three days → `200 {"snoozedUntil", "run", "version"}` (every home built after this write in that run has a higher `version`); then a `home` event follows without them. The gateway forwards them to the host (`POST /api/home/waiting/snooze`) in one call. The app puts off longer lists (「全部以后再说」) in requests of at most 200, one after another: when one fails, the ones before it stay put off and the rest come back |
 | `GET /v1/conversations/:id/messages/:messageId/process` | The detail of one reply's process card, fetched when the card is shown in detail → `{"messageId", "steps": [{"tool", "summary", "status": "ok" \| "error" \| "running", "at"}], "more": <n>}`; at most 80 steps, `more` counts the rest |
 | `PUT /v1/conversations/:id/process-view` | `{"view": "brief" \| "detail"}` → `200 {"conversationId", "processView"}`. Stored on the host thread (`bubbleCli`: brief = `collapsed`, detail = `expanded`) |
@@ -243,6 +250,9 @@ The code expires after 5 minutes and works once.
   `line` is the first line under the @ (at most 40 characters; an approval's title), `text` the
   message after the @ (at most 600 characters) for the peek card. `conversationName` is the star's
   `name` when the conversation is a star, else its title. Not now: `POST /v1/waiting/snooze`.
+- `stale`: the items left waiting for seven days or more, in the host's order, each shaped like a
+  `waiting` item plus `"staleSince"` (when it reached seven days). They are not repeated in
+  `waiting`. 「不处理」: `POST /v1/stale/dismiss`.
 - `allCount`: how many conversations the full list has.
 - `composeTarget`: `{"conversationId", "name"}`, where the bottom composer on home sends: the star the
   owner spoke in last (`name` is its star name; the app writes the button label in its own
@@ -261,7 +271,7 @@ not settled, and always shows the one computed from the other. An action is **co
 that orders above its answer's `run` and `version`: that home was built after the write, so it shows
 it (or what changed after it). Nothing else counts. A new pairing starts the app's order afresh.
 
-- **Not now** on its way: the items are hidden. When it went through, they stay hidden until a home
+- **Not now** and **不处理** on their way: the items are hidden. When it went through, they stay hidden until a home
   confirms it; if a later home lists them again (three days on), they show. When it failed, nothing is
   put back by hand: the items show again as the newest home lists them, and not at all if it no
   longer does.
