@@ -100,8 +100,8 @@ The code expires after 5 minutes and works once.
 | `GET /v1/conversations/:id/messages?before=<messageId>&limit=<n>` | Older messages, newest last → `{"messages": [...], "hasMore": bool}` |
 | `POST /v1/conversations/:id/messages` | Send `{"clientId": "<UUID>", "text": "..."}` → `202 {"clientId", "messageId", "draftRevision"}`; resending the same `clientId` does not duplicate. `clientId` is a UUID compared case-insensitively; the gateway normalizes it to lowercase in every response and event. An optional `"draftRevision": <n>` (the host draft revision the composer showed) makes the gateway take the sent text out of that draft once the message is accepted, keeping its attachments and reply target and leaving a draft changed since alone. The 202's `draftRevision` is the host draft revision after this, or `null` when the send carried none or the gateway could not read the draft; the app takes it as its draft revision. |
 | `POST /v1/conversations/:id/stop` | `{"executionId", "invocationId"}` (both required) → `200 {}` or `409 {"code": "execution_replaced" \| "execution_not_active"}` |
-| `PUT /v1/conversations/:id/home` | `{"onHome": true \| false}`: pin the conversation to home or unpin it (add or remove the 「首页」 label) → `200 {"conversationId", "onHome", "version"}`; every home built after this write has a higher `version`; a `home` event follows once the host ranked it again. The gateway asks the host to do it by the label's name in one step (`PATCH /api/threads/:id` with `labelByName`, the host's per-owner label lock): pinning adds the first 「首页」 only when none is there (creating it when the owner has none), unpinning takes off every 「首页」; other labels, including ones added meanwhile from another device, stay. Needs a host with that write (cat-cafe #7880) |
-| `POST /v1/waiting/snooze` | `{"ids": ["<waiting id>", ...]}` (1 to 200 ids from `home.waiting`, the host's per-call limit; each at most 600 characters; repeats count once): Not now for three days → `200 {"snoozedUntil", "version"}` (every home built after this write has a higher `version`); then a `home` event follows without them. The gateway forwards them to the host (`POST /api/home/waiting/snooze`) in one call. The app puts off longer lists (「全部以后再说」) in requests of at most 200, one after another: when one fails, the ones before it stay put off and the rest come back |
+| `PUT /v1/conversations/:id/home` | `{"onHome": true \| false}`: pin the conversation to home or unpin it (add or remove the 「首页」 label) → `200 {"conversationId", "onHome", "run", "version"}`; every home built after this write in that run has a higher `version`; a `home` event follows once the host ranked it again. The gateway asks the host to do it by the label's name in one step (`PATCH /api/threads/:id` with `labelByName`, the host's per-owner label lock): pinning adds the first 「首页」 only when none is there (creating it when the owner has none), unpinning takes off every 「首页」; other labels, including ones added meanwhile from another device, stay. Needs a host with that write (cat-cafe #7880) |
+| `POST /v1/waiting/snooze` | `{"ids": ["<waiting id>", ...]}` (1 to 200 ids from `home.waiting`, the host's per-call limit; each at most 600 characters; repeats count once): Not now for three days → `200 {"snoozedUntil", "run", "version"}` (every home built after this write in that run has a higher `version`); then a `home` event follows without them. The gateway forwards them to the host (`POST /api/home/waiting/snooze`) in one call. The app puts off longer lists (「全部以后再说」) in requests of at most 200, one after another: when one fails, the ones before it stay put off and the rest come back |
 | `GET /v1/conversations/:id/messages/:messageId/process` | The detail of one reply's process card, fetched when the card is shown in detail → `{"messageId", "steps": [{"tool", "summary", "status": "ok" \| "error" \| "running", "at"}], "more": <n>}`; at most 80 steps, `more` counts the rest |
 | `PUT /v1/conversations/:id/process-view` | `{"view": "brief" \| "detail"}` → `200 {"conversationId", "processView"}`. Stored on the host thread (`bubbleCli`: brief = `collapsed`, detail = `expanded`) |
 | `PUT /v1/conversations/:id/draft` | `{"text", "expectedRevision"}` → `200 {"text", "revision"}`, or `409 {"code": "draft_changed", "draft": {"text", "revision"}}` when the host draft changed since (another device typed). The host draft also holds attachments and a reply target; the gateway keeps them and only replaces the text. An empty `text` clears the text |
@@ -230,9 +230,11 @@ The code expires after 5 minutes and works once.
     `{"id", "title", "lastActiveAt", "running", "waiting"}`.
   - `cat` is the cat that spoke there last (the host's `leadCatId`), `running` and `status` are
     the gateway's live view as for every `Conversation`.
-- `version`: increases with every home the gateway builds (seeded from its clock in microseconds, so it
-  keeps increasing across gateway restarts). A home with a lower version than one the app already
-  has was built earlier and is not used, whichever way it arrived (a read answering late, an event).
+- `run` and `version`: `run` is a random id the gateway picks each time it starts; `version` counts
+  from 1 within a run, one step for every home it builds and every write it answers (no clock). Within
+  a run, a home with a lower version than one the app already has was built earlier and is not used,
+  whichever way it arrived (a read answering late, an event). A home from another run is a new start:
+  it is used, and it settles every write the app saw answered by an earlier run.
 - `starsAsOf`: when the host computed the stars, or `null` when the gateway has not got them yet
   (the host is older than this or did not answer): the app says so instead of showing an empty home.
 - `waiting`: the merged waiting card and the peek cards, in the host's order:
@@ -254,9 +256,9 @@ The code expires after 5 minutes and works once.
 ### What the app shows while the owner's actions cross reads
 
 The app keeps the gateway's newest home (by `version`) and the owner's actions that have not settled,
-and always shows the one computed from the other. An action is **confirmed** by a home whose
-`version` is higher than the `version` its answer carried: that home was built after the write, so
-it shows it (or what changed after it). Nothing else counts as confirmation.
+and always shows the one computed from the other. An action is **confirmed** by a home of the same
+`run` whose `version` is higher than the one its answer carried, or by any home of a later run: that
+home was built after the write, so it shows it (or what changed after it). Nothing else counts.
 
 - **Not now** on its way: the items are hidden. When it went through, they stay hidden until a home
   confirms it; if a later home lists them again (three days on), they show. When it failed, nothing is
@@ -269,8 +271,6 @@ it shows it (or what changed after it). Nothing else counts as confirmation.
 - **The cache** keeps the newest home with the actions that went through applied (not ones still on
   their way, whose result is unknown if the app is closed meanwhile), rewritten whenever one settles.
   A cold start with no network shows it.
-- After a `reset` event (the gateway started again, or lost track) the next home is used whatever its
-  `version`: a restarted gateway may count from a clock that went back.
 
 ## Events (`GET /v1/events`)
 
