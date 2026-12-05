@@ -766,7 +766,8 @@
       "needsYou": 0,
       "unread": 0,
       "lastHumanAt": 1795959000000,
-      "presentation": "lead"
+      "presentation": "lead",
+      "homePinned": true
     },
     {
       "kind": "group",
@@ -794,7 +795,8 @@
         "needsYou": 0,
         "unread": 1,
         "lastHumanAt": 1795958000000,
-        "presentation": "plain"
+        "presentation": "plain",
+        "homePinned": false
       },
       "running": 3,
       "needsYou": 0,
@@ -824,7 +826,8 @@
       "needsYou": 1,
       "unread": 0,
       "lastHumanAt": 1795957000000,
-      "presentation": "lead"
+      "presentation": "lead",
+      "homePinned": false
     }
   ],
   "working": [

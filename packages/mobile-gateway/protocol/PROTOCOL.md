@@ -121,13 +121,16 @@ The code expires after 5 minutes and works once.
   "needsYou": 0,
   "unread": 0,
   "lastHumanAt": 1795959000000,
-  "presentation": "lead"
+  "presentation": "lead",
+  "homePinned": true
 }
 ```
 
 - `presentation` is `"lead"` exactly when the conversation carries the 「指挥」 label, `"plain"`
   otherwise; the app picks the presentation from it.
 - `needsYou` counts the waiting items (`home.waiting`) in this conversation.
+- `homePinned` is true when the conversation carries the 「首页」 label (pinned to home). Every list
+  carries it, so the full list's long-press menu can offer 「固定到首页」 or 「取消固定」.
 - `cat` is the cat that leads this conversation (most messages in the last 10 days). It is
   `null` when a conversation has no cat at all.
 - `status.kind` is one of `idle`, `thinking`, `working`, `replying`, `replied`, `error`.
@@ -202,8 +205,8 @@ The code expires after 5 minutes and works once.
 - `stars`: the host's ranking, best first (at most 24), each a `Conversation` plus:
   - `name`: the short name the host's status cat wrote from the owner's first words in it, or the
     title until it wrote one. Home rows and the sky use `name`; the conversation screen uses `title`.
-  - `rank` (1 is first), `folded` (past the first 12 and not pinned: the list puts it under "更多",
-    the sky draws it on the outer ring), `homePinned` (carries 「首页」).
+  - `rank` (1 is first), `folded` (past the first 12 and not `homePinned`: the list puts it under
+    "更多", the sky draws it on the outer ring).
   - `note`: `{"text", "asOf"}`, the status cat's one line on where it stands (dates written out, no
     internal codes), or `null` until it wrote one; the app then shows `status`.
   - `waiting`: `{"count", "oldestAt"}` or `null`, the waiting items in it.

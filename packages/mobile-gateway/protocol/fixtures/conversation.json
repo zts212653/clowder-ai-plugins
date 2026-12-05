@@ -18,7 +18,8 @@
     "needsYou": 1,
     "unread": 0,
     "lastHumanAt": 1795959800000,
-    "presentation": "lead"
+    "presentation": "lead",
+    "homePinned": true
   },
   "children": {
     "total": 71,

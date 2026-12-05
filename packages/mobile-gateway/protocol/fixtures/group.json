@@ -26,7 +26,8 @@
       "needsYou": 0,
       "unread": 1,
       "lastHumanAt": 1795958000000,
-      "presentation": "plain"
+      "presentation": "plain",
+      "homePinned": false
     },
     {
       "id": "thread_demo_team_b",
@@ -47,7 +48,8 @@
       "needsYou": 0,
       "unread": 0,
       "lastHumanAt": 1795940000000,
-      "presentation": "plain"
+      "presentation": "plain",
+      "homePinned": false
     }
   ]
 }
