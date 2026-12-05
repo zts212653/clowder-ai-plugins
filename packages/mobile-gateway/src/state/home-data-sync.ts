@@ -76,13 +76,14 @@ export class HomeDataSync {
     this.#o.changed();
   }
 
-  /** Not now went through on the host: drop those items from the copy at once, then read the host again. */
+  /**
+   * Not now went through on the host: drop those items from the copy at once, then read the host again.
+   * The fence moves even with no copy yet: a read in flight saw the items before they were snoozed.
+   */
   snoozed(ids: readonly string[]): void {
+    this.#edits++;
     const data = this.#o.store.homeData;
-    if (data) {
-      this.#o.store.homeData = withoutWaiting(data, new Set(ids));
-      this.#edits++;
-    }
+    if (data) this.#o.store.homeData = withoutWaiting(data, new Set(ids));
     this.#o.changed();
     this.soon();
   }

@@ -113,8 +113,8 @@ export interface Home {
   readonly waiting: readonly WaitingItem[];
   /** How many conversations the full list has (the host's count). */
   readonly allCount: number;
-  /** The star the owner spoke in last; null when there is none. */
-  readonly composeTarget: { readonly conversationId: string; readonly label: string } | null;
+  /** The star the owner spoke in last (its `name`; the app words the button in its own language); null when there is none. */
+  readonly composeTarget: { readonly conversationId: string; readonly name: string } | null;
   readonly talking: readonly TalkingSlot[];
   readonly working: readonly WorkingItem[];
 }

@@ -16,15 +16,13 @@ test('「首页」 pins to home and is created with a color the host accepts; �
   assert.match(HOME_LABEL_COLOR, /^#[0-9a-fA-F]{6}$/);
 });
 
-test('resolve: the remembered id while it exists, else the first label with that name (trimmed), else null', () => {
-  assert.equal(resolveLabelId(labels, HOME_LABEL_NAME, null), 'lbl_demo_home');
-  assert.equal(resolveLabelId(labels, LEAD_LABEL_NAME, null), 'lbl_demo_lead');
-  assert.equal(resolveLabelId(labels, HOME_LABEL_NAME, 'lbl_demo_work'), 'lbl_demo_work'); // remembered, even under another name
-  assert.equal(resolveLabelId(labels, LEAD_LABEL_NAME, 'lbl_demo_deleted'), 'lbl_demo_lead');
-  assert.equal(resolveLabelId([{ id: 'lbl_demo_work', name: '示例：工作' }], HOME_LABEL_NAME, null), null);
-  assert.equal(resolveLabelId([], HOME_LABEL_NAME, 'lbl_demo_home'), null);
-  assert.equal(resolveLabelId([{ id: 'lbl_demo_x', name: '首页的事' }], HOME_LABEL_NAME, null), null);
-  assert.equal(resolveLabelId([{ id: 'lbl_demo_x', name: '「指挥」' }], LEAD_LABEL_NAME, null), null);
+test('resolve: the first label carrying that name now (trimmed), else null', () => {
+  assert.equal(resolveLabelId(labels, HOME_LABEL_NAME), 'lbl_demo_home');
+  assert.equal(resolveLabelId(labels, LEAD_LABEL_NAME), 'lbl_demo_lead');
+  assert.equal(resolveLabelId([{ id: 'lbl_demo_work', name: '示例：工作' }], HOME_LABEL_NAME), null);
+  assert.equal(resolveLabelId([], HOME_LABEL_NAME), null);
+  assert.equal(resolveLabelId([{ id: 'lbl_demo_x', name: '首页的事' }], HOME_LABEL_NAME), null);
+  assert.equal(resolveLabelId([{ id: 'lbl_demo_x', name: '「指挥」' }], LEAD_LABEL_NAME), null);
 });
 
 test('withLabel adds or removes only that label and keeps every other id in order', () => {

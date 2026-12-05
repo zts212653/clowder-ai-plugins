@@ -22,8 +22,8 @@ export interface FakeState {
   constellation?: any;
   /** Answer `GET /api/home/constellation` with this status instead; 503 is the host's "reader not wired yet". */
   constellationStatus?: number;
-  /** Answer `POST /api/home/waiting/snooze` with this status instead of 200. */
-  snoozeStatus?: number;
+  /** Answer `POST /api/home/waiting/snooze` with this status instead of 200 (a function decides per call). */
+  snoozeStatus?: number | ((ids: string[]) => number);
   /** The owner's thread labels `{id, name, color, sortOrder, createdBy, createdAt}`; threads carry `labels: string[]`. */
   labels?: any[];
   /** Owner composer drafts by thread: `{revision, text, contentBlocks?, replyTo?, updatedAt}` (a cleared one keeps its revision). */
@@ -247,7 +247,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     if (req.method === 'POST' && path === '/api/home/waiting/snooze') {
       const body = await read(req);
       const origin = req.headers.origin;
-      const status = !loopbackOrigin(origin) ? 403 : (state.snoozeStatus ?? 200);
+      const wanted = state.snoozeStatus;
+      const status = !loopbackOrigin(origin) ? 403 : typeof wanted === 'function' ? wanted(body.ids ?? []) : (wanted ?? 200);
       snoozes.push({ body, csrf: req.headers['x-csrf-token'], origin, status });
       if (status === 403) return json(res, 403, { error: 'Plugin write endpoint requires direct localhost Hub access' });
       if (status !== 200) return json(res, status, { error: 'unavailable' });

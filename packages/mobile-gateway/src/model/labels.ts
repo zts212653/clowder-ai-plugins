@@ -8,8 +8,9 @@
  * - 「指挥」 (LEAD_LABEL_NAME): a lead conversation, shown in the lead presentation. The gateway never
  *   creates or switches it.
  *
- * Each label is found by name once and then remembered by id (see LabelKeeper), so renaming it later
- * keeps the same meaning.
+ * Each is simply the label carrying that name now, looked up again on every labels read (see
+ * LabelKeeper), exactly as the desktop finds them: renaming a label takes its meaning away, and a new
+ * label given the name takes it over.
  */
 
 export const HOME_LABEL_NAME = '首页';
@@ -23,9 +24,8 @@ export interface OwnerLabel {
   readonly name?: string;
 }
 
-/** The remembered id while that label still exists; else the first label with this name (trimmed); else null. */
-export function resolveLabelId(labels: readonly OwnerLabel[], name: string, remembered: string | null): string | null {
-  if (remembered && labels.some((l) => l?.id === remembered)) return remembered;
+/** The first label whose name (trimmed) is `name`; null when the owner has none. */
+export function resolveLabelId(labels: readonly OwnerLabel[], name: string): string | null {
   const named = labels.find((l) => typeof l?.id === 'string' && typeof l.name === 'string' && l.name.trim() === name);
   return named?.id ?? null;
 }

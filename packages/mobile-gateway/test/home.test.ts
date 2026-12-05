@@ -1,7 +1,8 @@
 // Two owner labels (protocol v1, "What the app shows"): 「首页」 pins a conversation to home (the phone
 // switches it with PUT /v1/conversations/:id/home; a pin shows at once, before the host ranks again)
-// and 「指挥」 makes it a lead conversation. Titles are only names, a renamed label keeps its meaning,
-// and a label a cat sets is picked up. All data is made up: the repository is public.
+// and 「指挥」 makes it a lead conversation. Titles are only names, the labels are the ones carrying
+// those names now (as on the desktop), and a label a cat sets is picked up. All data is made up: the
+// repository is public.
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,7 +11,6 @@ import test from 'node:test';
 import { createMobileGatewayPlugin } from '../src/index.ts';
 import { HOME_LABEL_COLOR } from '../src/model/labels.ts';
 import { DeviceRegistry } from '../src/pairing/devices.ts';
-import { HOME_LABEL_KEY } from '../src/state/label-keeper.ts';
 import { hostStar, startFakeUpstream, type FakeState } from './fake-upstream.ts';
 import { memoryStorage, silentLog } from './helpers.ts';
 import { call, events, until } from './https-client.ts';
@@ -192,26 +192,6 @@ test('「首页」 pins to home and 「指挥」 leads, switched from the phone'
     assert.deepEqual(g.thread(LEARN).labels, [WORK, HOME]);
   });
 
-  await t.test('renamed labels keep their meaning, also after a restart, even with other labels now named 首页 and 指挥', async () => {
-    g.upstream.state.labels!.find((l) => l.id === HOME).name = '示例：常看';
-    g.upstream.state.labels!.find((l) => l.id === LEAD).name = '示例：带队';
-    g.upstream.state.labels!.push(label('lbl_demo_decoy', '首页'), label('lbl_demo_decoy_lead', '指挥'));
-    g.thread(TAGGED).labels = ['lbl_demo_decoy_lead'];
-    const writes = g.upstream.labelWrites.length;
-    const on = await g.put(TAGGED, { onHome: true });
-    assert.deepEqual(on.body, { conversationId: TAGGED, onHome: true });
-    assert.deepEqual(g.thread(TAGGED).labels, ['lbl_demo_decoy_lead', HOME]); // the remembered id, not the decoy
-    assert.equal(g.upstream.labelWrites.length, writes);
-    assert.deepEqual(await g.pinned(), [MAIN, LEARN, TAGGED].sort());
-    assert.deepEqual(g.storage.entries.get(HOME_LABEL_KEY)?.value, { labelId: HOME });
-    const presentations = async () => Object.fromEntries((await g.all()).map((c) => [c.id, c.presentation]));
-    assert.deepEqual([(await presentations())[MAIN], (await presentations())[TAGGED]], ['lead', 'plain']);
-
-    await g.restart(); // a new gateway on the same storage: nothing in memory, the labels are found by their ids
-    assert.deepEqual(await g.pinned(), [MAIN, LEARN, TAGGED].sort());
-    assert.deepEqual([(await presentations())[MAIN], (await presentations())[TAGGED]], ['lead', 'plain']);
-  });
-
   await t.test('a label a cat sets directly in the API reaches home once that conversation gets a new message', async () => {
     await until(async () => (await g.upstream.roomSize(`thread:${TAGGED_LEARN}`)) > 0);
     g.thread(TAGGED_LEARN).labels = [LEAD]; // as cat_cafe_set_thread_metadata would: the host sends no event
@@ -223,6 +203,30 @@ test('「首页」 pins to home and 「指挥」 leads, switched from the phone'
     g.upstream.io.to(`thread:${TAGGED_LEARN}`).emit('thread_message_appended', { threadId: TAGGED_LEARN });
     await sse.waitFor((e) => e.event === 'home' && slot(e.data)?.presentation === 'lead');
     sse.close();
+  });
+
+  await t.test('a renamed label loses its meaning: the labels named 首页 and 指挥 now are used, also after a restart', async () => {
+    g.upstream.state.labels!.find((l) => l.id === HOME).name = '示例：常看';
+    g.upstream.state.labels!.find((l) => l.id === LEAD).name = '示例：带队';
+    g.upstream.state.labels!.push(label('lbl_demo_new_home', '首页'), label('lbl_demo_new_lead', '指挥'));
+    g.thread(TAGGED).labels = ['lbl_demo_new_lead'];
+    const writes = g.upstream.labelWrites.length;
+    const on = await g.put(TAGGED, { onHome: true });
+    assert.deepEqual(on.body, { conversationId: TAGGED, onHome: true });
+    assert.deepEqual(g.thread(TAGGED).labels, ['lbl_demo_new_lead', 'lbl_demo_new_home']); // the label named 首页 now
+    assert.equal(g.upstream.labelWrites.length, writes); // found, not created
+    // MAIN still carries the renamed label: it is no longer pinned, and unpinning leaves that label alone.
+    const patches = g.upstream.threadPatches.length;
+    const off = await g.put(MAIN, { onHome: false });
+    assert.deepEqual(off.body, { conversationId: MAIN, onHome: false });
+    assert.deepEqual([g.thread(MAIN).labels, g.upstream.threadPatches.length], [[HOME, LEAD], patches]);
+    assert.deepEqual(await g.pinned(), [TAGGED]);
+    const presentations = async () => Object.fromEntries((await g.all()).map((c) => [c.id, c.presentation]));
+    assert.deepEqual([(await presentations())[MAIN], (await presentations())[TAGGED]], ['plain', 'lead']);
+
+    await g.restart(); // a new gateway: it reads the labels by name again
+    assert.deepEqual(await g.pinned(), [TAGGED]);
+    assert.deepEqual([(await presentations())[MAIN], (await presentations())[TAGGED]], ['plain', 'lead']);
   });
 });
 
@@ -244,7 +248,6 @@ test('with no 「首页」 label nothing is pinned, and the first PUT on creates
   const created = g.upstream.state.labels!.find((l) => l.name === '首页');
   assert.deepEqual(g.thread(LEARN).labels, [WORK, created.id]);
   assert.deepEqual(await g.pinned(), [LEARN]);
-  assert.deepEqual(g.storage.entries.get(HOME_LABEL_KEY)?.value, { labelId: created.id });
 
   await g.put(PLAIN, { onHome: true }); // the second one reuses it
   assert.equal(g.upstream.labelWrites.length, 1);

@@ -116,7 +116,7 @@ export class MobileGateway {
     let socket: UpstreamSocket | null = null;
     const upstream = new UpstreamClient({ baseUrl: this.options.upstreamBase ?? UPSTREAM_API_BASE });
     this.#upstream = upstream;
-    const labels = new LabelKeeper({ upstream, store, storage: this.host.storage, log: this.host.log });
+    const labels = new LabelKeeper({ upstream, store, log: this.host.log });
     const sync = new Sync({
       upstream,
       store,

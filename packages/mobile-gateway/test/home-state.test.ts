@@ -2,10 +2,10 @@
 // All data is made up.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { LabelKeeper, LEAD_LABEL_KEY } from '../src/state/label-keeper.ts';
+import { LabelKeeper } from '../src/state/label-keeper.ts';
 import { GatewayStore } from '../src/state/store.ts';
 import type { UpstreamClient } from '../src/upstream/http.ts';
-import { memoryStorage, silentLog } from './helpers.ts';
+import { silentLog } from './helpers.ts';
 
 const HOME = 'lbl_demo_home';
 const LEAD = 'lbl_demo_lead';
@@ -80,7 +80,7 @@ test('a labels read that started before the home label was created does not clea
   let reads = 0;
   // The first read is slow and answers with the list from before the label existed.
   const { upstream } = fakeLabels(() => (++reads === 1 ? new Promise((r) => (releaseStale = r)) : []));
-  const keeper = new LabelKeeper({ upstream, store, storage: memoryStorage(), log: silentLog });
+  const keeper = new LabelKeeper({ upstream, store, log: silentLog });
   const poll = keeper.refresh();
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(await keeper.ensureHome(), 'lbl_demo_created');
@@ -89,35 +89,42 @@ test('a labels read that started before the home label was created does not clea
   assert.equal(store.homeLabelId, 'lbl_demo_created');
 });
 
-test('the 「指挥」 label is found by name, remembered by id, kept when renamed, and never created', async () => {
+test('the labels are the ones named 「首页」 and 「指挥」 now: renamed ones lose their meaning, pins write the new one', async () => {
   const store = new GatewayStore();
-  const storage = memoryStorage();
-  let labels: unknown[] = [{ id: HOME, name: '首页' }];
-  const { upstream, posts } = fakeLabels(() => labels);
-  const keeper = new LabelKeeper({ upstream, store, storage, log: silentLog });
-
+  let labels: unknown[] = [{ id: 'lbl_demo_old_home', name: '首页' }, { id: 'lbl_demo_old_lead', name: '指挥' }];
+  const thread = { id: 'thread_demo_a', title: '示例 A', labels: ['lbl_demo_old_home'] };
+  const written: string[][] = [];
+  const posts: unknown[] = [];
+  const upstream = {
+    async json(method: string, path: string, body?: { labels: string[] }) {
+      if (method === 'GET' && path === '/api/labels') return labels;
+      if (method === 'POST' && path === '/api/labels') posts.push(body);
+      if (method === 'GET' && path === `/api/threads/${thread.id}`) return structuredClone(thread);
+      if (method === 'PATCH' && path === `/api/threads/${thread.id}`) {
+        written.push(body!.labels);
+        thread.labels = body!.labels;
+        return structuredClone(thread);
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    },
+  } as unknown as UpstreamClient;
+  const keeper = new LabelKeeper({ upstream, store, log: silentLog });
   await keeper.refresh();
-  await keeper.ensureHome();
-  assert.deepEqual([store.homeLabelId, store.leadLabelId, posts], [HOME, null, []]); // no 「指挥」: nobody creates it
+  assert.deepEqual([store.homeLabelId, store.leadLabelId], ['lbl_demo_old_home', 'lbl_demo_old_lead']);
 
-  labels = [{ id: HOME, name: '首页' }, { id: LEAD, name: ' 指挥 ' }];
+  // The owner renamed both labels and made new ones with the old names (on the web).
+  labels = [
+    { id: 'lbl_demo_old_home', name: '示例：工作' },
+    { id: 'lbl_demo_new_home', name: ' 首页 ' },
+    { id: 'lbl_demo_old_lead', name: '示例：带队' },
+  ];
   await keeper.refresh();
-  assert.equal(store.leadLabelId, LEAD);
-  assert.deepEqual(storage.entries.get(LEAD_LABEL_KEY)?.value, { labelId: LEAD });
+  assert.deepEqual([store.homeLabelId, store.leadLabelId], ['lbl_demo_new_home', null]); // a renamed 「指挥」 no longer leads
+  assert.equal(await keeper.setOnHome(thread.id, true), true);
+  assert.equal(await keeper.setOnHome(thread.id, false), true);
+  assert.deepEqual(written, [['lbl_demo_old_home', 'lbl_demo_new_home'], ['lbl_demo_old_home']]); // the renamed label stays on the thread
 
-  labels = [{ id: HOME, name: '首页' }, { id: LEAD, name: '示例：带队' }, { id: 'lbl_demo_decoy', name: '指挥' }];
+  labels = [...labels, { id: 'lbl_demo_new_lead', name: '指挥' }];
   await keeper.refresh();
-  assert.equal(store.leadLabelId, LEAD);
-
-  // A new gateway on the same storage knows it before the first labels read answers.
-  const fresh = new GatewayStore();
-  let release!: (labels: unknown[]) => void;
-  const slow = fakeLabels(() => new Promise((r) => (release = r)));
-  const restarted = new LabelKeeper({ upstream: slow.upstream, store: fresh, storage, log: silentLog });
-  const first = restarted.refresh();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(fresh.leadLabelId, LEAD);
-  release(labels);
-  await first;
-  assert.deepEqual([fresh.leadLabelId, slow.posts], [LEAD, []]);
+  assert.deepEqual([store.leadLabelId, posts], ['lbl_demo_new_lead', []]); // found, never created
 });

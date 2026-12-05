@@ -198,7 +198,7 @@ export class Presenter {
       starsAsOf: data?.generatedAt ?? null,
       waiting: this.waiting(),
       allCount: data?.allCount ?? 0,
-      composeTarget: target ? { conversationId: target.threadId, label: `跟「${this.#starName(target)}」说` } : null,
+      composeTarget: target ? { conversationId: target.threadId, name: this.#starName(target) } : null,
       talking: view.talking.map((slot) => this.#slot(slot)),
       working,
     };

@@ -167,7 +167,7 @@ export class Sync {
     const mark = store.threadsMark();
     const [threads] = await Promise.all([
       readThreads(upstream),
-      // At backfill and on every poll: a label renamed since is still found by its remembered id.
+      // At backfill and on every poll: the labels named 「首页」 and 「指挥」 now (a rename moves the meaning).
       labels.refresh().catch((error) => log('warn', 'mobile gateway: labels unavailable', { error: String(error) })),
     ]);
     store.setThreads(threads, mark);

@@ -161,19 +161,28 @@ export function listedStars(data: HomeData | null, listed: ReadonlyMap<string, u
 }
 
 /**
- * The copy without the given waiting items (Not now just went through on the host), the stars' own
- * waiting summaries following, so the next `home` event already lacks them.
+ * The copy without the given waiting items (Not now just went through on the host), so the next `home`
+ * event already lacks them. Only what those items lit is recomputed from what is left: a moon whose
+ * thread had one goes dark when nothing else waits there, and a star that owned one gets its own summary
+ * again (and loses its waiting reason when none is left). Everything else stays as the host sent it: the
+ * host may light a moon for a reason the copy does not show.
  */
 export function withoutWaiting(data: HomeData, ids: ReadonlySet<string>): HomeData {
   const dropped = data.waiting.filter((w) => ids.has(w.id));
   if (!dropped.length) return data;
   const waiting = data.waiting.filter((w) => !ids.has(w.id));
+  const emptied = new Set(dropped.map((w) => w.threadId));
+  const left = (threadId: string) => waiting.filter((w) => w.threadId === threadId);
   const stars = data.stars.map((star) => {
-    const gone = dropped.filter((w) => w.threadId === star.threadId).length;
-    if (!gone || !star.waiting) return star;
-    const count = star.waiting.count - gone;
-    const left = waiting.filter((w) => w.threadId === star.threadId).map((w) => w.at);
-    return { ...star, waiting: count > 0 ? { count, oldestAt: left.length ? Math.min(...left) : star.waiting.oldestAt } : null };
+    const kids = star.kids.map((k) => (emptied.has(k.threadId) && !left(k.threadId).length ? { ...k, waiting: false } : k));
+    if (!emptied.has(star.threadId)) return { ...star, kids };
+    const own = left(star.threadId);
+    return {
+      ...star,
+      kids,
+      waiting: own.length ? { count: own.length, oldestAt: Math.min(...own.map((w) => w.at)) } : null,
+      why: own.length ? star.why : star.why.filter((w) => w.kind !== 'waiting'),
+    };
   });
   return { ...data, stars, waiting };
 }

@@ -84,3 +84,36 @@ test('Not now drops the items and the stars\' own waiting summaries follow', () 
   assert.deepEqual(after.stars.map((s) => s.waiting), [{ count: 1, oldestAt: AT - 7000 }, null]);
   assert.equal(withoutWaiting(data, new Set(['wait_demo_unknown'])), data);
 });
+
+test('Not now clears only the moons and waiting reasons it emptied; the host\'s other marks stay', () => {
+  const kid = (threadId: string, waiting: boolean) => ({ threadId, title: '示例：月亮', lastActiveAt: AT - 1000, running: false, waiting });
+  const data = parseHomeData({
+    v: 1,
+    generatedAt: AT,
+    allCount: 2,
+    stars: [
+      hostStar('thread_demo_a', 1, {
+        waiting: { count: 1, oldestAt: AT - 9000 },
+        why: [{ kind: 'visits', days14: 1, days60: 2 }, { kind: 'waiting' }],
+        kids: [kid('thread_demo_a_kid1', true), kid('thread_demo_a_kid2', true)],
+      }),
+      // The host lights this moon for a reason the copy does not show: snoozing elsewhere must not clear it.
+      hostStar('thread_demo_b', 2, { kids: [kid('thread_demo_b_kid', true)] }),
+    ],
+    waiting: [waitingItem('a1', 'thread_demo_a', AT - 9000), waitingItem('k1', 'thread_demo_a_kid1', AT - 8000), waitingItem('k2', 'thread_demo_a_kid2', AT - 7000)],
+  })!;
+  const moons = (d: typeof data) => d.stars.map((s) => s.kids.map((k) => k.waiting));
+  const reasons = (d: typeof data) => d.stars.map((s) => s.why.map((w) => w.kind));
+
+  const kidOnly = withoutWaiting(data, new Set(['k1']));
+  assert.deepEqual(moons(kidOnly), [[false, true], [true]]);
+  assert.deepEqual([kidOnly.stars[0]!.waiting, reasons(kidOnly)[0]], [{ count: 1, oldestAt: AT - 9000 }, ['visits', 'waiting']]); // the star's own item is still there
+
+  const ownOnly = withoutWaiting(data, new Set(['a1']));
+  assert.deepEqual(moons(ownOnly), [[true, true], [true]]);
+  assert.deepEqual([ownOnly.stars[0]!.waiting, reasons(ownOnly)], [null, [['visits'], []]]);
+
+  const all = withoutWaiting(data, new Set(['a1', 'k1', 'k2']));
+  assert.deepEqual(moons(all), [[false, false], [true]]);
+  assert.deepEqual([all.stars[0]!.waiting, reasons(all)[0]], [null, ['visits']]);
+});

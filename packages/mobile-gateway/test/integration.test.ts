@@ -75,7 +75,7 @@ test('gateway end to end against a fake Cat Café', async (t) => {
       [QUIET, '没人说话的线', 'plain', false, true],
     ]);
     assert.deepEqual([home.starsAsOf, home.allCount], [now - MIN, 8]);
-    assert.deepEqual(home.composeTarget, { conversationId: MAIN, label: '跟「家里的大事」说' });
+    assert.deepEqual(home.composeTarget, { conversationId: MAIN, name: '家里的大事' });
     const main = home.stars[0];
     assert.deepEqual([main.cat.name, main.cat.model, main.cat.avatarUrl, main.running, main.status.kind], ['宪宪', 'Opus 5.5', '/v1/avatars/opus55', 1, 'replied']);
     assert.deepEqual(main.kids, [{ id: CHILD, title: '示例：手机 App 第一版', lastActiveAt: now - 2 * MIN, running: true, waiting: true }]);
