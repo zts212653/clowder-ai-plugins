@@ -41,7 +41,7 @@ final class AppModel {
     private(set) var homeError: String?
     private(set) var connection: ConnectionState = .connecting
     var path: [Route] = []
-    /// A short notice on home and the corner list (放进首页 / 从首页拿掉).
+    /// A short notice on home and the corner list (固定到首页, 以后再说).
     var toast: String?
 
     @ObservationIgnored let disk = DiskStore()
@@ -54,7 +54,7 @@ final class AppModel {
     @ObservationIgnored private var openScreens: [String] = []
     @ObservationIgnored private var focusedConversationId: String?
     @ObservationIgnored private var waker: Waker?
-    /// Bumped whenever a home from the gateway lands, so a failed 从首页拿掉 does not undo newer truth.
+    /// Bumped whenever a home from the gateway lands, so a failed pin does not undo newer truth.
     @ObservationIgnored private var homeGeneration = 0
 
     init() {
@@ -168,55 +168,45 @@ final class AppModel {
         disk.write(raw, key: "home.json")
     }
 
-    // MARK: On home or off (the home label)
+    // MARK: Pin to home and Not now
 
-    /// 「放进首页」 / 「从首页拿掉」. Taking a conversation off leaves home at once and comes back
-    /// if the gateway refuses; putting one on refetches home as soon as the gateway agrees.
-    /// Either way the next `GET /v1/home` or `home` event is the truth. Returns whether the gateway agreed.
+    /// 「固定到首页」 / 「取消固定」 (the 「首页」 label). The star flips at once and flips back if the
+    /// gateway refuses; the next `GET /v1/home` or `home` event is the truth. Returns whether it agreed.
     @discardableResult
-    func setOnHome(_ id: String, _ onHome: Bool) async -> Bool {
+    func setHomePinned(_ id: String, _ pinned: Bool) async -> Bool {
         guard let client else { return false }
         let generation = homeGeneration
-        let taken = onHome ? nil : withAnimation(.easeOut(duration: 0.2)) { takeLineOff(id) }
+        withAnimation(.easeOut(duration: 0.2)) { home?.setHomePinned(pinned, for: id) }
         do {
-            try await client.setHome(id, onHome: onHome)
+            try await client.setHome(id, onHome: pinned)
         } catch {
             handle(error)
-            if let taken, homeGeneration == generation {
-                withAnimation(.easeOut(duration: 0.2)) { putLineBack(taken) }
+            if homeGeneration == generation {
+                withAnimation(.easeOut(duration: 0.2)) { home?.setHomePinned(!pinned, for: id) }
             }
-            toast = (onHome ? "没放进首页：" : "没从首页拿掉：") + Self.describe(error)
+            toast = (pinned ? "没能固定到首页：" : "没能取消固定：") + Self.describe(error)
             return false
         }
-        stores[id]?.conversation?.presentation = onHome ? .lead : .plain
-        if onHome { await refreshHome() }
+        stores[id]?.conversation?.homePinned = pinned
+        toast = pinned ? "已固定到首页" : "已取消固定"
         return true
     }
 
-    private struct TakenLine {
-        var conversation: Conversation
-        var older: Bool
-        var index: Int
-    }
-
-    private func takeLineOff(_ id: String) -> TakenLine? {
-        if let index = home?.lines.firstIndex(where: { $0.id == id }), let line = home?.lines.remove(at: index) {
-            return TakenLine(conversation: line, older: false, index: index)
+    /// Not now: the waiting items leave home at once and the host hides them for three days (the
+    /// desktop too). If the gateway refuses, home is fetched again so they come back.
+    func snooze(_ items: [WaitingItem]) async {
+        guard let client, !items.isEmpty else { return }
+        withAnimation(.easeOut(duration: 0.2)) { home?.removeWaiting(Set(items.map(\.id))) }
+        do {
+            try await client.snooze(items.map(\.id))
+        } catch {
+            handle(error)
+            toast = "没能推迟：" + Self.describe(error)
+            await refreshHome()
+            return
         }
-        if let index = home?.olderLines.firstIndex(where: { $0.id == id }), let line = home?.olderLines.remove(at: index) {
-            return TakenLine(conversation: line, older: true, index: index)
-        }
-        return nil
-    }
-
-    private func putLineBack(_ taken: TakenLine) {
-        guard var current = home, !(current.lines + current.olderLines).contains(where: { $0.id == taken.conversation.id }) else { return }
-        if taken.older {
-            current.olderLines.insert(taken.conversation, at: min(taken.index, current.olderLines.count))
-        } else {
-            current.lines.insert(taken.conversation, at: min(taken.index, current.lines.count))
-        }
-        home = current
+        let cats = Set(items.compactMap { $0.cat?.name })
+        toast = cats.count == 1 ? "以后再说 · \(cats.first!) 3 天后再来提醒" : "以后再说 · 3 天后再来提醒"
     }
 
     // MARK: Conversations
@@ -254,7 +244,7 @@ final class AppModel {
     /// What home already knows about a conversation (for the header before the fetch returns).
     func knownConversation(_ id: String) -> Conversation? {
         guard let home else { return nil }
-        if let line = (home.lines + home.olderLines).first(where: { $0.id == id }) { return line }
+        if let star = home.stars.first(where: { $0.id == id }) { return star.conversation }
         for slot in home.talking {
             switch slot {
             case .conversation(let c) where c.id == id: return c
@@ -266,10 +256,20 @@ final class AppModel {
             return Conversation(id: item.id, title: item.title, cat: item.cat,
                                 status: ConversationStatus(kind: .working, text: "在干活"), parentId: item.parentId)
         }
-        if let item = home.needsYou.first(where: { $0.conversationId == id }) {
-            return Conversation(id: id, title: item.conversationTitle, cat: item.cat, status: ConversationStatus(kind: .idle, text: ""))
+        if let item = home.waiting.first(where: { $0.conversationId == id }) {
+            return Conversation(id: id, title: item.conversationName, cat: item.cat, status: ConversationStatus(kind: .idle, text: ""))
         }
         return nil
+    }
+
+    /// Opens a conversation home knows by id (a star, a waiting item, a moon), scrolled to a message if given.
+    func open(conversationId id: String, title: String, focusMessageId: String? = nil) {
+        if let known = knownConversation(id) {
+            seed(known)
+        } else {
+            seed(Conversation(id: id, title: title, cat: nil, status: ConversationStatus(kind: .idle, text: "")))
+        }
+        path.append(.conversation(id: id, focusMessageId: focusMessageId))
     }
 
     private func knownGroupName(_ id: String) -> String? {
