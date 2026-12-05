@@ -443,6 +443,8 @@ public enum TalkingSlot: Codable, Hashable, Sendable, Identifiable {
 public struct HomeResponse: Codable, Hashable, Sendable {
     public var v: Int
     public var serverTime: EpochMs
+    /// Increases with every home the gateway builds; 0 from a gateway or cache that had none.
+    public var version: Int64
     /// The host's ranking, best first. The app does not re-sort or re-filter it.
     public var stars: [HomeStar]
     /// When the host computed the stars; nil when the gateway has not got them (an older host).
@@ -456,12 +458,13 @@ public struct HomeResponse: Codable, Hashable, Sendable {
     public var talking: [TalkingSlot]
     public var working: [WorkingItem]
 
-    enum CodingKeys: String, CodingKey { case v, serverTime, stars, starsAsOf, waiting, allCount, composeTarget, talking, working }
+    enum CodingKeys: String, CodingKey { case v, serverTime, version, stars, starsAsOf, waiting, allCount, composeTarget, talking, working }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         v = try c.decode(Int.self, forKey: .v)
         serverTime = try c.decode(EpochMs.self, forKey: .serverTime)
+        version = try c.decodeIfPresent(Int64.self, forKey: .version) ?? 0
         stars = try c.decodeIfPresent([HomeStar].self, forKey: .stars) ?? []
         starsAsOf = try c.decodeIfPresent(EpochMs.self, forKey: .starsAsOf)
         waiting = try c.decodeIfPresent([WaitingItem].self, forKey: .waiting) ?? []
@@ -491,36 +494,18 @@ public struct HomeResponse: Codable, Hashable, Sendable {
         let gone = waiting.filter { ids.contains($0.id) }
         guard !gone.isEmpty else { return }
         waiting.removeAll { ids.contains($0.id) }
-        recountWaiting(in: Set(gone.map(\.conversationId)), reasonsFrom: nil)
-    }
-
-    /// Puts waiting items back after a failed Not now, in the host's order (`before`). Only what
-    /// these items own is touched: their conversations' counts and marks are counted again from
-    /// the items now on home, so another Not now that went through meanwhile stays done, and
-    /// anything else that changed (a status, a pin) is kept.
-    public mutating func reinstateWaiting(_ items: [WaitingItem], from before: HomeResponse) {
-        let present = Set(waiting.map(\.id))
-        let back = items.filter { !present.contains($0.id) }
-        guard !back.isEmpty else { return }
-        let order = Dictionary(before.waiting.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { a, _ in a })
-        waiting = (waiting + back).enumerated()
-            .sorted { (order[$0.element.id] ?? Int.max, $0.offset) < (order[$1.element.id] ?? Int.max, $1.offset) }
-            .map(\.element)
-        recountWaiting(in: Set(back.map(\.conversationId)), reasonsFrom: before)
+        recountWaiting(in: Set(gone.map(\.conversationId)))
     }
 
     /// The waiting marks of these conversations, counted from the items on home: a star's own summary,
     /// count and "waiting" reason; a moon's ring. Conversations not listed keep what the host sent.
-    private mutating func recountWaiting(in threads: Set<String>, reasonsFrom before: HomeResponse?) {
+    private mutating func recountWaiting(in threads: Set<String>) {
         for index in stars.indices where threads.contains(stars[index].id) {
             let own = waiting(in: stars[index].id)
             stars[index].conversation.needsYou = own.count
             stars[index].waiting = own.map(\.at).min().map { HomeStar.Waiting(count: own.count, oldestAt: $0) }
             if own.isEmpty {
                 stars[index].why.removeAll { $0 == .waiting }
-            } else if !stars[index].why.contains(.waiting) {
-                let place = before?.stars.first { $0.id == stars[index].id }?.why.firstIndex(of: .waiting)
-                stars[index].why.insert(.waiting, at: min(place ?? stars[index].why.count, stars[index].why.count))
             }
         }
         for index in stars.indices {

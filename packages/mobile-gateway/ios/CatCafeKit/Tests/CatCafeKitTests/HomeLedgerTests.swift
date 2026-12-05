@@ -1,121 +1,172 @@
 import XCTest
 @testable import CatCafeKit
 
-/// Which home the app shows while Not now requests and home reads cross (round 3 of the #288 review).
+/// The shown and cached home while Not now requests, pins and home reads cross
+/// (PROTOCOL.md "What the app shows while the owner's actions cross reads"; rounds 3–4 of the #288 review).
 final class HomeLedgerTests: XCTestCase {
     private let decoder = JSONDecoder()
+    private let a = "wait_demo_rank"       // thread_demo_main
+    private let b = "wait_demo_ledger"     // thread_demo_learning
+    private let shop = "thread_demo_shop"  // rank 14, not pinned
 
-    private func fixture(at serverTime: EpochMs) throws -> HomeResponse {
+    private func home(_ version: Int64, serverTime: EpochMs = 100, without ids: Set<String> = [], change: (inout HomeResponse) -> Void = { _ in }) throws -> HomeResponse {
         var home = try decoder.decode(HomeResponse.self, from: Fixtures.data("home.json"))
+        home.version = version
         home.serverTime = serverTime
+        home.removeWaiting(ids)
+        change(&home)
         return home
     }
 
-    private func without(_ id: String, _ home: HomeResponse, at serverTime: EpochMs) -> HomeResponse {
-        var next = home
-        next.removeWaiting([id])
-        next.serverTime = serverTime
-        return next
+    private func ids(_ home: HomeResponse?) -> [String] { home?.waiting.map(\.id) ?? [] }
+    private func star(_ home: HomeResponse?, _ id: String) -> HomeStar { home!.stars.first { $0.id == id }! }
+
+    // MARK: Order
+
+    func testAHomeBuiltEarlierIsNotUsedEvenInTheSameMillisecond() throws {
+        var ledger = HomeLedger()
+        ledger.receive(try home(1))
+        ledger.begin([a])
+        ledger.succeeded([a])
+        XCTAssertTrue(ledger.receive(try home(2, without: [a])), "the Mac confirms it is gone")
+        XCTAssertFalse(ledger.receive(try home(1)), "built earlier in the same millisecond: not used")
+        XCTAssertFalse(ids(ledger.shown).contains(a))
     }
 
-    private let a = "wait_demo_rank"
+    // MARK: Not now
 
     func testAReadSentBeforeASuccessfulNotNowCannotBringTheItemBack() throws {
         var ledger = HomeLedger()
-        let old = try fixture(at: 100)
-        _ = ledger.receive(old)
+        ledger.receive(try home(1))
         ledger.begin([a])
         ledger.succeeded([a])
-        // A GET that left before the Not now answers now, still listing the item.
-        let shown = try XCTUnwrap(ledger.receive(try fixture(at: 100)))
-        XCTAssertFalse(shown.waiting.contains { $0.id == a })
+        ledger.receive(try home(2)) // built before the gateway took it, arriving now
+        XCTAssertFalse(ids(ledger.shown).contains(a))
     }
 
-    func testAnOlderHomeThanTheOneShownIsDropped() throws {
+    func testTheItemShowsAgainWhenTheMacListsItAgainLater() throws {
         var ledger = HomeLedger()
-        let first = try fixture(at: 100)
-        _ = ledger.receive(first)
+        ledger.receive(try home(1))
         ledger.begin([a])
         ledger.succeeded([a])
-        _ = ledger.receive(without(a, first, at: 200))   // the Mac confirms it is gone
-        XCTAssertNil(ledger.receive(try fixture(at: 150)), "a read older than what is shown is not used")
-    }
-
-    func testTheItemComesBackWhenTheMacListsItAgainLater() throws {
-        var ledger = HomeLedger()
-        let first = try fixture(at: 100)
-        _ = ledger.receive(first)
-        ledger.begin([a])
-        ledger.succeeded([a])
-        _ = ledger.receive(without(a, first, at: 200))
-        // Three days later the host lists it again.
-        let later = try XCTUnwrap(ledger.receive(try fixture(at: 300)))
-        XCTAssertTrue(later.waiting.contains { $0.id == a })
+        ledger.receive(try home(2, without: [a]))
+        ledger.receive(try home(3)) // three days on
+        XCTAssertTrue(ids(ledger.shown).contains(a))
     }
 
     func testAnItemOnItsWayStaysHiddenInEveryHomeMeanwhile() throws {
         var ledger = HomeLedger()
-        _ = ledger.receive(try fixture(at: 100))
+        ledger.receive(try home(1))
         ledger.begin([a])
-        let meanwhile = try XCTUnwrap(ledger.receive(try fixture(at: 120)))
-        XCTAssertFalse(meanwhile.waiting.contains { $0.id == a })
-        XCTAssertNil(meanwhile.stars[0].waiting, "its conversation's mark follows")
+        ledger.receive(try home(2))
+        XCTAssertFalse(ids(ledger.shown).contains(a))
+        XCTAssertNil(star(ledger.shown, "thread_demo_main").waiting, "its conversation's mark follows")
     }
 
-    func testAFailedNotNowPutsBackTheNewestItemInTheNewestOrder() throws {
+    func testAFailedNotNowShowsTheItemAsTheNewestHomeHasIt() throws {
         var ledger = HomeLedger()
-        _ = ledger.receive(try fixture(at: 100))
+        ledger.receive(try home(1))
         ledger.begin([a])
-        var newer = try fixture(at: 120)
-        let index = newer.waiting.firstIndex { $0.id == a }!
-        newer.waiting[index].text = "Newest request text"
-        let moved = newer.waiting.remove(at: index)
-        newer.waiting.insert(moved, at: 0)
-        var shown = try XCTUnwrap(ledger.receive(newer))
-        let back = ledger.failed([a])
-        shown.reinstateWaiting(back, from: try XCTUnwrap(ledger.server))
-        XCTAssertEqual(shown.waiting.first?.id, a, "in the Mac's newest order")
-        XCTAssertEqual(shown.waiting.first?.text, "Newest request text", "with the Mac's newest words")
+        ledger.receive(try home(2) { home in
+            let i = home.waiting.firstIndex { $0.id == "wait_demo_rank" }!
+            var item = home.waiting.remove(at: i)
+            item.text = "Newest request text"
+            home.waiting.insert(item, at: 0)
+        })
+        ledger.failed([a])
+        XCTAssertEqual(ledger.shown?.waiting.first?.id, a, "in the Mac's newest order")
+        XCTAssertEqual(ledger.shown?.waiting.first?.text, "Newest request text", "with the Mac's newest words")
     }
 
     func testAFailedNotNowDoesNotBringBackWhatTheMacNoLongerLists() throws {
         var ledger = HomeLedger()
-        let first = try fixture(at: 100)
-        _ = ledger.receive(first)
+        ledger.receive(try home(1))
         ledger.begin([a])
-        _ = ledger.receive(without(a, first, at: 120))   // put off from the desktop meanwhile
-        XCTAssertEqual(ledger.failed([a]), [])
+        ledger.receive(try home(2, without: [a])) // put off from the desktop meanwhile
+        ledger.failed([a])
+        XCTAssertFalse(ids(ledger.shown).contains(a))
     }
 
-    // Pins cross reads the same way.
-    private let shop = "thread_demo_shop"
+    func testTwoNotNowsThatCrossKeepEachOthersResult() throws {
+        var ledger = HomeLedger()
+        ledger.receive(try home(1) { home in
+            var second = home.waiting.first { $0.id == "wait_demo_rank" }!
+            second.id = "wait_demo_rank_2"
+            home.waiting.append(second)
+            home.stars[0].waiting = .init(count: 2, oldestAt: second.at)
+            home.stars[0].conversation.needsYou = 2
+        })
+        ledger.begin([a])
+        ledger.begin(["wait_demo_rank_2", b])
+        ledger.succeeded(["wait_demo_rank_2", b])
+        ledger.failed([a])
+        XCTAssertEqual(ids(ledger.shown).filter { $0.hasPrefix("wait_demo_rank") }, [a])
+        XCTAssertEqual(star(ledger.shown, "thread_demo_main").waiting?.count, 1)
+        XCTAssertEqual(star(ledger.shown, "thread_demo_main").conversation.needsYou, 1)
+        XCTAssertNil(star(ledger.shown, "thread_demo_learning").waiting, "the other conversation stays clear")
+    }
+
+    // MARK: Cache
+
+    func testTheCacheKeepsSettledActionsOnly() throws {
+        var ledger = HomeLedger()
+        ledger.receive(try home(1))
+        ledger.begin([a])
+        ledger.receive(try home(2))
+        XCTAssertTrue(ids(ledger.settled).contains(a), "on its way: unknown if the app closes now")
+        ledger.failed([a])
+        XCTAssertTrue(ids(ledger.settled).contains(a), "failed: still waiting")
+        ledger.begin([a])
+        ledger.succeeded([a])
+        XCTAssertFalse(ids(ledger.settled).contains(a), "went through: gone, before the Mac confirms")
+        let pin = ledger.beginPin(shop, true)
+        XCTAssertFalse(star(ledger.settled, shop).homePinned)
+        ledger.pinSucceeded(shop, action: pin)
+        XCTAssertTrue(star(ledger.settled, shop).homePinned)
+    }
+
+    // MARK: Pins
 
     func testAPinOnItsWayOrNotYetSeenIsNotUndoneByAHomeMeanwhile() throws {
         var ledger = HomeLedger()
-        _ = ledger.receive(try fixture(at: 100))
-        ledger.beginPin(shop, true)
-        let meanwhile = try XCTUnwrap(ledger.receive(try fixture(at: 120)))
-        XCTAssertTrue(meanwhile.stars.first { $0.id == shop }!.homePinned, "on its way")
-        XCTAssertFalse(meanwhile.stars.first { $0.id == shop }!.folded)
-        ledger.pinSucceeded(shop)
-        let notYet = try XCTUnwrap(ledger.receive(try fixture(at: 130)))
-        XCTAssertTrue(notYet.stars.first { $0.id == shop }!.homePinned, "done, not yet seen from the Mac")
-        var pinned = try fixture(at: 140)
-        pinned.setHomePinned(true, for: shop)
-        _ = ledger.receive(pinned)
-        var unpinnedOnDesktop = try fixture(at: 150)
-        unpinnedOnDesktop.setHomePinned(false, for: shop)
-        let later = try XCTUnwrap(ledger.receive(unpinnedOnDesktop))
-        XCTAssertFalse(later.stars.first { $0.id == shop }!.homePinned, "once seen, the Mac's later changes win")
+        ledger.receive(try home(1))
+        let pin = ledger.beginPin(shop, true)
+        ledger.receive(try home(2))
+        XCTAssertTrue(star(ledger.shown, shop).homePinned, "on its way")
+        XCTAssertFalse(star(ledger.shown, shop).folded)
+        ledger.pinSucceeded(shop, action: pin)
+        ledger.receive(try home(3))
+        XCTAssertTrue(star(ledger.shown, shop).homePinned, "done, not yet seen from the Mac")
+        ledger.receive(try home(4) { $0.setHomePinned(true, for: "thread_demo_shop") })
+        ledger.receive(try home(5)) // unpinned on the desktop afterwards
+        XCTAssertFalse(star(ledger.shown, shop).homePinned, "once seen, the Mac's later changes win")
     }
 
-    func testAFailedPinShowsWhatTheMacSays() throws {
+    func testAnOlderPinsAnswerDoesNotSettleANewerOne() throws {
         var ledger = HomeLedger()
-        _ = ledger.receive(try fixture(at: 100))
-        ledger.beginPin(shop, true)
-        ledger.pinFailed(shop)
-        let shown = try XCTUnwrap(ledger.shown)
-        XCTAssertFalse(shown.stars.first { $0.id == shop }!.homePinned)
-        XCTAssertTrue(shown.stars.first { $0.id == shop }!.folded)
+        ledger.receive(try home(1))
+        let pin = ledger.beginPin(shop, true)
+        let unpin = ledger.beginPin(shop, false)
+        ledger.pinSucceeded(shop, action: pin)
+        ledger.receive(try home(2) { $0.setHomePinned(true, for: "thread_demo_shop") }) // the first one's result
+        XCTAssertFalse(star(ledger.shown, shop).homePinned, "the unpin is still on its way")
+        ledger.pinSucceeded(shop, action: unpin)
+        ledger.receive(try home(3))
+        XCTAssertFalse(star(ledger.shown, shop).homePinned)
+    }
+
+    func testFailuresSettleOnlyTheirOwnPinAction() throws {
+        var ledger = HomeLedger()
+        ledger.receive(try home(1))
+        let pin = ledger.beginPin(shop, true)
+        let unpin = ledger.beginPin(shop, false)
+        ledger.pinFailed(shop, action: pin)
+        XCTAssertFalse(star(ledger.shown, shop).homePinned, "the newer unpin still holds")
+        let again = ledger.beginPin(shop, true)
+        ledger.pinFailed(shop, action: unpin)
+        XCTAssertTrue(star(ledger.shown, shop).homePinned, "the newest pin still holds")
+        ledger.pinFailed(shop, action: again)
+        XCTAssertFalse(star(ledger.shown, shop).homePinned, "back to what the Mac says")
+        XCTAssertTrue(star(ledger.shown, shop).folded)
     }
 }

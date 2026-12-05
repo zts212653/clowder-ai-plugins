@@ -517,6 +517,27 @@ final class FirstVersionFlowTests: XCTestCase {
         sleep(2)
         XCTAssertFalse(app.buttons["waiting-wait_demo_launch"].exists, "nor did the cache")
 
+        // 32d. A Not now that fails after a home was pushed meanwhile: the item is back on screen and
+        // in the cache, so a cold start with no network still shows it.
+        mock.call("POST", "dev/reset-home")
+        let failing = app.buttons["waiting-wait_demo_ledger"]
+        must(failing, 10)
+        mock.call("POST", "dev/snooze-delay", body: ["ms": 3000])
+        mock.call("POST", "dev/snooze-fail")
+        failing.tap()
+        must(element("peekCard"), 5)
+        element("peekCard").swipeLeft(velocity: .fast)
+        XCTAssertTrue(waitForDisappearance(failing, timeout: 3))
+        must(text(containing: "没能推迟"), 8)
+        XCTAssertTrue(failing.waitForExistence(timeout: 3), "back on screen")
+        mock.call("POST", "dev/offline", body: ["seconds": 20])
+        app.terminate()
+        app.launch()
+        must(element("offlineBar"), 20)
+        XCTAssertTrue(app.buttons["waiting-wait_demo_ledger"].exists, "still there after a cold start without the Mac")
+        shot("32d-failed-not-now-offline-restart")
+        XCTAssertTrue(waitForDisappearance(element("offlineBar"), timeout: 60), "never reconnected")
+
         // 33. Home with no stars, then a host that has no home data yet (the mock's 清空首页 / 旧主机).
         must(mainLine, 10)
         mainLine.tap()

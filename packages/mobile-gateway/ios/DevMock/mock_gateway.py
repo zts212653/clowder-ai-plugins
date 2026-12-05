@@ -49,6 +49,8 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
 - POST /dev/many-waiting {"count", "conversationId"}: that many made-up waiting items.
 - POST /dev/snooze-delay {"ms"}: the next Not now answers after ms, pushing a home that still
   lists its items halfway through (a home sent while the request is on its way).
+- POST /dev/snooze-fail: the next Not now answers 503 upstream_unavailable.
+- POST /dev/offline {"seconds"}: drops every connection for that long, like 断网.
 - POST /dev/home-delay {"ms"}: the next GET /v1/home takes the home as it is when the request
   comes and answers it ms later (an old read that answers late).
 """
@@ -223,7 +225,9 @@ class State:
         self.drafts = {}              # id -> {"text", "revision"}
         self.process_fail_once = set()  # message ids whose next process fetch fails
         self.snooze_delay_ms = 0          # dev: the next Not now answers after this long
-        self.home_delay_ms = 0            # dev: the next home read answers this late, with the home of when it came
+        self.home_delay_ms = 0
+        self.home_version = 0
+        self.snooze_fail_once = False     # dev: the next Not now answers 503            # dev: the next home read answers this late, with the home of when it came
         self.requests = []            # what the app asked, for GET /dev/requests
         self.children = {}            # id -> [Conversation]
         self.groups = {}              # id -> (info, [conversation ids])
@@ -411,6 +415,9 @@ class State:
     def home_body(self):
         with self.lock:
             body = copy.deepcopy(self.home)
+            # Like the gateway: every home built gets a higher version than the one before.
+            self.home_version = max(time.time_ns() // 1000, self.home_version + 1)
+            body["version"] = self.home_version
         body["serverTime"] = now_ms()
         return body
 
@@ -691,6 +698,14 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["dev", "many-waiting"]:
             STATE.add_waiting(int(body.get("count", 0)), body.get("conversationId", "thread_demo_main"))
             return self.send_json(200, {})
+        if parts == ["dev", "snooze-fail"]:
+            STATE.snooze_fail_once = True
+            return self.send_json(200, {})
+        if parts == ["dev", "offline"]:
+            STATE.offline_until = time.time() + float(body.get("seconds", 25))
+            with STATE.lock:
+                STATE.lock.notify_all()
+            return self.send_json(200, {})
         if parts == ["dev", "home-delay"]:
             STATE.home_delay_ms = int(body.get("ms", 0))
             return self.send_json(200, {})
@@ -724,6 +739,9 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(delay / 2000)
                 STATE.emit("home", STATE.home_body())
                 time.sleep(delay / 2000)
+            if STATE.snooze_fail_once:
+                STATE.snooze_fail_once = False
+                return self.error(503, "upstream_unavailable", "Cat Café is not reachable on this Mac right now")
             return self.send_json(200, {"snoozedUntil": STATE.snooze(set(ids))})
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "messages":
             return self.send_message(parts[2], body)
