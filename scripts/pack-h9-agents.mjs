@@ -57,7 +57,8 @@ try {
     if (name === 'claude-code') assert.ok(members.has('dist/SDK-LICENSE.md'));
     const archive = join(staging, filename);
     const unpacked = mkdtempSync(join(staging, 'unpacked-'));
-    execFileSync('tar', ['-xf', archive, '-C', unpacked]);
+    // GNU tar treats a colon in an archive path as a remote host separator.
+    execFileSync('tar', ['-xf', '../' + filename], { cwd: unpacked });
     const packageRoot = join(unpacked, 'package');
     const manifest = parse(readFileSync(join(packageRoot, 'plugin.yaml'), 'utf8'));
     const adapterDeclaration = JSON.parse(readFileSync(join(packageRoot, 'agent-adapter-v2.json'), 'utf8'));
