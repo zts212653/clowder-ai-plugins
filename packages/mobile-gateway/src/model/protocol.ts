@@ -16,6 +16,8 @@ export interface ConversationStatus {
    * show in its own language. Absent when `text` is the cat's own words.
    */
   readonly key?: string;
+  /** The one value a keyed phrase takes: the cat a run is handed to, for `handoff`. */
+  readonly arg?: string;
   /** The line in Chinese: the fallback, and what the watch shows. */
   readonly text: string;
   readonly at: number;

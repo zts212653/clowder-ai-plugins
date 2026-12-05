@@ -57,14 +57,15 @@ test('text streaming shows 在回你, done shows 刚回 without run ids, error s
   assert.deepEqual(composeStatus(undefined, 9), { kind: 'idle', key: 'idle', text: '安静', at: 9 });
 });
 
-test('a tool step carries a stable key next to the same Chinese line; the cat\'s own words and a handoff carry none', () => {
+test('a tool step and a handoff carry a stable key next to the same Chinese line; the cat\'s own words carry none', () => {
   const bash = composeStatus(run([{ type: 'spawn', at: 0, ...ids }, { type: 'tool_use', at: 1, toolName: 'Bash' }]), 0);
   assert.deepEqual(bash, { kind: 'working', key: 'tool.runCommand', text: '在跑命令', at: 1, ...ids });
   const unknown = composeStatus(run([{ type: 'spawn', at: 0 }, { type: 'tool_use', at: 1, toolName: 'SomethingNew' }]), 0);
   assert.deepEqual([unknown.key, unknown.text], ['working', STATUS_TEXT.working]);
   const own = composeStatus(run([{ type: 'spawn', at: 0 }, { type: 'status', at: 1, text: '示例：在对照两组结果' }]), 0);
-  const handoff = composeStatus(run([{ type: 'spawn', at: 0 }, { type: 'handoff', at: 1, text: '在交给示例猫' }]), 0);
-  assert.deepEqual([Object.hasOwn(own, 'key'), Object.hasOwn(handoff, 'key')], [false, false]);
+  const handoff = composeStatus(run([{ type: 'spawn', at: 0 }, { type: 'handoff', at: 1, catName: '示例猫' }]), 0);
+  assert.equal(Object.hasOwn(own, 'key'), false);
+  assert.deepEqual([handoff.key, handoff.arg, handoff.text], ['handoff', '示例猫', '在交给示例猫']);
   // The same words with and without a key are different statuses (the phone shows them differently).
   assert.equal(sameStatus({ kind: 'working', text: STATUS_TEXT.working, at: 1 }, { kind: 'working', key: 'working', text: STATUS_TEXT.working, at: 1 }), false);
 });
@@ -123,7 +124,7 @@ test('agent_message maps to activity: invocationId is the execution, turnInvocat
   assert.deepEqual(text.text, { content: '好', mode: 'replace', streamKey: 'inv_1' });
   assert.equal(agentEffect({ type: 'handoff' as string, catId: 'x' }, 1, name), null);
   assert.equal(agentEffect({ type: 'a2a_handoff', catId: 'opus55', targetCatId: 'sonnet' }, 1, name)!.activity?.type, 'handoff');
-  assert.equal((agentEffect({ type: 'a2a_handoff', catId: 'opus55', targetCatId: 'sonnet' }, 1, name)!.activity as { text: string }).text, '在交给宪宪');
+  assert.equal((agentEffect({ type: 'a2a_handoff', catId: 'opus55', targetCatId: 'sonnet' }, 1, name)!.activity as { catName: string }).catName, '宪宪');
   assert.equal(agentEffect({ type: 'status', catId: 'opus55', content: '停止尚未确认', providerTeardown: 'unconfirmed' }, 1, name), null);
   assert.equal(agentEffect({ type: 'error', catId: 'opus55', errorDisposition: 'transient' }, 1, name), null);
   assert.equal(agentEffect({ type: 'error', catId: 'opus55' }, 1, name)!.settle, true);

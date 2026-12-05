@@ -55,7 +55,7 @@ export type ActivityPhase = 'active' | 'replied' | 'error' | 'idle';
 export interface CatActivity {
   readonly phase: ActivityPhase;
   /** What the cat is at: its own words (`status`, no key) or a tool call (`tool`, with the phrase key). */
-  readonly step: { readonly source: 'status' | 'tool'; readonly text: string; readonly key?: string; readonly at: number } | null;
+  readonly step: { readonly source: 'status' | 'tool'; readonly text: string; readonly key?: string; readonly arg?: string; readonly at: number } | null;
   readonly streaming: boolean;
   readonly executionId: string | null;
   readonly invocationId: string | null;
@@ -66,7 +66,7 @@ export type ActivityEvent =
   | { readonly type: 'spawn'; readonly at: number; readonly executionId?: string | null; readonly invocationId?: string | null }
   | { readonly type: 'status'; readonly at: number; readonly text: string; readonly executionId?: string | null; readonly invocationId?: string | null }
   | { readonly type: 'tool_use'; readonly at: number; readonly toolName?: string; readonly executionId?: string | null; readonly invocationId?: string | null }
-  | { readonly type: 'handoff'; readonly at: number; readonly text: string; readonly executionId?: string | null; readonly invocationId?: string | null }
+  | { readonly type: 'handoff'; readonly at: number; readonly catName: string; readonly executionId?: string | null; readonly invocationId?: string | null }
   | { readonly type: 'text'; readonly at: number; readonly executionId?: string | null; readonly invocationId?: string | null }
   | { readonly type: 'done'; readonly at: number; readonly failed?: boolean }
   | { readonly type: 'error'; readonly at: number };
@@ -93,7 +93,14 @@ export function applyActivity(prev: CatActivity | undefined, event: ActivityEven
       return { ...base, ...ids(event), step: { source: 'status', text, at: event.at }, streaming: false, at: event.at };
     }
     case 'handoff':
-      return { ...base, ...ids(event), step: { source: 'status', text: clip(event.text), at: event.at }, streaming: false, at: event.at };
+      // The gateway's own phrase (key `handoff`, the cat's name as its value); it sticks like the cat's words.
+      return {
+        ...base,
+        ...ids(event),
+        step: { source: 'status', key: 'handoff', arg: event.catName, text: clip(`在交给${event.catName}`), at: event.at },
+        streaming: false,
+        at: event.at,
+      };
     case 'tool_use': {
       const keepStatus = base.step?.source === 'status' && event.at - base.step.at < STATUS_TEXT_STICKY_MS;
       const step = keepStatus ? base.step : { source: 'tool' as const, ...toolPhrase(event.toolName), at: event.at };
@@ -122,7 +129,7 @@ export function composeStatus(activity: CatActivity | undefined, idleAt: number)
     ...(activity.invocationId ? { invocationId: activity.invocationId } : {}),
   };
   const step = activity.step;
-  if (step) return { kind: 'working', ...(step.key ? { key: step.key } : {}), text: step.text, at: activity.at, ...run };
+  if (step) return { kind: 'working', ...(step.key ? { key: step.key } : {}), ...(step.arg ? { arg: step.arg } : {}), text: step.text, at: activity.at, ...run };
   if (activity.streaming) return own('replying', activity.at, run);
   return own('thinking', activity.at, run);
 }
@@ -145,7 +152,7 @@ export function conversationStatus(
 }
 
 export function sameStatus(a: ConversationStatus | undefined, b: ConversationStatus): boolean {
-  return !!a && a.kind === b.kind && a.key === b.key && a.text === b.text && a.executionId === b.executionId && a.invocationId === b.invocationId;
+  return !!a && a.kind === b.kind && a.key === b.key && a.arg === b.arg && a.text === b.text && a.executionId === b.executionId && a.invocationId === b.invocationId;
 }
 
 export interface Clock {

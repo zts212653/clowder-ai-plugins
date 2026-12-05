@@ -141,9 +141,10 @@ The code expires after 5 minutes and works once.
   `status.text` is the one human line the gateway composed (in Chinese). When that line is one of the
   gateway's own phrases, `status.key` names it (`idle`, `thinking`, `working`, `replying`, `replied`,
   `error`, or `tool.memory`, `tool.readFile`, `tool.searchCode`, `tool.editCode`, `tool.runCommand`,
-  `tool.web`, `tool.delegate`, `tool.message`, `tool.plan`, `tool.waitExternal`, `tool.image`) and the
-  app shows that phrase in its own language; without `key` the line is the cat's own words and is
-  shown as it is. A key the app does not know falls back to `text`.
+  `tool.web`, `tool.delegate`, `tool.message`, `tool.plan`, `tool.waitExternal`, `tool.image`, or
+  `handoff` with the cat it is handed to in `status.arg`) and the app shows that phrase in its own
+  language; without `key` the line is the cat's own words and is shown as it is. A key the app does
+  not know falls back to `text`.
   When `kind` is `thinking`, `working` or `replying`, `status.executionId` and
   `status.invocationId` are present so the app can stop exactly that run.
 - `running` counts conversations opened from this one that are running now (threads, not cats).
