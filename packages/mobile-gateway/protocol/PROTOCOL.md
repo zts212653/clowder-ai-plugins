@@ -230,11 +230,12 @@ The code expires after 5 minutes and works once.
     `{"id", "title", "lastActiveAt", "running", "waiting"}`.
   - `cat` is the cat that spoke there last (the host's `leadCatId`), `running` and `status` are
     the gateway's live view as for every `Conversation`.
-- `run` and `version`: `run` is a random id the gateway picks each time it starts; `version` counts
-  from 1 within a run, one step for every home it builds and every write it answers (no clock). Within
-  a run, a home with a lower version than one the app already has was built earlier and is not used,
-  whichever way it arrived (a read answering late, an event). A home from another run is a new start:
-  it is used, and it settles every write the app saw answered by an earlier run.
+- `run` and `version` (numbers): `run` counts the gateway's starts, one up each time it starts (kept in
+  the plugin's data folder with its certificate; a new folder means a new certificate, so phones pair
+  again); `version` counts from 1 within a run, one step for every home it builds and every write it
+  answers. Neither comes from a clock. Homes and writes are ordered by `run`, then `version`: a home
+  that orders below the one the app already has was built earlier and is not used, whichever way it
+  arrived (a read answering late, an event, an answer from a gateway that has since started again).
 - `starsAsOf`: when the host computed the stars, or `null` when the gateway has not got them yet
   (the host is older than this or did not answer): the app says so instead of showing an empty home.
 - `waiting`: the merged waiting card and the peek cards, in the host's order:
@@ -255,10 +256,10 @@ The code expires after 5 minutes and works once.
 
 ### What the app shows while the owner's actions cross reads
 
-The app keeps the gateway's newest home (by `version`) and the owner's actions that have not settled,
-and always shows the one computed from the other. An action is **confirmed** by a home of the same
-`run` whose `version` is higher than the one its answer carried, or by any home of a later run: that
-home was built after the write, so it shows it (or what changed after it). Nothing else counts.
+The app keeps the gateway's newest home (by `run`, then `version`) and the owner's actions that have
+not settled, and always shows the one computed from the other. An action is **confirmed** by a home
+that orders above its answer's `run` and `version`: that home was built after the write, so it shows
+it (or what changed after it). Nothing else counts. A new pairing starts the app's order afresh.
 
 - **Not now** on its way: the items are hidden. When it went through, they stay hidden until a home
   confirms it; if a later home lists them again (three days on), they show. When it failed, nothing is

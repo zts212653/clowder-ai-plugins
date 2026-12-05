@@ -578,6 +578,24 @@ final class FirstVersionFlowTests: XCTestCase {
                       "the new run's first home replaced the cached one")
         shot("32f-new-run-after-cold-start")
 
+        // 32g. Round 7: the app has never seen run R+1 when its cold-start read, held with R+1's home
+        // (the item listed), answers after run R+2's first home (the item put off). R+1 started
+        // before R+2, so the late read is not used, whichever came first.
+        mock.call("POST", "dev/reset-home")
+        must(app.buttons["waiting-wait_demo_launch"], 10)
+        sleep(1)
+        app.terminate()
+        mock.call("POST", "dev/restart")
+        mock.call("POST", "dev/home-delay", body: ["ms": 8000])
+        app.launch()
+        must(mainLine, 20)
+        sleep(2) // the read is held and the event stream is connected
+        mock.call("POST", "dev/restart", body: ["putOff": ["wait_demo_launch"], "push": true])
+        XCTAssertTrue(waitForDisappearance(app.buttons["waiting-wait_demo_launch"], timeout: 5), "the newer run's home")
+        sleep(8) // the held read has answered by now
+        XCTAssertFalse(app.buttons["waiting-wait_demo_launch"].exists, "the older run's late read did not bring it back")
+        shot("32g-older-run-answers-late")
+
         // 33. Home with no stars, then a host that has no home data yet (the mock's 清空首页 / 旧主机).
         must(mainLine, 10)
         mainLine.tap()

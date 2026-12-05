@@ -4,9 +4,9 @@ import Foundation
 /// while the owner's actions cross reads"). It keeps the gateway's newest home, by `version`, and the
 /// actions that have not settled; the shown home and the cached one are always computed from them.
 ///
-/// Homes are ordered by the gateway's run (a random id per start) and the version within it, never by a
-/// clock. An action is confirmed only by a home built after its write: a home of the same run with a
-/// higher version, or of a run that started later. Nothing else counts.
+/// Homes and writes are ordered by the gateway's run (its starts, counted) and then the version within
+/// it, never by a clock or by when they arrived. An action is confirmed only by a home that orders above
+/// its write: that home was built after it. Nothing else counts.
 /// - Not now on its way hides its items; once it went through they stay hidden until confirmed, and
 ///   show again if a later home lists them (three days on). When it failed, nothing is put back: the
 ///   items show as the newest home lists them, or not at all.
@@ -16,10 +16,21 @@ public struct HomeLedger: Sendable {
     /// The gateway's newest home as it sent it, with later status events applied.
     public private(set) var server: HomeResponse?
     private var onTheirWay: Set<String> = []
-    /// Where a write sits: the run that answered it and its version there.
-    private struct Stamp: Sendable {
-        let run: String
+    /// Where a home or a write sits in the gateway's order: its run, then its version there.
+    private struct Stamp: Sendable, Comparable {
+        let run: Int64
         let version: Int64
+
+        init(run: Int64, version: Int64) {
+            self.run = run
+            self.version = version
+        }
+
+        init(_ home: HomeResponse) {
+            self.init(run: home.run, version: home.version)
+        }
+
+        static func < (a: Stamp, b: Stamp) -> Bool { (a.run, a.version) < (b.run, b.version) }
     }
     /// Not now that went through: item id → that write.
     private var putOff: [String: Stamp] = [:]
@@ -29,25 +40,18 @@ public struct HomeLedger: Sendable {
         /// The write once it went through; nil while on its way.
         var written: Stamp?
     }
-    /// Runs in the order their first home arrived; a run left behind never comes back.
-    private var runs: [String] = []
     private var pins: [String: [PinAction]] = [:]
     private var lastAction = 0
 
     public init(server: HomeResponse? = nil) {
         self.server = server
-        if let server { runs = [server.run] }
     }
 
     /// A home from the gateway. False when it was built before the one in hand (a read that
     /// answers late, an event overtaken), and so not used.
     @discardableResult
     public mutating func receive(_ fresh: HomeResponse) -> Bool {
-        if let server {
-            if fresh.run == server.run, fresh.version <= server.version { return false }
-            if fresh.run != server.run, runs.contains(fresh.run) { return false } // a run already left behind
-        }
-        if !runs.contains(fresh.run) { runs.append(fresh.run) }
+        if let server, Stamp(fresh) <= Stamp(server) { return false }
         server = fresh
         confirm(by: fresh)
         return true
@@ -75,11 +79,9 @@ public struct HomeLedger: Sendable {
         return home
     }
 
-    /// This home was built after the write: same run and a higher version, or a run that came later.
+    /// This home was built after the write.
     private func shows(_ home: HomeResponse, _ write: Stamp) -> Bool {
-        if home.run == write.run { return home.version > write.version }
-        guard let homeIndex = runs.firstIndex(of: home.run), let writeIndex = runs.firstIndex(of: write.run) else { return false }
-        return homeIndex > writeIndex
+        Stamp(home) > write
     }
 
     private mutating func confirm(by home: HomeResponse) {
@@ -97,7 +99,7 @@ public struct HomeLedger: Sendable {
     }
 
     /// Went through as the write of `version` in `run`.
-    public mutating func succeeded(_ ids: some Sequence<String>, run: String, version: Int64) {
+    public mutating func succeeded(_ ids: some Sequence<String>, run: Int64, version: Int64) {
         let write = Stamp(run: run, version: version)
         for id in ids {
             onTheirWay.remove(id)
@@ -119,7 +121,7 @@ public struct HomeLedger: Sendable {
     }
 
     /// Went through as the write of `version` in `run`.
-    public mutating func pinSucceeded(_ id: String, action: Int, run: String, version: Int64) {
+    public mutating func pinSucceeded(_ id: String, action: Int, run: Int64, version: Int64) {
         guard let index = pins[id]?.firstIndex(where: { $0.action == action }) else { return }
         pins[id]![index].written = Stamp(run: run, version: version)
         if let server { confirm(by: server) }

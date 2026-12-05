@@ -54,8 +54,9 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
 - POST /dev/offline {"seconds"}: drops every connection for that long, like 断网.
 - POST /dev/home-delay {"ms"}: the next GET /v1/home takes the home as it is when the request
   comes and answers it ms later (an old read that answers late).
-- POST /dev/restart {"putOff": [waiting ids]}: as if the gateway started again: a new run whose
-  versions count from 1, with those waiting items put off on the desktop meanwhile.
+- POST /dev/restart {"putOff": [waiting ids], "push": bool}: as if the gateway started again: the next
+  run, whose versions count from 1, with those waiting items put off on the desktop meanwhile; with
+  "push", its first home goes out as an event at once.
 """
 
 import argparse
@@ -229,7 +230,9 @@ class State:
         self.process_fail_once = set()  # message ids whose next process fetch fails
         self.snooze_delay_ms = 0          # dev: the next Not now answers after this long
         self.home_delay_ms = 0
-        self.run = secrets.token_hex(8)  # like the gateway: a new run each start, versions from 1
+        # The gateway counts its starts in its data folder; the mock keeps none, so it starts from the
+        # clock in seconds (each mock start orders after the last), then counts up on /dev/restart.
+        self.run = int(time.time())
         self.home_version = 0
         self.snooze_fail_once = False     # dev: the next Not now answers 503
         self.pin_delay_ms = 0             # dev: the next pin or unpin is written this late            # dev: the next home read answers this late, with the home of when it came
@@ -440,11 +443,11 @@ class State:
             self.home_version += 1
             return self.home_version
 
-    def restart(self, put_off):
-        """Dev: the gateway started again (a new run, versions from 1); meanwhile the desktop put off
+    def restart(self, put_off, push=False):
+        """Dev: the gateway started again (the next run, versions from 1); meanwhile the desktop put off
         `put_off`. No home is pushed: the app reads one when it connects."""
         with self.lock:
-            self.run = secrets.token_hex(8)
+            self.run += 1
             self.home_version = 0
             self.home["waiting"] = [w for w in self.home["waiting"] if w["id"] not in put_off]
             for star in self.home["stars"]:
@@ -453,6 +456,8 @@ class State:
                 star["waiting"] = {"count": len(left), "oldestAt": min(w["at"] for w in left)} if left else None
                 if not left:
                     star["why"] = [w for w in star["why"] if w["kind"] != "waiting"]
+        if push:
+            self.emit("home", self.home_body())
 
     def put_on_home(self, cid, on_home):
         """Like adding or removing the 「首页」 label: homePinned everywhere the conversation shows;
@@ -746,7 +751,7 @@ class Handler(BaseHTTPRequestHandler):
             STATE.reset_home()
             return self.send_json(200, {})
         if parts == ["dev", "restart"]:
-            STATE.restart(set(body.get("putOff", [])))
+            STATE.restart(set(body.get("putOff", [])), bool(body.get("push")))
             return self.send_json(200, {})
         if parts == ["dev", "process-fail"]:
             STATE.process_fail_once.add(body.get("messageId"))

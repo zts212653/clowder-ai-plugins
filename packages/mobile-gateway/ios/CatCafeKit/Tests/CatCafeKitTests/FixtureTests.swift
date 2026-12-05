@@ -55,7 +55,7 @@ final class FixtureTests: XCTestCase {
 
     func testHomeDecodes() throws {
         let home = try decoder.decode(HomeResponse.self, from: Fixtures.data("home.json"))
-        XCTAssertEqual(home.run, "demo0run0000000a")
+        XCTAssertEqual(home.run, 3)
         XCTAssertEqual(home.version, 42)
         XCTAssertEqual(home.v, 1)
 
