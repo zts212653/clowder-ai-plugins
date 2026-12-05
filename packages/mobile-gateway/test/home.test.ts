@@ -297,18 +297,42 @@ test('after a pin or an unpin the labels are read by name again: a 「首页」 
   assert.equal((await g.all()).find((c) => c.id === MAIN)?.homePinned, false);
 });
 
-test('a pin the host made is a success even when the labels read after it fails; a later read fixes home', async (t) => {
+test('a pin the host made is a success even when the labels read after it fails; every home after it shows the pin until the labels are read again', async (t) => {
   const g = await boot(state(false)); // no 「首页」 yet: the pin creates it, so its id is only known from a labels read
   t.after(g.close);
   g.upstream.state.labelsStatus = 503;
   const on = await g.put(LEARN, { onHome: true });
   assert.deepEqual([on.status, on.body], [200, { conversationId: LEARN, onHome: true }]);
-  assert.ok(Number.isSafeInteger(on.version));
   const created = g.upstream.state.labels!.find((l) => l.name === '首页');
   assert.deepEqual(g.thread(LEARN).labels, [WORK, created.id]);
-  delete g.upstream.state.labelsStatus; // the labels answer again: the gateway tries once more by itself
-  await until(async () => starOf(await g.home(), LEARN).homePinned === true, 5000);
+  // The labels still do not answer: a home built after the write (higher version) must already show it.
+  const during = await g.home();
+  assert.deepEqual([starOf(during, LEARN).homePinned, starOf(during, LEARN).folded, during.version > on.version!], [true, false, true]);
   assert.deepEqual(await g.pinned(), [LEARN]);
+
+  const reads = g.upstream.labelReads.length;
+  delete g.upstream.state.labelsStatus; // the labels answer again: the gateway reads them once more by itself
+  await until(() => g.upstream.labelReads.slice(reads).includes(200), 5000);
+  assert.equal(starOf(await g.home(), LEARN).homePinned, true); // now from the label's id
+  // The remembered answer is gone: the desktop unpinning it on the host shows once the thread is read again.
+  g.thread(LEARN).labels = [WORK];
+  assert.equal((await call(g.port, 'GET', `/v1/conversations/${LEARN}`, { key: g.key })).body.conversation.homePinned, false);
+});
+
+test('an unpin the host made shows as unpinned even when the labels read after it fails (a 「首页」 renamed on the desktop)', async (t) => {
+  const g = await boot(state(true));
+  t.after(g.close);
+  assert.equal(starOf(await g.home(), MAIN).homePinned, true); // the gateway has read the labels as they were
+  g.upstream.state.labels!.find((l) => l.id === HOME).name = '示例：常看';
+  g.upstream.state.labels!.push(label('lbl_demo_new_home', '首页'));
+  g.thread(MAIN).labels = [HOME, 'lbl_demo_new_home', LEAD];
+  g.upstream.state.labelsStatus = 503; // the gateway still thinks the old label is 「首页」
+  const off = await g.put(MAIN, { onHome: false });
+  assert.deepEqual([off.status, off.body], [200, { conversationId: MAIN, onHome: false }]);
+  assert.deepEqual(g.thread(MAIN).labels, [HOME, LEAD]);
+  const during = await g.home();
+  assert.deepEqual([starOf(during, MAIN).homePinned, during.version > off.version!], [false, true]);
+  assert.equal((await g.all()).find((c) => c.id === MAIN)?.homePinned, false);
 });
 
 test('with no 「首页」 label nothing is pinned, and the first PUT on creates it, then labels the conversation', async (t) => {

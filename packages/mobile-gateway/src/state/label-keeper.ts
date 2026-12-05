@@ -26,6 +26,8 @@ export class LabelKeeper {
   readonly #o: LabelKeeperOptions;
   /** Bumped whenever an id changes; a labels read only counts if no change landed while it ran. */
   #generation = 0;
+  /** Labels reads started; a pin override only yields to a read that started after it was set. */
+  #reads = 0;
   readonly #retry: KeyedDebounce;
 
   constructor(options: LabelKeeperOptions) {
@@ -46,12 +48,15 @@ export class LabelKeeper {
 
   /** Re-read the owner's labels (about 2 KB) and settle both by name; throws when the API does not answer. */
   async refresh(): Promise<void> {
+    const started = ++this.#reads;
     const generation = this.#generation;
     const labels = await readLabels(this.#o.upstream);
     // A read that started before a pin created 「首页」 must not clear it again.
     if (generation !== this.#generation) return;
     this.#settle('homeLabelIds', labelIdsNamed(labels, HOME_LABEL_NAME));
     this.#settle('leadLabelIds', labelIdsNamed(labels, LEAD_LABEL_NAME));
+    const overrides = this.#o.store.pinOverrides;
+    for (const [threadId, o] of overrides) if (o.read < started) overrides.delete(threadId);
   }
 
   /**
@@ -62,8 +67,9 @@ export class LabelKeeper {
    * someone adds meanwhile stays. The store takes the thread as the host returns it, and the labels are
    * read again after a pin and an unpin alike: a pin may have created 「首页」, and the desktop may have
    * renamed one, which changes the ids that count. The host has already applied the write, so a labels
-   * read that fails does not fail it: it is logged and tried again shortly. False when the host has no
-   * such conversation.
+   * read that fails does not fail it: the conversation keeps the answered state (`store.pinOverrides`)
+   * in every home until a later labels read succeeds, and that read is tried again shortly. False when
+   * the host has no such conversation.
    */
   async setOnHome(threadId: string, onHome: boolean): Promise<boolean> {
     const labelByName = { name: HOME_LABEL_NAME, present: onHome, ...(onHome ? { createIfMissing: { color: HOME_LABEL_COLOR } } : {}) };
@@ -75,10 +81,14 @@ export class LabelKeeper {
       throw error;
     }
     this.#o.store.upsertThread(fresh);
-    await this.refresh().catch((error) => {
+    try {
+      await this.refresh();
+      this.#o.store.pinOverrides.delete(threadId); // read by name after this write: the labels say it now
+    } catch (error) {
+      this.#o.store.pinOverrides.set(threadId, { onHome, read: this.#reads });
       this.#o.log('warn', 'mobile gateway: labels unavailable after a pin; reading them again shortly', { error: String(error) });
       this.#retry.trigger('labels');
-    });
+    }
     return isListedThread(fresh);
   }
 }

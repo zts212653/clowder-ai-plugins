@@ -51,6 +51,8 @@ export interface FakeUpstream {
   readonly threadPatches: any[];
   /** `GET /api/threads/:id` reads, by thread id. */
   readonly threadReads: string[];
+  /** `GET /api/labels` reads, by the status answered. */
+  readonly labelReads: number[];
   /** `PUT`/`DELETE /api/threads/:id/composer-draft` requests `{method, threadId, body, csrf, status}`. */
   readonly draftWrites: any[];
   /** `GET /api/messages` reads `{threadId, limit, before}`. */
@@ -158,6 +160,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const labelWrites: any[] = [];
   const threadPatches: any[] = [];
   const threadReads: string[] = [];
+  const labelReads: number[] = [];
   const draftWrites: any[] = [];
   const messageReads: Array<{ threadId: string; limit: number; before: string | null }> = [];
   const conciergeWrites: string[] = [];
@@ -267,7 +270,10 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       }
       return answer(404, { error: 'not found' });
     }
-    if (req.method === 'GET' && path === '/api/labels') return state.labelsStatus ? json(res, state.labelsStatus, { error: 'unavailable' }) : json(res, 200, labels());
+    if (req.method === 'GET' && path === '/api/labels') {
+      labelReads.push(state.labelsStatus ?? 200);
+      return state.labelsStatus ? json(res, state.labelsStatus, { error: 'unavailable' }) : json(res, 200, labels());
+    }
     if (req.method === 'POST' && path === '/api/labels') {
       const body = await read(req);
       labelWrites.push({ body, csrf: req.headers['x-csrf-token'], via: 'POST' });
@@ -368,6 +374,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     labelWrites,
     threadPatches,
     threadReads,
+    labelReads,
     draftWrites,
     messageReads,
     conciergeWrites,

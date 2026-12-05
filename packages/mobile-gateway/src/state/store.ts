@@ -143,6 +143,12 @@ export class GatewayStore {
   homeLabelIds: readonly string[] = [];
   /** Ids of every owner label named 「指挥」 (kept by LabelKeeper); empty when there is none: nothing leads. */
   leadLabelIds: readonly string[] = [];
+  /**
+   * Pins and unpins the host made whose labels read then failed: conversation → the answered state, so
+   * every home built after the write shows it. `read` is the labels read count when it was set; LabelKeeper
+   * drops it at the first labels read started after that which succeeds.
+   */
+  readonly pinOverrides = new Map<string, { readonly onHome: boolean; readonly read: number }>();
   readonly #stats = new Map<string, ThreadStats>();
   readonly #seen = new Map<string, Map<string, number>>();
   /** Counts thread upserts; a read that started at mark M does not overwrite a thread upserted after M. */
@@ -170,7 +176,7 @@ export class GatewayStore {
 
   /** The one place that decides whether a conversation is pinned to home: it carries a label named 「首页」. */
   isOnHome(threadId: string): boolean {
-    return this.#carriesAny(threadId, this.homeLabelIds);
+    return this.pinOverrides.get(threadId)?.onHome ?? this.#carriesAny(threadId, this.homeLabelIds);
   }
 
   /** The one place that decides whether a conversation is a lead conversation: it carries a label named 「指挥」. */

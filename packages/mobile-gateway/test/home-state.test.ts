@@ -179,3 +179,31 @@ test('two labels named 「首页」 (or 「指挥」): either one counts, unpin 
   assert.deepEqual([store.isOnHome('thread_demo_both'), store.isOnHome('thread_demo_neither')], [false, true]);
   assert.equal(await keeper.setOnHome('thread_demo_missing', true), false); // the host has no such thread
 });
+
+test('a pin whose labels read failed keeps its state against a labels read that was already under way; a later read takes over', async () => {
+  const store = new GatewayStore();
+  const labels: any[] = []; // no 「首页」 yet: the pin creates it
+  let releaseOld!: (labels: unknown[]) => void;
+  let reads = 0;
+  const host = fakeHost(() => labels, threadsOf([['thread_demo_a', []]]), () => {
+    reads++;
+    if (reads === 1) return new Promise((r) => (releaseOld = r)); // a poll that started before the pin
+    if (reads === 2) return Promise.reject(new UpstreamError(503, { error: 'unavailable' }, 'labels unavailable'));
+    return undefined; // answers again, with the label the pin created
+  });
+  const keeper = new LabelKeeper({ upstream: host.upstream, store, log: silentLog });
+  try {
+    const poll = keeper.refresh();
+    await new Promise((r) => setTimeout(r, 10));
+    store.setThreads([{ id: 'thread_demo_a', labels: [] }]);
+    assert.equal(await keeper.setOnHome('thread_demo_a', true), true);
+    assert.equal(store.isOnHome('thread_demo_a'), true); // the answered state, though the label's id is unknown
+    releaseOld([]); // the old poll lands with the list from before the pin
+    await poll;
+    assert.equal(store.isOnHome('thread_demo_a'), true);
+    await keeper.refresh(); // a read that started after the pin
+    assert.deepEqual([store.pinOverrides.size, store.homeLabelIds, store.isOnHome('thread_demo_a')], [0, ['lbl_demo_created'], true]);
+  } finally {
+    keeper.stop();
+  }
+});
