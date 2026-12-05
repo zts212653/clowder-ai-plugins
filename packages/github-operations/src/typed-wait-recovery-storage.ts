@@ -8,6 +8,7 @@ import { type RecoveryAttempt } from './recovery-attempt.js';
 import { observationAttempt, observationRetryDelay } from './observation-recovery.js';
 import { parkMalformedWait } from './typed-wait-invalid-record.js';
 import { storageEntries } from './storage-pages.js';
+import { trackingScopeCapability, TRACKING_SCOPE_SCHEMA } from './tracking-scope-index.js';
 const CENSUS = 'github.typed-wait.recovery-census.v2';
 type RecoveryRecord = Omit<WaitRecordV1, 'recovery'> & { recovery?: GitHubWaitRecoveryFacts };
 export interface GitHubWaitRecoveryCandidate { task: TaskItem; recovery: GitHubWaitRecoveryFacts }
@@ -16,19 +17,22 @@ export interface GitHubWaitRecoveryCandidate { task: TaskItem; recovery: GitHubW
 export class GitHubWaitRecoveryStorage {
   private preparing?: Promise<void>;
   constructor(private readonly storage: PluginStorageHost, private readonly now: () => number, private readonly intervalMs: number) {}
-  initialize(rebuild = false): Promise<void> {
+  initialize(rebuild = false, scopeBackfill = false): Promise<void> {
     if (this.preparing) return this.preparing;
-    const operation = this.prepare(rebuild); this.preparing = operation;
+    const operation = this.prepare(rebuild, scopeBackfill); this.preparing = operation;
     void operation.finally(() => { if (this.preparing === operation) this.preparing = undefined; }).catch(() => undefined);
     return operation;
   }
-  private async prepare(rebuild: boolean): Promise<void> {
+  private async prepare(rebuild: boolean, scopeBackfill: boolean): Promise<void> {
     assertWaitStorage(this.storage);
     const previous = await this.storage.get(CENSUS);
     let progressRevision = previous?.revision ?? null;
-    let progress = previous?.value as { v: number; status: 'backfill' | 'building' | 'ready'; cursor: string } | undefined;
-    if (progress?.status === 'ready' && !rebuild) return;
+    let progress = previous?.value as { v: number; status: 'backfill' | 'building' | 'ready'; cursor: string; lexSchema?: string } | undefined;
+    const lexSchema = trackingScopeCapability(this.storage) ? TRACKING_SCOPE_SCHEMA : undefined;
+    if (progress?.status === 'ready' && !rebuild && !scopeBackfill && (!lexSchema || progress.lexSchema === lexSchema)) return;
     progress ??= { v: 1, status: 'backfill', cursor: '0' };
+    if (lexSchema && (progress.lexSchema !== lexSchema || scopeBackfill && progress.status !== 'backfill'))
+      progress = { v: 1, status: 'backfill', cursor: '0', lexSchema };
     if (rebuild) {
       progress = { ...progress, status: 'building' };
       const started = await this.storage.compareAndSet(CENSUS, progressRevision, progress);
@@ -58,7 +62,7 @@ export class GitHubWaitRecoveryStorage {
         if (!(await publishWaitRecord(this.storage, name, entry.revision, record, this.now(), this.intervalMs)).applied)
           throw new Error('Wait changed during census; retry the uncommitted page');
       }
-      progress = { v: 1, status: page.cursor === '0' ? 'building' : 'backfill', cursor: page.cursor };
+      progress = { ...progress, v: 1, status: page.cursor === '0' ? 'building' : 'backfill', cursor: page.cursor };
       const saved = await this.storage.compareAndSet(CENSUS, progressRevision, progress);
       if (!saved.applied)
         throw new Error('Wait recovery census changed concurrently; resume its persisted cursor');

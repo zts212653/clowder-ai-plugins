@@ -1,4 +1,5 @@
 import { IndexedWaitStorageUnavailableError } from './typed-wait-record.js';
+import { prepareTrackingScope, trackingScopeNeedsBackfill } from './tracking-scope-index.js';
 import { sendRecoveryOwnerNotice } from './recovery-owner-notice.js';
 import { SdkCommunityPrStore } from './business/domains/community/CommunityWorkflowStores.js';
 import { createGitHubSourcePublication } from './source-publication.js';
@@ -118,7 +119,13 @@ async function activate(context: FeatureContext, options: GitHubPluginOptions) {
     observe: async (target, snapshot) => { await community.observeTracking(target, snapshot); await prTitles.observe(target, snapshot); },
   });
   const migratedIssues = new MigratedIssueRuntime(context, provider, () => provider.selfLogin(), options.now, options.pollIntervalMs);
-  const recoverOwners = async () => { await Promise.all([tracking.recover(), collection.prepare(), migratedIssues.initialize()]); };
+  const recoverOwners = async () => {
+    const scopeBackfill = await trackingScopeNeedsBackfill(context.storage);
+    await Promise.all([tracking.store.recovery.initialize(false, scopeBackfill).then(() => tracking.recover()),
+      collection.prepare(), migratedIssues.initialize(false, scopeBackfill)]);
+    try { await prepareTrackingScope(context.storage); }
+    catch { context.log('warn', 'Tracking ownership index is not ready; status reads retain the bounded scan fallback'); }
+  };
   if (!(await migration.held())) {
     try { await recoverOwners(); } catch (error) {
       if (!(error instanceof IndexedWaitStorageUnavailableError)) throw error;

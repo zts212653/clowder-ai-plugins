@@ -1,5 +1,5 @@
 pluginId: official.github-operations
-version: 0.1.0-alpha.47
+version: 0.1.0-alpha.49
 contractVersion: 0.3.2-candidate.0
 name: GitHub Operations
 description:
@@ -291,6 +291,11 @@ contributions:
     description: >-
       Read a bounded page of this installation's tracking status.
       Use when checking a repository, a cat/thread's subscriptions, paused recovery owners, or registration failures.
+      Call this declared tool through the supported Host plugin_list_tools then plugin_call route.
+      For tracking with catId and optional threadId, a ready ownership index lists both native and arbitrary-ID
+      imported records without scanning unrelated history. page.completeness distinguishes authoritative_scope,
+      scan_fallback, known_key and restart_required; only a final complete page finishes that enumeration.
+      Indexed cursors bind a generation and relevant-write version; restart_required means restart without a cursor.
       Supply subjectKey to directly read a known PR/issue in the authenticated user's current cat/thread without scanning;
       optional catId/threadId select an original route within the same user's visible records.
       NOT for subject observation events (use github_inspect_subject), registration, cancellation or retrying a wait.
@@ -302,6 +307,8 @@ contributions:
       diagnostics require their original registrationId. page.lookup declares coverage, so a missing native key never proves
       that no imported wait exists. No census, registration, repair or GitHub request runs during lookup.
       Rows without recorded user ownership are hidden in direct lookup and counted in page.unattributed.
+      Scope enumeration hides missing-user bodies without reporting a cross-tenant orphan total;
+      unattributedOwnership separately reports same-user missing-route records. Repo-only/global recovery views keep bounded live scans.
     inputSchema:
       type: object
       additionalProperties: false

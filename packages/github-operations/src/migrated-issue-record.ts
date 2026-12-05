@@ -5,6 +5,7 @@ import { OwnerIndexedStorage } from './owner-indexed-storage.js';
 import { recoveryOwnerNotice, recoveryNoticeScore, type RecoveryOwnerNotice } from './recovery-owner-notice.js';
 import type { RecoveryErrorFacts } from './recovery-attempt.js';
 import { resumeLegacyNetworkFailure } from './observation-recovery.js';
+import { trackingScopeProjection } from './tracking-scope-index.js';
 
 export const MIGRATED_ISSUES = 'github.migrated-issue.v1.';
 export const MIGRATED_ISSUE_INDEX = 'github-migrated-issues';
@@ -44,13 +45,18 @@ export function materializeMigratedIssue(value: unknown, key?: string): unknown 
     return { ...row, recovery, notice };
   } catch { return { _migratedIssueRecoveryCorruption: value, disposition: 'needs_attention', reasonCode: 'invalid_migrated_issue_source' }; }
 }
-export function migratedIssueProjection(value: unknown): PluginStorageProjection {
+export function migratedIssueProjection(value: unknown, sourceKey?: string): PluginStorageProjection {
+  const original = value && typeof value === 'object' && '_migratedIssueRecoveryCorruption' in value
+    ? value._migratedIssueRecoveryCorruption : value;
+  const id = original && typeof original === 'object' && 'task' in original
+    ? (original.task as Partial<TaskItem> | undefined)?.id : undefined;
+  const lex = trackingScopeProjection(value, sourceKey ?? (id ? migratedIssueKey(id) : 'github.migrated-issue.v1.invalid'));
   if (value && typeof value === 'object' && '_migratedIssueRecoveryCorruption' in value)
-    return { index: MIGRATED_ISSUE_INDEX, score: null };
+    return { index: MIGRATED_ISSUE_INDEX, score: null, lex };
   const row = decodeMigratedIssue(value);
   const live = (row.task.status !== 'done' || !!row.outbox) && !row.recovery!.disposition ? row.recovery!.nextAt : null;
   const notice = recoveryNoticeScore(row.notice);
-  return { index: MIGRATED_ISSUE_INDEX, score: live === null ? notice : notice === null ? live : Math.min(live, notice) };
+  return { index: MIGRATED_ISSUE_INDEX, score: live === null ? notice : notice === null ? live : Math.min(live, notice), lex };
 }
 export function migratedIssueIndexOwner(storage: PluginStorageHost) {
   return new OwnerIndexedStorage(storage, { prefix: MIGRATED_ISSUES, census: 'github.migrated-issue.census.v2',
@@ -61,5 +67,5 @@ export function migratedIssueIndexOwner(storage: PluginStorageHost) {
 export async function publishMigratedIssue(storage: PluginStorageHost, key: string, revision: number | null, value: unknown) {
   if (!storage.compareAndSetIndexed) throw new Error('Indexed private storage is unavailable before migrated collection');
   const row = materializeMigratedIssue(value, key);
-  return storage.compareAndSetIndexed(key, revision, row, migratedIssueProjection(row));
+  return storage.compareAndSetIndexed(key, revision, row, migratedIssueProjection(row, key));
 }

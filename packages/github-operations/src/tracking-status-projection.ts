@@ -87,7 +87,7 @@ export async function statusMetadata(storage: PluginStorageHost, source: StatusS
   return { subject: source === 'diagnostics' ? row.subject : source === 'journal' ? row.subject : task.subjectKey,
     catId: source === 'diagnostics' ? row.catId : source === 'journal' ? route.catId : task.ownerCatId,
     threadId: source === 'diagnostics' ? row.threadId : source === 'journal' ? row.ownerThread ?? route.ownerThreadId : task.threadId,
-    userId: source === 'journal' ? route.userId : task.userId,
+    userId: source === 'diagnostics' ? row.userId : source === 'journal' ? route.userId : task.userId,
     needsAttention: source === 'diagnostics' ? row.status === 'failed' : rawFacts(row).disposition === 'needs_attention' };
 }
 

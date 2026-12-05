@@ -110,6 +110,7 @@ test('recovery/diagnostic views retain actionable identities while bounding larg
   const foreign = record(2); foreign.task.userId = 'another-user';
   await f.storage.set(waitKey(foreign.task.id), foreign);
   await f.storage.set('github.tracking-diagnostics.v1.' + hash('diagnostic'), {
+    userId: 'owner',
     requestKey: hash('diagnostic'), subject: row.task.subjectKey, catId: row.task.ownerCatId, threadId: row.task.threadId,
     at: 1, attempts: 1, phase: 'read_github', status: 'failed', code: 'provider_read_failed',
     error: { name: 'ProviderError', message: 'failed with isolated-secret', stack: 'x'.repeat(100_000) },
@@ -150,6 +151,7 @@ test('all recovery owners page together, retain scope/revision and original rout
     payload: { userId: 'owner', catId: 'cat-1', ownerThreadId: 'thread-1' } } });
   await f.storage.set(JOURNAL_HEAD, { directory: { status: 'ready' } });
   await f.storage.set('community.collection.v1.' + hash('unattributed'), { disposition: 'needs_attention',
+    task: { userId: 'owner' },
     reasonCode: 'invalid_collection_source', _collectionRecoveryCorruption: { privateHistory: 'never returned' } });
   const before = JSON.stringify(await f.storage.list());
   const scoped = await f.call({ view: 'recovery', repo: 'example/project-1', catId: 'cat-1', threadId: 'thread-1', needsAttention: true });
@@ -197,6 +199,7 @@ test('gh failures retain actionable redacted stderr and one cause in both diagno
   Object.assign(row.recovery, { lastError: persisted });
   await f.storage.set(waitKey(row.task.id), row);
   await f.storage.set('github.tracking-diagnostics.v1.' + hash('gh-failure'), {
+    userId: 'owner',
     requestKey: hash('gh-failure'), subject: row.task.subjectKey, catId: row.task.ownerCatId, threadId: row.task.threadId,
     at: 1, attempts: 1, phase: 'read_github', status: 'failed', code: 'provider_read_failed', error: persisted });
   const before = JSON.stringify(await f.storage.list());

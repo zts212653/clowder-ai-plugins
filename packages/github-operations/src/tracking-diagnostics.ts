@@ -16,6 +16,7 @@ const errorSchema: z.ZodType<DiagnosticError> = z.lazy(() => z.object({
   cause: errorSchema.optional(), truncated: z.boolean().optional(),
 }).strict());
 const schema = z.object({
+  userId: z.string().min(1).optional(),
   requestKey: z.string().regex(/^[a-f0-9]{64}$/), subject: z.string(), catId: z.string(), threadId: z.string(),
   at: z.number(), attempts: z.number().int().positive(),
   phase: z.enum(['verify_authority', 'load_subscription', 'read_github', 'save_subscription', 'complete']),
@@ -33,7 +34,7 @@ export async function writeRegistrationDiagnostic(storage: PluginStorageHost, ca
   for (let attempt = 0; attempt < 3; attempt++) {
     const current = await storage.get(key);
     const previous = current ? schema.parse(current.value) : undefined;
-    const record = schema.parse({ requestKey, subject, catId: caller.catId, threadId: caller.threadId,
+    const record = schema.parse({ requestKey, subject, userId: caller.userId, catId: caller.catId, threadId: caller.threadId,
       attempts: (previous?.attempts ?? 0) + (value.status === 'started' ? 1 : 0), ...value });
     if ((await storage.compareAndSet(key, current?.revision ?? null, record)).applied) return;
   }
