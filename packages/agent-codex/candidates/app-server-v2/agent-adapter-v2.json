@@ -1,0 +1,5 @@
+{
+  "protocolVersion": 2,
+  "id": "codex-app-server",
+  "operations": ["describe", "detect", "openSession", "startTurn", "input", "cancel", "release"]
+}

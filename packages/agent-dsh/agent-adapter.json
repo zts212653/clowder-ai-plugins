@@ -1,0 +1,5 @@
+{
+  "protocolVersion": 1,
+  "id": "dsh",
+  "operations": ["describe", "detect", "modelCatalog", "openSession", "startTurn", "cancel", "release"]
+}

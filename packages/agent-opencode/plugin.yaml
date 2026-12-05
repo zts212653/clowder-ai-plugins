@@ -1,0 +1,16 @@
+pluginId: official.agent-opencode
+version: 0.1.0-alpha.3
+contractVersion: 0.4.0-candidate.0
+name: OpenCode
+description:
+  default: 提供 OpenCode ACP 检测和原生会话适配。
+  translations:
+    en: Adapt OpenCode ACP discovery and native sessions.
+features:
+  - id: opencode
+    name: OpenCode
+    resources: []
+runtime:
+  transport: builtin
+  entrypoint: src/index.mjs
+  dataDirectory: agent-opencode

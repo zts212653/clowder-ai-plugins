@@ -1,0 +1,10 @@
+{
+  "id": "opencode",
+  "transport": "acp",
+  "configurationKey": "connection",
+  "acp": {
+    "command": "opencode",
+    "startupArgs": ["acp"],
+    "permissionPolicy": "deny"
+  }
+}

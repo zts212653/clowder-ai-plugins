@@ -1,0 +1,26 @@
+name: Agent adapter archives (macOS)
+
+on:
+  pull_request:
+    paths:
+      - 'packages/agent-*/**'
+      - 'scripts/pack-h9-agents.mjs'
+      - '.github/workflows/agent-adapter-archives-macos.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-archives:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.18.0'
+      - name: Install Claude candidate build inputs
+        run: npm --prefix packages/agent-claude-code/candidates/sdk-v2 install --include=dev --ignore-scripts --no-package-lock --no-audit --no-fund --workspaces=false
+      - name: Pack and verify the nine paired agent archives
+        run: npm run pack:h9-agents -- "$RUNNER_TEMP/h9-agent-archives"

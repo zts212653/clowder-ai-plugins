@@ -22,6 +22,7 @@ on:
     paths:
       - 'packages/plugin-contract/**'
       - 'packages/plugin-sdk/**'
+      - 'packages/agent-*/**'
       - 'packages/companion/**'
       - 'packages/collective-connector/**'
       - 'packages/connector-dingtalk/**'
@@ -269,6 +270,31 @@ jobs:
         id: build_sdk
         if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' && steps.build_contract.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/plugin-sdk build
+
+      - name: Build Antigravity adapter package
+        id: build_agent_agy
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/agent-agy build
+
+      - name: Build Claude Code adapter package
+        id: build_agent_claude_code
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/agent-claude-code build
+
+      - name: Build Codex adapter package
+        id: build_agent_codex
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/agent-codex build
+
+      - name: Build DeepSeek Harness adapter package
+        id: build_agent_dsh
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/agent-dsh build
+
+      - name: Build Kimi adapter package
+        id: build_agent_kimi
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/agent-kimi build
 
       - name: Build feedback package
         id: build_feedback

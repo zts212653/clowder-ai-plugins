@@ -1,0 +1,9 @@
+{
+  "name": "@clowder-ai/agent-codex-app-server-candidate",
+  "version": "0.1.0-alpha.15",
+  "private": true,
+  "type": "module",
+  "files": ["src", "agent-adapter-v2.json", "plugin.yaml", "README.md"],
+  "scripts": { "test": "node --test test/*.test.mjs" }
+}
+

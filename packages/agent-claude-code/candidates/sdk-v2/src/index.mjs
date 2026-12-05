@@ -1,0 +1,292 @@
+import { addAbortListener } from 'node:events';
+import { isDeepStrictEqual } from 'node:util';
+import { readClaudeSdkCatalog } from './catalog-probe.mjs';
+import { createSdkProcess } from './host-process.mjs';
+import { nativeProfileInitError, nativeProfileSdkOptions, readNativeProfileLaunch, readNativeProfileToolEvents } from './native-profile-launch.mjs';
+import { ClaudeSdkTurnInputState, consumedClientInputIds, createSdkUserMessage } from './turn-input-state.ts';
+
+const nativeIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+export function createClaudeSdkAdapter(query) {
+  const sessions = new Map();
+  const activeTurns = new Map();
+  return {
+    actions: {
+      describe: () => ({ title: 'Claude Code SDK Candidate', input: { steer: true, readReceipt: true } }),
+      async detect(_input, context) {
+        const state = await context?.nativeRuntime?.inspect?.(context.signal);
+        if (!state) return { status: 'unavailable' };
+        return state.version ? { status: state.status, version: state.version } : { status: state.status };
+      },
+      catalog: (input, context) => readClaudeSdkCatalog(query, input, context),
+      openSession(input, context) {
+        if (!input.instructions.trim() || activeTurns.has(input.sessionId)) {
+          return { ok: false, code: 'failed', reason: 'Claude SDK session is unavailable' };
+        }
+        const nativeId = input.resume?.nativeSessionId;
+        if (nativeId && !nativeIdPattern.test(nativeId)) {
+          return { ok: false, code: 'resume_unavailable', reason: 'Invalid Claude SDK session ID' };
+        }
+        const previous = sessions.get(input.sessionId);
+        const nativeProfileLaunch = readNativeProfileLaunch(input.nativeProfileLaunch);
+        if ((input.nativeProfileLaunch !== undefined && (!nativeProfileLaunch || !context?.nativeRuntime?.openProcess))
+          || (previous && !isDeepStrictEqual(previous.nativeProfileLaunch, nativeProfileLaunch))) {
+          return { ok: false, code: 'failed', reason: 'Claude native profile grant is unavailable' };
+        }
+        sessions.set(input.sessionId, { ...input, nativeId, nativeProfileLaunch });
+        // The v2 Host projects its requested binding. The SDK must confirm it before any output escapes.
+        return { ok: true, binding: nativeId ? { state: 'bound', nativeSessionId: nativeId } : { state: 'pending_first_input' } };
+      },
+      async *startTurn(input, context) {
+        const runtime = context?.nativeRuntime;
+        const session = sessions.get(input.sessionId);
+        if (!runtime?.openProcess || !session || activeTurns.has(input.sessionId)) {
+          yield { type: 'done', outcome: 'failed', errorCode: 'claude_sdk_session_unavailable' };
+          return;
+        }
+        if (input.nativeToolMode !== undefined && input.nativeToolMode !== 'native-read') {
+          yield { type: 'done', outcome: 'failed', errorCode: 'claude_sdk_tool_mode_unsupported' };
+          return;
+        }
+        const nativeProfile = session.nativeProfileLaunch;
+        if (nativeProfile?.profileProof !== input.nativeProfileProof || (nativeProfile && input.nativeToolMode !== undefined)) {
+          yield { type: 'done', outcome: 'failed', errorCode: 'claude_sdk_native_profile_grant_mismatch' };
+          return;
+        }
+        const nativeRead = input.nativeToolMode === 'native-read';
+        const controller = new AbortController();
+        if (context.signal.aborted) controller.abort(context.signal.reason);
+        const cancellation = addAbortListener(context.signal, () => controller.abort(context.signal.reason));
+        const signal = controller.signal;
+        const turn = {
+          invocationId: input.invocationId,
+          controller,
+          child: undefined,
+          inputs: new ClaudeSdkTurnInputState(),
+          deliveries: new Map(),
+          receipts: new Map(),
+          interruptedInputs: new Map(),
+        };
+        const cancelInput = addAbortListener(signal, () => turn.inputs.close());
+        activeTurns.set(input.sessionId, turn);
+        const resume = session.nativeId;
+        let queryStream;
+        let failed = false;
+        const pendingReplacements = new Set();
+        const pendingReadCalls = new Set();
+        const messageUsage = {};
+        let settled = false;
+        let exit;
+        let errorCode = 'claude_sdk_turn_failed';
+        try {
+          signal.throwIfAborted();
+          queryStream = query({
+            prompt: turn.inputs.input,
+            options: {
+              abortController: controller,
+              cwd: session.cwd,
+              pathToClaudeCodeExecutable: 'claude',
+              env: { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
+              systemPrompt: { type: 'custom', prompt: session.instructions, snapshot: false },
+              model: session.model,
+              effort: session.effort,
+              ...(resume ? { resume } : {}),
+              ...(nativeProfile ? nativeProfileSdkOptions(nativeProfile) : {
+                tools: nativeRead ? ['Read'] : [],
+                mcpServers: {},
+                strictMcpConfig: true,
+                settingSources: [],
+                permissionMode: nativeRead ? 'default' : 'plan',
+              }),
+              spawnClaudeCodeProcess({ args, signal: spawnSignal }) {
+                if (turn.child) throw new Error('Claude SDK requested more than one process');
+                turn.child = createSdkProcess(() => runtime.openProcess({ hostSessionId: input.sessionId, args }, spawnSignal));
+                return turn.child.process;
+              },
+            },
+          });
+          turn.query = queryStream;
+          turn.inputs.push(createSdkUserMessage(input.prompt, resume ?? ''));
+          for await (const event of queryStream) {
+            if (signal.aborted && !turn.initialized) break;
+            if (event.type === 'system' && event.subtype === 'init') {
+              const id = event.session_id;
+              if (typeof id !== 'string' || !nativeIdPattern.test(id) || (session.nativeId && session.nativeId !== id)) {
+                errorCode = 'claude_sdk_native_session_mismatch';
+                break;
+              }
+              if (nativeProfile) {
+                const initError = nativeProfileInitError(nativeProfile, event);
+                if (initError) { errorCode = initError; break; }
+              }
+              const firstBinding = !session.nativeId;
+              session.nativeId = id;
+              turn.initialized = true;
+              if (firstBinding && !signal.aborted) yield { type: 'native_bound', nativeSessionId: id };
+              continue;
+            }
+            if (!turn.initialized) continue;
+            if (event.session_id && event.session_id !== session.nativeId) {
+              errorCode = 'claude_sdk_native_session_mismatch';
+              break;
+            }
+            for (const uuid of consumedClientInputIds(event)) {
+              const deliveryId = turn.receipts.get(uuid);
+              if (deliveryId !== undefined) {
+                turn.receipts.delete(uuid);
+                yield { type: 'input_read', deliveryId };
+              }
+            }
+            if (signal.aborted) break;
+            turn.inputs.observeSessionState(event);
+            if (nativeProfile) yield* readNativeProfileToolEvents(event);
+            if (event.type === 'assistant') {
+              for (const content of event.message.content) {
+                if (content.type === 'text' && content.text) yield { type: 'output', text: content.text };
+                if (nativeRead && content.type === 'tool_use' && content.name === 'Read' && !pendingReadCalls.has(content.id)) {
+                  pendingReadCalls.add(content.id);
+                  yield { type: 'tool_call', callId: content.id, name: content.name };
+                }
+              }
+            } else if (nativeRead && event.type === 'user' && Array.isArray(event.message.content)) {
+              for (const content of event.message.content) {
+                if (content.type === 'tool_result' && pendingReadCalls.delete(content.tool_use_id)) {
+                  yield { type: 'tool_result', callId: content.tool_use_id, status: content.is_error ? 'error' : 'ok' };
+                }
+              }
+            } else if (event.type === 'result') {
+              const consumed = consumedClientInputIds(event);
+              const replacements = consumed.map((uuid) => turn.interruptedInputs.get(uuid)).filter(Boolean);
+              consumed.forEach((uuid) => {
+                pendingReplacements.delete(uuid);
+                turn.interruptedInputs.delete(uuid);
+              });
+              if (event.subtype !== 'success' || event.is_error) {
+                if (event.terminal_reason === 'aborted_streaming' && replacements.length) {
+                  replacements.forEach((uuid) => pendingReplacements.add(uuid));
+                } else {
+                  failed = true;
+                }
+              }
+              [
+                ['inputTokens', event.usage?.input_tokens],
+                ['outputTokens', event.usage?.output_tokens],
+              ].forEach(([key, count]) => {
+                if (Number.isSafeInteger(count) && count >= 0) messageUsage[key] = (messageUsage[key] ?? 0) + count;
+              });
+              turn.inputs.settleResult(event);
+            }
+            if (!turn.inputs.isAccepting) {
+              settled = true;
+              break;
+            }
+          }
+        } catch {
+          // Provider exceptions may contain private process or account details.
+        } finally {
+          cancellation[Symbol.dispose]();
+          cancelInput[Symbol.dispose]();
+          turn.inputs.close();
+          queryStream?.close();
+          exit = await turn.child?.exited.catch(() => undefined);
+          activeTurns.delete(input.sessionId);
+        }
+        if (turn.child && !exit) {
+          yield { type: 'done', outcome: 'failed', errorCode: 'claude_sdk_exit_unconfirmed' };
+          return;
+        }
+        if (signal.aborted) {
+          yield { type: 'done', outcome: 'cancelled' };
+          return;
+        }
+        if (!turn.initialized || !settled || failed || pendingReplacements.size > 0 || exit?.code !== 0) {
+          yield { type: 'done', outcome: 'failed', errorCode };
+          return;
+        }
+        yield { type: 'done', outcome: 'completed', messageUsage };
+      },
+      input({ sessionId, invocationId, deliveryId, text, images, force }, context) {
+        if (images?.length) return { status: 'unsupported' };
+        const turn = activeTurns.get(sessionId);
+        if (!turn?.initialized || turn.invocationId !== invocationId ||
+            turn.controller.signal.aborted || context?.signal.aborted || !turn.inputs.isAccepting)
+          return { status: 'turn_ended' };
+        if (!text.trim()) return { status: 'rejected', reason: 'invalid_input' };
+        const existing = turn.deliveries.get(deliveryId);
+        if (existing)
+          return existing.text === text && existing.force === Boolean(force)
+            ? existing.result : { status: 'rejected', reason: 'invalid_input' };
+
+        const result = (async () => {
+          turn.inputs.beginDispatch();
+          try {
+            const message = createSdkUserMessage(text, sessions.get(sessionId).nativeId);
+            if (force) {
+              const signal = AbortSignal.any([
+                turn.controller.signal,
+                ...(context ? [context.signal] : []),
+                AbortSignal.timeout(8_000),
+              ]);
+              signal.throwIfAborted();
+              const owned = turn.inputs.providerOwnedInputIds();
+              const interrupted = Promise.withResolvers();
+              const abort = addAbortListener(signal, () => interrupted.reject(signal.reason));
+              try {
+                const receipt = await Promise.race([turn.query.interrupt(), interrupted.promise]);
+                const stillQueued = receipt?.still_queued;
+                // An older CLI cannot identify survivors in a multi-input query.
+                const affected = Array.isArray(stillQueued)
+                  ? owned.filter((uuid) => !stillQueued.includes(uuid))
+                  : owned.length === 1 ? owned : [];
+                affected.forEach((uuid) => {
+                  if (!turn.interruptedInputs.has(uuid)) turn.interruptedInputs.set(uuid, message.uuid);
+                });
+              } finally {
+                abort[Symbol.dispose]();
+              }
+              signal.throwIfAborted();
+            }
+            if (!turn.inputs.push(message)) return { status: 'turn_ended' };
+            turn.receipts.set(message.uuid, deliveryId);
+            return { status: 'accepted' };
+          } catch {
+            return { status: 'rejected', reason: 'provider_rejected' };
+          } finally {
+            turn.inputs.finishDispatch();
+          }
+        })();
+        turn.deliveries.set(deliveryId, { text, force: Boolean(force), result });
+        return result;
+      },
+      cancel(input) {
+        const turn = activeTurns.get(input.sessionId);
+        if (!turn || turn.invocationId !== input.invocationId) return { ok: false, code: 'turn_ended' };
+        turn.controller.abort();
+        return { ok: true };
+      },
+      async release(input) {
+        const turn = activeTurns.get(input.sessionId);
+        turn?.controller.abort();
+        const exit = await turn?.child?.exited.catch(() => undefined);
+        if (turn?.child && !exit) return { ok: false, code: 'failed', reason: 'Claude SDK process exit is unavailable' };
+        sessions.delete(input.sessionId);
+        return { ok: true };
+      },
+    },
+    async stop() {
+      const turns = [...activeTurns.values()];
+      for (const turn of turns) turn.controller.abort();
+      await Promise.allSettled(turns.map((turn) => turn.child?.exited));
+      sessions.clear();
+    },
+  };
+}
+
+export default {
+  create: () => ({
+    async start() {
+      const { query } = await import('@anthropic-ai/claude-agent-sdk');
+      return createClaudeSdkAdapter(query);
+    },
+  }),
+};

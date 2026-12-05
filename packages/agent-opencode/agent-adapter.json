@@ -1,0 +1,12 @@
+{
+  "protocolVersion": 1,
+  "id": "opencode",
+  "operations": [
+    "describe",
+    "detect",
+    "openSession",
+    "startTurn",
+    "cancel",
+    "release"
+  ]
+}
