@@ -169,7 +169,8 @@ test('gateway end to end against a fake Cat Café', async (t) => {
     assert.equal(final.data.replacesStreamId, delta.data.streamId);
     assert.deepEqual(final.data.message.earlier, []);
     const replied = await sse.waitFor((e) => e.event === 'status' && e.data.conversationId === PLAIN && e.data.status.kind === 'replied');
-    assert.deepEqual(Object.keys(replied.data.status).sort(), ['at', 'kind', 'text']);
+    assert.deepEqual([Object.keys(replied.data.status).sort(), replied.data.status.key], [['at', 'key', 'kind', 'text'], 'replied']);
+    assert.ok(!Object.hasOwn(status.data.status, 'key')); // 在读示例稿 is the cat's own progress line
     const ids = sse.list().map((e) => Number(e.id));
     assert.deepEqual([...ids].sort((a, b) => a - b), ids);
 

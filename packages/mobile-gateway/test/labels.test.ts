@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { HOME_LABEL_COLOR, HOME_LABEL_NAME, LEAD_LABEL_NAME, resolveLabelId, withLabel } from '../src/model/labels.ts';
+import { HOME_LABEL_COLOR, HOME_LABEL_NAME, labelIdsNamed, LEAD_LABEL_NAME, withHomePin } from '../src/model/labels.ts';
 
 // All data is made up.
 const labels = [
@@ -16,19 +16,21 @@ test('「首页」 pins to home and is created with a color the host accepts; �
   assert.match(HOME_LABEL_COLOR, /^#[0-9a-fA-F]{6}$/);
 });
 
-test('resolve: the first label carrying that name now (trimmed), else null', () => {
-  assert.equal(resolveLabelId(labels, HOME_LABEL_NAME), 'lbl_demo_home');
-  assert.equal(resolveLabelId(labels, LEAD_LABEL_NAME), 'lbl_demo_lead');
-  assert.equal(resolveLabelId([{ id: 'lbl_demo_work', name: '示例：工作' }], HOME_LABEL_NAME), null);
-  assert.equal(resolveLabelId([], HOME_LABEL_NAME), null);
-  assert.equal(resolveLabelId([{ id: 'lbl_demo_x', name: '首页的事' }], HOME_LABEL_NAME), null);
-  assert.equal(resolveLabelId([{ id: 'lbl_demo_x', name: '「指挥」' }], LEAD_LABEL_NAME), null);
+test('the labels named 「首页」 or 「指挥」 now: every one with that name (trimmed), in the owner\'s order', () => {
+  assert.deepEqual(labelIdsNamed(labels, HOME_LABEL_NAME), ['lbl_demo_home', 'lbl_demo_home_2']);
+  assert.deepEqual(labelIdsNamed(labels, LEAD_LABEL_NAME), ['lbl_demo_lead']);
+  assert.deepEqual(labelIdsNamed([{ id: 'lbl_demo_work', name: '示例：工作' }], HOME_LABEL_NAME), []);
+  assert.deepEqual(labelIdsNamed([], HOME_LABEL_NAME), []);
+  assert.deepEqual(labelIdsNamed([{ id: 'lbl_demo_x', name: '首页的事' }], HOME_LABEL_NAME), []);
+  assert.deepEqual(labelIdsNamed([{ id: 'lbl_demo_x', name: '「指挥」' }], LEAD_LABEL_NAME), []);
 });
 
-test('withLabel adds or removes only that label and keeps every other id in order', () => {
-  assert.deepEqual(withLabel(['lbl_demo_a', 'lbl_demo_b'], 'lbl_demo_home', true), ['lbl_demo_a', 'lbl_demo_b', 'lbl_demo_home']);
-  assert.deepEqual(withLabel(['lbl_demo_a', 'lbl_demo_home', 'lbl_demo_b'], 'lbl_demo_home', true), ['lbl_demo_a', 'lbl_demo_home', 'lbl_demo_b']);
-  assert.deepEqual(withLabel(['lbl_demo_a', 'lbl_demo_home', 'lbl_demo_b'], 'lbl_demo_home', false), ['lbl_demo_a', 'lbl_demo_b']);
-  assert.deepEqual(withLabel(['lbl_demo_a'], 'lbl_demo_home', false), ['lbl_demo_a']);
-  assert.deepEqual(withLabel([], 'lbl_demo_home', true), ['lbl_demo_home']);
+test('withHomePin: pin appends the first 「首页」 unless one is there; unpin removes every one; other ids keep their order', () => {
+  const home = ['lbl_demo_home', 'lbl_demo_home_2'];
+  assert.deepEqual(withHomePin(['lbl_demo_a', 'lbl_demo_b'], home, true), ['lbl_demo_a', 'lbl_demo_b', 'lbl_demo_home']);
+  assert.deepEqual(withHomePin(['lbl_demo_a', 'lbl_demo_home_2', 'lbl_demo_b'], home, true), ['lbl_demo_a', 'lbl_demo_home_2', 'lbl_demo_b']);
+  assert.deepEqual(withHomePin(['lbl_demo_home', 'lbl_demo_a', 'lbl_demo_home_2', 'lbl_demo_b'], home, false), ['lbl_demo_a', 'lbl_demo_b']);
+  assert.deepEqual(withHomePin(['lbl_demo_a'], home, false), ['lbl_demo_a']);
+  assert.deepEqual(withHomePin([], home, true), ['lbl_demo_home']);
+  assert.deepEqual(withHomePin(['lbl_demo_a'], [], false), ['lbl_demo_a']);
 });

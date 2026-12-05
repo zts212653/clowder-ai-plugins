@@ -8,8 +8,9 @@
  * - 「指挥」 (LEAD_LABEL_NAME): a lead conversation, shown in the lead presentation. The gateway never
  *   creates or switches it.
  *
- * Each is simply the label carrying that name now, looked up again on every labels read (see
- * LabelKeeper), exactly as the desktop finds them: renaming a label takes its meaning away, and a new
+ * Each is every label carrying that name now, looked up again on every labels read (see LabelKeeper),
+ * the same rule as the host's own home projection: the web lets the owner make two labels with one
+ * name, and a thread carrying any of them counts. Renaming a label takes its meaning away, and a new
  * label given the name takes it over.
  */
 
@@ -24,18 +25,18 @@ export interface OwnerLabel {
   readonly name?: string;
 }
 
-/** The first label whose name (trimmed) is `name`; null when the owner has none. */
-export function resolveLabelId(labels: readonly OwnerLabel[], name: string): string | null {
-  const named = labels.find((l) => typeof l?.id === 'string' && typeof l.name === 'string' && l.name.trim() === name);
-  return named?.id ?? null;
+/** Every label whose name (trimmed) is `name`, in the owner's order; empty when there is none. */
+export function labelIdsNamed(labels: readonly OwnerLabel[], name: string): string[] {
+  return labels.filter((l) => typeof l?.id === 'string' && typeof l.name === 'string' && l.name.trim() === name).map((l) => l.id);
 }
 
 /**
- * A thread's label set with one label added or removed. The API replaces the set as a whole, so every
- * other id stays, in its order; the label is appended when it was missing.
+ * A thread's label set pinned to home or not, given every 「首页」 label (`homeIds`, the owner's order).
+ * The API replaces the set as a whole, so every other id stays, in its order. Pinning a thread that
+ * carries any of them changes nothing; otherwise the first is appended. Unpinning removes all of them.
  */
-export function withLabel(labels: readonly string[], labelId: string, on: boolean): string[] {
-  const rest = labels.filter((id) => id !== labelId);
-  if (!on) return rest;
-  return labels.includes(labelId) ? [...labels] : [...labels, labelId];
+export function withHomePin(labels: readonly string[], homeIds: readonly string[], on: boolean): string[] {
+  const home = new Set(homeIds);
+  if (!on) return labels.filter((id) => !home.has(id));
+  return labels.some((id) => home.has(id)) || !homeIds.length ? [...labels] : [...labels, homeIds[0]!];
 }

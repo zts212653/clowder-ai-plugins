@@ -12,7 +12,7 @@ const LEAD = 'lbl_demo_lead';
 
 test('a full threads read that started before an upsert keeps the newer copy of that thread', () => {
   const store = new GatewayStore();
-  store.homeLabelId = HOME;
+  store.homeLabelIds = [HOME];
   store.setThreads([
     { id: 'thread_demo_a', title: '示例 A', labels: [] },
     { id: 'thread_demo_gone', title: '示例：被删的' },
@@ -45,8 +45,8 @@ test('pinned is the 「首页」 label and lead is the 「指挥」 label, each 
   const ids = ['thread_demo_pinned', 'thread_demo_lead', 'thread_demo_both', 'thread_demo_none', 'thread_demo_missing'];
   // The gateway knows neither label yet.
   assert.deepEqual(ids.map((id) => [store.isOnHome(id), store.isLead(id)]), ids.map(() => [false, false]));
-  store.homeLabelId = HOME;
-  store.leadLabelId = LEAD;
+  store.homeLabelIds = [HOME];
+  store.leadLabelIds = [LEAD];
   assert.deepEqual(
     ids.map((id) => [store.isOnHome(id), store.isLead(id)]),
     [
@@ -83,10 +83,10 @@ test('a labels read that started before the home label was created does not clea
   const keeper = new LabelKeeper({ upstream, store, log: silentLog });
   const poll = keeper.refresh();
   await new Promise((r) => setTimeout(r, 10));
-  assert.equal(await keeper.ensureHome(), 'lbl_demo_created');
+  assert.deepEqual(await keeper.ensureHome(), ['lbl_demo_created']);
   releaseStale([]);
   await poll;
-  assert.equal(store.homeLabelId, 'lbl_demo_created');
+  assert.deepEqual(store.homeLabelIds, ['lbl_demo_created']);
 });
 
 test('the labels are the ones named 「首页」 and 「指挥」 now: renamed ones lose their meaning, pins write the new one', async () => {
@@ -110,7 +110,7 @@ test('the labels are the ones named 「首页」 and 「指挥」 now: renamed o
   } as unknown as UpstreamClient;
   const keeper = new LabelKeeper({ upstream, store, log: silentLog });
   await keeper.refresh();
-  assert.deepEqual([store.homeLabelId, store.leadLabelId], ['lbl_demo_old_home', 'lbl_demo_old_lead']);
+  assert.deepEqual([store.homeLabelIds, store.leadLabelIds], [['lbl_demo_old_home'], ['lbl_demo_old_lead']]);
 
   // The owner renamed both labels and made new ones with the old names (on the web).
   labels = [
@@ -119,12 +119,64 @@ test('the labels are the ones named 「首页」 and 「指挥」 now: renamed o
     { id: 'lbl_demo_old_lead', name: '示例：带队' },
   ];
   await keeper.refresh();
-  assert.deepEqual([store.homeLabelId, store.leadLabelId], ['lbl_demo_new_home', null]); // a renamed 「指挥」 no longer leads
+  assert.deepEqual([store.homeLabelIds, store.leadLabelIds], [['lbl_demo_new_home'], []]); // a renamed 「指挥」 no longer leads
   assert.equal(await keeper.setOnHome(thread.id, true), true);
   assert.equal(await keeper.setOnHome(thread.id, false), true);
   assert.deepEqual(written, [['lbl_demo_old_home', 'lbl_demo_new_home'], ['lbl_demo_old_home']]); // the renamed label stays on the thread
 
   labels = [...labels, { id: 'lbl_demo_new_lead', name: '指挥' }];
   await keeper.refresh();
-  assert.deepEqual([store.leadLabelId, posts], ['lbl_demo_new_lead', []]); // found, never created
+  assert.deepEqual([store.leadLabelIds, posts], [['lbl_demo_new_lead'], []]); // found, never created
+});
+
+test('two labels named 「首页」 (or 「指挥」): either one counts, unpin removes every one, pin writes the first', async () => {
+  const store = new GatewayStore();
+  const labels = [
+    { id: 'lbl_demo_home_1', name: '首页' },
+    { id: 'lbl_demo_work', name: '示例：工作' },
+    { id: 'lbl_demo_home_2', name: ' 首页 ' },
+    { id: 'lbl_demo_lead_1', name: '指挥' },
+    { id: 'lbl_demo_lead_2', name: '指挥' },
+  ];
+  const threads = new Map(
+    [
+      ['thread_demo_second', ['lbl_demo_home_2']],
+      ['thread_demo_both', ['lbl_demo_home_1', 'lbl_demo_work', 'lbl_demo_home_2', 'lbl_demo_lead_2']],
+      ['thread_demo_neither', ['lbl_demo_work']],
+    ].map(([id, ids]) => [id as string, { id: id as string, title: '示例', labels: ids as string[] }]),
+  );
+  const written: Array<[string, string[]]> = [];
+  const upstream = {
+    async json(method: string, path: string, body?: { labels: string[] }) {
+      if (method === 'GET' && path === '/api/labels') return labels;
+      const id = decodeURIComponent(path.replace('/api/threads/', ''));
+      const thread = threads.get(id);
+      if (method === 'GET' && thread) return structuredClone(thread);
+      if (method === 'PATCH' && thread) {
+        written.push([id, body!.labels]);
+        thread.labels = body!.labels;
+        return structuredClone(thread);
+      }
+      throw new Error(`unexpected ${method} ${path}`);
+    },
+  } as unknown as UpstreamClient;
+  const keeper = new LabelKeeper({ upstream, store, log: silentLog });
+  await keeper.refresh();
+  store.setThreads([...threads.values()]);
+  assert.deepEqual(
+    [...threads.keys()].map((id) => [id, store.isOnHome(id), store.isLead(id)]),
+    [
+      ['thread_demo_second', true, false], // only the second 「首页」: pinned all the same
+      ['thread_demo_both', true, true], // only the second 「指挥」: lead all the same
+      ['thread_demo_neither', false, false],
+    ],
+  );
+  await keeper.setOnHome('thread_demo_second', true); // already pinned: nothing written
+  await keeper.setOnHome('thread_demo_both', false);
+  await keeper.setOnHome('thread_demo_neither', true);
+  assert.deepEqual(written, [
+    ['thread_demo_both', ['lbl_demo_work', 'lbl_demo_lead_2']], // every 「首页」 off, the rest kept in order
+    ['thread_demo_neither', ['lbl_demo_work', 'lbl_demo_home_1']], // the first 「首页」 in the owner's list
+  ]);
+  assert.deepEqual([store.isOnHome('thread_demo_both'), store.isOnHome('thread_demo_neither')], [false, true]);
 });

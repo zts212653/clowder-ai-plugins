@@ -25,9 +25,9 @@ export const TEAM_A = 'thread_demo_team_a';
 export const TEAM_B = 'thread_demo_team_b';
 export const PLAIN = 'thread_demo_plain';
 export const QUIET = 'thread_demo_quiet'; // nobody talks here, a folded star: its room is joined only while a device has it open
-export const OPTIONAL = new Set(['executionId', 'invocationId', 'model', 'tone', 'fields', 'links', 'actions', 'conversationId', 'messageId', 'groupId']);
-/** Home's own objects: only a status's run ids and a cat's model may be missing. */
-export const HOME_OPTIONAL = new Set(['executionId', 'invocationId', 'model']);
+export const OPTIONAL = new Set(['executionId', 'invocationId', 'key', 'model', 'tone', 'fields', 'links', 'actions', 'conversationId', 'messageId', 'groupId']);
+/** Home's own objects: only a status's run ids and key, and a cat's model, may be missing. */
+export const HOME_OPTIONAL = new Set(['executionId', 'invocationId', 'key', 'model']);
 
 let seq = 0;
 export function msg(threadId: string, kind: 'owner' | string, at: number, extra: Record<string, unknown> = {}) {

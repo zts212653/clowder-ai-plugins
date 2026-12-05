@@ -230,6 +230,27 @@ test('「首页」 pins to home and 「指挥」 leads, switched from the phone'
   });
 });
 
+test('two labels named 「首页」 and two named 「指挥」 (the web does not stop it): either counts on every list', async (t) => {
+  const fake = state(true);
+  fake.labels!.push(label('lbl_demo_home_2', '首页'), label('lbl_demo_lead_2', '指挥'));
+  fake.threads.find((x) => x.id === PLAIN)!.labels = [WORK, 'lbl_demo_home_2'];
+  fake.threads.find((x) => x.id === TAGGED)!.labels = ['lbl_demo_lead_2'];
+  fake.threads.find((x) => x.id === MAIN)!.labels = [HOME, WORK, 'lbl_demo_home_2', LEAD];
+  const g = await boot(fake);
+  t.after(g.close);
+  const listed = async (id: string) => (await g.all()).find((c) => c.id === id);
+  assert.deepEqual([(await listed(PLAIN))?.homePinned, (await listed(TAGGED))?.presentation], [true, 'lead']);
+  assert.deepEqual([starOf(await g.home(), PLAIN).homePinned, starOf(await g.home(), PLAIN).folded], [true, false]); // ranked 14th, pinned by the second one
+
+  const off = await g.put(MAIN, { onHome: false });
+  assert.deepEqual(off.body, { conversationId: MAIN, onHome: false });
+  assert.deepEqual(g.thread(MAIN).labels, [WORK, LEAD]); // both 「首页」 gone, the rest kept in order
+  const on = await g.put(TAGGED_LEARN, { onHome: true });
+  assert.deepEqual(on.body, { conversationId: TAGGED_LEARN, onHome: true });
+  assert.deepEqual(g.thread(TAGGED_LEARN).labels, [HOME]); // the first 「首页」 in the owner's list
+  assert.equal(g.upstream.labelWrites.length, 0);
+});
+
 test('with no 「首页」 label nothing is pinned, and the first PUT on creates it, then labels the conversation', async (t) => {
   const g = await boot(state(false));
   t.after(g.close);

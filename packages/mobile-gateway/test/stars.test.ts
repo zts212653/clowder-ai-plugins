@@ -239,7 +239,7 @@ test('home passes the host stars and waiting items through, with what the gatewa
 
   await t.test('Not now: bad bodies are 400 and nothing is forwarded; duplicates are merged; host failures map to upstream_error', async () => {
     const forwarded = g.upstream.snoozes.length;
-    const tooMany = Array.from({ length: 1001 }, (_, i) => `wait_demo_${i}`);
+    const tooMany = Array.from({ length: 201 }, (_, i) => `wait_demo_${i}`); // the host takes 200 per call; the phone batches
     const bad = [{}, { ids: [] }, { ids: 'wait_demo_learn' }, { ids: [''] }, { ids: ['  '] }, { ids: [7] }, { ids: [null] }, { ids: ['x'.repeat(601)] }, { ids: tooMany }];
     for (const body of bad) {
       const res = await g.snooze(body);
@@ -249,6 +249,8 @@ test('home passes the host stars and waiting items through, with what the gatewa
     const merged = await g.snooze({ ids: ['wait_demo_d1', 'wait_demo_d1', 'wait_demo_d2', 'x'.repeat(600)] });
     assert.equal(merged.status, 200);
     assert.deepEqual(g.upstream.snoozes.at(-1).body.ids, ['wait_demo_d1', 'wait_demo_d2', 'x'.repeat(600)]);
+    const repeated = await g.snooze({ ids: [...tooMany.slice(0, 200), tooMany[0]] }); // 201 entries, 200 ids: a repeat counts once
+    assert.deepEqual([repeated.status, g.upstream.snoozes.at(-1).body.ids.length], [200, 200]);
     for (const status of [500, 404]) {
       g.upstream.state.snoozeStatus = status;
       const res = await g.snooze({ ids: ['wait_demo_learn'] });
@@ -260,29 +262,19 @@ test('home passes the host stars and waiting items through, with what the gatewa
     assert.deepEqual([anonymous.status, anonymous.body.code], [401, 'device_unknown']);
   });
 
-  await t.test('Not now for a long list goes to the host in batches of 200, one after another; a failed batch answers the error and keeps the rest', async () => {
-    const many = Array.from({ length: 450 }, (_, i) => `wait_demo_many_${String(i).padStart(3, '0')}`);
+  await t.test('Not now passes up to 200 ids of up to 600 characters through in exactly one host call', async () => {
+    const many = Array.from({ length: 200 }, (_, i) => `wait_demo_many_${String(i).padStart(3, '0')}_`.padEnd(600, 'x'));
     const ours = async () => (await g.home()).waiting.map((w: any) => w.id).filter((id: string) => id.startsWith('wait_demo_many_'));
     g.upstream.state.constellation.waiting.push(...many.map((id, i) => waitingItem(id, 'mention', ROW12, 'opus55', now - 60 * MIN + i)));
     g.mention(ROW12);
-    await until(async () => (await ours()).length === 450);
-    g.upstream.state.constellationStatus = 500; // re-reads fail: only the gateway's own drops change the copy
-    let calls = 0;
-    g.upstream.state.snoozeStatus = () => (++calls === 2 ? 500 : 200);
-    const first = g.upstream.snoozes.length;
-    const failed = await g.snooze({ ids: many });
-    assert.deepEqual([failed.status, failed.body.code], [502, 'upstream_error']);
-    assert.deepEqual(g.upstream.snoozes.slice(first).map((x) => [x.body.ids.length, x.status]), [[200, 200], [200, 500]]); // stopped at the failed one
-    assert.deepEqual(await ours(), many.slice(200)); // the first batch is snoozed on the host and gone from home; the rest stay
-
-    delete g.upstream.state.snoozeStatus;
-    const again = g.upstream.snoozes.length;
+    await until(async () => (await ours()).length === 200);
+    assert.ok(JSON.stringify({ ids: many }).length > 120_000); // about 121 KB: well under the 512 KiB body limit
+    const calls = g.upstream.snoozes.length;
     const ok = await g.snooze({ ids: many });
     assert.equal(ok.status, 200);
     assert.ok(ok.body.snoozedUntil > Date.now());
-    assert.deepEqual(g.upstream.snoozes.slice(again).map((x) => x.body.ids), [many.slice(0, 200), many.slice(200, 400), many.slice(400)]);
+    assert.deepEqual(g.upstream.snoozes.slice(calls).map((x) => x.body.ids), [many]);
     assert.deepEqual(await ours(), []);
-    delete g.upstream.state.constellationStatus;
   });
 });
 
@@ -348,7 +340,9 @@ test('the host\'s own contract sample comes through whole, in the protocol shape
     ...stars.map((s) => ({ id: s.threadId, title: `示例标题 ${s.rank}`, lastActiveAt: s.lastActiveAt, participants: ['opus55'], ...(s.pinned ? { labels: [HOME] } : {}) })),
     ...stars.flatMap((s) => s.kids.map((k: any) => ({ id: k.threadId, title: k.title, parentThreadId: s.threadId, lastActiveAt: k.lastActiveAt, participants: ['opus55'] }))),
   ];
-  const g = await boot({ ...state(), threads, messages: new Map(), executions: [], constellation: undefined });
+  const spoke = 'fixture-thread-2'; // a cat replied there last: 刚回
+  const reply = { ...msg(spoke, 'gemini-neon', HOST_SAMPLE.generatedAt - 1000), threadId: spoke };
+  const g = await boot({ ...state(), threads, messages: new Map([[spoke, [reply]]]), executions: [], constellation: undefined });
   t.after(g.close);
   const home = await g.home();
   assert.deepEqual(home.stars.map((c: any) => c.rank), stars.map((s) => s.rank));
@@ -360,8 +354,14 @@ test('the host\'s own contract sample comes through whole, in the protocol shape
   assert.deepEqual([pinned.homePinned, pinned.note, pinned.lastHumanAt, pinned.cat?.id], [true, null, null, 'opus55']); // no lead cat from the host: the gateway's
   assert.deepEqual(home.waiting.map((w: any) => [w.kind, w.conversationName]), [['mention', '一起画张旅行地图'], ['approval', '厨房那盏小灯']]);
   assert.deepEqual(home.composeTarget, { conversationId: 'fixture-thread-2', name: '厨房那盏小灯' });
+  // The gateway's own status phrases carry a stable key for the phone's language; the Chinese line stays.
+  const statusOf = (id: string) => home.stars.find((c: any) => c.id === id).status;
+  assert.deepEqual([statusOf(spoke).key, statusOf(spoke).text], ['replied', '刚回']);
+  assert.deepEqual([statusOf('fixture-thread-5').key, statusOf('fixture-thread-5').text], ['idle', '安静']);
+  const header = (await call(g.port, 'GET', `/v1/conversations/${spoke}`, { key: g.key })).body.conversation.status;
+  assert.equal(header.key, 'replied');
   const expected = fixture('home.json');
-  const optional = new Set(['executionId', 'invocationId', 'model']);
+  const optional = new Set(['executionId', 'invocationId', 'key', 'model']);
   for (const star of home.stars) assertSameShape({ ...star, why: [] }, { ...expected.stars[0], why: [] }, '$.stars', optional);
   for (const w of home.waiting) assertSameShape(w, expected.waiting[0], '$.waiting', optional);
 });

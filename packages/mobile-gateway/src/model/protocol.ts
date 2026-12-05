@@ -11,6 +11,12 @@ export type StatusKind = 'idle' | 'thinking' | 'working' | 'replying' | 'replied
 
 export interface ConversationStatus {
   readonly kind: StatusKind;
+  /**
+   * Present when `text` is one of the gateway's own phrases (see status.ts): a stable key the app can
+   * show in its own language. Absent when `text` is the cat's own words.
+   */
+  readonly key?: string;
+  /** The line in Chinese: the fallback, and what the watch shows. */
   readonly text: string;
   readonly at: number;
   readonly executionId?: string;

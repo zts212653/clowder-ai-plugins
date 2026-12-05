@@ -138,10 +138,10 @@ export class GatewayStore {
   /** The host's last good home data (stars and waiting items); null until it answered once. */
   homeData: HomeData | null = null;
   readonly activity = new Map<string, Map<string, CatActivity>>();
-  /** Id of the owner's 「首页」 label (kept by LabelKeeper); null when the owner has none: nothing is pinned. */
-  homeLabelId: string | null = null;
-  /** Id of the owner's 「指挥」 label (kept by LabelKeeper); null when the owner has none: nothing is a lead conversation. */
-  leadLabelId: string | null = null;
+  /** Ids of every owner label named 「首页」 (kept by LabelKeeper); empty when there is none: nothing is pinned. */
+  homeLabelIds: readonly string[] = [];
+  /** Ids of every owner label named 「指挥」 (kept by LabelKeeper); empty when there is none: nothing leads. */
+  leadLabelIds: readonly string[] = [];
   readonly #stats = new Map<string, ThreadStats>();
   readonly #seen = new Map<string, Map<string, number>>();
   /** Counts thread upserts; a read that started at mark M does not overwrite a thread upserted after M. */
@@ -155,18 +155,18 @@ export class GatewayStore {
     return { name: cat?.name ?? catId, model: cat?.model ?? null };
   };
 
-  #carries(threadId: string, labelId: string | null): boolean {
-    return labelId !== null && (this.threads.get(threadId)?.labels.includes(labelId) ?? false);
+  #carriesAny(threadId: string, labelIds: readonly string[]): boolean {
+    return this.threads.get(threadId)?.labels.some((id) => labelIds.includes(id)) ?? false;
   }
 
-  /** The one place that decides whether a conversation is pinned to home: it carries the 「首页」 label. */
+  /** The one place that decides whether a conversation is pinned to home: it carries a label named 「首页」. */
   isOnHome(threadId: string): boolean {
-    return this.#carries(threadId, this.homeLabelId);
+    return this.#carriesAny(threadId, this.homeLabelIds);
   }
 
-  /** The one place that decides whether a conversation is a lead conversation: it carries the 「指挥」 label. */
+  /** The one place that decides whether a conversation is a lead conversation: it carries a label named 「指挥」. */
   isLead(threadId: string): boolean {
-    return this.#carries(threadId, this.leadLabelId);
+    return this.#carriesAny(threadId, this.leadLabelIds);
   }
 
   /** The home list itself: listed stars that are not folded, in host order (their final messages reach the phone). */
