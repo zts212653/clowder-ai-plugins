@@ -100,7 +100,7 @@ struct WaitingCard: View {
                     .accessibilityIdentifier("snoozeAll")
                 Spacer()
                 if items.count > Self.folded {
-                    Button(expanded ? "收起 ⌃" : "还有 \(items.count - Self.folded) 件 ⌄") {
+                    Button(expanded ? LocalizedStringKey("收起 ⌃") : LocalizedStringKey("还有 \(items.count - Self.folded) 件 ⌄")) {
                         withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
                     }
                     .accessibilityIdentifier("waitingMore")
@@ -124,7 +124,7 @@ struct WaitingCard: View {
     private func row(_ item: WaitingItem) -> some View {
         HStack(spacing: 7) {
             if let cat = item.cat { AvatarView(cat: cat, size: 18, ring: false) }
-            Text(item.cat?.name ?? "猫").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.ink).lineLimit(1)
+            (item.cat.map { Text($0.name) } ?? Text("猫")).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.ink).lineLimit(1)
                 .fixedSize()
             Text(item.line).font(.system(size: 13)).foregroundStyle(Palette.muted).lineLimit(1)
             Spacer(minLength: 4)
@@ -144,7 +144,7 @@ struct MoreStarsRow: View {
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: 6) {
-                Text(expanded ? "收起" : "更多 \(count) 条").font(.system(size: 14, weight: .medium))
+                Text(expanded ? LocalizedStringKey("收起") : LocalizedStringKey("更多 \(count) 条")).font(.system(size: 14, weight: .medium))
                 Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 12, weight: .semibold))
                 Spacer()
             }

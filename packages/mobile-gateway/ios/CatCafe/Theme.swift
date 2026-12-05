@@ -175,29 +175,33 @@ struct SkyTheme {
 }
 
 extension TimeText {
+    /// The language the app shows (English or Chinese), for dates written into its own words.
+    private static let appLocale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "zh-Hans")
+
     private static let weekday: DateFormatter = {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "EEE"
+        f.locale = appLocale
+        f.setLocalizedDateFormatFromTemplate("EEE")
         return f
     }()
 
     private static let monthDay: DateFormatter = {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "M月d日"
+        f.locale = appLocale
+        f.setLocalizedDateFormatFromTemplate("MMMd")
         return f
     }()
 
-    /// How long ago, for home rows and cards: "刚刚", "12 分钟", "3 小时", "昨天", "周四", "11月28日".
+    /// How long ago, for home rows and cards: "刚刚", "12 分钟", "3 小时", "昨天", "周四", "11月28日"
+    /// (in English "now", "12 min", "3 h", "Yesterday", "Thu", "Nov 28").
     static func ago(_ ms: EpochMs, nowMs: EpochMs) -> String {
         let seconds = max(0, (nowMs - ms) / 1000)
-        if seconds < 60 { return "刚刚" }
-        if seconds < 3600 { return "\(seconds / 60) 分钟" }
+        if seconds < 60 { return String(localized: "刚刚") }
+        if seconds < 3600 { return String(localized: "\(seconds / 60) 分钟") }
         let date = Date(epochMs: ms)
         let calendar = Calendar.current
-        if calendar.isDateInToday(date) { return "\(seconds / 3600) 小时" }
-        if calendar.isDateInYesterday(date) { return "昨天" }
+        if calendar.isDateInToday(date) { return String(localized: "\(seconds / 3600) 小时") }
+        if calendar.isDateInYesterday(date) { return String(localized: "昨天") }
         if seconds < 6 * 86_400 { return weekday.string(from: date) }
         return monthDay.string(from: date)
     }

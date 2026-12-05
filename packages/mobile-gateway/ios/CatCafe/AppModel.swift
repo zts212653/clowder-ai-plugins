@@ -184,29 +184,34 @@ final class AppModel {
             if homeGeneration == generation {
                 withAnimation(.easeOut(duration: 0.2)) { home?.setHomePinned(!pinned, for: id) }
             }
-            toast = (pinned ? "没能固定到首页：" : "没能取消固定：") + Self.describe(error)
+            toast = (pinned ? String(localized: "没能固定到首页：") : String(localized: "没能取消固定：")) + Self.describe(error)
             return false
         }
         stores[id]?.conversation?.homePinned = pinned
-        toast = pinned ? "已固定到首页" : "已取消固定"
+        toast = pinned ? String(localized: "已固定到首页") : String(localized: "已取消固定")
         return true
     }
 
     /// Not now: the waiting items leave home at once and the host hides them for three days (the
-    /// desktop too). If the gateway refuses, home is fetched again so they come back.
+    /// desktop too). If the gateway refuses or cannot be reached, they come back here at once
+    /// (unless a newer home already landed), then home is fetched again for the truth.
     func snooze(_ items: [WaitingItem]) async {
-        guard let client, !items.isEmpty else { return }
+        guard let client, let before = home, !items.isEmpty else { return }
+        let generation = homeGeneration
         withAnimation(.easeOut(duration: 0.2)) { home?.removeWaiting(Set(items.map(\.id))) }
         do {
             try await client.snooze(items.map(\.id))
         } catch {
             handle(error)
-            toast = "没能推迟：" + Self.describe(error)
+            if homeGeneration == generation {
+                withAnimation(.easeOut(duration: 0.2)) { home?.reinstateWaiting(items, from: before) }
+            }
+            toast = String(localized: "没能推迟：") + Self.describe(error)
             await refreshHome()
             return
         }
         let cats = Set(items.compactMap { $0.cat?.name })
-        toast = cats.count == 1 ? "以后再说 · \(cats.first!) 3 天后再来提醒" : "以后再说 · 3 天后再来提醒"
+        toast = cats.count == 1 ? String(localized: "以后再说 · \(cats.first!) 3 天后再来提醒") : String(localized: "以后再说 · 3 天后再来提醒")
     }
 
     // MARK: Conversations

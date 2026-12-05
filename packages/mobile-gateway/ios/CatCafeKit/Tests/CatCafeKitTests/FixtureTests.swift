@@ -77,7 +77,7 @@ final class FixtureTests: XCTestCase {
         XCTAssertNil(home.stars[7].note, "no status line yet")
         let pinnedLate = home.stars[12]
         XCTAssertTrue(pinnedLate.homePinned && !pinnedLate.folded, "a pinned star never folds")
-        XCTAssertEqual(home.composeTarget, ComposeTarget(conversationId: "thread_demo_main", label: "跟「家里的大事」说"))
+        XCTAssertEqual(home.composeTarget, ComposeTarget(conversationId: "thread_demo_main", name: "家里的大事"))
         XCTAssertEqual(home.allCount, 36)
         XCTAssertNotNil(home.starsAsOf)
 
@@ -296,6 +296,8 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(home.stars[0].conversation.needsYou, 0)
         XCTAssertFalse(home.stars[0].why.contains(.waiting))
         XCTAssertEqual(home.stars[2].waiting?.count, 1, "other conversations keep theirs")
+        XCTAssertTrue(home.stars[0].kids.first { $0.id == "thread_demo_kid_api" }!.waiting,
+                      "a moon the host marks waiting keeps its ring when someone else's item is put off")
     }
 
     func testPinningAStarPastTheFirstTwelveUnfoldsIt() throws {
@@ -313,5 +315,22 @@ final class FixtureTests: XCTestCase {
         let json = #"[{"kind":"visits","days14":1,"days60":2},{"kind":"moon-phase","x":1},{"kind":"rhythm","everyDays":7,"due":true}]"#
         let reasons = try decoder.decode([HomeReason].self, from: Data(json.utf8))
         XCTAssertEqual(reasons, [.visits(days14: 1, days60: 2), .other("moon-phase"), .rhythm(everyDays: 7, due: true)])
+    }
+
+    func testFailedNotNowPutsTheItemsBackWithoutUndoingNewerState() throws {
+        let before = try decoder.decode(HomeResponse.self, from: Fixtures.data("home.json"))
+        var home = before
+        let gone = home.waiting.filter { $0.conversationId == "thread_demo_main" || $0.conversationId == "thread_demo_learning" }
+        home.removeWaiting(Set(gone.map(\.id)))
+        // Meanwhile a status event landed: it must survive putting the items back.
+        let thinking = ConversationStatus(kind: .thinking, text: "在想…", at: 2, executionId: "e", invocationId: "i")
+        home.apply(status: thinking, to: "thread_demo_main")
+        home.reinstateWaiting(gone, from: before)
+        XCTAssertEqual(home.waiting.map(\.id), before.waiting.map(\.id), "back in the host's order")
+        XCTAssertEqual(home.stars[0].waiting, before.stars[0].waiting)
+        XCTAssertEqual(home.stars[0].conversation.needsYou, before.stars[0].conversation.needsYou)
+        XCTAssertEqual(home.stars[0].why, before.stars[0].why)
+        XCTAssertEqual(home.stars[2].waiting, before.stars[2].waiting)
+        XCTAssertEqual(home.stars[0].conversation.status, thinking, "newer state is kept")
     }
 }

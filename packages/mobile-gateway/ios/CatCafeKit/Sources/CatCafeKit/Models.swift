@@ -346,9 +346,15 @@ public struct WorkingItem: Codable, Hashable, Sendable, Identifiable {
     public var startedAt: EpochMs
 }
 
+/// Where the home composer sends: the star the owner spoke in last. The app writes the button label.
 public struct ComposeTarget: Codable, Hashable, Sendable {
     public var conversationId: String
-    public var label: String
+    public var name: String
+
+    public init(conversationId: String, name: String) {
+        self.conversationId = conversationId
+        self.name = name
+    }
 }
 
 /// A group the owner made by hand, taking one of the home slots.
@@ -485,8 +491,39 @@ public struct HomeResponse: Codable, Hashable, Sendable {
             stars[index].conversation.needsYou = left
             stars[index].waiting = left == 0 ? nil : stars[index].waiting.map { HomeStar.Waiting(count: left, oldestAt: $0.oldestAt) }
             if left == 0 { stars[index].why.removeAll { $0 == .waiting } }
-            for k in stars[index].kids.indices where !waiting.contains(where: { $0.conversationId == stars[index].kids[k].id }) {
-                stars[index].kids[k].waiting = false
+        }
+        // A moon stops glowing only when its own items were put off and none of its items is left.
+        let goneThreads = Set(gone.map(\.conversationId))
+        for index in stars.indices {
+            for k in stars[index].kids.indices {
+                let kid = stars[index].kids[k].id
+                if goneThreads.contains(kid), !waiting.contains(where: { $0.conversationId == kid }) {
+                    stars[index].kids[k].waiting = false
+                }
+            }
+        }
+    }
+
+    /// Puts waiting items back after a failed Not now: the items in the host's order, and each
+    /// affected star's waiting summary, count, reasons and moons as `before` had them. Anything
+    /// else that changed since (a status, a pin) is kept.
+    public mutating func reinstateWaiting(_ items: [WaitingItem], from before: HomeResponse) {
+        let ids = Set(items.map(\.id))
+        let missing = ids.subtracting(waiting.map(\.id))
+        guard !missing.isEmpty else { return }
+        let kept = Set(waiting.map(\.id))
+        waiting = before.waiting.filter { kept.contains($0.id) || missing.contains($0.id) }
+            + waiting.filter { item in !before.waiting.contains { $0.id == item.id } }
+        let touched = Set(items.filter { missing.contains($0.id) }.map(\.conversationId))
+        for index in stars.indices {
+            guard let old = before.stars.first(where: { $0.id == stars[index].id }) else { continue }
+            if touched.contains(stars[index].id) {
+                stars[index].waiting = old.waiting
+                stars[index].conversation.needsYou = old.conversation.needsYou
+                stars[index].why = old.why
+            }
+            for k in stars[index].kids.indices where touched.contains(stars[index].kids[k].id) {
+                stars[index].kids[k].waiting = old.kids.first { $0.id == stars[index].kids[k].id }?.waiting ?? stars[index].kids[k].waiting
             }
         }
     }

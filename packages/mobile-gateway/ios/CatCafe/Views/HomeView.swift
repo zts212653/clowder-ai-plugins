@@ -8,6 +8,7 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showAll = false
     @State private var afterSheet: Route?
     @State private var moreExpanded = false
@@ -45,6 +46,18 @@ struct HomeView: View {
             }
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: peek?.id) { _, new in new != nil }
+        // The sky follows the system's light or dark while it is open: coming back to the app
+        // (Control Center) and the automatic switch at sunset both land here.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, skyOpen { skyTheme = SkyTheme.current() }
+        }
+        .task(id: skyOpen) {
+            while skyOpen, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                let now = SkyTheme.current()
+                if now.night != skyTheme.night { withAnimation(.easeInOut(duration: 0.4)) { skyTheme = now } }
+            }
+        }
         .toast(Bindable(app).toast)
         .sheet(isPresented: $showAll, onDismiss: {
             if let next = afterSheet {
@@ -186,13 +199,13 @@ struct HomeView: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { app.open(star.conversation) }
             .accessibilityAction(named: "偷看") { peek = Peek(star: star, home: home, nowMs: app.nowMs) }
-            .accessibilityAction(named: star.homePinned ? "取消固定" : "固定到首页") {
+            .accessibilityAction(named: star.homePinned ? LocalizedStringKey("取消固定") : LocalizedStringKey("固定到首页")) {
                 Task { await app.setHomePinned(star.id, !star.homePinned) }
             }
             .accessibilityIdentifier("star-\(star.id)")
     }
 
-    private func note(_ text: String, id: String) -> some View {
+    private func note(_ text: LocalizedStringKey, id: String) -> some View {
         Text(text)
             .font(.system(size: 15))
             .lineSpacing(4)
@@ -243,7 +256,7 @@ struct HomeComposer: View {
     var body: some View {
         Group {
             if expanded {
-                ComposerBar(text: $text, placeholder: target.label, offline: app.connection.isOffline, focused: $focused) {
+                ComposerBar(text: $text, placeholder: target.buttonLabel, offline: app.connection.isOffline, focused: $focused) {
                     app.sendFromHome(text)
                     text = ""
                     focused = false
@@ -262,7 +275,7 @@ struct HomeComposer: View {
                             AvatarView(cat: cat, size: 30, ring: false)
                                 .overlay(Circle().strokeBorder(Palette.canvas.opacity(0.7), lineWidth: 2))
                         }
-                        Text(target.label)
+                        Text(target.buttonLabel)
                             .font(.system(size: 17, weight: .semibold))
                             .lineLimit(1)
                     }
@@ -280,4 +293,9 @@ struct HomeComposer: View {
             }
         }
     }
+}
+
+extension ComposeTarget {
+    /// The home composer's button, written here in the phone's language from the star's name.
+    var buttonLabel: String { String(localized: "跟「\(name)」说") }
 }

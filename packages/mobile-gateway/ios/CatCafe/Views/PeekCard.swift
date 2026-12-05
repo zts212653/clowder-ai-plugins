@@ -38,7 +38,7 @@ extension Peek {
         } else {
             let latest = star.note?.text ?? (conversation.cat.map { "\($0.name) · " } ?? "") + conversation.status.text
             self.init(cat: conversation.cat, title: star.name, since: TimeText.ago(star.lastActiveAt, nowMs: nowMs), mention: nil,
-                      latest: latest.isEmpty ? "还没有近况" : latest, conversationId: star.id, conversationTitle: conversation.title,
+                      latest: latest.isEmpty ? String(localized: "还没有近况") : latest, conversationId: star.id, conversationTitle: conversation.title,
                       homePinned: star.homePinned, starId: star.id)
         }
     }
@@ -112,7 +112,7 @@ struct PeekOverlay: View {
     private var ink: Color { night ? Color(hex: 0xFAF9F5) : Palette.ink }
     private var secondary: Color { night ? Color(hex: 0xA09D96) : Palette.faint }
     private var openColor: Color { night ? Color(hex: 0xE39A7E) : Palette.primary }
-    private var leftLabel: String { peek.snooze.isEmpty ? "关闭" : "以后再说" }
+    private var leftLabel: String { peek.snooze.isEmpty ? String(localized: "关闭") : String(localized: "以后再说") }
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -155,7 +155,7 @@ struct PeekOverlay: View {
             Text(peek.since).font(.system(size: 12)).foregroundStyle(secondary).lineLimit(1).fixedSize().padding(.top, 5)
             if let pinned = peek.homePinned {
                 Menu {
-                    Button(pinned ? "取消固定" : "固定到首页", systemImage: pinned ? "pin.slash" : "pin") {
+                    Button(pinned ? LocalizedStringKey("取消固定") : LocalizedStringKey("固定到首页"), systemImage: pinned ? "pin.slash" : "pin") {
                         onPin(peek, !pinned)
                         dismiss(nil)
                     }
@@ -190,7 +190,7 @@ struct PeekOverlay: View {
 
     private var footer: some View {
         HStack(spacing: 0) {
-            Button("← \(leftLabel)") { dismiss(.leading) }
+            Button("← " + leftLabel) { dismiss(.leading) }
                 .foregroundStyle(secondary)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("peekNotNow")
@@ -217,7 +217,7 @@ struct PeekOverlay: View {
                 .opacity(dx > 0 ? a : 0)
             VStack {
                 HStack {
-                    stamp("打开", color: Palette.primary).opacity(dx > 0 ? a : 0)
+                    stamp(String(localized: "打开"), color: Palette.primary).opacity(dx > 0 ? a : 0)
                     Spacer()
                     stamp(leftLabel, color: Palette.warning).opacity(dx < 0 ? a : 0)
                 }
@@ -229,7 +229,7 @@ struct PeekOverlay: View {
     }
 
     private func stamp(_ text: String, color: Color) -> some View {
-        Text(text).font(.system(size: 13, weight: .bold)).foregroundStyle(color)
+        Text(verbatim: text).font(.system(size: 13, weight: .bold)).foregroundStyle(color)
             .padding(.horizontal, 8).padding(.vertical, 2)
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(color, lineWidth: 2))
     }

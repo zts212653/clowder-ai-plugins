@@ -276,6 +276,24 @@ final class FirstVersionFlowTests: XCTestCase {
         shot("20-sent-from-home")
         back()
 
+        // 20a. Not now while the Mac cannot be reached: the item comes back at once, with a notice.
+        compose.tap()
+        must(homeField, 5)
+        homeField.typeText("断网一会儿")
+        app.buttons["composerSend"].tap()
+        must(element("offlineBar"), 20)
+        back()
+        let rankItem = app.buttons["waiting-wait_demo_rank"]
+        must(rankItem, 5)
+        rankItem.tap()
+        must(element("peekCard"), 5)
+        element("peekCard").swipeLeft(velocity: .fast)
+        must(text(containing: "没能推迟"), 5)
+        XCTAssertTrue(rankItem.waitForExistence(timeout: 3), "the item is back on the waiting card")
+        shot("20a-not-now-offline")
+        XCTAssertTrue(waitForDisappearance(element("offlineBar"), timeout: 60), "never reconnected")
+        must(rankItem, 10)
+
         // 21. Another lead conversation: a reply in three bubbles under its brief process card,
         // a card whose actions are choices, and a run of two replies with one name plate.
         let leadLine = element("star-\(leadId)")

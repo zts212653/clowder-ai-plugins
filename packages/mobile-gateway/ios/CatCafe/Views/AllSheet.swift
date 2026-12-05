@@ -169,7 +169,7 @@ struct AllSheet: View {
     /// conversation that is not a star yet can be pinned from the phone too.
     @ViewBuilder private func homeToggle(_ conversation: Conversation) -> some View {
         let pinned = conversation.homePinned
-        Button(pinned ? "取消固定" : "固定到首页", systemImage: pinned ? "pin.slash" : "pin") {
+        Button(pinned ? LocalizedStringKey("取消固定") : LocalizedStringKey("固定到首页"), systemImage: pinned ? "pin.slash" : "pin") {
             Task {
                 guard await app.setHomePinned(conversation.id, !pinned) else { return }
                 if let index = everything.firstIndex(where: { $0.id == conversation.id }) {
@@ -235,7 +235,8 @@ struct WaitingRowCard: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                (Text("● \(item.kind == "approval" ? "待你批准" : "@你")").foregroundColor(Palette.warningText).fontWeight(.medium)
+                (Text("● ").foregroundColor(Palette.warningText)
+                    + Text(item.kind == "approval" ? LocalizedStringKey("待你批准") : LocalizedStringKey("@你")).foregroundColor(Palette.warningText).fontWeight(.medium)
                     + Text(item.cat.map { " · \($0.name)" } ?? "").foregroundColor(Palette.muted)
                     + Text(" · 来自\(item.conversationName)").foregroundColor(Palette.muted))
                     .font(.system(size: 12.5))

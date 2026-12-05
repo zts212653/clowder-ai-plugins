@@ -82,7 +82,7 @@ final class SkyScene {
                 return Moon(kidId: kid.id, a: Double(j) * Self.golden, o0: o0, o: o0, sp: sp, hot: kid.running, waiting: kid.waiting)
             }
             var star = Star(id: s.id, index: i, a0: Double(i) * Self.golden + 0.6, R: 118 + 38 * Double(i).squareRoot() + (i >= 12 ? 26 : 0),
-                            r: r, outer: s.folded, wait: s.waiting != nil, avatar: s.conversation.cat?.avatarUrl,
+                            r: r, outer: s.folded, wait: s.waiting != nil || s.kids.contains(where: \.waiting), avatar: s.conversation.cat?.avatarUrl,
                             initial: String((s.conversation.cat?.name ?? s.name).prefix(1)), name: s.name, moons: Array(moons))
             if let old {
                 star.x = old.x

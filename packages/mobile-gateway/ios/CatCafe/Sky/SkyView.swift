@@ -96,8 +96,10 @@ struct SkyView: View {
                     holdTask = Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(260))
                         guard !Task.isCancelled, !moved, let at = downAt else { return }
+                        // Only a hold on a star is a hold; a pause on empty sky still lets a push-up close it.
+                        guard case .star(let id)? = scene.hit(at) else { return }
                         held = true
-                        if case .star(let id)? = scene.hit(at) { focus(id) }
+                        focus(id)
                     }
                 }
                 if hypot(value.translation.width, value.translation.height) > 10 {
@@ -161,7 +163,7 @@ struct SkyView: View {
         } else {
             let ago = TimeText.ago(kid.lastActiveAt, nowMs: app.nowMs)
             peek = Peek(cat: nil, title: kid.title, since: ago, mention: nil,
-                        latest: kid.running ? "有猫在这里干活" : "最近一次有动静：\(ago)",
+                        latest: kid.running ? String(localized: "有猫在这里干活") : String(localized: "最近一次有动静：\(ago)"),
                         conversationId: kid.id, conversationTitle: kid.title, starId: starId)
         }
     }
@@ -228,7 +230,7 @@ struct SkyView: View {
                     if !chips.isEmpty {
                         HStack(spacing: 4) {
                             ForEach(chips, id: \.self) { chip in
-                                Text(chip).font(.system(size: 11.5)).foregroundStyle(theme.night ? Color(hex: 0xCFCAC0) : Palette.muted)
+                                Text(verbatim: chip).font(.system(size: 11.5)).foregroundStyle(theme.night ? Color(hex: 0xCFCAC0) : Palette.muted)
                                     .padding(.horizontal, 5).padding(.vertical, 1)
                                     .background(theme.night ? Color(hex: 0x2C2A26) : Palette.surface3, in: RoundedRectangle(cornerRadius: 5))
                             }
@@ -260,11 +262,11 @@ struct SkyView: View {
     /// Why a star is here, in the words of the chips under its bubble.
     static func reason(_ why: HomeReason) -> String? {
         switch why {
-        case .visits(let d14, let d60): d14 > 0 ? "近两周来过 \(d14) 天" : "两个月里来过 \(d60) 天"
-        case .rhythm(let every, let due): due ? "每 \(every) 天一次 · 到日子了" : "每 \(every) 天一次"
-        case .galaxy(let kids): "下面 \(kids) 条在动"
-        case .waiting: "在等你"
-        case .pinned: "已固定"
+        case .visits(let d14, let d60): d14 > 0 ? String(localized: "近两周来过 \(d14) 天") : String(localized: "两个月里来过 \(d60) 天")
+        case .rhythm(let every, let due): due ? String(localized: "每 \(every) 天一次 · 到日子了") : String(localized: "每 \(every) 天一次")
+        case .galaxy(let kids): String(localized: "下面 \(kids) 条在动")
+        case .waiting: String(localized: "在等你")
+        case .pinned: String(localized: "已固定")
         case .other: nil
         }
     }
