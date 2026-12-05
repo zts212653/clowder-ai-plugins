@@ -139,7 +139,7 @@ private struct ConversationScreen: View {
                 if let status = conversation?.status, !status.text.isEmpty {
                     HStack(spacing: 5) {
                         StatusDot(kind: status.kind)
-                        Text(status.text)
+                        Text(status.displayText)
                             .font(.system(size: 12.5, weight: status.kind.isActive ? .medium : .regular))
                             .foregroundStyle(Palette.statusColor(status.kind))
                             .lineLimit(1)

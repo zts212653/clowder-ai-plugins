@@ -2,14 +2,16 @@ import CryptoKit
 import XCTest
 
 /// Walks the first installable version end to end against `DevMock/mock_gateway.py`:
-/// pairing by the paste field; home with its lead conversations and the folded older ones;
+/// pairing by the paste field; home with the host's stars, the merged waiting card and the
+/// folded "更多"; a long press peeking at a cat's @ and Not now by swiping left; pulling down
+/// into the sky and pushing back up;
 /// a lead conversation as bubbles with process cards, runs of one cat's replies, and the
 /// 看原对话 switch; every state of a conversation; links, groups, the children sheet; offline;
 /// the corner list; the home composer; the process card's 简略 / 细节 remembered on the host,
 /// a choice writing the draft without sending, the send carrying the draft revision, and a
 /// draft another device changed meanwhile (kept, with the owner picking which one);
-/// long-press taking a conversation off home and putting it back from the full list; and home
-/// with no lead conversations.
+/// pinning to home from the peek card's "⋯" and from the full list; and home with no stars or
+/// with a host that has no home data yet.
 ///
 /// Needs the mock running and its link passed in (skipped otherwise):
 ///   TEST_RUNNER_CATCAFE_PAIR_LINK='catcafe://pair?...' xcodebuild test -only-testing:CatCafeUITests ...
@@ -19,8 +21,8 @@ final class FirstVersionFlowTests: XCTestCase {
     private var app: XCUIApplication!
     private var mock: MockGateway!
     private let main = "thread_demo_main"
-    /// The fixture's 「学习」 conversation: a lead line by its home label, not by its title.
-    private let learningId = "thread_demo_learning"
+    /// The fixture's star past the first twelve: folded under "更多" until pinned.
+    private let foldedId = "thread_demo_shop"
     /// A lead line whose (mock) history has a reply in three bubbles with a process card and a
     /// card with two choices, then a run of two replies from the same cat.
     private let leadId = "thread_demo_lead_inference"
@@ -46,23 +48,95 @@ final class FirstVersionFlowTests: XCTestCase {
         field.typeText(link)
         app.buttons["pairConnect"].tap()
 
-        // 2–3. Home: the lead conversations, the quiet ones folded into one row.
-        let mainLine = app.buttons["line-\(main)"]
+        // 2–3. Home: the merged waiting card, the stars in the host's order, the rest under "更多".
+        let mainLine = element("star-\(main)")
         must(mainLine, 20)
+        must(element("waitingCard"), 5)
+        XCTAssertTrue(text(containing: "3 只猫在等你").exists)
+        XCTAssertTrue(text(containing: "待你处理").exists, "a waiting star says so on its line")
         sleep(3) // avatars and the event stream settle
-        shot("02-home-lines")
-        app.buttons["olderLines"].tap()
-        must(app.buttons["line-thread_demo_lead_old"], 5)
+        shot("02-home-stars")
+        XCTAssertFalse(element("star-\(foldedId)").exists, "past the first twelve: folded")
+        scrollToHittable(app.buttons["moreStars"])
+        app.buttons["moreStars"].tap()
+        must(element("star-\(foldedId)"), 5)
         sleep(1)
-        shot("03-home-older-expanded")
-        // The older ones take the same long-press as the active ones (left alone here; step 21 uses it).
-        app.buttons["line-thread_demo_lead_old"].press(forDuration: 1.2)
-        must(app.buttons["从首页拿掉"], 5)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap() // the empty, dimmed part of home
-        XCTAssertTrue(waitForDisappearance(app.buttons["从首页拿掉"], timeout: 3), "the menu closes without acting")
-        XCTAssertTrue(app.buttons["line-thread_demo_lead_old"].exists)
-        app.buttons["olderLines"].tap()
+        shot("03-home-more-expanded")
+        app.buttons["moreStars"].tap()
+        app.swipeDown(velocity: .fast)
         sleep(1)
+
+        // 3a. Long-press a waiting star: the peek card shows the cat's @ in its own words.
+        let launch = element("star-thread_demo_launch_check")
+        must(launch, 5)
+        launch.press(forDuration: 0.8)
+        let peek = element("peekCard")
+        must(peek, 5)
+        must(text(containing: "名单在下面，一共 8 个人"), 3)
+        sleep(1)
+        shot("03a-peek-mention")
+        // Swipe left: Not now. The item leaves home at once and the host is told.
+        let seqBeforeSnooze = mock.lastSeq()
+        peek.swipeLeft(velocity: .fast)
+        XCTAssertTrue(waitForDisappearance(peek, timeout: 3), "the card goes")
+        must(text(containing: "3 天后再来提醒"), 5)
+        XCTAssertFalse(app.buttons["waiting-wait_demo_launch"].exists, "gone from the waiting card")
+        XCTAssertTrue(text(containing: "2 只猫在等你").exists)
+        let snoozes = mock.requests(since: seqBeforeSnooze).filter { $0.path == "/v1/waiting/snooze" }
+        XCTAssertEqual(snoozes.count, 1)
+        XCTAssertEqual(snoozes.first?.body?["ids"] as? [String], ["wait_demo_launch"])
+        sleep(1)
+        shot("03b-after-not-now")
+
+        // 3c. A long press on a star nobody waits in peeks at its status line; tap the card to open it.
+        let garden = element("star-thread_demo_garden")
+        garden.press(forDuration: 0.8)
+        must(peek, 5)
+        XCTAssertTrue(text(containing: "番茄苗换了大盆").exists)
+        XCTAssertTrue(app.buttons["peekNotNow"].label.contains("关闭"), "nothing to put off: the left side closes")
+        app.buttons["peekNotNow"].tap()
+        XCTAssertTrue(waitForDisappearance(peek, timeout: 3))
+
+        // 3d. Pin to Home from the card's "⋯": the folded star comes up from "更多"; then unpin it.
+        scrollToHittable(app.buttons["moreStars"])
+        app.buttons["moreStars"].tap()
+        let folded = element("star-\(foldedId)")
+        must(folded, 5)
+        folded.press(forDuration: 0.8)
+        must(peek, 5)
+        app.buttons["peekMore"].tap()
+        let pin = app.buttons["固定到首页"]
+        must(pin, 3)
+        shot("03d-peek-pin-menu")
+        pin.tap()
+        XCTAssertTrue(waitFor(folded, labelContaining: "已固定"), "the row shows the pin at once")
+        shot("03d2-after-pin")
+        XCTAssertFalse(app.buttons["moreStars"].exists, "nothing folded any more")
+        XCTAssertEqual(mock.requests(since: seqBeforeSnooze).last { $0.path == "/v1/conversations/\(foldedId)/home" }?.body?["onHome"] as? Bool, true)
+        scrollToHittable(folded)
+        folded.press(forDuration: 0.8)
+        must(peek, 5)
+        app.buttons["peekMore"].tap()
+        must(app.buttons["取消固定"], 3)
+        app.buttons["取消固定"].tap()
+        must(app.buttons["moreStars"], 5)
+        app.swipeDown(velocity: .fast)
+        sleep(1)
+
+        // 3e. Pull down at the top: the sky. Tap a star for its bubble; push up to come back.
+        pullDown()
+        let sky = element("sky")
+        must(sky, 5)
+        sleep(3)
+        shot("03e-sky")
+        XCTAssertTrue(text(containing: "2 只猫在等你").exists, "the waiting chip")
+        app.buttons["skyWaiting"].tap()
+        sleep(1)
+        shot("03f-sky-waiting-lines")
+        app.buttons["skyWaiting"].tap()
+        sky.swipeUp(velocity: .fast)
+        XCTAssertTrue(waitForDisappearance(sky, timeout: 3), "pushed back up to the list")
+        must(mainLine, 5)
 
         // 4–6. A lead conversation: the process folded into a brief card above the bubbles, one
         // name plate per run of a cat's replies, then 看原对话 shows it plainly.
@@ -168,24 +242,24 @@ final class FirstVersionFlowTests: XCTestCase {
         sleep(2)
         back()
 
-        // 18–19. The corner list, and a needs-you item opening its conversation at that message.
+        // 18–19. The corner list, and a waiting item opening its conversation at that message.
         must(app.buttons["allButton"], 10)
         app.buttons["allButton"].tap()
         must(app.buttons["allDone"], 10)
         sleep(2)
         shot("18-all-sheet")
-        // 最近在说 rows take the same long-press as the full list (left alone here).
+        // 最近在说 rows take the same long-press as the full list (left alone here): 「首页」 pinned.
         app.buttons["talking-\(main)"].press(forDuration: 1.2)
-        must(app.buttons["从首页拿掉"], 5)
-        XCTAssertFalse(app.buttons["放进首页"].exists, "a conversation on home only offers 从首页拿掉")
+        must(app.buttons["取消固定"], 5)
+        XCTAssertFalse(app.buttons["固定到首页"].exists, "a pinned conversation only offers 取消固定")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)).tap() // the dimmed list below the menu
-        XCTAssertTrue(waitForDisappearance(app.buttons["从首页拿掉"], timeout: 3), "the menu closes without acting")
-        let decision = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'needsYou-decision'")).firstMatch
-        must(decision, 10)
-        decision.tap()
+        XCTAssertTrue(waitForDisappearance(app.buttons["取消固定"], timeout: 3), "the menu closes without acting")
+        let approval = app.buttons["allWaiting-wait_demo_ledger"]
+        must(approval, 10)
+        approval.tap()
         must(text(containing: "这一轮的对照结果"), 10)
         sleep(1)
-        shot("19-needs-you-target")
+        shot("19-waiting-target")
         back()
 
         // 20. The home composer sends to composeTarget and opens it.
@@ -202,9 +276,27 @@ final class FirstVersionFlowTests: XCTestCase {
         shot("20-sent-from-home")
         back()
 
+        // 20a. Not now while the Mac cannot be reached: the item comes back at once, with a notice.
+        compose.tap()
+        must(homeField, 5)
+        homeField.typeText("断网一会儿")
+        app.buttons["composerSend"].tap()
+        must(element("offlineBar"), 20)
+        back()
+        let rankItem = app.buttons["waiting-wait_demo_rank"]
+        must(rankItem, 5)
+        rankItem.tap()
+        must(element("peekCard"), 5)
+        element("peekCard").swipeLeft(velocity: .fast)
+        must(text(containing: "没能推迟"), 5)
+        XCTAssertTrue(rankItem.waitForExistence(timeout: 3), "the item is back on the waiting card")
+        shot("20a-not-now-offline")
+        XCTAssertTrue(waitForDisappearance(element("offlineBar"), timeout: 60), "never reconnected")
+        must(rankItem, 10)
+
         // 21. Another lead conversation: a reply in three bubbles under its brief process card,
         // a card whose actions are choices, and a run of two replies with one name plate.
-        let leadLine = app.buttons["line-\(leadId)"]
+        let leadLine = element("star-\(leadId)")
         must(leadLine, 10)
         leadLine.tap()
         must(element("process-\(bubblesReply)"), 10)
@@ -348,61 +440,83 @@ final class FirstVersionFlowTests: XCTestCase {
         sleep(2)
         back()
 
-        // 29–30. Long-press a lead conversation on home → 从首页拿掉: it leaves at once, and stays
-        // off after a pull to refresh and after the app starts again.
-        let learning = app.buttons["line-\(learningId)"]
-        must(learning, 10)
-        learning.press(forDuration: 1.2)
-        let takeOff = app.buttons["从首页拿掉"]
-        must(takeOff, 5)
-        shot("29-home-long-press")
-        takeOff.tap()
-        XCTAssertTrue(waitForDisappearance(learning, timeout: 3), "taken off home at once")
-        pullToRefresh()
-        XCTAssertFalse(learning.exists, "still off home after a refresh")
+        // 29–30. The process view chosen in step 22 is still 细节 after the app starts again (from the host).
         app.terminate()
         app.launch()
         must(mainLine, 20)
-        sleep(3)
-        XCTAssertFalse(learning.exists, "still off home after the app starts again")
-        shot("30-off-home")
-        // The process view chosen in step 22 is still 细节 after the app starts again (from the host).
+        sleep(2)
         leadLine.tap()
         must(element("process-\(bubblesReply)"), 10)
         sleep(3)
         XCTAssertTrue(app.buttons["processDetail-\(toolsOnlyReply)"].isSelected, "still 细节 after the app starts again")
         back()
 
-        // 31. It is still in the full list; long-press it there → 放进首页.
+        // 31–32. A conversation that is not a star: pin it from the full list; it says so there.
         app.buttons["allButton"].tap()
         must(app.buttons["allDone"], 10)
-        let row = app.buttons["row-\(learningId)"]
+        let row = app.buttons["row-thread_demo_reconnect"]
         scrollToHittable(row)
         row.press(forDuration: 1.2)
-        let putOn = app.buttons["放进首页"]
-        must(putOn, 5)
-        XCTAssertFalse(app.buttons["从首页拿掉"].exists, "a conversation off home only offers 放进首页")
-        shot("31-full-list-long-press")
-        putOn.tap()
-        must(app.staticTexts["放进首页了"], 5)
+        let pinFromList = app.buttons["固定到首页"]
+        must(pinFromList, 5)
+        shot("31-full-list-pin")
+        let seqBeforePin = mock.lastSeq()
+        pinFromList.tap()
+        sleep(1)
+        XCTAssertEqual(mock.requests(since: seqBeforePin).last { $0.path == "/v1/conversations/thread_demo_reconnect/home" }?.body?["onHome"] as? Bool, true)
+        row.press(forDuration: 1.2)
+        must(app.buttons["取消固定"], 5)
+        app.buttons["取消固定"].tap()
+        sleep(1)
+        XCTAssertEqual(mock.requests(since: seqBeforePin).filter { $0.path == "/v1/conversations/thread_demo_reconnect/home" }.compactMap { $0.body?["onHome"] as? Bool }, [true, false])
         app.buttons["allDone"].tap()
 
-        // 32. Back on home, and still there after a refresh.
-        must(learning, 10)
-        pullToRefresh()
-        XCTAssertTrue(learning.exists, "still on home after a refresh")
-        shot("32-back-on-home")
+        // 32a. A Not now still on its way: a home the Mac sends meanwhile still lists the item, and
+        // the item stays hidden; it does not flash back.
+        must(mainLine, 10)
+        let ledger = app.buttons["waiting-wait_demo_ledger"]
+        must(ledger, 10)
+        mock.call("POST", "dev/snooze-delay", body: ["ms": 3000])
+        ledger.tap()
+        must(element("peekCard"), 5)
+        element("peekCard").swipeLeft(velocity: .fast)
+        sleep(2) // the mock has pushed its in-between home by now
+        XCTAssertFalse(ledger.exists, "hidden while the Not now is on its way")
+        sleep(3)
+        XCTAssertFalse(ledger.exists, "still hidden once the Mac took it")
 
-        // 33. Home with no lead conversations (the mock takes every one off on 清空指挥).
+        // 32b. 「全部以后再说」 on a long list goes in requests of at most 200, all of them.
+        mock.call("POST", "dev/many-waiting", body: ["count": 450, "conversationId": main])
+        must(app.buttons["waitingMore"], 10)
+        let seqBeforeAll = mock.lastSeq()
+        app.buttons["snoozeAll"].tap()
+        XCTAssertTrue(waitForDisappearance(element("waitingCard"), timeout: 15), "every item put off")
+        let sizes = mock.requests(since: seqBeforeAll).filter { $0.path == "/v1/waiting/snooze" }.map { ($0.body?["ids"] as? [Any])?.count ?? 0 }
+        XCTAssertEqual(sizes, [200, 200, 51], "450 made-up items plus the one left from the fixture")
+        shot("32b-snoozed-all")
+
+        // 33. Home with no stars, then a host that has no home data yet (the mock's 清空首页 / 旧主机).
+        must(mainLine, 10)
         mainLine.tap()
         must(element("composerField"), 10)
-        send("清空指挥")
+        send("清空首页")
         sleep(2)
         back()
-        must(element("emptyLines"), 10)
-        sleep(1)
-        shot("33-home-no-lines")
+        must(element("homeEmpty"), 10)
+        XCTAssertFalse(element("waitingCard").exists)
         XCTAssertFalse(app.buttons["homeComposeButton"].exists, "no composeTarget, no composer")
+        sleep(1)
+        shot("33-home-empty")
+        app.buttons["allButton"].tap()
+        let anyRow = app.buttons["row-\(main)"]
+        scrollToHittable(anyRow)
+        anyRow.tap()
+        must(element("composerField"), 10)
+        send("旧主机")
+        sleep(2)
+        back()
+        must(element("homeNotReady"), 10)
+        shot("34-home-not-ready")
     }
 
     // MARK: Helpers
@@ -417,6 +531,11 @@ final class FirstVersionFlowTests: XCTestCase {
 
     private func must(_ element: XCUIElement, _ timeout: TimeInterval, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: timeout), "missing \(element)", file: file, line: line)
+    }
+
+    private func waitFor(_ element: XCUIElement, labelContaining fragment: String, timeout: TimeInterval = 5) -> Bool {
+        let shown = expectation(for: NSPredicate(format: "label CONTAINS %@", fragment), evaluatedWith: element)
+        return XCTWaiter.wait(for: [shown], timeout: timeout) == .completed
     }
 
     private func waitForDisappearance(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
@@ -442,11 +561,12 @@ final class FirstVersionFlowTests: XCTestCase {
         sleep(1)
     }
 
-    /// Drags home down from its top, as the owner pulls to refresh, and lets the fetch land.
-    private func pullToRefresh() {
-        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
-        top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)))
-        sleep(3)
+    /// Drags home down from its top and lets go past the threshold, as the owner opens the sky.
+    private func pullDown() {
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)),
+                  withVelocity: .slow, thenHoldForDuration: 0.2)
+        sleep(1)
     }
 
     /// Scrolls a conversation back (towards older messages) until the element is on screen.

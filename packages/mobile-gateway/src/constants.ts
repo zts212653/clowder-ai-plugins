@@ -28,7 +28,9 @@ export const HOME_MIN_INTERVAL_MS = 2000;
 
 /** Periodic reconciliation with the REST truth. */
 export const EXECUTIONS_POLL_MS = 30_000;
-export const NEEDS_YOU_POLL_MS = 60_000;
+/** The host's home data (stars and waiting items) is re-read this often, and soon after anything that changes waiting. */
+export const HOME_DATA_POLL_MS = 60_000;
+export const HOME_DATA_DEBOUNCE_MS = 500;
 export const THREADS_POLL_MS = 5 * 60_000;
 export const GROUPS_POLL_MS = 60_000;
 export const CATS_POLL_MS = 10 * 60_000;
@@ -44,6 +46,11 @@ export const MESSAGES_PAGE_DEFAULT = 30;
 export const MESSAGES_PAGE_MAX = 100;
 /** Page size for the second-layer full list. */
 export const ALL_PAGE = 50;
+
+/** Home rows: the first stars are the home list, the rest fold under one row unless pinned (protocol v1, "Home"). */
+export const HOME_ROWS = 12;
+/** How many stars the gateway asks the host for. */
+export const HOME_DATA_LIMIT = 24;
 
 /** Request body ceiling for phone requests (a long dictated message is well under this). */
 export const MAX_BODY_BYTES = 512 * 1024;

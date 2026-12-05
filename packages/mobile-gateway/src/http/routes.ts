@@ -10,21 +10,22 @@ import { bubbleCliOf, processSteps, processViewOf } from '../model/process.js';
 import type { ConversationDraft, Message } from '../model/protocol.js';
 import { PairingRejected, type DeviceRecord, type DeviceRegistry } from '../pairing/devices.js';
 import type { SseHub } from '../sse/hub.js';
-import type { HomeLabelKeeper } from '../state/home-label-keeper.js';
+import type { LabelKeeper } from '../state/label-keeper.js';
 import type { Logger } from '../state/schedule.js';
 import { isListedThread, type GatewayStore, type UpstreamThread } from '../state/store.js';
 import type { Sync } from '../state/sync.js';
 import { readDraft, writeDraftText, type HostDraft } from '../upstream/draft.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
 import { findMessage, readMessages, readThread, type MessagePage } from '../upstream/reads.js';
-import { bearer, HttpError, readJson, sendError, sendJson } from './io.js';
+import { createHomeRoutes } from './home-routes.js';
+import { bearer, HttpError, readJson, sendError, sendJson, str, upstreamFailure } from './io.js';
 
 export interface RouteServices {
   readonly sync: Sync;
   readonly store: GatewayStore;
   readonly upstream: UpstreamClient;
   readonly hub: SseHub;
-  readonly homeLabel: HomeLabelKeeper;
+  readonly labels: LabelKeeper;
   readonly devices: DeviceRegistry;
   /** deviceId → the conversation that device has open. */
   readonly focus: Map<string, string | null>;
@@ -42,19 +43,7 @@ const READY_WAIT_MS = 15_000;
 /** The host's limit for a draft's text. */
 const DRAFT_MAX_CHARS = 100_000;
 
-function str(value: unknown, max = 500): string | null {
-  return typeof value === 'string' && value.trim() && value.length <= max ? value : null;
-}
-
 const isRevision = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
-
-function upstreamFailure(error: unknown): HttpError {
-  if (error instanceof UpstreamError) {
-    if (error.status === 404) return new HttpError(404, 'conversation_not_found', 'No such conversation');
-    return new HttpError(502, 'upstream_error', `Cat Café answered ${error.status}`);
-  }
-  return new HttpError(503, 'upstream_unavailable', 'Cat Café is not reachable on this Mac right now');
-}
 
 export function createRoutes(s: RouteServices) {
   const pairFailures: number[] = [];
@@ -230,24 +219,6 @@ export function createRoutes(s: RouteServices) {
     sendJson(res, 200, {});
   }
 
-  /** `PUT /v1/conversations/:id/home` `{"onHome": boolean}`: add or remove only the home label. */
-  async function setHome(threadId: string, device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const body = await readJson(req);
-    if (typeof body.onHome !== 'boolean') throw new HttpError(400, 'bad_request', 'onHome must be true or false');
-    // The body was read after the key check: a revoke may have landed meanwhile.
-    requireNotRevoked(device);
-    await requireConversation(threadId);
-    let found: boolean;
-    try {
-      found = await s.homeLabel.setOnHome(threadId, body.onHome);
-    } catch (error) {
-      throw upstreamFailure(error);
-    }
-    if (!found) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
-    s.sync.changed();
-    sendJson(res, 200, { conversationId: threadId, onHome: s.store.isOnHome(threadId) });
-  }
-
   /**
    * The phone sent the text of the host draft it showed at `revision`: take that text out of the draft,
    * the same way as `PUT .../draft` with empty text. The phone sends text only, so attachments and a reply
@@ -362,6 +333,8 @@ export function createRoutes(s: RouteServices) {
     res.end(entry.body);
   }
 
+  const home = createHomeRoutes(s, { requireNotRevoked, requireConversation });
+
   async function ready(): Promise<void> {
     if (!(await s.sync.whenReady(READY_WAIT_MS))) throw new HttpError(503, 'warming_up', 'The gateway is still reading Cat Café; try again shortly');
   }
@@ -396,6 +369,7 @@ export function createRoutes(s: RouteServices) {
 
     await ready();
     if (method === 'GET' && path === '/v1/home') return sendJson(res, 200, s.sync.presenter().home());
+    if (method === 'POST' && path === '/v1/waiting/snooze') return home.snooze(device, req, res);
     if (method === 'GET' && path === '/v1/conversations') {
       if ((url.searchParams.get('scope') ?? 'all') !== 'all') throw new HttpError(400, 'bad_request', 'Only scope=all is supported');
       return sendJson(res, 200, s.sync.presenter().all(url.searchParams.get('cursor') ?? undefined));
@@ -427,7 +401,7 @@ export function createRoutes(s: RouteServices) {
     }
     if (method === 'POST' && sub === 'messages') return sendMessage(threadId, req, res);
     if (method === 'POST' && sub === 'stop') return stop(threadId, req, res);
-    if (method === 'PUT' && sub === 'home') return setHome(threadId, device, req, res);
+    if (method === 'PUT' && sub === 'home') return home.setHome(threadId, device, req, res);
     if (method === 'PUT' && sub === 'process-view') return setProcessView(threadId, device, req, res);
     if (method === 'PUT' && sub === 'draft') return putDraft(threadId, device, req, res);
     if (method === 'GET' && sub === 'children') {

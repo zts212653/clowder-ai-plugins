@@ -20,7 +20,7 @@ struct AllSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     if let home = app.home {
-                        if !home.needsYou.isEmpty { needsYouSection(home.needsYou) }
+                        if !home.waiting.isEmpty { waitingSection(home.waiting) }
                         if !home.talking.isEmpty { talkingSection(home) }
                         if !home.working.isEmpty { workingSection(home.working) }
                     }
@@ -72,18 +72,18 @@ struct AllSheet: View {
 
     // MARK: 等你
 
-    private func needsYouSection(_ items: [NeedsYouItem]) -> some View {
+    private func waitingSection(_ items: [WaitingItem]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             sectionHead("等你", "\(items.count)")
             ForEach(items) { item in
                 Button {
                     let known = app.knownConversation(item.conversationId)
-                    pick(known ?? Conversation(id: item.conversationId, title: item.conversationTitle, cat: item.cat,
+                    pick(known ?? Conversation(id: item.conversationId, title: item.conversationName, cat: item.cat,
                                                status: ConversationStatus(kind: .idle, text: "")),
                          focus: item.messageId)
-                } label: { NeedsYouCard(item: item) }
+                } label: { WaitingRowCard(item: item) }
                     .buttonStyle(.plain)
-                    .accessibilityIdentifier("needsYou-\(item.id)")
+                    .accessibilityIdentifier("allWaiting-\(item.id)")
             }
         }
     }
@@ -125,7 +125,7 @@ struct AllSheet: View {
                         Button {
                             pick(app.knownConversation(item.id) ?? Conversation(
                                 id: item.id, title: item.title, cat: item.cat,
-                                status: ConversationStatus(kind: .working, text: "在干活"), parentId: item.parentId))
+                                status: ConversationStatus(kind: .working, text: "在干活", key: "working"), parentId: item.parentId))
                         } label: {
                             WorkingRowView(item: item, nowMs: app.nowMs)
                         }
@@ -165,17 +165,16 @@ struct AllSheet: View {
         }
     }
 
-    /// Long-press in 最近在说 and the full list: 「放进首页」 for a plain conversation, 「从首页拿掉」
-    /// for one on home. (A talking row follows the `home` event that comes after.)
+    /// Long-press in 最近在说 and the full list: 「固定到首页」 or 「取消固定」 (the 「首页」 label), so a
+    /// conversation that is not a star yet can be pinned from the phone too.
     @ViewBuilder private func homeToggle(_ conversation: Conversation) -> some View {
-        let onHome = conversation.presentation == .lead
-        Button(onHome ? "从首页拿掉" : "放进首页", systemImage: onHome ? "minus.circle" : "plus.circle") {
+        let pinned = conversation.homePinned
+        Button(pinned ? LocalizedStringKey("取消固定") : LocalizedStringKey("固定到首页"), systemImage: pinned ? "pin.slash" : "pin") {
             Task {
-                guard await app.setOnHome(conversation.id, !onHome) else { return }
+                guard await app.setHomePinned(conversation.id, !pinned) else { return }
                 if let index = everything.firstIndex(where: { $0.id == conversation.id }) {
-                    everything[index].presentation = onHome ? .plain : .lead
+                    everything[index].homePinned = !pinned
                 }
-                app.toast = onHome ? "从首页拿掉了" : "放进首页了"
             }
         }
     }
@@ -222,30 +221,26 @@ struct AllSheet: View {
     }
 }
 
-struct NeedsYouCard: View {
-    let item: NeedsYouItem
+/// One waiting item in the corner list: the cat's first line under the @, who, and where.
+struct WaitingRowCard: View {
+    let item: WaitingItem
 
     var body: some View {
         HStack(spacing: 10) {
             if let cat = item.cat { AvatarView(cat: cat, size: 30) }
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.summary)
+                Text(item.line)
                     .font(.system(size: 14.5, weight: .semibold))
                     .foregroundStyle(Palette.ink)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                (Text("● \(kindLabel)").foregroundColor(Palette.warningText).fontWeight(.medium)
+                (Text("● ").foregroundColor(Palette.warningText)
+                    + Text(item.kind == "approval" ? LocalizedStringKey("待你批准") : LocalizedStringKey("@你")).foregroundColor(Palette.warningText).fontWeight(.medium)
                     + Text(item.cat.map { " · \($0.name)" } ?? "").foregroundColor(Palette.muted)
-                    + Text(" · 来自\(item.conversationTitle)").foregroundColor(Palette.muted))
+                    + Text(" · 来自\(item.conversationName)").foregroundColor(Palette.muted))
                     .font(.system(size: 12.5))
                     .lineLimit(1)
-                if let choices = item.choices, !choices.isEmpty {
-                    Text("可选：" + choices.map(\.label).joined(separator: " / "))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Palette.body)
-                        .lineLimit(1)
-                }
             }
             Spacer(minLength: 4)
             Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.muted)
@@ -259,15 +254,6 @@ struct NeedsYouCard: View {
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.warningBorder))
         .shadow(color: Palette.warning.opacity(0.06), radius: 6, y: 2)
         .contentShape(Rectangle())
-    }
-
-    private var kindLabel: String {
-        switch item.kind {
-        case "mention": "@你"
-        case "decision": "等你决定"
-        case "error": "出错"
-        default: "等你"
-        }
     }
 }
 
@@ -300,7 +286,7 @@ struct GroupRowView: View {
                 (Text("最近：\(group.latest.title)").foregroundColor(Palette.muted)
                     + Text(group.latest.cat.map { " · \($0.name)" } ?? "").foregroundColor(Palette.body)
                     + Text(" · ").foregroundColor(Palette.muted)
-                    + Text(group.latest.status.text).foregroundColor(Palette.statusColor(group.latest.status.kind)))
+                    + Text(group.latest.status.displayText).foregroundColor(Palette.statusColor(group.latest.status.kind)))
                     .font(Fonts.rowSub)
                     .lineLimit(1)
             }

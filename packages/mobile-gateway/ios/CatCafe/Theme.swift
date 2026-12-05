@@ -15,6 +15,9 @@ enum Palette {
     static let ink = Color(hex: 0x141413)
     static let body = Color(hex: 0x3D3D3A)
     static let muted = Color(hex: 0x5F5D57)
+    static let faint = Color(hex: 0x8A867E)       // times and quiet actions on home
+    /// The amber dot: a cat is waiting for the owner (home rows, the sky).
+    static let waitingDot = Color(hex: 0xC08A2A)
     static let primary = Color(hex: 0xB05F45)
     static let primaryActive = Color(hex: 0x8F4730)
     static let primarySoft = Color(hex: 0xF3E3DA)
@@ -126,5 +129,80 @@ enum TimeText {
         let hours = minutes / 60
         if hours < 24 { return "\(hours) 小时" }
         return "\(hours / 24) 天"
+    }
+}
+
+/// The two sky palettes, the same as the desktop's (F124 final design, `gal_core.js` THEMES):
+/// 「纸上星图」 for light, 「夜猫咖的夜」 for dark. Components are 0–1 RGB.
+struct SkyTheme {
+    typealias RGB = (r: Double, g: Double, b: Double)
+    let dust: RGB, dustA: Double
+    let amber: RGB, ring: RGB, hot: RGB
+    let moon: RGB, moonA: Double
+    let glow: RGB, glowA: Double
+    let label: RGB, kid: RGB
+    let placeholder: Color
+    let grid: RGB, gridA: Double
+    let outerA: Double
+    let halo: RGB
+    /// Radial background: centre, middle stop, edge.
+    let background: (Color, Color, Color)
+    let middleStop: Double
+    let night: Bool
+
+    func color(_ c: RGB, _ a: Double = 1) -> Color { Color(.sRGB, red: c.r, green: c.g, blue: c.b, opacity: a) }
+
+    private static func rgb(_ r: Double, _ g: Double, _ b: Double) -> RGB { (r / 255, g / 255, b / 255) }
+
+    static let paper = SkyTheme(
+        dust: rgb(110, 90, 70), dustA: 0.10, amber: rgb(168, 114, 28), ring: rgb(120, 100, 80), hot: rgb(77, 127, 163),
+        moon: rgb(95, 85, 75), moonA: 0.55, glow: rgb(176, 95, 69), glowA: 0.10, label: rgb(52, 46, 40), kid: rgb(61, 61, 58),
+        placeholder: Color(hex: 0xE5DFD5), grid: rgb(120, 100, 80), gridA: 0.10, outerA: 0.78, halo: rgb(247, 242, 234),
+        background: (Color(hex: 0xFFFBF6), Color(hex: 0xF7F2EA), Color(hex: 0xEDE4D6)), middleStop: 0.58, night: false)
+
+    static let night = SkyTheme(
+        dust: rgb(252, 219, 153), dustA: 0.07, amber: rgb(255, 190, 90), ring: rgb(252, 219, 153), hot: rgb(140, 170, 230),
+        moon: rgb(243, 236, 226), moonA: 0.38, glow: rgb(252, 219, 153), glowA: 0.20, label: rgb(246, 238, 224), kid: rgb(236, 226, 212),
+        placeholder: Color(hex: 0x3A3560), grid: rgb(252, 219, 153), gridA: 0.06, outerA: 0.55, halo: rgb(31, 29, 60),
+        background: (Color(hex: 0x2C2946), Color(hex: 0x1F1D3C), Color(hex: 0x151634)), middleStop: 0.52, night: true)
+
+    /// The phone's own setting, not the app's: the app draws its lists light, the sky follows the
+    /// system. SwiftUI's forced light style overrides the scene's traits, not its screen's.
+    @MainActor static func current() -> SkyTheme {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        return scene?.screen.traitCollection.userInterfaceStyle == .dark ? .night : .paper
+    }
+}
+
+extension TimeText {
+    /// The language the app shows (English or Chinese), for dates written into its own words.
+    private static let appLocale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "zh-Hans")
+
+    private static let weekday: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = appLocale
+        f.setLocalizedDateFormatFromTemplate("EEE")
+        return f
+    }()
+
+    private static let monthDay: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = appLocale
+        f.setLocalizedDateFormatFromTemplate("MMMd")
+        return f
+    }()
+
+    /// How long ago, for home rows and cards: "刚刚", "12 分钟", "3 小时", "昨天", "周四", "11月28日"
+    /// (in English "now", "12 min", "3 h", "Yesterday", "Thu", "Nov 28").
+    static func ago(_ ms: EpochMs, nowMs: EpochMs) -> String {
+        let seconds = max(0, (nowMs - ms) / 1000)
+        if seconds < 60 { return String(localized: "刚刚") }
+        if seconds < 3600 { return String(localized: "\(seconds / 60) 分钟") }
+        let date = Date(epochMs: ms)
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return String(localized: "\(seconds / 3600) 小时") }
+        if calendar.isDateInYesterday(date) { return String(localized: "昨天") }
+        if seconds < 6 * 86_400 { return weekday.string(from: date) }
+        return monthDay.string(from: date)
     }
 }

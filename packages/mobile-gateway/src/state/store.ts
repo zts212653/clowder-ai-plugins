@@ -1,6 +1,6 @@
 import { DAY_MS } from '../constants.js';
+import { isFolded, listedStars, type HomeData } from '../model/home-data.js';
 import { classifyMessage, catIdOf, mapMessage, type CatNames, type UpstreamMessage } from '../model/messages.js';
-import type { NeedsYouRecord } from '../model/needs-you.js';
 import type { Message } from '../model/protocol.js';
 import { ACTIVITY_WINDOW_DAYS, type QuietGroup, type QuietThread, type QuietViewInput, type RunningExecution } from '../model/quiet-view.js';
 import type { CatActivity } from '../model/status.js';
@@ -135,10 +135,13 @@ export class GatewayStore {
   readonly cats = new Map<string, CatInfo>();
   executions = new Map<string, ExecutionRecord>();
   groups: GroupRecord[] = [];
-  needsYou: NeedsYouRecord[] = [];
+  /** The host's last good home data (stars and waiting items); null until it answered once. */
+  homeData: HomeData | null = null;
   readonly activity = new Map<string, Map<string, CatActivity>>();
-  /** Id of the owner's home label (kept by HomeLabelKeeper); null when the owner has none: home is empty. */
-  homeLabelId: string | null = null;
+  /** Ids of every owner label named 「首页」 (kept by LabelKeeper); empty when there is none: nothing is pinned. */
+  homeLabelIds: readonly string[] = [];
+  /** Ids of every owner label named 「指挥」 (kept by LabelKeeper); empty when there is none: nothing leads. */
+  leadLabelIds: readonly string[] = [];
   readonly #stats = new Map<string, ThreadStats>();
   readonly #seen = new Map<string, Map<string, number>>();
   /** Counts thread upserts; a read that started at mark M does not overwrite a thread upserted after M. */
@@ -152,9 +155,25 @@ export class GatewayStore {
     return { name: cat?.name ?? catId, model: cat?.model ?? null };
   };
 
-  /** The one place that decides whether a conversation is on home (a lead conversation): it carries the home label. */
+  #carriesAny(threadId: string, labelIds: readonly string[]): boolean {
+    return this.threads.get(threadId)?.labels.some((id) => labelIds.includes(id)) ?? false;
+  }
+
+  /** The one place that decides whether a conversation is pinned to home: it carries a label named 「首页」. */
   isOnHome(threadId: string): boolean {
-    return this.homeLabelId !== null && (this.threads.get(threadId)?.labels.includes(this.homeLabelId) ?? false);
+    return this.#carriesAny(threadId, this.homeLabelIds);
+  }
+
+  /** The one place that decides whether a conversation is a lead conversation: it carries a label named 「指挥」. */
+  isLead(threadId: string): boolean {
+    return this.#carriesAny(threadId, this.leadLabelIds);
+  }
+
+  /** The home list itself: listed stars that are not folded, in host order (their final messages reach the phone). */
+  homeRows(): string[] {
+    return listedStars(this.homeData, this.threads)
+      .filter((s) => !isFolded(s.rank, this.isOnHome(s.threadId)))
+      .map((s) => s.threadId);
   }
 
   /** Take before an upstream thread read and pass to setThreads / upsertThread. */
@@ -291,7 +310,7 @@ export class GatewayStore {
   quietInput(): QuietViewInput {
     const now = this.now();
     const windowStart = now - ACTIVITY_WINDOW_DAYS * DAY_MS;
-    const threads: QuietThread[] = [...this.threads.values()].map((t) => ({ ...t, onHome: this.isOnHome(t.id) }));
+    const threads: QuietThread[] = [...this.threads.values()];
     const ownerActivity = new Map<string, { count: number; lastAt: number | null }>();
     const catCounts = new Map<string, Map<string, number>>();
     for (const [threadId, s] of this.#stats) {
