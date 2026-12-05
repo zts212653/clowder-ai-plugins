@@ -61,10 +61,15 @@ across all four recovery owners. `view:"diagnostics"` reads registration attempt
 Keep the exact filters, view and limit when following `page.nextCursor` until null.
 For tracking with `catId` and optional `threadId`, `completeness:"authoritative_scope"`
 uses the ready ownership index for both native and arbitrary-ID imported records.
-Its pages bind one generation/relevant-write version. A final page with `complete:true`
-certifies all recorded routes in that scope, including an empty scope. Relevant
-changes between pages return `completeness:"restart_required",complete:false`;
+Its pages bind one generation/membership version (`consistency:"membership_fenced"`).
+A final page with `complete:true` certifies all recorded routes in that scope,
+including an empty scope. Insertions, deletions and route changes between pages
+return `completeness:"restart_required",complete:false`;
 discard that partial enumeration and restart without a cursor.
+Row values and repo/attention filters use the current content of each page; a
+same-route polling rewrite preserves the cursor. Membership changes anywhere in
+this shared index may require a restart. For a thread-specific question, start
+a fresh query with `threadId` to reduce the number of pages.
 
 `completeness:"scan_fallback"` is the existing bounded live scan when the Host
 capability/index is unavailable or inconsistent. An empty page with a cursor is
@@ -75,6 +80,8 @@ records without a usable original route. They cannot establish membership in a
 particular thread. Missing-user history is hidden as `hidden_unattributable`;
 no global orphan count is presented as a tenant count. Direct known-key reads keep
 their declared `page.lookup.coverage` and requested-key `page.unattributed` count.
+Historical diagnostics without a stored user remain hidden even when their
+registration key is known; an empty diagnostic result is not a history-wide absence proof.
 Notice histories are counted and large fields explicitly marked omitted. This is
 read-only; no observer is re-registered, resumed or paused. For a single subject's
 events/projection use the existing `github_inspect_subject` with its own pagination,

@@ -64,7 +64,7 @@ export type PluginStorageDuePage = { readonly status: 'not_ready' } | {
 };
 
 export interface PluginStorageHost {
-  /** Optional source-owned routes. A ready page is fenced to its generation and relevant-write version. */
+  /** Optional source-owned routes. Pages fence generation and membership; row values are current per page. */
   queryByLexPrefix?(input: PluginStorageLexInput): Promise<PluginStorageLexPage>;
   /** One resumable census page per call. Reads never build or repair this projection. */
   rebuildLexIndex?(input: PluginStorageLexBuildInput): Promise<PluginStorageLexBuildResult>;

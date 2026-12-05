@@ -12,6 +12,15 @@ import { migratedIssueKey } from './migrated-issue-record.js';
 import { SUBJECTS, JOURNAL_HEAD, eventKey } from './business/domains/community/journal-directory.js';
 import { diagnosticError, writeRegistrationDiagnostic } from './tracking-diagnostics.js';
 
+test('diagnostic truncation preserves paired Unicode characters at message and stack boundaries', async () => {
+  const result = await diagnosticError({ name: 'Error', message: 'm'.repeat(4095) + '🐾',
+    stack: 's'.repeat(8191) + '🐾' }, { get: async () => undefined });
+  assert.equal(result.message, 'm'.repeat(4095) + '[truncated]');
+  assert.equal(result.stack, 's'.repeat(8191) + '[truncated]');
+  const complete = await diagnosticError({ message: 'm'.repeat(4094) + '🐾' }, { get: async () => undefined });
+  assert.equal(complete.message, 'm'.repeat(4094) + '🐾');
+});
+
 const manifest = parse(await readFile(new URL('../plugin.yaml', import.meta.url), 'utf8'));
 const caller: PluginActionContext = { userId: 'owner', catId: 'cat-1', threadId: 'thread-1',
   invocationId: 'isolated-invocation', assertCurrent: async () => {} };

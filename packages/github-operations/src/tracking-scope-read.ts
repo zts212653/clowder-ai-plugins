@@ -36,7 +36,7 @@ export async function readTrackingScope(storage: PluginStorageHost, secrets: Fea
     await caller.assertCurrent();
     return { data: { ...empty(), page: { view: query.view, limit: query.limit, returned: 0, hasMore: false,
       nextCursor: null, remaining: null, stopReason: 'version_changed', complete: false, completeness: 'restart_required',
-      consistency: 'revision_fenced', scanCalls: 0, examined: 0, unattributed: 0, detail: 'bounded_status', maxResponseBytes: 65_536 } } };
+      consistency: 'membership_fenced', scanCalls: 0, examined: 0, unattributed: 0, detail: 'bounded_status', maxResponseBytes: 65_536 } } };
   };
   if (!storage.queryByLexPrefix) return position ? restart() : null;
   await caller.assertCurrent();
@@ -84,7 +84,7 @@ export async function readTrackingScope(storage: PluginStorageHost, secrets: Fea
   await caller.assertCurrent();
   return { data: { ...data, page: { view: query.view, limit: query.limit, returned,
     hasMore: nextCursor !== null, nextCursor, remaining: null, stopReason: byteBudget ? 'byte_budget' : nextCursor ? 'limit' : 'complete',
-    complete: nextCursor === null, completeness: 'authoritative_scope', consistency: 'revision_fenced', version: page.version,
+    complete: nextCursor === null, completeness: 'authoritative_scope', consistency: 'membership_fenced', version: page.version,
     scopeTotal: page.total, scanCalls: 0, examined, unattributed: unowned.total,
     unattributedOwnership: { sameTenantMissingRoute: unowned.total, missingUser: 'hidden_unattributable' },
     detail: 'bounded_status', maxResponseBytes: 65_536 } } };

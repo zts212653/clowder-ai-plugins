@@ -67,7 +67,9 @@ export async function diagnosticError(error: unknown, secrets: FeatureContext['s
       .replace(/((?:authorization|proxy-authorization|x-callback-token|x-clowder-plugin-action-token|cookie|set-cookie)["']?\s*[:=]\s*)[^\r\n]+/gi, '$1[redacted]')
       .replace(/((?:access_token|refresh_token|client_secret|password|GH_TOKEN|GITHUB_TOKEN|CAT_CAFE_CALLBACK_TOKEN|CLOWDER_PLUGIN_ACTION_TOKEN)["']?\s*[:=]\s*["']?)[^\s"'&,]+/gi, '$1[redacted]')
       .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi, '$1[redacted]@');
-    const size = Math.max(0, Math.min(limit, remaining));
+    let size = Math.max(0, Math.min(limit, remaining));
+    if (size > 0 && safe.charCodeAt(size - 1) >= 0xd800 && safe.charCodeAt(size - 1) <= 0xdbff
+      && safe.charCodeAt(size) >= 0xdc00 && safe.charCodeAt(size) <= 0xdfff) size--;
     remaining -= Math.min(size, safe.length);
     return safe.length > size ? safe.slice(0, size) + '[truncated]' : safe;
   };

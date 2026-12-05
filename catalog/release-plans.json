@@ -463,7 +463,7 @@
     {
       "pluginId": "official.github-operations",
       "version": "0.1.0-alpha.49",
-      "integrity": "sha512-fFnRvdd1vvEk278unoiDt9iB0BAPfjhVgr5KeWLgtl7qLwHSzabUrXvBF4pRxG+afM/7B3lMFkAuAHHGXD9/nA==",
+      "integrity": "sha512-pHGD1DmEH/LeRa1LmdhiaTiBRUe05x0bXNw7EaSB80mcbAshHe9jBpadWO23Gk75DZHCcFCinW64Ex0yWDBFUA==",
       "disposition": "defer",
       "owner": "mindfn",
       "reviewBy": "2026-12-12T08:00:00Z",

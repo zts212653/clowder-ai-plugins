@@ -2731,8 +2731,8 @@
             "packageName": "@clowder-ai/github-operations",
             "version": "0.1.0-alpha.49",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/github-operations/-/github-operations-0.1.0-alpha.49.tgz",
-            "integrity": "sha512-fFnRvdd1vvEk278unoiDt9iB0BAPfjhVgr5KeWLgtl7qLwHSzabUrXvBF4pRxG+afM/7B3lMFkAuAHHGXD9/nA==",
-            "shasum": "a852f75422dae3fc5bce2d245b219cacc21b2a08",
+            "integrity": "sha512-pHGD1DmEH/LeRa1LmdhiaTiBRUe05x0bXNw7EaSB80mcbAshHe9jBpadWO23Gk75DZHCcFCinW64Ex0yWDBFUA==",
+            "shasum": "828a30e1f8981fa5a8159700fc416d0ea1450abe",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/github-operations"
