@@ -4611,6 +4611,152 @@ pdl:
             space: settings
           essential: true
   nodes:
+    chat.rich/card.memory_group:
+      blocks:
+        - type: box
+          variant: card
+          blocks:
+            - type: text
+              text: "@title"
+            - type: box
+              when: "@group"
+              load: "@group.load"
+              error: t:memoryGroup.unreadable
+              retry:
+                act: memoryGroupRefresh
+                args:
+                  key: "@group.key"
+              blocks:
+                - type: list
+                  id: "@group.key"
+                  from: "@group.rows"
+                  row:
+                    layout: two
+                    key: "@key"
+                    title:
+                      - text: "@ynReceiptTitle"
+                        when: "@ynReceiptTitle"
+                      - text: "@title"
+                        when:
+                          - "!@ynReceiptTitle"
+                          - "@title"
+                      - text:
+                          of: "@target"
+                          map:
+                            matter: t:memoryGroup.matter
+                            person_revision: t:memoryGroup.person
+                            profile: t:memoryGroup.profile
+                            taste: t:memoryGroup.taste
+                            person: t:memoryGroup.person
+                            entity: t:memoryGroup.entity
+                            event_correction: t:memoryGroup.event
+                            _: "@target"
+                        when:
+                          - "!@ynReceiptTitle"
+                          - "!@title"
+                    sub:
+                      - text: "@ynReceiptSummary"
+                        when: "@ynReceiptTitle"
+                      - br: true
+                        when:
+                          - "@ynReceiptTitle"
+                          - "@ynReceiptSummary"
+                      - text: "@title"
+                        when: "@ynReceiptTitle"
+                        variant: meta
+                      - text:
+                          of: "@state"
+                          map:
+                            saved: t:memoryGroup.saved
+                            updated: t:memoryGroup.saved
+                            written: t:memoryGroup.saved
+                            applied: t:memoryGroup.saved
+                            deferred: t:memoryGroup.deferred
+                            joined: t:memoryGroup.joined
+                            deduped: t:memoryGroup.joined
+                            unavailable: t:memoryGroup.unavailable
+                            refused: t:memoryGroup.refused
+                            stale_ignored: t:memoryGroup.refused
+                            _: t:memoryGroup.completed
+                        when: "!@ynReceiptTitle"
+                      - text: "@error"
+                        when: "@error"
+                    acts:
+                      - label: t:common.open
+                        act: memoryGroupOpen
+                        args: "@open"
+                        when: "@canOpen"
+                      - label: t:memoryGroup.change
+                        act: memoryGroupChange
+                        args:
+                          key: "@groupKey"
+                          itemId: "@itemId"
+                          prompt: t:memoryGroup.changePrompt
+                          blocked: t:memoryGroup.changeBlocked
+                        when: "@canChange"
+                    expand:
+                      - type: notice
+                        tone: warn
+                        text: t:memoryGroup.unreadable
+                        when: "@unreadable"
+                      - type: text
+                        text: t:memoryGroup.forgotten
+                        when: "@redacted"
+                      - type: text
+                        text: t:memoryGroup.legacyReceipt
+                        variant: meta
+                        when: "@legacy"
+                      - type: text
+                        variant: meta
+                        when: "@write"
+                        parts:
+                          - text:
+                              of: "@write.op"
+                              map:
+                                create: t:memoryGroup.op.create
+                                append: t:memoryGroup.op.append
+                                edit: t:memoryGroup.op.edit
+                                correct: t:memoryGroup.op.correct
+                                retire_entry: t:memoryGroup.op.retire_entry
+                                retire: t:memoryGroup.op.retire
+                                forget: t:memoryGroup.op.forget
+                                _: "@write.op"
+                          - lit: " · "
+                          - text:
+                              t: memoryGroup.revision
+                              args:
+                                - "@write.revision"
+                          - lit: " · "
+                          - text:
+                              of: "@write.at"
+                              fmt: stamp
+                      - type: notice
+                        tone: warn
+                        text: t:memoryGroup.sourceChanged
+                        when: "@write.sourcesChanged"
+                      - type: component
+                        use: diff
+                        props: "@write.title"
+                        when: "@write.title"
+                      - type: component
+                        use: diff
+                        props: "@write.description"
+                        when: "@write.description"
+                      - type: markdown
+                        text: "@body"
+                        when: "@body"
+                      - type: list
+                        from: "@sources"
+                        row: matter.entry
+                        optional: true
+                      - type: text
+                        text: t:memoryGroup.noNew
+                        when: "@write.joined"
+                      - type: list
+                        from: "@write.previous"
+                        row: matter.entry
+                        label: t:memoryGroup.beforeCorrection
+                        optional: true
     chat.node/ynNotice:
       frame: msg
       card: true
