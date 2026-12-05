@@ -29,8 +29,10 @@ export interface Conversation {
   readonly needsYou: number;
   readonly unread: number;
   readonly lastHumanAt: number | null;
-  /** `lead` exactly when the conversation carries the home label (see home-label.ts), `plain` otherwise. */
+  /** `lead` exactly when the conversation carries the 「指挥」 label (see labels.ts), `plain` otherwise. */
   readonly presentation: Presentation;
+  /** Carries the 「首页」 label: pinned to home, it never folds. */
+  readonly homePinned: boolean;
 }
 
 export type ConversationSlot = { readonly kind: 'conversation' } & Conversation;
@@ -58,35 +60,63 @@ export interface WorkingItem {
   readonly startedAt: number;
 }
 
-export interface Choice {
+/** Why a star is on home, for small chips; the app skips kinds it does not know. */
+export type StarWhy =
+  | { readonly kind: 'visits'; readonly days14: number; readonly days60: number }
+  | { readonly kind: 'rhythm'; readonly everyDays: number; readonly due: boolean }
+  | { readonly kind: 'galaxy'; readonly activeKids14d: number }
+  | { readonly kind: 'waiting' }
+  | { readonly kind: 'pinned' };
+
+/** A conversation opened from a star: one of the sky's moons. */
+export interface StarKid {
   readonly id: string;
-  readonly label: string;
+  readonly title: string;
+  readonly lastActiveAt: number;
+  readonly running: boolean;
+  readonly waiting: boolean;
 }
 
-export interface NeedsYouItem {
+/** One of the host's ranked stars: the conversation plus where it stands on home. */
+export interface Star extends Conversation {
+  readonly name: string;
+  readonly rank: number;
+  /** Past the first HOME_ROWS and not `homePinned`. */
+  readonly folded: boolean;
+  readonly note: { readonly text: string; readonly asOf: number } | null;
+  readonly waiting: { readonly count: number; readonly oldestAt: number } | null;
+  readonly lastActiveAt: number;
+  readonly why: readonly StarWhy[];
+  readonly kids: readonly StarKid[];
+}
+
+/** An @-mention or approval waiting for the owner, in the host's order. */
+export interface WaitingItem {
   readonly id: string;
-  readonly kind: 'mention' | 'decision' | 'error';
+  readonly kind: 'mention' | 'approval';
   readonly conversationId: string;
-  readonly conversationTitle: string;
+  readonly conversationName: string;
   readonly cat: CatRef | null;
-  readonly summary: string;
+  readonly line: string;
+  readonly text: string;
   readonly messageId: string;
   readonly at: number;
-  readonly choices: readonly Choice[] | null;
 }
 
 export interface Home {
   readonly v: 1;
   readonly serverTime: number;
-  readonly needsYou: readonly NeedsYouItem[];
+  /** The host's ranking, best first. */
+  readonly stars: readonly Star[];
+  /** When the host computed the stars; null while the gateway has none. */
+  readonly starsAsOf: number | null;
+  readonly waiting: readonly WaitingItem[];
+  /** How many conversations the full list has (the host's count). */
+  readonly allCount: number;
+  /** The star the owner spoke in last; null when there is none. */
+  readonly composeTarget: { readonly conversationId: string; readonly label: string } | null;
   readonly talking: readonly TalkingSlot[];
   readonly working: readonly WorkingItem[];
-  /** The lead conversation the owner spoke in last; null when there is none. */
-  readonly composeTarget: { readonly conversationId: string; readonly label: string } | null;
-  /** Active lead conversations (owner spoke within 7 days, or something under it runs). */
-  readonly lines: readonly Conversation[];
-  /** The other lead conversations, same order. */
-  readonly olderLines: readonly Conversation[];
 }
 
 export type MessageAuthor =

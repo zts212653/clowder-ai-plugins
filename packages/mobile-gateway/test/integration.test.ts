@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,136 +6,11 @@ import test from 'node:test';
 import { createMobileGatewayPlugin } from '../src/index.ts';
 import { DeviceRegistry } from '../src/pairing/devices.ts';
 import { ensureCertificate } from '../src/tls/cert-store.ts';
-import { startFakeUpstream, type FakeState } from './fake-upstream.ts';
 import { assertSameShape, fixture, fixtureText, memoryStorage, parseSse, silentLog } from './helpers.ts';
 import { call, events, until } from './https-client.ts';
+import { boot, CHILD, HOME_OPTIONAL, LEARN, MAIN, MIN, msg, now, OLD_LEAD, OPTIONAL, PLAIN, QUIET, state, TEAM_A, TEAM_B } from './integration-world.ts';
 
 // Everything here is made up: the repository is public.
-const MIN = 60_000;
-const DAY = 24 * 60 * MIN;
-const now = Date.now();
-// Lead conversations carry the owner's 「首页」 label; their titles are only names.
-const HOME = 'lbl_demo_home';
-const WORK = 'lbl_demo_work';
-const MAIN = 'thread_demo_main'; // lead
-const LEARN = 'thread_demo_learning'; // lead, with another label too
-const OLD_LEAD = 'thread_demo_lead_old'; // lead, owner silent for weeks
-const CHILD = 'thread_demo_phone';
-const TEAM_A = 'thread_demo_team_a';
-const TEAM_B = 'thread_demo_team_b';
-const PLAIN = 'thread_demo_plain';
-const QUIET = 'thread_demo_quiet'; // nobody talks here: its room is joined only while a device has it open
-const OPTIONAL = new Set(['executionId', 'invocationId', 'model', 'tone', 'fields', 'links', 'actions', 'conversationId', 'messageId', 'groupId']);
-
-let seq = 0;
-function msg(threadId: string, kind: 'owner' | string, at: number, extra: Record<string, unknown> = {}) {
-  const id = `${String(at).padStart(16, '0')}-${String(++seq).padStart(6, '0')}-0000demo`;
-  return kind === 'owner'
-    ? { id, timestamp: at, content: `示例：主人第 ${seq} 句`, type: 'user', from: { kind: 'user', userId: 'default-user' }, catId: null, ...extra }
-    : { id, timestamp: at, content: `示例：猫第 ${seq} 句`, type: 'assistant', from: { kind: 'agent', catId: kind }, catId: kind, threadId, ...extra };
-}
-
-/** Made-up call arguments: they must never reach the phone. */
-const TOOL_ARGS = '{"command":"cat /demo/示例-参数不该到手机.txt"}';
-
-/** A finished reply whose host layout splits an earlier part from the final part (no-phase cat), with one Read call. */
-function layered(threadId: string, catId: string, at: number, earlier: string, final: string) {
-  const content = `${earlier}\n\n${final}`;
-  const turn = `inv_demo_${++seq}`;
-  const use = { id: 'tool_demo_use', executionRef: turn, type: 'tool_use', label: `${catId} → Read`, toolName: 'Read', detail: TOOL_ARGS, timestamp: at - 3000, toolUseId: 'call_demo' };
-  const result = { id: 'tool_demo_result', executionRef: turn, type: 'tool_result', label: `${catId} → Read`, detail: '示例：120 行', timestamp: at - 1000, toolUseId: 'call_demo', status: 'ok', endTimeMs: at - 1000 };
-  return msg(threadId, catId, at, {
-    content,
-    origin: 'stream',
-    toolEvents: [use, result],
-    lifecycle: { kind: 'response', status: 'completed', invocationId: turn },
-    extra: {
-      stream: { invocationId: `exec_${turn}`, turnInvocationId: turn },
-      outputLayout: {
-        v: 1,
-        status: 'available',
-        basis: 'successful_turn_last_tool',
-        owner: { threadId, catId, turnInvocationId: turn },
-        contentRevision: { length: content.length, sha256: createHash('sha256').update(content).digest('hex') },
-        runs: [
-          { id: 'early', channel: 'commentary', start: 0, end: earlier.length, gluePrefixLength: 0 },
-          { id: 'final', channel: 'final', start: earlier.length, end: content.length, gluePrefixLength: 2 },
-        ],
-        order: [
-          { kind: 'run', runId: 'early' },
-          { kind: 'tool', toolEventId: use.id, executionRef: turn },
-          { kind: 'tool', toolEventId: result.id, executionRef: turn },
-          { kind: 'run', runId: 'final' },
-        ],
-      },
-      rich: { v: 1, blocks: [{ v: 1, id: 'b1', kind: 'card', title: '示例进展', tone: 'info', bodyMarkdown: '- A 队在跑。', fields: [{ label: '现在', value: '18.8 ms' }], links: [{ label: 'A 队', threadId: TEAM_A }] }] },
-    },
-  });
-}
-
-function state(): FakeState {
-  return {
-    cats: [
-      { id: 'opus55', displayName: '示例布偶', nickname: '宪宪', variantLabel: 'Opus 5.5', avatar: '/avatars/opus.png' },
-      { id: 'gemini-neon', displayName: '示例暹罗', nickname: '奶盖', variantLabel: 'Gemini 4 Neon', avatar: '/avatars/none.png' },
-      { id: 'codex61-sol', displayName: '示例缅因', nickname: '小太阳', variantLabel: 'GPT-6.1 Sol', avatar: '/avatars/none.png' },
-    ],
-    labels: [
-      { id: HOME, name: '首页', color: '#E8A33D', sortOrder: 0, createdBy: 'default-user', createdAt: now - 90 * DAY },
-      { id: WORK, name: '示例：工作', color: '#3D7BE8', sortOrder: 1, createdBy: 'default-user', createdAt: now - 80 * DAY },
-    ],
-    threads: [
-      { id: MAIN, title: '「总」「指挥」家里的大事', pinned: false, lastActiveAt: now - MIN, createdAt: now - 100 * MIN, participants: ['opus55'], unreadCount: 0, labels: [HOME] },
-      { id: LEARN, title: '「学习」示例模型优化', pinned: true, lastActiveAt: now - 3 * MIN, createdAt: now - 200 * MIN, participants: ['gemini-neon'], labels: [WORK, HOME] },
-      { id: OLD_LEAD, title: '前端性能 整理思考 「指挥」', pinned: true, lastActiveAt: now - 30 * DAY, createdAt: now - 60 * DAY, participants: ['opus55'], labels: [HOME] },
-      { id: CHILD, title: '示例：手机 App 第一版', parentThreadId: MAIN, lastActiveAt: now - 2 * MIN, createdAt: now - 50 * MIN, participants: ['opus55'] },
-      { id: TEAM_A, title: '「攻坚」示例推理优化｜A 队', lastActiveAt: now - 4 * MIN, createdAt: now - 90 * MIN, participants: ['codex61-sol'] },
-      { id: TEAM_B, title: '「攻坚」示例推理优化｜B 队', lastActiveAt: now - 5 * MIN, createdAt: now - 80 * MIN, participants: ['codex61-sol'] },
-      { id: PLAIN, title: '「指挥」示例没有标签的线', lastActiveAt: now - 6 * MIN, createdAt: now - 70 * MIN, participants: ['opus55'], labels: [WORK] },
-      { id: QUIET, title: '示例：没人说话的线', lastActiveAt: now - 40 * DAY, createdAt: now - 50 * DAY, participants: ['opus55'] },
-      { id: 'thread_demo_system', title: 'system', lastActiveAt: now, systemKind: 'x' },
-    ],
-    messages: new Map<string, any[]>([
-      [MAIN, [msg(MAIN, 'owner', now - 10 * MIN), msg(MAIN, 'opus55', now - 9 * MIN), msg(MAIN, 'owner', now - 5 * MIN), layered(MAIN, 'opus55', now - 4 * MIN, '示例：我先去看一眼。', '示例：看完了，都接上了。')]],
-      [LEARN, [msg(LEARN, 'owner', now - 20 * MIN), msg(LEARN, 'gemini-neon', now - 19 * MIN)]],
-      [TEAM_A, [msg(TEAM_A, 'owner', now - 30 * MIN), msg(TEAM_A, 'codex61-sol', now - 29 * MIN)]],
-      [TEAM_B, [msg(TEAM_B, 'owner', now - 60 * MIN)]],
-      [PLAIN, [msg(PLAIN, 'owner', now - 7 * MIN)]],
-    ]),
-    executions: [
-      { executionId: 'exec_demo_child', turnInvocationId: 'inv_demo_child', threadId: CHILD, catId: 'opus55', startedAt: now - 3 * MIN, cancelability: { state: 'cancelable' } },
-    ],
-    groups: [{ id: 'demo_inference', name: '示例推理优化', threadIds: [TEAM_A, TEAM_B] }],
-    decisions: [
-      {
-        decisionRef: 'mention:demo',
-        kind: 'user_mention',
-        summary: '提到你',
-        userMention: { threadId: CHILD, threadTitle: '示例：手机 App 第一版', messageId: 'msg_demo_mention', catId: 'opus55', content: '示例：要不要先这样做？回一句「好」就行', timestamp: now - 2 * MIN },
-      },
-    ],
-    cancel: () => ({ status: 200, body: { ok: true, cancelled: true } }),
-  };
-}
-
-async function boot(fake: FakeState) {
-  const upstream = await startFakeUpstream(fake);
-  const dataPath = await mkdtemp(join(tmpdir(), 'mg-int-'));
-  const storage = memoryStorage();
-  const host = { dataPath, storage, config: { get: async () => undefined }, log: silentLog };
-  const definition = createMobileGatewayPlugin({ upstreamBase: upstream.url, webBase: upstream.url, bindHost: '127.0.0.1', listenPort: 0 }).create();
-  const settings = definition.settings(host);
-  const activation = await definition.start(host);
-  const rows = (await settings.actions['mobile.devices']!({})) as any;
-  const port = Number(/:(\d+)$|端口 (\d+)/.exec(rows.data.rows[0].detail)!.slice(1).find(Boolean));
-  const close = async () => {
-    await activation.stop();
-    await upstream.close();
-    await rm(dataPath, { recursive: true, force: true });
-  };
-  return { upstream, dataPath, storage, settings, port, rows, close };
-}
-
 const sample = (event: string) => parseSse(fixtureText('events.sse')).find((e) => e.event === event)!.data;
 
 test('gateway end to end against a fake Cat Café', async (t) => {
@@ -175,34 +49,52 @@ test('gateway end to end against a fake Cat Café', async (t) => {
     }
   });
 
-  await t.test('home lists the lead conversations (active and older) and keeps the corner list, in the fixture shape', async () => {
+  await t.test('home lists the host stars and waiting items and keeps the corner list, in the fixture shape', async () => {
     const res = await call(port, 'GET', '/v1/home', { key });
     assert.equal(res.status, 200);
     const home = res.body;
     const expected = fixture('home.json');
-    const strip = (h: any) => ({ ...h, talking: [], lines: [], olderLines: [] });
+    const strip = (h: any) => ({ ...h, talking: [], stars: [], waiting: [] });
     assertSameShape(strip(home), strip(expected), '$', OPTIONAL);
     const convSlot = expected.talking.find((s: any) => s.kind === 'conversation');
     const groupSlot = expected.talking.find((s: any) => s.kind === 'group');
     for (const slot of home.talking) assertSameShape(slot, slot.kind === 'group' ? groupSlot : convSlot, '$.talking', OPTIONAL);
-    for (const line of [...home.lines, ...home.olderLines]) assertSameShape(line, expected.lines[0], '$.lines', OPTIONAL);
-    assert.deepEqual(home.lines.map((c: any) => [c.id, c.presentation]), [[MAIN, 'lead'], [LEARN, 'lead']]);
-    assert.deepEqual(home.olderLines.map((c: any) => [c.id, c.presentation, c.pinned]), [[OLD_LEAD, 'lead', true]]);
-    assert.deepEqual(home.composeTarget, { conversationId: MAIN, label: '跟「总」说' });
-    const main = home.lines[0];
+    // Every why kind against the fixture's example of that kind; kids against the fixture's kid.
+    const whyByKind = new Map<string, any>(expected.stars.flatMap((s: any) => s.why).map((w: any) => [w.kind, w]));
+    const kid = expected.stars.flatMap((s: any) => s.kids)[0];
+    for (const star of home.stars) {
+      assertSameShape({ ...star, why: [], kids: [] }, { ...expected.stars[0], why: [], kids: [] }, '$.stars', HOME_OPTIONAL);
+      for (const w of star.why) assertSameShape(w, whyByKind.get(w.kind), `$.stars.why.${w.kind}`);
+      for (const k of star.kids) assertSameShape(k, kid, '$.stars.kids');
+    }
+    for (const w of home.waiting) assertSameShape(w, expected.waiting[0], '$.waiting', HOME_OPTIONAL);
+    assert.deepEqual(home.stars.map((c: any) => [c.id, c.name, c.presentation, c.homePinned, c.folded]), [
+      [MAIN, '家里的大事', 'lead', true, false],
+      [LEARN, '示例模型优化', 'lead', false, false],
+      [OLD_LEAD, '前端性能', 'lead', true, false], // past the first 12 but pinned
+      [QUIET, '没人说话的线', 'plain', false, true],
+    ]);
+    assert.deepEqual([home.starsAsOf, home.allCount], [now - MIN, 8]);
+    assert.deepEqual(home.composeTarget, { conversationId: MAIN, label: '跟「家里的大事」说' });
+    const main = home.stars[0];
     assert.deepEqual([main.cat.name, main.cat.model, main.cat.avatarUrl, main.running, main.status.kind], ['宪宪', 'Opus 5.5', '/v1/avatars/opus55', 1, 'replied']);
-    // The corner list is the quiet view as before, every conversation saying how it presents.
-    assert.deepEqual(home.talking.map((s: any) => [s.id, s.presentation ?? s.latest.presentation]), [
-      [MAIN, 'lead'],
-      [PLAIN, 'plain'],
-      [LEARN, 'lead'],
-      ['group:demo_inference', 'plain'],
-      [OLD_LEAD, 'lead'], // pinned, so it keeps a corner-list slot although the owner has been quiet there
+    assert.deepEqual(main.kids, [{ id: CHILD, title: '示例：手机 App 第一版', lastActiveAt: now - 2 * MIN, running: true, waiting: true }]);
+    // The corner list is the quiet view as before, every conversation saying how it presents and whether it is pinned.
+    assert.deepEqual(home.talking.map((s: any) => [s.id, s.presentation ?? s.latest.presentation, s.homePinned ?? s.latest.homePinned]), [
+      [MAIN, 'lead', true],
+      [PLAIN, 'plain', false],
+      [LEARN, 'lead', false],
+      ['group:demo_inference', 'plain', false],
+      [OLD_LEAD, 'lead', true], // pinned, so it keeps a corner-list slot although the owner has been quiet there
     ]);
     const group = home.talking[3];
     assert.deepEqual([group.name, group.conversationCount, group.latest.id, group.latest.cat.name], ['示例推理优化', 2, TEAM_A, '小太阳']);
     assert.deepEqual(home.working.map((w: any) => [w.id, w.parentId]), [[CHILD, MAIN]]);
-    assert.deepEqual([home.needsYou[0].kind, home.needsYou[0].conversationId, home.needsYou[0].choices], ['mention', CHILD, null]);
+    assert.deepEqual(home.waiting.map((w: any) => [w.id, w.kind, w.conversationId, w.conversationName, w.cat?.name]), [
+      ['wait_demo_child', 'mention', CHILD, '示例：手机 App 第一版', '宪宪'],
+      ['wait_demo_learn', 'approval', LEARN, '示例模型优化', '奶盖'],
+    ]);
+    assert.deepEqual([home.stars[1].needsYou, home.talking[2].needsYou], [1, 1]);
     assert.deepEqual(upstream.conciergeWrites, []);
   });
 
@@ -237,18 +129,20 @@ test('gateway end to end against a fake Cat Café', async (t) => {
     const all = await call(port, 'GET', '/v1/conversations?scope=all', { key });
     assert.deepEqual(all.body.conversations.map((c: any) => c.id), [MAIN, CHILD, LEARN, TEAM_A, TEAM_B, PLAIN, OLD_LEAD, QUIET]);
     assert.ok(all.body.conversations.every((c: any) => c.presentation === (c.id === MAIN || c.id === LEARN || c.id === OLD_LEAD ? 'lead' : 'plain')));
+    assert.deepEqual(all.body.conversations.filter((c: any) => c.homePinned).map((c: any) => c.id), [MAIN, OLD_LEAD]);
+    assert.equal(all.body.conversations.find((c: any) => c.id === CHILD).needsYou, 1);
     const missing = await call(port, 'GET', '/v1/conversations/thread_demo_missing', { key });
     assert.deepEqual([missing.status, missing.body.code], [404, 'conversation_not_found']);
   });
 
-  await t.test('live: lead conversations always get messages, others only when open; delta then the final message', async () => {
+  await t.test('live: home rows always get messages, others only when open; delta then the final message', async () => {
     await until(async () => (await upstream.roomSize(`thread:${LEARN}`)) > 0 && (await upstream.roomSize(`thread:${PLAIN}`)) > 0);
     const sse = events(port, key);
     await new Promise((r) => setTimeout(r, 50));
     // Nobody has PLAIN open: its new reply is not pushed as a message.
     upstream.state.messages.get(PLAIN)!.push(msg(PLAIN, 'opus55', Date.now(), { content: '示例：后台的回话' }));
     upstream.io.to(`thread:${PLAIN}`).emit('agent_message', { type: 'done', catId: 'opus55', threadId: PLAIN, isFinal: true });
-    // A lead conversation always is, even when nobody has it open.
+    // A home row (a star not folded) always is, even when nobody has it open.
     upstream.state.messages.get(LEARN)!.push(msg(LEARN, 'gemini-neon', Date.now(), { content: '示例：学习线的新消息', extra: { rich: { v: 1, blocks: [{ kind: 'checklist', title: '示例清单', items: [{ id: 'a', text: 'x' }] }] } } }));
     upstream.io.to(`thread:${LEARN}`).emit('agent_message', { type: 'done', catId: 'gemini-neon', threadId: LEARN, isFinal: true });
     const leadMessage = await sse.waitFor((e) => e.event === 'message' && e.data.conversationId === LEARN);
@@ -309,7 +203,7 @@ test('gateway end to end against a fake Cat Café', async (t) => {
     const history = await call(port, 'GET', `/v1/conversations/${TEAM_B}`, { key });
     assert.equal(history.body.messages.find((m: any) => m.id === first.body.messageId)?.clientId, lower);
     const home = await sse.waitFor((e) => e.event === 'home' && e.data.talking.some((s: any) => s.kind === 'group' && s.latest.id === TEAM_B));
-    assert.equal(home.data.composeTarget.conversationId, MAIN); // the home composer follows lead conversations only
+    assert.equal(home.data.composeTarget.conversationId, MAIN); // the home composer follows the host's stars only
     const conflict = await call(port, 'POST', `/v1/conversations/${MAIN}/messages`, { key, body: { clientId, text: 'x' } });
     assert.equal(conflict.status, 409);
     const invalid = await call(port, 'POST', `/v1/conversations/${MAIN}/messages`, { key, body: { clientId: 'not-a-uuid', text: 'x' } });
@@ -342,7 +236,7 @@ test('gateway end to end against a fake Cat Café', async (t) => {
     assert.equal(none.status, 404);
   });
 
-  await t.test('an API restart re-sessions, rejoins the lead rooms and tells phones to reset', async () => {
+  await t.test('an API restart re-sessions, rejoins the home-row rooms and tells phones to reset', async () => {
     const sse = events(port, key);
     await new Promise((r) => setTimeout(r, 50));
     upstream.restart();

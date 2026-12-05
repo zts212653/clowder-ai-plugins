@@ -1,0 +1,56 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { DeviceRecord } from '../pairing/devices.js';
+import { snoozeWaiting } from '../upstream/reads.js';
+import { HttpError, readJson, sendJson, str, upstreamFailure } from './io.js';
+import type { RouteServices } from './routes.js';
+
+/** Most waiting ids one Not now may carry (the merged card's "all of them"). */
+const SNOOZE_MAX_IDS = 50;
+const WAITING_ID_MAX_CHARS = 200;
+
+export interface HomeRouteGuards {
+  /** A request body is read after the key check: a revoke may have landed meanwhile. */
+  readonly requireNotRevoked: (device: DeviceRecord) => void;
+  readonly requireConversation: (id: string) => Promise<void>;
+}
+
+/** The routes that change what home shows: pinning a conversation, and Not now for waiting items. */
+export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
+  /** `PUT /v1/conversations/:id/home` `{"onHome": boolean}`: add or remove only the 「首页」 label. */
+  async function setHome(threadId: string, device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req);
+    if (typeof body.onHome !== 'boolean') throw new HttpError(400, 'bad_request', 'onHome must be true or false');
+    guards.requireNotRevoked(device);
+    await guards.requireConversation(threadId);
+    let found: boolean;
+    try {
+      found = await s.labels.setOnHome(threadId, body.onHome);
+    } catch (error) {
+      throw upstreamFailure(error);
+    }
+    if (!found) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
+    s.sync.changed(); // the pin shows (and unfolds) at once, from the live label
+    s.sync.homeData.soon(); // then the host ranks again
+    sendJson(res, 200, { conversationId: threadId, onHome: s.store.isOnHome(threadId) });
+  }
+
+  /** `POST /v1/waiting/snooze` `{"ids"}`: Not now for three days, kept by the host (the desktop hides them too). */
+  async function snooze(device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req);
+    const ids = Array.isArray(body.ids) ? body.ids.map((id) => str(id, WAITING_ID_MAX_CHARS)) : [];
+    if (!ids.length || ids.length > SNOOZE_MAX_IDS || ids.includes(null) || new Set(ids).size !== ids.length)
+      throw new HttpError(400, 'bad_request', `ids must be 1 to ${SNOOZE_MAX_IDS} different waiting ids`);
+    guards.requireNotRevoked(device);
+    const wanted = ids as string[];
+    let snoozedUntil: number;
+    try {
+      snoozedUntil = await snoozeWaiting(s.upstream, wanted, new URL(s.webBase).origin);
+    } catch (error) {
+      throw upstreamFailure(error, false);
+    }
+    s.sync.homeData.snoozed(wanted);
+    sendJson(res, 200, { snoozedUntil });
+  }
+
+  return { setHome, snooze };
+}

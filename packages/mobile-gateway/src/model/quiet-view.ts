@@ -1,6 +1,7 @@
 /**
- * The quiet view: which conversations and groups the phone home shows, in what order, and who
- * leads each one. This is the only place these rules live (protocol v1, "Home"). The rules are
+ * The quiet view: the corner list of the phone home (`talking` and `working`): which conversations
+ * and groups the owner is talking in, in what order, and who leads each one. This is the only place
+ * these rules live (protocol v1, "Home"; the home list itself is the host's stars). The rules are
  * expected to change after the owner tries the prototype, so this module is a pure function of
  * plain data with no transport, clock or I/O of its own.
  */
@@ -16,8 +17,6 @@ export const ACTIVITY_WINDOW_DAYS = 10;
 
 export interface QuietThread {
   readonly id: string;
-  /** Carries the home label: a lead conversation (decided once, by GatewayStore.isOnHome). */
-  readonly onHome: boolean;
   readonly parentId: string | null;
   readonly lastActiveAt: number;
   /** Ordered preference when message counts tie or are absent (preferred cats, then participants). */
@@ -87,23 +86,10 @@ export interface WorkingView {
   readonly startedAt: number;
 }
 
-export interface LineView {
-  readonly threadId: string;
-  readonly lastHumanAt: number | null;
-  readonly pinned: boolean;
-  readonly runningUnder: readonly string[];
-}
-
 export interface QuietView {
   /** Corner list: up to five slots the owner is talking in. */
   readonly talking: readonly SlotView[];
   readonly working: readonly WorkingView[];
-  /** Home: active lead conversations (owner spoke within RETIRE_AFTER_DAYS, or something under it runs). */
-  readonly lines: readonly LineView[];
-  /** Home, folded: every other lead conversation, same order. */
-  readonly olderLines: readonly LineView[];
-  /** The lead conversation the owner spoke in last; the home composer sends there. */
-  readonly composeTarget: string | null;
   /** Candidate slots that left the view because they went cold (for diagnostics and tests). */
   readonly retired: readonly string[];
 }
@@ -287,32 +273,7 @@ export function buildQuietView(input: QuietViewInput): QuietView {
   }
   working.sort((a, b) => b.startedAt - a.startedAt || a.threadId.localeCompare(b.threadId));
 
-  // Lead conversations: every one is on home; the active ones in `lines`, the rest folded.
-  const lines: LineView[] = [];
-  const olderLines: LineView[] = [];
-  for (const thread of input.threads) {
-    if (!thread.onHome) continue;
-    const line: LineView = {
-      threadId: thread.id,
-      lastHumanAt: activity(thread.id).lastAt,
-      pinned: input.pinned.has(thread.id),
-      runningUnder: runningUnder([thread.id], false),
-    };
-    (warm(line.lastHumanAt) || line.runningUnder.length > 0 ? lines : olderLines).push(line);
-  }
-  const lineOrder = (a: LineView, b: LineView) =>
-    newerFirst(a.lastHumanAt, b.lastHumanAt) ||
-    Number(b.pinned) - Number(a.pinned) ||
-    (index.byId.get(b.threadId)?.lastActiveAt ?? 0) - (index.byId.get(a.threadId)?.lastActiveAt ?? 0) ||
-    a.threadId.localeCompare(b.threadId);
-  lines.sort(lineOrder);
-  olderLines.sort(lineOrder);
-
-  // The newest owner message wins, so the first spoken-in line of either list is the target.
-  const spoken = [...lines, ...olderLines].filter((l) => l.lastHumanAt !== null).sort(lineOrder);
-  const composeTarget = spoken[0]?.threadId ?? null;
-
-  return { talking, working, lines, olderLines, composeTarget, retired };
+  return { talking, working, retired };
 }
 
 /** Number of running threads opened from `threadId` (threads, not cats). */

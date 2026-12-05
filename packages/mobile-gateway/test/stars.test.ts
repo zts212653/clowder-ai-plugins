@@ -1,0 +1,339 @@
+// Home reads the host's shared home data (protocol v1, "Home"; cat-cafe F124 data contract v1): the
+// ranked stars and what waits for the owner, passed through in the host's order with what the gateway
+// knows live, Not now forwarded to the host, and a host without the data never breaks home.
+// All data is made up: the repository is public.
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createMobileGatewayPlugin } from '../src/index.ts';
+import { DeviceRegistry } from '../src/pairing/devices.ts';
+import { HOST_SAMPLE, hostStar, SNOOZE_MS, startFakeUpstream, type FakeState } from './fake-upstream.ts';
+import { assertSameShape, fixture, memoryStorage } from './helpers.ts';
+import { call, events, until } from './https-client.ts';
+
+const MIN = 60_000;
+const now = Date.now();
+const HOME = 'lbl_demo_home';
+const MAIN = 'thread_demo_star_main'; // rank 1: the host names its lead cat and its owner time
+const LEARN = 'thread_demo_star_learn'; // rank 2: no name and no lead cat from the host yet
+const ROW12 = 'thread_demo_star_row12';
+const PIN13 = 'thread_demo_star_pin13'; // past the first 12 but pinned to home
+const FOLD14 = 'thread_demo_star_fold14';
+const KID = 'thread_demo_star_kid'; // opened from MAIN, running
+const OTHER = 'thread_demo_other'; // not a star, but a cat waits for the owner there
+const SYSTEM = 'thread_demo_system';
+
+let seq = 0;
+function msg(threadId: string, kind: 'owner' | string, at: number, extra: Record<string, unknown> = {}) {
+  const id = `${String(at).padStart(16, '0')}-${String(++seq).padStart(6, '0')}-0000demo`;
+  return kind === 'owner'
+    ? { id, timestamp: at, content: `示例：主人第 ${seq} 句`, type: 'user', from: { kind: 'user', userId: 'default-user' }, catId: null, ...extra }
+    : { id, timestamp: at, content: `示例：猫第 ${seq} 句`, type: 'assistant', from: { kind: 'agent', catId: kind }, catId: kind, threadId, ...extra };
+}
+
+const waitingItem = (id: string, kind: string, threadId: string, catId: string | null, at: number) => ({
+  id,
+  kind,
+  threadId,
+  messageId: `msg_${id}`,
+  catId,
+  line: `示例：${id} 第一行`,
+  text: `示例：${id} 第一行\n后面的话`,
+  at,
+});
+
+function constellation() {
+  return {
+    v: 1,
+    generatedAt: now - 30_000,
+    allCount: 36,
+    stars: [
+      hostStar(MAIN, 1, {
+        name: '家里的大事',
+        leadCatId: 'codex61-sol',
+        ownerLastAt: now - 30 * MIN,
+        lastActiveAt: now - 60 * MIN, // older than what the gateway saw itself
+        waiting: { count: 1, oldestAt: now - 20 * MIN },
+        why: [{ kind: 'visits', days14: 11, days60: 30 }, { kind: 'comet', tail: 3 }, { kind: 'waiting' }],
+        status: { text: '示例：三包都已开工', asOf: now - 40 * MIN, writtenAt: now - 39 * MIN },
+        kids: [
+          { threadId: KID, title: '示例：子线', lastActiveAt: now - 3 * MIN, running: false, waiting: false },
+          { threadId: 'thread_demo_kid_quiet', title: '', lastActiveAt: now - 9 * MIN, running: false, waiting: true },
+        ],
+      }),
+      hostStar(LEARN, 2, { name: '', ownerLastAt: now - 5 * MIN, lastActiveAt: now + 1000, why: [{ kind: 'rhythm', everyDays: 7, due: true }] }),
+      hostStar(SYSTEM, 3, { name: '系统', ownerLastAt: now }), // the gateway does not list it
+      hostStar('thread_demo_deleted', 4, { name: '删掉的', ownerLastAt: now }),
+      hostStar(ROW12, 12, { name: '第十二' }),
+      hostStar(PIN13, 13, { name: '第十三', why: [{ kind: 'pinned' }] }),
+      hostStar(FOLD14, 14, { name: '第十四' }),
+    ],
+    waiting: [
+      waitingItem('wait_demo_main', 'mention', MAIN, 'codex61-sol', now - 20 * MIN),
+      waitingItem('wait_demo_other', 'approval', OTHER, null, now - 15 * MIN),
+      waitingItem('wait_demo_gone', 'mention', 'thread_demo_unknown', 'opus55', now - 10 * MIN),
+      waitingItem('wait_demo_learn', 'mention', LEARN, 'opus55', now - 8 * MIN),
+    ],
+  };
+}
+
+function state(withData = true): FakeState {
+  const t = (id: string, title: string, extra: Record<string, unknown> = {}) => ({ id, title, lastActiveAt: now - 50 * MIN, participants: ['opus55'], ...extra });
+  return {
+    cats: [
+      { id: 'opus55', nickname: '宪宪', variantLabel: 'Opus 5.5' },
+      { id: 'gemini-neon', nickname: '奶盖', variantLabel: 'Gemini 4 Neon' },
+      { id: 'codex61-sol', nickname: '小太阳', variantLabel: 'GPT-6.1 Sol' },
+    ],
+    labels: [{ id: HOME, name: '首页', color: '#E8A33D', sortOrder: 0, createdBy: 'default-user', createdAt: now - 90 * 86_400_000 }],
+    threads: [
+      t(MAIN, '「总」示例：家里的大事', { lastActiveAt: now - 2 * MIN }),
+      t(LEARN, '示例：学习', { participants: ['gemini-neon'] }),
+      t(ROW12, '示例：第十二'),
+      t(PIN13, '示例：第十三', { labels: [HOME] }),
+      t(FOLD14, '示例：第十四'),
+      t(KID, '示例：子线', { parentThreadId: MAIN }),
+      t(OTHER, '示例：别的线'),
+      t(SYSTEM, 'system', { systemKind: 'x' }),
+    ],
+    messages: new Map<string, any[]>([
+      [MAIN, [msg(MAIN, 'owner', now - 4 * MIN), msg(MAIN, 'opus55', now - 3 * MIN)]],
+      [OTHER, [msg(OTHER, 'owner', now - 6 * MIN)]],
+    ]),
+    executions: [{ executionId: 'exec_demo_kid', turnInvocationId: 'inv_demo_kid', threadId: KID, catId: 'opus55', startedAt: now - MIN, cancelability: { state: 'cancelable' } }],
+    groups: [],
+    constellation: withData ? constellation() : null,
+    cancel: () => ({ status: 200, body: {} }),
+  };
+}
+
+async function boot(fake: FakeState) {
+  const upstream = await startFakeUpstream(fake);
+  const dataPath = await mkdtemp(join(tmpdir(), 'mg-stars-'));
+  const storage = memoryStorage();
+  const logs: Array<{ level: string; message: string }> = [];
+  const host = { dataPath, storage, config: { get: async () => undefined }, log: (level: string, message: string) => void logs.push({ level, message }) };
+  const definition = createMobileGatewayPlugin({ upstreamBase: upstream.url, webBase: upstream.url, bindHost: '127.0.0.1', listenPort: 0 }).create();
+  const settings = definition.settings(host);
+  const activation = await definition.start(host);
+  const rows = (await settings.actions['mobile.devices']!({})) as any;
+  const port = Number(/:(\d+)$|端口 (\d+)/.exec(rows.data.rows[0].detail)!.slice(1).find(Boolean));
+  const { code } = await new DeviceRegistry(storage).createPairCode();
+  const key = (await call(port, 'POST', '/v1/pair', { body: { code, deviceName: '示例 iPhone', platform: 'ios' } })).body.deviceKey as string;
+  assert.ok(key);
+  return {
+    upstream,
+    port,
+    key,
+    logs,
+    home: async () => (await call(port, 'GET', '/v1/home', { key })).body,
+    snooze: (body: unknown) => call(port, 'POST', '/v1/waiting/snooze', { key, body }),
+    /** Something waits for the owner now: the host announces it on the thread's room. */
+    mention: (threadId: string) => upstream.io.to(`thread:${threadId}`).emit('thread_message_appended', { threadId, mentionsUser: true }),
+    async close() {
+      await activation.stop();
+      await upstream.close();
+      await rm(dataPath, { recursive: true, force: true });
+    },
+  };
+}
+
+const byId = (list: any[], id: string) => list.find((c: any) => c.id === id);
+
+test('home passes the host stars and waiting items through, with what the gateway knows live', async (t) => {
+  const g = await boot(state());
+  t.after(g.close);
+
+  await t.test('stars: host order, unlisted threads skipped, the fold after 12 rows unless pinned, host fields mapped', async () => {
+    const home = await g.home();
+    assert.deepEqual(g.upstream.constellationReads[0], '?limit=24');
+    assert.deepEqual(home.stars.map((c: any) => [c.id, c.rank, c.name, c.folded, c.homePinned]), [
+      [MAIN, 1, '家里的大事', false, false],
+      [LEARN, 2, '示例：学习', false, false], // no name from the host yet: the title stands in
+      [ROW12, 12, '第十二', false, false],
+      [PIN13, 13, '第十三', false, true],
+      [FOLD14, 14, '第十四', true, false],
+    ]);
+    assert.deepEqual([home.starsAsOf, home.allCount], [now - 30_000, 36]);
+    const main = home.stars[0];
+    assert.equal(main.title, '「总」示例：家里的大事');
+    assert.deepEqual([main.cat.id, main.cat.name, main.lastHumanAt], ['codex61-sol', '小太阳', now - 30 * MIN]); // the host's lead cat and owner time
+    assert.deepEqual([main.note, main.waiting, main.needsYou, main.running], [{ text: '示例：三包都已开工', asOf: now - 40 * MIN }, { count: 1, oldestAt: now - 20 * MIN }, 1, 1]);
+    assert.equal(main.lastActiveAt, now - 2 * MIN); // the gateway's own view is newer than the host's
+    assert.deepEqual(main.why, [{ kind: 'visits', days14: 11, days60: 30 }, { kind: 'waiting' }]);
+    assert.deepEqual(main.kids, [
+      { id: KID, title: '示例：子线', lastActiveAt: now - 3 * MIN, running: true, waiting: false }, // running: the gateway sees its run
+      { id: 'thread_demo_kid_quiet', title: '未命名对话', lastActiveAt: now - 9 * MIN, running: false, waiting: true },
+    ]);
+    const learn = home.stars[1];
+    assert.deepEqual([learn.cat.id, learn.lastActiveAt, learn.needsYou, learn.waiting], ['gemini-neon', now + 1000, 1, null]); // no lead cat from the host: the gateway's
+    assert.deepEqual(home.composeTarget, { conversationId: LEARN, label: '跟「示例：学习」说' }); // the listed star the owner spoke in last
+  });
+
+  await t.test('waiting: host order, named like home names the conversation, counted on every conversation', async () => {
+    const home = await g.home();
+    assert.deepEqual(
+      home.waiting.map((w: any) => [w.id, w.kind, w.conversationId, w.conversationName, w.cat?.name ?? null, w.messageId]),
+      [
+        ['wait_demo_main', 'mention', MAIN, '家里的大事', '小太阳', 'msg_wait_demo_main'],
+        ['wait_demo_other', 'approval', OTHER, '示例：别的线', null, 'msg_wait_demo_other'],
+        ['wait_demo_gone', 'mention', 'thread_demo_unknown', '未命名对话', '宪宪', 'msg_wait_demo_gone'],
+        ['wait_demo_learn', 'mention', LEARN, '示例：学习', '宪宪', 'msg_wait_demo_learn'],
+      ],
+    );
+    assert.deepEqual([home.waiting[0].line, home.waiting[0].text, home.waiting[0].at], ['示例：wait_demo_main 第一行', '示例：wait_demo_main 第一行\n后面的话', now - 20 * MIN]);
+    assert.deepEqual(home.talking.map((s: any) => [s.id, s.needsYou]), [[MAIN, 1], [OTHER, 1]]);
+    const all = (await call(g.port, 'GET', '/v1/conversations?scope=all', { key: g.key })).body.conversations;
+    assert.deepEqual([byId(all, OTHER).needsYou, byId(all, ROW12).needsYou, byId(all, KID).needsYou], [1, 0, 0]);
+  });
+
+  await t.test('rooms: the home rows are watched and their final messages pushed; a folded star is not', async () => {
+    await until(async () => (await g.upstream.roomSize(`thread:${ROW12}`)) > 0 && (await g.upstream.roomSize(`thread:${PIN13}`)) > 0);
+    assert.equal(await g.upstream.roomSize(`thread:${FOLD14}`), 0);
+    const sse = events(g.port, g.key);
+    await new Promise((r) => setTimeout(r, 50));
+    g.upstream.state.messages.set(ROW12, [msg(ROW12, 'opus55', Date.now(), { content: '示例：第十二行的新回话' })]);
+    g.upstream.io.to(`thread:${ROW12}`).emit('agent_message', { type: 'done', catId: 'opus55', threadId: ROW12, isFinal: true });
+    const pushed = await sse.waitFor((e) => e.event === 'message' && e.data.conversationId === ROW12);
+    assert.equal(pushed.data.message.text, '示例：第十二行的新回话');
+    sse.close();
+  });
+
+  await t.test('an @-mention of the owner makes the gateway read the host again within about a second', async () => {
+    const reads = g.upstream.constellationReads.length;
+    g.upstream.state.constellation.waiting.push(waitingItem('wait_demo_new', 'mention', ROW12, 'opus55', Date.now()));
+    const sse = events(g.port, g.key);
+    await new Promise((r) => setTimeout(r, 50));
+    g.mention(ROW12);
+    await until(() => g.upstream.constellationReads.length > reads, 1500);
+    const shown = await sse.waitFor((e) => e.event === 'home' && e.data.waiting.some((w: any) => w.id === 'wait_demo_new'));
+    assert.equal(byId(shown.data.stars, ROW12).needsYou, 1);
+    sse.close();
+  });
+
+  await t.test('Not now: forwarded to the host, gone from home at once (before the host is read again), then read again', async () => {
+    const sse = events(g.port, g.key);
+    await new Promise((r) => setTimeout(r, 50));
+    g.upstream.state.constellationStatus = 500; // the re-read fails: only the gateway's own drop can hide them
+    const reads = g.upstream.constellationReads.length;
+    const res = await g.snooze({ ids: ['wait_demo_main', 'wait_demo_other'] });
+    const before = Math.max(0, ...sse.list().map((e) => Number(e.id)));
+    assert.equal(res.status, 200);
+    assert.ok(Math.abs(res.body.snoozedUntil - (Date.now() + SNOOZE_MS)) < 10_000);
+    // The host's local-write guard: owner session, CSRF, and the local Hub's (loopback) Origin.
+    const forwarded = g.upstream.snoozes.at(-1);
+    assert.deepEqual([forwarded.body, forwarded.status, forwarded.origin], [{ ids: ['wait_demo_main', 'wait_demo_other'] }, 200, new URL(g.upstream.url).origin]);
+    assert.ok(forwarded.csrf);
+    const home = await g.home();
+    assert.deepEqual(home.waiting.map((w: any) => w.id), ['wait_demo_gone', 'wait_demo_learn', 'wait_demo_new']);
+    assert.deepEqual([home.stars[0].needsYou, home.stars[0].waiting], [0, null]);
+    const next = await sse.waitFor((e) => e.event === 'home' && Number(e.id) > before);
+    assert.ok(!next.data.waiting.some((w: any) => w.id === 'wait_demo_main' || w.id === 'wait_demo_other'));
+    await until(() => g.upstream.constellationReads.length > reads);
+    assert.deepEqual((await g.home()).starsAsOf, now - 30_000); // the failed re-read kept the copy
+    delete g.upstream.state.constellationStatus;
+    sse.close();
+  });
+
+  await t.test('Not now: bad bodies are 400 and nothing is forwarded; host failures map to upstream_error', async () => {
+    const forwarded = g.upstream.snoozes.length;
+    const bad = [{}, { ids: [] }, { ids: 'wait_demo_learn' }, { ids: ['wait_demo_learn', 'wait_demo_learn'] }, { ids: [''] }, { ids: ['  '] }, { ids: [7] }, { ids: [null] }, { ids: ['x'.repeat(201)] }, { ids: Array.from({ length: 51 }, (_, i) => `wait_demo_${i}`) }];
+    for (const body of bad) {
+      const res = await g.snooze(body);
+      assert.deepEqual([res.status, res.body.code], [400, 'bad_request'], JSON.stringify(body).slice(0, 80));
+    }
+    assert.equal(g.upstream.snoozes.length, forwarded);
+    assert.equal((await g.snooze({ ids: Array.from({ length: 50 }, (_, i) => `wait_demo_${i}`) })).status, 200);
+    for (const status of [500, 404]) {
+      g.upstream.state.snoozeStatus = status;
+      const res = await g.snooze({ ids: ['wait_demo_learn'] });
+      assert.deepEqual([res.status, res.body.code], [502, 'upstream_error'], String(status));
+    }
+    delete g.upstream.state.snoozeStatus;
+    assert.ok((await g.home()).waiting.some((w: any) => w.id === 'wait_demo_learn')); // a refused Not now changes nothing
+    const anonymous = await call(g.port, 'POST', '/v1/waiting/snooze', { body: { ids: ['wait_demo_learn'] } });
+    assert.deepEqual([anonymous.status, anonymous.body.code], [401, 'device_unknown']);
+  });
+});
+
+const homeDataLines = (logs: Array<{ level: string; message: string }>) => logs.filter((l) => l.message.includes('home data'));
+
+test('a host without home data (404) leaves home empty but working, logs once per change, and the last good copy stays', async (t) => {
+  const g = await boot(state(false));
+  t.after(g.close);
+  const lines = () => homeDataLines(g.logs);
+  const home = await g.home();
+  assert.deepEqual([home.stars, home.starsAsOf, home.waiting, home.allCount, home.composeTarget], [[], null, [], 0, null]);
+  assert.deepEqual(home.talking.map((s: any) => [s.id, s.needsYou]), [[MAIN, 0], [OTHER, 0]]);
+  assert.equal(lines().length, 1);
+  assert.match(lines()[0]!.message, /404/);
+
+  await until(async () => (await g.upstream.roomSize(`thread:${MAIN}`)) > 0);
+  const readAgain = async () => {
+    const reads = g.upstream.constellationReads.length;
+    g.mention(MAIN);
+    await until(() => g.upstream.constellationReads.length > reads);
+    await new Promise((r) => setTimeout(r, 50));
+  };
+  await readAgain();
+  assert.equal(lines().length, 1); // still the same state: not logged again
+
+  g.upstream.state.constellation = constellation();
+  const sse = events(g.port, g.key);
+  await new Promise((r) => setTimeout(r, 50));
+  await readAgain();
+  const shown = await sse.waitFor((e) => e.event === 'home' && e.data.starsAsOf !== null);
+  assert.equal(shown.data.stars[0].id, MAIN);
+  sse.close();
+
+  assert.equal(lines().length, 2); // back
+  g.upstream.state.constellationStatus = 500;
+  await readAgain();
+  await readAgain();
+  assert.deepEqual(lines().slice(2).map((l) => l.level), ['warn']); // one more line for the new state, however often it fails
+  const kept = await g.home();
+  assert.deepEqual([kept.starsAsOf, kept.stars.length, kept.waiting.length], [now - 30_000, 5, 4]);
+});
+
+test('the host\'s 503 HOME_CONSTELLATION_NOT_READY leaves home in the not-ready state, quietly', async (t) => {
+  const fake = state();
+  fake.constellationStatus = 503; // the host has the route but its reader is not wired yet
+  const g = await boot(fake);
+  t.after(g.close);
+  const home = await g.home();
+  assert.deepEqual([home.stars, home.starsAsOf, home.waiting, home.allCount, home.composeTarget], [[], null, [], 0, null]);
+  assert.equal(home.talking.length, 2);
+  await until(async () => (await g.upstream.roomSize(`thread:${MAIN}`)) > 0);
+  const reads = g.upstream.constellationReads.length;
+  g.mention(MAIN);
+  await until(() => g.upstream.constellationReads.length > reads);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(homeDataLines(g.logs).map((l) => [l.level, /not ready/.test(l.message)]), [['info', true]]);
+  assert.equal((await g.home()).starsAsOf, null);
+});
+
+test('the host\'s own contract sample comes through whole, in the protocol shape', async (t) => {
+  const stars: any[] = HOST_SAMPLE.stars;
+  const threads = [
+    ...stars.map((s) => ({ id: s.threadId, title: `示例标题 ${s.rank}`, lastActiveAt: s.lastActiveAt, participants: ['opus55'], ...(s.pinned ? { labels: [HOME] } : {}) })),
+    ...stars.flatMap((s) => s.kids.map((k: any) => ({ id: k.threadId, title: k.title, parentThreadId: s.threadId, lastActiveAt: k.lastActiveAt, participants: ['opus55'] }))),
+  ];
+  const g = await boot({ ...state(), threads, messages: new Map(), executions: [], constellation: undefined });
+  t.after(g.close);
+  const home = await g.home();
+  assert.deepEqual(home.stars.map((c: any) => c.rank), stars.map((s) => s.rank));
+  assert.deepEqual(home.stars.map((c: any) => [c.id, c.name]), stars.map((s) => [s.threadId, s.name]));
+  assert.deepEqual(home.stars.filter((c: any) => c.folded).map((c: any) => c.id), ['fixture-thread-13']); // 14 is pinned
+  assert.deepEqual([home.starsAsOf, home.allCount], [HOST_SAMPLE.generatedAt, HOST_SAMPLE.allCount]);
+  assert.deepEqual(new Set(home.stars.flatMap((c: any) => c.why.map((w: any) => w.kind))), new Set(['visits', 'rhythm', 'galaxy', 'waiting', 'pinned']));
+  const pinned = home.stars.at(-1);
+  assert.deepEqual([pinned.homePinned, pinned.note, pinned.lastHumanAt, pinned.cat?.id], [true, null, null, 'opus55']); // no lead cat from the host: the gateway's
+  assert.deepEqual(home.waiting.map((w: any) => [w.kind, w.conversationName]), [['mention', '一起画张旅行地图'], ['approval', '厨房那盏小灯']]);
+  assert.deepEqual(home.composeTarget, { conversationId: 'fixture-thread-2', label: '跟「厨房那盏小灯」说' });
+  const expected = fixture('home.json');
+  const optional = new Set(['executionId', 'invocationId', 'model']);
+  for (const star of home.stars) assertSameShape({ ...star, why: [] }, { ...expected.stars[0], why: [] }, '$.stars', optional);
+  for (const w of home.waiting) assertSameShape(w, expected.waiting[0], '$.waiting', optional);
+});

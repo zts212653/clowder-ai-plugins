@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { MAX_BODY_BYTES } from '../constants.js';
+import { UpstreamError } from '../upstream/http.js';
 
 export class HttpError extends Error {
   constructor(
@@ -9,6 +10,23 @@ export class HttpError extends Error {
   ) {
     super(message);
   }
+}
+
+/** A non-blank string of at most `max` characters from a phone request body, else null. */
+export function str(value: unknown, max = 500): string | null {
+  return typeof value === 'string' && value.trim() && value.length <= max ? value : null;
+}
+
+/**
+ * What the phone hears when a call to Cat Café failed: an answer it gave is `upstream_error` (a 404 is
+ * `conversation_not_found` on routes about one conversation), no answer is `upstream_unavailable`.
+ */
+export function upstreamFailure(error: unknown, aboutConversation = true): HttpError {
+  if (error instanceof UpstreamError) {
+    if (error.status === 404 && aboutConversation) return new HttpError(404, 'conversation_not_found', 'No such conversation');
+    return new HttpError(502, 'upstream_error', `Cat Café answered ${error.status}`);
+  }
+  return new HttpError(503, 'upstream_unavailable', 'Cat Café is not reachable on this Mac right now');
 }
 
 export function sendJson(res: ServerResponse, status: number, body: unknown): void {

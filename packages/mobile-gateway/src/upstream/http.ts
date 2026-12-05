@@ -38,8 +38,9 @@ export interface UpstreamClientOptions {
 const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 
 /**
- * Loopback client for the local Cat Café API. It never sends forwarding headers or an Origin, so the
- * API treats it as the owner on this Mac (`/api/session` mints the owner session for direct loopback).
+ * Loopback client for the local Cat Café API. It never sends forwarding headers, and no Origin unless a
+ * call asks for one, so the API treats it as the owner on this Mac (`/api/session` mints the owner
+ * session for direct loopback).
  */
 export class UpstreamClient {
   readonly #base: URL;
@@ -127,11 +128,12 @@ export class UpstreamClient {
     return session;
   }
 
-  async #call(method: string, path: string, body: unknown, retry: boolean): Promise<{ status: number; body: unknown }> {
+  async #call(method: string, path: string, body: unknown, retry: boolean, extra: Record<string, string> = {}): Promise<{ status: number; body: unknown }> {
     const session = await this.session();
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body), 'utf8');
     const res = await this.raw(method, path, {
       headers: {
+        ...extra,
         cookie: session.cookie,
         // An explicit length: Node does not chunk a DELETE body, so without it the body never reaches the API.
         ...(payload ? { 'content-type': 'application/json', 'content-length': String(payload.length) } : {}),
@@ -141,7 +143,7 @@ export class UpstreamClient {
     });
     if (res.status === 401 && retry) {
       await this.session(true);
-      return this.#call(method, path, body, false);
+      return this.#call(method, path, body, false, extra);
     }
     const text = res.body.toString('utf8');
     let parsed: unknown = null;
@@ -153,9 +155,12 @@ export class UpstreamClient {
     return { status: res.status, body: parsed };
   }
 
-  /** JSON request; non-2xx becomes UpstreamError. One automatic re-session on 401. */
-  async json<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
-    const res = await this.#call(method, path, body, true);
+  /**
+   * JSON request; non-2xx becomes UpstreamError. One automatic re-session on 401. `headers` adds to
+   * the request (the session, CSRF and body headers always win).
+   */
+  async json<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
+    const res = await this.#call(method, path, body, true, headers);
     if (res.status < 200 || res.status >= 300) throw new UpstreamError(res.status, res.body, `${method} ${path.split('?')[0]} → ${res.status}`);
     return res.body as T;
   }

@@ -1,18 +1,29 @@
+import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Server as SocketServer } from 'socket.io';
 
 /**
  * A tiny stand-in for the Cat Café API (REST + socket.io) with the shapes the gateway reads at 04099914;
- * thread `bubbleCli`, message `toolEvents` and the composer draft as at 7b7d2eb5ce.
+ * thread `bubbleCli`, message `toolEvents` and the composer draft as at 7b7d2eb5ce; the home data as in
+ * the cat-cafe F124 data contract v1.
  */
 export interface FakeState {
   threads: any[];
   messages: Map<string, any[]>;
   executions: any[];
   groups: any[];
-  decisions: any[];
   cats: any[];
+  /**
+   * The body of `GET /api/home/constellation` (build stars with `hostStar`). Left out: the host's own
+   * contract sample (`HOST_SAMPLE`); null: 404, like a host older than the contract. Waiting items
+   * snoozed through the fake are left out, as the host does.
+   */
+  constellation?: any;
+  /** Answer `GET /api/home/constellation` with this status instead; 503 is the host's "reader not wired yet". */
+  constellationStatus?: number;
+  /** Answer `POST /api/home/waiting/snooze` with this status instead of 200. */
+  snoozeStatus?: number;
   /** The owner's thread labels `{id, name, color, sortOrder, createdBy, createdAt}`; threads carry `labels: string[]`. */
   labels?: any[];
   /** Owner composer drafts by thread: `{revision, text, contentBlocks?, replyTo?, updatedAt}` (a cleared one keeps its revision). */
@@ -40,10 +51,58 @@ export interface FakeUpstream {
   readonly messageReads: Array<{ threadId: string; limit: number; before: string | null }>;
   /** Every write to /api/concierge/* (the gateway must never create the concierge conversation). */
   readonly conciergeWrites: string[];
+  /** `GET /api/home/constellation` query strings, one per read. */
+  readonly constellationReads: string[];
+  /** `POST /api/home/waiting/snooze` requests `{body, csrf, origin, status}`. */
+  readonly snoozes: any[];
   /** Forget every session, like an API restart, and drop every socket. */
   restart(): void;
   roomSize(room: string): Promise<number>;
   close(): Promise<void>;
+}
+
+/**
+ * The host's synthetic contract sample (cat-cafe `packages/api/test/fixtures/f124-home-constellation-v1.json`,
+ * copied unchanged): 14 stars over threads `fixture-thread-1` … `-14`, every `why` kind, a pinned star
+ * with no status and no owner time, running moons, one mention and one approval.
+ */
+export const HOST_SAMPLE = JSON.parse(readFileSync(new URL('./f124-home-constellation-v1.json', import.meta.url), 'utf8'));
+
+/** As the host's local-write guard: a write must name a loopback `Origin`. */
+function loopbackOrigin(value: unknown): boolean {
+  try {
+    return typeof value === 'string' && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(value).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Three days, as the host snoozes. */
+export const SNOOZE_MS = 3 * 24 * 60 * 60_000;
+
+/**
+ * One host star (contract v1). `ownerLastAt` is the host's `lastLandyAt`; everything not given is a
+ * plain star nobody is waiting in.
+ */
+export function hostStar(threadId: string, rank: number, extra: Record<string, unknown> & { ownerLastAt?: number | null } = {}) {
+  const { ownerLastAt = null, ...rest } = extra;
+  return {
+    threadId,
+    rank,
+    score: 100 - rank,
+    name: `示例星 ${rank}`,
+    nameSource: 'status-cat',
+    leadCatId: null,
+    pinned: false,
+    lastLandyAt: ownerLastAt,
+    lastActiveAt: 1_795_000_000_000,
+    runningCount: 0,
+    waiting: null,
+    why: [],
+    status: null,
+    kids: [],
+    ...rest,
+  };
 }
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
@@ -58,6 +117,10 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const draftWrites: any[] = [];
   const messageReads: Array<{ threadId: string; limit: number; before: string | null }> = [];
   const conciergeWrites: string[] = [];
+  const constellationReads: string[] = [];
+  const snoozes: any[] = [];
+  const snoozed = new Set<string>();
+  if (state.constellation === undefined) state.constellation = structuredClone(HOST_SAMPLE);
   const labels = () => (state.labels ??= []);
   const drafts = () => (state.drafts ??= new Map());
   // As the host: the store keeps companion metadata out of the HTTP shape; the owner sees the rest.
@@ -173,7 +236,24 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     }
     if (path === '/api/executions/active') return json(res, 200, { scope: 'all', executions: state.executions, waits: [] });
     if (path === '/api/config/thread-attention') return json(res, 200, { groups: state.groups, aliases: {}, open: {} });
-    if (path === '/api/concierge/work/decisions') return json(res, 200, { version: 1, status: 'available', items: state.decisions, page: { offset: 0, limit: 20, hasMore: false } });
+    if (req.method === 'GET' && path === '/api/home/constellation') {
+      constellationReads.push(url.search);
+      const status = state.constellationStatus;
+      if (status) return json(res, status, { error: status === 503 ? 'HOME_CONSTELLATION_NOT_READY' : 'unavailable' });
+      const body = state.constellation;
+      if (body === null) return json(res, 404, { error: 'not found' });
+      return json(res, 200, Array.isArray(body?.waiting) ? { ...body, waiting: body.waiting.filter((w: any) => !snoozed.has(w?.id)) } : body);
+    }
+    if (req.method === 'POST' && path === '/api/home/waiting/snooze') {
+      const body = await read(req);
+      const origin = req.headers.origin;
+      const status = !loopbackOrigin(origin) ? 403 : (state.snoozeStatus ?? 200);
+      snoozes.push({ body, csrf: req.headers['x-csrf-token'], origin, status });
+      if (status === 403) return json(res, 403, { error: 'Plugin write endpoint requires direct localhost Hub access' });
+      if (status !== 200) return json(res, status, { error: 'unavailable' });
+      for (const id of body.ids ?? []) snoozed.add(id);
+      return json(res, 200, { snoozedUntil: Date.now() + SNOOZE_MS });
+    }
     if (req.method === 'GET' && path === '/api/messages') {
       const threadId = url.searchParams.get('threadId') ?? 'default';
       const limit = Number(url.searchParams.get('limit') ?? 50);
@@ -242,6 +322,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     draftWrites,
     messageReads,
     conciergeWrites,
+    constellationReads,
+    snoozes,
     restart() {
       generation++;
       valid.clear();
