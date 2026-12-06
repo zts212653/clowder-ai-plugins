@@ -31,8 +31,9 @@ does not re-sort or re-filter.
 - An item left waiting for seven days wakes no cat; the host moves it to `stale`, and the card
   ends with one row, 「N 件放了一周以上 ›」, that opens the list of them. Each can be dismissed
   (「不处理」, with a reason or without; the host closes it like the inbox's ignore and wakes no
-  cat) or asked about (「问问」: its conversation opens with the cat's words quoted in the
-  composer and saved as the host draft; the cat wakes only when the owner sends). 「全部不处理」
+  cat) or asked about (「问问」: its conversation opens with the cat's handle on the composer's first
+  line and an excerpt of its words quoted under it, saved as the host draft; the cat wakes only when
+  the owner sends). 「全部不处理」
   dismisses the whole list.
 - Long-pressing a row peeks: the cat's @-mention in its own words when it is waiting for him,
   else the status line. Swipe left = Not now, right or tap = open.
@@ -247,8 +248,12 @@ The code expires after 5 minutes and works once.
   (the host is older than this or did not answer): the app says so instead of showing an empty home.
 - `waiting`: the merged waiting card and the peek cards, in the host's order:
   `{"id", "kind": "mention" | "approval", "conversationId", "conversationName", "cat", "line", "text", "messageId", "at"}`.
-  `line` is the first line under the @ (at most 40 characters; an approval's title), `text` the
-  message after the @ (at most 600 characters) for the peek card. `conversationName` is the star's
+  `line` is the first line under the @ (at most 40 characters, plain text; an approval's title), `text`
+  the message after the @ for the peek card, cut by the host at 600 Unicode code points without a mark
+  (so a `text` of 600 code points may have been cut). `cat.handle` is the @ that reaches that cat on the
+  host right now: its own mention when no other cat shares it, else `@<cat id>` when that is free; `null`
+  when the cat cannot be reached (not on the host's roster, or marked unavailable). The gateway
+  computes it from `GET /api/cats` with the host's own rule. `conversationName` is the star's
   `name` when the conversation is a star, else its title. Not now: `POST /v1/waiting/snooze`.
 - `stale`: the items left waiting for seven days or more, in the host's order (oldest first), each
   shaped like a `waiting` item plus `"staleSince"` (when it reached seven days). `waiting` holds only

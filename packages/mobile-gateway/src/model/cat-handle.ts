@@ -33,7 +33,8 @@ export function catHandle(catId: string, cats: Iterable<HandleCat>): string | nu
   }
   for (const pattern of cat.mentionPatterns ?? []) {
     const handle = pattern.toLowerCase();
-    if (owners.get(handle)?.size === 1) return handle;
+    // The host matches handles where an @ stands; one written without it is never read as a route.
+    if (handle.startsWith('@') && owners.get(handle)?.size === 1) return handle;
   }
   const fallback = `@${catId.toLowerCase()}`;
   if (fallback === '@__none__' || RESERVED.test(fallback) || owners.has(fallback)) return null;

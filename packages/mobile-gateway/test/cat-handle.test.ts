@@ -41,3 +41,9 @@ test('a cat the host does not have, or marks unavailable, cannot be reached', ()
   assert.equal(catHandle('resting', cats), null);
   assert.equal(catHandle('opus55', [{ id: 'opus55', mentionPatterns: ['@示例宪宪'], available: true }]), '@示例宪宪');
 });
+
+test('a pattern written without @ is never a handle: the host only reads one where an @ stands', () => {
+  const plain = [{ id: 'cat-a', mentionPatterns: ['示例无符号', '@示例有符号'] }];
+  assert.equal(catHandle('cat-a', plain), '@示例有符号');
+  assert.equal(catHandle('cat-a', [{ id: 'cat-a', mentionPatterns: ['示例无符号'] }]), '@cat-a');
+});

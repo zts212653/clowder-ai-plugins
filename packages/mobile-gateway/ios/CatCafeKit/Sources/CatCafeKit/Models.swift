@@ -21,12 +21,16 @@ public struct CatRef: Codable, Hashable, Sendable {
     public var name: String
     public var model: String?
     public var avatarUrl: String?
+    /// On waiting and stale items: the @ that reaches this cat on the host now; nil when it cannot be
+    /// reached (or the gateway does not say).
+    public var handle: String?
 
-    public init(id: String, name: String, model: String? = nil, avatarUrl: String? = nil) {
+    public init(id: String, name: String, model: String? = nil, avatarUrl: String? = nil, handle: String? = nil) {
         self.id = id
         self.name = name
         self.model = model
         self.avatarUrl = avatarUrl
+        self.handle = handle
     }
 
     /// "宪宪 · Opus 5.5", or just the name when the model is unknown.
@@ -349,18 +353,19 @@ public struct WaitingItem: Codable, Hashable, Sendable, Identifiable {
 }
 
 extension WaitingItem {
-    /// What 「问问」 writes into the composer: an excerpt of the cat's words as a Markdown quote, then an
-    /// empty line and the cat's handle, after which the owner writes his question.
-    /// - The excerpt is at most three lines and `quoteLimit` characters and ends in "…" when anything was
-    ///   cut. It says which request he answers; the cat has its own words in full in the conversation
-    ///   (and the host's `text` is itself cut at 600 characters, always past this limit).
-    /// - The handle is `@<cat id>`, which the host always routes to that cat; written as plain text, so
-    ///   the owner can change it. An @ in the quoted words is made inert (＠) so the reply wakes no one else.
+    /// What 「问问」 writes into the composer: the cat's handle alone on the first line, then an excerpt of
+    /// its words as a Markdown quote and an empty line, after which the owner writes his question.
+    /// - The handle comes first so nothing before it can hide it from the host's routing (the host skips
+    ///   an @ inside quotes, quote lines and code, all of which open after it). It is plain text the
+    ///   owner can change. Without a handle (the cat cannot be reached) there is no first line.
+    /// - The excerpt keeps the cat's words exactly, at most three lines and `quoteLimit` characters, and
+    ///   ends in "…" when anything was cut, by the phone or by the host (which cuts `text` at
+    ///   `hostTextLimit` code points without a mark). An @ in a quote line routes nowhere on the host.
     public var replyDraft: String {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let source = (words.isEmpty ? line : words).replacingOccurrences(of: "@", with: "＠")
+        let source = words.isEmpty ? line : words
         let lines = source.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        var cut = lines.count > 3
+        var cut = lines.count > 3 || text.unicodeScalars.count >= Self.hostTextLimit
         var budget = Self.quoteLimit
         var kept: [String] = []
         for line in lines.prefix(3) {
@@ -376,11 +381,14 @@ extension WaitingItem {
         if cut, let last = kept.popLast() { kept.append(last + "…") }
         let who = cat.map { "\($0.name)：" } ?? ""
         let quote = kept.enumerated().map { "> " + ($0.offset == 0 ? who : "") + $0.element }.joined(separator: "\n")
-        return quote + "\n\n" + (cat.map { "@\($0.id) " } ?? "")
+        let address = cat?.handle.map { $0 + "\n" } ?? ""
+        return address + quote + "\n\n"
     }
 
     /// The most characters of the cat's words 「问问」 quotes.
     public static let quoteLimit = 200
+    /// The host cuts `text` at this many Unicode code points, without a mark.
+    public static let hostTextLimit = 600
 }
 
 public struct WorkingItem: Codable, Hashable, Sendable, Identifiable {

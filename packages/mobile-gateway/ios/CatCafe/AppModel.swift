@@ -289,9 +289,13 @@ final class AppModel {
 
     /// 问问: opens the item's conversation at the cat's message with its words quoted in the
     /// composer (and the host draft). Nothing is sent: the cat wakes when the owner sends.
+    /// When the cat that asked cannot be reached, the draft has no handle and the owner is told where it goes.
     func ask(about item: WaitingItem) {
         open(conversationId: item.conversationId, title: item.conversationName, focusMessageId: item.messageId)
         store(for: item.conversationId).quote(item)
+        if item.cat?.handle == nil {
+            toast = String(localized: "叫不到发起的猫了：发出去会交给这条线平常回话的猫")
+        }
     }
 
     /// Ids per Not now or 不处理 request: the host's per-call limit (protocol v1).

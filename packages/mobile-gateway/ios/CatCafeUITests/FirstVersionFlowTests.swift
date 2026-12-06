@@ -598,9 +598,9 @@ final class FirstVersionFlowTests: XCTestCase {
         shot("32g-older-run-answers-late")
 
         // 32h. Items left a week or more: the card's last row opens their list. 「问问」 opens the
-        // conversation with the cat's words quoted in the composer, then that cat's handle (so the
-        // reply goes to it), saved as the host draft; nothing is sent, so the cat wakes only when
-        // the owner sends.
+        // conversation with that cat's handle on the composer's first line (so the reply goes to it)
+        // and its words quoted under it, saved as the host draft; nothing is sent, so the cat wakes
+        // only when the owner sends.
         mock.call("POST", "dev/reset-home")
         let staleRow = app.buttons["staleRow"]
         must(staleRow, 10)
@@ -612,13 +612,13 @@ final class FirstVersionFlowTests: XCTestCase {
         app.buttons["staleAsk-wait_demo_stale_music"].tap()
         let askField = element("composerField")
         must(askField, 10)
-        let quoted = NSPredicate(format: "value BEGINSWITH %@ AND value CONTAINS %@", "> 奶盖：第二版配乐", "\n\n@gemini-neon")
+        let quoted = NSPredicate(format: "value BEGINSWITH %@", "@gemini-neon\n> 奶盖：第二版配乐")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: quoted, evaluatedWith: askField)], timeout: 5), .completed,
-                       "the cat's words quoted in the composer, then its handle")
+                       "the cat's handle on the first line, its words quoted under it")
         sleep(2) // the draft is saved after a pause
         let sinceAsk = mock.requests(since: seqBeforeAsk)
         XCTAssertTrue(sinceAsk.contains { $0.method == "PUT" && $0.path.hasSuffix("/draft")
-            && (($0.body?["text"] as? String)?.hasPrefix("> 奶盖：第二版配乐") ?? false) }, "saved as the host draft")
+            && (($0.body?["text"] as? String)?.hasPrefix("@gemini-neon\n> 奶盖：第二版配乐") ?? false) }, "saved as the host draft")
         XCTAssertFalse(sinceAsk.contains { $0.method == "POST" && $0.path.hasSuffix("/messages") }, "nothing sent")
         shot("32h-ask-quoted")
         back()

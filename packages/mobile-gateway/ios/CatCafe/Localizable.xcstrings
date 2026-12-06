@@ -359,6 +359,16 @@
         }
       }
     },
+    "叫不到发起的猫了：发出去会交给这条线平常回话的猫": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The cat that asked can't be reached now: this goes to whoever usually answers in this conversation"
+          }
+        }
+      }
+    },
     "固定到首页": {
       "localizations": {
         "en": {
