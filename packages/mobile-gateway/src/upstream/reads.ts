@@ -72,6 +72,31 @@ export async function dismissStale(upstream: UpstreamClient, ids: readonly strin
   return Array.isArray(dismissed) && dismissed.every((id) => typeof id === 'string') ? dismissed : null;
 }
 
+/** The host's routing preview for a thread (cat-cafe `POST /api/routing/preview`), the fields the gateway reads. */
+export interface RoutingPreview {
+  readonly targetCats: readonly string[];
+  readonly reason: { readonly kind: string; readonly baseKind?: string };
+  readonly unavailableTargets: readonly string[];
+  readonly requiresConfirmation: boolean;
+}
+
+const isIdList = (v: unknown): v is string[] => Array.isArray(v) && v.every((id) => typeof id === 'string' && id.length > 0);
+
+/** Whom the host would send this text to in this thread now (read-only, the desktop composer's own preview). */
+export async function previewRouting(upstream: UpstreamClient, threadId: string, content: string): Promise<RoutingPreview> {
+  const res = await upstream.json<Record<string, unknown> | null>('POST', '/api/routing/preview', { scope: 'thread', threadId, content });
+  const reason = res?.reason as { kind?: unknown; baseKind?: unknown } | undefined;
+  const unavailable = res?.unavailableTargets ?? [];
+  if (!isIdList(res?.targetCats) || typeof reason?.kind !== 'string' || !isIdList(unavailable))
+    throw new UpstreamError(502, res, 'Cat Café answered a routing preview of an unknown shape');
+  return {
+    targetCats: res.targetCats,
+    reason: { kind: reason.kind, ...(typeof reason.baseKind === 'string' ? { baseKind: reason.baseKind } : {}) },
+    unavailableTargets: unavailable,
+    requiresConfirmation: res.requiresConfirmation === true,
+  };
+}
+
 export async function snoozeWaiting(upstream: UpstreamClient, ids: readonly string[], hubOrigin: string): Promise<number> {
   const res = await upstream.json<{ snoozedUntil?: unknown } | null>('POST', '/api/home/waiting/snooze', { ids }, { origin: hubOrigin });
   const until = res?.snoozedUntil;

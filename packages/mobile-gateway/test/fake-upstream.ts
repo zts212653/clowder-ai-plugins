@@ -40,7 +40,9 @@ export interface FakeState {
   threadReadStatus?: (threadId: string) => number | undefined;
   /** Avatar images served by the web as `image/png`, by path (`/avatars/opus.png` is always a tiny PNG). */
   avatars?: Map<string, Buffer>;
-  /** Refuse a `POST /api/messages` as the host would (for example a confirmed target it cannot route to). */
+  /** Answer `POST /api/routing/preview` (cat-cafe routes/routing-preview.ts); default: no targets, `default_cat`. */
+  routingPreview?: (body: any) => { status: number; body: unknown };
+  /** Refuse a `POST /api/messages` as the host would (for example an @-ed cat it cannot route to). */
   refuseSend?: (body: any) => { status: number; body: unknown } | undefined;
   /** Answer `POST /api/home/stale/dismiss` with this status instead of 200. */
   dismissStatus?: number;
@@ -89,6 +91,8 @@ export interface FakeUpstream {
   readonly snoozes: any[];
   /** `POST /api/home/stale/dismiss` requests `{body, csrf, origin, status}`. */
   readonly dismissals: any[];
+  /** `POST /api/routing/preview` bodies. */
+  readonly previews: any[];
   /** Forget every session, like an API restart, and drop every socket. */
   restart(): void;
   roomSize(room: string): Promise<number>;
@@ -195,6 +199,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const snoozes: any[] = [];
   const snoozed = new Set<string>();
   const dismissals: any[] = [];
+  const previews: any[] = [];
   const dismissed = new Set<string>();
   if (state.constellation === undefined) state.constellation = structuredClone(HOST_SAMPLE);
   const labels = () => (state.labels ??= []);
@@ -353,6 +358,12 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       for (const id of body.ids ?? []) snoozed.add(id);
       return json(res, 200, { snoozedUntil: Date.now() + SNOOZE_MS });
     }
+    if (req.method === 'POST' && path === '/api/routing/preview') {
+      const body = await read(req);
+      previews.push(body);
+      const answer = state.routingPreview?.(body) ?? { status: 200, body: { targetCats: [], reason: { kind: 'default_cat' } } };
+      return json(res, answer.status, answer.body);
+    }
     if (req.method === 'POST' && path === '/api/home/stale/dismiss') {
       // As the host's next home PR describes it: owner session, CSRF and a local Origin; closes the items, wakes no cat.
       const body = await read(req);
@@ -443,6 +454,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     constellationReads,
     snoozes,
     dismissals,
+    previews,
     restart() {
       generation++;
       valid.clear();

@@ -20,6 +20,7 @@ import { findMessage, readMessages, type MessagePage } from '../upstream/reads.j
 import { readThreadInto, takeThreadAnswer } from '../state/thread-reads.js';
 import { createAvatarRoute, type AvatarResizer } from './avatars.js';
 import { createHomeRoutes } from './home-routes.js';
+import { createRoutingPreviewRoute } from './routing-preview.js';
 import { bearer, HttpError, readJson, sendError, sendJson, str, upstreamFailure } from './io.js';
 
 export interface RouteServices {
@@ -44,20 +45,9 @@ const SENT_MEMORY = 2000;
 const READY_WAIT_MS = 15_000;
 /** The host's limit for a draft's text. */
 const DRAFT_MAX_CHARS = 100_000;
-/** `to` on a send: at most this many cats, each id at most this long. */
-const SEND_TO_MAX = 10;
-const CAT_ID_MAX_CHARS = 200;
-/** The host's answers when it cannot route to a cat the send names (in `to`, or by an @ in the text). */
+/** The host's answers when it cannot route to a cat the text @-s (the text alone decides whom a send goes to). */
 const TARGET_REFUSALS = new Set(['INVALID_EXPLICIT_TARGETS', 'ROUTING_TARGET_UNAVAILABLE', 'ROUTING_CONFIRMATION_REQUIRED']);
 
-/** Optional `to` of a send: 1 to SEND_TO_MAX different cat ids; anything else is a 400. Null when absent. */
-function sendTargets(value: unknown): string[] | null {
-  if (value === undefined) return null;
-  const ids = Array.isArray(value) ? value.map((id) => str(id, CAT_ID_MAX_CHARS)) : [];
-  if (!ids.length || ids.length > SEND_TO_MAX || ids.includes(null) || new Set(ids).size !== ids.length)
-    throw new HttpError(400, 'bad_request', `to must be 1 to ${SEND_TO_MAX} different cat ids`);
-  return ids as string[];
-}
 
 const isRevision = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
@@ -154,7 +144,6 @@ export function createRoutes(s: RouteServices) {
     const rawClientId = str(body.clientId, 64);
     const text = typeof body.text === 'string' ? body.text : '';
     const draftRevision = body.draftRevision ?? null;
-    const to = sendTargets(body.to);
     if (!rawClientId || !UUID.test(rawClientId)) throw new HttpError(400, 'bad_request', 'clientId must be a UUID');
     if (!text.trim()) throw new HttpError(400, 'bad_request', 'text is empty');
     if (draftRevision !== null && !isRevision(draftRevision)) throw new HttpError(400, 'bad_request', 'draftRevision must be a non-negative integer');
@@ -169,8 +158,8 @@ export function createRoutes(s: RouteServices) {
       const result = (async () => {
         let response: { status: number; body: unknown };
         try {
-          // `to` names the cats outright: the host delivers to exactly them and reads no @ in the text for routing.
-          response = await s.upstream.send('POST', '/api/messages', { content: text, threadId, idempotencyKey: clientId, ...(to ? { confirmedTargetCats: to } : {}) });
+          // Only the text: the host reads its @s (or the conversation's own rule) to decide whom it goes to.
+          response = await s.upstream.send('POST', '/api/messages', { content: text, threadId, idempotencyKey: clientId });
         } catch (error) {
           throw upstreamFailure(error);
         }
@@ -332,6 +321,7 @@ export function createRoutes(s: RouteServices) {
 
   const avatar = createAvatarRoute(s);
   const home = createHomeRoutes(s, { requireNotRevoked, requireConversation });
+  const routingPreview = createRoutingPreviewRoute(s, requireConversation);
 
   async function ready(): Promise<void> {
     if (!(await s.sync.whenReady(READY_WAIT_MS))) throw new HttpError(503, 'warming_up', 'The gateway is still reading Cat Café; try again shortly');
@@ -385,7 +375,7 @@ export function createRoutes(s: RouteServices) {
       if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
       return processDetail(decodeURIComponent(processMatch[1]!), decodeURIComponent(processMatch[2]!), res);
     }
-    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home|process-view|draft))?$/);
+    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home|process-view|draft|routing-preview))?$/);
     if (!conv) throw new HttpError(404, 'not_found', 'No such endpoint');
     const threadId = decodeURIComponent(conv[1]!);
     const sub = conv[3];
@@ -403,6 +393,7 @@ export function createRoutes(s: RouteServices) {
     if (method === 'PUT' && sub === 'home') return home.setHome(threadId, device, req, res);
     if (method === 'PUT' && sub === 'process-view') return setProcessView(threadId, device, req, res);
     if (method === 'PUT' && sub === 'draft') return putDraft(threadId, device, req, res);
+    if (method === 'POST' && sub === 'routing-preview') return routingPreview(threadId, req, res);
     if (method === 'GET' && sub === 'children') {
       await requireConversation(threadId);
       return sendJson(res, 200, s.sync.presenter().children(threadId));
