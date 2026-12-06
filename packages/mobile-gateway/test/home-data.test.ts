@@ -89,6 +89,36 @@ function waitingOfTest(id: string, threadId: string, at: number) {
   return { id, kind: 'mention', threadId, messageId: `msg_${id}`, catId: 'opus55', line: `示例：${id}`, text: `示例：${id} 的全文`, at };
 }
 
+test('after: how much the conversation moved since the @, passed through as given; malformed or absent left out', () => {
+  const data = parseHomeData({
+    v: 1,
+    generatedAt: AT,
+    stars: [],
+    waiting: [
+      { ...waitingItem('w_moved', 'thread_demo_a', AT - 5000), after: { messages: 3, lastAt: AT - 1000 } },
+      { ...waitingItem('w_quiet', 'thread_demo_a', AT - 4000), after: { messages: 0, lastAt: null } },
+      { ...waitingItem('w_none', 'thread_demo_a', AT - 3000) },
+      { ...waitingItem('w_bad1', 'thread_demo_a', AT - 2000), after: { messages: '3', lastAt: AT } },
+      { ...waitingItem('w_bad2', 'thread_demo_a', AT - 1000), after: { messages: 2, lastAt: 'today' } },
+      { ...waitingItem('w_bad3', 'thread_demo_a', AT), after: { lastAt: AT } },
+    ],
+    stale: [{ ...waitingItem('s_moved', 'thread_demo_b', AT - 9000), staleSince: AT - 2000, after: { messages: 1, lastAt: AT - 8000 } }],
+  })!;
+  assert.deepEqual(
+    data.waiting.map((w) => [w.id, w.after ?? 'none']),
+    [
+      ['w_moved', { messages: 3, lastAt: AT - 1000 }],
+      ['w_quiet', { messages: 0, lastAt: null }],
+      ['w_none', 'none'],
+      ['w_bad1', 'none'],
+      ['w_bad2', 'none'],
+      ['w_bad3', 'none'],
+    ],
+  );
+  assert.ok(!Object.hasOwn(data.waiting[2]!, 'after'));
+  assert.deepEqual(data.stale[0]!.after, { messages: 1, lastAt: AT - 8000 });
+});
+
 test('a body that is not contract v1 is not used', () => {
   for (const body of [null, [], {}, { v: 2, generatedAt: AT, stars: [], waiting: [] }, { v: 1, stars: [], waiting: [] }, { v: 1, generatedAt: AT, stars: {}, waiting: [] }])
     assert.equal(parseHomeData(body), null, JSON.stringify(body));

@@ -1,12 +1,45 @@
 import { ALL_PAGE } from '../constants.js';
 import type { GatewayStore } from '../state/store.js';
 import { catHandle } from './cat-handle.js';
-import { isFolded, listedStars, type HomeStar, type HomeWaitingItem } from './home-data.js';
+import { foldedOf, listedStars, type HomeStar, type HomeWaitingItem } from './home-data.js';
 import type { CatRef, Conversation, ConversationStatus, GroupSlot, Home, StaleItem, Star, TalkingSlot, WaitingItem, WorkingItem } from './protocol.js';
 import { buildQuietView, descendantsOf, indexThreads, leadingCat, type QuietView, type QuietViewInput, type ThreadIndex } from './quiet-view.js';
 import { composeStatus, conversationStatus } from './status.js';
 
 const UNTITLED = '未命名对话';
+
+/** A cat is at work in it: something under it runs, or its own cat is thinking, working or replying. */
+const ACTIVE: ReadonlySet<string> = new Set(['thinking', 'working', 'replying']);
+const atWork = (star: Star) => star.running > 0 || ACTIVE.has(star.status.kind);
+
+/**
+ * The order home lists its stars in (the owner, 12-05: a conversation with a cat at work belongs on top).
+ * Which ones are on home is the host's score; the home rows come first, then the folded ones, and within
+ * each a cat at work first, then the most recently active, ties by rank (the score order).
+ */
+function byActivity(stars: Star[]): Star[] {
+  return stars.sort(
+    (a, b) =>
+      Number(a.folded) - Number(b.folded) ||
+      Number(atWork(b)) - Number(atWork(a)) ||
+      b.lastActiveAt - a.lastActiveAt ||
+      a.rank - b.rank,
+  );
+}
+
+/**
+ * The order home lists its stars in. The host orders home itself (`homeOrder`, construction plan item 15);
+ * the folded stars follow, by activity. From a host older than that field, all of them by activity.
+ */
+function homeOrdered(stars: ReadonlyArray<readonly [Star, number | null]>): Star[] {
+  // A host without `homeOrder` (older than it): everything by activity.
+  if (!stars.some(([, order]) => order !== null)) return byActivity(stars.map(([star]) => star));
+  const rows = stars.filter(([star]) => !star.folded);
+  const placed = rows.filter(([, order]) => order !== null).sort(([, a], [, b]) => a! - b!).map(([star]) => star);
+  // A row the host has not ranked yet (pinned since its last ranking) follows the ranked ones.
+  const unranked = byActivity(rows.filter(([, order]) => order === null).map(([star]) => star));
+  return [...placed, ...unranked, ...byActivity(stars.filter(([star]) => star.folded).map(([star]) => star))];
+}
 
 export function avatarUrl(catId: string): string {
   return `/v1/avatars/${encodeURIComponent(catId)}`;
@@ -147,7 +180,9 @@ export class Presenter {
       lastHumanAt: star.ownerLastAt,
       name: this.#starName(star),
       rank: star.rank,
-      folded: isFolded(star.rank, base.homePinned),
+      folded: foldedOf(star, base.homePinned),
+      // Read or not is the host's (his read position, on any device); the gateway's own count stands in for an older host.
+      unread: star.unread === null ? base.unread : star.unread ? Math.max(1, base.unread) : 0,
       note: star.status ? { text: star.status.text, asOf: star.status.asOf } : null,
       waiting: star.waiting ? { count: star.waiting.count, oldestAt: star.waiting.oldestAt } : null,
       lastActiveAt: Math.max(star.lastActiveAt, seen),
@@ -176,6 +211,7 @@ export class Presenter {
       text: w.text,
       messageId: w.messageId,
       at: w.at,
+      ...(w.after ? { after: { messages: w.after.messages, lastAt: w.after.lastAt } } : {}),
     };
   }
 
@@ -213,7 +249,7 @@ export class Presenter {
       serverTime: this.input.now,
       run: this.store.run,
       version: this.store.nextHomeVersion(),
-      stars: stars.map((s) => this.#star(s)),
+      stars: homeOrdered(stars.map((s) => [this.#star(s), s.homeOrder] as const)),
       starsAsOf: data?.generatedAt ?? null,
       waiting: this.waiting(),
       stale: this.stale(),

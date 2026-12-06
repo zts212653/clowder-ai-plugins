@@ -122,6 +122,9 @@ final class ConversationStore {
     var draft: String { draftSync.text }
 
     @ObservationIgnored private weak var app: AppModel?
+    /// His read position (PROTOCOL `…/read`): what was shown at the end and is still to be said.
+    @ObservationIgnored private var reads = ReadReports()
+    @ObservationIgnored private var readSending = false
     /// Process view switches on their way: a fetch landing meanwhile does not undo them.
     @ObservationIgnored private var processViewWrites = 0
     /// The pause after typing before the draft is saved.
@@ -231,6 +234,50 @@ final class ConversationStore {
     func loadIfNeeded() async {
         if loadState == .loading { return }
         await refresh()
+    }
+
+    /// The owner sees these delivered messages on screen at the end of this conversation, with the app in
+    /// front and this conversation on top (a visit to the end): the Mac moves his read position to the latest
+    /// of them in its own order, so home on every device knows he has seen them. Each is said at least once
+    /// per visit; one request at a time, what is shown meanwhile going next. A request that does not reach
+    /// the Mac goes back in front of the queue and is said again after 2, 5 and 10 s, then with the next
+    /// thing shown.
+    func showed(_ ids: [String]) {
+        reads.showed(ids)
+        sendReads()
+    }
+
+    /// He no longer sees the end (scrolled up, the app in the background, another screen on top): the visit
+    /// ends. The next one says what it shows again, so a read the Mac could not take then is taken now.
+    func leftEnd() {
+        reads.leftEnd()
+    }
+
+    private static let readRetry: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
+
+    private func sendReads() {
+        guard !readSending, !reads.waiting.isEmpty, let client else { return }
+        readSending = true
+        Task {
+            var failures = 0
+            while let batch = reads.next() {
+                do {
+                    try await client.markRead(id, seen: batch)
+                    failures = 0
+                } catch {
+                    reads.failed(batch)
+                    guard failures < Self.readRetry.count else { break }
+                    try? await Task.sleep(for: Self.readRetry[failures])
+                    failures += 1
+                }
+            }
+            readSending = false
+        }
+    }
+
+    /// The delivered messages among these rows (ids as in `rows`), in timeline order.
+    func messageIds(inRows rowIds: Set<String>) -> [String] {
+        messages.filter { rowIds.contains(ConversationRow.message($0).id) }.map(\.id)
     }
 
     /// The screen is (re)appearing: remember the newest message held before focus is sent and

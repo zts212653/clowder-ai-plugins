@@ -27,7 +27,7 @@ export const PLAIN = 'thread_demo_plain';
 export const QUIET = 'thread_demo_quiet'; // nobody talks here, a folded star: its room is joined only while a device has it open
 export const OPTIONAL = new Set(['executionId', 'invocationId', 'key', 'model', 'tone', 'fields', 'links', 'actions', 'conversationId', 'messageId', 'groupId']);
 /** Home's own objects: only a status's run ids and key, and a cat's model, may be missing. */
-export const HOME_OPTIONAL = new Set(['executionId', 'invocationId', 'key', 'model']);
+export const HOME_OPTIONAL = new Set(['executionId', 'invocationId', 'key', 'model', 'after']);
 
 let seq = 0;
 export function msg(threadId: string, kind: 'owner' | string, at: number, extra: Record<string, unknown> = {}) {
@@ -145,6 +145,7 @@ export function state(): FakeState {
           line: '示例：要不要先这样做？回一句「好」就行',
           text: '示例：要不要先这样做？回一句「好」就行。\n两种做法都写在下面了。',
           at: now - 2 * MIN,
+          after: { messages: 2, lastAt: now - MIN },
         },
         { id: 'wait_demo_learn', kind: 'approval', threadId: LEARN, messageId: 'msg_demo_card', catId: 'gemini-neon', line: '示例：收进总账吗', text: '示例：收进总账吗？', at: now - 8 * MIN },
       ],

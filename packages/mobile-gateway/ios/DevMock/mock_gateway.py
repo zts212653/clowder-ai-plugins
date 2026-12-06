@@ -60,7 +60,7 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
 - POST /dev/cancel-next {"status": "canceled" | "removed"}: the next first send answers 503 (its outcome
   unknown); its retry then finds the host's receipt says that (withdrawn or deleted on another device
   meanwhile) and answers 202 with it, adding no message.
-- POST /dev/dismiss-fail {"ms"}: the next 不处理 answers 503 upstream_unavailable after ms.
+- POST /dev/dismiss-fail {"ms"}: the next 忽略 answers 503 upstream_unavailable after ms.
 - POST /dev/restart {"putOff": [waiting ids], "push": bool}: as if the gateway started again: the next
   run, whose versions count from 1, with those waiting items put off on the desktop meanwhile; with
   "push", its first home goes out as an event at once.
@@ -95,7 +95,7 @@ def load_fixture(name):
         return json.load(f) if name.endswith(".json") else f.read()
 
 
-TIME_KEYS = {"at", "lastActiveAt", "lastHumanAt", "oldestAt", "asOf", "startedAt", "starsAsOf", "serverTime", "staleSince"}
+TIME_KEYS = {"at", "lastActiveAt", "lastHumanAt", "oldestAt", "asOf", "startedAt", "starsAsOf", "serverTime", "staleSince", "lastAt"}
 
 
 def shift_times(node, delta):
@@ -263,7 +263,7 @@ class State:
         self.run = int(time.time())
         self.home_version = 0
         self.snooze_fail_once = False     # dev: the next Not now answers 503
-        self.dismiss_fail_ms = None       # dev: the next 不处理 answers 503 after this long
+        self.dismiss_fail_ms = None       # dev: the next 忽略 answers 503 after this long
         self.preview_delay_ms = 0         # dev: routing previews answer this late
         self.reroute_once = False         # dev: the next expectTo check finds other cats
         self.cancel_next = None           # dev: the next first send fails, and its retry's receipt says this
@@ -530,11 +530,16 @@ class State:
         self.emit("home", self.home_body())
 
     def dismiss_stale(self, ids):
-        """不处理: the stale items leave home (the host closes them like the inbox's ignore; no cat wakes).
-        Ids not on the list are ignored. Answers what left, and the write's version."""
+        """忽略: the items leave home, stale or waiting (the host closes them like the inbox's ignore; no cat
+        wakes). Ids not on the lists are ignored. Answers what left, and the write's version."""
         with self.lock:
             dismissed = [w["id"] for w in self.home.get("stale", []) if w["id"] in ids]
             self.home["stale"] = [w for w in self.home.get("stale", []) if w["id"] not in ids]
+        waiting = [w["id"] for w in self.home["waiting"] if w["id"] in ids]
+        if waiting:
+            # Off the waiting card as a Not now takes them, but for good.
+            _, version = self.snooze(waiting)
+            return dismissed + waiting, version
         version = self.next_version()
         self.emit("home", self.home_body())
         return dismissed, version
@@ -768,6 +773,12 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         parts = [unquote(p) for p in path.strip("/").split("/")]
         body = self.body()
+        if parts == ["dev", "new-message"]:
+            # A cat's message arrives in a conversation now (live to a phone that has it open).
+            cid = body.get("conversationId") or "thread_demo_main"
+            msg = message(cid, "msg_demo_arrived_%d" % now_ms(), author(XIANXIAN), body.get("text") or "示例：刚到的消息", now_ms())
+            STATE.add_message(msg)
+            return self.send_json(200, {"id": msg["id"]})
         if parts == ["dev", "draft"]:
             return self.desktop_draft(body)
         if parts == ["dev", "many-waiting"]:
@@ -856,6 +867,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_message(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "stop":
             return self.stop(parts[2], body)
+        if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "read":
+            # What the phone showed the owner; GET /dev/requests is where a test reads it back.
+            seen = body.get("seen")
+            if not isinstance(seen, list) or not 1 <= len(seen) <= 50 or not all(isinstance(i, str) and 0 < len(i) <= 100 for i in seen):
+                return self.error(400, "bad_request", "seen must be 1 to 50 message ids")
+            return self.send_json(202, {})
         self.error(404, "bad_request", "没有这个口")
 
     def do_PUT(self):

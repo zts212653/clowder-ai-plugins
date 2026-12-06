@@ -36,6 +36,18 @@ export interface HomeStar {
   readonly threadId: string;
   /** 1 is first. */
   readonly rank: number;
+  /**
+   * In home itself, as the host decides it (every pinned line plus the twelve best unpinned ones); null from a
+   * host older than that field, and then the gateway's own rule applies (`isFolded`).
+   */
+  readonly onHome: boolean | null;
+  /**
+   * Its place within home, from 1, as the host orders it (construction plan item 15: what wants the owner,
+   * then what runs, then what he has seen); null off home or from a host older than that field.
+   */
+  readonly homeOrder: number | null;
+  /** Others wrote after the owner's read position, as the host keeps it; null from a host older than that field. */
+  readonly unread: boolean | null;
   /** The short name the host's status cat wrote; null until it wrote one (the title stands in). */
   readonly name: string | null;
   /** The cat that spoke there last; null when the host does not know. */
@@ -62,9 +74,16 @@ export interface HomeWaitingItem {
   /** At most 600 characters. */
   readonly text: string;
   readonly at: number;
+  /** How many messages the conversation had after this @, and when the last came (null: none). Optional. */
+  readonly after?: WaitingAfter;
 }
 
-/** An item left waiting for seven days: it wakes no cat, and the owner clears it (「不处理」). */
+export interface WaitingAfter {
+  readonly messages: number;
+  readonly lastAt: number | null;
+}
+
+/** An item left waiting for seven days: it wakes no cat, and the owner clears it (「忽略」). */
 export interface HomeStaleItem extends HomeWaitingItem {
   /** When it reached seven days. */
   readonly staleSince: number;
@@ -125,6 +144,9 @@ function starOf(v: unknown): HomeStar | null {
   return {
     threadId: v.threadId,
     rank: v.rank,
+    onHome: typeof v.onHome === 'boolean' ? v.onHome : null,
+    homeOrder: isNumber(v.homeOrder) ? v.homeOrder : null,
+    unread: typeof v.unread === 'boolean' ? v.unread : null,
     name: textOrNull(v.name)?.trim() ?? null,
     leadCatId: textOrNull(v.leadCatId),
     ownerLastAt: numberOrNull(v.ownerLastAt),
@@ -136,9 +158,15 @@ function starOf(v: unknown): HomeStar | null {
   };
 }
 
+function afterOf(v: unknown): WaitingAfter | null {
+  if (!isObject(v) || !isNumber(v.messages) || (v.lastAt !== null && !isNumber(v.lastAt))) return null;
+  return { messages: v.messages, lastAt: v.lastAt };
+}
+
 function waitingOf(v: unknown): HomeWaitingItem | null {
   if (!isObject(v) || !isText(v.id) || !isText(v.threadId) || !isText(v.messageId) || !isNumber(v.at)) return null;
   if (v.kind !== 'mention' && v.kind !== 'approval') return null;
+  const after = afterOf(v.after);
   return {
     id: v.id,
     kind: v.kind,
@@ -148,6 +176,7 @@ function waitingOf(v: unknown): HomeWaitingItem | null {
     line: typeof v.line === 'string' ? v.line : '',
     text: typeof v.text === 'string' ? v.text : '',
     at: v.at,
+    ...(after ? { after } : {}),
   };
 }
 
@@ -172,6 +201,15 @@ export function parseHomeData(body: unknown): HomeData | null {
 /** Past the first HOME_ROWS and not pinned to home: under "更多" on the list, the outer ring in the sky. */
 export function isFolded(rank: number, homePinned: boolean): boolean {
   return rank > HOME_ROWS && !homePinned;
+}
+
+/**
+ * Whether a star is folded (not a home row): the host's `onHome` decides, the one rule for the desktop and the
+ * phone; a host older than that field leaves it out, and then `isFolded` does.
+ */
+export function foldedOf(star: Pick<HomeStar, 'rank' | 'onHome'>, homePinned: boolean): boolean {
+  // Every pinned conversation is on the host's home; a pin the host has not ranked yet is too.
+  return star.onHome === null ? isFolded(star.rank, homePinned) : !(star.onHome || homePinned);
 }
 
 /** The stars among the conversations the gateway lists, in host order (deleted and system threads are skipped). */
@@ -206,7 +244,7 @@ export function withoutWaiting(data: HomeData, ids: ReadonlySet<string>): HomeDa
   return { ...data, stars, waiting };
 }
 
-/** The copy without the given stale items (「不处理」 just went through on the host). */
+/** The copy without the given stale items (「忽略」 just went through on the host). */
 export function withoutStale(data: HomeData, ids: ReadonlySet<string>): HomeData {
   return data.stale.some((w) => ids.has(w.id)) ? { ...data, stale: data.stale.filter((w) => !ids.has(w.id)) } : data;
 }

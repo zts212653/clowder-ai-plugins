@@ -28,8 +28,9 @@ struct StarRow: View {
                         Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(Palette.muted)
                             .accessibilityLabel("已固定")
                     }
+                    // Unread (others wrote after his read position) is a bolder name, as in a mailbox.
                     Text(star.name)
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.system(size: 15, weight: star.conversation.unread > 0 ? .bold : .medium))
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)
@@ -71,7 +72,7 @@ struct StarRow: View {
 }
 
 /// The one merged card above the list: how many cats are waiting, the first line of each item
-/// (three until expanded), "全部以后再说" and "还有 N 件"; at the bottom, when some were left a week
+/// (three until expanded), "全部先不看" and "还有 N 件"; at the bottom, when some were left a week
 /// or more, one row 「N 件放了一周以上 ›」 that opens their list. Only that row when nothing else waits.
 struct WaitingCard: View {
     let items: [WaitingItem]
@@ -127,7 +128,7 @@ struct WaitingCard: View {
                 .accessibilityHint("偷看原话")
         }
         HStack {
-            Button("全部以后再说", action: onSnoozeAll)
+            Button("全部先不看", action: onSnoozeAll)
                 .accessibilityIdentifier("snoozeAll")
             Spacer()
             if items.count > Self.folded {

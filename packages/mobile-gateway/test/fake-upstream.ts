@@ -35,6 +35,12 @@ export interface FakeState {
   holdBeforeLabels?: () => Promise<void> | undefined;
   /** The same for a read of one thread (`GET /api/threads/:id`) and of the whole list (`GET /api/threads`). */
   holdBeforeThread?: (threadId: string) => Promise<void> | undefined;
+  /** Runs after a read-position request is recorded, before it is answered (its index in `readAcks`): a promise holds it. */
+  holdReadAck?: (index: number) => Promise<void> | undefined;
+  /** Answer the read-position request at this index with this status instead (503: the host is busy). */
+  readAckStatus?: (index: number) => number | undefined;
+  /** Answer the read-position request at this index with this body instead (nothing moved: not delivered yet). */
+  readAckAnswer?: (index: number) => { advanced: boolean; caughtUp: boolean; handledMention: boolean } | undefined;
   holdBeforeThreads?: () => Promise<void> | undefined;
   /** Runs when a thread PATCH arrives, before the host applies it: a promise makes the host apply it later. */
   holdBeforePatch?: (threadId: string) => Promise<void> | undefined;
@@ -88,6 +94,8 @@ export interface FakeUpstream {
   readonly labelWrites: any[];
   /** `PATCH /api/threads/:id` bodies (with the CSRF header the gateway sent). */
   readonly threadPatches: any[];
+  /** `PATCH /api/threads/:id/read` requests `{threadId, upToMessageId, csrf}` (cat-cafe routes/threads.ts: the owner's read position). */
+  readonly readAcks: any[];
   /** `GET /api/threads/:id` reads, by thread id. */
   readonly threadReads: string[];
   /** `GET /api/labels` reads, by the status answered (counted when the host serves them). */
@@ -211,6 +219,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const cancels: any[] = [];
   const labelWrites: any[] = [];
   const threadPatches: any[] = [];
+  const readAcks: any[] = [];
   const threadReads: string[] = [];
   const labelReads: number[] = [];
   let labelRequests = 0;
@@ -275,6 +284,22 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (failing) return json(res, failing, { error: 'unavailable' });
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       return t ? json(res, 200, t) : json(res, 404, { error: 'Thread not found' });
+    }
+    const readAck = path.match(/^\/api\/threads\/([^/]+)\/read$/);
+    if (req.method === 'PATCH' && readAck) {
+      // As the host (routes/threads.ts): the message must be in this thread (else 400); one not delivered yet, or
+      // not his to read, answers with nothing moved; the position never goes back.
+      const threadId = decodeURIComponent(readAck[1]!);
+      const body = await read(req);
+      readAcks.push({ threadId, upToMessageId: body?.upToMessageId, csrf: req.headers['x-csrf-token'] });
+      const index = readAcks.length - 1;
+      await state.holdReadAck?.(index);
+      const status = state.readAckStatus?.(index);
+      if (status) return json(res, status, { error: 'unavailable' });
+      if (!state.messages.get(threadId)?.some((m) => m.id === body?.upToMessageId)) {
+        return json(res, 400, { error: 'upToMessageId does not belong to this thread' });
+      }
+      return json(res, 200, state.readAckAnswer?.(index) ?? { advanced: true, caughtUp: true, handledMention: false });
     }
     if (req.method === 'PATCH' && single) {
       // As the host: `bubbleCli` is one of global/expanded/collapsed (7b7d2eb5ce); `labelByName` toggles a
@@ -379,7 +404,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       // As the host: the first `limit` stars (default 24), and every pinned one and home row besides.
       const limit = Number(url.searchParams.get('limit') ?? 24);
       if (Array.isArray(body.stars)) out.stars = body.stars.filter((star: any, i: number) => i < limit || star.pinned || star.onHome);
-      if (Array.isArray(body.waiting)) out.waiting = body.waiting.filter((w: any) => !snoozed.has(w?.id));
+      if (Array.isArray(body.waiting)) out.waiting = body.waiting.filter((w: any) => !snoozed.has(w?.id) && !dismissed.has(w?.id));
       if (Array.isArray(body.stale)) out.stale = body.stale.filter((w: any) => !dismissed.has(w?.id));
       return json(res, 200, out);
     }
@@ -408,7 +433,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       dismissals.push({ body, csrf: req.headers['x-csrf-token'], origin, status });
       if (status !== 200) return json(res, status, { error: 'unavailable' });
       // As the host: what actually left the list, which can be more than was sent; ids not on it are ignored.
-      const listed = new Set<string>((state.constellation?.stale ?? []).filter((w: any) => !dismissed.has(w?.id)).map((w: any) => w.id));
+      const open = [...(state.constellation?.stale ?? []), ...(state.constellation?.waiting ?? [])];
+      const listed = new Set<string>(open.filter((w: any) => !dismissed.has(w?.id)).map((w: any) => w.id));
       const sent: string[] = body.ids ?? [];
       const closed = [...new Set([...sent, ...(state.dismissAlso?.(sent) ?? [])])].filter((id) => listed.has(id));
       for (const id of closed) dismissed.add(id);
@@ -526,6 +552,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     cancels,
     labelWrites,
     threadPatches,
+    readAcks,
     threadReads,
     labelReads,
     labelRequests: () => labelRequests,

@@ -125,24 +125,24 @@ final class SkyScene {
 
     // MARK: Hit testing
 
+    /// What a tap lands on, by `SkyHit`'s rules: lit moons answer at any zoom; when zoomed in on the
+    /// focused star, any of its moons does.
     func hit(_ p: CGPoint) -> Hit? {
-        if let focusId, cam.z >= 1.6, let star = stars.first(where: { $0.id == focusId }) {
-            var best: (String, Double)?
-            for m in star.moons {
-                guard let s = m.screen else { continue }
-                let d = Double(hypot(s.x - p.x, s.y - p.y))
-                if d < 24, d < (best?.1 ?? .infinity) { best = (m.kidId, d) }
-            }
-            if let best { return .moon(star: focusId, kid: best.0) }
-        }
         guard base > 0 else { return nil }
-        let (wx, wy) = toWorld(p)
-        var best: (String, Double)?
-        for s in stars {
-            let d = hypot(s.x - wx, s.y - wy)
-            if d < s.r + 8, d < (best?.1 ?? .infinity) { best = (s.id, d) }
+        let z = cam.z * base
+        let candidates = stars.map { s -> SkyHit.Star in
+            let c = toScreen(s.x, s.y)
+            let moons = s.moons.compactMap { m in
+                m.screen.map { SkyHit.Moon(kid: m.kidId, x: Double($0.x), y: Double($0.y), lit: m.hot || m.waiting) }
+            }
+            return SkyHit.Star(id: s.id, x: Double(c.x), y: Double(c.y), r: s.r * z, moons: moons)
         }
-        return best.map { .star($0.0) }
+        let zoomedOn = cam.z >= 1.6 ? focusId : nil
+        switch SkyHit.pick(x: Double(p.x), y: Double(p.y), stars: candidates, zoomedOn: zoomedOn) {
+        case .star(let id)?: return .star(id)
+        case .moon(let star, let kid)?: return .moon(star: star, kid: kid)
+        case nil: return nil
+        }
     }
 
     // MARK: Frame

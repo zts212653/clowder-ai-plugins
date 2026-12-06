@@ -192,6 +192,16 @@ extension TimeText {
         return f
     }()
 
+    /// How long ago, counted, for judging how fresh something is (when a cat @-ed the owner, the last
+    /// message since): "刚刚", "12 分钟前", "3 小时前", "9 天前".
+    static func agoPhrase(_ ms: EpochMs, nowMs: EpochMs) -> String {
+        let seconds = max(0, (nowMs - ms) / 1000)
+        if seconds < 60 { return String(localized: "刚刚") }
+        if seconds < 3600 { return String(localized: "\(seconds / 60) 分钟前") }
+        if seconds < 86_400 { return String(localized: "\(seconds / 3600) 小时前") }
+        return String(localized: "\(seconds / 86_400) 天前")
+    }
+
     /// How long ago, for home rows and cards: "刚刚", "12 分钟", "3 小时", "昨天", "周四", "11月28日"
     /// (in English "now", "12 min", "3 h", "Yesterday", "Thu", "Nov 28").
     static func ago(_ ms: EpochMs, nowMs: EpochMs) -> String {

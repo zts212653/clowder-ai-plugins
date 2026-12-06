@@ -130,10 +130,20 @@ final class FirstVersionFlowTests: XCTestCase {
         sleep(3)
         shot("03e-sky")
         XCTAssertTrue(text(containing: "2 只猫在等你").exists, "the waiting chip")
+        // The chip lists what is waiting (the owner, 12-05: he could not find which star held what waits
+        // for him); a tap there lifts its star and opens its card, which judges it like any other.
         app.buttons["skyWaiting"].tap()
+        must(element("skyWaitList"), 3)
         sleep(1)
-        shot("03f-sky-waiting-lines")
-        app.buttons["skyWaiting"].tap()
+        shot("03f-sky-wait-list")
+        app.buttons["skyWait-wait_demo_rank"].tap()
+        must(element("peekCard"), 5)
+        XCTAssertFalse(element("skyWaitList").exists, "the list folds away for the card")
+        XCTAssertTrue(waitFor(element("peekAfter"), labelContaining: "之后：12 条新消息"), "what came after, from the sky too")
+        shot("03g-sky-wait-peek")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)).tap() // the dimmed sky below the card (the top edge is the status bar's)
+        XCTAssertTrue(waitForDisappearance(element("peekCard"), timeout: 3), "closed without deciding")
+        sleep(1)
         sky.swipeUp(velocity: .fast)
         XCTAssertTrue(waitForDisappearance(sky, timeout: 3), "pushed back up to the list")
         must(mainLine, 5)
@@ -149,10 +159,28 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["processBrief-msg_demo_0203"].isSelected, "brief by default")
         sleep(2)
         shot("04-lead-bubbles-process")
+        // Shown on screen at the end with the app in front: the phone tells the Mac which messages he saw.
+        let reads = mock.requests().filter { $0.path == "/v1/conversations/\(main)/read" }
+        let seen = reads.flatMap { $0.body?["seen"] as? [String] ?? [] }
+        XCTAssertTrue(seen.contains("msg_demo_0203"), "the newest message on screen is reported read: \(seen)")
         // 宪宪's replies from msg_demo_0104 to msg_demo_0150_after_4 are one run: one plate.
         XCTAssertTrue(element("namePlate-msg_demo_0104").exists)
         XCTAssertFalse(element("namePlate-msg_demo_0201").exists, "no plate inside a run")
         XCTAssertTrue(element("namePlate-msg_demo_0203").exists, "a new run after the owner spoke")
+        // 4b. A sheet over the conversation: what arrives under it is not read until he sees it.
+        app.buttons["childrenRow"].firstMatch.tap()
+        must(app.buttons["childrenDone"], 10)
+        sleep(1)
+        let beforeHidden = mock.lastSeq()
+        let arrived = mock.call("POST", "dev/new-message", body: ["conversationId": main, "text": "示例：弹层遮住时到达"]) as? [String: Any]
+        let hiddenId = try XCTUnwrap(arrived?["id"] as? String)
+        sleep(4)
+        let seenSince = { self.mock.requests(since: beforeHidden).filter { $0.path == "/v1/conversations/\(self.main)/read" }.flatMap { $0.body?["seen"] as? [String] ?? [] } }
+        XCTAssertFalse(seenSince().contains(hiddenId), "a message that arrived under the children sheet is not read: \(seenSince())")
+        app.buttons["childrenDone"].tap()
+        must(text(containing: "示例：弹层遮住时到达"), 8)
+        for _ in 0..<10 where !seenSince().contains(hiddenId) { sleep(1) }
+        XCTAssertTrue(seenSince().contains(hiddenId), "read once the sheet closes and it is on screen: \(seenSince())")
         app.swipeDown(velocity: .slow)
         sleep(1)
         shot("05-lead-reply-run")
@@ -507,7 +535,7 @@ final class FirstVersionFlowTests: XCTestCase {
         sleep(3)
         XCTAssertFalse(ledger.exists, "still hidden once the Mac took it")
 
-        // 32b. 「全部以后再说」 on a long list goes in requests of at most 200, all of them.
+        // 32b. 「全部先不看」 on a long list goes in requests of at most 200, all of them.
         mock.call("POST", "dev/many-waiting", body: ["count": 450, "conversationId": main])
         must(app.buttons["waitingMore"], 10)
         let seqBeforeAll = mock.lastSeq()
@@ -539,6 +567,71 @@ final class FirstVersionFlowTests: XCTestCase {
         must(mainLine, 20)
         sleep(2)
         XCTAssertFalse(app.buttons["waiting-wait_demo_launch"].exists, "nor did the cache")
+
+        // 32c2. A waiting card gives what the owner judges it by (the owner, 12-05: stale, or still to do?):
+        // when the cat asked, what others posted since, and the line now; then 忽略 with a reason closes it
+        // for good, and a card with nothing posted since says so.
+        mock.call("POST", "dev/reset-home")
+        let asked = app.buttons["waiting-wait_demo_launch"]
+        must(asked, 10)
+        asked.tap()
+        must(element("peekCard"), 5)
+        XCTAssertTrue(waitFor(element("peekBody"), labelContaining: "1 天前"), "when it asked")
+        XCTAssertTrue(waitFor(element("peekAfter"), labelContaining: "之后：4 条新消息 · 最近 1 小时前"), "what came after")
+        XCTAssertTrue(app.buttons["peekNotNow"].label.contains("先不看"))
+        shot("32c2-peek-judge")
+        app.buttons["peekIgnore"].tap()
+        let peekReason = element("peekIgnoreReason")
+        must(peekReason, 3)
+        peekReason.typeText("已经办完了")
+        shot("32c2-peek-ignore-reason")
+        let seqBeforePeekIgnore = mock.lastSeq()
+        app.buttons["peekIgnoreConfirm"].tap()
+        XCTAssertTrue(waitForDisappearance(element("peekCard"), timeout: 3))
+        XCTAssertTrue(waitForDisappearance(asked, timeout: 5), "off the waiting card")
+        let peekIgnores = mock.requests(since: seqBeforePeekIgnore).filter { $0.path == "/v1/stale/dismiss" }
+        XCTAssertEqual(peekIgnores.compactMap { $0.body?["ids"] as? [String] }, [["wait_demo_launch"]])
+        XCTAssertEqual(peekIgnores.first?.body?["reason"] as? String, "已经办完了")
+        let quiet = app.buttons["waiting-wait_demo_ledger"]
+        must(quiet, 5)
+        quiet.tap()
+        must(element("peekCard"), 5)
+        XCTAssertTrue(waitFor(element("peekAfter"), labelContaining: "之后：没有新消息"))
+        app.buttons["peekIgnore"].tap()
+        must(element("peekIgnoreCancel"), 3)
+        app.buttons["peekIgnoreCancel"].tap()
+        XCTAssertTrue(waitForDisappearance(element("peekIgnoreReason"), timeout: 3), "取消 folds the reason away")
+        element("peekCard").swipeLeft(velocity: .fast)
+        XCTAssertTrue(waitForDisappearance(quiet, timeout: 5), "先不看 still works")
+
+        // 32c3. A star with two @s waiting: its card shows the first, and 忽略 closes only that one (the
+        // other keeps its own row); a 忽略 that fails keeps its reason for the next time the card opens.
+        mock.call("POST", "dev/reset-home")
+        mock.call("POST", "dev/many-waiting", body: ["count": 1, "conversationId": "thread_demo_launch_check"])
+        let twoWaiting = element("star-thread_demo_launch_check")
+        if !twoWaiting.waitForExistence(timeout: 5) { app.buttons["moreStars"].tap() }
+        must(twoWaiting, 5)
+        mock.call("POST", "dev/dismiss-fail", body: ["ms": 500])
+        twoWaiting.press(forDuration: 0.8)
+        must(element("peekCard"), 5)
+        app.buttons["peekIgnore"].tap()
+        let starReason = element("peekIgnoreReason")
+        must(starReason, 3)
+        starReason.typeText("等下周")
+        let seqBeforeStarIgnore = mock.lastSeq()
+        app.buttons["peekIgnoreConfirm"].tap()
+        must(text(containing: "没能忽略"), 8)
+        let starIgnores = mock.requests(since: seqBeforeStarIgnore).filter { $0.path == "/v1/stale/dismiss" }
+        XCTAssertEqual(starIgnores.compactMap { $0.body?["ids"] as? [String] }, [["wait_demo_launch"]], "only the @ the card showed")
+        must(app.buttons["waiting-wait_demo_launch"], 5)
+        twoWaiting.press(forDuration: 0.8)
+        must(element("peekIgnoreReason"), 5)
+        XCTAssertEqual(element("peekIgnoreReason").value as? String, "等下周", "the reason came back with it")
+        shot("32c3-peek-ignore-failed-reason-kept")
+        app.buttons["peekIgnoreConfirm"].tap()
+        XCTAssertTrue(waitForDisappearance(element("peekCard"), timeout: 3))
+        XCTAssertTrue(waitForDisappearance(app.buttons["waiting-wait_demo_launch"], timeout: 5))
+        XCTAssertTrue(app.buttons["waiting-wait_demo_bulk_0000"].exists, "the other @ in that conversation stays")
 
         // 32d. A Not now that fails after a home was pushed meanwhile: the item is back on screen and
         // in the cache, so a cold start with no network still shows it.
@@ -707,8 +800,8 @@ final class FirstVersionFlowTests: XCTestCase {
         shot("32h2-refused-back-in-box")
         back()
 
-        // 32i. 「不处理」 with a reason; then the last item's dismissal answers 503 after a pause: the
-        // list stays open and the item comes back with its reason; then 「全部不处理」. The requests
+        // 32i. 「忽略」 with a reason; then the last item's dismissal answers 503 after a pause: the
+        // list stays open and the item comes back with its reason; then 「全部忽略」. The requests
         // carry the ids, and the reason only when written; the list empties and the card's row goes away.
         must(staleRow, 10)
         staleRow.tap()
@@ -720,14 +813,15 @@ final class FirstVersionFlowTests: XCTestCase {
         let seqBeforeDismiss = mock.lastSeq()
         app.buttons["staleConfirm-wait_demo_stale_music"].tap()
         XCTAssertTrue(waitForDisappearance(element("stale-wait_demo_stale_music"), timeout: 3))
-        mock.call("POST", "dev/dismiss-fail", body: ["ms": 2000])
+        // Fails after 4 s: XCUITest's own wait for idle and its first look can take over 2 s after a tap.
+        mock.call("POST", "dev/dismiss-fail", body: ["ms": 4000])
         app.buttons["staleDismiss-wait_demo_stale_disk"].tap()
         let diskReason = element("staleReason-wait_demo_stale_disk")
         must(diskReason, 3)
         diskReason.typeText("以后再看")
         app.buttons["staleConfirm-wait_demo_stale_disk"].tap()
-        XCTAssertTrue(waitForDisappearance(element("stale-wait_demo_stale_disk"), timeout: 2), "gone while on its way")
-        must(element("stale-wait_demo_stale_disk"), 8)
+        XCTAssertTrue(waitForDisappearance(element("stale-wait_demo_stale_disk"), timeout: 3), "gone while on its way")
+        must(element("stale-wait_demo_stale_disk"), 10)
         XCTAssertTrue(element("staleDismissAll").exists, "the list stayed open")
         XCTAssertEqual(element("staleReason-wait_demo_stale_disk").value as? String, "以后再看", "the reason came back with it")
         shot("32i-dismiss-failed-reason-kept")

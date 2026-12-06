@@ -149,7 +149,7 @@ public final class GatewayClient: @unchecked Sendable {
         return try decode(SnoozeResponse.self, data)
     }
 
-    /// 不处理: the host closes these stale items (the inbox's ignore) and wakes no cat. A `home` event follows.
+    /// 忽略: the host closes these stale items (the inbox's ignore) and wakes no cat. A `home` event follows.
     /// An empty or blank reason is left out.
     @discardableResult
     public func dismissStale(_ staleIds: [String], reason: String? = nil) async throws -> DismissResponse {
@@ -209,6 +209,14 @@ public final class GatewayClient: @unchecked Sendable {
         if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
         let (data, _) = try await perform("GET", path: ["v1", "conversations"], query: query)
         return try decode(ConversationList.self, data)
+    }
+
+    /// The owner was shown these delivered messages at this conversation's end, the app in front (1 to 50
+    /// ids): the Mac moves his read position to the latest of them in its own order, so home on every device
+    /// knows he has seen them. A message the phone did not show is never read.
+    public func markRead(_ conversationId: String, seen messageIds: [String]) async throws {
+        let body = try encoder.encode(["seen": messageIds])
+        _ = try await perform("POST", path: ["v1", "conversations", conversationId, "read"], body: body, timeout: 5)
     }
 
     public func focus(_ conversationId: String?) async throws {

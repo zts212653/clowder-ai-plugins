@@ -8,7 +8,7 @@ import type { RouteServices } from './routes.js';
 const SNOOZE_MAX_IDS = 200;
 /** The host's limit for one waiting id. */
 const WAITING_ID_MAX_CHARS = 600;
-/** The longest reason a 「不处理」 may carry (after trimming). */
+/** The longest reason a 「忽略」 may carry (after trimming). */
 const DISMISS_REASON_MAX_CHARS = 500;
 
 /** 1 to SNOOZE_MAX_IDS ids of at most WAITING_ID_MAX_CHARS each, a repeat counting once; else 400. */
@@ -27,7 +27,7 @@ export interface HomeRouteGuards {
 }
 
 /**
- * The routes that change what home shows: pinning a conversation, Not now for waiting items, and 「不处理」
+ * The routes that change what home shows: pinning a conversation, Not now for waiting items, and 「忽略」
  * for stale ones. Each write answers with the gateway's run and the next version of that run, taken once
  * the store reflects the write: every home of the run built before it has a lower version and every one
  * built after it a higher one, so the app knows which homes already show its write.
@@ -72,7 +72,7 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
   }
 
   /**
-   * `POST /v1/stale/dismiss` `{"ids", "reason"?}`: 「不处理」 for items left waiting a week. The host closes
+   * `POST /v1/stale/dismiss` `{"ids", "reason"?}`: 「忽略」 for items left waiting a week. The host closes
    * them like the inbox's ignore and wakes no cat; one host call, ids as for Not now, the reason trimmed
    * (at most 500 characters) and left out when empty. The answer's `dismissed` is what left the list, as
    * the host gave it (the sent ids when it gave none); those and the sent ids leave the copy at once.

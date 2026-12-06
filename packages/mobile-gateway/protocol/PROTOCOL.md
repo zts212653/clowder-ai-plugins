@@ -17,9 +17,17 @@ Home lists the owner's **stars**: the conversations he goes back to, in the orde
 them, each under a short name and one line on where it stands. The host computes this once for the
 desktop and the phone (`GET /api/home/constellation`, cat-cafe F124 data contract v1): a score from
 the days he spoke there (a fast and a slow decay), a regular rhythm that is due, how many
-conversations under it moved lately, and whether a cat is waiting for him. The gateway passes the
-ranking through and adds what it knows live (who is running, what the lead cat is doing); the app
-does not re-sort or re-filter.
+conversations under it moved lately, and whether a cat is waiting for him. The host also decides which
+conversations are on home (every pinned one plus the twelve best unpinned ones) and their order there
+(what wants the owner first: words from others he has not read, or a cat waiting; then what a cat is
+running; then what he has seen; within each, by when someone else last spoke there, so a conversation he
+has read and answered sinks). The gateway passes that through and adds what it knows live (who is
+running, what the lead cat is doing); a host older than that order is listed by activity instead (a cat
+running first, then the most recently active). The app does not re-sort or re-filter, except that it
+keeps the order still while the owner's finger is on the list and slides to the new one after he lets
+go. The sky places stars by score. When the phone shows the owner a conversation's end (the app in front),
+his read position on the host moves to the latest (in the host's order) of the messages it showed him, so
+every device knows he has seen them; nothing delivered after what it showed is read.
 
 - The first `HOME_ROWS` (12) stars are the home list; the rest fold under one "更多" row. A
   conversation carrying the owner's label 「首页」 (`HOME_LABEL_NAME`) is **pinned to home**: it
@@ -27,16 +35,19 @@ does not re-sort or re-filter.
   thread menu and the cats (`cat_cafe_set_thread_metadata`) switch the same label.
 - Above the list, one merged card says how many cats are waiting for the owner, with the first
   line of each @-mention or approval. Every waiting item can be put off for three days
-  (**Not now**, 「以后再说」); the host keeps that and the desktop hides it too.
+  (**Not now**, 「先不看」); the host keeps that and the desktop hides it too.
 - An item left waiting for seven days wakes no cat; the host moves it to `stale`, and the card
   ends with one row, 「N 件放了一周以上 ›」, that opens the list of them. Each can be dismissed
-  (「不处理」, with a reason or without; the host closes it like the inbox's ignore and wakes no
+  (「忽略」, with a reason or without; the host closes it like the inbox's ignore and wakes no
   cat) or asked about (「问问」: its conversation opens with the cat's handle on the composer's first
   line and an excerpt of its words quoted under it, saved as the host draft; the cat wakes only when
   the owner sends). The handle is only text: whom the reply goes to is read from the text by the
-  host, as for any message (see "Whom a message goes to"). 「全部不处理」 dismisses the whole list.
+  host, as for any message (see "Whom a message goes to"). 「全部忽略」 dismisses the whole list.
 - Long-pressing a row peeks: the cat's @-mention in its own words when it is waiting for him,
-  else the status line. Swipe left = Not now, right or tap = open.
+  else the status line. A waiting card also says how long ago the @ was, how much the conversation
+  moved since (`after`) and its line now, so the owner can tell a stale request from a live one. Its
+  three actions: swipe left = Not now (three days), 「忽略」 (Ignore: closed for good, a reason
+  optional, wakes no cat), swipe right or tap = open. A card with nothing waiting closes or opens.
 - Pulling down at the top of the list opens the **sky**: the same stars drawn as a constellation
   (size and distance from the centre by rank, an amber ring when a cat is waiting, small moons for
   the conversations opened from it). Pushing up closes it.
@@ -103,14 +114,15 @@ The code expires after 5 minutes and works once.
 | Method and path | Purpose |
 |---|---|
 | `GET /v1/home` | Where the app opens: the stars, the waiting items, plus the data for the corner list (fixture `home.json`) |
-| `GET /v1/conversations/:id` | Open one conversation: header, latest messages, children summary (fixture `conversation.json`) |
+| `GET /v1/conversations/:id` | Open one conversation: header, latest messages, children summary (fixture `conversation.json`). Reads nothing: what the owner has seen is what the phone reports (`…/read`) |
+| `POST /v1/conversations/:id/read` | `{"seen": ["<message id>", …]}` (1 to 50 ids, each ≤ 100 characters) → `202 {}`: the phone showed the owner these delivered messages while he was at this conversation's end, the app in front, this conversation on top with no sheet or dialog over it. A visit to the end lasts while all of these hold; in it the app says every delivered message with any part on screen (a reply taller than the screen never shows half of itself), each at least once per visit and again in the next visit, also when what is on screen did not change. The gateway sends each id to the host as it is (`PATCH /api/threads/:id/read {upToMessageId}`): the host checks it, places it in its own visibility order and never moves back, so his position ends at the latest of them. As on the desktop the position is a watermark: what comes before it in the host's order counts as read, nothing after the latest shown message does (a message delivered later than everything shown stays unread, also one that landed above the screen by its time, until a later one is shown or it is). The gateway neither orders messages nor picks a newer one. One request per conversation at a time; an id asked for while on its way is sent once more after; an id the host has taken is not sent again. A host that is busy or unreachable is asked again with the same id after 2, 5 and 10 s, then when the phone says it again; one it could not take yet (shown while still queued, not delivered) is asked again after 5, 15, 45, 120 and 300 s, as nothing the phone sees changes on delivery: one such chain per message, which the phone saying it again (asked at once) does not restart or double, and which ends when the host takes it or refuses it. Then home is read again, so `unread` and the order follow. Opening a page, a focused conversation in the background, a message that arrived out of sight or one scrolled past away from the end is never read. 400 for a missing or bad `seen` |
 | `GET /v1/conversations/:id/messages?before=<messageId>&limit=<n>` | Older messages, newest last → `{"messages": [...], "hasMore": bool}` |
 | `POST /v1/conversations/:id/messages` | Send `{"clientId": "<UUID>", "text": "..."}` → `202 {"clientId", "messageId", "status", "draftRevision"}`; resending the same `clientId` does not duplicate. `clientId` is a UUID compared case-insensitively; the gateway normalizes it to lowercase in every response and event. An optional `"draftRevision": <n>` (the host draft revision the composer showed) makes the gateway take the sent text out of that draft once the message is accepted, keeping its attachments and reply target and leaving a draft changed since alone. The 202's `draftRevision` is the host draft revision after this, or `null` when the send carried none or the gateway could not read the draft; the app takes it as its draft revision. The host decides whom it goes to from the text (see "Whom a message goes to"). An optional `"expectTo": ["<cat id>"]` (1 to 50 distinct ids, the host's limit) names the cats the composer showed: the gateway asks the host's routing for this text now and, when it is exactly those cats, sends the message pinned to them (the host's confirmed targets, so nothing that changes after this check moves it); when it is not, nothing is sent and the answer is `409 {"code": "recipients_changed", "message", "targets": [{"catId", "name"}]}`. Unavailable cats the host merely mentions (one @-ed earlier, while it routes a plain message elsewhere) do not stop a send; only a text the host would refuse does. When the host refuses to route a send (an @-ed cat it cannot reach now), the answer is `409 {"code": "target_unavailable", "message"}` and nothing is sent. **Retries.** `"retry": true` says the app sent this `clientId` before and does not know what came of it (the answer was lost, the gateway restarted, the app was closed mid-send): that send may have reached the host, may still be on its way into it, or may never have arrived. A retry finishes that send and is never checked anew, and is answered by what the host says now, even when this gateway answered the first attempt (only a send still on its way is shared with a request carrying the same `clientId`): the gateway asks the host's acceptance receipt (`GET /api/threads/:id/message-attempts/:clientId`), and a message the host received answers `202` with its id and the receipt's `status`, nothing sent again; when the host does not know it, the request goes again as it was (the same text, pinned to the same `expectTo`), and the host's idempotent admission keeps it one message whether the first is still on its way or never came; its `202` may replay a message canceled or removed in the meantime, so the gateway reads the receipt again and answers by that. When the host refuses that request and still has no receipt, the outcome stays open: `409 {"code": "send_unsettled", "message"}`, never `target_unavailable`; when the receipt cannot be read, `502`. So `recipients_changed` and `target_unavailable` mean "not sent" for certain, and only a first send gets them. `status` is `accepted` (on its way to the cats: received now, or queued earlier), `delivered`, `canceled` (the queue withdrew it before any cat got it; the host's history does not show it) or `removed` (deleted or withdrawn since). Only `accepted` and `delivered` are echoed, at the time the host received them; the app puts the words of a `canceled` one back into the composer, and drops a `removed` one. On `recipients_changed` or `target_unavailable` the app puts the words back into the composer and says so, and reroutes nothing on the owner's behalf; sent again, they are a new message (a new `clientId`). On anything else the message stays in the conversation as "not confirmed as sent" (「没确认送到 · 重试」), and 重试 sends it again with the same `clientId` and `retry`. |
 | `POST /v1/conversations/:id/routing-preview` | `{"text": "..."}` (at most 50 000 characters) → `200 {"targets": [{"catId", "name"}], "reason", "unavailable": [{"catId", "name"}], "requiresConfirmation"}`: whom the host would send this text to now, read-only (the host's `POST /api/routing/preview`, the desktop composer's own). `reason` is the host's: `current_message_mentions`, `previous_user_mentions`, `recent_replier`, `preferred_cat`, `default_cat`, `preferred_parallel`, `concierge_preferred`, `available_participant`, or `thread_policy` (then `baseKind` may say which); the app treats an unknown one as a plain "发给". `unavailable` lists @-ed cats it cannot run; `requiresConfirmation` means the host would refuse the send as it stands. |
 | `POST /v1/conversations/:id/stop` | `{"executionId", "invocationId"}` (both required) → `200 {}` or `409 {"code": "execution_replaced" \| "execution_not_active"}` |
 | `PUT /v1/conversations/:id/home` | `{"onHome": true \| false}`: pin the conversation to home or unpin it (add or remove the 「首页」 label) → `200 {"conversationId", "onHome", "run", "version"}`; every home built after this write in that run has a higher `version`; a `home` event follows once the host ranked it again. The gateway asks the host to do it by the label's name in one step (`PATCH /api/threads/:id` with `labelByName`, the host's per-owner label lock): pinning adds the first 「首页」 only when none is there (creating it when the owner has none), unpinning takes off every 「首页」; other labels, including ones added meanwhile from another device, stay. Needs a host with that write (cat-cafe #7880) |
-| `POST /v1/stale/dismiss` | `{"ids": ["<stale id>", ...], "reason": "..."}` (1 to 200 ids from `home.stale`, each at most 600 characters, repeats count once; `reason` optional, at most 500 characters, left out when empty): 「不处理」 → `200 {"dismissed", "run", "version"}` (every home built after this write orders above them); then a `home` event follows without them. `dismissed` lists what left the list: the host closes the conversation's open @ through the inbox's ignore and closes older @-mentions in the same conversation with it, so it can hold more ids than were sent; ids not on the list are ignored. The gateway forwards them to the host (`POST /api/home/stale/dismiss {ids, reason?}`) in one call; no cat is woken and nothing is posted anywhere. An approval card dismissed here only leaves the list; the card itself still waits. The app sends longer lists (「全部不处理」) in requests of at most 200, one after another, as for Not now |
-| `POST /v1/waiting/snooze` | `{"ids": ["<waiting id>", ...]}` (1 to 200 ids from `home.waiting`, the host's per-call limit; each at most 600 characters; repeats count once): Not now for three days → `200 {"snoozedUntil", "run", "version"}` (every home built after this write in that run has a higher `version`); then a `home` event follows without them. The gateway forwards them to the host (`POST /api/home/waiting/snooze`) in one call. The app puts off longer lists (「全部以后再说」) in requests of at most 200, one after another: when one fails, the ones before it stay put off and the rest come back |
+| `POST /v1/stale/dismiss` | `{"ids": ["<stale or waiting id>", ...], "reason": "..."}` (1 to 200 ids from `home.stale` or `home.waiting`, each at most 600 characters, repeats count once; `reason` optional, at most 500 characters, left out when empty): 「忽略」 (Ignore) → `200 {"dismissed", "run", "version"}` (every home built after this write orders above them); then a `home` event follows without them. `dismissed` lists what left the list: the host closes the conversation's open @ through the inbox's ignore and closes older @-mentions in the same conversation with it, so it can hold more ids than were sent; ids not on the list are ignored. The gateway forwards them to the host (`POST /api/home/stale/dismiss {ids, reason?}`) in one call; no cat is woken and nothing is posted anywhere. An approval card dismissed here only leaves the list; the card itself still waits. The app sends longer lists (「全部忽略」) in requests of at most 200, one after another, as for Not now |
+| `POST /v1/waiting/snooze` | `{"ids": ["<waiting id>", ...]}` (1 to 200 ids from `home.waiting`, the host's per-call limit; each at most 600 characters; repeats count once): Not now for three days → `200 {"snoozedUntil", "run", "version"}` (every home built after this write in that run has a higher `version`); then a `home` event follows without them. The gateway forwards them to the host (`POST /api/home/waiting/snooze`) in one call. The app puts off longer lists (「全部先不看」) in requests of at most 200, one after another: when one fails, the ones before it stay put off and the rest come back |
 | `GET /v1/conversations/:id/messages/:messageId/process` | The detail of one reply's process card, fetched when the card is shown in detail → `{"messageId", "steps": [{"tool", "summary", "status": "ok" \| "error" \| "running", "at"}], "more": <n>}`; at most 80 steps, `more` counts the rest |
 | `PUT /v1/conversations/:id/process-view` | `{"view": "brief" \| "detail"}` → `200 {"conversationId", "processView"}`. Stored on the host thread (`bubbleCli`: brief = `collapsed`, detail = `expanded`) |
 | `PUT /v1/conversations/:id/draft` | `{"text", "expectedRevision"}` → `200 {"text", "revision"}`, or `409 {"code": "draft_changed", "draft": {"text", "revision"}}` when the host draft changed since (another device typed). The host draft also holds attachments and a reply target; the gateway keeps them and only replaces the text. An empty `text` clears the text |
@@ -224,11 +236,20 @@ The code expires after 5 minutes and works once.
 
 `GET /v1/home`:
 
-- `stars`: the host's ranking, best first (at most 24), each a `Conversation` plus:
+- `stars`: the conversations on home (at most 24), in the order the list shows them: the home rows
+  (not `folded`) first, in the host's order (`homeOrder`), then the folded ones by activity (those with
+  a cat running first, then by `lastActiveAt`, newest first); from a host without that order, the rows
+  by activity too. A star's `unread` is the host's (others wrote after his read position: the app draws
+  its name bold), or the gateway's own count from a host without it. The gateway reads home again soon after
+  anyone speaks in a starred conversation (the owner too, from another device) and after a read position moves, so
+  `unread` and the order follow without waiting for the minute poll. A conversation pinned since the host
+  last ranked home is a home row already (after the ranked ones) until the host ranks it. Each is a `Conversation` plus:
   - `name`: the short name the host's status cat wrote from the owner's first words in it, or the
     title until it wrote one. Home rows and the sky use `name`; the conversation screen uses `title`.
-  - `rank` (1 is first), `folded` (past the first 12 and not `homePinned`: the list puts it under
-    "更多", the sky draws it on the outer ring).
+  - `rank` (1 is first, the host's order by score; the sky places and sizes stars by it), `folded`
+    (not on home: the list puts it under "更多", the sky draws it on the outer ring). The host decides it
+    (`onHome`: every pinned conversation plus the twelve best unpinned ones), one rule for the desktop and
+    the phone; from a host older than that field, it is rank past 12 and not `homePinned`.
   - `note`: `{"text", "asOf"}`, the status cat's one line on where it stands (dates written out, no
     internal codes), or `null` until it wrote one; the app then shows `status`.
   - `waiting`: `{"count", "oldestAt"}` or `null`, the waiting items in it.
@@ -260,7 +281,11 @@ The code expires after 5 minutes and works once.
   `name` when the conversation is a star, else its title. Not now: `POST /v1/waiting/snooze`.
 - `stale`: the items left waiting for seven days or more, in the host's order (oldest first), each
   shaped like a `waiting` item plus `"staleSince"` (when it reached seven days). `waiting` holds only
-  items under seven days, so no item is in both. 「不处理」: `POST /v1/stale/dismiss`.
+  items under seven days, so no item is in both. 「忽略」: `POST /v1/stale/dismiss`.
+- Each `waiting` and `stale` item may carry `after`: `{"messages", "lastAt"}`: how many messages others
+  (cats, connectors, the system) posted in the conversation after this @ that the owner can see, not
+  counting his own, and when the last of them came (`lastAt` null when there is none); left out by a host
+  that does not give it. The peek card shows it, so the owner can tell a stale request from a live one.
 - `allCount`: how many conversations the full list has.
 - `composeTarget`: `{"conversationId", "name"}`, where the bottom composer on home sends: the star the
   owner spoke in last (`name` is its star name; the app writes the button label in its own
@@ -289,7 +314,7 @@ not settled, and always shows the one computed from the other. An action is **co
 that orders above its answer's `run` and `version`: that home was built after the write, so it shows
 it (or what changed after it). Nothing else counts. A new pairing starts the app's order afresh.
 
-- **Not now** and **不处理** on their way: the items are hidden. When it went through, they stay hidden until a home
+- **Not now** and **忽略** on their way: the items are hidden. When it went through, they stay hidden until a home
   confirms it; if a later home lists them again (three days on), they show. When it failed, nothing is
   put back by hand: the items show again as the newest home lists them, and not at all if it no
   longer does.

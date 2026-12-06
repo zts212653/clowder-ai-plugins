@@ -539,7 +539,7 @@ export function createRoutes(s: RouteServices) {
       if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
       return processDetail(decodeURIComponent(processMatch[1]!), decodeURIComponent(processMatch[2]!), res);
     }
-    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home|process-view|draft|routing-preview))?$/);
+    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home|process-view|draft|routing-preview|read))?$/);
     if (!conv) throw new HttpError(404, 'not_found', 'No such endpoint');
     const threadId = decodeURIComponent(conv[1]!);
     const sub = conv[3];
@@ -553,6 +553,16 @@ export function createRoutes(s: RouteServices) {
       return sendJson(res, 200, await history(threadId, limit, before ?? undefined));
     }
     if (method === 'POST' && sub === 'messages') return sendMessage(threadId, req, res);
+    if (method === 'POST' && sub === 'read') {
+      // The phone showed the owner these messages at the end of this conversation, the app in front: each
+      // goes to the host as it is, which moves his read position to the latest of them (Sync.markRead).
+      const seen: unknown = (await readJson(req)).seen;
+      const ids = Array.isArray(seen) && seen.length >= 1 && seen.length <= 50 ? seen.map((id) => str(id, 100)) : null;
+      if (!ids || ids.some((id) => id === null)) throw new HttpError(400, 'bad_request', 'seen must be 1 to 50 message ids');
+      await requireConversation(threadId);
+      s.sync.markRead(threadId, ids as string[]);
+      return sendJson(res, 202, {});
+    }
     if (method === 'POST' && sub === 'stop') return stop(threadId, req, res);
     if (method === 'PUT' && sub === 'home') return home.setHome(threadId, device, req, res);
     if (method === 'PUT' && sub === 'process-view') return setProcessView(threadId, device, req, res);
