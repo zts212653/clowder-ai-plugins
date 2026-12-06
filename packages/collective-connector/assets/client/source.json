@@ -1,17 +1,17 @@
 {
   "repository": "whutzefengxie-ops/clowder-ai",
-  "sourceBaseHead": "3ad708cb8e85c8179bc510b47ae3eb2c9954b6d0",
+  "sourceBaseHead": "efd7bd668261d7a4ad4cacb99e621c1108d3d687",
   "sourceState": "exact-source-head",
   "package": "packages/collective-client",
   "buildEntrypoint": "packages/collective-client/scripts/build.mjs#buildRetainedClient",
-  "assetDigest": "94570a0b01959379f576f5fc621486bb0957c3562de788ef697ff860078e37f2",
-  "buildInputsSha256": "361fcba3e8ef69664efd723ff24170ab0e922f5529933deba09368535b2b5562",
-  "manifestSha256": "a47459b59b3b5a3a85e6dd58b664c30fa396d2c68a5ac96ba2cfc74873b7c15b",
+  "assetDigest": "4244c5788c9366f5194d454bb2939c29af95bbf7c7ae0acba643f0a6df0aa985",
+  "buildInputsSha256": "07b567bcc080e8a01f5bb59976a61d5fa9dc8aa28084a65abeb9e63dedbb2f9c",
+  "manifestSha256": "425d6011307e33351d0c404d85bea675cb5324637219f571010ff2983e4e6bbe",
   "inputOverrides": [],
   "dependencyInputs": "build-inputs.json",
-  "sourceCheckedInputCount": 612,
+  "sourceCheckedInputCount": 613,
   "dependencyInputCount": 282,
-  "totalInputCount": 894,
+  "totalInputCount": 895,
   "sourceLockfileSha256": "29ef836bb7428fce5e2d12a5182f96417e38d27315a63c7aef09a3a22c61973b",
   "sourceLockBindings": {
     "packages/ui:dompurify": "3.3.3"

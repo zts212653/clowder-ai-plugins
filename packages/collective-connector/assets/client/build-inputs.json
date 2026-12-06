@@ -2644,7 +2644,11 @@
     },
     {
       "path": "src/CollectiveV1Composer.tsx",
-      "sha256": "62dadde95c0ca7c6accbfb439da0cd050846f547fdd9c9908662f42e8b576d55"
+      "sha256": "5e7d39fe63757df84f0b0f36ca6c5e58ea22b6cdd383759fc4858e7b2e919a7b"
+    },
+    {
+      "path": "src/CollectiveV1Lifecycle.tsx",
+      "sha256": "f486a0257994e71d4326f274f3e0cccb3fdb0d95fb77ee5074992aff38cdd0b1"
     },
     {
       "path": "src/CollectiveV1Members.tsx",
@@ -2664,7 +2668,7 @@
     },
     {
       "path": "src/CollectiveV1Workspace.tsx",
-      "sha256": "6c06f854140daa2bd230bd3bfdfcb76bca4bf9c5f777dcc0d536ae5d183e2b75"
+      "sha256": "9256451c87cdeba0ac02bc7b0670c9ea97f5cbfcb5e2ea87a400cbfb11756106"
     },
     {
       "path": "src/CollectiveWorkActions.tsx",
@@ -3304,7 +3308,7 @@
     },
     {
       "path": "src/styles/collective-v1.css",
-      "sha256": "b27823a95ed4c9bd94f5206d8f55711e81f31cbc283f457861bbc09a62a34076"
+      "sha256": "6ee65f26f1028499c51a038823654cab81679a97f46c46d1d1a71b6e73d13d32"
     },
     {
       "path": "src/styles/composer.css",
