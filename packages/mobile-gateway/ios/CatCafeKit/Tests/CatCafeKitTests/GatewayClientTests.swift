@@ -49,14 +49,26 @@ final class GatewayClientTests: XCTestCase {
         XCTAssertEqual(second?.keys.sorted(), ["ids"], "a blank reason is left out")
     }
 
-    func testSendNamesItsCatsOnlyWhenAsked() async throws {
+    func testRoutingPreviewSendsTheTextAndReadsWhomItGoesTo() async throws {
+        StubProtocol.answer(status: 200, body: #"{"targets":[{"catId":"gemini-neon","name":"奶盖"},{"catId":"codex61-sol","name":"小太阳"}],"reason":"current_message_mentions","unavailable":[],"requiresConfirmation":false}"#)
+        let preview = try await client().routingPreview("thread_demo", text: "@gemini-neon @codex61-sol 一起看看")
+        XCTAssertEqual(preview.targets.map(\.name), ["奶盖", "小太阳"])
+        XCTAssertTrue(preview.byMention)
+        let sent = StubProtocol.recorded[0]
+        XCTAssertEqual(sent.path, "/v1/conversations/thread_demo/routing-preview")
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: sent.body), ["text": "@gemini-neon @codex61-sol 一起看看"])
+
+        StubProtocol.answer(status: 200, body: #"{"targets":[{"catId":"codex61-sol","name":"小太阳"}],"reason":"recent_replier"}"#)
+        let fallback = try await client().routingPreview("thread_demo", text: "还在吗")
+        XCTAssertFalse(fallback.byMention)
+        XCTAssertEqual(fallback.unavailable, [], "missing fields default")
+    }
+
+    func testASendCarriesOnlyItsText() async throws {
         StubProtocol.answer(status: 202, body: #"{"clientId":"c1","messageId":"m1","draftRevision":null}"#)
-        _ = try await client().send("thread_demo", clientId: "c1", text: "钢琴吧", to: ["gemini-neon"])
-        StubProtocol.answer(status: 202, body: #"{"clientId":"c2","messageId":"m2","draftRevision":null}"#)
-        _ = try await client().send("thread_demo", clientId: "c2", text: "好的")
-        let bodies = try StubProtocol.recorded.map { try JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }
-        XCTAssertEqual(bodies[0]?["to"] as? [String], ["gemini-neon"])
-        XCTAssertNil(bodies[1]?["to"], "left out: the host routes")
+        _ = try await client().send("thread_demo", clientId: "c1", text: "钢琴吧")
+        let body = try JSONSerialization.jsonObject(with: StubProtocol.recorded[0].body) as? [String: Any]
+        XCTAssertEqual(body?.keys.sorted(), ["clientId", "text"], "the host decides whom from the text")
     }
 
     func testSetHomeErrorCarriesTheGatewayCode() async {

@@ -8,8 +8,8 @@ struct ComposerBar: View {
     let placeholder: String
     var offline: Bool
     var focused: FocusState<Bool>.Binding
-    /// Said above the field for a 「问问」 draft: the cat it goes to, or that it cannot be reached.
-    var recipient: AskTarget.Recipient? = nil
+    /// Whom the text would go to, from the host's routing preview; said above the field.
+    var routing: RoutingPreview? = nil
     var onSend: () -> Void
 
     private var canSend: Bool {
@@ -18,7 +18,7 @@ struct ComposerBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let recipient { recipientLine(recipient) }
+            if let routing, !offline, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { routingLine(routing) }
             HStack(alignment: .bottom, spacing: 8) {
                 TextField(placeholder, text: $text, axis: .vertical)
                     .font(.system(size: 16))
@@ -65,23 +65,43 @@ struct ComposerBar: View {
         onSend()
     }
 
-    private func recipientLine(_ recipient: AskTarget.Recipient) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            switch recipient {
-            case .cat(_, let name):
-                Image(systemName: "paperplane").font(.system(size: 11))
-                Text("发给 \(name)")
-            case .unreachable:
-                Image(systemName: "exclamationmark.circle").font(.system(size: 11))
-                Text("叫不到发起的猫了：发出去会交给这条线平常回话的猫")
+    /// 「发给 奶盖、小太阳」, with why when no @ in the text decides it; @-ed cats the host cannot run in
+    /// warning colour.
+    private func routingLine(_ routing: RoutingPreview) -> some View {
+        let names = routing.targets.map(\.name).joined(separator: "、")
+        let blocked = routing.unavailable.map(\.name).joined(separator: "、")
+        return HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: blocked.isEmpty ? "paperplane" : "exclamationmark.circle").font(.system(size: 11))
+            if !blocked.isEmpty {
+                Text(routing.requiresConfirmation ? "\(blocked) 现在叫不到，这样发不出去" : "\(blocked) 现在叫不到")
+                    .foregroundStyle(Palette.warningText)
+            }
+            if !names.isEmpty {
+                Text("发给 \(names)").foregroundStyle(Palette.muted)
+                if let why = Self.why(routing.reason) {
+                    Text(verbatim: "· " + why).foregroundStyle(Palette.faint)
+                }
             }
         }
         .font(Fonts.meta)
-        .foregroundStyle(recipient == .unreachable ? Palette.warningText : Palette.muted)
+        .lineLimit(1)
         .padding(.leading, 8)
         .padding(.top, 2)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("composerRecipient")
+    }
+
+    /// Why the host picked them when no @ in the text did (the desktop's words); nil when the text's own
+    /// @s decide it or the reason is one the app does not know.
+    static func why(_ reason: String) -> String? {
+        switch reason {
+        case "previous_user_mentions": String(localized: "你上一次 @ 的")
+        case "recent_replier": String(localized: "最近回过你")
+        case "preferred_cat", "preferred_parallel", "concierge_preferred": String(localized: "这条线的首选猫")
+        case "default_cat": String(localized: "默认猫")
+        case "available_participant": String(localized: "这条线里能接的猫")
+        default: nil
+        }
     }
 }
 

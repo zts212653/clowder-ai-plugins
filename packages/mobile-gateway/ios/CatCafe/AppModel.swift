@@ -289,7 +289,7 @@ final class AppModel {
 
     /// 问问: opens the item's conversation at the cat's message with its words quoted in the
     /// composer (and the host draft). Nothing is sent: the cat wakes when the owner sends.
-    /// The composer then says above itself whom it goes to (`ConversationStore.recipient`).
+    /// The composer then says above itself whom the text goes to (`ConversationStore.routing`).
     func ask(about item: WaitingItem) {
         open(conversationId: item.conversationId, title: item.conversationName, focusMessageId: item.messageId)
         store(for: item.conversationId).quote(item)

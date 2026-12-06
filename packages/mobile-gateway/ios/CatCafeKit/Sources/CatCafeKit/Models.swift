@@ -391,43 +391,6 @@ extension WaitingItem {
     public static let hostTextLimit = 600
 }
 
-/// Whom a 「问问」 draft is for: the cat that asked, by id, and the handle written on the draft's first
-/// line. Kept with the conversation until the draft is sent or emptied.
-public struct AskTarget: Codable, Hashable, Sendable {
-    public var catId: String?
-    public var name: String?
-    public var handle: String?
-
-    public init(catId: String?, name: String?, handle: String?) {
-        self.catId = catId
-        self.name = name
-        self.handle = handle
-    }
-
-    public init(item: WaitingItem) {
-        self.init(catId: item.cat?.id, name: item.cat?.name, handle: item.cat?.handle)
-    }
-
-    public enum Recipient: Equatable, Sendable {
-        /// The send names this cat (the host delivers to it and no other).
-        case cat(id: String, name: String)
-        /// The cat that asked cannot be reached: the host routes as it usually does there.
-        case unreachable
-    }
-
-    /// Where a send of `draft` goes. To the cat while the draft's first line is still its handle (or
-    /// starts with it and a space); nil once the owner changed that line (his own choice, a plain send)
-    /// or emptied the draft; unreachable when the cat had no handle.
-    public func recipient(for draft: String) -> Recipient? {
-        guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        guard let catId, let handle else { return .unreachable }
-        let first = String(draft.prefix { $0 != "\n" }).trimmingCharacters(in: .whitespaces).lowercased()
-        let mention = handle.lowercased()
-        guard first == mention || first.hasPrefix(mention + " ") else { return nil }
-        return .cat(id: catId, name: name ?? catId)
-    }
-}
-
 public struct WorkingItem: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var title: String
@@ -901,8 +864,51 @@ public struct SendMessageRequest: Codable, Hashable, Sendable {
     /// The host draft revision the composer showed, so the gateway clears that draft; left
     /// out when the message was not written in the conversation's composer.
     public var draftRevision: Int?
-    /// The cats it goes to, exactly (the host's confirmed targets); left out to let the host route.
-    public var to: [String]?
+}
+
+/// Whom the host would send a conversation's text to now (its routing preview, read-only).
+public struct RoutingPreview: Codable, Hashable, Sendable {
+    public struct Cat: Codable, Hashable, Sendable {
+        public var catId: String
+        public var name: String
+
+        public init(catId: String, name: String) {
+            self.catId = catId
+            self.name = name
+        }
+    }
+
+    public var targets: [Cat]
+    /// The host's reason, e.g. `current_message_mentions`, `recent_replier`; unknown ones decode as written.
+    public var reason: String
+    /// @-ed cats the host cannot run.
+    public var unavailable: [Cat]
+    /// The host would refuse the send as it stands.
+    public var requiresConfirmation: Bool
+
+    public init(targets: [Cat], reason: String, unavailable: [Cat] = [], requiresConfirmation: Bool = false) {
+        self.targets = targets
+        self.reason = reason
+        self.unavailable = unavailable
+        self.requiresConfirmation = requiresConfirmation
+    }
+
+    enum CodingKeys: String, CodingKey { case targets, reason, unavailable, requiresConfirmation }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        targets = try c.decodeIfPresent([Cat].self, forKey: .targets) ?? []
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        unavailable = try c.decodeIfPresent([Cat].self, forKey: .unavailable) ?? []
+        requiresConfirmation = try c.decodeIfPresent(Bool.self, forKey: .requiresConfirmation) ?? false
+    }
+
+    /// The text's own @s decide it (no fallback to the conversation's rule).
+    public var byMention: Bool { reason == "current_message_mentions" }
+}
+
+struct RoutingPreviewRequest: Encodable {
+    var text: String
 }
 
 public struct SendMessageResponse: Codable, Hashable, Sendable {

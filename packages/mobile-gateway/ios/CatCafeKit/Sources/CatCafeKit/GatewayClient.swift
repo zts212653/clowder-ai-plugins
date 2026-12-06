@@ -112,11 +112,18 @@ public final class GatewayClient: @unchecked Sendable {
     }
 
     /// `draftRevision` is the host draft revision the composer showed; the gateway clears that draft.
-    /// `to`: the cats it goes to, exactly; a cat the host cannot reach answers 409 `target_unavailable`.
-    public func send(_ id: String, clientId: String, text: String, draftRevision: Int? = nil, to: [String]? = nil) async throws -> SendMessageResponse {
-        let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision, to: to))
+    /// The host decides whom it goes to from the text; an @ it cannot route answers 409 `target_unavailable`.
+    public func send(_ id: String, clientId: String, text: String, draftRevision: Int? = nil) async throws -> SendMessageResponse {
+        let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision))
         let (data, _) = try await perform("POST", path: ["v1", "conversations", id, "messages"], body: body)
         return try decode(SendMessageResponse.self, data)
+    }
+
+    /// Whom the host would send `text` to in this conversation now (read-only).
+    public func routingPreview(_ id: String, text: String) async throws -> RoutingPreview {
+        let body = try encoder.encode(RoutingPreviewRequest(text: text))
+        let (data, _) = try await perform("POST", path: ["v1", "conversations", id, "routing-preview"], body: body)
+        return try decode(RoutingPreview.self, data)
     }
 
     public func stop(_ id: String, executionId: String, invocationId: String) async throws -> StopResult {

@@ -620,46 +620,51 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertTrue(sinceAsk.contains { $0.method == "PUT" && $0.path.hasSuffix("/draft")
             && (($0.body?["text"] as? String)?.hasPrefix("@gemini-neon\n> 奶盖：第二版配乐") ?? false) }, "saved as the host draft")
         XCTAssertFalse(sinceAsk.contains { $0.method == "POST" && $0.path.hasSuffix("/messages") }, "nothing sent")
-        XCTAssertTrue(waitFor(element("composerRecipient"), labelContaining: "发给 奶盖"), "the composer says whom it goes to")
+        XCTAssertTrue(waitFor(element("composerRecipient"), labelContaining: "发给 奶盖"), "the host's preview: the handle decides it")
         shot("32h-ask-quoted")
-        // Sent as it stands, the message names that cat, so the host delivers to it whatever the text routes to.
+        // The text alone decides whom it goes to: a second @ the owner writes is a second cat, in the
+        // preview and in what the host gets.
         askField.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.92)).tap()
-        askField.typeText("钢琴吧")
+        askField.typeText("@codex61-sol 你也看看")
+        XCTAssertTrue(waitFor(element("composerRecipient"), labelContaining: "发给 奶盖、小太阳"), "both, as written")
         let seqBeforeAskSend = mock.lastSeq()
         app.buttons["composerSend"].tap()
         sleep(2)
         let askSend = mock.requests(since: seqBeforeAskSend).first { $0.method == "POST" && $0.path.hasSuffix("/messages") }
-        XCTAssertEqual(askSend?.body?["to"] as? [String], ["gemini-neon"], "the send names the cat that asked")
-        XCTAssertTrue(waitForDisappearance(element("composerRecipient"), timeout: 3), "sent: the line goes")
+        XCTAssertNil(askSend?.body?["to"], "the send carries only its text")
+        XCTAssertTrue((askSend?.body?["text"] as? String)?.hasPrefix("@gemini-neon\n> 奶盖") ?? false)
+        XCTAssertTrue(waitForDisappearance(element("composerRecipient"), timeout: 3), "sent: the composer is empty, the line goes")
         back()
 
-        // 32h2. The cat that asked is off the roster (no handle): no @ in the draft, and the composer
-        // says the reply goes to whoever usually answers there.
+        // 32h2. The cat that asked is off the roster (no handle): the list says so before he asks; the
+        // draft has no @, and the preview shows whom the reply would reach instead.
         must(staleRow, 10)
         staleRow.tap()
         must(element("stale-wait_demo_stale_disk"), 5)
+        XCTAssertTrue(waitFor(element("staleUnreachable-wait_demo_stale_disk"), labelContaining: "现在叫不到旧砚砚"), "said in the list")
+        XCTAssertFalse(element("staleUnreachable-wait_demo_stale_music").exists, "only for the cat that cannot be reached")
         app.buttons["staleAsk-wait_demo_stale_disk"].tap()
         must(element("composerField"), 10)
         let unreachableDraft = NSPredicate(format: "value BEGINSWITH %@", "> 旧砚砚：清掉旧备份盘")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: unreachableDraft, evaluatedWith: element("composerField"))], timeout: 5), .completed,
                        "no handle line")
-        XCTAssertTrue(waitFor(element("composerRecipient"), labelContaining: "叫不到发起的猫了"), "said in the conversation itself")
+        XCTAssertTrue(waitFor(element("composerRecipient"), labelContaining: "发给 小太阳"), "whom it would reach instead")
         shot("32h2-ask-unreachable")
-        // Sent as it stands, it names no cat: the host routes it as it usually does there.
         let seqBeforePlain = mock.lastSeq()
         app.buttons["composerSend"].tap()
         sleep(2)
         let plainSend = mock.requests(since: seqBeforePlain).first { $0.method == "POST" && $0.path.hasSuffix("/messages") }
         XCTAssertNotNil(plainSend)
-        XCTAssertNil(plainSend?.body?["to"], "no cat named")
+        XCTAssertNil(plainSend?.body?["to"])
         // An @ to a cat the host cannot reach is refused and nothing is sent: the words come back into
-        // the composer, and the conversation says why.
+        // the composer, the conversation says why, and the preview says that cat cannot be reached.
         send("@codex-retired 还在吗")
         let backInBox = NSPredicate(format: "value BEGINSWITH %@", "@codex-retired 还在吗")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: backInBox, evaluatedWith: element("composerField"))], timeout: 5), .completed,
                        "the refused words are back in the composer")
         XCTAssertTrue(text(containing: "没发出去").waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["retryFailed"].exists, "no stuck failed bubble")
+        XCTAssertTrue(waitFor(element("composerRecipient"), labelContaining: "现在叫不到"), "the preview says so too")
         shot("32h2-refused-back-in-box")
         back()
 

@@ -11,6 +11,26 @@
         }
       }
     },
+    "%@ 现在叫不到": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ can't be reached now"
+          }
+        }
+      }
+    },
+    "%@ 现在叫不到，这样发不出去": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ can't be reached now; this can't be sent as it is"
+          }
+        }
+      }
+    },
     "%lld 件已标为不处理": {
       "localizations": {
         "en": {
@@ -239,6 +259,16 @@
         }
       }
     },
+    "你上一次 @ 的": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "whom you @-ed last"
+          }
+        }
+      }
+    },
     "偷看": {
       "localizations": {
         "en": {
@@ -365,16 +395,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Unpin from Home"
-          }
-        }
-      }
-    },
-    "叫不到发起的猫了：发出去会交给这条线平常回话的猫": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The cat that asked can't be reached now: this goes to whoever usually answers in this conversation"
           }
         }
       }
@@ -823,6 +843,16 @@
         }
       }
     },
+    "最近回过你": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "replied to you last"
+          }
+        }
+      }
+    },
     "有猫在干活": {
       "localizations": {
         "en": {
@@ -929,6 +959,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cat"
+          }
+        }
+      }
+    },
+    "现在叫不到%@：问问会发给这条线平常回话的猫": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ can't be reached now: Ask goes to whoever usually answers here"
           }
         }
       }
@@ -1081,6 +1121,26 @@
         }
       }
     },
+    "这条线的首选猫": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "this conversation's preferred cat"
+          }
+        }
+      }
+    },
+    "这条线里能接的猫": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a cat here who can take it"
+          }
+        }
+      }
+    },
     "这里还有 %lld 件在等你": {
       "localizations": {
         "en": {
@@ -1129,6 +1189,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ask"
+          }
+        }
+      }
+    },
+    "默认猫": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the default cat"
           }
         }
       }

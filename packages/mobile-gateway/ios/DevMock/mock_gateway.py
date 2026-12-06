@@ -810,6 +810,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(503, "upstream_unavailable", "Cat Café is not reachable on this Mac right now")
             until, version = STATE.snooze(set(ids))
             return self.send_json(200, {"snoozedUntil": until, "run": STATE.run, "version": version})
+        if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "routing-preview":
+            return self.routing_preview(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "messages":
             return self.send_message(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "stop":
@@ -939,6 +941,31 @@ class Handler(BaseHTTPRequestHandler):
             changed = dict(draft)
         self.send_json(200, changed)
 
+    def routing_preview(self, cid, body):
+        """Like the host's routing preview: the @s in the text (not on quote lines) to known cats decide it;
+        an @ to a -retired cat cannot run; with no @, the conversation's own cat (who replied last)."""
+        text = body.get("text")
+        if not isinstance(text, str) or len(text) > 50000:
+            return self.error(400, "bad_request", "text must be a string of at most 50000 characters")
+        if cid not in STATE.conversations:
+            return self.error(404, "conversation_not_found", "没有这条对话")
+        known = {c["id"]: c["name"] for c in (XIANXIAN, XIAOTAIYANG, XIAOXINGXING, NAIGAI)}
+        targets, unavailable = [], []
+        for line in text.split("\n"):
+            if line.lstrip().startswith(">"):
+                continue
+            for handle in re.findall(r"@([\w-]+)", line):
+                if handle.endswith("-retired") and all(u["catId"] != handle for u in unavailable):
+                    unavailable.append({"catId": handle, "name": handle})
+                elif handle in known and all(t["catId"] != handle for t in targets):
+                    targets.append({"catId": handle, "name": known[handle]})
+        if targets or unavailable:
+            return self.send_json(200, {"targets": targets, "reason": "current_message_mentions",
+                                        "unavailable": unavailable, "requiresConfirmation": bool(unavailable)})
+        c = STATE.conversations[cid].get("cat")
+        fallback = [{"catId": c["id"], "name": c["name"]}] if c else []
+        return self.send_json(200, {"targets": fallback, "reason": "recent_replier", "unavailable": [], "requiresConfirmation": False})
+
     def send_message(self, cid, body):
         client_id, text = body.get("clientId"), (body.get("text") or "").strip()
         if not client_id or not text:
@@ -947,12 +974,8 @@ class Handler(BaseHTTPRequestHandler):
         client_id = client_id.lower()
         if cid not in STATE.conversations:
             return self.error(404, "conversation_not_found", "没有这条对话")
-        to = body.get("to")
-        if to is not None and (not isinstance(to, list) or not 1 <= len(to) <= 10 or not all(isinstance(t, str) and t for t in to)):
-            return self.error(400, "bad_request", "to must be 1 to 10 cat ids")
-        # Dev: a cat whose id ends in -retired cannot be reached, as the host answers for one off its roster,
-        # whether the send names it (`to`) or the text @s it.
-        if (to and any(t.endswith("-retired") for t in to)) or re.search(r"@[\w-]*-retired\b", text):
+        # Dev: a cat whose id ends in -retired cannot be reached, as the host answers for an @ it cannot route.
+        if re.search(r"@[\w-]*-retired\b", text):
             return self.error(409, "target_unavailable", "那只猫现在叫不到")
         if "失败" in text and client_id not in STATE.failed_client_ids:
             STATE.failed_client_ids.add(client_id)

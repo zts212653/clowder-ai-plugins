@@ -17,8 +17,6 @@ struct PendingMessage: Codable, Hashable, Identifiable {
     var state: State
     /// The host draft revision the composer showed when this was sent (nil from the home composer).
     var draftRevision: Int?
-    /// The cats it goes to, exactly (a 「问问」 reply); nil lets the host route.
-    var to: [String]?
 
     var id: String { clientId }
 }
@@ -91,12 +89,10 @@ final class ConversationStore {
     private(set) var draftSync = DraftSync()
     /// What the composer held before a choice replaced it, offered back by 「撤销」 for a moment.
     var replacedDraft: String?
-    /// Whom a 「问问」 draft is for, until it is sent or emptied (kept on disk with the draft).
-    private(set) var askTarget: AskTarget?
-
-    /// Where the composer's text would go, said above it: the cat a 「问问」 draft is for, or that it
-    /// cannot be reached; nil for an ordinary draft.
-    var recipient: AskTarget.Recipient? { askTarget?.recipient(for: draftSync.text) }
+    /// Whom the host would send the composer's text to now (its routing preview), said above the
+    /// composer; nil for an empty draft, offline, or before it answered. The text alone decides it.
+    private(set) var routing: RoutingPreview?
+    @ObservationIgnored private var routingTask: Task<Void, Never>?
 
     /// The composer's text.
     var draft: String { draftSync.text }
@@ -143,13 +139,25 @@ final class ConversationStore {
             draftSync.restore(buffer)
             writtenPendingDraft = buffer
         }
-        askTarget = app.disk.read(AskTarget.self, key: "ask-\(id)")
     }
 
-    private func setAskTarget(_ target: AskTarget?) {
-        askTarget = target
-        guard let disk = app?.disk else { return }
-        if let target { disk.write(target, key: "ask-\(id)") } else { disk.remove(key: "ask-\(id)") }
+    /// Asks the host whom the composer's text would go to, `after` a pause (typing), replacing any ask
+    /// on its way. An empty draft clears it at once. The conversation screen calls it whenever the text
+    /// changes, however it changed (typing, a host draft read, a choice, a refused send coming back).
+    func refreshRouting(after delay: Duration = .milliseconds(300)) {
+        routingTask?.cancel()
+        let text = draftSync.text
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let client else {
+            routing = nil
+            return
+        }
+        routingTask = Task { [weak self, id] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            let preview = try? await client.routingPreview(id, text: text)
+            guard !Task.isCancelled, let self, self.draftSync.text == text else { return }
+            self.routing = preview
+        }
     }
 
     private var client: GatewayClient? { app?.client }
@@ -265,27 +273,22 @@ final class ConversationStore {
 
     /// Sends what the composer holds and empties it; the send carries the host draft revision
     /// so the gateway clears that draft.
-    /// A 「问问」 draft still addressed to its cat names it (`to`), so the host delivers to that cat
-    /// whatever the text's @ would route to now.
     func sendComposer() {
         let text = draftSync.text
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         draftSaveTask?.cancel()
         replacedDraft = nil
-        var to: [String]?
-        if case .cat(let catId, _)? = recipient { to = [catId] }
-        setAskTarget(nil)
         let revision = draftSync.sent()
         persistPendingDraft()
-        send(text, draftRevision: revision, to: to)
+        send(text, draftRevision: revision)
     }
 
-    func send(_ raw: String, draftRevision: Int? = nil, to: [String]? = nil) {
+    func send(_ raw: String, draftRevision: Int? = nil) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         // Lowercase, as the gateway returns client ids.
         let message = PendingMessage(clientId: UUID().uuidString.lowercased(), text: text, createdAt: Date().epochMs,
-                                     state: .sending, draftRevision: draftRevision, to: to)
+                                     state: .sending, draftRevision: draftRevision)
         pending.append(message)
         persistOutbox()
         version += 1
@@ -307,7 +310,7 @@ final class ConversationStore {
             return
         }
         do {
-            let response = try await client.send(id, clientId: clientId, text: message.text, draftRevision: message.draftRevision, to: message.to)
+            let response = try await client.send(id, clientId: clientId, text: message.text, draftRevision: message.draftRevision)
             // Where the host draft is now: the next save starts from it, after reading its text (a draft
             // another device changed since is left alone and reported the same way). Nil: the host
             // draft is unknown here; the next appear's conversation read brings it.
@@ -320,9 +323,9 @@ final class ConversationStore {
             try? await Task.sleep(for: .seconds(12))
             if pending.contains(where: { $0.clientId == clientId && $0.state == .accepted }) { await refresh() }
         } catch GatewayError.http(409, "target_unavailable"?, _) {
-            // The cat it was for (named in `to`, or by an @ in the text) cannot be reached now, and the
-            // host sent nothing. The words go back into the composer for the owner to address again;
-            // nothing is rerouted on his behalf.
+            // An @-ed cat cannot be reached now, and the host sent nothing. The words go back into the
+            // composer (its routing line then says whom the same text would reach); nothing is rerouted
+            // on the owner's behalf.
             pending.removeAll { $0.clientId == clientId }
             persistOutbox()
             version += 1
@@ -362,7 +365,6 @@ final class ConversationStore {
     func editDraft(_ text: String) {
         guard text != draftSync.text else { return }
         draftSync.edit(text)
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, askTarget != nil { setAskTarget(nil) }
         replacedDraft = nil
         persistPendingDraft()
         draftSaveTask?.cancel()
@@ -395,7 +397,6 @@ final class ConversationStore {
         guard !previous.hasPrefix(reply) else { return } // asked about twice
         let rest = previous.trimmingCharacters(in: .whitespacesAndNewlines)
         draftSync.edit(rest.isEmpty ? reply : reply + rest)
-        setAskTarget(AskTarget(item: item))
         replacedDraft = nil
         persistPendingDraft()
         draftSaveTask?.cancel()

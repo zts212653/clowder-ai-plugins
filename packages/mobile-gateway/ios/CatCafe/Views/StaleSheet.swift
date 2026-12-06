@@ -85,6 +85,17 @@ struct StaleSheet: View {
                 .foregroundStyle(Palette.body)
                 .lineSpacing(2)
                 .lineLimit(4)
+            if let cat = item.cat, cat.handle == nil {
+                // Said before he asks: the cat that asked cannot be reached now (from home, the same on every device).
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
+                    Text("现在叫不到\(cat.name)：问问会发给这条线平常回话的猫")
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.warningText)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("staleUnreachable-\(item.id)")
+            }
             if reasonFor == item.id { reasonField(item) } else { actions(item) }
         }
         .padding(12)

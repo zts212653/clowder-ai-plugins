@@ -61,12 +61,16 @@ private struct ConversationScreen: View {
                     placeholder: composerPlaceholder,
                     offline: app.connection.isOffline,
                     focused: $composerFocused,
-                    recipient: store.recipient
+                    routing: store.routing
                 ) {
                     store.sendComposer()
                 }
             }
             .animation(.easeOut(duration: 0.2), value: store.replacedDraft)
+            // Whom the text goes to follows the text, however it changed.
+            .onChange(of: store.draft) { _, _ in store.refreshRouting() }
+            .onChange(of: app.connection.isOffline) { _, offline in if !offline { store.refreshRouting(after: .zero) } }
+            .task { store.refreshRouting(after: .zero) }
             .animation(.easeOut(duration: 0.2), value: store.draftSync.conflict)
             .background(ComposerBackdrop())
         }
