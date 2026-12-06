@@ -34,6 +34,13 @@ const MAX_ROOMS = 300;
 const ORPHAN_ACTIVITY_MS = 8000;
 /** A read position request the host could not take (busy, unreachable) is sent again after these waits. */
 const READ_RETRY_MS = [2000, 5000, 10000];
+/** Per conversation, the most message ids kept as taken by the host (not sent again). */
+const READ_TAKEN_MAX = 200;
+/**
+ * A shown message the host could not take as read yet (still queued: shown in history, not delivered) is
+ * asked again after these waits; the phone may never say it again, as nothing it sees changes on delivery.
+ */
+const READ_NOT_YET_MS = [5000, 15000, 45000, 120000, 300000];
 
 export interface SyncOptions {
   readonly upstream: UpstreamClient;
@@ -228,51 +235,94 @@ export class Sync {
     this.#threadMeta.trigger(threadId);
   }
 
-  /** Per conversation: a read position request on its way, and whether the phone asked again meanwhile. */
-  readonly #reads = new Map<string, { again: boolean }>();
+  /** Per conversation: shown message ids waiting to go to the host, in the order the phone said them, and whether one is on its way. */
+  readonly #reads = new Map<string, { queue: string[]; running: boolean }>();
+  /** Per conversation: ids the host's read position has reached; asking for them again changes nothing. */
+  readonly #readTaken = new Map<string, Set<string>>();
+  /** Per conversation: shown ids the host could not take as read yet, with how many times they were asked again. */
+  readonly #readNotYet = new Map<string, Map<string, number>>();
 
   /**
-   * The phone showed the owner the end of this conversation, with the app in front (construction plan item
-   * 15): the host moves his read position to its latest delivered message, as it does when he views a
-   * conversation at its end on the desktop (`POST /api/threads/:id/read/latest`). The host picks that message
-   * in its own order (a reply that finished last can sit above an earlier one in the timeline), and a reply
-   * still streaming does not count until it is delivered; then the phone shows it and says so again. Only the
-   * phone says when: a conversation left open on a phone in the background is not read. One request per
-   * conversation at a time, one more if the phone asked meanwhile; a host that is busy or unreachable is asked
-   * again after READ_RETRY_MS, then the next time the phone shows the end. Then home is read again.
+   * The phone showed the owner these messages at the end of this conversation, with the app in front
+   * (construction plan item 15). Each goes to the host as it is (`PATCH /api/threads/:id/read
+   * {upToMessageId}`, as the desktop's read of a message): the host checks it is his to read and delivered,
+   * places it in its own visibility order and never moves his position back, so the position ends at the
+   * latest of them in the host's order. As on the desktop that position is a watermark: what comes before
+   * it in the host's order counts as read; nothing after the latest shown message does. The gateway
+   * neither orders messages nor picks a newer one: only ids the phone said are sent, also when the host is
+   * asked again. One request per conversation at a time; an id asked for while it is on its way is sent
+   * once more after. A host that is busy or unreachable is asked again with the same id after
+   * READ_RETRY_MS, then when the phone says it again; one the host cannot take yet (still queued) is asked
+   * again after READ_NOT_YET_MS. Then home is read again.
    */
-  markRead(threadId: string): void {
-    const pending = this.#reads.get(threadId);
-    if (pending) {
-      pending.again = true;
+  markRead(threadId: string, seen: readonly string[]): void {
+    if (this.#stopped) return;
+    let slot = this.#reads.get(threadId);
+    if (!slot) this.#reads.set(threadId, (slot = { queue: [], running: false }));
+    const taken = this.#readTaken.get(threadId);
+    for (const id of seen) if (!taken?.has(id) && !slot.queue.includes(id)) slot.queue.push(id);
+    if (slot.running) return;
+    if (slot.queue.length === 0) {
+      this.#reads.delete(threadId);
       return;
     }
-    const slot = { again: true };
-    this.#reads.set(threadId, slot);
+    const running = slot;
+    running.running = true;
     void (async () => {
-      while (slot.again && !this.#stopped) {
-        slot.again = false;
-        await this.#readLatest(threadId);
+      while (running.queue.length && !this.#stopped) {
+        const id = running.queue.shift()!;
+        if (!this.#readTaken.get(threadId)?.has(id)) await this.#readUpTo(threadId, id);
       }
       this.#reads.delete(threadId);
       this.homeData.soon();
     })();
   }
 
-  async #readLatest(threadId: string): Promise<void> {
+  async #readUpTo(threadId: string, messageId: string): Promise<void> {
     for (let attempt = 0; ; attempt++) {
       try {
-        await this.#o.upstream.json('POST', `/api/threads/${encodeURIComponent(threadId)}/read/latest`, {});
+        const res = await this.#o.upstream.json<{ advanced?: unknown; caughtUp?: unknown } | null>(
+          'PATCH',
+          `/api/threads/${encodeURIComponent(threadId)}/read`,
+          { upToMessageId: messageId },
+        );
+        if (res?.advanced === true || res?.caughtUp === true) this.#tookRead(threadId, messageId);
+        else this.#notYetRead(threadId, messageId);
         return;
       } catch (error) {
         const final = error instanceof UpstreamError && error.status < 500;
         if (final || attempt >= READ_RETRY_MS.length || this.#stopped) {
-          this.#o.log('warn', 'mobile gateway: could not move the read position', { threadId, error: String(error) });
+          this.#o.log('warn', 'mobile gateway: could not move the read position', { threadId, messageId, error: String(error) });
           return;
         }
         await new Promise((r) => setTimeout(r, READ_RETRY_MS[attempt]).unref?.());
       }
     }
+  }
+
+  /** Nothing moved: the message is not delivered yet (or not his to read now). Asked again later, a few times. */
+  #notYetRead(threadId: string, messageId: string): void {
+    let waiting = this.#readNotYet.get(threadId);
+    if (!waiting) this.#readNotYet.set(threadId, (waiting = new Map()));
+    const asked = waiting.get(messageId) ?? 0;
+    if (asked >= READ_NOT_YET_MS.length) {
+      waiting.delete(messageId);
+      if (waiting.size === 0) this.#readNotYet.delete(threadId);
+      this.#o.log('info', 'mobile gateway: the host did not take a shown message as read', { threadId, messageId });
+      return;
+    }
+    waiting.set(messageId, asked + 1);
+    setTimeout(() => this.markRead(threadId, [messageId]), READ_NOT_YET_MS[asked]).unref?.();
+  }
+
+  #tookRead(threadId: string, messageId: string): void {
+    const waiting = this.#readNotYet.get(threadId);
+    waiting?.delete(messageId);
+    if (waiting?.size === 0) this.#readNotYet.delete(threadId);
+    let taken = this.#readTaken.get(threadId);
+    if (!taken) this.#readTaken.set(threadId, (taken = new Set()));
+    taken.add(messageId);
+    if (taken.size > READ_TAKEN_MAX) taken.delete(taken.values().next().value!);
   }
 
   /** Publish newly final messages to the phone, and count them as unread when nobody has it open. */

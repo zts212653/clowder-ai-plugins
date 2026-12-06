@@ -863,9 +863,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.stop(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "read":
             # What the phone showed the owner; GET /dev/requests is where a test reads it back.
-            up_to = body.get("upTo")
-            if not isinstance(up_to, str) or not 0 < len(up_to) <= 100:
-                return self.error(400, "bad_request", "upTo must be a message id")
+            seen = body.get("seen")
+            if not isinstance(seen, list) or not 1 <= len(seen) <= 50 or not all(isinstance(i, str) and 0 < len(i) <= 100 for i in seen):
+                return self.error(400, "bad_request", "seen must be 1 to 50 message ids")
             return self.send_json(202, {})
         self.error(404, "bad_request", "没有这个口")
 

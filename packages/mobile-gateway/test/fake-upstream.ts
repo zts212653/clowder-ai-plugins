@@ -37,6 +37,8 @@ export interface FakeState {
   holdReadAck?: (index: number) => Promise<void> | undefined;
   /** Answer the read-position request at this index with this status instead (503: the host is busy). */
   readAckStatus?: (index: number) => number | undefined;
+  /** Answer the read-position request at this index with this body instead (nothing moved: not delivered yet). */
+  readAckAnswer?: (index: number) => { advanced: boolean; caughtUp: boolean; handledMention: boolean } | undefined;
   holdBeforeThreads?: () => Promise<void> | undefined;
   /** Runs when a thread PATCH arrives, before the host applies it: a promise makes the host apply it later. */
   holdBeforePatch?: (threadId: string) => Promise<void> | undefined;
@@ -90,7 +92,7 @@ export interface FakeUpstream {
   readonly labelWrites: any[];
   /** `PATCH /api/threads/:id` bodies (with the CSRF header the gateway sent). */
   readonly threadPatches: any[];
-  /** `POST /api/threads/:id/read/latest` requests `{threadId, csrf}` (cat-cafe routes/threads.ts: the owner's read position, moved to the latest delivered message). */
+  /** `PATCH /api/threads/:id/read` requests `{threadId, upToMessageId, csrf}` (cat-cafe routes/threads.ts: the owner's read position). */
   readonly readAcks: any[];
   /** `GET /api/threads/:id` reads, by thread id. */
   readonly threadReads: string[];
@@ -278,16 +280,21 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       return t ? json(res, 200, t) : json(res, 404, { error: 'Thread not found' });
     }
-    const readAck = path.match(/^\/api\/threads\/([^/]+)\/read\/latest$/);
-    if (req.method === 'POST' && readAck) {
+    const readAck = path.match(/^\/api\/threads\/([^/]+)\/read$/);
+    if (req.method === 'PATCH' && readAck) {
+      // As the host (routes/threads.ts): the message must be in this thread (else 400); one not delivered yet, or
+      // not his to read, answers with nothing moved; the position never goes back.
       const threadId = decodeURIComponent(readAck[1]!);
-      readAcks.push({ threadId, csrf: req.headers['x-csrf-token'] });
+      const body = await read(req);
+      readAcks.push({ threadId, upToMessageId: body?.upToMessageId, csrf: req.headers['x-csrf-token'] });
       const index = readAcks.length - 1;
       await state.holdReadAck?.(index);
       const status = state.readAckStatus?.(index);
       if (status) return json(res, status, { error: 'unavailable' });
-      const latest = state.messages.get(threadId)?.at(-1);
-      return json(res, 200, { advanced: true, caughtUp: true, handledMention: false, messageId: latest?.id ?? null });
+      if (!state.messages.get(threadId)?.some((m) => m.id === body?.upToMessageId)) {
+        return json(res, 400, { error: 'upToMessageId does not belong to this thread' });
+      }
+      return json(res, 200, state.readAckAnswer?.(index) ?? { advanced: true, caughtUp: true, handledMention: false });
     }
     if (req.method === 'PATCH' && single) {
       // As the host: `bubbleCli` is one of global/expanded/collapsed (7b7d2eb5ce); `labelByName` toggles a

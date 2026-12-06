@@ -24,6 +24,8 @@ private struct ConversationScreen: View {
     @State private var showOriginal = false
     @State private var afterSheet: Route?
     @State private var atBottom = true
+    /// Rows with any part on screen (ids as in `store.rows`); kept while the owner is away from the end.
+    @State private var visibleRows: Set<String> = []
     @Environment(\.scenePhase) private var scenePhase
     @State private var pagingReady = false
     /// Points between the top of the visible area and the top of the content.
@@ -115,17 +117,18 @@ private struct ConversationScreen: View {
             app.didOpen(store.id)
         }
         .onDisappear { app.didClose(store.id) }
-        // Read is what he was shown: the newest message on screen, this conversation on top, the app in front.
-        .onChange(of: shownNewest, initial: true) { _, newest in
-            if newest != nil { store.showedNewest() } else { store.leftEnd() }
+        // Read is what he was shown at the end: the delivered messages on screen, this conversation on top, the
+        // app in front. Coming back to the end starts a new visit, which says what is on screen again.
+        .onChange(of: shownAtEnd, initial: true) { _, shown in
+            if let shown { store.showed(shown) } else { store.leftEnd() }
         }
         .animation(.easeOut(duration: 0.2), value: app.connection)
     }
 
-    /// The newest message while the owner can see it; nil while he cannot.
-    private var shownNewest: String? {
+    /// The delivered messages on screen while the owner sees the end; nil while he does not.
+    private var shownAtEnd: [String]? {
         guard atBottom, scenePhase == .active, app.frontConversationId == store.id else { return nil }
-        return store.messages.last?.id
+        return store.messageIds(inRows: visibleRows)
     }
 
     private func pushAfterSheet() {
@@ -296,10 +299,13 @@ private struct ConversationScreen: View {
                         .frame(height: 1)
                         .id("bottom")
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
                 .padding(.bottom, 10)
             }
+            // Any part on screen counts: a reply taller than the screen never shows half of itself at once.
+            .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { visibleRows = Set($0) }
             .modifier(ScrollEdges { top, bottom in
                 distanceFromTop = top
                 // Follow the newest only while the end of the list is (nearly) on screen.

@@ -351,9 +351,9 @@ test('the phone says what it showed: the owner\'s read position on the host foll
   assert.equal(res.status, 200);
   await new Promise((r) => setTimeout(r, 200));
   assert.equal(g.upstream.readAcks.length, 0, 'a page is not read until the phone shows it');
-  const read = await call(g.port, 'POST', `/v1/conversations/${ASK}/read`, { key: g.key, body: { upTo: '0000000000000002-000001-0000000b' } });
+  const read = await call(g.port, 'POST', `/v1/conversations/${ASK}/read`, { key: g.key, body: { seen: ['0000000000000002-000001-0000000b'] } });
   assert.equal(read.status, 202);
   for (const stop = Date.now() + 3000; g.upstream.readAcks.length === 0 && Date.now() < stop; ) await new Promise((r) => setTimeout(r, 20));
-  assert.deepEqual(g.upstream.readAcks.map((a: any) => a.threadId), [ASK], 'the host moves it to its latest delivered message');
+  assert.deepEqual(g.upstream.readAcks.map((a: any) => [a.threadId, a.upToMessageId]), [[ASK, '0000000000000002-000001-0000000b']], 'the host moves it to the message the phone showed');
   assert.ok(g.upstream.readAcks[0].csrf, 'with the session CSRF');
 });

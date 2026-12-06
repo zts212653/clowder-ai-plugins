@@ -159,10 +159,10 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["processBrief-msg_demo_0203"].isSelected, "brief by default")
         sleep(2)
         shot("04-lead-bubbles-process")
-        // Shown on screen with the app in front: the phone tells the Mac he has read up to the newest.
+        // Shown on screen at the end with the app in front: the phone tells the Mac which messages he saw.
         let reads = mock.requests().filter { $0.path == "/v1/conversations/\(main)/read" }
-        XCTAssertFalse(reads.isEmpty, "the newest message on screen is reported read")
-        XCTAssertFalse((reads.last?.body?["upTo"] as? String ?? "").isEmpty)
+        let seen = reads.flatMap { $0.body?["seen"] as? [String] ?? [] }
+        XCTAssertTrue(seen.contains("msg_demo_0203"), "the newest message on screen is reported read: \(seen)")
         // 宪宪's replies from msg_demo_0104 to msg_demo_0150_after_4 are one run: one plate.
         XCTAssertTrue(element("namePlate-msg_demo_0104").exists)
         XCTAssertFalse(element("namePlate-msg_demo_0201").exists, "no plate inside a run")

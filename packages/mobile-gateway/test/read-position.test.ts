@@ -1,7 +1,8 @@
-// The owner's read position (construction plan item 15): only the phone says when it showed him a conversation's
-// end (`POST /v1/conversations/:id/read`); the gateway then has the host move his position to its latest delivered
-// message (as the desktop does), asks again when the host is busy, and reads home again so unread and order follow
-// the host promptly, also when he speaks from another device.
+// The owner's read position (construction plan item 15): only the phone says which messages it showed him at a
+// conversation's end (`POST /v1/conversations/:id/read`); the gateway sends each to the host as it is (the host
+// orders them and never moves back), never a message the phone did not show, asks again with the same one when the
+// host is busy, and reads home again so unread and order follow the host promptly, also when he speaks from
+// another device.
 // Also: a conversation pinned since the host last ranked home is a home row at once. All data is made up.
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -39,63 +40,98 @@ test('a phone in the background, its conversation still focused: what arrives is
   assert.equal(g.upstream.readAcks.length, 0);
 });
 
-test('asks while a read request is on its way: one more follows, not one per ask', async (t) => {
+test('each shown id goes to the host as it is; one asked for while on its way is sent once more after', async (t) => {
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   t.after(() => release());
-  const asks: string[] = [];
+  const asks: Array<{ method: string; url: string; body: any }> = [];
   const upstream = {
-    json: async (method: string, url: string) => {
-      if (method !== 'POST') return null;
-      asks.push(url);
+    json: async (method: string, url: string, body: any) => {
+      if (method !== 'PATCH') return null;
+      asks.push({ method, url, body });
       if (asks.length === 1) await gate;
       return { advanced: true, caughtUp: true };
     },
   };
   const sync = new Sync({ upstream: upstream as any, store: new GatewayStore(() => Date.now()), hub: { publish() {} } as any, labels: { stop() {} } as any, focused: () => new Set(), setRooms() {}, log() {} });
   t.after(() => sync.stop());
-  sync.markRead('thread_demo');
-  sync.markRead('thread_demo');
-  sync.markRead('thread_demo');
+  sync.markRead('thread_demo', ['msg_a']);
+  sync.markRead('thread_demo', ['msg_b', 'msg_c']);
+  sync.markRead('thread_demo', ['msg_a', 'msg_b']); // a new visit says msg_a again while it is on its way
   release();
-  await until(() => asks.length === 2);
+  await until(() => asks.length === 3);
   await new Promise((r) => setTimeout(r, 50));
-  // The host picks the latest delivered message in its own order; the gateway does not compare messages.
-  assert.deepEqual(asks, ['/api/threads/thread_demo/read/latest', '/api/threads/thread_demo/read/latest']);
+  // The host orders them; the gateway sends what the phone showed, once each it took.
+  assert.deepEqual(asks.map((a) => [a.url, a.body.upToMessageId]), [
+    ['/api/threads/thread_demo/read', 'msg_a'],
+    ['/api/threads/thread_demo/read', 'msg_b'],
+    ['/api/threads/thread_demo/read', 'msg_c'],
+  ]);
+  sync.markRead('thread_demo', ['msg_c']);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(asks.length, 3, 'an id the host took is not sent again');
 });
 
-test('over HTTP: asks while one is held become one more; a bad id is refused, an unknown conversation is 404', async (t) => {
+test('a message the host has and the phone did not show is never read: on the way, or after it arrives', async (t) => {
   const g = await paired();
   t.after(g.close);
   const now = Date.now();
-  const [a, b, c] = [msg(PLAIN, 'opus55', now + 1000), msg(PLAIN, 'opus55', now + 2000), msg(PLAIN, 'opus55', now + 3000)];
-  g.upstream.state.messages.get(PLAIN)!.push(a, b, c);
+  const [a, b] = [msg(PLAIN, 'opus55', now + 1000), msg(PLAIN, 'gemini-neon', now + 2000)];
+  g.upstream.state.messages.get(PLAIN)!.push(a);
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   t.after(() => release());
   g.upstream.state.holdReadAck = (index) => (index === 0 ? gate : undefined);
-  const read = (upTo: unknown) => call(g.port, 'POST', `/v1/conversations/${PLAIN}/read`, { key: g.key, body: { upTo } });
-  assert.equal((await read(a.id)).status, 202);
+  const read = (seen: unknown) => call(g.port, 'POST', `/v1/conversations/${PLAIN}/read`, { key: g.key, body: { seen } });
+  assert.equal((await read([a.id])).status, 202);
   await until(() => g.upstream.readAcks.length === 1);
-  assert.equal((await read(c.id)).status, 202);
-  assert.equal((await read(b.id)).status, 202);
+  g.upstream.state.messages.get(PLAIN)!.push(b); // reaches the host after the phone showed a, before the host answers
   release();
-  await until(() => g.upstream.readAcks.length === 2);
-  await new Promise((r) => setTimeout(r, 50));
-  assert.deepEqual(g.upstream.readAcks.map((x: any) => x.threadId), [PLAIN, PLAIN]);
-  assert.equal((await read('')).status, 400);
-  assert.equal((await read('x'.repeat(101))).status, 400);
-  assert.equal((await call(g.port, 'POST', '/v1/conversations/thread_demo_nowhere/read', { key: g.key, body: { upTo: a.id } })).status, 404);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(g.upstream.readAcks.map((x: any) => [x.upToMessageId, Boolean(x.csrf)]), [[a.id, true]]);
 });
 
-test('the host is busy when the phone reads: the gateway asks it again', async (t) => {
+test('the host is busy: it is asked again with the same message, not a newer one', async (t) => {
   const g = await paired();
   t.after(g.close);
-  const newest = g.upstream.state.messages.get(PLAIN)!.at(-1)!;
+  const shown = g.upstream.state.messages.get(PLAIN)!.at(-1)!;
   g.upstream.state.readAckStatus = (index) => (index === 0 ? 503 : undefined);
-  assert.equal((await call(g.port, 'POST', `/v1/conversations/${PLAIN}/read`, { key: g.key, body: { upTo: newest.id } })).status, 202);
+  assert.equal((await call(g.port, 'POST', `/v1/conversations/${PLAIN}/read`, { key: g.key, body: { seen: [shown.id] } })).status, 202);
+  await until(() => g.upstream.readAcks.length === 1);
+  const newer = msg(PLAIN, 'gemini-neon', Date.now() + 5000, { content: '示例：手机还没拿到的新消息' });
+  g.upstream.state.messages.get(PLAIN)!.push(newer);
   await until(() => g.upstream.readAcks.length === 2, 5000);
-  t.diagnostic(`asked again after the host answered 503`);
+  assert.deepEqual(g.upstream.readAcks.map((x: any) => x.upToMessageId), [shown.id, shown.id]);
+});
+
+test('a message the host could not take yet is sent when the phone says it again; bad bodies are 400, an unknown conversation 404', async (t) => {
+  const g = await paired();
+  t.after(g.close);
+  const shown = g.upstream.state.messages.get(PLAIN)!.at(-1)!;
+  g.upstream.state.readAckAnswer = (index) => (index === 0 ? { advanced: false, caughtUp: false, handledMention: false } : undefined);
+  const read = (body: unknown, id = PLAIN) => call(g.port, 'POST', `/v1/conversations/${id}/read`, { key: g.key, body });
+  assert.equal((await read({ seen: [shown.id] })).status, 202);
+  await until(() => g.upstream.readAcks.length === 1);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await read({ seen: [shown.id] })).status, 202);
+  await until(() => g.upstream.readAcks.length === 2);
+  assert.equal((await read({ seen: [shown.id] })).status, 202); // taken now: not sent again
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(g.upstream.readAcks.length, 2);
+  for (const bad of [{}, { seen: [] }, { seen: [''] }, { seen: ['x'.repeat(101)] }, { seen: [7] }, { seen: 'msg' }, { seen: Array.from({ length: 51 }, (_, i) => `m${i}`) }]) {
+    assert.equal((await read(bad)).status, 400, JSON.stringify(bad).slice(0, 60));
+  }
+  assert.equal((await read({ seen: [shown.id] }, 'thread_demo_nowhere')).status, 404);
+});
+
+test('shown while still queued: the host takes nothing yet, the gateway asks it again later without the phone', async (t) => {
+  const g = await paired();
+  t.after(g.close);
+  const shown = g.upstream.state.messages.get(PLAIN)!.at(-1)!;
+  g.upstream.state.readAckAnswer = (index) => (index === 0 ? { advanced: false, caughtUp: false, handledMention: false } : undefined);
+  assert.equal((await call(g.port, 'POST', `/v1/conversations/${PLAIN}/read`, { key: g.key, body: { seen: [shown.id] } })).status, 202);
+  await until(() => g.upstream.readAcks.length === 2, 8000);
+  assert.deepEqual(g.upstream.readAcks.map((x: any) => x.upToMessageId), [shown.id, shown.id]);
 });
 
 test('the owner speaks on a home star from another device: its unread follows the host without waiting for the minute poll', async (t) => {
@@ -142,7 +178,7 @@ test('the phone reads a conversation: home stops showing it unread without waiti
     star.unread = false; // the host applies the read before it answers
     return undefined;
   };
-  assert.equal((await call(g.port, 'POST', `/v1/conversations/${LEARN}/read`, { key: g.key, body: { upTo: newest.id } })).status, 202);
+  assert.equal((await call(g.port, 'POST', `/v1/conversations/${LEARN}/read`, { key: g.key, body: { seen: [newest.id] } })).status, 202);
   await until(async () => (await unreadOf(g, LEARN)) === 0, 3000);
 });
 
