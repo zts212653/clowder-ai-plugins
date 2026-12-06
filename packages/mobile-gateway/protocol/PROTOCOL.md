@@ -302,10 +302,11 @@ The code expires after 5 minutes and works once.
     200 stars (the most it gives) stands in: a window cut by score; a host that scores more is logged once,
     and beyond those the time comes from the messages read.
   - `working`: running conversations opened from a `talking` conversation or belonging to a
-    `talking` group (`parentId` is then `group:<id>`). The gateway watches the ones opened from a slot
-    that are alive (active within the last 10 days, or running now); one finished long ago that starts
-    running again shows within the next executions read (30 s). Past the most rooms it watches (300), the
-    running ones and then the most recently active are kept.
+    `talking` group (`parentId` is then `group:<id>`). Of a talking group, the gateway always watches the
+    member the owner spoke in last; of its other members and of what was opened from a slot, the ones
+    alive (active within the last 10 days, or running now). One finished long ago that starts running
+    again shows within the next executions read (30 s). Past the most rooms it watches (300), the running
+    ones and then the most recently active are kept.
 
 ### What the app shows while the owner's actions cross reads
 

@@ -682,6 +682,36 @@ test('a talking conversation\'s children: only the ones alive are watched; an ol
   assert.equal(await g.upstream.roomSize(`thread:${OLD_GRANDKID}`), 0, 'its old child stays out');
 });
 
+test('a talking group: its members alive are watched, the ones finished long ago are not; an old one that runs again joins', async (t) => {
+  // A hand-made group can hold dozens of conversations finished long ago; the corner list shows the group by the
+  // one the owner spoke in last, so the rest take a room each for nothing, as a lead conversation's old children did.
+  const LATEST = 'thread_demo_group_latest';
+  const ACTIVE = 'thread_demo_group_active';
+  const OLD = 'thread_demo_group_old';
+  const OLD_KID = 'thread_demo_group_old_kid';
+  const fake = state();
+  fake.threads.push(
+    { id: LATEST, title: '示例：组里刚说过话的', lastActiveAt: now - 2 * MIN, participants: ['opus55'] },
+    { id: ACTIVE, title: '示例：组里一小时前动过的', lastActiveAt: now - 60 * MIN, participants: ['opus55'] },
+    { id: OLD, title: '示例：组里两个月前的', lastActiveAt: now - 60 * DAY, participants: ['opus55'] },
+    { id: OLD_KID, title: '示例：两个月前那条的子线', lastActiveAt: now - 61 * DAY, participants: ['opus55'], parentThreadId: OLD },
+  );
+  fake.groups = [{ id: 'attention_demo_group', name: '示例：一组', threadIds: [LATEST, ACTIVE, OLD] }];
+  fake.ownerTimes = [{ threadId: LATEST, lastOwnerAt: now - 2 * MIN }];
+  const g = await boot(fake);
+  t.after(g.close);
+  assert.ok((await g.home()).talking.some((s: any) => s.kind === 'group'), 'the group is talking');
+  await until(async () => (await g.upstream.roomSize(`thread:${ACTIVE}`)) > 0);
+  assert.ok((await g.upstream.roomSize(`thread:${LATEST}`)) > 0, 'the one he spoke in last');
+  assert.equal(await g.upstream.roomSize(`thread:${OLD}`), 0, 'finished two months ago: not watched');
+  assert.equal(await g.upstream.roomSize(`thread:${OLD_KID}`), 0);
+  // A cat starts on the old member; the thread list still says two months. The next executions read brings it in.
+  fake.executions.push({ executionId: 'exec_demo_group_old', turnInvocationId: 'inv_demo_group_old', threadId: OLD, catId: 'opus55', startedAt: Date.now(), cancelability: { state: 'cancelable' } });
+  g.upstream.io.to(`thread:${LATEST}`).emit('spawn_started', { threadId: LATEST, invocationId: 'inv_demo_group_latest', targetCats: ['opus55'] });
+  await until(async () => (await g.upstream.roomSize(`thread:${OLD}`)) > 0, 3000);
+  assert.equal(await g.upstream.roomSize(`thread:${OLD_KID}`), 0, 'its old child stays out');
+});
+
 test('past the most rooms: the children running now and then the most recently active are kept, not the first found', async (t) => {
   const BUSY = 'thread_demo_busy';
   const KIDS = Array.from({ length: 310 }, (_, i) => `thread_demo_busy_kid_${String(i).padStart(3, '0')}`); // kid_000 most recent
