@@ -244,14 +244,16 @@ final class AppModel {
     }
 
     /// 不处理: the stale items leave home at once and the host closes them, waking no cat. Long lists
-    /// (「全部不处理」) and failures go as for Not now.
-    func dismissStale(_ items: [WaitingItem], reason: String? = nil) async {
+    /// (「全部不处理」) and failures go as for Not now. True when all of them went through.
+    @discardableResult
+    func dismissStale(_ items: [WaitingItem], reason: String? = nil) async -> Bool {
         let done = await putAway(items, failure: String(localized: "没能标为不处理：")) { client, ids in
             let answer = try await client.dismissStale(ids, reason: reason)
             return (answer.run, answer.version, answer.dismissed)
         }
-        guard done else { return }
+        guard done else { return false }
         toast = items.count == 1 ? String(localized: "已标为不处理") : String(localized: "\(items.count) 件已标为不处理")
+        return true
     }
 
     /// Takes items off home at once and writes that in requests of at most `snoozeBatch`, one after

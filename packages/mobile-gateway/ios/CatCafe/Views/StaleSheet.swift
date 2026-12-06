@@ -5,7 +5,9 @@ import SwiftUI
 /// item can be dismissed (「不处理」, with a reason or without; still no cat wakes) or asked about
 /// (「问问」: back in its conversation with the cat's words quoted in the composer, so the cat wakes
 /// only when the owner sends). 「全部不处理」 dismisses the whole list. The list is `home.stale` as
-/// shown, so a dismissal on its way is already gone; the sheet closes once nothing is left.
+/// shown, so a dismissal on its way is already gone; the sheet closes once nothing is left and no
+/// dismissal is on its way. A reason stays with its item until its dismissal went through: when one
+/// fails, the item comes back with its reason open again.
 struct StaleSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -13,7 +15,10 @@ struct StaleSheet: View {
 
     /// The item whose 「不处理」 is open for a reason.
     @State private var reasonFor: String?
-    @State private var reason = ""
+    /// What was written per item, kept until its dismissal went through.
+    @State private var reasons: [String: String] = [:]
+    /// Dismissals on their way: the sheet does not close under them.
+    @State private var sending = 0
     @State private var confirmAll = false
     @FocusState private var reasonFocused: Bool
 
@@ -49,18 +54,19 @@ struct StaleSheet: View {
             .confirmationDialog("这 \(items.count) 件都不处理？", isPresented: $confirmAll, titleVisibility: .visible) {
                 Button("全部不处理", role: .destructive) {
                     let all = items
-                    Task { await app.dismissStale(all) }
+                    Task { await send(all, reason: nil) }
                 }
                 .accessibilityIdentifier("staleDismissAllConfirm")
             } message: {
                 Text("不会叫醒任何猫。")
             }
+            .toast(Bindable(app).toast)
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationBackground(Palette.surface1)
         .onChange(of: items.isEmpty) { _, empty in
-            if empty { dismiss() }
+            if empty, sending == 0 { dismiss() }
         }
     }
 
@@ -92,10 +98,7 @@ struct StaleSheet: View {
         HStack(spacing: 8) {
             Spacer()
             Button("不处理") {
-                withAnimation(.easeOut(duration: 0.18)) {
-                    reason = ""
-                    reasonFor = item.id
-                }
+                withAnimation(.easeOut(duration: 0.18)) { reasonFor = item.id }
                 reasonFocused = true
             }
             .buttonStyle(QuietPill())
@@ -108,7 +111,7 @@ struct StaleSheet: View {
 
     private func reasonField(_ item: WaitingItem) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("理由（可不写）", text: $reason, axis: .vertical)
+            TextField("理由（可不写）", text: Binding(get: { reasons[item.id] ?? "" }, set: { reasons[item.id] = $0 }), axis: .vertical)
                 .lineLimit(1...3)
                 .font(.system(size: 13.5))
                 .focused($reasonFocused)
@@ -123,14 +126,27 @@ struct StaleSheet: View {
                     .buttonStyle(QuietPill())
                     .accessibilityIdentifier("staleReasonCancel-\(item.id)")
                 Button("不处理") {
-                    let written = reason
                     reasonFor = nil
-                    Task { await app.dismissStale([item], reason: written) }
+                    Task { await send([item], reason: reasons[item.id]) }
                 }
                 .buttonStyle(PrimaryPill())
                 .accessibilityIdentifier("staleConfirm-\(item.id)")
             }
         }
+    }
+
+    /// Sends 不处理 and settles the sheet by its outcome: reasons of what went through are dropped; a
+    /// single item that failed opens its reason again (it is back on the list as the newest home has it).
+    private func send(_ batch: [WaitingItem], reason: String?) async {
+        sending += 1
+        let ok = await app.dismissStale(batch, reason: reason)
+        sending -= 1
+        if ok {
+            for item in batch { reasons[item.id] = nil }
+        } else if batch.count == 1, items.contains(where: { $0.id == batch[0].id }) {
+            withAnimation(.easeOut(duration: 0.18)) { reasonFor = batch[0].id }
+        }
+        if items.isEmpty, sending == 0 { dismiss() }
     }
 
     private func daysWaited(_ item: WaitingItem) -> Int64 {

@@ -349,14 +349,38 @@ public struct WaitingItem: Codable, Hashable, Sendable, Identifiable {
 }
 
 extension WaitingItem {
-    /// The cat's words as a Markdown quote, for 「问问」: what the owner's reply answers, then an empty
-    /// line for his question. The cat's name leads the first line.
-    public var quoteForReply: String {
+    /// What 「问问」 writes into the composer: an excerpt of the cat's words as a Markdown quote, then an
+    /// empty line and the cat's handle, after which the owner writes his question.
+    /// - The excerpt is at most three lines and `quoteLimit` characters and ends in "…" when anything was
+    ///   cut. It says which request he answers; the cat has its own words in full in the conversation
+    ///   (and the host's `text` is itself cut at 600 characters, always past this limit).
+    /// - The handle is `@<cat id>`, which the host always routes to that cat; written as plain text, so
+    ///   the owner can change it. An @ in the quoted words is made inert (＠) so the reply wakes no one else.
+    public var replyDraft: String {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lines = (words.isEmpty ? line : words).components(separatedBy: "\n")
+        let source = (words.isEmpty ? line : words).replacingOccurrences(of: "@", with: "＠")
+        let lines = source.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        var cut = lines.count > 3
+        var budget = Self.quoteLimit
+        var kept: [String] = []
+        for line in lines.prefix(3) {
+            if budget == 0 { cut = true; break }
+            if line.count > budget {
+                kept.append(String(line.prefix(budget)))
+                cut = true
+                break
+            }
+            kept.append(line)
+            budget -= line.count
+        }
+        if cut, let last = kept.popLast() { kept.append(last + "…") }
         let who = cat.map { "\($0.name)：" } ?? ""
-        return lines.enumerated().map { "> " + ($0.offset == 0 ? who : "") + $0.element }.joined(separator: "\n") + "\n\n"
+        let quote = kept.enumerated().map { "> " + ($0.offset == 0 ? who : "") + $0.element }.joined(separator: "\n")
+        return quote + "\n\n" + (cat.map { "@\($0.id) " } ?? "")
     }
+
+    /// The most characters of the cat's words 「问问」 quotes.
+    public static let quoteLimit = 200
 }
 
 public struct WorkingItem: Codable, Hashable, Sendable, Identifiable {

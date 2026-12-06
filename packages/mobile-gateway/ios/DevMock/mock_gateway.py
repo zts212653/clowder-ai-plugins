@@ -54,6 +54,7 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
 - POST /dev/offline {"seconds"}: drops every connection for that long, like 断网.
 - POST /dev/home-delay {"ms"}: the next GET /v1/home takes the home as it is when the request
   comes and answers it ms later (an old read that answers late).
+- POST /dev/dismiss-fail {"ms"}: the next 不处理 answers 503 upstream_unavailable after ms.
 - POST /dev/restart {"putOff": [waiting ids], "push": bool}: as if the gateway started again: the next
   run, whose versions count from 1, with those waiting items put off on the desktop meanwhile; with
   "push", its first home goes out as an event at once.
@@ -235,6 +236,7 @@ class State:
         self.run = int(time.time())
         self.home_version = 0
         self.snooze_fail_once = False     # dev: the next Not now answers 503
+        self.dismiss_fail_ms = None       # dev: the next 不处理 answers 503 after this long
         self.pin_delay_ms = 0             # dev: the next pin or unpin is written this late            # dev: the next home read answers this late, with the home of when it came
         self.requests = []            # what the app asked, for GET /dev/requests
         self.children = {}            # id -> [Conversation]
@@ -760,6 +762,9 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["dev", "reset-home"]:
             STATE.reset_home()
             return self.send_json(200, {})
+        if parts == ["dev", "dismiss-fail"]:
+            STATE.dismiss_fail_ms = int(body.get("ms", 0))
+            return self.send_json(200, {})
         if parts == ["dev", "restart"]:
             STATE.restart(set(body.get("putOff", [])), bool(body.get("push")))
             return self.send_json(200, {})
@@ -783,6 +788,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(400, "bad_request", "ids must be 1 to 200 stale ids of at most 600 characters")
             if reason is not None and (not isinstance(reason, str) or len(reason.strip()) > 500):
                 return self.error(400, "bad_request", "reason must be a string of at most 500 characters")
+            if STATE.dismiss_fail_ms is not None:
+                delay, STATE.dismiss_fail_ms = STATE.dismiss_fail_ms, None
+                time.sleep(delay / 1000)
+                return self.error(503, "upstream_unavailable", "Cat Café is not reachable on this Mac right now")
             dismissed, version = STATE.dismiss_stale(set(ids))
             return self.send_json(200, {"dismissed": dismissed, "run": STATE.run, "version": version})
         if parts == ["v1", "waiting", "snooze"]:
