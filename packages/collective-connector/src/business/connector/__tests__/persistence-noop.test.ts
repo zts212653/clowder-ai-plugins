@@ -113,7 +113,7 @@ it('disk equality compares exact bytes rather than lossy UTF8 decoded strings', 
 });
 
 for (const weak of ['file', 'directory']) {
-  it(`an unchanged draft cannot skip ${weak} privacy violations`, async () => {
+  it.skipIf(process.platform === 'win32')(`an unchanged draft cannot skip ${weak} POSIX privacy violations`, async () => {
     const snapshot = persistence.snapshot();
     await chmod(weak === 'file' ? persistence.filePath : directory, weak === 'file' ? 0o644 : 0o755);
     const refusal = persistence.transaction(() => undefined);

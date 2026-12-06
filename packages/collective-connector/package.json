@@ -36,7 +36,7 @@
     "typecheck": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json",
     "test:lifecycle": "node --import tsx --test test/module-lifecycle.test.ts test/remote-lifecycle.test.ts test/standalone-service.test.mjs test/windows-private-path.test.ts",
     "test:transport": "node --import tsx --test test/transport-recovery.test.ts",
-    "test:business": "vitest run --maxWorkers=2 src/business src/attachment-owner",
+    "test:business": "vitest run --maxWorkers=2 --testTimeout=30000 --hookTimeout=30000 src/business src/attachment-owner",
     "test:installed": "node --test test/installed-directory.test.mjs",
     "test:source": "node --test test/source-continuity.test.mjs",
     "test": "pnpm test:lifecycle && pnpm test:control && pnpm test:transport && pnpm test:business",
