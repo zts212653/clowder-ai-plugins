@@ -69,6 +69,30 @@ test('claude SDK mismatch never publishes text and Stop settles after the child 
   assert.equal(held.children[0].exitRead, true);
 });
 
+test('Claude SDK Stop suppresses a delayed result that echoes the primary input UUID', async () => {
+  const { createClaudeSdkAdapter } = await import('../../src/sdk/index.mjs');
+  const controller = new AbortController();
+  const { actions } = createClaudeSdkAdapter(({ prompt, options }) => ({
+    async *[Symbol.asyncIterator]() {
+      const { value: input } = await prompt[Symbol.asyncIterator]().next();
+      yield { type: 'system', subtype: 'init', session_id: nativeId };
+      assert.equal(options.abortController.signal.aborted, true);
+      yield {
+        type: 'result', subtype: 'error_during_execution', terminal_reason: 'aborted_streaming',
+        is_error: true, session_id: nativeId, user_message_uuids: [input.uuid],
+      };
+    },
+    close() {},
+  }));
+  const context = { signal: controller.signal, nativeRuntime: { openProcess() { assert.fail('unexpected native spawn'); } } };
+  assert.equal(actions.openSession(open, context).ok, true);
+  const events = actions.startTurn({ ...turn, initialDeliveryId: 'initial-fixture' }, context);
+  assert.equal((await events.next()).value.type, 'native_bound');
+  controller.abort();
+  assert.deepEqual(await Array.fromAsync(events), [{ type: 'done', outcome: 'cancelled' }]);
+});
+
+
 test('Host cancellation before the first turn prevents launch', async (t) => {
   const { actions, context, controller, children } = await fixtureRuntime(t);
   const noGrant = { signal: context.signal };
