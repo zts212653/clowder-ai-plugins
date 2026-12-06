@@ -40,4 +40,14 @@ jobs:
       - run: pnpm --filter @clowder-ai/collective-connector build
       - run: pnpm --filter @clowder-ai/collective-connector typecheck
       - run: pnpm --filter @clowder-ai/collective-connector test
+        if: runner.os != 'Windows'
+      - name: Test Collective on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: >-
+          pnpm --filter @clowder-ai/collective-connector exec node --import tsx --test --test-concurrency=1
+          test/module-lifecycle.test.ts test/remote-lifecycle.test.ts test/standalone-service.test.mjs test/windows-private-path.test.ts
+          && pnpm --filter @clowder-ai/collective-connector test:control
+          && pnpm --filter @clowder-ai/collective-connector test:transport
+          && pnpm --filter @clowder-ai/collective-connector test:business
       - run: pnpm --filter @clowder-ai/collective-connector test:source

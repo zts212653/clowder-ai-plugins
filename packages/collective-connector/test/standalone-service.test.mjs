@@ -16,8 +16,9 @@ import { fixture as publicSourceFixture } from '../src/business/connector/__test
 const root = fileURLToPath(new URL('..', import.meta.url));
 const runtimeRoot = process.env.F290_INSTALLED_PACKAGE_ROOT ?? root;
 assert.ok(isAbsolute(runtimeRoot));
-const launcher =
-  runtimeRoot === root ? ['--import', 'tsx', 'src/business/service/cli.ts'] : ['dist/business/service/cli.js'];
+// Windows CI has already built this entry. Reuse it across the cold starts.
+const useBuiltService = runtimeRoot !== root || (process.platform === 'win32' && process.env.CI === 'true');
+const launcher = useBuiltService ? ['dist/business/service/cli.js'] : ['--import', 'tsx', 'src/business/service/cli.ts'];
 
 test('help is side-effect free even when the saved listener configuration is unusable', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'collective-cli-help-'));
