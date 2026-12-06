@@ -2,10 +2,11 @@ import CatCafeKit
 import SwiftUI
 
 /// The sky: the same stars as the home list, drawn as a constellation over the whole screen
-/// (F124 final design §3). Tap or hold a star to focus it: a waiting star opens the peek card, any
-/// other shows a bubble with its line; tap it again to open. Tap a moon to peek at that
-/// conversation. Push up anywhere to go back to the list. The frame loop only runs while the sky
-/// is on screen and the app is active.
+/// (F124 final design §3), placed by score (`rank`), not by the list's order. Tap or hold a star to
+/// focus it: a waiting star opens the peek card, any other shows a bubble with its line; tap it again
+/// to open. Tap a moon to peek at that conversation (lit moons at any zoom). 「N 只猫在等你」 lists what
+/// is waiting; a tap there lifts its star and opens the card. Push up anywhere to go back to the list.
+/// The frame loop only runs while the sky is on screen and the app is active.
 struct SkyView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
@@ -19,6 +20,7 @@ struct SkyView: View {
     @State private var scene = SkyScene()
     @State private var focused: String?
     @State private var showWaitLines = false
+    @State private var showWaitList = false
     @State private var onScreen = false
     @State private var downAt: CGPoint?
     @State private var moved = false
@@ -47,6 +49,12 @@ struct SkyView: View {
                 .accessibilityAddTraits(.allowsDirectInteraction)
                 bubble(bottomInset: bottomInset)
                 hud.padding(.top, geo.safeAreaInsets.top + 8)
+                if showWaitList {
+                    waitList
+                        .padding(.top, geo.safeAreaInsets.top + 46)
+                        .padding(.horizontal, 14)
+                        .transition(.opacity.combined(with: .offset(y: -6)))
+                }
                 VStack {
                     Spacer()
                     Button(action: onClose) {
@@ -64,11 +72,11 @@ struct SkyView: View {
         .accessibilityIdentifier("sky")
         .onAppear {
             scene.reduceMotion = reduceMotion
-            scene.update(home.stars)
+            scene.update(Self.byScore(home.stars))
             onScreen = true
         }
         .onDisappear { onScreen = false }
-        .onChange(of: home.stars) { _, stars in scene.update(stars) }
+        .onChange(of: home.stars) { _, stars in scene.update(Self.byScore(stars)) }
         .onChange(of: peek == nil) { _, closed in
             // A card from a star closed: let the star drop back into the overview.
             if closed, scene.lifted { backToAll() }
@@ -166,6 +174,61 @@ struct SkyView: View {
 
     private func star(_ id: String) -> HomeStar? { home.stars.first { $0.id == id } }
 
+    /// The sky's order: by score, so a star keeps its size and place whatever the list's order.
+    static func byScore(_ stars: [HomeStar]) -> [HomeStar] { stars.sorted { $0.rank < $1.rank } }
+
+    /// A waiting item from the list: its star lifted (the star itself, or the one its moon circles)
+    /// and its peek card open.
+    private func peekItem(_ item: WaitingItem) {
+        withAnimation(.easeOut(duration: 0.18)) { showWaitList = false }
+        showWaitLines = false
+        scene.showWaitLines = false
+        var card = Peek(item: item, home: home, nowMs: app.nowMs)
+        if let owner = home.stars.first(where: { $0.id == item.conversationId || $0.kids.contains { $0.id == item.conversationId } }) {
+            withAnimation(.easeOut(duration: 0.18)) {
+                focused = owner.id
+                scene.focus(owner.id, lifted: true)
+            }
+            card.starId = owner.id
+        }
+        peek = card
+    }
+
+    /// What is waiting, in the host's order: the cat, its first line; a tap opens its card.
+    private var waitList: some View {
+        let ink = theme.night ? Color(hex: 0xFAF9F5) : Palette.ink
+        let soft = theme.night ? Color(hex: 0xA09D96) : Palette.faint
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(home.waiting.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 { Rectangle().fill(theme.night ? Color.white.opacity(0.08) : Palette.surface3).frame(height: 1) }
+                    Button { peekItem(item) } label: {
+                        HStack(spacing: 7) {
+                            if let cat = item.cat { AvatarView(cat: cat, size: 20, ring: false) }
+                            Text(item.cat?.name ?? String(localized: "猫")).font(.system(size: 13, weight: .medium)).foregroundStyle(ink).lineLimit(1).fixedSize()
+                            Text(MarkdownBlock.plainLine(item.line)).font(.system(size: 13)).foregroundStyle(soft).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(TimeText.ago(item.at, nowMs: app.nowMs)).font(.system(size: 12)).foregroundStyle(soft).lineLimit(1).fixedSize()
+                        }
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("skyWait-\(item.id)")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: 260)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(theme.night ? Color(hex: 0x1F1E1B) : Palette.canvas, in: RoundedRectangle(cornerRadius: 14))
+        .shadow(color: .black.opacity(0.2), radius: 12, y: 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("skyWaitList")
+    }
+
     // MARK: Chrome
 
     private var hud: some View {
@@ -177,11 +240,12 @@ struct SkyView: View {
                         Text("\(home.waitingCats) 只猫在等你")
                     }
                 } action: {
-                    showWaitLines.toggle()
-                    scene.showWaitLines = showWaitLines
+                    withAnimation(.easeOut(duration: 0.18)) { showWaitList.toggle() }
+                    showWaitLines = showWaitList
+                    scene.showWaitLines = showWaitList
                 }
                 .overlay(Capsule().strokeBorder(Color(hex: 0xC08A2A, opacity: showWaitLines ? 0.6 : 0)))
-                .accessibilityHint("连线到在等你的星")
+                .accessibilityHint("列出在等你的件")
                 .accessibilityIdentifier("skyWaiting")
             }
             if focused != nil {
