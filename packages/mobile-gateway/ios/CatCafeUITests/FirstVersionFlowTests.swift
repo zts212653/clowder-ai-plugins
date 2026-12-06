@@ -238,7 +238,7 @@ final class FirstVersionFlowTests: XCTestCase {
         sleep(1)
         shot("17-reconnected-draft-kept")
         // Send the kept draft so it does not linger in the composer.
-        app.buttons["composerSend"].tap()
+        tapSend()
         sleep(2)
         back()
 
@@ -269,7 +269,7 @@ final class FirstVersionFlowTests: XCTestCase {
         let homeField = element("composerField")
         must(homeField, 5)
         homeField.typeText("从首页说一句")
-        app.buttons["composerSend"].tap()
+        tapSend()
         must(text(containing: "从首页说一句"), 10)
         sleep(4)
         dismissKeyboard()
@@ -280,7 +280,7 @@ final class FirstVersionFlowTests: XCTestCase {
         compose.tap()
         must(homeField, 5)
         homeField.typeText("断网一会儿")
-        app.buttons["composerSend"].tap()
+        tapSend()
         must(element("offlineBar"), 20)
         back()
         let rankItem = app.buttons["waiting-wait_demo_rank"]
@@ -375,7 +375,7 @@ final class FirstVersionFlowTests: XCTestCase {
 
         // 26. Send: the message carries the draft revision (so the host clears that draft) and the composer empties.
         let beforeSend = mock.lastSeq()
-        app.buttons["composerSend"].tap()
+        tapSend()
         sleep(2)
         let sends = mock.requests(since: beforeSend).filter { $0.method == "POST" && $0.path == "/v1/conversations/\(leadId)/messages" }
         XCTAssertEqual(sends.count, 1)
@@ -622,16 +622,20 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertFalse(sinceAsk.contains { $0.method == "POST" && $0.path.hasSuffix("/messages") }, "nothing sent")
         XCTAssertTrue(waitFor(element("composerRecipient"), labelContaining: "发给 奶盖"), "the host's preview: the handle decides it")
         shot("32h-ask-quoted")
-        // The text alone decides whom it goes to: a second @ the owner writes is a second cat, in the
-        // preview and in what the host gets.
+        // The text alone decides whom it goes to: a second @ the owner writes is a second cat. While the
+        // new text's preview is on its way (held 3 s), the old line is gone and the send waits.
+        mock.call("POST", "dev/preview-delay", body: ["ms": 3000])
         askField.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.92)).tap()
         askField.typeText("@codex61-sol 你也看看")
-        XCTAssertTrue(waitFor(element("composerRecipient"), labelContaining: "发给 奶盖、小太阳"), "both, as written")
+        XCTAssertTrue(waitFor(element("composerRecipient"), labelContaining: "正在确认发给谁"), "the old line is dropped at once")
+        XCTAssertFalse(app.buttons["composerSend"].isEnabled, "nothing to send until the line speaks for this text")
+        XCTAssertTrue(waitFor(element("composerRecipient"), labelContaining: "发给 奶盖、小太阳", timeout: 8), "both, as written")
+        mock.call("POST", "dev/preview-delay", body: ["ms": 0])
         let seqBeforeAskSend = mock.lastSeq()
-        app.buttons["composerSend"].tap()
+        tapSend()
         sleep(2)
         let askSend = mock.requests(since: seqBeforeAskSend).first { $0.method == "POST" && $0.path.hasSuffix("/messages") }
-        XCTAssertNil(askSend?.body?["to"], "the send carries only its text")
+        XCTAssertEqual(Set(askSend?.body?["expectTo"] as? [String] ?? []), ["gemini-neon", "codex61-sol"], "the send names the cats the line showed")
         XCTAssertTrue((askSend?.body?["text"] as? String)?.hasPrefix("@gemini-neon\n> 奶盖") ?? false)
         XCTAssertTrue(waitForDisappearance(element("composerRecipient"), timeout: 3), "sent: the composer is empty, the line goes")
         back()
@@ -650,12 +654,22 @@ final class FirstVersionFlowTests: XCTestCase {
                        "no handle line")
         XCTAssertTrue(waitFor(element("composerRecipient"), labelContaining: "发给 小太阳"), "whom it would reach instead")
         shot("32h2-ask-unreachable")
+        // Between the preview and the send the host's routing changes (another device spoke here):
+        // nothing is sent, the words come back, and he is told; then, as shown again, it goes.
+        mock.call("POST", "dev/reroute")
         let seqBeforePlain = mock.lastSeq()
-        app.buttons["composerSend"].tap()
+        tapSend()
+        XCTAssertTrue(text(containing: "收件的猫变了").waitForExistence(timeout: 5))
+        let unchanged = NSPredicate(format: "value BEGINSWITH %@", "> 旧砚砚：清掉旧备份盘")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: unchanged, evaluatedWith: element("composerField"))], timeout: 5), .completed,
+                       "the words are back")
+        shot("32h2-recipients-changed")
+        XCTAssertTrue(waitFor(element("composerRecipient"), labelContaining: "发给 小太阳"))
+        tapSend()
         sleep(2)
-        let plainSend = mock.requests(since: seqBeforePlain).first { $0.method == "POST" && $0.path.hasSuffix("/messages") }
-        XCTAssertNotNil(plainSend)
-        XCTAssertNil(plainSend?.body?["to"])
+        let plainSends = mock.requests(since: seqBeforePlain).filter { $0.method == "POST" && $0.path.hasSuffix("/messages") }
+        XCTAssertEqual(plainSends.count, 2, "refused once, then sent")
+        XCTAssertEqual(plainSends.last?.body?["expectTo"] as? [String], ["codex61-sol"])
         // An @ to a cat the host cannot reach is refused and nothing is sent: the words come back into
         // the composer, the conversation says why, and the preview says that cat cannot be reached.
         send("@codex-retired 还在吗")
@@ -752,11 +766,20 @@ final class FirstVersionFlowTests: XCTestCase {
         return XCTWaiter.wait(for: [gone], timeout: timeout) == .completed
     }
 
+    /// Types and sends; waits for the send button, which waits for the line to say whom the text goes to.
     private func send(_ text: String) {
         let field = element("composerField")
         field.tap()
         field.typeText(text)
-        app.buttons["composerSend"].tap()
+        tapSend()
+    }
+
+    /// Taps send once it is enabled (it waits for the line to speak for the current text).
+    private func tapSend(file: StaticString = #filePath, line: UInt = #line) {
+        let button = app.buttons["composerSend"]
+        let enabled = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: button)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 8), .completed, "send stayed disabled", file: file, line: line)
+        button.tap()
     }
 
     /// Taps the empty left margin of the history (no links or buttons there): the list's tap

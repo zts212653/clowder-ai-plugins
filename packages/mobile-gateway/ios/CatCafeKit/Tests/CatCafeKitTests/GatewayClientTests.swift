@@ -71,6 +71,13 @@ final class GatewayClientTests: XCTestCase {
         XCTAssertEqual(body?.keys.sorted(), ["clientId", "text"], "the host decides whom from the text")
     }
 
+    func testASendCarriesTheCatsItsLineShowedWhenGiven() async throws {
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c2","messageId":"m2","draftRevision":null}"#)
+        _ = try await client().send("thread_demo", clientId: "c2", text: "@gemini-neon @codex61-sol 看看", expectTo: ["gemini-neon", "codex61-sol"])
+        let body = try JSONSerialization.jsonObject(with: StubProtocol.recorded[0].body) as? [String: Any]
+        XCTAssertEqual(body?["expectTo"] as? [String], ["gemini-neon", "codex61-sol"])
+    }
+
     func testSetHomeErrorCarriesTheGatewayCode() async {
         StubProtocol.answer(status: 404, body: #"{"code":"conversation_not_found","message":"没有这条对话"}"#)
         do {

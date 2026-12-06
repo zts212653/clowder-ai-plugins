@@ -16,7 +16,7 @@ import type { GatewayStore, UpstreamThread } from '../state/store.js';
 import type { Sync } from '../state/sync.js';
 import { readDraft, writeDraftText, type HostDraft } from '../upstream/draft.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
-import { findMessage, readMessages, type MessagePage } from '../upstream/reads.js';
+import { findMessage, previewRouting, readMessages, type MessagePage } from '../upstream/reads.js';
 import { readThreadInto, takeThreadAnswer } from '../state/thread-reads.js';
 import { createAvatarRoute, type AvatarResizer } from './avatars.js';
 import { createHomeRoutes } from './home-routes.js';
@@ -47,6 +47,13 @@ const READY_WAIT_MS = 15_000;
 const DRAFT_MAX_CHARS = 100_000;
 /** The host's answers when it cannot route to a cat the text @-s (the text alone decides whom a send goes to). */
 const TARGET_REFUSALS = new Set(['INVALID_EXPLICIT_TARGETS', 'ROUTING_TARGET_UNAVAILABLE', 'ROUTING_CONFIRMATION_REQUIRED']);
+
+/** 1 to 10 distinct non-blank cat ids of at most 200 characters, else undefined. */
+function catIdList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 10) return undefined;
+  if (!value.every((v) => typeof v === 'string' && v.trim() && v.length <= 200)) return undefined;
+  return new Set(value).size === value.length ? (value as string[]) : undefined;
+}
 
 
 const isRevision = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
@@ -147,6 +154,8 @@ export function createRoutes(s: RouteServices) {
     if (!rawClientId || !UUID.test(rawClientId)) throw new HttpError(400, 'bad_request', 'clientId must be a UUID');
     if (!text.trim()) throw new HttpError(400, 'bad_request', 'text is empty');
     if (draftRevision !== null && !isRevision(draftRevision)) throw new HttpError(400, 'bad_request', 'draftRevision must be a non-negative integer');
+    const expectTo = body.expectTo === undefined ? null : catIdList(body.expectTo);
+    if (expectTo === undefined) throw new HttpError(400, 'bad_request', 'expectTo must be 1 to 10 distinct cat ids');
     // A UUID compared case-insensitively: normalized once here, so the upstream idempotency key, the
     // dedupe map, the 202 body and the echoed message all carry the same lowercase id.
     const clientId = rawClientId.toLowerCase();
@@ -156,10 +165,19 @@ export function createRoutes(s: RouteServices) {
     if (!entry) {
       await requireConversation(threadId);
       const result = (async () => {
+        // With `expectTo` (the cats the phone's preview showed), what the owner saw is what is sent: the
+        // host's routing for this text now must be those cats, and the message is pinned to them
+        // (confirmed targets), so nothing that changes after this check moves it. Otherwise nothing is sent.
+        const confirmedTargetCats = expectTo ? await confirmRecipients(threadId, text, expectTo) : null;
         let response: { status: number; body: unknown };
         try {
-          // Only the text: the host reads its @s (or the conversation's own rule) to decide whom it goes to.
-          response = await s.upstream.send('POST', '/api/messages', { content: text, threadId, idempotencyKey: clientId });
+          // Without `expectTo`, only the text: the host reads its @s (or the conversation's rule).
+          response = await s.upstream.send('POST', '/api/messages', {
+            content: text,
+            threadId,
+            idempotencyKey: clientId,
+            ...(confirmedTargetCats ? { confirmedTargetCats } : {}),
+          });
         } catch (error) {
           throw upstreamFailure(error);
         }
@@ -187,6 +205,24 @@ export function createRoutes(s: RouteServices) {
     }
     const { messageId, draftRevision: draftAfter } = await entry.result;
     sendJson(res, 202, { clientId, messageId, draftRevision: draftAfter });
+  }
+
+  /** The cats `expectTo` names, when the host would send `text` to exactly them now; else throws 409. */
+  async function confirmRecipients(threadId: string, text: string, expectTo: readonly string[]): Promise<string[]> {
+    let preview;
+    try {
+      preview = await previewRouting(s.upstream, threadId, text);
+    } catch (error) {
+      throw upstreamFailure(error);
+    }
+    if (preview.requiresConfirmation || preview.unavailableTargets.length > 0)
+      throw new HttpError(409, 'target_unavailable', 'Cat Café cannot reach a cat this message @-mentions');
+    const now = new Set(preview.targetCats);
+    if (now.size !== expectTo.length || expectTo.some((id) => !now.has(id)))
+      throw new HttpError(409, 'recipients_changed', 'Whom this goes to changed since it was shown', {
+        targets: preview.targetCats.map((catId) => ({ catId, name: s.store.catNames(catId).name })),
+      });
+    return [...expectTo];
   }
 
   async function stop(threadId: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -405,7 +441,7 @@ export function createRoutes(s: RouteServices) {
     try {
       await route(req, res);
     } catch (error) {
-      if (error instanceof HttpError) return sendError(res, error.status, error.code, error.message);
+      if (error instanceof HttpError) return sendError(res, error.status, error.code, error.message, error.extra);
       s.log('warn', 'mobile gateway: request failed', { path: req.url?.split('?')[0], error: String(error) });
       sendError(res, 500, 'internal_error', 'The gateway hit an unexpected error');
     }

@@ -864,6 +864,8 @@ public struct SendMessageRequest: Codable, Hashable, Sendable {
     /// The host draft revision the composer showed, so the gateway clears that draft; left
     /// out when the message was not written in the conversation's composer.
     public var draftRevision: Int?
+    /// The cats the composer showed; the gateway sends to exactly them, or answers 409 `recipients_changed`.
+    public var expectTo: [String]?
 }
 
 /// Whom the host would send a conversation's text to now (its routing preview, read-only).

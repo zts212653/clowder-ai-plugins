@@ -791,6 +791,16 @@
         }
       }
     },
+    "暂时看不到会发给谁：照这条线平常的规则发": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't see whom this goes to right now: it goes the usual way for this conversation"
+          }
+        }
+      }
+    },
     "更多 %lld 条": {
       "localizations": {
         "en": {
@@ -883,6 +893,16 @@
         }
       }
     },
+    "正在确认发给谁…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking whom this goes to…"
+          }
+        }
+      }
+    },
     "每 %lld 天一次": {
       "localizations": {
         "en": {
@@ -899,6 +919,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Every %lld days · due"
+          }
+        }
+      }
+    },
+    "没发出去：收件的猫变了。原话放回输入框了，看一眼上面写的发给谁再发": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not sent: whom it goes to has changed. Your words are back in the box; check the line above and send again"
           }
         }
       }

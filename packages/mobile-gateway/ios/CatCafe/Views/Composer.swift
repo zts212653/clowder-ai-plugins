@@ -8,12 +8,13 @@ struct ComposerBar: View {
     let placeholder: String
     var offline: Bool
     var focused: FocusState<Bool>.Binding
-    /// Whom the text would go to, from the host's routing preview; said above the field.
-    var routing: RoutingPreview? = nil
+    /// Whom the text goes to, from the host's routing preview; said above the field. While it is being
+    /// checked for the current text, the send waits (what the owner sees is what is sent).
+    var routing: ConversationStore.RoutingLine? = nil
     var onSend: () -> Void
 
     private var canSend: Bool {
-        !offline && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !offline && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && routing != .checking
     }
 
     var body: some View {
@@ -65,9 +66,31 @@ struct ComposerBar: View {
         onSend()
     }
 
+    @ViewBuilder private func routingLine(_ line: ConversationStore.RoutingLine) -> some View {
+        switch line {
+        case .ready(let preview): previewLine(preview)
+        case .checking: quietLine("paperplane", String(localized: "正在确认发给谁…"))
+        case .unknown: quietLine("questionmark.circle", String(localized: "暂时看不到会发给谁：照这条线平常的规则发"))
+        }
+    }
+
+    private func quietLine(_ symbol: String, _ words: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: symbol).font(.system(size: 11))
+            Text(verbatim: words)
+        }
+        .font(Fonts.meta)
+        .foregroundStyle(Palette.faint)
+        .lineLimit(1)
+        .padding(.leading, 8)
+        .padding(.top, 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("composerRecipient")
+    }
+
     /// 「发给 奶盖、小太阳」, with why when no @ in the text decides it; @-ed cats the host cannot run in
     /// warning colour.
-    private func routingLine(_ routing: RoutingPreview) -> some View {
+    private func previewLine(_ routing: RoutingPreview) -> some View {
         let names = routing.targets.map(\.name).joined(separator: "、")
         let blocked = routing.unavailable.map(\.name).joined(separator: "、")
         return HStack(alignment: .firstTextBaseline, spacing: 5) {

@@ -54,6 +54,9 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
 - POST /dev/offline {"seconds"}: drops every connection for that long, like 断网.
 - POST /dev/home-delay {"ms"}: the next GET /v1/home takes the home as it is when the request
   comes and answers it ms later (an old read that answers late).
+- POST /dev/preview-delay {"ms"}: every routing preview answers that late (0 to stop).
+- POST /dev/reroute: the next send carrying `expectTo` finds the host would now route elsewhere (409
+  recipients_changed, nothing sent).
 - POST /dev/dismiss-fail {"ms"}: the next 不处理 answers 503 upstream_unavailable after ms.
 - POST /dev/restart {"putOff": [waiting ids], "push": bool}: as if the gateway started again: the next
   run, whose versions count from 1, with those waiting items put off on the desktop meanwhile; with
@@ -181,6 +184,27 @@ NAIGAI = cat("gemini-neon", "奶盖", "Gemini 4 Neon")
 OWNER = {"kind": "user"}
 
 
+def route_text(cid, text):
+    """Like the host's routing preview: the @s in the text (not on quote lines) to known cats decide it;
+    an @ to a -retired cat cannot run; with no @, the conversation's own cat (who replied last)."""
+    known = {c["id"]: c["name"] for c in (XIANXIAN, XIAOTAIYANG, XIAOXINGXING, NAIGAI)}
+    targets, unavailable = [], []
+    for line in text.split("\n"):
+        if line.lstrip().startswith(">"):
+            continue
+        for handle in re.findall(r"@([\w-]+)", line):
+            if handle.endswith("-retired") and all(u["catId"] != handle for u in unavailable):
+                unavailable.append({"catId": handle, "name": handle})
+            elif handle in known and all(t["catId"] != handle for t in targets):
+                targets.append({"catId": handle, "name": known[handle]})
+    if targets or unavailable:
+        return {"targets": targets, "reason": "current_message_mentions", "unavailable": unavailable,
+                "requiresConfirmation": bool(unavailable)}
+    c = STATE.conversations[cid].get("cat")
+    fallback = [{"catId": c["id"], "name": c["name"]}] if c else []
+    return {"targets": fallback, "reason": "recent_replier", "unavailable": [], "requiresConfirmation": False}
+
+
 # ---------------------------------------------------------------------------
 # Certificate
 
@@ -237,6 +261,8 @@ class State:
         self.home_version = 0
         self.snooze_fail_once = False     # dev: the next Not now answers 503
         self.dismiss_fail_ms = None       # dev: the next 不处理 answers 503 after this long
+        self.preview_delay_ms = 0         # dev: routing previews answer this late
+        self.reroute_once = False         # dev: the next expectTo check finds other cats
         self.pin_delay_ms = 0             # dev: the next pin or unpin is written this late            # dev: the next home read answers this late, with the home of when it came
         self.requests = []            # what the app asked, for GET /dev/requests
         self.children = {}            # id -> [Conversation]
@@ -762,6 +788,12 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["dev", "reset-home"]:
             STATE.reset_home()
             return self.send_json(200, {})
+        if parts == ["dev", "preview-delay"]:
+            STATE.preview_delay_ms = int(body.get("ms", 0))
+            return self.send_json(200, {})
+        if parts == ["dev", "reroute"]:
+            STATE.reroute_once = True
+            return self.send_json(200, {})
         if parts == ["dev", "dismiss-fail"]:
             STATE.dismiss_fail_ms = int(body.get("ms", 0))
             return self.send_json(200, {})
@@ -942,29 +974,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, changed)
 
     def routing_preview(self, cid, body):
-        """Like the host's routing preview: the @s in the text (not on quote lines) to known cats decide it;
-        an @ to a -retired cat cannot run; with no @, the conversation's own cat (who replied last)."""
         text = body.get("text")
         if not isinstance(text, str) or len(text) > 50000:
             return self.error(400, "bad_request", "text must be a string of at most 50000 characters")
         if cid not in STATE.conversations:
             return self.error(404, "conversation_not_found", "没有这条对话")
-        known = {c["id"]: c["name"] for c in (XIANXIAN, XIAOTAIYANG, XIAOXINGXING, NAIGAI)}
-        targets, unavailable = [], []
-        for line in text.split("\n"):
-            if line.lstrip().startswith(">"):
-                continue
-            for handle in re.findall(r"@([\w-]+)", line):
-                if handle.endswith("-retired") and all(u["catId"] != handle for u in unavailable):
-                    unavailable.append({"catId": handle, "name": handle})
-                elif handle in known and all(t["catId"] != handle for t in targets):
-                    targets.append({"catId": handle, "name": known[handle]})
-        if targets or unavailable:
-            return self.send_json(200, {"targets": targets, "reason": "current_message_mentions",
-                                        "unavailable": unavailable, "requiresConfirmation": bool(unavailable)})
-        c = STATE.conversations[cid].get("cat")
-        fallback = [{"catId": c["id"], "name": c["name"]}] if c else []
-        return self.send_json(200, {"targets": fallback, "reason": "recent_replier", "unavailable": [], "requiresConfirmation": False})
+        if STATE.preview_delay_ms:
+            time.sleep(STATE.preview_delay_ms / 1000)
+        return self.send_json(200, route_text(cid, text))
+
 
     def send_message(self, cid, body):
         client_id, text = body.get("clientId"), (body.get("text") or "").strip()
@@ -977,6 +995,16 @@ class Handler(BaseHTTPRequestHandler):
         # Dev: a cat whose id ends in -retired cannot be reached, as the host answers for an @ it cannot route.
         if re.search(r"@[\w-]*-retired\b", text):
             return self.error(409, "target_unavailable", "那只猫现在叫不到")
+        expect = body.get("expectTo")
+        if expect is not None:
+            # Like the gateway: the host's routing for this text now must be exactly these cats.
+            now = {t["catId"] for t in route_text(cid, text)["targets"]}
+            if STATE.reroute_once:
+                STATE.reroute_once = False
+                now = {"codex62-astra"}
+            if not isinstance(expect, list) or set(expect) != now:
+                return self.send_json(409, {"code": "recipients_changed", "message": "Whom this goes to changed since it was shown",
+                                            "targets": [{"catId": c, "name": c} for c in sorted(now)]})
         if "失败" in text and client_id not in STATE.failed_client_ids:
             STATE.failed_client_ids.add(client_id)
             return self.error(503, "upstream_unavailable", "家里的 Cat Café 没响应")
