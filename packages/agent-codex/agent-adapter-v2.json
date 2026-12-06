@@ -15,7 +15,8 @@
         "cancel",
         "release",
         "login",
-        "catalog"
+        "catalog",
+        "quota"
       ],
       "catalogProbe": {
         "args": [

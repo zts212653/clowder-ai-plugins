@@ -246,3 +246,57 @@ test('Codex streams command execution and general MCP tool calls only when Host 
     'done',
   ]);
 });
+
+test('only Codex CLI quota consumes the fixed account GET and preserves body priority and header-only values', async () => {
+  const { actions } = packaged.create().start();
+  const signal = new AbortController().signal;
+  let requests = 0;
+  const context = {
+    signal,
+    nativeRuntime: {
+      async requestJson(...args) {
+        assert.deepEqual(args, [{ requestId: 'quota', body: {} }, signal]);
+        requests++;
+        return {
+          status: 200,
+          statusText: '',
+          payload: {
+            observedAt: 12345,
+            usage: { rate_limit: { primary_window: { used_percent: 14.25, limit_window_seconds: 7200 } } },
+            headers: {
+              'x-codex-primary-used-percent': '89',
+              'x-codex-primary-reset-at': '1893456000',
+              'x-codex-secondary-used-percent': '7',
+              'x-codex-credits-balance': '12.5',
+            },
+          },
+        };
+      },
+    },
+  };
+  assert.deepEqual(await actions['codex.quota']({ url: 'https://irrelevant.example', body: { secret: 'unused' } }, context), {
+    source: 'provider-response',
+    observedAt: 12345,
+    windows: [
+      { id: 'codex-main', label: '2小时使用限额', unit: 'ratio', used: 0.1425, resetsAt: '2030-01-01T00:00:00.000Z' },
+      { id: 'codex-main', label: '每周使用限额', unit: 'ratio', used: 0.07 },
+      { id: 'codex-overflow', label: '溢出额度', unit: 'ratio', used: 0.875 },
+    ],
+  });
+  assert.equal(requests, 1);
+  assert.equal(Object.hasOwn(actions, 'codex-app-server.quota'), false);
+  await assert.rejects(actions['codex.quota']({}, { signal }), /quota_unavailable/);
+  await assert.rejects(
+    actions['codex.quota']({}, { signal, nativeRuntime: { requestJson: async () => ({ status: 429 }) } }),
+    /quota_unavailable/,
+  );
+  await assert.rejects(
+    actions['codex.quota']({}, {
+      signal,
+      nativeRuntime: {
+        requestJson: async () => ({ status: 200, payload: { observedAt: 12345, usage: {}, headers: {} } }),
+      },
+    }),
+    /quota_unavailable/,
+  );
+});

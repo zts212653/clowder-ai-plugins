@@ -1,4 +1,5 @@
 import { parseCodexModelCatalog } from './model-catalog.mjs';
+import { parseCodexQuota } from './quota.mjs';
 
 const unavailable = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
 
@@ -24,6 +25,13 @@ function create() {
             const nativeRuntime = context?.nativeRuntime;
             if (!nativeRuntime?.readCatalog) throw new Error('catalog_unavailable');
             return parseCodexModelCatalog(await nativeRuntime.readCatalog(context.signal));
+          },
+          async quota(_input, context) {
+            const request = context?.nativeRuntime?.requestJson;
+            if (!request) throw new Error('quota_unavailable');
+            const result = await request({ requestId: 'quota', body: {} }, context.signal);
+            if (result.status < 200 || result.status >= 300 || !result.payload) throw new Error('quota_unavailable');
+            return parseCodexQuota(result.payload);
           },
           async detect(_input, context) {
             const state = await context?.nativeRuntime?.inspect?.(context.signal) ?? unavailable;
