@@ -176,6 +176,21 @@ final class FirstVersionFlowTests: XCTestCase {
         must(text(containing: "停下了"), 10)
         shot("09-stopped")
 
+        // 9b. A send whose outcome is unknown, retried after the host canceled it (withdrawn on the desktop
+        // before any cat got it): the bubble goes, the words come back into the composer, and he is told.
+        mock.call("POST", "dev/cancel-next", body: ["status": "canceled"])
+        send("取消看看")
+        must(app.buttons["retryFailed"], 10)
+        app.buttons["retryFailed"].tap()
+        XCTAssertTrue(text(containing: "在别处取消了").waitForExistence(timeout: 5), "he is told")
+        XCTAssertTrue(waitForDisappearance(app.buttons["retryFailed"], timeout: 3), "no bubble left behind")
+        let canceledBack = NSPredicate(format: "value BEGINSWITH %@", "取消看看")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: canceledBack, evaluatedWith: element("composerField"))], timeout: 5), .completed,
+                       "the words are back")
+        shot("09b-canceled-back-in-box")
+        element("composerField").tap()
+        element("composerField").typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8))
+
         // 10–11. A failed send, its retry, and the reply: its earlier parts folded, with a card.
         let seqBeforeFailed = mock.lastSeq()
         send("这条先失败一下")

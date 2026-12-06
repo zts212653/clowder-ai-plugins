@@ -238,30 +238,77 @@ test('a retry the host refuses, while the first attempt lands meanwhile: the rec
   assert.deepEqual([res.status, res.body], [202, { clientId, messageId: '0000000000000007-000001-00000007', status: 'delivered', draftRevision: null }]);
 });
 
-test('a retry for a message removed since: 202 with status removed, and its words are not published again', async (t) => {
+test('a retry for a message removed or canceled since: 202 with that status, and its words are not published again', async (t) => {
   const g = await bootAsk();
   t.after(g.close);
-  const clientId = randomUUID();
+  const removedKey = randomUUID();
+  const canceledKey = randomUUID();
   const removedId = '0000000000000005-000001-00000005';
-  const keptId = '0000000000000006-000001-00000006';
-  const keptKey = randomUUID();
+  const canceledId = '0000000000000006-000001-00000006';
   const at = Date.now() - 60_000;
+  // Canceled: the host took it into the queue and it was withdrawn before any cat got it; its history does not show it.
   g.upstream.state.receipt = (_t, key) => ({
     status: 200,
-    body: key === clientId ? { status: 'removed', userMessage: { id: removedId, timestamp: at } } : { status: 'canceled', userMessage: { id: keptId, timestamp: at } },
+    body: key === removedKey ? { status: 'removed', userMessage: { id: removedId, timestamp: at } } : { status: 'canceled', userMessage: { id: canceledId, timestamp: at } },
   });
   const sse = events(g.port, g.key);
   t.after(sse.close);
   await sse.waitFor((e) => e.event === 'home');
-  const removed = await g.send({ clientId, text: '示例：这条已删除', expectTo: ['opus55'], retry: true });
-  assert.deepEqual([removed.status, removed.body], [202, { clientId, messageId: removedId, status: 'removed', draftRevision: null }]);
-  // One received and kept (canceled): echoed, at the time the host received it, not now.
-  const kept = await g.send({ clientId: keptKey, text: '示例：这条取消了', expectTo: ['opus55'], retry: true });
-  assert.deepEqual([kept.status, (kept.body as { status: string }).status], [202, 'canceled']);
+  const removed = await g.send({ clientId: removedKey, text: '示例：这条已删除', expectTo: ['opus55'], retry: true });
+  assert.deepEqual([removed.status, removed.body], [202, { clientId: removedKey, messageId: removedId, status: 'removed', draftRevision: null }]);
+  const canceled = await g.send({ clientId: canceledKey, text: '示例：这条取消了', expectTo: ['opus55'], retry: true });
+  assert.deepEqual([canceled.status, canceled.body], [202, { clientId: canceledKey, messageId: canceledId, status: 'canceled', draftRevision: null }]);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!sse.list().some((e) => e.event === 'message' && [removedId, canceledId].includes(e.data.message.id)), 'neither is published');
+  assert.equal(g.upstream.posts.length, 0);
+});
+
+test('a retry for a message still there: echoed at the time the host received it, not now', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  const clientId = randomUUID();
+  const keptId = '0000000000000004-000001-00000004';
+  const at = Date.now() - 60_000;
+  g.upstream.state.receipt = () => ({ status: 200, body: { status: 'delivered', userMessage: { id: keptId, timestamp: at } } });
+  const sse = events(g.port, g.key);
+  t.after(sse.close);
+  await sse.waitFor((e) => e.event === 'home');
+  const res = await g.send({ clientId, text: '示例：送到了', expectTo: ['opus55'], retry: true });
+  assert.deepEqual([res.status, (res.body as { status: string }).status], [202, 'delivered']);
   const echo = await sse.waitFor((e) => e.event === 'message' && e.data.message.id === keptId);
   assert.equal(echo.data.message.at, at);
-  assert.ok(!sse.list().some((e) => e.event === 'message' && e.data.message.id === removedId), 'the removed one is not published');
-  assert.equal(g.upstream.posts.length, 0);
+});
+
+test('a retry sent again is answered by the receipt after it: the host replays a message removed in between (202), and that is what the phone hears', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  const clientId = randomUUID();
+  // ① the receipt does not know it yet; ② the first attempt lands and is removed on another device; ③ the
+  // retry's send is the host's idempotent replay of it (202, its id); ④ the receipt now says removed.
+  let lookups = 0;
+  g.upstream.state.receipt = (_t, key) => {
+    lookups += 1;
+    if (lookups === 1) return { status: 200, body: { status: 'unknown' } };
+    const stored = g.upstream.state.messages.get(ASK)!.find((m: any) => m.clientMessageId === key);
+    return { status: 200, body: { status: 'removed', userMessage: { id: stored.id, timestamp: stored.timestamp } } };
+  };
+  const sse = events(g.port, g.key);
+  t.after(sse.close);
+  await sse.waitFor((e) => e.event === 'home');
+  const res = await g.send({ clientId, text: '示例：中间删掉了', expectTo: ['opus55'], retry: true });
+  const stored = g.upstream.state.messages.get(ASK)![0];
+  assert.deepEqual([res.status, res.body], [202, { clientId, messageId: stored.id, status: 'removed', draftRevision: null }]);
+  assert.equal(lookups, 2, 'asked again after the send');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!sse.list().some((e) => e.event === 'message' && e.data.message.id === stored.id), 'not published');
+});
+
+test('a first send is new to the host: its 202 is taken as it is, with no receipt lookup', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  const res = await g.send({ clientId: randomUUID(), text: TEXT });
+  assert.deepEqual([res.status, (res.body as { status: string }).status], [202, 'accepted']);
+  assert.equal(g.upstream.receipts.length, 0);
 });
 
 test('retry must be true or left out', async (t) => {

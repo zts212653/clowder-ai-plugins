@@ -1171,6 +1171,16 @@
         }
       }
     },
+    "这条在别处取消了，猫没收到。原话放回输入框了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This one was canceled elsewhere, and no cat got it. Your words are back in the box"
+          }
+        }
+      }
+    },
     "这条已经送到，后来在别处撤回或删掉了": {
       "localizations": {
         "en": {

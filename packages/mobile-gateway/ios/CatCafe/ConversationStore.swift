@@ -362,13 +362,21 @@ final class ConversationStore {
                 draftSync.sendAccepted(draftRevision: cleared)
                 persistPendingDraft()
             }
-            if response.status == .removed {
+            switch response.status {
+            case .removed:
                 // The host had it, and it was withdrawn or deleted since (on another device): nothing to show.
-                pending.removeAll { $0.clientId == clientId }
-                persistOutbox()
-                version += 1
+                dropPending(clientId)
                 toast = String(localized: "这条已经送到，后来在别处撤回或删掉了")
                 return
+            case .canceled:
+                // The host took it in, and its queue withdrew it before any cat got it: not sent, for good. The
+                // words go back to the owner, who may send them again (a new message).
+                dropPending(clientId)
+                giveBack(message.text)
+                toast = String(localized: "这条在别处取消了，猫没收到。原话放回输入框了")
+                return
+            case .accepted, .delivered:
+                break
             }
             // Still waiting for the `message` event; if the stream is down, look it up after a while.
             if pending.contains(where: { $0.clientId == clientId }) { setPending(clientId, .accepted) }
@@ -379,11 +387,8 @@ final class ConversationStore {
             // or the host would now send this to other cats than the line showed. The words go back into the
             // composer, whose line then says whom they would reach; nothing is rerouted on the owner's behalf.
             // Sent again, they are a new message with a new clientId.
-            pending.removeAll { $0.clientId == clientId }
-            persistOutbox()
-            version += 1
-            let held = draftSync.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            editDraft(held.isEmpty ? message.text : message.text + "\n\n" + held)
+            dropPending(clientId)
+            giveBack(message.text)
             toast = code == "recipients_changed"
                 ? String(localized: "没发出去：收件的猫变了。原话放回输入框了，看一眼上面写的发给谁再发")
                 : String(localized: "没发出去：要发给的猫现在叫不到。原话放回输入框了，改一下 @ 再发")
@@ -391,6 +396,18 @@ final class ConversationStore {
             app?.handle(error)
             setPending(clientId, .failed(AppModel.describe(error)))
         }
+    }
+
+    private func dropPending(_ clientId: String) {
+        pending.removeAll { $0.clientId == clientId }
+        persistOutbox()
+        version += 1
+    }
+
+    /// Words that were not sent go back into the composer, ahead of whatever it holds now.
+    private func giveBack(_ text: String) {
+        let held = draftSync.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        editDraft(held.isEmpty ? text : text + "\n\n" + held)
     }
 
     private func setPending(_ clientId: String, _ state: PendingMessage.State) {

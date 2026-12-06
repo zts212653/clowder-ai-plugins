@@ -50,14 +50,17 @@ interface OwnerSend {
   draftRevision: number | null;
 }
 
-/** What the host did with a send: received it now (`accepted`), or, by its receipt, earlier. */
+/** What the host did with a send, as its receipt says (`accepted` for a send it received just now). */
 interface SendOutcome {
   messageId: string;
   status: Receipt['status'];
   draftRevision: number | null;
 }
 
-/** cat-cafe's acceptance receipt for one owner message: still there (queued, delivered, canceled) or removed since. */
+/**
+ * cat-cafe's acceptance receipt for one owner message: on its way (`accepted`), delivered, canceled before any
+ * cat got it (the queue withdrew it; history does not show it), or removed (deleted or withdrawn).
+ */
 interface Receipt {
   status: 'accepted' | 'delivered' | 'canceled' | 'removed';
   id: string;
@@ -221,7 +224,9 @@ export function createRoutes(s: RouteServices) {
       const check = await checkRecipients(send.threadId, send.text, send.expectTo);
       if (!check.ok) throw check.error;
     }
-    return post(send);
+    // New to the host, so its 202 is this send received now (not a replay of an earlier one).
+    const id = await post(send);
+    return settled(send, { status: 'accepted', id, at: s.now() });
   }
 
   /**
@@ -229,14 +234,16 @@ export function createRoutes(s: RouteServices) {
    * reached the host, may still be on its way into it (a gateway that restarted while the host was storing it),
    * or may never have arrived. It is finished, never checked anew: what the host received decides (its
    * receipt); else the request goes again as it was, to the cats it named first, and the host's idempotent
-   * admission keeps it one message either way. Only the host settles it: when it refuses this request and
-   * still has no receipt, the outcome stays open (409 send_unsettled), never "not sent".
+   * admission keeps it one message either way. Its 202 may be a replay of a message canceled or removed since,
+   * so the receipt read after it says what the phone hears. Only the host settles it: when it refuses this
+   * request and still has no receipt, the outcome stays open (409 send_unsettled), never "not sent".
    */
   async function finishRetry(send: OwnerSend): Promise<SendOutcome> {
     const known = await receiptOf(send.threadId, send.clientId);
     if (known) return settled(send, known);
     try {
-      return await post(send);
+      const id = await post(send);
+      return settled(send, (await receiptOf(send.threadId, send.clientId)) ?? { status: 'accepted', id, at: s.now() });
     } catch (error) {
       if (!(error instanceof HttpError) || error.code !== 'target_unavailable') throw error;
       const landed = await receiptOf(send.threadId, send.clientId);
@@ -245,8 +252,11 @@ export function createRoutes(s: RouteServices) {
     }
   }
 
-  /** Sends to the host: with `expectTo`, pinned to those cats; without, the host reads the text's @s (or the conversation's rule). */
-  async function post({ threadId, clientId, text, expectTo, draftRevision }: OwnerSend): Promise<SendOutcome> {
+  /**
+   * Hands the message to the host, with `expectTo` pinned to those cats (without, the host reads the text's @s
+   * or the conversation's rule); returns the id it answered with. What that 202 means is the caller's to say.
+   */
+  async function post({ threadId, clientId, text, expectTo }: OwnerSend): Promise<string> {
     let response: { status: number; body: unknown };
     try {
       response = await s.upstream.send('POST', '/api/messages', {
@@ -261,9 +271,7 @@ export function createRoutes(s: RouteServices) {
     const b = (response.body ?? {}) as { userMessageId?: string; code?: string; error?: unknown };
     if (response.status === 202 || response.status === 200) {
       if (!b.userMessageId) throw new HttpError(502, 'upstream_error', 'Cat Café accepted the message without an id');
-      s.sync.ownerSent(threadId, b.userMessageId, clientId, text, s.now());
-      const draftAfter = draftRevision === null ? null : await takeSentText(threadId, draftRevision);
-      return { messageId: b.userMessageId, status: 'accepted', draftRevision: draftAfter };
+      return b.userMessageId;
     }
     if (response.status === 429) throw new HttpError(429, 'queue_full', 'The conversation queue is full; try again shortly');
     if (b.code && TARGET_REFUSALS.has(b.code))
@@ -274,11 +282,12 @@ export function createRoutes(s: RouteServices) {
   }
 
   /**
-   * The host received this send earlier: answered as its receipt says. A message removed since (deleted or
-   * withdrawn) is not published again; one that is still there is echoed at the time the host received it.
+   * The host has this send: answered as its receipt says. A message on its way or delivered is echoed at the
+   * time the host received it. One canceled before any cat got it, or removed (deleted or withdrawn), is not
+   * published: the host's history does not show it either.
    */
   async function settled({ threadId, clientId, text, draftRevision }: OwnerSend, receipt: Receipt): Promise<SendOutcome> {
-    if (receipt.status !== 'removed') s.sync.ownerSent(threadId, receipt.id, clientId, text, receipt.at);
+    if (receipt.status === 'accepted' || receipt.status === 'delivered') s.sync.ownerSent(threadId, receipt.id, clientId, text, receipt.at);
     const draftAfter = draftRevision === null ? null : await takeSentText(threadId, draftRevision);
     return { messageId: receipt.id, status: receipt.status, draftRevision: draftAfter };
   }

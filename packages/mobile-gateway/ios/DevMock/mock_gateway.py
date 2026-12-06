@@ -57,6 +57,9 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
 - POST /dev/preview-delay {"ms"}: every routing preview answers that late (0 to stop).
 - POST /dev/reroute: the next send carrying `expectTo` finds the host would now route elsewhere (409
   recipients_changed, nothing sent).
+- POST /dev/cancel-next {"status": "canceled" | "removed"}: the next first send answers 503 (its outcome
+  unknown); its retry then finds the host's receipt says that (withdrawn or deleted on another device
+  meanwhile) and answers 202 with it, adding no message.
 - POST /dev/dismiss-fail {"ms"}: the next 不处理 answers 503 upstream_unavailable after ms.
 - POST /dev/restart {"putOff": [waiting ids], "push": bool}: as if the gateway started again: the next
   run, whose versions count from 1, with those waiting items put off on the desktop meanwhile; with
@@ -263,6 +266,8 @@ class State:
         self.dismiss_fail_ms = None       # dev: the next 不处理 answers 503 after this long
         self.preview_delay_ms = 0         # dev: routing previews answer this late
         self.reroute_once = False         # dev: the next expectTo check finds other cats
+        self.cancel_next = None           # dev: the next first send fails, and its retry's receipt says this
+        self.cancel_ids = {}              # dev: client id -> the receipt status its retry finds
         self.pin_delay_ms = 0             # dev: the next pin or unpin is written this late            # dev: the next home read answers this late, with the home of when it came
         self.requests = []            # what the app asked, for GET /dev/requests
         self.children = {}            # id -> [Conversation]
@@ -794,6 +799,9 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["dev", "reroute"]:
             STATE.reroute_once = True
             return self.send_json(200, {})
+        if parts == ["dev", "cancel-next"]:
+            STATE.cancel_next = body.get("status") or "canceled"
+            return self.send_json(200, {})
         if parts == ["dev", "dismiss-fail"]:
             STATE.dismiss_fail_ms = int(body.get("ms", 0))
             return self.send_json(200, {})
@@ -997,6 +1005,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(409, "target_unavailable", "那只猫现在叫不到")
         expect = body.get("expectTo")
         retry = body.get("retry") is True
+        if not retry and STATE.cancel_next:
+            STATE.cancel_ids[client_id] = STATE.cancel_next
+            STATE.cancel_next = None
+            return self.error(503, "upstream_unavailable", "家里的 Cat Café 没响应")
+        if retry and client_id in STATE.cancel_ids:
+            status = STATE.cancel_ids.pop(client_id)
+            return self.send_json(202, {"clientId": client_id, "messageId": f"msg_demo_gone_{client_id[:8]}", "status": status, "draftRevision": None})
         if retry:
             # Like the gateway: a retry finishes the earlier send. What the host received decides (its receipt).
             with STATE.lock:
