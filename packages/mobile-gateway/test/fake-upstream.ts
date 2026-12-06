@@ -44,6 +44,11 @@ export interface FakeState {
   dropResponseAfterSendOnce?: boolean;
   /** Answer `POST /api/routing/preview` (cat-cafe routes/routing-preview.ts); default: no targets, `default_cat`. */
   routingPreview?: (body: any) => { status: number; body: unknown };
+  /**
+   * Runs when a message send arrives, before the host stores it: a promise makes the host store it later, as the
+   * real host does even when the sender's connection has closed meanwhile.
+   */
+  holdBeforeSend?: (body: any) => Promise<void> | undefined;
   /** Refuse a `POST /api/messages` as the host would (for example an @-ed cat it cannot route to). */
   refuseSend?: (body: any) => { status: number; body: unknown } | undefined;
   /** Accepted sends still queued (`threadId` → messages): the receipt finds them, the history read does not. */
@@ -417,6 +422,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       posts.push({ body, csrf: req.headers['x-csrf-token'] });
       const refused = state.refuseSend?.(body);
       if (refused) return json(res, refused.status, refused.body);
+      await state.holdBeforeSend?.(body);
+      // One message per idempotency key, whichever of two sends with it is stored first (the host's atomic admission).
       const list = state.messages.get(body.threadId) ?? [];
       let message = list.find((m) => m.clientMessageId === body.idempotencyKey);
       if (!message) {

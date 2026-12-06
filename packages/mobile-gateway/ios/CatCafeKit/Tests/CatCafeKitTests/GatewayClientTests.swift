@@ -78,6 +78,18 @@ final class GatewayClientTests: XCTestCase {
         XCTAssertEqual(body?["expectTo"] as? [String], ["gemini-neon", "codex61-sol"])
     }
 
+    func testARetrySaysSoAndTheAnswerSaysWhatTheHostDidWithIt() async throws {
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c3","messageId":"m3","status":"removed","draftRevision":null}"#)
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c4","messageId":"m4","draftRevision":null}"#)
+        let removed = try await client().send("thread_demo", clientId: "c3", text: "收到", expectTo: ["opus55"], retry: true)
+        let older = try await client().send("thread_demo", clientId: "c4", text: "收到")
+        let bodies = try StubProtocol.recorded.map { try JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }
+        XCTAssertEqual(bodies[0]?["retry"] as? Bool, true)
+        XCTAssertNil(bodies[1]?["retry"], "left out on a first send")
+        XCTAssertEqual(removed.status, .removed)
+        XCTAssertEqual(older.status, .accepted, "a gateway that does not say: received now")
+    }
+
     func testSetHomeErrorCarriesTheGatewayCode() async {
         StubProtocol.answer(status: 404, body: #"{"code":"conversation_not_found","message":"没有这条对话"}"#)
         do {

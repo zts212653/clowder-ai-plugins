@@ -19,6 +19,9 @@ struct PendingMessage: Codable, Hashable, Identifiable {
     var draftRevision: Int?
     /// The cats the composer said it goes to when sent; the gateway sends to exactly them or refuses.
     var expectTo: [String]? = nil
+    /// Whether it has gone out to the gateway at least once; nil in outboxes from older builds (taken as yes).
+    /// After that, every send of it is a retry: the gateway finishes that send and says "not sent" only when certain.
+    var transmitted: Bool? = nil
 
     var id: String { clientId }
 }
@@ -97,14 +100,6 @@ final class ConversationStore {
     private(set) var routing: RoutingLine?
     /// The text `routing` was answered for (`ready` / `unknown`).
     @ObservationIgnored private var routedText: String?
-    /// Words a send gave back (a 409) with the clientId they went out with: sending exactly these words again
-    /// reuses it, so the host's idempotency holds even if that attempt reached it after all.
-    @ObservationIgnored private var returned: ReturnedWords?
-
-    struct ReturnedWords: Codable, Equatable {
-        var text: String
-        var clientId: String
-    }
     @ObservationIgnored private var routingTask: Task<Void, Never>?
 
     enum RoutingLine: Equatable {
@@ -168,13 +163,6 @@ final class ConversationStore {
             draftSync.restore(buffer)
             writtenPendingDraft = buffer
         }
-        returned = app.disk.read(ReturnedWords.self, key: "returned-\(id)")
-    }
-
-    private func setReturned(_ words: ReturnedWords?) {
-        returned = words
-        guard let disk = app?.disk else { return }
-        if let words { disk.write(words, key: "returned-\(id)") } else { disk.remove(key: "returned-\(id)") }
     }
 
     /// Asks the host whom the composer's text would go to, `after` a pause (typing), replacing any ask
@@ -327,21 +315,17 @@ final class ConversationStore {
         }
         draftSaveTask?.cancel()
         replacedDraft = nil
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let reuse = returned?.text == trimmed ? returned?.clientId : nil
-        if returned != nil { setReturned(nil) }
         let revision = draftSync.sent()
         persistPendingDraft()
-        send(text, draftRevision: revision, expectTo: expectTo, clientId: reuse)
+        send(text, draftRevision: revision, expectTo: expectTo)
     }
 
-    /// `clientId`: words a send gave back go out again under the id they had.
-    func send(_ raw: String, draftRevision: Int? = nil, expectTo: [String]? = nil, clientId: String? = nil) {
+    func send(_ raw: String, draftRevision: Int? = nil, expectTo: [String]? = nil) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         // Lowercase, as the gateway returns client ids.
-        let message = PendingMessage(clientId: clientId ?? UUID().uuidString.lowercased(), text: text, createdAt: Date().epochMs,
-                                     state: .sending, draftRevision: draftRevision, expectTo: expectTo)
+        let message = PendingMessage(clientId: UUID().uuidString.lowercased(), text: text, createdAt: Date().epochMs,
+                                     state: .sending, draftRevision: draftRevision, expectTo: expectTo, transmitted: false)
         pending.append(message)
         persistOutbox()
         version += 1
@@ -362,9 +346,15 @@ final class ConversationStore {
             setPending(clientId, .failed("没有配对"))
             return
         }
+        // Marked before it goes, so a launch after a crash mid-send retries it as one.
+        let retry = message.transmitted ?? true
+        if !retry, let index = pending.firstIndex(where: { $0.clientId == clientId }) {
+            pending[index].transmitted = true
+            persistOutbox()
+        }
         do {
             let response = try await client.send(id, clientId: clientId, text: message.text, draftRevision: message.draftRevision,
-                                                 expectTo: message.expectTo)
+                                                 expectTo: message.expectTo, retry: retry)
             // Where the host draft is now: the next save starts from it, after reading its text (a draft
             // another device changed since is left alone and reported the same way). Nil: the host
             // draft is unknown here; the next appear's conversation read brings it.
@@ -372,20 +362,28 @@ final class ConversationStore {
                 draftSync.sendAccepted(draftRevision: cleared)
                 persistPendingDraft()
             }
+            if response.status == .removed {
+                // The host had it, and it was withdrawn or deleted since (on another device): nothing to show.
+                pending.removeAll { $0.clientId == clientId }
+                persistOutbox()
+                version += 1
+                toast = String(localized: "这条已经送到，后来在别处撤回或删掉了")
+                return
+            }
             // Still waiting for the `message` event; if the stream is down, look it up after a while.
             if pending.contains(where: { $0.clientId == clientId }) { setPending(clientId, .accepted) }
             try? await Task.sleep(for: .seconds(12))
             if pending.contains(where: { $0.clientId == clientId && $0.state == .accepted }) { await refresh() }
         } catch GatewayError.http(409, let code?, _) where code == "target_unavailable" || code == "recipients_changed" {
-            // Nothing was sent: an @-ed cat cannot be reached now, or the host would now send this to
-            // other cats than the line showed. The words go back into the composer, whose line then says
-            // whom they would reach; nothing is rerouted on the owner's behalf.
+            // Nothing was sent, for certain (the gateway says so only then): an @-ed cat cannot be reached now,
+            // or the host would now send this to other cats than the line showed. The words go back into the
+            // composer, whose line then says whom they would reach; nothing is rerouted on the owner's behalf.
+            // Sent again, they are a new message with a new clientId.
             pending.removeAll { $0.clientId == clientId }
             persistOutbox()
             version += 1
             let held = draftSync.text.trimmingCharacters(in: .whitespacesAndNewlines)
             editDraft(held.isEmpty ? message.text : message.text + "\n\n" + held)
-            setReturned(ReturnedWords(text: message.text, clientId: message.clientId))
             toast = code == "recipients_changed"
                 ? String(localized: "没发出去：收件的猫变了。原话放回输入框了，看一眼上面写的发给谁再发")
                 : String(localized: "没发出去：要发给的猫现在叫不到。原话放回输入框了，改一下 @ 再发")

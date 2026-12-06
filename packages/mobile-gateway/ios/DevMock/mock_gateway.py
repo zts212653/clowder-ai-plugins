@@ -16,8 +16,8 @@ Dev-only behaviour, to reach every state of the app from the simulator:
   reply word by word (delta events), then the final message (on the front desk,
   with a card).
 - A message containing 断网 makes the mock drop every connection for 25 seconds.
-- A message containing 失败 is answered with 503, so the app shows 未送到 · 重试;
-  retrying it (same clientId) then succeeds.
+- A message containing 失败 is answered with 503, so the app shows 没确认送到 · 重试;
+  retrying it (same clientId, `retry: true`) then succeeds.
 - A message containing 慢 makes the streamed reply slow (about 20 seconds).
 - Stop answers 200 for the current run; a message containing 新一轮 starts a new
   run behind the app's back, so the next stop gets 409 execution_replaced.
@@ -996,7 +996,14 @@ class Handler(BaseHTTPRequestHandler):
         if re.search(r"@[\w-]*-retired\b", text):
             return self.error(409, "target_unavailable", "那只猫现在叫不到")
         expect = body.get("expectTo")
-        if expect is not None:
+        retry = body.get("retry") is True
+        if retry:
+            # Like the gateway: a retry finishes the earlier send. What the host received decides (its receipt).
+            with STATE.lock:
+                received = next((m for m in STATE.messages.get(cid, []) if (m.get("clientId") or "").lower() == client_id), None)
+            if received:
+                return self.send_json(202, {"clientId": client_id, "messageId": received["id"], "status": "accepted", "draftRevision": None})
+        if expect is not None and not retry:
             # Like the gateway: the host's routing for this text now must be exactly these cats.
             now = {t["catId"] for t in route_text(cid, text)["targets"]}
             if STATE.reroute_once:
@@ -1011,7 +1018,7 @@ class Handler(BaseHTTPRequestHandler):
         with STATE.lock:
             existing = next((m for m in STATE.messages.get(cid, []) if (m.get("clientId") or "").lower() == client_id), None)
         if existing:
-            return self.send_json(202, {"clientId": client_id, "messageId": existing["id"], "draftRevision": None})
+            return self.send_json(202, {"clientId": client_id, "messageId": existing["id"], "status": "accepted", "draftRevision": None})
         msg = message(cid, f"msg_demo_owner_{client_id[:8].lower()}", OWNER, text, now_ms(), client_id=client_id)
         cleared = None
         with STATE.lock:
@@ -1021,7 +1028,7 @@ class Handler(BaseHTTPRequestHandler):
                 draft["text"] = ""
                 draft["revision"] += 1
                 cleared = draft["revision"]
-        self.send_json(202, {"clientId": client_id, "messageId": msg["id"], "draftRevision": cleared})
+        self.send_json(202, {"clientId": client_id, "messageId": msg["id"], "status": "accepted", "draftRevision": cleared})
 
         def later():
             time.sleep(0.5)

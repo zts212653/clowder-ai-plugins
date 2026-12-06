@@ -943,6 +943,16 @@
         }
       }
     },
+    "没确认送到 · 重试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not confirmed as sent · Retry"
+          }
+        }
+      }
+    },
     "没能取消固定：": {
       "localizations": {
         "en": {
@@ -1119,6 +1129,16 @@
         }
       }
     },
+    "还没确认送到：这次没能发过去，之前那次可能还在路上。过一会儿再点重试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not confirmed as sent: this try did not go through, and the earlier one may still arrive. Retry in a moment"
+          }
+        }
+      }
+    },
     "这 %lld 件都不处理？": {
       "localizations": {
         "en": {
@@ -1147,6 +1167,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "These have waited for you a week or more. No cat was woken again."
+          }
+        }
+      }
+    },
+    "这条已经送到，后来在别处撤回或删掉了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This one arrived, and was withdrawn or deleted elsewhere since"
           }
         }
       }

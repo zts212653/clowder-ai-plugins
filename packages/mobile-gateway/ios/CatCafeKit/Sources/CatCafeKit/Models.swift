@@ -866,6 +866,9 @@ public struct SendMessageRequest: Codable, Hashable, Sendable {
     public var draftRevision: Int?
     /// The cats the composer showed; the gateway sends to exactly them, or answers 409 `recipients_changed`.
     public var expectTo: [String]?
+    /// True when this clientId was sent before and what came of it is not known: the gateway finishes that
+    /// send (to the cats it named then) and never answers "not sent" unless that is certain. Left out otherwise.
+    public var retry: Bool?
 }
 
 /// Whom the host would send a conversation's text to now (its routing preview, read-only).
@@ -914,11 +917,28 @@ struct RoutingPreviewRequest: Encodable {
 }
 
 public struct SendMessageResponse: Codable, Hashable, Sendable {
+    /// What the host did with the message: received it (`accepted`, also from a gateway that does not say),
+    /// delivered it, or, for a retry it had received before, canceled or removed it since.
+    public enum Status: String, Codable, Hashable, Sendable {
+        case accepted, delivered, canceled, removed
+    }
+
     public var clientId: String
     public var messageId: String?
+    public var status: Status
     /// When the send carried `draftRevision` and the gateway cleared that draft: the host draft's
     /// revision now (empty text). Nil when it did not clear it or does not know.
     public var draftRevision: Int?
+
+    enum CodingKeys: String, CodingKey { case clientId, messageId, status, draftRevision }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        clientId = try c.decode(String.self, forKey: .clientId)
+        messageId = try c.decodeIfPresent(String.self, forKey: .messageId)
+        status = try c.decodeIfPresent(String.self, forKey: .status).flatMap(Status.init(rawValue:)) ?? .accepted
+        draftRevision = try c.decodeIfPresent(Int.self, forKey: .draftRevision)
+    }
 }
 
 public struct StopRequest: Codable, Hashable, Sendable {

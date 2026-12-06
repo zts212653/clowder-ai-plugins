@@ -530,6 +530,7 @@ final class AppModel {
         case GatewayError.certificateMismatch: String(localized: "家里 Mac 的证书对不上，可能不是配对时那台")
         case GatewayError.http(_, "upstream_unavailable", _): String(localized: "Mac 上的 Cat Café 现在没响应")
         case GatewayError.http(_, "warming_up", _): String(localized: "家里的 Mac 刚启动，正在准备…")
+        case GatewayError.http(_, "send_unsettled", _): String(localized: "还没确认送到：这次没能发过去，之前那次可能还在路上。过一会儿再点重试")
         case GatewayError.http(_, _, let message?) where !message.isEmpty: message
         case GatewayError.http(let status, let code, nil): String(localized: "出错了（\(status)\(code.map { " \($0)" } ?? "")）")
         case GatewayError.decoding: String(localized: "家里传来的数据这一版看不懂")

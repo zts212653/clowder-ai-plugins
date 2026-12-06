@@ -177,11 +177,18 @@ final class FirstVersionFlowTests: XCTestCase {
         shot("09-stopped")
 
         // 10–11. A failed send, its retry, and the reply: its earlier parts folded, with a card.
+        let seqBeforeFailed = mock.lastSeq()
         send("这条先失败一下")
         must(app.buttons["retryFailed"], 10)
         dismissKeyboard()
         shot("10-failed")
         app.buttons["retryFailed"].tap()
+        sleep(1)
+        let failedSends = mock.requests(since: seqBeforeFailed).filter { $0.method == "POST" && $0.path.hasSuffix("/messages") }
+        XCTAssertEqual(failedSends.count, 2, "sent, then retried")
+        XCTAssertNil(failedSends.first?.body?["retry"], "the first send is not a retry")
+        XCTAssertEqual(failedSends.last?.body?["retry"] as? Bool, true, "the retry says so: the gateway finishes it, never checks it anew")
+        XCTAssertEqual(failedSends.last?.body?["clientId"] as? String, failedSends.first?.body?["clientId"] as? String, "under the same id")
         let groupChip = app.buttons["cardLink-这件事的 4 条线"]
         must(groupChip, 15)
         sleep(1)
@@ -670,8 +677,9 @@ final class FirstVersionFlowTests: XCTestCase {
         let plainSends = mock.requests(since: seqBeforePlain).filter { $0.method == "POST" && $0.path.hasSuffix("/messages") }
         XCTAssertEqual(plainSends.count, 2, "refused once, then sent")
         XCTAssertEqual(plainSends.last?.body?["expectTo"] as? [String], ["codex61-sol"])
-        XCTAssertEqual(plainSends.last?.body?["clientId"] as? String, plainSends.first?.body?["clientId"] as? String,
-                       "the words that came back go out again under the same id (no second copy if the first reached the host)")
+        XCTAssertNotEqual(plainSends.last?.body?["clientId"] as? String, plainSends.first?.body?["clientId"] as? String,
+                          "nothing was sent the first time, for certain: the words go out again as a new message")
+        XCTAssertNil(plainSends.last?.body?["retry"], "and not as a retry")
         // An @ to a cat the host cannot reach is refused and nothing is sent: the words come back into
         // the composer, the conversation says why, and the preview says that cat cannot be reached.
         send("@codex-retired 还在吗")

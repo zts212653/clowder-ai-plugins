@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { ASK, bootAsk } from './ask-world.ts';
+import { events } from './https-client.ts';
 
 const TEXT = '@示例宪宪\n> 示例：要不要先这样做？\n\n示例：好，就这样。';
 
@@ -109,6 +110,9 @@ test('a group of more than 10 cats the line showed can be sent to', async (t) =>
   assert.equal(res.status, 202);
 });
 
+// Round 8. A retry (`retry: true`: the phone sent this clientId before and does not know what came of it)
+// finishes that send and is never checked anew: what the host received decides; else the request goes again
+// as it was, to the cats it named first, and the host's idempotent admission keeps it one message.
 test('a retry after a lost answer, with the routing moved since: the receipt says it was received, so 202 with the same message', async (t) => {
   const g = await bootAsk();
   t.after(g.close);
@@ -116,14 +120,14 @@ test('a retry after a lost answer, with the routing moved since: the receipt say
   g.upstream.state.routingPreview = () => ({ status: 200, body: { targetCats: selected, reason: { kind: 'previous_user_mentions' } } });
   g.upstream.state.dropResponseAfterSendOnce = true;
   const clientId = randomUUID();
-  const body = { clientId, text: '收到', expectTo: ['opus55'] };
-  const first = await g.send(body);
+  const first = await g.send({ clientId, text: '收到', expectTo: ['opus55'] });
   assert.notEqual(first.status, 202);
   assert.equal(g.upstream.state.messages.get(ASK)?.length, 1, 'the host has it');
   selected = ['codex61-sol']; // the routing moves meanwhile
   const postsBefore = g.upstream.posts.length;
-  const retry = await g.send(body);
-  assert.deepEqual([retry.status, (retry.body as { messageId: string }).messageId], [202, g.upstream.state.messages.get(ASK)![0].id]);
+  const retry = await g.send({ clientId, text: '收到', expectTo: ['opus55'], retry: true });
+  const kept = g.upstream.state.messages.get(ASK)![0];
+  assert.deepEqual([retry.status, retry.body], [202, { clientId, messageId: kept.id, status: 'accepted', draftRevision: null }]);
   assert.equal(g.upstream.posts.length, postsBefore, 'not sent again');
   assert.deepEqual(g.upstream.receipts.at(-1), { threadId: ASK, key: clientId });
 });
@@ -135,7 +139,7 @@ test('received but still queued (not in the history read): found by the receipt,
   g.upstream.state.queued = new Map([[ASK, [{ id: '0000000000000009-000001-00000009', clientMessageId: clientId, timestamp: Date.now() }]]]);
   g.upstream.state.routingPreview = () => ({ status: 200, body: { targetCats: ['codex61-sol'], reason: { kind: 'recent_replier' } } });
   const postsBefore = g.upstream.posts.length;
-  const res = await g.send({ clientId, text: '收到', expectTo: ['opus55'] });
+  const res = await g.send({ clientId, text: '收到', expectTo: ['opus55'], retry: true });
   assert.deepEqual([res.status, (res.body as { messageId: string }).messageId], [202, '0000000000000009-000001-00000009']);
   assert.equal(g.upstream.posts.length, postsBefore);
 });
@@ -150,24 +154,121 @@ test('received long ago (past any page): the receipt finds it too', async (t) =>
     ...later,
   ]);
   g.upstream.state.routingPreview = () => ({ status: 200, body: { targetCats: ['codex61-sol'], reason: { kind: 'recent_replier' } } });
-  const res = await g.send({ clientId, text: '收到', expectTo: ['opus55'] });
+  const res = await g.send({ clientId, text: '收到', expectTo: ['opus55'], retry: true });
   assert.deepEqual([res.status, (res.body as { messageId: string }).messageId], [202, '0000000000000001-000001-00000001']);
 });
 
-test('the receipt does not know it: 409 recipients_changed (nothing was sent by this request)', async (t) => {
+test('a first send whose cats changed: 409 recipients_changed without asking for a receipt (nothing with this clientId was sent)', async (t) => {
   const g = await bootAsk();
   t.after(g.close);
   g.upstream.state.routingPreview = () => ({ status: 200, body: { targetCats: ['codex61-sol'], reason: { kind: 'recent_replier' } } });
   const res = await g.send({ clientId: randomUUID(), text: '收到', expectTo: ['opus55'] });
   assert.equal(res.status, 409);
   assert.equal((res.body as { code: string }).code, 'recipients_changed');
+  assert.equal(g.upstream.receipts.length, 0);
 });
 
-test('the receipt cannot be read: the outcome stays unknown (502), never "not sent"', async (t) => {
+test('a retry whose receipt cannot be read: the outcome stays unknown (502), never "not sent"', async (t) => {
   const g = await bootAsk();
   t.after(g.close);
   g.upstream.state.routingPreview = () => ({ status: 200, body: { targetCats: ['codex61-sol'], reason: { kind: 'recent_replier' } } });
   g.upstream.state.receipt = () => ({ status: 503, body: { error: 'Message acceptance lookup unavailable' } });
-  const res = await g.send({ clientId: randomUUID(), text: '收到', expectTo: ['opus55'] });
+  const postsBefore = g.upstream.posts.length;
+  const res = await g.send({ clientId: randomUUID(), text: '收到', expectTo: ['opus55'], retry: true });
   assert.equal(res.status, 502);
+  assert.equal(g.upstream.posts.length, postsBefore, 'nothing sent while the outcome is unknown');
+});
+
+/** A send straight to the host, as a gateway that has since restarted made it; its answer is never read. */
+/** Waits until the host has had `n` sends; fails after a few seconds rather than hanging. */
+async function sendsArrived(g: Awaited<ReturnType<typeof bootAsk>>, n: number): Promise<void> {
+  for (const stop = Date.now() + 5000; g.upstream.posts.length < n; await new Promise((r) => setTimeout(r, 10)))
+    if (Date.now() > stop) assert.fail(`the host had ${g.upstream.posts.length} sends, not ${n}`);
+}
+
+async function sendAsOldGateway(hostUrl: string, body: Record<string, unknown>): Promise<void> {
+  const session = await fetch(`${hostUrl}/api/session`);
+  const cookie = session.headers.get('set-cookie')!.split(';')[0]!;
+  void fetch(`${hostUrl}/api/messages`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});
+}
+
+test('the first send is still on its way into the host when a restarted gateway gets the retry, and the routing moved: sent again as it was, and the host keeps one message', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  t.after(() => release());
+  g.upstream.state.holdBeforeSend = () => gate; // every send waits here before the host stores it
+  const clientId = randomUUID();
+  await sendAsOldGateway(g.upstream.url, { content: '收到', threadId: ASK, idempotencyKey: clientId, confirmedTargetCats: ['opus55'] });
+  await sendsArrived(g, 1);
+  g.upstream.state.routingPreview = () => ({ status: 200, body: { targetCats: ['codex61-sol'], reason: { kind: 'previous_user_mentions' } } });
+  const retry = g.send({ clientId, text: '收到', expectTo: ['opus55'], retry: true });
+  await sendsArrived(g, 2);
+  assert.deepEqual(g.upstream.posts[1].body, { content: '收到', threadId: ASK, idempotencyKey: clientId, confirmedTargetCats: ['opus55'] }, 'as it was, to the cats it named first');
+  release();
+  const res = await retry;
+  const stored = g.upstream.state.messages.get(ASK)!;
+  assert.equal(stored.length, 1, 'one message');
+  assert.deepEqual([res.status, (res.body as { messageId: string }).messageId], [202, stored[0].id]);
+  assert.equal(g.upstream.previews.length, 0, 'a retry is not checked anew');
+});
+
+test('a retry the host refuses and still has no receipt for: 409 send_unsettled, never "not sent"', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  g.upstream.state.refuseSend = () => ({ status: 409, body: { error: '示例：指定角色当前不可用，且没有有效接替成员。', code: 'ROUTING_TARGET_UNAVAILABLE' } });
+  const res = await g.send({ clientId: randomUUID(), text: '收到', expectTo: ['opus55'], retry: true });
+  assert.equal(res.status, 409);
+  assert.equal((res.body as { code: string }).code, 'send_unsettled');
+});
+
+test('a retry the host refuses, while the first attempt lands meanwhile: the receipt then settles it (202)', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  const clientId = randomUUID();
+  let landed = false;
+  g.upstream.state.refuseSend = () => {
+    landed = true; // the first attempt is stored just as this one is refused
+    return { status: 409, body: { error: '示例：指定角色当前不可用。', code: 'ROUTING_TARGET_UNAVAILABLE' } };
+  };
+  g.upstream.state.receipt = () =>
+    landed ? { status: 200, body: { status: 'delivered', userMessage: { id: '0000000000000007-000001-00000007', timestamp: 1_700_000_000_000 } } } : { status: 200, body: { status: 'unknown' } };
+  const res = await g.send({ clientId, text: '收到', expectTo: ['opus55'], retry: true });
+  assert.deepEqual([res.status, res.body], [202, { clientId, messageId: '0000000000000007-000001-00000007', status: 'delivered', draftRevision: null }]);
+});
+
+test('a retry for a message removed since: 202 with status removed, and its words are not published again', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  const clientId = randomUUID();
+  const removedId = '0000000000000005-000001-00000005';
+  const keptId = '0000000000000006-000001-00000006';
+  const keptKey = randomUUID();
+  const at = Date.now() - 60_000;
+  g.upstream.state.receipt = (_t, key) => ({
+    status: 200,
+    body: key === clientId ? { status: 'removed', userMessage: { id: removedId, timestamp: at } } : { status: 'canceled', userMessage: { id: keptId, timestamp: at } },
+  });
+  const sse = events(g.port, g.key);
+  t.after(sse.close);
+  await sse.waitFor((e) => e.event === 'home');
+  const removed = await g.send({ clientId, text: '示例：这条已删除', expectTo: ['opus55'], retry: true });
+  assert.deepEqual([removed.status, removed.body], [202, { clientId, messageId: removedId, status: 'removed', draftRevision: null }]);
+  // One received and kept (canceled): echoed, at the time the host received it, not now.
+  const kept = await g.send({ clientId: keptKey, text: '示例：这条取消了', expectTo: ['opus55'], retry: true });
+  assert.deepEqual([kept.status, (kept.body as { status: string }).status], [202, 'canceled']);
+  const echo = await sse.waitFor((e) => e.event === 'message' && e.data.message.id === keptId);
+  assert.equal(echo.data.message.at, at);
+  assert.ok(!sse.list().some((e) => e.event === 'message' && e.data.message.id === removedId), 'the removed one is not published');
+  assert.equal(g.upstream.posts.length, 0);
+});
+
+test('retry must be true or left out', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  for (const retry of ['yes', 1, null, false]) {
+    const res = await g.send({ clientId: randomUUID(), text: TEXT, retry });
+    assert.deepEqual([res.status, (res.body as { code: string }).code], retry === false ? [202, undefined] : [400, 'bad_request'], JSON.stringify(retry));
+  }
 });
