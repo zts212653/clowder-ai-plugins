@@ -40,6 +40,8 @@ export interface FakeState {
   threadReadStatus?: (threadId: string) => number | undefined;
   /** Avatar images served by the web as `image/png`, by path (`/avatars/opus.png` is always a tiny PNG). */
   avatars?: Map<string, Buffer>;
+  /** Refuse a `POST /api/messages` as the host would (for example a confirmed target it cannot route to). */
+  refuseSend?: (body: any) => { status: number; body: unknown } | undefined;
   /** Answer `POST /api/home/stale/dismiss` with this status instead of 200. */
   dismissStatus?: number;
   /** Ids the host closes along with the ones sent (older @s in the same conversation). */
@@ -381,6 +383,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     if (req.method === 'POST' && path === '/api/messages') {
       const body = await read(req);
       posts.push({ body, csrf: req.headers['x-csrf-token'] });
+      const refused = state.refuseSend?.(body);
+      if (refused) return json(res, refused.status, refused.body);
       const list = state.messages.get(body.threadId) ?? [];
       let message = list.find((m) => m.clientMessageId === body.idempotencyKey);
       if (!message) {

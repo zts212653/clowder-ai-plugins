@@ -47,3 +47,12 @@ test('a pattern written without @ is never a handle: the host only reads one whe
   assert.equal(catHandle('cat-a', plain), '@示例有符号');
   assert.equal(catHandle('cat-a', [{ id: 'cat-a', mentionPatterns: ['示例无符号'] }]), '@cat-a');
 });
+
+test('a cat\'s own pattern that is a group mention is skipped like a shared one', () => {
+  const group = [
+    { id: 'a', mentionPatterns: ['@all', '@全体示例', '@THREAD', '@本帖', '@示例阿一'] },
+    { id: 'b', mentionPatterns: ['@all-示例', '@全体参与者'] },
+  ];
+  assert.equal(catHandle('a', group), '@示例阿一');
+  assert.equal(catHandle('b', group), '@b');
+});

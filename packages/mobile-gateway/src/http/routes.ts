@@ -44,6 +44,20 @@ const SENT_MEMORY = 2000;
 const READY_WAIT_MS = 15_000;
 /** The host's limit for a draft's text. */
 const DRAFT_MAX_CHARS = 100_000;
+/** `to` on a send: at most this many cats, each id at most this long. */
+const SEND_TO_MAX = 10;
+const CAT_ID_MAX_CHARS = 200;
+/** The host's answers when it cannot route to a cat named in `confirmedTargetCats`. */
+const TARGET_REFUSALS = new Set(['INVALID_EXPLICIT_TARGETS', 'ROUTING_TARGET_UNAVAILABLE', 'ROUTING_CONFIRMATION_REQUIRED']);
+
+/** Optional `to` of a send: 1 to SEND_TO_MAX different cat ids; anything else is a 400. Null when absent. */
+function sendTargets(value: unknown): string[] | null {
+  if (value === undefined) return null;
+  const ids = Array.isArray(value) ? value.map((id) => str(id, CAT_ID_MAX_CHARS)) : [];
+  if (!ids.length || ids.length > SEND_TO_MAX || ids.includes(null) || new Set(ids).size !== ids.length)
+    throw new HttpError(400, 'bad_request', `to must be 1 to ${SEND_TO_MAX} different cat ids`);
+  return ids as string[];
+}
 
 const isRevision = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
@@ -140,6 +154,7 @@ export function createRoutes(s: RouteServices) {
     const rawClientId = str(body.clientId, 64);
     const text = typeof body.text === 'string' ? body.text : '';
     const draftRevision = body.draftRevision ?? null;
+    const to = sendTargets(body.to);
     if (!rawClientId || !UUID.test(rawClientId)) throw new HttpError(400, 'bad_request', 'clientId must be a UUID');
     if (!text.trim()) throw new HttpError(400, 'bad_request', 'text is empty');
     if (draftRevision !== null && !isRevision(draftRevision)) throw new HttpError(400, 'bad_request', 'draftRevision must be a non-negative integer');
@@ -154,11 +169,12 @@ export function createRoutes(s: RouteServices) {
       const result = (async () => {
         let response: { status: number; body: unknown };
         try {
-          response = await s.upstream.send('POST', '/api/messages', { content: text, threadId, idempotencyKey: clientId });
+          // `to` names the cats outright: the host delivers to exactly them and reads no @ in the text for routing.
+          response = await s.upstream.send('POST', '/api/messages', { content: text, threadId, idempotencyKey: clientId, ...(to ? { confirmedTargetCats: to } : {}) });
         } catch (error) {
           throw upstreamFailure(error);
         }
-        const b = (response.body ?? {}) as { userMessageId?: string; code?: string };
+        const b = (response.body ?? {}) as { userMessageId?: string; code?: string; error?: unknown };
         if (response.status === 202 || response.status === 200) {
           if (!b.userMessageId) throw new HttpError(502, 'upstream_error', 'Cat Café accepted the message without an id');
           s.sync.ownerSent(threadId, b.userMessageId, clientId, text, s.now());
@@ -166,6 +182,8 @@ export function createRoutes(s: RouteServices) {
           return { messageId: b.userMessageId, draftRevision: draftAfter };
         }
         if (response.status === 429) throw new HttpError(429, 'queue_full', 'The conversation queue is full; try again shortly');
+        if (to && b.code && TARGET_REFUSALS.has(b.code))
+          throw new HttpError(409, 'target_unavailable', typeof b.error === 'string' && b.error ? b.error : 'Cat Café cannot reach that cat now');
         if (b.code === 'THREAD_NOT_FOUND') throw new HttpError(404, 'conversation_not_found', 'No such conversation');
         if (b.code === 'THREAD_DELETING') throw new HttpError(409, 'conversation_deleting', 'This conversation is being deleted');
         throw new HttpError(502, 'upstream_error', `Cat Café answered ${response.status}`);

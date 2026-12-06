@@ -17,8 +17,11 @@ export interface HandleCat {
   readonly available?: boolean;
 }
 
-/** As the host: these ids are never a cat's fallback handle. */
-const RESERVED = /^@(?:all(?:-.+)?|全体.*|thread|本帖)$/u;
+/**
+ * The host's group mentions (`@all`, `@all-<breed>`, `@全体…`, `@thread`, `@本帖`): never a cat's fallback
+ * handle, and a cat's own pattern that is one would reach a group, so it is skipped like a shared one.
+ */
+const GROUP = /^@(?:all(?:-.+)?|全体.*|thread|本帖)$/u;
 
 export function catHandle(catId: string, cats: Iterable<HandleCat>): string | null {
   const all = [...cats];
@@ -34,9 +37,9 @@ export function catHandle(catId: string, cats: Iterable<HandleCat>): string | nu
   for (const pattern of cat.mentionPatterns ?? []) {
     const handle = pattern.toLowerCase();
     // The host matches handles where an @ stands; one written without it is never read as a route.
-    if (handle.startsWith('@') && owners.get(handle)?.size === 1) return handle;
+    if (handle.startsWith('@') && !GROUP.test(handle) && owners.get(handle)?.size === 1) return handle;
   }
   const fallback = `@${catId.toLowerCase()}`;
-  if (fallback === '@__none__' || RESERVED.test(fallback) || owners.has(fallback)) return null;
+  if (fallback === '@__none__' || GROUP.test(fallback) || owners.has(fallback)) return null;
   return fallback;
 }
