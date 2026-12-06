@@ -1,0 +1,8 @@
+plugin:
+  title: HeiNote
+  needsToken: Save an Agent token in Settings → Plugins → HeiNote.
+  invalidToken: The HeiNote Agent token is invalid. Replace it in plugin settings.
+  invalidOrigin: The workbench origin could not be determined. Reopen HeiNote.
+  embedDisabled: HeiNote embedding is disabled. Allow embedding in the Agent token settings.
+  unavailable: HeiNote is unavailable. Close and reopen this tab to try again.
+  refresh: Reload HeiNote

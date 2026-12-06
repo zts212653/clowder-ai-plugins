@@ -1,0 +1,8 @@
+plugin:
+  title: 小黑笔记
+  needsToken: 请先在「设置 → 插件 → 小黑笔记」保存 Agent 令牌。
+  invalidToken: 小黑笔记 Agent 令牌失效，请在插件设置中更新。
+  invalidOrigin: 无法识别工作台的来源，请重新打开小黑笔记。
+  embedDisabled: 小黑笔记未启用嵌入显示。请在 Agent 令牌设置中开启「允许嵌入」。
+  unavailable: 无法连接小黑笔记，请关闭此标签后重新打开。
+  refresh: 刷新小黑笔记
