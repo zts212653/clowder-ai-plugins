@@ -13,7 +13,10 @@ export function createClaudeSdkAdapter(query) {
   const activeTurns = new Map();
   return {
     actions: {
-      describe: () => ({ title: 'Claude Code SDK', input: { steer: true, readReceipt: true } }),
+      describe: (input) => ({
+        title: 'Claude Code SDK',
+        input: { steer: true, readReceipt: true, ...(input?.initialReadReceipt === true ? { initialReadReceipt: true } : {}) },
+      }),
       async detect(_input, context) {
         const state = await context?.nativeRuntime?.inspect?.(context.signal);
         if (!state) return { status: 'unavailable' };
@@ -107,7 +110,9 @@ export function createClaudeSdkAdapter(query) {
             },
           });
           turn.query = queryStream;
-          turn.inputs.push(createSdkUserMessage(input.prompt, resume ?? ''));
+          const primary = createSdkUserMessage(input.prompt, resume ?? '');
+          if (typeof input.initialDeliveryId === 'string') turn.receipts.set(primary.uuid, input.initialDeliveryId);
+          turn.inputs.push(primary);
           const textBoundary = {};
           for await (const event of queryStream) {
             if (signal.aborted && !turn.initialized) break;
