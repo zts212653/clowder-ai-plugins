@@ -102,6 +102,31 @@ test('actual Claude SDK uses Host stdio for a no-tools first turn and resumes wi
   assert.equal(children[1].exitRead, true);
 });
 
+test('actual Claude SDK publishes only the explicitly tagged assistant narration', { timeout: 15000 }, async (t) => {
+  const { actions, context } = await fixtureRuntime(t);
+  assert.equal((await actions.openSession(open, context)).ok, true);
+  const items = await Array.fromAsync(actions.startTurn({ ...turn, prompt: 'public narration fixture' }, context));
+  assert.deepEqual(items.filter(({ type }) => type === 'provider_summary' || type === 'output'), [
+    { type: 'provider_summary', text: 'sdk public narration' },
+    { type: 'output', text: '\n\nexternal-runtime-used' },
+  ]);
+  assert.equal(items.at(-1)?.outcome, 'completed');
+  assert.doesNotMatch(JSON.stringify(items), /must not appear/);
+});
+
+test('the SDK preserves a final line-start handoff and resets the message boundary on the next invocation', { timeout: 15000 }, async (t) => {
+  const { actions, context } = await fixtureRuntime(t);
+  for (const invocationId of ['first-boundary', 'second-boundary']) {
+    assert.equal((await actions.openSession(open, context)).ok, true);
+    const items = await Array.fromAsync(actions.startTurn({ ...turn, invocationId, prompt: 'handoff boundary fixture' }, context));
+    assert.deepEqual(items.filter(({ type }) => type === 'output').map(({ text }) => text), [
+      'progress', '\n\n@codex\nplease continue',
+    ]);
+    assert.equal(items.at(-1)?.outcome, 'completed');
+    assert.deepEqual(await actions.release(open), { ok: true });
+  }
+});
+
 test('claude SDK mismatch never publishes text and Stop settles after the child exits', { timeout: 15000 }, async (t) => {
   const mismatch = await fixtureRuntime(t);
   const wrongId = '6bc154f6-d6ed-4ad9-9dbe-3a5fc96712ef';
@@ -120,6 +145,20 @@ test('claude SDK mismatch never publishes text and Stop settles after the child 
   const cancelled = await pending;
   assert.deepEqual(cancelled, [{ type: 'done', outcome: 'cancelled' }]);
   assert.equal(held.children[0].exitRead, true);
+});
+
+test('Claude SDK drains reports before native idle and treats early stream closure as a failure', { timeout: 15000 }, async (t) => {
+  for (const scenario of ['level-first', 'edge-first', 'disconnect']) {
+    const { actions, context, children } = await fixtureRuntime(t);
+    assert.equal((await actions.openSession(open, context)).ok, true);
+    const events = await Array.fromAsync(actions.startTurn({ ...turn, prompt: 'background-' + scenario }, context));
+    assert.equal(children.length, 1, scenario);
+    assert.equal(children[0].exitRead, true, scenario);
+    assert.deepEqual(events.filter(({ type }) => type === 'output').map(({ text }) => text),
+      scenario === 'disconnect' ? ['external-runtime-used'] : ['external-runtime-used', '\n\nparent collected the report']);
+    assert.equal(events.filter(({ type }) => type === 'done').length, 1, scenario);
+    assert.equal(events.at(-1)?.outcome, scenario === 'disconnect' ? 'failed' : 'completed', scenario);
+  }
 });
 
 test('Host cancellation before the first turn prevents launch', async (t) => {

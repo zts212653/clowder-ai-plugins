@@ -1,5 +1,6 @@
 import { addAbortListener } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
+import { assistantTextEvent } from '../assistant-text-event.mjs';
 import { readClaudeSdkCatalog } from './catalog-probe.mjs';
 import { createSdkProcess } from './host-process.mjs';
 import { nativeProfileInitError, nativeProfileSdkOptions, readNativeProfileLaunch, readNativeProfileToolEvents } from './native-profile-launch.mjs';
@@ -107,6 +108,7 @@ export function createClaudeSdkAdapter(query) {
           });
           turn.query = queryStream;
           turn.inputs.push(createSdkUserMessage(input.prompt, resume ?? ''));
+          const textBoundary = {};
           for await (const event of queryStream) {
             if (signal.aborted && !turn.initialized) break;
             if (event.type === 'system' && event.subtype === 'init') {
@@ -141,8 +143,9 @@ export function createClaudeSdkAdapter(query) {
             turn.inputs.observeSessionState(event);
             if (nativeProfile) yield* readNativeProfileToolEvents(event);
             if (event.type === 'assistant') {
-              for (const content of event.message.content) {
-                if (content.type === 'text' && content.text) yield { type: 'output', text: content.text };
+              for (const [index, content] of event.message.content.entries()) {
+                const text = assistantTextEvent(event, content, index, textBoundary);
+                if (text) yield text;
                 if (nativeRead && content.type === 'tool_use' && content.name === 'Read' && !pendingReadCalls.has(content.id)) {
                   pendingReadCalls.add(content.id);
                   yield { type: 'tool_call', callId: content.id, name: content.name };

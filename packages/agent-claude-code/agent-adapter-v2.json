@@ -15,7 +15,10 @@
         "cancel",
         "release",
         "quota"
-      ]
+      ],
+      "capabilities": {
+        "providerSummary": true
+      }
     },
     {
       "id": "claude-sdk",
@@ -35,7 +38,10 @@
       ],
       "legacyRefs": [
         "plugin:local.agent-claude-code-sdk-candidate/claude-sdk"
-      ]
+      ],
+      "capabilities": {
+        "providerSummary": true
+      }
     }
   ]
 }

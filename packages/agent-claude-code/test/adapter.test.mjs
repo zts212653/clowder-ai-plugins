@@ -36,6 +36,90 @@ test('Claude Code requires a scoped identity file, native binding and successful
   );
 });
 
+test('Claude CLI only publishes explicitly tagged assistant narration', async () => {
+  const { actions } = plugin.create().start();
+  const session = { sessionId: 'narration', instructions: 'fixture role' };
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ agentFile: 'private-file' }),
+      run: async function* () {
+        yield { kind: 'record', value: { type: 'system', subtype: 'init', session_id: nativeId } };
+        yield { kind: 'record', value: {
+          type: 'assistant',
+          narration_block_indexes: [1, 1, '0', 8, 3],
+          message: { content: [
+            { type: 'thinking', thinking: 'private must not appear' },
+            { type: 'thinking', thinking: 'public narration' },
+            { type: 'text', text: 'authored reply' },
+            { type: 'redacted_thinking', data: 'opaque must not appear' },
+          ] },
+        } };
+        yield { kind: 'record', value: { type: 'assistant', message: { content: [
+          { type: 'thinking', thinking: 'unmarked must not appear' },
+        ] } } };
+        yield { kind: 'record', value: { type: 'result', subtype: 'success' } };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  assert.equal((await actions.openSession(session, context)).ok, true);
+  assert.deepEqual(await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'turn', prompt: 'prompt' }, context)), [
+    { type: 'native_bound', nativeSessionId: nativeId },
+    { type: 'provider_summary', text: 'public narration' },
+    { type: 'output', text: 'authored reply' },
+    { type: 'done', outcome: 'completed' },
+  ]);
+});
+
+test('Claude CLI fails only the terminal unmarked thinking-only turn with an empty success result', async (t) => {
+  const thinking = { type: 'thinking', thinking: 'synthetic reasoning' };
+  const assistant = (content, indexes) => ({
+    type: 'assistant', message: { content }, narration_block_indexes: indexes,
+  });
+  const tool = assistant([{ type: 'tool_use', id: 'tool-1', name: 'Read' }]);
+  const cases = [
+    ['terminal private thinking', [tool, assistant([thinking])], '', 'failed'],
+    ['thinking before a tool', [assistant([thinking]), tool], '', 'completed'],
+    ['explicit public summary', [assistant([thinking], [0])], '', 'completed'],
+    ['streaming text with a final assistant frame', [
+      { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'reply' } } },
+      assistant([{ type: 'text', text: 'reply' }]),
+    ], '', 'completed'],
+    ['explicit empty text', [assistant([thinking, { type: 'text', text: '' }])], '', 'completed'],
+    ['normal empty result without an assistant', [], '', 'completed'],
+    ['native returned text at completion', [assistant([thinking])], 'answer', 'completed'],
+  ];
+  for (const [name, frames, result, outcome] of cases) {
+    await t.test(name, async () => {
+      const { actions } = plugin.create().start();
+      const session = { sessionId: 'terminal-fixture', instructions: 'fixture role' };
+      const context = {
+        signal: new AbortController().signal,
+        nativeRuntime: {
+          prepare: async () => ({ agentFile: 'private-file' }),
+          run: async function* () {
+            yield { kind: 'record', value: { type: 'system', subtype: 'init', session_id: nativeId } };
+            for (const value of frames) yield { kind: 'record', value };
+            yield { kind: 'record', value: { type: 'result', subtype: 'success', result } };
+            yield { kind: 'exit', code: 0 };
+          },
+        },
+      };
+      assert.equal((await actions.openSession(session, context)).ok, true);
+      const events = await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'turn', prompt: 'prompt' }, context));
+      assert.equal(events.at(-1)?.type, 'done');
+      assert.equal(events.at(-1)?.outcome, outcome);
+      const errors = events.filter(({ type }) => type === 'error');
+      if (outcome === 'failed') {
+        assert.equal(errors.length, 1);
+        assert.match(errors[0].message, /^malformed_toolcall:/);
+        assert.equal(errors[0].disposition, 'terminal');
+      } else assert.deepEqual(errors, []);
+    });
+  }
+});
+
 test('actual Claude Code prints and resumes with its original ID, history and system identity', {
   skip: !executable,
   timeout: 60_000,

@@ -1,3 +1,5 @@
+import { assistantTextEvent } from './assistant-text-event.mjs';
+
 import { parseClaudeQuotaSample } from './quota.mjs';
 
 const unavailable = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
@@ -79,17 +81,28 @@ function create() {
             ];
             if (session.nativeSessionId) args.push('--resume', session.nativeSessionId);
             if (session.model) args.push('--model', session.model);
+            const textBoundary = {};
             let initialized = false;
+            let lastAssistantThinkingOnly = false;
             let terminal;
             try {
               const stream = await runtime.run({ hostSessionId: input.sessionId, args, stdin: input.prompt }, signal);
               for await (const frame of stream) {
                 if (frame.kind === 'exit') {
                   const success = frame.code === 0 && initialized && terminal?.subtype === 'success' && !terminal.is_error;
+                  const malformed = success && terminal.result === '' && lastAssistantThinkingOnly;
+                  if (malformed && !signal.aborted) {
+                    yield {
+                      type: 'error',
+                      code: 'malformed_toolcall',
+                      disposition: 'terminal',
+                      message: 'malformed_toolcall: Claude 本轮工具调用未完成，客户端没有返回文本或工具调用。',
+                    };
+                  }
                   const usage = readUsage(terminal?.usage);
                   yield {
                     type: 'done',
-                    outcome: signal.aborted ? 'cancelled' : success ? 'completed' : 'failed',
+                    outcome: signal.aborted ? 'cancelled' : success && !malformed ? 'completed' : 'failed',
                     ...(usage ? { messageUsage: usage } : {}),
                   };
                   return;
@@ -112,11 +125,16 @@ function create() {
                 if (value?.session_id && value.session_id !== session.nativeSessionId) {
                   throw new Error('Unexpected Claude Code native session');
                 }
-                if (value?.type === 'assistant' && Array.isArray(value.message?.content)) {
-                  for (const block of value.message.content) {
-                    if (block?.type === 'text' && typeof block.text === 'string' && block.text) {
-                      yield { type: 'output', text: block.text };
-                    } else if (block?.type === 'tool_use' && typeof block.id === 'string' && block.id && typeof block.name === 'string' && block.name) {
+                if (value?.type === 'assistant') {
+                  const blocks = Array.isArray(value.message?.content) ? value.message.content : [];
+                  let publicNarration = false;
+                  for (const [index, block] of blocks.entries()) {
+                    const text = assistantTextEvent(value, block, index, textBoundary);
+                    if (text) {
+                      publicNarration ||= text.type === 'provider_summary';
+                      yield text;
+                    }
+                    else if (block?.type === 'tool_use' && typeof block.id === 'string' && block.id && typeof block.name === 'string' && block.name) {
                       yield {
                         type: 'tool_call',
                         callId: block.id,
@@ -125,6 +143,12 @@ function create() {
                       };
                     }
                   }
+                  // Only the last assistant reply decides whether an explicit empty success is malformed.
+                  lastAssistantThinkingOnly = !publicNarration && blocks.some((block) =>
+                    block?.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim(),
+                  ) && !blocks.some((block) => block?.type === 'text' ||
+                    (block?.type === 'tool_use' && typeof block.name === 'string'),
+                  );
                 } else if (value?.type === 'user' && Array.isArray(value.message?.content)) {
                   for (const block of value.message.content) {
                     if (block?.type === 'tool_result' && typeof block.tool_use_id === 'string' && block.tool_use_id) {
