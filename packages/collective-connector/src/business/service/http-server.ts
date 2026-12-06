@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http';
+import { createServer, type Server, type ServerResponse } from 'node:http';
 import type {CollectiveClientAssets} from '../../client-assets.js';
 import type { GitHubAppManifestSetup } from './github-app-manifest-setup.js';
 import { createCollectiveHttpHandler } from './http-router.js';
@@ -34,7 +34,9 @@ export async function startCollectiveServer(options: StartCollectiveServerOption
   }
   const allowedHostOrigins = options.allowedHostOrigins instanceof Set ? options.allowedHostOrigins : new Set(options.allowedHostOrigins ?? []);
   if (options.publicUrl) allowedHostOrigins.add(new URL(options.publicUrl).origin);
+  const v1Streams = new Set<ServerResponse>();
   const handler = createCollectiveHttpHandler({
+    v1Streams,
     store: options.store,
     ...(options.publicUrl ? { serviceOrigin: new URL(options.publicUrl).origin } : {}),
     clientAssets: options.clientAssets,
@@ -65,6 +67,7 @@ export async function startCollectiveServer(options: StartCollectiveServerOption
     server,
     close: () => {
       options.store.stopArtifactOwnerRelay();
+      for (const stream of v1Streams) stream.end();
       return closeServer(server);
     },
   };

@@ -8,7 +8,7 @@ inserts:
       icon: globe
       open:
         node: collective.home
-        anchor: shell
+        anchor: main
         as: cover
         backLabel: true
   - id: collectiveDesk

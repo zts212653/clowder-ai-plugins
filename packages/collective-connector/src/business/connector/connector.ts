@@ -201,6 +201,24 @@ export class CollectiveConnector {
     });
   }
 
+  watchV1(connectionId: string, signal: AbortSignal, changed: () => void) {
+    const connection = requireConnection(this.persistence.snapshot().connections[connectionId]);
+    if (connection.authorityStatus !== 'connected') return Promise.resolve();
+    return this.service.watchV1(connection, signal, changed);
+  }
+
+  requestV1(connectionId: string, path: string, body: Record<string, unknown>, ownerUserId?: string) {
+    return this.withAuthority(connectionId, async () => {
+      const state = this.persistence.snapshot();
+      const connection = requireConnection(state.connections[connectionId]);
+      if (connection.authorityStatus !== 'connected' ||
+        (ownerUserId !== undefined && state.hostRoutes[connectionId]?.localOwnerUserId !== ownerUserId)) {
+        throw new ConnectorTransportError('Collective connection belongs to another owner or was revoked', 403, 'FORBIDDEN');
+      }
+      return this.service.requestV1(connection, path, body);
+    });
+  }
+
   async sync(connectionId: string, hooks: ConnectorSyncHooks = {}): Promise<ConnectorProjection> {
     const projection = await this.withAuthority(connectionId, async () => {
       const projection = await this.synchronization.sync(connectionId, hooks);

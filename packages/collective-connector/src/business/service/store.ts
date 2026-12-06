@@ -12,6 +12,7 @@ import { readArtifactAgentContext } from './artifact-request-sources.js';
 import { CollectiveArtifactStore } from './artifact-store.js';
 import { CollectiveHumanChannelState } from './channel-human-state.js';
 import { CollectiveChannelStore } from './channel-store.js';
+import { CollectiveV1Sessions } from './v1-sessions.js';
 import { CollectiveBindingVoteStore } from './collaboration-binding-vote-store.js';
 import { CollectiveReactionStore } from './collaboration-reaction-store.js';
 import { CollectiveCollaborationStore } from './collaboration-store.js';
@@ -82,6 +83,7 @@ export class CollectiveServiceStore {
   readonly #messageAttachments: CollectiveMessageAttachments;
   readonly #humanChannelState: CollectiveHumanChannelState;
   readonly #channels: CollectiveChannelStore;
+  readonly v1: CollectiveV1Sessions;
 
   private constructor(
     private readonly persistence: PersistentServiceState,
@@ -109,6 +111,7 @@ export class CollectiveServiceStore {
     this.#messageAttachments = new CollectiveMessageAttachments(persistence, now, messageAttachmentOwner);
     this.#humanChannelState = new CollectiveHumanChannelState(persistence);
     this.#channels = new CollectiveChannelStore(persistence, now);
+    this.v1 = new CollectiveV1Sessions(persistence, now);
   }
 
   static async open(options: OpenCollectiveServiceStoreOptions): Promise<OpenedCollectiveServiceStore> {
@@ -420,7 +423,7 @@ export class CollectiveServiceStore {
         Object.values(state.humanAuthBindings).some((binding) => binding.humanId === ownerHumanId) &&
         Object.keys(state.collectives).length > 0,
       clientBuildId: this.clientBuildId,
-      capabilities: { workResultFiles: 1 as const, channels: 1 as const },
+      capabilities: { workResultFiles: 1 as const, channels: 1 as const, sessionsV1: 1 as const },
     };
   }
 
