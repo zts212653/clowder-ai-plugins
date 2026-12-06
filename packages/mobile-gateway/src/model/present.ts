@@ -1,5 +1,6 @@
 import { ALL_PAGE } from '../constants.js';
 import type { GatewayStore } from '../state/store.js';
+import { catHandle } from './cat-handle.js';
 import { isFolded, listedStars, type HomeStar, type HomeWaitingItem } from './home-data.js';
 import type { CatRef, Conversation, ConversationStatus, GroupSlot, Home, StaleItem, Star, TalkingSlot, WaitingItem, WorkingItem } from './protocol.js';
 import { buildQuietView, descendantsOf, indexThreads, leadingCat, type QuietView, type QuietViewInput, type ThreadIndex } from './quiet-view.js';
@@ -163,12 +164,14 @@ export class Presenter {
 
   /** A waiting (or stale) item, named the way home names its conversation. */
   #item(w: HomeWaitingItem, names: ReadonlyMap<string, string>): WaitingItem {
+    const cat = this.cat(w.catId);
     return {
       id: w.id,
       kind: w.kind,
       conversationId: w.threadId,
       conversationName: names.get(w.threadId) ?? this.#title(w.threadId),
-      cat: this.cat(w.catId),
+      // 「问问」 writes the handle so the owner's reply goes to the cat that asked.
+      cat: cat && { ...cat, handle: catHandle(cat.id, this.store.cats.values()) },
       line: w.line,
       text: w.text,
       messageId: w.messageId,

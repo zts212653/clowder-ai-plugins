@@ -89,9 +89,9 @@ function state(withData = true): FakeState {
   const t = (id: string, title: string, extra: Record<string, unknown> = {}) => ({ id, title, lastActiveAt: now - 50 * MIN, participants: ['opus55'], ...extra });
   return {
     cats: [
-      { id: 'opus55', nickname: '宪宪', variantLabel: 'Opus 5.5' },
-      { id: 'gemini-neon', nickname: '奶盖', variantLabel: 'Gemini 4 Neon' },
-      { id: 'codex61-sol', nickname: '小太阳', variantLabel: 'GPT-6.1 Sol' },
+      { id: 'opus55', nickname: '宪宪', variantLabel: 'Opus 5.5', mentionPatterns: ['@示例宪宪', '@opus55'], roster: { available: true } },
+      { id: 'gemini-neon', nickname: '奶盖', variantLabel: 'Gemini 4 Neon', mentionPatterns: ['@示例奶盖'], roster: { available: false } },
+      { id: 'codex61-sol', nickname: '小太阳', variantLabel: 'GPT-6.1 Sol', mentionPatterns: ['@示例小太阳'], roster: null },
     ],
     labels: [{ id: HOME, name: '首页', color: '#E8A33D', sortOrder: 0, createdBy: 'default-user', createdAt: now - 90 * 86_400_000 }],
     threads: [
@@ -191,6 +191,14 @@ test('home passes the host stars and waiting items through, with what the gatewa
       ],
     );
     assert.deepEqual([home.waiting[0].line, home.waiting[0].text, home.waiting[0].at], ['示例：wait_demo_main 第一行', '示例：wait_demo_main 第一行\n后面的话', now - 20 * MIN]);
+    // 「问问」 writes the @ that reaches the asking cat now; a cat the host marks unavailable has none.
+    assert.deepEqual(home.waiting.map((w: any) => w.cat && [w.cat.id, w.cat.handle]), [
+      ['codex61-sol', '@示例小太阳'],
+      null,
+      ['opus55', '@示例宪宪'],
+      ['opus55', '@示例宪宪'],
+    ]);
+    assert.ok(!Object.hasOwn(home.stars[0].cat, 'handle')); // only waiting and stale items carry it
     assert.deepEqual(home.talking.map((s: any) => [s.id, s.needsYou]), [[MAIN, 1], [OTHER, 1]]);
     const all = (await call(g.port, 'GET', '/v1/conversations?scope=all', { key: g.key })).body.conversations;
     assert.deepEqual([byId(all, OTHER).needsYou, byId(all, ROW12).needsYou, byId(all, KID).needsYou], [1, 0, 0]);
@@ -321,6 +329,7 @@ test('home passes the host stars and waiting items through, with what the gatewa
     );
     assert.ok(!home.waiting.some((w: any) => w.id.startsWith('stale_demo_')));
     assert.equal(byId(home.talking, OTHER).needsYou, 0); // 「不处理」 or 「问问」, but nothing a cat waits on now
+    assert.deepEqual(home.stale.map((w: any) => w.cat?.handle ?? null), [null, '@示例小太阳']);
   });
 
   await t.test('不处理: bad bodies are 400 and nothing is forwarded', async () => {

@@ -98,13 +98,18 @@ export interface Star extends Conversation {
   readonly kids: readonly StarKid[];
 }
 
+/** The cat that asked, with the @ that reaches it on the host now (null when it cannot be reached). */
+export interface WaitingCat extends CatRef {
+  readonly handle: string | null;
+}
+
 /** An @-mention or approval waiting for the owner, in the host's order. */
 export interface WaitingItem {
   readonly id: string;
   readonly kind: 'mention' | 'approval';
   readonly conversationId: string;
   readonly conversationName: string;
-  readonly cat: CatRef | null;
+  readonly cat: WaitingCat | null;
   readonly line: string;
   readonly text: string;
   readonly messageId: string;
