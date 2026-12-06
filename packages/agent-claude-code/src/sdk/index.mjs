@@ -143,6 +143,7 @@ export function createClaudeSdkAdapter(query) {
               continue;
             }
             for (const uuid of consumedClientInputIds(event)) {
+              if (signal.aborted) break;
               const deliveryId = turn.receipts.get(uuid);
               if (deliveryId !== undefined) {
                 turn.receipts.delete(uuid);
