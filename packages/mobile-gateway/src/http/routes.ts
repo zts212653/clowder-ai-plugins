@@ -412,6 +412,9 @@ export function createRoutes(s: RouteServices) {
   async function conversation(threadId: string, res: ServerResponse): Promise<void> {
     await refreshConversation(threadId);
     const [page, draft] = await Promise.all([history(threadId, CONVERSATION_PAGE), draftOf(threadId)]);
+    // The phone shows the newest page: the owner has read it.
+    const newest = page.messages.at(-1);
+    if (newest) s.sync.markRead(threadId, newest.id);
     const presenter = s.sync.presenter();
     const children = presenter.children(threadId);
     sendJson(res, 200, {

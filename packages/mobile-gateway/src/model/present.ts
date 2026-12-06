@@ -27,6 +27,17 @@ function byActivity(stars: Star[]): Star[] {
   );
 }
 
+/**
+ * The order home lists its stars in. The host orders home itself (`homeOrder`, construction plan item 15);
+ * the folded stars follow, by activity. From a host older than that field, all of them by activity.
+ */
+function homeOrdered(stars: ReadonlyArray<readonly [Star, number | null]>): Star[] {
+  const rows = stars.filter(([star]) => !star.folded);
+  if (rows.length === 0 || rows.some(([, order]) => order === null)) return byActivity(stars.map(([star]) => star));
+  const placed = [...rows].sort(([, a], [, b]) => a! - b!).map(([star]) => star);
+  return [...placed, ...byActivity(stars.filter(([star]) => star.folded).map(([star]) => star))];
+}
+
 export function avatarUrl(catId: string): string {
   return `/v1/avatars/${encodeURIComponent(catId)}`;
 }
@@ -167,6 +178,8 @@ export class Presenter {
       name: this.#starName(star),
       rank: star.rank,
       folded: foldedOf(star, base.homePinned),
+      // Read or not is the host's (his read position, on any device); the gateway's own count stands in for an older host.
+      unread: star.unread === null ? base.unread : star.unread ? Math.max(1, base.unread) : 0,
       note: star.status ? { text: star.status.text, asOf: star.status.asOf } : null,
       waiting: star.waiting ? { count: star.waiting.count, oldestAt: star.waiting.oldestAt } : null,
       lastActiveAt: Math.max(star.lastActiveAt, seen),
@@ -233,7 +246,7 @@ export class Presenter {
       serverTime: this.input.now,
       run: this.store.run,
       version: this.store.nextHomeVersion(),
-      stars: byActivity(stars.map((s) => this.#star(s))),
+      stars: homeOrdered(stars.map((s) => [this.#star(s), s.homeOrder] as const)),
       starsAsOf: data?.generatedAt ?? null,
       waiting: this.waiting(),
       stale: this.stale(),

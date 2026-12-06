@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { ASK, bootAsk } from './ask-world.ts';
-import { events } from './https-client.ts';
+import { call, events } from './https-client.ts';
 
 const TEXT = '@示例宪宪\n> 示例：要不要先这样做？\n\n示例：好，就这样。';
 
@@ -337,4 +337,19 @@ test('retry must be true or left out', async (t) => {
     const res = await g.send({ clientId: randomUUID(), text: TEXT, retry });
     assert.deepEqual([res.status, (res.body as { code: string }).code], retry === false ? [202, undefined] : [400, 'bad_request'], JSON.stringify(retry));
   }
+});
+
+test('reading a conversation on the phone moves the owner\'s read position on the host to its newest message', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  const at = Date.now();
+  g.upstream.state.messages.set(ASK, [
+    { id: '0000000000000001-000001-0000000a', type: 'user', from: { kind: 'user', userId: 'default-user' }, catId: null, content: '示例：在吗', timestamp: at - 2000 },
+    { id: '0000000000000002-000001-0000000b', type: 'assistant', from: { kind: 'agent', catId: 'opus55' }, catId: 'opus55', content: '示例：在', timestamp: at - 1000 },
+  ]);
+  const res = await call(g.port, 'GET', `/v1/conversations/${ASK}`, { key: g.key });
+  assert.equal(res.status, 200);
+  for (const stop = Date.now() + 3000; g.upstream.readAcks.length === 0 && Date.now() < stop; ) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(g.upstream.readAcks.map((a: any) => [a.threadId, a.body]), [[ASK, { upToMessageId: '0000000000000002-000001-0000000b' }]]);
+  assert.ok(g.upstream.readAcks[0].csrf, 'with the session CSRF');
 });

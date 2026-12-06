@@ -41,6 +41,13 @@ export interface HomeStar {
    * host older than that field, and then the gateway's own rule applies (`isFolded`).
    */
   readonly onHome: boolean | null;
+  /**
+   * Its place within home, from 1, as the host orders it (construction plan item 15: what wants the owner,
+   * then what runs, then what he has seen); null off home or from a host older than that field.
+   */
+  readonly homeOrder: number | null;
+  /** Others wrote after the owner's read position, as the host keeps it; null from a host older than that field. */
+  readonly unread: boolean | null;
   /** The short name the host's status cat wrote; null until it wrote one (the title stands in). */
   readonly name: string | null;
   /** The cat that spoke there last; null when the host does not know. */
@@ -138,6 +145,8 @@ function starOf(v: unknown): HomeStar | null {
     threadId: v.threadId,
     rank: v.rank,
     onHome: typeof v.onHome === 'boolean' ? v.onHome : null,
+    homeOrder: isNumber(v.homeOrder) ? v.homeOrder : null,
+    unread: typeof v.unread === 'boolean' ? v.unread : null,
     name: textOrNull(v.name)?.trim() ?? null,
     leadCatId: textOrNull(v.leadCatId),
     ownerLastAt: numberOrNull(v.ownerLastAt),

@@ -101,3 +101,50 @@ test('onHome from the host decides which stars are home rows (construction plan 
   assert.deepEqual(new Presenter(older).home().stars.map((s) => [short(s.id), s.folded]), [['a', false], ['c', false], ['d', false], ['b', true]]);
   assert.deepEqual([...older.homeRows()].map(short).sort(), ['a', 'c', 'd']);
 });
+
+test('homeOrder from the host orders the home rows (construction plan item 15), the folded ones after; without it, by activity', () => {
+  const store = new GatewayStore(() => NOW);
+  store.homeLabelIds = [HOME];
+  const ids = ['a', 'b', 'c', 'd'].map((x) => `thread_demo_${x}`);
+  store.setThreads(ids.map((id) => ({ id, title: id, lastActiveAt: 0 })));
+  store.setExecutions([{ executionId: 'exec_demo_c', threadId: 'thread_demo_c', catId: 'opus55', startedAt: NOW - MIN }]);
+  const place = (homeOrder?: number) => (homeOrder === undefined ? { onHome: false } : { onHome: true, homeOrder });
+  const build = (withOrder: boolean) => {
+    store.homeData = parseHomeData({
+      v: 1,
+      generatedAt: NOW,
+      allCount: 4,
+      waiting: [],
+      stars: [
+        // a: seen and quiet, so the host sinks it below b (unread) and c (running) though it moved last
+        hostStar('thread_demo_a', 1, { lastActiveAt: NOW - 1 * MIN, ...(withOrder ? place(3) : { onHome: true }), unread: false, lastOtherAt: NOW - 1 * MIN }),
+        hostStar('thread_demo_b', 2, { lastActiveAt: NOW - 9 * MIN, ...(withOrder ? place(1) : { onHome: true }), unread: true, lastOtherAt: NOW - 9 * MIN }),
+        hostStar('thread_demo_c', 3, { lastActiveAt: NOW - 5 * MIN, ...(withOrder ? place(2) : { onHome: true }), unread: false, lastOtherAt: NOW - 5 * MIN }),
+        hostStar('thread_demo_d', 13, { lastActiveAt: NOW, ...place(), lastOtherAt: NOW }),
+      ],
+    });
+    return new Presenter(store).home().stars.map((s) => [s.id.replace('thread_demo_', ''), s.folded]);
+  };
+  assert.deepEqual(build(true), [['b', false], ['c', false], ['a', false], ['d', true]]);
+  assert.deepEqual(build(false), [['c', false], ['a', false], ['b', false], ['d', true]], 'a host without homeOrder: running first, then newest');
+});
+
+test('unread on a home star is the host\'s (his read position), else the gateway\'s own count', () => {
+  const store = new GatewayStore(() => NOW);
+  const ids = ['a', 'b', 'c'].map((x) => `thread_demo_${x}`);
+  store.setThreads(ids.map((id) => ({ id, title: id, lastActiveAt: 0 })));
+  for (const id of ids) store.threads.get(id)!.unread = 2; // messages the gateway saw while the phone was not looking
+  store.homeData = parseHomeData({
+    v: 1,
+    generatedAt: NOW,
+    allCount: 3,
+    waiting: [],
+    stars: [
+      hostStar('thread_demo_a', 1, { onHome: true, homeOrder: 1, unread: false }), // read on the desktop
+      hostStar('thread_demo_b', 2, { onHome: true, homeOrder: 2, unread: true }),
+      hostStar('thread_demo_c', 3, {}), // an older host
+    ],
+  });
+  const unread = Object.fromEntries(new Presenter(store).home().stars.map((s) => [s.id.replace('thread_demo_', ''), s.unread]));
+  assert.deepEqual(unread, { a: 0, b: 2, c: 2 });
+});

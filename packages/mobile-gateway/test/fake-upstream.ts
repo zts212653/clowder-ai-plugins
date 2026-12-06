@@ -86,6 +86,8 @@ export interface FakeUpstream {
   readonly labelWrites: any[];
   /** `PATCH /api/threads/:id` bodies (with the CSRF header the gateway sent). */
   readonly threadPatches: any[];
+  /** `PATCH /api/threads/:id/read` requests `{threadId, body, csrf}` (cat-cafe routes/threads.ts: the owner's read position). */
+  readonly readAcks: any[];
   /** `GET /api/threads/:id` reads, by thread id. */
   readonly threadReads: string[];
   /** `GET /api/labels` reads, by the status answered (counted when the host serves them). */
@@ -207,6 +209,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const cancels: any[] = [];
   const labelWrites: any[] = [];
   const threadPatches: any[] = [];
+  const readAcks: any[] = [];
   const threadReads: string[] = [];
   const labelReads: number[] = [];
   let labelRequests = 0;
@@ -270,6 +273,11 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (failing) return json(res, failing, { error: 'unavailable' });
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       return t ? json(res, 200, t) : json(res, 404, { error: 'Thread not found' });
+    }
+    const readAck = path.match(/^\/api\/threads\/([^/]+)\/read$/);
+    if (req.method === 'PATCH' && readAck) {
+      readAcks.push({ threadId: decodeURIComponent(readAck[1]!), body: await read(req), csrf: req.headers['x-csrf-token'] });
+      return json(res, 200, { ok: true });
     }
     if (req.method === 'PATCH' && single) {
       // As the host: `bubbleCli` is one of global/expanded/collapsed (7b7d2eb5ce); `labelByName` toggles a
@@ -510,6 +518,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     cancels,
     labelWrites,
     threadPatches,
+    readAcks,
     threadReads,
     labelReads,
     labelRequests: () => labelRequests,

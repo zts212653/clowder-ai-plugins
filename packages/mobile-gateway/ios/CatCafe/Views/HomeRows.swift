@@ -28,8 +28,9 @@ struct StarRow: View {
                         Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(Palette.muted)
                             .accessibilityLabel("已固定")
                     }
+                    // Unread (others wrote after his read position) is a bolder name, as in a mailbox.
                     Text(star.name)
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.system(size: 15, weight: star.conversation.unread > 0 ? .bold : .medium))
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)
