@@ -168,8 +168,11 @@ export class Sync {
     );
   }
 
+  /** The host's cats as they are now: one it no longer lists is gone (its handle with it). */
   async #readCats(): Promise<void> {
-    for (const cat of await readCats(this.#o.upstream)) if (typeof cat?.id === 'string') this.#o.store.cats.set(cat.id, toCatInfo(cat));
+    const cats = (await readCats(this.#o.upstream)).filter((cat) => typeof cat?.id === 'string');
+    this.#o.store.cats.clear();
+    for (const cat of cats) this.#o.store.cats.set(cat.id, toCatInfo(cat));
   }
 
   async #readThreads(): Promise<void> {

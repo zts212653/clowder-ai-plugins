@@ -14,6 +14,7 @@ import { assertSameShape, fixture, memoryStorage } from './helpers.ts';
 import { call, events, until } from './https-client.ts';
 
 const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
 const now = Date.now();
 const HOME = 'lbl_demo_home';
 const MAIN = 'thread_demo_star_main'; // rank 1: the host names its lead cat and its owner time
@@ -76,6 +77,11 @@ function constellation() {
       waitingItem('wait_demo_gone', 'mention', 'thread_demo_unknown', 'opus55', now - 10 * MIN),
       waitingItem('wait_demo_learn', 'mention', LEARN, 'opus55', now - 8 * MIN),
     ],
+    // Left waiting for a week: the host's order is newest first here, not by time.
+    stale: [
+      { ...waitingItem('stale_demo_other', 'approval', OTHER, null, now - 8 * DAY), staleSince: now - DAY },
+      { ...waitingItem('stale_demo_main', 'mention', MAIN, 'codex61-sol', now - 10 * DAY), staleSince: now - 3 * DAY },
+    ],
   };
 }
 
@@ -83,9 +89,9 @@ function state(withData = true): FakeState {
   const t = (id: string, title: string, extra: Record<string, unknown> = {}) => ({ id, title, lastActiveAt: now - 50 * MIN, participants: ['opus55'], ...extra });
   return {
     cats: [
-      { id: 'opus55', nickname: '宪宪', variantLabel: 'Opus 5.5' },
-      { id: 'gemini-neon', nickname: '奶盖', variantLabel: 'Gemini 4 Neon' },
-      { id: 'codex61-sol', nickname: '小太阳', variantLabel: 'GPT-6.1 Sol' },
+      { id: 'opus55', nickname: '宪宪', variantLabel: 'Opus 5.5', mentionPatterns: ['@示例宪宪', '@opus55'], roster: { available: true } },
+      { id: 'gemini-neon', nickname: '奶盖', variantLabel: 'Gemini 4 Neon', mentionPatterns: ['@示例奶盖'], roster: { available: false } },
+      { id: 'codex61-sol', nickname: '小太阳', variantLabel: 'GPT-6.1 Sol', mentionPatterns: ['@示例小太阳'], roster: null },
     ],
     labels: [{ id: HOME, name: '首页', color: '#E8A33D', sortOrder: 0, createdBy: 'default-user', createdAt: now - 90 * 86_400_000 }],
     threads: [
@@ -130,6 +136,7 @@ async function boot(fake: FakeState) {
     logs,
     home: async () => (await call(port, 'GET', '/v1/home', { key })).body,
     snooze: (body: unknown) => call(port, 'POST', '/v1/waiting/snooze', { key, body }),
+    dismiss: (body: unknown) => call(port, 'POST', '/v1/stale/dismiss', { key, body }),
     /** Something waits for the owner now: the host announces it on the thread's room. */
     mention: (threadId: string) => upstream.io.to(`thread:${threadId}`).emit('thread_message_appended', { threadId, mentionsUser: true }),
     async close() {
@@ -184,6 +191,14 @@ test('home passes the host stars and waiting items through, with what the gatewa
       ],
     );
     assert.deepEqual([home.waiting[0].line, home.waiting[0].text, home.waiting[0].at], ['示例：wait_demo_main 第一行', '示例：wait_demo_main 第一行\n后面的话', now - 20 * MIN]);
+    // 「问问」 writes the @ that reaches the asking cat now; a cat the host marks unavailable has none.
+    assert.deepEqual(home.waiting.map((w: any) => w.cat && [w.cat.id, w.cat.handle]), [
+      ['codex61-sol', '@示例小太阳'],
+      null,
+      ['opus55', '@示例宪宪'],
+      ['opus55', '@示例宪宪'],
+    ]);
+    assert.ok(!Object.hasOwn(home.stars[0].cat, 'handle')); // only waiting and stale items carry it
     assert.deepEqual(home.talking.map((s: any) => [s.id, s.needsYou]), [[MAIN, 1], [OTHER, 1]]);
     const all = (await call(g.port, 'GET', '/v1/conversations?scope=all', { key: g.key })).body.conversations;
     assert.deepEqual([byId(all, OTHER).needsYou, byId(all, ROW12).needsYou, byId(all, KID).needsYou], [1, 0, 0]);
@@ -301,6 +316,105 @@ test('home passes the host stars and waiting items through, with what the gatewa
     assert.equal(published(), before);
     assert.ok((await g.home()).version > pushed.data.version);
     sse.close();
+  });
+
+  await t.test('stale: the host\'s order, named like waiting items, with staleSince; not counted as waiting', async () => {
+    const home = await g.home();
+    assert.deepEqual(
+      home.stale.map((w: any) => [w.id, w.kind, w.conversationId, w.conversationName, w.cat?.name ?? null, w.messageId, w.at, w.staleSince]),
+      [
+        ['stale_demo_other', 'approval', OTHER, '示例：别的线', null, 'msg_stale_demo_other', now - 8 * DAY, now - DAY],
+        ['stale_demo_main', 'mention', MAIN, '家里的大事', '小太阳', 'msg_stale_demo_main', now - 10 * DAY, now - 3 * DAY],
+      ],
+    );
+    assert.ok(!home.waiting.some((w: any) => w.id.startsWith('stale_demo_')));
+    assert.equal(byId(home.talking, OTHER).needsYou, 0); // 「不处理」 or 「问问」, but nothing a cat waits on now
+    assert.deepEqual(home.stale.map((w: any) => w.cat?.handle ?? null), [null, '@示例小太阳']);
+  });
+
+  await t.test('不处理: bad bodies are 400 and nothing is forwarded', async () => {
+    const forwarded = g.upstream.dismissals.length;
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `stale_demo_${i}`);
+    const bad = [
+      {},
+      { ids: [] },
+      { ids: ids(201) },
+      { ids: ['x'.repeat(601)] },
+      { ids: [''] },
+      { ids: [7] },
+      { ids: 'stale_demo_main' },
+      { ids: ['stale_demo_main'], reason: 'x'.repeat(501) },
+      { ids: ['stale_demo_main'], reason: 7 },
+      { ids: ['stale_demo_main'], reason: null },
+    ];
+    for (const body of bad) {
+      const res = await g.dismiss(body);
+      assert.deepEqual([res.status, res.body.code], [400, 'bad_request'], JSON.stringify(body).slice(0, 80));
+    }
+    assert.equal(g.upstream.dismissals.length, forwarded);
+    const anonymous = await call(g.port, 'POST', '/v1/stale/dismiss', { body: { ids: ['stale_demo_main'] } });
+    assert.deepEqual([anonymous.status, anonymous.body.code], [401, 'device_unknown']);
+  });
+
+  await t.test('不处理: the host errors map like Not now, and nothing leaves home', async () => {
+    g.upstream.state.dismissStatus = 503;
+    const res = await g.dismiss({ ids: ['stale_demo_main'] });
+    assert.deepEqual([res.status, res.body.code], [502, 'upstream_error']);
+    delete g.upstream.state.dismissStatus;
+    assert.ok((await g.home()).stale.some((w: any) => w.id === 'stale_demo_main'));
+  });
+
+  await t.test('不处理: forwarded in one call with session, CSRF and the local Origin; answered with run and version; home drops them', async () => {
+    const sse = events(g.port, g.key);
+    await new Promise((r) => setTimeout(r, 50));
+    const builtBefore = await g.home();
+    const forwarded = g.upstream.dismissals.length;
+    const res = await g.dismiss({ ids: ['stale_demo_main', 'stale_demo_main', 'x'.repeat(600)], reason: '  示例：这件已经在别处办了  ' });
+    assert.equal(res.status, 200);
+    assert.deepEqual(Object.keys(res.body).sort(), ['dismissed', 'run', 'version']);
+    assert.deepEqual(res.body.dismissed, ['stale_demo_main']); // what left the list; the long id was not on it
+    assert.ok(res.body.run === builtBefore.run && res.body.version > builtBefore.version);
+    const sent = g.upstream.dismissals.slice(forwarded);
+    assert.equal(sent.length, 1);
+    assert.deepEqual([sent[0].body, sent[0].status, sent[0].origin], [{ ids: ['stale_demo_main', 'x'.repeat(600)], reason: '示例：这件已经在别处办了' }, 200, new URL(g.upstream.url).origin]);
+    assert.ok(sent[0].csrf);
+    const after = await g.home(); // built after the write: without it, and newer
+    assert.deepEqual([after.stale.map((w: any) => w.id), after.version > res.body.version], [['stale_demo_other'], true]);
+    const event = await sse.waitFor((e) => e.event === 'home' && !e.data.stale.some((w: any) => w.id === 'stale_demo_main'));
+    assert.ok(event.data.version > res.body.version);
+    // A reason of only spaces is left out.
+    await g.dismiss({ ids: ['stale_demo_other'], reason: '   ' });
+    assert.deepEqual(g.upstream.dismissals.at(-1).body, { ids: ['stale_demo_other'] });
+    await until(async () => (await g.home()).stale.length === 0);
+    sse.close();
+  });
+
+  await t.test('不处理: what the host closed along with it leaves home at once too; ids it did not know are ignored', async () => {
+    const stale = g.upstream.state.constellation.stale;
+    stale.push(
+      { ...waitingItem('stale_demo_older', 'mention', OTHER, 'opus55', now - 12 * DAY), staleSince: now - 5 * DAY },
+      { ...waitingItem('stale_demo_newer', 'mention', OTHER, 'opus55', now - 9 * DAY), staleSince: now - 2 * DAY },
+      { ...waitingItem('stale_demo_kept', 'approval', ROW12, null, now - 8 * DAY), staleSince: now - DAY },
+    );
+    g.mention(ROW12);
+    await until(async () => (await g.home()).stale.length === 3);
+    // The host closes the conversation's open @ and the older @s in it together.
+    g.upstream.state.dismissAlso = (ids) => (ids.includes('stale_demo_newer') ? ['stale_demo_older'] : []);
+    g.upstream.state.constellationStatus = 500; // no re-read can help: only the gateway's own drop hides them
+    const res = await g.dismiss({ ids: ['stale_demo_newer', 'stale_demo_unknown'] });
+    assert.deepEqual([res.status, [...res.body.dismissed].sort()], [200, ['stale_demo_newer', 'stale_demo_older']]);
+    const next = await g.home(); // the very next home
+    assert.deepEqual([next.stale.map((w: any) => w.id), next.version > res.body.version], [['stale_demo_kept'], true]);
+    delete g.upstream.state.constellationStatus;
+    delete g.upstream.state.dismissAlso;
+  });
+
+  await t.test('不处理: a host answering 200 without a list of ids: the sent ids are what left', async () => {
+    g.upstream.state.dismissAnswer = { ok: true };
+    const res = await g.dismiss({ ids: ['stale_demo_kept', 'stale_demo_kept'] });
+    assert.deepEqual([res.status, res.body.dismissed], [200, ['stale_demo_kept']]);
+    assert.deepEqual((await g.home()).stale, []);
+    delete g.upstream.state.dismissAnswer;
   });
 });
 

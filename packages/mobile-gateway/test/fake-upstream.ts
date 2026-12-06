@@ -40,6 +40,27 @@ export interface FakeState {
   threadReadStatus?: (threadId: string) => number | undefined;
   /** Avatar images served by the web as `image/png`, by path (`/avatars/opus.png` is always a tiny PNG). */
   avatars?: Map<string, Buffer>;
+  /** The next message send is stored, then the connection drops before the answer (a lost answer). */
+  dropResponseAfterSendOnce?: boolean;
+  /** Answer `POST /api/routing/preview` (cat-cafe routes/routing-preview.ts); default: no targets, `default_cat`. */
+  routingPreview?: (body: any) => { status: number; body: unknown };
+  /**
+   * Runs when a message send arrives, before the host stores it: a promise makes the host store it later, as the
+   * real host does even when the sender's connection has closed meanwhile.
+   */
+  holdBeforeSend?: (body: any) => Promise<void> | undefined;
+  /** Refuse a `POST /api/messages` as the host would (for example an @-ed cat it cannot route to). */
+  refuseSend?: (body: any) => { status: number; body: unknown } | undefined;
+  /** Accepted sends still queued (`threadId` → messages): the receipt finds them, the history read does not. */
+  queued?: Map<string, any[]>;
+  /** Answer `GET /api/threads/:id/message-attempts/:key` instead of looking the key up. */
+  receipt?: (threadId: string, key: string) => { status: number; body: unknown } | undefined;
+  /** Answer `POST /api/home/stale/dismiss` with this status instead of 200. */
+  dismissStatus?: number;
+  /** Ids the host closes along with the ones sent (older @s in the same conversation). */
+  dismissAlso?: (ids: string[]) => string[];
+  /** Answer a successful dismiss with this body instead of `{dismissed}`. */
+  dismissAnswer?: unknown;
   /** Answer `POST /api/home/waiting/snooze` with this status instead of 200 (a function decides per call). */
   snoozeStatus?: number | ((ids: string[]) => number);
   /** The owner's thread labels `{id, name, color, sortOrder, createdBy, createdAt}`; threads carry `labels: string[]`. */
@@ -84,6 +105,12 @@ export interface FakeUpstream {
   readonly constellationReads: string[];
   /** `POST /api/home/waiting/snooze` requests `{body, csrf, origin, status}`. */
   readonly snoozes: any[];
+  /** `POST /api/home/stale/dismiss` requests `{body, csrf, origin, status}`. */
+  readonly dismissals: any[];
+  /** `POST /api/routing/preview` bodies. */
+  readonly previews: any[];
+  /** `GET /api/threads/:id/message-attempts/:key` lookups. */
+  readonly receipts: any[];
   /** Forget every session, like an API restart, and drop every socket. */
   restart(): void;
   roomSize(room: string): Promise<number>;
@@ -191,6 +218,10 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const constellationReads: string[] = [];
   const snoozes: any[] = [];
   const snoozed = new Set<string>();
+  const dismissals: any[] = [];
+  const previews: any[] = [];
+  const receipts: any[] = [];
+  const dismissed = new Set<string>();
   if (state.constellation === undefined) state.constellation = structuredClone(HOST_SAMPLE);
   const labels = () => (state.labels ??= []);
   const drafts = () => (state.drafts ??= new Map());
@@ -331,7 +362,11 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (status) return json(res, status, { error: status === 503 ? 'HOME_CONSTELLATION_NOT_READY' : 'unavailable' });
       const body = state.constellation;
       if (body === null) return json(res, 404, { error: 'not found' });
-      return json(res, 200, Array.isArray(body?.waiting) ? { ...body, waiting: body.waiting.filter((w: any) => !snoozed.has(w?.id)) } : body);
+      if (!body || typeof body !== 'object') return json(res, 200, body);
+      const out = { ...body };
+      if (Array.isArray(body.waiting)) out.waiting = body.waiting.filter((w: any) => !snoozed.has(w?.id));
+      if (Array.isArray(body.stale)) out.stale = body.stale.filter((w: any) => !dismissed.has(w?.id));
+      return json(res, 200, out);
     }
     if (req.method === 'POST' && path === '/api/home/waiting/snooze') {
       const body = await read(req);
@@ -343,6 +378,26 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (status !== 200) return json(res, status, { error: 'unavailable' });
       for (const id of body.ids ?? []) snoozed.add(id);
       return json(res, 200, { snoozedUntil: Date.now() + SNOOZE_MS });
+    }
+    if (req.method === 'POST' && path === '/api/routing/preview') {
+      const body = await read(req);
+      previews.push(body);
+      const answer = state.routingPreview?.(body) ?? { status: 200, body: { targetCats: [], reason: { kind: 'default_cat' } } };
+      return json(res, answer.status, answer.body);
+    }
+    if (req.method === 'POST' && path === '/api/home/stale/dismiss') {
+      // As the host's next home PR describes it: owner session, CSRF and a local Origin; closes the items, wakes no cat.
+      const body = await read(req);
+      const origin = req.headers.origin;
+      const status = !loopbackOrigin(origin) ? 403 : (state.dismissStatus ?? 200);
+      dismissals.push({ body, csrf: req.headers['x-csrf-token'], origin, status });
+      if (status !== 200) return json(res, status, { error: 'unavailable' });
+      // As the host: what actually left the list, which can be more than was sent; ids not on it are ignored.
+      const listed = new Set<string>((state.constellation?.stale ?? []).filter((w: any) => !dismissed.has(w?.id)).map((w: any) => w.id));
+      const sent: string[] = body.ids ?? [];
+      const closed = [...new Set([...sent, ...(state.dismissAlso?.(sent) ?? [])])].filter((id) => listed.has(id));
+      for (const id of closed) dismissed.add(id);
+      return json(res, 200, state.dismissAnswer !== undefined ? state.dismissAnswer : { dismissed: closed });
     }
     if (req.method === 'GET' && path === '/api/messages') {
       const threadId = url.searchParams.get('threadId') ?? 'default';
@@ -381,9 +436,25 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
         messagesInFlight--;
       }
     }
+    const attempt = path.match(/^\/api\/threads\/([^/]+)\/message-attempts\/([^/]+)$/);
+    if (req.method === 'GET' && attempt) {
+      // cat-cafe routes/message-attempt-receipt.ts: the owner's message sent with this idempotency key.
+      const threadId = decodeURIComponent(attempt[1]!);
+      const key = decodeURIComponent(attempt[2]!);
+      receipts.push({ threadId, key });
+      const given = state.receipt?.(threadId, key);
+      if (given) return json(res, given.status, given.body);
+      const all = [...(state.messages.get(threadId) ?? []), ...(state.queued?.get(threadId) ?? [])];
+      const m = all.find((x) => x.clientMessageId === key);
+      return json(res, 200, m ? { status: 'accepted', userMessage: { id: m.id, timestamp: m.timestamp } } : { status: 'unknown' });
+    }
     if (req.method === 'POST' && path === '/api/messages') {
       const body = await read(req);
       posts.push({ body, csrf: req.headers['x-csrf-token'] });
+      const refused = state.refuseSend?.(body);
+      if (refused) return json(res, refused.status, refused.body);
+      await state.holdBeforeSend?.(body);
+      // One message per idempotency key, whichever of two sends with it is stored first (the host's atomic admission).
       const list = state.messages.get(body.threadId) ?? [];
       let message = list.find((m) => m.clientMessageId === body.idempotencyKey);
       if (!message) {
@@ -399,6 +470,11 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
         };
         list.push(message);
         state.messages.set(body.threadId, list);
+      }
+      if (state.dropResponseAfterSendOnce) {
+        state.dropResponseAfterSendOnce = false;
+        req.socket.destroy();
+        return;
       }
       return json(res, 202, { status: 'queued', merged: false, userMessageId: message.id });
     }
@@ -443,6 +519,9 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     conciergeWrites,
     constellationReads,
     snoozes,
+    dismissals,
+    previews,
+    receipts,
     restart() {
       generation++;
       valid.clear();

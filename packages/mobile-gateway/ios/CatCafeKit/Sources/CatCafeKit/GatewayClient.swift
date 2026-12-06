@@ -112,10 +112,23 @@ public final class GatewayClient: @unchecked Sendable {
     }
 
     /// `draftRevision` is the host draft revision the composer showed; the gateway clears that draft.
-    public func send(_ id: String, clientId: String, text: String, draftRevision: Int? = nil) async throws -> SendMessageResponse {
-        let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision))
+    /// The host decides whom it goes to from the text; an @ it cannot route answers 409 `target_unavailable`.
+    /// `expectTo`: the cats the composer showed; sent to exactly them, or 409 `recipients_changed` and nothing sent.
+    /// `retry`: this clientId was sent before and its outcome is unknown; the gateway finishes that send, and
+    /// answers 409 `send_unsettled` (not "not sent") while the host cannot say.
+    public func send(_ id: String, clientId: String, text: String, draftRevision: Int? = nil,
+                     expectTo: [String]? = nil, retry: Bool = false) async throws -> SendMessageResponse {
+        let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision, expectTo: expectTo,
+                                                         retry: retry ? true : nil))
         let (data, _) = try await perform("POST", path: ["v1", "conversations", id, "messages"], body: body)
         return try decode(SendMessageResponse.self, data)
+    }
+
+    /// Whom the host would send `text` to in this conversation now (read-only).
+    public func routingPreview(_ id: String, text: String) async throws -> RoutingPreview {
+        let body = try encoder.encode(RoutingPreviewRequest(text: text))
+        let (data, _) = try await perform("POST", path: ["v1", "conversations", id, "routing-preview"], body: body)
+        return try decode(RoutingPreview.self, data)
     }
 
     public func stop(_ id: String, executionId: String, invocationId: String) async throws -> StopResult {
@@ -134,6 +147,16 @@ public final class GatewayClient: @unchecked Sendable {
         let body = try encoder.encode(SnoozeRequest(ids: waitingIds))
         let (data, _) = try await perform("POST", path: ["v1", "waiting", "snooze"], body: body)
         return try decode(SnoozeResponse.self, data)
+    }
+
+    /// 不处理: the host closes these stale items (the inbox's ignore) and wakes no cat. A `home` event follows.
+    /// An empty or blank reason is left out.
+    @discardableResult
+    public func dismissStale(_ staleIds: [String], reason: String? = nil) async throws -> DismissResponse {
+        let trimmed = reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = try encoder.encode(DismissRequest(ids: staleIds, reason: trimmed?.isEmpty == false ? trimmed : nil))
+        let (data, _) = try await perform("POST", path: ["v1", "stale", "dismiss"], body: body)
+        return try decode(DismissResponse.self, data)
     }
 
     /// Pins a conversation to home (`onHome: true`, the 「首页」 label) or unpins it. A `home` event follows.

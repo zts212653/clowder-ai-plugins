@@ -232,19 +232,46 @@ final class AppModel {
     }
 
     /// Not now: the waiting items leave home at once and the host hides them for three days (the
-    /// desktop too). A long list (「全部以后再说」) goes in requests of at most `snoozeBatch`, one
-    /// after another. When one fails or the Mac cannot be reached, it and the ones after it come
-    /// back at once as the Mac's newest home lists them (the ones before stay put off); then home is
-    /// fetched again for the truth. `HomeLedger` keeps them hidden from reads that cross.
+    /// desktop too). Long lists (「全部以后再说」) and failures go as `putAway` says.
     func snooze(_ items: [WaitingItem]) async {
-        guard let client, home != nil, !items.isEmpty else { return }
+        let done = await putAway(items, failure: String(localized: "没能推迟：")) { client, ids in
+            let answer = try await client.snooze(ids)
+            return (answer.run, answer.version, [])
+        }
+        guard done else { return }
+        let cats = Set(items.compactMap { $0.cat?.name })
+        toast = cats.count == 1 ? String(localized: "以后再说 · \(cats.first!) 3 天后再来提醒") : String(localized: "以后再说 · 3 天后再来提醒")
+    }
+
+    /// 不处理: the stale items leave home at once and the host closes them, waking no cat. Long lists
+    /// (「全部不处理」) and failures go as for Not now. True when all of them went through.
+    @discardableResult
+    func dismissStale(_ items: [WaitingItem], reason: String? = nil) async -> Bool {
+        let done = await putAway(items, failure: String(localized: "没能标为不处理：")) { client, ids in
+            let answer = try await client.dismissStale(ids, reason: reason)
+            return (answer.run, answer.version, answer.dismissed)
+        }
+        guard done else { return false }
+        toast = items.count == 1 ? String(localized: "已标为不处理") : String(localized: "\(items.count) 件已标为不处理")
+        return true
+    }
+
+    /// Takes items off home at once and writes that in requests of at most `snoozeBatch`, one after
+    /// another. When one fails or the Mac cannot be reached, it and the ones after it come back at once
+    /// as the Mac's newest home lists them (the ones before stay away); then home is fetched again for
+    /// the truth. `HomeLedger` keeps them hidden from reads that cross. `send` also names what else the
+    /// host took away with a request (`also`), which leaves at once too. True when every request went through.
+    private func putAway(_ items: [WaitingItem], failure: String,
+                         send: (GatewayClient, [String]) async throws -> (run: Int64, version: Int64, also: [String])) async -> Bool {
+        guard let client, home != nil, !items.isEmpty else { return false }
         ledger.begin(items.map(\.id))
         show(animated: true)
         let batches = stride(from: 0, to: items.count, by: Self.snoozeBatch).map { Array(items[$0..<min($0 + Self.snoozeBatch, items.count)]) }
         for (index, batch) in batches.enumerated() {
             do {
-                let answer = try await client.snooze(batch.map(\.id))
-                ledger.succeeded(batch.map(\.id), run: answer.run, version: answer.version)
+                let answer = try await send(client, batch.map(\.id))
+                ledger.succeeded(Set(batch.map(\.id)).union(answer.also), run: answer.run, version: answer.version)
+                show(animated: true)
                 saveSettled()
             } catch {
                 handle(error)
@@ -252,16 +279,23 @@ final class AppModel {
                 ledger.failed(unsent.map(\.id))
                 show(animated: true)
                 saveSettled()
-                toast = String(localized: "没能推迟：") + Self.describe(error)
+                toast = failure + Self.describe(error)
                 await refreshHome()
-                return
+                return false
             }
         }
-        let cats = Set(items.compactMap { $0.cat?.name })
-        toast = cats.count == 1 ? String(localized: "以后再说 · \(cats.first!) 3 天后再来提醒") : String(localized: "以后再说 · 3 天后再来提醒")
+        return true
     }
 
-    /// Ids per Not now request: the host's per-call limit (protocol v1, `POST /v1/waiting/snooze`).
+    /// 问问: opens the item's conversation at the cat's message with its words quoted in the
+    /// composer (and the host draft). Nothing is sent: the cat wakes when the owner sends.
+    /// The composer then says above itself whom the text goes to (`ConversationStore.routing`).
+    func ask(about item: WaitingItem) {
+        open(conversationId: item.conversationId, title: item.conversationName, focusMessageId: item.messageId)
+        store(for: item.conversationId).quote(item)
+    }
+
+    /// Ids per Not now or 不处理 request: the host's per-call limit (protocol v1).
     static let snoozeBatch = 200
 
     // MARK: Conversations
@@ -496,6 +530,7 @@ final class AppModel {
         case GatewayError.certificateMismatch: String(localized: "家里 Mac 的证书对不上，可能不是配对时那台")
         case GatewayError.http(_, "upstream_unavailable", _): String(localized: "Mac 上的 Cat Café 现在没响应")
         case GatewayError.http(_, "warming_up", _): String(localized: "家里的 Mac 刚启动，正在准备…")
+        case GatewayError.http(_, "send_unsettled", _): String(localized: "还没确认送到：这次没能发过去，之前那次可能还在路上。过一会儿再点重试")
         case GatewayError.http(_, _, let message?) where !message.isEmpty: message
         case GatewayError.http(let status, let code, nil): String(localized: "出错了（\(status)\(code.map { " \($0)" } ?? "")）")
         case GatewayError.decoding: String(localized: "家里传来的数据这一版看不懂")

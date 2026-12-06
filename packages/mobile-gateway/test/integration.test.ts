@@ -8,7 +8,7 @@ import { DeviceRegistry } from '../src/pairing/devices.ts';
 import { ensureCertificate } from '../src/tls/cert-store.ts';
 import { assertSameShape, fixture, fixtureText, memoryStorage, parseSse, silentLog } from './helpers.ts';
 import { call, events, until } from './https-client.ts';
-import { boot, CHILD, HOME_OPTIONAL, LEARN, MAIN, MIN, msg, now, OLD_LEAD, OPTIONAL, PLAIN, QUIET, state, TEAM_A, TEAM_B } from './integration-world.ts';
+import { boot, CHILD, DAY, HOME_OPTIONAL, LEARN, MAIN, MIN, msg, now, OLD_LEAD, OPTIONAL, PLAIN, QUIET, state, TEAM_A, TEAM_B } from './integration-world.ts';
 
 // Everything here is made up: the repository is public.
 const sample = (event: string) => parseSse(fixtureText('events.sse')).find((e) => e.event === event)!.data;
@@ -54,7 +54,7 @@ test('gateway end to end against a fake Cat Café', async (t) => {
     assert.equal(res.status, 200);
     const home = res.body;
     const expected = fixture('home.json');
-    const strip = (h: any) => ({ ...h, talking: [], stars: [], waiting: [] });
+    const strip = (h: any) => ({ ...h, talking: [], stars: [], waiting: [], stale: [] });
     assertSameShape(strip(home), strip(expected), '$', OPTIONAL);
     const convSlot = expected.talking.find((s: any) => s.kind === 'conversation');
     const groupSlot = expected.talking.find((s: any) => s.kind === 'group');
@@ -68,6 +68,8 @@ test('gateway end to end against a fake Cat Café', async (t) => {
       for (const k of star.kids) assertSameShape(k, kid, '$.stars.kids');
     }
     for (const w of home.waiting) assertSameShape(w, expected.waiting[0], '$.waiting', HOME_OPTIONAL);
+    assert.deepEqual(home.stale.map((w: any) => [w.id, w.conversationName, w.staleSince]), [['wait_demo_old', '没人说话的线', now - 2 * DAY]]);
+    for (const w of home.stale) assertSameShape(w, expected.stale[0], '$.stale', HOME_OPTIONAL);
     assert.deepEqual(home.stars.map((c: any) => [c.id, c.name, c.presentation, c.homePinned, c.folded]), [
       [MAIN, '家里的大事', 'lead', true, false],
       [LEARN, '示例模型优化', 'lead', false, false],

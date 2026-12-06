@@ -159,6 +159,35 @@ final class HomeLedgerTests: XCTestCase {
         XCTAssertNil(star(ledger.shown, "thread_demo_learning").waiting, "the other conversation stays clear")
     }
 
+    /// 不处理 follows the Not now rules: hidden on its way and until a home after the write confirms it.
+    func testADismissedStaleItemStaysHiddenUntilAHomeAfterTheWrite() throws {
+        let music = "wait_demo_stale_music"
+        var ledger = HomeLedger()
+        ledger.receive(try home(1))
+        ledger.begin([music])
+        XCTAssertFalse(ledger.shown!.stale.contains { $0.id == music })
+        XCTAssertTrue(ledger.settled!.stale.contains { $0.id == music }, "on its way: unknown if the app closes now")
+        ledger.succeeded([music], run: 1, version: 3)
+        ledger.receive(try home(3))                // the write's own build
+        XCTAssertFalse(ledger.shown!.stale.contains { $0.id == music })
+        ledger.receive(try home(4, without: [music]))
+        XCTAssertEqual(ledger.shown!.stale.map(\.id), ["wait_demo_stale_disk"])
+        XCTAssertEqual(ledger.shown!.waiting.count, 3, "waiting items are untouched")
+    }
+
+    /// The host closed more than was sent (older @-mentions in the same conversation): those leave at once too.
+    func testWhatTheHostClosedWithADismissalLeavesAtOnce() throws {
+        let music = "wait_demo_stale_music", disk = "wait_demo_stale_disk"
+        var ledger = HomeLedger()
+        ledger.receive(try home(1))
+        ledger.begin([music])
+        ledger.succeeded([music, disk], run: 1, version: 2)
+        XCTAssertTrue(ledger.shown!.stale.isEmpty)
+        XCTAssertTrue(ledger.settled!.stale.isEmpty, "both went through")
+        ledger.receive(try home(3, without: [music, disk]))
+        XCTAssertTrue(ledger.shown!.stale.isEmpty)
+    }
+
     // MARK: Pins
 
     func testAPinIsShownUntilAHomeBuiltAfterItsWrite() throws {

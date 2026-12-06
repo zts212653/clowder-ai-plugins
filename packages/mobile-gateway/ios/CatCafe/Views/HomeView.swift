@@ -11,6 +11,9 @@ struct HomeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var showAll = false
     @State private var afterSheet: Route?
+    @State private var showStale = false
+    /// 「问问」 from the stale list: asked once the sheet has closed.
+    @State private var askAfterSheet: WaitingItem?
     @State private var moreExpanded = false
     @State private var waitingExpanded = false
     @State private var peek: Peek?
@@ -27,6 +30,17 @@ struct HomeView: View {
     var body: some View {
         ZStack {
             list
+                .sheet(isPresented: $showStale, onDismiss: {
+                    if let item = askAfterSheet {
+                        askAfterSheet = nil
+                        app.ask(about: item)
+                    }
+                }) {
+                    StaleSheet { item in
+                        askAfterSheet = item
+                        showStale = false
+                    }
+                }
             if skyOpen, let home = app.home {
                 SkyView(home: home, theme: skyTheme, peek: $peek, onOpen: open, onClose: closeSky)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
@@ -156,10 +170,12 @@ struct HomeView: View {
     }
 
     @ViewBuilder private func content(_ home: HomeResponse) -> some View {
-        if !home.waiting.isEmpty {
+        if !home.waiting.isEmpty || !home.stale.isEmpty {
             WaitingCard(items: home.waiting, cats: home.waitingCats, nowMs: app.nowMs, expanded: $waitingExpanded,
+                        stale: home.stale.count,
                         onPick: { item in peek = Peek(item: item, home: home, nowMs: app.nowMs) },
-                        onSnoozeAll: { Task { await app.snooze(home.waiting) } })
+                        onSnoozeAll: { Task { await app.snooze(home.waiting) } },
+                        onOpenStale: { showStale = true })
                 .padding(.horizontal, 12)
                 .padding(.bottom, 4)
         }

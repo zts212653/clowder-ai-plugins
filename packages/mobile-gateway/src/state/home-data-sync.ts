@@ -1,5 +1,5 @@
 import { HOME_DATA_DEBOUNCE_MS } from '../constants.js';
-import { withoutWaiting } from '../model/home-data.js';
+import { withoutStale, withoutWaiting, type HomeData } from '../model/home-data.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
 import { readConstellation } from '../upstream/reads.js';
 import { KeyedDebounce, type Logger } from './schedule.js';
@@ -81,9 +81,18 @@ export class HomeDataSync {
    * The fence moves even with no copy yet: a read in flight saw the items before they were snoozed.
    */
   snoozed(ids: readonly string[]): void {
+    this.#edited((data) => withoutWaiting(data, new Set(ids)));
+  }
+
+  /** 「不处理」 went through on the host: the same, for stale items. */
+  dismissed(ids: readonly string[]): void {
+    this.#edited((data) => withoutStale(data, new Set(ids)));
+  }
+
+  #edited(edit: (data: HomeData) => HomeData): void {
     this.#edits++;
     const data = this.#o.store.homeData;
-    if (data) this.#o.store.homeData = withoutWaiting(data, new Set(ids));
+    if (data) this.#o.store.homeData = edit(data);
     this.#o.changed();
     this.soon();
   }

@@ -716,7 +716,8 @@
         "id": "fable-5",
         "name": "小狐狸",
         "model": "Fable 5.2",
-        "avatarUrl": "/v1/avatars/fable-5"
+        "avatarUrl": "/v1/avatars/fable-5",
+        "handle": "@fable-5"
       },
       "line": "示例服务要不要先发给内测用户？回一句「发」就行",
       "text": "示例服务要不要先发给内测用户？回一句「发」就行。\n名单在下面，一共 8 个人，都是之前说过想试的。\n- 先发 8 个人，一周后看反馈\n- 发之前我会把介绍页再读一遍",
@@ -732,7 +733,8 @@
         "id": "gemini-neon",
         "name": "奶盖",
         "model": "Gemini 4 Neon",
-        "avatarUrl": "/v1/avatars/gemini-neon"
+        "avatarUrl": "/v1/avatars/gemini-neon",
+        "handle": "@gemini-neon"
       },
       "line": "这一轮的对照结果要不要收进总账",
       "text": "这一轮的对照结果要不要收进总账？\n三组对照里第二组最好，单卡快了 6%，但显存多用了一些。",
@@ -748,12 +750,51 @@
         "id": "codex61-sol",
         "name": "小太阳",
         "model": "GPT-6.1 Sol",
-        "avatarUrl": "/v1/avatars/codex61-sol"
+        "avatarUrl": "/v1/avatars/codex61-sol",
+        "handle": "@codex61-sol"
       },
       "line": "合并前请看一眼首页的排序",
       "text": "合并前请看一眼首页的排序。\n前 12 条里有 10 条和你两周里常去的对得上，剩下两条是到日子的低频线。",
       "messageId": "msg_demo_rank_ask",
       "at": 1795942000000
+    }
+  ],
+  "stale": [
+    {
+      "id": "wait_demo_stale_music",
+      "kind": "mention",
+      "conversationId": "thread_demo_music",
+      "conversationName": "配乐小样",
+      "cat": {
+        "id": "gemini-neon",
+        "name": "奶盖",
+        "model": "Gemini 4 Neon",
+        "avatarUrl": "/v1/avatars/gemini-neon",
+        "handle": "@gemini-neon"
+      },
+      "line": "第二版配乐要不要换成钢琴？",
+      "text": "第二版配乐要不要换成钢琴？我做了两段，各 30 秒，放在这条线最上面。\n你说一声「钢琴」或「原来的」就行。",
+      "messageId": "msg_demo_music_ask",
+      "at": 1794923200000,
+      "staleSince": 1795528000000
+    },
+    {
+      "id": "wait_demo_stale_disk",
+      "kind": "approval",
+      "conversationId": "thread_demo_disk",
+      "conversationName": "每周备份",
+      "cat": {
+        "id": "codex-retired",
+        "name": "旧砚砚",
+        "model": null,
+        "avatarUrl": "/v1/avatars/codex-retired",
+        "handle": null
+      },
+      "line": "清掉旧备份盘上一年前的快照",
+      "text": "清掉旧备份盘上一年前的快照，能空出大约 300 GB。\n新盘上都有副本，清之前我会再核一遍。",
+      "messageId": "msg_demo_disk_ask",
+      "at": 1795182400000,
+      "staleSince": 1795787200000
     }
   ],
   "allCount": 36,

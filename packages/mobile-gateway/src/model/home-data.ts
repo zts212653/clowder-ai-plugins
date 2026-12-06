@@ -3,8 +3,13 @@
  * phone (protocol v1, "What the app shows"):
  *
  *   GET /api/home/constellation?limit=24
- *   200 { v: 1, generatedAt, stars: HomeStar[], waiting: HomeWaitingItem[], allCount }
+ *   200 { v: 1, generatedAt, stars: HomeStar[], waiting: HomeWaitingItem[], stale: HomeStaleItem[], allCount }
  *   POST /api/home/waiting/snooze { ids } → 200 { snoozedUntil }
+ *   POST /api/home/stale/dismiss { ids, reason? } → 200 { dismissed }
+ *
+ * `stale` (the host's next home change; an older host leaves it out, read as none): items left waiting for
+ * seven days, moved out of `waiting` (no item is in both), oldest first, each a waiting item plus
+ * `staleSince`.
  *
  * The response is checked here, at the boundary: an entry that does not have the contract's shape is
  * left out, and a body that is not v1 is not used at all. The gateway keeps only the fields it shows;
@@ -59,10 +64,17 @@ export interface HomeWaitingItem {
   readonly at: number;
 }
 
+/** An item left waiting for seven days: it wakes no cat, and the owner clears it (「不处理」). */
+export interface HomeStaleItem extends HomeWaitingItem {
+  /** When it reached seven days. */
+  readonly staleSince: number;
+}
+
 export interface HomeData {
   readonly generatedAt: number;
   readonly stars: readonly HomeStar[];
   readonly waiting: readonly HomeWaitingItem[];
+  readonly stale: readonly HomeStaleItem[];
   readonly allCount: number;
 }
 
@@ -139,6 +151,12 @@ function waitingOf(v: unknown): HomeWaitingItem | null {
   };
 }
 
+function staleOf(v: unknown): HomeStaleItem | null {
+  const item = waitingOf(v);
+  const since = (v as Json | null)?.staleSince;
+  return item && isNumber(since) ? { ...item, staleSince: since } : null;
+}
+
 /** The home data in a `GET /api/home/constellation` body; null when the body is not contract v1. */
 export function parseHomeData(body: unknown): HomeData | null {
   if (!isObject(body) || body.v !== 1 || !isNumber(body.generatedAt) || !Array.isArray(body.stars) || !Array.isArray(body.waiting)) return null;
@@ -146,6 +164,7 @@ export function parseHomeData(body: unknown): HomeData | null {
     generatedAt: body.generatedAt,
     stars: body.stars.map(starOf).filter(present),
     waiting: body.waiting.map(waitingOf).filter(present),
+    stale: Array.isArray(body.stale) ? body.stale.map(staleOf).filter(present) : [],
     allCount: isNumber(body.allCount) ? body.allCount : 0,
   };
 }
@@ -185,4 +204,9 @@ export function withoutWaiting(data: HomeData, ids: ReadonlySet<string>): HomeDa
     };
   });
   return { ...data, stars, waiting };
+}
+
+/** The copy without the given stale items (「不处理」 just went through on the host). */
+export function withoutStale(data: HomeData, ids: ReadonlySet<string>): HomeData {
+  return data.stale.some((w) => ids.has(w.id)) ? { ...data, stale: data.stale.filter((w) => !ids.has(w.id)) } : data;
 }

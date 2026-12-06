@@ -1,7 +1,8 @@
 import { ALL_PAGE } from '../constants.js';
 import type { GatewayStore } from '../state/store.js';
-import { isFolded, listedStars, type HomeStar } from './home-data.js';
-import type { CatRef, Conversation, ConversationStatus, GroupSlot, Home, Star, TalkingSlot, WaitingItem, WorkingItem } from './protocol.js';
+import { catHandle } from './cat-handle.js';
+import { isFolded, listedStars, type HomeStar, type HomeWaitingItem } from './home-data.js';
+import type { CatRef, Conversation, ConversationStatus, GroupSlot, Home, StaleItem, Star, TalkingSlot, WaitingItem, WorkingItem } from './protocol.js';
 import { buildQuietView, descendantsOf, indexThreads, leadingCat, type QuietView, type QuietViewInput, type ThreadIndex } from './quiet-view.js';
 import { composeStatus, conversationStatus } from './status.js';
 
@@ -161,21 +162,37 @@ export class Presenter {
     };
   }
 
-  /** The waiting items in the host's order, each named the way home names its conversation. */
-  waiting(): WaitingItem[] {
-    const data = this.store.homeData;
-    const names = new Map((data?.stars ?? []).map((s) => [s.threadId, this.#starName(s)] as const));
-    return (data?.waiting ?? []).map((w) => ({
+  /** A waiting (or stale) item, named the way home names its conversation. */
+  #item(w: HomeWaitingItem, names: ReadonlyMap<string, string>): WaitingItem {
+    const cat = this.cat(w.catId);
+    return {
       id: w.id,
       kind: w.kind,
       conversationId: w.threadId,
       conversationName: names.get(w.threadId) ?? this.#title(w.threadId),
-      cat: this.cat(w.catId),
+      // 「问问」 writes the handle so the owner's reply goes to the cat that asked.
+      cat: cat && { ...cat, handle: catHandle(cat.id, this.store.cats.values()) },
       line: w.line,
       text: w.text,
       messageId: w.messageId,
       at: w.at,
-    }));
+    };
+  }
+
+  #starNames(): Map<string, string> {
+    return new Map((this.store.homeData?.stars ?? []).map((s) => [s.threadId, this.#starName(s)] as const));
+  }
+
+  /** The waiting items in the host's order. */
+  waiting(): WaitingItem[] {
+    const names = this.#starNames();
+    return (this.store.homeData?.waiting ?? []).map((w) => this.#item(w, names));
+  }
+
+  /** The items left waiting for seven days or more, in the host's order. */
+  stale(): StaleItem[] {
+    const names = this.#starNames();
+    return (this.store.homeData?.stale ?? []).map((w) => ({ ...this.#item(w, names), staleSince: w.staleSince }));
   }
 
   home(): Home {
@@ -199,6 +216,7 @@ export class Presenter {
       stars: stars.map((s) => this.#star(s)),
       starsAsOf: data?.generatedAt ?? null,
       waiting: this.waiting(),
+      stale: this.stale(),
       allCount: data?.allCount ?? 0,
       composeTarget: target ? { conversationId: target.threadId, name: this.#starName(target) } : null,
       talking: view.talking.map((slot) => this.#slot(slot)),

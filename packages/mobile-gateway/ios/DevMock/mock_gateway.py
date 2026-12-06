@@ -16,8 +16,8 @@ Dev-only behaviour, to reach every state of the app from the simulator:
   reply word by word (delta events), then the final message (on the front desk,
   with a card).
 - A message containing 断网 makes the mock drop every connection for 25 seconds.
-- A message containing 失败 is answered with 503, so the app shows 未送到 · 重试;
-  retrying it (same clientId) then succeeds.
+- A message containing 失败 is answered with 503, so the app shows 没确认送到 · 重试;
+  retrying it (same clientId, `retry: true`) then succeeds.
 - A message containing 慢 makes the streamed reply slow (about 20 seconds).
 - Stop answers 200 for the current run; a message containing 新一轮 starts a new
   run behind the app's back, so the next stop gets 409 execution_replaced.
@@ -54,6 +54,13 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
 - POST /dev/offline {"seconds"}: drops every connection for that long, like 断网.
 - POST /dev/home-delay {"ms"}: the next GET /v1/home takes the home as it is when the request
   comes and answers it ms later (an old read that answers late).
+- POST /dev/preview-delay {"ms"}: every routing preview answers that late (0 to stop).
+- POST /dev/reroute: the next send carrying `expectTo` finds the host would now route elsewhere (409
+  recipients_changed, nothing sent).
+- POST /dev/cancel-next {"status": "canceled" | "removed"}: the next first send answers 503 (its outcome
+  unknown); its retry then finds the host's receipt says that (withdrawn or deleted on another device
+  meanwhile) and answers 202 with it, adding no message.
+- POST /dev/dismiss-fail {"ms"}: the next 不处理 answers 503 upstream_unavailable after ms.
 - POST /dev/restart {"putOff": [waiting ids], "push": bool}: as if the gateway started again: the next
   run, whose versions count from 1, with those waiting items put off on the desktop meanwhile; with
   "push", its first home goes out as an event at once.
@@ -88,7 +95,7 @@ def load_fixture(name):
         return json.load(f) if name.endswith(".json") else f.read()
 
 
-TIME_KEYS = {"at", "lastActiveAt", "lastHumanAt", "oldestAt", "asOf", "startedAt", "starsAsOf", "serverTime"}
+TIME_KEYS = {"at", "lastActiveAt", "lastHumanAt", "oldestAt", "asOf", "startedAt", "starsAsOf", "serverTime", "staleSince"}
 
 
 def shift_times(node, delta):
@@ -180,6 +187,27 @@ NAIGAI = cat("gemini-neon", "奶盖", "Gemini 4 Neon")
 OWNER = {"kind": "user"}
 
 
+def route_text(cid, text):
+    """Like the host's routing preview: the @s in the text (not on quote lines) to known cats decide it;
+    an @ to a -retired cat cannot run; with no @, the conversation's own cat (who replied last)."""
+    known = {c["id"]: c["name"] for c in (XIANXIAN, XIAOTAIYANG, XIAOXINGXING, NAIGAI)}
+    targets, unavailable = [], []
+    for line in text.split("\n"):
+        if line.lstrip().startswith(">"):
+            continue
+        for handle in re.findall(r"@([\w-]+)", line):
+            if handle.endswith("-retired") and all(u["catId"] != handle for u in unavailable):
+                unavailable.append({"catId": handle, "name": handle})
+            elif handle in known and all(t["catId"] != handle for t in targets):
+                targets.append({"catId": handle, "name": known[handle]})
+    if targets or unavailable:
+        return {"targets": targets, "reason": "current_message_mentions", "unavailable": unavailable,
+                "requiresConfirmation": bool(unavailable)}
+    c = STATE.conversations[cid].get("cat")
+    fallback = [{"catId": c["id"], "name": c["name"]}] if c else []
+    return {"targets": fallback, "reason": "recent_replier", "unavailable": [], "requiresConfirmation": False}
+
+
 # ---------------------------------------------------------------------------
 # Certificate
 
@@ -235,6 +263,11 @@ class State:
         self.run = int(time.time())
         self.home_version = 0
         self.snooze_fail_once = False     # dev: the next Not now answers 503
+        self.dismiss_fail_ms = None       # dev: the next 不处理 answers 503 after this long
+        self.preview_delay_ms = 0         # dev: routing previews answer this late
+        self.reroute_once = False         # dev: the next expectTo check finds other cats
+        self.cancel_next = None           # dev: the next first send fails, and its retry's receipt says this
+        self.cancel_ids = {}              # dev: client id -> the receipt status its retry finds
         self.pin_delay_ms = 0             # dev: the next pin or unpin is written this late            # dev: the next home read answers this late, with the home of when it came
         self.requests = []            # what the app asked, for GET /dev/requests
         self.children = {}            # id -> [Conversation]
@@ -496,6 +529,16 @@ class State:
                 star["waiting"] = {"count": len(own), "oldestAt": min(w["at"] for w in own)}
         self.emit("home", self.home_body())
 
+    def dismiss_stale(self, ids):
+        """不处理: the stale items leave home (the host closes them like the inbox's ignore; no cat wakes).
+        Ids not on the list are ignored. Answers what left, and the write's version."""
+        with self.lock:
+            dismissed = [w["id"] for w in self.home.get("stale", []) if w["id"] in ids]
+            self.home["stale"] = [w for w in self.home.get("stale", []) if w["id"] not in ids]
+        version = self.next_version()
+        self.emit("home", self.home_body())
+        return dismissed, version
+
     def reset_home(self):
         """Home as the fixture has it again (times moved to now), for a test that needs the stars."""
         with self.lock:
@@ -750,6 +793,18 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["dev", "reset-home"]:
             STATE.reset_home()
             return self.send_json(200, {})
+        if parts == ["dev", "preview-delay"]:
+            STATE.preview_delay_ms = int(body.get("ms", 0))
+            return self.send_json(200, {})
+        if parts == ["dev", "reroute"]:
+            STATE.reroute_once = True
+            return self.send_json(200, {})
+        if parts == ["dev", "cancel-next"]:
+            STATE.cancel_next = body.get("status") or "canceled"
+            return self.send_json(200, {})
+        if parts == ["dev", "dismiss-fail"]:
+            STATE.dismiss_fail_ms = int(body.get("ms", 0))
+            return self.send_json(200, {})
         if parts == ["dev", "restart"]:
             STATE.restart(set(body.get("putOff", [])), bool(body.get("push")))
             return self.send_json(200, {})
@@ -766,6 +821,19 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["v1", "focus"]:
             STATE.focus = body.get("conversationId")
             return self.send_json(200, {})
+        if parts == ["v1", "stale", "dismiss"]:
+            ids = body.get("ids")
+            reason = body.get("reason")
+            if not isinstance(ids, list) or not 1 <= len(set(ids)) <= 200 or not all(isinstance(i, str) and 0 < len(i) <= 600 for i in ids):
+                return self.error(400, "bad_request", "ids must be 1 to 200 stale ids of at most 600 characters")
+            if reason is not None and (not isinstance(reason, str) or len(reason.strip()) > 500):
+                return self.error(400, "bad_request", "reason must be a string of at most 500 characters")
+            if STATE.dismiss_fail_ms is not None:
+                delay, STATE.dismiss_fail_ms = STATE.dismiss_fail_ms, None
+                time.sleep(delay / 1000)
+                return self.error(503, "upstream_unavailable", "Cat Café is not reachable on this Mac right now")
+            dismissed, version = STATE.dismiss_stale(set(ids))
+            return self.send_json(200, {"dismissed": dismissed, "run": STATE.run, "version": version})
         if parts == ["v1", "waiting", "snooze"]:
             ids = body.get("ids")
             if not isinstance(ids, list) or not 1 <= len(set(ids)) <= 200 or not all(isinstance(i, str) and 0 < len(i) <= 600 for i in ids):
@@ -782,6 +850,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(503, "upstream_unavailable", "Cat Café is not reachable on this Mac right now")
             until, version = STATE.snooze(set(ids))
             return self.send_json(200, {"snoozedUntil": until, "run": STATE.run, "version": version})
+        if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "routing-preview":
+            return self.routing_preview(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "messages":
             return self.send_message(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "stop":
@@ -911,6 +981,17 @@ class Handler(BaseHTTPRequestHandler):
             changed = dict(draft)
         self.send_json(200, changed)
 
+    def routing_preview(self, cid, body):
+        text = body.get("text")
+        if not isinstance(text, str) or len(text) > 50000:
+            return self.error(400, "bad_request", "text must be a string of at most 50000 characters")
+        if cid not in STATE.conversations:
+            return self.error(404, "conversation_not_found", "没有这条对话")
+        if STATE.preview_delay_ms:
+            time.sleep(STATE.preview_delay_ms / 1000)
+        return self.send_json(200, route_text(cid, text))
+
+
     def send_message(self, cid, body):
         client_id, text = body.get("clientId"), (body.get("text") or "").strip()
         if not client_id or not text:
@@ -919,13 +1000,40 @@ class Handler(BaseHTTPRequestHandler):
         client_id = client_id.lower()
         if cid not in STATE.conversations:
             return self.error(404, "conversation_not_found", "没有这条对话")
+        # Dev: a cat whose id ends in -retired cannot be reached, as the host answers for an @ it cannot route.
+        if re.search(r"@[\w-]*-retired\b", text):
+            return self.error(409, "target_unavailable", "那只猫现在叫不到")
+        expect = body.get("expectTo")
+        retry = body.get("retry") is True
+        if not retry and STATE.cancel_next:
+            STATE.cancel_ids[client_id] = STATE.cancel_next
+            STATE.cancel_next = None
+            return self.error(503, "upstream_unavailable", "家里的 Cat Café 没响应")
+        if retry and client_id in STATE.cancel_ids:
+            status = STATE.cancel_ids.pop(client_id)
+            return self.send_json(202, {"clientId": client_id, "messageId": f"msg_demo_gone_{client_id[:8]}", "status": status, "draftRevision": None})
+        if retry:
+            # Like the gateway: a retry finishes the earlier send. What the host received decides (its receipt).
+            with STATE.lock:
+                received = next((m for m in STATE.messages.get(cid, []) if (m.get("clientId") or "").lower() == client_id), None)
+            if received:
+                return self.send_json(202, {"clientId": client_id, "messageId": received["id"], "status": "accepted", "draftRevision": None})
+        if expect is not None and not retry:
+            # Like the gateway: the host's routing for this text now must be exactly these cats.
+            now = {t["catId"] for t in route_text(cid, text)["targets"]}
+            if STATE.reroute_once:
+                STATE.reroute_once = False
+                now = {"codex62-astra"}
+            if not isinstance(expect, list) or set(expect) != now:
+                return self.send_json(409, {"code": "recipients_changed", "message": "Whom this goes to changed since it was shown",
+                                            "targets": [{"catId": c, "name": c} for c in sorted(now)]})
         if "失败" in text and client_id not in STATE.failed_client_ids:
             STATE.failed_client_ids.add(client_id)
             return self.error(503, "upstream_unavailable", "家里的 Cat Café 没响应")
         with STATE.lock:
             existing = next((m for m in STATE.messages.get(cid, []) if (m.get("clientId") or "").lower() == client_id), None)
         if existing:
-            return self.send_json(202, {"clientId": client_id, "messageId": existing["id"], "draftRevision": None})
+            return self.send_json(202, {"clientId": client_id, "messageId": existing["id"], "status": "accepted", "draftRevision": None})
         msg = message(cid, f"msg_demo_owner_{client_id[:8].lower()}", OWNER, text, now_ms(), client_id=client_id)
         cleared = None
         with STATE.lock:
@@ -935,7 +1043,7 @@ class Handler(BaseHTTPRequestHandler):
                 draft["text"] = ""
                 draft["revision"] += 1
                 cleared = draft["revision"]
-        self.send_json(202, {"clientId": client_id, "messageId": msg["id"], "draftRevision": cleared})
+        self.send_json(202, {"clientId": client_id, "messageId": msg["id"], "status": "accepted", "draftRevision": cleared})
 
         def later():
             time.sleep(0.5)
@@ -952,6 +1060,7 @@ class Handler(BaseHTTPRequestHandler):
                 with STATE.lock:
                     STATE.home["stars"] = []
                     STATE.home["waiting"] = []
+                    STATE.home["stale"] = []
                     STATE.home["composeTarget"] = None
                     if "旧主机" in text:
                         STATE.home["starsAsOf"] = None
