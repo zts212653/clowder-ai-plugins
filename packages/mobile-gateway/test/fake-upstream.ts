@@ -20,6 +20,8 @@ export interface FakeState {
    * snoozed through the fake are left out, as the host does.
    */
   constellation?: any;
+  /** `GET /api/home/owner-times` threads `[{threadId, lastOwnerAt}]` (construction plan item 18); left out, the route is 404 (an older host). */
+  ownerTimes?: Array<{ threadId: string; lastOwnerAt: number }>;
   /** Answer `GET /api/home/constellation` with this status instead; 503 is the host's "reader not wired yet". */
   constellationStatus?: number;
   /** Answer `GET /api/labels` with this status instead (the labels read failing). */
@@ -102,8 +104,8 @@ export interface FakeUpstream {
   readonly labelRequests: () => number;
   /** `PUT`/`DELETE /api/threads/:id/composer-draft` requests `{method, threadId, body, csrf, status}`. */
   readonly draftWrites: any[];
-  /** `GET /api/messages` reads `{threadId, limit, before}`. */
-  readonly messageReads: Array<{ threadId: string; limit: number; before: string | null; after?: string; messageIds?: string[] }>;
+  /** `GET /api/messages` reads `{threadId, limit, before}`, with when each started and was answered. */
+  readonly messageReads: Array<{ threadId: string; limit: number; before: string | null; after?: string; messageIds?: string[]; startedAt: number; endedAt?: number }>;
   /** The most `GET /api/messages` reads that were in flight at once (since the last reset). */
   readonly messagesInFlightMax: () => number;
   resetMessagesInFlightMax(): void;
@@ -111,6 +113,8 @@ export interface FakeUpstream {
   readonly conciergeWrites: string[];
   /** `GET /api/home/constellation` query strings, one per read. */
   readonly constellationReads: string[];
+  /** `GET /api/home/owner-times` query strings, one per read (also when the route answered 404). */
+  readonly ownerTimesReads: string[];
   /** `POST /api/home/waiting/snooze` requests `{body, csrf, origin, status}`. */
   readonly snoozes: any[];
   /** `POST /api/home/stale/dismiss` requests `{body, csrf, origin, status}`. */
@@ -220,11 +224,12 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const labelReads: number[] = [];
   let labelRequests = 0;
   const draftWrites: any[] = [];
-  const messageReads: Array<{ threadId: string; limit: number; before: string | null; after?: string; messageIds?: string[] }> = [];
+  const messageReads: Array<{ threadId: string; limit: number; before: string | null; after?: string; messageIds?: string[]; startedAt: number; endedAt?: number }> = [];
   let messagesInFlight = 0;
   let messagesInFlightMax = 0;
   const conciergeWrites: string[] = [];
   const constellationReads: string[] = [];
+  const ownerTimesReads: string[] = [];
   const snoozes: any[] = [];
   const snoozed = new Set<string>();
   const dismissals: any[] = [];
@@ -381,6 +386,13 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     }
     if (path === '/api/executions/active') return json(res, 200, { scope: 'all', executions: state.executions, waits: [] });
     if (path === '/api/config/thread-attention') return json(res, 200, { groups: state.groups, aliases: {}, open: {} });
+    if (req.method === 'GET' && path === '/api/home/owner-times') {
+      ownerTimesReads.push(url.search);
+      if (!state.ownerTimes) return json(res, 404, { error: 'Not Found' });
+      const since = Number(url.searchParams.get('since'));
+      if (!Number.isFinite(since)) return json(res, 400, { error: 'Invalid query' });
+      return json(res, 200, { v: 1, generatedAt: Date.now(), threads: state.ownerTimes.filter((t) => t.lastOwnerAt >= since) });
+    }
     if (req.method === 'GET' && path === '/api/home/constellation') {
       constellationReads.push(url.search);
       const status = state.constellationStatus;
@@ -389,6 +401,9 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (body === null) return json(res, 404, { error: 'not found' });
       if (!body || typeof body !== 'object') return json(res, 200, body);
       const out = { ...body };
+      // As the host: the first `limit` stars (default 24), and every pinned one and home row besides.
+      const limit = Number(url.searchParams.get('limit') ?? 24);
+      if (Array.isArray(body.stars)) out.stars = body.stars.filter((star: any, i: number) => i < limit || star.pinned || star.onHome);
       if (Array.isArray(body.waiting)) out.waiting = body.waiting.filter((w: any) => !snoozed.has(w?.id) && !dismissed.has(w?.id));
       if (Array.isArray(body.stale)) out.stale = body.stale.filter((w: any) => !dismissed.has(w?.id));
       return json(res, 200, out);
@@ -432,7 +447,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const after = url.searchParams.get('after');
       const ids = url.searchParams.get('messageIds');
       // As the host: only one of before / after / messageIds; `messageIds` is a comma list of 1 to 50 ids.
-      messageReads.push({ threadId, limit, before, ...(after ? { after } : {}), ...(ids ? { messageIds: ids.split(',') } : {}) });
+      const read: (typeof messageReads)[number] = { threadId, limit, before, ...(after ? { after } : {}), ...(ids ? { messageIds: ids.split(',') } : {}), startedAt: Date.now() };
+      messageReads.push(read);
       if ([before, after, ids].filter(Boolean).length > 1) return json(res, 400, { error: 'Invalid query' });
       messagesInFlight++;
       messagesInFlightMax = Math.max(messagesInFlightMax, messagesInFlight);
@@ -460,6 +476,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
         return json(res, 200, { messages: page, hasMore: list.length > page.length, historyPageCursor: page[0] ? `${page[0].timestamp}:${page[0].id}` : null });
       } finally {
         messagesInFlight--;
+        read.endedAt = Date.now();
       }
     }
     const attempt = path.match(/^\/api\/threads\/([^/]+)\/message-attempts\/([^/]+)$/);
@@ -545,6 +562,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     resetMessagesInFlightMax: () => void (messagesInFlightMax = messagesInFlight),
     conciergeWrites,
     constellationReads,
+    ownerTimesReads,
     snoozes,
     dismissals,
     previews,

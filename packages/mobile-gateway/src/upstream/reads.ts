@@ -51,8 +51,21 @@ export async function readExecutions(upstream: UpstreamClient): Promise<Upstream
  * The host's shared home data (owner-local, cat-cafe F124 contract v1): ranked stars and what waits for
  * the owner. Null when the host answered with a body that is not contract v1.
  */
-export async function readConstellation(upstream: UpstreamClient): Promise<HomeData | null> {
-  return parseHomeData(await upstream.json<unknown>('GET', `/api/home/constellation${query({ limit: HOME_DATA_LIMIT })}`));
+export async function readConstellation(upstream: UpstreamClient, limit = HOME_DATA_LIMIT): Promise<HomeData | null> {
+  return parseHomeData(await upstream.json<unknown>('GET', `/api/home/constellation${query({ limit })}`));
+}
+
+/**
+ * When the owner last spoke in every thread he spoke in since `since` (the host's home facts, the same
+ * `lastOwnerAt` its stars carry; cat-cafe F124 construction plan item 18): not ranked, not cut. Null when
+ * the answer is not that shape.
+ */
+export async function readOwnerTimes(upstream: UpstreamClient, since: number): Promise<Array<{ threadId: string; ownerLastAt: number }> | null> {
+  const body = await upstream.json<{ v?: unknown; threads?: unknown } | null>('GET', `/api/home/owner-times${query({ since })}`);
+  if (body?.v !== 1 || !Array.isArray(body.threads)) return null;
+  return body.threads
+    .filter((t): t is { threadId: string; lastOwnerAt: number } => typeof t?.threadId === 'string' && typeof t?.lastOwnerAt === 'number')
+    .map((t) => ({ threadId: t.threadId, ownerLastAt: t.lastOwnerAt }));
 }
 
 /**
@@ -124,23 +137,6 @@ export async function readMessagesById(upstream: UpstreamClient, threadId: strin
     out.push(...(res.messages ?? []));
   }
   return out;
-}
-
-/** Page back through one thread until the window start (or the page budget) is reached. */
-export async function readSince(
-  upstream: UpstreamClient,
-  threadId: string,
-  since: number,
-  options: { pageSize: number; maxPages: number; onPage: (messages: UpstreamMessage[]) => void; stopped: () => boolean },
-): Promise<void> {
-  let before: string | undefined;
-  for (let page = 0; page < options.maxPages && !options.stopped(); page++) {
-    const res = await readMessages(upstream, threadId, options.pageSize, before);
-    options.onPage(res.messages);
-    const oldest = Math.min(...res.messages.map((m) => m.timestamp));
-    if (!res.hasMore || !res.historyPageCursor || !res.messages.length || oldest < since) return;
-    before = res.historyPageCursor;
-  }
 }
 
 const FIND_NEAR = 5;

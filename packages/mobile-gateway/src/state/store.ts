@@ -35,8 +35,7 @@ export class GatewayStore {
   readonly cats = new Map<string, CatInfo>();
   executions = new Map<string, ExecutionRecord>();
   groups: GroupRecord[] = [];
-  /** The host's last good home data (stars and waiting items); null until it answered once. */
-  homeData: HomeData | null = null;
+  #homeData: HomeData | null = null;
   readonly activity = new Map<string, Map<string, CatActivity>>();
   /** Ids of every owner label named 「首页」 (set by LabelKeeper); empty when there is none: nothing is pinned. */
   homeLabelIds: readonly string[] = [];
@@ -57,6 +56,26 @@ export class GatewayStore {
     private readonly now: () => number = Date.now,
     readonly run: number = 1,
   ) {}
+
+  /** The host's last good home data (stars and waiting items); null until it answered once. */
+  get homeData(): HomeData | null {
+    return this.#homeData;
+  }
+
+  /** The owner times on its stars are kept for their threads: a star that later leaves the list stays known. */
+  set homeData(data: HomeData | null) {
+    this.#homeData = data;
+    this.noteOwnerTimes(data?.stars ?? []);
+  }
+
+  /** The host's `ownerLastAt` on these stars (from any read of its home data): kept where later than what is known. */
+  noteOwnerTimes(stars: ReadonlyArray<{ readonly threadId: string; readonly ownerLastAt: number | null }>): void {
+    for (const star of stars) {
+      if (star.ownerLastAt === null) continue;
+      const stats = this.#statsOf(star.threadId);
+      stats.ownerLastAt = Math.max(stats.ownerLastAt ?? star.ownerLastAt, star.ownerLastAt);
+    }
+  }
 
   /** The next version of this run, for a home built or a write answered: one more each time, no clock. */
   nextHomeVersion(): number {
@@ -260,6 +279,10 @@ export class GatewayStore {
     return this.#stats.get(threadId)?.last ?? null;
   }
 
+  /**
+   * When the owner last spoke in `threadId`, as far as the gateway knows: the newest of his messages it read
+   * or saw arrive, and the host's `ownerLastAt` on any star it was given (kept when the star leaves the list).
+   */
   ownerLastAt(threadId: string): number | null {
     return this.#stats.get(threadId)?.ownerLastAt ?? null;
   }

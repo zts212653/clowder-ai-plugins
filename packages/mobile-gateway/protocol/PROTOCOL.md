@@ -158,8 +158,9 @@ The code expires after 5 minutes and works once.
 - `needsYou` counts the waiting items (`home.waiting`) in this conversation.
 - `homePinned` is true when the conversation carries the 「首页」 label (pinned to home). Every list
   carries it, so the full list's long-press menu can offer 「固定到首页」 or 「取消固定」.
-- `cat` is the cat that leads this conversation (most messages in the last 10 days). It is
-  `null` when a conversation has no cat at all.
+- `cat` is the cat that leads this conversation (most messages in the last 10 days, of those the gateway
+  has read: from its start, each conversation's latest 30, then every new one). It is `null` when a
+  conversation has no cat at all.
 - `status.kind` is one of `idle`, `thinking`, `working`, `replying`, `replied`, `error`.
   `status.text` is the one human line the gateway composed (in Chinese). When that line is one of the
   gateway's own phrases, `status.key` names it (`idle`, `thinking`, `working`, `replying`, `replied`,
@@ -293,8 +294,18 @@ The code expires after 5 minutes and works once.
   function).
   - `talking`: up to 5 slots, newest owner message first, `{"kind": "conversation", ...}` or a
     group `{"kind": "group", "id", "name", "conversationCount", "latest", "running", "needsYou", "unread", "lastHumanAt", "pinned"}`.
+    When the owner last spoke is the latest the gateway knows: his newest message it has read (from its
+    start, each conversation's latest 30, then every new one) and the host's `ownerLastAt` on any star it
+    was given, kept when the star leaves the list, and once per start the host's owner times for every
+    conversation he spoke in within ten days (`GET /api/home/owner-times`, not ranked), so a busy one whose
+    latest 30 hold no word of his still gets its time. From a host without that route, the home data with
+    200 stars (the most it gives) stands in: a window cut by score; a host that scores more is logged once,
+    and beyond those the time comes from the messages read.
   - `working`: running conversations opened from a `talking` conversation or belonging to a
-    `talking` group (`parentId` is then `group:<id>`).
+    `talking` group (`parentId` is then `group:<id>`). The gateway watches the ones opened from a slot
+    that are alive (active within the last 10 days, or running now); one finished long ago that starts
+    running again shows within the next executions read (30 s). Past the most rooms it watches (300), the
+    running ones and then the most recently active are kept.
 
 ### What the app shows while the owner's actions cross reads
 

@@ -16,19 +16,22 @@ import { ACTIVITY_WINDOW_DAYS, descendantsOf, leadingCat } from '../model/quiet-
 import { applyActivity, KeyedThrottle, sameStatus, type ActivityEvent } from '../model/status.js';
 import type { SseHub } from '../sse/hub.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
-import { readCats, readExecutions, readGroups, readSince, readThreads } from '../upstream/reads.js';
+import { readCats, readExecutions, readGroups, readMessages, readThreads } from '../upstream/reads.js';
 import { MessageIntake, namedMessages } from './message-intake.js';
 import type { UpstreamEventName } from '../upstream/socket.js';
 import { HomeDataSync } from './home-data-sync.js';
 import type { LabelKeeper } from './label-keeper.js';
-import { Coalescer, guard, KeyedDebounce, mapLimit, SingleFlight, type Logger } from './schedule.js';
+import { Coalescer, guard, KeyedDebounce, restAfter, SingleFlight, type Logger } from './schedule.js';
 import { readThreadInto } from './thread-reads.js';
 import { toCatInfo, type GatewayStore, type UpstreamThread } from './store.js';
 
-// The gateway shares the API process: read history gently (cat replies carry tool events and can be large).
-const BACKFILL_CONCURRENCY = 2;
-const BACKFILL_PAGE = 100;
-const BACKFILL_MAX_PAGES = 20;
+// The gateway shares the API process and starts with it, when the host is busiest. Cat replies carry
+// tool events and can be large: at start each recent thread's latest page is read, one thread at a
+// time, resting after each read as long as it took. What the corner list counts further back (who
+// talked how much in ACTIVITY_WINDOW_DAYS) fills in from live messages; paging every recent thread
+// back to the window start (up to 20 pages of 100 each, two threads at once) kept the owner's host
+// near fully busy for minutes after a start.
+const BACKFILL_PAGE = 30;
 const MAX_ROOMS = 300;
 /** A live cat with no matching run in the executions list for this long is taken as finished. */
 const ORPHAN_ACTIVITY_MS = 8000;
@@ -90,7 +93,7 @@ export class Sync {
     this.#messages = new MessageIntake({ upstream: options.upstream, store: options.store, log, fresh: (id, messages) => this.#fresh(id, messages) });
     this.#threadMeta = new KeyedDebounce(500, (id) => this.#refreshThread(id), log);
     this.#executions = new KeyedDebounce(800, () => this.#executionsRead.run(), log);
-    this.homeData = new HomeDataSync({ upstream: options.upstream, store: options.store, log, changed: () => this.changed() });
+    this.homeData = new HomeDataSync({ upstream: options.upstream, store: options.store, log, changed: () => this.changed(), now: this.#now });
     // Threads, label ids and pin states: the store tells us whenever they change (whoever changed them).
     options.store.listen(() => this.changed());
     this.#home = new Coalescer(HOME_DEBOUNCE_MS, HOME_MIN_INTERVAL_MS, () => this.#publishHome(), log);
@@ -169,14 +172,17 @@ export class Sync {
     await Promise.all([this.#cats.run(), this.#threads.run(), this.#executionsRead.run(), this.#groups.run(), this.homeData.refresh()]);
     const since = this.#now() - ACTIVITY_WINDOW_DAYS * DAY_MS;
     const recent = [...store.threads.values()].filter((t) => t.lastActiveAt >= since).map((t) => t.id);
-    await mapLimit(recent, BACKFILL_CONCURRENCY, (threadId) =>
-      readSince(upstream, threadId, since, {
-        pageSize: BACKFILL_PAGE,
-        maxPages: BACKFILL_MAX_PAGES,
-        onPage: (messages) => store.ingest(threadId, messages),
-        stopped: () => this.#stopped,
-      }),
-    );
+    for (const threadId of recent) {
+      if (this.#stopped) return;
+      const started = Date.now();
+      try {
+        store.ingest(threadId, (await readMessages(upstream, threadId, BACKFILL_PAGE)).messages);
+      } catch (error) {
+        // One thread that cannot be read (deleted since the list) is left out, not the whole start retried.
+        this.#o.log('warn', 'mobile gateway: backfill read failed', { threadId, error: String(error) });
+      }
+      await new Promise((r) => setTimeout(r, restAfter(Date.now() - started)).unref?.());
+    }
   }
 
   /** The host's cats as they are now: one it no longer lists is gone (its handle with it). */
@@ -416,8 +422,12 @@ export class Sync {
 
   /**
    * Rooms: the home rows (stars not folded: their final messages are pushed), open conversations,
-   * talking conversations, members of talking groups, and everything opened from the slots (their
-   * running state feeds `working`).
+   * talking conversations, members of talking groups, and what was opened from the slots that is alive
+   * (their running state feeds `working`): a descendant active within ACTIVITY_WINDOW_DAYS or with a run
+   * now. A lead conversation can have hundreds of children finished long ago; they are not watched. One
+   * that starts running again joins at the next executions read (every EXECUTIONS_POLL_MS, sooner on a
+   * spawn or commit heard), before the thread list says it is active. Past MAX_ROOMS the descendants
+   * running now and then the most recently active are kept.
    */
   #updateRooms(presenter = this.presenter()): void {
     const view = presenter.view;
@@ -428,11 +438,17 @@ export class Sync {
       else for (const id of slot.memberIds) slots.add(id);
     }
     const watched = new Set<string>([...this.#o.store.homeRows(), ...this.#o.focused(), ...slots]);
+    const running = new Set([...this.#o.store.executions.values()].map((e) => e.threadId));
+    const since = this.#now() - ACTIVITY_WINDOW_DAYS * DAY_MS;
+    const activeAt = (id: string) => index.byId.get(id)?.lastActiveAt ?? 0;
+    const alive = new Set<string>();
     for (const id of slots) {
-      for (const d of descendantsOf(index, id)) {
-        if (watched.size >= MAX_ROOMS) break;
-        watched.add(d);
-      }
+      for (const d of descendantsOf(index, id)) if (!watched.has(d) && (running.has(d) || activeAt(d) >= since)) alive.add(d);
+    }
+    const newestFirst = [...alive].sort((a, b) => Number(running.has(b)) - Number(running.has(a)) || activeAt(b) - activeAt(a));
+    for (const d of newestFirst) {
+      if (watched.size >= MAX_ROOMS) break;
+      watched.add(d);
     }
     this.#slotThreads = slots;
     this.#watched = watched;
