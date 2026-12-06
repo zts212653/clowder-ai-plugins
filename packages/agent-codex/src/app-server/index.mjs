@@ -95,6 +95,7 @@ function create() {
             const authorizeAccount = runtime.authorizeAccount;
             const watcher = runtime.watcher;
             const liveMcpServers = input.liveMcpServers;
+            const planMode = input.planMode === true && Boolean(authorizeAccount) && !watcher && liveMcpServers === undefined;
             if (liveMcpServers !== undefined && (
               watcher || mcpPolicy !== undefined || !authorizeAccount ||
               nativePolicy?.sandbox !== 'read-only' || nativePolicy.approvalPolicy !== 'never' ||
@@ -122,12 +123,14 @@ function create() {
               rpc = createAppServerRpc(process);
               const initialized = await rpc.request('initialize', {
                 clientInfo: { name: 'clowder-ai', title: 'Clowder AI', version: '1' },
-                capabilities: watcher || liveMcpServers !== undefined || roleInstructions ? { experimentalApi: true } : {},
+                capabilities: watcher || liveMcpServers !== undefined || roleInstructions || planMode ? { experimentalApi: true } : {},
               });
               const compatible = compatibleAppServer(initialized?.userAgent);
-              if (roleInstructions && !compatible) {
+              if (!compatible && (roleInstructions || planMode)) {
                 await rpc.close().catch(() => undefined);
-                return { ok: false, code: 'failed', reason: 'Codex role-aware resume requires App Server 0.173.0 or newer' };
+                return { ok: false, code: 'failed', reason: planMode
+                  ? 'Codex planning mode requires App Server 0.173.0 or newer'
+                  : 'Codex role-aware resume requires App Server 0.173.0 or newer' };
               }
               await rpc.notify('initialized');
               // An ordinary CLI profile may carry secrets in its tool config. Host-owned
@@ -200,8 +203,10 @@ function create() {
               sessions.set(input.sessionId, {
                 rpc, nativeId: id, model: input.model, effort: input.effort, mcpPolicy, nativePolicy,
                 watcher: watcherPlan, liveMcpServers,
-                resumedRole: !watcher && roleInstructions && {
-                  instructions: roleInstructions, model: result.model, effort: result.reasoningEffort,
+                resumedRole: !watcher && (roleInstructions || planMode) && {
+                  mode: planMode ? 'plan' : 'default',
+                  instructions: planMode ? input.instructions : roleInstructions,
+                  model: result.model, effort: result.reasoningEffort,
                 },
               });
               return { ok: true, binding: { state: 'bound', nativeSessionId: id } };
@@ -361,7 +366,8 @@ function create() {
               const effort = Object.hasOwn(input, 'effort') ? input.effort : session.effort;
               const role = session.resumedRole;
               const resolvedModel = model || role?.model;
-              if (role && !resolvedModel) throw new Error('Codex resumed thread did not provide an effective model');
+              if (role && (typeof resolvedModel !== 'string' || !resolvedModel.trim()))
+                throw new Error('Codex thread did not provide an effective model');
               // Cold replay omits the thread-level override from the first model request.
               const result = await session.rpc.request('turn/start', {
                 threadId: session.nativeId,
@@ -369,7 +375,7 @@ function create() {
                 ...(watcher && !panel ? { outputSchema: watcher.outputSchema } : {}),
                 ...(role ? {
                   collaborationMode: {
-                    mode: 'default',
+                    mode: role.mode,
                     settings: {
                       model: resolvedModel,
                       reasoning_effort: effort || role.effort || null,

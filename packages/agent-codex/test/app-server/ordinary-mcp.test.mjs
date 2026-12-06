@@ -60,10 +60,11 @@ function fixture(t, { config = configured, inventory = [ready], holdInventory = 
     authorizeAccount,
   } };
   t.after(() => worker.stop());
-  const open = (mcpPolicy = policy, nativePolicy) => worker.actions.openSession({
+  const open = (mcpPolicy = policy, nativePolicy, planMode) => worker.actions.openSession({
     sessionId: 'host-invocation', cwd, instructions: 'keep the original role', resume: { nativeSessionId: threadId },
     ...(mcpPolicy ? { mcpPolicy } : {}),
     ...(nativePolicy ? { nativePolicy } : {}),
+    ...(planMode ? { planMode } : {}),
   }, context);
   const turn = () => Array.fromAsync(worker.actions.startTurn({
     sessionId: 'host-invocation', invocationId: 'host-invocation', prompt: 'synthetic prompt',
@@ -110,6 +111,20 @@ test('ordinary native auth hands Host only a same-connection account/workspace d
   const noExactTools = fixture(t, { accountReply, policyConfig, authorizeAccount: async () => true });
   assert.equal((await noExactTools.open([{ name: 'fixture', toolNames: null }], native)).ok, false);
   assert.deepEqual(noExactTools.opened, []);
+});
+
+test('Host-authorized ordinary plan mode uses the native model and role', async t => {
+  const accountReply = {
+    userId: 'fixture', account: { type: 'chatgpt' }, workspaceRouting: { chatgptAccountId: 'workspace' },
+  };
+  const f = fixture(t, { accountReply, authorizeAccount: async () => true });
+  const nativePolicy = { sandbox: 'danger-full-access', approvalPolicy: 'on-request' };
+  assert.equal((await f.open(policy, nativePolicy, true)).ok, true);
+  assert.equal((await f.turn()).at(-1).outcome, 'completed');
+  assert.deepEqual(f.requests.find(request => request.method === 'turn/start').params.collaborationMode, {
+    mode: 'plan',
+    settings: { model: 'gpt-5.4', reasoning_effort: null, developer_instructions: 'keep the original role' },
+  });
 });
 
 test('official native inventories with null runtime status must match the approved full tool set digest', async t => {
