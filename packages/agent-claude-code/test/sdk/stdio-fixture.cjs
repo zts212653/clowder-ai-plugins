@@ -21,6 +21,7 @@ if (process.argv.includes('--version')) {
   readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const event = JSON.parse(line);
     if (event.type === 'control_request') {
+      if (waiting === 'background-stalled-steer' && event.request.subtype === 'interrupt') return;
       if (waiting === 'background-rejected-steer' && event.request.subtype === 'interrupt') {
         send({
           type: 'control_response',
@@ -100,7 +101,7 @@ if (process.argv.includes('--version')) {
         process.stdout.end(() => process.exit(0));
         return;
       }
-      if (prompt === 'background-rejected-steer' || prompt === 'background-await-input') {
+      if (['background-rejected-steer', 'background-stalled-steer', 'background-await-input'].includes(prompt)) {
         waiting = prompt;
         if (prompt === 'background-rejected-steer') tasks([]);
         output('background-pending', 'child report pending');

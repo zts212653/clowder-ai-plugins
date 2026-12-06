@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { ClaudeSdkTurnInputState, createSdkUserMessage } from '../../src/sdk/turn-input-state.ts';
 import { fixtureRuntime, open, turn } from './adapter-fixture.mjs';
 
 test('Claude SDK drains reports before native idle and treats early stream closure as a failure', { timeout: 15000 }, async (t) => {
@@ -30,11 +31,12 @@ for (const scenario of ['multiple', 'ambient']) {
     assert.equal(children[0].exitRead, true);
   });
 }
-for (const operation of ['append', 'steer', 'rejected-steer', 'stop']) {
+for (const operation of ['append', 'steer', 'rejected-steer', 'stalled-steer', 'stop']) {
   test(`Claude SDK handles ${operation} with a background report pending`, { timeout: 15000 }, async (t) => {
     const { actions, context, children } = await fixtureRuntime(t);
     assert.equal((await actions.openSession(open, context)).ok, true);
-    const prompt = operation === 'rejected-steer' ? 'background-rejected-steer' : 'background-await-input';
+    const rejected = operation === 'rejected-steer' || operation === 'stalled-steer';
+    const prompt = rejected ? `background-${operation}` : 'background-await-input';
     const events = actions.startTurn({ ...turn, prompt }, context);
     let next;
     do {
@@ -49,7 +51,7 @@ for (const operation of ['append', 'steer', 'rejected-steer', 'stop']) {
       return;
     }
     const append = { ...turn, deliveryId: 'background-supplement', text: 'include this correction' };
-    if (operation === 'rejected-steer') {
+    if (rejected) {
       const rejected = { ...append, deliveryId: 'refused-steer', text: 'steer rejected', force: true };
       assert.deepEqual(await actions.input(rejected), { status: 'rejected', reason: 'provider_rejected' });
     }
@@ -67,3 +69,40 @@ for (const operation of ['append', 'steer', 'rejected-steer', 'stop']) {
     assert.equal(written.filter(({ request }) => request?.subtype === 'interrupt').length, operation === 'append' ? 0 : 1);
   });
 }
+
+for (const dequeued of [false, true]) {
+  test(`an older Claude queue snapshot preserves a newer ${dequeued ? 'dequeued' : 'buffered'} input`, async () => {
+    const state = new ClaudeSdkTurnInputState();
+    const queue = state.input[Symbol.asyncIterator]();
+    const primary = createSdkUserMessage('primary', 'native-thread');
+    const supplement = createSdkUserMessage('supplement', 'native-thread');
+    assert.ok(state.push(primary));
+    await queue.next();
+    assert.ok(state.push(supplement));
+    if (dequeued) await queue.next();
+    assert.equal(state.settleResult({ user_message_uuid: primary.uuid, queued_turn_count: 0 }), false);
+    state.observeSessionState({ type: 'system', subtype: 'session_state_changed', state: 'idle' });
+    assert.equal(state.isAccepting, true);
+    if (!dequeued) assert.equal((await queue.next()).value.uuid, supplement.uuid);
+    assert.equal(state.settleResult({ user_message_uuid: supplement.uuid, queued_turn_count: 0 }), true);
+    assert.equal((await queue.next()).done, true);
+  });
+}
+
+test('provider-owned task results preserve sent input and one coalesced user result settles its exact sends', async () => {
+  const state = new ClaudeSdkTurnInputState();
+  const queue = state.input[Symbol.asyncIterator]();
+  const inputs = ['primary', 'first append', 'second append'].map((text) => createSdkUserMessage(text, 'native-thread'));
+  for (const input of inputs) {
+    assert.ok(state.push(input));
+    await queue.next();
+  }
+  state.observeSessionState({ type: 'system', subtype: 'session_state_changed', state: 'idle' });
+  assert.equal(state.settleResult({ origin: { kind: 'task-notification' }, queued_turn_count: 0 }), false);
+  assert.deepEqual(state.providerOwnedInputIds(), inputs.map(({ uuid }) => uuid));
+  state.beginDispatch();
+  assert.equal(state.settleResult({ user_message_uuids: inputs.map(({ uuid }) => uuid), queued_turn_count: 0 }), false);
+  assert.equal(state.isAccepting, true);
+  assert.equal(state.finishDispatch(), true);
+  assert.equal((await queue.next()).done, true);
+});
