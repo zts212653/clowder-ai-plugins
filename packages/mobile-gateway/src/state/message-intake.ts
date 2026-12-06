@@ -2,13 +2,15 @@ import type { Message } from '../model/protocol.js';
 import { isDraft, type UpstreamMessage } from '../model/messages.js';
 import type { UpstreamClient } from '../upstream/http.js';
 import { readMessages, readMessagesById } from '../upstream/reads.js';
-import { KeyedDebounce, type Logger } from './schedule.js';
+import { KeyedDebounce, restAfter, type Logger } from './schedule.js';
 import type { GatewayStore } from './store.js';
 
 /** A catch-up reads the thread's latest page: whatever is newest, known or not. */
 const LATEST_PAGE = 30;
 /** Message reads in flight at once across the whole gateway: it shares the host process, like the backfill. */
 const READS_AT_ONCE = 2;
+/** Of those, sweeps (every watched thread after a (re)connect) take at most this many. */
+const SWEEP_READS_AT_ONCE = 1;
 
 export interface MessageIntakeOptions {
   readonly upstream: UpstreamClient;
@@ -61,6 +63,8 @@ export function namedMessages(event: 'thread_message_appended' | 'messages_deliv
 /** What one thread's next read covers: its latest page, and/or messages by id. */
 interface Job {
   latest: boolean;
+  /** Part of a sweep: read when nothing else waits for that thread, one at a time, resting in between. */
+  sweep: boolean;
   readonly ids: Set<string>;
   readonly done: Promise<void>;
   finish(): void;
@@ -69,7 +73,7 @@ interface Job {
 function newJob(): Job {
   let finish!: () => void;
   const done = new Promise<void>((resolve) => (finish = resolve));
-  return { latest: false, ids: new Set(), done, finish };
+  return { latest: false, sweep: true, ids: new Set(), done, finish };
 }
 
 /**
@@ -80,12 +84,18 @@ function newJob(): Job {
  * - a catch-up (a finished turn, an event that names none, a (re)connect) reads the latest page.
  * Every read goes through one scheduler: a thread is queued at most once (asks merge), a thread whose
  * read is in flight gets at most one more after it, and at most READS_AT_ONCE reads run across the gateway.
+ * A sweep (every watched thread after a (re)connect) reads one thread at a time and rests after each read
+ * as long as it took, and never holds back a read an event asked for: a socket that dropped because the
+ * host was busy (ping timeout) must not come back to a burst of reads that keeps it busy.
  */
 export class MessageIntake {
   readonly #o: MessageIntakeOptions;
   /** Queued, not started; in the order asked. */
   readonly #waiting = new Map<string, Job>();
   readonly #running = new Set<string>();
+  #sweepsRunning = 0;
+  /** After a sweep read the next one waits until this timer ends the rest (the timer decides, not the clock). */
+  #restTimer: NodeJS.Timeout | null = null;
   #pumpQueued = false;
   #stopped = false;
   /** Asks within a short burst (a turn's settle, several appends) share one read. */
@@ -101,6 +111,7 @@ export class MessageIntake {
   stop(): void {
     this.#stopped = true;
     this.#soon.stop();
+    if (this.#restTimer) clearTimeout(this.#restTimer);
   }
 
   /** Read these messages shortly, by id (asks within a burst share one read). */
@@ -119,25 +130,26 @@ export class MessageIntake {
 
   /** Catch up on one thread now (through the shared scheduler); resolves once it has been read. */
   catchUpNow(threadId: string): Promise<void> {
-    return this.#schedule(threadId, true, []);
+    return this.#schedule(threadId, true, [], false);
   }
 
-  /** Catch up on these threads; resolves once each has been read (through the shared scheduler). */
+  /** Sweep: catch up on these threads, gently; resolves once each has been read (through the shared scheduler). */
   async catchUpAll(threadIds: Iterable<string>): Promise<void> {
-    await Promise.all([...threadIds].map((threadId) => this.#schedule(threadId, true, [])));
+    await Promise.all([...threadIds].map((threadId) => this.#schedule(threadId, true, [], true)));
   }
 
   async #flushSoon(threadId: string): Promise<void> {
     const latest = this.#soonLatest.delete(threadId);
     const ids = [...(this.#soonIds.get(threadId) ?? [])];
     this.#soonIds.delete(threadId);
-    if (latest || ids.length) await this.#schedule(threadId, latest, ids);
+    if (latest || ids.length) await this.#schedule(threadId, latest, ids, false);
   }
 
-  #schedule(threadId: string, latest: boolean, ids: readonly string[]): Promise<void> {
+  #schedule(threadId: string, latest: boolean, ids: readonly string[], sweep: boolean): Promise<void> {
     let job = this.#waiting.get(threadId);
     if (!job) this.#waiting.set(threadId, (job = newJob()));
     job.latest ||= latest;
+    job.sweep &&= sweep; // an event's ask makes a queued sweep read its own
     for (const id of ids) job.ids.add(id);
     // Asks made in the same turn merge before anything starts.
     if (!this.#pumpQueued) {
@@ -154,14 +166,32 @@ export class MessageIntake {
     for (const [threadId, job] of this.#waiting) {
       if (this.#stopped || this.#running.size >= READS_AT_ONCE) return;
       if (this.#running.has(threadId)) continue; // one more follows once its read in flight is done
+      const sweep = job.sweep;
+      if (sweep && (this.#sweepsRunning >= SWEEP_READS_AT_ONCE || this.#restTimer)) continue;
       this.#waiting.delete(threadId);
       this.#running.add(threadId);
+      if (sweep) this.#sweepsRunning++;
+      const started = Date.now();
       void this.#run(threadId, job).finally(() => {
         this.#running.delete(threadId);
+        if (sweep) {
+          this.#sweepsRunning--;
+          this.#rest(restAfter(Date.now() - started));
+        }
         job.finish();
         this.#pump();
       });
     }
+  }
+
+  /** Sweeps rest this long, then the scheduler runs again. */
+  #rest(ms: number): void {
+    if (this.#restTimer) clearTimeout(this.#restTimer);
+    this.#restTimer = setTimeout(() => {
+      this.#restTimer = null;
+      this.#pump();
+    }, ms);
+    this.#restTimer.unref?.();
   }
 
   #take(threadId: string, messages: readonly unknown[]): void {

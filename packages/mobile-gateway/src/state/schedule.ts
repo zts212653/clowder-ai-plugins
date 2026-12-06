@@ -89,16 +89,15 @@ export class Coalescer {
   }
 }
 
-/** Bounded-concurrency map. */
-export async function mapLimit<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
-  let next = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const item = items[next++]!;
-      await fn(item);
-    }
-  });
-  await Promise.all(workers);
+/** After a background read, rest at least this long before the next one. */
+export const BACKGROUND_MIN_REST_MS = 25;
+
+/**
+ * How long background reads rest after one that took `elapsedMs`: as long as it took. The gateway shares
+ * the host's process, so the busier the host (the slower it answers), the slower the gateway reads.
+ */
+export function restAfter(elapsedMs: number): number {
+  return Math.max(BACKGROUND_MIN_REST_MS, elapsedMs);
 }
 
 /**
