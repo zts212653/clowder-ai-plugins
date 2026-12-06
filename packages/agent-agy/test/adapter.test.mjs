@@ -114,6 +114,40 @@ test('Antigravity qualifies one conversation and resumes through the NDJSON port
   );
 });
 
+test('Antigravity rejects two terminal results from the same CLI process', async () => {
+  const { actions } = plugin.create().start();
+  let launches = 0;
+  let streamClosed = false;
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ agentFile: join('profile', 'cat-agent', 'agent.md') }),
+      async *run() {
+        launches += 1;
+        try {
+          yield { kind: 'record', value: { ...initial, conversation_id: nativeSessionId } };
+          yield { kind: 'record', value: result(nativeSessionId, 'first terminal response') };
+          yield { kind: 'record', value: result(nativeSessionId, 'second terminal response') };
+          yield { kind: 'exit', code: 0 };
+        } finally {
+          streamClosed = true;
+        }
+      },
+    },
+  };
+  const session = { sessionId: 'duplicate-terminal', instructions: 'fixture L0' };
+  assert.equal((await actions.openSession(session, context)).ok, true);
+  const observed = await Array.fromAsync(
+    actions.startTurn({ ...session, invocationId: 'one', prompt: 'hello' }, context),
+  );
+  assert.equal(launches, 1);
+  assert.equal(streamClosed, true);
+  assert.deepEqual(observed, [
+    { type: 'native_bound', nativeSessionId },
+    { type: 'done', outcome: 'failed', errorCode: 'native_protocol_error' },
+  ]);
+});
+
 test('Antigravity distinguishes native terminal denial from an individual tool error', async () => {
   const explanation = 'The protected operation was refused; here is what I found.';
   const refusedTool = {

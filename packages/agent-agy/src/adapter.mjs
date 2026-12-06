@@ -221,6 +221,7 @@ function create() {
               args.push('--conversation', session.nativeSessionId);
             const events = [];
             let initConversationId;
+            let hasTerminalResult = false;
             try {
               const stream = await runtime.run(
                 {
@@ -305,6 +306,13 @@ function create() {
                       nativeSessionId: event.conversationId,
                     };
                   }
+                }
+                if (event.kind === 'result') {
+                  if (hasTerminalResult) {
+                    yield { type: 'done', outcome: 'failed', errorCode: 'native_protocol_error' };
+                    return;
+                  }
+                  hasTerminalResult = true;
                 }
                 events.push(event);
               }
