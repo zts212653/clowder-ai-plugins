@@ -88,6 +88,8 @@ function create() {
             if (session.nativeSessionId) args.push('--resume', session.nativeSessionId);
             if (session.model) args.push('--model', session.model);
             const textBoundary = {};
+            const activeMessages = new Map();
+            const streamedText = new Map();
             let initialized = false;
             let lastAssistantThinkingOnly = false;
             let terminal;
@@ -131,11 +133,52 @@ function create() {
                 if (value?.session_id && value.session_id !== session.nativeSessionId) {
                   throw new Error('Unexpected Claude Code native session');
                 }
+                if (value?.type === 'stream_event') {
+                  const event = value.event;
+                  const lane = value.parent_tool_use_id ?? null;
+                  if (event?.type === 'message_start') {
+                    const id = event.message?.id;
+                    if (typeof id === 'string' && id && event.message.model !== '<synthetic>') {
+                      activeMessages.set(lane, { id });
+                    } else activeMessages.delete(lane);
+                  } else if (event?.type === 'message_stop') {
+                    activeMessages.delete(lane);
+                  } else {
+                    const active = activeMessages.get(lane);
+                    if (active && event?.type === 'content_block_start') active.index = event.index;
+                    const id = active?.id;
+                    const part = event?.type === 'content_block_delta' && event.delta?.type === 'text_delta'
+                      ? event.delta.text
+                      : event?.type === 'content_block_start' && event.content_block?.type === 'text'
+                        ? event.content_block.text
+                        : undefined;
+                    if (id && Number.isSafeInteger(event?.index) && event.index >= 0 && typeof part === 'string' && part) {
+                      const blocks = streamedText.get(id) ?? new Map();
+                      blocks.set(event.index, (blocks.get(event.index) ?? 0) + part.length);
+                      streamedText.set(id, blocks);
+                      yield assistantTextEvent({ message: { id } }, { type: 'text', text: part }, event.index, textBoundary);
+                    }
+                  }
+                  continue;
+                }
                 if (value?.type === 'assistant') {
+                  if (value.is_api_error_message || value.message?.model === '<synthetic>') continue;
+                  const id = value.message?.id;
+                  const sent = streamedText.get(id);
+                  const active = activeMessages.get(value.parent_tool_use_id ?? null);
                   const blocks = Array.isArray(value.message?.content) ? value.message.content : [];
                   let publicNarration = false;
                   for (const [index, block] of blocks.entries()) {
-                    const text = assistantTextEvent(value, block, index, textBoundary);
+                    // Claude emits single-block snapshots before the original indexed content_block_stop.
+                    const streamIndex = blocks.length === 1 && active?.id === id ? active?.index ?? index : index;
+                    const sentLength = sent?.get(streamIndex) ?? 0;
+                    const remaining = block?.type === 'text' && typeof block.text === 'string' && sentLength
+                      ? { ...block, text: block.text.slice(sentLength) }
+                      : block;
+                    if (sent && block?.type === 'text' && typeof block.text === 'string') {
+                      sent.set(streamIndex, Math.max(sentLength, block.text.length));
+                    }
+                    const text = assistantTextEvent(value, remaining, index, textBoundary);
                     if (text) {
                       publicNarration ||= text.type === 'provider_summary';
                       yield text;
@@ -150,7 +193,7 @@ function create() {
                     }
                   }
                   // Only the last assistant reply decides whether an explicit empty success is malformed.
-                  lastAssistantThinkingOnly = !publicNarration && blocks.some((block) =>
+                  lastAssistantThinkingOnly = !publicNarration && !sent?.size && blocks.some((block) =>
                     block?.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim(),
                   ) && !blocks.some((block) => block?.type === 'text' ||
                     (block?.type === 'tool_use' && typeof block.name === 'string'),
