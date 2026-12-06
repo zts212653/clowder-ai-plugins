@@ -108,7 +108,7 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
     if (!id) throw new HttpError(400, 'bad_request', `id must be a waiting id of at most ${WAITING_ID_MAX_CHARS} characters`);
     if (typeof body.needsOwner !== 'boolean') throw new HttpError(400, 'bad_request', 'needsOwner must be true or false');
     guards.requireNotRevoked(device);
-    let written: { at: number };
+    let written: { at: number | null };
     try {
       written = await correctAsk(s.upstream, id, body.needsOwner, new URL(s.webBase).origin);
     } catch (error) {

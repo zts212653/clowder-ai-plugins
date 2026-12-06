@@ -312,10 +312,11 @@ export function correctedSince(data: HomeData, id: string, since: number): boole
  * shows it where the host will: not needed moves it from waiting or stale into quiet; needed moves it from
  * quiet into waiting, or into stale once it has waited seven days. The judgement becomes his and keeps the
  * status cat's reason. As on the host, his correction keeps the status cat's `ask` only where both say he
- * is needed (here: the item had one and he says needed). `at` is when the host wrote it: the judgement's time,
- * and the time its age is counted to. An id in none of the lists changes nothing.
+ * is needed (here: the item had one and he says needed). `at` is when the host wrote it, the judgement's time; it
+ * orders his corrections and can run ahead of the clock, so the seven days are counted to `now`, as the host
+ * counts them. An id in none of the lists changes nothing.
  */
-export function withVerdict(data: HomeData, id: string, needsOwner: boolean, at: number): HomeData {
+export function withVerdict(data: HomeData, id: string, needsOwner: boolean, at: number, now: number): HomeData {
   const from = [...data.waiting, ...data.stale, ...data.quiet].find((w) => w.id === id);
   if (!from) return data;
   const { staleSince: _staleSince, ask, ...rest } = from as HomeStaleItem;
@@ -327,7 +328,7 @@ export function withVerdict(data: HomeData, id: string, needsOwner: boolean, at:
   const gone = new Set([id]);
   const left = withoutQuiet(withoutStale(withoutWaiting(data, gone), gone), gone);
   if (!needsOwner) return { ...left, quiet: inTimeOrder(left.quiet, item) };
-  if (at - item.at >= STALE_AFTER_MS) return { ...left, stale: inTimeOrder(left.stale, { ...item, staleSince: item.at + STALE_AFTER_MS }) };
+  if (now - item.at >= STALE_AFTER_MS) return { ...left, stale: inTimeOrder(left.stale, { ...item, staleSince: item.at + STALE_AFTER_MS }) };
   return withWaitingAdded(left, item);
 }
 

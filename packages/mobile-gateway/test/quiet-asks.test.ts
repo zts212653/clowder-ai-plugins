@@ -75,7 +75,7 @@ function sample(): HomeData {
 }
 
 test('not needed: a waiting @ moves to quiet in time order, his judgement keeps the reason, the star goes dark', () => {
-  const data = withVerdict(sample(), 'w_a', false, AT);
+  const data = withVerdict(sample(), 'w_a', false, AT, AT);
   assert.deepEqual(data.waiting, []);
   assert.deepEqual(data.quiet.map((w) => w.id), ['q_old', 'w_a', 'q_new']);
   const moved = data.quiet.find((w) => w.id === 'w_a')!;
@@ -84,12 +84,12 @@ test('not needed: a waiting @ moves to quiet in time order, his judgement keeps 
   const star = data.stars[0]!;
   assert.deepEqual([star.waiting, star.why], [null, []]);
   // A stale one too, and it loses its staleSince.
-  const fromStale = withVerdict(sample(), 's_a', false, AT).quiet.find((w) => w.id === 's_a')!;
+  const fromStale = withVerdict(sample(), 's_a', false, AT, AT).quiet.find((w) => w.id === 's_a')!;
   assert.ok(!('staleSince' in fromStale));
 });
 
 test('needed: a quiet @ moves to waiting and lights its star and moon, or to stale once it waited seven days', () => {
-  const data = withVerdict(sample(), 'q_new', true, AT);
+  const data = withVerdict(sample(), 'q_new', true, AT, AT);
   assert.deepEqual(data.quiet.map((w) => w.id), ['q_old']);
   assert.deepEqual(data.waiting.map((w) => [w.id, w.judgement?.needsOwner, w.judgement?.by]), [
     ['w_a', true, 'status-cat'],
@@ -98,13 +98,19 @@ test('needed: a quiet @ moves to waiting and lights its star and moon, or to sta
   const [a, b] = data.stars;
   assert.equal(a!.kids[0]!.waiting, true, 'its moon on the parent lights');
   assert.deepEqual([b!.waiting, b!.why], [{ count: 1, oldestAt: AT - 2000 }, [{ kind: 'waiting' }]]);
-  const old = withVerdict(sample(), 'q_old', true, AT);
+  const old = withVerdict(sample(), 'q_old', true, AT, AT);
   assert.deepEqual(old.stale.map((w) => [w.id, w.staleSince]), [
     ['s_a', AT - 2 * DAY],
     ['q_old', AT - DAY],
   ]);
   const same = sample();
-  assert.equal(withVerdict(same, 'nowhere', true, AT), same, 'an id in none of the lists changes nothing');
+  assert.equal(withVerdict(same, 'nowhere', true, AT, AT), same, 'an id in none of the lists changes nothing');
+  // Review r4 (P1-1): the host's write time orders his corrections and can run ahead of the clock (after the clock
+  // stepped back); the seven days are counted to now, as the host counts them. 6 days 23:55 by the clock: waiting.
+  const now = AT - 8 * DAY + 7 * DAY - 5 * 60_000;
+  const ahead = withVerdict(sample(), 'q_old', true, now + 10 * 60_000, now);
+  assert.ok(ahead.waiting.some((w) => w.id === 'q_old' && w.judgement?.at === now + 10 * 60_000));
+  assert.ok(!ahead.stale.some((w) => w.id === 'q_old'));
 });
 
 async function paired(world = state()) {
@@ -268,21 +274,20 @@ test('two corrections of one @ written in the same millisecond: the later write 
   }
 });
 
-test('a host answering a correction without when it wrote it is 502; the copy moves nothing on a guess', async (t) => {
-  // Review r3 (P1-2): without the host's write time the gateway cannot place the @, so it does not say it moved.
+test('a host answering a correction without its write time still wrote it: 200, placed by when the gateway got it', async (t) => {
+  // Review r4 (P1-2): a Cat Café host from before `at` has the route and writes the correction; calling it failed
+  // would be false. It moves at once, stamped with the gateway's clock (the host's machine).
   const world = state();
   world.verdictAnswer = (body) => ({ id: body.id, needsOwner: body.needsOwner });
   const g = await paired(world);
   t.after(g.close);
   await until(async () => (await g.home()).quiet?.length === 1);
-  const before = await g.home();
   g.upstream.state.constellationStatus = 503;
-  const res = await g.verdict({ id: 'quiet_demo_done', needsOwner: true });
-  assert.equal(res.status, 502);
-  // The app treats it as failed (not as a write a later home confirms) and shows the @ where the newest home has it.
-  const after = await g.home();
-  assert.deepEqual(after.quiet, before.quiet);
-  assert.ok(!after.waiting.some((w: any) => w.id === 'quiet_demo_done'));
+  const before = Date.now();
+  assert.equal((await g.verdict({ id: 'quiet_demo_done', needsOwner: true })).status, 200);
+  const moved = (await g.home()).waiting.find((w: any) => w.id === 'quiet_demo_done');
+  assert.equal(moved?.judgement.by, 'owner');
+  assert.ok(moved.judgement.at >= before && moved.judgement.at <= Date.now());
 });
 
 test('忽略 also clears a quiet @: it leaves home at once and stays gone', async (t) => {

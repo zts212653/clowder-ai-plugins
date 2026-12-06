@@ -91,13 +91,12 @@ export async function dismissStale(upstream: UpstreamClient, ids: readonly strin
  */
 /**
  * His correction of one @ (cat-cafe `POST /api/home/ask/verdict`). `at` is when the host wrote it (the item's
- * `judgement.at` from then on); of his corrections of one @, the one written later has the larger `at`. An answer
- * without it is of an unknown shape: the gateway could not tell where the @ now is.
+ * `judgement.at` from then on); of his corrections of one @, the one written later has the larger `at`. Null from
+ * a host older than that field, which wrote it all the same.
  */
-export async function correctAsk(upstream: UpstreamClient, id: string, needsOwner: boolean, hubOrigin: string): Promise<{ at: number }> {
+export async function correctAsk(upstream: UpstreamClient, id: string, needsOwner: boolean, hubOrigin: string): Promise<{ at: number | null }> {
   const res = await upstream.json<Record<string, unknown> | null>('POST', '/api/home/ask/verdict', { id, needsOwner }, { origin: hubOrigin });
-  if (typeof res?.at !== 'number' || !Number.isFinite(res.at)) throw new UpstreamError(502, res, 'Cat Café answered a verdict without when it wrote it');
-  return { at: res.at };
+  return { at: typeof res?.at === 'number' && Number.isFinite(res.at) ? res.at : null };
 }
 
 /** The host's routing preview for a thread (cat-cafe `POST /api/routing/preview`), the fields the gateway reads. */
