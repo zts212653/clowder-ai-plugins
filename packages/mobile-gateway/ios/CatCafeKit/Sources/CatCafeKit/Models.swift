@@ -336,9 +336,21 @@ public struct WaitingItem: Codable, Hashable, Sendable, Identifiable {
     public var at: EpochMs
     /// On a `stale` item: when it had waited seven days. Nil on a `waiting` item.
     public var staleSince: EpochMs?
+    /// How much the conversation moved after this @; nil when the host does not say.
+    public var after: After?
+
+    public struct After: Codable, Hashable, Sendable {
+        public var messages: Int
+        public var lastAt: EpochMs?
+
+        public init(messages: Int, lastAt: EpochMs?) {
+            self.messages = messages
+            self.lastAt = lastAt
+        }
+    }
 
     public init(id: String, kind: String, conversationId: String, conversationName: String, cat: CatRef?, line: String, text: String,
-                messageId: String?, at: EpochMs, staleSince: EpochMs? = nil) {
+                messageId: String?, at: EpochMs, staleSince: EpochMs? = nil, after: After? = nil) {
         self.id = id
         self.kind = kind
         self.conversationId = conversationId
@@ -349,6 +361,7 @@ public struct WaitingItem: Codable, Hashable, Sendable, Identifiable {
         self.messageId = messageId
         self.at = at
         self.staleSince = staleSince
+        self.after = after
     }
 }
 
@@ -540,7 +553,7 @@ public struct HomeResponse: Codable, Hashable, Sendable {
         waiting.filter { $0.conversationId == conversationId }
     }
 
-    /// Takes waiting or stale items out at once (Not now, 不处理); the next home is the truth.
+    /// Takes waiting or stale items out at once (Not now, 忽略); the next home is the truth.
     public mutating func removeWaiting(_ ids: Set<String>) {
         stale.removeAll { ids.contains($0.id) }
         let gone = waiting.filter { ids.contains($0.id) }

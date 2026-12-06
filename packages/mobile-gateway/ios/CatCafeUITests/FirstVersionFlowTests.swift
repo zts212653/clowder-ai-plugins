@@ -507,7 +507,7 @@ final class FirstVersionFlowTests: XCTestCase {
         sleep(3)
         XCTAssertFalse(ledger.exists, "still hidden once the Mac took it")
 
-        // 32b. 「全部以后再说」 on a long list goes in requests of at most 200, all of them.
+        // 32b. 「全部先不看」 on a long list goes in requests of at most 200, all of them.
         mock.call("POST", "dev/many-waiting", body: ["count": 450, "conversationId": main])
         must(app.buttons["waitingMore"], 10)
         let seqBeforeAll = mock.lastSeq()
@@ -539,6 +539,42 @@ final class FirstVersionFlowTests: XCTestCase {
         must(mainLine, 20)
         sleep(2)
         XCTAssertFalse(app.buttons["waiting-wait_demo_launch"].exists, "nor did the cache")
+
+        // 32c2. A waiting card gives what the owner judges it by (the owner, 12-05: stale, or still to do?):
+        // when the cat asked, what others posted since, and the line now; then 忽略 with a reason closes it
+        // for good, and a card with nothing posted since says so.
+        mock.call("POST", "dev/reset-home")
+        let asked = app.buttons["waiting-wait_demo_launch"]
+        must(asked, 10)
+        asked.tap()
+        must(element("peekCard"), 5)
+        XCTAssertTrue(waitFor(element("peekBody"), labelContaining: "1 天前"), "when it asked")
+        XCTAssertTrue(waitFor(element("peekAfter"), labelContaining: "之后：4 条新消息 · 最近 1 小时前"), "what came after")
+        XCTAssertTrue(app.buttons["peekNotNow"].label.contains("先不看"))
+        shot("32c2-peek-judge")
+        app.buttons["peekIgnore"].tap()
+        let peekReason = element("peekIgnoreReason")
+        must(peekReason, 3)
+        peekReason.typeText("已经办完了")
+        shot("32c2-peek-ignore-reason")
+        let seqBeforePeekIgnore = mock.lastSeq()
+        app.buttons["peekIgnoreConfirm"].tap()
+        XCTAssertTrue(waitForDisappearance(element("peekCard"), timeout: 3))
+        XCTAssertTrue(waitForDisappearance(asked, timeout: 5), "off the waiting card")
+        let peekIgnores = mock.requests(since: seqBeforePeekIgnore).filter { $0.path == "/v1/stale/dismiss" }
+        XCTAssertEqual(peekIgnores.compactMap { $0.body?["ids"] as? [String] }, [["wait_demo_launch"]])
+        XCTAssertEqual(peekIgnores.first?.body?["reason"] as? String, "已经办完了")
+        let quiet = app.buttons["waiting-wait_demo_ledger"]
+        must(quiet, 5)
+        quiet.tap()
+        must(element("peekCard"), 5)
+        XCTAssertTrue(waitFor(element("peekAfter"), labelContaining: "之后：没有新消息"))
+        app.buttons["peekIgnore"].tap()
+        must(element("peekIgnoreCancel"), 3)
+        app.buttons["peekIgnoreCancel"].tap()
+        XCTAssertTrue(waitForDisappearance(element("peekIgnoreReason"), timeout: 3), "取消 folds the reason away")
+        element("peekCard").swipeLeft(velocity: .fast)
+        XCTAssertTrue(waitForDisappearance(quiet, timeout: 5), "先不看 still works")
 
         // 32d. A Not now that fails after a home was pushed meanwhile: the item is back on screen and
         // in the cache, so a cold start with no network still shows it.
@@ -707,8 +743,8 @@ final class FirstVersionFlowTests: XCTestCase {
         shot("32h2-refused-back-in-box")
         back()
 
-        // 32i. 「不处理」 with a reason; then the last item's dismissal answers 503 after a pause: the
-        // list stays open and the item comes back with its reason; then 「全部不处理」. The requests
+        // 32i. 「忽略」 with a reason; then the last item's dismissal answers 503 after a pause: the
+        // list stays open and the item comes back with its reason; then 「全部忽略」. The requests
         // carry the ids, and the reason only when written; the list empties and the card's row goes away.
         must(staleRow, 10)
         staleRow.tap()

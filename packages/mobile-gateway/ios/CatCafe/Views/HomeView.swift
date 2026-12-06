@@ -53,6 +53,10 @@ struct HomeView: View {
                                 self.peek = nil
                                 Task { await app.snooze(card.snooze) }
                             },
+                            onIgnore: { card, reason in
+                                self.peek = nil
+                                Task { await app.dismissStale(card.snooze, reason: reason) }
+                            },
                             onOpen: open,
                             onPin: { card, pinned in Task { await app.setHomePinned(card.conversationId, pinned) } })
                     .id(peek.id)

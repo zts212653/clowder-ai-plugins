@@ -71,7 +71,7 @@ struct StarRow: View {
 }
 
 /// The one merged card above the list: how many cats are waiting, the first line of each item
-/// (three until expanded), "全部以后再说" and "还有 N 件"; at the bottom, when some were left a week
+/// (three until expanded), "全部先不看" and "还有 N 件"; at the bottom, when some were left a week
 /// or more, one row 「N 件放了一周以上 ›」 that opens their list. Only that row when nothing else waits.
 struct WaitingCard: View {
     let items: [WaitingItem]
@@ -127,7 +127,7 @@ struct WaitingCard: View {
                 .accessibilityHint("偷看原话")
         }
         HStack {
-            Button("全部以后再说", action: onSnoozeAll)
+            Button("全部先不看", action: onSnoozeAll)
                 .accessibilityIdentifier("snoozeAll")
             Spacer()
             if items.count > Self.folded {

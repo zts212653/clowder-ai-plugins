@@ -41,7 +41,7 @@ final class AppModel {
     private(set) var homeError: String?
     private(set) var connection: ConnectionState = .connecting
     var path: [Route] = []
-    /// A short notice on home and the corner list (固定到首页, 以后再说).
+    /// A short notice on home and the corner list (固定到首页, 先不看).
     var toast: String?
 
     @ObservationIgnored let disk = DiskStore()
@@ -232,7 +232,7 @@ final class AppModel {
     }
 
     /// Not now: the waiting items leave home at once and the host hides them for three days (the
-    /// desktop too). Long lists (「全部以后再说」) and failures go as `putAway` says.
+    /// desktop too). Long lists (「全部先不看」) and failures go as `putAway` says.
     func snooze(_ items: [WaitingItem]) async {
         let done = await putAway(items, failure: String(localized: "没能推迟：")) { client, ids in
             let answer = try await client.snooze(ids)
@@ -240,19 +240,19 @@ final class AppModel {
         }
         guard done else { return }
         let cats = Set(items.compactMap { $0.cat?.name })
-        toast = cats.count == 1 ? String(localized: "以后再说 · \(cats.first!) 3 天后再来提醒") : String(localized: "以后再说 · 3 天后再来提醒")
+        toast = cats.count == 1 ? String(localized: "先不看 · \(cats.first!) 3 天后再来提醒") : String(localized: "先不看 · 3 天后再来提醒")
     }
 
-    /// 不处理: the stale items leave home at once and the host closes them, waking no cat. Long lists
-    /// (「全部不处理」) and failures go as for Not now. True when all of them went through.
+    /// 忽略: the stale items leave home at once and the host closes them, waking no cat. Long lists
+    /// (「全部忽略」) and failures go as for Not now. True when all of them went through.
     @discardableResult
     func dismissStale(_ items: [WaitingItem], reason: String? = nil) async -> Bool {
-        let done = await putAway(items, failure: String(localized: "没能标为不处理：")) { client, ids in
+        let done = await putAway(items, failure: String(localized: "没能忽略：")) { client, ids in
             let answer = try await client.dismissStale(ids, reason: reason)
             return (answer.run, answer.version, answer.dismissed)
         }
         guard done else { return false }
-        toast = items.count == 1 ? String(localized: "已标为不处理") : String(localized: "\(items.count) 件已标为不处理")
+        toast = items.count == 1 ? String(localized: "已忽略") : String(localized: "\(items.count) 件已忽略")
         return true
     }
 
@@ -295,7 +295,7 @@ final class AppModel {
         store(for: item.conversationId).quote(item)
     }
 
-    /// Ids per Not now or 不处理 request: the host's per-call limit (protocol v1).
+    /// Ids per Not now or 忽略 request: the host's per-call limit (protocol v1).
     static let snoozeBatch = 200
 
     // MARK: Conversations

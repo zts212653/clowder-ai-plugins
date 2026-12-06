@@ -60,6 +60,8 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(home.stale.first.map { $0.staleSince! - $0.at }, 7 * 86_400_000)
         XCTAssertTrue(home.waiting.allSatisfy { $0.staleSince == nil })
         XCTAssertEqual(home.stale[0].cat?.handle, "@gemini-neon")
+        XCTAssertEqual(home.waiting.first { $0.id == "wait_demo_rank" }?.after?.messages, 12)
+        XCTAssertNil(home.stale[1].after?.lastAt, "nothing after it")
         XCTAssertEqual(home.stale[0].replyDraft,
                        "@gemini-neon\n> 奶盖：第二版配乐要不要换成钢琴？我做了两段，各 30 秒，放在这条线最上面。\n> 你说一声「钢琴」或「原来的」就行。\n\n")
         XCTAssertEqual(home.version, 42)

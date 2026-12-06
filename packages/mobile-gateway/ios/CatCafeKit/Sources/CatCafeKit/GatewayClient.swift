@@ -149,7 +149,7 @@ public final class GatewayClient: @unchecked Sendable {
         return try decode(SnoozeResponse.self, data)
     }
 
-    /// 不处理: the host closes these stale items (the inbox's ignore) and wakes no cat. A `home` event follows.
+    /// 忽略: the host closes these stale items (the inbox's ignore) and wakes no cat. A `home` event follows.
     /// An empty or blank reason is left out.
     @discardableResult
     public func dismissStale(_ staleIds: [String], reason: String? = nil) async throws -> DismissResponse {

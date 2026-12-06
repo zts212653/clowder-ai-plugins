@@ -2,9 +2,9 @@ import CatCafeKit
 import SwiftUI
 
 /// 「放了一周以上」: what cats left waiting for the owner a week or more. None of it woke a cat. Each
-/// item can be dismissed (「不处理」, with a reason or without; still no cat wakes) or asked about
+/// item can be dismissed (「忽略」, with a reason or without; still no cat wakes) or asked about
 /// (「问问」: back in its conversation with the cat's words quoted in the composer, so the cat wakes
-/// only when the owner sends). 「全部不处理」 dismisses the whole list. The list is `home.stale` as
+/// only when the owner sends). 「全部忽略」 dismisses the whole list. The list is `home.stale` as
 /// shown, so a dismissal on its way is already gone; the sheet closes once nothing is left and no
 /// dismissal is on its way. A reason stays with its item until its dismissal went through: when one
 /// fails, the item comes back with its reason open again.
@@ -13,7 +13,7 @@ struct StaleSheet: View {
     @Environment(\.dismiss) private var dismiss
     var onAsk: (WaitingItem) -> Void
 
-    /// The item whose 「不处理」 is open for a reason.
+    /// The item whose 「忽略」 is open for a reason.
     @State private var reasonFor: String?
     /// What was written per item, kept until its dismissal went through.
     @State private var reasons: [String: String] = [:]
@@ -46,13 +46,13 @@ struct StaleSheet: View {
                     Button("完成") { dismiss() }.accessibilityIdentifier("staleDone")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("全部不处理") { confirmAll = true }
+                    Button("全部忽略") { confirmAll = true }
                         .disabled(items.isEmpty)
                         .accessibilityIdentifier("staleDismissAll")
                 }
             }
-            .confirmationDialog("这 \(items.count) 件都不处理？", isPresented: $confirmAll, titleVisibility: .visible) {
-                Button("全部不处理", role: .destructive) {
+            .confirmationDialog("这 \(items.count) 件都忽略？", isPresented: $confirmAll, titleVisibility: .visible) {
+                Button("全部忽略", role: .destructive) {
                     let all = items
                     Task { await send(all, reason: nil) }
                 }
@@ -108,7 +108,7 @@ struct StaleSheet: View {
     private func actions(_ item: WaitingItem) -> some View {
         HStack(spacing: 8) {
             Spacer()
-            Button("不处理") {
+            Button("忽略") {
                 withAnimation(.easeOut(duration: 0.18)) { reasonFor = item.id }
                 reasonFocused = true
             }
@@ -136,7 +136,7 @@ struct StaleSheet: View {
                 Button("取消") { withAnimation(.easeOut(duration: 0.18)) { reasonFor = nil } }
                     .buttonStyle(QuietPill())
                     .accessibilityIdentifier("staleReasonCancel-\(item.id)")
-                Button("不处理") {
+                Button("忽略") {
                     reasonFor = nil
                     Task { await send([item], reason: reasons[item.id]) }
                 }
@@ -146,7 +146,7 @@ struct StaleSheet: View {
         }
     }
 
-    /// Sends 不处理 and settles the sheet by its outcome: reasons of what went through are dropped; a
+    /// Sends 忽略 and settles the sheet by its outcome: reasons of what went through are dropped; a
     /// single item that failed opens its reason again (it is back on the list as the newest home has it).
     private func send(_ batch: [WaitingItem], reason: String?) async {
         sending += 1

@@ -159,7 +159,7 @@ final class HomeLedgerTests: XCTestCase {
         XCTAssertNil(star(ledger.shown, "thread_demo_learning").waiting, "the other conversation stays clear")
     }
 
-    /// 不处理 follows the Not now rules: hidden on its way and until a home after the write confirms it.
+    /// 忽略 follows the Not now rules: hidden on its way and until a home after the write confirms it.
     func testADismissedStaleItemStaysHiddenUntilAHomeAfterTheWrite() throws {
         let music = "wait_demo_stale_music"
         var ledger = HomeLedger()
