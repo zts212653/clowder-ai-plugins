@@ -364,7 +364,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (body === null) return json(res, 404, { error: 'not found' });
       if (!body || typeof body !== 'object') return json(res, 200, body);
       const out = { ...body };
-      if (Array.isArray(body.waiting)) out.waiting = body.waiting.filter((w: any) => !snoozed.has(w?.id));
+      if (Array.isArray(body.waiting)) out.waiting = body.waiting.filter((w: any) => !snoozed.has(w?.id) && !dismissed.has(w?.id));
       if (Array.isArray(body.stale)) out.stale = body.stale.filter((w: any) => !dismissed.has(w?.id));
       return json(res, 200, out);
     }
@@ -393,7 +393,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       dismissals.push({ body, csrf: req.headers['x-csrf-token'], origin, status });
       if (status !== 200) return json(res, status, { error: 'unavailable' });
       // As the host: what actually left the list, which can be more than was sent; ids not on it are ignored.
-      const listed = new Set<string>((state.constellation?.stale ?? []).filter((w: any) => !dismissed.has(w?.id)).map((w: any) => w.id));
+      const open = [...(state.constellation?.stale ?? []), ...(state.constellation?.waiting ?? [])];
+      const listed = new Set<string>(open.filter((w: any) => !dismissed.has(w?.id)).map((w: any) => w.id));
       const sent: string[] = body.ids ?? [];
       const closed = [...new Set([...sent, ...(state.dismissAlso?.(sent) ?? [])])].filter((id) => listed.has(id));
       for (const id of closed) dismissed.add(id);

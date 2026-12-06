@@ -84,9 +84,10 @@ export class HomeDataSync {
     this.#edited((data) => withoutWaiting(data, new Set(ids)));
   }
 
-  /** 「不处理」 went through on the host: the same, for stale items. */
+  /** 「忽略」 went through on the host: the same, for stale and waiting items alike. */
   dismissed(ids: readonly string[]): void {
-    this.#edited((data) => withoutStale(data, new Set(ids)));
+    const gone = new Set(ids);
+    this.#edited((data) => withoutStale(withoutWaiting(data, gone), gone));
   }
 
   #edited(edit: (data: HomeData) => HomeData): void {

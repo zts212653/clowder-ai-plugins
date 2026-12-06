@@ -61,7 +61,7 @@ export async function readConstellation(upstream: UpstreamClient): Promise<HomeD
  * `Origin`, so the call names the local web origin (`hubOrigin`, the Hub the owner uses on this Mac).
  */
 /**
- * 「不处理」 for these stale items: the host closes them like the inbox's ignore and wakes no cat. The same
+ * 「忽略」 for these stale items: the host closes them like the inbox's ignore and wakes no cat. The same
  * local-write guard as Not now (owner session, CSRF, a loopback `Origin`). Returns the ids that left the
  * list (`{dismissed}`): it can hold more than were sent (older @s in the same conversation are closed with
  * them), and ids not on the list are ignored. Null when the host answered without a list of ids.

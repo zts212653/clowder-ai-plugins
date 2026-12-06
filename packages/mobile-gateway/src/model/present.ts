@@ -8,6 +8,25 @@ import { composeStatus, conversationStatus } from './status.js';
 
 const UNTITLED = '未命名对话';
 
+/** A cat is at work in it: something under it runs, or its own cat is thinking, working or replying. */
+const ACTIVE: ReadonlySet<string> = new Set(['thinking', 'working', 'replying']);
+const atWork = (star: Star) => star.running > 0 || ACTIVE.has(star.status.kind);
+
+/**
+ * The order home lists its stars in (the owner, 12-05: a conversation with a cat at work belongs on top).
+ * Which ones are on home is the host's score; the home rows come first, then the folded ones, and within
+ * each a cat at work first, then the most recently active, ties by rank (the score order).
+ */
+function byActivity(stars: Star[]): Star[] {
+  return stars.sort(
+    (a, b) =>
+      Number(a.folded) - Number(b.folded) ||
+      Number(atWork(b)) - Number(atWork(a)) ||
+      b.lastActiveAt - a.lastActiveAt ||
+      a.rank - b.rank,
+  );
+}
+
 export function avatarUrl(catId: string): string {
   return `/v1/avatars/${encodeURIComponent(catId)}`;
 }
@@ -176,6 +195,7 @@ export class Presenter {
       text: w.text,
       messageId: w.messageId,
       at: w.at,
+      ...(w.after ? { after: { messages: w.after.messages, lastAt: w.after.lastAt } } : {}),
     };
   }
 
@@ -213,7 +233,7 @@ export class Presenter {
       serverTime: this.input.now,
       run: this.store.run,
       version: this.store.nextHomeVersion(),
-      stars: stars.map((s) => this.#star(s)),
+      stars: byActivity(stars.map((s) => this.#star(s))),
       starsAsOf: data?.generatedAt ?? null,
       waiting: this.waiting(),
       stale: this.stale(),

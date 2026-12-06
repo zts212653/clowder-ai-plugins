@@ -62,9 +62,16 @@ export interface HomeWaitingItem {
   /** At most 600 characters. */
   readonly text: string;
   readonly at: number;
+  /** How many messages the conversation had after this @, and when the last came (null: none). Optional. */
+  readonly after?: WaitingAfter;
 }
 
-/** An item left waiting for seven days: it wakes no cat, and the owner clears it (「不处理」). */
+export interface WaitingAfter {
+  readonly messages: number;
+  readonly lastAt: number | null;
+}
+
+/** An item left waiting for seven days: it wakes no cat, and the owner clears it (「忽略」). */
 export interface HomeStaleItem extends HomeWaitingItem {
   /** When it reached seven days. */
   readonly staleSince: number;
@@ -136,9 +143,15 @@ function starOf(v: unknown): HomeStar | null {
   };
 }
 
+function afterOf(v: unknown): WaitingAfter | null {
+  if (!isObject(v) || !isNumber(v.messages) || (v.lastAt !== null && !isNumber(v.lastAt))) return null;
+  return { messages: v.messages, lastAt: v.lastAt };
+}
+
 function waitingOf(v: unknown): HomeWaitingItem | null {
   if (!isObject(v) || !isText(v.id) || !isText(v.threadId) || !isText(v.messageId) || !isNumber(v.at)) return null;
   if (v.kind !== 'mention' && v.kind !== 'approval') return null;
+  const after = afterOf(v.after);
   return {
     id: v.id,
     kind: v.kind,
@@ -148,6 +161,7 @@ function waitingOf(v: unknown): HomeWaitingItem | null {
     line: typeof v.line === 'string' ? v.line : '',
     text: typeof v.text === 'string' ? v.text : '',
     at: v.at,
+    ...(after ? { after } : {}),
   };
 }
 
@@ -206,7 +220,7 @@ export function withoutWaiting(data: HomeData, ids: ReadonlySet<string>): HomeDa
   return { ...data, stars, waiting };
 }
 
-/** The copy without the given stale items (「不处理」 just went through on the host). */
+/** The copy without the given stale items (「忽略」 just went through on the host). */
 export function withoutStale(data: HomeData, ids: ReadonlySet<string>): HomeData {
   return data.stale.some((w) => ids.has(w.id)) ? { ...data, stale: data.stale.filter((w) => !ids.has(w.id)) } : data;
 }
