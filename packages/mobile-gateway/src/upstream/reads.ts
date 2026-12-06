@@ -75,6 +75,20 @@ export async function readMessages(upstream: UpstreamClient, threadId: string, l
   return { messages: res.messages ?? [], hasMore: Boolean(res.hasMore), historyPageCursor: res.historyPageCursor ?? null };
 }
 
+/** The host reads at most this many messages by id at once. */
+const IDS_PER_READ = 50;
+
+/** Exactly these messages of one thread (the host's `messageIds`); missing ones are left out. */
+export async function readMessagesById(upstream: UpstreamClient, threadId: string, ids: readonly string[]): Promise<UpstreamMessage[]> {
+  const out: UpstreamMessage[] = [];
+  for (let i = 0; i < ids.length; i += IDS_PER_READ) {
+    const chunk = ids.slice(i, i + IDS_PER_READ);
+    const res = await upstream.json<{ messages?: UpstreamMessage[] }>('GET', `/api/messages${query({ threadId, messageIds: chunk.join(','), limit: chunk.length })}`);
+    out.push(...(res.messages ?? []));
+  }
+  return out;
+}
+
 /** Page back through one thread until the window start (or the page budget) is reached. */
 export async function readSince(
   upstream: UpstreamClient,

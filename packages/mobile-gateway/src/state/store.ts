@@ -1,6 +1,6 @@
 import { DAY_MS } from '../constants.js';
 import { isFolded, listedStars, type HomeData } from '../model/home-data.js';
-import { classifyMessage, catIdOf, mapMessage, type CatNames, type UpstreamMessage } from '../model/messages.js';
+import { classifyMessage, catIdOf, isDraft, mapMessage, type CatNames, type UpstreamMessage } from '../model/messages.js';
 import type { Message } from '../model/protocol.js';
 import { ACTIVITY_WINDOW_DAYS, type QuietThread, type QuietViewInput } from '../model/quiet-view.js';
 import type { CatActivity } from '../model/status.js';
@@ -222,8 +222,7 @@ export class GatewayStore {
     const sorted = [...messages].sort((a, b) => (a.timelineOrderAt ?? a.timestamp) - (b.timelineOrderAt ?? b.timestamp));
     for (const m of sorted) {
       if (!m || typeof m.id !== 'string') continue;
-      const processing = m.lifecycle?.status === 'processing' || (m as { isDraft?: boolean }).isDraft === true;
-      if (seen.has(m.id) || processing) continue;
+      if (seen.has(m.id) || isDraft(m)) continue;
       seen.set(m.id, m.timelineOrderAt ?? m.timestamp);
       const cls = classifyMessage(m);
       const stats = this.#statsOf(threadId);

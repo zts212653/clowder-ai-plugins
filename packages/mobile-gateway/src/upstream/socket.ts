@@ -24,7 +24,39 @@ export interface UpstreamSocketOptions {
   readonly log: (level: 'info' | 'warn', message: string, fields?: Record<string, unknown>) => void;
 }
 
-const BACKOFF_MS = [500, 1000, 2000, 5000, 10_000];
+/** Waits between reconnect tries, each ±20%; a connection must stay up this long before they start over. */
+const BACKOFF_STEPS_MS = [1000, 2000, 5000, 10_000, 30_000];
+const BACKOFF_JITTER = 0.2;
+const STABLE_MS = 60_000;
+
+/**
+ * When to try again after the socket dropped or a try failed. A connection that only lived a little
+ * (the owner's instance: nine in a row of about 45 s, each dropped by ping timeout) does not start the
+ * waits over; one that stayed up STABLE_MS does. The jitter keeps many gateways (or quick drops) apart.
+ */
+export class ReconnectBackoff {
+  #attempt = 0;
+  #upSince: number | null = null;
+
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly random: () => number = Math.random,
+  ) {}
+
+  /** The socket connected. */
+  connected(): void {
+    this.#upSince = this.now();
+  }
+
+  /** It dropped (or a try failed): how long to wait before the next try. */
+  next(): number {
+    if (this.#upSince !== null && this.now() - this.#upSince >= STABLE_MS) this.#attempt = 0;
+    this.#upSince = null;
+    const step = BACKOFF_STEPS_MS[Math.min(this.#attempt, BACKOFF_STEPS_MS.length - 1)]!;
+    this.#attempt++;
+    return Math.round(step * (1 - BACKOFF_JITTER + 2 * BACKOFF_JITTER * this.random()));
+  }
+}
 
 /**
  * socket.io identifies the user only from the session cookie, so the cookie goes in extraHeaders.
@@ -35,7 +67,7 @@ export class UpstreamSocket {
   #socket: Socket | null = null;
   #rooms = new Set<string>();
   #stopped = false;
-  #attempt = 0;
+  readonly #backoff = new ReconnectBackoff();
   #connectedOnce = false;
   #timer: NodeJS.Timeout | null = null;
 
@@ -90,7 +122,7 @@ export class UpstreamSocket {
     });
     this.#socket = socket;
     socket.on('connect', () => {
-      this.#attempt = 0;
+      this.#backoff.connected();
       for (const room of this.#rooms) socket.emit('join_room', room, () => {});
       const reconnect = this.#connectedOnce;
       this.#connectedOnce = true;
@@ -119,8 +151,7 @@ export class UpstreamSocket {
 
   #schedule(): void {
     if (this.#stopped || this.#timer) return;
-    const delay = BACKOFF_MS[Math.min(this.#attempt, BACKOFF_MS.length - 1)]!;
-    this.#attempt++;
+    const delay = this.#backoff.next();
     this.#timer = setTimeout(() => {
       this.#timer = null;
       void this.#connect(true);

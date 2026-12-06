@@ -74,6 +74,11 @@ function connectorOf(m: UpstreamMessage): string | undefined {
   return m.source?.connector ?? m.from?.connectorId;
 }
 
+/** A message still being written: it is counted once it settles. */
+export function isDraft(m: UpstreamMessage): boolean {
+  return m.lifecycle?.status === 'processing' || m.isDraft === true;
+}
+
 export function classifyMessage(m: UpstreamMessage): MessageClass {
   const extra = m.extra ?? {};
   if (extra.watcher || extra.scheduler) return 'drop';

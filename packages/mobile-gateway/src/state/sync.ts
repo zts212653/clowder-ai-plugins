@@ -16,7 +16,8 @@ import { ACTIVITY_WINDOW_DAYS, descendantsOf, leadingCat } from '../model/quiet-
 import { applyActivity, KeyedThrottle, sameStatus, type ActivityEvent } from '../model/status.js';
 import type { SseHub } from '../sse/hub.js';
 import type { UpstreamClient } from '../upstream/http.js';
-import { readCats, readExecutions, readGroups, readMessages, readSince, readThreads } from '../upstream/reads.js';
+import { readCats, readExecutions, readGroups, readSince, readThreads } from '../upstream/reads.js';
+import { MessageIntake, namedMessages } from './message-intake.js';
 import type { UpstreamEventName } from '../upstream/socket.js';
 import { HomeDataSync } from './home-data-sync.js';
 import type { LabelKeeper } from './label-keeper.js';
@@ -28,7 +29,6 @@ import { toCatInfo, type GatewayStore, type UpstreamThread } from './store.js';
 const BACKFILL_CONCURRENCY = 2;
 const BACKFILL_PAGE = 100;
 const BACKFILL_MAX_PAGES = 20;
-const REFRESH_PAGE = 30;
 const MAX_ROOMS = 300;
 /** A live cat with no matching run in the executions list for this long is taken as finished. */
 const ORPHAN_ACTIVITY_MS = 8000;
@@ -53,7 +53,7 @@ export class Sync {
   #readyWaiters: Array<() => void> = [];
   #stopped = false;
   readonly #timers: NodeJS.Timeout[] = [];
-  readonly #messages: KeyedDebounce;
+  readonly #messages: MessageIntake;
   readonly #threadMeta: KeyedDebounce;
   readonly #executions: KeyedDebounce;
   /** The host's stars and waiting items. */
@@ -78,7 +78,7 @@ export class Sync {
     this.#o = options;
     this.#now = options.now ?? Date.now;
     const log = options.log;
-    this.#messages = new KeyedDebounce(250, (id) => this.#refreshMessages(id), log);
+    this.#messages = new MessageIntake({ upstream: options.upstream, store: options.store, log, fresh: (id, messages) => this.#fresh(id, messages) });
     this.#threadMeta = new KeyedDebounce(500, (id) => this.#refreshThread(id), log);
     this.#executions = new KeyedDebounce(800, () => this.#executionsRead.run(), log);
     this.homeData = new HomeDataSync({ upstream: options.upstream, store: options.store, log, changed: () => this.changed() });
@@ -214,10 +214,9 @@ export class Sync {
     this.changed();
   }
 
-  async #refreshMessages(threadId: string): Promise<void> {
-    const fresh = this.#o.store.ingest(threadId, (await readMessages(this.#o.upstream, threadId, REFRESH_PAGE)).messages);
-    if (!fresh.length) return;
-    this.#announce(threadId, fresh);
+  /** Newly final messages from the intake: publish them, and re-read the thread itself. */
+  #fresh(threadId: string, messages: readonly Message[]): void {
+    this.#announce(threadId, messages);
     // The host sends no socket event when a thread's labels change (web menu or a cat's
     // set_thread_metadata). A cat handed a matter labels the thread, then replies: re-read the
     // thread (cheap) so its pin and presentation show without waiting for the slow full-list poll.
@@ -346,7 +345,7 @@ export class Sync {
     if (!reconnect) {
       // Catch up on anything said while the backfill ran, before the socket was listening.
       this.#updateRooms();
-      for (const id of this.#watched) this.#messages.trigger(id);
+      guard(this.#o.log, 'first catch-up', () => this.#messages.catchUpAll(this.#watched));
       this.#executions.trigger('all');
       return;
     }
@@ -357,7 +356,7 @@ export class Sync {
     this.homeData.soon();
     guard(this.#o.log, 'reconnect refresh', async () => {
       await Promise.all([this.#threads.run(), this.#groups.run()]);
-      for (const id of this.#watched) this.#messages.trigger(id);
+      await this.#messages.catchUpAll(this.#watched);
       this.changed();
     });
   }
@@ -379,14 +378,15 @@ export class Sync {
       }
       case 'thread_message_appended':
       case 'messages_delivered':
-        if (threadId) this.#messages.trigger(threadId);
-        if (p.mentionsUser) this.homeData.soon();
+      case 'message_lifecycle_updated': {
+        // Read the messages the event names (by id); an event that names none: catch up.
+        const named = namedMessages(name, p);
+        if (threadId && named.ids.length) this.#messages.read(threadId, named.ids);
+        else if (threadId && !named.draft) this.#messages.catchUp(threadId);
+        if (name === 'message_lifecycle_updated' && p.commit) this.#executions.trigger('all');
+        if (named.mentionsUser) this.homeData.soon();
         return;
-      case 'message_lifecycle_updated':
-        if (threadId) this.#messages.trigger(threadId);
-        if (p.commit) this.#executions.trigger('all');
-        if (p.mentionsUser) this.homeData.soon();
-        return;
+      }
       case 'thread_created':
         if (typeof p.id === 'string') {
           this.#o.store.upsertThread(p as unknown as UpstreamThread);
@@ -420,7 +420,7 @@ export class Sync {
       );
     }
     if (effect.settle) {
-      this.#messages.trigger(threadId);
+      this.#messages.catchUp(threadId);
       this.#executions.trigger('all');
     }
   }
