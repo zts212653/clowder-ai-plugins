@@ -56,6 +56,19 @@ export async function readConstellation(upstream: UpstreamClient, limit = HOME_D
 }
 
 /**
+ * When the owner last spoke in every thread he spoke in since `since` (the host's home facts, the same
+ * `lastOwnerAt` its stars carry; cat-cafe F124 construction plan item 18): not ranked, not cut. Null when
+ * the answer is not that shape.
+ */
+export async function readOwnerTimes(upstream: UpstreamClient, since: number): Promise<Array<{ threadId: string; ownerLastAt: number }> | null> {
+  const body = await upstream.json<{ v?: unknown; threads?: unknown } | null>('GET', `/api/home/owner-times${query({ since })}`);
+  if (body?.v !== 1 || !Array.isArray(body.threads)) return null;
+  return body.threads
+    .filter((t): t is { threadId: string; lastOwnerAt: number } => typeof t?.threadId === 'string' && typeof t?.lastOwnerAt === 'number')
+    .map((t) => ({ threadId: t.threadId, ownerLastAt: t.lastOwnerAt }));
+}
+
+/**
  * Not now for these waiting items (three days, kept by the host); returns when they come back. The host
  * guards this write as a direct-local Hub write: besides the owner session and CSRF it wants a loopback
  * `Origin`, so the call names the local web origin (`hubOrigin`, the Hub the owner uses on this Mac).

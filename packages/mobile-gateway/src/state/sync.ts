@@ -84,7 +84,7 @@ export class Sync {
     this.#messages = new MessageIntake({ upstream: options.upstream, store: options.store, log, fresh: (id, messages) => this.#fresh(id, messages) });
     this.#threadMeta = new KeyedDebounce(500, (id) => this.#refreshThread(id), log);
     this.#executions = new KeyedDebounce(800, () => this.#executionsRead.run(), log);
-    this.homeData = new HomeDataSync({ upstream: options.upstream, store: options.store, log, changed: () => this.changed() });
+    this.homeData = new HomeDataSync({ upstream: options.upstream, store: options.store, log, changed: () => this.changed(), now: this.#now });
     // Threads, label ids and pin states: the store tells us whenever they change (whoever changed them).
     options.store.listen(() => this.changed());
     this.#home = new Coalescer(HOME_DEBOUNCE_MS, HOME_MIN_INTERVAL_MS, () => this.#publishHome(), log);

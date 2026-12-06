@@ -52,9 +52,9 @@ export const HOME_ROWS = 12;
 /** How many stars the gateway asks the host for. */
 export const HOME_DATA_LIMIT = 24;
 /**
- * Once per start, the host's home data is read with this many stars (the most its route gives) for the
- * owner's last word in each: every thread he spoke in within the host's window scores, so a reply with
- * fewer stars than this holds all of them.
+ * From a host without owner times (`GET /api/home/owner-times`), once per start its home data is read with
+ * this many stars (the most its route gives) for the owner's last word in each: every thread he spoke in
+ * within the host's window scores, but the reply is cut by score at this many.
  */
 export const OWNER_TIMES_LIMIT = 200;
 

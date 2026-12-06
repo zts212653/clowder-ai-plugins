@@ -576,6 +576,30 @@ test('a busy conversation outside the host\'s first 24 stars: its owner time com
   assert.ok(!g.logs.some((l) => l.message.includes('scores more than')));
 });
 
+test('a host with owner times: every thread he spoke in comes from it, not ranked; no read of 200 stars', async (t) => {
+  // BUSY is not a star at all (the host scores 200 others higher); its time comes from the owner times.
+  const BUSY = 'thread_demo_busy';
+  const BUSY_KID = 'thread_demo_busy_kid';
+  const fake = state();
+  fake.threads.push(
+    { id: BUSY, title: '示例：忙线', lastActiveAt: now - 45_000, participants: ['opus55'] },
+    { id: BUSY_KID, title: '示例：忙线的子线', lastActiveAt: now - 20 * MIN, participants: ['opus55'], parentThreadId: BUSY },
+  );
+  fake.messages.set(BUSY, Array.from({ length: 40 }, (_, i) => msg(BUSY, 'opus55', now - 4 * MIN + i * 5_000)));
+  fake.ownerTimes = [
+    { threadId: BUSY, lastOwnerAt: now - 5 * MIN },
+    { threadId: 'thread_demo_long_ago', lastOwnerAt: now - 30 * DAY }, // outside the window: the host leaves it out
+  ];
+  const g = await boot(fake);
+  t.after(g.close);
+  assert.ok((await g.home()).talking.some((s: any) => s.id === BUSY));
+  await until(async () => (await g.upstream.roomSize(`thread:${BUSY_KID}`)) > 0);
+  assert.equal(g.upstream.ownerTimesReads.length, 1);
+  const since = Number(new URLSearchParams(g.upstream.ownerTimesReads[0]).get('since'));
+  assert.ok(Math.abs(since - (now - 10 * DAY)) < 60_000, `since is ten days back: ${since}`);
+  assert.ok(!g.upstream.constellationReads.includes('?limit=200'));
+});
+
 test('a host that scores more threads than the most stars it gives: said once in the log', async (t) => {
   const fake = state();
   fake.constellation = { ...constellation(), stars: Array.from({ length: 200 }, (_, i) => hostStar(`thread_demo_scored_${i}`, i + 1, { ownerLastAt: now - DAY })) };
