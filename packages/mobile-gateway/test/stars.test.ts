@@ -534,36 +534,54 @@ test('a busy conversation whose latest page holds no word from the owner still c
   assert.ok((await g.upstream.roomSize(`thread:${BUSY_KID}`)) > 0);
 });
 
-test('a busy conversation the host does not rank: its owner word is looked for further back, only where it could take a slot', async (t) => {
-  // Five conversations where the owner spoke a few minutes ago fill the slots. BUSY: he spoke there five minutes
-  // ago, then a cat posted 40 messages, so its latest page holds none of his; what was read is newer than the
-  // fifth slot, so one older page is read and finds him. FAR: his last word is an hour back and its latest page
-  // reaches 50 minutes back, older than the fifth slot: it cannot take one and is not read further.
+test('a busy conversation outside the host\'s first 24 stars: its owner time comes from one read of the most stars, once per start', async (t) => {
+  // Five conversations where the owner spoke a few minutes ago would fill the slots. BUSY: he spoke there five
+  // minutes ago, then a cat posted 40 messages, so its latest page holds none of his; the host scores 24 other
+  // threads above it (how often he comes is not when he spoke last). The one read with 200 stars gives its time.
   const RECENT = [1, 2, 3, 4, 5].map((i) => `thread_demo_recent_${i}`);
   const BUSY = 'thread_demo_busy';
   const BUSY_KID = 'thread_demo_busy_kid';
-  const FAR = 'thread_demo_far';
+  const OFTEN = Array.from({ length: 24 }, (_, i) => `thread_demo_often_${i}`);
   const fake = state();
   const t0 = (id: string, title: string, lastActiveAt: number, extra: Record<string, unknown> = {}) => ({ id, title, lastActiveAt, participants: ['opus55'], ...extra });
   fake.threads = [
     ...RECENT.map((id, i) => t0(id, `示例：常聊 ${i + 1}`, now - (i + 1) * MIN)),
     t0(BUSY, '示例：忙线', now - 45_000),
     t0(BUSY_KID, '示例：忙线的子线', now - 20 * MIN, { parentThreadId: BUSY }),
-    t0(FAR, '示例：远线', now - 20 * MIN),
+    ...OFTEN.map((id, i) => t0(id, `示例：常去 ${i + 1}`, now - 3 * DAY)),
   ];
   fake.messages = new Map<string, any[]>([
     ...RECENT.map((id, i) => [id, [msg(id, 'owner', now - (i + 1) * MIN - 30_000)]] as [string, any[]]),
     [BUSY, [msg(BUSY, 'owner', now - 5 * MIN), ...Array.from({ length: 40 }, (_, i) => msg(BUSY, 'opus55', now - 4 * MIN + i * 5_000))]],
-    [FAR, [msg(FAR, 'owner', now - 60 * MIN), ...Array.from({ length: 30 }, (_, i) => msg(FAR, 'opus55', now - 50 * MIN + i * MIN))]],
   ]);
   fake.executions = [];
-  fake.constellation = { ...constellation(), stars: [], waiting: [], stale: [] };
+  fake.constellation = {
+    ...constellation(),
+    stars: [...OFTEN.map((id, i) => hostStar(id, i + 1, { ownerLastAt: now - 3 * DAY })), hostStar(BUSY, 25, { ownerLastAt: now - 5 * MIN })],
+    waiting: [],
+    stale: [],
+  };
   const g = await boot(fake);
   t.after(g.close);
-  await until(async () => (await g.home()).talking.some((s: any) => s.id === BUSY));
+  assert.ok(!(await g.home()).stars.some((s: any) => s.id === BUSY), 'not among the 24 stars home shows');
   assert.deepEqual((await g.home()).talking.map((s: any) => s.id), [...RECENT.slice(0, 4), BUSY]);
   await until(async () => (await g.upstream.roomSize(`thread:${BUSY_KID}`)) > 0);
-  await new Promise((r) => setTimeout(r, 200));
-  const olderReads = (id: string) => g.upstream.messageReads.filter((r: any) => r.threadId === id && r.before).length;
-  assert.deepEqual([olderReads(BUSY), olderReads(FAR)], [1, 0]);
+  // Later home reads (a mention here) stay at 24; the read of 200 was once.
+  const reads = g.upstream.constellationReads.length;
+  g.mention(RECENT[0]!);
+  await until(() => g.upstream.constellationReads.length > reads);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(g.upstream.constellationReads.filter((q: string) => q === '?limit=200').length, 1);
+  assert.ok(g.upstream.messageReads.every((r: any) => !r.before), 'no older pages are read');
+  assert.ok(!g.logs.some((l) => l.message.includes('scores more than')));
+});
+
+test('a host that scores more threads than the most stars it gives: said once in the log', async (t) => {
+  const fake = state();
+  fake.constellation = { ...constellation(), stars: Array.from({ length: 200 }, (_, i) => hostStar(`thread_demo_scored_${i}`, i + 1, { ownerLastAt: now - DAY })) };
+  const g = await boot(fake);
+  t.after(g.close);
+  await g.home();
+  await until(() => g.logs.some((l) => l.message.includes('scores more than 200')));
+  assert.equal(g.logs.filter((l) => l.message.includes('scores more than 200')).length, 1);
 });

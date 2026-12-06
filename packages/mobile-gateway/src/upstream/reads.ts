@@ -51,8 +51,8 @@ export async function readExecutions(upstream: UpstreamClient): Promise<Upstream
  * The host's shared home data (owner-local, cat-cafe F124 contract v1): ranked stars and what waits for
  * the owner. Null when the host answered with a body that is not contract v1.
  */
-export async function readConstellation(upstream: UpstreamClient): Promise<HomeData | null> {
-  return parseHomeData(await upstream.json<unknown>('GET', `/api/home/constellation${query({ limit: HOME_DATA_LIMIT })}`));
+export async function readConstellation(upstream: UpstreamClient, limit = HOME_DATA_LIMIT): Promise<HomeData | null> {
+  return parseHomeData(await upstream.json<unknown>('GET', `/api/home/constellation${query({ limit })}`));
 }
 
 /**

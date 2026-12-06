@@ -364,6 +364,9 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (body === null) return json(res, 404, { error: 'not found' });
       if (!body || typeof body !== 'object') return json(res, 200, body);
       const out = { ...body };
+      // As the host: the first `limit` stars (default 24), and every pinned one and home row besides.
+      const limit = Number(url.searchParams.get('limit') ?? 24);
+      if (Array.isArray(body.stars)) out.stars = body.stars.filter((star: any, i: number) => i < limit || star.pinned || star.onHome);
       if (Array.isArray(body.waiting)) out.waiting = body.waiting.filter((w: any) => !snoozed.has(w?.id));
       if (Array.isArray(body.stale)) out.stale = body.stale.filter((w: any) => !dismissed.has(w?.id));
       return json(res, 200, out);

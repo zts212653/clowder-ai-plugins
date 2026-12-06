@@ -1,4 +1,4 @@
-import { HOME_DATA_DEBOUNCE_MS } from '../constants.js';
+import { HOME_DATA_DEBOUNCE_MS, OWNER_TIMES_LIMIT } from '../constants.js';
 import { withoutStale, withoutWaiting, type HomeData } from '../model/home-data.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
 import { readConstellation } from '../upstream/reads.js';
@@ -48,6 +48,8 @@ export class HomeDataSync {
   #state: ReadState | null = null;
   /** Bumped when the copy is changed here; a read that started before that is dropped (a fresh one follows). */
   #edits = 0;
+  /** The owner's last word in every thread the host scores (`#readOwnerTimes`): not yet, being read, taken in. */
+  #ownerTimes: 'no' | 'reading' | 'done' = 'no';
 
   constructor(options: HomeDataSyncOptions) {
     this.#o = options;
@@ -73,6 +75,35 @@ export class HomeDataSync {
     this.#note('ok');
     if (edits !== this.#edits) return;
     this.#o.store.homeData = data;
+    this.#o.changed();
+    if (this.#ownerTimes === 'no') await this.#readOwnerTimes();
+  }
+
+  /**
+   * Once per start, after the first good read: where the owner last spoke, from the host's facts, for every
+   * thread it scores (one read of the most stars its route gives). The gateway starts from each thread's
+   * latest page, so in a busy thread his last word lies further back than it read; the corner list's talking
+   * slots, and the rooms watched from them, go by that word. The home copy stays the regular read's.
+   */
+  async #readOwnerTimes(): Promise<void> {
+    this.#ownerTimes = 'reading';
+    let data;
+    try {
+      data = await readConstellation(this.#o.upstream, OWNER_TIMES_LIMIT);
+    } catch (error) {
+      this.#ownerTimes = 'no';
+      this.#o.log('warn', 'mobile gateway: owner times unavailable; the next home read tries again', { error: String(error) });
+      return;
+    }
+    if (!data) {
+      this.#ownerTimes = 'no';
+      return;
+    }
+    this.#ownerTimes = 'done';
+    this.#o.store.noteOwnerTimes(data.stars);
+    if (data.stars.length >= OWNER_TIMES_LIMIT) {
+      this.#o.log('info', `mobile gateway: the host scores more than ${OWNER_TIMES_LIMIT} threads; owner times beyond those come from the messages read`);
+    }
     this.#o.changed();
   }
 

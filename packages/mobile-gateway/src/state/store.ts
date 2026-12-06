@@ -4,7 +4,6 @@ import { classifyMessage, catIdOf, isDraft, mapMessage, type CatNames, type Upst
 import type { Message } from '../model/protocol.js';
 import { ACTIVITY_WINDOW_DAYS, type QuietThread, type QuietViewInput } from '../model/quiet-view.js';
 import type { CatActivity } from '../model/status.js';
-import type { MessagePage } from '../upstream/reads.js';
 import { PinStates } from './pin-states.js';
 import {
   isListedThread,
@@ -37,8 +36,6 @@ export class GatewayStore {
   executions = new Map<string, ExecutionRecord>();
   groups: GroupRecord[] = [];
   #homeData: HomeData | null = null;
-  /** How far back each thread's history was read: the next older page, or null once it reached the start. */
-  readonly #reach = new Map<string, { cursor: string; at: number } | null>();
   readonly activity = new Map<string, Map<string, CatActivity>>();
   /** Ids of every owner label named 「首页」 (set by LabelKeeper); empty when there is none: nothing is pinned. */
   homeLabelIds: readonly string[] = [];
@@ -68,7 +65,16 @@ export class GatewayStore {
   /** The owner times on its stars are kept for their threads: a star that later leaves the list stays known. */
   set homeData(data: HomeData | null) {
     this.#homeData = data;
-    for (const star of data?.stars ?? []) if (star.ownerLastAt !== null) this.#noteOwnerAt(star.threadId, star.ownerLastAt);
+    this.noteOwnerTimes(data?.stars ?? []);
+  }
+
+  /** The host's `ownerLastAt` on these stars (from any read of its home data): kept where later than what is known. */
+  noteOwnerTimes(stars: ReadonlyArray<{ readonly threadId: string; readonly ownerLastAt: number | null }>): void {
+    for (const star of stars) {
+      if (star.ownerLastAt === null) continue;
+      const stats = this.#statsOf(star.threadId);
+      stats.ownerLastAt = Math.max(stats.ownerLastAt ?? star.ownerLastAt, star.ownerLastAt);
+    }
   }
 
   /** The next version of this run, for a home built or a write answered: one more each time, no clock. */
@@ -275,43 +281,10 @@ export class GatewayStore {
 
   /**
    * When the owner last spoke in `threadId`, as far as the gateway knows: the newest of his messages it read
-   * or saw arrive, the host's `ownerLastAt` on any star it was given (kept when the star leaves the list),
-   * and what a look further back found (`reachedBack`).
+   * or saw arrive, and the host's `ownerLastAt` on any star it was given (kept when the star leaves the list).
    */
   ownerLastAt(threadId: string): number | null {
     return this.#stats.get(threadId)?.ownerLastAt ?? null;
-  }
-
-  /** The owner spoke in `threadId` at `at` (from the host or an older page): kept if later than what is known. */
-  #noteOwnerAt(threadId: string, at: number): void {
-    const stats = this.#statsOf(threadId);
-    stats.ownerLastAt = Math.max(stats.ownerLastAt ?? at, at);
-  }
-
-  /**
-   * A page of `threadId`'s history the gateway read (its latest at start, or an older one looking for the
-   * owner's last word): where the next older page starts, unless it reached the beginning. Owner messages on
-   * an older page count as his last word there; the page is not taken in as messages (nothing on it is new).
-   */
-  reachedBack(threadId: string, page: MessagePage, older = false): void {
-    if (older) for (const m of page.messages) if (classifyMessage(m) === 'owner') this.#noteOwnerAt(threadId, m.timestamp);
-    const known = this.#reach.get(threadId);
-    if (known === null) return;
-    const oldest = Math.min(...page.messages.map((m) => m.timestamp));
-    if (!page.hasMore || !page.historyPageCursor || !Number.isFinite(oldest)) this.#reach.set(threadId, null);
-    else if (!known || oldest < known.at) this.#reach.set(threadId, { cursor: page.historyPageCursor, at: oldest });
-  }
-
-  /**
-   * Listed threads where the owner's last word is not known and lies before what was read: the cursor of the
-   * next older page and the time of the oldest message read (his last word there is older than that).
-   */
-  ownerUnknownBack(): Array<{ threadId: string; cursor: string; at: number }> {
-    const out: Array<{ threadId: string; cursor: string; at: number }> = [];
-    for (const [threadId, reach] of this.#reach) {
-      if (reach && this.threads.has(threadId) && this.ownerLastAt(threadId) === null) out.push({ threadId, ...reach });
-    }
-    return out;
   }
 
   /** Messages per cat in this thread within the activity window. */

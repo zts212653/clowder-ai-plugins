@@ -1,7 +1,7 @@
 import type { Message } from '../model/protocol.js';
 import { isDraft, type UpstreamMessage } from '../model/messages.js';
 import type { UpstreamClient } from '../upstream/http.js';
-import { readMessages, readMessagesById, type MessagePage } from '../upstream/reads.js';
+import { readMessages, readMessagesById } from '../upstream/reads.js';
 import { KeyedDebounce, restAfter, type Logger } from './schedule.js';
 import type { GatewayStore } from './store.js';
 
@@ -18,8 +18,6 @@ export interface MessageIntakeOptions {
   readonly log: Logger;
   /** Newly final messages of a thread, in timeline order. */
   readonly fresh: (threadId: string, messages: readonly Message[]) => void;
-  /** An older page read by `lookBack` (not taken in as messages: nothing on it is new). */
-  readonly older?: (threadId: string, page: MessagePage) => void;
 }
 
 /** A message as the host's history gives it: it has an id and a time. */
@@ -62,11 +60,9 @@ export function namedMessages(event: 'thread_message_appended' | 'messages_deliv
   }
 }
 
-/** What one thread's next read covers: its latest page, messages by id, and/or the page before a cursor. */
+/** What one thread's next read covers: its latest page, and/or messages by id. */
 interface Job {
   latest: boolean;
-  /** Read the page before this cursor (`lookBack`). */
-  older: string | null;
   /** Part of a sweep: read when nothing else waits for that thread, one at a time, resting in between. */
   sweep: boolean;
   readonly ids: Set<string>;
@@ -77,7 +73,7 @@ interface Job {
 function newJob(): Job {
   let finish!: () => void;
   const done = new Promise<void>((resolve) => (finish = resolve));
-  return { latest: false, older: null, sweep: true, ids: new Set(), done, finish };
+  return { latest: false, sweep: true, ids: new Set(), done, finish };
 }
 
 /**
@@ -142,11 +138,6 @@ export class MessageIntake {
     await Promise.all([...threadIds].map((threadId) => this.#schedule(threadId, true, [], true)));
   }
 
-  /** Read the page before `cursor`, gently (as a sweep); `older` gets it. Resolves once it has been read or failed. */
-  lookBack(threadId: string, cursor: string): Promise<void> {
-    return this.#schedule(threadId, false, [], true, cursor);
-  }
-
   async #flushSoon(threadId: string): Promise<void> {
     const latest = this.#soonLatest.delete(threadId);
     const ids = [...(this.#soonIds.get(threadId) ?? [])];
@@ -154,11 +145,10 @@ export class MessageIntake {
     if (latest || ids.length) await this.#schedule(threadId, latest, ids, false);
   }
 
-  #schedule(threadId: string, latest: boolean, ids: readonly string[], sweep: boolean, older: string | null = null): Promise<void> {
+  #schedule(threadId: string, latest: boolean, ids: readonly string[], sweep: boolean): Promise<void> {
     let job = this.#waiting.get(threadId);
     if (!job) this.#waiting.set(threadId, (job = newJob()));
     job.latest ||= latest;
-    job.older = older ?? job.older;
     job.sweep &&= sweep; // an event's ask makes a queued sweep read its own
     for (const id of ids) job.ids.add(id);
     // Asks made in the same turn merge before anything starts.
@@ -218,7 +208,6 @@ export class MessageIntake {
         for (const m of page.messages) job.ids.delete(m.id);
       }
       if (job.ids.size) this.#take(threadId, await readMessagesById(upstream, threadId, [...job.ids]));
-      if (job.older) this.#o.older?.(threadId, await readMessages(upstream, threadId, LATEST_PAGE, job.older));
     } catch (error) {
       log('warn', 'mobile gateway: message read failed', { threadId, error: String(error) });
     }
