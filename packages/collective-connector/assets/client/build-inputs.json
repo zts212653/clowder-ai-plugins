@@ -3504,7 +3504,7 @@
     },
     {
       "path": "src/use-human-auth-session.ts",
-      "sha256": "e2eca55080f220a07aac8e1ec7433c73ef8f31bf3b2381d53ed2007756b927e3"
+      "sha256": "6387898ada29da79edebdcda48a534329189386720313b801846f27ba0215e5e"
     },
     {
       "path": "src/use-project-artifact-references.ts",
