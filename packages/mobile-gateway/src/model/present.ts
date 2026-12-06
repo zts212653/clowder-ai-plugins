@@ -1,7 +1,7 @@
 import { ALL_PAGE } from '../constants.js';
 import type { GatewayStore } from '../state/store.js';
 import { catHandle } from './cat-handle.js';
-import { isFolded, listedStars, type HomeStar, type HomeWaitingItem } from './home-data.js';
+import { foldedOf, listedStars, type HomeStar, type HomeWaitingItem } from './home-data.js';
 import type { CatRef, Conversation, ConversationStatus, GroupSlot, Home, StaleItem, Star, TalkingSlot, WaitingItem, WorkingItem } from './protocol.js';
 import { buildQuietView, descendantsOf, indexThreads, leadingCat, type QuietView, type QuietViewInput, type ThreadIndex } from './quiet-view.js';
 import { composeStatus, conversationStatus } from './status.js';
@@ -166,7 +166,7 @@ export class Presenter {
       lastHumanAt: star.ownerLastAt,
       name: this.#starName(star),
       rank: star.rank,
-      folded: isFolded(star.rank, base.homePinned),
+      folded: foldedOf(star, base.homePinned),
       note: star.status ? { text: star.status.text, asOf: star.status.asOf } : null,
       waiting: star.waiting ? { count: star.waiting.count, oldestAt: star.waiting.oldestAt } : null,
       lastActiveAt: Math.max(star.lastActiveAt, seen),

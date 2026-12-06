@@ -234,8 +234,9 @@ The code expires after 5 minutes and works once.
   - `name`: the short name the host's status cat wrote from the owner's first words in it, or the
     title until it wrote one. Home rows and the sky use `name`; the conversation screen uses `title`.
   - `rank` (1 is first, the host's order by score; the sky places and sizes stars by it), `folded`
-    (rank past 12 and not `homePinned`: the list puts it under "更多", the sky draws it on the outer
-    ring).
+    (not on home: the list puts it under "更多", the sky draws it on the outer ring). The host decides it
+    (`onHome`: every pinned conversation plus the twelve best unpinned ones), one rule for the desktop and
+    the phone; from a host older than that field, it is rank past 12 and not `homePinned`.
   - `note`: `{"text", "asOf"}`, the status cat's one line on where it stands (dates written out, no
     internal codes), or `null` until it wrote one; the app then shows `status`.
   - `waiting`: `{"count", "oldestAt"}` or `null`, the waiting items in it.

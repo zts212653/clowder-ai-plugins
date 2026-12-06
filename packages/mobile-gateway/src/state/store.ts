@@ -1,5 +1,5 @@
 import { DAY_MS } from '../constants.js';
-import { isFolded, listedStars, type HomeData } from '../model/home-data.js';
+import { foldedOf, listedStars, type HomeData } from '../model/home-data.js';
 import { classifyMessage, catIdOf, isDraft, mapMessage, type CatNames, type UpstreamMessage } from '../model/messages.js';
 import type { Message } from '../model/protocol.js';
 import { ACTIVITY_WINDOW_DAYS, type QuietThread, type QuietViewInput } from '../model/quiet-view.js';
@@ -85,7 +85,7 @@ export class GatewayStore {
   /** The home list itself: listed stars that are not folded, in host order (their final messages reach the phone). */
   homeRows(): string[] {
     return listedStars(this.homeData, this.threads)
-      .filter((s) => !isFolded(s.rank, this.isOnHome(s.threadId)))
+      .filter((s) => !foldedOf(s, this.isOnHome(s.threadId)))
       .map((s) => s.threadId);
   }
 

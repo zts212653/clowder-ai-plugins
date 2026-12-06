@@ -70,3 +70,34 @@ test('stars: rows then folded; running first, then newest, ties by rank; rank an
   );
   assert.deepEqual([home.stars[0]!.running, home.stars[1]!.status.kind], [1, 'thinking']);
 });
+
+test('onHome from the host decides which stars are home rows (construction plan item 14); without it, the old rule', () => {
+  const build = (withOnHome: boolean) => {
+    const store = new GatewayStore(() => NOW);
+    store.homeLabelIds = [HOME];
+    const ids = ['a', 'b', 'c', 'd'].map((x) => `thread_demo_${x}`);
+    store.setThreads(ids.map((id) => ({ id, title: id, lastActiveAt: 0, ...(id.endsWith('_d') ? { labels: [HOME] } : {}) })));
+    const star = (id: string, rank: number, onHome: boolean, ago: number) =>
+      hostStar(id, rank, { lastActiveAt: NOW - ago * MIN, ...(withOnHome ? { onHome } : {}) });
+    store.homeData = parseHomeData({
+      v: 1,
+      generatedAt: NOW,
+      allCount: 4,
+      waiting: [],
+      stars: [
+        star('thread_demo_a', 1, false, 1), // the host left it off home
+        star('thread_demo_b', 15, true, 2), // the host put it on home past 12
+        star('thread_demo_c', 2, true, 3),
+        star('thread_demo_d', 13, false, 4), // pinned here a moment ago; the host has not ranked it again yet
+      ],
+    });
+    return store;
+  };
+  const short = (id: string) => id.replace('thread_demo_', '');
+  const host = build(true);
+  assert.deepEqual(new Presenter(host).home().stars.map((s) => [short(s.id), s.folded]), [['b', false], ['c', false], ['a', true], ['d', true]]);
+  assert.deepEqual([...host.homeRows()].map(short).sort(), ['b', 'c'], 'the rows whose messages are pushed follow it too');
+  const older = build(false);
+  assert.deepEqual(new Presenter(older).home().stars.map((s) => [short(s.id), s.folded]), [['a', false], ['c', false], ['d', false], ['b', true]]);
+  assert.deepEqual([...older.homeRows()].map(short).sort(), ['a', 'c', 'd']);
+});

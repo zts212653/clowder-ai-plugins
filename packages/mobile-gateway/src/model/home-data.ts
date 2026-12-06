@@ -36,6 +36,11 @@ export interface HomeStar {
   readonly threadId: string;
   /** 1 is first. */
   readonly rank: number;
+  /**
+   * In home itself, as the host decides it (every pinned line plus the twelve best unpinned ones); null from a
+   * host older than that field, and then the gateway's own rule applies (`isFolded`).
+   */
+  readonly onHome: boolean | null;
   /** The short name the host's status cat wrote; null until it wrote one (the title stands in). */
   readonly name: string | null;
   /** The cat that spoke there last; null when the host does not know. */
@@ -132,6 +137,7 @@ function starOf(v: unknown): HomeStar | null {
   return {
     threadId: v.threadId,
     rank: v.rank,
+    onHome: typeof v.onHome === 'boolean' ? v.onHome : null,
     name: textOrNull(v.name)?.trim() ?? null,
     leadCatId: textOrNull(v.leadCatId),
     ownerLastAt: numberOrNull(v.ownerLastAt),
@@ -186,6 +192,14 @@ export function parseHomeData(body: unknown): HomeData | null {
 /** Past the first HOME_ROWS and not pinned to home: under "更多" on the list, the outer ring in the sky. */
 export function isFolded(rank: number, homePinned: boolean): boolean {
   return rank > HOME_ROWS && !homePinned;
+}
+
+/**
+ * Whether a star is folded (not a home row): the host's `onHome` decides, the one rule for the desktop and the
+ * phone; a host older than that field leaves it out, and then `isFolded` does.
+ */
+export function foldedOf(star: Pick<HomeStar, 'rank' | 'onHome'>, homePinned: boolean): boolean {
+  return star.onHome === null ? isFolded(star.rank, homePinned) : !star.onHome;
 }
 
 /** The stars among the conversations the gateway lists, in host order (deleted and system threads are skipped). */
