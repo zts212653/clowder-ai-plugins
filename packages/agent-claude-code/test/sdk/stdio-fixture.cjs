@@ -5,9 +5,29 @@ if (process.argv.includes('--version')) {
   const readline = require('node:readline');
   const session = '6bc154f6-d6ed-4ad9-9dbe-3a5fc96712ee';
   const send = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
+  const task = { task_id: 'child', task_type: 'local_agent', description: 'research' };
+  const second = { ...task, task_id: 'second' };
+  const watcher = { task_id: 'watcher', task_type: 'local_bash', description: 'watch', ambient: true };
+  const tasks = (value) => send({ type: 'system', subtype: 'background_tasks_changed', session_id: session, tasks: value });
+  const report = ({ task_id } = task) =>
+    send({ type: 'system', subtype: 'task_notification', session_id: session, task_id, status: 'completed' });
+  const output = (id, text) => send({
+    type: 'assistant',
+    session_id: session,
+    message: { id, role: 'assistant', content: [{ type: 'text', text }] },
+  });
+  const notified = () => send({ type: 'result', subtype: 'success', session_id: session, origin: { kind: 'task-notification' }, queued_turn_count: 0 });
+  let waiting;
   readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const event = JSON.parse(line);
     if (event.type === 'control_request') {
+      if (waiting === 'background-rejected-steer' && event.request.subtype === 'interrupt') {
+        send({
+          type: 'control_response',
+          response: { subtype: 'error', request_id: event.request_id, error: 'fixture refused interrupt' },
+        });
+        return;
+      }
       send({
         type: 'control_response',
         response: {
@@ -26,10 +46,9 @@ if (process.argv.includes('--version')) {
       send({ type: 'system', subtype: 'session_state_changed', state: 'running', session_id: session });
       const prompt = event.message?.content?.[0]?.text;
       const background = prompt?.startsWith('background-');
-      const task = { task_id: 'child', task_type: 'local_agent', description: 'research' };
-      const tasks = (value) => send({ type: 'system', subtype: 'background_tasks_changed', session_id: session, tasks: value });
-      const report = () => send({ type: 'system', subtype: 'task_notification', session_id: session, task_id: task.task_id, status: 'completed' });
-      if (background) tasks([task]);
+      const ambient = prompt === 'background-ambient';
+      const multiple = prompt === 'background-multiple' || ambient;
+      if (background) tasks(multiple ? [task, second] : [task]);
       const handoff = event.message?.content?.some((block) => block.text === 'handoff boundary fixture');
       if (handoff) {
         send({
@@ -54,15 +73,15 @@ if (process.argv.includes('--version')) {
           },
         });
       }
-      send({
-        type: 'assistant',
-        session_id: session,
-        message: {
-          id: 'external-fixture',
-          role: 'assistant',
-          content: [{ type: 'text', text: handoff ? '@codex\nplease continue' : 'external-runtime-used' }],
-        },
-      });
+      if (waiting) {
+        tasks([]);
+        report();
+        notified();
+        output('background-report', 'parent collected the report');
+        waiting = undefined;
+      } else {
+        output('external-fixture', handoff ? '@codex\nplease continue' : 'external-runtime-used');
+      }
       send({
         type: 'result',
         subtype: 'success',
@@ -81,7 +100,26 @@ if (process.argv.includes('--version')) {
         process.stdout.end(() => process.exit(0));
         return;
       }
-      if (background) {
+      if (prompt === 'background-rejected-steer' || prompt === 'background-await-input') {
+        waiting = prompt;
+        if (prompt === 'background-rejected-steer') tasks([]);
+        output('background-pending', 'child report pending');
+        return;
+      }
+      if (multiple) {
+        if (ambient) {
+          tasks([second, watcher]);
+          notified();
+          tasks([watcher]);
+        } else {
+          tasks([]);
+          report();
+        }
+        report(second);
+        notified();
+        output('background-report', 'both reports collected');
+        notified();
+      } else if (background) {
         if (prompt === 'background-level-first') {
           tasks([]);
           report();
@@ -89,14 +127,11 @@ if (process.argv.includes('--version')) {
           report();
           tasks([]);
         }
-        send({
-          type: 'assistant',
-          session_id: session,
-          message: { id: 'background-report', role: 'assistant', content: [{ type: 'text', text: 'parent collected the report' }] },
-        });
-        send({ type: 'result', subtype: 'success', session_id: session, origin: { kind: 'task-notification' }, queued_turn_count: 0 });
+        output('background-report', 'parent collected the report');
+        notified();
       }
       send({ type: 'system', subtype: 'session_state_changed', state: 'idle', session_id: session });
+      if (ambient) output('after-idle', 'ambient watcher still running');
     }
   });
 }
