@@ -390,13 +390,15 @@ export class Sync {
         if (p.mentionsUser || carried?.some((m) => (m as { mentionsUser?: unknown })?.mentionsUser)) this.homeData.soon();
         return;
       }
-      case 'message_lifecycle_updated':
-        // The event is the message's own snapshot.
-        if (threadId && typeof p.id === 'string') this.#messages.take(threadId, [p]);
+      case 'message_lifecycle_updated': {
+        // The event carries the message's own snapshot: `{threadId, commit?, message}`.
+        const message = p.message as { id?: unknown; mentionsUser?: unknown } | undefined;
+        if (threadId && typeof message?.id === 'string') this.#messages.take(threadId, [message]);
         else if (threadId) this.#messages.catchUp(threadId);
         if (p.commit) this.#executions.trigger('all');
-        if (p.mentionsUser) this.homeData.soon();
+        if (p.mentionsUser || message?.mentionsUser) this.homeData.soon();
         return;
+      }
       case 'thread_created':
         if (typeof p.id === 'string') {
           this.#o.store.upsertThread(p as unknown as UpstreamThread);

@@ -89,22 +89,6 @@ export async function readMessagesById(upstream: UpstreamClient, threadId: strin
   return out;
 }
 
-/** The messages of one thread after a timeline cursor (`timestamp:id`, or a plain timestamp), paging forward. */
-export async function readAfter(upstream: UpstreamClient, threadId: string, cursor: string, options: { pageSize: number; maxPages: number }): Promise<UpstreamMessage[]> {
-  const out: UpstreamMessage[] = [];
-  let after = cursor;
-  for (let page = 0; page < options.maxPages; page++) {
-    const res = await upstream.json<{ messages?: UpstreamMessage[]; hasNewer?: boolean; newerPageCursor?: string | null }>(
-      'GET',
-      `/api/messages${query({ threadId, after, limit: options.pageSize })}`,
-    );
-    out.push(...(res.messages ?? []));
-    if (!res.hasNewer || !res.newerPageCursor || !res.messages?.length) break;
-    after = res.newerPageCursor;
-  }
-  return out;
-}
-
 /** Page back through one thread until the window start (or the page budget) is reached. */
 export async function readSince(
   upstream: UpstreamClient,

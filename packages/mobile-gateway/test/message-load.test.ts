@@ -1,7 +1,7 @@
 // How much the gateway reads from the host for messages (owner instance, boot125: every reconnect re-read
 // every watched thread at once, and every message event re-read the latest 30). Events that carry their
-// messages are taken as they are; a bare append reads just those ids; catching up reads only what came
-// after the newest known message, at most two threads at a time. All data is made up.
+// messages are taken as they are; a bare append reads just those ids; a catch-up reads the latest page.
+// Every read goes through one scheduler: per thread coalesced, at most two in flight. All data is made up.
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,9 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createMobileGatewayPlugin } from '../src/index.ts';
 import { DeviceRegistry } from '../src/pairing/devices.ts';
+import { MessageIntake } from '../src/state/message-intake.ts';
 import { GatewayStore } from '../src/state/store.ts';
+import type { UpstreamClient } from '../src/upstream/http.ts';
 import { ReconnectBackoff } from '../src/upstream/socket.ts';
 import { startFakeUpstream } from './fake-upstream.ts';
 import { memoryStorage, silentLog } from './helpers.ts';
@@ -63,22 +65,6 @@ async function boot(kids: number) {
   };
 }
 
-test('the after-cursor: the newest known message, or just before a reply still being written that lands earlier', () => {
-  let now = 1_795_960_000_000;
-  const store = new GatewayStore(() => now);
-  assert.equal(store.afterCursor(P), null); // nothing known: the caller reads the latest page
-  const a = msg(P, 'owner', now - 5000);
-  const draft = { ...msg(P, 'opus55', now - 9000), lifecycle: { status: 'processing' } }; // started before a
-  store.ingest(P, [a, draft]);
-  assert.equal(store.afterCursor(P), String(now - 9000 - 1)); // the reply would land before a
-  store.ingest(P, [{ ...draft, lifecycle: { status: 'completed' } }]);
-  assert.equal(store.afterCursor(P), `${now - 5000}:${a.id}`);
-  const stuck = { ...msg(P, 'opus55', now - 7000), lifecycle: { status: 'processing' } };
-  store.ingest(P, [stuck]);
-  now += 61 * MIN; // a draft pending for over an hour is let go
-  assert.equal(store.afterCursor(P), `${now - 61 * MIN - 5000}:${a.id}`);
-});
-
 test('reconnect backoff: 1 s, 2 s, 5 s, 10 s, 30 s (±20%); only a connection that stayed up 60 s starts over', () => {
   let now = 0;
   let random = 0.5;
@@ -100,18 +86,21 @@ test('reconnect backoff: 1 s, 2 s, 5 s, 10 s, 30 s (±20%); only a connection th
   assert.equal(backoff.next(), 12_000); // 10 s + 20%
 });
 
-test('events that carry their messages are taken as they are, without reading', async (t) => {
+test('events that carry their messages (the host\'s real envelopes) are taken as they are, without reading', async (t) => {
   const g = await boot(0);
   t.after(g.close);
   await g.focus(P);
   const sse = events(g.port, g.key);
   await new Promise((r) => setTimeout(r, 50));
   const before = g.reads(P).length;
-  const reply = msg(P, 'opus55', Date.now(), { content: '示例：生命周期带来的回话' });
-  g.upstream.io.to(`thread:${P}`).emit('message_lifecycle_updated', { ...reply, threadId: P });
+  // As the host (lifecycle-message-update.ts emitSnapshot): `{commit?, threadId, message}`.
+  const reply = msg(P, 'opus55', Date.now(), { content: '示例：生命周期带来的回话', mentionsUser: true });
+  const homeReads = g.upstream.constellationReads.length;
+  g.upstream.io.to(`thread:${P}`).emit('message_lifecycle_updated', { commit: 'applied', threadId: P, message: reply });
   await sse.waitFor((e) => e.event === 'message' && e.data.message.text === '示例：生命周期带来的回话');
+  await until(() => g.upstream.constellationReads.length > homeReads); // it @-ed the owner: home data is read again
   const draft = msg(P, 'opus55', Date.now(), { content: '示例：还在写', lifecycle: { status: 'processing' } });
-  g.upstream.io.to(`thread:${P}`).emit('message_lifecycle_updated', { ...draft, threadId: P });
+  g.upstream.io.to(`thread:${P}`).emit('message_lifecycle_updated', { threadId: P, message: draft });
   const delivered = msg(P, 'owner', Date.now(), { content: '示例：送达带来的话' });
   g.upstream.io.to(`thread:${P}`).emit('messages_delivered', { threadId: P, messageIds: [delivered.id], deliveredAt: Date.now(), messages: [delivered] });
   await sse.waitFor((e) => e.event === 'message' && e.data.message.text === '示例：送达带来的话');
@@ -138,22 +127,40 @@ test('a burst of appends reads just those messages, in one read', async (t) => {
   sse.close();
 });
 
-test('a finished turn reads only what came after the newest known message', async (t) => {
+test('a burst of finished turns in one thread reads its latest page once', async (t) => {
   const g = await boot(0);
   t.after(g.close);
   await g.focus(P);
   const sse = events(g.port, g.key);
   await new Promise((r) => setTimeout(r, 50));
-  const newest = g.upstream.state.messages.get(P)!.at(-1);
   const before = g.reads(P).length;
   g.upstream.state.messages.get(P)!.push(msg(P, 'opus55', Date.now(), { content: '示例：说完了' }));
-  g.upstream.io.to(`thread:${P}`).emit('agent_message', { type: 'done', catId: 'opus55', threadId: P, isFinal: true });
+  for (const catId of ['opus55', 'opus55', 'opus55']) g.upstream.io.to(`thread:${P}`).emit('agent_message', { type: 'done', catId, threadId: P, isFinal: true });
   await sse.waitFor((e) => e.event === 'message' && e.data.message.text === '示例：说完了');
-  assert.deepEqual(g.reads(P).slice(before).map((r) => r.after), [`${newest.timestamp}:${newest.id}`]);
+  await new Promise((r) => setTimeout(r, 400));
+  assert.deepEqual(g.reads(P).slice(before).map((r) => [r.limit, r.after ?? null, r.messageIds ?? null]), [[30, null, null]]);
   sse.close();
 });
 
-test('a reconnect catches up 50 watched threads with after-reads, at most two at a time', async (t) => {
+test('review: a message missed while disconnected is found although a newer one came in live (A known, B missed, C live)', async (t) => {
+  const g = await boot(0);
+  t.after(g.close);
+  await g.focus(P);
+  const sse = events(g.port, g.key);
+  await new Promise((r) => setTimeout(r, 50));
+  const now = Date.now();
+  const missed = msg(P, 'opus55', now, { content: '示例：断线时说的 B' }); // on the host, no event reached the gateway
+  g.upstream.state.messages.get(P)!.push(missed);
+  const live = msg(P, 'opus55', now + 1000, { content: '示例：后来实时到的 C' });
+  g.upstream.io.to(`thread:${P}`).emit('message_lifecycle_updated', { commit: 'applied', threadId: P, message: live });
+  await sse.waitFor((e) => e.event === 'message' && e.data.message.text === '示例：后来实时到的 C');
+  g.upstream.state.messages.get(P)!.push(live);
+  g.upstream.io.to(`thread:${P}`).emit('agent_message', { type: 'done', catId: 'opus55', threadId: P, isFinal: true }); // a catch-up
+  await sse.waitFor((e) => e.event === 'message' && e.data.message.text === '示例：断线时说的 B');
+  sse.close();
+});
+
+test('a reconnect catches up 50 watched threads, each once, at most two reads at a time', async (t) => {
   const g = await boot(49);
   t.after(g.close);
   g.upstream.state.messagesDelayMs = 30;
@@ -165,8 +172,87 @@ test('a reconnect catches up 50 watched threads with after-reads, at most two at
   await new Promise((r) => setTimeout(r, 500));
   const reads = g.upstream.messageReads.slice(before);
   t.diagnostic(`reconnect, 50 watched threads: ${reads.length} message reads (${reads.filter((r) => r.after).length} after-reads, ${reads.filter((r) => !r.after && !r.messageIds).length} latest-page reads of limit ${reads[0]?.limit}), at most ${g.upstream.messagesInFlightMax()} in flight`);
-  assert.equal(reads.length, watched.length);
-  assert.ok(reads.every((r) => r.after), 'every read is an after-read');
+  assert.equal(reads.length, watched.length); // each watched thread once
+  assert.ok(reads.every((r) => !r.after && !r.messageIds && r.limit === 30), 'each a latest-page read');
   assert.deepEqual(new Set(reads.map((r) => r.threadId)), new Set(watched));
   assert.ok(g.upstream.messagesInFlightMax() <= 2, `at most 2 in flight, saw ${g.upstream.messagesInFlightMax()}`);
+});
+
+test('two reconnects overlapping: threads still queued are read once, none more than twice, never more than two reads at a time', async (t) => {
+  const g = await boot(49);
+  t.after(g.close);
+  g.upstream.state.messagesDelayMs = 200; // a sweep of 50 takes about five seconds
+  g.upstream.resetMessagesInFlightMax();
+  const before = g.upstream.messageReads.length;
+  const watched = [P, ...g.kidIds];
+  g.upstream.restart();
+  await until(() => g.upstream.messageReads.length - before >= 6, 15_000); // the first sweep is under way …
+  const readEarly = new Set(g.upstream.messageReads.slice(before).map((r) => r.threadId));
+  g.upstream.restart(); // … when the socket drops again; the second reconnect sweeps the same threads
+  await until(() => new Set(g.upstream.messageReads.slice(before).map((r) => r.threadId)).size >= watched.length, 30_000);
+  await new Promise((r) => setTimeout(r, 2500)); // the second sweep finishes too
+  const reads = g.upstream.messageReads.slice(before);
+  const per = new Map<string, number>();
+  for (const r of reads) per.set(r.threadId, (per.get(r.threadId) ?? 0) + 1);
+  t.diagnostic(`two overlapping reconnects, 50 watched threads: ${reads.length} message reads (${[...per.values()].filter((n) => n === 2).length} threads read twice), at most ${g.upstream.messagesInFlightMax()} in flight`);
+  assert.ok(g.upstream.messagesInFlightMax() <= 2, `at most 2 in flight, saw ${g.upstream.messagesInFlightMax()}`);
+  assert.ok([...per.values()].every((n) => n <= 2));
+  assert.deepEqual(new Set(per.keys()), new Set(watched));
+  // Threads that were still waiting for the first sweep when the second asked were read only once.
+  assert.ok(watched.filter((id) => !readEarly.has(id)).some((id) => per.get(id) === 1));
+});
+
+test('the scheduler: asks in the same turn merge per thread; a read in flight gets at most one more; at most two at once', async () => {
+  let inFlight = 0;
+  let most = 0;
+  const reads: string[] = [];
+  const upstream = {
+    async json(_method: string, path: string) {
+      reads.push(new URL(path, 'http://fake').searchParams.get('threadId')!);
+      most = Math.max(most, ++inFlight);
+      await new Promise((r) => setTimeout(r, 10));
+      inFlight--;
+      return { messages: [], hasMore: false };
+    },
+  } as unknown as UpstreamClient;
+  const intake = new MessageIntake({ upstream, store: new GatewayStore(), log: silentLog, fresh: () => {} });
+  const ids = Array.from({ length: 20 }, (_, i) => `thread_demo_${i}`);
+  await Promise.all([intake.catchUpAll(ids), intake.catchUpAll(ids), intake.catchUpAll(ids.slice(0, 5))]);
+  assert.deepEqual([reads.length, new Set(reads).size, most], [20, 20, 2]); // each once
+  reads.length = 0;
+  most = 0;
+  const first = intake.catchUpAll(ids);
+  await new Promise((r) => setTimeout(r, 25)); // a few read, two in flight
+  const doneOrRunning = new Set(reads);
+  const second = intake.catchUpAll(ids);
+  await Promise.all([first, second]);
+  const per = new Map<string, number>();
+  for (const id of reads) per.set(id, (per.get(id) ?? 0) + 1);
+  assert.ok(most <= 2);
+  assert.deepEqual(ids.map((id) => per.get(id)), ids.map((id) => (doneOrRunning.has(id) ? 2 : 1))); // read again only if it had started
+  intake.stop();
+});
+
+test('one cap for every background read: a reconnect sweep, appended-id reads and finished turns together stay at two in flight', async (t) => {
+  const g = await boot(29);
+  t.after(g.close);
+  g.upstream.state.messagesDelayMs = 100;
+  g.upstream.resetMessagesInFlightMax();
+  const before = g.upstream.messageReads.length;
+  g.upstream.restart(); // a reconnect sweep of 30 threads …
+  await until(() => g.upstream.messageReads.length - before >= 2, 15_000);
+  await until(async () => (await g.upstream.roomSize(`thread:${g.kidIds.at(-1)}`)) > 0); // rooms joined again
+  // … while appends arrive (bodies to read by id) and turns finish elsewhere.
+  const appended = g.kidIds.slice(-5).map((id) => {
+    const m = msg(id, 'opus55', Date.now(), { content: `示例：${id} 的新消息` });
+    g.upstream.state.messages.get(id)!.push(m);
+    g.upstream.io.to(`thread:${id}`).emit('thread_message_appended', { threadId: id, messageId: m.id, catId: 'opus55' });
+    return m.id;
+  });
+  for (const id of g.kidIds.slice(0, 5)) g.upstream.io.to(`thread:${id}`).emit('agent_message', { type: 'done', catId: 'opus55', threadId: id, isFinal: true });
+  await until(() => appended.every((id) => g.upstream.messageReads.slice(before).some((r) => r.messageIds?.includes(id) || r.limit === 30)), 30_000);
+  await until(() => new Set(g.upstream.messageReads.slice(before).map((r) => r.threadId)).size >= 30, 30_000);
+  await new Promise((r) => setTimeout(r, 1500));
+  t.diagnostic(`mixed: ${g.upstream.messageReads.length - before} message reads, at most ${g.upstream.messagesInFlightMax()} in flight`);
+  assert.ok(g.upstream.messagesInFlightMax() <= 2, `at most 2 in flight overall, saw ${g.upstream.messagesInFlightMax()}`);
 });
