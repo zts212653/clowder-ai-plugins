@@ -1,0 +1,19 @@
+pluginId: official.agent-agy
+version: 0.2.0-alpha.2
+contractVersion: 0.4.0-candidate.2
+name: Antigravity
+icon:
+  type: png
+  src: assets/icon.png
+description:
+  default: 接入 Antigravity CLI 和 ACP 原生会话。
+  translations:
+    en: Adapt native Antigravity CLI and ACP sessions.
+features:
+  - id: agy
+    name: Antigravity
+    resources: []
+runtime:
+  transport: builtin
+  entrypoint: src/index.mjs
+  dataDirectory: agent-agy

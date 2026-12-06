@@ -1,0 +1,70 @@
+{
+  "protocolVersion": 2,
+  "adapters": [
+    {
+      "id": "codex",
+      "clientId": "openai",
+      "carriers": [
+        "cli"
+      ],
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release",
+        "login",
+        "catalog"
+      ],
+      "catalogProbe": {
+        "args": [
+          "debug",
+          "models"
+        ],
+        "result": {
+          "list": "models",
+          "fields": [
+            "visibility",
+            "slug",
+            "display_name",
+            "description"
+          ],
+          "nested": {
+            "name": "supported_reasoning_levels",
+            "fields": [
+              "effort",
+              "description"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "codex-app-server",
+      "clientId": "openai",
+      "carriers": [
+        "app_server"
+      ],
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release",
+        "input"
+      ],
+      "legacyRefs": [
+        "plugin:local.agent-codex-app-server-candidate/codex-app-server"
+      ],
+      "capabilities": {
+        "interaction": true,
+        "watcher": true,
+        "watcherPanel": true,
+        "liveCompanion": true,
+        "memoryCuration": true
+      }
+    }
+  ]
+}

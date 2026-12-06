@@ -1,0 +1,22 @@
+pluginId: official.agent-claude-code
+version: 0.2.0-alpha.1
+contractVersion: 0.4.0-candidate.2
+name: Claude Code
+icon:
+  type: png
+  src: assets/icon.png
+description:
+  default: 接入 Claude Code CLI 和 SDK 原生会话。
+  translations:
+    en: Adapt native Claude Code CLI and SDK sessions.
+features:
+  - id: claude-code
+    name: Claude Code
+    resources: []
+  - id: claude-sdk
+    name: Claude Code SDK
+    resources: []
+runtime:
+  transport: builtin
+  entrypoint: dist/entrypoint.mjs
+  dataDirectory: agent-claude-code

@@ -1,0 +1,40 @@
+{
+  "protocolVersion": 2,
+  "adapters": [
+    {
+      "id": "claude-code",
+      "clientId": "anthropic",
+      "carriers": [
+        "cli"
+      ],
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release"
+      ]
+    },
+    {
+      "id": "claude-sdk",
+      "clientId": "anthropic",
+      "carriers": [
+        "sdk"
+      ],
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release",
+        "catalog",
+        "input"
+      ],
+      "legacyRefs": [
+        "plugin:local.agent-claude-code-sdk-candidate/claude-sdk"
+      ]
+    }
+  ]
+}

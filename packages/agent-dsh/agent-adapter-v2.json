@@ -1,0 +1,22 @@
+{
+  "protocolVersion": 2,
+  "adapters": [
+    {
+      "id": "dsh",
+      "clientId": "acp",
+      "carriers": [
+        "acp"
+      ],
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release",
+        "catalog"
+      ],
+      "implicitBinding": false
+    }
+  ]
+}

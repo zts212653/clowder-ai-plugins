@@ -22,6 +22,7 @@ on:
     paths:
       - 'packages/plugin-contract/**'
       - 'packages/plugin-sdk/**'
+      - 'packages/agent-*/**'
       - 'packages/companion/**'
       - 'packages/collective-connector/**'
       - 'packages/connector-dingtalk/**'
