@@ -455,8 +455,8 @@
             "packageName": "@clowder-ai/collective-connector",
             "version": "0.1.0-alpha.28",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/collective-connector/-/collective-connector-0.1.0-alpha.28.tgz",
-            "integrity": "sha512-+E5HyTGnjj63d/KNMvDFN1Tc2TfWf7U3bIoaEyy4g8E9+QKwQHJ6CTWhJ0CqItOqSKzhRR/jQlTw2114d9jQJg==",
-            "shasum": "b1d10c77919269c53282f9a81d3e43d83181ee98",
+            "integrity": "sha512-R0xa43b8Pbs7Dis99X/o1QTyqjQ7X6NrqiwNVyXzebG/bENp7cUA17dLK61hvRq/2TI6qyS/3xizYMPycXlmhA==",
+            "shasum": "46d6fb85e769c1d9dd069363c9d83a16ce9fbfda",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/collective-connector"
