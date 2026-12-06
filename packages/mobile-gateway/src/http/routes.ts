@@ -42,15 +42,20 @@ export interface RouteServices {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SENT_MEMORY = 2000;
+/** How far back the latest page is searched for a message already sent with a clientId. */
+const SENT_LOOKUP = 30;
 const READY_WAIT_MS = 15_000;
 /** The host's limit for a draft's text. */
 const DRAFT_MAX_CHARS = 100_000;
 /** The host's answers when it cannot route to a cat the text @-s (the text alone decides whom a send goes to). */
 const TARGET_REFUSALS = new Set(['INVALID_EXPLICIT_TARGETS', 'ROUTING_TARGET_UNAVAILABLE', 'ROUTING_CONFIRMATION_REQUIRED']);
 
-/** 1 to 10 distinct non-blank cat ids of at most 200 characters, else undefined. */
+/** The host's own limit for confirmed target cats. */
+const MAX_TARGETS = 50;
+
+/** 1 to `MAX_TARGETS` distinct non-blank cat ids of at most 200 characters, else undefined. */
 function catIdList(value: unknown): string[] | undefined {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 10) return undefined;
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_TARGETS) return undefined;
   if (!value.every((v) => typeof v === 'string' && v.trim() && v.length <= 200)) return undefined;
   return new Set(value).size === value.length ? (value as string[]) : undefined;
 }
@@ -61,6 +66,8 @@ const isRevision = (v: unknown): v is number => typeof v === 'number' && Number.
 export function createRoutes(s: RouteServices) {
   const pairFailures: number[] = [];
   const sent = new Map<string, { threadId: string; result: Promise<{ messageId: string; draftRevision: number | null }> }>();
+  /** clientId → the cats its first attempt was pinned to; a retry replays them (the host answers idempotently). */
+  const bound = new Map<string, string[]>();
 
   async function requireDevice(req: IncomingMessage): Promise<DeviceRecord> {
     const key = bearer(req);
@@ -155,7 +162,7 @@ export function createRoutes(s: RouteServices) {
     if (!text.trim()) throw new HttpError(400, 'bad_request', 'text is empty');
     if (draftRevision !== null && !isRevision(draftRevision)) throw new HttpError(400, 'bad_request', 'draftRevision must be a non-negative integer');
     const expectTo = body.expectTo === undefined ? null : catIdList(body.expectTo);
-    if (expectTo === undefined) throw new HttpError(400, 'bad_request', 'expectTo must be 1 to 10 distinct cat ids');
+    if (expectTo === undefined) throw new HttpError(400, 'bad_request', `expectTo must be 1 to ${MAX_TARGETS} distinct cat ids`);
     // A UUID compared case-insensitively: normalized once here, so the upstream idempotency key, the
     // dedupe map, the 202 body and the echoed message all carry the same lowercase id.
     const clientId = rawClientId.toLowerCase();
@@ -168,7 +175,23 @@ export function createRoutes(s: RouteServices) {
         // With `expectTo` (the cats the phone's preview showed), what the owner saw is what is sent: the
         // host's routing for this text now must be those cats, and the message is pinned to them
         // (confirmed targets), so nothing that changes after this check moves it. Otherwise nothing is sent.
-        const confirmedTargetCats = expectTo ? await confirmRecipients(threadId, text, expectTo) : null;
+        // A retry of the same clientId replays the cats bound the first time, unchecked: the host's
+        // idempotency then answers with the message it may already have, and it went to those cats.
+        let confirmedTargetCats = expectTo ? (bound.get(clientId) ?? null) : null;
+        if (expectTo && !confirmedTargetCats) {
+          const check = await checkRecipients(threadId, text, expectTo);
+          if (!check.ok) {
+            // A first attempt this gateway no longer remembers (it restarted) may be on the host already:
+            // never say "not sent" for a message that was.
+            const already = await sentBefore(threadId, clientId);
+            if (!already) throw check.error;
+            s.sync.ownerSent(threadId, already, clientId, text, s.now());
+            return { messageId: already, draftRevision: draftRevision === null ? null : await takeSentText(threadId, draftRevision) };
+          }
+          confirmedTargetCats = [...expectTo];
+          bound.set(clientId, confirmedTargetCats);
+          if (bound.size > SENT_MEMORY) bound.delete(bound.keys().next().value!);
+        }
         let response: { status: number; body: unknown };
         try {
           // Without `expectTo`, only the text: the host reads its @s (or the conversation's rule).
@@ -207,22 +230,41 @@ export function createRoutes(s: RouteServices) {
     sendJson(res, 202, { clientId, messageId, draftRevision: draftAfter });
   }
 
-  /** The cats `expectTo` names, when the host would send `text` to exactly them now; else throws 409. */
-  async function confirmRecipients(threadId: string, text: string, expectTo: readonly string[]): Promise<string[]> {
+  /**
+   * Whether the host would send `text` to exactly the cats `expectTo` names now. Not when it would refuse the
+   * text as it stands (`requiresConfirmation`: an @-ed cat it cannot run), or would route it to other cats.
+   * Unavailable cats it merely mentions (one @-ed earlier, while it routes a plain message elsewhere) do not
+   * stop a send.
+   */
+  async function checkRecipients(threadId: string, text: string, expectTo: readonly string[]): Promise<{ ok: true } | { ok: false; error: HttpError }> {
     let preview;
     try {
       preview = await previewRouting(s.upstream, threadId, text);
     } catch (error) {
       throw upstreamFailure(error);
     }
-    if (preview.requiresConfirmation || preview.unavailableTargets.length > 0)
-      throw new HttpError(409, 'target_unavailable', 'Cat Café cannot reach a cat this message @-mentions');
+    if (preview.requiresConfirmation)
+      return { ok: false, error: new HttpError(409, 'target_unavailable', 'Cat Café cannot reach a cat this message @-mentions') };
     const now = new Set(preview.targetCats);
     if (now.size !== expectTo.length || expectTo.some((id) => !now.has(id)))
-      throw new HttpError(409, 'recipients_changed', 'Whom this goes to changed since it was shown', {
-        targets: preview.targetCats.map((catId) => ({ catId, name: s.store.catNames(catId).name })),
-      });
-    return [...expectTo];
+      return {
+        ok: false,
+        error: new HttpError(409, 'recipients_changed', 'Whom this goes to changed since it was shown', {
+          targets: preview.targetCats.map((catId) => ({ catId, name: s.store.catNames(catId).name })),
+        }),
+      };
+    return { ok: true };
+  }
+
+  /** The id of the owner's message sent with this clientId, when the host's latest page has it. */
+  async function sentBefore(threadId: string, clientId: string): Promise<string | null> {
+    let page;
+    try {
+      page = await readMessages(s.upstream, threadId, SENT_LOOKUP);
+    } catch (error) {
+      throw upstreamFailure(error);
+    }
+    return page.messages.find((m) => m.clientMessageId?.toLowerCase() === clientId)?.id ?? null;
   }
 
   async function stop(threadId: string, req: IncomingMessage, res: ServerResponse): Promise<void> {

@@ -79,11 +79,66 @@ test('expectTo when the host would refuse the text: 409 target_unavailable, noth
   assert.equal((res.body as { code: string }).code, 'target_unavailable');
 });
 
-test('expectTo must be 1 to 10 distinct cat ids', async (t) => {
+test('expectTo must be 1 to 50 distinct cat ids (the host\'s own limit)', async (t) => {
   const g = await bootAsk();
   t.after(g.close);
-  for (const expectTo of [[], ['a', 'a'], [''], [7], 'opus55', Array.from({ length: 11 }, (_, i) => `cat${i}`), ['x'.repeat(201)]]) {
+  for (const expectTo of [[], ['a', 'a'], [''], [7], 'opus55', Array.from({ length: 51 }, (_, i) => `cat${i}`), ['x'.repeat(201)]]) {
     const res = await g.send({ clientId: randomUUID(), text: TEXT, expectTo });
     assert.deepEqual([res.status, (res.body as { code: string }).code], [400, 'bad_request'], JSON.stringify(expectTo));
   }
+});
+
+// Round 6.
+test('a cat named earlier that cannot run now does not stop a plain message the host routes elsewhere', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  g.upstream.state.routingPreview = () => ({ status: 200, body: {
+    targetCats: ['codex61-sol'], reason: { kind: 'previous_user_mentions' }, unavailableTargets: ['opus55'],
+  } });
+  const res = await g.send({ clientId: randomUUID(), text: '收到', expectTo: ['codex61-sol'] });
+  assert.equal(res.status, 202);
+  assert.deepEqual(g.upstream.posts.at(-1).body.confirmedTargetCats, ['codex61-sol']);
+});
+
+test('a group of more than 10 cats the line showed can be sent to', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  const targets = Array.from({ length: 13 }, (_, i) => `cat-demo-${i}`);
+  g.upstream.state.routingPreview = () => ({ status: 200, body: { targetCats: targets, reason: { kind: 'current_message_mentions' } } });
+  const res = await g.send({ clientId: randomUUID(), text: '@all 一起看看', expectTo: targets });
+  assert.equal(res.status, 202);
+});
+
+test('a retry after a lost answer replays the cats bound the first time, so the host answers with the same message', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  let selected = ['opus55'];
+  g.upstream.state.routingPreview = () => ({ status: 200, body: { targetCats: selected, reason: { kind: 'previous_user_mentions' } } });
+  g.upstream.state.dropResponseAfterSendOnce = true;
+  const clientId = randomUUID();
+  const body = { clientId, text: '收到', expectTo: ['opus55'] };
+  const first = await g.send(body);
+  assert.notEqual(first.status, 202);
+  assert.equal(g.upstream.state.messages.get(ASK)?.length, 1, 'the host has it');
+  selected = ['codex61-sol']; // the routing moves meanwhile
+  const retry = await g.send(body);
+  assert.equal(retry.status, 202, 'sent once, said so');
+  assert.equal(g.upstream.state.messages.get(ASK)?.length, 1, 'never a second copy');
+  assert.deepEqual(g.upstream.posts.at(-1).body.confirmedTargetCats, ['opus55'], 'the cats the owner saw');
+});
+
+test('without the first attempt in memory (a gateway restart), a retry whose routing moved finds its message on the host before saying anything', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  const clientId = randomUUID();
+  // The message is on the host already (sent before a restart), and the routing has moved since.
+  g.upstream.state.messages.set(ASK, [{
+    id: '0000000000000001-000001-00000001', type: 'user', from: { kind: 'user', userId: 'default-user' }, catId: null,
+    content: '收到', timestamp: Date.now(), clientMessageId: clientId,
+  }]);
+  g.upstream.state.routingPreview = () => ({ status: 200, body: { targetCats: ['codex61-sol'], reason: { kind: 'recent_replier' } } });
+  const postsBefore = g.upstream.posts.length;
+  const res = await g.send({ clientId, text: '收到', expectTo: ['opus55'] });
+  assert.deepEqual([res.status, (res.body as { messageId: string }).messageId], [202, '0000000000000001-000001-00000001']);
+  assert.equal(g.upstream.posts.length, postsBefore, 'nothing sent again');
 });

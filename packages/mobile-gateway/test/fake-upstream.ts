@@ -40,6 +40,8 @@ export interface FakeState {
   threadReadStatus?: (threadId: string) => number | undefined;
   /** Avatar images served by the web as `image/png`, by path (`/avatars/opus.png` is always a tiny PNG). */
   avatars?: Map<string, Buffer>;
+  /** The next message send is stored, then the connection drops before the answer (a lost answer). */
+  dropResponseAfterSendOnce?: boolean;
   /** Answer `POST /api/routing/preview` (cat-cafe routes/routing-preview.ts); default: no targets, `default_cat`. */
   routingPreview?: (body: any) => { status: number; body: unknown };
   /** Refuse a `POST /api/messages` as the host would (for example an @-ed cat it cannot route to). */
@@ -411,6 +413,11 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
         };
         list.push(message);
         state.messages.set(body.threadId, list);
+      }
+      if (state.dropResponseAfterSendOnce) {
+        state.dropResponseAfterSendOnce = false;
+        req.socket.destroy();
+        return;
       }
       return json(res, 202, { status: 'queued', merged: false, userMessageId: message.id });
     }
