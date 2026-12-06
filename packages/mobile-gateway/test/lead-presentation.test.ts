@@ -141,7 +141,7 @@ test('lead presentation: process detail, process view and the host draft', async
     const res = await g.get(`/v1/conversations/${LEAD}/messages/msg_demo_lead_busy/process`);
     assert.equal(res.status, 200);
     // A message the gateway has read is fetched with one small read up to its time, not by paging the thread.
-    assert.deepEqual(g.upstream.messageReads.slice(reads), [{ threadId: LEAD, limit: 5, before: String(now - 10 * MIN + 1) }]);
+    assert.deepEqual(g.upstream.messageReads.slice(reads).map(({ threadId, limit, before }) => ({ threadId, limit, before })), [{ threadId: LEAD, limit: 5, before: String(now - 10 * MIN + 1) }]);
     assert.equal(res.body.messageId, 'msg_demo_lead_busy');
     assert.equal(res.body.steps.length, 80);
     assert.equal(res.body.more, 5);

@@ -16,19 +16,22 @@ import { ACTIVITY_WINDOW_DAYS, descendantsOf, leadingCat } from '../model/quiet-
 import { applyActivity, KeyedThrottle, sameStatus, type ActivityEvent } from '../model/status.js';
 import type { SseHub } from '../sse/hub.js';
 import type { UpstreamClient } from '../upstream/http.js';
-import { readCats, readExecutions, readGroups, readSince, readThreads } from '../upstream/reads.js';
+import { readCats, readExecutions, readGroups, readMessages, readThreads } from '../upstream/reads.js';
 import { MessageIntake, namedMessages } from './message-intake.js';
 import type { UpstreamEventName } from '../upstream/socket.js';
 import { HomeDataSync } from './home-data-sync.js';
 import type { LabelKeeper } from './label-keeper.js';
-import { Coalescer, guard, KeyedDebounce, mapLimit, SingleFlight, type Logger } from './schedule.js';
+import { Coalescer, guard, KeyedDebounce, restAfter, SingleFlight, type Logger } from './schedule.js';
 import { readThreadInto } from './thread-reads.js';
 import { toCatInfo, type GatewayStore, type UpstreamThread } from './store.js';
 
-// The gateway shares the API process: read history gently (cat replies carry tool events and can be large).
-const BACKFILL_CONCURRENCY = 2;
-const BACKFILL_PAGE = 100;
-const BACKFILL_MAX_PAGES = 20;
+// The gateway shares the API process and starts with it, when the host is busiest. Cat replies carry
+// tool events and can be large: at start each recent thread's latest page is read, one thread at a
+// time, resting after each read as long as it took. What the corner list counts further back (who
+// talked how much in ACTIVITY_WINDOW_DAYS) fills in from live messages; paging every recent thread
+// back to the window start (up to 20 pages of 100 each, two threads at once) kept the owner's host
+// near fully busy for minutes after a start.
+const BACKFILL_PAGE = 30;
 const MAX_ROOMS = 300;
 /** A live cat with no matching run in the executions list for this long is taken as finished. */
 const ORPHAN_ACTIVITY_MS = 8000;
@@ -158,14 +161,17 @@ export class Sync {
     await Promise.all([this.#cats.run(), this.#threads.run(), this.#executionsRead.run(), this.#groups.run(), this.homeData.refresh()]);
     const since = this.#now() - ACTIVITY_WINDOW_DAYS * DAY_MS;
     const recent = [...store.threads.values()].filter((t) => t.lastActiveAt >= since).map((t) => t.id);
-    await mapLimit(recent, BACKFILL_CONCURRENCY, (threadId) =>
-      readSince(upstream, threadId, since, {
-        pageSize: BACKFILL_PAGE,
-        maxPages: BACKFILL_MAX_PAGES,
-        onPage: (messages) => store.ingest(threadId, messages),
-        stopped: () => this.#stopped,
-      }),
-    );
+    for (const threadId of recent) {
+      if (this.#stopped) return;
+      const started = Date.now();
+      try {
+        store.ingest(threadId, (await readMessages(upstream, threadId, BACKFILL_PAGE)).messages);
+      } catch (error) {
+        // One thread that cannot be read (deleted since the list) is left out, not the whole start retried.
+        this.#o.log('warn', 'mobile gateway: backfill read failed', { threadId, error: String(error) });
+      }
+      await new Promise((r) => setTimeout(r, restAfter(Date.now() - started)).unref?.());
+    }
   }
 
   /** The host's cats as they are now: one it no longer lists is gone (its handle with it). */

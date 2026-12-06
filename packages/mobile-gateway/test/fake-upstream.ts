@@ -94,8 +94,8 @@ export interface FakeUpstream {
   readonly labelRequests: () => number;
   /** `PUT`/`DELETE /api/threads/:id/composer-draft` requests `{method, threadId, body, csrf, status}`. */
   readonly draftWrites: any[];
-  /** `GET /api/messages` reads `{threadId, limit, before}`. */
-  readonly messageReads: Array<{ threadId: string; limit: number; before: string | null; after?: string; messageIds?: string[] }>;
+  /** `GET /api/messages` reads `{threadId, limit, before}`, with when each started and was answered. */
+  readonly messageReads: Array<{ threadId: string; limit: number; before: string | null; after?: string; messageIds?: string[]; startedAt: number; endedAt?: number }>;
   /** The most `GET /api/messages` reads that were in flight at once (since the last reset). */
   readonly messagesInFlightMax: () => number;
   resetMessagesInFlightMax(): void;
@@ -211,7 +211,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const labelReads: number[] = [];
   let labelRequests = 0;
   const draftWrites: any[] = [];
-  const messageReads: Array<{ threadId: string; limit: number; before: string | null; after?: string; messageIds?: string[] }> = [];
+  const messageReads: Array<{ threadId: string; limit: number; before: string | null; after?: string; messageIds?: string[]; startedAt: number; endedAt?: number }> = [];
   let messagesInFlight = 0;
   let messagesInFlightMax = 0;
   const conciergeWrites: string[] = [];
@@ -406,7 +406,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const after = url.searchParams.get('after');
       const ids = url.searchParams.get('messageIds');
       // As the host: only one of before / after / messageIds; `messageIds` is a comma list of 1 to 50 ids.
-      messageReads.push({ threadId, limit, before, ...(after ? { after } : {}), ...(ids ? { messageIds: ids.split(',') } : {}) });
+      const read: (typeof messageReads)[number] = { threadId, limit, before, ...(after ? { after } : {}), ...(ids ? { messageIds: ids.split(',') } : {}), startedAt: Date.now() };
+      messageReads.push(read);
       if ([before, after, ids].filter(Boolean).length > 1) return json(res, 400, { error: 'Invalid query' });
       messagesInFlight++;
       messagesInFlightMax = Math.max(messagesInFlightMax, messagesInFlight);
@@ -434,6 +435,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
         return json(res, 200, { messages: page, hasMore: list.length > page.length, historyPageCursor: page[0] ? `${page[0].timestamp}:${page[0].id}` : null });
       } finally {
         messagesInFlight--;
+        read.endedAt = Date.now();
       }
     }
     const attempt = path.match(/^\/api\/threads\/([^/]+)\/message-attempts\/([^/]+)$/);

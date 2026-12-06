@@ -126,23 +126,6 @@ export async function readMessagesById(upstream: UpstreamClient, threadId: strin
   return out;
 }
 
-/** Page back through one thread until the window start (or the page budget) is reached. */
-export async function readSince(
-  upstream: UpstreamClient,
-  threadId: string,
-  since: number,
-  options: { pageSize: number; maxPages: number; onPage: (messages: UpstreamMessage[]) => void; stopped: () => boolean },
-): Promise<void> {
-  let before: string | undefined;
-  for (let page = 0; page < options.maxPages && !options.stopped(); page++) {
-    const res = await readMessages(upstream, threadId, options.pageSize, before);
-    options.onPage(res.messages);
-    const oldest = Math.min(...res.messages.map((m) => m.timestamp));
-    if (!res.hasMore || !res.historyPageCursor || !res.messages.length || oldest < since) return;
-    before = res.historyPageCursor;
-  }
-}
-
 const FIND_NEAR = 5;
 const FIND_PAGE = 50;
 const FIND_MAX_PAGES = 10;

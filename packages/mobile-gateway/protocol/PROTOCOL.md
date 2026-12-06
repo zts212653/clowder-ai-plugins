@@ -146,8 +146,9 @@ The code expires after 5 minutes and works once.
 - `needsYou` counts the waiting items (`home.waiting`) in this conversation.
 - `homePinned` is true when the conversation carries the 「首页」 label (pinned to home). Every list
   carries it, so the full list's long-press menu can offer 「固定到首页」 or 「取消固定」.
-- `cat` is the cat that leads this conversation (most messages in the last 10 days). It is
-  `null` when a conversation has no cat at all.
+- `cat` is the cat that leads this conversation (most messages in the last 10 days, of those the gateway
+  has read: from its start, each conversation's latest 30, then every new one). It is `null` when a
+  conversation has no cat at all.
 - `status.kind` is one of `idle`, `thinking`, `working`, `replying`, `replied`, `error`.
   `status.text` is the one human line the gateway composed (in Chinese). When that line is one of the
   gateway's own phrases, `status.key` names it (`idle`, `thinking`, `working`, `replying`, `replied`,
