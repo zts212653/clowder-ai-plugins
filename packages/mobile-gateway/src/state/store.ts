@@ -260,8 +260,21 @@ export class GatewayStore {
     return this.#stats.get(threadId)?.last ?? null;
   }
 
+  /**
+   * When the owner last spoke in `threadId`: the later of what the gateway saw itself and the host star's
+   * `ownerLastAt`. The gateway starts from each thread's latest page, so in a busy thread his last word
+   * can lie further back than it read; the host knows it for its stars.
+   */
   ownerLastAt(threadId: string): number | null {
-    return this.#stats.get(threadId)?.ownerLastAt ?? null;
+    const own = this.#stats.get(threadId)?.ownerLastAt ?? null;
+    const host = this.#hostOwnerLastAt().get(threadId) ?? null;
+    return own === null ? host : host === null ? own : Math.max(own, host);
+  }
+
+  #hostOwnerLastAt(): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const star of this.homeData?.stars ?? []) if (star.ownerLastAt !== null) out.set(star.threadId, star.ownerLastAt);
+    return out;
   }
 
   /** Messages per cat in this thread within the activity window. */
@@ -292,6 +305,10 @@ export class GatewayStore {
         if (kept.length) counts.set(catId, kept.length);
       }
       catCounts.set(threadId, counts);
+    }
+    for (const [threadId, at] of this.#hostOwnerLastAt()) {
+      const own = ownerActivity.get(threadId);
+      if ((own?.lastAt ?? -Infinity) < at) ownerActivity.set(threadId, { count: own?.count ?? 0, lastAt: at });
     }
     const pinned = new Set([...this.threads.values()].filter((t) => t.pinned).map((t) => t.id));
     return {

@@ -199,7 +199,8 @@ test('home passes the host stars and waiting items through, with what the gatewa
       ['opus55', '@示例宪宪'],
     ]);
     assert.ok(!Object.hasOwn(home.stars[0].cat, 'handle')); // only waiting and stale items carry it
-    assert.deepEqual(home.talking.map((s: any) => [s.id, s.needsYou]), [[MAIN, 1], [OTHER, 1]]);
+    // LEARN: the gateway saw no word from the owner there, the host's star says he spoke five minutes ago.
+    assert.deepEqual(home.talking.map((s: any) => [s.id, s.needsYou]), [[MAIN, 1], [LEARN, 1], [OTHER, 1]]);
     const all = (await call(g.port, 'GET', '/v1/conversations?scope=all', { key: g.key })).body.conversations;
     assert.deepEqual([byId(all, OTHER).needsYou, byId(all, ROW12).needsYou, byId(all, KID).needsYou], [1, 0, 0]);
   });
@@ -504,4 +505,22 @@ test('the host\'s own contract sample comes through whole, in the protocol shape
   const optional = new Set(['executionId', 'invocationId', 'key', 'model']);
   for (const star of home.stars) assertSameShape({ ...star, why: [] }, { ...expected.stars[0], why: [] }, '$.stars', optional);
   for (const w of home.waiting) assertSameShape(w, expected.waiting[0], '$.waiting', optional);
+});
+
+test('a busy conversation whose latest page holds no word from the owner still counts as talking when the host knows he spoke there', async (t) => {
+  // The gateway reads only each thread's latest page at start; in a busy thread the owner's last word can lie
+  // further back. The host's star carries when he spoke there: the corner list and its rooms follow that.
+  const BUSY_KID = 'thread_demo_star_fold14_kid';
+  const fake = state();
+  fake.threads.push({ id: BUSY_KID, title: '示例：忙线的子线', lastActiveAt: now - 20 * MIN, participants: ['opus55'], parentThreadId: FOLD14 });
+  fake.messages.set(FOLD14, Array.from({ length: 30 }, (_, i) => msg(FOLD14, 'opus55', now - 60 * MIN + i * MIN)));
+  const busy = fake.constellation.stars.find((s: any) => s.threadId === FOLD14);
+  busy.ownerLastAt = now - 2 * DAY;
+  const g = await boot(fake);
+  t.after(g.close);
+  const home = await g.home();
+  assert.ok(home.talking.some((s: any) => s.id === FOLD14), `talking: ${home.talking.map((s: any) => s.id).join(', ')}`);
+  await until(async () => (await g.upstream.roomSize(`thread:${BUSY_KID}`)) > 0);
+  const conversation = (await call(g.port, 'GET', `/v1/conversations/${FOLD14}`, { key: g.key })).body.conversation;
+  assert.equal(conversation.lastHumanAt, now - 2 * DAY);
 });
