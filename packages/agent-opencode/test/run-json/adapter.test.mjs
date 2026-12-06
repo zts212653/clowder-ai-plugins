@@ -149,3 +149,126 @@ test('reports an occupied native session from the Host process grant without for
   ]);
   assert.ok(f.started[0].args.includes(nativeId));
 });
+
+const toolFrame = (tool = 'read') => ({
+  type: 'tool_use',
+  sessionID: nativeId,
+  part: { callID: 'fixture-call', tool, state: { input: { file: 'fixture.txt' } } },
+});
+const textFrame = (text) => ({ type: 'text', sessionID: nativeId, part: { text } });
+
+test('read-only authorization selects the restricted agent without auto approval', async (t) => {
+  const f = fixture([textFrame('looked')]);
+  t.after(f.stop);
+  f.context.nativeRuntime.prepare = async (input) => {
+    assert.equal(input.hostSessionId, member.sessionId);
+    return { readOnly: true };
+  };
+  await f.actions.openSession(member, f.context);
+  const events = await Array.fromAsync(f.actions.startTurn(turn, f.context));
+  assert.equal(events.at(-1).outcome, 'completed');
+  assert.deepEqual(f.started[0].args, [
+    'run', '--standalone', '--agent', 'cat-cafe-read-only',
+    '-m', 'qa/fixture', '--format', 'json', '--', '--literal hello',
+  ]);
+});
+
+test('a trailing tool result recovers once in the same native session without tools', async (t) => {
+  const f = fixture([textFrame('prelude'), toolFrame()]);
+  t.after(f.stop);
+  f.context.nativeRuntime.prepare = async () => ({ readOnly: false });
+  const open = f.context.nativeRuntime.openProcess;
+  f.context.nativeRuntime.openProcess = async (input) => {
+    const next = await open(input);
+    return f.started.length === 1 ? next : { ...next, stdout: stream([textFrame('final answer')]) };
+  };
+  await f.actions.openSession(member, f.context);
+  const events = await Array.fromAsync(f.actions.startTurn(turn, f.context));
+  assert.deepEqual(events.map((event) => event.type), ['native_bound', 'output', 'tool_call', 'output', 'done']);
+  assert.equal(events.at(-2).text, 'final answer');
+  assert.equal(events.at(-1).outcome, 'completed');
+  assert.equal(f.started.length, 2);
+  assert.deepEqual(f.started[1].args.slice(0, -1), [
+    'run', '--standalone', '--agent', 'cat-cafe-no-tool-finalizer',
+    '--session', nativeId, '-m', 'qa/fixture', '--format', 'json', '--',
+  ]);
+  assert.match(f.started[1].args.at(-1), /Do not call any tools/);
+});
+
+test('a recovery that attempts a tool or changes native session never publishes its output', async (t) => {
+  for (const unsafe of [
+    toolFrame('bash'),
+    { type: 'step_start', sessionID: 'ses_wrong' },
+  ]) {
+    const f = fixture([toolFrame()]);
+    t.after(f.stop);
+    f.context.nativeRuntime.prepare = async () => ({ readOnly: false });
+    const open = f.context.nativeRuntime.openProcess;
+    f.context.nativeRuntime.openProcess = async (input) => {
+      const next = await open(input);
+      return f.started.length === 1 ? next : { ...next, stdout: stream([textFrame('unverified'), unsafe]) };
+    };
+    await f.actions.openSession(member, f.context);
+    const events = await Array.fromAsync(f.actions.startTurn(turn, f.context));
+    assert.equal(f.started.length, 2);
+    assert.equal(events.filter((event) => event.type === 'tool_call').length, 1);
+    const output = events.filter((event) => event.type === 'output').map(({ text }) => text).join('');
+    assert.doesNotMatch(output, /unverified/);
+    assert.match(output, /did not produce a final/i);
+  }
+});
+
+test('cancelling after the tool frame does not spawn a finalizer', async (t) => {
+  const f = fixture([toolFrame()]);
+  t.after(f.stop);
+  f.context.nativeRuntime.prepare = async () => ({ readOnly: false });
+  await f.actions.openSession(member, f.context);
+  const stream = f.actions.startTurn(turn, f.context);
+  assert.equal((await stream.next()).value.type, 'native_bound');
+  assert.equal((await stream.next()).value.type, 'tool_call');
+  assert.deepEqual(await f.actions.cancel(turn), { ok: true });
+  assert.deepEqual(await Array.fromAsync(stream), [{ type: 'done', outcome: 'cancelled' }]);
+  assert.equal(f.started.length, 1);
+});
+
+test('Run JSON preserves a final answer after repeated tools and binds once', async (t) => {
+  const f = fixture([
+    { type: 'step_start', sessionID: nativeId },
+    textFrame('prelude'),
+    toolFrame(),
+    { type: 'step_finish', sessionID: nativeId, part: { tokens: { input: 2, output: 1 } } },
+    { type: 'step_start', sessionID: nativeId },
+    { ...toolFrame('grep'), part: { ...toolFrame('grep').part, callID: 'grep-next' } },
+    textFrame('actual final answer'),
+    { type: 'step_finish', sessionID: nativeId, part: { tokens: { input: 38, output: 8 } } },
+  ]);
+  t.after(f.stop);
+  f.context.nativeRuntime.prepare = async () => ({ readOnly: false });
+  await f.actions.openSession(member, f.context);
+  const events = await Array.fromAsync(f.actions.startTurn(turn, f.context));
+  assert.deepEqual(events.filter((event) => event.type === 'native_bound').map((event) => event.nativeSessionId), [nativeId]);
+  assert.deepEqual(events.filter((event) => event.type === 'tool_call').map((event) => event.name), ['read', 'grep']);
+  assert.equal(events.at(-2).text, 'actual final answer');
+  assert.equal(events.at(-1).messageUsage.inputTokens, 38);
+  assert.equal(f.started.length, 1);
+});
+
+test('Run JSON recovery replaces an incomplete prelude and handles whitespace honestly', async (t) => {
+  for (const expected of ['  ', 'Line one\n\nLine two']) {
+    const f = fixture([textFrame('prelude'), toolFrame(), textFrame('  ')]);
+    t.after(f.stop);
+    f.context.nativeRuntime.prepare = async () => ({ readOnly: false });
+    const open = f.context.nativeRuntime.openProcess;
+    f.context.nativeRuntime.openProcess = async (input) => {
+      const next = await open(input);
+      return f.started.length === 1 ? next : { ...next, stdout: stream([textFrame(expected)]) };
+    };
+    await f.actions.openSession(member, f.context);
+    const events = await Array.fromAsync(f.actions.startTurn(turn, f.context));
+    const final = events.at(-2);
+    assert.equal(final.textMode, 'replace');
+    if (expected.trim()) assert.equal(final.text, expected);
+    else assert.match(final.text, /did not produce a final answer/);
+    assert.equal(f.started.length, 2);
+  }
+});

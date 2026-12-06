@@ -19,24 +19,21 @@ function terminate(turn) {
   return (turn.termination = turn.process.terminate());
 }
 
-async function* runTurn(session, input, context) {
-  const turn = { invocationId: input.invocationId, controller: new AbortController() };
-  session.turn = turn;
-  const signal = AbortSignal.any([context.signal, turn.controller.signal]);
+const finalizerPrompt =
+  'The previous OpenCode turn stopped after a tool call. Do not call any tools. Use the result already in this session to write the final answer. If the result is insufficient, state the limitation.';
+
+async function* runProcess(session, turn, input, context, signal, { args, finalizer = false }) {
   const expected = session.nativeId;
   let bound;
   let usage;
   let failure;
-  const cancellation = addAbortListener(signal, () => void terminate(turn)?.catch(() => undefined));
+  let trailingTool = false;
+  const buffered = [];
+  turn.process = undefined;
+  turn.exited = false;
+  turn.termination = undefined;
 
   try {
-    const { args } = buildOpenCodeLaunchArguments({
-      prompt: input.prompt,
-      sessionId: expected,
-      model: input.model ?? session.model,
-      transportArgs: ['--standalone'],
-      approvalFlag: '--auto',
-    });
     signal.throwIfAborted();
     const process = await context.nativeRuntime.openProcess({ hostSessionId: input.sessionId, args }, signal);
     turn.process = process;
@@ -61,13 +58,17 @@ async function* runTurn(session, input, context) {
         if (!line.trim()) continue;
         const frame = JSON.parse(line);
         const event = normalizeOpenCodeEvent(frame);
-        if (event.kind === 'error') {
+        if (event.kind === 'error' || (finalizer && event.kind === 'tool')) {
           failure = expected && !bound ? 'resume_unavailable' : 'opencode_native_failed';
           break;
         }
         const observed = frame?.sessionID;
         if (observed !== undefined) {
-          if (typeof observed !== 'string' || !nativeIdPattern.test(observed) || ((bound ?? expected) && (bound ?? expected) !== observed)) {
+          if (
+            typeof observed !== 'string' ||
+            !nativeIdPattern.test(observed) ||
+            ((bound ?? expected) && (bound ?? expected) !== observed)
+          ) {
             failure = expected && !bound ? 'resume_unavailable' : 'opencode_native_failed';
             break;
           }
@@ -78,11 +79,17 @@ async function* runTurn(session, input, context) {
           }
         }
         if (!bound) continue;
-        if (event.kind === 'text') yield { type: 'output', text: event.text };
-        else if (event.kind === 'usage') usage = event.usage;
+        if (event.kind === 'text') {
+          if (event.text.trim()) trailingTool = false;
+          if (finalizer) buffered.push(event.text);
+          else yield { type: 'output', text: event.text };
+        } else if (event.kind === 'usage') usage = event.usage;
         else if (event.kind === 'tool') {
+          trailingTool = true;
           const callId = frame.part?.callID ?? frame.part?.id;
-          if (typeof callId === 'string' && callId) yield { type: 'tool_call', callId, name: event.name, input: event.input };
+          if (typeof callId === 'string' && callId) {
+            yield { type: 'tool_call', callId, name: event.name, input: event.input };
+          }
         }
       }
     } finally {
@@ -92,18 +99,80 @@ async function* runTurn(session, input, context) {
     if (!failure) {
       const result = await exit;
       if (!result) failure = 'opencode_native_exit_unconfirmed';
-      else if (result.code !== 0 || !bound) failure = expected && !bound ? 'resume_unavailable' : 'opencode_native_failed';
+      else if (result.code !== 0 || result.signal !== null || !bound) {
+        failure = expected && !bound ? 'resume_unavailable' : 'opencode_native_failed';
+      }
     }
   } catch (error) {
     const code = error?.code;
-    failure ??= code === 'session_busy' || code === 'resume_unavailable' ? code : 'opencode_native_failed';
+    failure ??= ['session_busy', 'resume_unavailable', 'opencode_native_exit_unconfirmed'].includes(code)
+      ? code
+      : 'opencode_native_failed';
   } finally {
-    cancellation[Symbol.dispose]();
     try {
       await terminate(turn);
     } catch {
       failure = 'opencode_native_exit_unconfirmed';
     }
+  }
+  return { failure, usage, trailingTool, text: buffered.join('') };
+}
+
+async function* runTurn(session, input, context) {
+  const turn = { invocationId: input.invocationId, controller: new AbortController() };
+  session.turn = turn;
+  const signal = AbortSignal.any([context.signal, turn.controller.signal]);
+  const cancellation = addAbortListener(signal, () => void terminate(turn)?.catch(() => undefined));
+  let failure;
+  let usage;
+
+  try {
+    const model = input.model ?? session.model;
+    const native = context.nativeRuntime;
+    const prepared = await native.prepare?.({ hostSessionId: input.sessionId }, signal);
+    const readOnly = prepared?.readOnly === true;
+    const { args } = buildOpenCodeLaunchArguments({
+      prompt: input.prompt,
+      sessionId: session.nativeId,
+      model,
+      transportArgs: ['--standalone'],
+      readOnly,
+      readOnlyAgent: 'cat-cafe-read-only',
+      approvalFlag: readOnly ? undefined : '--auto',
+    });
+    const primary = yield* runProcess(session, turn, input, context, signal, { args });
+    failure = primary.failure;
+    usage = primary.usage;
+    if (!signal.aborted && !failure && primary.trailingTool && session.nativeId) {
+      const final = prepared
+        ? yield* runProcess(session, turn, input, context, signal, {
+            args: buildOpenCodeLaunchArguments({
+              prompt: finalizerPrompt,
+              sessionId: session.nativeId,
+              model,
+              transportArgs: ['--standalone'],
+              readOnly: true,
+              readOnlyAgent: 'cat-cafe-no-tool-finalizer',
+            }).args,
+            finalizer: true,
+          })
+        : undefined;
+      if (final?.failure === 'opencode_native_exit_unconfirmed') failure = final.failure;
+      if (!signal.aborted && !failure) {
+        yield {
+          type: 'output',
+          textMode: 'replace',
+          text:
+            final && !final.failure && final.text.trim()
+              ? final.text
+              : 'OpenCode stopped after a tool call and did not produce a final answer.',
+        };
+      }
+    }
+  } catch {
+    failure = 'opencode_native_failed';
+  } finally {
+    cancellation[Symbol.dispose]();
     session.turn = undefined;
   }
 
