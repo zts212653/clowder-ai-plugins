@@ -2648,7 +2648,7 @@
     },
     {
       "path": "src/CollectiveV1Members.tsx",
-      "sha256": "71bd759039e03bb50e74b27bacaf3d9ac9f9991cdfea99f1e31214c2884653bb"
+      "sha256": "d5d6f6bf53e02e9a8ca2397ce306c050e16b1a831cd7fa4c23f2447f9d2a3f1f"
     },
     {
       "path": "src/CollectiveV1Messages.tsx",
@@ -2664,7 +2664,7 @@
     },
     {
       "path": "src/CollectiveV1Workspace.tsx",
-      "sha256": "d94669fbb5fb424625b975e1600055a455d8effc59872ff1c78ed5cf77d09a58"
+      "sha256": "90d73730f90070a34c32fc485e90b46ef0ee1c2b9f587a4d943dee8828a252b4"
     },
     {
       "path": "src/CollectiveWorkActions.tsx",
