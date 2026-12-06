@@ -85,6 +85,14 @@ export async function dismissStale(upstream: UpstreamClient, ids: readonly strin
   return Array.isArray(dismissed) && dismissed.every((id) => typeof id === 'string') ? dismissed : null;
 }
 
+/**
+ * His correction of the status cat's reading of one @ (`POST /api/home/ask/verdict`); no cat is woken. The host
+ * answers 404 for an id it does not list as an @ (approvals are not judged).
+ */
+export async function correctAsk(upstream: UpstreamClient, id: string, needsOwner: boolean, hubOrigin: string): Promise<void> {
+  await upstream.json('POST', '/api/home/ask/verdict', { id, needsOwner }, { origin: hubOrigin });
+}
+
 /** The host's routing preview for a thread (cat-cafe `POST /api/routing/preview`), the fields the gateway reads. */
 export interface RoutingPreview {
   readonly targetCats: readonly string[];

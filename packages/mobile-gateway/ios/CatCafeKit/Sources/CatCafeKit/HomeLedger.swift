@@ -12,6 +12,8 @@ import Foundation
 ///   items show as the newest home lists them, or not at all.
 /// - Pin actions are kept per conversation in the order asked (the app writes them one at a time);
 ///   each is kept until it fails or is confirmed, and the conversation shows the newest one kept.
+/// - Corrections of an @ (不用我做 / 要我做) are kept per item the same way; the item shows where the
+///   newest one kept puts it.
 public struct HomeLedger: Sendable {
     /// The gateway's newest home as it sent it, with later status events applied.
     public private(set) var server: HomeResponse?
@@ -41,6 +43,12 @@ public struct HomeLedger: Sendable {
         var written: Stamp?
     }
     private var pins: [String: [PinAction]] = [:]
+    private struct VerdictAction: Sendable {
+        let action: Int
+        let needsOwner: Bool
+        var written: Stamp?
+    }
+    private var verdicts: [String: [VerdictAction]] = [:]
     private var lastAction = 0
 
     public init(server: HomeResponse? = nil) {
@@ -63,17 +71,22 @@ public struct HomeLedger: Sendable {
 
     /// What the app shows: the newest home with every unsettled action applied.
     public var shown: HomeResponse? {
-        compose(hiding: onTheirWay.union(putOff.keys), pins: pins.compactMapValues { $0.last?.pinned })
+        compose(hiding: onTheirWay.union(putOff.keys), pins: pins.compactMapValues { $0.last?.pinned },
+                verdicts: verdicts.compactMapValues { $0.last?.needsOwner })
     }
 
     /// What the cache keeps: the newest home with the actions that went through applied, not the
     /// ones still on their way (if the app is closed meanwhile, their result is unknown).
     public var settled: HomeResponse? {
-        compose(hiding: Set(putOff.keys), pins: pins.compactMapValues { $0.last { $0.written != nil }?.pinned })
+        compose(hiding: Set(putOff.keys), pins: pins.compactMapValues { $0.last { $0.written != nil }?.pinned },
+                verdicts: verdicts.compactMapValues { $0.last { $0.written != nil }?.needsOwner })
     }
 
-    private func compose(hiding: Set<String>, pins: [String: Bool]) -> HomeResponse? {
+    private func compose(hiding: Set<String>, pins: [String: Bool], verdicts: [String: Bool]) -> HomeResponse? {
         guard var home = server else { return nil }
+        for (id, needsOwner) in verdicts.sorted(by: { $0.key < $1.key }) {
+            home.applyVerdict(id, needsOwner: needsOwner, nowMs: home.serverTime)
+        }
         home.removeWaiting(hiding)
         for (id, pinned) in pins { home.setHomePinned(pinned, for: id) }
         return home
@@ -87,6 +100,10 @@ public struct HomeLedger: Sendable {
     private mutating func confirm(by home: HomeResponse) {
         putOff = putOff.filter { !shows(home, $0.value) }
         pins = pins.compactMapValues { actions in
+            let kept = actions.filter { action in !(action.written.map { shows(home, $0) } ?? false) }
+            return kept.isEmpty ? nil : kept
+        }
+        verdicts = verdicts.compactMapValues { actions in
             let kept = actions.filter { action in !(action.written.map { shows(home, $0) } ?? false) }
             return kept.isEmpty ? nil : kept
         }
@@ -130,5 +147,27 @@ public struct HomeLedger: Sendable {
     public mutating func pinFailed(_ id: String, action: Int) {
         pins[id]?.removeAll { $0.action == action }
         if pins[id]?.isEmpty == true { pins[id] = nil }
+    }
+
+    // MARK: Corrections of an @
+
+    /// Starts a correction of one waiting, stale or quiet item; its number settles it later.
+    public mutating func beginVerdict(_ id: String, needsOwner: Bool) -> Int {
+        lastAction += 1
+        verdicts[id, default: []].append(VerdictAction(action: lastAction, needsOwner: needsOwner, written: nil))
+        return lastAction
+    }
+
+    /// Went through as the write of `version` in `run`.
+    public mutating func verdictSucceeded(_ id: String, action: Int, run: Int64, version: Int64) {
+        guard let index = verdicts[id]?.firstIndex(where: { $0.action == action }) else { return }
+        verdicts[id]![index].written = Stamp(run: run, version: version)
+        if let server { confirm(by: server) }
+    }
+
+    /// Did not go through: the item shows as the newest home (or a correction still kept) has it.
+    public mutating func verdictFailed(_ id: String, action: Int) {
+        verdicts[id]?.removeAll { $0.action == action }
+        if verdicts[id]?.isEmpty == true { verdicts[id] = nil }
     }
 }

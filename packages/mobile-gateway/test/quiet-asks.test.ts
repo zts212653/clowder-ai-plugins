@@ -1,0 +1,203 @@
+// What an @ asks of the owner (construction plan item 10): the host's status cat writes one line (`ask`) or
+// finds nothing is asked of him (`quiet`, in no other list); he corrects it in one tap (不用我做 / 要我做), and
+// 「忽略」 also clears a quiet one. All data is made up: the repository is public.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { parseHomeData, withVerdict, type HomeData } from '../src/model/home-data.ts';
+import { DeviceRegistry } from '../src/pairing/devices.ts';
+import { hostStar } from './fake-upstream.ts';
+import { call, until } from './https-client.ts';
+import { boot, CHILD, DAY, MIN, now, QUIET, state } from './integration-world.ts';
+
+const AT = 1_795_960_000_000;
+const judged = (needsOwner: boolean, by = 'status-cat') => ({ needsOwner, reason: needsOwner ? '示例：要他选一种做法' : '示例：只是告知做完了', by, at: AT - 1000 });
+const item = (id: string, threadId: string, at: number, extra: Record<string, unknown> = {}) => ({
+  id,
+  kind: 'mention',
+  threadId,
+  messageId: `msg_${id}`,
+  catId: 'opus55',
+  line: `示例：${id} 的第一行`,
+  text: `示例：${id} 的全文`,
+  at,
+  ...extra,
+});
+
+test('ask, judgement and quiet are read at the boundary; an older host has none of them', () => {
+  const data = parseHomeData({
+    v: 1,
+    generatedAt: AT,
+    stars: [],
+    waiting: [
+      item('w_judged', 'thread_demo_a', AT - 5000, { ask: ' 选一种做法 ', judgement: judged(true) }),
+      item('w_unread', 'thread_demo_a', AT - 4000, { ask: null, judgement: null }),
+      item('w_bad_judgement', 'thread_demo_a', AT - 3000, { ask: '', judgement: { needsOwner: 'yes', by: 'status-cat', at: AT } }),
+    ],
+    stale: [],
+    quiet: [
+      item('q_told', 'thread_demo_b', AT - 9000, { ask: null, judgement: judged(false) }),
+      item('q_mine', 'thread_demo_b', AT - 8000, { ask: null, judgement: { ...judged(false, 'owner'), reason: '' } }),
+      item('q_not_quiet', 'thread_demo_b', AT - 7000, { judgement: judged(true) }), // a quiet item must ask nothing
+      item('q_unjudged', 'thread_demo_b', AT - 6000),
+    ],
+  })!;
+  const [judgedItem, unread, bad] = data.waiting;
+  assert.equal(judgedItem!.ask, '选一种做法');
+  assert.deepEqual(judgedItem!.judgement, judged(true));
+  assert.ok(!('ask' in unread!) && !('judgement' in unread!));
+  assert.ok(!('ask' in bad!) && !('judgement' in bad!));
+  assert.deepEqual(data.quiet.map((w) => [w.id, w.judgement?.by, w.judgement?.reason]), [
+    ['q_told', 'status-cat', '示例：只是告知做完了'],
+    ['q_mine', 'owner', ''],
+  ]);
+  assert.deepEqual(parseHomeData({ v: 1, generatedAt: AT, stars: [], waiting: [] })!.quiet, []);
+});
+
+function sample(): HomeData {
+  return parseHomeData({
+    v: 1,
+    generatedAt: AT,
+    stars: [
+      hostStar('thread_demo_a', 1, {
+        waiting: { count: 1, oldestAt: AT - 5000 },
+        why: [{ kind: 'waiting' }],
+        kids: [{ threadId: 'thread_demo_b', title: '示例：子线', lastActiveAt: AT, running: false, waiting: false }],
+      }),
+      hostStar('thread_demo_b', 2, {}),
+    ],
+    waiting: [item('w_a', 'thread_demo_a', AT - 5000, { ask: '选一种做法', judgement: judged(true) })],
+    stale: [item('s_a', 'thread_demo_a', AT - 9 * DAY, { judgement: judged(true), staleSince: AT - 2 * DAY })],
+    quiet: [
+      item('q_old', 'thread_demo_b', AT - 8 * DAY, { judgement: judged(false) }),
+      item('q_new', 'thread_demo_b', AT - 2000, { judgement: judged(false) }),
+    ],
+  })!;
+}
+
+test('not needed: a waiting @ moves to quiet in time order, his judgement keeps the reason, the star goes dark', () => {
+  const data = withVerdict(sample(), 'w_a', false, AT);
+  assert.deepEqual(data.waiting, []);
+  assert.deepEqual(data.quiet.map((w) => w.id), ['q_old', 'w_a', 'q_new']);
+  const moved = data.quiet.find((w) => w.id === 'w_a')!;
+  assert.ok(!('ask' in moved), 'his correction keeps the ask only where both say he is needed');
+  assert.deepEqual(moved.judgement, { needsOwner: false, reason: '示例：要他选一种做法', by: 'owner', at: AT });
+  const star = data.stars[0]!;
+  assert.deepEqual([star.waiting, star.why], [null, []]);
+  // A stale one too, and it loses its staleSince.
+  const fromStale = withVerdict(sample(), 's_a', false, AT).quiet.find((w) => w.id === 's_a')!;
+  assert.ok(!('staleSince' in fromStale));
+});
+
+test('needed: a quiet @ moves to waiting and lights its star and moon, or to stale once it waited seven days', () => {
+  const data = withVerdict(sample(), 'q_new', true, AT);
+  assert.deepEqual(data.quiet.map((w) => w.id), ['q_old']);
+  assert.deepEqual(data.waiting.map((w) => [w.id, w.judgement?.needsOwner, w.judgement?.by]), [
+    ['w_a', true, 'status-cat'],
+    ['q_new', true, 'owner'],
+  ]);
+  const [a, b] = data.stars;
+  assert.equal(a!.kids[0]!.waiting, true, 'its moon on the parent lights');
+  assert.deepEqual([b!.waiting, b!.why], [{ count: 1, oldestAt: AT - 2000 }, [{ kind: 'waiting' }]]);
+  const old = withVerdict(sample(), 'q_old', true, AT);
+  assert.deepEqual(old.stale.map((w) => [w.id, w.staleSince]), [
+    ['s_a', AT - 2 * DAY],
+    ['q_old', AT - DAY],
+  ]);
+  const same = sample();
+  assert.equal(withVerdict(same, 'nowhere', true, AT), same, 'an id in none of the lists changes nothing');
+});
+
+async function paired() {
+  const world = state();
+  const home = world.constellation as any;
+  home.waiting[0] = { ...home.waiting[0], ask: '回一句好或不好', judgement: { needsOwner: true, reason: '示例：要他选', by: 'status-cat', at: now - MIN } };
+  home.quiet = [
+    { id: 'quiet_demo_done', kind: 'mention', threadId: QUIET, messageId: 'msg_demo_done', catId: 'opus55', line: '示例：做完了，无需操作', text: '示例：做完了，无需操作。', at: now - 3 * DAY, ask: null, judgement: { needsOwner: false, reason: '示例：只是告知', by: 'status-cat', at: now - DAY } },
+  ];
+  const g = await boot(world);
+  const { code } = await new DeviceRegistry(g.storage).createPairCode();
+  const pair = await call(g.port, 'POST', '/v1/pair', { body: { code, deviceName: '示例 iPhone', platform: 'ios' } });
+  assert.equal(pair.status, 200);
+  const key = pair.body.deviceKey as string;
+  return {
+    ...g,
+    key,
+    home: async () => (await call(g.port, 'GET', '/v1/home', { key })).body,
+    verdict: (body: unknown) => call(g.port, 'POST', '/v1/ask/verdict', { key, body }),
+    dismiss: (body: unknown) => call(g.port, 'POST', '/v1/stale/dismiss', { key, body }),
+  };
+}
+
+test('home carries the ask, the judgement and the quiet @s; his correction moves one at once and the host keeps it', async (t) => {
+  const g = await paired();
+  t.after(g.close);
+  await until(async () => (await g.home()).quiet?.length === 1);
+  const home = await g.home();
+  const child = home.waiting.find((w: any) => w.id === 'wait_demo_child');
+  assert.equal(child.ask, '回一句好或不好');
+  assert.deepEqual(child.judgement, { needsOwner: true, reason: '示例：要他选', by: 'status-cat', at: now - MIN });
+  const approval = home.waiting.find((w: any) => w.id === 'wait_demo_learn');
+  assert.ok(!('ask' in approval) && !('judgement' in approval), 'approvals are not judged');
+  assert.deepEqual(home.quiet.map((w: any) => [w.id, w.conversationName, w.cat?.id, w.judgement.reason]), [['quiet_demo_done', '没人说话的线', 'opus55', '示例：只是告知']]);
+
+  // 不用我做: the host gets it with the session guard; the answer orders after every home built before it.
+  const res = await g.verdict({ id: 'wait_demo_child', needsOwner: false });
+  assert.equal(res.status, 200);
+  assert.deepEqual(Object.keys(res.body).sort(), ['id', 'needsOwner', 'run', 'version']);
+  assert.ok(res.body.run === home.run && res.body.version > home.version);
+  const sent = g.upstream.verdicts.at(-1);
+  assert.deepEqual(sent.body, { id: 'wait_demo_child', needsOwner: false });
+  assert.ok(sent.csrf && sent.origin, 'session CSRF and the local Origin');
+  const after = await g.home();
+  assert.ok(after.version > res.body.version);
+  assert.ok(!after.waiting.some((w: any) => w.id === 'wait_demo_child'));
+  const quiet = after.quiet.find((w: any) => w.id === 'wait_demo_child');
+  assert.deepEqual([quiet.judgement.by, quiet.judgement.needsOwner, 'ask' in quiet], ['owner', false, false]);
+  assert.equal(after.talking.find((s: any) => s.id === CHILD)?.needsYou ?? 0, 0);
+
+  // 要我做 on the quiet one he had: back in waiting; the host's next read agrees.
+  assert.equal((await g.verdict({ id: 'quiet_demo_done', needsOwner: true })).status, 200);
+  const back = await g.home();
+  assert.deepEqual(back.quiet.map((w: any) => w.id), ['wait_demo_child']);
+  assert.ok(back.waiting.some((w: any) => w.id === 'quiet_demo_done' && w.judgement.by === 'owner'));
+  await new Promise((r) => setTimeout(r, 1500)); // past the gateway's home read after a write
+  const read = await g.home();
+  assert.deepEqual(read.quiet.map((w: any) => w.id), ['wait_demo_child']);
+  assert.ok(read.waiting.some((w: any) => w.id === 'quiet_demo_done'));
+});
+
+test('his correction: an approval or an id the host does not list is 404, bad bodies 400, a host error 502; nothing moves', async (t) => {
+  const g = await paired();
+  t.after(g.close);
+  await until(async () => (await g.home()).quiet?.length === 1);
+  for (const id of ['wait_demo_learn', 'wait_demo_nowhere']) {
+    const res = await g.verdict({ id, needsOwner: false });
+    assert.deepEqual([res.status, res.body.code], [404, 'ask_not_listed'], id);
+  }
+  const forwarded = g.upstream.verdicts.length;
+  for (const body of [{}, { id: 'wait_demo_child' }, { id: 'wait_demo_child', needsOwner: 'no' }, { id: '', needsOwner: false }, { id: 'x'.repeat(601), needsOwner: false }, { id: 7, needsOwner: true }]) {
+    const res = await g.verdict(body);
+    assert.deepEqual([res.status, res.body.code], [400, 'bad_request'], JSON.stringify(body).slice(0, 60));
+  }
+  assert.equal(g.upstream.verdicts.length, forwarded);
+  g.upstream.state.verdictStatus = 503;
+  assert.deepEqual([(await g.verdict({ id: 'wait_demo_child', needsOwner: false })).status], [502]);
+  delete g.upstream.state.verdictStatus;
+  const home = await g.home();
+  assert.ok(home.waiting.some((w: any) => w.id === 'wait_demo_child'));
+  assert.deepEqual(home.quiet.map((w: any) => w.id), ['quiet_demo_done']);
+  const anonymous = await call(g.port, 'POST', '/v1/ask/verdict', { body: { id: 'wait_demo_child', needsOwner: false } });
+  assert.equal(anonymous.status, 401);
+});
+
+test('忽略 also clears a quiet @: it leaves home at once and stays gone', async (t) => {
+  const g = await paired();
+  t.after(g.close);
+  await until(async () => (await g.home()).quiet?.length === 1);
+  const res = await g.dismiss({ ids: ['quiet_demo_done'] });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.dismissed, ['quiet_demo_done']);
+  assert.deepEqual((await g.home()).quiet, []);
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.deepEqual((await g.home()).quiet, []);
+});

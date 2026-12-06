@@ -64,6 +64,8 @@ final class AppModel {
     @ObservationIgnored private var ledger = HomeLedger()
     /// The pin write in progress per conversation; the next one waits for it.
     @ObservationIgnored private var pinWrites: [String: Task<Bool, Never>] = [:]
+    /// Corrections of an @ on their way, per item: one write at a time, in the order asked.
+    @ObservationIgnored private var verdictWrites: [String: Task<Bool, Never>] = [:]
 
     init() {
         if let saved = pairingStore.load() {
@@ -234,6 +236,51 @@ final class AppModel {
         saveSettled()
         stores[id]?.conversation?.homePinned = pinned
         toast = pinned ? String(localized: "已固定到首页") : String(localized: "已取消固定")
+        return true
+    }
+
+    /// 不用我做 / 要我做: his correction of the status cat's reading of one @. The item moves at once (to
+    /// 「猫说不用你做的」 or back to waiting) and moves back if the gateway refuses; the next home is the
+    /// truth. One write at a time per item, in the order asked. Returns whether it went through.
+    @discardableResult
+    func correct(_ item: WaitingItem, needsOwner: Bool) async -> Bool {
+        guard client != nil, item.correctable else { return false }
+        let id = item.id
+        let action = ledger.beginVerdict(id, needsOwner: needsOwner)
+        show(animated: true)
+        let previous = verdictWrites[id]
+        let write = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            return await self?.writeVerdict(id, needsOwner: needsOwner, action: action) ?? false
+        }
+        verdictWrites[id] = write
+        let done = await write.value
+        if verdictWrites[id] == write { verdictWrites[id] = nil }
+        return done
+    }
+
+    private func writeVerdict(_ id: String, needsOwner: Bool, action: Int) async -> Bool {
+        guard let client else { return false }
+        let answer: VerdictResponse
+        do {
+            answer = try await client.correctAsk(id, needsOwner: needsOwner)
+        } catch {
+            handle(error)
+            ledger.verdictFailed(id, action: action)
+            show(animated: true)
+            saveSettled()
+            toast = String(localized: "暂时没能改，请稍后再试：") + Self.describe(error)
+            return false
+        }
+        ledger.verdictSucceeded(id, action: action, run: answer.run, version: answer.version)
+        show()
+        saveSettled()
+        if !needsOwner {
+            toast = String(localized: "已移到「猫说不用你做的」")
+        } else {
+            // Back where its age puts it: a week on, the week-old list.
+            toast = home?.stale.contains { $0.id == id } == true ? String(localized: "已移回「放了一周以上」") : String(localized: "已移回在等你")
+        }
         return true
     }
 

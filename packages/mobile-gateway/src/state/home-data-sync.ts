@@ -1,5 +1,5 @@
 import { DAY_MS, HOME_DATA_DEBOUNCE_MS, OWNER_TIMES_LIMIT } from '../constants.js';
-import { withoutStale, withoutWaiting, type HomeData } from '../model/home-data.js';
+import { withoutQuiet, withoutStale, withoutWaiting, withVerdict, type HomeData } from '../model/home-data.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
 import { ACTIVITY_WINDOW_DAYS } from '../model/quiet-view.js';
 import { readConstellation, readOwnerTimes } from '../upstream/reads.js';
@@ -135,10 +135,16 @@ export class HomeDataSync {
     this.#edited((data) => withoutWaiting(data, new Set(ids)));
   }
 
-  /** 「忽略」 went through on the host: the same, for stale and waiting items alike. */
+  /** 「忽略」 went through on the host: the same, for waiting, stale and quiet items alike. */
   dismissed(ids: readonly string[]): void {
     const gone = new Set(ids);
-    this.#edited((data) => withoutStale(withoutWaiting(data, gone), gone));
+    this.#edited((data) => withoutQuiet(withoutStale(withoutWaiting(data, gone), gone), gone));
+  }
+
+  /** His correction of one @ went through on the host: it moves in the copy at once (`withVerdict`). */
+  corrected(id: string, needsOwner: boolean): void {
+    const now = (this.#o.now ?? Date.now)();
+    this.#edited((data) => withVerdict(data, id, needsOwner, now));
   }
 
   #edited(edit: (data: HomeData) => HomeData): void {

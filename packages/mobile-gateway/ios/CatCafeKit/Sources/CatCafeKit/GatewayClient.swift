@@ -159,6 +159,15 @@ public final class GatewayClient: @unchecked Sendable {
         return try decode(DismissResponse.self, data)
     }
 
+    /// His correction of the status cat's reading of one @: 不用我做 (`needsOwner: false`) or 要我做 (`true`).
+    /// The host keeps it and wakes no cat; a `home` event follows with the item moved.
+    @discardableResult
+    public func correctAsk(_ id: String, needsOwner: Bool) async throws -> VerdictResponse {
+        let body = try encoder.encode(VerdictRequest(id: id, needsOwner: needsOwner))
+        let (data, _) = try await perform("POST", path: ["v1", "ask", "verdict"], body: body)
+        return try decode(VerdictResponse.self, data)
+    }
+
     /// Pins a conversation to home (`onHome: true`, the 「首页」 label) or unpins it. A `home` event follows.
     @discardableResult
     public func setHome(_ conversationId: String, onHome: Bool) async throws -> SetHomeResponse {

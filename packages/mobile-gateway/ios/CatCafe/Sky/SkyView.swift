@@ -206,7 +206,7 @@ struct SkyView: View {
                         HStack(spacing: 7) {
                             if let cat = item.cat { AvatarView(cat: cat, size: 20, ring: false) }
                             Text(item.cat?.name ?? String(localized: "猫")).font(.system(size: 13, weight: .medium)).foregroundStyle(ink).lineLimit(1).fixedSize()
-                            Text(MarkdownBlock.plainLine(item.line)).font(.system(size: 13)).foregroundStyle(soft).lineLimit(1)
+                            Text(MarkdownBlock.plainLine(item.summary)).font(.system(size: 13)).foregroundStyle(soft).lineLimit(1)
                             Spacer(minLength: 4)
                             Text(TimeText.ago(item.at, nowMs: app.nowMs)).font(.system(size: 12)).foregroundStyle(soft).lineLimit(1).fixedSize()
                         }

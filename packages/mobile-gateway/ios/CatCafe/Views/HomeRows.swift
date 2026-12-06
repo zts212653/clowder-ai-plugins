@@ -71,9 +71,10 @@ struct StarRow: View {
     }
 }
 
-/// The one merged card above the list: how many cats are waiting, the first line of each item
-/// (three until expanded), "全部先不看" and "还有 N 件"; at the bottom, when some were left a week
-/// or more, one row 「N 件放了一周以上 ›」 that opens their list. Only that row when nothing else waits.
+/// The one merged card above the list: how many cats are waiting, what each asks of him (else its
+/// first line; three until expanded), "全部先不看" and "还有 N 件"; at the bottom, when some were left a
+/// week or more, one row 「N 件放了一周以上 ›」 that opens their list, and when some ask nothing of him,
+/// one row 「猫说不用你做的 · N ›」 that opens theirs. Only those rows when nothing else waits.
 struct WaitingCard: View {
     let items: [WaitingItem]
     let cats: Int
@@ -84,6 +85,9 @@ struct WaitingCard: View {
     var onPick: (WaitingItem) -> Void
     var onSnoozeAll: () -> Void
     var onOpenStale: () -> Void = {}
+    /// How many @s ask nothing of him.
+    var quiet = 0
+    var onOpenQuiet: () -> Void = {}
 
     private static let folded = 3
 
@@ -92,19 +96,13 @@ struct WaitingCard: View {
             if !items.isEmpty { waiting }
             if stale > 0 {
                 if !items.isEmpty { Rectangle().fill(Palette.hairline).frame(height: 1).padding(.top, 8) }
-                Button(action: onOpenStale) {
-                    HStack(spacing: 6) {
-                        Text("\(stale) 件放了一周以上")
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
-                    }
-                    .font(.system(size: 13))
-                    .foregroundStyle(Palette.muted)
-                    .padding(.top, items.isEmpty ? 0 : 8)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("staleRow")
+                footRow(Text("\(stale) 件放了一周以上"), first: items.isEmpty, action: onOpenStale)
+                    .accessibilityIdentifier("staleRow")
+            }
+            if quiet > 0 {
+                if !items.isEmpty || stale > 0 { Rectangle().fill(Palette.hairline).frame(height: 1).padding(.top, 8) }
+                footRow(Text("猫说不用你做的 · \(quiet)"), first: items.isEmpty && stale == 0, action: onOpenQuiet)
+                    .accessibilityIdentifier("quietRow")
             }
         }
         .padding(.horizontal, 12)
@@ -146,12 +144,28 @@ struct WaitingCard: View {
 
     private var shown: [WaitingItem] { expanded ? items : Array(items.prefix(Self.folded)) }
 
+    /// A row at the card's foot that opens a list.
+    private func footRow(_ label: Text, first: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                label
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+            }
+            .font(.system(size: 13))
+            .foregroundStyle(Palette.muted)
+            .padding(.top, first ? 0 : 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     private func row(_ item: WaitingItem) -> some View {
         HStack(spacing: 7) {
             if let cat = item.cat { AvatarView(cat: cat, size: 18, ring: false) }
             (item.cat.map { Text($0.name) } ?? Text("猫")).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.ink).lineLimit(1)
                 .fixedSize()
-            Text(MarkdownBlock.plainLine(item.line)).font(.system(size: 13)).foregroundStyle(Palette.muted).lineLimit(1)
+            Text(MarkdownBlock.plainLine(item.summary)).font(.system(size: 13)).foregroundStyle(Palette.muted).lineLimit(1)
             Spacer(minLength: 4)
             Text(TimeText.ago(item.at, nowMs: nowMs)).font(.system(size: 12)).foregroundStyle(Palette.faint).lineLimit(1).fixedSize()
         }

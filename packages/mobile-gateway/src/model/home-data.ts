@@ -3,20 +3,26 @@
  * phone (protocol v1, "What the app shows"):
  *
  *   GET /api/home/constellation?limit=24
- *   200 { v: 1, generatedAt, stars: HomeStar[], waiting: HomeWaitingItem[], stale: HomeStaleItem[], allCount }
+ *   200 { v: 1, generatedAt, stars: HomeStar[], waiting: HomeWaitingItem[], stale: HomeStaleItem[], quiet?: HomeWaitingItem[], allCount }
  *   POST /api/home/waiting/snooze { ids } → 200 { snoozedUntil }
  *   POST /api/home/stale/dismiss { ids, reason? } → 200 { dismissed }
+ *   POST /api/home/ask/verdict { id, needsOwner } → 200 { id, needsOwner }
  *
  * `stale` (the host's next home change; an older host leaves it out, read as none): items left waiting for
  * seven days, moved out of `waiting` (no item is in both), oldest first, each a waiting item plus
  * `staleSince`.
+ *
+ * `ask`, `judgement` and `quiet` (construction plan item 10; an older host leaves them out, read as not judged
+ * and none): the host's status cat reads each @ to the owner once, writes what he is asked to do (`ask`, one
+ * line), or finds that nothing is asked of him; those are `quiet`, in no other list, oldest first. The owner's
+ * own correction (`judgement.by: 'owner'`) stands over the status cat's.
  *
  * The response is checked here, at the boundary: an entry that does not have the contract's shape is
  * left out, and a body that is not v1 is not used at all. The gateway keeps only the fields it shows;
  * the host's `score`, `nameSource`, `pinned` and `runningCount` are known better live (labels, runs).
  */
 
-import { HOME_ROWS } from '../constants.js';
+import { DAY_MS, HOME_ROWS } from '../constants.js';
 import type { StarWhy } from './protocol.js';
 
 export interface StarWaiting {
@@ -76,6 +82,19 @@ export interface HomeWaitingItem {
   readonly at: number;
   /** How many messages the conversation had after this @, and when the last came (null: none). Optional. */
   readonly after?: WaitingAfter;
+  /** What he is asked to do, one line (at most 30 characters); null until judged and on approvals. Optional. */
+  readonly ask?: string | null;
+  /** The reading of this @; null until judged and on approvals. Optional. */
+  readonly judgement?: AskJudgement | null;
+}
+
+/** Whether an @ asks something of the owner: the status cat's reading, or his own correction of it. */
+export interface AskJudgement {
+  readonly needsOwner: boolean;
+  /** The status cat's reason (kept on his correction too); may be empty. */
+  readonly reason: string;
+  readonly by: 'status-cat' | 'owner';
+  readonly at: number;
 }
 
 export interface WaitingAfter {
@@ -94,6 +113,8 @@ export interface HomeData {
   readonly stars: readonly HomeStar[];
   readonly waiting: readonly HomeWaitingItem[];
   readonly stale: readonly HomeStaleItem[];
+  /** The @s that ask nothing of him (`judgement.needsOwner` false), oldest first; in no other list. */
+  readonly quiet: readonly HomeWaitingItem[];
   readonly allCount: number;
 }
 
@@ -163,10 +184,18 @@ function afterOf(v: unknown): WaitingAfter | null {
   return { messages: v.messages, lastAt: v.lastAt };
 }
 
+function judgementOf(v: unknown): AskJudgement | null {
+  if (!isObject(v) || typeof v.needsOwner !== 'boolean' || !isNumber(v.at)) return null;
+  if (v.by !== 'status-cat' && v.by !== 'owner') return null;
+  return { needsOwner: v.needsOwner, reason: typeof v.reason === 'string' ? v.reason : '', by: v.by, at: v.at };
+}
+
 function waitingOf(v: unknown): HomeWaitingItem | null {
   if (!isObject(v) || !isText(v.id) || !isText(v.threadId) || !isText(v.messageId) || !isNumber(v.at)) return null;
   if (v.kind !== 'mention' && v.kind !== 'approval') return null;
   const after = afterOf(v.after);
+  const ask = textOrNull(v.ask)?.trim() ?? null;
+  const judgement = judgementOf(v.judgement);
   return {
     id: v.id,
     kind: v.kind,
@@ -177,7 +206,15 @@ function waitingOf(v: unknown): HomeWaitingItem | null {
     text: typeof v.text === 'string' ? v.text : '',
     at: v.at,
     ...(after ? { after } : {}),
+    ...(ask ? { ask } : {}),
+    ...(judgement ? { judgement } : {}),
   };
+}
+
+/** A quiet item: a waiting item read as asking nothing of him; one read otherwise is left out. */
+function quietOf(v: unknown): HomeWaitingItem | null {
+  const item = waitingOf(v);
+  return item?.judgement?.needsOwner === false ? item : null;
 }
 
 function staleOf(v: unknown): HomeStaleItem | null {
@@ -194,6 +231,7 @@ export function parseHomeData(body: unknown): HomeData | null {
     stars: body.stars.map(starOf).filter(present),
     waiting: body.waiting.map(waitingOf).filter(present),
     stale: Array.isArray(body.stale) ? body.stale.map(staleOf).filter(present) : [],
+    quiet: Array.isArray(body.quiet) ? body.quiet.map(quietOf).filter(present) : [],
     allCount: isNumber(body.allCount) ? body.allCount : 0,
   };
 }
@@ -247,4 +285,61 @@ export function withoutWaiting(data: HomeData, ids: ReadonlySet<string>): HomeDa
 /** The copy without the given stale items (「忽略」 just went through on the host). */
 export function withoutStale(data: HomeData, ids: ReadonlySet<string>): HomeData {
   return data.stale.some((w) => ids.has(w.id)) ? { ...data, stale: data.stale.filter((w) => !ids.has(w.id)) } : data;
+}
+
+/** The copy without the given quiet items (「忽略」 or his correction just went through on the host). */
+export function withoutQuiet(data: HomeData, ids: ReadonlySet<string>): HomeData {
+  return data.quiet.some((w) => ids.has(w.id)) ? { ...data, quiet: data.quiet.filter((w) => !ids.has(w.id)) } : data;
+}
+
+/** An item that has waited this long is stale, as the host lists it. */
+const STALE_AFTER_MS = 7 * DAY_MS;
+
+/** The list with the item before the first one that came after it; the host's order of the rest stays. */
+function inTimeOrder<T extends HomeWaitingItem>(list: readonly T[], item: T): T[] {
+  const at = list.findIndex((w) => w.at > item.at);
+  return at < 0 ? [...list, item] : [...list.slice(0, at), item, ...list.slice(at)];
+}
+
+/**
+ * The copy with his correction of one @ (it just went through on the host), so the next `home` event already
+ * shows it where the host will: not needed moves it from waiting or stale into quiet; needed moves it from
+ * quiet into waiting, or into stale once it has waited seven days. The judgement becomes his and keeps the
+ * status cat's reason. As on the host, his correction keeps the status cat's `ask` only where both say he
+ * is needed (here: the item had one and he says needed). An id in none of the lists changes nothing.
+ */
+export function withVerdict(data: HomeData, id: string, needsOwner: boolean, now: number): HomeData {
+  const from = [...data.waiting, ...data.stale, ...data.quiet].find((w) => w.id === id);
+  if (!from) return data;
+  const { staleSince: _staleSince, ask, ...rest } = from as HomeStaleItem;
+  const item: HomeWaitingItem = {
+    ...rest,
+    ...(needsOwner && ask ? { ask } : {}),
+    judgement: { needsOwner, reason: from.judgement?.reason ?? '', by: 'owner', at: now },
+  };
+  const gone = new Set([id]);
+  const left = withoutQuiet(withoutStale(withoutWaiting(data, gone), gone), gone);
+  if (!needsOwner) return { ...left, quiet: inTimeOrder(left.quiet, item) };
+  if (now - item.at >= STALE_AFTER_MS) return { ...left, stale: inTimeOrder(left.stale, { ...item, staleSince: item.at + STALE_AFTER_MS }) };
+  return withWaitingAdded(left, item);
+}
+
+/**
+ * The copy with one more waiting item, at the end (the host orders on its next read): its conversation's star
+ * is counted from the items listed, as the app does, gets its waiting reason, and a moon for it lights.
+ */
+function withWaitingAdded(data: HomeData, item: HomeWaitingItem): HomeData {
+  const waiting = [...data.waiting, item];
+  const own = waiting.filter((w) => w.threadId === item.threadId);
+  const stars = data.stars.map((star) => {
+    const kids = star.kids.map((k) => (k.threadId === item.threadId ? { ...k, waiting: true } : k));
+    if (star.threadId !== item.threadId) return { ...star, kids };
+    return {
+      ...star,
+      kids,
+      waiting: { count: own.length, oldestAt: Math.min(...own.map((w) => w.at)) },
+      why: star.why.some((w) => w.kind === 'waiting') ? star.why : [...star.why, { kind: 'waiting' as const }],
+    };
+  });
+  return { ...data, stars, waiting };
 }

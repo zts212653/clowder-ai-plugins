@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DeviceRecord } from '../pairing/devices.js';
-import { dismissStale, snoozeWaiting } from '../upstream/reads.js';
+import { UpstreamError } from '../upstream/http.js';
+import { correctAsk, dismissStale, snoozeWaiting } from '../upstream/reads.js';
 import { HttpError, readJson, sendJson, str, upstreamFailure } from './io.js';
 import type { RouteServices } from './routes.js';
 
@@ -27,8 +28,8 @@ export interface HomeRouteGuards {
 }
 
 /**
- * The routes that change what home shows: pinning a conversation, Not now for waiting items, and 「忽略」
- * for stale ones. Each write answers with the gateway's run and the next version of that run, taken once
+ * The routes that change what home shows: pinning a conversation, Not now for waiting items, 「忽略」
+ * for stale and quiet ones, and his correction of whether an @ asks anything of him. Each write answers with the gateway's run and the next version of that run, taken once
  * the store reflects the write: every home of the run built before it has a lower version and every one
  * built after it a higher one, so the app knows which homes already show its write.
  */
@@ -72,7 +73,7 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
   }
 
   /**
-   * `POST /v1/stale/dismiss` `{"ids", "reason"?}`: 「忽略」 for items left waiting a week. The host closes
+   * `POST /v1/stale/dismiss` `{"ids", "reason"?}`: 「忽略」 for items left waiting a week, and for quiet ones. The host closes
    * them like the inbox's ignore and wakes no cat; one host call, ids as for Not now, the reason trimmed
    * (at most 500 characters) and left out when empty. The answer's `dismissed` is what left the list, as
    * the host gave it (the sent ids when it gave none); those and the sent ids leave the copy at once.
@@ -94,5 +95,26 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
     sendJson(res, 200, { dismissed, run: s.store.run, version: s.store.nextHomeVersion() }); // all of them are out of the copy
   }
 
-  return { setHome, snooze, dismiss };
+  /**
+   * `POST /v1/ask/verdict` `{"id", "needsOwner"}`: his one-tap correction of the status cat's reading of an @
+   * (不用我做 / 要我做). The host keeps it over any later reading and wakes no cat. Once it took it, the item
+   * moves in the copy at once; an id the host does not list as an @ is 404.
+   */
+  async function verdict(device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req);
+    const id = str(body.id, WAITING_ID_MAX_CHARS);
+    if (!id) throw new HttpError(400, 'bad_request', `id must be a waiting id of at most ${WAITING_ID_MAX_CHARS} characters`);
+    if (typeof body.needsOwner !== 'boolean') throw new HttpError(400, 'bad_request', 'needsOwner must be true or false');
+    guards.requireNotRevoked(device);
+    try {
+      await correctAsk(s.upstream, id, body.needsOwner, new URL(s.webBase).origin);
+    } catch (error) {
+      if (error instanceof UpstreamError && error.status === 404) throw new HttpError(404, 'ask_not_listed', 'That @ is not listed on home');
+      throw upstreamFailure(error, false);
+    }
+    s.sync.homeData.corrected(id, body.needsOwner);
+    sendJson(res, 200, { id, needsOwner: body.needsOwner, run: s.store.run, version: s.store.nextHomeVersion() }); // it moved in the copy
+  }
+
+  return { setHome, snooze, dismiss, verdict };
 }

@@ -217,6 +217,16 @@
         }
       }
     },
+    "不用我做": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not for me"
+          }
+        }
+      }
+    },
     "两个月里来过 %lld 天": {
       "localizations": {
         "en": {
@@ -295,6 +305,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "whom you @-ed last"
+          }
+        }
+      }
+    },
+    "你已改为不用你做": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You marked this as not needed"
           }
         }
       }
@@ -435,6 +455,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Just replied"
+          }
+        }
+      }
+    },
+    "判断理由 · ": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Why · "
           }
         }
       }
@@ -699,6 +729,36 @@
         }
       }
     },
+    "小猫判错了：这件移到「猫说不用你做的」": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The cat got it wrong: move this to Nothing needed from you"
+          }
+        }
+      }
+    },
+    "小猫读过，这些没有要你做的事。判错了点「要我做」。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A cat read these and found nothing for you to do. If it got one wrong, tap Needs me."
+          }
+        }
+      }
+    },
+    "展开原话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More"
+          }
+        }
+      }
+    },
     "已取消固定": {
       "localizations": {
         "en": {
@@ -735,6 +795,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ignored"
+          }
+        }
+      }
+    },
+    "已移到「猫说不用你做的」": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moved to Nothing needed from you"
+          }
+        }
+      }
+    },
+    "已移回「放了一周以上」": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moved back to Left for over a week"
+          }
+        }
+      }
+    },
+    "已移回在等你": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moved back to waiting"
           }
         }
       }
@@ -867,6 +957,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Yesterday"
+          }
+        }
+      }
+    },
+    "暂时没能改，请稍后再试：": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not update right now. Please try again: "
           }
         }
       }
@@ -1083,6 +1183,38 @@
         }
       }
     },
+    "猫说不用你做的": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing needed from you"
+          }
+        }
+      }
+    },
+    "猫说不用你做的 · %lld": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing needed from you · %lld"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing needed from you · %lld"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "现在叫不到%@：问问会发给这条线平常回话的猫": {
       "localizations": {
         "en": {
@@ -1151,6 +1283,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Keep pulling for the cat sky"
+          }
+        }
+      }
+    },
+    "要我做": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs me"
           }
         }
       }

@@ -556,7 +556,7 @@ test('the host\'s own contract sample comes through whole, in the protocol shape
   const header = (await call(g.port, 'GET', `/v1/conversations/${spoke}`, { key: g.key })).body.conversation.status;
   assert.equal(header.key, 'replied');
   const expected = fixture('home.json');
-  const optional = new Set(['executionId', 'invocationId', 'key', 'model', 'after']);
+  const optional = new Set(['executionId', 'invocationId', 'key', 'model', 'after', 'ask', 'judgement']);
   for (const star of home.stars) assertSameShape({ ...star, why: [] }, { ...expected.stars[0], why: [] }, '$.stars', optional);
   for (const w of home.waiting) assertSameShape(w, expected.waiting[0], '$.waiting', optional);
 });
