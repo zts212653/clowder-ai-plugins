@@ -2,7 +2,7 @@ import {memoryStorage, serviceHostConfig, ownerAction, ownerCaller} from '../../
 import { expect, test } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { parse } from 'yaml';
-import { type PluginTaskReadItem, type ModulePluginHostShape } from '@clowder-ai/plugin-sdk';
+import { type PluginTaskReadItem, type ModulePluginHostShape, type PluginModuleActivationShape } from '@clowder-ai/plugin-sdk';
 import entrypoint from '../../../plugin-entrypoint.js';
 import { fixture } from './communication-work-custody.fixture.js';
 import { ownerRequestExecution } from '../../../collective-owner-request-progress.js';
@@ -11,8 +11,9 @@ import { readCollectiveOwnerThreadCandidates } from '../../../owner-participatio
 const manifest = parse(await readFile(new URL('../../../../plugin.yaml', import.meta.url), 'utf8'));
 
 test('original owner page shows ordinary Work in its private thread and accepted closure', async () => {
-  const f = await setup();
+  const f = await setup(undefined, true);
   try {
+    // Seed the durable fixture with one Connector writer before starting the reader module.
     await f.connector.adoptWorkPolicy(f.connection.connectionId, 'local-owner', f.policy.revision);
     const work = await f.connector.acceptWork(f.source, f.agent, f.input);
     await f.connector.sync(f.connection.connectionId);
@@ -25,9 +26,7 @@ test('original owner page shows ordinary Work in its private thread and accepted
       subjectKey: `collective-work:${f.connection.connectionId}:${work.workId}`, threadId: 'private-work',
       ownerCatId: 'codex-sol', userId: null, createdBy: 'system', status: 'doing', createdAt: 1, updatedAt: 7};
     f.tasks.push(task, {...task, id: 'wrong-cat', ownerCatId: 'other-cat'});
-    // A second Connector instance seeded the event; reopen the module to load
-    // its persisted inbox, just as the existing restart fixtures do.
-    await f.restart();
+    await f.start();
     expect(f.subscriptions.has('private-work')).toBe(true);
     const result = await f.invoke() as {status: number; body: {tasks: unknown[]}};
     expect(result.status).toBe(200);
@@ -74,7 +73,7 @@ test('owner thread candidates are read completely across the Host single-request
   expect(rows.at(-1)?.id).toBe(ids.at(-1));
 });
 
-async function setup(taskHost?: ModulePluginHostShape['tasks']) {
+async function setup(taskHost?: ModulePluginHostShape['tasks'], deferActivation = false) {
   const f = await fixture(); let stale = false, reads = 0, bodyReads = 0;
   let threadListReads = 0, threadGetReads = 0, threadCatReads = 0;
   let deliveryStatus: 'queued'|'delivered'|'canceled'|undefined;
@@ -112,16 +111,21 @@ async function setup(taskHost?: ModulePluginHostShape['tasks']) {
           (r.lastActiveAt === options.before.lastActiveAt && r.id > options.before.id)).slice(0, options.limit ?? 50);
     } },
      };
-  let active = await entrypoint.create(manifest).start(host);
+  let active: PluginModuleActivationShape | undefined;
   // Work activation restores subscriptions with a permitted metadata read.
   // The counters below measure only the subsequent owner HTTP request.
-  reads = 0; threadListReads = 0; threadGetReads = 0; threadCatReads = 0;
-  const resetReads = () => { reads = 0; threadListReads = 0; threadGetReads = 0; threadCatReads = 0; };
-  return { ...f, get active() {return active;}, tasks, rows, subscriptions, async restart() {await active.stop({reason:'test'});active = await entrypoint.create(manifest).start(host);resetReads();}, get reads() { return reads; }, get bodyReads() { return bodyReads; },
+  const start = async () => {
+    active = await entrypoint.create(manifest).start(host);
+    reads = 0; threadListReads = 0; threadGetReads = 0; threadCatReads = 0;
+  };
+  if (!deferActivation) await start();
+  return { ...f, tasks, rows, subscriptions, start, get reads() { return reads; }, get bodyReads() { return bodyReads; },
     get threadReads() { return { list: threadListReads, get: threadGetReads, getCats: threadCatReads }; }, setDeliveryStatus(status: typeof deliveryStatus) { deliveryStatus = status; }, expire() { stale = true; },
-    invoke(owner = 'local-owner', native?: unknown) { return active.actions['collective.control.http']!({ request: { method: 'GET',
+    invoke(owner = 'local-owner', native?: unknown) {
+      if (!active) throw new Error('Start the fixture module before invoking its owner view');
+      return active.actions['collective.control.http']!({ request: { method: 'GET',
       path: `connections/${f.connection.connectionId}/participation`, headers: { origin: 'http://localhost:5172' },
-      principal: { kind: 'owner', id: owner } } }, native as never, ownerCaller(owner,'GET',current)); }, async close() { await active.stop({reason:'test'}); await f.close(); } };
+      principal: { kind: 'owner', id: owner } } }, native as never, ownerCaller(owner,'GET',current)); }, async close() { await active?.stop({reason:'test'}); await f.close(); } };
 }
 test('retained GET participation is declared by its owning feature', () => {
   const c = manifest.contributions.find((c: { path?: string }) => c.path === 'connections/:connectionId/participation');
