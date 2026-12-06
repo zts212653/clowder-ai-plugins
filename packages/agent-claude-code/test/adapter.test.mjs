@@ -36,6 +36,22 @@ test('Claude Code requires a scoped identity file, native binding and successful
   );
 });
 
+test('Claude CLI only classifies a differing saved identity as stale', async () => {
+  const { actions } = plugin.create().start();
+  const input = { sessionId: 'resume', instructions: 'fixture role', resume: { nativeSessionId: nativeId } };
+  const context = { signal: new AbortController().signal, nativeRuntime: { prepare: async () => ({}) } };
+  const stale = 'f'.repeat(64);
+  assert.equal((await actions.openSession(input, context)).identityStatus, undefined);
+  context.nativeRuntime.prepare = async () => ({ sessionFingerprint: stale });
+  assert.deepEqual(await actions.openSession(input, context), {
+    ok: false, code: 'resume_unavailable', reason: 'Claude Code identity changed', identityStatus: 'stale',
+  });
+  context.nativeRuntime.prepare = async () => ({ nativeSessionId: nativeId, agentFile: 'private-file' });
+  assert.deepEqual(await actions.openSession(input, context), {
+    ok: true, binding: { state: 'bound', nativeSessionId: nativeId },
+  });
+});
+
 test('Claude CLI only publishes explicitly tagged assistant narration', async () => {
   const { actions } = plugin.create().start();
   const session = { sessionId: 'narration', instructions: 'fixture role' };

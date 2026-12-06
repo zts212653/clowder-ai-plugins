@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { assistantTextEvent } from './assistant-text-event.mjs';
 
 import { parseClaudeQuotaSample } from './quota.mjs';
@@ -53,6 +55,10 @@ function create() {
               },
               context.signal,
             );
+            if (nativeSessionId && prepared.sessionFingerprint !== undefined &&
+                prepared.sessionFingerprint !== createHash('sha256').update(input.instructions).digest('hex')) {
+              return { ok: false, code: 'resume_unavailable', reason: 'Claude Code identity changed', identityStatus: 'stale' };
+            }
             if (nativeSessionId && prepared.nativeSessionId !== nativeSessionId) {
               return { ok: false, code: 'resume_unavailable', reason: 'Claude Code session identity unavailable' };
             }
