@@ -74,7 +74,8 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
   /**
    * `POST /v1/stale/dismiss` `{"ids", "reason"?}`: 「不处理」 for items left waiting a week. The host closes
    * them like the inbox's ignore and wakes no cat; one host call, ids as for Not now, the reason trimmed
-   * (at most 500 characters) and left out when empty. Once the host took them they leave the copy at once.
+   * (at most 500 characters) and left out when empty. The answer's `dismissed` is what left the list, as
+   * the host gave it (the sent ids when it gave none); those and the sent ids leave the copy at once.
    */
   async function dismiss(device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = await readJson(req);
@@ -83,13 +84,14 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
     const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
     if (reason.length > DISMISS_REASON_MAX_CHARS) throw new HttpError(400, 'bad_request', `reason must be at most ${DISMISS_REASON_MAX_CHARS} characters`);
     guards.requireNotRevoked(device);
+    let dismissed: string[];
     try {
-      await dismissStale(s.upstream, ids, reason || null, new URL(s.webBase).origin);
+      dismissed = (await dismissStale(s.upstream, ids, reason || null, new URL(s.webBase).origin)) ?? ids;
     } catch (error) {
       throw upstreamFailure(error, false);
     }
-    s.sync.homeData.dismissed(ids);
-    sendJson(res, 200, { run: s.store.run, version: s.store.nextHomeVersion() }); // the ids are out of the copy
+    s.sync.homeData.dismissed([...new Set([...ids, ...dismissed])]);
+    sendJson(res, 200, { dismissed, run: s.store.run, version: s.store.nextHomeVersion() }); // all of them are out of the copy
   }
 
   return { setHome, snooze, dismiss };

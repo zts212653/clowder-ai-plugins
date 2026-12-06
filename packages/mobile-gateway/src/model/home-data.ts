@@ -5,10 +5,11 @@
  *   GET /api/home/constellation?limit=24
  *   200 { v: 1, generatedAt, stars: HomeStar[], waiting: HomeWaitingItem[], stale: HomeStaleItem[], allCount }
  *   POST /api/home/waiting/snooze { ids } → 200 { snoozedUntil }
- *   POST /api/home/stale/dismiss { ids, reason? } → 200
+ *   POST /api/home/stale/dismiss { ids, reason? } → 200 { dismissed }
  *
  * `stale` (the host's next home change; an older host leaves it out, read as none): items left waiting for
- * seven days, moved out of `waiting`, each a waiting item plus `staleSince`.
+ * seven days, moved out of `waiting` (no item is in both), oldest first, each a waiting item plus
+ * `staleSince`.
  *
  * The response is checked here, at the boundary: an entry that does not have the contract's shape is
  * left out, and a body that is not v1 is not used at all. The gateway keeps only the fields it shows;

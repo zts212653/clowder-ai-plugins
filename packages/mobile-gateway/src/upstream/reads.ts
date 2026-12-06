@@ -62,10 +62,14 @@ export async function readConstellation(upstream: UpstreamClient): Promise<HomeD
  */
 /**
  * 「不处理」 for these stale items: the host closes them like the inbox's ignore and wakes no cat. The same
- * local-write guard as Not now (owner session, CSRF, a loopback `Origin`).
+ * local-write guard as Not now (owner session, CSRF, a loopback `Origin`). Returns the ids that left the
+ * list (`{dismissed}`): it can hold more than were sent (older @s in the same conversation are closed with
+ * them), and ids not on the list are ignored. Null when the host answered without a list of ids.
  */
-export async function dismissStale(upstream: UpstreamClient, ids: readonly string[], reason: string | null, hubOrigin: string): Promise<void> {
-  await upstream.json<unknown>('POST', '/api/home/stale/dismiss', { ids, ...(reason ? { reason } : {}) }, { origin: hubOrigin });
+export async function dismissStale(upstream: UpstreamClient, ids: readonly string[], reason: string | null, hubOrigin: string): Promise<string[] | null> {
+  const res = await upstream.json<{ dismissed?: unknown } | null>('POST', '/api/home/stale/dismiss', { ids, ...(reason ? { reason } : {}) }, { origin: hubOrigin });
+  const dismissed = res?.dismissed;
+  return Array.isArray(dismissed) && dismissed.every((id) => typeof id === 'string') ? dismissed : null;
 }
 
 export async function snoozeWaiting(upstream: UpstreamClient, ids: readonly string[], hubOrigin: string): Promise<number> {

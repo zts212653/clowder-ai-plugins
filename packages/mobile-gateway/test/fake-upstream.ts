@@ -42,6 +42,10 @@ export interface FakeState {
   avatars?: Map<string, Buffer>;
   /** Answer `POST /api/home/stale/dismiss` with this status instead of 200. */
   dismissStatus?: number;
+  /** Ids the host closes along with the ones sent (older @s in the same conversation). */
+  dismissAlso?: (ids: string[]) => string[];
+  /** Answer a successful dismiss with this body instead of `{dismissed}`. */
+  dismissAnswer?: unknown;
   /** Answer `POST /api/home/waiting/snooze` with this status instead of 200 (a function decides per call). */
   snoozeStatus?: number | ((ids: string[]) => number);
   /** The owner's thread labels `{id, name, color, sortOrder, createdBy, createdAt}`; threads carry `labels: string[]`. */
@@ -354,8 +358,12 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const status = !loopbackOrigin(origin) ? 403 : (state.dismissStatus ?? 200);
       dismissals.push({ body, csrf: req.headers['x-csrf-token'], origin, status });
       if (status !== 200) return json(res, status, { error: 'unavailable' });
-      for (const id of body.ids ?? []) dismissed.add(id);
-      return json(res, 200, { dismissed: (body.ids ?? []).length });
+      // As the host: what actually left the list, which can be more than was sent; ids not on it are ignored.
+      const listed = new Set<string>((state.constellation?.stale ?? []).filter((w: any) => !dismissed.has(w?.id)).map((w: any) => w.id));
+      const sent: string[] = body.ids ?? [];
+      const closed = [...new Set([...sent, ...(state.dismissAlso?.(sent) ?? [])])].filter((id) => listed.has(id));
+      for (const id of closed) dismissed.add(id);
+      return json(res, 200, state.dismissAnswer !== undefined ? state.dismissAnswer : { dismissed: closed });
     }
     if (req.method === 'GET' && path === '/api/messages') {
       const threadId = url.searchParams.get('threadId') ?? 'default';

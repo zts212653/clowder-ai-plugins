@@ -362,7 +362,8 @@ test('home passes the host stars and waiting items through, with what the gatewa
     const forwarded = g.upstream.dismissals.length;
     const res = await g.dismiss({ ids: ['stale_demo_main', 'stale_demo_main', 'x'.repeat(600)], reason: '  示例：这件已经在别处办了  ' });
     assert.equal(res.status, 200);
-    assert.deepEqual(Object.keys(res.body).sort(), ['run', 'version']);
+    assert.deepEqual(Object.keys(res.body).sort(), ['dismissed', 'run', 'version']);
+    assert.deepEqual(res.body.dismissed, ['stale_demo_main']); // what left the list; the long id was not on it
     assert.ok(res.body.run === builtBefore.run && res.body.version > builtBefore.version);
     const sent = g.upstream.dismissals.slice(forwarded);
     assert.equal(sent.length, 1);
@@ -377,6 +378,34 @@ test('home passes the host stars and waiting items through, with what the gatewa
     assert.deepEqual(g.upstream.dismissals.at(-1).body, { ids: ['stale_demo_other'] });
     await until(async () => (await g.home()).stale.length === 0);
     sse.close();
+  });
+
+  await t.test('不处理: what the host closed along with it leaves home at once too; ids it did not know are ignored', async () => {
+    const stale = g.upstream.state.constellation.stale;
+    stale.push(
+      { ...waitingItem('stale_demo_older', 'mention', OTHER, 'opus55', now - 12 * DAY), staleSince: now - 5 * DAY },
+      { ...waitingItem('stale_demo_newer', 'mention', OTHER, 'opus55', now - 9 * DAY), staleSince: now - 2 * DAY },
+      { ...waitingItem('stale_demo_kept', 'approval', ROW12, null, now - 8 * DAY), staleSince: now - DAY },
+    );
+    g.mention(ROW12);
+    await until(async () => (await g.home()).stale.length === 3);
+    // The host closes the conversation's open @ and the older @s in it together.
+    g.upstream.state.dismissAlso = (ids) => (ids.includes('stale_demo_newer') ? ['stale_demo_older'] : []);
+    g.upstream.state.constellationStatus = 500; // no re-read can help: only the gateway's own drop hides them
+    const res = await g.dismiss({ ids: ['stale_demo_newer', 'stale_demo_unknown'] });
+    assert.deepEqual([res.status, [...res.body.dismissed].sort()], [200, ['stale_demo_newer', 'stale_demo_older']]);
+    const next = await g.home(); // the very next home
+    assert.deepEqual([next.stale.map((w: any) => w.id), next.version > res.body.version], [['stale_demo_kept'], true]);
+    delete g.upstream.state.constellationStatus;
+    delete g.upstream.state.dismissAlso;
+  });
+
+  await t.test('不处理: a host answering 200 without a list of ids: the sent ids are what left', async () => {
+    g.upstream.state.dismissAnswer = { ok: true };
+    const res = await g.dismiss({ ids: ['stale_demo_kept', 'stale_demo_kept'] });
+    assert.deepEqual([res.status, res.body.dismissed], [200, ['stale_demo_kept']]);
+    assert.deepEqual((await g.home()).stale, []);
+    delete g.upstream.state.dismissAnswer;
   });
 });
 
