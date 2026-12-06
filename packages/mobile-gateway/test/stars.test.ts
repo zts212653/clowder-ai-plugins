@@ -600,6 +600,53 @@ test('a host with owner times: every thread he spoke in comes from it, not ranke
   assert.ok(!g.upstream.constellationReads.includes('?limit=200'));
 });
 
+test('a talking conversation\'s children: only the ones alive are watched; an old one that runs again joins at the next executions read', async (t) => {
+  // A lead conversation keeps every child it ever opened; the ones finished long ago take a room each for nothing.
+  const BUSY = 'thread_demo_busy';
+  const NEW_KID = 'thread_demo_busy_kid_new';
+  const OLD_KID = 'thread_demo_busy_kid_old';
+  const OLD_GRANDKID = 'thread_demo_busy_grandkid_old';
+  const fake = state();
+  fake.threads.push(
+    { id: BUSY, title: '示例：指挥线', lastActiveAt: now - 45_000, participants: ['opus55'] },
+    { id: NEW_KID, title: '示例：新开的子线', lastActiveAt: now - 20 * MIN, participants: ['opus55'], parentThreadId: BUSY },
+    { id: OLD_KID, title: '示例：两个月前的子线', lastActiveAt: now - 60 * DAY, participants: ['opus55'], parentThreadId: BUSY },
+    { id: OLD_GRANDKID, title: '示例：两个月前的孙线', lastActiveAt: now - 61 * DAY, participants: ['opus55'], parentThreadId: OLD_KID },
+  );
+  fake.ownerTimes = [{ threadId: BUSY, lastOwnerAt: now - 5 * MIN }];
+  const g = await boot(fake);
+  t.after(g.close);
+  assert.ok((await g.home()).talking.some((s: any) => s.id === BUSY));
+  await until(async () => (await g.upstream.roomSize(`thread:${NEW_KID}`)) > 0);
+  assert.equal(await g.upstream.roomSize(`thread:${OLD_KID}`), 0, 'finished two months ago: not watched');
+  assert.equal(await g.upstream.roomSize(`thread:${OLD_GRANDKID}`), 0);
+  // A cat starts on the old child; the thread list still says two months. The next executions read (every 30 s,
+  // here one a spawn heard in the busy conversation asks for) brings it in.
+  fake.executions.push({ executionId: 'exec_demo_old_kid', turnInvocationId: 'inv_demo_old_kid', threadId: OLD_KID, catId: 'opus55', startedAt: Date.now(), cancelability: { state: 'cancelable' } });
+  g.upstream.io.to(`thread:${BUSY}`).emit('spawn_started', { threadId: BUSY, invocationId: 'inv_demo_busy', targetCats: ['opus55'] });
+  await until(async () => (await g.upstream.roomSize(`thread:${OLD_KID}`)) > 0, 3000);
+  assert.equal(await g.upstream.roomSize(`thread:${OLD_GRANDKID}`), 0, 'its old child stays out');
+});
+
+test('past the most rooms: the children running now and then the most recently active are kept, not the first found', async (t) => {
+  const BUSY = 'thread_demo_busy';
+  const KIDS = Array.from({ length: 310 }, (_, i) => `thread_demo_busy_kid_${String(i).padStart(3, '0')}`); // kid_000 most recent
+  const RUNNING = KIDS.at(-1)!; // the oldest by activity, but a cat runs there now
+  const fake = state();
+  fake.threads.push(
+    { id: BUSY, title: '示例：运维指挥线', lastActiveAt: now - 45_000, participants: ['opus55'] },
+    ...KIDS.map((id, i) => ({ id, title: `示例：子线 ${i}`, lastActiveAt: now - (i + 1) * MIN, participants: ['opus55'], parentThreadId: BUSY })),
+  );
+  fake.ownerTimes = [{ threadId: BUSY, lastOwnerAt: now - 5 * MIN }];
+  fake.executions.push({ executionId: 'exec_demo_running_kid', turnInvocationId: 'inv_demo_running_kid', threadId: RUNNING, catId: 'opus55', startedAt: now - MIN, cancelability: { state: 'cancelable' } });
+  const g = await boot(fake);
+  t.after(g.close);
+  assert.ok((await g.home()).talking.some((s: any) => s.id === BUSY));
+  await until(async () => (await g.upstream.roomSize(`thread:${RUNNING}`)) > 0);
+  assert.ok((await g.upstream.roomSize(`thread:${KIDS[0]}`)) > 0, 'the most recently active child is watched');
+  assert.equal(await g.upstream.roomSize(`thread:${KIDS.at(-2)!}`), 0, 'the least recently active one is left out');
+});
+
 test('a host that scores more threads than the most stars it gives: said once in the log', async (t) => {
   const fake = state();
   fake.constellation = { ...constellation(), stars: Array.from({ length: 200 }, (_, i) => hostStar(`thread_demo_scored_${i}`, i + 1, { ownerLastAt: now - DAY })) };

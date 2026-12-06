@@ -303,8 +303,12 @@ export class Sync {
 
   /**
    * Rooms: the home rows (stars not folded: their final messages are pushed), open conversations,
-   * talking conversations, members of talking groups, and everything opened from the slots (their
-   * running state feeds `working`).
+   * talking conversations, members of talking groups, and what was opened from the slots that is alive
+   * (their running state feeds `working`): a descendant active within ACTIVITY_WINDOW_DAYS or with a run
+   * now. A lead conversation can have hundreds of children finished long ago; they are not watched. One
+   * that starts running again joins at the next executions read (every EXECUTIONS_POLL_MS, sooner on a
+   * spawn or commit heard), before the thread list says it is active. Past MAX_ROOMS the descendants
+   * running now and then the most recently active are kept.
    */
   #updateRooms(presenter = this.presenter()): void {
     const view = presenter.view;
@@ -315,11 +319,17 @@ export class Sync {
       else for (const id of slot.memberIds) slots.add(id);
     }
     const watched = new Set<string>([...this.#o.store.homeRows(), ...this.#o.focused(), ...slots]);
+    const running = new Set([...this.#o.store.executions.values()].map((e) => e.threadId));
+    const since = this.#now() - ACTIVITY_WINDOW_DAYS * DAY_MS;
+    const activeAt = (id: string) => index.byId.get(id)?.lastActiveAt ?? 0;
+    const alive = new Set<string>();
     for (const id of slots) {
-      for (const d of descendantsOf(index, id)) {
-        if (watched.size >= MAX_ROOMS) break;
-        watched.add(d);
-      }
+      for (const d of descendantsOf(index, id)) if (!watched.has(d) && (running.has(d) || activeAt(d) >= since)) alive.add(d);
+    }
+    const newestFirst = [...alive].sort((a, b) => Number(running.has(b)) - Number(running.has(a)) || activeAt(b) - activeAt(a));
+    for (const d of newestFirst) {
+      if (watched.size >= MAX_ROOMS) break;
+      watched.add(d);
     }
     this.#slotThreads = slots;
     this.#watched = watched;
