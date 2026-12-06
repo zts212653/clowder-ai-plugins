@@ -220,6 +220,49 @@ test('two devices correct the same @ and the first answer comes back last: the c
   }
 });
 
+test('two devices correct the same @ and the one sent first is written last: the copy keeps the host\'s last word', async (t) => {
+  // Review r2 (P1): when a request was sent says nothing of when the host wrote it. A's 要我做 is delayed on its
+  // way in; B's 不用我做 is written and answered, and the gateway reads quiet; then A reaches the host, is written
+  // last and answered while the host cannot be read. The host's last word is A's: waiting.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const world = state();
+  world.holdVerdictWrite = (body) => (body.needsOwner ? held : undefined);
+  const g = await paired(world);
+  t.after(g.close);
+  const other = await g.pairOne('示例 iPad');
+  await until(async () => (await g.home()).quiet?.length === 1);
+  const first = g.verdict({ id: 'quiet_demo_done', needsOwner: true });
+  await new Promise((r) => setTimeout(r, 200)); // A is on its way, not yet written
+  assert.equal((await g.verdict({ id: 'quiet_demo_done', needsOwner: false }, other)).status, 200);
+  await until(async () => (await g.home(other)).quiet.some((w: any) => w.id === 'quiet_demo_done' && w.judgement.by === 'owner'));
+  await new Promise((r) => setTimeout(r, 1500)); // the gateway's read after B's write has landed
+  g.upstream.state.constellationStatus = 503;
+  release();
+  assert.equal((await first).status, 200, 'the host took A last: it answers 200');
+  for (const as of [g.key, other]) {
+    const home = await g.home(as);
+    assert.ok(home.waiting.some((w: any) => w.id === 'quiet_demo_done' && w.judgement.needsOwner === true), 'in waiting, as the host has it');
+    assert.ok(!home.quiet.some((w: any) => w.id === 'quiet_demo_done'));
+  }
+});
+
+test('his correction on a host that does not say when it wrote it moves nothing in the copy; the next read does', async (t) => {
+  const world = state();
+  world.verdictAnswer = (body) => ({ id: body.id, needsOwner: body.needsOwner }); // an older host: no `at`
+  const g = await paired(world);
+  t.after(g.close);
+  await until(async () => (await g.home()).quiet?.length === 1);
+  let release!: () => void;
+  g.upstream.state.holdConstellation = () => new Promise<void>((resolve) => (release = resolve)); // the next read waits
+  assert.equal((await g.verdict({ id: 'quiet_demo_done', needsOwner: true })).status, 200);
+  await new Promise((r) => setTimeout(r, 700)); // past the debounce: the read is on its way, held
+  assert.ok((await g.home()).quiet.some((w: any) => w.id === 'quiet_demo_done'), 'not moved on a guess');
+  g.upstream.state.holdConstellation = undefined;
+  release();
+  await until(async () => (await g.home()).waiting.some((w: any) => w.id === 'quiet_demo_done' && w.judgement.by === 'owner'));
+});
+
 test('忽略 also clears a quiet @: it leaves home at once and stays gone', async (t) => {
   const g = await paired();
   t.after(g.close);

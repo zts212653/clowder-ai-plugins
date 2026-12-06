@@ -301,10 +301,10 @@ function inTimeOrder<T extends HomeWaitingItem>(list: readonly T[], item: T): T[
   return at < 0 ? [...list, item] : [...list.slice(0, at), item, ...list.slice(at)];
 }
 
-/** Whether the copy shows a correction of his to this @ made after `since` (the host's clock). */
+/** Whether the copy shows a correction of his to this @ the host wrote at or after `since` (the host's clock): this one, or a later one. */
 export function correctedSince(data: HomeData, id: string, since: number): boolean {
   const item = [...data.waiting, ...data.stale, ...data.quiet].find((w) => w.id === id);
-  return item?.judgement?.by === 'owner' && item.judgement.at > since;
+  return item?.judgement?.by === 'owner' && item.judgement.at >= since;
 }
 
 /**
@@ -312,21 +312,22 @@ export function correctedSince(data: HomeData, id: string, since: number): boole
  * shows it where the host will: not needed moves it from waiting or stale into quiet; needed moves it from
  * quiet into waiting, or into stale once it has waited seven days. The judgement becomes his and keeps the
  * status cat's reason. As on the host, his correction keeps the status cat's `ask` only where both say he
- * is needed (here: the item had one and he says needed). An id in none of the lists changes nothing.
+ * is needed (here: the item had one and he says needed). `at` is when the host wrote it: the judgement's time,
+ * and the time its age is counted to. An id in none of the lists changes nothing.
  */
-export function withVerdict(data: HomeData, id: string, needsOwner: boolean, now: number): HomeData {
+export function withVerdict(data: HomeData, id: string, needsOwner: boolean, at: number): HomeData {
   const from = [...data.waiting, ...data.stale, ...data.quiet].find((w) => w.id === id);
   if (!from) return data;
   const { staleSince: _staleSince, ask, ...rest } = from as HomeStaleItem;
   const item: HomeWaitingItem = {
     ...rest,
     ...(needsOwner && ask ? { ask } : {}),
-    judgement: { needsOwner, reason: from.judgement?.reason ?? '', by: 'owner', at: now },
+    judgement: { needsOwner, reason: from.judgement?.reason ?? '', by: 'owner', at },
   };
   const gone = new Set([id]);
   const left = withoutQuiet(withoutStale(withoutWaiting(data, gone), gone), gone);
   if (!needsOwner) return { ...left, quiet: inTimeOrder(left.quiet, item) };
-  if (now - item.at >= STALE_AFTER_MS) return { ...left, stale: inTimeOrder(left.stale, { ...item, staleSince: item.at + STALE_AFTER_MS }) };
+  if (at - item.at >= STALE_AFTER_MS) return { ...left, stale: inTimeOrder(left.stale, { ...item, staleSince: item.at + STALE_AFTER_MS }) };
   return withWaitingAdded(left, item);
 }
 

@@ -75,6 +75,12 @@ export interface FakeState {
   verdictStatus?: number;
   /** Runs after a correction is written, before it is answered: a promise holds the answer back. */
   holdVerdictAnswer?: (body: any) => Promise<void> | undefined;
+  /** Hold a verdict before the host writes it (a request delayed on its way in); undefined writes at once. */
+  holdVerdictWrite?: (body: any) => Promise<void> | undefined;
+  /** Runs before home (`GET /api/home/constellation`) is answered: a promise holds the read. */
+  holdConstellation?: () => Promise<void> | undefined;
+  /** Answer a verdict with this body instead of `{id, needsOwner, at}` (an older host says no `at`). */
+  verdictAnswer?: (body: any) => unknown;
   /** The owner's thread labels `{id, name, color, sortOrder, createdBy, createdAt}`; threads carry `labels: string[]`. */
   labels?: any[];
   /** Owner composer drafts by thread: `{revision, text, contentBlocks?, replyTo?, updatedAt}` (a cleared one keeps its revision). */
@@ -404,6 +410,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       return json(res, 200, { v: 1, generatedAt: Date.now(), threads: state.ownerTimes.filter((t) => t.lastOwnerAt >= since) });
     }
     if (req.method === 'GET' && path === '/api/home/constellation') {
+      await state.holdConstellation?.();
       constellationReads.push(url.search);
       const status = state.constellationStatus;
       if (status) return json(res, status, { error: status === 503 ? 'HOME_CONSTELLATION_NOT_READY' : 'unavailable' });
@@ -473,9 +480,12 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       verdicts.push({ body, csrf: req.headers['x-csrf-token'], origin, status });
       if (status === 404) return json(res, 404, { error: 'That ask is not listed' });
       if (status !== 200) return json(res, status, { error: 'unavailable' });
-      corrected.set(body.id, { needsOwner: body.needsOwner, at: Date.now() });
+      await state.holdVerdictWrite?.(body);
+      // As the host: the answer says when it wrote the correction, the item's `judgement.at` from then on.
+      const at = Date.now();
+      corrected.set(body.id, { needsOwner: body.needsOwner, at });
       await state.holdVerdictAnswer?.(body);
-      return json(res, 200, { id: body.id, needsOwner: body.needsOwner });
+      return json(res, 200, state.verdictAnswer ? state.verdictAnswer(body) : { id: body.id, needsOwner: body.needsOwner, at });
     }
     if (req.method === 'GET' && path === '/api/messages') {
       const threadId = url.searchParams.get('threadId') ?? 'default';

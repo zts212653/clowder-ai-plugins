@@ -142,13 +142,15 @@ export class HomeDataSync {
   }
 
   /**
-   * His correction of one @ went through on the host: it moves in the copy at once (`withVerdict`), unless the
-   * copy already shows a correction of his made after `askedAt` (another device's or the desktop's, written
-   * later and seen first): an older answer that comes back last does not undo it. The host is read again.
+   * His correction of one @ went through on the host, written at `at` (the host's clock): it moves in the copy at
+   * once (`withVerdict`), unless the copy already shows a correction of his written at or after `at` (another
+   * device's or the desktop's, written later and seen first). So an answer that comes back after a later write
+   * does not undo it, however the requests were sent. A host that does not say when it wrote it (`at` null)
+   * moves nothing here: the read that follows shows where it went. The host is read again either way.
    */
-  corrected(id: string, needsOwner: boolean, askedAt: number): void {
-    const now = (this.#o.now ?? Date.now)();
-    this.#edited((data) => (correctedSince(data, id, askedAt) ? data : withVerdict(data, id, needsOwner, now)));
+  corrected(id: string, needsOwner: boolean, at: number | null): void {
+    if (at === null) return this.soon();
+    this.#edited((data) => (correctedSince(data, id, at) ? data : withVerdict(data, id, needsOwner, at)));
   }
 
   #edited(edit: (data: HomeData) => HomeData): void {

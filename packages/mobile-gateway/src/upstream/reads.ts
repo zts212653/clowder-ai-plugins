@@ -89,8 +89,13 @@ export async function dismissStale(upstream: UpstreamClient, ids: readonly strin
  * His correction of the status cat's reading of one @ (`POST /api/home/ask/verdict`); no cat is woken. The host
  * answers 404 for an id it does not list as an @ (approvals are not judged).
  */
-export async function correctAsk(upstream: UpstreamClient, id: string, needsOwner: boolean, hubOrigin: string): Promise<void> {
-  await upstream.json('POST', '/api/home/ask/verdict', { id, needsOwner }, { origin: hubOrigin });
+/**
+ * His correction of one @ (cat-cafe `POST /api/home/ask/verdict`). `at` is when the host wrote it, on its own clock
+ * (the item's `judgement.at` from then on); null from a host that does not say.
+ */
+export async function correctAsk(upstream: UpstreamClient, id: string, needsOwner: boolean, hubOrigin: string): Promise<{ at: number | null }> {
+  const res = await upstream.json<Record<string, unknown> | null>('POST', '/api/home/ask/verdict', { id, needsOwner }, { origin: hubOrigin });
+  return { at: typeof res?.at === 'number' && Number.isFinite(res.at) ? res.at : null };
 }
 
 /** The host's routing preview for a thread (cat-cafe `POST /api/routing/preview`), the fields the gateway reads. */
