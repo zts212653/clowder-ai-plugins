@@ -38,6 +38,22 @@ jobs:
       - run: pnpm --filter @clowder-ai/plugin-contract build
       - run: pnpm --filter @clowder-ai/plugin-sdk build
       - run: pnpm --filter @clowder-ai/collective-connector build
+      - name: Pack the Collective acceptance archive
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/collective-v1"
+          mkdir -p "$output"
+          node scripts/pack-publish-artifact.mjs packages/collective-connector "$output" > "$output/pack.json"
+      - name: Upload the Collective acceptance archive
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: collective-v1-package-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/collective-v1/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
       - run: pnpm --filter @clowder-ai/collective-connector typecheck
       - run: pnpm --filter @clowder-ai/collective-connector test
         if: runner.os != 'Windows'
