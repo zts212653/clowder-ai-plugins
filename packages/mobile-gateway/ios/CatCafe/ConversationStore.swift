@@ -97,6 +97,14 @@ final class ConversationStore {
     private(set) var routing: RoutingLine?
     /// The text `routing` was answered for (`ready` / `unknown`).
     @ObservationIgnored private var routedText: String?
+    /// Words a send gave back (a 409) with the clientId they went out with: sending exactly these words again
+    /// reuses it, so the host's idempotency holds even if that attempt reached it after all.
+    @ObservationIgnored private var returned: ReturnedWords?
+
+    struct ReturnedWords: Codable, Equatable {
+        var text: String
+        var clientId: String
+    }
     @ObservationIgnored private var routingTask: Task<Void, Never>?
 
     enum RoutingLine: Equatable {
@@ -160,6 +168,13 @@ final class ConversationStore {
             draftSync.restore(buffer)
             writtenPendingDraft = buffer
         }
+        returned = app.disk.read(ReturnedWords.self, key: "returned-\(id)")
+    }
+
+    private func setReturned(_ words: ReturnedWords?) {
+        returned = words
+        guard let disk = app?.disk else { return }
+        if let words { disk.write(words, key: "returned-\(id)") } else { disk.remove(key: "returned-\(id)") }
     }
 
     /// Asks the host whom the composer's text would go to, `after` a pause (typing), replacing any ask
@@ -312,16 +327,20 @@ final class ConversationStore {
         }
         draftSaveTask?.cancel()
         replacedDraft = nil
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reuse = returned?.text == trimmed ? returned?.clientId : nil
+        if returned != nil { setReturned(nil) }
         let revision = draftSync.sent()
         persistPendingDraft()
-        send(text, draftRevision: revision, expectTo: expectTo)
+        send(text, draftRevision: revision, expectTo: expectTo, clientId: reuse)
     }
 
-    func send(_ raw: String, draftRevision: Int? = nil, expectTo: [String]? = nil) {
+    /// `clientId`: words a send gave back go out again under the id they had.
+    func send(_ raw: String, draftRevision: Int? = nil, expectTo: [String]? = nil, clientId: String? = nil) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         // Lowercase, as the gateway returns client ids.
-        let message = PendingMessage(clientId: UUID().uuidString.lowercased(), text: text, createdAt: Date().epochMs,
+        let message = PendingMessage(clientId: clientId ?? UUID().uuidString.lowercased(), text: text, createdAt: Date().epochMs,
                                      state: .sending, draftRevision: draftRevision, expectTo: expectTo)
         pending.append(message)
         persistOutbox()
@@ -366,6 +385,7 @@ final class ConversationStore {
             version += 1
             let held = draftSync.text.trimmingCharacters(in: .whitespacesAndNewlines)
             editDraft(held.isEmpty ? message.text : message.text + "\n\n" + held)
+            setReturned(ReturnedWords(text: message.text, clientId: message.clientId))
             toast = code == "recipients_changed"
                 ? String(localized: "没发出去：收件的猫变了。原话放回输入框了，看一眼上面写的发给谁再发")
                 : String(localized: "没发出去：要发给的猫现在叫不到。原话放回输入框了，改一下 @ 再发")

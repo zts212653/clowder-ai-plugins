@@ -670,6 +670,8 @@ final class FirstVersionFlowTests: XCTestCase {
         let plainSends = mock.requests(since: seqBeforePlain).filter { $0.method == "POST" && $0.path.hasSuffix("/messages") }
         XCTAssertEqual(plainSends.count, 2, "refused once, then sent")
         XCTAssertEqual(plainSends.last?.body?["expectTo"] as? [String], ["codex61-sol"])
+        XCTAssertEqual(plainSends.last?.body?["clientId"] as? String, plainSends.first?.body?["clientId"] as? String,
+                       "the words that came back go out again under the same id (no second copy if the first reached the host)")
         // An @ to a cat the host cannot reach is refused and nothing is sent: the words come back into
         // the composer, the conversation says why, and the preview says that cat cannot be reached.
         send("@codex-retired 还在吗")

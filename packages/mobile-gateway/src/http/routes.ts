@@ -42,8 +42,6 @@ export interface RouteServices {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SENT_MEMORY = 2000;
-/** How far back the latest page is searched for a message already sent with a clientId. */
-const SENT_LOOKUP = 30;
 const READY_WAIT_MS = 15_000;
 /** The host's limit for a draft's text. */
 const DRAFT_MAX_CHARS = 100_000;
@@ -66,8 +64,6 @@ const isRevision = (v: unknown): v is number => typeof v === 'number' && Number.
 export function createRoutes(s: RouteServices) {
   const pairFailures: number[] = [];
   const sent = new Map<string, { threadId: string; result: Promise<{ messageId: string; draftRevision: number | null }> }>();
-  /** clientId → the cats its first attempt was pinned to; a retry replays them (the host answers idempotently). */
-  const bound = new Map<string, string[]>();
 
   async function requireDevice(req: IncomingMessage): Promise<DeviceRecord> {
     const key = bearer(req);
@@ -175,22 +171,20 @@ export function createRoutes(s: RouteServices) {
         // With `expectTo` (the cats the phone's preview showed), what the owner saw is what is sent: the
         // host's routing for this text now must be those cats, and the message is pinned to them
         // (confirmed targets), so nothing that changes after this check moves it. Otherwise nothing is sent.
-        // A retry of the same clientId replays the cats bound the first time, unchecked: the host's
-        // idempotency then answers with the message it may already have, and it went to those cats.
-        let confirmedTargetCats = expectTo ? (bound.get(clientId) ?? null) : null;
-        if (expectTo && !confirmedTargetCats) {
+        // Always checked, a retry too: an old preview is never sent unchecked. When the routing no longer
+        // matches, an earlier attempt with this clientId may still have reached the host (an answer lost,
+        // a gateway restart): its receipt decides, so a message that was received is never reported as
+        // not sent. The app keeps the clientId for the same words, so the host's idempotency also holds.
+        let confirmedTargetCats: string[] | null = null;
+        if (expectTo) {
           const check = await checkRecipients(threadId, text, expectTo);
           if (!check.ok) {
-            // A first attempt this gateway no longer remembers (it restarted) may be on the host already:
-            // never say "not sent" for a message that was.
-            const already = await sentBefore(threadId, clientId);
-            if (!already) throw check.error;
-            s.sync.ownerSent(threadId, already, clientId, text, s.now());
-            return { messageId: already, draftRevision: draftRevision === null ? null : await takeSentText(threadId, draftRevision) };
+            const received = await receiptOf(threadId, clientId);
+            if (!received) throw check.error;
+            s.sync.ownerSent(threadId, received, clientId, text, s.now());
+            return { messageId: received, draftRevision: draftRevision === null ? null : await takeSentText(threadId, draftRevision) };
           }
           confirmedTargetCats = [...expectTo];
-          bound.set(clientId, confirmedTargetCats);
-          if (bound.size > SENT_MEMORY) bound.delete(bound.keys().next().value!);
         }
         let response: { status: number; body: unknown };
         try {
@@ -256,15 +250,22 @@ export function createRoutes(s: RouteServices) {
     return { ok: true };
   }
 
-  /** The id of the owner's message sent with this clientId, when the host's latest page has it. */
-  async function sentBefore(threadId: string, clientId: string): Promise<string | null> {
-    let page;
+  /**
+   * The id of the owner's message the host received with this clientId (its acceptance receipt, cat-cafe
+   * `GET /api/threads/:id/message-attempts/:key`: queued or delivered, canceled or removed since), else null
+   * when the host does not know it. A lookup that fails throws: the outcome stays unknown (502).
+   */
+  async function receiptOf(threadId: string, clientId: string): Promise<string | null> {
+    let res: { status?: unknown; userMessage?: { id?: unknown } } | null;
     try {
-      page = await readMessages(s.upstream, threadId, SENT_LOOKUP);
+      res = await s.upstream.json('GET', `/api/threads/${encodeURIComponent(threadId)}/message-attempts/${encodeURIComponent(clientId)}`);
     } catch (error) {
       throw upstreamFailure(error);
     }
-    return page.messages.find((m) => m.clientMessageId?.toLowerCase() === clientId)?.id ?? null;
+    if (res?.status === 'unknown') return null;
+    const id = res?.userMessage?.id;
+    if (typeof id !== 'string' || !id) throw new HttpError(502, 'upstream_error', 'Cat Café answered a message receipt of an unknown shape');
+    return id;
   }
 
   async function stop(threadId: string, req: IncomingMessage, res: ServerResponse): Promise<void> {

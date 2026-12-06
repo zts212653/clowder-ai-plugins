@@ -46,6 +46,10 @@ export interface FakeState {
   routingPreview?: (body: any) => { status: number; body: unknown };
   /** Refuse a `POST /api/messages` as the host would (for example an @-ed cat it cannot route to). */
   refuseSend?: (body: any) => { status: number; body: unknown } | undefined;
+  /** Accepted sends still queued (`threadId` → messages): the receipt finds them, the history read does not. */
+  queued?: Map<string, any[]>;
+  /** Answer `GET /api/threads/:id/message-attempts/:key` instead of looking the key up. */
+  receipt?: (threadId: string, key: string) => { status: number; body: unknown } | undefined;
   /** Answer `POST /api/home/stale/dismiss` with this status instead of 200. */
   dismissStatus?: number;
   /** Ids the host closes along with the ones sent (older @s in the same conversation). */
@@ -95,6 +99,8 @@ export interface FakeUpstream {
   readonly dismissals: any[];
   /** `POST /api/routing/preview` bodies. */
   readonly previews: any[];
+  /** `GET /api/threads/:id/message-attempts/:key` lookups. */
+  readonly receipts: any[];
   /** Forget every session, like an API restart, and drop every socket. */
   restart(): void;
   roomSize(room: string): Promise<number>;
@@ -202,6 +208,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const snoozed = new Set<string>();
   const dismissals: any[] = [];
   const previews: any[] = [];
+  const receipts: any[] = [];
   const dismissed = new Set<string>();
   if (state.constellation === undefined) state.constellation = structuredClone(HOST_SAMPLE);
   const labels = () => (state.labels ??= []);
@@ -393,6 +400,18 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const page = list.slice(Math.max(0, list.length - limit));
       return json(res, 200, { messages: page, hasMore: list.length > page.length, historyPageCursor: page[0] ? `${page[0].timestamp}:${page[0].id}` : null });
     }
+    const attempt = path.match(/^\/api\/threads\/([^/]+)\/message-attempts\/([^/]+)$/);
+    if (req.method === 'GET' && attempt) {
+      // cat-cafe routes/message-attempt-receipt.ts: the owner's message sent with this idempotency key.
+      const threadId = decodeURIComponent(attempt[1]!);
+      const key = decodeURIComponent(attempt[2]!);
+      receipts.push({ threadId, key });
+      const given = state.receipt?.(threadId, key);
+      if (given) return json(res, given.status, given.body);
+      const all = [...(state.messages.get(threadId) ?? []), ...(state.queued?.get(threadId) ?? [])];
+      const m = all.find((x) => x.clientMessageId === key);
+      return json(res, 200, m ? { status: 'accepted', userMessage: { id: m.id, timestamp: m.timestamp } } : { status: 'unknown' });
+    }
     if (req.method === 'POST' && path === '/api/messages') {
       const body = await read(req);
       posts.push({ body, csrf: req.headers['x-csrf-token'] });
@@ -462,6 +481,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     snoozes,
     dismissals,
     previews,
+    receipts,
     restart() {
       generation++;
       valid.clear();

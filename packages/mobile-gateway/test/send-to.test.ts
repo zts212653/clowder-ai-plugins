@@ -109,7 +109,7 @@ test('a group of more than 10 cats the line showed can be sent to', async (t) =>
   assert.equal(res.status, 202);
 });
 
-test('a retry after a lost answer replays the cats bound the first time, so the host answers with the same message', async (t) => {
+test('a retry after a lost answer, with the routing moved since: the receipt says it was received, so 202 with the same message', async (t) => {
   const g = await bootAsk();
   t.after(g.close);
   let selected = ['opus55'];
@@ -121,24 +121,53 @@ test('a retry after a lost answer replays the cats bound the first time, so the 
   assert.notEqual(first.status, 202);
   assert.equal(g.upstream.state.messages.get(ASK)?.length, 1, 'the host has it');
   selected = ['codex61-sol']; // the routing moves meanwhile
+  const postsBefore = g.upstream.posts.length;
   const retry = await g.send(body);
-  assert.equal(retry.status, 202, 'sent once, said so');
-  assert.equal(g.upstream.state.messages.get(ASK)?.length, 1, 'never a second copy');
-  assert.deepEqual(g.upstream.posts.at(-1).body.confirmedTargetCats, ['opus55'], 'the cats the owner saw');
+  assert.deepEqual([retry.status, (retry.body as { messageId: string }).messageId], [202, g.upstream.state.messages.get(ASK)![0].id]);
+  assert.equal(g.upstream.posts.length, postsBefore, 'not sent again');
+  assert.deepEqual(g.upstream.receipts.at(-1), { threadId: ASK, key: clientId });
 });
 
-test('without the first attempt in memory (a gateway restart), a retry whose routing moved finds its message on the host before saying anything', async (t) => {
+test('received but still queued (not in the history read): found by the receipt, never reported as not sent', async (t) => {
   const g = await bootAsk();
   t.after(g.close);
   const clientId = randomUUID();
-  // The message is on the host already (sent before a restart), and the routing has moved since.
-  g.upstream.state.messages.set(ASK, [{
-    id: '0000000000000001-000001-00000001', type: 'user', from: { kind: 'user', userId: 'default-user' }, catId: null,
-    content: '收到', timestamp: Date.now(), clientMessageId: clientId,
-  }]);
+  g.upstream.state.queued = new Map([[ASK, [{ id: '0000000000000009-000001-00000009', clientMessageId: clientId, timestamp: Date.now() }]]]);
   g.upstream.state.routingPreview = () => ({ status: 200, body: { targetCats: ['codex61-sol'], reason: { kind: 'recent_replier' } } });
   const postsBefore = g.upstream.posts.length;
   const res = await g.send({ clientId, text: '收到', expectTo: ['opus55'] });
+  assert.deepEqual([res.status, (res.body as { messageId: string }).messageId], [202, '0000000000000009-000001-00000009']);
+  assert.equal(g.upstream.posts.length, postsBefore);
+});
+
+test('received long ago (past any page): the receipt finds it too', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  const clientId = randomUUID();
+  const later = Array.from({ length: 40 }, (_, i) => ({ id: `00000000000001${String(i).padStart(2, '0')}-000001-00000001`, type: 'assistant', from: { kind: 'cat' }, catId: 'opus55', content: `示例 ${i}`, timestamp: Date.now() + i }));
+  g.upstream.state.messages.set(ASK, [
+    { id: '0000000000000001-000001-00000001', type: 'user', from: { kind: 'user', userId: 'default-user' }, catId: null, content: '收到', timestamp: Date.now() - 1000, clientMessageId: clientId },
+    ...later,
+  ]);
+  g.upstream.state.routingPreview = () => ({ status: 200, body: { targetCats: ['codex61-sol'], reason: { kind: 'recent_replier' } } });
+  const res = await g.send({ clientId, text: '收到', expectTo: ['opus55'] });
   assert.deepEqual([res.status, (res.body as { messageId: string }).messageId], [202, '0000000000000001-000001-00000001']);
-  assert.equal(g.upstream.posts.length, postsBefore, 'nothing sent again');
+});
+
+test('the receipt does not know it: 409 recipients_changed (nothing was sent by this request)', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  g.upstream.state.routingPreview = () => ({ status: 200, body: { targetCats: ['codex61-sol'], reason: { kind: 'recent_replier' } } });
+  const res = await g.send({ clientId: randomUUID(), text: '收到', expectTo: ['opus55'] });
+  assert.equal(res.status, 409);
+  assert.equal((res.body as { code: string }).code, 'recipients_changed');
+});
+
+test('the receipt cannot be read: the outcome stays unknown (502), never "not sent"', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  g.upstream.state.routingPreview = () => ({ status: 200, body: { targetCats: ['codex61-sol'], reason: { kind: 'recent_replier' } } });
+  g.upstream.state.receipt = () => ({ status: 503, body: { error: 'Message acceptance lookup unavailable' } });
+  const res = await g.send({ clientId: randomUUID(), text: '收到', expectTo: ['opus55'] });
+  assert.equal(res.status, 502);
 });
