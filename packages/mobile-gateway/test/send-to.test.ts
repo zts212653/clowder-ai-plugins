@@ -92,7 +92,7 @@ test('a named cat the host cannot route to answers 409 target_unavailable with t
   assert.equal(g.upstream.state.messages.get(A)?.length ?? 0, 0); // the host sent nothing
   const retried = await g.send({ clientId, text: TEXT, to: ['opus55'] }); // a refused send can be sent again with the same clientId
   assert.equal(retried.status, 202);
-  // Without `to`, the host's other answers map as before.
+  // A plain @ in the text to a cat the host cannot route to is the same refusal for the owner.
   const plain = await g.send({ clientId: randomUUID(), text: '示例：@不在的猫' });
-  assert.deepEqual([plain.status, plain.body.code], [502, 'upstream_error']);
+  assert.deepEqual([plain.status, plain.body], [409, { code: 'target_unavailable', message: '示例：指定角色当前不可用，且没有有效接替成员。' }]);
 });

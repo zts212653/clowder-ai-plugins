@@ -47,7 +47,7 @@ const DRAFT_MAX_CHARS = 100_000;
 /** `to` on a send: at most this many cats, each id at most this long. */
 const SEND_TO_MAX = 10;
 const CAT_ID_MAX_CHARS = 200;
-/** The host's answers when it cannot route to a cat named in `confirmedTargetCats`. */
+/** The host's answers when it cannot route to a cat the send names (in `to`, or by an @ in the text). */
 const TARGET_REFUSALS = new Set(['INVALID_EXPLICIT_TARGETS', 'ROUTING_TARGET_UNAVAILABLE', 'ROUTING_CONFIRMATION_REQUIRED']);
 
 /** Optional `to` of a send: 1 to SEND_TO_MAX different cat ids; anything else is a 400. Null when absent. */
@@ -182,7 +182,7 @@ export function createRoutes(s: RouteServices) {
           return { messageId: b.userMessageId, draftRevision: draftAfter };
         }
         if (response.status === 429) throw new HttpError(429, 'queue_full', 'The conversation queue is full; try again shortly');
-        if (to && b.code && TARGET_REFUSALS.has(b.code))
+        if (b.code && TARGET_REFUSALS.has(b.code))
           throw new HttpError(409, 'target_unavailable', typeof b.error === 'string' && b.error ? b.error : 'Cat Café cannot reach that cat now');
         if (b.code === 'THREAD_NOT_FOUND') throw new HttpError(404, 'conversation_not_found', 'No such conversation');
         if (b.code === 'THREAD_DELETING') throw new HttpError(409, 'conversation_deleting', 'This conversation is being deleted');
