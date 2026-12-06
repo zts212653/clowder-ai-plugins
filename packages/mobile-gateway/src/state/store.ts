@@ -193,6 +193,11 @@ export class GatewayStore {
   }
 
   /** Message cursor (`timestamp:id`) for paging older history from a message id we returned. */
+  /** Where a message the gateway has read sits in its thread's timeline; null when it has not read it. */
+  timelineAt(threadId: string, messageId: string): number | null {
+    return this.#seen.get(threadId)?.get(messageId) ?? null;
+  }
+
   cursorOf(threadId: string, messageId: string): string | null {
     const at = this.#seen.get(threadId)?.get(messageId);
     return at === undefined ? null : `${at}:${messageId}`;

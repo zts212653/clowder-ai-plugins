@@ -169,11 +169,8 @@ test('gateway end to end against a fake Cat Café', async (t) => {
     room.emit('agent_message', { type: 'done', catId: 'opus55', threadId: PLAIN, isFinal: true, invocationId: 'exec_demo_plain' });
     const final = await sse.waitFor((e) => e.event === 'message' && e.data.message.text === '好，马上。');
     assert.equal(final.data.replacesStreamId, delta.data.streamId);
-    // Open on the phone: what arrived is read there, and the host's read position follows (construction plan item 15).
-    for (const stop = Date.now() + 3000; !upstream.readAcks.some((a: any) => a.threadId === PLAIN && a.body.upToMessageId === final.data.message.id) && Date.now() < stop; )
-      await new Promise((r) => setTimeout(r, 20));
-    assert.ok(upstream.readAcks.some((a: any) => a.threadId === PLAIN && a.body.upToMessageId === final.data.message.id), JSON.stringify(upstream.readAcks));
-    assert.ok(!upstream.readAcks.some((a: any) => a.threadId === LEARN), 'a conversation the phone does not have open is not read');
+    // Open on the phone is not read: only the phone says what it showed (POST …/read, test/read-position.test.ts).
+    assert.equal(upstream.readAcks.length, 0, JSON.stringify(upstream.readAcks));
     assert.deepEqual(final.data.message.earlier, []);
     const replied = await sse.waitFor((e) => e.event === 'status' && e.data.conversationId === PLAIN && e.data.status.kind === 'replied');
     assert.deepEqual([Object.keys(replied.data.status).sort(), replied.data.status.key], [['at', 'key', 'kind', 'text'], 'replied']);

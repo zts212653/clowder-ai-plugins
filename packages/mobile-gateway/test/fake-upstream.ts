@@ -33,6 +33,8 @@ export interface FakeState {
   holdBeforeLabels?: () => Promise<void> | undefined;
   /** The same for a read of one thread (`GET /api/threads/:id`) and of the whole list (`GET /api/threads`). */
   holdBeforeThread?: (threadId: string) => Promise<void> | undefined;
+  /** Runs after a read-position PATCH is recorded, before it is answered (its index in `readAcks`): a promise holds it. */
+  holdReadAck?: (index: number) => Promise<void> | undefined;
   holdBeforeThreads?: () => Promise<void> | undefined;
   /** Runs when a thread PATCH arrives, before the host applies it: a promise makes the host apply it later. */
   holdBeforePatch?: (threadId: string) => Promise<void> | undefined;
@@ -277,6 +279,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     const readAck = path.match(/^\/api\/threads\/([^/]+)\/read$/);
     if (req.method === 'PATCH' && readAck) {
       readAcks.push({ threadId: decodeURIComponent(readAck[1]!), body: await read(req), csrf: req.headers['x-csrf-token'] });
+      await state.holdReadAck?.(readAcks.length - 1);
       return json(res, 200, { ok: true });
     }
     if (req.method === 'PATCH' && single) {

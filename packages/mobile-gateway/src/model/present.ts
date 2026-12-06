@@ -32,10 +32,13 @@ function byActivity(stars: Star[]): Star[] {
  * the folded stars follow, by activity. From a host older than that field, all of them by activity.
  */
 function homeOrdered(stars: ReadonlyArray<readonly [Star, number | null]>): Star[] {
+  // A host without `homeOrder` (older than it): everything by activity.
+  if (!stars.some(([, order]) => order !== null)) return byActivity(stars.map(([star]) => star));
   const rows = stars.filter(([star]) => !star.folded);
-  if (rows.length === 0 || rows.some(([, order]) => order === null)) return byActivity(stars.map(([star]) => star));
-  const placed = [...rows].sort(([, a], [, b]) => a! - b!).map(([star]) => star);
-  return [...placed, ...byActivity(stars.filter(([star]) => star.folded).map(([star]) => star))];
+  const placed = rows.filter(([, order]) => order !== null).sort(([, a], [, b]) => a! - b!).map(([star]) => star);
+  // A row the host has not ranked yet (pinned since its last ranking) follows the ranked ones.
+  const unranked = byActivity(rows.filter(([, order]) => order === null).map(([star]) => star));
+  return [...placed, ...unranked, ...byActivity(stars.filter(([star]) => star.folded).map(([star]) => star))];
 }
 
 export function avatarUrl(catId: string): string {

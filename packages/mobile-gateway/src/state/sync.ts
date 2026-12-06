@@ -226,18 +226,21 @@ export class Sync {
     this.#threadMeta.trigger(threadId);
   }
 
-  /** Per conversation: the read position request on its way, and the newest one waiting behind it. */
+  /** Per conversation: the read position request on its way, and the furthest one waiting behind it. */
   readonly #reads = new Map<string, { next: string | null }>();
 
   /**
-   * The owner read this conversation on the phone up to `messageId`: the host's read position follows, so home
-   * (on every device) knows he has seen it (construction plan item 15). One request per conversation at a time,
-   * the newest id waiting behind it; the host keeps a position from going back. A failure is logged, never shown.
+   * The phone showed the owner this conversation up to `messageId` (construction plan item 15): the host's
+   * read position follows, so home on every device knows he has seen it. Only the phone says what was seen:
+   * a conversation open on a phone in the background, or a page that reached no screen, is not read. One
+   * request per conversation at a time; the one waiting behind it is the furthest asked for, so a late ask for
+   * an older message never displaces a newer one (the host keeps its position from going back anyway). Then
+   * home is read again for the host's unread and order. A failure is logged, never shown.
    */
   markRead(threadId: string, messageId: string): void {
     const pending = this.#reads.get(threadId);
     if (pending) {
-      pending.next = messageId;
+      if (!pending.next || this.#later(threadId, messageId, pending.next)) pending.next = messageId;
       return;
     }
     const slot = { next: null as string | null };
@@ -254,7 +257,15 @@ export class Sync {
         slot.next = null;
       }
       this.#reads.delete(threadId);
+      this.homeData.soon();
     })();
+  }
+
+  /** Whether `a` comes after `b` in the thread: by where the gateway read them, else by id (host ids begin with their time). */
+  #later(threadId: string, a: string, b: string): boolean {
+    const at = this.#o.store.timelineAt(threadId, a);
+    const bt = this.#o.store.timelineAt(threadId, b);
+    return at !== null && bt !== null && at !== bt ? at > bt : a > b;
   }
 
   /** Publish newly final messages to the phone, and count them as unread when nobody has it open. */
@@ -274,9 +285,8 @@ export class Sync {
       // `message` goes out for the open conversation and, always, for the home rows (stars not folded).
       if (focusedNow || homeRow) this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId });
     }
-    // Open on the phone: what just arrived is read there.
-    const newest = messages.at(-1);
-    if (focusedNow && newest) this.markRead(threadId, newest.id);
+    // Someone else spoke in a conversation on home: the host's unread and order move with it.
+    if (messages.some((m) => m.author.kind !== 'user') && this.#o.store.homeData?.stars.some((star) => star.threadId === threadId)) this.homeData.soon();
     this.changed();
   }
 

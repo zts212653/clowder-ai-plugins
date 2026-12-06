@@ -24,6 +24,7 @@ private struct ConversationScreen: View {
     @State private var showOriginal = false
     @State private var afterSheet: Route?
     @State private var atBottom = true
+    @Environment(\.scenePhase) private var scenePhase
     @State private var pagingReady = false
     /// Points between the top of the visible area and the top of the content.
     @State private var distanceFromTop: CGFloat = .infinity
@@ -114,7 +115,17 @@ private struct ConversationScreen: View {
             app.didOpen(store.id)
         }
         .onDisappear { app.didClose(store.id) }
+        // Read is what he was shown: the newest message on screen, this conversation on top, the app in front.
+        .onChange(of: shownNewest, initial: true) { _, newest in
+            if newest != nil { store.showedNewest() }
+        }
         .animation(.easeOut(duration: 0.2), value: app.connection)
+    }
+
+    /// The newest message while the owner can see it; nil while he cannot.
+    private var shownNewest: String? {
+        guard atBottom, scenePhase == .active, app.frontConversationId == store.id else { return nil }
+        return store.messages.last?.id
     }
 
     private func pushAfterSheet() {

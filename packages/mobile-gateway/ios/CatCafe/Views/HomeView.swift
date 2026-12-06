@@ -59,10 +59,14 @@ struct HomeView: View {
                             },
                             onIgnore: { card, reason in
                                 self.peek = nil
-                                Task { await app.dismissStale(card.snooze, reason: reason) }
+                                Task {
+                                    let done = await app.dismissStale(card.snooze, reason: reason)
+                                    for item in card.snooze { app.ignoreReasons[item.id] = done ? nil : reason }
+                                }
                             },
                             onOpen: open,
-                            onPin: { card, pinned in Task { await app.setHomePinned(card.conversationId, pinned) } })
+                            onPin: { card, pinned in Task { await app.setHomePinned(card.conversationId, pinned) } },
+                            draftReason: peek.snooze.first.flatMap { app.ignoreReasons[$0.id] })
                     .id(peek.id)
                     .zIndex(2)
             }

@@ -339,7 +339,7 @@ test('retry must be true or left out', async (t) => {
   }
 });
 
-test('reading a conversation on the phone moves the owner\'s read position on the host to its newest message', async (t) => {
+test('the phone says what it showed: the owner\'s read position on the host follows; opening the page alone reads nothing', async (t) => {
   const g = await bootAsk();
   t.after(g.close);
   const at = Date.now();
@@ -349,6 +349,10 @@ test('reading a conversation on the phone moves the owner\'s read position on th
   ]);
   const res = await call(g.port, 'GET', `/v1/conversations/${ASK}`, { key: g.key });
   assert.equal(res.status, 200);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(g.upstream.readAcks.length, 0, 'a page is not read until the phone shows it');
+  const read = await call(g.port, 'POST', `/v1/conversations/${ASK}/read`, { key: g.key, body: { upTo: '0000000000000002-000001-0000000b' } });
+  assert.equal(read.status, 202);
   for (const stop = Date.now() + 3000; g.upstream.readAcks.length === 0 && Date.now() < stop; ) await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(g.upstream.readAcks.map((a: any) => [a.threadId, a.body]), [[ASK, { upToMessageId: '0000000000000002-000001-0000000b' }]]);
   assert.ok(g.upstream.readAcks[0].csrf, 'with the session CSRF');

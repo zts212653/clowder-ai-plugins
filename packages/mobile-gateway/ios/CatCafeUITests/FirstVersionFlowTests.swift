@@ -159,6 +159,10 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["processBrief-msg_demo_0203"].isSelected, "brief by default")
         sleep(2)
         shot("04-lead-bubbles-process")
+        // Shown on screen with the app in front: the phone tells the Mac he has read up to the newest.
+        let reads = mock.requests().filter { $0.path == "/v1/conversations/\(main)/read" }
+        XCTAssertFalse(reads.isEmpty, "the newest message on screen is reported read")
+        XCTAssertFalse((reads.last?.body?["upTo"] as? String ?? "").isEmpty)
         // 宪宪's replies from msg_demo_0104 to msg_demo_0150_after_4 are one run: one plate.
         XCTAssertTrue(element("namePlate-msg_demo_0104").exists)
         XCTAssertFalse(element("namePlate-msg_demo_0201").exists, "no plate inside a run")
@@ -586,6 +590,35 @@ final class FirstVersionFlowTests: XCTestCase {
         element("peekCard").swipeLeft(velocity: .fast)
         XCTAssertTrue(waitForDisappearance(quiet, timeout: 5), "先不看 still works")
 
+        // 32c3. A star with two @s waiting: its card shows the first, and 忽略 closes only that one (the
+        // other keeps its own row); a 忽略 that fails keeps its reason for the next time the card opens.
+        mock.call("POST", "dev/reset-home")
+        mock.call("POST", "dev/many-waiting", body: ["count": 1, "conversationId": "thread_demo_launch_check"])
+        let twoWaiting = element("star-thread_demo_launch_check")
+        if !twoWaiting.waitForExistence(timeout: 5) { app.buttons["moreStars"].tap() }
+        must(twoWaiting, 5)
+        mock.call("POST", "dev/dismiss-fail", body: ["ms": 500])
+        twoWaiting.press(forDuration: 0.8)
+        must(element("peekCard"), 5)
+        app.buttons["peekIgnore"].tap()
+        let starReason = element("peekIgnoreReason")
+        must(starReason, 3)
+        starReason.typeText("等下周")
+        let seqBeforeStarIgnore = mock.lastSeq()
+        app.buttons["peekIgnoreConfirm"].tap()
+        must(text(containing: "没能忽略"), 8)
+        let starIgnores = mock.requests(since: seqBeforeStarIgnore).filter { $0.path == "/v1/stale/dismiss" }
+        XCTAssertEqual(starIgnores.compactMap { $0.body?["ids"] as? [String] }, [["wait_demo_launch"]], "only the @ the card showed")
+        must(app.buttons["waiting-wait_demo_launch"], 5)
+        twoWaiting.press(forDuration: 0.8)
+        must(element("peekIgnoreReason"), 5)
+        XCTAssertEqual(element("peekIgnoreReason").value as? String, "等下周", "the reason came back with it")
+        shot("32c3-peek-ignore-failed-reason-kept")
+        app.buttons["peekIgnoreConfirm"].tap()
+        XCTAssertTrue(waitForDisappearance(element("peekCard"), timeout: 3))
+        XCTAssertTrue(waitForDisappearance(app.buttons["waiting-wait_demo_launch"], timeout: 5))
+        XCTAssertTrue(app.buttons["waiting-wait_demo_bulk_0000"].exists, "the other @ in that conversation stays")
+
         // 32d. A Not now that fails after a home was pushed meanwhile: the item is back on screen and
         // in the cache, so a cold start with no network still shows it.
         mock.call("POST", "dev/reset-home")
@@ -766,14 +799,15 @@ final class FirstVersionFlowTests: XCTestCase {
         let seqBeforeDismiss = mock.lastSeq()
         app.buttons["staleConfirm-wait_demo_stale_music"].tap()
         XCTAssertTrue(waitForDisappearance(element("stale-wait_demo_stale_music"), timeout: 3))
-        mock.call("POST", "dev/dismiss-fail", body: ["ms": 2000])
+        // Fails after 4 s: XCUITest's own wait for idle and its first look can take over 2 s after a tap.
+        mock.call("POST", "dev/dismiss-fail", body: ["ms": 4000])
         app.buttons["staleDismiss-wait_demo_stale_disk"].tap()
         let diskReason = element("staleReason-wait_demo_stale_disk")
         must(diskReason, 3)
         diskReason.typeText("以后再看")
         app.buttons["staleConfirm-wait_demo_stale_disk"].tap()
-        XCTAssertTrue(waitForDisappearance(element("stale-wait_demo_stale_disk"), timeout: 2), "gone while on its way")
-        must(element("stale-wait_demo_stale_disk"), 8)
+        XCTAssertTrue(waitForDisappearance(element("stale-wait_demo_stale_disk"), timeout: 3), "gone while on its way")
+        must(element("stale-wait_demo_stale_disk"), 10)
         XCTAssertTrue(element("staleDismissAll").exists, "the list stayed open")
         XCTAssertEqual(element("staleReason-wait_demo_stale_disk").value as? String, "以后再看", "the reason came back with it")
         shot("32i-dismiss-failed-reason-kept")

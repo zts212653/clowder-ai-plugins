@@ -88,15 +88,15 @@ test('onHome from the host decides which stars are home rows (construction plan 
         star('thread_demo_a', 1, false, 1), // the host left it off home
         star('thread_demo_b', 15, true, 2), // the host put it on home past 12
         star('thread_demo_c', 2, true, 3),
-        star('thread_demo_d', 13, false, 4), // pinned here a moment ago; the host has not ranked it again yet
+        star('thread_demo_d', 13, false, 4), // pinned here a moment ago; the host has not ranked it again yet: a row already
       ],
     });
     return store;
   };
   const short = (id: string) => id.replace('thread_demo_', '');
   const host = build(true);
-  assert.deepEqual(new Presenter(host).home().stars.map((s) => [short(s.id), s.folded]), [['b', false], ['c', false], ['a', true], ['d', true]]);
-  assert.deepEqual([...host.homeRows()].map(short).sort(), ['b', 'c'], 'the rows whose messages are pushed follow it too');
+  assert.deepEqual(new Presenter(host).home().stars.map((s) => [short(s.id), s.folded]), [['b', false], ['c', false], ['d', false], ['a', true]]);
+  assert.deepEqual([...host.homeRows()].map(short).sort(), ['b', 'c', 'd'], 'the rows whose messages are pushed follow it too');
   const older = build(false);
   assert.deepEqual(new Presenter(older).home().stars.map((s) => [short(s.id), s.folded]), [['a', false], ['c', false], ['d', false], ['b', true]]);
   assert.deepEqual([...older.homeRows()].map(short).sort(), ['a', 'c', 'd']);

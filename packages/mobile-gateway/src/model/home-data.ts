@@ -208,7 +208,8 @@ export function isFolded(rank: number, homePinned: boolean): boolean {
  * phone; a host older than that field leaves it out, and then `isFolded` does.
  */
 export function foldedOf(star: Pick<HomeStar, 'rank' | 'onHome'>, homePinned: boolean): boolean {
-  return star.onHome === null ? isFolded(star.rank, homePinned) : !star.onHome;
+  // Every pinned conversation is on the host's home; a pin the host has not ranked yet is too.
+  return star.onHome === null ? isFolded(star.rank, homePinned) : !(star.onHome || homePinned);
 }
 
 /** The stars among the conversations the gateway lists, in host order (deleted and system threads are skipped). */

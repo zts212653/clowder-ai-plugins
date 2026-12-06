@@ -33,7 +33,8 @@ struct Peek: Identifiable, Equatable {
 }
 
 extension Peek {
-    /// A home row or a star: the cat's @ when it is waiting for the owner, else its status line.
+    /// A home row or a star: the cat's @ when it is waiting for the owner, else its status line. The
+    /// card's actions act on the @ it shows; the others in the conversation stay for their own card.
     init(star: HomeStar, home: HomeResponse, nowMs: EpochMs) {
         let waiting = home.waiting(in: star.id)
         let conversation = star.conversation
@@ -41,7 +42,7 @@ extension Peek {
             self.init(cat: first.cat ?? conversation.cat, title: star.name, since: TimeText.ago(first.at, nowMs: nowMs), mention: first.text,
                       asked: TimeText.agoPhrase(first.at, nowMs: nowMs), after: Self.afterLine(first.after, nowMs: nowMs),
                       status: Self.statusLine(star.note?.text, beside: first.text),
-                      snooze: waiting, conversationId: star.id, conversationTitle: conversation.title, focusMessageId: first.messageId,
+                      snooze: [first], conversationId: star.id, conversationTitle: conversation.title, focusMessageId: first.messageId,
                       homePinned: star.homePinned, moreWaiting: waiting.count - 1, starId: star.id)
         } else {
             let latest = star.note?.text ?? (conversation.cat.map { "\($0.name) · " } ?? "") + conversation.status.displayText
@@ -90,6 +91,8 @@ struct PeekOverlay: View {
     var onIgnore: (Peek, String?) -> Void
     var onOpen: (Peek) -> Void
     var onPin: (Peek, Bool) -> Void
+    /// A reason written for 忽略 that did not go through: the card opens with it again.
+    var draftReason: String?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dx: CGFloat = 0
@@ -120,6 +123,10 @@ struct PeekOverlay: View {
         }
         .onAppear {
             withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86)) { shown = true }
+            if let draftReason, !draftReason.isEmpty {
+                reason = draftReason
+                ignoring = true
+            }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: abs(dx) > Self.decide)
     }

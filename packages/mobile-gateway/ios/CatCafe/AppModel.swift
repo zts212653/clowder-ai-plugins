@@ -43,6 +43,8 @@ final class AppModel {
     var path: [Route] = []
     /// A short notice on home and the corner list (固定到首页, 先不看).
     var toast: String?
+    /// 忽略 reasons whose dismissal failed, by waiting item id: the item's card opens with its reason again.
+    var ignoreReasons: [String: String] = [:]
 
     @ObservationIgnored let disk = DiskStore()
     @ObservationIgnored let avatars = AvatarCache()
@@ -52,6 +54,8 @@ final class AppModel {
     @ObservationIgnored private var lastEventId: String?
     /// Conversation screens currently on the navigation stack, newest last; the last one is focused.
     @ObservationIgnored private var openScreens: [String] = []
+    /// The conversation on top of the navigation stack (the one on screen), observed by its view.
+    private(set) var frontConversationId: String?
     @ObservationIgnored private var focusedConversationId: String?
     @ObservationIgnored private var waker: Waker?
     /// Which home to show while Not now requests and home reads cross (CatCafeKit `HomeLedger`).
@@ -380,6 +384,7 @@ final class AppModel {
 
     private func updateFocus() {
         let next = openScreens.last
+        if frontConversationId != next { frontConversationId = next }
         guard next != focusedConversationId else { return }
         focusedConversationId = next
         sendFocus()

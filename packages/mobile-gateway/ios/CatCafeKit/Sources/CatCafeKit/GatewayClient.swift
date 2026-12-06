@@ -211,6 +211,13 @@ public final class GatewayClient: @unchecked Sendable {
         return try decode(ConversationList.self, data)
     }
 
+    /// The owner was shown this conversation up to `messageId` (its newest message on screen, the app in
+    /// front): the Mac moves his read position there, so home on every device knows he has seen it.
+    public func markRead(_ conversationId: String, upTo messageId: String) async throws {
+        let body = try encoder.encode(["upTo": messageId])
+        _ = try await perform("POST", path: ["v1", "conversations", conversationId, "read"], body: body, timeout: 5)
+    }
+
     public func focus(_ conversationId: String?) async throws {
         let body = try encoder.encode(FocusRequest(conversationId: conversationId))
         _ = try await perform("POST", path: ["v1", "focus"], body: body, timeout: 5)

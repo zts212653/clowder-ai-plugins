@@ -90,6 +90,14 @@ final class GatewayClientTests: XCTestCase {
         XCTAssertEqual(older.status, .accepted, "a gateway that does not say: received now")
     }
 
+    func testMarkReadPostsWhatThePhoneShowed() async throws {
+        StubProtocol.answer(status: 202, body: "{}")
+        try await client().markRead("thread_demo", upTo: "msg_demo_0002")
+        XCTAssertEqual(StubProtocol.recorded.map(\.path), ["/v1/conversations/thread_demo/read"])
+        let body = try JSONSerialization.jsonObject(with: StubProtocol.recorded[0].body) as? [String: Any]
+        XCTAssertEqual(body?["upTo"] as? String, "msg_demo_0002")
+    }
+
     func testSetHomeErrorCarriesTheGatewayCode() async {
         StubProtocol.answer(status: 404, body: #"{"code":"conversation_not_found","message":"没有这条对话"}"#)
         do {

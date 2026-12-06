@@ -412,9 +412,6 @@ export function createRoutes(s: RouteServices) {
   async function conversation(threadId: string, res: ServerResponse): Promise<void> {
     await refreshConversation(threadId);
     const [page, draft] = await Promise.all([history(threadId, CONVERSATION_PAGE), draftOf(threadId)]);
-    // The phone shows the newest page: the owner has read it.
-    const newest = page.messages.at(-1);
-    if (newest) s.sync.markRead(threadId, newest.id);
     const presenter = s.sync.presenter();
     const children = presenter.children(threadId);
     sendJson(res, 200, {
@@ -542,7 +539,7 @@ export function createRoutes(s: RouteServices) {
       if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
       return processDetail(decodeURIComponent(processMatch[1]!), decodeURIComponent(processMatch[2]!), res);
     }
-    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home|process-view|draft|routing-preview))?$/);
+    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home|process-view|draft|routing-preview|read))?$/);
     if (!conv) throw new HttpError(404, 'not_found', 'No such endpoint');
     const threadId = decodeURIComponent(conv[1]!);
     const sub = conv[3];
@@ -556,6 +553,14 @@ export function createRoutes(s: RouteServices) {
       return sendJson(res, 200, await history(threadId, limit, before ?? undefined));
     }
     if (method === 'POST' && sub === 'messages') return sendMessage(threadId, req, res);
+    if (method === 'POST' && sub === 'read') {
+      // The phone showed the owner this conversation up to `upTo` (its newest message on screen, the app in front).
+      const upTo = str((await readJson(req)).upTo, 100);
+      if (!upTo) throw new HttpError(400, 'bad_request', 'upTo must be a message id');
+      await requireConversation(threadId);
+      s.sync.markRead(threadId, upTo);
+      return sendJson(res, 202, {});
+    }
     if (method === 'POST' && sub === 'stop') return stop(threadId, req, res);
     if (method === 'PUT' && sub === 'home') return home.setHome(threadId, device, req, res);
     if (method === 'PUT' && sub === 'process-view') return setProcessView(threadId, device, req, res);

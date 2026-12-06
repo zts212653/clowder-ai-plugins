@@ -122,6 +122,9 @@ final class ConversationStore {
     var draft: String { draftSync.text }
 
     @ObservationIgnored private weak var app: AppModel?
+    /// The newest message the owner was shown here, as the Mac was told (his read position follows it).
+    @ObservationIgnored private var readUpTo: String?
+    @ObservationIgnored private var readSending = false
     /// Process view switches on their way: a fetch landing meanwhile does not undo them.
     @ObservationIgnored private var processViewWrites = 0
     /// The pause after typing before the draft is saved.
@@ -231,6 +234,24 @@ final class ConversationStore {
     func loadIfNeeded() async {
         if loadState == .loading { return }
         await refresh()
+    }
+
+    /// The owner sees the end of this conversation with the app in front: the Mac moves his read position
+    /// to its newest message, so home on every device knows he has seen it. One request at a time, the
+    /// newest shown going next; a failure is not shown (the next message shown tries again).
+    func showedNewest() {
+        guard let newest = messages.last?.id, newest != readUpTo else { return }
+        readUpTo = newest
+        guard !readSending, let client else { return }
+        readSending = true
+        Task {
+            var sent: String?
+            while let next = readUpTo, next != sent {
+                sent = next
+                try? await client.markRead(id, upTo: next)
+            }
+            readSending = false
+        }
     }
 
     /// The screen is (re)appearing: remember the newest message held before focus is sent and
