@@ -554,11 +554,12 @@ export function createRoutes(s: RouteServices) {
     }
     if (method === 'POST' && sub === 'messages') return sendMessage(threadId, req, res);
     if (method === 'POST' && sub === 'read') {
-      // The phone showed the owner this conversation up to `upTo` (its newest message on screen, the app in front).
+      // The phone showed the owner the end of this conversation (`upTo`: its newest message on screen), the app
+      // in front: the host moves his read position to its latest delivered message (Sync.markRead).
       const upTo = str((await readJson(req)).upTo, 100);
       if (!upTo) throw new HttpError(400, 'bad_request', 'upTo must be a message id');
       await requireConversation(threadId);
-      s.sync.markRead(threadId, upTo);
+      s.sync.markRead(threadId);
       return sendJson(res, 202, {});
     }
     if (method === 'POST' && sub === 'stop') return stop(threadId, req, res);

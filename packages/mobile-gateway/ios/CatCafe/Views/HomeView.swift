@@ -59,9 +59,12 @@ struct HomeView: View {
                             },
                             onIgnore: { card, reason in
                                 self.peek = nil
+                                // Kept before the request: if it fails, the item can be back on screen before
+                                // the request returns, and its card opens with this reason.
+                                for item in card.snooze { app.ignoreReasons[item.id] = reason }
                                 Task {
-                                    let done = await app.dismissStale(card.snooze, reason: reason)
-                                    for item in card.snooze { app.ignoreReasons[item.id] = done ? nil : reason }
+                                    guard await app.dismissStale(card.snooze, reason: reason) else { return }
+                                    for item in card.snooze { app.ignoreReasons[item.id] = nil }
                                 }
                             },
                             onOpen: open,

@@ -33,8 +33,10 @@ export interface FakeState {
   holdBeforeLabels?: () => Promise<void> | undefined;
   /** The same for a read of one thread (`GET /api/threads/:id`) and of the whole list (`GET /api/threads`). */
   holdBeforeThread?: (threadId: string) => Promise<void> | undefined;
-  /** Runs after a read-position PATCH is recorded, before it is answered (its index in `readAcks`): a promise holds it. */
+  /** Runs after a read-position request is recorded, before it is answered (its index in `readAcks`): a promise holds it. */
   holdReadAck?: (index: number) => Promise<void> | undefined;
+  /** Answer the read-position request at this index with this status instead (503: the host is busy). */
+  readAckStatus?: (index: number) => number | undefined;
   holdBeforeThreads?: () => Promise<void> | undefined;
   /** Runs when a thread PATCH arrives, before the host applies it: a promise makes the host apply it later. */
   holdBeforePatch?: (threadId: string) => Promise<void> | undefined;
@@ -88,7 +90,7 @@ export interface FakeUpstream {
   readonly labelWrites: any[];
   /** `PATCH /api/threads/:id` bodies (with the CSRF header the gateway sent). */
   readonly threadPatches: any[];
-  /** `PATCH /api/threads/:id/read` requests `{threadId, body, csrf}` (cat-cafe routes/threads.ts: the owner's read position). */
+  /** `POST /api/threads/:id/read/latest` requests `{threadId, csrf}` (cat-cafe routes/threads.ts: the owner's read position, moved to the latest delivered message). */
   readonly readAcks: any[];
   /** `GET /api/threads/:id` reads, by thread id. */
   readonly threadReads: string[];
@@ -276,11 +278,16 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       return t ? json(res, 200, t) : json(res, 404, { error: 'Thread not found' });
     }
-    const readAck = path.match(/^\/api\/threads\/([^/]+)\/read$/);
-    if (req.method === 'PATCH' && readAck) {
-      readAcks.push({ threadId: decodeURIComponent(readAck[1]!), body: await read(req), csrf: req.headers['x-csrf-token'] });
-      await state.holdReadAck?.(readAcks.length - 1);
-      return json(res, 200, { ok: true });
+    const readAck = path.match(/^\/api\/threads\/([^/]+)\/read\/latest$/);
+    if (req.method === 'POST' && readAck) {
+      const threadId = decodeURIComponent(readAck[1]!);
+      readAcks.push({ threadId, csrf: req.headers['x-csrf-token'] });
+      const index = readAcks.length - 1;
+      await state.holdReadAck?.(index);
+      const status = state.readAckStatus?.(index);
+      if (status) return json(res, status, { error: 'unavailable' });
+      const latest = state.messages.get(threadId)?.at(-1);
+      return json(res, 200, { advanced: true, caughtUp: true, handledMention: false, messageId: latest?.id ?? null });
     }
     if (req.method === 'PATCH' && single) {
       // As the host: `bubbleCli` is one of global/expanded/collapsed (7b7d2eb5ce); `labelByName` toggles a

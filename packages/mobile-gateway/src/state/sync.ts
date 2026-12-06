@@ -15,7 +15,7 @@ import type { ConversationStatus, Message } from '../model/protocol.js';
 import { ACTIVITY_WINDOW_DAYS, descendantsOf, leadingCat } from '../model/quiet-view.js';
 import { applyActivity, KeyedThrottle, sameStatus, type ActivityEvent } from '../model/status.js';
 import type { SseHub } from '../sse/hub.js';
-import type { UpstreamClient } from '../upstream/http.js';
+import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
 import { readCats, readExecutions, readGroups, readSince, readThreads } from '../upstream/reads.js';
 import { MessageIntake, namedMessages } from './message-intake.js';
 import type { UpstreamEventName } from '../upstream/socket.js';
@@ -32,6 +32,8 @@ const BACKFILL_MAX_PAGES = 20;
 const MAX_ROOMS = 300;
 /** A live cat with no matching run in the executions list for this long is taken as finished. */
 const ORPHAN_ACTIVITY_MS = 8000;
+/** A read position request the host could not take (busy, unreachable) is sent again after these waits. */
+const READ_RETRY_MS = [2000, 5000, 10000];
 
 export interface SyncOptions {
   readonly upstream: UpstreamClient;
@@ -226,46 +228,51 @@ export class Sync {
     this.#threadMeta.trigger(threadId);
   }
 
-  /** Per conversation: the read position request on its way, and the furthest one waiting behind it. */
-  readonly #reads = new Map<string, { next: string | null }>();
+  /** Per conversation: a read position request on its way, and whether the phone asked again meanwhile. */
+  readonly #reads = new Map<string, { again: boolean }>();
 
   /**
-   * The phone showed the owner this conversation up to `messageId` (construction plan item 15): the host's
-   * read position follows, so home on every device knows he has seen it. Only the phone says what was seen:
-   * a conversation open on a phone in the background, or a page that reached no screen, is not read. One
-   * request per conversation at a time; the one waiting behind it is the furthest asked for, so a late ask for
-   * an older message never displaces a newer one (the host keeps its position from going back anyway). Then
-   * home is read again for the host's unread and order. A failure is logged, never shown.
+   * The phone showed the owner the end of this conversation, with the app in front (construction plan item
+   * 15): the host moves his read position to its latest delivered message, as it does when he views a
+   * conversation at its end on the desktop (`POST /api/threads/:id/read/latest`). The host picks that message
+   * in its own order (a reply that finished last can sit above an earlier one in the timeline), and a reply
+   * still streaming does not count until it is delivered; then the phone shows it and says so again. Only the
+   * phone says when: a conversation left open on a phone in the background is not read. One request per
+   * conversation at a time, one more if the phone asked meanwhile; a host that is busy or unreachable is asked
+   * again after READ_RETRY_MS, then the next time the phone shows the end. Then home is read again.
    */
-  markRead(threadId: string, messageId: string): void {
+  markRead(threadId: string): void {
     const pending = this.#reads.get(threadId);
     if (pending) {
-      if (!pending.next || this.#later(threadId, messageId, pending.next)) pending.next = messageId;
+      pending.again = true;
       return;
     }
-    const slot = { next: null as string | null };
+    const slot = { again: true };
     this.#reads.set(threadId, slot);
     void (async () => {
-      let id: string | null = messageId;
-      while (id) {
-        try {
-          await this.#o.upstream.json('PATCH', `/api/threads/${encodeURIComponent(threadId)}/read`, { upToMessageId: id });
-        } catch (error) {
-          this.#o.log('warn', 'mobile gateway: could not move the read position', { threadId, error: String(error) });
-        }
-        id = slot.next;
-        slot.next = null;
+      while (slot.again && !this.#stopped) {
+        slot.again = false;
+        await this.#readLatest(threadId);
       }
       this.#reads.delete(threadId);
       this.homeData.soon();
     })();
   }
 
-  /** Whether `a` comes after `b` in the thread: by where the gateway read them, else by id (host ids begin with their time). */
-  #later(threadId: string, a: string, b: string): boolean {
-    const at = this.#o.store.timelineAt(threadId, a);
-    const bt = this.#o.store.timelineAt(threadId, b);
-    return at !== null && bt !== null && at !== bt ? at > bt : a > b;
+  async #readLatest(threadId: string): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.#o.upstream.json('POST', `/api/threads/${encodeURIComponent(threadId)}/read/latest`, {});
+        return;
+      } catch (error) {
+        const final = error instanceof UpstreamError && error.status < 500;
+        if (final || attempt >= READ_RETRY_MS.length || this.#stopped) {
+          this.#o.log('warn', 'mobile gateway: could not move the read position', { threadId, error: String(error) });
+          return;
+        }
+        await new Promise((r) => setTimeout(r, READ_RETRY_MS[attempt]).unref?.());
+      }
+    }
   }
 
   /** Publish newly final messages to the phone, and count them as unread when nobody has it open. */
@@ -285,8 +292,8 @@ export class Sync {
       // `message` goes out for the open conversation and, always, for the home rows (stars not folded).
       if (focusedNow || homeRow) this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId });
     }
-    // Someone else spoke in a conversation on home: the host's unread and order move with it.
-    if (messages.some((m) => m.author.kind !== 'user') && this.#o.store.homeData?.stars.some((star) => star.threadId === threadId)) this.homeData.soon();
+    // Anyone spoke in a conversation on home (the owner too, from another device): unread and order move with it.
+    if (messages.length && this.#o.store.homeData?.stars.some((star) => star.threadId === threadId)) this.homeData.soon();
     this.changed();
   }
 

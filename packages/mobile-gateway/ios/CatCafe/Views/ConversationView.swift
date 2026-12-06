@@ -117,7 +117,7 @@ private struct ConversationScreen: View {
         .onDisappear { app.didClose(store.id) }
         // Read is what he was shown: the newest message on screen, this conversation on top, the app in front.
         .onChange(of: shownNewest, initial: true) { _, newest in
-            if newest != nil { store.showedNewest() }
+            if newest != nil { store.showedNewest() } else { store.leftEnd() }
         }
         .animation(.easeOut(duration: 0.2), value: app.connection)
     }

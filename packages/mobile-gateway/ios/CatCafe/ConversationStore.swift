@@ -237,8 +237,9 @@ final class ConversationStore {
     }
 
     /// The owner sees the end of this conversation with the app in front: the Mac moves his read position
-    /// to its newest message, so home on every device knows he has seen it. One request at a time, the
-    /// newest shown going next; a failure is not shown (the next message shown tries again).
+    /// to its latest delivered message, so home on every device knows he has seen it. Said once per newest
+    /// message while he stays at the end; one request at a time, the newest shown going next. A request
+    /// that does not reach the Mac is said again the next time he sees the end.
     func showedNewest() {
         guard let newest = messages.last?.id, newest != readUpTo else { return }
         readUpTo = newest
@@ -248,10 +249,21 @@ final class ConversationStore {
             var sent: String?
             while let next = readUpTo, next != sent {
                 sent = next
-                try? await client.markRead(id, upTo: next)
+                do {
+                    try await client.markRead(id, upTo: next)
+                } catch {
+                    if readUpTo == next { readUpTo = nil }
+                    break
+                }
             }
             readSending = false
         }
+    }
+
+    /// He no longer sees the end (scrolled up, the app in the background, another screen on top): the next
+    /// time he does, it is said again, so a read the Mac could not take then is taken now.
+    func leftEnd() {
+        readUpTo = nil
     }
 
     /// The screen is (re)appearing: remember the newest message held before focus is sent and
