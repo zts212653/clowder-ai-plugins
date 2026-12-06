@@ -1181,12 +1181,12 @@
         }
       }
     },
-    "这条已经送到，后来在别处撤回或删掉了": {
+    "这条在别处撤回或删掉了": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This one arrived, and was withdrawn or deleted elsewhere since"
+            "value": "This one was withdrawn or deleted elsewhere"
           }
         }
       }

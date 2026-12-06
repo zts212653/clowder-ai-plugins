@@ -365,8 +365,9 @@ final class ConversationStore {
             switch response.status {
             case .removed:
                 // The host had it, and it was withdrawn or deleted since (on another device): nothing to show.
+                // Whether a cat got it first the receipt does not say, so neither does the notice.
                 dropPending(clientId)
-                toast = String(localized: "这条已经送到，后来在别处撤回或删掉了")
+                toast = String(localized: "这条在别处撤回或删掉了")
                 return
             case .canceled:
                 // The host took it in, and its queue withdrew it before any cat got it: not sent, for good. The

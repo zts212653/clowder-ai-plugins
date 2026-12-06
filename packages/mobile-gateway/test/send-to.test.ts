@@ -303,6 +303,25 @@ test('a retry sent again is answered by the receipt after it: the host replays a
   assert.ok(!sse.list().some((e) => e.event === 'message' && e.data.message.id === stored.id), 'not published');
 });
 
+test('a retry after a send this gateway answered is read through the receipt, not the answer it gave then', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  g.upstream.state.routingPreview = () => ({ status: 200, body: { targetCats: ['opus55'], reason: { kind: 'recent_replier' } } });
+  for (const status of ['canceled', 'removed'] as const) {
+    const clientId = randomUUID();
+    g.upstream.state.receipt = undefined;
+    const first = await g.send({ clientId, text: `示例：先发出去再${status}`, expectTo: ['opus55'] });
+    assert.deepEqual([first.status, (first.body as { status: string }).status], [202, 'accepted']);
+    // The phone never got that answer; on another device the message is then withdrawn.
+    const stored = g.upstream.state.messages.get(ASK)!.find((m: any) => m.clientMessageId === clientId);
+    g.upstream.state.receipt = () => ({ status: 200, body: { status, userMessage: { id: stored.id, timestamp: stored.timestamp } } });
+    const lookups = g.upstream.receipts.length;
+    const retry = await g.send({ clientId, text: `示例：先发出去再${status}`, expectTo: ['opus55'], retry: true });
+    assert.deepEqual([retry.status, (retry.body as { status: string }).status], [202, status], status);
+    assert.equal(g.upstream.receipts.length, lookups + 1, `${status}: the receipt was read`);
+  }
+});
+
 test('a first send is new to the host: its 202 is taken as it is, with no receipt lookup', async (t) => {
   const g = await bootAsk();
   t.after(g.close);

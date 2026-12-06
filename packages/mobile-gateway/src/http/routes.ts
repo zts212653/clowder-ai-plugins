@@ -69,8 +69,16 @@ interface Receipt {
 }
 const RECEIPT_STATUSES = new Set<string>(['accepted', 'delivered', 'canceled', 'removed']);
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SENT_MEMORY = 2000;
+
+/** A send this gateway made with one clientId: on its way until `answered`. */
+interface SentEntry {
+  readonly threadId: string;
+  readonly result: Promise<SendOutcome>;
+  answered: boolean;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const READY_WAIT_MS = 15_000;
 /** The host's limit for a draft's text. */
 const DRAFT_MAX_CHARS = 100_000;
@@ -92,7 +100,7 @@ const isRevision = (v: unknown): v is number => typeof v === 'number' && Number.
 
 export function createRoutes(s: RouteServices) {
   const pairFailures: number[] = [];
-  const sent = new Map<string, { threadId: string; result: Promise<SendOutcome> }>();
+  const sent = new Map<string, SentEntry>();
 
   async function requireDevice(req: IncomingMessage): Promise<DeviceRecord> {
     const key = bearer(req);
@@ -196,17 +204,24 @@ export function createRoutes(s: RouteServices) {
     const previous = sent.get(clientId);
     if (previous && previous.threadId !== threadId) throw new HttpError(409, 'client_id_conflict', 'This clientId was used for another conversation');
     let entry = previous;
-    if (!entry) {
+    // A retry is answered by what the host says now: an answer this gateway gave earlier may have been
+    // withdrawn since (on another device). Only a send still on its way is shared with it; a plain resend
+    // of an answered one gets that answer again.
+    if (!entry || (retry && entry.answered)) {
       await requireConversation(threadId);
       const send = { threadId, clientId, text, expectTo, draftRevision };
       const result = retry ? finishRetry(send) : firstSend(send);
-      entry = { threadId, result };
-      sent.set(clientId, entry);
+      const fresh: SentEntry = { threadId, result, answered: false };
+      entry = fresh;
+      sent.set(clientId, fresh);
       if (sent.size > SENT_MEMORY) sent.delete(sent.keys().next().value!);
       // A failed send may be retried with the same clientId; the API's idempotency key keeps it single.
-      result.catch(() => {
-        if (sent.get(clientId) === entry) sent.delete(clientId);
-      });
+      result.then(
+        () => (fresh.answered = true),
+        () => {
+          if (sent.get(clientId) === fresh) sent.delete(clientId);
+        },
+      );
     }
     const { messageId, status, draftRevision: draftAfter } = await entry.result;
     sendJson(res, 202, { clientId, messageId, status, draftRevision: draftAfter });
