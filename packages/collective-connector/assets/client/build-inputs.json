@@ -2576,7 +2576,7 @@
     },
     {
       "path": "scripts/build.mjs",
-      "sha256": "4ce1d79d7eec6e04cd020ace31d73aa1f583aa46da4e5d9696a8ec02cf03f0a4"
+      "sha256": "36065d2fba9ec058208eb4db24b2e843707341eefb82d42efa21f30a846006f7"
     },
     {
       "path": "src/BindingVoteCard.tsx",
