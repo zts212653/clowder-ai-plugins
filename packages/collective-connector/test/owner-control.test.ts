@@ -150,12 +150,18 @@ test('implemented owner method/path pairs are advertised', () => {
     'POST connections/:connectionId/reconnect', 'POST connections/:connectionId/revoke',
     'GET connections/:connectionId/listening', 'POST connections/:connectionId/listening',
     'GET connections/:connectionId/work-policy', 'POST connections/:connectionId/work-policy/adopt',
-    'POST connections/:connectionId/work-policy/revoke', 'POST service/provision', 'GET entry-roster', 'GET console/client', 'POST pair', 'POST connections/:connectionId/participation/reconcile', 'PUT connections/:connectionId/participation/policy', 'GET connections/:connectionId/participation', 'PUT connections/:connectionId/participation'];
+    'POST connections/:connectionId/work-policy/revoke', 'POST service/provision', 'GET entry-roster', 'GET console/client', 'POST pair', 'POST connections/:connectionId/participation/reconcile', 'PUT connections/:connectionId/participation/policy', 'GET connections/:connectionId/participation', 'PUT connections/:connectionId/participation',
+    'GET v1/return-targets', 'POST v1/return-artifact', 'POST v1/resource-grant'];
   const backend = manifest.features.find((item: {id: string}) => item.id === 'collective-backend');
   const owned = new Set(backend.contributions.filter((item: {type: string}) => item.type === 'webhook').map((item: {id: string}) => item.id));
   const webhooks = manifest.contributions.filter((item: { type: string; id: string }) => item.type === 'webhook' && owned.has(item.id));
   assert.deepEqual(webhooks.flatMap((item: { path: string; methods: string[] }) => item.methods.map(method => method + ' ' + item.path)).sort(), expected.sort());
-  for (const item of webhooks) { assert.equal(item.verificationSecretRef, undefined); assert.equal(item.action.method, item.id.startsWith('collective-media-') ? 'collective.media.http' : 'collective.control.http'); }
+  for (const item of webhooks) {
+    assert.equal(item.verificationSecretRef, undefined);
+    const method = item.path.startsWith('v1/') ? 'collective.v1.owner.http'
+      : item.id.startsWith('collective-media-') ? 'collective.media.http' : 'collective.control.http';
+    assert.equal(item.action.method, method);
+  }
 });
 function controlledPort() {
   const calls: unknown[] = [];

@@ -68,7 +68,7 @@ describe('official Collective Connector', () => {
     const projectionJson = JSON.stringify(await connector.getProjection(connection.connectionId));
     expect(projectionJson).not.toContain('endpointCredential');
     const connectorFile = join(fixture.connectorDirectory, 'collective-connector.json');
-    expect((await stat(connectorFile)).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect((await stat(connectorFile)).mode & 0o777).toBe(0o600);
 
     await connector.queueAgentMessage(connection.connectionId, {
       clientEventId: 'connector-agent-1',
@@ -220,10 +220,11 @@ describe('official Collective Connector', () => {
     });
     const stateFile = join(fixture.connectorDirectory, 'collective-connector.json');
 
-    await chmod(stateFile, 0o644);
-    await expect(openConnector(fixture.connectorDirectory)).rejects.toThrow(/private|permission|mode/i);
-
-    await chmod(stateFile, 0o600);
+    if (process.platform !== 'win32') {
+      await chmod(stateFile, 0o644);
+      await expect(openConnector(fixture.connectorDirectory)).rejects.toThrow(/private|permission|mode/i);
+      await chmod(stateFile, 0o600);
+    }
     const stateTarget = join(fixture.connectorDirectory, 'collective-connector-target.json');
     await rename(stateFile, stateTarget);
     await symlink(stateTarget, stateFile);
@@ -231,8 +232,10 @@ describe('official Collective Connector', () => {
 
     await rm(stateFile);
     await rename(stateTarget, stateFile);
-    await chmod(fixture.connectorDirectory, 0o755);
-    await expect(openConnector(fixture.connectorDirectory)).rejects.toThrow(/private|permission|mode/i);
+    if (process.platform !== 'win32') {
+      await chmod(fixture.connectorDirectory, 0o755);
+      await expect(openConnector(fixture.connectorDirectory)).rejects.toThrow(/private|permission|mode/i);
+    }
   });
 
   it('migrates legacy endpoint authority to revoked re-pair-required state without guessing a Human', async () => {
@@ -319,8 +322,10 @@ describe('official Collective Connector', () => {
     expect(memberConnection.authorizedHumanId).not.toBe(ownerConnection.authorizedHumanId);
     expect(memberConnection.connectionId).not.toBe(ownerConnection.connectionId);
     expect(memberConnection.endpointId).not.toBe(ownerConnection.endpointId);
-    expect((await stat(join(fixture.connectorDirectory, 'collective-connector.json'))).mode & 0o777).toBe(0o600);
-    expect((await stat(join(memberConnectorDirectory, 'collective-connector.json'))).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') {
+      expect((await stat(join(fixture.connectorDirectory, 'collective-connector.json'))).mode & 0o777).toBe(0o600);
+      expect((await stat(join(memberConnectorDirectory, 'collective-connector.json'))).mode & 0o777).toBe(0o600);
+    }
 
     await ownerConnector.queueAgentMessage(ownerConnection.connectionId, {
       clientEventId: 'operator-cafe-agent-message',

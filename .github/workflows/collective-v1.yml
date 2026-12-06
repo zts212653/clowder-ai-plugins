@@ -1,0 +1,69 @@
+name: Collective v1
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'packages/collective-connector/**'
+      - '.github/workflows/collective-v1.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: collective-v1-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Collective v1 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '9'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.18.0'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @clowder-ai/plugin-contract build
+      - run: pnpm --filter @clowder-ai/plugin-sdk build
+      - run: pnpm --filter @clowder-ai/collective-connector build
+      - name: Pack the Collective acceptance archive
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/collective-v1"
+          mkdir -p "$output"
+          node scripts/pack-publish-artifact.mjs packages/collective-connector "$output" > "$output/pack.json"
+      - name: Upload the Collective acceptance archive
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: collective-v1-package-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/collective-v1/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - run: pnpm --filter @clowder-ai/collective-connector typecheck
+      - run: pnpm --filter @clowder-ai/collective-connector test
+        if: runner.os != 'Windows'
+      - name: Test Collective on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: >-
+          pnpm --filter @clowder-ai/collective-connector exec node --import tsx --test --test-concurrency=1
+          test/module-lifecycle.test.ts test/remote-lifecycle.test.ts test/standalone-service.test.mjs test/windows-private-path.test.ts
+          && pnpm --filter @clowder-ai/collective-connector test:control
+          && pnpm --filter @clowder-ai/collective-connector test:transport
+          && pnpm --filter @clowder-ai/collective-connector test:business
+      - run: pnpm --filter @clowder-ai/collective-connector test:source

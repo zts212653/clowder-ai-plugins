@@ -23,6 +23,7 @@ export function collectiveClient(
   if (!serviceUrl) return { src: '' };
   const service = new URL(serviceUrl), url = new URL('/', service.origin);
   url.searchParams.set('hostOrigin', hostOrigin);
+  url.searchParams.set('view', 'v1');
   url.hash = service.hash;
   return { src: url.toString() };
 }

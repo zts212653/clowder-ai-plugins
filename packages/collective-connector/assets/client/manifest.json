@@ -4,14 +4,14 @@
   "files": [
     {
       "path": "/collective-client/app.css",
-      "size": 151229,
-      "sha256": "bd2828606d868e106d071b54db80ebeb9c725949e2d523ee59c172ec0d0a1fd2",
+      "size": 157510,
+      "sha256": "c6e81663bc4464f50d7faf13082c3b376763a35b79fa84f68746d2cc856235e7",
       "contentType": "text/css; charset=utf-8"
     },
     {
       "path": "/collective-client/app.js",
-      "size": 1348397,
-      "sha256": "ceb4ac824f08265f6a43a23cc320e3b6265c18d5d9a2cd138d616cd3b42f49a1",
+      "size": 1399517,
+      "sha256": "0584ac160f1e48a1d5fdf5a8a10dc399259d7631210bfcc99f8e8a684618315f",
       "contentType": "text/javascript; charset=utf-8"
     },
     {

@@ -32,6 +32,7 @@ import { provenEventLocation } from './event-location.js';
 import { channelRecordKey } from './channel-authority.js';
 import { humanAuthAttemptSchema, humanAuthBindingSchema, humanAuthCompletionSchema } from './human-auth-state.js';
 import { membershipSchema } from './membership-state.js';
+import { v1State } from './v1-model.js';
 import { reactionRecordSchema } from './reaction-state.js';
 
 export type { HumanAuthIntent } from './human-auth-state.js';
@@ -208,6 +209,7 @@ const serviceStateV2Schema = z
     humanAuthCompletions: z.record(z.string(), humanAuthCompletionSchema),
     collectives: z.record(z.string(), collectiveSchema),
     channels: z.record(z.string(), channelRecordSchema).default({}),
+    v1Sessions: v1State.optional(),
     memberships: z.record(z.string(), membershipSchema),
     invites: z.record(z.string(), inviteSchema),
     pairingIntents: z.record(z.string(), pairingIntentSchema),

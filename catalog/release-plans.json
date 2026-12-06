@@ -417,6 +417,17 @@
       "condition": "Activate after the paired Host with the PDL console (zts212653/clowder-ai#1982) is released and this exact archive is verified on it."
     },
     {
+      "pluginId": "official.collective-connector",
+      "version": "0.1.0-alpha.28",
+      "integrity": "sha512-/iwfExDYh2RVg1LSRZIj74zOBLvwjt8vvp8HRuiQtRJJNEQFkVaeS2xZPeZ8QasIjNzp9gBFzyOzXMzzRMRa8g==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-13T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/291",
+      "reason": "Collective v1 is a candidate paired with a Host change and is awaiting authorization for public npm release.",
+      "condition": "Activate after paired Host acceptance, maintainer approval, and verification of this exact archive on the public npm registry."
+    },
+    {
       "pluginId": "official.github-operations",
       "version": "0.1.0-alpha.47",
       "integrity": "sha512-hwcPXItrjtovQB+cu+iKY1MEHdEY/myZSRXcKNhOQ4PmgedNi8DwRnsbpmLMD1Wo+kH62P0vIWE38ofeQU915g==",

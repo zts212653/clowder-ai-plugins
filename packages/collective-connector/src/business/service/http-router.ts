@@ -31,6 +31,7 @@ import {
 } from './http-transport.js';
 import type { CollectiveServiceStore } from './store.js';
 import { routeWorkResultFileGet } from './work-result-file-http.js';
+import { routeV1 } from './v1-http.js';
 
 interface CollectiveHttpHandlerOptions {
   readonly store: CollectiveServiceStore;
@@ -39,11 +40,13 @@ interface CollectiveHttpHandlerOptions {
   readonly clientAssets?: CollectiveClientAssets;
   readonly bootstrapLinkPath?: string;
   readonly githubAppSetup?: GitHubAppManifestSetup;
+  readonly v1Streams?: Set<ServerResponse>;
 }
 
 export function createCollectiveHttpHandler(options: CollectiveHttpHandlerOptions) {
   const allowedOrigins = options.allowedHostOrigins instanceof Set ? options.allowedHostOrigins
     : new Set([...options.allowedHostOrigins].map(origin => new URL(origin).origin));
+  const v1Streams = options.v1Streams ?? new Set<ServerResponse>();
   const serveAsset = createCollectiveAssetResponder(options.clientAssets);
   return async (request: IncomingMessage, response: ServerResponse) => {
     try {
@@ -54,7 +57,7 @@ export function createCollectiveHttpHandler(options: CollectiveHttpHandlerOption
       if (request.method === 'POST' && !origin && !request.headers.authorization) forbiddenOrigin();
       if (origin && allowedOrigins.has(origin)) response.setHeader('access-control-allow-origin', origin);
       if (request.method === 'OPTIONS') {
-        response.setHeader('access-control-allow-methods', 'GET,POST,OPTIONS');
+        response.setHeader('access-control-allow-methods', 'GET,POST,PATCH,DELETE,OPTIONS');
         response.setHeader('access-control-allow-headers', 'authorization,content-type,range,x-collective-message-content,x-collective-human-id');
         response.writeHead(origin && allowedOrigins.has(origin) ? 204 : 403).end();
         return;
@@ -65,8 +68,12 @@ export function createCollectiveHttpHandler(options: CollectiveHttpHandlerOption
         if (typeof intendedHuman !== 'string' || current.human.humanId !== intendedHuman)
           throw new CollectiveServiceError('HUMAN_CONTEXT_CHANGED', 'This private expression belongs to a different signed-in person', 409);
       }
-      const assetPath = new URL(request.url ?? '/', 'http://collective.local').pathname;
-      if (serveAsset(request, response, assetPath, documentNonce)) return;
+      const url = new URL(request.url ?? '/', 'http://collective.local');
+      if (url.pathname.startsWith('/api/v1/')) {
+        await routeV1(options.store.v1, v1Streams, url, request, response);
+        return;
+      }
+      if (serveAsset(request, response, url.pathname, documentNonce)) return;
       await routeRequest(
         options.store,
         options.serviceOrigin,
