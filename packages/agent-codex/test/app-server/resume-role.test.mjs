@@ -56,12 +56,26 @@ test('new sessions and resumptions without a role keep the ordinary native turn 
   }
 });
 
-test('role-aware resume rejects a different native App Server before opening the thread', async (t) => {
-  const f = fixture({ initializeUserAgent: 'clowder-ai/0.174.0 (Windows; x86_64)' });
-  t.after(() => f.stop());
-  const result = await f.actions.openSession(resumedMember, f.context);
-  assert.deepEqual(result, { ok: false, code: 'failed', reason: 'Codex role-aware resume requires App Server 0.173.0' });
-  const [{ writes, lifecycle }] = f.processes;
-  assert.deepEqual(writes.map(({ method }) => method), ['initialize']);
-  assert.equal(lifecycle.ended, true);
+test('role-aware resume accepts newer stable App Server releases', async (t) => {
+  for (const version of ['0.173.1', '0.174.0', '1.0.0']) {
+    const f = fixture({ initializeUserAgent: `clowder-ai/${version} (Windows; x86_64)` });
+    t.after(() => f.stop());
+    assert.deepEqual(await f.actions.openSession(resumedMember, f.context), {
+      ok: true, binding: { state: 'bound', nativeSessionId: nativeThread },
+    });
+    assert.equal((await Array.fromAsync(f.actions.startTurn(turn, f.context))).at(-1).outcome, 'completed');
+  }
+});
+
+test('role-aware resume rejects unsupported App Server versions before opening the thread', async (t) => {
+  for (const userAgent of ['clowder-ai/0.172.9 (Windows)', 'clowder-ai/0.174.0-alpha.1 (Windows)', 'other/1.0.0 (Windows)']) {
+    const f = fixture({ initializeUserAgent: userAgent });
+    t.after(() => f.stop());
+    assert.deepEqual(await f.actions.openSession(resumedMember, f.context), {
+      ok: false, code: 'failed', reason: 'Codex role-aware resume requires App Server 0.173.0 or newer',
+    });
+    const [{ writes, lifecycle }] = f.processes;
+    assert.deepEqual(writes.map(({ method }) => method), ['initialize']);
+    assert.equal(lifecycle.ended, true);
+  }
 });

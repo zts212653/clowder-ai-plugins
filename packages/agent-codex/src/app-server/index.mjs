@@ -27,6 +27,11 @@ const oauthConfigKeys = ['model_provider', 'forced_login_method', 'cli_auth_cred
 const resumeUnavailable = { ok: false, code: 'resume_unavailable', reason: 'Codex native thread unavailable' };
 const oauthUnavailable = 'Codex App Server OAuth authorization is unavailable';
 
+function compatibleAppServer(userAgent) {
+  const version = /^clowder-ai\/(\d+)\.(\d+)\.\d+ /u.exec(userAgent ?? '');
+  return version !== null && (Number(version[1]) > 0 || Number(version[2]) >= 173);
+}
+
 async function verifyOAuthAccount(rpc, config, signal, authorizeAccount) {
   if (!authorizeAccount) {
     if (!oauthProviders.includes(config.model_provider) || config.forced_login_method !== 'chatgpt' ||
@@ -119,9 +124,10 @@ function create() {
                 clientInfo: { name: 'clowder-ai', title: 'Clowder AI', version: '1' },
                 capabilities: watcher || liveMcpServers !== undefined || roleInstructions ? { experimentalApi: true } : {},
               });
-              if (roleInstructions && !/^clowder-ai\/0\.173\.0 /u.test(initialized?.userAgent)) {
+              const compatible = compatibleAppServer(initialized?.userAgent);
+              if (roleInstructions && !compatible) {
                 await rpc.close().catch(() => undefined);
-                return { ok: false, code: 'failed', reason: 'Codex role-aware resume requires App Server 0.173.0' };
+                return { ok: false, code: 'failed', reason: 'Codex role-aware resume requires App Server 0.173.0 or newer' };
               }
               await rpc.notify('initialized');
               // An ordinary CLI profile may carry secrets in its tool config. Host-owned
@@ -151,7 +157,7 @@ function create() {
               }
               if (oauth) {
                 failureReason = oauthUnavailable;
-                if (!/^clowder-ai\/0\.173\.0 /u.test(initialized?.userAgent) ||
+                if (!compatible ||
                   !(await verifyOAuthAccount(rpc, config, context.signal, authorizeAccount))) throw new Error(oauthUnavailable);
                 if (watcher) {
                   failureReason = 'Codex watcher configuration unavailable';

@@ -12,7 +12,8 @@ const configured = { 'cat-cafe-collab': { enabled: true, default_tools_approval_
 const ready = { name: 'cat-cafe-collab', runtimeStatus: 'connected', tools: { get_message: {}, list_threads: {} } };
 
 function fixture(t, { config = configured, inventory = [ready], holdInventory = false, items = [], policyConfig, serverRequests = [],
-  requestInteraction, waitForResponse, accountReply, authorizeAccount } = {}) {
+  requestInteraction, waitForResponse, accountReply, authorizeAccount,
+  initializeUserAgent = 'clowder-ai/0.173.0 (Windows; x86_64)' } = {}) {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
   const exit = new PassThrough({ objectMode: true });
@@ -29,7 +30,7 @@ function fixture(t, { config = configured, inventory = [ready], holdInventory = 
       requests.push({ method, params, id, result, error });
       if (!method && id === waitForResponse) complete();
       const reply = result => sends({ id, result });
-      if (method === 'initialize') reply({ userAgent: 'clowder-ai/0.173.0 (Windows; x86_64)' });
+      if (method === 'initialize') reply({ userAgent: initializeUserAgent });
       if (method === 'config/read') reply({ config: { model_provider: 'openai', mcp_servers: config,
         forced_login_method: 'chatgpt', cli_auth_credentials_store: 'file', forced_chatgpt_workspace_id: 'synthetic',
         ...policyConfig } });
@@ -88,7 +89,8 @@ test('ordinary native auth hands Host only a same-connection account/workspace d
     workspaceRouting: { chatgptAccountId: 'current-fixture-workspace' } };
   const native = { sandbox: 'danger-full-access', approvalPolicy: 'on-request' };
   const policyConfig = { sandbox_mode: native.sandbox, approval_policy: native.approvalPolicy, forced_chatgpt_workspace_id: null };
-  const f = fixture(t, { accountReply, policyConfig, authorizeAccount: async value => {
+  const f = fixture(t, { accountReply, policyConfig, initializeUserAgent: 'clowder-ai/0.174.1 (Windows; x86_64)',
+    authorizeAccount: async value => {
     proof.push(value);
     assert.equal(f.requests.some(r => r.method.startsWith('thread/')), false);
     return true;
