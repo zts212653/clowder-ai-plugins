@@ -4,14 +4,14 @@
   "files": [
     {
       "path": "/collective-client/app.css",
-      "size": 151229,
-      "sha256": "bd2828606d868e106d071b54db80ebeb9c725949e2d523ee59c172ec0d0a1fd2",
+      "size": 157132,
+      "sha256": "30a02a84df0af1e5e538e43370ffed116560c34be8b271d26eb90ce530132d4e",
       "contentType": "text/css; charset=utf-8"
     },
     {
       "path": "/collective-client/app.js",
-      "size": 1348397,
-      "sha256": "ceb4ac824f08265f6a43a23cc320e3b6265c18d5d9a2cd138d616cd3b42f49a1",
+      "size": 1398563,
+      "sha256": "cfbc98b64c697a5b9042104957665d29df820a3f111daff520b6f45dc7ddd5b2",
       "contentType": "text/javascript; charset=utf-8"
     },
     {
@@ -22,8 +22,8 @@
     },
     {
       "path": "/index.html",
-      "size": 593,
-      "sha256": "7d0a9321c00150e9e73a1c1489ef7e35f569f10a9c37b5841a5e5dc2a2ec505c",
+      "size": 608,
+      "sha256": "81a70737e6073aeecef46892a1ff9a9b78709dcef41400536c6025040a43115e",
       "contentType": "text/html; charset=utf-8"
     }
   ]
