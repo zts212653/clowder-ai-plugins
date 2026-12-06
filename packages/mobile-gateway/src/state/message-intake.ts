@@ -1,5 +1,5 @@
 import type { Message } from '../model/protocol.js';
-import type { UpstreamMessage } from '../model/messages.js';
+import { isDraft, type UpstreamMessage } from '../model/messages.js';
 import type { UpstreamClient } from '../upstream/http.js';
 import { readMessages, readMessagesById } from '../upstream/reads.js';
 import { KeyedDebounce, type Logger } from './schedule.js';
@@ -18,10 +18,44 @@ export interface MessageIntakeOptions {
   readonly fresh: (threadId: string, messages: readonly Message[]) => void;
 }
 
-/** A message the host carried in an event: it has an id and a time. */
+/** A message as the host's history gives it: it has an id and a time. */
 function isMessage(value: unknown): value is UpstreamMessage {
   const m = value as UpstreamMessage | null;
   return typeof m?.id === 'string' && typeof m.timestamp === 'number';
+}
+
+/** What a host message event says: the final messages it names (by id), whether it named only a draft, and whether it @-s the owner. */
+export interface NamedMessages {
+  readonly ids: readonly string[];
+  /** It named only a draft (a reply still being written): nothing to read yet. */
+  readonly draft: boolean;
+  readonly mentionsUser: boolean;
+}
+
+const idOf = (m: unknown) => (m as { id?: unknown } | null)?.id;
+const mentions = (m: unknown) => Boolean((m as { mentionsUser?: unknown } | null)?.mentionsUser);
+const strings = (values: unknown[]) => values.filter((v): v is string => typeof v === 'string');
+
+/**
+ * The messages a host event names. Their bodies in the event are a different projection from
+ * `/api/messages` (a lifecycle snapshot has no `type` and no hydrated `replyPreview`), so they are not
+ * taken from it: only the ids.
+ */
+export function namedMessages(event: 'thread_message_appended' | 'messages_delivered' | 'message_lifecycle_updated', p: Record<string, unknown>): NamedMessages {
+  switch (event) {
+    case 'thread_message_appended':
+      return { ids: strings([p.messageId]), draft: false, mentionsUser: mentions(p) };
+    case 'messages_delivered': {
+      const carried = Array.isArray(p.messages) ? p.messages : [];
+      const ids = new Set(strings([...(Array.isArray(p.messageIds) ? p.messageIds : []), ...carried.map(idOf)]));
+      return { ids: [...ids], draft: false, mentionsUser: mentions(p) || carried.some(mentions) };
+    }
+    case 'message_lifecycle_updated': {
+      const m = p.message as UpstreamMessage | undefined;
+      const draft = typeof m?.id === 'string' && isDraft(m);
+      return { ids: draft ? [] : strings([idOf(m)]), draft, mentionsUser: mentions(p) || mentions(m) };
+    }
+  }
 }
 
 /** What one thread's next read covers: its latest page, and/or messages by id. */
@@ -40,11 +74,10 @@ function newJob(): Job {
 
 /**
  * How messages come in from the host, reading as little as it can (the owner's instance re-read every
- * watched thread's latest 30 on each reconnect and each message event):
- * - an event that carries its messages (`message_lifecycle_updated`, `messages_delivered`) is taken as
- *   it is, with no read;
- * - a bare append (`thread_message_appended`) reads just those messages by id;
- * - a catch-up (a finished turn, an event without its message, a (re)connect) reads the latest page.
+ * watched thread's latest 30 on each reconnect and each message event). Every message enters through
+ * `/api/messages`, the history projection the phone's split and quotes are made from:
+ * - an event that names messages (appended, delivered, a final lifecycle update) reads just those, by id;
+ * - a catch-up (a finished turn, an event that names none, a (re)connect) reads the latest page.
  * Every read goes through one scheduler: a thread is queued at most once (asks merge), a thread whose
  * read is in flight gets at most one more after it, and at most READS_AT_ONCE reads run across the gateway.
  */
@@ -70,17 +103,11 @@ export class MessageIntake {
     this.#soon.stop();
   }
 
-  /** Messages the host carried in an event. */
-  take(threadId: string, messages: readonly unknown[]): void {
-    const fresh = this.#o.store.ingest(threadId, messages.filter(isMessage));
-    if (fresh.length) this.#o.fresh(threadId, fresh);
-  }
-
-  /** The host says a message was appended (its id, no body). */
-  appended(threadId: string, messageId: string): void {
+  /** Read these messages shortly, by id (asks within a burst share one read). */
+  read(threadId: string, messageIds: readonly string[]): void {
     let ids = this.#soonIds.get(threadId);
     if (!ids) this.#soonIds.set(threadId, (ids = new Set()));
-    ids.add(messageId);
+    for (const id of messageIds) ids.add(id);
     this.#soon.trigger(threadId);
   }
 
@@ -137,15 +164,20 @@ export class MessageIntake {
     }
   }
 
+  #take(threadId: string, messages: readonly unknown[]): void {
+    const fresh = this.#o.store.ingest(threadId, messages.filter(isMessage));
+    if (fresh.length) this.#o.fresh(threadId, fresh);
+  }
+
   async #run(threadId: string, job: Job): Promise<void> {
     const { upstream, log } = this.#o;
     try {
       if (job.latest) {
         const page = await readMessages(upstream, threadId, LATEST_PAGE);
-        this.take(threadId, page.messages);
+        this.#take(threadId, page.messages);
         for (const m of page.messages) job.ids.delete(m.id);
       }
-      if (job.ids.size) this.take(threadId, await readMessagesById(upstream, threadId, [...job.ids]));
+      if (job.ids.size) this.#take(threadId, await readMessagesById(upstream, threadId, [...job.ids]));
     } catch (error) {
       log('warn', 'mobile gateway: message read failed', { threadId, error: String(error) });
     }

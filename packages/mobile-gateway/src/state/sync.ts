@@ -17,7 +17,7 @@ import { applyActivity, KeyedThrottle, sameStatus, type ActivityEvent } from '..
 import type { SseHub } from '../sse/hub.js';
 import type { UpstreamClient } from '../upstream/http.js';
 import { readCats, readExecutions, readGroups, readSince, readThreads } from '../upstream/reads.js';
-import { MessageIntake } from './message-intake.js';
+import { MessageIntake, namedMessages } from './message-intake.js';
 import type { UpstreamEventName } from '../upstream/socket.js';
 import { HomeDataSync } from './home-data-sync.js';
 import type { LabelKeeper } from './label-keeper.js';
@@ -377,26 +377,14 @@ export class Sync {
         return;
       }
       case 'thread_message_appended':
-        // A bare hint: read just that message (or catch up when it names none).
-        if (threadId && typeof p.messageId === 'string') this.#messages.appended(threadId, p.messageId);
-        else if (threadId) this.#messages.catchUp(threadId);
-        if (p.mentionsUser) this.homeData.soon();
-        return;
-      case 'messages_delivered': {
-        // The delivered messages come with the event.
-        const carried = Array.isArray(p.messages) ? p.messages : null;
-        if (threadId && carried?.length) this.#messages.take(threadId, carried);
-        else if (threadId) this.#messages.catchUp(threadId);
-        if (p.mentionsUser || carried?.some((m) => (m as { mentionsUser?: unknown })?.mentionsUser)) this.homeData.soon();
-        return;
-      }
+      case 'messages_delivered':
       case 'message_lifecycle_updated': {
-        // The event carries the message's own snapshot: `{threadId, commit?, message}`.
-        const message = p.message as { id?: unknown; mentionsUser?: unknown } | undefined;
-        if (threadId && typeof message?.id === 'string') this.#messages.take(threadId, [message]);
-        else if (threadId) this.#messages.catchUp(threadId);
-        if (p.commit) this.#executions.trigger('all');
-        if (p.mentionsUser || message?.mentionsUser) this.homeData.soon();
+        // Read the messages the event names (by id); an event that names none: catch up.
+        const named = namedMessages(name, p);
+        if (threadId && named.ids.length) this.#messages.read(threadId, named.ids);
+        else if (threadId && !named.draft) this.#messages.catchUp(threadId);
+        if (name === 'message_lifecycle_updated' && p.commit) this.#executions.trigger('all');
+        if (named.mentionsUser) this.homeData.soon();
         return;
       }
       case 'thread_created':

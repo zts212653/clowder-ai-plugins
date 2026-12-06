@@ -1,8 +1,10 @@
 // How much the gateway reads from the host for messages (owner instance, boot125: every reconnect re-read
-// every watched thread at once, and every message event re-read the latest 30). Events that carry their
-// messages are taken as they are; a bare append reads just those ids; a catch-up reads the latest page.
-// Every read goes through one scheduler: per thread coalesced, at most two in flight. All data is made up.
+// every watched thread at once, and every message event re-read the latest 30). An event that names
+// messages reads just those ids (their bodies in the event are not the history projection); a catch-up
+// reads the latest page. Every read goes through one scheduler: per thread coalesced, at most two in
+// flight. All data is made up.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -86,27 +88,92 @@ test('reconnect backoff: 1 s, 2 s, 5 s, 10 s, 30 s (±20%); only a connection th
   assert.equal(backoff.next(), 12_000); // 10 s + 20%
 });
 
-test('events that carry their messages (the host\'s real envelopes) are taken as they are, without reading', async (t) => {
+/**
+ * A finished cat reply as `/api/messages` gives it (the history projection: `type`, `origin`, the output
+ * layout, a hydrated `replyPreview`), and as the host's event snapshot carries it: no `type`, `replyTo` only.
+ */
+function finishedReply(threadId: string, at: number, earlier: string, final: string) {
+  const content = `${earlier}\n\n${final}`;
+  const turn = `inv_demo_${++seq}`;
+  const use = { id: `tool_demo_use_${seq}`, executionRef: turn, type: 'tool_use', label: 'opus55 → Read', toolName: 'Read', timestamp: at - 2000, toolUseId: `call_demo_${seq}` };
+  const result = { id: `tool_demo_result_${seq}`, executionRef: turn, type: 'tool_result', label: 'opus55 → Read', detail: '示例：读完', timestamp: at - 1000, toolUseId: `call_demo_${seq}`, status: 'ok', endTimeMs: at - 1000 };
+  const history = msg(threadId, 'opus55', at, {
+    content,
+    type: 'assistant',
+    origin: 'stream',
+    toolEvents: [use, result],
+    lifecycle: { kind: 'response', status: 'completed', invocationId: turn },
+    replyTo: 'msg_demo_parent',
+    replyPreview: { content: '示例：被问的那句', kind: 'text' },
+    extra: {
+      stream: { invocationId: `exec_${turn}`, turnInvocationId: turn },
+      outputLayout: {
+        v: 1,
+        status: 'available',
+        basis: 'successful_turn_last_tool',
+        owner: { threadId, catId: 'opus55', turnInvocationId: turn },
+        contentRevision: { length: content.length, sha256: createHash('sha256').update(content).digest('hex') },
+        runs: [
+          { id: 'early', channel: 'commentary', start: 0, end: earlier.length, gluePrefixLength: 0 },
+          { id: 'final', channel: 'final', start: earlier.length, end: content.length, gluePrefixLength: 2 },
+        ],
+        order: [
+          { kind: 'run', runId: 'early' },
+          { kind: 'tool', toolEventId: use.id, executionRef: turn },
+          { kind: 'tool', toolEventId: result.id, executionRef: turn },
+          { kind: 'run', runId: 'final' },
+        ],
+      },
+    },
+  });
+  const { type: _type, replyPreview: _preview, ...snapshot } = history as typeof history & { replyPreview?: unknown };
+  return { history, snapshot };
+}
+
+test('an event naming a final message reads it by id, so it enters as the history shows it (split and quote)', async (t) => {
   const g = await boot(0);
   t.after(g.close);
   await g.focus(P);
   const sse = events(g.port, g.key);
   await new Promise((r) => setTimeout(r, 50));
   const before = g.reads(P).length;
-  // As the host (lifecycle-message-update.ts emitSnapshot): `{commit?, threadId, message}`.
-  const reply = msg(P, 'opus55', Date.now(), { content: '示例：生命周期带来的回话', mentionsUser: true });
   const homeReads = g.upstream.constellationReads.length;
-  g.upstream.io.to(`thread:${P}`).emit('message_lifecycle_updated', { commit: 'applied', threadId: P, message: reply });
-  await sse.waitFor((e) => e.event === 'message' && e.data.message.text === '示例：生命周期带来的回话');
-  await until(() => g.upstream.constellationReads.length > homeReads); // it @-ed the owner: home data is read again
+  const { history, snapshot } = finishedReply(P, Date.now(), '示例：我先去看一眼。', '示例：看完了，都接上了。');
+  g.upstream.state.messages.get(P)!.push(history);
+  // As the host (lifecycle-message-update.ts emitSnapshot): `{commit?, threadId, message}`.
+  g.upstream.io.to(`thread:${P}`).emit('message_lifecycle_updated', { commit: 'applied', threadId: P, message: { ...snapshot, mentionsUser: true } });
+  const got = await sse.waitFor((e) => e.event === 'message' && e.data.message.id === history.id);
+  assert.deepEqual([got.data.message.earlier, got.data.message.text], [[{ text: '示例：我先去看一眼。' }], '示例：看完了，都接上了。']);
+  assert.equal(got.data.message.quote?.text, '示例：被问的那句');
+  assert.deepEqual(g.reads(P).slice(before).map((r) => r.messageIds), [[history.id]]); // one read, by id
+  await until(() => g.upstream.constellationReads.length > homeReads); // it @-ed the owner: home data is read again at once
+  // A snapshot still being written is ignored, as before.
   const draft = msg(P, 'opus55', Date.now(), { content: '示例：还在写', lifecycle: { status: 'processing' } });
   g.upstream.io.to(`thread:${P}`).emit('message_lifecycle_updated', { threadId: P, message: draft });
-  const delivered = msg(P, 'owner', Date.now(), { content: '示例：送达带来的话' });
-  g.upstream.io.to(`thread:${P}`).emit('messages_delivered', { threadId: P, messageIds: [delivered.id], deliveredAt: Date.now(), messages: [delivered] });
-  await sse.waitFor((e) => e.event === 'message' && e.data.message.text === '示例：送达带来的话');
   await new Promise((r) => setTimeout(r, 600));
-  assert.equal(g.reads(P).length, before); // nothing was read
-  assert.ok(!sse.list().some((e) => e.event === 'message' && e.data.message.text === '示例：还在写'));
+  assert.equal(g.reads(P).slice(before).length, 1);
+  sse.close();
+});
+
+test('delivered messages are read by id too; a burst of events for one thread is one read with all their ids', async (t) => {
+  const g = await boot(0);
+  t.after(g.close);
+  await g.focus(P);
+  const sse = events(g.port, g.key);
+  await new Promise((r) => setTimeout(r, 50));
+  const before = g.reads(P).length;
+  const owner = msg(P, 'owner', Date.now(), { content: '示例：送达的一句', replyTo: 'msg_demo_parent', replyPreview: { content: '示例：被回的那句', kind: 'text' } });
+  const { type: _t, replyPreview: _p, ...ownerSnapshot } = owner as typeof owner & { replyPreview?: unknown };
+  const replies = [0, 1].map((i) => finishedReply(P, Date.now() + 10 + i, `示例：前面 ${i}`, `示例：回答 ${i}`));
+  g.upstream.state.messages.get(P)!.push(owner, ...replies.map((r) => r.history));
+  g.upstream.io.to(`thread:${P}`).emit('messages_delivered', { threadId: P, messageIds: [owner.id], deliveredAt: Date.now(), messages: [ownerSnapshot] });
+  for (const r of replies) g.upstream.io.to(`thread:${P}`).emit('message_lifecycle_updated', { commit: 'applied', threadId: P, message: r.snapshot });
+  const delivered = await sse.waitFor((e) => e.event === 'message' && e.data.message.id === owner.id);
+  assert.equal(delivered.data.message.quote?.text, '示例：被回的那句');
+  await sse.waitFor((e) => e.event === 'message' && e.data.message.id === replies[1]!.history.id);
+  await new Promise((r) => setTimeout(r, 400));
+  const reads = g.reads(P).slice(before);
+  assert.deepEqual(reads.map((r) => [...(r.messageIds ?? [])].sort()), [[owner.id, ...replies.map((r) => r.history.id)].sort()]);
   sse.close();
 });
 
@@ -152,9 +219,11 @@ test('review: a message missed while disconnected is found although a newer one 
   const missed = msg(P, 'opus55', now, { content: '示例：断线时说的 B' }); // on the host, no event reached the gateway
   g.upstream.state.messages.get(P)!.push(missed);
   const live = msg(P, 'opus55', now + 1000, { content: '示例：后来实时到的 C' });
+  const before = g.reads(P).length;
+  g.upstream.state.messages.get(P)!.push(live);
   g.upstream.io.to(`thread:${P}`).emit('message_lifecycle_updated', { commit: 'applied', threadId: P, message: live });
   await sse.waitFor((e) => e.event === 'message' && e.data.message.text === '示例：后来实时到的 C');
-  g.upstream.state.messages.get(P)!.push(live);
+  assert.deepEqual(g.reads(P).slice(before).map((r) => r.messageIds), [[live.id]]); // C alone, by id: B is not seen yet
   g.upstream.io.to(`thread:${P}`).emit('agent_message', { type: 'done', catId: 'opus55', threadId: P, isFinal: true }); // a catch-up
   await sse.waitFor((e) => e.event === 'message' && e.data.message.text === '示例：断线时说的 B');
   sse.close();
@@ -171,7 +240,7 @@ test('a reconnect catches up 50 watched threads, each once, at most two reads at
   await until(() => new Set(g.upstream.messageReads.slice(before).map((r) => r.threadId)).size >= watched.length, 15_000);
   await new Promise((r) => setTimeout(r, 500));
   const reads = g.upstream.messageReads.slice(before);
-  t.diagnostic(`reconnect, 50 watched threads: ${reads.length} message reads (${reads.filter((r) => r.after).length} after-reads, ${reads.filter((r) => !r.after && !r.messageIds).length} latest-page reads of limit ${reads[0]?.limit}), at most ${g.upstream.messagesInFlightMax()} in flight`);
+  t.diagnostic(`reconnect, 50 watched threads: ${reads.length} message reads (${reads.filter((r) => !r.after && !r.messageIds).length} latest-page reads of limit ${reads[0]?.limit}), at most ${g.upstream.messagesInFlightMax()} in flight`);
   assert.equal(reads.length, watched.length); // each watched thread once
   assert.ok(reads.every((r) => !r.after && !r.messageIds && r.limit === 30), 'each a latest-page read');
   assert.deepEqual(new Set(reads.map((r) => r.threadId)), new Set(watched));
