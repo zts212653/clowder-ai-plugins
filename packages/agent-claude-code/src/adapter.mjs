@@ -1,3 +1,5 @@
+import { parseClaudeQuotaSample } from './quota.mjs';
+
 const unavailable = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
 const sessionIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -24,6 +26,12 @@ function create() {
           async detect(_input, context) {
             const state = (await context?.nativeRuntime?.inspect?.(context.signal)) ?? unavailable;
             return state;
+          },
+          async quota(_input, context) {
+            const terminal = context?.nativeRuntime?.terminal;
+            if (!terminal) throw new Error(unavailable.reason);
+            const { output, observedAt } = await terminal.capture({ submit: '/usage' }, context.signal);
+            return parseClaudeQuotaSample(output, observedAt);
           },
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
