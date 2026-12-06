@@ -54,17 +54,31 @@ async function launch(dataDirectory, environment = {}) {
     stderr += text;
   });
   const exited = once(child, 'exit');
-  const timeout = setTimeout(() => child.kill('SIGKILL'), 15_000);
+  // Cold Windows CI startup includes the TypeScript loader and native ACL checks.
+  const startupLimit = process.platform === 'win32' ? 60_000 : 15_000;
+  let startupExpired = false;
+  const startupTimer = setTimeout(() => {
+    startupExpired = true;
+    child.kill('SIGKILL');
+  }, startupLimit);
   const stop = async () => {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-    await exited;
-    clearTimeout(timeout);
+    if (child.exitCode !== null || child.signalCode !== null) return exited;
+    child.kill('SIGTERM');
+    const stopTimer = setTimeout(() => child.kill('SIGKILL'), 10_000);
+    try {
+      await exited;
+    } finally {
+      clearTimeout(stopTimer);
+    }
   };
   try {
     let output = '';
     const ready = await new Promise((resolve, reject) => {
       child.once('error', reject);
-      child.once('exit', () => reject(new Error(`Service exited before ready: ${stderr}`)));
+      child.once('exit', (code, signal) => {
+        const reason = startupExpired ? `startup timed out after ${startupLimit} ms` : `code=${code}, signal=${signal}`;
+        reject(new Error(`Service exited before ready (${reason}): ${stderr}`));
+      });
       child.stdout.setEncoding('utf8').on('data', (text) => {
         output += text;
         if (output.includes('\n')) {
@@ -77,6 +91,8 @@ async function launch(dataDirectory, environment = {}) {
   } catch (error) {
     await stop();
     throw error;
+  } finally {
+    clearTimeout(startupTimer);
   }
 }
 
