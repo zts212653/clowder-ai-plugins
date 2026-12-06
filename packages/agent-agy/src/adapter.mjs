@@ -6,6 +6,7 @@ import {
   parseAgyStreamJsonLine,
   summarizeAgyStreamJsonTurn,
 } from './agy-stream-json-parser.mjs';
+import { parseAgyCliUsageWindows } from './quota.mjs';
 
 const unavailable = {
   status: 'unavailable',
@@ -49,6 +50,15 @@ function create() {
               (await context?.nativeRuntime?.inspect?.(context.signal)) ??
               unavailable;
             return state;
+          },
+
+          async quota(_input, context) {
+            const terminal = context?.nativeRuntime?.terminal;
+            if (!terminal) throw new Error(unavailable.reason);
+            const { output, observedAt } = await terminal.capture({ submit: '/usage' }, context.signal);
+            const windows = parseAgyCliUsageWindows(output);
+            if (!windows.length) throw new Error('Antigravity quota observation unavailable');
+            return { source: 'native-command', observedAt, windows };
           },
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;

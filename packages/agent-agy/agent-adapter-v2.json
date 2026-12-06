@@ -14,7 +14,8 @@
         "openSession",
         "startTurn",
         "cancel",
-        "release"
+        "release",
+        "quota"
       ]
     }
   ]
