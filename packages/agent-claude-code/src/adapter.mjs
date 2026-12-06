@@ -7,15 +7,31 @@ import { parseClaudeQuotaSample } from './quota.mjs';
 const unavailable = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
 const sessionIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-function readUsage(raw) {
+function inputTokens(raw) {
+  const counts = [raw?.input_tokens, raw?.cache_read_input_tokens, raw?.cache_creation_input_tokens]
+    .filter((value) => Number.isSafeInteger(value) && value >= 0);
+  const total = counts.reduce((sum, value) => sum + value, 0);
+  return counts.length && Number.isSafeInteger(total) ? total : undefined;
+}
+
+function readUsage(terminal, lastTurnInputTokens, model) {
+  const raw = terminal?.usage;
+  const models = terminal?.modelUsage ?? terminal?.model_usage ?? {};
+  const windows = Object.values(models);
+  const modelUsage = models[model] ?? (windows.length === 1 ? windows[0] : undefined);
+  const window = modelUsage?.contextWindow ?? modelUsage?.context_window;
+  const costUsd = terminal?.total_cost_usd;
   const counts = Object.fromEntries(
     [
-      ['inputTokens', raw?.input_tokens],
+      ['inputTokens', inputTokens(raw)],
       ['outputTokens', raw?.output_tokens],
       ['cacheReadTokens', raw?.cache_read_input_tokens],
       ['cacheCreationTokens', raw?.cache_creation_input_tokens],
+      ['lastTurnInputTokens', lastTurnInputTokens],
+      ['contextWindowSize', window > 0 ? window : undefined],
     ].filter(([, value]) => Number.isSafeInteger(value) && value >= 0),
   );
+  if (Number.isFinite(costUsd) && costUsd >= 0) Object.assign(counts, { costUsd, costEstimated: false });
   return Object.keys(counts).length ? counts : undefined;
 }
 
@@ -92,6 +108,8 @@ function create() {
             const streamedText = new Map();
             let initialized = false;
             let lastAssistantThinkingOnly = false;
+            let lastTurnInputTokens;
+            let primaryModel;
             let terminal;
             try {
               const stream = await runtime.run({ hostSessionId: input.sessionId, args, stdin: input.prompt }, signal);
@@ -107,7 +125,7 @@ function create() {
                       message: 'malformed_toolcall: Claude 本轮工具调用未完成，客户端没有返回文本或工具调用。',
                     };
                   }
-                  const usage = readUsage(terminal?.usage);
+                  const usage = readUsage(terminal, lastTurnInputTokens, primaryModel);
                   yield {
                     type: 'done',
                     outcome: signal.aborted ? 'cancelled' : success && !malformed ? 'completed' : 'failed',
@@ -138,9 +156,15 @@ function create() {
                   const lane = value.parent_tool_use_id ?? null;
                   if (event?.type === 'message_start') {
                     const id = event.message?.id;
+                    if (lane === null && event.message?.model !== '<synthetic>') {
+                      primaryModel = event.message?.model;
+                      lastTurnInputTokens = inputTokens(event.message?.usage);
+                    }
                     if (typeof id === 'string' && id && event.message.model !== '<synthetic>') {
                       activeMessages.set(lane, { id });
                     } else activeMessages.delete(lane);
+                  } else if (event?.type === 'message_delta' && lane === null && activeMessages.has(lane)) {
+                    lastTurnInputTokens ??= inputTokens(event.usage);
                   } else if (event?.type === 'message_stop') {
                     activeMessages.delete(lane);
                   } else {

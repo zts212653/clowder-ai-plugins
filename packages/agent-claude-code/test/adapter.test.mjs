@@ -52,6 +52,49 @@ test('Claude CLI only classifies a differing saved identity as stale', async () 
   });
 });
 
+test('Claude CLI reports total input, last primary message usage and the observed context window', async () => {
+  const { actions } = plugin.create().start();
+  const session = { sessionId: 'usage', instructions: 'fixture role' };
+  const model = 'claude-opus-4-6';
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: { prepare: async () => ({ agentFile: 'private-file' }) },
+  };
+  const message = (id, usage, parent = null) => ({
+    type: 'stream_event',
+    parent_tool_use_id: parent,
+    event: { type: 'message_start', message: { id, model, usage } },
+  });
+  assert.equal((await actions.openSession(session, context)).ok, true);
+  for (const [startUsage, deltaUsage, expectedLast] of [
+    [{ input_tokens: 4, cache_read_input_tokens: 6, cache_creation_input_tokens: 8 }, { output_tokens: 77 }, 18],
+    [undefined, { input_tokens: 12 }, 12],
+    [undefined, { output_tokens: 77 }, undefined],
+  ]) {
+    context.nativeRuntime.run = async function* () {
+      for (const value of [
+        { type: 'system', subtype: 'init', session_id: nativeId },
+        message('primary-first', { input_tokens: 500 }),
+        message('primary-final', startUsage),
+        { type: 'stream_event', event: { type: 'message_delta', usage: deltaUsage } },
+        message('child', { input_tokens: 999 }, 'tool-1'),
+        {
+          type: 'result', subtype: 'success', total_cost_usd: 0.05,
+          usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 20, cache_creation_input_tokens: 30 },
+          model_usage: { other: { context_window: 1000 }, [model]: { context_window: 200000 } },
+        },
+      ]) yield { kind: 'record', value };
+      yield { kind: 'exit', code: 0 };
+    };
+    const events = await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'turn', prompt: 'prompt' }, context));
+    assert.deepEqual(events.at(-1).messageUsage, {
+      inputTokens: 60, outputTokens: 5, cacheReadTokens: 20, cacheCreationTokens: 30,
+      contextWindowSize: 200000, costUsd: 0.05, costEstimated: false,
+      ...(expectedLast === undefined ? {} : { lastTurnInputTokens: expectedLast }),
+    });
+  }
+});
+
 test('Claude CLI only publishes explicitly tagged assistant narration', async () => {
   const { actions } = plugin.create().start();
   const session = { sessionId: 'narration', instructions: 'fixture role' };
