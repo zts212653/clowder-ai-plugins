@@ -68,6 +68,7 @@ export async function startCollectiveServer(options: StartCollectiveServerOption
     close: () => {
       options.store.stopArtifactOwnerRelay();
       for (const stream of v1Streams) stream.end();
+      options.store.v1.close();
       return closeServer(server);
     },
   };

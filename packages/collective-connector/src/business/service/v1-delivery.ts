@@ -17,7 +17,10 @@ export function refreshV1Stages(record: V1Record, eventId: string) {
 
 export function advanceV1Delivery(record: V1Record, delivery: Delivery, binding: V1Binding) {
   const action = delivery.requestedAction;
-  if (binding.authTier === 'chat_only' && action) {
+  const authorized = record.approvals.some(item => item.approvalId === delivery.approvalId && item.decision === 'approved_once');
+  if (authorized) {
+    delivery.stage = 'executing';
+  } else if (binding.authTier === 'chat_only' && action) {
     delivery.stage = 'rejected';
   } else if (action && (binding.authTier === 'manual' || action.targetResource === v1RedisConfigurationStatus ||
     !binding.allowedProjectPaths.includes(action.targetResource))) {

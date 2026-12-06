@@ -1,6 +1,5 @@
 import { requireAuthorizedHuman, requireConnection } from './connection-authority.js';
 import { CollectiveServiceError } from './errors.js';
-import { requireHumanAuthBinding, requireMembership, resolveSession } from './identity-store.js';
 import { createStableId, type PersistentServiceState } from './persistence.js';
 import type { MutableServiceState, ServiceState } from './state.js';
 import {
@@ -11,44 +10,38 @@ import {
   type V1Binding, type V1Delivery, type V1Record,
 } from './v1-model.js';
 
-const forbidden = () => new CollectiveServiceError('FORBIDDEN', 'This action requires the owner', 403);
-const unavailable = () => new CollectiveServiceError('V1_SESSION_NOT_FOUND', 'Session is unavailable', 404);
+import { active, currentHuman, forbidden, unavailable, visible } from './v1-session-authority.js';
+import { V1EndpointPresence, projectV1Presence } from './v1-endpoints.js';
+
 const badMember = () => new CollectiveServiceError('V1_MEMBER_UNAVAILABLE', 'Select available Collective members', 400);
-
-function currentHuman(state: ServiceState, token: string, collectiveId: string) {
-  const { human } = resolveSession(state, token);
-  requireHumanAuthBinding(state, human.humanId);
-  requireMembership(state, collectiveId, human.humanId);
-  return human;
-}
-
-function visible<T extends ServiceState>(state: T, sessionId: string, humanId?: string) {
-  const record = state.v1Sessions?.[sessionId];
-  if (!record || (humanId !== undefined && !record.session.memberHumanIds.includes(humanId))) throw unavailable();
-  return record;
-}
-
-function active(record: Pick<V1Record, 'session'>) {
-  if (record.session.status === 'archived') {
-    throw new CollectiveServiceError('V1_SESSION_ARCHIVED', 'Archived sessions are read-only', 409);
-  }
-}
 
 function projectSession(session: V1Record['session'], humanId: string) {
   return { ...session, collapsedByHumanIds: session.collapsedByHumanIds.filter(id => id === humanId) };
 }
 
-type Endpoint = ReturnType<typeof v1RegisterEndpoint.parse> & { lastSeenAt: number };
 type Audience = { collectiveId: string; memberHumanIds: readonly string[] };
 
 export class CollectiveV1Sessions {
-  private readonly endpoints = new Map<string, Endpoint>();
+  private readonly endpoints: V1EndpointPresence;
   private readonly listeners = new Set<(audience: Audience) => void>();
 
-  constructor(private readonly persistence: PersistentServiceState, private readonly now: () => number) {}
+  constructor(private readonly persistence: PersistentServiceState, private readonly now: () => number) {
+    this.endpoints = new V1EndpointPresence(now, connectionId =>
+      this.notifyExecuting(connectionId, persistence.snapshot()),
+    );
+  }
+  close() { this.endpoints.close(); }
+
   private changed(audience: Audience) {
     for (const listener of this.listeners) listener(audience);
   }
+  private notifyExecuting(connectionId: string, state: ServiceState) {
+    for (const record of Object.values(state.v1Sessions ?? {})) {
+      if (record.deliveries.some(delivery => delivery.connectionId === connectionId && delivery.stage === 'executing'))
+        this.changed(record.session);
+    }
+  }
+
   subscribe(token: string, address: { collectiveId: string } | { connectionId: string }, notify: () => void) {
     const current = () => {
       const state = this.persistence.snapshot();
@@ -97,7 +90,7 @@ export class CollectiveV1Sessions {
         ...(human.humanId === binding.ownerHumanId ? { allowedProjectPaths } : {}),
       })),
       approvals: record.approvals.filter(approval => approval.ownerHumanId === human.humanId),
-      messages: record.messages,
+      messages: projectV1Presence(record, this.endpoints),
       localCats: connections.flatMap(({ connectionId }) =>
         (this.endpoints.get(connectionId)?.cats ?? []).map(cat => ({ ...cat, connectionId })),
       ),
@@ -217,10 +210,8 @@ export class CollectiveV1Sessions {
           connectionId: target.connectionId, requestedAction: input.requestedAction,
         };
         record.deliveries.push(delivery);
-        const endpoint = this.endpoints.get(target.connectionId);
-        const connection = state.connections[target.connectionId];
-        if (connection?.status !== 'connected') delivery.stage = 'rejected';
-        else if (endpoint && this.now() - endpoint.lastSeenAt < 7_000) advanceV1Delivery(record, delivery, target);
+        if (state.connections[target.connectionId]?.status !== 'connected') delivery.stage = 'rejected';
+        else if (this.endpoints.online(target.connectionId)) advanceV1Delivery(record, delivery, target);
       }
       if (targets.length) refreshV1Stages(record, event.eventId);
       return { event, session: record.session };
@@ -242,7 +233,8 @@ export class CollectiveV1Sessions {
       if (delivery?.stage !== 'awaiting_owner_approval' || approval.decision !== 'pending')
         throw new CollectiveServiceError('V1_APPROVAL_SETTLED', 'Approval is no longer pending', 409);
       approval.decision = decision;
-      delivery.stage = decision === 'approved_once' ? 'executing' : 'rejected';
+      delivery.stage = decision === 'rejected' ? 'rejected'
+        : this.endpoints.online(delivery.connectionId) ? 'executing' : 'queued_offline';
       refreshV1Stages(record, delivery.eventId);
       return { approval, session: record.session };
     });
@@ -254,9 +246,10 @@ export class CollectiveV1Sessions {
     const input = v1RegisterEndpoint.parse(unsafe);
     const snapshot = this.persistence.snapshot();
     const { connection, human } = this.endpointHuman(snapshot, token, input.connectionId);
-    const prior = this.endpoints.get(input.connectionId);
-    this.endpoints.set(input.connectionId, { ...input, lastSeenAt: this.now() });
-    if (JSON.stringify(prior?.cats) !== JSON.stringify(input.cats)) this.changed({
+    const wasOffline = !this.endpoints.online(input.connectionId);
+    const rosterChanged = this.endpoints.register(input.connectionId, input.cats);
+    if (wasOffline) this.notifyExecuting(input.connectionId, snapshot);
+    if (rosterChanged) this.changed({
       collectiveId: connection.collectiveId, memberHumanIds: [human.humanId],
     });
     const queued = Object.values(snapshot.v1Sessions ?? {}).some(record =>

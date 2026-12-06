@@ -13,9 +13,12 @@ export function createV1DeliveryRunner(
   const watches = new Map<string, Promise<void>>();
   const rosters = new Map<string, readonly V1Cat[]>();
   const refreshing = new Map<string, Promise<void>>();
-  async function execute(connectionId: string, delivery: V1Delivery) {
+  const pending = new Map<string, {
+    eventId: string; bindingId: string; sessionId: string; result: 'done' | 'rejected'; text?: string;
+  }>();
+  async function answer(connectionId: string, delivery: V1Delivery) {
     signal.throwIfAborted();
-    const { sessionId, eventId, bindingId, catId, context, text, requestedAction } = delivery;
+    const { catId, context, text, requestedAction } = delivery;
     const statusRequested = requestedAction?.targetResource === v1RedisConfigurationStatus;
     const statusApproved = statusRequested && delivery.approvedOnce && delivery.authTier !== 'chat_only';
     const grant = requestedAction && !statusRequested ? await resourceGrants.read(connectionId, delivery) : undefined;
@@ -32,17 +35,31 @@ export function createV1DeliveryRunner(
       ? await owner?.answerSessionMessage?.({ catId, text, context: projected }, signal)
       : undefined;
     signal.throwIfAborted();
-    const answer = action?.status === 'answered' ? action.text.trim().slice(0, 16_000) : '';
-    const result = answer ? { result: 'done', text: answer } : { result: 'rejected' };
-    await connector.requestV1(connectionId, '/sessions/' + encodeURIComponent(sessionId) + '/deliveries', {
-      eventId, bindingId, ...result,
-    });
+    return action?.status === 'answered' ? action.text.trim().slice(0, 16_000) : '';
+  }
+  async function execute(connectionId: string, delivery: V1Delivery) {
+    const { sessionId, bindingId, eventId } = delivery;
+    let receipt = pending.get(connectionId);
+    if (receipt?.eventId !== eventId || receipt.bindingId !== bindingId || receipt.sessionId !== sessionId) {
+      const text = await answer(connectionId, delivery);
+      receipt = { eventId, bindingId, sessionId, ...(text ? { result: 'done', text } : { result: 'rejected' }) };
+      pending.set(connectionId, receipt);
+    }
+    signal.throwIfAborted();
+    const { sessionId: _sessionId, ...body } = receipt;
+    await connector.requestV1(connectionId, '/sessions/' + encodeURIComponent(sessionId) + '/deliveries', body);
+    pending.delete(connectionId);
   }
   async function refresh(connectionId: string) {
     if (signal.aborted || refreshing.has(connectionId)) return;
     const task = connector.requestV1(connectionId, '/endpoints/register', { cats: rosters.get(connectionId) })
       .then(value => {
-        const next = endpointDeliveries.parse(value).deliveries[0];
+        const deliveries = endpointDeliveries.parse(value).deliveries;
+        const receipt = pending.get(connectionId);
+        const retry = receipt && deliveries.find(delivery => delivery.eventId === receipt.eventId &&
+          delivery.bindingId === receipt.bindingId && delivery.sessionId === receipt.sessionId);
+        if (!retry) pending.delete(connectionId);
+        const next = retry ?? deliveries[0];
         if (next && !signal.aborted && !inFlight.has(connectionId)) {
           inFlight.set(connectionId, execute(connectionId, next).catch(() => undefined).finally(() => {
             inFlight.delete(connectionId);

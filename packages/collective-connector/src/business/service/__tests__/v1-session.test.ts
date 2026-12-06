@@ -14,7 +14,10 @@ afterEach(async () => {
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'collective-v1-'));
   resources.push(() => rm(root, { recursive: true }));
-  const first = await participationFixture(root);
+  let time = Date.now();
+  const now = () => time;
+  const advanceTime = (ms: number) => { time += ms; };
+  const first = await participationFixture(root, { now });
   const { store, owner, coordinates, connection } = first;
   const invite = await store.createInvite({ sessionToken: owner.sessionToken, collectiveId: coordinates.collectiveId });
   const attempt = await store.beginHumanAuth({
@@ -39,7 +42,7 @@ async function fixture() {
     });
     return { status: response.status, body: await response.json() };
   };
-  return { ...first, root, owner, member, connection, memberConnection, listen, request };
+  return { ...first, root, owner, member, connection, memberConnection, listen, request, now, advanceTime };
 }
 
 it('keeps queued work across restart and exposes private approvals exclusively to the owning member', async () => {
@@ -67,7 +70,7 @@ it('keeps queued work across restart and exposes private approvals exclusively t
 
   await server.close();
   const reopened = await CollectiveServiceStore.open({
-    dataDirectory: f.root, humanAuthProvider: f.humanAuthProvider,
+    dataDirectory: f.root, humanAuthProvider: f.humanAuthProvider, now: f.now,
   });
   const second = await f.listen(reopened.store);
   const send = (text: string) => f.request(second, path + '/messages', owner, 'POST', {
@@ -86,10 +89,26 @@ it('keeps queued work across restart and exposes private approvals exclusively t
   expect(privateView).toMatchObject({ body: { approvals: [{ requestedAction: { targetResource: 'owner-only-fixture' } }] } });
   const decide = '/approvals/' + privateView.body.approvals[0].approvalId + '/decide';
   await expect(f.request(second, decide, owner, 'POST', { decision: 'approved_once' })).resolves.toMatchObject({ status: 403 });
+  f.advanceTime(8_000);
   await expect(f.request(second, decide, member, 'POST', { decision: 'approved_once' })).resolves.toMatchObject({ status: 200 });
+  await expect(f.request(second, path, owner)).resolves.toMatchObject({ body: { messages: [{ publicStage: 'queued_offline' }] } });
   await expect(f.request(second, '/endpoints/register', f.memberConnection.endpointCredential, 'POST', register)).resolves.toMatchObject({
     body: { deliveries: [{ eventId: sent.body.event.eventId, approvedOnce: true }] },
   });
+  await expect(f.request(second, path, member)).resolves.toMatchObject({
+    body: { approvals: [{ decision: 'approved_once' }], messages: [{ publicStage: 'executing' }] },
+  });
+  f.advanceTime(8_000);
+  await expect(f.request(second, path, owner)).resolves.toMatchObject({ body: { messages: [{ publicStage: 'queued_offline' }] } });
+  let reconnectNotifications = 0;
+  const unsubscribe = reopened.store.v1.subscribe(owner, { collectiveId: f.coordinates.collectiveId }, () => {
+    reconnectNotifications++;
+  });
+  await expect(f.request(second, '/endpoints/register', f.memberConnection.endpointCredential, 'POST', register)).resolves.toMatchObject({
+    body: { deliveries: [{ eventId: sent.body.event.eventId, approvedOnce: true }] },
+  });
+  expect(reconnectNotifications).toBe(1);
+  unsubscribe();
 
   await expect(f.request(second, path + '/lifecycle', member, 'PATCH', { action: 'collapse' })).resolves.toMatchObject({ status: 200 });
   const collapsed = await f.request(second, path, member);

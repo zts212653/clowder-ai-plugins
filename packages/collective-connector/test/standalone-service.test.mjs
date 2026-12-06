@@ -205,7 +205,7 @@ test('standalone entry serves the same Client and recovers the unclaimed bootstr
     assert.match(await page.text(), /collective-client\/app\.js/);
     const bootstrap = await readFile(first.bootstrapLinkPath, 'utf8');
     assert.match(bootstrap, /^http:\/\/127\.0\.0\.1:15201\/#bootstrap=/);
-    assert.equal((await stat(first.bootstrapLinkPath)).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal((await stat(first.bootstrapLinkPath)).mode & 0o777, 0o600);
     await running.stop();
     running = await launch(data);
     assert.equal(running.ready.serviceInstanceId, first.serviceInstanceId);
@@ -319,7 +319,7 @@ test('independent Service retains member attachments through restart, ranges, re
       true,
       'provider credentials restore from the copied private directory',
     );
-    assert.equal((await stat(join(restored, 'github-app-oauth.json'))).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal((await stat(join(restored, 'github-app-oauth.json'))).mode & 0o777, 0o600);
     assert.equal(
       await (await read(f.owner.sessionToken)).text(),
       bytes.toString(),

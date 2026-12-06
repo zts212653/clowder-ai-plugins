@@ -62,7 +62,7 @@ test('plugin serves the existing page/assets and login callback from its own lis
     assert.notEqual((await fetch(current.url+'/api/auth/github/callback')).status,404);
     assert.equal((await fetch(current.url+'/api/meta',{method:'OPTIONS',headers:{origin:'https://untrusted.example'}})).status,403);
     const secret=(await readFile(join(directory,'service/owner-bootstrap.secret'),'utf8')).trim();
-    assert.equal((await stat(join(directory,'service/owner-bootstrap.secret'))).mode&0o777,0o600);
+    if (process.platform !== 'win32') assert.equal((await stat(join(directory,'service/owner-bootstrap.secret'))).mode&0o777,0o600);
     const result=await fetch(current.url+'/api/bootstrap',{method:'POST',headers:{origin:current.url,'content-type':'application/json'},body:JSON.stringify({secret,displayName:'Owner'})});
     assert.equal(result.status,201);assert.equal((await status(active)).bootstrapNeeded,false);
   } finally {await active.stop({reason:'test'});await rm(directory,{recursive:true,force:true});}
