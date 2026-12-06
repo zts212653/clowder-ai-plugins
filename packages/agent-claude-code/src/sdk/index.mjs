@@ -132,6 +132,11 @@ export function createClaudeSdkAdapter(query) {
               errorCode = 'claude_sdk_native_session_mismatch';
               break;
             }
+            // Claude may echo an unread input's UUID in a synthetic assistant frame.
+            if (event.type === 'assistant' &&
+                (event.is_api_error_message === true || event.message.model === '<synthetic>')) {
+              continue;
+            }
             for (const uuid of consumedClientInputIds(event)) {
               const deliveryId = turn.receipts.get(uuid);
               if (deliveryId !== undefined) {

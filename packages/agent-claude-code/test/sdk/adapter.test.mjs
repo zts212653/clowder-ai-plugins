@@ -21,7 +21,7 @@ async function startAdapter() {
   return createClaudeSdkAdapter(query);
 }
 
-async function fixtureRuntime(t, hold = false, firstResultError) {
+async function fixtureRuntime(t, { hold = false, firstResultError, assistantFrame } = {}) {
   const children = [];
   const submitted = Promise.withResolvers();
   const controller = new AbortController();
@@ -38,14 +38,27 @@ async function fixtureRuntime(t, hold = false, firstResultError) {
         });
         const record = { child, args, exitRead: false, written: [] };
         children.push(record);
-        const stdout = firstResultError ? (async function* () {
+        const stdout = firstResultError || assistantFrame ? (async function* () {
           let first = true;
           for await (const line of createInterface({ input: child.stdout })) {
             const frame = JSON.parse(line);
-            if (first && frame.type === 'result') {
+            if (firstResultError && first && frame.type === 'result') {
               first = false;
               frame.is_error = true;
               frame.terminal_reason = firstResultError;
+            }
+            if (frame.type === 'assistant' && assistantFrame) {
+              const injected = {
+                ...frame,
+                ...assistantFrame,
+                message: {
+                  ...frame.message,
+                  ...assistantFrame.message,
+                  id: 'synthetic-fixture-error',
+                  content: [{ type: 'text', text: 'private synthetic failure' }],
+                },
+              };
+              yield Buffer.from(JSON.stringify(injected) + '\n');
             }
             yield Buffer.from(JSON.stringify(frame) + '\n');
           }
@@ -136,7 +149,7 @@ test('claude SDK mismatch never publishes text and Stop settles after the child 
   assert.equal(failed.at(-1).outcome, 'failed');
   assert.equal(mismatch.children[0].exitRead, true);
 
-  const held = await fixtureRuntime(t, true);
+  const held = await fixtureRuntime(t, { hold: true });
   await held.actions.openSession(open, held.context);
   const pending = Array.fromAsync(held.actions.startTurn(turn, held.context));
   await held.submitted;
@@ -219,7 +232,7 @@ test('the SDK candidate appends to the exact active query and emits one native r
 
 
 test('later success cannot erase a failed Claude SDK result in the same query', { timeout: 15000 }, async (t) => {
-  const { actions, context } = await fixtureRuntime(t, false, 'api_error');
+  const { actions, context } = await fixtureRuntime(t, { firstResultError: 'api_error' });
   await actions.openSession(open, context);
   const events = actions.startTurn(turn, context);
   assert.equal((await events.next()).value.type, 'native_bound');
@@ -231,8 +244,22 @@ test('later success cannot erase a failed Claude SDK result in the same query', 
   assert.equal(tail.at(-1).outcome, 'failed');
 });
 
+test('synthetic SDK assistants never become authored output, and the result still owns settlement', async (t) => {
+  for (const [assistantFrame, firstResultError] of [
+    [{ is_api_error_message: true }, 'api_error'],
+    [{ message: { model: '<synthetic>' } }, undefined],
+  ]) {
+    const { actions, context } = await fixtureRuntime(t, { assistantFrame, firstResultError });
+    assert.equal((await actions.openSession(open, context)).ok, true);
+    const events = await Array.fromAsync(actions.startTurn(turn, context));
+    assert.deepEqual(events.map(({ type }) => type), ['native_bound', 'output', 'done']);
+    assert.equal(events[1].text, 'external-runtime-used');
+    assert.equal(events[2].outcome, firstResultError ? 'failed' : 'completed');
+  }
+});
+
 test('forced Claude SDK input interrupts the exact query once before sending the supplement', { timeout: 15000 }, async (t) => {
-  const { actions, context, children } = await fixtureRuntime(t, false, 'aborted_streaming');
+  const { actions, context, children } = await fixtureRuntime(t, { firstResultError: 'aborted_streaming' });
   await actions.openSession(open, context);
   const events = actions.startTurn(turn, context);
   assert.equal((await events.next()).value.type, 'native_bound');
