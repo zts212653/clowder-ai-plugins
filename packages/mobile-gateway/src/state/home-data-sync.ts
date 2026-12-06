@@ -146,14 +146,16 @@ export class HomeDataSync {
    * of one @, the later write has the larger `at`): it moves in the copy at once (`withVerdict`), unless the copy
    * already shows a correction of his written at or after `at` (this one, or another device's or the desktop's
    * written later and seen first). So an answer that comes back after a later write does not undo it, however
-   * the requests were sent. A host older than `at` (null) wrote it too: it is placed by when the gateway got the
-   * answer (the gateway runs on the host's machine), so there two devices correcting one @ at the same moment can
-   * show the earlier one until the next read. The host is read again.
+   * the requests were sent. A host older than `at` (null) wrote it too, but says nothing that orders it against
+   * what the copy shows: it moves as answered, stamped with the gateway's clock. One device sends one correction
+   * of an @ at a time, so its answers come in the order they were written; only another device's or the
+   * desktop's correction of the same @ in between can leave the copy on the earlier one until a read succeeds.
+   * The host is read again.
    */
   corrected(id: string, needsOwner: boolean, at: number | null): void {
     const now = (this.#o.now ?? Date.now)();
-    const written = at ?? now;
-    this.#edited((data) => (correctedSince(data, id, written) ? data : withVerdict(data, id, needsOwner, written, now)));
+    if (at === null) return this.#edited((data) => withVerdict(data, id, needsOwner, now, now));
+    this.#edited((data) => (correctedSince(data, id, at) ? data : withVerdict(data, id, needsOwner, at, now)));
   }
 
   #edited(edit: (data: HomeData) => HomeData): void {

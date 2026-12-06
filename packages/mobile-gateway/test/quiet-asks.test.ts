@@ -113,11 +113,11 @@ test('needed: a quiet @ moves to waiting and lights its star and moon, or to sta
   assert.ok(!ahead.stale.some((w) => w.id === 'q_old'));
 });
 
-async function paired(world = state()) {
+async function paired(world = state(), quietJudgement: Record<string, unknown> = {}) {
   const home = world.constellation as any;
   home.waiting[0] = { ...home.waiting[0], ask: '回一句好或不好', judgement: { needsOwner: true, reason: '示例：要他选', by: 'status-cat', at: now - MIN } };
   home.quiet = [
-    { id: 'quiet_demo_done', kind: 'mention', threadId: QUIET, messageId: 'msg_demo_done', catId: 'opus55', line: '示例：做完了，无需操作', text: '示例：做完了，无需操作。', at: now - 3 * DAY, ask: null, judgement: { needsOwner: false, reason: '示例：只是告知', by: 'status-cat', at: now - DAY } },
+    { id: 'quiet_demo_done', kind: 'mention', threadId: QUIET, messageId: 'msg_demo_done', catId: 'opus55', line: '示例：做完了，无需操作', text: '示例：做完了，无需操作。', at: now - 3 * DAY, ask: null, judgement: { needsOwner: false, reason: '示例：只是告知', by: 'status-cat', at: now - DAY, ...quietJudgement } },
   ];
   const g = await boot(world);
   const pairOne = async (deviceName: string) => {
@@ -277,9 +277,11 @@ test('two corrections of one @ written in the same millisecond: the later write 
 test('a host answering a correction without its write time still wrote it: 200, placed by when the gateway got it', async (t) => {
   // Review r4 (P1-2): a Cat Café host from before `at` has the route and writes the correction; calling it failed
   // would be false. It moves at once, stamped with the gateway's clock (the host's machine).
+  // Review r5: without `at` nothing orders it against what the copy shows, so it is not compared: here his last
+  // correction was stamped before the clock stepped back (ten minutes ahead of now), and it still moves.
   const world = state();
   world.verdictAnswer = (body) => ({ id: body.id, needsOwner: body.needsOwner });
-  const g = await paired(world);
+  const g = await paired(world, { by: 'owner', at: Date.now() + 10 * 60_000 });
   t.after(g.close);
   await until(async () => (await g.home()).quiet?.length === 1);
   g.upstream.state.constellationStatus = 503;
