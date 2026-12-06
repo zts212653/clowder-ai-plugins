@@ -269,9 +269,11 @@ The code expires after 5 minutes and works once.
   function).
   - `talking`: up to 5 slots, newest owner message first, `{"kind": "conversation", ...}` or a
     group `{"kind": "group", "id", "name", "conversationCount", "latest", "running", "needsYou", "unread", "lastHumanAt", "pinned"}`.
-    When the owner last spoke is the later of the newest owner message the gateway has read (from its
-    start, each conversation's latest 30) and the host star's `ownerLastAt`; a busy conversation's last
-    owner word can lie further back than that page.
+    When the owner last spoke is the latest the gateway knows: his newest message it has read (from its
+    start, each conversation's latest 30, then every new one) and the host's `ownerLastAt` on any star it
+    was given (kept when the star leaves the list). Where a busy conversation's latest page holds no word
+    of his, the gateway reads it further back, one older page at a time, only while what it has read is
+    newer than the slot it would have to beat (the fifth, or ten days back while there are fewer).
   - `working`: running conversations opened from a `talking` conversation or belonging to a
     `talking` group (`parentId` is then `group:<id>`).
 

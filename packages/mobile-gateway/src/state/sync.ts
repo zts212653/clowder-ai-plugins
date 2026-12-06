@@ -12,7 +12,7 @@ import {
 import { Presenter, statusFor } from '../model/present.js';
 import { agentEffect, type AgentEvent } from '../model/agent-events.js';
 import type { ConversationStatus, Message } from '../model/protocol.js';
-import { ACTIVITY_WINDOW_DAYS, descendantsOf, leadingCat } from '../model/quiet-view.js';
+import { ACTIVITY_WINDOW_DAYS, descendantsOf, leadingCat, QUIET_VIEW_SLOTS } from '../model/quiet-view.js';
 import { applyActivity, KeyedThrottle, sameStatus, type ActivityEvent } from '../model/status.js';
 import type { SseHub } from '../sse/hub.js';
 import type { UpstreamClient } from '../upstream/http.js';
@@ -30,7 +30,9 @@ import { toCatInfo, type GatewayStore, type UpstreamThread } from './store.js';
 // time, resting after each read as long as it took. What the corner list counts further back (who
 // talked how much in ACTIVITY_WINDOW_DAYS) fills in from live messages; paging every recent thread
 // back to the window start (up to 20 pages of 100 each, two threads at once) kept the owner's host
-// near fully busy for minutes after a start.
+// near fully busy for minutes after a start. Where the owner last spoke decides the corner list's
+// talking slots (and the rooms watched from them): that is looked for further back only in threads
+// that could still take a slot (`#lookBack`).
 const BACKFILL_PAGE = 30;
 const MAX_ROOMS = 300;
 /** A live cat with no matching run in the executions list for this long is taken as finished. */
@@ -70,6 +72,8 @@ export class Sync {
   #watched = new Set<string>();
   /** Threads shown in home slots (talking conversations and members of talking groups). */
   #slotThreads = new Set<string>();
+  /** Per thread, the cursor its last look back for the owner's last word started from (each is asked once). */
+  readonly #lookedBackFrom = new Map<string, string>();
   // The whole-list reads are single-flight: they never overlap, so each applies in the order the host
   // served it (the poll, the reconnect, the stop route and the debounces all ask through these).
   readonly #cats = new SingleFlight(() => this.#readCats());
@@ -81,7 +85,16 @@ export class Sync {
     this.#o = options;
     this.#now = options.now ?? Date.now;
     const log = options.log;
-    this.#messages = new MessageIntake({ upstream: options.upstream, store: options.store, log, fresh: (id, messages) => this.#fresh(id, messages) });
+    this.#messages = new MessageIntake({
+      upstream: options.upstream,
+      store: options.store,
+      log,
+      fresh: (id, messages) => this.#fresh(id, messages),
+      older: (id, page) => {
+        options.store.reachedBack(id, page, true);
+        this.changed();
+      },
+    });
     this.#threadMeta = new KeyedDebounce(500, (id) => this.#refreshThread(id), log);
     this.#executions = new KeyedDebounce(800, () => this.#executionsRead.run(), log);
     this.homeData = new HomeDataSync({ upstream: options.upstream, store: options.store, log, changed: () => this.changed() });
@@ -165,7 +178,9 @@ export class Sync {
       if (this.#stopped) return;
       const started = Date.now();
       try {
-        store.ingest(threadId, (await readMessages(upstream, threadId, BACKFILL_PAGE)).messages);
+        const page = await readMessages(upstream, threadId, BACKFILL_PAGE);
+        store.ingest(threadId, page.messages);
+        store.reachedBack(threadId, page);
       } catch (error) {
         // One thread that cannot be read (deleted since the list) is left out, not the whole start retried.
         this.#o.log('warn', 'mobile gateway: backfill read failed', { threadId, error: String(error) });
@@ -324,6 +339,25 @@ export class Sync {
     this.#slotThreads = slots;
     this.#watched = watched;
     this.#o.setRooms(new Set([...watched].map((id) => `thread:${id}`)));
+    this.#lookBack(view.talking);
+  }
+
+  /**
+   * The talking slots go to where the owner spoke last. A thread whose latest page holds no word of his (a
+   * busy one) has his last word further back, unknown; it could still take a slot only if what was read of
+   * it is newer than the slot it would have to beat (the fifth, or the activity window's start while there
+   * are fewer). Only those are read further back, one older page at a time on the sweep lane, until his
+   * word turns up or what was read is older than that. The host's stars carry his time for theirs.
+   */
+  #lookBack(talking: ReadonlyArray<{ readonly lastHumanAt: number | null }>): void {
+    if (!this.#ready) return; // the backfill has not read every recent thread yet
+    const windowStart = this.#now() - ACTIVITY_WINDOW_DAYS * DAY_MS;
+    const toBeat = talking.length >= QUIET_VIEW_SLOTS ? Math.max(windowStart, talking[QUIET_VIEW_SLOTS - 1]!.lastHumanAt ?? windowStart) : windowStart;
+    for (const { threadId, cursor, at } of this.#o.store.ownerUnknownBack()) {
+      if (at <= toBeat || this.#lookedBackFrom.get(threadId) === cursor) continue;
+      this.#lookedBackFrom.set(threadId, cursor);
+      void this.#messages.lookBack(threadId, cursor);
+    }
   }
 
   /** Focus changes join the newly open conversation's room right away. */

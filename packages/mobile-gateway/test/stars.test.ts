@@ -523,4 +523,47 @@ test('a busy conversation whose latest page holds no word from the owner still c
   await until(async () => (await g.upstream.roomSize(`thread:${BUSY_KID}`)) > 0);
   const conversation = (await call(g.port, 'GET', `/v1/conversations/${FOLD14}`, { key: g.key })).body.conversation;
   assert.equal(conversation.lastHumanAt, now - 2 * DAY);
+
+  // The host's next ranking leaves the star out (the thread is still there): what it said stays known.
+  g.upstream.state.constellation = { ...constellation(), stars: constellation().stars.filter((s: any) => s.threadId !== FOLD14) };
+  const reads = g.upstream.constellationReads.length;
+  g.mention(MAIN);
+  await until(() => g.upstream.constellationReads.length > reads);
+  await until(async () => !(await g.home()).stars.some((s: any) => s.id === FOLD14));
+  assert.ok((await g.home()).talking.some((s: any) => s.id === FOLD14));
+  assert.ok((await g.upstream.roomSize(`thread:${BUSY_KID}`)) > 0);
+});
+
+test('a busy conversation the host does not rank: its owner word is looked for further back, only where it could take a slot', async (t) => {
+  // Five conversations where the owner spoke a few minutes ago fill the slots. BUSY: he spoke there five minutes
+  // ago, then a cat posted 40 messages, so its latest page holds none of his; what was read is newer than the
+  // fifth slot, so one older page is read and finds him. FAR: his last word is an hour back and its latest page
+  // reaches 50 minutes back, older than the fifth slot: it cannot take one and is not read further.
+  const RECENT = [1, 2, 3, 4, 5].map((i) => `thread_demo_recent_${i}`);
+  const BUSY = 'thread_demo_busy';
+  const BUSY_KID = 'thread_demo_busy_kid';
+  const FAR = 'thread_demo_far';
+  const fake = state();
+  const t0 = (id: string, title: string, lastActiveAt: number, extra: Record<string, unknown> = {}) => ({ id, title, lastActiveAt, participants: ['opus55'], ...extra });
+  fake.threads = [
+    ...RECENT.map((id, i) => t0(id, `示例：常聊 ${i + 1}`, now - (i + 1) * MIN)),
+    t0(BUSY, '示例：忙线', now - 45_000),
+    t0(BUSY_KID, '示例：忙线的子线', now - 20 * MIN, { parentThreadId: BUSY }),
+    t0(FAR, '示例：远线', now - 20 * MIN),
+  ];
+  fake.messages = new Map<string, any[]>([
+    ...RECENT.map((id, i) => [id, [msg(id, 'owner', now - (i + 1) * MIN - 30_000)]] as [string, any[]]),
+    [BUSY, [msg(BUSY, 'owner', now - 5 * MIN), ...Array.from({ length: 40 }, (_, i) => msg(BUSY, 'opus55', now - 4 * MIN + i * 5_000))]],
+    [FAR, [msg(FAR, 'owner', now - 60 * MIN), ...Array.from({ length: 30 }, (_, i) => msg(FAR, 'opus55', now - 50 * MIN + i * MIN))]],
+  ]);
+  fake.executions = [];
+  fake.constellation = { ...constellation(), stars: [], waiting: [], stale: [] };
+  const g = await boot(fake);
+  t.after(g.close);
+  await until(async () => (await g.home()).talking.some((s: any) => s.id === BUSY));
+  assert.deepEqual((await g.home()).talking.map((s: any) => s.id), [...RECENT.slice(0, 4), BUSY]);
+  await until(async () => (await g.upstream.roomSize(`thread:${BUSY_KID}`)) > 0);
+  await new Promise((r) => setTimeout(r, 200));
+  const olderReads = (id: string) => g.upstream.messageReads.filter((r: any) => r.threadId === id && r.before).length;
+  assert.deepEqual([olderReads(BUSY), olderReads(FAR)], [1, 0]);
 });

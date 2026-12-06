@@ -4,6 +4,7 @@ import { classifyMessage, catIdOf, isDraft, mapMessage, type CatNames, type Upst
 import type { Message } from '../model/protocol.js';
 import { ACTIVITY_WINDOW_DAYS, type QuietThread, type QuietViewInput } from '../model/quiet-view.js';
 import type { CatActivity } from '../model/status.js';
+import type { MessagePage } from '../upstream/reads.js';
 import { PinStates } from './pin-states.js';
 import {
   isListedThread,
@@ -35,8 +36,9 @@ export class GatewayStore {
   readonly cats = new Map<string, CatInfo>();
   executions = new Map<string, ExecutionRecord>();
   groups: GroupRecord[] = [];
-  /** The host's last good home data (stars and waiting items); null until it answered once. */
-  homeData: HomeData | null = null;
+  #homeData: HomeData | null = null;
+  /** How far back each thread's history was read: the next older page, or null once it reached the start. */
+  readonly #reach = new Map<string, { cursor: string; at: number } | null>();
   readonly activity = new Map<string, Map<string, CatActivity>>();
   /** Ids of every owner label named 「首页」 (set by LabelKeeper); empty when there is none: nothing is pinned. */
   homeLabelIds: readonly string[] = [];
@@ -57,6 +59,17 @@ export class GatewayStore {
     private readonly now: () => number = Date.now,
     readonly run: number = 1,
   ) {}
+
+  /** The host's last good home data (stars and waiting items); null until it answered once. */
+  get homeData(): HomeData | null {
+    return this.#homeData;
+  }
+
+  /** The owner times on its stars are kept for their threads: a star that later leaves the list stays known. */
+  set homeData(data: HomeData | null) {
+    this.#homeData = data;
+    for (const star of data?.stars ?? []) if (star.ownerLastAt !== null) this.#noteOwnerAt(star.threadId, star.ownerLastAt);
+  }
 
   /** The next version of this run, for a home built or a write answered: one more each time, no clock. */
   nextHomeVersion(): number {
@@ -261,19 +274,43 @@ export class GatewayStore {
   }
 
   /**
-   * When the owner last spoke in `threadId`: the later of what the gateway saw itself and the host star's
-   * `ownerLastAt`. The gateway starts from each thread's latest page, so in a busy thread his last word
-   * can lie further back than it read; the host knows it for its stars.
+   * When the owner last spoke in `threadId`, as far as the gateway knows: the newest of his messages it read
+   * or saw arrive, the host's `ownerLastAt` on any star it was given (kept when the star leaves the list),
+   * and what a look further back found (`reachedBack`).
    */
   ownerLastAt(threadId: string): number | null {
-    const own = this.#stats.get(threadId)?.ownerLastAt ?? null;
-    const host = this.#hostOwnerLastAt().get(threadId) ?? null;
-    return own === null ? host : host === null ? own : Math.max(own, host);
+    return this.#stats.get(threadId)?.ownerLastAt ?? null;
   }
 
-  #hostOwnerLastAt(): Map<string, number> {
-    const out = new Map<string, number>();
-    for (const star of this.homeData?.stars ?? []) if (star.ownerLastAt !== null) out.set(star.threadId, star.ownerLastAt);
+  /** The owner spoke in `threadId` at `at` (from the host or an older page): kept if later than what is known. */
+  #noteOwnerAt(threadId: string, at: number): void {
+    const stats = this.#statsOf(threadId);
+    stats.ownerLastAt = Math.max(stats.ownerLastAt ?? at, at);
+  }
+
+  /**
+   * A page of `threadId`'s history the gateway read (its latest at start, or an older one looking for the
+   * owner's last word): where the next older page starts, unless it reached the beginning. Owner messages on
+   * an older page count as his last word there; the page is not taken in as messages (nothing on it is new).
+   */
+  reachedBack(threadId: string, page: MessagePage, older = false): void {
+    if (older) for (const m of page.messages) if (classifyMessage(m) === 'owner') this.#noteOwnerAt(threadId, m.timestamp);
+    const known = this.#reach.get(threadId);
+    if (known === null) return;
+    const oldest = Math.min(...page.messages.map((m) => m.timestamp));
+    if (!page.hasMore || !page.historyPageCursor || !Number.isFinite(oldest)) this.#reach.set(threadId, null);
+    else if (!known || oldest < known.at) this.#reach.set(threadId, { cursor: page.historyPageCursor, at: oldest });
+  }
+
+  /**
+   * Listed threads where the owner's last word is not known and lies before what was read: the cursor of the
+   * next older page and the time of the oldest message read (his last word there is older than that).
+   */
+  ownerUnknownBack(): Array<{ threadId: string; cursor: string; at: number }> {
+    const out: Array<{ threadId: string; cursor: string; at: number }> = [];
+    for (const [threadId, reach] of this.#reach) {
+      if (reach && this.threads.has(threadId) && this.ownerLastAt(threadId) === null) out.push({ threadId, ...reach });
+    }
     return out;
   }
 
@@ -305,10 +342,6 @@ export class GatewayStore {
         if (kept.length) counts.set(catId, kept.length);
       }
       catCounts.set(threadId, counts);
-    }
-    for (const [threadId, at] of this.#hostOwnerLastAt()) {
-      const own = ownerActivity.get(threadId);
-      if ((own?.lastAt ?? -Infinity) < at) ownerActivity.set(threadId, { count: own?.count ?? 0, lastAt: at });
     }
     const pinned = new Set([...this.threads.values()].filter((t) => t.pinned).map((t) => t.id));
     return {
