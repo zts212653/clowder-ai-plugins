@@ -32,6 +32,23 @@ final class GatewayClientTests: XCTestCase {
         XCTAssertEqual(try sent.map { try JSONDecoder().decode([String: Bool].self, from: $0.body) }, [["onHome": false], ["onHome": true]])
     }
 
+    func testDismissStaleSendsTheIdsAndTheReasonOnlyWhenWritten() async throws {
+        StubProtocol.answer(status: 200, body: #"{"dismissed":["wait_demo_stale_music","wait_demo_stale_older"],"run":2,"version":7}"#)
+        let answer = try await client().dismissStale(["wait_demo_stale_music"], reason: "  用不上了 ")
+        XCTAssertEqual(answer, DismissResponse(dismissed: ["wait_demo_stale_music", "wait_demo_stale_older"], run: 2, version: 7))
+        StubProtocol.answer(status: 200, body: #"{"dismissed":["wait_demo_stale_disk"],"run":2,"version":8}"#)
+        try await client().dismissStale(["wait_demo_stale_disk"], reason: "  ")
+
+        let sent = StubProtocol.recorded
+        XCTAssertEqual(sent.map(\.method), ["POST", "POST"])
+        XCTAssertEqual(sent.map(\.path), ["/v1/stale/dismiss", "/v1/stale/dismiss"])
+        let first = try JSONSerialization.jsonObject(with: sent[0].body) as? [String: Any]
+        XCTAssertEqual(first?["ids"] as? [String], ["wait_demo_stale_music"])
+        XCTAssertEqual(first?["reason"] as? String, "用不上了")
+        let second = try JSONSerialization.jsonObject(with: sent[1].body) as? [String: Any]
+        XCTAssertEqual(second?.keys.sorted(), ["ids"], "a blank reason is left out")
+    }
+
     func testSetHomeErrorCarriesTheGatewayCode() async {
         StubProtocol.answer(status: 404, body: #"{"code":"conversation_not_found","message":"没有这条对话"}"#)
         do {

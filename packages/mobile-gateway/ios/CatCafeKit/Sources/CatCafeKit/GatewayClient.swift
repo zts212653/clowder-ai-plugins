@@ -136,6 +136,16 @@ public final class GatewayClient: @unchecked Sendable {
         return try decode(SnoozeResponse.self, data)
     }
 
+    /// 不处理: the host closes these stale items (the inbox's ignore) and wakes no cat. A `home` event follows.
+    /// An empty or blank reason is left out.
+    @discardableResult
+    public func dismissStale(_ staleIds: [String], reason: String? = nil) async throws -> DismissResponse {
+        let trimmed = reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = try encoder.encode(DismissRequest(ids: staleIds, reason: trimmed?.isEmpty == false ? trimmed : nil))
+        let (data, _) = try await perform("POST", path: ["v1", "stale", "dismiss"], body: body)
+        return try decode(DismissResponse.self, data)
+    }
+
     /// Pins a conversation to home (`onHome: true`, the 「首页」 label) or unpins it. A `home` event follows.
     @discardableResult
     public func setHome(_ conversationId: String, onHome: Bool) async throws -> SetHomeResponse {

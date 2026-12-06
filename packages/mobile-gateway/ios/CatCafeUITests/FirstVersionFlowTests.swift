@@ -490,7 +490,8 @@ final class FirstVersionFlowTests: XCTestCase {
         must(app.buttons["waitingMore"], 10)
         let seqBeforeAll = mock.lastSeq()
         app.buttons["snoozeAll"].tap()
-        XCTAssertTrue(waitForDisappearance(element("waitingCard"), timeout: 15), "every item put off")
+        XCTAssertTrue(waitForDisappearance(app.buttons["snoozeAll"], timeout: 15), "every waiting item put off")
+        XCTAssertTrue(app.buttons["staleRow"].exists, "the card keeps its row for the items left a week: those are cleared on their own")
         let sizes = mock.requests(since: seqBeforeAll).filter { $0.path == "/v1/waiting/snooze" }.map { ($0.body?["ids"] as? [Any])?.count ?? 0 }
         XCTAssertEqual(sizes, [200, 200, 51], "450 made-up items plus the one left from the fixture")
         shot("32b-snoozed-all")
@@ -595,6 +596,55 @@ final class FirstVersionFlowTests: XCTestCase {
         sleep(8) // the held read has answered by now
         XCTAssertFalse(app.buttons["waiting-wait_demo_launch"].exists, "the older run's late read did not bring it back")
         shot("32g-older-run-answers-late")
+
+        // 32h. Items left a week or more: the card's last row opens their list. 「问问」 opens the
+        // conversation with the cat's words quoted in the composer and saved as the host draft;
+        // nothing is sent, so the cat wakes only when the owner sends.
+        mock.call("POST", "dev/reset-home")
+        let staleRow = app.buttons["staleRow"]
+        must(staleRow, 10)
+        XCTAssertTrue(staleRow.label.contains("2"), staleRow.label)
+        staleRow.tap()
+        must(element("stale-wait_demo_stale_music"), 5)
+        shot("32h-stale-list")
+        let seqBeforeAsk = mock.lastSeq()
+        app.buttons["staleAsk-wait_demo_stale_music"].tap()
+        let askField = element("composerField")
+        must(askField, 10)
+        let quoted = NSPredicate(format: "value BEGINSWITH %@", "> 奶盖：第二版配乐")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: quoted, evaluatedWith: askField)], timeout: 5), .completed,
+                       "the cat's words are quoted in the composer")
+        sleep(2) // the draft is saved after a pause
+        let sinceAsk = mock.requests(since: seqBeforeAsk)
+        XCTAssertTrue(sinceAsk.contains { $0.method == "PUT" && $0.path.hasSuffix("/draft")
+            && (($0.body?["text"] as? String)?.hasPrefix("> 奶盖：第二版配乐") ?? false) }, "saved as the host draft")
+        XCTAssertFalse(sinceAsk.contains { $0.method == "POST" && $0.path.hasSuffix("/messages") }, "nothing sent")
+        shot("32h-ask-quoted")
+        back()
+
+        // 32i. 「不处理」 with a reason, then 「全部不处理」 for the rest: the requests carry the ids
+        // (and the reason only when written); the list empties and the card's row goes away.
+        must(staleRow, 10)
+        staleRow.tap()
+        must(element("stale-wait_demo_stale_music"), 5)
+        app.buttons["staleDismiss-wait_demo_stale_music"].tap()
+        let reasonField = element("staleReason-wait_demo_stale_music")
+        must(reasonField, 3)
+        reasonField.typeText("用不上了")
+        let seqBeforeDismiss = mock.lastSeq()
+        app.buttons["staleConfirm-wait_demo_stale_music"].tap()
+        XCTAssertTrue(waitForDisappearance(element("stale-wait_demo_stale_music"), timeout: 3))
+        app.buttons["staleDismissAll"].tap()
+        // The dialog may draw its buttons more than once; tap the one on screen.
+        let confirmAll = app.buttons.matching(identifier: "staleDismissAllConfirm")
+        must(confirmAll.firstMatch, 3)
+        (confirmAll.allElementsBoundByIndex.first { $0.isHittable } ?? confirmAll.firstMatch).tap()
+        XCTAssertTrue(waitForDisappearance(staleRow, timeout: 8), "the list emptied and the row went away")
+        let dismisses = mock.requests(since: seqBeforeDismiss).filter { $0.path == "/v1/stale/dismiss" }
+        XCTAssertEqual(dismisses.compactMap { $0.body?["ids"] as? [String] }, [["wait_demo_stale_music"], ["wait_demo_stale_disk"]])
+        XCTAssertEqual(dismisses.first?.body?["reason"] as? String, "用不上了")
+        XCTAssertNil(dismisses.last?.body?["reason"], "no reason written, none sent")
+        shot("32i-stale-cleared")
 
         // 33. Home with no stars, then a host that has no home data yet (the mock's 清空首页 / 旧主机).
         must(mainLine, 10)

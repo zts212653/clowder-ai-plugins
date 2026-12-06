@@ -11,6 +11,50 @@
         }
       }
     },
+    "%lld 件已标为不处理": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld dismissed"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld dismissed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld 件放了一周以上": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld left for over a week"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld left for over a week"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld 分钟": {
       "localizations": {
         "en": {
@@ -113,6 +157,26 @@
         }
       }
     },
+    "不会叫醒任何猫。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No cat will be woken."
+          }
+        }
+      }
+    },
+    "不处理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismiss"
+          }
+        }
+      }
+    },
     "两个月里来过 %lld 天": {
       "localizations": {
         "en": {
@@ -205,6 +269,16 @@
         }
       }
     },
+    "全部不处理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismiss all"
+          }
+        }
+      }
+    },
     "全部以后再说": {
       "localizations": {
         "en": {
@@ -261,6 +335,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Just replied"
+          }
+        }
+      }
+    },
+    "取消": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
           }
         }
       }
@@ -455,6 +539,16 @@
         }
       }
     },
+    "完成": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
     "家里 Mac 的证书对不上，可能不是配对时那台": {
       "localizations": {
         "en": {
@@ -521,6 +615,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pinned to Home"
+          }
+        }
+      }
+    },
+    "已标为不处理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismissed"
           }
         }
       }
@@ -601,6 +705,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Less ⌃"
+          }
+        }
+      }
+    },
+    "放了一周以上": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Left for over a week"
           }
         }
       }
@@ -769,12 +883,54 @@
         }
       }
     },
+    "没能标为不处理：": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't dismiss: "
+          }
+        }
+      }
+    },
     "猫": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Cat"
+          }
+        }
+      }
+    },
+    "理由（可不写）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reason (optional)"
+          }
+        }
+      }
+    },
+    "等了 %lld 天": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Waited %lld day"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Waited %lld days"
+                }
+              }
+            }
           }
         }
       }
@@ -863,6 +1019,38 @@
         }
       }
     },
+    "这 %lld 件都不处理？": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Dismiss this one?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Dismiss all %lld?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "这些等了你一周以上，没有再叫醒发起的猫。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These have waited for you a week or more. No cat was woken again."
+          }
+        }
+      }
+    },
     "这里还有 %lld 件在等你": {
       "localizations": {
         "en": {
@@ -901,6 +1089,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Draw lines to the stars waiting for you"
+          }
+        }
+      }
+    },
+    "问问": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask"
           }
         }
       }

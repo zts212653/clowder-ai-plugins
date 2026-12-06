@@ -330,9 +330,11 @@ public struct WaitingItem: Codable, Hashable, Sendable, Identifiable {
     public var text: String
     public var messageId: String?
     public var at: EpochMs
+    /// On a `stale` item: when it had waited seven days. Nil on a `waiting` item.
+    public var staleSince: EpochMs?
 
     public init(id: String, kind: String, conversationId: String, conversationName: String, cat: CatRef?, line: String, text: String,
-                messageId: String?, at: EpochMs) {
+                messageId: String?, at: EpochMs, staleSince: EpochMs? = nil) {
         self.id = id
         self.kind = kind
         self.conversationId = conversationId
@@ -342,6 +344,18 @@ public struct WaitingItem: Codable, Hashable, Sendable, Identifiable {
         self.text = text
         self.messageId = messageId
         self.at = at
+        self.staleSince = staleSince
+    }
+}
+
+extension WaitingItem {
+    /// The cat's words as a Markdown quote, for 「问问」: what the owner's reply answers, then an empty
+    /// line for his question. The cat's name leads the first line.
+    public var quoteForReply: String {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lines = (words.isEmpty ? line : words).components(separatedBy: "\n")
+        let who = cat.map { "\($0.name)：" } ?? ""
+        return lines.enumerated().map { "> " + ($0.offset == 0 ? who : "") + $0.element }.joined(separator: "\n") + "\n\n"
     }
 }
 
@@ -452,6 +466,8 @@ public struct HomeResponse: Codable, Hashable, Sendable {
     public var starsAsOf: EpochMs?
     /// The merged waiting card, in the host's order.
     public var waiting: [WaitingItem]
+    /// Items left waiting for seven days or more (they woke no cat), in the host's order; not in `waiting`.
+    public var stale: [WaitingItem]
     public var allCount: Int
     /// Where the home composer sends: the star the owner spoke in last, or nil.
     public var composeTarget: ComposeTarget?
@@ -459,7 +475,7 @@ public struct HomeResponse: Codable, Hashable, Sendable {
     public var talking: [TalkingSlot]
     public var working: [WorkingItem]
 
-    enum CodingKeys: String, CodingKey { case v, serverTime, run, version, stars, starsAsOf, waiting, allCount, composeTarget, talking, working }
+    enum CodingKeys: String, CodingKey { case v, serverTime, run, version, stars, starsAsOf, waiting, stale, allCount, composeTarget, talking, working }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -470,6 +486,7 @@ public struct HomeResponse: Codable, Hashable, Sendable {
         stars = try c.decodeIfPresent([HomeStar].self, forKey: .stars) ?? []
         starsAsOf = try c.decodeIfPresent(EpochMs.self, forKey: .starsAsOf)
         waiting = try c.decodeIfPresent([WaitingItem].self, forKey: .waiting) ?? []
+        stale = try c.decodeIfPresent([WaitingItem].self, forKey: .stale) ?? []
         allCount = try c.decodeIfPresent(Int.self, forKey: .allCount) ?? 0
         composeTarget = try c.decodeIfPresent(ComposeTarget.self, forKey: .composeTarget)
         talking = try c.decodeIfPresent([TalkingSlot].self, forKey: .talking) ?? []
@@ -491,8 +508,9 @@ public struct HomeResponse: Codable, Hashable, Sendable {
         waiting.filter { $0.conversationId == conversationId }
     }
 
-    /// Takes waiting items out at once (Not now); the next home is the truth.
+    /// Takes waiting or stale items out at once (Not now, 不处理); the next home is the truth.
     public mutating func removeWaiting(_ ids: Set<String>) {
+        stale.removeAll { ids.contains($0.id) }
         let gone = waiting.filter { ids.contains($0.id) }
         guard !gone.isEmpty else { return }
         waiting.removeAll { ids.contains($0.id) }
@@ -848,12 +866,42 @@ struct SnoozeRequest: Encodable {
     var ids: [String]
 }
 
+struct DismissRequest: Encodable {
+    var ids: [String]
+    /// Left out when nil.
+    var reason: String?
+}
+
 public struct SnoozeResponse: Codable, Hashable, Sendable {
     /// Until when the host hides them.
     public var snoozedUntil: EpochMs
     /// The run and version of this write: every home built after it orders above them.
     public var run: Int64
     public var version: Int64
+}
+
+public struct DismissResponse: Codable, Hashable, Sendable {
+    /// What left the list: can be more than was sent (the host closes older @-mentions in the same
+    /// conversation with it).
+    public var dismissed: [String]
+    /// The run and version of this write: every home built after it orders above them.
+    public var run: Int64
+    public var version: Int64
+
+    public init(dismissed: [String], run: Int64, version: Int64) {
+        self.dismissed = dismissed
+        self.run = run
+        self.version = version
+    }
+
+    enum CodingKeys: String, CodingKey { case dismissed, run, version }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dismissed = try c.decodeIfPresent([String].self, forKey: .dismissed) ?? []
+        run = try c.decode(Int64.self, forKey: .run)
+        version = try c.decode(Int64.self, forKey: .version)
+    }
 }
 
 public struct SetHomeResponse: Codable, Hashable, Sendable {

@@ -88,7 +88,7 @@ def load_fixture(name):
         return json.load(f) if name.endswith(".json") else f.read()
 
 
-TIME_KEYS = {"at", "lastActiveAt", "lastHumanAt", "oldestAt", "asOf", "startedAt", "starsAsOf", "serverTime"}
+TIME_KEYS = {"at", "lastActiveAt", "lastHumanAt", "oldestAt", "asOf", "startedAt", "starsAsOf", "serverTime", "staleSince"}
 
 
 def shift_times(node, delta):
@@ -496,6 +496,16 @@ class State:
                 star["waiting"] = {"count": len(own), "oldestAt": min(w["at"] for w in own)}
         self.emit("home", self.home_body())
 
+    def dismiss_stale(self, ids):
+        """不处理: the stale items leave home (the host closes them like the inbox's ignore; no cat wakes).
+        Ids not on the list are ignored. Answers what left, and the write's version."""
+        with self.lock:
+            dismissed = [w["id"] for w in self.home.get("stale", []) if w["id"] in ids]
+            self.home["stale"] = [w for w in self.home.get("stale", []) if w["id"] not in ids]
+        version = self.next_version()
+        self.emit("home", self.home_body())
+        return dismissed, version
+
     def reset_home(self):
         """Home as the fixture has it again (times moved to now), for a test that needs the stars."""
         with self.lock:
@@ -766,6 +776,15 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["v1", "focus"]:
             STATE.focus = body.get("conversationId")
             return self.send_json(200, {})
+        if parts == ["v1", "stale", "dismiss"]:
+            ids = body.get("ids")
+            reason = body.get("reason")
+            if not isinstance(ids, list) or not 1 <= len(set(ids)) <= 200 or not all(isinstance(i, str) and 0 < len(i) <= 600 for i in ids):
+                return self.error(400, "bad_request", "ids must be 1 to 200 stale ids of at most 600 characters")
+            if reason is not None and (not isinstance(reason, str) or len(reason.strip()) > 500):
+                return self.error(400, "bad_request", "reason must be a string of at most 500 characters")
+            dismissed, version = STATE.dismiss_stale(set(ids))
+            return self.send_json(200, {"dismissed": dismissed, "run": STATE.run, "version": version})
         if parts == ["v1", "waiting", "snooze"]:
             ids = body.get("ids")
             if not isinstance(ids, list) or not 1 <= len(set(ids)) <= 200 or not all(isinstance(i, str) and 0 < len(i) <= 600 for i in ids):
@@ -952,6 +971,7 @@ class Handler(BaseHTTPRequestHandler):
                 with STATE.lock:
                     STATE.home["stars"] = []
                     STATE.home["waiting"] = []
+                    STATE.home["stale"] = []
                     STATE.home["composeTarget"] = None
                     if "旧主机" in text:
                         STATE.home["starsAsOf"] = None

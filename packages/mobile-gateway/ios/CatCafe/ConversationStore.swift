@@ -355,6 +355,19 @@ final class ConversationStore {
         startDraftSave()
     }
 
+    /// 问问 on an item left waiting a week: the cat's words go into the composer as a quote above what it
+    /// holds, and into the host draft. It never sends: the cat wakes when the owner sends.
+    func quote(_ item: WaitingItem) {
+        let quote = item.quoteForReply
+        let previous = draftSync.text
+        guard !previous.hasPrefix(quote) else { return } // asked about twice
+        draftSync.edit(previous.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? quote : quote + previous)
+        replacedDraft = nil
+        persistPendingDraft()
+        draftSaveTask?.cancel()
+        startDraftSave()
+    }
+
     /// 「用电脑上的」: the composer takes the host draft another device wrote; this edit is dropped.
     func useHostDraft() {
         draftSync.useHost()
