@@ -107,23 +107,26 @@ test('needed: a quiet @ moves to waiting and lights its star and moon, or to sta
   assert.equal(withVerdict(same, 'nowhere', true, AT), same, 'an id in none of the lists changes nothing');
 });
 
-async function paired() {
-  const world = state();
+async function paired(world = state()) {
   const home = world.constellation as any;
   home.waiting[0] = { ...home.waiting[0], ask: '回一句好或不好', judgement: { needsOwner: true, reason: '示例：要他选', by: 'status-cat', at: now - MIN } };
   home.quiet = [
     { id: 'quiet_demo_done', kind: 'mention', threadId: QUIET, messageId: 'msg_demo_done', catId: 'opus55', line: '示例：做完了，无需操作', text: '示例：做完了，无需操作。', at: now - 3 * DAY, ask: null, judgement: { needsOwner: false, reason: '示例：只是告知', by: 'status-cat', at: now - DAY } },
   ];
   const g = await boot(world);
-  const { code } = await new DeviceRegistry(g.storage).createPairCode();
-  const pair = await call(g.port, 'POST', '/v1/pair', { body: { code, deviceName: '示例 iPhone', platform: 'ios' } });
-  assert.equal(pair.status, 200);
-  const key = pair.body.deviceKey as string;
+  const pairOne = async (deviceName: string) => {
+    const { code } = await new DeviceRegistry(g.storage).createPairCode();
+    const pair = await call(g.port, 'POST', '/v1/pair', { body: { code, deviceName, platform: 'ios' } });
+    assert.equal(pair.status, 200);
+    return pair.body.deviceKey as string;
+  };
+  const key = await pairOne('示例 iPhone');
   return {
     ...g,
     key,
-    home: async () => (await call(g.port, 'GET', '/v1/home', { key })).body,
-    verdict: (body: unknown) => call(g.port, 'POST', '/v1/ask/verdict', { key, body }),
+    pairOne,
+    home: async (as = key) => (await call(g.port, 'GET', '/v1/home', { key: as })).body,
+    verdict: (body: unknown, as = key) => call(g.port, 'POST', '/v1/ask/verdict', { key: as, body }),
     dismiss: (body: unknown) => call(g.port, 'POST', '/v1/stale/dismiss', { key, body }),
   };
 }
@@ -188,6 +191,33 @@ test('his correction: an approval or an id the host does not list is 404, bad bo
   assert.deepEqual(home.quiet.map((w: any) => w.id), ['quiet_demo_done']);
   const anonymous = await call(g.port, 'POST', '/v1/ask/verdict', { body: { id: 'wait_demo_child', needsOwner: false } });
   assert.equal(anonymous.status, 401);
+});
+
+test('two devices correct the same @ and the first answer comes back last: the copy keeps the host\'s last word', async (t) => {
+  // Review r1 (P1-2): each device writes in its own order, but the gateway applied every answer as it came. A's
+  // 要我做 is written first and its answer held; B's 不用我做 is written after it and answered; then A's answer
+  // arrives while the host cannot be read. The host's last word is B's: quiet.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const world = state();
+  world.holdVerdictAnswer = (body) => (body.needsOwner ? held : undefined);
+  const g = await paired(world);
+  t.after(g.close);
+  const other = await g.pairOne('示例 iPad');
+  await until(async () => (await g.home()).quiet?.length === 1);
+  const first = g.verdict({ id: 'quiet_demo_done', needsOwner: true });
+  await until(() => g.upstream.verdicts.length === 1);
+  assert.equal((await g.verdict({ id: 'quiet_demo_done', needsOwner: false }, other)).status, 200);
+  await until(async () => (await g.home(other)).quiet.some((w: any) => w.id === 'quiet_demo_done' && w.judgement.by === 'owner'));
+  await new Promise((r) => setTimeout(r, 1500)); // the gateway's read after B's write has landed
+  g.upstream.state.constellationStatus = 503;
+  release();
+  assert.equal((await first).status, 200, 'the host did take A: it answers 200');
+  for (const as of [g.key, other]) {
+    const home = await g.home(as);
+    assert.deepEqual(home.quiet.map((w: any) => w.id), ['quiet_demo_done'], 'still quiet, as the host has it');
+    assert.ok(!home.waiting.some((w: any) => w.id === 'quiet_demo_done'));
+  }
 });
 
 test('忽略 also clears a quiet @: it leaves home at once and stays gone', async (t) => {

@@ -301,6 +301,12 @@ function inTimeOrder<T extends HomeWaitingItem>(list: readonly T[], item: T): T[
   return at < 0 ? [...list, item] : [...list.slice(0, at), item, ...list.slice(at)];
 }
 
+/** Whether the copy shows a correction of his to this @ made after `since` (the host's clock). */
+export function correctedSince(data: HomeData, id: string, since: number): boolean {
+  const item = [...data.waiting, ...data.stale, ...data.quiet].find((w) => w.id === id);
+  return item?.judgement?.by === 'owner' && item.judgement.at > since;
+}
+
 /**
  * The copy with his correction of one @ (it just went through on the host), so the next `home` event already
  * shows it where the host will: not needed moves it from waiting or stale into quiet; needed moves it from

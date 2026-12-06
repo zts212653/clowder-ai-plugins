@@ -98,7 +98,9 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
   /**
    * `POST /v1/ask/verdict` `{"id", "needsOwner"}`: his one-tap correction of the status cat's reading of an @
    * (不用我做 / 要我做). The host keeps it over any later reading and wakes no cat. Once it took it, the item
-   * moves in the copy at once; an id the host does not list as an @ is 404.
+   * moves in the copy at once, unless the copy already shows a correction of his made after this one was asked
+   * (another device's, or the desktop's): answers can come back out of order. An id the host does not list as
+   * an @ is 404.
    */
   async function verdict(device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = await readJson(req);
@@ -106,13 +108,14 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
     if (!id) throw new HttpError(400, 'bad_request', `id must be a waiting id of at most ${WAITING_ID_MAX_CHARS} characters`);
     if (typeof body.needsOwner !== 'boolean') throw new HttpError(400, 'bad_request', 'needsOwner must be true or false');
     guards.requireNotRevoked(device);
+    const asked = Date.now(); // the host stamps his correction after this, on the same clock
     try {
       await correctAsk(s.upstream, id, body.needsOwner, new URL(s.webBase).origin);
     } catch (error) {
       if (error instanceof UpstreamError && error.status === 404) throw new HttpError(404, 'ask_not_listed', 'That @ is not listed on home');
       throw upstreamFailure(error, false);
     }
-    s.sync.homeData.corrected(id, body.needsOwner);
+    s.sync.homeData.corrected(id, body.needsOwner, asked);
     sendJson(res, 200, { id, needsOwner: body.needsOwner, run: s.store.run, version: s.store.nextHomeVersion() }); // it moved in the copy
   }
 

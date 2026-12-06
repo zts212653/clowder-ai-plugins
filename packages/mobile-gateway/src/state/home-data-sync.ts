@@ -1,5 +1,5 @@
 import { DAY_MS, HOME_DATA_DEBOUNCE_MS, OWNER_TIMES_LIMIT } from '../constants.js';
-import { withoutQuiet, withoutStale, withoutWaiting, withVerdict, type HomeData } from '../model/home-data.js';
+import { correctedSince, withoutQuiet, withoutStale, withoutWaiting, withVerdict, type HomeData } from '../model/home-data.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
 import { ACTIVITY_WINDOW_DAYS } from '../model/quiet-view.js';
 import { readConstellation, readOwnerTimes } from '../upstream/reads.js';
@@ -141,10 +141,14 @@ export class HomeDataSync {
     this.#edited((data) => withoutQuiet(withoutStale(withoutWaiting(data, gone), gone), gone));
   }
 
-  /** His correction of one @ went through on the host: it moves in the copy at once (`withVerdict`). */
-  corrected(id: string, needsOwner: boolean): void {
+  /**
+   * His correction of one @ went through on the host: it moves in the copy at once (`withVerdict`), unless the
+   * copy already shows a correction of his made after `askedAt` (another device's or the desktop's, written
+   * later and seen first): an older answer that comes back last does not undo it. The host is read again.
+   */
+  corrected(id: string, needsOwner: boolean, askedAt: number): void {
     const now = (this.#o.now ?? Date.now)();
-    this.#edited((data) => withVerdict(data, id, needsOwner, now));
+    this.#edited((data) => (correctedSince(data, id, askedAt) ? data : withVerdict(data, id, needsOwner, now)));
   }
 
   #edited(edit: (data: HomeData) => HomeData): void {

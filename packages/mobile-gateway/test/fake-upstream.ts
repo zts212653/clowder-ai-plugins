@@ -73,6 +73,8 @@ export interface FakeState {
   snoozeStatus?: number | ((ids: string[]) => number);
   /** Answer `POST /api/home/ask/verdict` with this status instead (404 is the host's own for an id it does not list). */
   verdictStatus?: number;
+  /** Runs after a correction is written, before it is answered: a promise holds the answer back. */
+  holdVerdictAnswer?: (body: any) => Promise<void> | undefined;
   /** The owner's thread labels `{id, name, color, sortOrder, createdBy, createdAt}`; threads carry `labels: string[]`. */
   labels?: any[];
   /** Owner composer drafts by thread: `{revision, text, contentBlocks?, replyTo?, updatedAt}` (a cleared one keeps its revision). */
@@ -242,7 +244,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const dismissed = new Set<string>();
   const verdicts: any[] = [];
   /** His corrections, as the host keeps them: id → needsOwner. */
-  const corrected = new Map<string, boolean>();
+  /** His corrections as the host keeps them: the last written wins, with when it was written. */
+  const corrected = new Map<string, { needsOwner: boolean; at: number }>();
   if (state.constellation === undefined) state.constellation = structuredClone(HOST_SAMPLE);
   const labels = () => (state.labels ??= []);
   const drafts = () => (state.drafts ??= new Map());
@@ -415,14 +418,14 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (Array.isArray(body.stale)) out.stale = body.stale.filter((w: any) => !dismissed.has(w?.id));
       if (Array.isArray(body.quiet)) out.quiet = body.quiet.filter((w: any) => !dismissed.has(w?.id));
       // As the host: his corrections move an @ between the lists and keep the status cat's reason.
-      for (const [id, needsOwner] of corrected) {
+      for (const [id, { needsOwner, at }] of corrected) {
         const lists = ['waiting', 'stale', 'quiet'] as const;
         const from = lists.find((key) => (out[key] ?? []).some((w: any) => w.id === id));
         if (!from) continue;
         const item = out[from].find((w: any) => w.id === id);
         out[from] = out[from].filter((w: any) => w.id !== id);
         const { staleSince, ...rest } = item;
-        const moved = { ...rest, ask: needsOwner && item.judgement?.needsOwner ? item.ask : null, judgement: { needsOwner, reason: item.judgement?.reason ?? '', by: 'owner', at: Date.now() } };
+        const moved = { ...rest, ask: needsOwner && item.judgement?.needsOwner ? item.ask : null, judgement: { needsOwner, reason: item.judgement?.reason ?? '', by: 'owner', at } };
         const to = !needsOwner ? 'quiet' : staleSince ? 'stale' : 'waiting';
         out[to] = [...(out[to] ?? []), to === 'stale' ? { ...moved, staleSince } : moved];
       }
@@ -470,7 +473,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       verdicts.push({ body, csrf: req.headers['x-csrf-token'], origin, status });
       if (status === 404) return json(res, 404, { error: 'That ask is not listed' });
       if (status !== 200) return json(res, status, { error: 'unavailable' });
-      corrected.set(body.id, body.needsOwner);
+      corrected.set(body.id, { needsOwner: body.needsOwner, at: Date.now() });
+      await state.holdVerdictAnswer?.(body);
       return json(res, 200, { id: body.id, needsOwner: body.needsOwner });
     }
     if (req.method === 'GET' && path === '/api/messages') {
