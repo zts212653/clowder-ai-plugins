@@ -47,7 +47,7 @@ it('resends a prepared reply when the connection drops without rerunning the Cat
   let invocations = 0;
   const abort = new AbortController();
   const runner = createV1DeliveryRunner({
-    async getHostRoute() { return undefined; },
+    getV1Owner() { return undefined; },
     async watchV1() {},
     async requestV1(_connectionId, path, body) {
       if (path === '/endpoints/register') return { deliveries: [delivery] };

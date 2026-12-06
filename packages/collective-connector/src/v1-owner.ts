@@ -28,7 +28,7 @@ export interface V1ArtifactOwner {
 }
 
 export function v1ReturnActions(options: {
-  readonly connector: Pick<CollectiveConnector, 'listConnections' | 'getHostRoute' | 'requestV1'>;
+  readonly connector: Pick<CollectiveConnector, 'listConnections' | 'getV1Owner' | 'requestV1'>;
   readonly assertActive: () => void;
   readonly artifactOwner?: V1ArtifactOwner;
   readonly resourceGrants: ReturnType<typeof createV1ResourceGrants>;
@@ -52,8 +52,7 @@ export function v1ReturnActions(options: {
         const active = await options.connector.listConnections();
         const found = [];
         for (const connection of active) {
-          if (connection.authorityStatus !== 'connected' ||
-            (await options.connector.getHostRoute(connection.connectionId))?.localOwnerUserId !== caller.userId) continue;
+          if (options.connector.getV1Owner(connection.connectionId) !== caller.userId) continue;
           await current(caller);
           const result = targets.parse(await options.connector.requestV1(
             connection.connectionId, '/endpoints/return-targets', {}, caller.userId,
@@ -67,7 +66,7 @@ export function v1ReturnActions(options: {
         const parsed = v1GrantInput.safeParse(received.body);
         if (!parsed.success) return response(400, { error: 'Choose a relative Markdown summary and a short scope ID' });
         const grant = parsed.data;
-        if ((await options.connector.getHostRoute(grant.connectionId))?.localOwnerUserId !== caller.userId)
+        if (options.connector.getV1Owner(grant.connectionId) !== caller.userId)
           return response(403, { error: 'This paired Café is owned by another user' });
         await current(caller);
         await options.resourceGrants.grant(grant, caller.userId);

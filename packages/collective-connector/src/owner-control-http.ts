@@ -127,7 +127,7 @@ export function createOwnerControlHttp(options: OwnerControlOptions) {
     }
     if (request.path === 'entry-roster' && request.method === 'GET' && options.entry) return finish(200, await options.entry.entryRoster(current));
     if (request.path === 'pair' && request.method === 'POST' && options.entry) {
-      const result = await options.entry.pair(request.body, typeof origin === 'string' ? origin : undefined, current);
+      const result = await options.entry.pair(request.body, typeof origin === 'string' ? origin : undefined, request.principal.id, current);
       return finish(result.status, result.body);
     }
     const reconcile = /^connections\/([A-Za-z0-9_-]{1,240})\/participation\/(reconcile|policy)$/.exec(request.path);

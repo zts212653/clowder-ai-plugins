@@ -4,7 +4,7 @@ import { endpointDeliveries, type V1ArtifactOwner } from './v1-owner.js';
 import type { createV1ResourceGrants } from './v1-resource-grant.js';
 
 export function createV1DeliveryRunner(
-  connector: Pick<CollectiveConnector, 'requestV1' | 'getHostRoute' | 'watchV1'>,
+  connector: Pick<CollectiveConnector, 'requestV1' | 'getV1Owner' | 'watchV1'>,
   owner: V1ArtifactOwner | undefined,
   resourceGrants: ReturnType<typeof createV1ResourceGrants>,
   signal: AbortSignal,
@@ -22,7 +22,7 @@ export function createV1DeliveryRunner(
     const statusRequested = requestedAction?.targetResource === v1RedisConfigurationStatus;
     const statusApproved = statusRequested && delivery.approvedOnce && delivery.authTier !== 'chat_only';
     const grant = requestedAction && !statusRequested ? await resourceGrants.read(connectionId, delivery) : undefined;
-    const currentOwner = (grant || statusApproved) && (await connector.getHostRoute(connectionId))?.localOwnerUserId;
+    const currentOwner = (grant || statusApproved) && connector.getV1Owner(connectionId);
     const localResource = currentOwner && statusApproved
       ? { ownerUserId: currentOwner, kind: v1RedisConfigurationStatus } as const
       : grant && grant.ownerUserId === currentOwner

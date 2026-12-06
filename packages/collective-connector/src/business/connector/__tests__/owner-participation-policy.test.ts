@@ -196,6 +196,41 @@ test('raw owner route PUT is retained in the existing authenticated webhook decl
   const row = manifest.contributions.find((c: { path?: string }) => c.path === 'connections/:connectionId/route');
   expect(row).toMatchObject({ type: 'webhook', methods: ['GET', 'PUT'], action: { method: 'collective.control.http' } });
 });
+test('authenticated pairing gives only its Host owner access to v1 grants and return targets without a route', async () => {
+  const f = await setup();
+  const hostOrigin = 'http://localhost:5172';
+  const invoke = (path: string, method: string, owner: string, body?: unknown) => {
+    const action = path.startsWith('v1/') ? 'collective.v1.owner.http' : 'collective.control.http';
+    return ownerAction(f.active.actions[action]!, owner)({ request: {
+      path, method, body, headers: { origin: hostOrigin }, principal: { kind: 'owner', id: owner },
+    } });
+  };
+  try {
+    const sessionToken = f.owner.sessionToken;
+    const { collectiveId } = await f.store.createCollective({ sessionToken, name: 'V1 owner' });
+    const intent = await f.store.createPairingIntent({ sessionToken, collectiveId, hostOrigin,
+      nonce: 'v1-local-owner-pairing-1234' });
+    const roster = await invoke('entry-roster', 'GET', 'local-owner') as { body: { fingerprint: string } };
+    const pair = await invoke('pair', 'POST', 'local-owner', { serviceUrl: f.connection.serviceUrl,
+      endpointLabel: 'V1 paired Café', intent, rosterFingerprint: roster.body.fingerprint, excludedCatIds: [],
+    }) as { status: number; body: { connectionId: string } };
+    expect(pair.status).toBe(200);
+    const { connectionId } = pair.body;
+    const { session } = await f.store.v1.create(sessionToken, { collectiveId, title: 'Release notes', memberHumanIds: [] });
+    const grant = { connectionId, sessionId: session.sessionId, bindingId: 'binding-release', catId: 'codex-sol',
+      worktreeId: 'worktree-test', scopeId: 'release-note', path: 'approved-release.md' };
+    expect(await invoke('v1/resource-grant', 'POST', 'local-owner', grant)).toMatchObject({ status: 200 });
+    expect(await invoke('v1/resource-grant', 'POST', 'foreign-owner', grant)).toMatchObject({ status: 403 });
+    expect(await invoke('v1/return-targets', 'GET', 'local-owner')).toMatchObject({ status: 200, body: {
+      targets: [{ connectionId, sessionId: session.sessionId, title: session.title }],
+    } });
+    expect(await invoke('v1/return-targets', 'GET', 'foreign-owner')).toMatchObject({ status: 200, body: { targets: [] } });
+    const reopened = await f.open();
+    expect(reopened.getV1Owner(connectionId)).toBe('local-owner');
+    expect(await reopened.getHostRoute(connectionId)).toBeUndefined();
+    expect(reopened.getV1Owner(f.connection.connectionId)).toBe('local-owner');
+  } finally { await f.close(); }
+});
 test('raw owner route PUT uses the actual module and original Connector route CAS before publication', async () => {
   const f = await setup(); try {
     const invoke = ownerAction(f.active.actions['collective.control.http']!, 'local-owner', f.current), before = await f.route();
