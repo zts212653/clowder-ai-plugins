@@ -28,6 +28,8 @@ interface ThreadStats {
 }
 
 const SEEN_PER_THREAD = 4000;
+/** A reply still being written for longer than this (by its timeline time) no longer holds back catch-up reads. */
+const PENDING_MAX_MS = 60 * 60_000;
 
 /** Everything the gateway knows; mutated only by the sync engine and the routes. */
 export class GatewayStore {
@@ -47,6 +49,8 @@ export class GatewayStore {
   readonly pinOverrides = new PinStates(() => this.#notify());
   readonly #stats = new Map<string, ThreadStats>();
   readonly #seen = new Map<string, Map<string, number>>();
+  /** Per thread, replies seen still being written: id → timeline time (they finish in that place). */
+  readonly #pending = new Map<string, Map<string, number>>();
   /** Counts thread writes (anything taken in for a thread); per thread, the count when it was last written. */
   #threadWrites = 0;
   readonly #upsertedAt = new Map<string, number>();
@@ -223,8 +227,14 @@ export class GatewayStore {
     for (const m of sorted) {
       if (!m || typeof m.id !== 'string') continue;
       const processing = m.lifecycle?.status === 'processing' || (m as { isDraft?: boolean }).isDraft === true;
-      if (seen.has(m.id) || processing) continue;
-      seen.set(m.id, m.timelineOrderAt ?? m.timestamp);
+      const order = m.timelineOrderAt ?? m.timestamp;
+      if (processing) {
+        if (!seen.has(m.id)) this.#pendingOf(threadId).set(m.id, order);
+        continue;
+      }
+      this.#pending.get(threadId)?.delete(m.id);
+      if (seen.has(m.id)) continue;
+      seen.set(m.id, order);
       const cls = classifyMessage(m);
       const stats = this.#statsOf(threadId);
       if (cls === 'owner') {
@@ -248,6 +258,41 @@ export class GatewayStore {
       for (const [id] of drop) seen.delete(id);
     }
     return fresh;
+  }
+
+  #pendingOf(threadId: string): Map<string, number> {
+    let pending = this.#pending.get(threadId);
+    if (!pending) {
+      pending = new Map();
+      this.#pending.set(threadId, pending);
+    }
+    return pending;
+  }
+
+  /**
+   * Where a catch-up read of this thread starts: after the newest message known (`timestamp:id`). A reply
+   * still being written keeps its earlier timeline place when it finishes, so while one is known the read
+   * starts just before the earliest of them (a plain timestamp). Null when nothing is known: read the
+   * latest page instead.
+   */
+  afterCursor(threadId: string): string | null {
+    const seen = this.#seen.get(threadId);
+    if (!seen?.size) return null;
+    let at = -Infinity;
+    let newest = '';
+    for (const [id, t] of seen) {
+      if (t > at || (t === at && id > newest)) {
+        at = t;
+        newest = id;
+      }
+    }
+    let earliest = Infinity;
+    const pending = this.#pending.get(threadId);
+    for (const [id, t] of pending ?? []) {
+      if (t < this.now() - PENDING_MAX_MS) pending!.delete(id); // a draft that never finished
+      else earliest = Math.min(earliest, t);
+    }
+    return earliest <= at ? String(earliest - 1) : `${at}:${newest}`;
   }
 
   /** Record a message the owner just sent through the gateway (before the upstream echo). */

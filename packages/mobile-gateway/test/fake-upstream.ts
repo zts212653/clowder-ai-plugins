@@ -51,6 +51,8 @@ export interface FakeState {
   /** Runs before a draft PUT/DELETE is applied: a test can type on "another device" in between. */
   beforeDraftWrite?: (threadId: string) => void;
   cancel: (threadId: string, executionId: string, body: any) => { status: number; body: unknown };
+  /** Hold every `GET /api/messages` this long before answering (to see how many run at once). */
+  messagesDelayMs?: number;
 }
 
 export interface FakeUpstream {
@@ -72,7 +74,10 @@ export interface FakeUpstream {
   /** `PUT`/`DELETE /api/threads/:id/composer-draft` requests `{method, threadId, body, csrf, status}`. */
   readonly draftWrites: any[];
   /** `GET /api/messages` reads `{threadId, limit, before}`. */
-  readonly messageReads: Array<{ threadId: string; limit: number; before: string | null }>;
+  readonly messageReads: Array<{ threadId: string; limit: number; before: string | null; after?: string; messageIds?: string[] }>;
+  /** The most `GET /api/messages` reads that were in flight at once (since the last reset). */
+  readonly messagesInFlightMax: () => number;
+  resetMessagesInFlightMax(): void;
   /** Every write to /api/concierge/* (the gateway must never create the concierge conversation). */
   readonly conciergeWrites: string[];
   /** `GET /api/home/constellation` query strings, one per read. */
@@ -179,7 +184,9 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const labelReads: number[] = [];
   let labelRequests = 0;
   const draftWrites: any[] = [];
-  const messageReads: Array<{ threadId: string; limit: number; before: string | null }> = [];
+  const messageReads: Array<{ threadId: string; limit: number; before: string | null; after?: string; messageIds?: string[] }> = [];
+  let messagesInFlight = 0;
+  let messagesInFlightMax = 0;
   const conciergeWrites: string[] = [];
   const constellationReads: string[] = [];
   const snoozes: any[] = [];
@@ -341,14 +348,38 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const threadId = url.searchParams.get('threadId') ?? 'default';
       const limit = Number(url.searchParams.get('limit') ?? 50);
       const before = url.searchParams.get('before');
-      messageReads.push({ threadId, limit, before });
-      let list = [...(state.messages.get(threadId) ?? [])].sort((a, b) => a.timestamp - b.timestamp);
-      if (before) {
-        const ts = Number(before.split(':')[0]);
-        list = list.filter((m) => m.timestamp < ts);
+      const after = url.searchParams.get('after');
+      const ids = url.searchParams.get('messageIds');
+      // As the host: only one of before / after / messageIds; `messageIds` is a comma list of 1 to 50 ids.
+      messageReads.push({ threadId, limit, before, ...(after ? { after } : {}), ...(ids ? { messageIds: ids.split(',') } : {}) });
+      if ([before, after, ids].filter(Boolean).length > 1) return json(res, 400, { error: 'Invalid query' });
+      messagesInFlight++;
+      messagesInFlightMax = Math.max(messagesInFlightMax, messagesInFlight);
+      try {
+        if (state.messagesDelayMs) await new Promise((r) => setTimeout(r, state.messagesDelayMs));
+        const order = (m: any) => m.timelineOrderAt ?? m.timestamp;
+        const byOrder = (a: any, b: any) => order(a) - order(b) || String(a.id).localeCompare(String(b.id));
+        let list = [...(state.messages.get(threadId) ?? [])].sort(byOrder);
+        if (ids) {
+          const wanted = new Set(ids.split(','));
+          return json(res, 200, { messages: list.filter((m) => wanted.has(m.id)), hasMore: false, hasNewer: false });
+        }
+        if (after) {
+          const [ts, id] = after.split(':');
+          const newer = list.filter((m) => order(m) > Number(ts) || (id !== undefined && order(m) === Number(ts) && String(m.id) > id));
+          const page = newer.slice(0, limit);
+          const last = page.at(-1);
+          return json(res, 200, { messages: page, hasMore: false, hasNewer: newer.length > page.length, newerPageCursor: last ? `${order(last)}:${last.id}` : null });
+        }
+        if (before) {
+          const ts = Number(before.split(':')[0]);
+          list = list.filter((m) => m.timestamp < ts);
+        }
+        const page = list.slice(Math.max(0, list.length - limit));
+        return json(res, 200, { messages: page, hasMore: list.length > page.length, historyPageCursor: page[0] ? `${page[0].timestamp}:${page[0].id}` : null });
+      } finally {
+        messagesInFlight--;
       }
-      const page = list.slice(Math.max(0, list.length - limit));
-      return json(res, 200, { messages: page, hasMore: list.length > page.length, historyPageCursor: page[0] ? `${page[0].timestamp}:${page[0].id}` : null });
     }
     if (req.method === 'POST' && path === '/api/messages') {
       const body = await read(req);
@@ -407,6 +438,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     labelRequests: () => labelRequests,
     draftWrites,
     messageReads,
+    messagesInFlightMax: () => messagesInFlightMax,
+    resetMessagesInFlightMax: () => void (messagesInFlightMax = messagesInFlight),
     conciergeWrites,
     constellationReads,
     snoozes,
