@@ -48,6 +48,7 @@ assert.deepEqual(
     'official.feedback',
     'official.feishu-meeting-intake',
     'official.github-operations',
+    'official.memory',
     'official.quick-phrases',
     'official.storage-governance',
     'official.wechat-visible-reader',
