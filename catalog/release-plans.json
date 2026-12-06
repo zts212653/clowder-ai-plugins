@@ -419,7 +419,7 @@
     {
       "pluginId": "official.collective-connector",
       "version": "0.1.0-alpha.28",
-      "integrity": "sha512-R0xa43b8Pbs7Dis99X/o1QTyqjQ7X6NrqiwNVyXzebG/bENp7cUA17dLK61hvRq/2TI6qyS/3xizYMPycXlmhA==",
+      "integrity": "sha512-/iwfExDYh2RVg1LSRZIj74zOBLvwjt8vvp8HRuiQtRJJNEQFkVaeS2xZPeZ8QasIjNzp9gBFzyOzXMzzRMRa8g==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-13T08:00:00Z",
