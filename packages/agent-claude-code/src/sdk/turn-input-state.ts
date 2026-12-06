@@ -217,9 +217,8 @@ export function consumedClientInputIds(raw: Record<string, unknown>): readonly u
       break;
     }
     case 'result':
-      // The consumed list is absent on failed delivery/zeroed results. A single
-      // result UUID is only a join key; num_turns and eventual success are not proof.
-      if (raw.local_command !== undefined) return [];
+      // A rejected API request can echo the send UUID without reading that input.
+      if (raw.local_command !== undefined || raw.terminal_reason === 'api_error') return [];
       return Array.isArray(raw.user_message_uuids) ? raw.user_message_uuids : [];
     default:
       return [];

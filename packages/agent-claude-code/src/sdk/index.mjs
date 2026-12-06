@@ -174,6 +174,7 @@ export function createClaudeSdkAdapter(query) {
                   replacements.forEach((uuid) => pendingReplacements.add(uuid));
                 } else {
                   failed = true;
+                  if (event.terminal_reason === 'api_error') errorCode = 'claude_sdk_api_error';
                 }
               }
               [
@@ -208,6 +209,9 @@ export function createClaudeSdkAdapter(query) {
           return;
         }
         if (!turn.initialized || !settled || failed || pendingReplacements.size > 0 || exit?.code !== 0) {
+          if (errorCode === 'claude_sdk_api_error') {
+            yield { type: 'error', code: errorCode, disposition: 'terminal', message: 'Claude API request failed.' };
+          }
           yield { type: 'done', outcome: 'failed', errorCode };
           return;
         }

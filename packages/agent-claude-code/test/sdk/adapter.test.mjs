@@ -252,9 +252,12 @@ test('synthetic SDK assistants never become authored output, and the result stil
     const { actions, context } = await fixtureRuntime(t, { assistantFrame, firstResultError });
     assert.equal((await actions.openSession(open, context)).ok, true);
     const events = await Array.fromAsync(actions.startTurn(turn, context));
-    assert.deepEqual(events.map(({ type }) => type), ['native_bound', 'output', 'done']);
+    assert.deepEqual(events.map(({ type }) => type), firstResultError
+      ? ['native_bound', 'output', 'error', 'done']
+      : ['native_bound', 'output', 'done']);
     assert.equal(events[1].text, 'external-runtime-used');
-    assert.equal(events[2].outcome, firstResultError ? 'failed' : 'completed');
+    if (firstResultError) assert.equal(events[2].code, 'claude_sdk_api_error');
+    assert.equal(events.at(-1).outcome, firstResultError ? 'failed' : 'completed');
   }
 });
 
