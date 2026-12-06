@@ -49,6 +49,16 @@ final class GatewayClientTests: XCTestCase {
         XCTAssertEqual(second?.keys.sorted(), ["ids"], "a blank reason is left out")
     }
 
+    func testSendNamesItsCatsOnlyWhenAsked() async throws {
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c1","messageId":"m1","draftRevision":null}"#)
+        _ = try await client().send("thread_demo", clientId: "c1", text: "钢琴吧", to: ["gemini-neon"])
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c2","messageId":"m2","draftRevision":null}"#)
+        _ = try await client().send("thread_demo", clientId: "c2", text: "好的")
+        let bodies = try StubProtocol.recorded.map { try JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }
+        XCTAssertEqual(bodies[0]?["to"] as? [String], ["gemini-neon"])
+        XCTAssertNil(bodies[1]?["to"], "left out: the host routes")
+    }
+
     func testSetHomeErrorCarriesTheGatewayCode() async {
         StubProtocol.answer(status: 404, body: #"{"code":"conversation_not_found","message":"没有这条对话"}"#)
         do {

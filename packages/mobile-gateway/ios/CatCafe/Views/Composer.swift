@@ -8,6 +8,8 @@ struct ComposerBar: View {
     let placeholder: String
     var offline: Bool
     var focused: FocusState<Bool>.Binding
+    /// Said above the field for a 「问问」 draft: the cat it goes to, or that it cannot be reached.
+    var recipient: AskTarget.Recipient? = nil
     var onSend: () -> Void
 
     private var canSend: Bool {
@@ -16,6 +18,7 @@ struct ComposerBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let recipient { recipientLine(recipient) }
             HStack(alignment: .bottom, spacing: 8) {
                 TextField(placeholder, text: $text, axis: .vertical)
                     .font(.system(size: 16))
@@ -60,6 +63,25 @@ struct ComposerBar: View {
     private func send() {
         guard canSend else { return }
         onSend()
+    }
+
+    private func recipientLine(_ recipient: AskTarget.Recipient) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            switch recipient {
+            case .cat(_, let name):
+                Image(systemName: "paperplane").font(.system(size: 11))
+                Text("发给 \(name)")
+            case .unreachable:
+                Image(systemName: "exclamationmark.circle").font(.system(size: 11))
+                Text("叫不到发起的猫了：发出去会交给这条线平常回话的猫")
+            }
+        }
+        .font(Fonts.meta)
+        .foregroundStyle(recipient == .unreachable ? Palette.warningText : Palette.muted)
+        .padding(.leading, 8)
+        .padding(.top, 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("composerRecipient")
     }
 }
 

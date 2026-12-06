@@ -947,6 +947,13 @@ class Handler(BaseHTTPRequestHandler):
         client_id = client_id.lower()
         if cid not in STATE.conversations:
             return self.error(404, "conversation_not_found", "没有这条对话")
+        to = body.get("to")
+        if to is not None and (not isinstance(to, list) or not 1 <= len(to) <= 10 or not all(isinstance(t, str) and t for t in to)):
+            return self.error(400, "bad_request", "to must be 1 to 10 cat ids")
+        # Dev: a cat whose id ends in -retired cannot be reached, as the host answers for one off its roster,
+        # whether the send names it (`to`) or the text @s it.
+        if (to and any(t.endswith("-retired") for t in to)) or re.search(r"@[\w-]*-retired\b", text):
+            return self.error(409, "target_unavailable", "那只猫现在叫不到")
         if "失败" in text and client_id not in STATE.failed_client_ids:
             STATE.failed_client_ids.add(client_id)
             return self.error(503, "upstream_unavailable", "家里的 Cat Café 没响应")

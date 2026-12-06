@@ -33,7 +33,10 @@ does not re-sort or re-filter.
   (「不处理」, with a reason or without; the host closes it like the inbox's ignore and wakes no
   cat) or asked about (「问问」: its conversation opens with the cat's handle on the composer's first
   line and an excerpt of its words quoted under it, saved as the host draft; the cat wakes only when
-  the owner sends). 「全部不处理」
+  the owner sends). Above the composer one line says where it goes: 「发给 <cat>」 while the draft
+  still starts with that handle (the send then names the cat in `to`, so the host delivers to it and
+  no other), or, when the cat cannot be reached, that the reply goes to whoever usually answers
+  there. The owner changing that first line is his own choice: the line goes and the send is plain. 「全部不处理」
   dismisses the whole list.
 - Long-pressing a row peeks: the cat's @-mention in its own words when it is waiting for him,
   else the status line. Swipe left = Not now, right or tap = open.
@@ -105,7 +108,7 @@ The code expires after 5 minutes and works once.
 | `GET /v1/home` | Where the app opens: the stars, the waiting items, plus the data for the corner list (fixture `home.json`) |
 | `GET /v1/conversations/:id` | Open one conversation: header, latest messages, children summary (fixture `conversation.json`) |
 | `GET /v1/conversations/:id/messages?before=<messageId>&limit=<n>` | Older messages, newest last → `{"messages": [...], "hasMore": bool}` |
-| `POST /v1/conversations/:id/messages` | Send `{"clientId": "<UUID>", "text": "..."}` → `202 {"clientId", "messageId", "draftRevision"}`; resending the same `clientId` does not duplicate. `clientId` is a UUID compared case-insensitively; the gateway normalizes it to lowercase in every response and event. An optional `"draftRevision": <n>` (the host draft revision the composer showed) makes the gateway take the sent text out of that draft once the message is accepted, keeping its attachments and reply target and leaving a draft changed since alone. The 202's `draftRevision` is the host draft revision after this, or `null` when the send carried none or the gateway could not read the draft; the app takes it as its draft revision. |
+| `POST /v1/conversations/:id/messages` | Send `{"clientId": "<UUID>", "text": "..."}` → `202 {"clientId", "messageId", "draftRevision"}`; resending the same `clientId` does not duplicate. `clientId` is a UUID compared case-insensitively; the gateway normalizes it to lowercase in every response and event. An optional `"draftRevision": <n>` (the host draft revision the composer showed) makes the gateway take the sent text out of that draft once the message is accepted, keeping its attachments and reply target and leaving a draft changed since alone. The 202's `draftRevision` is the host draft revision after this, or `null` when the send carried none or the gateway could not read the draft; the app takes it as its draft revision. An optional `"to": ["<cat id>"]` (1 to 10 ids) is passed to the host as `confirmedTargetCats`: the message goes to exactly those cats and the host reads no @ in the text for routing. The app sends `to` only for 「问问」, while the draft still starts with the asking cat's handle. When the host refuses to route a send (a cat named in `to`, or @-ed in the text, that it cannot reach now), the answer is `409 {"code": "target_unavailable", "message"}` and nothing is sent; the app puts the words back into the composer and says so, and reroutes nothing on the owner's behalf. |
 | `POST /v1/conversations/:id/stop` | `{"executionId", "invocationId"}` (both required) → `200 {}` or `409 {"code": "execution_replaced" \| "execution_not_active"}` |
 | `PUT /v1/conversations/:id/home` | `{"onHome": true \| false}`: pin the conversation to home or unpin it (add or remove the 「首页」 label) → `200 {"conversationId", "onHome", "run", "version"}`; every home built after this write in that run has a higher `version`; a `home` event follows once the host ranked it again. The gateway asks the host to do it by the label's name in one step (`PATCH /api/threads/:id` with `labelByName`, the host's per-owner label lock): pinning adds the first 「首页」 only when none is there (creating it when the owner has none), unpinning takes off every 「首页」; other labels, including ones added meanwhile from another device, stay. Needs a host with that write (cat-cafe #7880) |
 | `POST /v1/stale/dismiss` | `{"ids": ["<stale id>", ...], "reason": "..."}` (1 to 200 ids from `home.stale`, each at most 600 characters, repeats count once; `reason` optional, at most 500 characters, left out when empty): 「不处理」 → `200 {"dismissed", "run", "version"}` (every home built after this write orders above them); then a `home` event follows without them. `dismissed` lists what left the list: the host closes the conversation's open @ through the inbox's ignore and closes older @-mentions in the same conversation with it, so it can hold more ids than were sent; ids not on the list are ignored. The gateway forwards them to the host (`POST /api/home/stale/dismiss {ids, reason?}`) in one call; no cat is woken and nothing is posted anywhere. An approval card dismissed here only leaves the list; the card itself still waits. The app sends longer lists (「全部不处理」) in requests of at most 200, one after another, as for Not now |
@@ -251,8 +254,10 @@ The code expires after 5 minutes and works once.
   `line` is the first line under the @ (at most 40 characters, plain text; an approval's title), `text`
   the message after the @ for the peek card, cut by the host at 600 Unicode code points without a mark
   (so a `text` of 600 code points may have been cut). `cat.handle` is the @ that reaches that cat on the
-  host right now: its own mention when no other cat shares it, else `@<cat id>` when that is free; `null`
-  when the cat cannot be reached (not on the host's roster, or marked unavailable). The gateway
+  host right now: its own mention when no other cat shares it and it is not a group mention (`@all`,
+  `@全体…`, `@thread`, `@本帖`), else `@<cat id>` when that is free; `null` when the cat cannot be
+  reached (not on the host's roster, or marked unavailable). It names the cat in the draft; the send
+  itself names it by id (`to`). The gateway
   computes it from `GET /api/cats` with the host's own rule. `conversationName` is the star's
   `name` when the conversation is a star, else its title. Not now: `POST /v1/waiting/snooze`.
 - `stale`: the items left waiting for seven days or more, in the host's order (oldest first), each

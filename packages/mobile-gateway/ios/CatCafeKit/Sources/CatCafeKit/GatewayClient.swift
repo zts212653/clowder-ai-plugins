@@ -112,8 +112,9 @@ public final class GatewayClient: @unchecked Sendable {
     }
 
     /// `draftRevision` is the host draft revision the composer showed; the gateway clears that draft.
-    public func send(_ id: String, clientId: String, text: String, draftRevision: Int? = nil) async throws -> SendMessageResponse {
-        let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision))
+    /// `to`: the cats it goes to, exactly; a cat the host cannot reach answers 409 `target_unavailable`.
+    public func send(_ id: String, clientId: String, text: String, draftRevision: Int? = nil, to: [String]? = nil) async throws -> SendMessageResponse {
+        let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision, to: to))
         let (data, _) = try await perform("POST", path: ["v1", "conversations", id, "messages"], body: body)
         return try decode(SendMessageResponse.self, data)
     }

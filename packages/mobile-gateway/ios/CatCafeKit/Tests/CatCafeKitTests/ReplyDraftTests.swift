@@ -61,4 +61,26 @@ final class ReplyDraftTests: XCTestCase {
     func testAShortRequestIsQuotedWhole() {
         XCTAssertFalse(item("一\n二").replyDraft.contains("…"))
     }
+
+    // MARK: Whom the send names (round 3)
+
+    func testTheSendNamesTheCatWhileTheDraftStartsWithItsHandle() {
+        let target = AskTarget(item: item("要不要发？"))
+        let draft = item("要不要发？").replyDraft
+        XCTAssertEqual(target.recipient(for: draft + "钢琴吧"), .cat(id: "opus55", name: "宪宪"))
+        XCTAssertEqual(target.recipient(for: "@Opus55 钢琴吧\n> 宪宪：要不要发？"), .cat(id: "opus55", name: "宪宪"), "written on the handle line, any case")
+    }
+
+    func testTheOwnerChangingTheFirstLineIsHisChoice() {
+        let target = AskTarget(item: item("要不要发？"))
+        XCTAssertNil(target.recipient(for: "@codex 你看看\n> 宪宪：要不要发？"))
+        XCTAssertNil(target.recipient(for: "> 宪宪：要不要发？\n\n钢琴吧"), "handle line removed")
+        XCTAssertNil(target.recipient(for: "@opus55x 你看看"), "a longer handle is another one")
+        XCTAssertNil(target.recipient(for: "  \n"), "an empty draft goes nowhere")
+    }
+
+    func testACatWithoutAHandleIsUnreachable() {
+        let target = AskTarget(item: item("要不要发？", cat: CatRef(id: "retired-cat", name: "旧猫")))
+        XCTAssertEqual(target.recipient(for: "> 旧猫：要不要发？\n\n还要吗"), .unreachable)
+    }
 }

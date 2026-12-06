@@ -60,7 +60,8 @@ private struct ConversationScreen: View {
                     text: Binding(get: { store.draft }, set: { store.editDraft($0) }),
                     placeholder: composerPlaceholder,
                     offline: app.connection.isOffline,
-                    focused: $composerFocused
+                    focused: $composerFocused,
+                    recipient: store.recipient
                 ) {
                     store.sendComposer()
                 }
