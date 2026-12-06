@@ -111,7 +111,7 @@ test('Codex projects only the admitted scoped MCP server and never publishes its
   const context = {
     signal: new AbortController().signal,
     nativeRuntime: {
-      prepare: async () => ({ scopedMcpServer: 'member_tools' }),
+      prepare: async () => ({ scopedMcpServer: 'member_tools', allowTools: true }),
       async *run(plan) {
         assert.equal(plan.args[0], 'exec');
         assert.ok(!plan.args.includes('resume'));
@@ -120,6 +120,7 @@ test('Codex projects only the admitted scoped MCP server and never publishes its
           { type: 'item.started', item: foreign },
           { type: 'item.completed', item: { ...foreign, status: 'completed' } },
           { type: 'item.started', item: { id: 'cmd', type: 'command_execution', command: 'not an MCP tool' } },
+          { type: 'item.completed', item: { id: 'foreign-edit', type: 'file_change', status: 'completed' } },
           { type: 'item.completed', item: { ...nativeOutcome, id: 'orphan' } },
           { type: 'item.started', item: admitted },
           { type: 'item.started', item: admitted },
@@ -211,10 +212,15 @@ test('Codex scoped cancellation reaches the native run and suppresses late tool 
   await assert.rejects(Array.fromAsync(actions.startTurn(input, context)), /unavailable/i);
 });
 
-test('Codex streams command execution and general MCP tool calls only when Host grants allowTools', async () => {
+test('Codex streams command, MCP and file changes only when Host grants allowTools', async () => {
   const { actions } = plugin.create().start();
   const cmd = { id: 'cmd-1', type: 'command_execution', command: 'echo hi', aggregated_output: 'hi', exit_code: 0, status: 'completed' };
   const mcp = { id: 'mcp-1', type: 'mcp_tool_call', server: 'cat-cafe', tool: 'search', status: 'completed', result: { content: [{ type: 'text', text: 'found' }] } };
+  const edit = {
+    id: 'edit-1', type: 'file_change', status: 'completed',
+    changes: [{ path: 'private-file-canary', diff: 'private-diff-canary' }],
+  };
+  const failedEdit = { ...edit, id: 'edit-2', status: 'failed', error: { message: 'private-error-canary' } };
   const context = {
     signal: new AbortController().signal,
     nativeRuntime: {
@@ -223,9 +229,15 @@ test('Codex streams command execution and general MCP tool calls only when Host 
         for (const value of [
           { type: 'thread.started', thread_id: 'native-cli-1' },
           { type: 'item.started', item: cmd },
+          { type: 'item.completed', item: { ...edit, id: cmd.id } },
           { type: 'item.completed', item: cmd },
           { type: 'item.started', item: mcp },
           { type: 'item.completed', item: mcp },
+          { type: 'item.completed', item: edit },
+          { type: 'item.completed', item: edit },
+          { type: 'item.started', item: failedEdit },
+          { type: 'item.started', item: failedEdit },
+          { type: 'item.completed', item: failedEdit },
           { type: 'item.completed', item: { id: 'ans', type: 'agent_message', text: 'ok' } },
           { type: 'turn.completed', usage: { input_tokens: 5, output_tokens: 2 } },
         ]) yield { kind: 'record', value };
@@ -242,9 +254,27 @@ test('Codex streams command execution and general MCP tool calls only when Host 
     'tool_result',
     'tool_call',
     'tool_result',
+    'tool_call',
+    'tool_result',
+    'tool_call',
+    'tool_result',
     'output',
     'done',
   ]);
+  assert.deepEqual(events.filter((event) => event.callId === edit.id || event.callId === failedEdit.id), [
+    { type: 'tool_call', callId: edit.id, name: 'file_change' },
+    { type: 'tool_result', callId: edit.id, status: 'ok' },
+    { type: 'tool_call', callId: failedEdit.id, name: 'file_change' },
+    { type: 'tool_result', callId: failedEdit.id, status: 'error' },
+  ]);
+  assert.deepEqual(events.at(-1), { type: 'done', outcome: 'completed', messageUsage: { inputTokens: 5, outputTokens: 2 } });
+
+  const noTools = { ...context, nativeRuntime: { ...context.nativeRuntime, prepare: async () => ({ allowTools: false }) } };
+  assert.equal((await actions.openSession({ sessionId: 'read-only', instructions: 'sys' }, noTools)).ok, true);
+  const restricted = await Array.fromAsync(
+    actions.startTurn({ sessionId: 'read-only', invocationId: 'inv-read-only', prompt: 'hi' }, noTools),
+  );
+  assert.deepEqual(restricted.map((event) => event.type), ['native_bound', 'output', 'done']);
 });
 
 test('only Codex CLI quota consumes the fixed account GET and preserves body priority and header-only values', async () => {

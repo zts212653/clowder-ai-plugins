@@ -133,6 +133,22 @@ function create() {
                     const output = typeof aggregated_output === 'string' ? aggregated_output.slice(0, 8192) : '';
                     yield { type: 'tool_result', callId: id, status: failedCmd ? 'error' : 'ok', ...(output ? { output } : {}) };
                   }
+                } else if (session.allowTools && value?.item?.type === 'file_change') {
+                  const { id, status } = value.item;
+                  if (typeof id !== 'string' || !id || id.length > 512) continue;
+                  const completedChange = value.type === 'item.completed';
+                  if (value.type !== 'item.started' && !completedChange) continue;
+                  const current = scopedCalls.get(id);
+                  if (current === undefined) {
+                    scopedCalls.set(id, 'file_change');
+                    yield { type: 'tool_call', callId: id, name: 'file_change' };
+                  } else if (current !== 'file_change') continue;
+                  if (completedChange) {
+                    scopedCalls.set(id, null);
+                    const resultStatus = status === 'completed' ? 'ok'
+                      : ['failed', 'error', 'declined'].includes(status) ? 'error' : 'unknown';
+                    yield { type: 'tool_result', callId: id, status: resultStatus };
+                  }
                 } else if (value?.type === 'item.agent_message.delta' && typeof value.item_id === 'string' && typeof value.delta === 'string') {
                   streamed.add(value.item_id);
                   yield { type: 'output', text: value.delta };
