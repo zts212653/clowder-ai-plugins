@@ -2620,7 +2620,7 @@
     },
     {
       "path": "src/CollectiveClient.tsx",
-      "sha256": "c6fea70202099031f7e5b61fbae9030b02208101ea2e97d59aa349844d83f1e1"
+      "sha256": "2720664248bfd5314a82c4fc192991da31ba77dc679f9a1e16a87c811b16bf38"
     },
     {
       "path": "src/CollectiveHome.tsx",
@@ -2664,7 +2664,7 @@
     },
     {
       "path": "src/CollectiveV1Workspace.tsx",
-      "sha256": "90d73730f90070a34c32fc485e90b46ef0ee1c2b9f587a4d943dee8828a252b4"
+      "sha256": "6c06f854140daa2bd230bd3bfdfcb76bca4bf9c5f777dcc0d536ae5d183e2b75"
     },
     {
       "path": "src/CollectiveWorkActions.tsx",
