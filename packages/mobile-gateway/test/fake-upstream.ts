@@ -20,6 +20,8 @@ export interface FakeState {
    * snoozed through the fake are left out, as the host does.
    */
   constellation?: any;
+  /** `GET /api/home/owner-times` threads `[{threadId, lastOwnerAt}]` (construction plan item 18); left out, the route is 404 (an older host). */
+  ownerTimes?: Array<{ threadId: string; lastOwnerAt: number }>;
   /** Answer `GET /api/home/constellation` with this status instead; 503 is the host's "reader not wired yet". */
   constellationStatus?: number;
   /** Answer `GET /api/labels` with this status instead (the labels read failing). */
@@ -103,6 +105,8 @@ export interface FakeUpstream {
   readonly conciergeWrites: string[];
   /** `GET /api/home/constellation` query strings, one per read. */
   readonly constellationReads: string[];
+  /** `GET /api/home/owner-times` query strings, one per read (also when the route answered 404). */
+  readonly ownerTimesReads: string[];
   /** `POST /api/home/waiting/snooze` requests `{body, csrf, origin, status}`. */
   readonly snoozes: any[];
   /** `POST /api/home/stale/dismiss` requests `{body, csrf, origin, status}`. */
@@ -216,6 +220,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   let messagesInFlightMax = 0;
   const conciergeWrites: string[] = [];
   const constellationReads: string[] = [];
+  const ownerTimesReads: string[] = [];
   const snoozes: any[] = [];
   const snoozed = new Set<string>();
   const dismissals: any[] = [];
@@ -356,6 +361,13 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     }
     if (path === '/api/executions/active') return json(res, 200, { scope: 'all', executions: state.executions, waits: [] });
     if (path === '/api/config/thread-attention') return json(res, 200, { groups: state.groups, aliases: {}, open: {} });
+    if (req.method === 'GET' && path === '/api/home/owner-times') {
+      ownerTimesReads.push(url.search);
+      if (!state.ownerTimes) return json(res, 404, { error: 'Not Found' });
+      const since = Number(url.searchParams.get('since'));
+      if (!Number.isFinite(since)) return json(res, 400, { error: 'Invalid query' });
+      return json(res, 200, { v: 1, generatedAt: Date.now(), threads: state.ownerTimes.filter((t) => t.lastOwnerAt >= since) });
+    }
     if (req.method === 'GET' && path === '/api/home/constellation') {
       constellationReads.push(url.search);
       const status = state.constellationStatus;
@@ -364,6 +376,9 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (body === null) return json(res, 404, { error: 'not found' });
       if (!body || typeof body !== 'object') return json(res, 200, body);
       const out = { ...body };
+      // As the host: the first `limit` stars (default 24), and every pinned one and home row besides.
+      const limit = Number(url.searchParams.get('limit') ?? 24);
+      if (Array.isArray(body.stars)) out.stars = body.stars.filter((star: any, i: number) => i < limit || star.pinned || star.onHome);
       if (Array.isArray(body.waiting)) out.waiting = body.waiting.filter((w: any) => !snoozed.has(w?.id));
       if (Array.isArray(body.stale)) out.stale = body.stale.filter((w: any) => !dismissed.has(w?.id));
       return json(res, 200, out);
@@ -520,6 +535,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     resetMessagesInFlightMax: () => void (messagesInFlightMax = messagesInFlight),
     conciergeWrites,
     constellationReads,
+    ownerTimesReads,
     snoozes,
     dismissals,
     previews,

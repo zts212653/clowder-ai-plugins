@@ -269,6 +269,13 @@ The code expires after 5 minutes and works once.
   function).
   - `talking`: up to 5 slots, newest owner message first, `{"kind": "conversation", ...}` or a
     group `{"kind": "group", "id", "name", "conversationCount", "latest", "running", "needsYou", "unread", "lastHumanAt", "pinned"}`.
+    When the owner last spoke is the latest the gateway knows: his newest message it has read (from its
+    start, each conversation's latest 30, then every new one) and the host's `ownerLastAt` on any star it
+    was given, kept when the star leaves the list, and once per start the host's owner times for every
+    conversation he spoke in within ten days (`GET /api/home/owner-times`, not ranked), so a busy one whose
+    latest 30 hold no word of his still gets its time. From a host without that route, the home data with
+    200 stars (the most it gives) stands in: a window cut by score; a host that scores more is logged once,
+    and beyond those the time comes from the messages read.
   - `working`: running conversations opened from a `talking` conversation or belonging to a
     `talking` group (`parentId` is then `group:<id>`).
 

@@ -1,7 +1,8 @@
-import { HOME_DATA_DEBOUNCE_MS } from '../constants.js';
+import { DAY_MS, HOME_DATA_DEBOUNCE_MS, OWNER_TIMES_LIMIT } from '../constants.js';
 import { withoutStale, withoutWaiting, type HomeData } from '../model/home-data.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
-import { readConstellation } from '../upstream/reads.js';
+import { ACTIVITY_WINDOW_DAYS } from '../model/quiet-view.js';
+import { readConstellation, readOwnerTimes } from '../upstream/reads.js';
 import { KeyedDebounce, type Logger } from './schedule.js';
 import type { GatewayStore } from './store.js';
 
@@ -11,6 +12,7 @@ export interface HomeDataSyncOptions {
   readonly log: Logger;
   /** Something on home may have changed. */
   readonly changed: () => void;
+  readonly now?: () => number;
 }
 
 type ReadState = 'ok' | 'missing' | 'notReady' | 'unreadable' | 'failing';
@@ -48,6 +50,8 @@ export class HomeDataSync {
   #state: ReadState | null = null;
   /** Bumped when the copy is changed here; a read that started before that is dropped (a fresh one follows). */
   #edits = 0;
+  /** The owner's last word in every thread the host scores (`#readOwnerTimes`): not yet, being read, taken in. */
+  #ownerTimes: 'no' | 'reading' | 'done' = 'no';
 
   constructor(options: HomeDataSyncOptions) {
     this.#o = options;
@@ -74,6 +78,53 @@ export class HomeDataSync {
     if (edits !== this.#edits) return;
     this.#o.store.homeData = data;
     this.#o.changed();
+    if (this.#ownerTimes === 'no') await this.#readOwnerTimes();
+  }
+
+  /**
+   * Once per start, after the first good read: where the owner last spoke in every thread he spoke in within
+   * the activity window. The gateway starts from each thread's latest page, so in a busy thread his last word
+   * lies further back than it read; the corner list's talking slots, and the rooms watched from them, go by
+   * that word. A failed read is tried again with the next home read. The home copy stays the regular read's.
+   */
+  async #readOwnerTimes(): Promise<void> {
+    this.#ownerTimes = 'reading';
+    let times;
+    try {
+      times = await this.#ownerTimesFromHost();
+    } catch (error) {
+      this.#ownerTimes = 'no';
+      this.#o.log('warn', 'mobile gateway: owner times unavailable; the next home read tries again', { error: String(error) });
+      return;
+    }
+    if (!times) {
+      this.#ownerTimes = 'no';
+      return;
+    }
+    this.#ownerTimes = 'done';
+    this.#o.store.noteOwnerTimes(times);
+    this.#o.changed();
+  }
+
+  /**
+   * The host's owner times (`GET /api/home/owner-times`, construction plan item 18): every thread, not ranked.
+   * From a host older than that route (404) or answering another shape: the most stars it gives, a window cut
+   * by score, so a host that scores more threads than that is logged (beyond them the time comes from the
+   * messages read).
+   */
+  async #ownerTimesFromHost(): Promise<ReadonlyArray<{ threadId: string; ownerLastAt: number | null }> | null> {
+    const since = (this.#o.now ?? Date.now)() - ACTIVITY_WINDOW_DAYS * DAY_MS;
+    try {
+      const times = await readOwnerTimes(this.#o.upstream, since);
+      if (times) return times;
+    } catch (error) {
+      if (!(error instanceof UpstreamError && error.status === 404)) throw error;
+    }
+    const data = await readConstellation(this.#o.upstream, OWNER_TIMES_LIMIT);
+    if (data && data.stars.length >= OWNER_TIMES_LIMIT) {
+      this.#o.log('info', `mobile gateway: the host scores more than ${OWNER_TIMES_LIMIT} threads and has no owner times; beyond those, owner times come from the messages read`);
+    }
+    return data?.stars ?? null;
   }
 
   /**
