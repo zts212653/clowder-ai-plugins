@@ -56,6 +56,8 @@ final class AppModel {
     @ObservationIgnored private var openScreens: [String] = []
     /// The conversation on top of the navigation stack (the one on screen), observed by its view.
     private(set) var frontConversationId: String?
+    /// An app-wide dialog is over whatever is on screen (the relink offer), so a conversation under it is not being looked at.
+    var dialogShown = false
     @ObservationIgnored private var focusedConversationId: String?
     @ObservationIgnored private var waker: Waker?
     /// Which home to show while Not now requests and home reads cross (CatCafeKit `HomeLedger`).

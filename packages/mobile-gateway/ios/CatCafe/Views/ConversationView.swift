@@ -117,8 +117,8 @@ private struct ConversationScreen: View {
             app.didOpen(store.id)
         }
         .onDisappear { app.didClose(store.id) }
-        // Read is what he was shown at the end: the delivered messages on screen, this conversation on top, the
-        // app in front. Coming back to the end starts a new visit, which says what is on screen again.
+        // Read is what he was shown at the end: the delivered messages on screen, this conversation on top with
+        // no sheet or dialog over it, the app in front. Coming back to the end starts a new visit, which says what is on screen again.
         .onChange(of: shownAtEnd, initial: true) { _, shown in
             if let shown { store.showed(shown) } else { store.leftEnd() }
         }
@@ -127,7 +127,7 @@ private struct ConversationScreen: View {
 
     /// The delivered messages on screen while the owner sees the end; nil while he does not.
     private var shownAtEnd: [String]? {
-        guard atBottom, scenePhase == .active, app.frontConversationId == store.id else { return nil }
+        guard atBottom, !showChildren, !app.dialogShown, scenePhase == .active, app.frontConversationId == store.id else { return nil }
         return store.messageIds(inRows: visibleRows)
     }
 

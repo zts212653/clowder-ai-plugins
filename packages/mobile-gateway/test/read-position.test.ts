@@ -9,6 +9,7 @@ import test from 'node:test';
 import { DeviceRegistry } from '../src/pairing/devices.ts';
 import { GatewayStore } from '../src/state/store.ts';
 import { Sync } from '../src/state/sync.ts';
+import { UpstreamError } from '../src/upstream/http.ts';
 import { boot, LEARN, msg, PLAIN, QUIET, state } from './integration-world.ts';
 import { call, events, until } from './https-client.ts';
 
@@ -132,6 +133,56 @@ test('shown while still queued: the host takes nothing yet, the gateway asks it 
   assert.equal((await call(g.port, 'POST', `/v1/conversations/${PLAIN}/read`, { key: g.key, body: { seen: [shown.id] } })).status, 202);
   await until(() => g.upstream.readAcks.length === 2, 8000);
   assert.deepEqual(g.upstream.readAcks.map((x: any) => x.upToMessageId), [shown.id, shown.id]);
+});
+
+test('a message the host cannot take yet has one chain of later asks, however often the phone says it; taken or refused ends it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const asks: string[] = [];
+  const answers: Record<string, 'not-yet' | 'take' | 'gone'> = { msg_a: 'not-yet', msg_b: 'not-yet', msg_c: 'not-yet' };
+  const upstream = {
+    json: async (method: string, _url: string, body: any) => {
+      if (method !== 'PATCH') return null;
+      asks.push(body.upToMessageId);
+      const answer = answers[body.upToMessageId];
+      if (answer === 'gone') throw new UpstreamError(400, null, 'not in this thread');
+      return answer === 'take' ? { advanced: true, caughtUp: true } : { advanced: false, caughtUp: false };
+    },
+  };
+  const sync = new Sync({ upstream: upstream as any, store: new GatewayStore(() => Date.now()), hub: { publish() {} } as any, labels: { stop() {} } as any, focused: () => new Set(), setRooms() {}, log() {} });
+  t.after(() => sync.stop());
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  };
+  const asked = (id: string) => asks.filter((x) => x === id).length;
+  const later = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await settle();
+  };
+  sync.markRead('thread_demo', ['msg_a']);
+  await settle();
+  sync.markRead('thread_demo', ['msg_a']); // left the end and came back: a new visit asks at once
+  await settle();
+  assert.equal(asked('msg_a'), 2);
+  for (const ms of [5000, 15000, 45000, 120000, 300000]) await later(ms);
+  assert.equal(asked('msg_a'), 7, 'two visits, then one chain of five later asks');
+  await later(3_600_000);
+  assert.equal(asked('msg_a'), 7, 'and none after the last');
+
+  sync.markRead('thread_demo', ['msg_b']);
+  await settle();
+  answers.msg_b = 'take';
+  await later(5000);
+  assert.equal(asked('msg_b'), 2, 'asked again once, and taken');
+  await later(3_600_000);
+  assert.equal(asked('msg_b'), 2, 'taken ends the chain');
+
+  sync.markRead('thread_demo', ['msg_c']);
+  await settle();
+  answers.msg_c = 'gone';
+  await later(5000);
+  assert.equal(asked('msg_c'), 2);
+  await later(3_600_000);
+  assert.equal(asked('msg_c'), 2, 'refused ends the chain');
 });
 
 test('the owner speaks on a home star from another device: its unread follows the host without waiting for the minute poll', async (t) => {

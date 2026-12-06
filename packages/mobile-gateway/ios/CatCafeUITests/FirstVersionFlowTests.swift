@@ -167,6 +167,20 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertTrue(element("namePlate-msg_demo_0104").exists)
         XCTAssertFalse(element("namePlate-msg_demo_0201").exists, "no plate inside a run")
         XCTAssertTrue(element("namePlate-msg_demo_0203").exists, "a new run after the owner spoke")
+        // 4b. A sheet over the conversation: what arrives under it is not read until he sees it.
+        app.buttons["childrenRow"].firstMatch.tap()
+        must(app.buttons["childrenDone"], 10)
+        sleep(1)
+        let beforeHidden = mock.lastSeq()
+        let arrived = mock.call("POST", "dev/new-message", body: ["conversationId": main, "text": "示例：弹层遮住时到达"]) as? [String: Any]
+        let hiddenId = try XCTUnwrap(arrived?["id"] as? String)
+        sleep(4)
+        let seenSince = { self.mock.requests(since: beforeHidden).filter { $0.path == "/v1/conversations/\(self.main)/read" }.flatMap { $0.body?["seen"] as? [String] ?? [] } }
+        XCTAssertFalse(seenSince().contains(hiddenId), "a message that arrived under the children sheet is not read: \(seenSince())")
+        app.buttons["childrenDone"].tap()
+        must(text(containing: "示例：弹层遮住时到达"), 8)
+        for _ in 0..<10 where !seenSince().contains(hiddenId) { sleep(1) }
+        XCTAssertTrue(seenSince().contains(hiddenId), "read once the sheet closes and it is on screen: \(seenSince())")
         app.swipeDown(velocity: .slow)
         sleep(1)
         shot("05-lead-reply-run")

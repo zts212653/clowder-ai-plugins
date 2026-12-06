@@ -773,6 +773,12 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         parts = [unquote(p) for p in path.strip("/").split("/")]
         body = self.body()
+        if parts == ["dev", "new-message"]:
+            # A cat's message arrives in a conversation now (live to a phone that has it open).
+            cid = body.get("conversationId") or "thread_demo_main"
+            msg = message(cid, "msg_demo_arrived_%d" % now_ms(), author(XIANXIAN), body.get("text") or "示例：刚到的消息", now_ms())
+            STATE.add_message(msg)
+            return self.send_json(200, {"id": msg["id"]})
         if parts == ["dev", "draft"]:
             return self.desktop_draft(body)
         if parts == ["dev", "many-waiting"]:

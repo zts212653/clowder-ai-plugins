@@ -146,6 +146,8 @@ export class Sync {
   stop(): void {
     this.#stopped = true;
     for (const t of this.#timers) clearInterval(t);
+    for (const waiting of this.#readNotYet.values()) for (const later of waiting.values()) clearTimeout(later.timer);
+    this.#readNotYet.clear();
     this.#messages.stop();
     this.#threadMeta.stop();
     this.#executions.stop();
@@ -239,8 +241,8 @@ export class Sync {
   readonly #reads = new Map<string, { queue: string[]; running: boolean }>();
   /** Per conversation: ids the host's read position has reached; asking for them again changes nothing. */
   readonly #readTaken = new Map<string, Set<string>>();
-  /** Per conversation: shown ids the host could not take as read yet, with how many times they were asked again. */
-  readonly #readNotYet = new Map<string, Map<string, number>>();
+  /** Per conversation: shown ids the host could not take as read yet, how many times each was asked again, and its next ask. */
+  readonly #readNotYet = new Map<string, Map<string, { asked: number; timer?: ReturnType<typeof setTimeout> }>>();
 
   /**
    * The phone showed the owner these messages at the end of this conversation, with the app in front
@@ -293,6 +295,7 @@ export class Sync {
         const final = error instanceof UpstreamError && error.status < 500;
         if (final || attempt >= READ_RETRY_MS.length || this.#stopped) {
           this.#o.log('warn', 'mobile gateway: could not move the read position', { threadId, messageId, error: String(error) });
+          this.#endNotYet(threadId, messageId);
           return;
         }
         await new Promise((r) => setTimeout(r, READ_RETRY_MS[attempt]).unref?.());
@@ -300,25 +303,40 @@ export class Sync {
     }
   }
 
-  /** Nothing moved: the message is not delivered yet (or not his to read now). Asked again later, a few times. */
+  /**
+   * Nothing moved: the message is not delivered yet (or not his to read now). Asked again later, a few times, by
+   * one chain per message: while its next ask is set, an answer to the phone saying it again starts no other.
+   */
   #notYetRead(threadId: string, messageId: string): void {
     let waiting = this.#readNotYet.get(threadId);
     if (!waiting) this.#readNotYet.set(threadId, (waiting = new Map()));
-    const asked = waiting.get(messageId) ?? 0;
-    if (asked >= READ_NOT_YET_MS.length) {
-      waiting.delete(messageId);
-      if (waiting.size === 0) this.#readNotYet.delete(threadId);
+    const later = waiting.get(messageId) ?? { asked: 0 };
+    if (later.timer) return;
+    if (later.asked >= READ_NOT_YET_MS.length) {
+      this.#endNotYet(threadId, messageId);
       this.#o.log('info', 'mobile gateway: the host did not take a shown message as read', { threadId, messageId });
       return;
     }
-    waiting.set(messageId, asked + 1);
-    setTimeout(() => this.markRead(threadId, [messageId]), READ_NOT_YET_MS[asked]).unref?.();
+    later.timer = setTimeout(() => {
+      later.timer = undefined;
+      this.markRead(threadId, [messageId]);
+    }, READ_NOT_YET_MS[later.asked]);
+    later.timer.unref?.();
+    later.asked += 1;
+    waiting.set(messageId, later);
+  }
+
+  /** The message's later asks end: taken, refused, given up on, or the gateway stops. */
+  #endNotYet(threadId: string, messageId: string): void {
+    const waiting = this.#readNotYet.get(threadId);
+    const later = waiting?.get(messageId);
+    if (later?.timer) clearTimeout(later.timer);
+    waiting?.delete(messageId);
+    if (waiting?.size === 0) this.#readNotYet.delete(threadId);
   }
 
   #tookRead(threadId: string, messageId: string): void {
-    const waiting = this.#readNotYet.get(threadId);
-    waiting?.delete(messageId);
-    if (waiting?.size === 0) this.#readNotYet.delete(threadId);
+    this.#endNotYet(threadId, messageId);
     let taken = this.#readTaken.get(threadId);
     if (!taken) this.#readTaken.set(threadId, (taken = new Set()));
     taken.add(messageId);
