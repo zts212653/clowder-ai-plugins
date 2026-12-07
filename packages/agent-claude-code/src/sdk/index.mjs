@@ -1,6 +1,7 @@
 import { addAbortListener } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
 import { assistantTextEvent } from '../assistant-text-event.mjs';
+import { claudeCompaction, claudeInputTokens, claudeMcpStatus, claudeUsage } from '../observations.mjs';
 import { readClaudeSdkCatalog } from './catalog-probe.mjs';
 import { createSdkProcess } from './host-process.mjs';
 import { nativeProfileInitError, nativeProfileSdkOptions, readNativeProfileLaunch, readNativeProfileToolEvents } from './native-profile-launch.mjs';
@@ -15,7 +16,7 @@ export function createClaudeSdkAdapter(query) {
     actions: {
       describe: (input) => ({
         title: 'Claude Code SDK',
-        input: { steer: true, readReceipt: true, ...(input?.initialReadReceipt === true ? { initialReadReceipt: true } : {}) },
+        input: { steer: true, readReceipt: true, inspect: true, ...(input?.initialReadReceipt === true ? { initialReadReceipt: true } : {}) },
       }),
       async detect(_input, context) {
         const state = await context?.nativeRuntime?.inspect?.(context.signal);
@@ -79,6 +80,7 @@ export function createClaudeSdkAdapter(query) {
         const pendingReplacements = new Set();
         const pendingReadCalls = new Set();
         const messageUsage = {};
+        let lastTurnInputTokens, primaryModel;
         let settled = false;
         let exit;
         let errorCode = 'claude_sdk_turn_failed';
@@ -130,6 +132,8 @@ export function createClaudeSdkAdapter(query) {
               session.nativeId = id;
               turn.initialized = true;
               if (firstBinding && !signal.aborted) yield { type: 'native_bound', nativeSessionId: id };
+              const status = claudeMcpStatus(event);
+              if (status) yield status;
               continue;
             }
             if (!turn.initialized) continue;
@@ -147,13 +151,21 @@ export function createClaudeSdkAdapter(query) {
               const deliveryId = turn.receipts.get(uuid);
               if (deliveryId !== undefined) {
                 turn.receipts.delete(uuid);
+                const delivery = turn.deliveries.get(deliveryId);
+                if (delivery) delivery.read = true;
                 yield { type: 'input_read', deliveryId };
               }
             }
             if (signal.aborted) break;
+            const compaction = claudeCompaction(event, session.nativeId);
+            if (compaction) yield compaction;
             turn.inputs.observeSessionState(event);
             if (nativeProfile) yield* readNativeProfileToolEvents(event);
             if (event.type === 'assistant') {
+              if (!event.parent_tool_use_id) {
+                primaryModel = event.message.model;
+                lastTurnInputTokens = claudeInputTokens(event.message.usage) ?? lastTurnInputTokens;
+              }
               for (const [index, content] of event.message.content.entries()) {
                 const text = assistantTextEvent(event, content, index, textBoundary);
                 if (text) yield text;
@@ -183,12 +195,11 @@ export function createClaudeSdkAdapter(query) {
                   if (event.terminal_reason === 'api_error') errorCode = 'claude_sdk_api_error';
                 }
               }
-              [
-                ['inputTokens', event.usage?.input_tokens],
-                ['outputTokens', event.usage?.output_tokens],
-              ].forEach(([key, count]) => {
-                if (Number.isSafeInteger(count) && count >= 0) messageUsage[key] = (messageUsage[key] ?? 0) + count;
-              });
+              for (const [key, value] of Object.entries(claudeUsage(event, lastTurnInputTokens, primaryModel) ?? {})) {
+                if (['lastTurnInputTokens', 'contextUsedTokens', 'contextWindowSize', 'costEstimated'].includes(key))
+                  messageUsage[key] = value;
+                else messageUsage[key] = (messageUsage[key] ?? 0) + value;
+              }
               turn.inputs.settleResult(event);
             }
             if (!turn.inputs.isAccepting) {
@@ -273,8 +284,17 @@ export function createClaudeSdkAdapter(query) {
             turn.inputs.finishDispatch();
           }
         })();
-        turn.deliveries.set(deliveryId, { text, force: Boolean(force), result });
+        turn.deliveries.set(deliveryId, { text, force: Boolean(force), result, read: false });
         return result;
+      },
+      async inspectInput({ sessionId, invocationId, deliveryId }) {
+        const turn = activeTurns.get(sessionId);
+        if (!turn?.initialized || turn.invocationId !== invocationId || turn.controller.signal.aborted) return 'unknown';
+        const delivery = turn.deliveries.get(deliveryId);
+        if (!delivery) return turn.inputs.isAccepting ? 'not_accepted' : 'unknown';
+        const result = await delivery.result;
+        if (delivery.read) return 'accepted';
+        return result.status === 'accepted' ? 'unknown' : 'not_accepted';
       },
       cancel(input) {
         const turn = activeTurns.get(input.sessionId);

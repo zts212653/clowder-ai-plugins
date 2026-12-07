@@ -10,7 +10,9 @@ test('actual Claude SDK uses Host stdio for a no-tools first turn and resumes wi
   const first = await Array.fromAsync(actions.startTurn(turn, context));
   assert.ok(first.some((event) => event.type === 'native_bound' && event.nativeSessionId === nativeId));
   assert.ok(first.some((event) => event.type === 'output' && event.text === 'external-runtime-used'));
-  assert.deepEqual(first.at(-1), { type: 'done', outcome: 'completed', messageUsage: { inputTokens: 1, outputTokens: 1 } });
+  assert.deepEqual(first.at(-1), { type: 'done', outcome: 'completed', messageUsage: {
+    inputTokens: 1, outputTokens: 1, durationMs: 1, durationApiMs: 0, numTurns: 1, costUsd: 0, costEstimated: false,
+  } });
   assert.equal(children[0].args[children[0].args.indexOf('--tools') + 1], '');
   assert.equal(children[0].exitRead, true);
   assert.deepEqual(await actions.release(open), { ok: true });
@@ -128,21 +130,29 @@ test('the SDK candidate appends to the exact active query and emits one native r
   const events = actions.startTurn(turn, context);
   assert.deepEqual((await events.next()).value, { type: 'native_bound', nativeSessionId: nativeId });
   const append = { ...turn, deliveryId: 'fixture-delivery', text: 'supplement', messageIds: ['fixture-message'] };
-  assert.deepEqual(actions.describe().input, { steer: true, readReceipt: true });
+  assert.deepEqual(actions.describe().input, { steer: true, readReceipt: true, inspect: true });
+  assert.equal(await actions.inspectInput(append), 'not_accepted');
   assert.deepEqual(await actions.input({ ...append, invocationId: 'wrong' }), { status: 'turn_ended' });
   assert.deepEqual(await actions.input({ ...append, images: ['fixture.png'] }), { status: 'unsupported' });
   assert.deepEqual(await actions.input(append), { status: 'accepted' });
   assert.deepEqual(await actions.input(append), { status: 'accepted' });
+  assert.equal(await actions.inspectInput(append), 'unknown');
   assert.deepEqual(await actions.input({ ...append, text: 'conflicting' }), {
     status: 'rejected', reason: 'invalid_input',
   });
-  const tail = await Array.fromAsync(events);
+  const tail = [];
+  for await (const event of events) {
+    tail.push(event);
+    if (event.type === 'input_read') assert.equal(await actions.inspectInput(append), 'accepted');
+  }
   assert.equal(tail.filter(({ type }) => type === 'output').length, 2);
   assert.deepEqual(tail.filter(({ type }) => type === 'input_read'), [
     { type: 'input_read', deliveryId: append.deliveryId },
   ]);
   assert.deepEqual(tail.at(-1), {
-    type: 'done', outcome: 'completed', messageUsage: { inputTokens: 2, outputTokens: 2 },
+    type: 'done', outcome: 'completed', messageUsage: {
+      inputTokens: 2, outputTokens: 2, durationMs: 2, durationApiMs: 0, numTurns: 2, costUsd: 0, costEstimated: false,
+    },
   });
   assert.equal(children.length, 1);
   assert.equal(children[0].exitRead, true);
@@ -186,7 +196,7 @@ test('forced Claude SDK input interrupts the exact query once before sending the
   const events = actions.startTurn(turn, context);
   assert.equal((await events.next()).value.type, 'native_bound');
   const steer = { ...turn, deliveryId: 'force-delivery', text: 'Interrupt to append', messageIds: [], force: true };
-  assert.deepEqual(actions.describe().input, { steer: true, readReceipt: true });
+  assert.deepEqual(actions.describe().input, { steer: true, readReceipt: true, inspect: true });
   assert.deepEqual(await Promise.all([actions.input(steer, context), actions.input(steer, context)]), [
     { status: 'accepted' }, { status: 'accepted' },
   ]);
