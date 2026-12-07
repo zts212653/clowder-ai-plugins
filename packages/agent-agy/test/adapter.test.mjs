@@ -32,6 +32,14 @@ test('Antigravity qualifies one conversation and resumes through the NDJSON port
       }),
       async *run(input) {
         launches.push(input);
+        if (input.args.includes('--conversation')) {
+          yield { kind: 'record', value: { event: 'result', result: {
+            ...result(nativeSessionId, 'fixture continuation').result,
+            usage: { input_tokens: 180, output_tokens: 60, total_tokens: 240 },
+          } } };
+          yield { kind: 'exit', code: 0 };
+          return;
+        }
         for (const value of [
           initial,
           {
@@ -103,12 +111,13 @@ test('Antigravity qualifies one conversation and resumes through the NDJSON port
     ok: true,
     binding: { state: 'bound', nativeSessionId },
   });
-  await Array.fromAsync(
+  const continued = await Array.fromAsync(
     actions.startTurn(
       { ...resumed, invocationId: 'two', prompt: 'continue' },
       context,
     ),
   );
+  assert.deepEqual(continued.at(-1), { type: 'done', outcome: 'completed' });
   assert.deepEqual(launches[1].args.slice(-2), [
     '--conversation',
     nativeSessionId,

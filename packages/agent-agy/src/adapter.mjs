@@ -270,7 +270,8 @@ function create() {
                       yield { type: 'output', text: turn.finalText };
                     }
                   }
-                  const usage = turn.turnUsage ?? turn.usage;
+                  // The result frame reports cumulative session usage. Only steps account for this turn.
+                  const usage = turn.turnUsage;
                   const messageUsage = {
                     ...(usage?.inputTokens != null ? { inputTokens: usage.inputTokens } : {}),
                     ...(usage?.outputTokens != null ? { outputTokens: usage.outputTokens } : {}),
