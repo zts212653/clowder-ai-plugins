@@ -17,7 +17,8 @@
         "release",
         "quota",
         "listLocalSessions",
-        "inspectLocalSession"
+        "inspectLocalSession",
+        "fork"
       ],
       "capabilities": { "mcp": { "schemaDelivery": "native-deferred" } }
     }
