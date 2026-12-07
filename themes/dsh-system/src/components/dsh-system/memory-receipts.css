@@ -1,0 +1,17 @@
+.dsh-memory-receipt {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsh-memory-receipt-op {
+  color: var(--fg);
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+
+.lr-head:has(.dsh-memory-receipt-op):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
