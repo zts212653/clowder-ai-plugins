@@ -171,7 +171,7 @@ function create() {
                   continue;
                 }
                 if (frame.kind === 'terminal') {
-                  yield* turnInput.complete();
+                  yield* turnInput.complete(acp, input.sessionId, signal);
                   const errorCode = signal.aborted ? undefined : frame.errorCode;
                   if (errorCode) yield {
                     type: 'error',

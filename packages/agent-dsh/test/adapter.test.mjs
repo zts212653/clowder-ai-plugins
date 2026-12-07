@@ -59,8 +59,11 @@ test('DSH append requires the negotiated active turn and emits native read and c
             notify(send, 'usage', { nativeTurnId: 2, usage: { inputTokens: 10000 } });
             notify(send, 'usage', { usage: { inputTokens: 440, outputTokens: 16, totalTokens: 456, cacheReadTokens: 10, costUsd: 0.001 } });
             notify(send, 'turn_ended', { reason: 'completed' });
-            notify(send, 'input_read', { deliveryId: 'append' });
-            notify(send, 'input_read', { deliveryId: 'append' });
+            // The wire notification can follow the terminal frame by another event-loop turn.
+            setImmediate(() => {
+              notify(send, 'input_read', { deliveryId: 'append' });
+              notify(send, 'input_read', { deliveryId: 'append' });
+            });
           });
         };
       },

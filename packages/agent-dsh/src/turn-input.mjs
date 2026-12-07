@@ -65,13 +65,20 @@ export function dshTurnInput(initialDeliveryId) {
         endReason ??= event.reason;
       }
     },
-    async *complete() {
-      // Prompt settlement and bridge notifications can arrive in either order.
+    async *complete(acp, hostSessionId, signal) {
       const completed = endReason === 'completed';
       for (const [deliveryId, delivery] of deliveries) {
         const { status } = await delivery.handoff;
-        if (status === 'accepted' || status === 'unknown')
-          yield { type: 'input_completion', deliveryId, completed: completed && delivery.read };
+        if (status !== 'accepted' && status !== 'unknown') continue;
+        if (completed && !delivery.read && acp?.inspectInput && !signal.aborted) {
+          // A read notification may follow both the prompt response and the turn end.
+          const result = await acp.inspectInput({ hostSessionId, deliveryId }, signal).catch(() => undefined);
+          if (result?.nativeTurnId === nativeTurnId && result?.state === 'read') {
+            delivery.read = true;
+            yield { type: 'input_read', deliveryId };
+          }
+        }
+        yield { type: 'input_completion', deliveryId, completed: completed && delivery.read };
       }
     },
   };
