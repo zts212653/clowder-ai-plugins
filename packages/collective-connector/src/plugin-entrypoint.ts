@@ -109,11 +109,10 @@ async function activateService(
             await current();
             if (context.members && connection.authorityStatus === 'connected') {
               // Continue to sync the original transport when paired to an older Service.
-              const cats = (await context.members.list()).filter(cat =>
-                cat.available && 'supportsIsolatedTextTurn' in cat && cat.supportsIsolatedTextTurn === true,
-              ).map(cat => ({
-                catId: cat.catId, catName: cat.displayName, modelLabel: cat.defaultModel || undefined,
-              }));
+              const supported = new Set(await v1ArtifactOwner?.listSessionAnswerCatIds?.());
+              const cats = (await context.members.list())
+                .filter(cat => cat.available && supported.has(cat.catId))
+                .map(cat => ({ catId: cat.catId, catName: cat.displayName, modelLabel: cat.defaultModel || undefined }));
               await v1Runner.sync(connection.connectionId, cats);
             }
             await connector.sync(connection.connectionId);

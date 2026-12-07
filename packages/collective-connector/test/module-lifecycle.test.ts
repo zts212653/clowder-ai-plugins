@@ -34,9 +34,15 @@ function owner():PluginOwnerHttpContext {return {kind:'owner-http-request',userI
 
 test('fresh owner lists accept Host configuration and persisted operation state before bootstrap', async () => {
   const directory=await mkdtemp(join(tmpdir(),'collective-fresh-settings-'));const port=await freePort();
-  const active=await entrypoint.create(manifest).start(host(directory,port));
+  const member={catId:'fixture-cat',displayName:'Fixture',defaultModel:'fixture-model',available:true};
+  const active=await entrypoint.create(manifest).start({...host(directory,port),members:{list:async()=>[member],get:async()=>member}});
   try {
     assert.equal((await status(active)).bootstrapNeeded,true);
+    const roster=await active.actions['collective.control.http']!({
+      request:{method:'GET',path:'entry-roster',principal:{kind:'owner',id:'owner'}},
+    },undefined,{...owner(),operation:'read'}) as {status:number;body:{cats:{id:string}[]}};
+    assert.equal(roster.status,200);
+    assert.deepEqual(roster.body.cats.map(({id})=>id),['fixture-cat']);
     for(const [operationKey,method] of [['recovery','collective.recovery.list'],['participation','collective.owner.connections'],['work','collective.work.owner.connections']]) {
       const caller:PluginOwnerOperationContext={...owner(),kind:'owner-operation',operationKey:operationKey!,actionId:'list',requestId:'fresh-list'};
       const input={input:{servicePort:String(port),serviceMode:'embedded',remoteServiceUrl:'http://127.0.0.1:15201'},operationState:{currentAction:'list',updatedAt:Date.now()}};

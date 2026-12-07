@@ -17,6 +17,7 @@ const targets = z.object({
 
 export interface V1ArtifactOwner {
   prepareSessionReturn?(rawBody: Uint8Array | string): Promise<unknown>;
+  listSessionAnswerCatIds?(): Promise<readonly string[]>;
   readSessionResource?(
     input: { ownerUserId: string } & ({ worktreeId: string; path: string } | { kind: 'redis_configuration_status' }),
     signal?: AbortSignal,
