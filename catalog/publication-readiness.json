@@ -1,4 +1,25 @@
 {
   "schemaVersion": 1,
-  "packages": []
+  "packages": [
+    {
+      "directory": "packages/memory-plugin",
+      "packageName": "@clowder-ai/memory-plugin",
+      "owner": "whutzefengxie-ops",
+      "firstPublication": {
+        "version": "0.1.0-candidate.43",
+        "integrity": "sha512-PkXWNew1nef8hkOhQxq5Ycbuufbr/3cpjtXaAZS4LkGE8SawQvff+P8wcrphVIM+1Zvm82GRQhLE4nXNTs3D7A==",
+        "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/47542644812"
+      },
+      "trustedPublisher": {
+        "repository": "zts212653/clowder-ai-plugins",
+        "workflow": "contract-ci.yml",
+        "environment": null,
+        "permissions": [
+          "createPackage",
+          "createStagedPackage"
+        ],
+        "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/47807797482"
+      }
+    }
+  ]
 }

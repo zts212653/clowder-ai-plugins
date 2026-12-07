@@ -3133,6 +3133,321 @@
       ]
     },
     {
+      "pluginId": "official.memory",
+      "name": "Memory",
+      "description": {
+        "default": "保存和检索 Clowder 的线程记忆、证据检索与个人记忆，并在兼容的宿主上独立升级。",
+        "translations": {
+          "zh-CN": "保存和检索 Clowder 的线程记忆、证据检索与个人记忆，并在兼容的宿主上独立升级。",
+          "en": "Store and retrieve Clowder thread memory, evidence search and personal memory, with independent upgrades on a compatible Host."
+        }
+      },
+      "icon": {
+        "type": "svg",
+        "src": "assets/icon.svg"
+      },
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "keywords": [
+        "evidence",
+        "memory",
+        "recall"
+      ],
+      "versions": [
+        {
+          "version": "0.1.0-candidate.44",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.44",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.44.tgz",
+            "integrity": "sha512-4ON/b/xqJyvnXwoWvO8FxE8TW8JkzYJSyQNNhX0DQyFZQIoFD8Sc6CFM6P28Wd81MYS6q+Mf6dIDzysS30oyfA==",
+            "shasum": "9708df29aedad3929f5d241cf6c87f7ec1c33fe2",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.43",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.43",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.43.tgz",
+            "integrity": "sha512-PkXWNew1nef8hkOhQxq5Ycbuufbr/3cpjtXaAZS4LkGE8SawQvff+P8wcrphVIM+1Zvm82GRQhLE4nXNTs3D7A==",
+            "shasum": "eb2cc1e9bdd3790f4d478fb174b8ad2e20fc9103",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.42",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.42",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.42.tgz",
+            "integrity": "sha512-MawFvEe/DaQrPSYg6GCCs06n0/hZg4Qtg037zn1dOz+8fBC/5mB0SRfXY4i0uO6fOVSEl0kIWJ6rQ/Bf6hTuvw==",
+            "shasum": "b2622bb443eaee6f41c9f221a6455fc668d97cd7",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.41",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.41",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.41.tgz",
+            "integrity": "sha512-sgl0tDX3q5p5ovmR1Otm2VSLyvG/0xitnnD1WQrAFtSJUcNsL9GWw3YEaR3aBbdwylo0WJWMyNitiCZ4e31qGQ==",
+            "shasum": "7eeb5c6f28d3ad47dc1071fc0e46ee11f3c2cdce",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.37",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.37",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.37.tgz",
+            "integrity": "sha512-yuH9IVu/e3Qh0izT/F3A4rk79k+vIGhSL50UiUoG2U1N8kCPDw/EJnpYk9+w9+7CCBL0R8d+zSpZR2OD7/UZ6g==",
+            "shasum": "f0645da52fcada35d8e09ea52fc2b14b8e3c15d8",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.36",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.36",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.36.tgz",
+            "integrity": "sha512-0BfcqNZHaY5BhVLWqRcToILn4X5IkWgHgmmwlGMuKzevSNMyldk4EtUaSWrMZ1aLVhzisPolm7QPp/4ofmGsQA==",
+            "shasum": "d69f7976077958ce489a7a0e02946721e047e270",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.35",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.35",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.35.tgz",
+            "integrity": "sha512-mt8K93w0AXD/sH5R11A0WJjYMz0gC9+eHnpoyiDmAy6VgHmhrinbeGtpJjOvwKSHG2Ijai8VEHCV66HIFgcJNQ==",
+            "shasum": "6ffec9dfbbc16104681fa7652ca05d7bec3d289f",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.34",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.34",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.34.tgz",
+            "integrity": "sha512-PQ7ZdRbugK6D4jW53lftnxI152Hrj6wWxG/lcKoJFETIAsmB2V/p9h33Mrdj2cfkhfa/5ZzOYOP/+m+KdQSuHg==",
+            "shasum": "6e83d1c78c2e21de3f7cf73c38a9e1f8091484a7",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.33",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.33",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.33.tgz",
+            "integrity": "sha512-OrLQw0jXWHDcJkDveHHicSEsnohSDwRra7F7cQm9HGiU1l9xoy3FwMrv7HWPeyo1wAgCUml/ZmU4OBe3Lgx/7Q==",
+            "shasum": "6893d8280e813ea339a7f926ea4f83440a22b525",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.32",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.32",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.32.tgz",
+            "integrity": "sha512-GE8kM4rKJMx7Zuh+j+ZeLujqcmfiMy65q0fVafniWVY4i4f7JIVA+cwCnKOobkm3CdVt8wllnCi6A/gk9LuEPQ==",
+            "shasum": "5a6b7c98f91d3c75fc04d5229a4202d8f8d39842",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.31",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.31",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.31.tgz",
+            "integrity": "sha512-DP/24X4uNtUvA4tWZLzaib5pTIT2oF+wnXT34oEVAK05r7+qSD4/u6AVZ3p5CxJB+H3swdR20eBPZSjvSOxcgg==",
+            "shasum": "7cbc5bc93b29bcbf7d432d76d2741e06f656198c",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.30",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.30",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.30.tgz",
+            "integrity": "sha512-SsLHkpM4CiSZu1G3TefS4W1GinIujw0Mr9UtG64BXH9r3ezUaqWFijhw2PiLYgyKhZtR+P/GqzOTBX7Ti5ziLw==",
+            "shasum": "b070d1dc58c296f9cbdbf4b661b8aa411a1b6b19",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.29",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.29",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.29.tgz",
+            "integrity": "sha512-o1Lq649ViJntrrW6P3O1ck8vsu5fqUQUT0opb1pnaLawv0CGKNP9r/8gQ+PpZrtRZR5QLGZg02XXHBF5lQ7tzg==",
+            "shasum": "f945c970d55acb339168ed740774a78229cabd60",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.28",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.28",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.28.tgz",
+            "integrity": "sha512-Wlql9ZDyJpMW1ApN37bnhDlQCzx4M6stC+dSQQE5UfG9NyuiwO0xOTmLoj26nTcOv61QBEO719JKxeAxIZe57A==",
+            "shasum": "28dfdc2ed11d34414c93d69fd1630001289583c4",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.27",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.27",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.27.tgz",
+            "integrity": "sha512-rrd4G9kKUtJr7xKM3z4lcfB6uH4ongnG4Yfhz+K+BnliMys6sKwGzEhrfRHqFXAk9xKnihfXvmTv6KLcYSvEUw==",
+            "shasum": "6da2549c47049c8a76612eae4442baf12e77a0a4",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.25",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.25",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.25.tgz",
+            "integrity": "sha512-kpPSESPY9tKj8GBhvgpmjmK8P7/CDVMKLV/+1psasgXqDBxX6lXeBUJW5NiN5SrDIUCXOrQPG6vkW4A2UXTvQA==",
+            "shasum": "ca8a921b874f9447385f9439ce42db325652abbc",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.24",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.24",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.24.tgz",
+            "integrity": "sha512-Qg7rK1QLezZwSuT6xivB6sXz4IhyIXa2+A/1CTELIA7s6JTox/UMRDuRnJh19gqizPzcfNL+oD4EqwunCKhXrw==",
+            "shasum": "fc924a0372c82ff68d08102a4256bb35ca5844cb",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        }
+      ]
+    },
+    {
       "pluginId": "official.quick-phrases",
       "name": "快捷用语",
       "description": {
