@@ -1,0 +1,71 @@
+/* @layer: visual
+ * @host-contract: .panel.ws, .panel-body, .ws-launcher, .ws-recent, .ws-grid, list and filter primitives
+ * @shim-until: Host workbench exposes flat lists, compact filters and responsive tool-grid variants.
+ */
+
+.panel.ws .panel-body :is(.group.lr-list, .kvg-group):not(:has(.g-wrap, .bars, .frame, iframe, .workspace-xlsx-preview)) {
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  border-block: 1px solid var(--line);
+  padding-inline: 0;
+}
+.panel.ws .panel-body .group.lr-list > * {
+  --hl-in: 0;
+}
+.panel.ws .panel-body .kv {
+  gap: 0 var(--sp-s);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+}
+.panel.ws .panel-body .kv > div {
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  border-block-end: 1px solid var(--line);
+  padding-inline: var(--sp-xs);
+}
+.panel.ws .panel-body :is(.seg, .ctabs) {
+  flex-wrap: nowrap;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  background: transparent;
+  border-radius: 0;
+  border-block-end: 1px solid var(--line);
+  padding: 0;
+}
+.panel.ws .panel-body :is(.seg, .ctabs) > button {
+  flex: none;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+.panel.ws .panel-body :is(.seg, .ctabs) > button[aria-pressed="true"] {
+  border-block-end-color: var(--fg-strong);
+  color: var(--fg-strong);
+}
+.panel.ws .panel-body :is(.seg, .ctabs) > button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+:is(.panel.ws .ws-recent, .ws-launcher) {
+  container: dsh-workbench-tools / inline-size;
+}
+:is(.panel.ws .ws-recent, .ws-launcher) .ws-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+@container dsh-workbench-tools (260px <= width < 560px) {
+  :is(.panel.ws .ws-recent, .ws-launcher) .ws-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container dsh-workbench-tools (width >= 560px) {
+  :is(.panel.ws .ws-recent, .ws-launcher) .ws-grid {
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  }
+}
