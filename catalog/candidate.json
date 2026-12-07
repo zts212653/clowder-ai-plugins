@@ -2723,6 +2723,23 @@
       ],
       "versions": [
         {
+          "version": "0.1.0-alpha.50",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/github-operations",
+            "version": "0.1.0-alpha.50",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/github-operations/-/github-operations-0.1.0-alpha.50.tgz",
+            "integrity": "sha512-v1JSng7CdTOjS9hM0Nw9gy3mJ8QShr6794giWSq2RlGh25h/HYAQ4jdFnFX2RJAId0fSHLiXD/EcI6M1bQ11/w==",
+            "shasum": "5e61803a0bfc07a1ff874b0233b49c64a0de4943",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/github-operations"
+            }
+          }
+        },
+        {
           "version": "0.1.0-alpha.49",
           "contractVersion": "0.3.2-candidate.0",
           "manifestPath": "plugin.yaml",

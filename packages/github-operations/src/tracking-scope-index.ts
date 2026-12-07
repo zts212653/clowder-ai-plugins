@@ -3,6 +3,16 @@ import type { PluginStorageHost, PluginStorageLexProjection } from '@clowder-ai/
 
 export const TRACKING_SCOPE_SCHEMA = 'github-tracking-scope-v1';
 export const TRACKING_SCOPE_PREFIXES = ['github.typed-wait.v1.', 'github.migrated-issue.v1.'] as const;
+const readinessReasons = new Set(['missing_state', 'build_changed', 'source_changed', 'projection_missing']);
+
+export class TrackingScopeIndexNotReadyError extends Error {
+  readonly reason: string;
+  constructor(reason: string) {
+    const safeReason = readinessReasons.has(reason) ? reason : 'unknown';
+    super(`Tracking scope index is not_ready: ${safeReason}; source records retained`);
+    this.reason = safeReason;
+  }
+}
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 const object = (value: unknown): Record<string, unknown> =>
@@ -50,6 +60,6 @@ export async function prepareTrackingScope(storage: PluginStorageHost): Promise<
   for (;;) {
     const page = await storage.rebuildLexIndex!({ schema: TRACKING_SCOPE_SCHEMA, prefixes: TRACKING_SCOPE_PREFIXES });
     if (page.status === 'ready') return;
-    if (page.status === 'not_ready') throw new Error(`Tracking scope index is not_ready: ${page.reason}; source records retained`);
+    if (page.status === 'not_ready') throw new TrackingScopeIndexNotReadyError(page.reason);
   }
 }
