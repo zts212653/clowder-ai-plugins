@@ -67,6 +67,7 @@
         "fork",
         "review",
         "goal",
+        "capabilitySource",
         "login",
         "catalog",
         "quota",
