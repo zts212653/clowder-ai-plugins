@@ -429,8 +429,8 @@
     },
     {
       "pluginId": "official.collective-connector",
-      "version": "0.1.0-alpha.29",
-      "integrity": "sha512-Yiv+NVirlm1K2q4V9NKBQAJZyDt/qKUHr8SBtV1yhyRLuMn+slyy1zaU8malk/y5K9v92H70kEwY516qNtA4tA==",
+      "version": "0.1.0-alpha.30",
+      "integrity": "sha512-JUt1GlNHt0HWDmKzDS5KXWIjRi54qS+rpsV/rfrEmKUgvAnUrJUJ79EGWbFDwg9TH2KDYYNafiNWPa/qy2eEzQ==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-13T08:00:00Z",

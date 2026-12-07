@@ -447,16 +447,16 @@
       ],
       "versions": [
         {
-          "version": "0.1.0-alpha.29",
+          "version": "0.1.0-alpha.30",
           "contractVersion": "0.3.2-candidate.0",
           "manifestPath": "plugin.yaml",
           "artifact": {
             "kind": "npm",
             "packageName": "@clowder-ai/collective-connector",
-            "version": "0.1.0-alpha.29",
-            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/collective-connector/-/collective-connector-0.1.0-alpha.29.tgz",
-            "integrity": "sha512-Yiv+NVirlm1K2q4V9NKBQAJZyDt/qKUHr8SBtV1yhyRLuMn+slyy1zaU8malk/y5K9v92H70kEwY516qNtA4tA==",
-            "shasum": "f248b4d7e2bddcc1ea220b0b7d1844d43f5822b5",
+            "version": "0.1.0-alpha.30",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/collective-connector/-/collective-connector-0.1.0-alpha.30.tgz",
+            "integrity": "sha512-JUt1GlNHt0HWDmKzDS5KXWIjRi54qS+rpsV/rfrEmKUgvAnUrJUJ79EGWbFDwg9TH2KDYYNafiNWPa/qy2eEzQ==",
+            "shasum": "8fd197aab98337427ea9886964953f28963c2180",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/collective-connector"
@@ -3243,7 +3243,13 @@
         "id": "clowder-ai",
         "name": "Clowder AI"
       },
-      "keywords": ["disk usage", "storage", "worktree", "存储", "工作树"],
+      "keywords": [
+        "disk usage",
+        "storage",
+        "worktree",
+        "存储",
+        "工作树"
+      ],
       "versions": [
         {
           "version": "0.1.0-alpha.23",
