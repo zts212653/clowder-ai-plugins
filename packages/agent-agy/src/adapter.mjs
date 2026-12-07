@@ -83,10 +83,13 @@ function create() {
                 hostSessionId: input.sessionId,
                 ...(nativeSessionId ? { resumeNativeSessionId: nativeSessionId } : {}),
               }, context.signal);
-              if (!result.ok) return result;
+              if (!result.ok) return { ...result, reason: result.reason ?? 'Antigravity ACP session unavailable' };
               if (!nativeKey.test(result.nativeSessionId) || (nativeSessionId && result.nativeSessionId !== nativeSessionId)) {
                 await runtime.acp.release(input.sessionId);
-                return { ok: false, code: nativeSessionId ? 'resume_unavailable' : 'failed' };
+                return {
+                  ok: false, code: nativeSessionId ? 'resume_unavailable' : 'failed',
+                  reason: 'Unexpected Antigravity ACP session',
+                };
               }
               sessions.set(input.sessionId, { carrier: 'host-acp', nativeSessionId: result.nativeSessionId });
               return { ok: true, binding: { state: 'bound', nativeSessionId: result.nativeSessionId } };

@@ -185,6 +185,7 @@ test('saved AGY ACP can use the Host-owned transport when its MCP sources requir
   const { actions } = plugin.create().start();
   const input = { sessionId: 'approved-mcp', instructions: 'frozen role', resume: { nativeSessionId } };
   const calls = [];
+  let openResult = { ok: true, nativeSessionId };
   const context = {
     signal: new AbortController().signal,
     nativeRuntime: {
@@ -192,7 +193,7 @@ test('saved AGY ACP can use the Host-owned transport when its MCP sources requir
         async open(request) {
           calls.push('open');
           assert.deepEqual(request, { hostSessionId: input.sessionId, resumeNativeSessionId: nativeSessionId });
-          return { ok: true, nativeSessionId };
+          return openResult;
         },
         async *prompt(request) {
           calls.push('prompt');
@@ -225,4 +226,16 @@ test('saved AGY ACP can use the Host-owned transport when its MCP sources requir
   );
   assert.deepEqual(await actions.release({ sessionId: input.sessionId }, context), { ok: true });
   assert.deepEqual(calls, ['open', 'prompt', 'release']);
+
+  openResult = { ok: false, code: 'resume_unavailable', identityStatus: 'stale' };
+  assert.deepEqual(await actions.openSession(input, context), {
+    ...openResult, reason: 'Antigravity ACP session unavailable',
+  });
+  openResult = { ok: false, code: 'failed', reason: 'Explicit Host diagnosis' };
+  assert.deepEqual(await actions.openSession(input, context), openResult);
+  openResult = { ok: true, nativeSessionId: 'fixture-other-session' };
+  assert.deepEqual(await actions.openSession(input, context), {
+    ok: false, code: 'resume_unavailable', reason: 'Unexpected Antigravity ACP session',
+  });
+  assert.equal(calls.at(-1), 'release');
 });
