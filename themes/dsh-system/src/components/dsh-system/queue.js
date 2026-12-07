@@ -1,3 +1,6 @@
+/* @layer: transitional-shim
+ * @host-contract: PDL queue and box renderers; native continuation action
+ * @shim-until: Host exposes a composer-level queue slot and inline continuation control. */
 'use strict';
 
 (function () {

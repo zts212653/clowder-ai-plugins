@@ -1,3 +1,6 @@
+/* @layer: visual
+ * @host-contract: .msg-meta .roll, live status dots and reduced-motion preferences
+ * @shim-until: Host shows the current action and tool count side by side. */
 .msg-meta-start:has(.roll) {
   display: flex;
   align-items: center;

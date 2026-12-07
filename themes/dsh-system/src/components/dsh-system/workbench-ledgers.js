@@ -1,7 +1,6 @@
 /* @layer: projection
- * @host-contract: VM.cafeWsTeam, VM.cafeWsOps, PDL_BLOCKS.list/each, pvRow
- * @shim-until: Host PDL exposes ledger grouping and quota summary slots.
- */
+ * @host-contract: VM.cafeWsTeam, VM.cafeWsOps and native ledger rows
+ * @shim-until: n/a; retain until the Host has equivalent probe grouping and quota presentation. */
 'use strict';
 
 (function () {

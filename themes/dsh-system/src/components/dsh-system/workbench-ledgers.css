@@ -1,7 +1,6 @@
 /* @layer: visual
- * @host-contract: Host .lr rows, .ws-prog and switch in cafe.ws.team and cafe.ws.ops
- * @shim-until: Host PDL exposes native compact quota meters and ledger event severity styles.
- */
+ * @host-contract: VM.cafeWsTeam, VM.cafeWsOps and native ledger rows
+ * @shim-until: n/a; retain until the Host has equivalent probe grouping and quota presentation. */
 
 .dsh-probe-toggle {
   display: flex;

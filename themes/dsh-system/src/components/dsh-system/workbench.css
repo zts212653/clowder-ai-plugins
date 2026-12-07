@@ -1,7 +1,6 @@
 /* @layer: visual
- * @host-contract: .panel.ws, .panel-body, .ws-launcher, .ws-recent, .ws-grid, list and filter primitives
- * @shim-until: Host workbench exposes flat lists, compact filters and responsive tool-grid variants.
- */
+ * @host-contract: PDL workbench panels, tabs, recent cards and launcher
+ * @shim-until: n/a; retain as DSH workbench styling. */
 
 .panel.ws .panel-body :is(.group.lr-list, .kvg-group):not(:has(.g-wrap, .bars, .frame, iframe, .workspace-xlsx-preview)) {
   background: transparent;

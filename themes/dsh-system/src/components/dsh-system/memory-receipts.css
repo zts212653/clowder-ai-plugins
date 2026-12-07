@@ -1,3 +1,6 @@
+/* @layer: visual
+ * @host-contract: chatMessageVM memory group rows, matterDiff and pvRow
+ * @shim-until: n/a; retain until the Host has collapsed matter write summaries. */
 .dsh-memory-receipt {
   display: block;
   overflow: hidden;

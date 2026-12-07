@@ -1,3 +1,6 @@
+/* @layer: transitional-shim
+ * @host-contract: VM.navThreads, PDL navShell, and native thread actions
+ * @shim-until: Host exposes DSH row layout, priority and inline editing via extension points. */
 'use strict';
 
 (function () {

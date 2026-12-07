@@ -1,3 +1,6 @@
+/* @layer: visual
+ * @host-contract: #stream, .composer-wrap and PDL pointer events
+ * @shim-until: Host exposes shared reading width and native resize handles. */
 
 .chat[data-ocontainer="main.chat"] {
   --dsh-reading-width: clamp(680px, 64%, 920px);

@@ -1,3 +1,6 @@
+/* @layer: projection
+ * @host-contract: chatMessageVM memory group rows, matterDiff and pvRow
+ * @shim-until: n/a; retain until the Host has collapsed matter write summaries. */
 'use strict';
 
 (function () {

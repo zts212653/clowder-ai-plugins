@@ -1,3 +1,6 @@
+/* @layer: transitional-shim
+ * @host-contract: PDL chatpage, composer, projectChatData, inbox locators and msgJump
+ * @shim-until: Host exposes a pre-composer slot and complete per-thread decision anchors. */
 'use strict';
 
 (function () {
