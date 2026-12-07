@@ -32,7 +32,7 @@ export function dshOpenFailure(resume, error) {
     : { ok: false, code: 'failed', reason: reason ?? 'dsh_resume_unclassified: 原会话恢复失败，已保留原历史。' };
 }
 
-export function createDshStdioAcp(child, { cwd, configurationScope }) {
+export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge }) {
   const pending = new Map();
   let requestId = 0;
   let nativeSessionId;
@@ -41,6 +41,7 @@ export function createDshStdioAcp(child, { cwd, configurationScope }) {
   let updates;
   let closed;
   let dirty = false;
+  let inputAvailable = false;
 
   const write = (payload) => child.write(encoder.encode(JSON.stringify({ jsonrpc: '2.0', ...payload }) + '\n'));
   function close(error) {
@@ -88,6 +89,22 @@ export function createDshStdioAcp(child, { cwd, configurationScope }) {
           }
         } else if (method === 'session/update') {
           if (params.sessionId === nativeSessionId) updates?.write({ kind: 'update', update: params });
+        } else if (method === '_clowder/turn' && inputAvailable && params?.sessionId === nativeSessionId &&
+          Number.isSafeInteger(params.nativeTurnId) && params.nativeTurnId >= 0) {
+          if (params.type === 'usage') {
+            const fields = ['inputTokens', 'outputTokens', 'totalTokens', 'cacheReadTokens', 'cacheCreationTokens', 'costUsd'];
+            const usage = Object.fromEntries(fields.flatMap((key) => {
+              const value = params.usage?.[key];
+              return (key === 'costUsd' ? Number.isFinite(value) : Number.isSafeInteger(value)) && value >= 0
+                ? [[key, value]]
+                : [];
+            }));
+            if (Object.keys(usage).length) updates?.write({ kind: 'dsh_turn', event: { ...params, usage } });
+          } else if (params.type === 'turn_started' ||
+            (params.type === 'input_read' && typeof params.deliveryId === 'string' && params.deliveryId) ||
+            (params.type === 'turn_ended' && typeof params.reason === 'string')) {
+            updates?.write({ kind: 'dsh_turn', event: params });
+          }
         } else if (!method && pending.has(id)) {
           const response = pending.get(id);
           pending.delete(id);
@@ -118,6 +135,13 @@ export function createDshStdioAcp(child, { cwd, configurationScope }) {
   return {
     async open(resumeNativeSessionId, signal) {
       capabilities = (await request('initialize', { protocolVersion: 1 }, signal)).agentCapabilities;
+      if (turnBridge) {
+        const bridge = await request('_clowder/hello', { protocol: 1 }, AbortSignal.any([signal, AbortSignal.timeout(2_000)]))
+          .catch(() => undefined);
+        signal.throwIfAborted();
+        inputAvailable = bridge?.protocol === 1 && bridge.bridge === 'cat-cafe-dsh-turn' &&
+          bridge.steer === true && bridge.nativeTurns === true;
+      }
       const options = { cwd, mcpServers: [] };
       const restored = await (resumeNativeSessionId
         ? request('session/resume', { ...options, sessionId: resumeNativeSessionId }, signal)
@@ -129,6 +153,18 @@ export function createDshStdioAcp(child, { cwd, configurationScope }) {
       nativeSessionId = actual;
       configOptions = restored.configOptions;
       return nativeSessionId;
+    },
+    get inputAvailable() {
+      return inputAvailable;
+    },
+    input({ nativeTurnId, deliveryId, text }, signal) {
+      return request('_clowder/turn/steer', {
+        sessionId: nativeSessionId, expectedTurn: nativeTurnId, deliveryId, text,
+      }, AbortSignal.any([signal, AbortSignal.timeout(2_000)]));
+    },
+    inspectInput({ deliveryId }, signal) {
+      return request('_clowder/turn/status', { sessionId: nativeSessionId, deliveryId },
+        AbortSignal.any([signal, AbortSignal.timeout(2_000)]));
     },
     readConfiguration() {
       return configuration();

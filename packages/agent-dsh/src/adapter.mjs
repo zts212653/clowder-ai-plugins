@@ -1,6 +1,7 @@
 import { projectAcpTools } from './acp-tool-events.mjs';
 import { createDshStdioAcp, dshOpenFailure } from './stdio-acp.mjs';
 import { configureNativePreferences } from './native-preferences.mjs';
+import { dshTurnInput } from './turn-input.mjs';
 
 const unavailable = {
   status: 'unavailable',
@@ -25,14 +26,14 @@ function create() {
             await runtime.acp.release(sessionId);
             return { ok: false, code: 'resume_unavailable' };
           }
-          return { hostBacked: true, nativeId: result.nativeSessionId, instructions };
+          return { hostBacked: true, nativeId: result.nativeSessionId, instructions, inputAvailable: result.inputAvailable === true };
         }
         const prepared = await runtime.prepare({ hostSessionId: sessionId, resumeNativeSessionId, instructions }, signal);
         const child = await runtime.openProcess({ hostSessionId: sessionId, args: [] }, signal);
         const acp = createDshStdioAcp(child, prepared);
         try {
           const nativeId = await acp.open(resumeNativeSessionId, signal);
-          return { acp, nativeId, instructions };
+          return { acp, nativeId, instructions, inputAvailable: acp.inputAvailable };
         } catch (error) {
           await acp.release().catch(() => {});
           signal.throwIfAborted();
@@ -41,7 +42,14 @@ function create() {
       }
       return {
         actions: {
-          describe: () => ({ title: 'DeepSeek Harness' }),
+          describe: () => ({
+            title: 'DeepSeek Harness',
+            input: { readReceipt: true, completionReceipt: true, inspect: true },
+          }),
+          listLocalSessions({ limit }, { nativeRuntime, signal }) {
+            if (!nativeRuntime?.localSessions?.list) throw new Error('DeepSeek Harness native history unavailable');
+            return nativeRuntime.localSessions.list(limit, signal);
+          },
           catalog({ providers, provider, model, savedModel }) {
             const models = providers.flatMap((source) =>
               source.models.map((item) => ({
@@ -99,6 +107,7 @@ function create() {
             sessions.set(input.sessionId, session);
             return {
               ok: true,
+              inputAvailable: session.inputAvailable,
               binding: {
                 state: 'bound',
                 nativeSessionId: session.nativeId,
@@ -115,12 +124,14 @@ function create() {
             const { nativeId, instructions } = session;
             const controller = new AbortController();
             const signal = AbortSignal.any([context.signal, controller.signal]);
+            const turnInput = dshTurnInput(input.initialDeliveryId);
             turns.set(input.sessionId, {
               invocationId: input.invocationId,
               controller,
+              input: turnInput,
             });
             let hasOutput = false;
-            let messageUsage;
+            let windowUsage;
             const tools = new Map();
             try {
               if (!session.hostBacked && acp.needsReopen) {
@@ -143,6 +154,10 @@ function create() {
                 signal,
               );
               for await (const frame of stream) {
+                if (frame.kind === 'dsh_turn') {
+                  yield* turnInput.read(frame.event, nativeId);
+                  continue;
+                }
                 if (frame.kind === 'terminal') {
                   const errorCode = signal.aborted ? undefined : frame.errorCode;
                   if (errorCode) yield {
@@ -155,6 +170,14 @@ function create() {
                     frame.finalResponse &&
                     frame.stopReason === 'end_turn' &&
                     hasOutput;
+                  const nativeUsage = turnInput.usage;
+                  const messageUsage = nativeUsage || windowUsage
+                    ? {
+                        ...windowUsage,
+                        ...nativeUsage,
+                        ...(nativeUsage?.inputTokens === undefined ? {} : { lastTurnInputTokens: nativeUsage.inputTokens }),
+                      }
+                    : undefined;
                   yield {
                     type: 'done',
                     outcome:
@@ -175,9 +198,9 @@ function create() {
                 const { sessionUpdate, content, used, size } = update;
                 yield* projectAcpTools(update, tools);
                 if (sessionUpdate === 'usage_update') {
-                  messageUsage = {
+                  windowUsage = {
                     ...(Number.isSafeInteger(used) && used >= 0
-                      ? { contextUsedTokens: used, lastTurnInputTokens: used }
+                      ? { contextUsedTokens: used }
                       : {}),
                     ...(Number.isSafeInteger(size) && size > 0
                       ? { contextWindowSize: size }
@@ -204,6 +227,20 @@ function create() {
               turns.delete(input.sessionId);
             }
           },
+          async input(input, context) {
+            const turn = turns.get(input.sessionId);
+            if (turn?.invocationId !== input.invocationId) return { status: 'turn_ended' };
+            const session = sessions.get(input.sessionId);
+            const acp = session.hostBacked ? context?.nativeRuntime?.acp : session.acp;
+            return turn.input.input(input, session.inputAvailable ? acp : undefined, context.signal);
+          },
+          async inspectInput(input, context) {
+            const turn = turns.get(input.sessionId);
+            if (turn?.invocationId !== input.invocationId) return 'unknown';
+            const session = sessions.get(input.sessionId);
+            const acp = session.hostBacked ? context?.nativeRuntime?.acp : session.acp;
+            return turn.input.inspect(input, session.inputAvailable ? acp : undefined, context.signal);
+          },
           async cancel(input, context) {
             const turn = turns.get(input.sessionId);
             const session = sessions.get(input.sessionId);
@@ -227,7 +264,7 @@ function create() {
         async stop() {
           for (const turn of turns.values()) turn.controller.abort();
           turns.clear();
-          const release = Promise.allSettled([...sessions.values()].map(({ acp }) => acp.release()));
+          const release = Promise.allSettled([...sessions.values()].map(({ acp }) => acp?.release()));
           sessions.clear();
           await release;
         },

@@ -12,6 +12,81 @@ const actionsFor = (t) => {
   return worker.actions;
 };
 
+test('DSH local discovery preserves an inactive native ID without inventing activity', async (t) => {
+  const actions = actionsFor(t);
+  const signal = new AbortController().signal;
+  const receipt = {
+    sessions: [{ clientId: 'acp', sessionId: 'native', projectPath: 'G:/test', firstPrompt: '', turnCount: null }],
+    limited: false,
+  };
+  const context = {
+    signal,
+    nativeRuntime: { localSessions: {
+      async list(limit, actualSignal) {
+        assert.equal(limit, 2);
+        assert.equal(actualSignal, signal);
+        return receipt;
+      },
+    } },
+  };
+  assert.deepEqual(await actions.listLocalSessions({ limit: 2 }, context), receipt);
+  assert.equal(actions.inspectLocalSession, undefined);
+});
+
+test('DSH append requires the negotiated active turn and emits native read and completion receipts', async (t) => {
+  const actions = actionsFor(t);
+  let endTurn;
+  const notify = (send, type, fields = {}) =>
+    send({ method: '_clowder/turn', params: { sessionId: 'native', type, nativeTurnId: 7, ...fields } });
+  const { context } = dshStdioFixture({
+    turnBridge: true,
+    methods: {
+      '_clowder/hello': ({ reply }) => reply({ protocol: 1, bridge: 'cat-cafe-dsh-turn', steer: true, nativeTurns: true }),
+      'session/prompt': ({ send, reply, update }) => {
+        notify(send, 'turn_started');
+        notify(send, 'input_read', { deliveryId: 'native-initial' });
+        endTurn = () => {
+          update({ sessionUpdate: 'usage_update', used: 7427, size: 131072 });
+          notify(send, 'usage', { nativeTurnId: 2, usage: { inputTokens: 10000 } });
+          notify(send, 'usage', { usage: { inputTokens: 44, outputTokens: 16, totalTokens: 60, cacheReadTokens: 10, costUsd: 0.001 } });
+          notify(send, 'turn_ended', { reason: 'completed' });
+          update(textUpdate('reply'));
+          reply({ stopReason: 'end_turn' });
+        };
+      },
+      '_clowder/turn/steer': ({ params, send, reply }) => {
+        assert.deepEqual(params, { sessionId: 'native', deliveryId: 'append', text: 'extra', expectedTurn: 7 });
+        notify(send, 'input_read', { deliveryId: 'append', nativeTurnId: 2 });
+        reply({ accepted: true, deliveryId: 'append', nativeTurnId: 7 });
+        notify(send, 'input_read', { deliveryId: 'append' });
+        notify(send, 'input_read', { deliveryId: 'append' });
+      },
+      '_clowder/turn/status': ({ params, reply }) => {
+        assert.deepEqual(params, { sessionId: 'native', deliveryId: 'append' });
+        reply({ state: 'read', nativeTurnId: 7 });
+      },
+    },
+  });
+  assert.equal(actions.describe().input.inspect, true);
+  assert.equal((await actions.openSession(open, context)).inputAvailable, true);
+  const turn = actions.startTurn({ ...input, initialDeliveryId: 'initial' }, context);
+  assert.deepEqual((await turn.next()).value, { type: 'input_read', deliveryId: 'initial' });
+  const delivery = { sessionId: 'host', invocationId: 'turn', deliveryId: 'append', text: 'extra', mode: 'append' };
+  assert.deepEqual(await actions.input({ ...delivery, invocationId: 'stale' }, context), { status: 'turn_ended' });
+  assert.deepEqual(await actions.input(delivery, context), { status: 'accepted' });
+  assert.equal(await actions.inspectInput(delivery, context), 'accepted');
+  assert.deepEqual((await turn.next()).value, { type: 'input_read', deliveryId: 'append' });
+  endTurn();
+  assert.deepEqual(await Array.fromAsync(turn), [
+    { type: 'input_completion', deliveryId: 'append', completed: true },
+    { type: 'output', text: 'reply' },
+    { type: 'done', outcome: 'completed', messageUsage: {
+      inputTokens: 44, outputTokens: 16, totalTokens: 60, cacheReadTokens: 10, costUsd: 0.001,
+      lastTurnInputTokens: 44, contextUsedTokens: 7427, contextWindowSize: 131072,
+    } },
+  ]);
+});
+
 test('DSH classifies native resume failure without exposing details or starting a new session', async (t) => {
   const actions = actionsFor(t);
   const { context, requests, terminated } = dshStdioFixture({
@@ -54,14 +129,14 @@ test('DSH prepares startup identity and sends only the admitted user prompt', as
   });
   assert.equal(actions.quota, undefined);
   assert.deepEqual(await actions.openSession({ ...open, resume: { nativeSessionId: 'native' } }, context), {
-    ok: true, binding: { state: 'bound', nativeSessionId: 'native' },
+    ok: true, inputAvailable: false, binding: { state: 'bound', nativeSessionId: 'native' },
   });
   assert.deepEqual(await Array.fromAsync(actions.startTurn(input, context)), [
     { type: 'tool_call', callId: 'read', name: 'read_file', input: { path: 'notes.txt' } },
     { type: 'tool_result', callId: 'read', status: 'ok', output: 'fixtures' },
     { type: 'output', text: 'reply' },
     { type: 'done', outcome: 'completed', messageUsage: {
-      contextUsedTokens: 12, lastTurnInputTokens: 12, contextWindowSize: 50,
+      contextUsedTokens: 12, contextWindowSize: 50,
     } },
   ]);
 });
@@ -104,7 +179,7 @@ test('DSH ends an explicitly rejected prompt, then releases its writer and resum
     },
   });
   assert.deepEqual(await actions.openSession({ ...open, resume: { nativeSessionId: 'native' } }, context), {
-    ok: true, binding: { state: 'bound', nativeSessionId: 'native' },
+    ok: true, inputAvailable: false, binding: { state: 'bound', nativeSessionId: 'native' },
   });
   assert.deepEqual(await Array.fromAsync(actions.startTurn(input, context)), [
     { type: 'error', code: 'dsh_prompt_rejected', message: 'DeepSeek Harness ACP request rejected', disposition: 'terminal' },
@@ -269,7 +344,7 @@ test('DSH worker keeps the exact CLI identity under the Host-owned ACP transport
   };
   const context = { nativeRuntime: { acp }, signal: new AbortController().signal };
   assert.deepEqual(await actions.openSession({ ...open, resume: { nativeSessionId: 'original' } }, context), {
-    ok: true, binding: { state: 'bound', nativeSessionId: 'original' },
+    ok: true, inputAvailable: false, binding: { state: 'bound', nativeSessionId: 'original' },
   });
   assert.deepEqual(await Array.fromAsync(actions.startTurn(input, context)), [
     { type: 'output', text: 'portable reply' }, { type: 'done', outcome: 'completed' },

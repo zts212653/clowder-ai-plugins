@@ -7,13 +7,19 @@
       "carriers": [
         "acp"
       ],
+      "capabilities": {
+        "mcp": { "schemaDelivery": "host-core" }
+      },
       "operations": [
         "describe",
         "detect",
         "openSession",
         "startTurn",
+        "input",
+        "inspectInput",
         "cancel",
         "release",
+        "listLocalSessions",
         "catalog"
       ],
       "implicitBinding": false

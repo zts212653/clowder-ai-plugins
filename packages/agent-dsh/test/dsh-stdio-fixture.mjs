@@ -3,7 +3,7 @@ import { PassThrough } from 'node:stream';
 
 const cwd = 'C:/synthetic-dsh-workspace';
 
-export function dshStdioFixture({ nativeId = 'native', prepare, authorizeTurn, methods = {} } = {}) {
+export function dshStdioFixture({ nativeId = 'native', prepare, authorizeTurn, turnBridge, methods = {} } = {}) {
   const requests = [];
   const responses = [];
   const terminated = [];
@@ -14,7 +14,7 @@ export function dshStdioFixture({ nativeId = 'native', prepare, authorizeTurn, m
       nativeRuntime: {
         async prepare(input) {
           prepare?.(input);
-          return { cwd, configurationScope: 'fixture-preferences' };
+          return { cwd, configurationScope: 'fixture-preferences', turnBridge };
         },
         authorizeTurn: authorizeTurn ?? (async () => ({ ok: true })),
         async openProcess(input) {
