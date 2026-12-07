@@ -21,12 +21,16 @@ public struct CatRef: Codable, Hashable, Sendable {
     public var name: String
     public var model: String?
     public var avatarUrl: String?
+    /// On waiting and stale items: the @ that reaches this cat on the host now; nil when it cannot be
+    /// reached (or the gateway does not say).
+    public var handle: String?
 
-    public init(id: String, name: String, model: String? = nil, avatarUrl: String? = nil) {
+    public init(id: String, name: String, model: String? = nil, avatarUrl: String? = nil, handle: String? = nil) {
         self.id = id
         self.name = name
         self.model = model
         self.avatarUrl = avatarUrl
+        self.handle = handle
     }
 
     /// "宪宪 · Opus 5.5", or just the name when the model is unknown.
@@ -330,9 +334,23 @@ public struct WaitingItem: Codable, Hashable, Sendable, Identifiable {
     public var text: String
     public var messageId: String?
     public var at: EpochMs
+    /// On a `stale` item: when it had waited seven days. Nil on a `waiting` item.
+    public var staleSince: EpochMs?
+    /// How much the conversation moved after this @; nil when the host does not say.
+    public var after: After?
+
+    public struct After: Codable, Hashable, Sendable {
+        public var messages: Int
+        public var lastAt: EpochMs?
+
+        public init(messages: Int, lastAt: EpochMs?) {
+            self.messages = messages
+            self.lastAt = lastAt
+        }
+    }
 
     public init(id: String, kind: String, conversationId: String, conversationName: String, cat: CatRef?, line: String, text: String,
-                messageId: String?, at: EpochMs) {
+                messageId: String?, at: EpochMs, staleSince: EpochMs? = nil, after: After? = nil) {
         self.id = id
         self.kind = kind
         self.conversationId = conversationId
@@ -342,7 +360,48 @@ public struct WaitingItem: Codable, Hashable, Sendable, Identifiable {
         self.text = text
         self.messageId = messageId
         self.at = at
+        self.staleSince = staleSince
+        self.after = after
     }
+}
+
+extension WaitingItem {
+    /// What 「问问」 writes into the composer: the cat's handle alone on the first line, then an excerpt of
+    /// its words as a Markdown quote and an empty line, after which the owner writes his question.
+    /// - The handle comes first so nothing before it can hide it from the host's routing (the host skips
+    ///   an @ inside quotes, quote lines and code, all of which open after it). It is plain text the
+    ///   owner can change. Without a handle (the cat cannot be reached) there is no first line.
+    /// - The excerpt keeps the cat's words exactly, at most three lines and `quoteLimit` characters, and
+    ///   ends in "…" when anything was cut, by the phone or by the host (which cuts `text` at
+    ///   `hostTextLimit` code points without a mark). An @ in a quote line routes nowhere on the host.
+    public var replyDraft: String {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = words.isEmpty ? line : words
+        let lines = source.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        var cut = lines.count > 3 || text.unicodeScalars.count >= Self.hostTextLimit
+        var budget = Self.quoteLimit
+        var kept: [String] = []
+        for line in lines.prefix(3) {
+            if budget == 0 { cut = true; break }
+            if line.count > budget {
+                kept.append(String(line.prefix(budget)))
+                cut = true
+                break
+            }
+            kept.append(line)
+            budget -= line.count
+        }
+        if cut, let last = kept.popLast() { kept.append(last + "…") }
+        let who = cat.map { "\($0.name)：" } ?? ""
+        let quote = kept.enumerated().map { "> " + ($0.offset == 0 ? who : "") + $0.element }.joined(separator: "\n")
+        let address = cat?.handle.map { $0 + "\n" } ?? ""
+        return address + quote + "\n\n"
+    }
+
+    /// The most characters of the cat's words 「问问」 quotes.
+    public static let quoteLimit = 200
+    /// The host cuts `text` at this many Unicode code points, without a mark.
+    public static let hostTextLimit = 600
 }
 
 public struct WorkingItem: Codable, Hashable, Sendable, Identifiable {
@@ -452,6 +511,8 @@ public struct HomeResponse: Codable, Hashable, Sendable {
     public var starsAsOf: EpochMs?
     /// The merged waiting card, in the host's order.
     public var waiting: [WaitingItem]
+    /// Items left waiting for seven days or more (they woke no cat), in the host's order; not in `waiting`.
+    public var stale: [WaitingItem]
     public var allCount: Int
     /// Where the home composer sends: the star the owner spoke in last, or nil.
     public var composeTarget: ComposeTarget?
@@ -459,7 +520,7 @@ public struct HomeResponse: Codable, Hashable, Sendable {
     public var talking: [TalkingSlot]
     public var working: [WorkingItem]
 
-    enum CodingKeys: String, CodingKey { case v, serverTime, run, version, stars, starsAsOf, waiting, allCount, composeTarget, talking, working }
+    enum CodingKeys: String, CodingKey { case v, serverTime, run, version, stars, starsAsOf, waiting, stale, allCount, composeTarget, talking, working }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -470,6 +531,7 @@ public struct HomeResponse: Codable, Hashable, Sendable {
         stars = try c.decodeIfPresent([HomeStar].self, forKey: .stars) ?? []
         starsAsOf = try c.decodeIfPresent(EpochMs.self, forKey: .starsAsOf)
         waiting = try c.decodeIfPresent([WaitingItem].self, forKey: .waiting) ?? []
+        stale = try c.decodeIfPresent([WaitingItem].self, forKey: .stale) ?? []
         allCount = try c.decodeIfPresent(Int.self, forKey: .allCount) ?? 0
         composeTarget = try c.decodeIfPresent(ComposeTarget.self, forKey: .composeTarget)
         talking = try c.decodeIfPresent([TalkingSlot].self, forKey: .talking) ?? []
@@ -491,8 +553,9 @@ public struct HomeResponse: Codable, Hashable, Sendable {
         waiting.filter { $0.conversationId == conversationId }
     }
 
-    /// Takes waiting items out at once (Not now); the next home is the truth.
+    /// Takes waiting or stale items out at once (Not now, 忽略); the next home is the truth.
     public mutating func removeWaiting(_ ids: Set<String>) {
+        stale.removeAll { ids.contains($0.id) }
         let gone = waiting.filter { ids.contains($0.id) }
         guard !gone.isEmpty else { return }
         waiting.removeAll { ids.contains($0.id) }
@@ -814,14 +877,81 @@ public struct SendMessageRequest: Codable, Hashable, Sendable {
     /// The host draft revision the composer showed, so the gateway clears that draft; left
     /// out when the message was not written in the conversation's composer.
     public var draftRevision: Int?
+    /// The cats the composer showed; the gateway sends to exactly them, or answers 409 `recipients_changed`.
+    public var expectTo: [String]?
+    /// True when this clientId was sent before and what came of it is not known: the gateway finishes that
+    /// send (to the cats it named then) and never answers "not sent" unless that is certain. Left out otherwise.
+    public var retry: Bool?
+}
+
+/// Whom the host would send a conversation's text to now (its routing preview, read-only).
+public struct RoutingPreview: Codable, Hashable, Sendable {
+    public struct Cat: Codable, Hashable, Sendable {
+        public var catId: String
+        public var name: String
+
+        public init(catId: String, name: String) {
+            self.catId = catId
+            self.name = name
+        }
+    }
+
+    public var targets: [Cat]
+    /// The host's reason, e.g. `current_message_mentions`, `recent_replier`; unknown ones decode as written.
+    public var reason: String
+    /// @-ed cats the host cannot run.
+    public var unavailable: [Cat]
+    /// The host would refuse the send as it stands.
+    public var requiresConfirmation: Bool
+
+    public init(targets: [Cat], reason: String, unavailable: [Cat] = [], requiresConfirmation: Bool = false) {
+        self.targets = targets
+        self.reason = reason
+        self.unavailable = unavailable
+        self.requiresConfirmation = requiresConfirmation
+    }
+
+    enum CodingKeys: String, CodingKey { case targets, reason, unavailable, requiresConfirmation }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        targets = try c.decodeIfPresent([Cat].self, forKey: .targets) ?? []
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        unavailable = try c.decodeIfPresent([Cat].self, forKey: .unavailable) ?? []
+        requiresConfirmation = try c.decodeIfPresent(Bool.self, forKey: .requiresConfirmation) ?? false
+    }
+
+    /// The text's own @s decide it (no fallback to the conversation's rule).
+    public var byMention: Bool { reason == "current_message_mentions" }
+}
+
+struct RoutingPreviewRequest: Encodable {
+    var text: String
 }
 
 public struct SendMessageResponse: Codable, Hashable, Sendable {
+    /// What the host did with the message: received it (`accepted`, also from a gateway that does not say),
+    /// delivered it, or, for a retry it had received before, canceled or removed it since.
+    public enum Status: String, Codable, Hashable, Sendable {
+        case accepted, delivered, canceled, removed
+    }
+
     public var clientId: String
     public var messageId: String?
+    public var status: Status
     /// When the send carried `draftRevision` and the gateway cleared that draft: the host draft's
     /// revision now (empty text). Nil when it did not clear it or does not know.
     public var draftRevision: Int?
+
+    enum CodingKeys: String, CodingKey { case clientId, messageId, status, draftRevision }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        clientId = try c.decode(String.self, forKey: .clientId)
+        messageId = try c.decodeIfPresent(String.self, forKey: .messageId)
+        status = try c.decodeIfPresent(String.self, forKey: .status).flatMap(Status.init(rawValue:)) ?? .accepted
+        draftRevision = try c.decodeIfPresent(Int.self, forKey: .draftRevision)
+    }
 }
 
 public struct StopRequest: Codable, Hashable, Sendable {
@@ -848,12 +978,42 @@ struct SnoozeRequest: Encodable {
     var ids: [String]
 }
 
+struct DismissRequest: Encodable {
+    var ids: [String]
+    /// Left out when nil.
+    var reason: String?
+}
+
 public struct SnoozeResponse: Codable, Hashable, Sendable {
     /// Until when the host hides them.
     public var snoozedUntil: EpochMs
     /// The run and version of this write: every home built after it orders above them.
     public var run: Int64
     public var version: Int64
+}
+
+public struct DismissResponse: Codable, Hashable, Sendable {
+    /// What left the list: can be more than was sent (the host closes older @-mentions in the same
+    /// conversation with it).
+    public var dismissed: [String]
+    /// The run and version of this write: every home built after it orders above them.
+    public var run: Int64
+    public var version: Int64
+
+    public init(dismissed: [String], run: Int64, version: Int64) {
+        self.dismissed = dismissed
+        self.run = run
+        self.version = version
+    }
+
+    enum CodingKeys: String, CodingKey { case dismissed, run, version }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dismissed = try c.decodeIfPresent([String].self, forKey: .dismissed) ?? []
+        run = try c.decode(Int64.self, forKey: .run)
+        version = try c.decode(Int64.self, forKey: .version)
+    }
 }
 
 public struct SetHomeResponse: Codable, Hashable, Sendable {

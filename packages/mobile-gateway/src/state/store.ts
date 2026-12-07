@@ -1,5 +1,5 @@
 import { DAY_MS } from '../constants.js';
-import { isFolded, listedStars, type HomeData } from '../model/home-data.js';
+import { foldedOf, listedStars, type HomeData } from '../model/home-data.js';
 import { classifyMessage, catIdOf, isDraft, mapMessage, type CatNames, type UpstreamMessage } from '../model/messages.js';
 import type { Message } from '../model/protocol.js';
 import { ACTIVITY_WINDOW_DAYS, type QuietThread, type QuietViewInput } from '../model/quiet-view.js';
@@ -35,8 +35,7 @@ export class GatewayStore {
   readonly cats = new Map<string, CatInfo>();
   executions = new Map<string, ExecutionRecord>();
   groups: GroupRecord[] = [];
-  /** The host's last good home data (stars and waiting items); null until it answered once. */
-  homeData: HomeData | null = null;
+  #homeData: HomeData | null = null;
   readonly activity = new Map<string, Map<string, CatActivity>>();
   /** Ids of every owner label named 「首页」 (set by LabelKeeper); empty when there is none: nothing is pinned. */
   homeLabelIds: readonly string[] = [];
@@ -57,6 +56,26 @@ export class GatewayStore {
     private readonly now: () => number = Date.now,
     readonly run: number = 1,
   ) {}
+
+  /** The host's last good home data (stars and waiting items); null until it answered once. */
+  get homeData(): HomeData | null {
+    return this.#homeData;
+  }
+
+  /** The owner times on its stars are kept for their threads: a star that later leaves the list stays known. */
+  set homeData(data: HomeData | null) {
+    this.#homeData = data;
+    this.noteOwnerTimes(data?.stars ?? []);
+  }
+
+  /** The host's `ownerLastAt` on these stars (from any read of its home data): kept where later than what is known. */
+  noteOwnerTimes(stars: ReadonlyArray<{ readonly threadId: string; readonly ownerLastAt: number | null }>): void {
+    for (const star of stars) {
+      if (star.ownerLastAt === null) continue;
+      const stats = this.#statsOf(star.threadId);
+      stats.ownerLastAt = Math.max(stats.ownerLastAt ?? star.ownerLastAt, star.ownerLastAt);
+    }
+  }
 
   /** The next version of this run, for a home built or a write answered: one more each time, no clock. */
   nextHomeVersion(): number {
@@ -85,7 +104,7 @@ export class GatewayStore {
   /** The home list itself: listed stars that are not folded, in host order (their final messages reach the phone). */
   homeRows(): string[] {
     return listedStars(this.homeData, this.threads)
-      .filter((s) => !isFolded(s.rank, this.isOnHome(s.threadId)))
+      .filter((s) => !foldedOf(s, this.isOnHome(s.threadId)))
       .map((s) => s.threadId);
   }
 
@@ -260,6 +279,10 @@ export class GatewayStore {
     return this.#stats.get(threadId)?.last ?? null;
   }
 
+  /**
+   * When the owner last spoke in `threadId`, as far as the gateway knows: the newest of his messages it read
+   * or saw arrive, and the host's `ownerLastAt` on any star it was given (kept when the star leaves the list).
+   */
   ownerLastAt(threadId: string): number | null {
     return this.#stats.get(threadId)?.ownerLastAt ?? null;
   }

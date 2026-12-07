@@ -98,17 +98,29 @@ export interface Star extends Conversation {
   readonly kids: readonly StarKid[];
 }
 
+/** The cat that asked, with the @ that reaches it on the host now (null when it cannot be reached). */
+export interface WaitingCat extends CatRef {
+  readonly handle: string | null;
+}
+
 /** An @-mention or approval waiting for the owner, in the host's order. */
 export interface WaitingItem {
   readonly id: string;
   readonly kind: 'mention' | 'approval';
   readonly conversationId: string;
   readonly conversationName: string;
-  readonly cat: CatRef | null;
+  readonly cat: WaitingCat | null;
   readonly line: string;
   readonly text: string;
   readonly messageId: string;
   readonly at: number;
+  /** How much the conversation moved since the @ (`lastAt` null when nothing came); left out when unknown. */
+  readonly after?: { readonly messages: number; readonly lastAt: number | null };
+}
+
+/** An item left waiting for seven days or more: shaped like a waiting item, plus when it reached seven days. */
+export interface StaleItem extends WaitingItem {
+  readonly staleSince: number;
 }
 
 export interface Home {
@@ -123,6 +135,8 @@ export interface Home {
   /** When the host computed the stars; null while the gateway has none. */
   readonly starsAsOf: number | null;
   readonly waiting: readonly WaitingItem[];
+  /** In the host's order; not repeated in `waiting`. */
+  readonly stale: readonly StaleItem[];
   /** How many conversations the full list has (the host's count). */
   readonly allCount: number;
   /** The star the owner spoke in last (its `name`; the app words the button in its own language); null when there is none. */

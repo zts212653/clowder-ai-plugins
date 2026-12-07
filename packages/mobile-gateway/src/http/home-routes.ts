@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DeviceRecord } from '../pairing/devices.js';
-import { snoozeWaiting } from '../upstream/reads.js';
+import { dismissStale, snoozeWaiting } from '../upstream/reads.js';
 import { HttpError, readJson, sendJson, str, upstreamFailure } from './io.js';
 import type { RouteServices } from './routes.js';
 
@@ -8,6 +8,17 @@ import type { RouteServices } from './routes.js';
 const SNOOZE_MAX_IDS = 200;
 /** The host's limit for one waiting id. */
 const WAITING_ID_MAX_CHARS = 600;
+/** The longest reason a 「忽略」 may carry (after trimming). */
+const DISMISS_REASON_MAX_CHARS = 500;
+
+/** 1 to SNOOZE_MAX_IDS ids of at most WAITING_ID_MAX_CHARS each, a repeat counting once; else 400. */
+function itemIds(value: unknown): string[] {
+  const ids = Array.isArray(value) ? value.map((id) => str(id, WAITING_ID_MAX_CHARS)) : [];
+  const wanted = [...new Set(ids)];
+  if (!wanted.length || wanted.length > SNOOZE_MAX_IDS || wanted.includes(null))
+    throw new HttpError(400, 'bad_request', `ids must be 1 to ${SNOOZE_MAX_IDS} ids of at most ${WAITING_ID_MAX_CHARS} characters`);
+  return wanted as string[];
+}
 
 export interface HomeRouteGuards {
   /** A request body is read after the key check: a revoke may have landed meanwhile. */
@@ -16,10 +27,10 @@ export interface HomeRouteGuards {
 }
 
 /**
- * The routes that change what home shows: pinning a conversation, and Not now for waiting items. Each
- * write answers with the gateway's run and the next version of that run, taken once the store reflects
- * the write: every home of the run built before it has a lower version and every one built after it a
- * higher one, so the app knows which homes already show its write.
+ * The routes that change what home shows: pinning a conversation, Not now for waiting items, and 「忽略」
+ * for stale ones. Each write answers with the gateway's run and the next version of that run, taken once
+ * the store reflects the write: every home of the run built before it has a lower version and every one
+ * built after it a higher one, so the app knows which homes already show its write.
  */
 export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
   /** `PUT /v1/conversations/:id/home` `{"onHome": boolean}`: one atomic toggle of 「首页」 by name on the host. */
@@ -48,12 +59,8 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
    */
   async function snooze(device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = await readJson(req);
-    const ids = Array.isArray(body.ids) ? body.ids.map((id) => str(id, WAITING_ID_MAX_CHARS)) : [];
-    const wanted = [...new Set(ids)]; // a repeat counts once
-    if (!wanted.length || wanted.length > SNOOZE_MAX_IDS || wanted.includes(null))
-      throw new HttpError(400, 'bad_request', `ids must be 1 to ${SNOOZE_MAX_IDS} waiting ids of at most ${WAITING_ID_MAX_CHARS} characters`);
+    const forward = itemIds(body.ids);
     guards.requireNotRevoked(device);
-    const forward = wanted as string[]; // no null left: checked above
     let snoozedUntil: number;
     try {
       snoozedUntil = await snoozeWaiting(s.upstream, forward, new URL(s.webBase).origin);
@@ -64,5 +71,28 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
     sendJson(res, 200, { snoozedUntil, run: s.store.run, version: s.store.nextHomeVersion() }); // the ids are out of the copy
   }
 
-  return { setHome, snooze };
+  /**
+   * `POST /v1/stale/dismiss` `{"ids", "reason"?}`: 「忽略」 for items left waiting a week. The host closes
+   * them like the inbox's ignore and wakes no cat; one host call, ids as for Not now, the reason trimmed
+   * (at most 500 characters) and left out when empty. The answer's `dismissed` is what left the list, as
+   * the host gave it (the sent ids when it gave none); those and the sent ids leave the copy at once.
+   */
+  async function dismiss(device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req);
+    const ids = itemIds(body.ids);
+    if (body.reason !== undefined && typeof body.reason !== 'string') throw new HttpError(400, 'bad_request', 'reason must be a string');
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    if (reason.length > DISMISS_REASON_MAX_CHARS) throw new HttpError(400, 'bad_request', `reason must be at most ${DISMISS_REASON_MAX_CHARS} characters`);
+    guards.requireNotRevoked(device);
+    let dismissed: string[];
+    try {
+      dismissed = (await dismissStale(s.upstream, ids, reason || null, new URL(s.webBase).origin)) ?? ids;
+    } catch (error) {
+      throw upstreamFailure(error, false);
+    }
+    s.sync.homeData.dismissed([...new Set([...ids, ...dismissed])]);
+    sendJson(res, 200, { dismissed, run: s.store.run, version: s.store.nextHomeVersion() }); // all of them are out of the copy
+  }
+
+  return { setHome, snooze, dismiss };
 }

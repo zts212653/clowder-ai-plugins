@@ -11,12 +11,86 @@
         }
       }
     },
+    "%@ 现在叫不到": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ can't be reached now"
+          }
+        }
+      }
+    },
+    "%@ 现在叫不到，这样发不出去": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ can't be reached now; this can't be sent as it is"
+          }
+        }
+      }
+    },
+    "%lld 件已忽略": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ignored"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ignored"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld 件放了一周以上": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld left for over a week"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld left for over a week"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld 分钟": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "%lld min"
+          }
+        }
+      }
+    },
+    "%lld 分钟前": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld min ago"
           }
         }
       }
@@ -43,12 +117,32 @@
         }
       }
     },
+    "%lld 天前": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld days ago"
+          }
+        }
+      }
+    },
     "%lld 小时": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "%lld h"
+          }
+        }
+      }
+    },
+    "%lld 小时前": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld h ago"
           }
         }
       }
@@ -113,6 +207,16 @@
         }
       }
     },
+    "不会叫醒任何猫。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No cat will be woken."
+          }
+        }
+      }
+    },
     "两个月里来过 %lld 天": {
       "localizations": {
         "en": {
@@ -135,32 +239,42 @@
         }
       }
     },
-    "以后再说": {
+    "之后：%lld 条新消息": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not now"
+            "value": "Since then: %lld new messages"
           }
         }
       }
     },
-    "以后再说 · %@ 3 天后再来提醒": {
+    "之后：%lld 条新消息 · 刚刚": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not now · %@ will knock again in 3 days"
+            "value": "Since then: %lld new messages · just now"
           }
         }
       }
     },
-    "以后再说 · 3 天后再来提醒": {
+    "之后：%lld 条新消息 · 最近 %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not now · they will knock again in 3 days"
+            "value": "Since then: %lld new messages · latest %@"
+          }
+        }
+      }
+    },
+    "之后：没有新消息": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Since then: no new messages"
           }
         }
       }
@@ -171,6 +285,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "You"
+          }
+        }
+      }
+    },
+    "你上一次 @ 的": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "whom you @-ed last"
           }
         }
       }
@@ -195,6 +319,36 @@
         }
       }
     },
+    "先不看": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not now"
+          }
+        }
+      }
+    },
+    "先不看 · %@ 3 天后再来提醒": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not now · %@ will knock again in 3 days"
+          }
+        }
+      }
+    },
+    "先不看 · 3 天后再来提醒": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not now · they will knock again in 3 days"
+          }
+        }
+      }
+    },
     "全部": {
       "localizations": {
         "en": {
@@ -205,12 +359,32 @@
         }
       }
     },
-    "全部以后再说": {
+    "全部先不看": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Snooze all"
+          }
+        }
+      }
+    },
+    "全部忽略": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignore all"
+          }
+        }
+      }
+    },
+    "关掉这件，以后不再提醒；理由可写可不写": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Closes this for good; a reason is optional"
           }
         }
       }
@@ -261,6 +435,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Just replied"
+          }
+        }
+      }
+    },
+    "发给 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To %@"
+          }
+        }
+      }
+    },
+    "取消": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
           }
         }
       }
@@ -455,6 +649,16 @@
         }
       }
     },
+    "完成": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        }
+      }
+    },
     "家里 Mac 的证书对不上，可能不是配对时那台": {
       "localizations": {
         "en": {
@@ -525,6 +729,16 @@
         }
       }
     },
+    "已忽略": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignored"
+          }
+        }
+      }
+    },
     "待你处理": {
       "localizations": {
         "en": {
@@ -541,6 +755,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Needs approval"
+          }
+        }
+      }
+    },
+    "忽略": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignore"
           }
         }
       }
@@ -605,6 +829,16 @@
         }
       }
     },
+    "放了一周以上": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Left for over a week"
+          }
+        }
+      }
+    },
     "星图，%lld 颗星": {
       "localizations": {
         "en": {
@@ -633,6 +867,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Yesterday"
+          }
+        }
+      }
+    },
+    "暂时看不到会发给谁：照这条线平常的规则发": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't see whom this goes to right now: it goes the usual way for this conversation"
           }
         }
       }
@@ -689,6 +933,16 @@
         }
       }
     },
+    "最近回过你": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "replied to you last"
+          }
+        }
+      }
+    },
     "有猫在干活": {
       "localizations": {
         "en": {
@@ -719,6 +973,16 @@
         }
       }
     },
+    "正在确认发给谁…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking whom this goes to…"
+          }
+        }
+      }
+    },
     "每 %lld 天一次": {
       "localizations": {
         "en": {
@@ -735,6 +999,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Every %lld days · due"
+          }
+        }
+      }
+    },
+    "没发出去：收件的猫变了。原话放回输入框了，看一眼上面写的发给谁再发": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not sent: whom it goes to has changed. Your words are back in the box; check the line above and send again"
+          }
+        }
+      }
+    },
+    "没发出去：要发给的猫现在叫不到。原话放回输入框了，改一下 @ 再发": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not sent: the cat it was for can't be reached now. Your words are back in the box; change the @ and send again"
+          }
+        }
+      }
+    },
+    "没确认送到 · 重试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not confirmed as sent · Retry"
           }
         }
       }
@@ -759,6 +1053,16 @@
         }
       }
     },
+    "没能忽略：": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't ignore: "
+          }
+        }
+      }
+    },
     "没能推迟：": {
       "localizations": {
         "en": {
@@ -775,6 +1079,68 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cat"
+          }
+        }
+      }
+    },
+    "现在叫不到%@：问问会发给这条线平常回话的猫": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ can't be reached now: Ask goes to whoever usually answers here"
+          }
+        }
+      }
+    },
+    "理由（可不写）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reason (optional)"
+          }
+        }
+      }
+    },
+    "理由（可选）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reason (optional)"
+          }
+        }
+      }
+    },
+    "确认忽略": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignore it"
+          }
+        }
+      }
+    },
+    "等了 %lld 天": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Waited %lld day"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Waited %lld days"
+                }
+              }
+            }
           }
         }
       }
@@ -821,6 +1187,16 @@
         }
       }
     },
+    "近况 · ": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Now · "
+          }
+        }
+      }
+    },
     "还有 %lld 件 ⌄": {
       "localizations": {
         "en": {
@@ -863,6 +1239,88 @@
         }
       }
     },
+    "还没确认送到：这次没能发过去，之前那次可能还在路上。过一会儿再点重试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not confirmed as sent: this try did not go through, and the earlier one may still arrive. Retry in a moment"
+          }
+        }
+      }
+    },
+    "这 %lld 件都忽略？": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ignore this one?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ignore all %lld?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "这些等了你一周以上，没有再叫醒发起的猫。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These have waited for you a week or more. No cat was woken again."
+          }
+        }
+      }
+    },
+    "这条在别处取消了，猫没收到。原话放回输入框了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This one was canceled elsewhere, and no cat got it. Your words are back in the box"
+          }
+        }
+      }
+    },
+    "这条在别处撤回或删掉了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This one was withdrawn or deleted elsewhere"
+          }
+        }
+      }
+    },
+    "这条线的首选猫": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "this conversation's preferred cat"
+          }
+        }
+      }
+    },
+    "这条线里能接的猫": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a cat here who can take it"
+          }
+        }
+      }
+    },
     "这里还有 %lld 件在等你": {
       "localizations": {
         "en": {
@@ -901,6 +1359,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Draw lines to the stars waiting for you"
+          }
+        }
+      }
+    },
+    "问问": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask"
+          }
+        }
+      }
+    },
+    "附一句理由（可不填，忽略后不再提醒）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a reason (optional; once ignored it won't come back)"
+          }
+        }
+      }
+    },
+    "默认猫": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the default cat"
           }
         }
       }

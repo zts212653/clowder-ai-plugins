@@ -20,6 +20,8 @@ export interface FakeState {
    * snoozed through the fake are left out, as the host does.
    */
   constellation?: any;
+  /** `GET /api/home/owner-times` threads `[{threadId, lastOwnerAt}]` (construction plan item 18); left out, the route is 404 (an older host). */
+  ownerTimes?: Array<{ threadId: string; lastOwnerAt: number }>;
   /** Answer `GET /api/home/constellation` with this status instead; 503 is the host's "reader not wired yet". */
   constellationStatus?: number;
   /** Answer `GET /api/labels` with this status instead (the labels read failing). */
@@ -33,6 +35,12 @@ export interface FakeState {
   holdBeforeLabels?: () => Promise<void> | undefined;
   /** The same for a read of one thread (`GET /api/threads/:id`) and of the whole list (`GET /api/threads`). */
   holdBeforeThread?: (threadId: string) => Promise<void> | undefined;
+  /** Runs after a read-position request is recorded, before it is answered (its index in `readAcks`): a promise holds it. */
+  holdReadAck?: (index: number) => Promise<void> | undefined;
+  /** Answer the read-position request at this index with this status instead (503: the host is busy). */
+  readAckStatus?: (index: number) => number | undefined;
+  /** Answer the read-position request at this index with this body instead (nothing moved: not delivered yet). */
+  readAckAnswer?: (index: number) => { advanced: boolean; caughtUp: boolean; handledMention: boolean } | undefined;
   holdBeforeThreads?: () => Promise<void> | undefined;
   /** Runs when a thread PATCH arrives, before the host applies it: a promise makes the host apply it later. */
   holdBeforePatch?: (threadId: string) => Promise<void> | undefined;
@@ -40,6 +48,27 @@ export interface FakeState {
   threadReadStatus?: (threadId: string) => number | undefined;
   /** Avatar images served by the web as `image/png`, by path (`/avatars/opus.png` is always a tiny PNG). */
   avatars?: Map<string, Buffer>;
+  /** The next message send is stored, then the connection drops before the answer (a lost answer). */
+  dropResponseAfterSendOnce?: boolean;
+  /** Answer `POST /api/routing/preview` (cat-cafe routes/routing-preview.ts); default: no targets, `default_cat`. */
+  routingPreview?: (body: any) => { status: number; body: unknown };
+  /**
+   * Runs when a message send arrives, before the host stores it: a promise makes the host store it later, as the
+   * real host does even when the sender's connection has closed meanwhile.
+   */
+  holdBeforeSend?: (body: any) => Promise<void> | undefined;
+  /** Refuse a `POST /api/messages` as the host would (for example an @-ed cat it cannot route to). */
+  refuseSend?: (body: any) => { status: number; body: unknown } | undefined;
+  /** Accepted sends still queued (`threadId` → messages): the receipt finds them, the history read does not. */
+  queued?: Map<string, any[]>;
+  /** Answer `GET /api/threads/:id/message-attempts/:key` instead of looking the key up. */
+  receipt?: (threadId: string, key: string) => { status: number; body: unknown } | undefined;
+  /** Answer `POST /api/home/stale/dismiss` with this status instead of 200. */
+  dismissStatus?: number;
+  /** Ids the host closes along with the ones sent (older @s in the same conversation). */
+  dismissAlso?: (ids: string[]) => string[];
+  /** Answer a successful dismiss with this body instead of `{dismissed}`. */
+  dismissAnswer?: unknown;
   /** Answer `POST /api/home/waiting/snooze` with this status instead of 200 (a function decides per call). */
   snoozeStatus?: number | ((ids: string[]) => number);
   /** The owner's thread labels `{id, name, color, sortOrder, createdBy, createdAt}`; threads carry `labels: string[]`. */
@@ -65,6 +94,8 @@ export interface FakeUpstream {
   readonly labelWrites: any[];
   /** `PATCH /api/threads/:id` bodies (with the CSRF header the gateway sent). */
   readonly threadPatches: any[];
+  /** `PATCH /api/threads/:id/read` requests `{threadId, upToMessageId, csrf}` (cat-cafe routes/threads.ts: the owner's read position). */
+  readonly readAcks: any[];
   /** `GET /api/threads/:id` reads, by thread id. */
   readonly threadReads: string[];
   /** `GET /api/labels` reads, by the status answered (counted when the host serves them). */
@@ -73,8 +104,8 @@ export interface FakeUpstream {
   readonly labelRequests: () => number;
   /** `PUT`/`DELETE /api/threads/:id/composer-draft` requests `{method, threadId, body, csrf, status}`. */
   readonly draftWrites: any[];
-  /** `GET /api/messages` reads `{threadId, limit, before}`. */
-  readonly messageReads: Array<{ threadId: string; limit: number; before: string | null; after?: string; messageIds?: string[] }>;
+  /** `GET /api/messages` reads `{threadId, limit, before}`, with when each started and was answered. */
+  readonly messageReads: Array<{ threadId: string; limit: number; before: string | null; after?: string; messageIds?: string[]; startedAt: number; endedAt?: number }>;
   /** The most `GET /api/messages` reads that were in flight at once (since the last reset). */
   readonly messagesInFlightMax: () => number;
   resetMessagesInFlightMax(): void;
@@ -82,8 +113,16 @@ export interface FakeUpstream {
   readonly conciergeWrites: string[];
   /** `GET /api/home/constellation` query strings, one per read. */
   readonly constellationReads: string[];
+  /** `GET /api/home/owner-times` query strings, one per read (also when the route answered 404). */
+  readonly ownerTimesReads: string[];
   /** `POST /api/home/waiting/snooze` requests `{body, csrf, origin, status}`. */
   readonly snoozes: any[];
+  /** `POST /api/home/stale/dismiss` requests `{body, csrf, origin, status}`. */
+  readonly dismissals: any[];
+  /** `POST /api/routing/preview` bodies. */
+  readonly previews: any[];
+  /** `GET /api/threads/:id/message-attempts/:key` lookups. */
+  readonly receipts: any[];
   /** Forget every session, like an API restart, and drop every socket. */
   restart(): void;
   roomSize(room: string): Promise<number>;
@@ -180,17 +219,23 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const cancels: any[] = [];
   const labelWrites: any[] = [];
   const threadPatches: any[] = [];
+  const readAcks: any[] = [];
   const threadReads: string[] = [];
   const labelReads: number[] = [];
   let labelRequests = 0;
   const draftWrites: any[] = [];
-  const messageReads: Array<{ threadId: string; limit: number; before: string | null; after?: string; messageIds?: string[] }> = [];
+  const messageReads: Array<{ threadId: string; limit: number; before: string | null; after?: string; messageIds?: string[]; startedAt: number; endedAt?: number }> = [];
   let messagesInFlight = 0;
   let messagesInFlightMax = 0;
   const conciergeWrites: string[] = [];
   const constellationReads: string[] = [];
+  const ownerTimesReads: string[] = [];
   const snoozes: any[] = [];
   const snoozed = new Set<string>();
+  const dismissals: any[] = [];
+  const previews: any[] = [];
+  const receipts: any[] = [];
+  const dismissed = new Set<string>();
   if (state.constellation === undefined) state.constellation = structuredClone(HOST_SAMPLE);
   const labels = () => (state.labels ??= []);
   const drafts = () => (state.drafts ??= new Map());
@@ -239,6 +284,22 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (failing) return json(res, failing, { error: 'unavailable' });
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       return t ? json(res, 200, t) : json(res, 404, { error: 'Thread not found' });
+    }
+    const readAck = path.match(/^\/api\/threads\/([^/]+)\/read$/);
+    if (req.method === 'PATCH' && readAck) {
+      // As the host (routes/threads.ts): the message must be in this thread (else 400); one not delivered yet, or
+      // not his to read, answers with nothing moved; the position never goes back.
+      const threadId = decodeURIComponent(readAck[1]!);
+      const body = await read(req);
+      readAcks.push({ threadId, upToMessageId: body?.upToMessageId, csrf: req.headers['x-csrf-token'] });
+      const index = readAcks.length - 1;
+      await state.holdReadAck?.(index);
+      const status = state.readAckStatus?.(index);
+      if (status) return json(res, status, { error: 'unavailable' });
+      if (!state.messages.get(threadId)?.some((m) => m.id === body?.upToMessageId)) {
+        return json(res, 400, { error: 'upToMessageId does not belong to this thread' });
+      }
+      return json(res, 200, state.readAckAnswer?.(index) ?? { advanced: true, caughtUp: true, handledMention: false });
     }
     if (req.method === 'PATCH' && single) {
       // As the host: `bubbleCli` is one of global/expanded/collapsed (7b7d2eb5ce); `labelByName` toggles a
@@ -325,13 +386,27 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     }
     if (path === '/api/executions/active') return json(res, 200, { scope: 'all', executions: state.executions, waits: [] });
     if (path === '/api/config/thread-attention') return json(res, 200, { groups: state.groups, aliases: {}, open: {} });
+    if (req.method === 'GET' && path === '/api/home/owner-times') {
+      ownerTimesReads.push(url.search);
+      if (!state.ownerTimes) return json(res, 404, { error: 'Not Found' });
+      const since = Number(url.searchParams.get('since'));
+      if (!Number.isFinite(since)) return json(res, 400, { error: 'Invalid query' });
+      return json(res, 200, { v: 1, generatedAt: Date.now(), threads: state.ownerTimes.filter((t) => t.lastOwnerAt >= since) });
+    }
     if (req.method === 'GET' && path === '/api/home/constellation') {
       constellationReads.push(url.search);
       const status = state.constellationStatus;
       if (status) return json(res, status, { error: status === 503 ? 'HOME_CONSTELLATION_NOT_READY' : 'unavailable' });
       const body = state.constellation;
       if (body === null) return json(res, 404, { error: 'not found' });
-      return json(res, 200, Array.isArray(body?.waiting) ? { ...body, waiting: body.waiting.filter((w: any) => !snoozed.has(w?.id)) } : body);
+      if (!body || typeof body !== 'object') return json(res, 200, body);
+      const out = { ...body };
+      // As the host: the first `limit` stars (default 24), and every pinned one and home row besides.
+      const limit = Number(url.searchParams.get('limit') ?? 24);
+      if (Array.isArray(body.stars)) out.stars = body.stars.filter((star: any, i: number) => i < limit || star.pinned || star.onHome);
+      if (Array.isArray(body.waiting)) out.waiting = body.waiting.filter((w: any) => !snoozed.has(w?.id) && !dismissed.has(w?.id));
+      if (Array.isArray(body.stale)) out.stale = body.stale.filter((w: any) => !dismissed.has(w?.id));
+      return json(res, 200, out);
     }
     if (req.method === 'POST' && path === '/api/home/waiting/snooze') {
       const body = await read(req);
@@ -344,6 +419,27 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       for (const id of body.ids ?? []) snoozed.add(id);
       return json(res, 200, { snoozedUntil: Date.now() + SNOOZE_MS });
     }
+    if (req.method === 'POST' && path === '/api/routing/preview') {
+      const body = await read(req);
+      previews.push(body);
+      const answer = state.routingPreview?.(body) ?? { status: 200, body: { targetCats: [], reason: { kind: 'default_cat' } } };
+      return json(res, answer.status, answer.body);
+    }
+    if (req.method === 'POST' && path === '/api/home/stale/dismiss') {
+      // As the host's next home PR describes it: owner session, CSRF and a local Origin; closes the items, wakes no cat.
+      const body = await read(req);
+      const origin = req.headers.origin;
+      const status = !loopbackOrigin(origin) ? 403 : (state.dismissStatus ?? 200);
+      dismissals.push({ body, csrf: req.headers['x-csrf-token'], origin, status });
+      if (status !== 200) return json(res, status, { error: 'unavailable' });
+      // As the host: what actually left the list, which can be more than was sent; ids not on it are ignored.
+      const open = [...(state.constellation?.stale ?? []), ...(state.constellation?.waiting ?? [])];
+      const listed = new Set<string>(open.filter((w: any) => !dismissed.has(w?.id)).map((w: any) => w.id));
+      const sent: string[] = body.ids ?? [];
+      const closed = [...new Set([...sent, ...(state.dismissAlso?.(sent) ?? [])])].filter((id) => listed.has(id));
+      for (const id of closed) dismissed.add(id);
+      return json(res, 200, state.dismissAnswer !== undefined ? state.dismissAnswer : { dismissed: closed });
+    }
     if (req.method === 'GET' && path === '/api/messages') {
       const threadId = url.searchParams.get('threadId') ?? 'default';
       const limit = Number(url.searchParams.get('limit') ?? 50);
@@ -351,7 +447,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const after = url.searchParams.get('after');
       const ids = url.searchParams.get('messageIds');
       // As the host: only one of before / after / messageIds; `messageIds` is a comma list of 1 to 50 ids.
-      messageReads.push({ threadId, limit, before, ...(after ? { after } : {}), ...(ids ? { messageIds: ids.split(',') } : {}) });
+      const read: (typeof messageReads)[number] = { threadId, limit, before, ...(after ? { after } : {}), ...(ids ? { messageIds: ids.split(',') } : {}), startedAt: Date.now() };
+      messageReads.push(read);
       if ([before, after, ids].filter(Boolean).length > 1) return json(res, 400, { error: 'Invalid query' });
       messagesInFlight++;
       messagesInFlightMax = Math.max(messagesInFlightMax, messagesInFlight);
@@ -379,11 +476,28 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
         return json(res, 200, { messages: page, hasMore: list.length > page.length, historyPageCursor: page[0] ? `${page[0].timestamp}:${page[0].id}` : null });
       } finally {
         messagesInFlight--;
+        read.endedAt = Date.now();
       }
+    }
+    const attempt = path.match(/^\/api\/threads\/([^/]+)\/message-attempts\/([^/]+)$/);
+    if (req.method === 'GET' && attempt) {
+      // cat-cafe routes/message-attempt-receipt.ts: the owner's message sent with this idempotency key.
+      const threadId = decodeURIComponent(attempt[1]!);
+      const key = decodeURIComponent(attempt[2]!);
+      receipts.push({ threadId, key });
+      const given = state.receipt?.(threadId, key);
+      if (given) return json(res, given.status, given.body);
+      const all = [...(state.messages.get(threadId) ?? []), ...(state.queued?.get(threadId) ?? [])];
+      const m = all.find((x) => x.clientMessageId === key);
+      return json(res, 200, m ? { status: 'accepted', userMessage: { id: m.id, timestamp: m.timestamp } } : { status: 'unknown' });
     }
     if (req.method === 'POST' && path === '/api/messages') {
       const body = await read(req);
       posts.push({ body, csrf: req.headers['x-csrf-token'] });
+      const refused = state.refuseSend?.(body);
+      if (refused) return json(res, refused.status, refused.body);
+      await state.holdBeforeSend?.(body);
+      // One message per idempotency key, whichever of two sends with it is stored first (the host's atomic admission).
       const list = state.messages.get(body.threadId) ?? [];
       let message = list.find((m) => m.clientMessageId === body.idempotencyKey);
       if (!message) {
@@ -399,6 +513,11 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
         };
         list.push(message);
         state.messages.set(body.threadId, list);
+      }
+      if (state.dropResponseAfterSendOnce) {
+        state.dropResponseAfterSendOnce = false;
+        req.socket.destroy();
+        return;
       }
       return json(res, 202, { status: 'queued', merged: false, userMessageId: message.id });
     }
@@ -433,6 +552,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     cancels,
     labelWrites,
     threadPatches,
+    readAcks,
     threadReads,
     labelReads,
     labelRequests: () => labelRequests,
@@ -442,7 +562,11 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     resetMessagesInFlightMax: () => void (messagesInFlightMax = messagesInFlight),
     conciergeWrites,
     constellationReads,
+    ownerTimesReads,
     snoozes,
+    dismissals,
+    previews,
+    receipts,
     restart() {
       generation++;
       valid.clear();

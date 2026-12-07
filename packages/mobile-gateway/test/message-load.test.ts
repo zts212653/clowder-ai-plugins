@@ -1,8 +1,10 @@
 // How much the gateway reads from the host for messages (owner instance, boot125: every reconnect re-read
-// every watched thread at once, and every message event re-read the latest 30). An event that names
-// messages reads just those ids (their bodies in the event are not the history projection); a catch-up
-// reads the latest page. Every read goes through one scheduler: per thread coalesced, at most two in
-// flight. All data is made up.
+// every watched thread at once, and every message event re-read the latest 30; a plugin swap: the start
+// paged every recent thread back ten days, two at a time, and kept the host near fully busy for minutes).
+// An event that names messages reads just those ids (their bodies in the event are not the history
+// projection); a catch-up reads the latest page. Every read goes through one scheduler: per thread
+// coalesced, at most two in flight. The start and every sweep read one thread at a time and rest after
+// each read as long as it took. All data is made up.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -20,6 +22,7 @@ import { memoryStorage, silentLog } from './helpers.ts';
 import { call, events, until } from './https-client.ts';
 
 const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
 const P = 'thread_demo_parent';
 let seq = 0;
 function msg(threadId: string, kind: 'owner' | string, at: number, extra: Record<string, unknown> = {}) {
@@ -29,16 +32,31 @@ function msg(threadId: string, kind: 'owner' | string, at: number, extra: Record
     : { id, timestamp: at, content: `示例：猫第 ${seq} 句`, type: 'assistant', from: { kind: 'agent', catId: kind }, catId: kind, threadId, lifecycle: { status: 'completed' }, ...extra };
 }
 
+/**
+ * After a background read the next one waits at least as long as this one took (the fake's own time for
+ * it; the gateway's is a little longer). Timers can fire a millisecond early, hence the slack.
+ */
+function assertRested(reads: ReadonlyArray<{ startedAt: number; endedAt?: number }>) {
+  for (let i = 1; i < reads.length; i++) {
+    const prev = reads[i - 1]!;
+    const took = prev.endedAt! - prev.startedAt;
+    const rested = reads[i]!.startedAt - prev.endedAt!;
+    assert.ok(rested >= took - 2, `read ${i} started ${rested} ms after read ${i - 1} ended, which took ${took} ms`);
+  }
+}
+
 /** One conversation the owner talks in, with `kids` conversations opened from it: all of them watched. */
-async function boot(kids: number) {
+async function boot(kids: number, options: { messagesDelayMs?: number; parentHistory?: number } = {}) {
   const now = Date.now();
   const kidIds = Array.from({ length: kids }, (_, i) => `thread_demo_kid_${String(i).padStart(2, '0')}`);
   const threads = [
     { id: P, title: '示例：总线', lastActiveAt: now - MIN, participants: ['opus55'] },
     ...kidIds.map((id, i) => ({ id, title: `示例：子线 ${i}`, parentThreadId: P, lastActiveAt: now - 2 * MIN, participants: ['opus55'] })),
   ];
-  const messages = new Map<string, any[]>([[P, [msg(P, 'owner', now - 10 * MIN), msg(P, 'opus55', now - 9 * MIN)]], ...kidIds.map((id) => [id, [msg(id, 'opus55', now - 8 * MIN)]] as [string, any[]])]);
+  const older = Array.from({ length: options.parentHistory ?? 0 }, (_, i) => msg(P, i % 3 ? 'opus55' : 'owner', now - 3 * DAY + i * MIN));
+  const messages = new Map<string, any[]>([[P, [...older, msg(P, 'owner', now - 10 * MIN), msg(P, 'opus55', now - 9 * MIN)]], ...kidIds.map((id) => [id, [msg(id, 'opus55', now - 8 * MIN)]] as [string, any[]])]);
   const upstream = await startFakeUpstream({ cats: [{ id: 'opus55', nickname: '宪宪' }], threads, messages, executions: [], groups: [], constellation: null, cancel: () => ({ status: 200, body: {} }) });
+  upstream.state.messagesDelayMs = options.messagesDelayMs ?? 0;
   const dataPath = await mkdtemp(join(tmpdir(), 'mg-load-'));
   const storage = memoryStorage();
   const host = { dataPath, storage, config: { get: async () => undefined }, log: silentLog };
@@ -51,7 +69,9 @@ async function boot(kids: number) {
   const key = (await call(port, 'POST', '/v1/pair', { body: { code, deviceName: '示例 iPhone', platform: 'ios' } })).body.deviceKey as string;
   await call(port, 'GET', '/v1/home', { key }); // ready
   await until(async () => (await upstream.roomSize(`thread:${P}`)) > 0 && (kids === 0 || (await upstream.roomSize(`thread:${kidIds.at(-1)}`)) > 0));
-  await new Promise((r) => setTimeout(r, 400)); // the first-connect catch-up is done
+  // The first-connect catch-up is done: every thread read at start, then once more by the sweep.
+  await until(() => [P, ...kidIds].every((id) => upstream.messageReads.filter((r) => r.threadId === id).length >= 2), 20_000);
+  await new Promise((r) => setTimeout(r, 100));
   return {
     upstream,
     port,
@@ -229,7 +249,23 @@ test('review: a message missed while disconnected is found although a newer one 
   sse.close();
 });
 
-test('a reconnect catches up 50 watched threads, each once, at most two reads at a time', async (t) => {
+test('start: each recent thread once, its latest page only, one thread at a time, resting after each read as long as it took', async (t) => {
+  const g = await boot(9, { messagesDelayMs: 40, parentHistory: 150 });
+  t.after(g.close);
+  const reads = g.upstream.messageReads;
+  const all = [P, ...g.kidIds];
+  t.diagnostic(`start, 10 recent threads (one with ${150 + 2} messages): ${reads.length} message reads, at most ${g.upstream.messagesInFlightMax()} in flight`);
+  // The backfill: every recent thread once, its latest page; nothing is paged back (the parent has 152 messages).
+  assert.deepEqual(new Set(reads.slice(0, all.length).map((r) => r.threadId)), new Set(all));
+  assert.ok(reads.every((r) => r.limit === 30 && r.before === null && !r.after && !r.messageIds), 'latest pages only');
+  // Then the first-connect sweep of the watched threads: the same, through the gentle lane.
+  assert.equal(reads.length, 2 * all.length);
+  assert.equal(g.upstream.messagesInFlightMax(), 1);
+  assertRested(reads.slice(0, all.length));
+  assertRested(reads.slice(all.length));
+});
+
+test('a reconnect catches up 50 watched threads, each once, one at a time, resting after each read', async (t) => {
   const g = await boot(49);
   t.after(g.close);
   g.upstream.state.messagesDelayMs = 30;
@@ -244,13 +280,14 @@ test('a reconnect catches up 50 watched threads, each once, at most two reads at
   assert.equal(reads.length, watched.length); // each watched thread once
   assert.ok(reads.every((r) => !r.after && !r.messageIds && r.limit === 30), 'each a latest-page read');
   assert.deepEqual(new Set(reads.map((r) => r.threadId)), new Set(watched));
-  assert.ok(g.upstream.messagesInFlightMax() <= 2, `at most 2 in flight, saw ${g.upstream.messagesInFlightMax()}`);
+  assert.equal(g.upstream.messagesInFlightMax(), 1);
+  assertRested(reads);
 });
 
 test('two reconnects overlapping: threads still queued are read once, none more than twice, never more than two reads at a time', async (t) => {
   const g = await boot(49);
   t.after(g.close);
-  g.upstream.state.messagesDelayMs = 200; // a sweep of 50 takes about five seconds
+  g.upstream.state.messagesDelayMs = 100; // a sweep of 50 takes about ten seconds (each read, then as long a rest)
   g.upstream.resetMessagesInFlightMax();
   const before = g.upstream.messageReads.length;
   const watched = [P, ...g.kidIds];
@@ -271,7 +308,7 @@ test('two reconnects overlapping: threads still queued are read once, none more 
   assert.ok(watched.filter((id) => !readEarly.has(id)).some((id) => per.get(id) === 1));
 });
 
-test('the scheduler: asks in the same turn merge per thread; a read in flight gets at most one more; at most two at once', async () => {
+test('the scheduler: asks in the same turn merge per thread; a read in flight gets at most one more; a sweep reads one at a time', async () => {
   let inFlight = 0;
   let most = 0;
   const reads: string[] = [];
@@ -287,11 +324,11 @@ test('the scheduler: asks in the same turn merge per thread; a read in flight ge
   const intake = new MessageIntake({ upstream, store: new GatewayStore(), log: silentLog, fresh: () => {} });
   const ids = Array.from({ length: 20 }, (_, i) => `thread_demo_${i}`);
   await Promise.all([intake.catchUpAll(ids), intake.catchUpAll(ids), intake.catchUpAll(ids.slice(0, 5))]);
-  assert.deepEqual([reads.length, new Set(reads).size, most], [20, 20, 2]); // each once
+  assert.deepEqual([reads.length, new Set(reads).size, most], [20, 20, 1]); // each once, one at a time
   reads.length = 0;
   most = 0;
   const first = intake.catchUpAll(ids);
-  await new Promise((r) => setTimeout(r, 25)); // a few read, two in flight
+  await new Promise((r) => setTimeout(r, 60)); // a few read
   const doneOrRunning = new Set(reads);
   const second = intake.catchUpAll(ids);
   await Promise.all([first, second]);
@@ -300,6 +337,31 @@ test('the scheduler: asks in the same turn merge per thread; a read in flight ge
   assert.ok(most <= 2);
   assert.deepEqual(ids.map((id) => per.get(id)), ids.map((id) => (doneOrRunning.has(id) ? 2 : 1))); // read again only if it had started
   intake.stop();
+});
+
+test('a sweep goes on although the wall clock stands still: its rest ends with its timer, not with the clock', async (t) => {
+  // Timers run on a monotonic clock and can fire a millisecond before Date.now() says they are due; a rest
+  // that ended only when the clock said so could miss its turn and leave the sweep waiting for ever.
+  const frozen = Date.now();
+  t.mock.method(Date, 'now', () => frozen);
+  let reads = 0;
+  const upstream = {
+    async json() {
+      reads++;
+      await new Promise((r) => setTimeout(r, 5));
+      return { messages: [], hasMore: false };
+    },
+  } as unknown as UpstreamClient;
+  const intake = new MessageIntake({ upstream, store: new GatewayStore(), log: silentLog, fresh: () => {} });
+  let timer: NodeJS.Timeout | undefined;
+  const stalled = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`stalled after ${reads} reads`)), 3000)));
+  try {
+    await Promise.race([intake.catchUpAll(['thread_demo_a', 'thread_demo_b', 'thread_demo_c', 'thread_demo_d', 'thread_demo_e']), stalled]);
+  } finally {
+    clearTimeout(timer);
+    intake.stop();
+  }
+  assert.equal(reads, 5);
 });
 
 test('one cap for every background read: a reconnect sweep, appended-id reads and finished turns together stay at two in flight', async (t) => {
@@ -312,6 +374,7 @@ test('one cap for every background read: a reconnect sweep, appended-id reads an
   await until(() => g.upstream.messageReads.length - before >= 2, 15_000);
   await until(async () => (await g.upstream.roomSize(`thread:${g.kidIds.at(-1)}`)) > 0); // rooms joined again
   // … while appends arrive (bodies to read by id) and turns finish elsewhere.
+  const appendedAt = Date.now();
   const appended = g.kidIds.slice(-5).map((id) => {
     const m = msg(id, 'opus55', Date.now(), { content: `示例：${id} 的新消息` });
     g.upstream.state.messages.get(id)!.push(m);
@@ -324,4 +387,13 @@ test('one cap for every background read: a reconnect sweep, appended-id reads an
   await new Promise((r) => setTimeout(r, 1500));
   t.diagnostic(`mixed: ${g.upstream.messageReads.length - before} message reads, at most ${g.upstream.messagesInFlightMax()} in flight`);
   assert.ok(g.upstream.messagesInFlightMax() <= 2, `at most 2 in flight overall, saw ${g.upstream.messagesInFlightMax()}`);
+  // The sweep (30 threads, each read then as long a rest) is still going when the appended threads, last
+  // in its order, are read: what an event asked for does not wait for the sweep.
+  const reads = g.upstream.messageReads.slice(before);
+  const lastSweepRead = Math.max(...reads.map((r) => r.startedAt));
+  for (const id of g.kidIds.slice(-5)) {
+    const first = reads.find((r) => r.threadId === id && r.startedAt >= appendedAt)!;
+    assert.ok(first.startedAt - appendedAt < 1500, `${id} read ${first.startedAt - appendedAt} ms after its append`);
+  }
+  assert.ok(lastSweepRead - appendedAt > 2500, `the sweep ended ${lastSweepRead - appendedAt} ms after the appends`);
 });

@@ -14,6 +14,7 @@ import { assertSameShape, fixture, memoryStorage } from './helpers.ts';
 import { call, events, until } from './https-client.ts';
 
 const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
 const now = Date.now();
 const HOME = 'lbl_demo_home';
 const MAIN = 'thread_demo_star_main'; // rank 1: the host names its lead cat and its owner time
@@ -71,10 +72,15 @@ function constellation() {
       hostStar(FOLD14, 14, { name: '第十四' }),
     ],
     waiting: [
-      waitingItem('wait_demo_main', 'mention', MAIN, 'codex61-sol', now - 20 * MIN),
+      { ...waitingItem('wait_demo_main', 'mention', MAIN, 'codex61-sol', now - 20 * MIN), after: { messages: 4, lastAt: now - 3 * MIN } },
       waitingItem('wait_demo_other', 'approval', OTHER, null, now - 15 * MIN),
       waitingItem('wait_demo_gone', 'mention', 'thread_demo_unknown', 'opus55', now - 10 * MIN),
       waitingItem('wait_demo_learn', 'mention', LEARN, 'opus55', now - 8 * MIN),
+    ],
+    // Left waiting for a week: the host's order is newest first here, not by time.
+    stale: [
+      { ...waitingItem('stale_demo_other', 'approval', OTHER, null, now - 8 * DAY), staleSince: now - DAY, after: { messages: 0, lastAt: null } },
+      { ...waitingItem('stale_demo_main', 'mention', MAIN, 'codex61-sol', now - 10 * DAY), staleSince: now - 3 * DAY },
     ],
   };
 }
@@ -83,9 +89,9 @@ function state(withData = true): FakeState {
   const t = (id: string, title: string, extra: Record<string, unknown> = {}) => ({ id, title, lastActiveAt: now - 50 * MIN, participants: ['opus55'], ...extra });
   return {
     cats: [
-      { id: 'opus55', nickname: '宪宪', variantLabel: 'Opus 5.5' },
-      { id: 'gemini-neon', nickname: '奶盖', variantLabel: 'Gemini 4 Neon' },
-      { id: 'codex61-sol', nickname: '小太阳', variantLabel: 'GPT-6.1 Sol' },
+      { id: 'opus55', nickname: '宪宪', variantLabel: 'Opus 5.5', mentionPatterns: ['@示例宪宪', '@opus55'], roster: { available: true } },
+      { id: 'gemini-neon', nickname: '奶盖', variantLabel: 'Gemini 4 Neon', mentionPatterns: ['@示例奶盖'], roster: { available: false } },
+      { id: 'codex61-sol', nickname: '小太阳', variantLabel: 'GPT-6.1 Sol', mentionPatterns: ['@示例小太阳'], roster: null },
     ],
     labels: [{ id: HOME, name: '首页', color: '#E8A33D', sortOrder: 0, createdBy: 'default-user', createdAt: now - 90 * 86_400_000 }],
     threads: [
@@ -130,6 +136,7 @@ async function boot(fake: FakeState) {
     logs,
     home: async () => (await call(port, 'GET', '/v1/home', { key })).body,
     snooze: (body: unknown) => call(port, 'POST', '/v1/waiting/snooze', { key, body }),
+    dismiss: (body: unknown) => call(port, 'POST', '/v1/stale/dismiss', { key, body }),
     /** Something waits for the owner now: the host announces it on the thread's room. */
     mention: (threadId: string) => upstream.io.to(`thread:${threadId}`).emit('thread_message_appended', { threadId, mentionsUser: true }),
     async close() {
@@ -184,7 +191,18 @@ test('home passes the host stars and waiting items through, with what the gatewa
       ],
     );
     assert.deepEqual([home.waiting[0].line, home.waiting[0].text, home.waiting[0].at], ['示例：wait_demo_main 第一行', '示例：wait_demo_main 第一行\n后面的话', now - 20 * MIN]);
-    assert.deepEqual(home.talking.map((s: any) => [s.id, s.needsYou]), [[MAIN, 1], [OTHER, 1]]);
+    // How much the conversation moved since the @, as the host gave it; left out when it gave none.
+    assert.deepEqual([home.waiting[0].after, Object.hasOwn(home.waiting[1], 'after')], [{ messages: 4, lastAt: now - 3 * MIN }, false]);
+    // 「问问」 writes the @ that reaches the asking cat now; a cat the host marks unavailable has none.
+    assert.deepEqual(home.waiting.map((w: any) => w.cat && [w.cat.id, w.cat.handle]), [
+      ['codex61-sol', '@示例小太阳'],
+      null,
+      ['opus55', '@示例宪宪'],
+      ['opus55', '@示例宪宪'],
+    ]);
+    assert.ok(!Object.hasOwn(home.stars[0].cat, 'handle')); // only waiting and stale items carry it
+    // LEARN: the gateway saw no word from the owner there, the host's star says he spoke five minutes ago.
+    assert.deepEqual(home.talking.map((s: any) => [s.id, s.needsYou]), [[MAIN, 1], [LEARN, 1], [OTHER, 1]]);
     const all = (await call(g.port, 'GET', '/v1/conversations?scope=all', { key: g.key })).body.conversations;
     assert.deepEqual([byId(all, OTHER).needsYou, byId(all, ROW12).needsYou, byId(all, KID).needsYou], [1, 0, 0]);
   });
@@ -302,6 +320,151 @@ test('home passes the host stars and waiting items through, with what the gatewa
     assert.ok((await g.home()).version > pushed.data.version);
     sse.close();
   });
+
+  await t.test('stale: the host\'s order, named like waiting items, with staleSince; not counted as waiting', async () => {
+    const home = await g.home();
+    assert.deepEqual(
+      home.stale.map((w: any) => [w.id, w.kind, w.conversationId, w.conversationName, w.cat?.name ?? null, w.messageId, w.at, w.staleSince]),
+      [
+        ['stale_demo_other', 'approval', OTHER, '示例：别的线', null, 'msg_stale_demo_other', now - 8 * DAY, now - DAY],
+        ['stale_demo_main', 'mention', MAIN, '家里的大事', '小太阳', 'msg_stale_demo_main', now - 10 * DAY, now - 3 * DAY],
+      ],
+    );
+    assert.ok(!home.waiting.some((w: any) => w.id.startsWith('stale_demo_')));
+    assert.equal(byId(home.talking, OTHER).needsYou, 0); // 「忽略」 or 「问问」, but nothing a cat waits on now
+    assert.deepEqual(home.stale.map((w: any) => w.cat?.handle ?? null), [null, '@示例小太阳']);
+    assert.deepEqual(home.stale.map((w: any) => w.after ?? 'none'), [{ messages: 0, lastAt: null }, 'none']);
+  });
+
+  await t.test('忽略: bad bodies are 400 and nothing is forwarded', async () => {
+    const forwarded = g.upstream.dismissals.length;
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `stale_demo_${i}`);
+    const bad = [
+      {},
+      { ids: [] },
+      { ids: ids(201) },
+      { ids: ['x'.repeat(601)] },
+      { ids: [''] },
+      { ids: [7] },
+      { ids: 'stale_demo_main' },
+      { ids: ['stale_demo_main'], reason: 'x'.repeat(501) },
+      { ids: ['stale_demo_main'], reason: 7 },
+      { ids: ['stale_demo_main'], reason: null },
+    ];
+    for (const body of bad) {
+      const res = await g.dismiss(body);
+      assert.deepEqual([res.status, res.body.code], [400, 'bad_request'], JSON.stringify(body).slice(0, 80));
+    }
+    assert.equal(g.upstream.dismissals.length, forwarded);
+    const anonymous = await call(g.port, 'POST', '/v1/stale/dismiss', { body: { ids: ['stale_demo_main'] } });
+    assert.deepEqual([anonymous.status, anonymous.body.code], [401, 'device_unknown']);
+  });
+
+  await t.test('忽略: the host errors map like Not now, and nothing leaves home', async () => {
+    g.upstream.state.dismissStatus = 503;
+    const res = await g.dismiss({ ids: ['stale_demo_main'] });
+    assert.deepEqual([res.status, res.body.code], [502, 'upstream_error']);
+    delete g.upstream.state.dismissStatus;
+    assert.ok((await g.home()).stale.some((w: any) => w.id === 'stale_demo_main'));
+  });
+
+  await t.test('忽略: forwarded in one call with session, CSRF and the local Origin; answered with run and version; home drops them', async () => {
+    const sse = events(g.port, g.key);
+    await new Promise((r) => setTimeout(r, 50));
+    const builtBefore = await g.home();
+    const forwarded = g.upstream.dismissals.length;
+    const res = await g.dismiss({ ids: ['stale_demo_main', 'stale_demo_main', 'x'.repeat(600)], reason: '  示例：这件已经在别处办了  ' });
+    assert.equal(res.status, 200);
+    assert.deepEqual(Object.keys(res.body).sort(), ['dismissed', 'run', 'version']);
+    assert.deepEqual(res.body.dismissed, ['stale_demo_main']); // what left the list; the long id was not on it
+    assert.ok(res.body.run === builtBefore.run && res.body.version > builtBefore.version);
+    const sent = g.upstream.dismissals.slice(forwarded);
+    assert.equal(sent.length, 1);
+    assert.deepEqual([sent[0].body, sent[0].status, sent[0].origin], [{ ids: ['stale_demo_main', 'x'.repeat(600)], reason: '示例：这件已经在别处办了' }, 200, new URL(g.upstream.url).origin]);
+    assert.ok(sent[0].csrf);
+    const after = await g.home(); // built after the write: without it, and newer
+    assert.deepEqual([after.stale.map((w: any) => w.id), after.version > res.body.version], [['stale_demo_other'], true]);
+    const event = await sse.waitFor((e) => e.event === 'home' && !e.data.stale.some((w: any) => w.id === 'stale_demo_main'));
+    assert.ok(event.data.version > res.body.version);
+    // A reason of only spaces is left out.
+    await g.dismiss({ ids: ['stale_demo_other'], reason: '   ' });
+    assert.deepEqual(g.upstream.dismissals.at(-1).body, { ids: ['stale_demo_other'] });
+    await until(async () => (await g.home()).stale.length === 0);
+    sse.close();
+  });
+
+  await t.test('忽略: what the host closed along with it leaves home at once too; ids it did not know are ignored', async () => {
+    const stale = g.upstream.state.constellation.stale;
+    stale.push(
+      { ...waitingItem('stale_demo_older', 'mention', OTHER, 'opus55', now - 12 * DAY), staleSince: now - 5 * DAY },
+      { ...waitingItem('stale_demo_newer', 'mention', OTHER, 'opus55', now - 9 * DAY), staleSince: now - 2 * DAY },
+      { ...waitingItem('stale_demo_kept', 'approval', ROW12, null, now - 8 * DAY), staleSince: now - DAY },
+    );
+    g.mention(ROW12);
+    await until(async () => (await g.home()).stale.length === 3);
+    // The host closes the conversation's open @ and the older @s in it together.
+    g.upstream.state.dismissAlso = (ids) => (ids.includes('stale_demo_newer') ? ['stale_demo_older'] : []);
+    g.upstream.state.constellationStatus = 500; // no re-read can help: only the gateway's own drop hides them
+    const res = await g.dismiss({ ids: ['stale_demo_newer', 'stale_demo_unknown'] });
+    assert.deepEqual([res.status, [...res.body.dismissed].sort()], [200, ['stale_demo_newer', 'stale_demo_older']]);
+    const next = await g.home(); // the very next home
+    assert.deepEqual([next.stale.map((w: any) => w.id), next.version > res.body.version], [['stale_demo_kept'], true]);
+    delete g.upstream.state.constellationStatus;
+    delete g.upstream.state.dismissAlso;
+  });
+
+  await t.test('忽略: a host answering 200 without a list of ids: the sent ids are what left', async () => {
+    g.upstream.state.dismissAnswer = { ok: true };
+    const res = await g.dismiss({ ids: ['stale_demo_kept', 'stale_demo_kept'] });
+    assert.deepEqual([res.status, res.body.dismissed], [200, ['stale_demo_kept']]);
+    assert.deepEqual((await g.home()).stale, []);
+    delete g.upstream.state.dismissAnswer;
+  });
+
+  await t.test('order by activity: a newer message moves a star up, a cat starting moves it to the running group; each publishes', async () => {
+    const sse = events(g.port, g.key);
+    await new Promise((r) => setTimeout(r, 50));
+    const order = (home: any) => home.stars.map((c: any) => c.id);
+    const before = order(await g.home());
+    assert.ok(before.indexOf(ROW12) < before.indexOf(PIN13), JSON.stringify(before)); // ROW12 spoke more recently (the rooms test)
+    g.upstream.state.messages.set(PIN13, [msg(PIN13, 'opus55', Date.now(), { content: '示例：第十三行的新回话' })]);
+    g.upstream.io.to(`thread:${PIN13}`).emit('agent_message', { type: 'done', catId: 'opus55', threadId: PIN13, isFinal: true });
+    const newer = await sse.waitFor((e) => e.event === 'home' && order(e.data).indexOf(PIN13) < order(e.data).indexOf(ROW12));
+    assert.equal(order(newer.data).at(-1), FOLD14); // the folded one stays after the rows
+    // A cat starts on ROW12: it joins the running group, above every row with no cat at work.
+    g.upstream.io.to(`thread:${ROW12}`).emit('spawn_started', { threadId: ROW12, targetCats: ['opus55'], invocationId: 'exec_demo_row12' });
+    const running = await sse.waitFor((e) => e.event === 'home' && Number(e.id) > Number(newer.id) && order(e.data).indexOf(ROW12) <= 1);
+    assert.deepEqual(order(running.data).slice(0, 2).sort(), [MAIN, ROW12].sort()); // both have a cat at work
+    assert.equal(byId(running.data.stars, ROW12).status.kind, 'thinking');
+    g.upstream.io.to(`thread:${ROW12}`).emit('agent_message', { type: 'done', catId: 'opus55', threadId: ROW12, isFinal: true });
+    sse.close();
+  });
+
+  await t.test('忽略 works on waiting items too: they and the older @s the host closes with them leave home, with their star\'s waiting mark', async () => {
+    const constellation = g.upstream.state.constellation;
+    constellation.waiting.push(
+      waitingItem('wait_demo_pin_old', 'mention', PIN13, 'opus55', now - 30 * MIN),
+      waitingItem('wait_demo_pin_new', 'mention', PIN13, 'opus55', now - 5 * MIN),
+    );
+    const pin = constellation.stars.find((s: any) => s.threadId === PIN13);
+    pin.waiting = { count: 2, oldestAt: now - 30 * MIN };
+    pin.why = [...pin.why, { kind: 'waiting' }];
+    g.mention(ROW12);
+    await until(async () => byId((await g.home()).stars, PIN13).needsYou === 2);
+    g.upstream.state.dismissAlso = (ids) => (ids.includes('wait_demo_pin_new') ? ['wait_demo_pin_old'] : []);
+    g.upstream.state.constellationStatus = 500; // only the gateway's own drop can hide them
+    const res = await g.dismiss({ ids: ['wait_demo_pin_new'] });
+    assert.deepEqual([res.status, [...res.body.dismissed].sort()], [200, ['wait_demo_pin_new', 'wait_demo_pin_old']]);
+    const next = await g.home();
+    const star = byId(next.stars, PIN13);
+    assert.deepEqual(
+      [next.waiting.filter((w: any) => w.conversationId === PIN13).length, star.needsYou, star.waiting, star.why.some((w: any) => w.kind === 'waiting')],
+      [0, 0, null, false],
+    );
+    assert.ok(next.version > res.body.version);
+    delete g.upstream.state.constellationStatus;
+    delete g.upstream.state.dismissAlso;
+  });
 });
 
 const homeDataLines = (logs: Array<{ level: string; message: string }>) => logs.filter((l) => l.message.includes('home data'));
@@ -371,12 +534,18 @@ test('the host\'s own contract sample comes through whole, in the protocol shape
   const g = await boot({ ...state(), threads, messages: new Map([[spoke, [reply]]]), executions: [], constellation: undefined });
   t.after(g.close);
   const home = await g.home();
-  assert.deepEqual(home.stars.map((c: any) => c.rank), stars.map((s) => s.rank));
-  assert.deepEqual(home.stars.map((c: any) => [c.id, c.name]), stars.map((s) => [s.threadId, s.name]));
+  // All of them, by activity: no cat runs in the sample, so the most recently active first (a cat just replied in
+  // thread 2); the folded one after the rows. Each keeps its rank (the score order) and name.
+  const ids = [2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 13].map((n) => `fixture-thread-${n}`);
+  assert.deepEqual(home.stars.map((c: any) => c.id), ids);
+  assert.deepEqual(
+    home.stars.map((c: any) => [c.id, c.rank, c.name]),
+    ids.map((id) => stars.find((s) => s.threadId === id)).map((s) => [s.threadId, s.rank, s.name]),
+  );
   assert.deepEqual(home.stars.filter((c: any) => c.folded).map((c: any) => c.id), ['fixture-thread-13']); // 14 is pinned
   assert.deepEqual([home.starsAsOf, home.allCount], [HOST_SAMPLE.generatedAt, HOST_SAMPLE.allCount]);
   assert.deepEqual(new Set(home.stars.flatMap((c: any) => c.why.map((w: any) => w.kind))), new Set(['visits', 'rhythm', 'galaxy', 'waiting', 'pinned']));
-  const pinned = home.stars.at(-1);
+  const pinned = home.stars.find((c: any) => c.id === 'fixture-thread-14');
   assert.deepEqual([pinned.homePinned, pinned.note, pinned.lastHumanAt, pinned.cat?.id], [true, null, null, 'opus55']); // no lead cat from the host: the gateway's
   assert.deepEqual(home.waiting.map((w: any) => [w.kind, w.conversationName]), [['mention', '一起画张旅行地图'], ['approval', '厨房那盏小灯']]);
   assert.deepEqual(home.composeTarget, { conversationId: 'fixture-thread-2', name: '厨房那盏小灯' });
@@ -387,7 +556,187 @@ test('the host\'s own contract sample comes through whole, in the protocol shape
   const header = (await call(g.port, 'GET', `/v1/conversations/${spoke}`, { key: g.key })).body.conversation.status;
   assert.equal(header.key, 'replied');
   const expected = fixture('home.json');
-  const optional = new Set(['executionId', 'invocationId', 'key', 'model']);
+  const optional = new Set(['executionId', 'invocationId', 'key', 'model', 'after']);
   for (const star of home.stars) assertSameShape({ ...star, why: [] }, { ...expected.stars[0], why: [] }, '$.stars', optional);
   for (const w of home.waiting) assertSameShape(w, expected.waiting[0], '$.waiting', optional);
+});
+
+test('a busy conversation whose latest page holds no word from the owner still counts as talking when the host knows he spoke there', async (t) => {
+  // The gateway reads only each thread's latest page at start; in a busy thread the owner's last word can lie
+  // further back. The host's star carries when he spoke there: the corner list and its rooms follow that.
+  const BUSY_KID = 'thread_demo_star_fold14_kid';
+  const fake = state();
+  fake.threads.push({ id: BUSY_KID, title: '示例：忙线的子线', lastActiveAt: now - 20 * MIN, participants: ['opus55'], parentThreadId: FOLD14 });
+  fake.messages.set(FOLD14, Array.from({ length: 30 }, (_, i) => msg(FOLD14, 'opus55', now - 60 * MIN + i * MIN)));
+  const busy = fake.constellation.stars.find((s: any) => s.threadId === FOLD14);
+  busy.ownerLastAt = now - 2 * DAY;
+  const g = await boot(fake);
+  t.after(g.close);
+  const home = await g.home();
+  assert.ok(home.talking.some((s: any) => s.id === FOLD14), `talking: ${home.talking.map((s: any) => s.id).join(', ')}`);
+  await until(async () => (await g.upstream.roomSize(`thread:${BUSY_KID}`)) > 0);
+  const conversation = (await call(g.port, 'GET', `/v1/conversations/${FOLD14}`, { key: g.key })).body.conversation;
+  assert.equal(conversation.lastHumanAt, now - 2 * DAY);
+
+  // The host's next ranking leaves the star out (the thread is still there): what it said stays known.
+  g.upstream.state.constellation = { ...constellation(), stars: constellation().stars.filter((s: any) => s.threadId !== FOLD14) };
+  const reads = g.upstream.constellationReads.length;
+  g.mention(MAIN);
+  await until(() => g.upstream.constellationReads.length > reads);
+  await until(async () => !(await g.home()).stars.some((s: any) => s.id === FOLD14));
+  assert.ok((await g.home()).talking.some((s: any) => s.id === FOLD14));
+  assert.ok((await g.upstream.roomSize(`thread:${BUSY_KID}`)) > 0);
+});
+
+test('a busy conversation outside the host\'s first 24 stars: its owner time comes from one read of the most stars, once per start', async (t) => {
+  // Five conversations where the owner spoke a few minutes ago would fill the slots. BUSY: he spoke there five
+  // minutes ago, then a cat posted 40 messages, so its latest page holds none of his; the host scores 24 other
+  // threads above it (how often he comes is not when he spoke last). The one read with 200 stars gives its time.
+  const RECENT = [1, 2, 3, 4, 5].map((i) => `thread_demo_recent_${i}`);
+  const BUSY = 'thread_demo_busy';
+  const BUSY_KID = 'thread_demo_busy_kid';
+  const OFTEN = Array.from({ length: 24 }, (_, i) => `thread_demo_often_${i}`);
+  const fake = state();
+  const t0 = (id: string, title: string, lastActiveAt: number, extra: Record<string, unknown> = {}) => ({ id, title, lastActiveAt, participants: ['opus55'], ...extra });
+  fake.threads = [
+    ...RECENT.map((id, i) => t0(id, `示例：常聊 ${i + 1}`, now - (i + 1) * MIN)),
+    t0(BUSY, '示例：忙线', now - 45_000),
+    t0(BUSY_KID, '示例：忙线的子线', now - 20 * MIN, { parentThreadId: BUSY }),
+    ...OFTEN.map((id, i) => t0(id, `示例：常去 ${i + 1}`, now - 3 * DAY)),
+  ];
+  fake.messages = new Map<string, any[]>([
+    ...RECENT.map((id, i) => [id, [msg(id, 'owner', now - (i + 1) * MIN - 30_000)]] as [string, any[]]),
+    [BUSY, [msg(BUSY, 'owner', now - 5 * MIN), ...Array.from({ length: 40 }, (_, i) => msg(BUSY, 'opus55', now - 4 * MIN + i * 5_000))]],
+  ]);
+  fake.executions = [];
+  fake.constellation = {
+    ...constellation(),
+    stars: [...OFTEN.map((id, i) => hostStar(id, i + 1, { ownerLastAt: now - 3 * DAY })), hostStar(BUSY, 25, { ownerLastAt: now - 5 * MIN })],
+    waiting: [],
+    stale: [],
+  };
+  const g = await boot(fake);
+  t.after(g.close);
+  assert.ok(!(await g.home()).stars.some((s: any) => s.id === BUSY), 'not among the 24 stars home shows');
+  assert.deepEqual((await g.home()).talking.map((s: any) => s.id), [...RECENT.slice(0, 4), BUSY]);
+  await until(async () => (await g.upstream.roomSize(`thread:${BUSY_KID}`)) > 0);
+  // Later home reads (a mention here) stay at 24; the read of 200 was once.
+  const reads = g.upstream.constellationReads.length;
+  g.mention(RECENT[0]!);
+  await until(() => g.upstream.constellationReads.length > reads);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(g.upstream.constellationReads.filter((q: string) => q === '?limit=200').length, 1);
+  assert.ok(g.upstream.messageReads.every((r: any) => !r.before), 'no older pages are read');
+  assert.ok(!g.logs.some((l) => l.message.includes('scores more than')));
+});
+
+test('a host with owner times: every thread he spoke in comes from it, not ranked; no read of 200 stars', async (t) => {
+  // BUSY is not a star at all (the host scores 200 others higher); its time comes from the owner times.
+  const BUSY = 'thread_demo_busy';
+  const BUSY_KID = 'thread_demo_busy_kid';
+  const fake = state();
+  fake.threads.push(
+    { id: BUSY, title: '示例：忙线', lastActiveAt: now - 45_000, participants: ['opus55'] },
+    { id: BUSY_KID, title: '示例：忙线的子线', lastActiveAt: now - 20 * MIN, participants: ['opus55'], parentThreadId: BUSY },
+  );
+  fake.messages.set(BUSY, Array.from({ length: 40 }, (_, i) => msg(BUSY, 'opus55', now - 4 * MIN + i * 5_000)));
+  fake.ownerTimes = [
+    { threadId: BUSY, lastOwnerAt: now - 5 * MIN },
+    { threadId: 'thread_demo_long_ago', lastOwnerAt: now - 30 * DAY }, // outside the window: the host leaves it out
+  ];
+  const g = await boot(fake);
+  t.after(g.close);
+  assert.ok((await g.home()).talking.some((s: any) => s.id === BUSY));
+  await until(async () => (await g.upstream.roomSize(`thread:${BUSY_KID}`)) > 0);
+  assert.equal(g.upstream.ownerTimesReads.length, 1);
+  const since = Number(new URLSearchParams(g.upstream.ownerTimesReads[0]).get('since'));
+  assert.ok(Math.abs(since - (now - 10 * DAY)) < 60_000, `since is ten days back: ${since}`);
+  assert.ok(!g.upstream.constellationReads.includes('?limit=200'));
+});
+
+test('a talking conversation\'s children: only the ones alive are watched; an old one that runs again joins at the next executions read', async (t) => {
+  // A lead conversation keeps every child it ever opened; the ones finished long ago take a room each for nothing.
+  const BUSY = 'thread_demo_busy';
+  const NEW_KID = 'thread_demo_busy_kid_new';
+  const OLD_KID = 'thread_demo_busy_kid_old';
+  const OLD_GRANDKID = 'thread_demo_busy_grandkid_old';
+  const fake = state();
+  fake.threads.push(
+    { id: BUSY, title: '示例：指挥线', lastActiveAt: now - 45_000, participants: ['opus55'] },
+    { id: NEW_KID, title: '示例：新开的子线', lastActiveAt: now - 20 * MIN, participants: ['opus55'], parentThreadId: BUSY },
+    { id: OLD_KID, title: '示例：两个月前的子线', lastActiveAt: now - 60 * DAY, participants: ['opus55'], parentThreadId: BUSY },
+    { id: OLD_GRANDKID, title: '示例：两个月前的孙线', lastActiveAt: now - 61 * DAY, participants: ['opus55'], parentThreadId: OLD_KID },
+  );
+  fake.ownerTimes = [{ threadId: BUSY, lastOwnerAt: now - 5 * MIN }];
+  const g = await boot(fake);
+  t.after(g.close);
+  assert.ok((await g.home()).talking.some((s: any) => s.id === BUSY));
+  await until(async () => (await g.upstream.roomSize(`thread:${NEW_KID}`)) > 0);
+  assert.equal(await g.upstream.roomSize(`thread:${OLD_KID}`), 0, 'finished two months ago: not watched');
+  assert.equal(await g.upstream.roomSize(`thread:${OLD_GRANDKID}`), 0);
+  // A cat starts on the old child; the thread list still says two months. The next executions read (every 30 s,
+  // here one a spawn heard in the busy conversation asks for) brings it in.
+  fake.executions.push({ executionId: 'exec_demo_old_kid', turnInvocationId: 'inv_demo_old_kid', threadId: OLD_KID, catId: 'opus55', startedAt: Date.now(), cancelability: { state: 'cancelable' } });
+  g.upstream.io.to(`thread:${BUSY}`).emit('spawn_started', { threadId: BUSY, invocationId: 'inv_demo_busy', targetCats: ['opus55'] });
+  await until(async () => (await g.upstream.roomSize(`thread:${OLD_KID}`)) > 0, 3000);
+  assert.equal(await g.upstream.roomSize(`thread:${OLD_GRANDKID}`), 0, 'its old child stays out');
+});
+
+test('a talking group: its members alive are watched, the ones finished long ago are not; an old one that runs again joins', async (t) => {
+  // A hand-made group can hold dozens of conversations finished long ago; the corner list shows the group by the
+  // one the owner spoke in last, so the rest take a room each for nothing, as a lead conversation's old children did.
+  const LATEST = 'thread_demo_group_latest';
+  const ACTIVE = 'thread_demo_group_active';
+  const OLD = 'thread_demo_group_old';
+  const OLD_KID = 'thread_demo_group_old_kid';
+  const fake = state();
+  fake.threads.push(
+    { id: LATEST, title: '示例：组里刚说过话的', lastActiveAt: now - 2 * MIN, participants: ['opus55'] },
+    { id: ACTIVE, title: '示例：组里一小时前动过的', lastActiveAt: now - 60 * MIN, participants: ['opus55'] },
+    { id: OLD, title: '示例：组里两个月前的', lastActiveAt: now - 60 * DAY, participants: ['opus55'] },
+    { id: OLD_KID, title: '示例：两个月前那条的子线', lastActiveAt: now - 61 * DAY, participants: ['opus55'], parentThreadId: OLD },
+  );
+  fake.groups = [{ id: 'attention_demo_group', name: '示例：一组', threadIds: [LATEST, ACTIVE, OLD] }];
+  fake.ownerTimes = [{ threadId: LATEST, lastOwnerAt: now - 2 * MIN }];
+  const g = await boot(fake);
+  t.after(g.close);
+  assert.ok((await g.home()).talking.some((s: any) => s.kind === 'group'), 'the group is talking');
+  await until(async () => (await g.upstream.roomSize(`thread:${ACTIVE}`)) > 0);
+  assert.ok((await g.upstream.roomSize(`thread:${LATEST}`)) > 0, 'the one he spoke in last');
+  assert.equal(await g.upstream.roomSize(`thread:${OLD}`), 0, 'finished two months ago: not watched');
+  assert.equal(await g.upstream.roomSize(`thread:${OLD_KID}`), 0);
+  // A cat starts on the old member; the thread list still says two months. The next executions read brings it in.
+  fake.executions.push({ executionId: 'exec_demo_group_old', turnInvocationId: 'inv_demo_group_old', threadId: OLD, catId: 'opus55', startedAt: Date.now(), cancelability: { state: 'cancelable' } });
+  g.upstream.io.to(`thread:${LATEST}`).emit('spawn_started', { threadId: LATEST, invocationId: 'inv_demo_group_latest', targetCats: ['opus55'] });
+  await until(async () => (await g.upstream.roomSize(`thread:${OLD}`)) > 0, 3000);
+  assert.equal(await g.upstream.roomSize(`thread:${OLD_KID}`), 0, 'its old child stays out');
+});
+
+test('past the most rooms: the children running now and then the most recently active are kept, not the first found', async (t) => {
+  const BUSY = 'thread_demo_busy';
+  const KIDS = Array.from({ length: 310 }, (_, i) => `thread_demo_busy_kid_${String(i).padStart(3, '0')}`); // kid_000 most recent
+  const RUNNING = KIDS.at(-1)!; // the oldest by activity, but a cat runs there now
+  const fake = state();
+  fake.threads.push(
+    { id: BUSY, title: '示例：运维指挥线', lastActiveAt: now - 45_000, participants: ['opus55'] },
+    ...KIDS.map((id, i) => ({ id, title: `示例：子线 ${i}`, lastActiveAt: now - (i + 1) * MIN, participants: ['opus55'], parentThreadId: BUSY })),
+  );
+  fake.ownerTimes = [{ threadId: BUSY, lastOwnerAt: now - 5 * MIN }];
+  fake.executions.push({ executionId: 'exec_demo_running_kid', turnInvocationId: 'inv_demo_running_kid', threadId: RUNNING, catId: 'opus55', startedAt: now - MIN, cancelability: { state: 'cancelable' } });
+  const g = await boot(fake);
+  t.after(g.close);
+  assert.ok((await g.home()).talking.some((s: any) => s.id === BUSY));
+  await until(async () => (await g.upstream.roomSize(`thread:${RUNNING}`)) > 0);
+  assert.ok((await g.upstream.roomSize(`thread:${KIDS[0]}`)) > 0, 'the most recently active child is watched');
+  assert.equal(await g.upstream.roomSize(`thread:${KIDS.at(-2)!}`), 0, 'the least recently active one is left out');
+});
+
+test('a host that scores more threads than the most stars it gives: said once in the log', async (t) => {
+  const fake = state();
+  fake.constellation = { ...constellation(), stars: Array.from({ length: 200 }, (_, i) => hostStar(`thread_demo_scored_${i}`, i + 1, { ownerLastAt: now - DAY })) };
+  const g = await boot(fake);
+  t.after(g.close);
+  await g.home();
+  await until(() => g.logs.some((l) => l.message.includes('scores more than 200')));
+  assert.equal(g.logs.filter((l) => l.message.includes('scores more than 200')).length, 1);
 });

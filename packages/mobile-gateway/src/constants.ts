@@ -51,6 +51,12 @@ export const ALL_PAGE = 50;
 export const HOME_ROWS = 12;
 /** How many stars the gateway asks the host for. */
 export const HOME_DATA_LIMIT = 24;
+/**
+ * From a host without owner times (`GET /api/home/owner-times`), once per start its home data is read with
+ * this many stars (the most its route gives) for the owner's last word in each: every thread he spoke in
+ * within the host's window scores, but the reply is cut by score at this many.
+ */
+export const OWNER_TIMES_LIMIT = 200;
 
 /** Request body ceiling for phone requests (a long dictated message is well under this). */
 export const MAX_BODY_BYTES = 512 * 1024;

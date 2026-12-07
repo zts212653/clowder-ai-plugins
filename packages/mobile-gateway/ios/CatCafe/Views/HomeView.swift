@@ -11,6 +11,9 @@ struct HomeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var showAll = false
     @State private var afterSheet: Route?
+    @State private var showStale = false
+    /// 「问问」 from the stale list: asked once the sheet has closed.
+    @State private var askAfterSheet: WaitingItem?
     @State private var moreExpanded = false
     @State private var waitingExpanded = false
     @State private var peek: Peek?
@@ -20,6 +23,10 @@ struct HomeView: View {
     @State private var pull: CGFloat = 0
     @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var scrolling = false
+    /// The row order the owner sees while his finger is on the list (pressing a row, scrolling): home's new order
+    /// waits until he lets go (construction plan item 15). Nil: home's order as it comes.
+    @State private var heldOrder: [String]?
+    @State private var releaseTask: Task<Void, Never>?
 
     /// How far past the top the list must be pulled, then let go, to open the sky.
     private static let pullToSky: CGFloat = 110
@@ -27,6 +34,17 @@ struct HomeView: View {
     var body: some View {
         ZStack {
             list
+                .sheet(isPresented: $showStale, onDismiss: {
+                    if let item = askAfterSheet {
+                        askAfterSheet = nil
+                        app.ask(about: item)
+                    }
+                }) {
+                    StaleSheet { item in
+                        askAfterSheet = item
+                        showStale = false
+                    }
+                }
             if skyOpen, let home = app.home {
                 SkyView(home: home, theme: skyTheme, peek: $peek, onOpen: open, onClose: closeSky)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
@@ -39,8 +57,19 @@ struct HomeView: View {
                                 self.peek = nil
                                 Task { await app.snooze(card.snooze) }
                             },
+                            onIgnore: { card, reason in
+                                self.peek = nil
+                                // Kept before the request: if it fails, the item can be back on screen before
+                                // the request returns, and its card opens with this reason.
+                                for item in card.snooze { app.ignoreReasons[item.id] = reason }
+                                Task {
+                                    guard await app.dismissStale(card.snooze, reason: reason) else { return }
+                                    for item in card.snooze { app.ignoreReasons[item.id] = nil }
+                                }
+                            },
                             onOpen: open,
-                            onPin: { card, pinned in Task { await app.setHomePinned(card.conversationId, pinned) } })
+                            onPin: { card, pinned in Task { await app.setHomePinned(card.conversationId, pinned) } },
+                            draftReason: peek.snooze.first.flatMap { app.ignoreReasons[$0.id] })
                     .id(peek.id)
                     .zIndex(2)
             }
@@ -101,6 +130,7 @@ struct HomeView: View {
         }
         .onScrollPhaseChange { old, new in
             scrolling = new != .idle
+            holdOrder(while: scrolling || pressed != nil)
             if old == .interacting, new != .interacting, pull > Self.pullToSky, app.home != nil { openSky() }
             settleIfStuck()
         }
@@ -156,10 +186,12 @@ struct HomeView: View {
     }
 
     @ViewBuilder private func content(_ home: HomeResponse) -> some View {
-        if !home.waiting.isEmpty {
+        if !home.waiting.isEmpty || !home.stale.isEmpty {
             WaitingCard(items: home.waiting, cats: home.waitingCats, nowMs: app.nowMs, expanded: $waitingExpanded,
+                        stale: home.stale.count,
                         onPick: { item in peek = Peek(item: item, home: home, nowMs: app.nowMs) },
-                        onSnoozeAll: { Task { await app.snooze(home.waiting) } })
+                        onSnoozeAll: { Task { await app.snooze(home.waiting) } },
+                        onOpenStale: { showStale = true })
                 .padding(.horizontal, 12)
                 .padding(.bottom, 4)
         }
@@ -171,7 +203,7 @@ struct HomeView: View {
             // Not lazy: at most 24 rows, and a star moving between the rows and "更多" (pin, unpin)
             // must not be drawn from the view a lazy stack kept for its old place.
             VStack(spacing: 0) {
-                ForEach(home.rows) { star in row(star, home: home) }
+                ForEach(HeldOrder.apply(home.rows, shown: heldOrder ?? [])) { star in row(star, home: home) }
                 if !home.more.isEmpty {
                     MoreStarsRow(count: home.more.count, expanded: moreExpanded) {
                         withAnimation(.easeOut(duration: 0.2)) { moreExpanded.toggle() }
@@ -181,6 +213,8 @@ struct HomeView: View {
                     }
                 }
             }
+            // A new order from home slides in (unless held under the owner's hand, above).
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: home.rows.map(\.id))
         }
     }
 
@@ -194,6 +228,7 @@ struct HomeView: View {
                 peek = Peek(star: star, home: home, nowMs: app.nowMs)
             } onPressingChanged: { pressing in
                 withAnimation(.easeOut(duration: 0.12)) { pressed = pressing ? star.id : nil }
+                holdOrder(while: pressing || scrolling)
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
@@ -219,6 +254,22 @@ struct HomeView: View {
     }
 
     // MARK: Actions
+
+    /// While the owner touches the list the rows stay where they are; a moment after he lets go they move to
+    /// home's order, sliding (about 0.2 s), so a row he answered is seen sinking rather than jumping away.
+    private func holdOrder(while touching: Bool) {
+        releaseTask?.cancel()
+        if touching {
+            if heldOrder == nil, let home = app.home { heldOrder = home.rows.map(\.id) }
+            return
+        }
+        guard heldOrder != nil else { return }
+        releaseTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { heldOrder = nil }
+        }
+    }
 
     /// On a cold start the navigation bar is there for a few frames before it hides; the top inset
     /// shrinks and the list is left pulled down with nobody touching it. A list at rest above its

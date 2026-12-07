@@ -3,8 +3,13 @@
  * phone (protocol v1, "What the app shows"):
  *
  *   GET /api/home/constellation?limit=24
- *   200 { v: 1, generatedAt, stars: HomeStar[], waiting: HomeWaitingItem[], allCount }
+ *   200 { v: 1, generatedAt, stars: HomeStar[], waiting: HomeWaitingItem[], stale: HomeStaleItem[], allCount }
  *   POST /api/home/waiting/snooze { ids } → 200 { snoozedUntil }
+ *   POST /api/home/stale/dismiss { ids, reason? } → 200 { dismissed }
+ *
+ * `stale` (the host's next home change; an older host leaves it out, read as none): items left waiting for
+ * seven days, moved out of `waiting` (no item is in both), oldest first, each a waiting item plus
+ * `staleSince`.
  *
  * The response is checked here, at the boundary: an entry that does not have the contract's shape is
  * left out, and a body that is not v1 is not used at all. The gateway keeps only the fields it shows;
@@ -31,6 +36,18 @@ export interface HomeStar {
   readonly threadId: string;
   /** 1 is first. */
   readonly rank: number;
+  /**
+   * In home itself, as the host decides it (every pinned line plus the twelve best unpinned ones); null from a
+   * host older than that field, and then the gateway's own rule applies (`isFolded`).
+   */
+  readonly onHome: boolean | null;
+  /**
+   * Its place within home, from 1, as the host orders it (construction plan item 15: what wants the owner,
+   * then what runs, then what he has seen); null off home or from a host older than that field.
+   */
+  readonly homeOrder: number | null;
+  /** Others wrote after the owner's read position, as the host keeps it; null from a host older than that field. */
+  readonly unread: boolean | null;
   /** The short name the host's status cat wrote; null until it wrote one (the title stands in). */
   readonly name: string | null;
   /** The cat that spoke there last; null when the host does not know. */
@@ -57,12 +74,26 @@ export interface HomeWaitingItem {
   /** At most 600 characters. */
   readonly text: string;
   readonly at: number;
+  /** How many messages the conversation had after this @, and when the last came (null: none). Optional. */
+  readonly after?: WaitingAfter;
+}
+
+export interface WaitingAfter {
+  readonly messages: number;
+  readonly lastAt: number | null;
+}
+
+/** An item left waiting for seven days: it wakes no cat, and the owner clears it (「忽略」). */
+export interface HomeStaleItem extends HomeWaitingItem {
+  /** When it reached seven days. */
+  readonly staleSince: number;
 }
 
 export interface HomeData {
   readonly generatedAt: number;
   readonly stars: readonly HomeStar[];
   readonly waiting: readonly HomeWaitingItem[];
+  readonly stale: readonly HomeStaleItem[];
   readonly allCount: number;
 }
 
@@ -113,6 +144,9 @@ function starOf(v: unknown): HomeStar | null {
   return {
     threadId: v.threadId,
     rank: v.rank,
+    onHome: typeof v.onHome === 'boolean' ? v.onHome : null,
+    homeOrder: isNumber(v.homeOrder) ? v.homeOrder : null,
+    unread: typeof v.unread === 'boolean' ? v.unread : null,
     name: textOrNull(v.name)?.trim() ?? null,
     leadCatId: textOrNull(v.leadCatId),
     ownerLastAt: numberOrNull(v.ownerLastAt),
@@ -124,9 +158,15 @@ function starOf(v: unknown): HomeStar | null {
   };
 }
 
+function afterOf(v: unknown): WaitingAfter | null {
+  if (!isObject(v) || !isNumber(v.messages) || (v.lastAt !== null && !isNumber(v.lastAt))) return null;
+  return { messages: v.messages, lastAt: v.lastAt };
+}
+
 function waitingOf(v: unknown): HomeWaitingItem | null {
   if (!isObject(v) || !isText(v.id) || !isText(v.threadId) || !isText(v.messageId) || !isNumber(v.at)) return null;
   if (v.kind !== 'mention' && v.kind !== 'approval') return null;
+  const after = afterOf(v.after);
   return {
     id: v.id,
     kind: v.kind,
@@ -136,7 +176,14 @@ function waitingOf(v: unknown): HomeWaitingItem | null {
     line: typeof v.line === 'string' ? v.line : '',
     text: typeof v.text === 'string' ? v.text : '',
     at: v.at,
+    ...(after ? { after } : {}),
   };
+}
+
+function staleOf(v: unknown): HomeStaleItem | null {
+  const item = waitingOf(v);
+  const since = (v as Json | null)?.staleSince;
+  return item && isNumber(since) ? { ...item, staleSince: since } : null;
 }
 
 /** The home data in a `GET /api/home/constellation` body; null when the body is not contract v1. */
@@ -146,6 +193,7 @@ export function parseHomeData(body: unknown): HomeData | null {
     generatedAt: body.generatedAt,
     stars: body.stars.map(starOf).filter(present),
     waiting: body.waiting.map(waitingOf).filter(present),
+    stale: Array.isArray(body.stale) ? body.stale.map(staleOf).filter(present) : [],
     allCount: isNumber(body.allCount) ? body.allCount : 0,
   };
 }
@@ -153,6 +201,15 @@ export function parseHomeData(body: unknown): HomeData | null {
 /** Past the first HOME_ROWS and not pinned to home: under "更多" on the list, the outer ring in the sky. */
 export function isFolded(rank: number, homePinned: boolean): boolean {
   return rank > HOME_ROWS && !homePinned;
+}
+
+/**
+ * Whether a star is folded (not a home row): the host's `onHome` decides, the one rule for the desktop and the
+ * phone; a host older than that field leaves it out, and then `isFolded` does.
+ */
+export function foldedOf(star: Pick<HomeStar, 'rank' | 'onHome'>, homePinned: boolean): boolean {
+  // Every pinned conversation is on the host's home; a pin the host has not ranked yet is too.
+  return star.onHome === null ? isFolded(star.rank, homePinned) : !(star.onHome || homePinned);
 }
 
 /** The stars among the conversations the gateway lists, in host order (deleted and system threads are skipped). */
@@ -185,4 +242,9 @@ export function withoutWaiting(data: HomeData, ids: ReadonlySet<string>): HomeDa
     };
   });
   return { ...data, stars, waiting };
+}
+
+/** The copy without the given stale items (「忽略」 just went through on the host). */
+export function withoutStale(data: HomeData, ids: ReadonlySet<string>): HomeData {
+  return data.stale.some((w) => ids.has(w.id)) ? { ...data, stale: data.stale.filter((w) => !ids.has(w.id)) } : data;
 }

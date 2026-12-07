@@ -7,6 +7,8 @@ export class HttpError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** More fields for the answer body, next to `code` and `message`. */
+    readonly extra?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -43,8 +45,8 @@ export function sendJson(res: ServerResponse, status: number, body: unknown): vo
   res.end(payload);
 }
 
-export function sendError(res: ServerResponse, status: number, code: string, message: string): void {
-  sendJson(res, status, { code, message });
+export function sendError(res: ServerResponse, status: number, code: string, message: string, extra?: Record<string, unknown>): void {
+  sendJson(res, status, { code, message, ...extra });
 }
 
 export async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
