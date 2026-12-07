@@ -45,7 +45,21 @@ test('Antigravity qualifies one conversation and resumes through the NDJSON port
               tool_info: { parameters: { path: 'notes.txt' }, output: 'fixtures' },
             },
           },
-          result(nativeSessionId, 'fixture output'),
+          {
+            event: 'step_update',
+            step_update: {
+              conversation_id: nativeSessionId,
+              step_index: 5,
+              step_type: 'agent_response',
+              state: 'DONE',
+              usage: { input_tokens: 23, cache_read_tokens: 7, output_tokens: 4, total_tokens: 34 },
+            },
+          },
+          { event: 'result', result: {
+            ...result(nativeSessionId, 'fixture output').result,
+            duration_seconds: 1.25,
+            num_turns: 2,
+          } },
         ])
           yield { kind: 'record', value };
         yield { kind: 'exit', code: 0 };
@@ -69,7 +83,10 @@ test('Antigravity qualifies one conversation and resumes through the NDJSON port
     { type: 'tool_call', callId: 'agy-step-4', name: 'read_file', input: { path: 'notes.txt' } },
     { type: 'tool_result', callId: 'agy-step-4', status: 'ok', output: 'fixtures' },
     { type: 'output', text: 'fixture output' },
-    { type: 'done', outcome: 'completed' },
+    { type: 'done', outcome: 'completed', messageUsage: {
+      inputTokens: 23, cacheReadTokens: 7, outputTokens: 4, totalTokens: 34,
+      lastTurnInputTokens: 30, durationMs: 1250, numTurns: 2,
+    } },
   ]);
   assert.deepEqual(JSON.parse(launches[0].stdin), {
     event: 'user',

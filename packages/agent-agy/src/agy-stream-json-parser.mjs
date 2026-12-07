@@ -7,13 +7,7 @@ import {
   parseAgyResultFields,
   parseAgyToolFields,
 } from './agy-stream-json-fields.mjs';
-const EMPTY_USAGE = {
-  inputTokens: 0,
-  outputTokens: 0,
-  thinkingTokens: 0,
-  cacheReadTokens: 0,
-  totalTokens: 0,
-};
+const USAGE_FIELDS = ['inputTokens', 'outputTokens', 'thinkingTokens', 'cacheReadTokens', 'totalTokens'];
 function asRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? value
@@ -25,16 +19,20 @@ function asString(value) {
 function asNumber(value) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
+function asCount(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
 function parseUsage(value) {
   const record = asRecord(value);
   if (!record) return null;
-  return {
-    inputTokens: asNumber(record.input_tokens) ?? 0,
-    outputTokens: asNumber(record.output_tokens) ?? 0,
-    thinkingTokens: asNumber(record.thinking_tokens) ?? 0,
-    cacheReadTokens: asNumber(record.cache_read_tokens) ?? 0,
-    totalTokens: asNumber(record.total_tokens) ?? 0,
+  const usage = {
+    inputTokens: asCount(record.input_tokens),
+    outputTokens: asCount(record.output_tokens),
+    thinkingTokens: asCount(record.thinking_tokens),
+    cacheReadTokens: asCount(record.cache_read_tokens),
+    totalTokens: asCount(record.total_tokens),
   };
+  return Object.values(usage).some((count) => count !== null) ? usage : null;
 }
 function parseState(value) {
   return value === 'ACTIVE' || value === 'DONE' || value === 'ERROR'
@@ -100,7 +98,8 @@ function parseResultEvent(result) {
     response: asString(result.response) ?? '',
     hasResponse: typeof result.response === 'string',
     ...parseAgyResultFields(result),
-    numTurns: asNumber(result.num_turns) ?? 0,
+    numTurns: asCount(result.num_turns),
+    durationSeconds: asNumber(result.duration_seconds),
     usage: parseUsage(result.usage),
   };
 }
@@ -282,16 +281,10 @@ export function summarizeAgyStreamJsonTurn(events, terminalPolicyRejected) {
   );
   const usageSteps = [...state.stepUsage.entries()].sort(([a], [b]) => a - b);
   const turnUsage = usageSteps.length
-    ? usageSteps.reduce(
-        (sum, [, usage]) => ({
-          inputTokens: sum.inputTokens + usage.inputTokens,
-          outputTokens: sum.outputTokens + usage.outputTokens,
-          thinkingTokens: sum.thinkingTokens + usage.thinkingTokens,
-          cacheReadTokens: sum.cacheReadTokens + usage.cacheReadTokens,
-          totalTokens: sum.totalTokens + usage.totalTokens,
-        }),
-        EMPTY_USAGE,
-      )
+    ? Object.fromEntries(USAGE_FIELDS.flatMap((key) => {
+        const counts = usageSteps.map(([, usage]) => usage[key]).filter((count) => count !== null);
+        return counts.length ? [[key, counts.reduce((sum, count) => sum + count, 0)]] : [];
+      }))
     : null;
   const latestUsage = usageSteps.at(-1)?.[1];
   const steps = [...state.steps.entries()];
@@ -341,14 +334,15 @@ export function summarizeAgyStreamJsonTurn(events, terminalPolicyRejected) {
       steps.every(([, step]) => step.state === 'DONE'),
     unconfirmedStepIndices,
     deniedActions,
-    usage: result?.usage ?? EMPTY_USAGE,
+    usage: result?.usage,
     turnUsage,
-    lastTurnInputTokens: latestUsage
-      ? latestUsage.inputTokens + latestUsage.cacheReadTokens
+    lastTurnInputTokens: latestUsage?.inputTokens != null
+      ? latestUsage.inputTokens + (latestUsage.cacheReadTokens ?? 0)
       : null,
     upstreamStatus,
     upstreamError: result?.error ?? null,
-    sessionTurnCount: result?.numTurns ?? 0,
+    sessionTurnCount: result?.numTurns,
+    durationSeconds: result?.durationSeconds,
     completedResponseStep,
     completedCompactionStep,
     recoveredErrorSteps,

@@ -16,7 +16,8 @@
         "cancel",
         "release",
         "quota"
-      ]
+      ],
+      "capabilities": { "mcp": { "schemaDelivery": "host-core" } }
     }
   ]
 }

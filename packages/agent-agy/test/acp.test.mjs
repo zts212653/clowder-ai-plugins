@@ -12,7 +12,7 @@ const capabilities = {
   _meta: { antigravity: { systemPrompt: { append: true } } },
 };
 
-function savedAcpFixture(calls, { sessionId, resumeId, returnedId = nativeSessionId, permission }) {
+function savedAcpFixture(calls, { sessionId, resumeId, returnedId = nativeSessionId, permission, images }) {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
   const send = (message) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
@@ -100,6 +100,7 @@ function savedAcpFixture(calls, { sessionId, resumeId, returnedId = nativeSessio
           assert.equal(input.hostSessionId, sessionId);
           assert.equal(input.nativeSessionId, nativeSessionId);
           calls.push(['authorize', sessionId, input.prompt]);
+          return images;
         },
         async permission(input) {
           assert.deepEqual(input, { requestId: permissionRequestId, params });
@@ -115,12 +116,13 @@ function savedAcpFixture(calls, { sessionId, resumeId, returnedId = nativeSessio
 }
 
 test('saved ACP opens two distinct Host sessions with one native conversation', async () => {
-  for (const [sessionId, prompt, resumeId, permission] of [
+  const image = { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' };
+  for (const [sessionId, prompt, resumeId, permission, images] of [
     ['first', 'sample', undefined, 'allow-once'],
-    ['after-restart', 'continue', nativeSessionId, 'reject-once'],
+    ['after-restart', 'continue', nativeSessionId, 'reject-once', [image]],
   ]) {
     const calls = [];
-    const context = savedAcpFixture(calls, { sessionId, resumeId, permission });
+    const context = savedAcpFixture(calls, { sessionId, resumeId, permission, images });
     const { actions } = plugin.create().start();
     assert.deepEqual(
       await actions.openSession(
@@ -149,7 +151,7 @@ test('saved ACP opens two distinct Host sessions with one native conversation', 
         { cwd, mcpServers: [], _meta: meta, ...(resumeId ? { sessionId: resumeId } : {}) }],
       ['bind', sessionId],
       ['authorize', sessionId, prompt],
-      ['session/prompt', sessionId, { sessionId: nativeSessionId, prompt: [{ type: 'text', text: prompt }] }],
+      ['session/prompt', sessionId, { sessionId: nativeSessionId, prompt: [{ type: 'text', text: prompt }, ...(images ?? [])] }],
       ['permission', sessionId, 'permission-' + sessionId],
       ['permission/response', sessionId, { outcome: { outcome: 'selected', optionId: permission } }],
       ['finish', sessionId],
@@ -205,6 +207,12 @@ test('saved AGY ACP can use the Host-owned transport when its MCP sources requir
           yield { kind: 'update', update: { sessionId: nativeSessionId, update: {
             sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'note fixture' },
           } } };
+          yield { kind: 'update', update: { sessionId: nativeSessionId, update: {
+            sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'checking data' },
+          } } };
+          yield { kind: 'update', update: { sessionId: nativeSessionId, update: {
+            sessionUpdate: 'usage_update', used: 47, size: 80_000,
+          } } };
           yield { kind: 'terminal', stopReason: 'end_turn', finalResponse: true };
         },
         async release(sessionId) {
@@ -221,7 +229,8 @@ test('saved AGY ACP can use the Host-owned transport when its MCP sources requir
       { type: 'tool_call', callId: 'read', name: 'mcp_note' },
       { type: 'tool_result', callId: 'read', status: 'ok', output: 'note fixture' },
       { type: 'output', text: 'note fixture' },
-      { type: 'done', outcome: 'completed' },
+      { type: 'thinking', text: 'checking data' },
+      { type: 'done', outcome: 'completed', messageUsage: { contextUsedTokens: 47, contextWindowSize: 80_000 } },
     ],
   );
   assert.deepEqual(await actions.release({ sessionId: input.sessionId }, context), { ok: true });

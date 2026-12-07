@@ -197,10 +197,13 @@ function create() {
                   sessions.set(input.sessionId, session);
                 }
                 const { acp, nativeSessionId } = session;
-                await runtime.acpStdio.authorize({ hostSessionId: input.sessionId, nativeSessionId, prompt: input.prompt }, signal);
+                const images = await runtime.acpStdio.authorize({
+                  hostSessionId: input.sessionId, nativeSessionId, prompt: input.prompt,
+                }, signal);
                 yield* streamAgyAcpTurn({
                   prompt: (value, signal) => acp.prompt({
                     ...value,
+                    images,
                     permission: (requestId, params) => runtime.acpStdio.permission({ requestId, params }, signal),
                   }, signal),
                 }, input, nativeSessionId, signal);
@@ -267,12 +270,17 @@ function create() {
                       yield { type: 'output', text: turn.finalText };
                     }
                   }
-                  const usage = turn.turnUsage;
-                  const messageUsage = usage && {
-                    inputTokens: usage.inputTokens,
-                    outputTokens: usage.outputTokens,
-                    cacheReadTokens: usage.cacheReadTokens,
-                    totalTokens: usage.totalTokens,
+                  const usage = turn.turnUsage ?? turn.usage;
+                  const messageUsage = {
+                    ...(usage?.inputTokens != null ? { inputTokens: usage.inputTokens } : {}),
+                    ...(usage?.outputTokens != null ? { outputTokens: usage.outputTokens } : {}),
+                    ...(usage?.cacheReadTokens != null ? { cacheReadTokens: usage.cacheReadTokens } : {}),
+                    ...(usage?.totalTokens != null ? { totalTokens: usage.totalTokens } : {}),
+                    ...(turn.lastTurnInputTokens != null ? { lastTurnInputTokens: turn.lastTurnInputTokens } : {}),
+                    ...(turn.durationSeconds != null && turn.durationSeconds >= 0
+                      ? { durationMs: Math.round(turn.durationSeconds * 1000) }
+                      : {}),
+                    ...(turn.sessionTurnCount != null ? { numTurns: turn.sessionTurnCount } : {}),
                   };
                   yield {
                     type: 'done',
@@ -281,7 +289,7 @@ function create() {
                       : success
                         ? 'completed'
                         : 'failed',
-                    ...(messageUsage ? { messageUsage } : {}),
+                    ...(!signal.aborted && Object.keys(messageUsage).length ? { messageUsage } : {}),
                     ...(turn.outcome === 'denied'
                       ? { errorCode: 'native_permission_denied' }
                       : {}),

@@ -1,5 +1,6 @@
 export async function* streamKimiAcpTurn(acp, input, nativeId, signal) {
   let seen = false;
+  let messageUsage;
   const startedCalls = new Set();
   try {
     const stream = await acp.prompt({ hostSessionId: input.sessionId, prompt: input.prompt }, signal);
@@ -7,7 +8,11 @@ export async function* streamKimiAcpTurn(acp, input, nativeId, signal) {
       if (frame.kind === 'terminal') {
         const canceled = signal.aborted || frame.stopReason === 'cancelled';
         const completed = frame.finalResponse && frame.stopReason === 'end_turn' && seen;
-        yield { type: 'done', outcome: canceled ? 'cancelled' : completed ? 'completed' : 'failed' };
+        yield {
+          type: 'done',
+          outcome: canceled ? 'cancelled' : completed ? 'completed' : 'failed',
+          ...(!canceled && messageUsage ? { messageUsage } : {}),
+        };
         return;
       }
       if (frame.update.sessionId !== nativeId) throw new Error('Unexpected Kimi ACP session');
@@ -16,6 +21,14 @@ export async function* streamKimiAcpTurn(acp, input, nativeId, signal) {
       if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text' && update.content.text) {
         seen = true;
         yield { type: 'output', text: update.content.text };
+      } else if (update?.sessionUpdate === 'agent_thought_chunk' && update.content?.type === 'text' && update.content.text) {
+        yield { type: 'thinking', text: update.content.text.slice(0, 65536) };
+      } else if (
+        update?.sessionUpdate === 'usage_update' &&
+        Number.isSafeInteger(update.used) && update.used >= 0 &&
+        Number.isSafeInteger(update.size) && update.size > 0
+      ) {
+        messageUsage = { contextUsedTokens: update.used, contextWindowSize: update.size };
       } else if (update?.sessionUpdate === 'tool_call' && typeof update.toolCallId === 'string' && update.toolCallId) {
         const callId = update.toolCallId.slice(0, 512);
         const name = String(update.title || update.kind || 'tool').slice(0, 512);

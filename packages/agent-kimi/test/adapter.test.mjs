@@ -22,6 +22,28 @@ test('reports missing Host grant and refuses unverified native resume', async ()
   assert.equal(result.code, 'resume_unavailable');
 });
 
+test('local history uses the authorized read-only scope', async () => {
+  const { actions } = fixture();
+  const entry = { clientId: 'kimi', sessionId: 'session-owned', firstPrompt: 'fixture', turnCount: null };
+  const context = contextFor({
+    localSessions: {
+      async list(limit, signal) {
+        assert.equal(limit, 2);
+        assert.equal(signal, context.signal);
+        return { sessions: [entry], limited: false };
+      },
+      async inspect(sessionId, signal) {
+        assert.equal(sessionId, entry.sessionId);
+        assert.equal(signal, context.signal);
+        return entry;
+      },
+    },
+  });
+  assert.deepEqual(await actions.listLocalSessions({ limit: 2 }, context), { sessions: [entry], limited: false });
+  assert.deepEqual(await actions.inspectLocalSession({ sessionId: entry.sessionId }, context), entry);
+  await assert.rejects(actions.listLocalSessions({ limit: 2 }, contextFor({})), /unavailable/);
+});
+
 test('rejects an absent new agent file and resumes only the current verified identity', async () => {
   const { actions } = fixture();
   const input = { sessionId: 'host-1', instructions: 'identity' };
@@ -56,7 +78,7 @@ test('launches a new session with its agent file then resumes the bound native I
     },
     async *run(plan) {
       launches.push(plan);
-      yield record({ role: 'assistant', content: 'fixture text', session_id: 'native-1',
+      yield record({ role: 'assistant', content: 'fixture text', thinking: 'checking evidence', session_id: 'native-1',
         usage: { input_tokens: 8, output_tokens: 3 } });
       yield exit(0);
     },
@@ -68,6 +90,7 @@ test('launches a new session with its agent file then resumes the bound native I
   const first = await Array.fromAsync(actions.startTurn(input, ctx));
   assert.deepEqual(first, [
     { type: 'native_bound', nativeSessionId: 'native-1' },
+    { type: 'thinking', text: 'checking evidence' },
     { type: 'output', text: 'fixture text' },
     { type: 'done', outcome: 'completed', messageUsage: { inputTokens: 8, outputTokens: 3 } },
   ]);
@@ -188,6 +211,33 @@ test('scoped Kimi ACP keeps the verified ID and never falls back to print', asyn
   await assert.rejects(Array.fromAsync(actions.startTurn(turn, contextFor({ run: () => {} }))), /session unavailable/);
   await actions.release(input, ctx);
   assert.deepEqual(released, ['host']);
+});
+
+test('Kimi ACP carries authoritative used/size and genuine thinking through settlement', async () => {
+  const { actions } = fixture();
+  const usage = (used, size) => ({ sessionUpdate: 'usage_update', used, size });
+  const ctx = contextFor({
+    acp: {
+      async open() { return { ok: true, nativeSessionId: 'native-1' }; },
+      async *prompt() {
+        for (const update of [
+          usage(30, 200_000),
+          { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'checking' } },
+          { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'answer' } },
+          usage(85, 200_000),
+          usage(-1, 0),
+        ]) yield { kind: 'update', update: { sessionId: 'native-1', update } };
+        yield { kind: 'terminal', stopReason: 'end_turn', finalResponse: true };
+      },
+    },
+  });
+  await actions.openSession({ sessionId: 'host', instructions: 'identity' }, ctx);
+  assert.deepEqual(await Array.fromAsync(actions.startTurn({ sessionId: 'host', invocationId: 'usage', prompt: 'hello' }, ctx)), [
+    { type: 'native_bound', nativeSessionId: 'native-1' },
+    { type: 'thinking', text: 'checking' },
+    { type: 'output', text: 'answer' },
+    { type: 'done', outcome: 'completed', messageUsage: { contextUsedTokens: 85, contextWindowSize: 200_000 } },
+  ]);
 });
 
 test('existing print history stays on print when a workspace carrier has no matching binding', async () => {
