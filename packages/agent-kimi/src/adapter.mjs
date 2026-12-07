@@ -29,7 +29,11 @@ function create() {
                 resumeNativeSessionId: input.resume?.nativeSessionId,
               }, context.signal);
               if (opened.ok) {
-                sessions.set(input.sessionId, { nativeSessionId: opened.nativeSessionId, acp: true });
+                sessions.set(input.sessionId, {
+                  nativeSessionId: opened.nativeSessionId,
+                  acp: true,
+                  bindingPending: input.resume?.nativeSessionId === undefined,
+                });
                 return { ok: true, binding: { state: 'bound', nativeSessionId: opened.nativeSessionId } };
               }
               if (opened.code !== 'resume_unavailable' || !runtime.prepare)
@@ -80,6 +84,10 @@ function create() {
             let toolIndex = 0;
             try {
               if (session.acp) {
+                if (session.bindingPending && !signal.aborted) {
+                  session.bindingPending = false;
+                  yield { type: 'native_bound', nativeSessionId: session.nativeSessionId };
+                }
                 yield* streamKimiAcpTurn(runtime.acp, input, session.nativeSessionId, signal);
                 return;
               }

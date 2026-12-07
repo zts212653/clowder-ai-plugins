@@ -121,6 +121,35 @@ test('reads quota from the scoped terminal and normalizes percentage direction',
   ]);
 });
 
+test('publishes a fresh ACP native binding before the first response', async () => {
+  const { actions } = fixture();
+  const input = { sessionId: 'host', instructions: 'identity' };
+  const ctx = contextFor({
+    acp: {
+      async open() {
+        return { ok: true, nativeSessionId: 'native-1' };
+      },
+      async *prompt() {
+        yield {
+          kind: 'update',
+          update: { sessionId: 'native-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } },
+        };
+        yield { kind: 'terminal', stopReason: 'end_turn', finalResponse: true };
+      },
+    },
+  });
+  assert.deepEqual(await actions.openSession(input, ctx), {
+    ok: true, binding: { state: 'bound', nativeSessionId: 'native-1' },
+  });
+  const turn = { sessionId: 'host', invocationId: 'first', prompt: 'hello' };
+  const reply = [{ type: 'output', text: 'ok' }, { type: 'done', outcome: 'completed' }];
+  assert.deepEqual(await Array.fromAsync(actions.startTurn(turn, ctx)), [
+    { type: 'native_bound', nativeSessionId: 'native-1' },
+    ...reply,
+  ]);
+  assert.deepEqual(await Array.fromAsync(actions.startTurn({ ...turn, invocationId: 'second' }, ctx)), reply);
+});
+
 test('scoped Kimi ACP keeps the verified ID and never falls back to print', async () => {
   const { actions } = fixture();
   const opens = [];
