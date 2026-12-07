@@ -173,15 +173,15 @@ function assertAuthorizedTokenPublicationBaseline(workflow: string, action = pre
   assert.ok(publishJob, 'publish job must be active');
   assert.equal(
     workflow.match(/uses: actions\/setup-node@v6/g)?.length,
-    2,
-    'both validation and publication must use setup-node v6',
+    4,
+    'validation, publication, follow-up and signed preparation must use setup-node v6',
   );
   assert.equal(
     workflow.match(
       /node-version: \$\{\{ env\.ARTIFACT_NODE_VERSION \}\}/g,
     )?.length,
-    2,
-    'both jobs must consume the exact artifact-producing Node pin',
+    4,
+    'all Node jobs must consume the exact artifact-producing Node pin',
   );
   assert.match(workflow, /^  ARTIFACT_NODE_VERSION: '24\.18\.0'$/m);
   assert.match(workflow, /^  ARTIFACT_NPM_VERSION: '11\.16\.0'$/m);
@@ -190,8 +190,8 @@ function assertAuthorizedTokenPublicationBaseline(workflow: string, action = pre
     workflow.match(
       /^        run: node packages\/plugin-contract\/scripts\/verify-artifact-toolchain\.mjs$/gm,
     )?.length,
-    1,
-    'publication must verify Node, npm, and zlib before producing package bytes',
+    2,
+    'publication and signed preparation must verify Node, npm, and zlib before producing package bytes',
   );
   assert.ok(
     localGate.indexOf('node packages/plugin-contract/scripts/verify-artifact-toolchain.mjs') >= 0,
@@ -219,10 +219,11 @@ function assertAuthorizedTokenPublicationBaseline(workflow: string, action = pre
   );
   assert.match(workflow, /^      id-token: write$/m);
   assert.match(
-    namedWorkflowStep(workflow, 'Publish feedback prerelease'),
+    namedWorkflowStep(workflow, 'Publish feedback'),
     /^          npm-token: ''$/m,
     'feedback must use OIDC without falling back to a personal npm token',
   );
+  assert.match(namedWorkflowStep(workflow, 'Publish feedback'), /^          allowed-stable-version: '0\.1\.0'$/m);
   assert.equal(
     workflow.match(/npm-token: \$\{\{ secrets\.NPM_TOKEN \}\}/g)?.length,
     publishedPackageDirectories(workflow).length - 2,
@@ -396,7 +397,7 @@ function replaceNamedActionStepOnce(
 }
 
 test('package releases preserve the broker protocol version', () => {
-  assert.equal(contractPackage.version, '0.4.0-candidate.1');
+  assert.equal(contractPackage.version, '0.4.0-candidate.2');
   assert.equal(contractPackage.private, false);
   assert.equal(messagingBehaviorSuite._meta?.contractVersion, '0.1.0');
 });
@@ -469,6 +470,7 @@ test('main publishes the public dependency chain through one hardened action', (
     'packages/weixin-mp',
     'packages/wechat-visible-reader',
     'packages/genoffice-docx',
+    'packages/memory-plugin',
     'packages/xiangqi',
     'packages/github-operations',
     'packages/quick-phrases',
@@ -505,6 +507,12 @@ test('main publishes the public dependency chain through one hardened action', (
   assert.ok(quickPhrasesStep, 'quick-phrases must retain its publication step after existing packages');
   assert.match(quickPhrasesStep, /npm-token: ''/, 'quick-phrases first publication must be OIDC-only');
   assert.doesNotMatch(quickPhrasesStep, /secrets\.NPM_TOKEN/);
+  assert.match(quickPhrasesStep, /steps\.build_quick_phrases\.outputs\.prerelease == 'true'/);
+  assert.doesNotMatch(quickPhrasesStep, /(?:allowed|latest)-stable-version:/);
+  const quickPlan = JSON.parse(readFileSync(new URL('../../../../catalog/release-plans.json', import.meta.url), 'utf8')).releases.find((row: { pluginId: string; version: string }) =>
+    row.pluginId === 'official.quick-phrases' && row.version === '0.1.0');
+  assert.equal(quickPlan?.disposition, 'defer');
+
   assert.match(
     releaseWorkflow,
     /^      - '\.github\/actions\/publish-prerelease\/\*\*'$/m,

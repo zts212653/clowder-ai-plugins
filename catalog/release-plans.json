@@ -3,14 +3,223 @@
   "releases": [
     {
       "pluginId": "official.storage-governance",
-      "version": "0.1.0-alpha.10",
-      "integrity": "sha512-qlb7VyQsIHLsArngz5vrk1tk3DJ8upqUYmeIMZIPBpxBuXF9NWtEE3MpekG05JnuO98dBWV1nJrriQpGtghqVQ==",
+      "version": "0.1.0-alpha.23",
+      "integrity": "sha512-NDnM680UgbZAXeOFiySZbNQzyN6jesB02xffYLUrcE6BoNUeG6xkmDftXEx8620rHsWuS0QQSypEFpjB1jWjwQ==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-07T08:00:00Z",
-      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/249",
-      "reason": "Discovery requires a public Host with owner-scoped storage inventory and worktree retention.",
-      "condition": "Verify the exact npm prerelease version and integrity after the validated main publication. On a released Host with the capabilities from zts212653/clowder-ai#2065 and #2146, verify ordinary Plugin Manager installation and the owner-scoped scan, restore, and per-item confirmation in isolated fixtures. Then review an independent live catalog PR."
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/280",
+      "reason": "The storage lifecycle requires the paired Host and completion of the independent acceptance.",
+      "condition": "Before a separate discovery review, verify the registry archive against this integrity and complete the paired Host review, linked-owner operations and isolated Windows acceptance."
+    },
+    {
+      "pluginId": "official.quick-phrases",
+      "version": "0.1.0",
+      "integrity": "sha512-4kyTRXa1VKwWDQ7gvhxXevtBSeC4/jP8lCX+LO0sZFQ1FeKyY3vDqTmNQDG1AcxDs3PI/IKISZztF0viheSEVg==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-03T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/252",
+      "reason": "Stable npm publication and catalog activation await a public release decision and a compatible downloadable PDL Host.",
+      "condition": "Record the public authorization for npm latest and the exact released Host. Install the matching archive through its manager, upgrade alpha.3 in place, select an existing phrase and read its saved text and usage count. Verify the old Host can still install its compatible version and exercise rollback before activation."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.44",
+      "integrity": "sha512-4ON/b/xqJyvnXwoWvO8FxE8TW8JkzYJSyQNNhX0DQyFZQIoFD8Sc6CFM6P28Wd81MYS6q+Mf6dIDzysS30oyfA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-08T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Restore Chinese document recall parity with Host #2264 while keeping the first npm publication and directory activation gated.",
+      "condition": "Confirm this exact archive on the native matrix and paired Host #2056 in Windows Owner Manager, then match registry integrity before catalog activation."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.43",
+      "integrity": "sha512-PkXWNew1nef8hkOhQxq5Ycbuufbr/3cpjtXaAZS4LkGE8SawQvff+P8wcrphVIM+1Zvm82GRQhLE4nXNTs3D7A==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-08T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Preserve anonymous Watcher attribution when reading later Matter pages and directories. Keep first npm publication and directory activation gated.",
+      "condition": "Confirm the exact archive on the native matrix and paired Host #2056 in Windows Owner Manager, then match registry integrity before catalog activation."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.42",
+      "integrity": "sha512-MawFvEe/DaQrPSYg6GCCs06n0/hZg4Qtg037zn1dOz+8fBC/5mB0SRfXY4i0uO6fOVSEl0kIWJ6rQ/Bf6hTuvw==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-08T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Preserve V88 author role columns when editing Matter descriptions and expose publication refresh failure without discarding the last good checkpoint. Keep first npm publication and directory activation gated.",
+      "condition": "Confirm the exact archive on the native matrix and paired Host #2056 in Windows Owner Manager, then match registry integrity before catalog activation."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.41",
+      "integrity": "sha512-sgl0tDX3q5p5ovmR1Otm2VSLyvG/0xitnnD1WQrAFtSJUcNsL9GWw3YEaR3aBbdwylo0WJWMyNitiCZ4e31qGQ==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-08T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Open compatible later evidence layouts without rewriting schema versions and preserve shared thread KV semantics. Keep first npm publication and directory activation gated.",
+      "condition": "Confirm the exact archive on the native matrix and paired Host #2056 in Windows Owner Manager, then match registry integrity before catalog activation."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.37",
+      "integrity": "sha512-yuH9IVu/e3Qh0izT/F3A4rk79k+vIGhSL50UiUoG2U1N8kCPDw/EJnpYk9+w9+7CCBL0R8d+zSpZR2OD7/UZ6g==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-08T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Search-answer publication ledger writes move to the admitted Memory writer. Hold catalog activation for paired Host acceptance and existing recall-fence release conditions.",
+      "condition": "Confirm the exact archive on the native matrix and paired Host #2056 in Windows Owner Manager, then match registry integrity before catalog activation."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.36",
+      "integrity": "sha512-0BfcqNZHaY5BhVLWqRcToILn4X5IkWgHgmmwlGMuKzevSNMyldk4EtUaSWrMZ1aLVhzisPolm7QPp/4ofmGsQA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-08T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Move true recall index fences into the active memory writer and preserve the historical SQLite layout.",
+      "condition": "Confirm the exact archive on the native matrix and paired Host #2056 in Windows Owner Manager, then match registry integrity before catalog activation."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.35",
+      "integrity": "sha512-mt8K93w0AXD/sH5R11A0WJjYMz0gC9+eHnpoyiDmAy6VgHmhrinbeGtpJjOvwKSHG2Ijai8VEHCV66HIFgcJNQ==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-08T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "The owner can continue reviewing and updating the original Capsule filename through a compatible Host.",
+      "condition": "Confirm the exact archive on the native matrix and paired Host #2056 in Windows Owner Manager, then match registry integrity before catalog activation."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.34",
+      "integrity": "sha512-PQ7ZdRbugK6D4jW53lftnxI152Hrj6wWxG/lcKoJFETIAsmB2V/p9h33Mrdj2cfkhfa/5ZzOYOP/+m+KdQSuHg==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-08T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Keep the curation writer paired with the Host that supplies the authorized source and preserves cursor semantics.",
+      "condition": "Verify this archive on the native matrix and with paired Host #2056 in Windows Owner Manager, then verify registry integrity before catalog activation."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.33",
+      "integrity": "sha512-OrLQw0jXWHDcJkDveHHicSEsnohSDwRra7F7cQm9HGiU1l9xoy3FwMrv7HWPeyo1wAgCUml/ZmU4OBe3Lgx/7Q==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-04T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Keep the active and shadow vector lifecycle paired with the Host that supplies the model and verifies coverage.",
+      "condition": "Confirm the exact archive on the native matrix and the matching Host #2056 on the standard Windows installation before activating this catalog entry."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.32",
+      "integrity": "sha512-GE8kM4rKJMx7Zuh+j+ZeLujqcmfiMy65q0fVafniWVY4i4f7JIVA+cwCnKOobkm3CdVt8wllnCi6A/gk9LuEPQ==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-04T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Keep ordinary project vector catch-up paired with the Host that supplies the encoder and source revisions.",
+      "condition": "Confirm the exact archive on the native matrix and the matching Host #2056 on the standard Windows installation before activating this catalog entry."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.31",
+      "integrity": "sha512-DP/24X4uNtUvA4tWZLzaib5pTIT2oF+wnXT34oEVAK05r7+qSD4/u6AVZ3p5CxJB+H3swdR20eBPZSjvSOxcgg==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-04T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Keep thread evidence projection writes paired with the Host that supplies the authoritative owner snapshot.",
+      "condition": "Confirm the exact archive on the native matrix and the matching Host #2056 on the standard Windows installation before activating this catalog entry."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.30",
+      "integrity": "sha512-SsLHkpM4CiSZu1G3TefS4W1GinIujw0Mr9UtG64BXH9r3ezUaqWFijhw2PiLYgyKhZtR+P/GqzOTBX7Ti5ziLw==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-04T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Keep Taste write and publication recovery paired with the Host that authorizes and records the owner decision.",
+      "condition": "Confirm the exact archive on the native matrix and the matching Host #2056 on the standard Windows installation before activating this catalog entry."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.29",
+      "integrity": "sha512-o1Lq649ViJntrrW6P3O1ck8vsu5fqUQUT0opb1pnaLawv0CGKNP9r/8gQ+PpZrtRZR5QLGZg02XXHBF5lQ7tzg==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-04T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Keep relationship Primer approval paired with the Host that gates the optional operation.",
+      "condition": "Confirm the exact archive on the native matrix and the matching Host #2056 on the standard Windows installation before activating this catalog entry."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.28",
+      "integrity": "sha512-Wlql9ZDyJpMW1ApN37bnhDlQCzx4M6stC+dSQQE5UfG9NyuiwO0xOTmLoj26nTcOv61QBEO719JKxeAxIZe57A==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-04T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Keep Corpus approval paired with the Host that advertises and gates the optional operation.",
+      "condition": "Confirm the exact archive on the native matrix and the matching Host #2056 on the standard Windows installation before activating this catalog entry."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.27",
+      "integrity": "sha512-rrd4G9kKUtJr7xKM3z4lcfB6uH4ongnG4Yfhz+K+BnliMys6sKwGzEhrfRHqFXAk9xKnihfXvmTv6KLcYSvEUw==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-04T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Keep the Memory index owner transition paired with its compatible Host build.",
+      "condition": "Approve the native matrix for this exact archive and coordinate the matching Host #2056 candidate with the standard Windows installation before activating the catalog entry."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.25",
+      "integrity": "sha512-kpPSESPY9tKj8GBhvgpmjmK8P7/CDVMKLV/+1psasgXqDBxX6lXeBUJW5NiN5SrDIUCXOrQPG6vkW4A2UXTvQA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-04T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Verify the packed Capsule approval provider and same-installation upgrades before exposing this release in the active catalog.",
+      "condition": "Verify the published archive by integrity on every supported native target, independently test the .24 to .25 manager upgrade and retained .24 rollback with existing memory, and make .25 discoverable before shipping a Host that delegates Capsule approvals."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.24",
+      "integrity": "sha512-Qg7rK1QLezZwSuT6xivB6sXz4IhyIXa2+A/1CTELIA7s6JTox/UMRDuRnJh19gqizPzcfNL+oD4EqwunCKhXrw==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-04T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Keep the public catalog unchanged until the packed native matrix and Host upgrade are verified.",
+      "condition": "Verify the published archive by integrity on the supported native matrix and independently validate the same-instance Windows upgrade with retained memory data."
+    },
+    {
+      "pluginId": "dev.clowder.genoffice-docx",
+      "version": "0.1.0-alpha.9",
+      "integrity": "sha512-CAmbNFJfpgNUjqM6JWfmte71/mCIMzxsmNgt+0C2c2YGVFa63cKevyRj/PFRss1use62q683yrLtCiQ0GrwZJQ==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-03T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/259",
+      "reason": "The DOCX preview contribution requires a Host with the paired contract and Workspace changes.",
+      "condition": "Install the exact Linux package on a released Host containing zts212653/clowder-ai#2109. Verify DOCX file-tree click opens read-only with zero editor sessions, then explicitly edit, save and reopen. Verify a regular Plugin Manager update from the installed GenOffice version retains the installation instance and reopens an already-bound DOCX at its saved revision. Verify unembedded Chinese-font and scanned PDFs, PPTX paging, and a file-tree click on XLSX. Check original row numbers, hidden tables, rows, columns and saved filter results, the notice before truncated content and opening the unchanged workbook in the default application before catalog activation."
     },
     {
       "pluginId": "dev.clowder.genoffice-docx",
@@ -417,6 +626,17 @@
       "condition": "Upgrade the same home instance under existing upgrade authority, then retry the original failed registration ID. Before public discovery, verify supported public Host compatibility and canonical registry bytes."
     },
     {
+      "pluginId": "official.storage-governance",
+      "version": "0.1.0-alpha.10",
+      "integrity": "sha512-qlb7VyQsIHLsArngz5vrk1tk3DJ8upqUYmeIMZIPBpxBuXF9NWtEE3MpekG05JnuO98dBWV1nJrriQpGtghqVQ==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-07T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/249",
+      "reason": "Discovery requires a public Host with owner-scoped storage inventory and worktree retention.",
+      "condition": "Verify the exact npm prerelease version and integrity after the validated main publication. On a released Host with the capabilities from zts212653/clowder-ai#2065 and #2146, verify ordinary Plugin Manager installation and the owner-scoped scan, restore, and per-item confirmation in isolated fixtures. Then review an independent live catalog PR."
+    },
+    {
       "pluginId": "official.companion",
       "version": "0.1.0-alpha.42",
       "integrity": "sha512-imWPAgz/HZOGXJtZXVS656Xy2pu9NSn6DWLg7ATsjnqG2tZb89G2qOJBuuUmirAERsZqJxV9Xlw1jMbidmD+bA==",
@@ -433,10 +653,43 @@
       "integrity": "sha512-Ie5FByKamOunPp+ZG21Ev9uNo8dmoXS8pZXyadkAUhYA3pG6CfXH2+O/ReVqcdGJJDkjggsT65OWdYBJUON5jg==",
       "disposition": "defer",
       "owner": "opus55",
-      "reviewBy": "2026-12-07T04:00:00Z",
+      "reviewBy": "2026-12-14T08:00:00Z",
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/267",
       "reason": "Follow-up to #267: successful scene reads no longer inherit another scene’s positions; cancelled box drags return to their original place. The living skin is declared for Manager configuration. Contract 0.4.0-candidate.1 and bridge 1.9 are unchanged. The original release owner and paired Host/real-desktop acceptance conditions remain in force.",
       "condition": "Publish contract 0.4.0-candidate.1 first. Upgrade the home instance only after a cat-cafe Host that announces body-area.sceneFields, sends settings-invalidated and admits this exact archive (F317 Tasks 260/265) is running, and after desktop acceptance on the owner's Mac."
+    },
+    {
+      "pluginId": "official.feedback",
+      "version": "0.1.0",
+      "integrity": "sha512-MSO2LOsEXb/S2xAklrjnUSEKXfJ8xHNdieOd6vGw13+8z5c9lLEipiaaQDteG/ODjACi+NgsHkY/OZTtzfy4Zw==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-10T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/251",
+      "reason": "The first stable feedback archive requires a compatible PDL Host for closed-panel activity and Workbench form initialization.",
+      "condition": "Verify the exact published archive with live rail activity and v2 frame initialization (zts212653/clowder-ai#2095 or equivalent) on the supported runtime, then review catalog activation separately."
+    },
+    {
+      "pluginId": "official.github-operations",
+      "version": "0.1.0-alpha.49",
+      "integrity": "sha512-pHGD1DmEH/LeRa1LmdhiaTiBRUe05x0bXNw7EaSB80mcbAshHe9jBpadWO23Gk75DZHCcFCinW64Ex0yWDBFUA==",
+      "disposition": "defer",
+      "owner": "mindfn",
+      "reviewBy": "2026-12-12T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/issues/286",
+      "reason": "Ownership reads use optional SDK16/Host lex storage and keep bounded scans on older Hosts; this candidate also inherits the existing PDL console release boundary.",
+      "condition": "Publish the exact SDK 0.3.0-beta.2-candidate.16 first. Before catalog activation, release the paired PDL-capable public Host and verify this exact archive on it. Claim authoritative scope only when the optional ownership index is ready; instance upgrades remain owner-authorized."
+    },
+    {
+      "pluginId": "official.github-operations",
+      "version": "0.1.0-alpha.50",
+      "integrity": "sha512-v1JSng7CdTOjS9hM0Nw9gy3mJ8QShr6794giWSq2RlGh25h/HYAQ4jdFnFX2RJAId0fSHLiXD/EcI6M1bQ11/w==",
+      "disposition": "defer",
+      "owner": "mindfn",
+      "reviewBy": "2026-12-14T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/issues/298",
+      "reason": "Preserve optional indexed storage ports through the guarded typed-wait runtime so retained alpha46 censuses receive the ownership projection. This package inherits the existing paired Host and PDL console release boundary.",
+      "condition": "SDK 0.3.0-beta.2-candidate.16 is already published. Before catalog activation, release the paired PDL/lex-capable public Host and verify this exact archive on it. Scope completeness requires a ready index; instance upgrades remain owner-authorized."
     }
   ]
 }

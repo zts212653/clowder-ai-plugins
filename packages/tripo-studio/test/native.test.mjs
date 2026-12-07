@@ -87,7 +87,12 @@ test('native install closure starts privately, forwards only paired narrow opera
     for (const op of ['status', 'observe'])
       await assert.rejects(
         callBridge(op, { paths: pluginPaths(home) }),
-        /CHROME_VERSION_MISMATCH/,
+        (error) => {
+          assert.equal(error.code, 'CHROME_VERSION_MISMATCH');
+          assert.match(error.message, /刷新/);
+          assert.doesNotMatch(error.message, /重新授权/);
+          return true;
+        },
       );
   }
   replyError = 'HELPER_VERSION_MISMATCH';

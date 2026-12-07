@@ -22,7 +22,6 @@ async function boot() {
     messages: new Map(),
     executions: [],
     groups: [],
-    decisions: [],
     cancel: () => ({ status: 200, body: {} }),
   });
   const dataPath = await mkdtemp(join(tmpdir(), 'mg-race-'));

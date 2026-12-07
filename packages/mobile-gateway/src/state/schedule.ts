@@ -89,14 +89,49 @@ export class Coalescer {
   }
 }
 
-/** Bounded-concurrency map. */
-export async function mapLimit<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
-  let next = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const item = items[next++]!;
-      await fn(item);
-    }
-  });
-  await Promise.all(workers);
+/** After a background read, rest at least this long before the next one. */
+export const BACKGROUND_MIN_REST_MS = 25;
+
+/**
+ * How long background reads rest after one that took `elapsedMs`: as long as it took. The gateway shares
+ * the host's process, so the busier the host (the slower it answers), the slower the gateway reads.
+ */
+export function restAfter(elapsedMs: number): number {
+  return Math.max(BACKGROUND_MIN_REST_MS, elapsedMs);
+}
+
+/**
+ * At most one run of `work` at a time. An ask while one runs shares a single run right after it (asks
+ * made before that one starts join it), and resolves once a run that started after the ask has ended.
+ * Reads that never overlap apply in the order the host served them.
+ */
+export class SingleFlight {
+  #running: Promise<void> | null = null;
+  #queued: Promise<void> | null = null;
+
+  constructor(private readonly work: () => Promise<void>) {}
+
+  run(): Promise<void> {
+    if (this.#queued) return this.#queued;
+    if (!this.#running) return this.#start();
+    const queued = this.#running.then(
+      () => this.#startQueued(),
+      () => this.#startQueued(),
+    );
+    this.#queued = queued;
+    return queued;
+  }
+
+  #startQueued(): Promise<void> {
+    this.#queued = null;
+    return this.#start();
+  }
+
+  #start(): Promise<void> {
+    const running = this.work().finally(() => {
+      if (this.#running === running) this.#running = null;
+    });
+    this.#running = running;
+    return running;
+  }
 }

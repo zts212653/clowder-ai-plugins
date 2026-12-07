@@ -60,5 +60,38 @@
     await bridge('clipboard.text', value);
   }
 
-  window.SGBridge = { request: request, copy: copy };
+  function confirm(message) {
+    var dialog = document.getElementById('storage-confirm');
+    if (dialog.open) return Promise.resolve(false);
+    dialog.returnValue = '';
+    document.getElementById('storage-confirm-message').textContent = message;
+    return new Promise(function (resolve) {
+      dialog.addEventListener('close', function () {
+        resolve(dialog.returnValue === 'confirm');
+      }, { once: true });
+      dialog.showModal();
+    });
+  }
+
+  // The Host iframe allows scripts and blocks native form submission.
+  function bindFormAction(form, action) {
+    var button = form.querySelector('button');
+    function run() {
+      if (!button.disabled && form.reportValidity()) void action();
+    }
+    button.addEventListener('click', run);
+    form.addEventListener('keydown', function (event) {
+      if (event.key !== 'Enter' || event.isComposing || !(event.target instanceof HTMLInputElement)) return;
+      event.preventDefault();
+      run();
+    });
+  }
+
+  document.querySelectorAll('#storage-confirm button, #retention-confirm button').forEach(function (button) {
+    button.addEventListener('click', function () {
+      button.closest('dialog').close(button.value);
+    });
+  });
+
+  window.SGBridge = { request: request, copy: copy, confirm: confirm, bindFormAction: bindFormAction };
 })();

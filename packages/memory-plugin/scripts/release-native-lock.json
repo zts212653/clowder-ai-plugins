@@ -1,0 +1,25 @@
+{
+  "betterSqliteVersion": "12.8.0",
+  "bindings": {
+    "darwin-arm64": {
+      "137": "936d5da12edd5cd0cc6ae8fbec2e36b87791ae0efee6df243cfe178e2ed45851",
+      "141": "b662145db375b572a9db220676e38758148b8e5d2113eaab7b8a4da265861d95"
+    },
+    "darwin-x64": {
+      "137": "1644dacc984ef474e0b41aafe0405c57d5abcdf72265224485ca303b745254cd",
+      "141": "000597780df34bd83477e9ea0c0929862ab6bd475fddeda49c4556dc1da10903"
+    },
+    "linux-arm64": {
+      "137": "a99543ff7e7bee94155d0081d2f22bc5c1d00a0a3458e015cbf7ca8bf5ff441f",
+      "141": "3989a53bc4c73a41f9dc6b3d7fa93c98da9aed230b9214d0056370ec7ad238cc"
+    },
+    "linux-x64": {
+      "137": "ae18c7647f5ebbfbacb243fab73bf872be5bc2d65830d96de7be8789ff27a513",
+      "141": "c55c424dfe6a73b031fcf488f2f10f63e9f56a9634d86e22609ed23217b054b6"
+    },
+    "win32-x64": {
+      "137": "cf91c2200c721b717a0562ecb399f60575566c5507e72426c96fb85ad2dd3d57",
+      "141": "d90dd674823847954bcab2ce575fe7b2ad47bc14a6002422a3885c44567aba8f"
+    }
+  }
+}

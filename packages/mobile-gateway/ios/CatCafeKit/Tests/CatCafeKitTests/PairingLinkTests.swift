@@ -6,11 +6,11 @@ final class PairingLinkTests: XCTestCase {
     private let fp = String(repeating: "ab", count: 32)
 
     func testParsesFullLinkAndOrdersIpBeforeHost() throws {
-        let link = try PairingLink(parsing: "catcafe://pair?v=1&h=landy-mac.local&ip=192.168.1.20&p=8743&fp=\(fp)&c=K7Q2")
+        let link = try PairingLink(parsing: "catcafe://pair?v=1&h=home-mac.local&ip=192.168.1.20&p=8743&fp=\(fp)&c=K7Q2")
         XCTAssertEqual(link.code, "K7Q2")
         XCTAssertEqual(link.endpoint.port, 8743)
         XCTAssertEqual(link.endpoint.fingerprint, fp)
-        XCTAssertEqual(link.endpoint.baseURLs.map(\.absoluteString), ["https://192.168.1.20:8743", "https://landy-mac.local:8743"])
+        XCTAssertEqual(link.endpoint.baseURLs.map(\.absoluteString), ["https://192.168.1.20:8743", "https://home-mac.local:8743"])
     }
 
     func testAcceptsColonSeparatedUppercaseFingerprintAndWhitespace() throws {

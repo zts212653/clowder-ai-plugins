@@ -48,13 +48,26 @@ export interface PluginStoragePage {
 }
 
 /** One projection per original record; the Host binds the plugin namespace. No lifecycle or multi-record transaction policy. */
-export interface PluginStorageProjection { readonly index: string; readonly score: number | null }
+export interface PluginStorageLexProjection { readonly schema: string; readonly keys: readonly string[] }
+export interface PluginStorageProjection { readonly index: string; readonly score: number | null; readonly lex?: PluginStorageLexProjection }
+export interface PluginStorageLexBuildInput { readonly schema: string; readonly prefixes: readonly string[] }
+export type PluginStorageLexBuildResult = { readonly status: 'building' | 'ready'; readonly version: string }
+  | { readonly status: 'not_ready'; readonly reason: string };
+export interface PluginStorageLexInput { readonly schema: string; readonly prefix: string; readonly limit: number; readonly cursor?: string }
+export type PluginStorageLexPage = { readonly status: 'not_ready'; readonly reason: string } | { readonly status: 'changed' } | {
+  readonly status: 'ready'; readonly version: string; readonly total: number; readonly nextCursor: string | null;
+  readonly entries: Readonly<Record<string, PluginStorageEntry>>;
+};
 export interface PluginStorageDueInput { readonly index: string; readonly before: number; readonly limit: number }
 export type PluginStorageDuePage = { readonly status: 'not_ready' } | {
   readonly status: 'ready'; readonly version: string; readonly entries: Readonly<Record<string, PluginStorageEntry>>;
 };
 
 export interface PluginStorageHost {
+  /** Optional source-owned routes. Pages fence generation and membership; row values are current per page. */
+  queryByLexPrefix?(input: PluginStorageLexInput): Promise<PluginStorageLexPage>;
+  /** One resumable census page per call. Reads never build or repair this projection. */
+  rebuildLexIndex?(input: PluginStorageLexBuildInput): Promise<PluginStorageLexBuildResult>;
   /** Optional on older Hosts. Indexed rows reject ordinary writes that omit the projection. */
   compareAndSetIndexed?(key: string, expectedRevision: number | null, value: unknown, projection: PluginStorageProjection): Promise<PluginStorageCompareAndSetResult>;
   /** No scan/list fallback. not_ready is distinct from a ready empty result. */
@@ -390,6 +403,8 @@ export interface ModulePluginHostShape {
   readonly memberSessions?: import('./member-sessions.js').PluginMemberSessionsHost;
   /** Current native owner Chat source and call-lifetime fences; absent on older Hosts. */
   readonly ownerChat?: import('./owner-chat.js').PluginOwnerChatHost;
+  /** Runtime-only owner-scoped usage facts, supplied to Usage Lens when supported. */
+  readonly usage?: import('./usage.js').PluginUsageHost;
   readonly config: { get(key: string): Promise<unknown> };
   readonly secrets: { get(key: string): Promise<string | undefined> };
   readonly storage: PluginStorageHost;

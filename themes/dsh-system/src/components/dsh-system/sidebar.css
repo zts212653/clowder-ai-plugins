@@ -1,3 +1,6 @@
+/* @layer: visual
+ * @host-contract: VM.navThreads, PDL navShell, and native thread actions
+ * @shim-until: Host exposes DSH row layout, priority and inline editing via extension points. */
 .nav:has(#cafe-nav-scroll) > .nav-head {
   min-height: 54px;
   font-weight: 650;
@@ -184,6 +187,7 @@ body:has([data-pop="menu"]) #cafe-nav-scroll .cafe-trow .lr-acts.swap:has(:focus
   background: var(--ok);
   pointer-events: none;
 }
+.dsh-thread-status[data-dsh-status="waiting"] { background: var(--warn); }
 .dsh-thread-status[data-dsh-status="running"] {
   inset-inline-start: 8px;
   width: 13px;

@@ -7,6 +7,7 @@ import { MIGRATED_ISSUES, migratedIssueKey } from './migrated-issue-record.js';
 import { JOURNAL_HEAD, SUBJECTS, journalSubjectKey } from './business/domains/community/journal-directory.js';
 import { registrationDiagnosticKey } from './tracking-diagnostics.js';
 import { object, projectStatus, statusMetadata, type StatusSource } from './tracking-status-projection.js';
+import { readTrackingScope } from './tracking-scope-read.js';
 
 const inputSchema = z.object({
   view: z.enum(['tracking', 'recovery', 'diagnostics']).default('tracking'),
@@ -41,6 +42,8 @@ export async function listTrackingStatus(storage: PluginStorageHost, secrets: Fe
   if (parsed.subjectKey && (!caller?.userId || !caller.catId || !caller.threadId || typeof caller.assertCurrent !== 'function'))
     throw new TypeError('Authenticated user, cat and thread required for direct tracking lookup');
   const query = parsed.subjectKey ? { ...parsed, catId: parsed.catId ?? caller!.catId, threadId: parsed.threadId ?? caller!.threadId } : parsed;
+  const scopePage = await readTrackingScope(storage, secrets, query, cursor, caller);
+  if (scopePage) return scopePage;
   const owner = { userId: caller?.userId ?? '', catId: query.catId ?? '', threadId: query.threadId ?? '' };
   const direct = query.subjectKey ? {
     typed: waitKey(query.taskId ?? nativeSubscriptionId(query.subjectKey, owner)),
@@ -75,20 +78,24 @@ export async function listTrackingStatus(storage: PluginStorageHost, secrets: Fe
       ...(direct ? { readCalls, lookup: { coverage: query.view === 'diagnostics' ? 'registration' : query.taskId ? 'task' : 'native_subscription',
         legacyTaskIdRequired: query.view !== 'diagnostics' && !query.taskId,
         subjectKey: query.subjectKey, catId: query.catId, threadId: query.threadId } } : {}),
-      consistency: 'live', detail: 'bounded_status', maxResponseBytes: 65_536 } } };
+      consistency: 'live', completeness: direct ? 'known_key' : 'scan_fallback', complete: nextCursor === null,
+      unattributedOwnership: { sameTenantMissingRoute: direct ? 0 : unattributed, missingUser: 'hidden_unattributable' },
+      detail: 'bounded_status', maxResponseBytes: 65_536 } } };
   };
   const advance = (next: string) => { position = next === '0'
     ? { ...position, source: position.source + 1, scan: '0', after: undefined }
     : { ...position, scan: next, after: undefined }; };
+  let journalInspected = false;
   while (position.source < sources.length) {
     if (scanCalls >= MAX_SCAN_CALLS || examined >= MAX_EXAMINED) return finish('scan_budget');
     await caller?.assertCurrent();
     const source = sources[position.source]!, prefix = prefixes[source];
     const address = direct?.[source];
     if (direct && !address) { advance('0'); continue; }
-    if (source === 'journal') {
+    if (source === 'journal' && !journalInspected) {
       const control = object((await storage.get(JOURNAL_HEAD))?.value); if (direct) readCalls++;
       data.recoveryOwners.journal.readiness = object(control.directory).status === 'ready' ? 'ready' : 'not_ready';
+      journalInspected = true;
     }
     const entry = address ? await storage.get(address) : undefined;
     if (address) readCalls++;
@@ -107,6 +114,7 @@ export async function listTrackingStatus(storage: PluginStorageHost, secrets: Fe
         if (typeof meta.userId !== 'string') unattributed++;
         position.after = key; continue;
       }
+      if (caller?.userId && meta.userId !== caller.userId) { position.after = key; continue; }
       const missing = query.repo && typeof meta.subject !== 'string' || query.catId && typeof meta.catId !== 'string'
         || query.threadId && typeof meta.threadId !== 'string';
       if (missing) { unattributed++; position.after = key; continue; }

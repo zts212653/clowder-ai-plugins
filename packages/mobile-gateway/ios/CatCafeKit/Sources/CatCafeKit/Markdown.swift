@@ -130,6 +130,17 @@ public enum MarkdownBlock: Hashable, Sendable {
         return blocks
     }
 
+    /// One line of plain words from Markdown, for one-line previews of a cat's words: inline marks
+    /// taken out (bold, code; a link keeps its label), line breaks turned into spaces.
+    public static func plainLine(_ markdown: String) -> String {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        let plain = (try? AttributedString(markdown: markdown, options: options)).map { String($0.characters) } ?? markdown
+        return plain.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
     /// While a reply is still streaming, inline syntax can be half-written. This hides the
     /// unfinished part so the words read normally: `[label](/thread/th` shows `label`,
     /// an unclosed `**` or `` ` `` is dropped.

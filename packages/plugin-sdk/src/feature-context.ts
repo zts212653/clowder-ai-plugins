@@ -56,6 +56,7 @@ export interface FeatureBinding {
 export type PluginLogLevel = ModulePluginLogLevel;
 
 export interface FeatureHostAdapter {
+  readonly usage?: import('./usage.js').PluginUsageHost;
   readonly runtimeInfo?: import('./runtime-info.js').PluginRuntimeInfoHost;
   getMessage(messageId: string): Promise<PluginMessage | null>;
   readonly members?: PluginMemberHost;
@@ -103,6 +104,7 @@ export class FeaturePermissionError extends Error {
 }
 
 export interface FeatureContext {
+  readonly usage?: import('./usage.js').PluginUsageHost;
   readonly runtimeInfo?: import('./runtime-info.js').PluginRuntimeInfoHost;
   /** Host installation attribution. This id grants no operation or business authority. */
   readonly pluginInstanceId: string;
@@ -230,7 +232,11 @@ export function createFeatureContextSession(
   const writeIndexed = adapter.storage?.compareAndSetIndexed?.bind(adapter.storage);
   const readDue = adapter.storage?.readDue?.bind(adapter.storage);
   const rebuildIndex = adapter.storage?.rebuildIndex?.bind(adapter.storage);
+  const queryByLexPrefix = adapter.storage?.queryByLexPrefix?.bind(adapter.storage);
+  const rebuildLexIndex = adapter.storage?.rebuildLexIndex?.bind(adapter.storage);
   const storage: PluginStorageHost = {
+    ...(queryByLexPrefix ? { queryByLexPrefix: (input: Parameters<typeof queryByLexPrefix>[0]) => runWhileActive(() => queryByLexPrefix(input)) } : {}),
+    ...(rebuildLexIndex ? { rebuildLexIndex: (input: Parameters<typeof rebuildLexIndex>[0]) => runWhileActive(() => rebuildLexIndex(input)) } : {}),
     ...(writeIndexed ? { compareAndSetIndexed: (...args: Parameters<typeof writeIndexed>) => runWhileActive(() => adapter.storage.compareAndSetIndexed!(...args)) } : {}),
     ...(readDue ? { readDue: (input: Parameters<typeof readDue>[0]) => runWhileActive(() => adapter.storage.readDue!(input)) } : {}),
     ...(rebuildIndex ? { rebuildIndex: (index: string) => runWhileActive(() => adapter.storage.rebuildIndex!(index)) } : {}),
@@ -284,6 +290,7 @@ export function createFeatureContextSession(
   };
   const getMessage = createMessageReader(messageId => adapter.getMessage(messageId), assertActive);
   const members = adapter.members === undefined ? undefined : createMemberClient(adapter.members, assertActive);
+  const usage = adapter.usage;
   const runtimeInfo = adapter.runtimeInfo === undefined ? undefined : { async get() {
     assertActive(); const result = await adapter.runtimeInfo!.get(); assertActive(); return structuredClone(result);
   } };
@@ -335,6 +342,11 @@ export function createFeatureContextSession(
     },
     ...(members ? { members } : {}),
     ...(runtimeInfo ? { runtimeInfo } : {}),
+    ...(usage ? {
+      usage: {
+        listInvocations: (filter: import('./usage.js').PluginUsageFilter) => runWhileActive(() => usage.listInvocations(filter)),
+      },
+    } : {}),
     featureId: binding.featureId,
     config: { get: readConfig },
     secrets: { get: readSecret },

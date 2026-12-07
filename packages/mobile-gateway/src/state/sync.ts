@@ -3,39 +3,54 @@ import {
   DAY_MS,
   EXECUTIONS_POLL_MS,
   GROUPS_POLL_MS,
+  HOME_DATA_POLL_MS,
   HOME_DEBOUNCE_MS,
   HOME_MIN_INTERVAL_MS,
-  NEEDS_YOU_POLL_MS,
   STATUS_THROTTLE_MS,
   THREADS_POLL_MS,
 } from '../constants.js';
-import { mapNeedsYou } from '../model/needs-you.js';
 import { Presenter, statusFor } from '../model/present.js';
 import { agentEffect, type AgentEvent } from '../model/agent-events.js';
-import { isLeadTitle } from '../model/lead-title.js';
 import type { ConversationStatus, Message } from '../model/protocol.js';
 import { ACTIVITY_WINDOW_DAYS, descendantsOf, leadingCat } from '../model/quiet-view.js';
 import { applyActivity, KeyedThrottle, sameStatus, type ActivityEvent } from '../model/status.js';
 import type { SseHub } from '../sse/hub.js';
-import type { UpstreamClient } from '../upstream/http.js';
-import { readCats, readDecisions, readExecutions, readGroups, readMessages, readSince, readThread, readThreads } from '../upstream/reads.js';
+import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
+import { readCats, readExecutions, readGroups, readMessages, readThreads } from '../upstream/reads.js';
+import { MessageIntake, namedMessages } from './message-intake.js';
 import type { UpstreamEventName } from '../upstream/socket.js';
-import { Coalescer, guard, KeyedDebounce, mapLimit, type Logger } from './schedule.js';
+import { HomeDataSync } from './home-data-sync.js';
+import type { LabelKeeper } from './label-keeper.js';
+import { Coalescer, guard, KeyedDebounce, restAfter, SingleFlight, type Logger } from './schedule.js';
+import { readThreadInto } from './thread-reads.js';
 import { toCatInfo, type GatewayStore, type UpstreamThread } from './store.js';
 
-// The gateway shares the API process: read history gently (cat replies carry tool events and can be large).
-const BACKFILL_CONCURRENCY = 2;
-const BACKFILL_PAGE = 100;
-const BACKFILL_MAX_PAGES = 20;
-const REFRESH_PAGE = 30;
+// The gateway shares the API process and starts with it, when the host is busiest. Cat replies carry
+// tool events and can be large: at start each recent thread's latest page is read, one thread at a
+// time, resting after each read as long as it took. What the corner list counts further back (who
+// talked how much in ACTIVITY_WINDOW_DAYS) fills in from live messages; paging every recent thread
+// back to the window start (up to 20 pages of 100 each, two threads at once) kept the owner's host
+// near fully busy for minutes after a start.
+const BACKFILL_PAGE = 30;
 const MAX_ROOMS = 300;
 /** A live cat with no matching run in the executions list for this long is taken as finished. */
 const ORPHAN_ACTIVITY_MS = 8000;
+/** A read position request the host could not take (busy, unreachable) is sent again after these waits. */
+const READ_RETRY_MS = [2000, 5000, 10000];
+/** Per conversation, the most message ids kept as taken by the host (not sent again). */
+const READ_TAKEN_MAX = 200;
+/**
+ * A shown message the host could not take as read yet (still queued: shown in history, not delivered) is
+ * asked again after these waits; the phone may never say it again, as nothing it sees changes on delivery.
+ */
+const READ_NOT_YET_MS = [5000, 15000, 45000, 120000, 300000];
 
 export interface SyncOptions {
   readonly upstream: UpstreamClient;
   readonly store: GatewayStore;
   readonly hub: SseHub;
+  /** Which labels are 「首页」 and 「指挥」; refreshed with the threads list. */
+  readonly labels: LabelKeeper;
   /** Conversations some paired device has open right now. */
   readonly focused: () => ReadonlySet<string>;
   readonly setRooms: (rooms: ReadonlySet<string>) => void;
@@ -50,10 +65,11 @@ export class Sync {
   #readyWaiters: Array<() => void> = [];
   #stopped = false;
   readonly #timers: NodeJS.Timeout[] = [];
-  readonly #messages: KeyedDebounce;
+  readonly #messages: MessageIntake;
   readonly #threadMeta: KeyedDebounce;
   readonly #executions: KeyedDebounce;
-  readonly #needsYou: KeyedDebounce;
+  /** The host's stars and waiting items. */
+  readonly homeData: HomeDataSync;
   readonly #home: Coalescer;
   readonly #status: KeyedThrottle<ConversationStatus>;
   readonly #lastStatus = new Map<string, ConversationStatus>();
@@ -63,15 +79,23 @@ export class Sync {
   #watched = new Set<string>();
   /** Threads shown in home slots (talking conversations and members of talking groups). */
   #slotThreads = new Set<string>();
+  // The whole-list reads are single-flight: they never overlap, so each applies in the order the host
+  // served it (the poll, the reconnect, the stop route and the debounces all ask through these).
+  readonly #cats = new SingleFlight(() => this.#readCats());
+  readonly #threads = new SingleFlight(() => this.#readThreads());
+  readonly #groups = new SingleFlight(() => this.#readGroups());
+  readonly #executionsRead = new SingleFlight(() => this.#readExecutions());
 
   constructor(options: SyncOptions) {
     this.#o = options;
     this.#now = options.now ?? Date.now;
     const log = options.log;
-    this.#messages = new KeyedDebounce(250, (id) => this.#refreshMessages(id), log);
+    this.#messages = new MessageIntake({ upstream: options.upstream, store: options.store, log, fresh: (id, messages) => this.#fresh(id, messages) });
     this.#threadMeta = new KeyedDebounce(500, (id) => this.#refreshThread(id), log);
-    this.#executions = new KeyedDebounce(800, () => this.#refreshExecutions(), log);
-    this.#needsYou = new KeyedDebounce(800, () => this.#refreshNeedsYou(), log);
+    this.#executions = new KeyedDebounce(800, () => this.#executionsRead.run(), log);
+    this.homeData = new HomeDataSync({ upstream: options.upstream, store: options.store, log, changed: () => this.changed(), now: this.#now });
+    // Threads, label ids and pin states: the store tells us whenever they change (whoever changed them).
+    options.store.listen(() => this.changed());
     this.#home = new Coalescer(HOME_DEBOUNCE_MS, HOME_MIN_INTERVAL_MS, () => this.#publishHome(), log);
     this.#status = new KeyedThrottle((conversationId, status) => {
       this.#o.hub.publish('status', { conversationId, status });
@@ -114,21 +138,24 @@ export class Sync {
     this.#ready = true;
     for (const waiter of this.#readyWaiters.splice(0)) waiter();
     this.#every(EXECUTIONS_POLL_MS, () => this.#executions.trigger('all'));
-    this.#every(NEEDS_YOU_POLL_MS, () => this.#needsYou.trigger('all'));
+    this.#every(HOME_DATA_POLL_MS, () => this.homeData.soon());
     // Group changes are not announced on the socket.
-    this.#every(GROUPS_POLL_MS, () => this.#refreshGroups().then(() => this.changed()));
-    this.#every(THREADS_POLL_MS, () => this.#refreshThreads().then(() => this.changed()));
-    this.#every(CATS_POLL_MS, () => this.#refreshCats());
+    this.#every(GROUPS_POLL_MS, () => this.#groups.run().then(() => this.changed()));
+    this.#every(THREADS_POLL_MS, () => this.#threads.run());
+    this.#every(CATS_POLL_MS, () => this.#cats.run());
     this.changed();
   }
 
   stop(): void {
     this.#stopped = true;
     for (const t of this.#timers) clearInterval(t);
+    for (const waiting of this.#readNotYet.values()) for (const later of waiting.values()) clearTimeout(later.timer);
+    this.#readNotYet.clear();
     this.#messages.stop();
     this.#threadMeta.stop();
     this.#executions.stop();
-    this.#needsYou.stop();
+    this.homeData.stop();
+    this.#o.labels.stop();
     this.#home.stop();
     this.#status.dispose();
   }
@@ -142,40 +169,47 @@ export class Sync {
   async backfill(): Promise<void> {
     const { upstream, store } = this.#o;
     await upstream.session();
-    await Promise.all([this.#refreshCats(), this.#refreshThreads(), this.#refreshExecutions(false), this.#refreshGroups(), this.#refreshNeedsYou(false)]);
+    await Promise.all([this.#cats.run(), this.#threads.run(), this.#executionsRead.run(), this.#groups.run(), this.homeData.refresh()]);
     const since = this.#now() - ACTIVITY_WINDOW_DAYS * DAY_MS;
     const recent = [...store.threads.values()].filter((t) => t.lastActiveAt >= since).map((t) => t.id);
-    await mapLimit(recent, BACKFILL_CONCURRENCY, (threadId) =>
-      readSince(upstream, threadId, since, {
-        pageSize: BACKFILL_PAGE,
-        maxPages: BACKFILL_MAX_PAGES,
-        onPage: (messages) => store.ingest(threadId, messages),
-        stopped: () => this.#stopped,
-      }),
-    );
+    for (const threadId of recent) {
+      if (this.#stopped) return;
+      const started = Date.now();
+      try {
+        store.ingest(threadId, (await readMessages(upstream, threadId, BACKFILL_PAGE)).messages);
+      } catch (error) {
+        // One thread that cannot be read (deleted since the list) is left out, not the whole start retried.
+        this.#o.log('warn', 'mobile gateway: backfill read failed', { threadId, error: String(error) });
+      }
+      await new Promise((r) => setTimeout(r, restAfter(Date.now() - started)).unref?.());
+    }
   }
 
-  async #refreshCats(): Promise<void> {
-    for (const cat of await readCats(this.#o.upstream)) if (typeof cat?.id === 'string') this.#o.store.cats.set(cat.id, toCatInfo(cat));
+  /** The host's cats as they are now: one it no longer lists is gone (its handle with it). */
+  async #readCats(): Promise<void> {
+    const cats = (await readCats(this.#o.upstream)).filter((cat) => typeof cat?.id === 'string');
+    this.#o.store.cats.clear();
+    for (const cat of cats) this.#o.store.cats.set(cat.id, toCatInfo(cat));
   }
 
-  async #refreshThreads(): Promise<void> {
-    this.#o.store.setThreads(await readThreads(this.#o.upstream));
+  async #readThreads(): Promise<void> {
+    const { store, upstream, labels, log } = this.#o;
+    const mark = store.threadsMark();
+    const [threads] = await Promise.all([
+      readThreads(upstream),
+      // At backfill and on every poll: the labels named 「首页」 and 「指挥」 now (a rename moves the meaning).
+      labels.refresh().catch((error) => log('warn', 'mobile gateway: labels unavailable', { error: String(error) })),
+    ]);
+    // Threads written while the list was in flight: the list may be older for them, so read each again.
+    const again = store.setThreads(threads, mark);
+    await Promise.all(again.map((id) => readThreadInto(store, upstream, id).catch((error) => log('warn', 'mobile gateway: thread read failed', { error: String(error) }))));
   }
 
   async #refreshThread(threadId: string): Promise<void> {
-    const thread = await readThread(this.#o.upstream, threadId);
-    if (thread) this.#o.store.upsertThread(thread);
-    else this.#o.store.threads.delete(threadId);
-    this.changed();
+    await readThreadInto(this.#o.store, this.#o.upstream, threadId);
   }
 
-  /** Lead conversations (title carries 「指挥」): their final messages always reach the phone. */
-  #isLead(threadId: string): boolean {
-    return isLeadTitle(this.#o.store.threads.get(threadId)?.title);
-  }
-
-  async #refreshGroups(): Promise<void> {
+  async #readGroups(): Promise<void> {
     try {
       this.#o.store.setGroups(await readGroups(this.#o.upstream));
     } catch (error) {
@@ -183,7 +217,7 @@ export class Sync {
     }
   }
 
-  async #refreshExecutions(publish = true): Promise<void> {
+  async #readExecutions(): Promise<void> {
     const { store } = this.#o;
     store.setExecutions(await readExecutions(this.#o.upstream));
     // A `done` we did not hear (socket gap): a live cat with no run left has finished.
@@ -195,30 +229,130 @@ export class Sync {
         if (!stillRunning) cats.set(catId, applyActivity(activity, { type: 'done', at: now }));
       }
     }
-    if (publish) {
-      for (const threadId of this.#watched) this.#pushStatus(threadId);
-      this.changed();
-    }
+    // At backfill nothing is watched yet and nothing publishes before ready.
+    for (const threadId of this.#watched) this.#pushStatus(threadId);
+    this.changed();
   }
 
-  async #refreshNeedsYou(publish = true): Promise<void> {
-    try {
-      this.#o.store.needsYou = mapNeedsYou(await readDecisions(this.#o.upstream));
-    } catch (error) {
-      this.#o.log('warn', 'mobile gateway: needs-you unavailable', { error: String(error) });
+  /** Newly final messages from the intake: publish them, and re-read the thread itself. */
+  #fresh(threadId: string, messages: readonly Message[]): void {
+    this.#announce(threadId, messages);
+    // The host sends no socket event when a thread's labels change (web menu or a cat's
+    // set_thread_metadata). A cat handed a matter labels the thread, then replies: re-read the
+    // thread (cheap) so its pin and presentation show without waiting for the slow full-list poll.
+    this.#threadMeta.trigger(threadId);
+  }
+
+  /** Per conversation: shown message ids waiting to go to the host, in the order the phone said them, and whether one is on its way. */
+  readonly #reads = new Map<string, { queue: string[]; running: boolean }>();
+  /** Per conversation: ids the host's read position has reached; asking for them again changes nothing. */
+  readonly #readTaken = new Map<string, Set<string>>();
+  /** Per conversation: shown ids the host could not take as read yet, how many times each was asked again, and its next ask. */
+  readonly #readNotYet = new Map<string, Map<string, { asked: number; timer?: ReturnType<typeof setTimeout> }>>();
+
+  /**
+   * The phone showed the owner these messages at the end of this conversation, with the app in front
+   * (construction plan item 15). Each goes to the host as it is (`PATCH /api/threads/:id/read
+   * {upToMessageId}`, as the desktop's read of a message): the host checks it is his to read and delivered,
+   * places it in its own visibility order and never moves his position back, so the position ends at the
+   * latest of them in the host's order. As on the desktop that position is a watermark: what comes before
+   * it in the host's order counts as read; nothing after the latest shown message does. The gateway
+   * neither orders messages nor picks a newer one: only ids the phone said are sent, also when the host is
+   * asked again. One request per conversation at a time; an id asked for while it is on its way is sent
+   * once more after. A host that is busy or unreachable is asked again with the same id after
+   * READ_RETRY_MS, then when the phone says it again; one the host cannot take yet (still queued) is asked
+   * again after READ_NOT_YET_MS. Then home is read again.
+   */
+  markRead(threadId: string, seen: readonly string[]): void {
+    if (this.#stopped) return;
+    let slot = this.#reads.get(threadId);
+    if (!slot) this.#reads.set(threadId, (slot = { queue: [], running: false }));
+    const taken = this.#readTaken.get(threadId);
+    for (const id of seen) if (!taken?.has(id) && !slot.queue.includes(id)) slot.queue.push(id);
+    if (slot.running) return;
+    if (slot.queue.length === 0) {
+      this.#reads.delete(threadId);
       return;
     }
-    if (publish) this.changed();
+    const running = slot;
+    running.running = true;
+    void (async () => {
+      while (running.queue.length && !this.#stopped) {
+        const id = running.queue.shift()!;
+        if (!this.#readTaken.get(threadId)?.has(id)) await this.#readUpTo(threadId, id);
+      }
+      this.#reads.delete(threadId);
+      this.homeData.soon();
+    })();
   }
 
-  async #refreshMessages(threadId: string): Promise<void> {
-    const fresh = this.#o.store.ingest(threadId, (await readMessages(this.#o.upstream, threadId, REFRESH_PAGE)).messages);
-    if (fresh.length) this.#announce(threadId, fresh);
+  async #readUpTo(threadId: string, messageId: string): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const res = await this.#o.upstream.json<{ advanced?: unknown; caughtUp?: unknown } | null>(
+          'PATCH',
+          `/api/threads/${encodeURIComponent(threadId)}/read`,
+          { upToMessageId: messageId },
+        );
+        if (res?.advanced === true || res?.caughtUp === true) this.#tookRead(threadId, messageId);
+        else this.#notYetRead(threadId, messageId);
+        return;
+      } catch (error) {
+        const final = error instanceof UpstreamError && error.status < 500;
+        if (final || attempt >= READ_RETRY_MS.length || this.#stopped) {
+          this.#o.log('warn', 'mobile gateway: could not move the read position', { threadId, messageId, error: String(error) });
+          this.#endNotYet(threadId, messageId);
+          return;
+        }
+        await new Promise((r) => setTimeout(r, READ_RETRY_MS[attempt]).unref?.());
+      }
+    }
+  }
+
+  /**
+   * Nothing moved: the message is not delivered yet (or not his to read now). Asked again later, a few times, by
+   * one chain per message: while its next ask is set, an answer to the phone saying it again starts no other.
+   */
+  #notYetRead(threadId: string, messageId: string): void {
+    let waiting = this.#readNotYet.get(threadId);
+    if (!waiting) this.#readNotYet.set(threadId, (waiting = new Map()));
+    const later = waiting.get(messageId) ?? { asked: 0 };
+    if (later.timer) return;
+    if (later.asked >= READ_NOT_YET_MS.length) {
+      this.#endNotYet(threadId, messageId);
+      this.#o.log('info', 'mobile gateway: the host did not take a shown message as read', { threadId, messageId });
+      return;
+    }
+    later.timer = setTimeout(() => {
+      later.timer = undefined;
+      this.markRead(threadId, [messageId]);
+    }, READ_NOT_YET_MS[later.asked]);
+    later.timer.unref?.();
+    later.asked += 1;
+    waiting.set(messageId, later);
+  }
+
+  /** The message's later asks end: taken, refused, given up on, or the gateway stops. */
+  #endNotYet(threadId: string, messageId: string): void {
+    const waiting = this.#readNotYet.get(threadId);
+    const later = waiting?.get(messageId);
+    if (later?.timer) clearTimeout(later.timer);
+    waiting?.delete(messageId);
+    if (waiting?.size === 0) this.#readNotYet.delete(threadId);
+  }
+
+  #tookRead(threadId: string, messageId: string): void {
+    this.#endNotYet(threadId, messageId);
+    let taken = this.#readTaken.get(threadId);
+    if (!taken) this.#readTaken.set(threadId, (taken = new Set()));
+    taken.add(messageId);
+    if (taken.size > READ_TAKEN_MAX) taken.delete(taken.values().next().value!);
   }
 
   /** Publish newly final messages to the phone, and count them as unread when nobody has it open. */
   #announce(threadId: string, messages: readonly Message[]): void {
     const focusedNow = this.#o.focused().has(threadId);
+    const homeRow = this.#o.store.homeRows().includes(threadId);
     const thread = this.#o.store.threads.get(threadId);
     for (const message of messages) {
       let replacesStreamId: string | null = null;
@@ -229,33 +363,44 @@ export class Sync {
         if (thread && !focusedNow) thread.unread++;
       }
       if (message.author.kind === 'user' && thread) thread.unread = 0;
-      // `message` goes out for the open conversation and, always, for lead conversations.
-      if (focusedNow || this.#isLead(threadId)) this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId });
+      // `message` goes out for the open conversation and, always, for the home rows (stars not folded).
+      if (focusedNow || homeRow) this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId });
     }
+    // Anyone spoke in a conversation on home (the owner too, from another device): unread and order move with it.
+    if (messages.length && this.#o.store.homeData?.stars.some((star) => star.threadId === threadId)) this.homeData.soon();
     this.changed();
   }
 
   /** The owner sent through the gateway: count it now and echo it with its clientId. */
   ownerSent(threadId: string, messageId: string, clientId: string, text: string, at: number): void {
     this.#o.store.noteOwnerSent(threadId, messageId, at);
-    const message: Message = { id: messageId, clientId, conversationId: threadId, author: { kind: 'user' }, text, at, quote: null, blocks: [], earlier: [] };
+    const message: Message = {
+      id: messageId,
+      clientId,
+      conversationId: threadId,
+      author: { kind: 'user' },
+      text,
+      at,
+      quote: null,
+      blocks: [],
+      earlier: [],
+      bubbles: [],
+      process: null,
+    };
     this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId: null });
-    this.#needsYou.trigger('all');
+    this.homeData.soon(); // answering a cat may clear what waits, and the owner spoke: the ranking moves
     this.changed();
   }
 
   /** Re-read running executions now (the stop route needs the current catId of an execution). */
   refreshExecutionsNow(): Promise<void> {
-    return this.#refreshExecutions();
+    return this.#executionsRead.run();
   }
 
   /** Make sure a thread the phone asks for is known; false when the API does not have it. */
   async loadThread(threadId: string): Promise<boolean> {
     if (this.#o.store.threads.has(threadId)) return true;
-    const thread = await readThread(this.#o.upstream, threadId);
-    if (!thread) return false;
-    this.#o.store.upsertThread(thread);
-    return this.#o.store.threads.has(threadId);
+    return (await readThreadInto(this.#o.store, this.#o.upstream, threadId)) !== null;
   }
 
   /** Something on the quiet view may have changed. */
@@ -267,7 +412,8 @@ export class Sync {
     const presenter = this.presenter();
     const home = presenter.home();
     this.#updateRooms(presenter);
-    const { serverTime: _ignored, ...rest } = home;
+    // Every build has a new time and version; only a change in what home shows is published.
+    const { serverTime: _time, run: _run, version: _version, ...rest } = home;
     const json = JSON.stringify(rest);
     if (json === this.#lastHomeJson) return;
     this.#lastHomeJson = json;
@@ -275,25 +421,43 @@ export class Sync {
   }
 
   /**
-   * Rooms: lead conversations (always: home lists them and their final messages are pushed), open
-   * conversations, talking conversations, members of talking groups, and everything opened from
-   * the slots (their running state feeds `working`).
+   * Rooms: the home rows (stars not folded: their final messages are pushed), open conversations,
+   * talking conversations, the member of each talking group the owner spoke in last, and, of the other
+   * members and of what was opened from the slots (their running state feeds `working`), the ones alive:
+   * active within ACTIVITY_WINDOW_DAYS or with a run now. A lead conversation can have hundreds of
+   * children finished long ago, and a hand-made group dozens of conversations; those are not watched. One
+   * that starts running again joins at the next executions read (every EXECUTIONS_POLL_MS, sooner on a
+   * spawn or commit heard), before the thread list says it is active. Past MAX_ROOMS the ones running
+   * now and then the most recently active are kept.
    */
   #updateRooms(presenter = this.presenter()): void {
     const view = presenter.view;
     const index = presenter.index;
     const slots = new Set<string>();
+    const shown = new Set<string>();
     for (const slot of view.talking) {
-      if (slot.kind === 'conversation') slots.add(slot.threadId);
-      else for (const id of slot.memberIds) slots.add(id);
-    }
-    const leads = [...view.lines, ...view.olderLines].map((l) => l.threadId);
-    const watched = new Set<string>([...leads, ...this.#o.focused(), ...slots]);
-    for (const id of slots) {
-      for (const d of descendantsOf(index, id)) {
-        if (watched.size >= MAX_ROOMS) break;
-        watched.add(d);
+      if (slot.kind === 'conversation') {
+        slots.add(slot.threadId);
+        shown.add(slot.threadId);
+      } else {
+        for (const id of slot.memberIds) slots.add(id);
+        shown.add(slot.latestId);
       }
+    }
+    const watched = new Set<string>([...this.#o.store.homeRows(), ...this.#o.focused(), ...shown]);
+    const running = new Set([...this.#o.store.executions.values()].map((e) => e.threadId));
+    const since = this.#now() - ACTIVITY_WINDOW_DAYS * DAY_MS;
+    const activeAt = (id: string) => index.byId.get(id)?.lastActiveAt ?? 0;
+    const isAlive = (id: string) => running.has(id) || activeAt(id) >= since;
+    const alive = new Set<string>();
+    for (const id of slots) {
+      if (!watched.has(id) && isAlive(id)) alive.add(id);
+      for (const d of descendantsOf(index, id)) if (!watched.has(d) && isAlive(d)) alive.add(d);
+    }
+    const newestFirst = [...alive].sort((a, b) => Number(running.has(b)) - Number(running.has(a)) || activeAt(b) - activeAt(a));
+    for (const d of newestFirst) {
+      if (watched.size >= MAX_ROOMS) break;
+      watched.add(d);
     }
     this.#slotThreads = slots;
     this.#watched = watched;
@@ -315,7 +479,7 @@ export class Sync {
     if (sameStatus(this.#lastStatus.get(threadId), status)) return;
     this.#lastStatus.set(threadId, status);
     this.#status.push(threadId, status);
-    if (this.#slotThreads.has(threadId) || this.#watched.has(threadId) || this.#isLead(threadId)) this.changed();
+    if (this.#slotThreads.has(threadId) || this.#watched.has(threadId)) this.changed();
   }
 
   #activity(threadId: string, catId: string, event: ActivityEvent): void {
@@ -328,7 +492,7 @@ export class Sync {
     if (!reconnect) {
       // Catch up on anything said while the backfill ran, before the socket was listening.
       this.#updateRooms();
-      for (const id of this.#watched) this.#messages.trigger(id);
+      guard(this.#o.log, 'first catch-up', () => this.#messages.catchUpAll(this.#watched));
       this.#executions.trigger('all');
       return;
     }
@@ -336,10 +500,10 @@ export class Sync {
     this.#o.hub.publish('reset', {});
     this.#streams.clear();
     this.#executions.trigger('all');
-    this.#needsYou.trigger('all');
+    this.homeData.soon();
     guard(this.#o.log, 'reconnect refresh', async () => {
-      await Promise.all([this.#refreshThreads(), this.#refreshGroups()]);
-      for (const id of this.#watched) this.#messages.trigger(id);
+      await Promise.all([this.#threads.run(), this.#groups.run()]);
+      await this.#messages.catchUpAll(this.#watched);
       this.changed();
     });
   }
@@ -361,18 +525,18 @@ export class Sync {
       }
       case 'thread_message_appended':
       case 'messages_delivered':
-        if (threadId) this.#messages.trigger(threadId);
-        if (p.mentionsUser) this.#needsYou.trigger('all');
+      case 'message_lifecycle_updated': {
+        // Read the messages the event names (by id); an event that names none: catch up.
+        const named = namedMessages(name, p);
+        if (threadId && named.ids.length) this.#messages.read(threadId, named.ids);
+        else if (threadId && !named.draft) this.#messages.catchUp(threadId);
+        if (name === 'message_lifecycle_updated' && p.commit) this.#executions.trigger('all');
+        if (named.mentionsUser) this.homeData.soon();
         return;
-      case 'message_lifecycle_updated':
-        if (threadId) this.#messages.trigger(threadId);
-        if (p.commit) this.#executions.trigger('all');
-        if (p.mentionsUser) this.#needsYou.trigger('all');
-        return;
+      }
       case 'thread_created':
         if (typeof p.id === 'string') {
           this.#o.store.upsertThread(p as unknown as UpstreamThread);
-          this.changed();
         }
         return;
       case 'thread_updated':
@@ -403,7 +567,7 @@ export class Sync {
       );
     }
     if (effect.settle) {
-      this.#messages.trigger(threadId);
+      this.#messages.catchUp(threadId);
       this.#executions.trigger('all');
     }
   }

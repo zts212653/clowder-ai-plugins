@@ -144,6 +144,11 @@ export type {
   PluginStorageEntry,
   PluginStorageHost,
   PluginStorageProjection,
+  PluginStorageLexProjection,
+  PluginStorageLexBuildInput,
+  PluginStorageLexBuildResult,
+  PluginStorageLexInput,
+  PluginStorageLexPage,
   PluginStorageDueInput,
   PluginStorageDuePage,
   PluginStoragePage,
@@ -204,6 +209,7 @@ export type { PluginRuntimeInfo, PluginRuntimeInfoHost, PluginUiPanel } from './
 export * from './members.js';
 export type * from './member-sessions.js';
 export type * from './owner-chat.js';
+export type * from './usage.js';
 
 
 export { createStreamsClient, type PluginStreams, type PluginStreamReadOptions } from './streams.js';

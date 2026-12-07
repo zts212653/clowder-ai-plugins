@@ -1,6 +1,7 @@
 import CatCafeKit
 import Foundation
 import Observation
+import SwiftUI
 import UIKit
 
 enum Route: Hashable {
@@ -40,6 +41,10 @@ final class AppModel {
     private(set) var homeError: String?
     private(set) var connection: ConnectionState = .connecting
     var path: [Route] = []
+    /// A short notice on home and the corner list (固定到首页, 先不看).
+    var toast: String?
+    /// 忽略 reasons whose dismissal failed, by waiting item id: the item's card opens with its reason again.
+    var ignoreReasons: [String: String] = [:]
 
     @ObservationIgnored let disk = DiskStore()
     @ObservationIgnored let avatars = AvatarCache()
@@ -49,8 +54,18 @@ final class AppModel {
     @ObservationIgnored private var lastEventId: String?
     /// Conversation screens currently on the navigation stack, newest last; the last one is focused.
     @ObservationIgnored private var openScreens: [String] = []
+    /// The conversation on top of the navigation stack (the one on screen), observed by its view.
+    private(set) var frontConversationId: String?
+    /// An app-wide dialog is over whatever is on screen (the relink offer), so a conversation under it is not being looked at.
+    var dialogShown = false
     @ObservationIgnored private var focusedConversationId: String?
     @ObservationIgnored private var waker: Waker?
+    /// Which home to show while Not now requests and home reads cross (CatCafeKit `HomeLedger`).
+    @ObservationIgnored private var ledger = HomeLedger()
+    /// The pin write in progress per conversation; the next one waits for it.
+    @ObservationIgnored private var pinWrites: [String: Task<Bool, Never>] = [:]
+    /// Corrections of an @ on their way, per item: one write at a time, in the order asked.
+    @ObservationIgnored private var verdictWrites: [String: Task<Bool, Never>] = [:]
 
     init() {
         if let saved = pairingStore.load() {
@@ -59,6 +74,7 @@ final class AppModel {
             phase = .paired
             if let data = disk.read(key: "home.json"), let cached = try? JSONDecoder().decode(HomeResponse.self, from: data) {
                 home = cached
+                ledger = HomeLedger(server: cached)
             }
             avatars.client = client
         } else {
@@ -78,6 +94,7 @@ final class AppModel {
         disk.removeAll()
         stores = [:]
         home = nil
+        ledger = HomeLedger()
         lastEventId = nil
         paired = gateway
         client = GatewayClient(endpoint: link.endpoint, deviceKey: response.deviceKey)
@@ -95,6 +112,7 @@ final class AppModel {
         disk.removeAll()
         stores = [:]
         home = nil
+        ledger = HomeLedger()
         client = nil
         paired = nil
         lastEventId = nil
@@ -140,8 +158,8 @@ final class AppModel {
         guard let client else { return }
         for attempt in 0..<8 {
             do {
-                let (fresh, raw) = try await client.home()
-                setHome(fresh, raw: raw)
+                let (fresh, _) = try await client.home()
+                setHome(fresh)
                 homeError = nil
                 return
             } catch GatewayError.http(503, "warming_up", _) where attempt < 7 {
@@ -156,11 +174,182 @@ final class AppModel {
         }
     }
 
-    private func setHome(_ fresh: HomeResponse, raw: Data) {
-        home = fresh
+    /// A home from the gateway (a read or an event). One built before the one in hand is not used.
+    private func setHome(_ fresh: HomeResponse) {
+        guard ledger.receive(fresh) else { return }
         serverSkewMs = fresh.serverTime - Date().epochMs
-        disk.write(raw, key: "home.json")
+        show()
+        saveSettled()
     }
+
+    /// The shown home is always computed by the ledger from the newest home and the unsettled actions.
+    private func show(animated: Bool = false) {
+        if animated {
+            withAnimation(.easeOut(duration: 0.2)) { home = ledger.shown }
+        } else {
+            home = ledger.shown
+        }
+    }
+
+    /// The cache keeps the newest home with the actions that went through (PROTOCOL.md).
+    private func saveSettled() {
+        if let settled = ledger.settled, let data = try? JSONEncoder().encode(settled) { disk.write(data, key: "home.json") }
+    }
+
+    // MARK: Pin to home and Not now
+
+    /// 「固定到首页」 / 「取消固定」 (the 「首页」 label). The star flips at once and flips back if the
+    /// gateway refuses; the next `GET /v1/home` or `home` event is the truth. Returns whether it agreed.
+    @discardableResult
+    func setHomePinned(_ id: String, _ pinned: Bool) async -> Bool {
+        guard client != nil else { return false }
+        let action = ledger.beginPin(id, pinned)
+        show(animated: true)
+        // One write at a time per conversation, in the order asked: the last one asked is the last
+        // one the Mac writes.
+        let previous = pinWrites[id]
+        let write = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            return await self?.writePin(id, pinned, action: action) ?? false
+        }
+        pinWrites[id] = write
+        let done = await write.value
+        if pinWrites[id] == write { pinWrites[id] = nil }
+        return done
+    }
+
+    private func writePin(_ id: String, _ pinned: Bool, action: Int) async -> Bool {
+        guard let client else { return false }
+        let answer: SetHomeResponse
+        do {
+            answer = try await client.setHome(id, onHome: pinned)
+        } catch {
+            handle(error)
+            ledger.pinFailed(id, action: action)
+            show(animated: true)
+            saveSettled()
+            toast = (pinned ? String(localized: "没能固定到首页：") : String(localized: "没能取消固定：")) + Self.describe(error)
+            return false
+        }
+        ledger.pinSucceeded(id, action: action, run: answer.run, version: answer.version)
+        show()
+        saveSettled()
+        stores[id]?.conversation?.homePinned = pinned
+        toast = pinned ? String(localized: "已固定到首页") : String(localized: "已取消固定")
+        return true
+    }
+
+    /// 不用我做 / 要我做: his correction of the status cat's reading of one @. The item moves at once (to
+    /// 「猫说不用你做的」 or back to waiting) and moves back if the gateway refuses; the next home is the
+    /// truth. One write at a time per item, in the order asked. Returns whether it went through.
+    @discardableResult
+    func correct(_ item: WaitingItem, needsOwner: Bool) async -> Bool {
+        guard client != nil, item.correctable else { return false }
+        let id = item.id
+        let action = ledger.beginVerdict(id, needsOwner: needsOwner)
+        show(animated: true)
+        let previous = verdictWrites[id]
+        let write = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            return await self?.writeVerdict(id, needsOwner: needsOwner, action: action) ?? false
+        }
+        verdictWrites[id] = write
+        let done = await write.value
+        if verdictWrites[id] == write { verdictWrites[id] = nil }
+        return done
+    }
+
+    private func writeVerdict(_ id: String, needsOwner: Bool, action: Int) async -> Bool {
+        guard let client else { return false }
+        let answer: VerdictResponse
+        do {
+            answer = try await client.correctAsk(id, needsOwner: needsOwner)
+        } catch {
+            handle(error)
+            ledger.verdictFailed(id, action: action)
+            show(animated: true)
+            saveSettled()
+            toast = String(localized: "暂时没能改，请稍后再试：") + Self.describe(error)
+            return false
+        }
+        ledger.verdictSucceeded(id, action: action, run: answer.run, version: answer.version)
+        show()
+        saveSettled()
+        if !needsOwner {
+            toast = String(localized: "已移到「猫说不用你做的」")
+        } else {
+            // Back where its age puts it: a week on, the week-old list.
+            toast = home?.stale.contains { $0.id == id } == true ? String(localized: "已移回「放了一周以上」") : String(localized: "已移回在等你")
+        }
+        return true
+    }
+
+    /// Not now: the waiting items leave home at once and the host hides them for three days (the
+    /// desktop too). Long lists (「全部先不看」) and failures go as `putAway` says.
+    func snooze(_ items: [WaitingItem]) async {
+        let done = await putAway(items, failure: String(localized: "没能推迟：")) { client, ids in
+            let answer = try await client.snooze(ids)
+            return (answer.run, answer.version, [])
+        }
+        guard done else { return }
+        let cats = Set(items.compactMap { $0.cat?.name })
+        toast = cats.count == 1 ? String(localized: "先不看 · \(cats.first!) 3 天后再来提醒") : String(localized: "先不看 · 3 天后再来提醒")
+    }
+
+    /// 忽略: the stale items leave home at once and the host closes them, waking no cat. Long lists
+    /// (「全部忽略」) and failures go as for Not now. True when all of them went through.
+    @discardableResult
+    func dismissStale(_ items: [WaitingItem], reason: String? = nil) async -> Bool {
+        let done = await putAway(items, failure: String(localized: "没能忽略：")) { client, ids in
+            let answer = try await client.dismissStale(ids, reason: reason)
+            return (answer.run, answer.version, answer.dismissed)
+        }
+        guard done else { return false }
+        toast = items.count == 1 ? String(localized: "已忽略") : String(localized: "\(items.count) 件已忽略")
+        return true
+    }
+
+    /// Takes items off home at once and writes that in requests of at most `snoozeBatch`, one after
+    /// another. When one fails or the Mac cannot be reached, it and the ones after it come back at once
+    /// as the Mac's newest home lists them (the ones before stay away); then home is fetched again for
+    /// the truth. `HomeLedger` keeps them hidden from reads that cross. `send` also names what else the
+    /// host took away with a request (`also`), which leaves at once too. True when every request went through.
+    private func putAway(_ items: [WaitingItem], failure: String,
+                         send: (GatewayClient, [String]) async throws -> (run: Int64, version: Int64, also: [String])) async -> Bool {
+        guard let client, home != nil, !items.isEmpty else { return false }
+        ledger.begin(items.map(\.id))
+        show(animated: true)
+        let batches = stride(from: 0, to: items.count, by: Self.snoozeBatch).map { Array(items[$0..<min($0 + Self.snoozeBatch, items.count)]) }
+        for (index, batch) in batches.enumerated() {
+            do {
+                let answer = try await send(client, batch.map(\.id))
+                ledger.succeeded(Set(batch.map(\.id)).union(answer.also), run: answer.run, version: answer.version)
+                show(animated: true)
+                saveSettled()
+            } catch {
+                handle(error)
+                let unsent = batches[index...].flatMap { $0 }
+                ledger.failed(unsent.map(\.id))
+                show(animated: true)
+                saveSettled()
+                toast = failure + Self.describe(error)
+                await refreshHome()
+                return false
+            }
+        }
+        return true
+    }
+
+    /// 问问: opens the item's conversation at the cat's message with its words quoted in the
+    /// composer (and the host draft). Nothing is sent: the cat wakes when the owner sends.
+    /// The composer then says above itself whom the text goes to (`ConversationStore.routing`).
+    func ask(about item: WaitingItem) {
+        open(conversationId: item.conversationId, title: item.conversationName, focusMessageId: item.messageId)
+        store(for: item.conversationId).quote(item)
+    }
+
+    /// Ids per Not now or 忽略 request: the host's per-call limit (protocol v1).
+    static let snoozeBatch = 200
 
     // MARK: Conversations
 
@@ -197,7 +386,7 @@ final class AppModel {
     /// What home already knows about a conversation (for the header before the fetch returns).
     func knownConversation(_ id: String) -> Conversation? {
         guard let home else { return nil }
-        if let line = (home.lines + home.olderLines).first(where: { $0.id == id }) { return line }
+        if let star = home.stars.first(where: { $0.id == id }) { return star.conversation }
         for slot in home.talking {
             switch slot {
             case .conversation(let c) where c.id == id: return c
@@ -207,12 +396,22 @@ final class AppModel {
         }
         if let item = home.working.first(where: { $0.id == id }) {
             return Conversation(id: item.id, title: item.title, cat: item.cat,
-                                status: ConversationStatus(kind: .working, text: "在干活"), parentId: item.parentId)
+                                status: ConversationStatus(kind: .working, text: "在干活", key: "working"), parentId: item.parentId)
         }
-        if let item = home.needsYou.first(where: { $0.conversationId == id }) {
-            return Conversation(id: id, title: item.conversationTitle, cat: item.cat, status: ConversationStatus(kind: .idle, text: ""))
+        if let item = home.waiting.first(where: { $0.conversationId == id }) {
+            return Conversation(id: id, title: item.conversationName, cat: item.cat, status: ConversationStatus(kind: .idle, text: ""))
         }
         return nil
+    }
+
+    /// Opens a conversation home knows by id (a star, a waiting item, a moon), scrolled to a message if given.
+    func open(conversationId id: String, title: String, focusMessageId: String? = nil) {
+        if let known = knownConversation(id) {
+            seed(known)
+        } else {
+            seed(Conversation(id: id, title: title, cat: nil, status: ConversationStatus(kind: .idle, text: "")))
+        }
+        path.append(.conversation(id: id, focusMessageId: focusMessageId))
     }
 
     private func knownGroupName(_ id: String) -> String? {
@@ -234,6 +433,7 @@ final class AppModel {
 
     private func updateFocus() {
         let next = openScreens.last
+        if frontConversationId != next { frontConversationId = next }
         guard next != focusedConversationId else { return }
         focusedConversationId = next
         sendFocus()
@@ -339,15 +539,18 @@ final class AppModel {
         guard let typed = try? GatewayEvent(event) else { return }
         switch typed {
         case .home(let fresh):
-            setHome(fresh, raw: Data(event.data.utf8))
+            setHome(fresh)
         case .status(let s):
-            home?.apply(status: s.status, to: s.conversationId)
+            ledger.apply(status: s.status, to: s.conversationId)
+            show()
             stores[s.conversationId]?.apply(status: s.status)
         case .delta(let d):
             stores[d.conversationId]?.apply(delta: d)
         case .message(let m):
             stores[m.conversationId]?.apply(message: m)
         case .reset:
+            // The gateway lost track (or started again): read everything again. Homes carry the
+            // gateway's run, so the ledger needs no telling which ones came later.
             Task { await refreshAfterReconnect() }
         case .unknown:
             break
@@ -377,12 +580,15 @@ final class AppModel {
 
     static func describe(_ error: Error) -> String {
         switch error {
-        case GatewayError.unreachable: "连不上家里的 Mac"
-        case GatewayError.certificateMismatch: "家里 Mac 的证书对不上，可能不是配对时那台"
+        case GatewayError.unreachable: String(localized: "连不上家里的 Mac")
+        case GatewayError.certificateMismatch: String(localized: "家里 Mac 的证书对不上，可能不是配对时那台")
+        case GatewayError.http(_, "upstream_unavailable", _): String(localized: "Mac 上的 Cat Café 现在没响应")
+        case GatewayError.http(_, "warming_up", _): String(localized: "家里的 Mac 刚启动，正在准备…")
+        case GatewayError.http(_, "send_unsettled", _): String(localized: "还没确认送到：这次没能发过去，之前那次可能还在路上。过一会儿再点重试")
         case GatewayError.http(_, _, let message?) where !message.isEmpty: message
-        case GatewayError.http(let status, let code, nil): "出错了（\(status)\(code.map { " \($0)" } ?? "")）"
-        case GatewayError.decoding: "家里传来的数据这一版看不懂"
-        default: "出错了"
+        case GatewayError.http(let status, let code, nil): String(localized: "出错了（\(status)\(code.map { " \($0)" } ?? "")）")
+        case GatewayError.decoding: String(localized: "家里传来的数据这一版看不懂")
+        default: String(localized: "出错了")
         }
     }
 }

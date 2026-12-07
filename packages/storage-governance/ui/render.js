@@ -75,10 +75,15 @@
     );
   }
 
+  function allocatedText(value, usage) {
+    if (!usage.unmeasuredFiles) return F.bytesText(value);
+    return '至少 ' + F.bytesText(usage.knownAllocatedBytes) + ' · ' + F.countText(usage.unmeasuredFiles) + ' 项未知';
+  }
+
   function renderTotals(summary) {
     var totals = summary.totals;
     return el('div', { class: 'totals' }, [
-      stat('磁盘占用', F.bytesText(totals.allocatedBytes), '这次扫描测得的落盘空间，已去重', true),
+      stat('磁盘占用', allocatedText(totals.allocatedBytes, totals), '这次扫描测得的落盘空间，已去重', true),
       stat('文件大小', F.bytesText(totals.logicalBytes), '文件显示大小的合计'),
       stat('文件', F.countText(totals.fileCount), F.countText(totals.volumeCount) + ' 个卷'),
     ]);
@@ -114,7 +119,7 @@
           el('span', { text: known ? '可用 ' + F.bytesText(volume.freeBytes) : '可用未知' }),
         ]),
         el('div', { class: 'volume-app' }, [
-          el('strong', { text: '本应用占用 ' + F.bytesText(volume.appAllocatedBytes) }),
+          el('strong', { text: '本应用占用 ' + allocatedText(volume.appAllocatedBytes, volume) }),
           el('span', {
             text:
               '文件大小 ' + F.bytesText(volume.appLogicalBytes) +
@@ -166,7 +171,7 @@
               el('span', { style: { width: (share === null ? 0 : share) + '%' } }),
             ),
           ]),
-          el('td', { class: 'num usage', text: F.bytesText(category.allocatedBytes) }),
+          el('td', { class: 'num usage', text: allocatedText(category.allocatedBytes, category) }),
           el('td', { class: 'num', text: F.bytesText(category.logicalBytes) }),
           el('td', { class: 'num', text: reclaim }),
           el('td', { class: 'num', text: F.countText(category.fileCount) }),
@@ -354,7 +359,8 @@
     return el('div', { class: 'pager' }, [
       el('span', {
         class: 'pager-text',
-        text: '第 ' + F.countText(start) + '–' + F.countText(end) + ' 条，共 ' + F.countText(page.totalMatched) + ' 条',
+        text: '第 ' + F.countText(start) + '–' + F.countText(end) + ' 条' +
+          (page.totalMatched === null ? '' : '，共 ' + F.countText(page.totalMatched) + ' 条'),
       }),
       el('div', { class: 'pager-actions' }, [
         el('button', {
@@ -447,12 +453,15 @@
     ]);
   }
 
-  function renderScope(summary) {
+  function renderScope(summary, onSource) {
     if (!summary.roots || summary.roots.length === 0) return null;
     var total = typeof summary.rootsCount === 'number' ? summary.rootsCount : summary.roots.length;
     var rows = summary.roots.map(function (root) {
       return el('div', { class: 'fold-row' }, [
-        el('div', { class: 'fold-path mono', title: root.path, text: root.path }),
+        onSource
+          ? el('button', { class: 'btn ghost fold-path mono', type: 'button', title: root.path, text: root.path,
+              onClick: function () { onSource(root); } })
+          : el('div', { class: 'fold-path mono', title: root.path, text: root.path }),
         el('div', { class: 'fold-detail' }, [
           el('span', { class: 'tag', text: M.roleLabel(root.role) }),
           el('span', { class: 'fold-sep', text: '·' }),
@@ -460,7 +469,7 @@
         ]),
         el('div', {
           class: 'fold-side',
-          text: root.included
+          text: root.pending ? '待测量' : root.included
             ? '已纳入' + (root.reason ? ' · ' + root.reason : '')
             : '未纳入' + (root.reason ? ' · ' + root.reason : ''),
         }),
@@ -635,6 +644,7 @@
     el: el,
     clear: clear,
     renderTotals: renderTotals,
+    allocatedText: allocatedText,
     renderVolumes: renderVolumes,
     renderCategories: renderCategories,
     renderWorktrees: renderWorktrees,
