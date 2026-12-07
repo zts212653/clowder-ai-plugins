@@ -56,15 +56,25 @@ test('cancelling local wait after dispatch does not confirm remote task terminat
   const result = Array.fromAsync(actions['a2a.startTurn'](
     { sessionId, invocationId: 'turn-1', prompt: 'hello' },
     { signal: new AbortController().signal, nativeRuntime: {
-      requestJson: (_request, signal) => new Promise((_resolve, reject) => {
+      requestJson: (request, signal) => new Promise((_resolve, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-        started.resolve();
+        started.resolve(request);
       }),
     } },
   ));
-  await started.promise;
+  const request = await started.promise;
   assert.deepEqual(actions['a2a.cancel']({ sessionId, invocationId: 'turn-1' }), { ok: false, code: 'unsupported' });
-  const [message, done] = await result;
+  const [message, diagnostic, done] = await result;
   assert.match(message.message, /remote task termination is unconfirmed/);
+  assert.deepEqual(diagnostic, {
+    type: 'diagnostics',
+    diagnostics: {
+      cancellationDiagnostics: {
+        localWaitCancelled: true,
+        remoteTermination: 'unconfirmed',
+        remoteExecution: { kind: 'a2a_task', id: request.body.params.id },
+      },
+    },
+  });
   assert.equal(done.outcome, 'cancelled');
 });

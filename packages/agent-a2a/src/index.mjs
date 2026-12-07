@@ -72,7 +72,7 @@ export default {
                 yield* failed('a2a_unavailable', 'HTTP A2A session or admitted HTTP transport is unavailable');
                 return;
               }
-              const turn = { invocationId, controller: new AbortController(), started: false };
+              const turn = { invocationId, controller: new AbortController(), remoteTaskId: undefined };
               const signal = AbortSignal.any([context.signal, turn.controller.signal]);
               turns.set(sessionId, turn);
               try {
@@ -84,7 +84,7 @@ export default {
                   method: 'tasks/send',
                   params: { id: requestId, message: { role: 'user', parts: [{ type: 'text', text: prompt }] } },
                 };
-                turn.started = true;
+                turn.remoteTaskId = body.params.id;
                 const { status, statusText, payload } = await context.nativeRuntime.requestJson({ requestId, body }, signal);
                 signal.throwIfAborted();
                 if (status < 200 || status >= 300) {
@@ -103,10 +103,21 @@ export default {
                   yield* failed('a2a_connection_error', 'A2A connection error');
                   return;
                 }
-                const message = turn.started
+                const message = turn.remoteTaskId
                   ? 'A2A local wait cancelled; remote task termination is unconfirmed'
                   : 'A2A cancelled before remote dispatch';
                 yield { type: 'error', code: 'a2a_cancelled', message, disposition: 'terminal' };
+                if (turn.remoteTaskId)
+                  yield {
+                    type: 'diagnostics',
+                    diagnostics: {
+                      cancellationDiagnostics: {
+                        localWaitCancelled: true,
+                        remoteTermination: 'unconfirmed',
+                        remoteExecution: { kind: 'a2a_task', id: turn.remoteTaskId },
+                      },
+                    },
+                  };
                 yield { type: 'done', outcome: 'cancelled' };
               } finally {
                 turns.delete(sessionId);
@@ -116,7 +127,7 @@ export default {
               const turn = turns.get(sessionId);
               if (!turn || turn.invocationId !== invocationId) return { ok: false, code: 'turn_ended' };
               turn.controller.abort();
-              return turn.started ? { ok: false, code: 'unsupported' } : { ok: true };
+              return turn.remoteTaskId ? { ok: false, code: 'unsupported' } : { ok: true };
             },
             'a2a.release'({ sessionId }) {
               sessions.delete(sessionId);
