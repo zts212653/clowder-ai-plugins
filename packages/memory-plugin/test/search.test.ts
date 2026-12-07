@@ -105,6 +105,18 @@ test('expanded document and literal conversation ranks keep a consistent finite 
   }, { documents });
 });
 
+test('raw document search retains Chinese clues that have no matching passage', async () => {
+  const query = '侧栏里的标签刚改好，刷新页面之后标签又变回去了';
+  await withPlugin(async (actions) => {
+    const result = await search(actions, { query, options: { scope: 'docs', mode: 'hybrid', depth: 'raw' } });
+    assert.deepEqual(result.hits.map(({ anchor }) => anchor), ['doc:sidebar']);
+    assert.equal(result.hits[0]?.passages, undefined);
+  }, { documents: [
+    documentRow('doc:sidebar', 'feature', '标签编辑后刷新页面丢失'),
+    documentRow('thread-sidebar', 'thread', '标签编辑后刷新页面丢失'),
+  ] });
+});
+
 test('a Chinese exact anchor remains first even when expanded clues find a current document', async () => {
   const query = '侧栏标签刷新';
   await withPlugin(async (actions) => {

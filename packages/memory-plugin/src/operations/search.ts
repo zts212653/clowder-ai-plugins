@@ -115,6 +115,7 @@ interface Request {
   readonly mode: 'lexical' | 'semantic' | 'hybrid';
   readonly filters: SearchFilters;
   readonly limit: number;
+  readonly documentWords: string[] | undefined;
 }
 
 /**
@@ -158,11 +159,16 @@ export class SearchOperations {
 
   async query(input: SearchInput): Promise<SearchResultDto> {
     await this.#assertCurrent();
+    const query = input.query.trim();
+    const filters = searchFilters(input.options);
     const request: Request = {
-      query: input.query.trim(),
+      query,
       mode: input.options.mode ?? 'lexical',
-      filters: searchFilters(input.options),
+      filters,
       limit: input.options.limit ?? 5,
+      documentWords: filters.kind === undefined && filters.threadAnchor === undefined
+        ? chineseDocumentWords(query)
+        : undefined,
     };
     const executed = input.options.depth === 'raw' ? await this.#raw(request, input.options.contextWindow) : null;
     if (executed !== null) {
@@ -170,7 +176,7 @@ export class SearchOperations {
       return {
         query: input.query,
         hits: executed.documents.map((row, index) =>
-          toHit(row, index, executed.summaries.get(row.anchor), executed.passages.get(row.anchor) ?? []),
+          toHit(row, index, executed.summaries.get(row.anchor), executed.passages.get(row.anchor)),
         ),
         degraded: executed.degraded,
         ...(executed.degradeReason === undefined ? {} : { degradeReason: executed.degradeReason }),
@@ -191,7 +197,7 @@ export class SearchOperations {
   // ── Summary depth: documents ──────────────────────────────────────
 
   async #summary(request: Request): Promise<Executed> {
-    const lexical = await this.#lexical(request.query, request.filters, request.limit);
+    const lexical = await this.#lexical(request);
     if (request.mode === 'lexical') return { rows: lexical, degraded: false, effectiveMode: 'lexical' };
 
     const vector = await this.#queryVector(request.query);
@@ -252,7 +258,7 @@ export class SearchOperations {
     return anchors.filter((entry) => admitted.has(entry.anchor)).slice(0, limit);
   }
 
-  async #lexical(query: string, filters: SearchFilters, limit: number): Promise<DocRow[]> {
+  async #lexical({ query, filters, limit, documentWords }: Request): Promise<DocRow[]> {
     const seen = new Set<string>();
     const rows: DocRow[] = [];
     const collect = (batch: DocRow[]) => {
@@ -278,10 +284,7 @@ export class SearchOperations {
       break;
     }
 
-    // Chinese word expansion augments FTS at summary depth while retaining the full literal query.
-    const documentWords = filters.kind === undefined && filters.threadAnchor === undefined
-      ? chineseDocumentWords(query)
-      : undefined;
+    // Retain the full literal query while adding segmented document matches.
     if (documentWords) {
       await this.#searchCheckpoint();
       const literalWords = [...new Set(query.toLowerCase().split(/\s+/))];
@@ -383,7 +386,7 @@ export class SearchOperations {
     }
 
     await this.#searchCheckpoint();
-    return this.#reportPassages(
+    const report = this.#reportPassages(
       candidates,
       request.limit,
       request.filters,
@@ -392,6 +395,15 @@ export class SearchOperations {
       degradeReason,
       effectiveMode,
     );
+    if (request.documentWords && report.documents.length < request.limit) {
+      const seen = new Set(report.documents.map((row) => row.anchor));
+      const documents = await this.#lexical(request);
+      // Passage hits stay ahead of document metadata matches, as in native raw recall.
+      report.documents.push(
+        ...documents.filter((row) => !seen.has(row.anchor)).slice(0, request.limit - report.documents.length),
+      );
+    }
+    return report;
   }
 
   async #lexicalPassages(query: string, filters: SearchFilters, limit: number): Promise<PassageRow[]> {

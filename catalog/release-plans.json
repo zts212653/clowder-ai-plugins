@@ -26,7 +26,7 @@
     {
       "pluginId": "official.memory",
       "version": "0.1.0-candidate.44",
-      "integrity": "sha512-Cy3MKqINp4Fq1ALZelLEIKlabt0mH8UbxrGld0xVRasQ8TsGlO7gr6vl9jNRwsPrC8eatyovSZE7kOvE3QUSzA==",
+      "integrity": "sha512-4ON/b/xqJyvnXwoWvO8FxE8TW8JkzYJSyQNNhX0DQyFZQIoFD8Sc6CFM6P28Wd81MYS6q+Mf6dIDzysS30oyfA==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-08T08:00:00Z",
