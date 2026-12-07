@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/agent-agy",
-  "version": "0.2.0-alpha.4",
+  "version": "0.2.0-alpha.5",
   "private": true,
   "description": "Adapt native Antigravity CLI and ACP sessions.",
   "type": "module",

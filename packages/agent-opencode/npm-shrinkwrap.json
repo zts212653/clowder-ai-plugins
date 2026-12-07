@@ -1,12 +1,12 @@
 {
   "name": "@clowder-ai/agent-opencode",
-  "version": "0.2.0-alpha.3",
+  "version": "0.2.0-alpha.4",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "@clowder-ai/agent-opencode",
-      "version": "0.2.0-alpha.3",
+      "version": "0.2.0-alpha.4",
       "license": "MIT"
     }
   }

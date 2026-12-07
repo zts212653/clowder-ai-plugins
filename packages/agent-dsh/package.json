@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/agent-dsh",
-  "version": "0.2.0-alpha.2",
+  "version": "0.2.0-alpha.3",
   "private": true,
   "description": "Adapt DeepSeek Harness Desktop and standalone ACP sessions.",
   "type": "module",
