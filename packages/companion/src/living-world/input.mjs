@@ -34,7 +34,7 @@ export function installInput(e) {
   function pickUp() { ball.held = true; ball.pin = false; ball.ceil = false; ball.sqTo = 0; ball.fresh = false; return 'ball'; }
   /** A primary press. Returns what it took ('found' | 'hat' | 'pet' | 'ball' | 'box'), or null for a press on nothing of his. */
   function pointerDown(x, y) {
-    if (box.held) e.dropBox();   // a release that never reached this window (the hand let go off the click region)
+    pointerCancel();   // a new press cannot commit a previous drag whose release never reached this window
     Object.assign(press, { at: e.now(), x, y, moved: 0 });
     press.took = take(x, y);
     return press.took;
@@ -101,5 +101,17 @@ export function installInput(e) {
     if (cat.clip === 'nap') ptr.at = e.now();
   }
 
-  Object.assign(e, { pointerMove, pointerDown, pointerUp, ballHit, ballRadius });
+  /** The gesture ended without a release: no drop, throw or call, and no later release can finish the old press. */
+  function pointerCancel() {
+    press.took = null;
+    e.putBoxBack();
+    ptr.down = false;
+    ptr.hist = [];
+    cat.rub = false;
+    cat.pet = false;
+    cat.rubAfterSniff = false;
+    if (ball.held) { ball.held = false; ball.vx = 0; ball.vh = 0; ball.fresh = false; }
+  }
+
+  Object.assign(e, { pointerMove, pointerDown, pointerUp, pointerCancel, ballHit, ballRadius });
 }

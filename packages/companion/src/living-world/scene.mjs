@@ -38,7 +38,7 @@ const fraction = value => (Number.isFinite(value) ? Math.round(Math.min(1, Math.
 const GRIP_MIN = 12;   // window px: the thinnest band of the box still easy to take
 
 export function installScene(e) {
-  const { WD, K, cat, ball, box, paper, hearts, view: v } = e;
+  const { WD, K, cat, ball, box, paper, view: v } = e;
   const { BR, HAT } = K;
   const play = (name, at) => e.play(name, at);
 
@@ -106,25 +106,20 @@ export function installScene(e) {
     cat.restore = null;
     return at;
   }
-  /** Puts him straight into the saved scene. Anything unreadable keeps what he has; returns false for a foreign snapshot. */
+  /** Puts him into this archive from a fresh scene; optional fields missing in older archives use this floor's defaults.
+   * A foreign snapshot is not a successful read and leaves the current scene alone. */
   function restoreScene(snap) {
     if (!plain(snap) || snap.schemaVersion !== SCHEMA_VERSION) return false;
+    e.resetScene();
     const field = name => (plain(snap[name]) ? snap[name] : {});
     const pose = field('pose'), activity = field('activity');
-    // what this run had going is let go: no hiding, no hand, no lure, no wall, no leftover hearts
-    Object.assign(cat, {
-      hide: null, sink: 0, wall: null, y: 0, fix: null, spread: null, lure: null, pet: false, rub: false, rubAfterSniff: false,
-      resume: null, restore: null, want: null, tiltUntil: 0, miss: false, climbLeft: 0, leap: 0, nearSince: 0, leftAt: 0, hurry: false,
-    });
-    hearts.length = 0; paper.grab = null; e.putBoxBack();   // a box in the hand: back where it was kept, never half-way
-    Object.assign(ball, { held: false, pin: false, fresh: false, vx: 0, vh: 0, sq: 0, sqv: 0, sqTo: 0 });
     const saved = { ball: field('ball'), paper: field('paper'), box: field('box') };
     if (isFraction(saved.ball.x)) ball.x = saved.ball.x * v.worldW;
     ball.ceil = saved.ball.ceil === true;
     if (ball.ceil) ball.x = e.ceilingX(ball.x);   // a corner ball saved by an older body comes back where he can reach it
     ball.h = ball.ceil ? v.CEIL - BR : Math.max(BR, isFraction(saved.ball.h) ? saved.ball.h * v.CEIL : BR);   // a ball saved in the hand falls
     if (isFraction(saved.paper.x)) paper.x = saved.paper.x * v.worldW;
-    if (isFraction(saved.box.x)) box.x = saved.box.x * v.worldW;   // a scene saved before bridge 1.9, or never moved: it stays where it is
+    if (isFraction(saved.box.x)) box.x = saved.box.x * v.worldW;   // before bridge 1.9: the default, never another scene's box
     if (FACING[pose.facing]) cat.facing = FACING[pose.facing];
     if (isFraction(pose.x)) cat.x = pose.x * v.worldW;
     if (snap.lastSolo === null || SOLOS.has(snap.lastSolo)) cat.lastSolo = snap.lastSolo ?? undefined;

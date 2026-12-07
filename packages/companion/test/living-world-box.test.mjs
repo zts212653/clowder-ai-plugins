@@ -258,7 +258,7 @@ test('a smaller work area puts the box back inside the walls, with him in it', (
   assert.ok(Math.abs(engine.cat.x - engine.box.x - inside) < 1e-9, 'still in the same place inside it');
 });
 
-test('restore: a saved place comes back (kept on screen); a scene with no place for it leaves it where it stands, and a box in the hand goes back where it was kept', () => {
+test('restore: a saved place comes back on screen; an older scene without a box starts at the default, never the previous scene’s place', () => {
   const w = world();
   const engine = quiet(w);
   engine.restoreScene(saved({ box: { x: 0.4 } }));
@@ -274,10 +274,10 @@ test('restore: a saved place comes back (kept on screen); a scene with no place 
     fresh.pointerDown(x, y);
     fresh.pointerMove(x + 400, y);
     fresh.pointerUp();
-    const stands = fresh.box.x;
-    assert.ok(stands > BOX.x);
+    assert.ok(fresh.box.x > BOX.x);
+    const stands = fresh.boxPlace(BOX.x);
     fresh.restoreScene(saved(box === undefined ? {} : { box }));
-    assert.equal(fresh.box.x, stands, `${JSON.stringify(box)}: where it stands`);
+    assert.equal(fresh.box.x, stands, `${JSON.stringify(box)}: the default for this floor`);
     fresh.pointerDown(...onBox(fresh));
     fresh.pointerMove(x + 800, y);
     fresh.restoreScene(saved(box === undefined ? {} : { box }));
