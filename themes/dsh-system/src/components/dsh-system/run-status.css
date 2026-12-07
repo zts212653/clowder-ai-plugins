@@ -1,0 +1,70 @@
+.msg-meta-start:has(.roll) {
+  display: flex;
+  align-items: center;
+}
+
+.msg-meta .meta-btn:has(.roll) {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.msg-meta .roll {
+  display: inline-flex;
+  align-items: center;
+  block-size: auto;
+  min-inline-size: 0;
+  max-inline-size: min(42ch, 100%);
+  line-height: inherit;
+}
+
+.msg-meta .roll-in {
+  flex-direction: row;
+  align-items: center;
+  gap: .35em;
+  min-inline-size: 0;
+  animation: none;
+}
+
+.msg-meta .roll-in > span {
+  block-size: auto;
+  min-inline-size: 0;
+  overflow: hidden;
+}
+
+.msg-meta .roll-a { animation: none; }
+.msg-meta .roll-a > .vw-turn { display: none; }
+.msg-meta .roll-b { flex: 0 0 auto; }
+.msg-meta .roll-b::before { content: '·'; margin-inline-end: .35em; }
+
+.cafe-m[data-mid="typing"] .msg-meta-start > .meta-btn[data-act="cafeExecOpen"]:not(:empty)::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  inline-size: 5px;
+  block-size: 5px;
+  margin-inline-end: .45em;
+  vertical-align: middle;
+  border-radius: 50%;
+  background: var(--fg-muted);
+  animation: dsh-run-pulse 2s ease-in-out infinite;
+}
+
+.cafe-m[data-mid="typing"] .msg-meta:has(.err, .vw-t-warn) .msg-meta-start > .meta-btn[data-act="cafeExecOpen"]::before {
+  background: var(--warn);
+  animation: none;
+}
+
+.msg-meta .err { color: var(--warn); }
+
+@keyframes dsh-run-pulse {
+  50% { opacity: .43; }
+}
+
+:root[data-motion="reduce"] .cafe-m[data-mid="typing"] .msg-meta-start > .meta-btn[data-act="cafeExecOpen"]::before {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cafe-m[data-mid="typing"] .msg-meta-start > .meta-btn[data-act="cafeExecOpen"]:not(:empty)::before { animation: none; }
+}
