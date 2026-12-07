@@ -10,6 +10,7 @@ const policy = [{ name: 'cat-cafe-collab', approvalMode: 'approve', toolNames: [
 const configured = { 'cat-cafe-collab': { enabled: true, default_tools_approval_mode: 'approve' },
   'legacy-blocked': { enabled: false } };
 const ready = { name: 'cat-cafe-collab', runtimeStatus: 'connected', tools: { get_message: {}, list_threads: {} } };
+const mcpStatus = { type: 'mcp_status', servers: [{ name: ready.name, status: 'connected' }] };
 
 function fixture(t, { config = configured, inventory = [ready], holdInventory = false, items = [], policyConfig, serverRequests = [],
   requestInteraction, waitForResponse, accountReply, authorizeAccount,
@@ -66,8 +67,8 @@ function fixture(t, { config = configured, inventory = [ready], holdInventory = 
     ...(nativePolicy ? { nativePolicy } : {}),
     ...(planMode ? { planMode } : {}),
   }, context);
-  const turn = () => Array.fromAsync(worker.actions.startTurn({
-    sessionId: 'host-invocation', invocationId: 'host-invocation', prompt: 'synthetic prompt',
+  const turn = (options = {}) => Array.fromAsync(worker.actions.startTurn({
+    sessionId: 'host-invocation', invocationId: 'host-invocation', prompt: 'synthetic prompt', ...options,
   }, context));
   const cancel = () => worker.actions.cancel({ sessionId: 'host-invocation', invocationId: 'host-invocation' });
   return { requests, opened, open, turn, cancel, inventoryRequested, inventoryResponse };
@@ -77,11 +78,22 @@ test('same native UUID keeps exactly the Host-admitted MCP tools before the firs
   const f = fixture(t);
   assert.deepEqual(await f.open(), { ok: true, binding: { state: 'bound', nativeSessionId: threadId } });
   const result = await f.turn();
-  assert.deepEqual(result, [{ type: 'native_bound', nativeSessionId: threadId }, { type: 'done', outcome: 'completed' }]);
+  assert.deepEqual(result, [{ type: 'native_bound', nativeSessionId: threadId }, mcpStatus, { type: 'done', outcome: 'completed' }]);
   assert.deepEqual(f.opened, [{ hostSessionId: 'host-invocation', args: ['app-server'] }]);
   assert.deepEqual(f.requests.map(r => r.method), ['initialize', 'initialized', 'config/read', 'configRequirements/read',
     'account/read', 'thread/read', 'thread/resume', 'mcpServerStatus/list', 'turn/start']);
   assert.equal(f.requests.find(r => r.method === 'mcpServerStatus/list').params.threadId, threadId);
+});
+
+test('the first model turn stays unsent when a required scoped MCP tool is absent', async t => {
+  const f = fixture(t);
+  assert.equal((await f.open()).ok, true);
+  const missing = 'cat-cafe-collab::missing_tool';
+  assert.deepEqual(await f.turn({ requiredTools: ['cat-cafe-collab::get_message', missing] }), [
+    { type: 'diagnostics', diagnostics: { requiredToolsUnavailable: { code: 'required_tools_unavailable', missingTools: [missing] } } },
+    { type: 'done', outcome: 'failed', errorCode: 'required_tools_unavailable' },
+  ]);
+  assert.equal(f.requests.some(request => request.method === 'turn/start'), false);
 });
 
 test('ordinary native auth hands Host only a same-connection account/workspace digest before touching history', async t => {
@@ -191,6 +203,7 @@ test('an authorized ordinary thread preserves native shell, write and upstream a
   assert.deepEqual(f.requests.find(r => r.method === 'thread/resume').params.approvalPolicy, 'on-request');
   assert.deepEqual(await f.turn(), [
     { type: 'native_bound', nativeSessionId: threadId },
+    mcpStatus,
     { type: 'tool_call', callId: shell.id, name: 'Bash', input: { command: shell.command, cwd } },
     { type: 'tool_result', callId: shell.id, status: 'ok', output: 'fixture' },
     { type: 'tool_call', callId: edit.id, name: 'Edit', input: { paths: ['fixture.txt'] } },
@@ -264,6 +277,7 @@ test('surfaces the admitted MCP call and its exact completion, without forwardin
   assert.equal((await f.open()).ok, true);
   assert.deepEqual(await f.turn(), [
     { type: 'native_bound', nativeSessionId: threadId },
+    mcpStatus,
     { type: 'tool_call', callId: item.id, name: 'mcp:cat-cafe-collab/get_message', input: item.arguments },
     { type: 'tool_result', callId: item.id, status: 'ok', output: 'private read' },
     { type: 'done', outcome: 'completed' },

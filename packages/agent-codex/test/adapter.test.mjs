@@ -3,27 +3,25 @@ import { test } from 'node:test';
 import plugin from '../src/adapter.mjs';
 import packaged from '../src/index.mjs';
 
-test('only the Codex CLI contribution plans managed login without an execution port', () => {
+test('both Codex carriers plan managed login without an execution port', () => {
   const { actions } = packaged.create().start();
   const inaccessibleNativeRuntime = new Proxy({}, {
     get() {
       assert.fail('a credential-free login plan must not access a native port');
     },
   });
-  assert.deepEqual(
-    actions['codex.login']({ args: ['untrusted'] }, { nativeRuntime: inaccessibleNativeRuntime }),
-    ['-c', 'cli_auth_credentials_store="file"', 'login'],
-  );
-  assert.equal(Object.hasOwn(actions, 'codex-app-server.login'), false);
+  for (const carrier of ['codex', 'codex-app-server'])
+    assert.deepEqual(
+      actions[carrier + '.login']({ args: ['untrusted'] }, { nativeRuntime: inaccessibleNativeRuntime }),
+      ['-c', 'cli_auth_credentials_store="file"', 'login'],
+    );
 });
 
-test('only the CLI contribution consumes one pre-authorized catalog read', async () => {
+test('both Codex carriers consume one pre-authorized catalog read', async () => {
   const { actions } = packaged.create().start();
   const signal = new AbortController().signal;
   let calls = 0;
-  const catalog = await actions['codex.catalog'](
-    { model: 'edited-by-request', args: ['do-not-run'] },
-    {
+  const context = {
       signal,
       nativeRuntime: {
         async readCatalog(...input) {
@@ -32,11 +30,11 @@ test('only the CLI contribution consumes one pre-authorized catalog read', async
           return { models: [{ visibility: 'list', slug: 'shown' }] };
         },
       },
-    },
-  );
-  assert.deepEqual(catalog, { status: 'live', models: [{ value: 'shown', label: 'shown' }] });
-  assert.equal(calls, 1);
-  assert.equal(Object.hasOwn(actions, 'codex-app-server.catalog'), false);
+  };
+  for (const carrier of ['codex', 'codex-app-server'])
+    assert.deepEqual(await actions[carrier + '.catalog']({ args: ['do-not-run'] }, context),
+      { status: 'live', models: [{ value: 'shown', label: 'shown' }] });
+  assert.equal(calls, 2);
   await assert.rejects(actions['codex.catalog']({}, { signal }), /catalog_unavailable/);
 });
 
@@ -277,7 +275,7 @@ test('Codex streams command, MCP and file changes only when Host grants allowToo
   assert.deepEqual(restricted.map((event) => event.type), ['native_bound', 'output', 'done']);
 });
 
-test('only Codex CLI quota consumes the fixed account GET and preserves body priority and header-only values', async () => {
+test('both Codex carriers use the same fixed quota GET and preserve body priority and header-only values', async () => {
   const { actions } = packaged.create().start();
   const signal = new AbortController().signal;
   let requests = 0;
@@ -304,7 +302,7 @@ test('only Codex CLI quota consumes the fixed account GET and preserves body pri
       },
     },
   };
-  assert.deepEqual(await actions['codex.quota']({ url: 'https://irrelevant.example', body: { secret: 'unused' } }, context), {
+  const expected = {
     source: 'provider-response',
     observedAt: 12345,
     windows: [
@@ -312,9 +310,10 @@ test('only Codex CLI quota consumes the fixed account GET and preserves body pri
       { id: 'codex-main', label: '每周使用限额', unit: 'ratio', used: 0.07 },
       { id: 'codex-overflow', label: '溢出额度', unit: 'ratio', used: 0.875 },
     ],
-  });
-  assert.equal(requests, 1);
-  assert.equal(Object.hasOwn(actions, 'codex-app-server.quota'), false);
+  };
+  for (const carrier of ['codex', 'codex-app-server'])
+    assert.deepEqual(await actions[carrier + '.quota']({ url: 'https://irrelevant.example' }, context), expected);
+  assert.equal(requests, 2);
   await assert.rejects(actions['codex.quota']({}, { signal }), /quota_unavailable/);
   await assert.rejects(
     actions['codex.quota']({}, { signal, nativeRuntime: { requestJson: async () => ({ status: 429 }) } }),
@@ -329,4 +328,35 @@ test('only Codex CLI quota consumes the fixed account GET and preserves body pri
     }),
     /quota_unavailable/,
   );
+});
+
+test('both Codex carriers forward local history through the scoped Host port', async () => {
+  const { actions } = packaged.create().start();
+  const signal = new AbortController().signal;
+  const session = { sessionId: 'legacy-native' };
+  const context = {
+    signal,
+    nativeRuntime: {
+      localSessions: {
+        async list(...args) {
+          assert.deepEqual(args, [3, signal]);
+          return { sessions: [session] };
+        },
+        async inspect(...args) {
+          assert.deepEqual(args, [session.sessionId, signal]);
+          return session;
+        },
+      },
+    },
+  };
+  for (const carrier of ['codex', 'codex-app-server']) {
+    assert.deepEqual(
+      await actions[carrier + '.listLocalSessions']({ limit: 3, cwd: 'ignored', account: 'ignored' }, context),
+      { sessions: [session] },
+    );
+    assert.equal(
+      await actions[carrier + '.inspectLocalSession']({ ...session, cwd: 'ignored', account: 'ignored' }, context),
+      session,
+    );
+  }
 });

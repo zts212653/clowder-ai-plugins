@@ -35,7 +35,9 @@ async function fixture(t, options = {}) {
         order.push('turn/start');
         if (options.toolCall) send({ id: 701, method: 'item/tool/call', params: { threadId, turnId, callId: 'call-1', tool: options.toolCall, arguments: {}, ...options.toolScope } });
         reply({ turn: { id: turnId, status: 'inProgress' } });
-        send({ method: 'thread/tokenUsage/updated', params: { threadId, turnId, tokenUsage: { last: { inputTokens: 15 }, total: { inputTokens: 1015 } } } });
+        send({ method: 'thread/tokenUsage/updated', params: { threadId, turnId, tokenUsage: {
+          last: { inputTokens: 15 }, total: { inputTokens: 1015 }, modelContextWindow: 30000,
+        } } });
         if (!options.toolCall && !options.hold) complete();
       }
       if (line.id === 701 && !line.method) { toolResult = line.result ?? line.error; complete(); }
@@ -84,7 +86,10 @@ test('bounded watcher binds before a new turn and durably completes after a scop
   const it = f.start();
   assert.deepEqual((await it.next()).value, { type: 'native_bound', nativeSessionId: threadId });
   assert.deepEqual(f.order, ['account', 'prepare']);
-  assert.deepEqual(await Array.fromAsync(it), [{ type: 'done', outcome: 'completed' }]);
+  assert.deepEqual(await Array.fromAsync(it), [{
+    type: 'done', outcome: 'completed',
+    messageUsage: { inputTokens: 15, lastTurnInputTokens: 15, contextUsedTokens: 15, contextWindowSize: 30000 },
+  }]);
   assert.deepEqual(f.order, ['account', 'prepare', 'before', 'turn/start', 'accepted', 'tool', 'completed']);
   const thread = f.calls.find(c => c.method === 'thread/start').params;
   assert.deepEqual([thread.baseInstructions, thread.developerInstructions, thread.sandbox, thread.approvalPolicy],

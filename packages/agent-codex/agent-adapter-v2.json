@@ -16,8 +16,13 @@
         "release",
         "login",
         "catalog",
-        "quota"
+        "quota",
+        "listLocalSessions",
+        "inspectLocalSession"
       ],
+      "capabilities": {
+        "mcp": { "schemaDelivery": "host-core" }
+      },
       "catalogProbe": {
         "args": [
           "debug",
@@ -54,17 +59,38 @@
         "startTurn",
         "cancel",
         "release",
-        "input"
+        "input",
+        "inspectInput",
+        "inspectSessionContinuity",
+        "status",
+        "login",
+        "catalog",
+        "quota",
+        "listLocalSessions",
+        "inspectLocalSession"
       ],
       "legacyRefs": [
         "plugin:local.agent-codex-app-server-candidate/codex-app-server"
       ],
+      "catalogProbe": {
+        "args": ["debug", "models"],
+        "result": {
+          "list": "models",
+          "fields": ["visibility", "slug", "display_name", "description"],
+          "nested": {
+            "name": "supported_reasoning_levels",
+            "fields": ["effort", "description"]
+          }
+        }
+      },
       "capabilities": {
         "interaction": true,
         "watcher": true,
         "watcherPanel": true,
         "liveCompanion": true,
-        "memoryCuration": true
+        "memoryCuration": true,
+        "requiredToolsPreflight": true,
+        "mcp": { "schemaDelivery": "host-core" }
       }
     }
   ]

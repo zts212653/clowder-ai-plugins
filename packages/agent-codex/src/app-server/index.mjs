@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
 import { createAppServerRpc, isMissingSavedThread } from './app-server-rpc.mjs';
 import { parseMcpPolicy, matchesMcpConfiguration, matchesMcpInventory } from './mcp-inventory.mjs';
+import { projectCodexSubexecution } from './subexecution-identity.mjs';
+import { createCodexSubexecutionTracker } from './subexecution-tracker.mjs';
 
 const STOP_GRACE_MS = 5_000;
 const nativeId = (value) => typeof value === 'string' && /^[^\s\x00-\x1f]{1,512}$/.test(value);
@@ -76,7 +78,7 @@ function create() {
           describe: () => ({
             title: 'Codex App Server',
             applies: { prompt: 'live', tools: 'restart', model: 'live', options: 'live' },
-            input: { steer: true, readReceipt: true },
+            input: { steer: true, readReceipt: true, inspect: true },
           }),
           async detect(_input, context) {
             const state = await context?.nativeRuntime?.inspect?.(context.signal);
@@ -216,6 +218,15 @@ function create() {
               return { ok: false, code: 'failed', reason: failureReason };
             }
           },
+          inspectSessionContinuity({ sessionId, requestedRuntimeSessionId }) {
+            const session = sessions.get(sessionId);
+            if (!session) return { evidence: { kind: 'unavailable', reason: 'binding_mismatch' } };
+            const runtimeSessionId = session.nativeId;
+            return { evidence: requestedRuntimeSessionId === undefined
+              ? { kind: 'started', runtimeSessionId }
+              : { kind: runtimeSessionId === requestedRuntimeSessionId ? 'resumed' : 'mismatched',
+                requestedRuntimeSessionId, runtimeSessionId } };
+          },
           async *startTurn(input, context) {
             const session = sessions.get(input.sessionId);
             if (!session || session.turn) {
@@ -279,12 +290,13 @@ function create() {
             let wake;
             let connectionClosed = false;
             const matchesCompletion = (event) =>
-              turn.id && event.method === 'turn/completed' && event.params.turn?.id === turn.id;
+              turn.id && event.method === 'turn/completed' && event.params.threadId === session.nativeId &&
+              event.params.turn?.id === turn.id;
             const unsubscribe = session.rpc.subscribe((event) => {
               if (event === null) {
                 connectionClosed = true;
                 turn.ended = true;
-              } else if (event.params?.threadId === session.nativeId) {
+              } else if (event.params?.threadId) {
                 if (matchesCompletion(event)) turn.ended = true;
                 received.push(event);
               }
@@ -332,7 +344,7 @@ function create() {
             context.signal.addEventListener('abort', onAbort, { once: true });
             const streamed = new Set();
             const visibleCalls = new Map();
-            let visibleMcpTools;
+            let visibleMcpTools, mcpStatus;
             try {
               context.signal.throwIfAborted();
               if (watcher) {
@@ -347,7 +359,11 @@ function create() {
                 if (proceed === false) { yield { type: 'done', outcome: 'completed' }; return; }
                 if (proceed !== true) throw new Error('Watcher turn admission unavailable');
               }
-              if (session.mcpPolicy || watcher) {
+              const requiredTools = input.requiredTools ?? [];
+              if (!Array.isArray(requiredTools) || requiredTools.length > 256 ||
+                  !requiredTools.every(tool => typeof tool === 'string' && tool.length > 0 && tool.length <= 512))
+                throw new Error('Invalid required tool set');
+              if (session.mcpPolicy || watcher || requiredTools.length) {
                 const inventory = await session.rpc.request('mcpServerStatus/list', {
                   threadId: session.nativeId, detail: 'toolsAndAuthOnly', limit: 100,
                 }).catch(() => undefined);
@@ -357,10 +373,25 @@ function create() {
                 }
                 context.signal.throwIfAborted();
                 visibleMcpTools = matchesMcpInventory(inventory, session.mcpPolicy ?? new Map());
+                const available = new Set(visibleMcpTools ? [...visibleMcpTools].flatMap(([server, tools]) =>
+                  [...tools].map(tool => `${server}::${tool}`)) : []);
+                const missing = requiredTools.filter(tool => !available.has(tool));
+                if (missing.length) {
+                  yield { type: 'diagnostics', diagnostics: { requiredToolsUnavailable: {
+                    code: 'required_tools_unavailable', missingTools: missing,
+                  } } };
+                  yield { type: 'done', outcome: 'failed', errorCode: 'required_tools_unavailable' };
+                  return;
+                }
                 if (!visibleMcpTools) {
                   yield { type: 'done', outcome: 'failed', errorCode: 'codex_mcp_inventory_mismatch' };
                   return;
                 }
+                mcpStatus = inventory.data.flatMap(server => {
+                  if (!visibleMcpTools.has(server?.name)) return [];
+                  const status = server.runtimeStatus === 'starting' ? 'pending' : server.runtimeStatus;
+                  return ['connected', 'pending'].includes(status) ? [{ name: server.name, status }] : [];
+                });
               }
               const model = Object.hasOwn(input, 'model') ? input.model : session.model;
               const effort = Object.hasOwn(input, 'effort') ? input.effort : session.effort;
@@ -388,6 +419,10 @@ function create() {
                 throw new Error('Codex App Server did not acknowledge the turn');
               turn.id = result.turn.id;
               turn.ended ||= received.some(matchesCompletion);
+              const subexecutions = createCodexSubexecutionTracker({
+                binding: { threadId: session.nativeId, turnId: turn.id },
+                readThread: threadId => session.rpc.request('thread/read', { threadId, includeTurns: false }),
+              });
               if (watcher) await watcherPort.accepted({ threadId: session.nativeId, turnId: turn.id });
               acknowledged.resolve();
               if (turn.cancelRequested) void requestStop(session, turn)?.catch(() => undefined);
@@ -395,6 +430,7 @@ function create() {
                 session.bindingEmitted = true;
                 yield { type: 'native_bound', nativeSessionId: session.nativeId };
               }
+              if (mcpStatus?.length) yield { type: 'mcp_status', servers: mcpStatus };
 
               while (received.length || !connectionClosed) {
                 const event = received.shift();
@@ -413,6 +449,9 @@ function create() {
                   continue;
                 }
                 const params = event.params;
+                const subexecution = await subexecutions.observe(event);
+                if (subexecution.event && !turn.cancelRequested) yield projectCodexSubexecution(subexecution.event, input.invocationId);
+                if (subexecution.scope !== 'root' || params.threadId !== session.nativeId) continue;
                 if (matchesCompletion(event)) {
                   const status = params.turn.status;
                   if (watcher && status === 'completed') {
@@ -424,7 +463,7 @@ function create() {
                       watcherPort.completed({ threadId: session.nativeId, turnId: turn.id, history,
                         ...(usage?.value ? { usage: usage.value } : {}) }));
                   }
-                  const messageUsage = watcher ? undefined : usage?.messageUsage;
+                  const messageUsage = usage?.messageUsage;
                   yield {
                     type: 'done',
                     outcome: status === 'completed' ? 'completed' : status === 'interrupted' ? 'cancelled' : 'failed',
@@ -443,6 +482,8 @@ function create() {
                   continue;
                 }
                 if (turn.cancelRequested) continue;
+                if (event.method === 'item/reasoning/summaryTextDelta' && typeof params.delta === 'string' && params.delta)
+                  yield { type: 'thinking', text: params.delta.slice(0, 65536) };
                 const item = params.item;
                 if (item?.type === 'mcpToolCall') {
                   if (!nativeId(item.id) || !visibleMcpTools?.get(item.server)?.has(item.tool)) continue;
@@ -544,6 +585,14 @@ function create() {
             );
             turn.inputDeliveries.set(deliveryId, { content, result, read: false });
             return result;
+          },
+          async inspectInput({ sessionId, invocationId, deliveryId }) {
+            const turn = sessions.get(sessionId)?.turn;
+            if (!turn?.id || turn.invocationId !== invocationId) return 'unknown';
+            const delivery = turn.inputDeliveries.get(deliveryId);
+            if (!delivery) return turn.ended ? 'unknown' : 'not_accepted';
+            const result = await delivery.result;
+            return delivery.read || result.status === 'accepted' ? 'accepted' : 'unknown';
           },
           async cancel({ sessionId, invocationId }) {
             const session = sessions.get(sessionId);
