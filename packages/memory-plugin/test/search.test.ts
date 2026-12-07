@@ -20,13 +20,14 @@ async function withPlugin(
   run: (actions: MemoryActions) => Promise<void>,
   {
     withVectors = false,
+    documents,
     embedding,
     assertCurrent,
-  }: { withVectors?: boolean; embedding?: MemoryEmbeddingPort; assertCurrent?: () => Promise<void> } = {},
+  }: { withVectors?: boolean; documents?: string[][]; embedding?: MemoryEmbeddingPort; assertCurrent?: () => Promise<void> } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'memory-search-'));
   const canonicalPath = join(root, 'evidence.sqlite');
-  seedEvidenceDatabase(canonicalPath, withVectors);
+  seedEvidenceDatabase(canonicalPath, withVectors, documents);
   const ports = host(fakeKv().port, canonicalPath, root, embedding, assertCurrent);
   const activation = (await createMemoryPluginModule().create(manifest).start(ports)) as unknown as {
     actions: MemoryActions;
@@ -64,6 +65,55 @@ test('a lexical query returns ranked hits from the real evidence schema', async 
     assert.equal(witness.kind, 'lesson');
     assert.equal(witness.title, 'Chrysanthemum v0141 migration witness');
   });
+});
+
+const documentRow = (anchor: string, kind: string, title: string, keywords = '[]', status = 'active') =>
+  [anchor, kind, status, title, '', keywords, '2026-11-20T00:00:00.000Z', 'validated', 'query'];
+
+test('project documents recover Chinese word clues without expanding conversation recall', async () => {
+  const query = '怎么排查侧栏标签刷新后消失';
+  await withPlugin(async (actions) => {
+    const all = await search(actions, { query, options: {} });
+    const docs = await search(actions, { query, options: { scope: 'docs' } });
+    const threads = await search(actions, { query, options: { scope: 'threads' } });
+    for (const result of [all, docs]) {
+      assert.deepEqual(result.hits.map(({ anchor }) => anchor), ['doc:sidebar']);
+    }
+    assert.deepEqual(threads.hits, []);
+  }, { documents: [
+    documentRow('doc:sidebar', 'feature', '排查刷新后消失的侧栏标签'),
+    documentRow('thread-sidebar', 'thread', '排查刷新后消失的侧栏标签'),
+    documentRow('session-sidebar', 'session', '排查刷新后消失的侧栏标签'),
+  ] });
+});
+
+test('expanded document and literal conversation ranks keep a consistent finite prefix', async () => {
+  const query = 'sqlite pragma 侧栏里的标签刚改好，刷新页面之后标签又变回去了';
+  const documents = [
+    documentRow('doc:new', 'feature', '标签 刷新', '["标签"]'),
+    documentRow('doc:legacy', 'feature', 'sqlite pragma', '["sqlite"]'),
+    documentRow('thread-legacy', 'thread', 'sqlite pragma'),
+  ];
+  await withPlugin(async (actions) => {
+    const expected = ['doc:new', 'doc:legacy', 'thread-legacy'];
+    for (const limit of [1, 2, 5]) {
+      const result = await search(actions, { query, options: { scope: 'all', limit } });
+      assert.deepEqual(result.hits.map(({ anchor }) => anchor), expected.slice(0, limit));
+    }
+    const thread = await search(actions, { query, options: { threadId: 'legacy' } });
+    assert.deepEqual(thread.hits.map(({ anchor }) => anchor), ['thread-legacy']);
+  }, { documents });
+});
+
+test('a Chinese exact anchor remains first even when expanded clues find a current document', async () => {
+  const query = '侧栏标签刷新';
+  await withPlugin(async (actions) => {
+    const result = await search(actions, { query, options: { scope: 'docs' } });
+    assert.deepEqual(result.hits.map(({ anchor }) => anchor), [query, 'doc:expanded']);
+  }, { documents: [
+    documentRow(query, 'feature', '精确目标'),
+    documentRow('doc:expanded', 'feature', '刷新后侧栏的标签行为'),
+  ] });
 });
 
 test('lexical search rejects a canceled caller before retrieving candidates', async () => {

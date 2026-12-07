@@ -25,6 +25,17 @@
     },
     {
       "pluginId": "official.memory",
+      "version": "0.1.0-candidate.44",
+      "integrity": "sha512-Cy3MKqINp4Fq1ALZelLEIKlabt0mH8UbxrGld0xVRasQ8TsGlO7gr6vl9jNRwsPrC8eatyovSZE7kOvE3QUSzA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-08T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/244",
+      "reason": "Restore Chinese document recall parity with Host #2264 while keeping the first npm publication and directory activation gated.",
+      "condition": "Confirm this exact archive on the native matrix and paired Host #2056 in Windows Owner Manager, then match registry integrity before catalog activation."
+    },
+    {
+      "pluginId": "official.memory",
       "version": "0.1.0-candidate.43",
       "integrity": "sha512-PkXWNew1nef8hkOhQxq5Ycbuufbr/3cpjtXaAZS4LkGE8SawQvff+P8wcrphVIM+1Zvm82GRQhLE4nXNTs3D7A==",
       "disposition": "defer",

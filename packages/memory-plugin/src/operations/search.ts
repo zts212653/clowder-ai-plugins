@@ -11,7 +11,13 @@ import {
   type PassageRow,
   type SearchFilters,
 } from './evidence-database.js';
-import { buildProgressiveFtsQueries, splitLexicalBackfillWords } from './fts.js';
+import {
+  buildProgressiveFtsQueries,
+  chineseDocumentWords,
+  parseKeywordList,
+  rankChineseDocumentBackfillRows,
+  splitLexicalBackfillWords,
+} from './fts.js';
 import {
   fuseByReciprocalRank,
   generationStillCurrent,
@@ -259,7 +265,8 @@ export class SearchOperations {
 
     // Exact anchor first: FTS5 unicode61 splits identifiers like "F042", so an
     // anchor-shaped query would otherwise lose the precision the caller asked for.
-    collect(this.#reader.exactAnchor(query, filters));
+    const exact = this.#reader.exactAnchor(query, filters);
+    collect(exact);
 
     // Progressive relaxation stops at the first level that finds anything: a
     // looser pass only runs when the tighter one came back empty.
@@ -269,6 +276,34 @@ export class SearchOperations {
       if (batch.length === 0) continue;
       collect(batch);
       break;
+    }
+
+    // Chinese word expansion augments FTS at summary depth while retaining the full literal query.
+    const documentWords = filters.kind === undefined && filters.threadAnchor === undefined
+      ? chineseDocumentWords(query)
+      : undefined;
+    if (documentWords) {
+      await this.#searchCheckpoint();
+      const literalWords = [...new Set(query.toLowerCase().split(/\s+/))];
+      const batch = this.#reader.lexicalBackfill(literalWords, filters, undefined, documentWords);
+      const literalAnchors = new Set(batch.filter((row) => row.literal_backfill_match === 1).map((row) => row.anchor));
+      const ranked = rankChineseDocumentBackfillRows(batch, literalWords, documentWords, literalAnchors);
+      collect(ranked);
+      const ranks = new Map(ranked.map((row, index) => [row.anchor, index]));
+      const protectedAnchors = new Set(rows.filter((row) => {
+        if (row.anchor === exact[0]?.anchor) return true;
+        const title = row.title.toLowerCase();
+        const keywords = parseKeywordList(row.keywords).join(' ');
+        const content = `${title} ${(row.summary ?? '').toLowerCase()} ${keywords}`;
+        return literalWords.every((word) => content.includes(word))
+          && literalWords.some((word) => title.includes(word) || keywords.includes(word));
+      }).map((row) => row.anchor));
+      return rows.sort((a, b) =>
+        Number(isDemoted(a)) - Number(isDemoted(b)) ||
+        Number(b.anchor === exact[0]?.anchor) - Number(a.anchor === exact[0]?.anchor) ||
+        Number(protectedAnchors.has(b.anchor)) - Number(protectedAnchors.has(a.anchor)) ||
+        (ranks.get(a.anchor) ?? ranked.length) - (ranks.get(b.anchor) ?? ranked.length),
+      ).slice(0, limit);
     }
 
     // Substring backfill recovers hits that unicode61 tokenization misses.

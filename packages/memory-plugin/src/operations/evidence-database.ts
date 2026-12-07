@@ -18,6 +18,8 @@ export interface DocRow {
   status: string;
   title: string;
   summary: string | null;
+  keywords: string | null;
+  provenance_tier: string | null;
   source_path: string | null;
   source_hash: string | null;
   updated_at: string;
@@ -38,7 +40,7 @@ export interface PassageRow {
 
 /** Columns the retrieval shape needs; storage bookkeeping stays in the database. */
 const COLUMNS = `d.anchor, d.kind, d.status, d.title, d.summary, d.source_path,
-  d.source_hash, d.updated_at, d.authority, d.superseded_by`;
+  d.source_hash, d.updated_at, d.authority, d.superseded_by, d.keywords, d.provenance_tier`;
 
 const PASSAGE_COLUMNS = `p.doc_anchor, p.passage_id, p.content, p.speaker, p.position, p.created_at`;
 
@@ -116,7 +118,12 @@ function passageClause(filters: SearchFilters, params: SqlValue[], alias: string
 export interface EvidenceDatabase {
   exactAnchor(query: string, filters: SearchFilters): DocRow[];
   fts(ftsQuery: string, filters: SearchFilters, limit: number): DocRow[];
-  lexicalBackfill(words: readonly string[], filters: SearchFilters, limit: number): DocRow[];
+  lexicalBackfill(
+    literalWords: readonly string[],
+    filters: SearchFilters,
+    limit?: number,
+    documentWords?: readonly string[],
+  ): Array<DocRow & { literal_backfill_match: number }>;
   /** Documents by anchor, in the caller's order, keeping only rows the filters admit. */
   byAnchors(anchors: readonly string[], filters: SearchFilters): DocRow[];
   /** Passages whose text matches, in BM25 order, narrowed by thread and time. */
@@ -150,7 +157,7 @@ export function createEvidenceReader(db: EvidenceConnection): EvidenceDatabase {
   // The driver types every row as a loose record; the projections above select
   // exactly these columns from the Host's own schema, so this is the one place
   // that conversion happens.
-  const rows = (sql: string, params: SqlValue[]): DocRow[] => db.prepare(sql).all(...params) as DocRow[];
+  const rows = <T extends DocRow = DocRow>(sql: string, params: SqlValue[]): T[] => db.prepare(sql).all(...params) as T[];
   return {
     exactAnchor(query, filters) {
       const params: SqlValue[] = [query];
@@ -167,17 +174,20 @@ export function createEvidenceReader(db: EvidenceConnection): EvidenceDatabase {
       params.push(limit);
       return rows(sql, params);
     },
-    lexicalBackfill(words, filters, limit) {
-      const conditions = words.map(
-        () => "(LOWER(d.title) LIKE ? OR LOWER(COALESCE(d.summary, '')) LIKE ? OR LOWER(COALESCE(d.keywords, '')) LIKE ?)",
-      );
-      const params: SqlValue[] = words.flatMap((word) => {
-        const needle = `%${word.toLowerCase()}%`;
+    lexicalBackfill(literalWords, filters, limit, documentWords) {
+      const extraWords = documentWords?.filter((word) => !literalWords.includes(word)) ?? [];
+      const match = "(LOWER(d.title) LIKE ? OR LOWER(COALESCE(d.summary, '')) LIKE ? OR LOWER(COALESCE(d.keywords, '')) LIKE ?)";
+      const literal = literalWords.map(() => match).join(' OR ');
+      const extra = extraWords.map(() => match).join(' OR ');
+      const projection = documentWords ? `(${literal})` : '1';
+      const conditions = extra ? `${literal} OR (d.kind NOT IN ('session', 'thread') AND (${extra}))` : literal;
+      const params = (documentWords ? [...literalWords, ...literalWords, ...extraWords] : literalWords).flatMap((word) => {
+        const needle = `%${word}%`;
         return [needle, needle, needle];
-      });
-      const sql = `SELECT ${COLUMNS}, NULL AS bm25 FROM evidence_docs d
-        WHERE (${conditions.join(' OR ')})${whereClause(filters, params)} LIMIT ?`;
-      params.push(limit);
+      }) as SqlValue[];
+      const sql = `SELECT ${COLUMNS}, NULL AS bm25, ${projection} AS literal_backfill_match FROM evidence_docs d
+        WHERE (${conditions})${whereClause(filters, params)}${limit === undefined ? '' : ' LIMIT ?'}`;
+      if (limit !== undefined) params.push(limit);
       return rows(sql, params);
     },
     byAnchors(anchors, filters) {

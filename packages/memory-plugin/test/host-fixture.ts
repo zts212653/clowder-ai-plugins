@@ -44,7 +44,7 @@ function vec(x: number, y: number, z = 0, w = 0): Float32Array {
  * Built with the same engine and native binding the activation loads, because a
  * database created by a different engine would not prove the real path works.
  */
-export function seedEvidenceDatabase(databasePath: string, withVectors = false): void {
+export function seedEvidenceDatabase(databasePath: string, withVectors = false, extraDocuments: string[][] = []): void {
   const db = new Database(databasePath, { nativeBinding });
   db.exec(`
     CREATE TABLE schema_version (version INTEGER NOT NULL);
@@ -135,6 +135,7 @@ export function seedEvidenceDatabase(databasePath: string, withVectors = false):
       'observed',
       'query',
     ],
+    ...extraDocuments,
   ])
     insert.run(...row);
   db.exec(`
