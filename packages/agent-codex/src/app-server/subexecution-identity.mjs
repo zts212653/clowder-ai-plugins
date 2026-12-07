@@ -45,6 +45,21 @@ export function createCodexSubexecutionEvent(identity, input) {
     ...(input.messagePhase ? { message_phase: input.messagePhase } : {}),
   };
 }
+export function projectCodexSubexecution(event, invocationId) {
+  return {
+    type: 'subexecution',
+    event: {
+      v: 1, id: event.event_id, kind: 'subexecution', occurredAt: event.occurred_at, invocationId,
+      stage: event.stage, subexecutionId: event.subexecution_id, rootExecutionId: event.root_execution_id,
+      parentExecutionId: event.parent_execution_id, rootTurnId: event.root_turn_id, parentTurnId: event.parent_turn_id,
+      agentPath: event.agent_path, depth: event.depth,
+      ...(event.turn_id ? { turnId: event.turn_id } : {}),
+      ...(event.nickname ? { nickname: event.nickname } : {}),
+      ...(event.content ? { content: event.content, messagePhase: event.message_phase } : {}),
+      provenance: { provider: 'codex', carrier: 'app_server', nativeType: 'subAgentActivity' },
+    },
+  };
+}
 async function readHydratedIdentity(readThread, threadId, parent, agentPath) {
   const result = asCodexAppServerRecord(await readThreadBounded(readThread, threadId));
   const thread = asCodexAppServerRecord(result?.thread);

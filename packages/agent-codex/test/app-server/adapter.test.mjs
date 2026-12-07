@@ -144,14 +144,17 @@ test('supplements the exact active turn and observes a distinct read receipt', a
   await f.actions.openSession(member, f.context);
   const stream = f.actions.startTurn(turn, f.context);
   assert.equal((await stream.next()).value.type, 'native_bound');
-  assert.deepEqual(f.actions.describe().input, { steer: true, readReceipt: true });
+  assert.deepEqual(f.actions.describe().input, { steer: true, readReceipt: true, inspect: true });
 
   const input = { ...turn, deliveryId: 'delivery-1', text: 'Extra context', messageIds: ['message-1'] };
+  assert.equal(await f.actions.inspectInput(input), 'not_accepted');
   assert.deepEqual(await f.actions.input({ ...input, invocationId: 'stale' }), { status: 'turn_ended' });
   assert.deepEqual(await f.actions.input({ ...input, text: '  ' }), { status: 'rejected', reason: 'invalid_input' });
   assert.deepEqual(await f.actions.input({ ...input, force: true, images: ['G:/isolated-project/figure.png'] }), {
     status: 'accepted',
   });
+  assert.equal(await f.actions.inspectInput(input), 'accepted');
+  assert.equal(await f.actions.inspectInput({ ...input, invocationId: 'stale' }), 'unknown');
   const process = f.processes[0];
   const writes = process.writes.filter(({ method }) => method === 'turn/steer');
   assert.equal(writes.length, 1);
@@ -194,6 +197,7 @@ test('a crossed steer request without exact acknowledgement stays unknown and st
     assert.equal((await stream.next()).value.type, 'native_bound');
     const input = { ...turn, deliveryId: 'delivery-unknown', text: 'Supplement', messageIds: ['message-2'] };
     assert.deepEqual(await f.actions.input(input), { status: 'unknown' });
+    assert.equal(await f.actions.inspectInput(input), 'unknown');
     const process = f.processes[0];
     assert.equal(process.writes.filter(({ method }) => method === 'turn/steer').length, 1);
     process.send({ method: 'item/completed', params: {

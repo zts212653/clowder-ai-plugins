@@ -79,7 +79,7 @@ test('Claude CLI reports total input, last primary message usage and the observe
         { type: 'stream_event', event: { type: 'message_delta', usage: deltaUsage } },
         message('child', { input_tokens: 999 }, 'tool-1'),
         {
-          type: 'result', subtype: 'success', total_cost_usd: 0.05,
+          type: 'result', subtype: 'success', total_cost_usd: 0.05, duration_ms: 34, duration_api_ms: 29, num_turns: 2,
           usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 20, cache_creation_input_tokens: 30 },
           model_usage: { other: { context_window: 1000 }, [model]: { context_window: 200000 } },
         },
@@ -89,10 +89,36 @@ test('Claude CLI reports total input, last primary message usage and the observe
     const events = await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'turn', prompt: 'prompt' }, context));
     assert.deepEqual(events.at(-1).messageUsage, {
       inputTokens: 60, outputTokens: 5, cacheReadTokens: 20, cacheCreationTokens: 30,
-      contextWindowSize: 200000, costUsd: 0.05, costEstimated: false,
-      ...(expectedLast === undefined ? {} : { lastTurnInputTokens: expectedLast }),
+      contextWindowSize: 200000, costUsd: 0.05, costEstimated: false, durationMs: 34, durationApiMs: 29, numTurns: 2,
+      ...(expectedLast === undefined ? {} : { lastTurnInputTokens: expectedLast, contextUsedTokens: expectedLast }),
     });
   }
+});
+
+test('Claude CLI reports only an owned native compaction boundary', async () => {
+  const { actions } = plugin.create().start();
+  const session = { sessionId: 'compact', instructions: 'fixture role' };
+  const eventId = '15465c48-3612-434c-8aa9-33d926bfb33f';
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ agentFile: 'private-file' }),
+      async *run() {
+        yield { kind: 'record', value: { type: 'system', subtype: 'init', session_id: nativeId } };
+        yield { kind: 'record', value: { type: 'system', subtype: 'compact_boundary', uuid: eventId } };
+        yield { kind: 'record', value: { type: 'system', subtype: 'compact_boundary', uuid: 'malformed', session_id: nativeId } };
+        yield { kind: 'record', value: { type: 'system', subtype: 'compact_boundary', uuid: eventId, session_id: nativeId } };
+        yield { kind: 'record', value: { type: 'result', subtype: 'success' } };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  assert.equal((await actions.openSession(session, context)).ok, true);
+  const events = await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'turn', prompt: 'compact fixture' }, context));
+  assert.deepEqual(events.filter(({ type }) => type === 'compaction_observed'), [{
+    type: 'compaction_observed',
+    observation: { eventId, runtimeSessionId: nativeId, evidenceRef: 'claude-compact-boundary:' + eventId },
+  }]);
 });
 
 test('Claude CLI only publishes explicitly tagged assistant narration', async () => {

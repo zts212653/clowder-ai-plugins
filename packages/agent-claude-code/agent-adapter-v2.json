@@ -14,10 +14,14 @@
         "startTurn",
         "cancel",
         "release",
-        "quota"
+        "quota",
+        "catalog",
+        "listLocalSessions",
+        "inspectLocalSession"
       ],
       "capabilities": {
-        "providerSummary": true
+        "providerSummary": true,
+        "mcp": { "schemaDelivery": "native-deferred" }
       }
     },
     {
@@ -34,13 +38,19 @@
         "cancel",
         "release",
         "catalog",
-        "input"
+        "input",
+        "inspectInput",
+        "fork",
+        "quota",
+        "listLocalSessions",
+        "inspectLocalSession"
       ],
       "legacyRefs": [
         "plugin:local.agent-claude-code-sdk-candidate/claude-sdk"
       ],
       "capabilities": {
-        "providerSummary": true
+        "providerSummary": true,
+        "mcp": { "schemaDelivery": "native-deferred" }
       }
     }
   ]

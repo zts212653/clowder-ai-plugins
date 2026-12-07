@@ -75,7 +75,7 @@ export function watcherToolHandler(session, turn, port, acknowledged, signal, on
 
 // Native totals span cold resumes. The first request reveals this turn's preexisting total.
 export function appServerTurnUsage(strictTotals) {
-  let baseline, value;
+  let baseline, value, lastInputTokens, contextWindowSize;
   return {
     get value() { return value; },
     get messageUsage() {
@@ -85,6 +85,8 @@ export function appServerTurnUsage(strictTotals) {
         ...(input_tokens === undefined ? {} : { inputTokens: input_tokens }),
         ...(output_tokens === undefined ? {} : { outputTokens: output_tokens }),
         ...(cached_input_tokens === undefined ? {} : { cacheReadTokens: cached_input_tokens }),
+        ...(lastInputTokens === undefined ? {} : { lastTurnInputTokens: lastInputTokens, contextUsedTokens: lastInputTokens }),
+        ...(contextWindowSize === undefined ? {} : { contextWindowSize }),
       };
     },
     observe(usage) {
@@ -102,8 +104,13 @@ export function appServerTurnUsage(strictTotals) {
           continue;
         }
         const measured = total - baseline[field];
-        if (strictTotals || measured >= (current[field] ?? 0)) current[field] = measured;
+        if (strictTotals || measured >= (current[field] ?? 0)) {
+          current[field] = measured;
+          if (native === 'inputTokens') lastInputTokens = last;
+        }
       }
+      if (Number.isSafeInteger(usage.modelContextWindow) && usage.modelContextWindow > 0)
+        contextWindowSize = usage.modelContextWindow;
       if (strictTotals || Object.keys(current).length) value = current;
     },
   };

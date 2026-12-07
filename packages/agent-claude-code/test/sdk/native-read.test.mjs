@@ -52,6 +52,7 @@ async function fixture() {
                   id: 'assistant-text', role: 'assistant', content: [{ type: 'text', text: 'fixture-turn-finished' }],
                 } });
                 sendEvent({ type: 'result', subtype: 'success', is_error: false,
+                  duration_ms: 1, duration_api_ms: 0, num_turns: 1, total_cost_usd: 0,
                   usage: { input_tokens: 1, output_tokens: 1 }, user_message_uuids: [frame.uuid], queued_turn_count: 0 });
                 sendEvent({ type: 'system', subtype: 'session_state_changed', state: 'idle' });
               }
@@ -81,7 +82,9 @@ test('locked SDK asks for only Read in ordinary mode and relates tool result to 
       { type: 'tool_call', callId: 'read-1', name: 'Read' },
       { type: 'tool_result', callId: 'read-1', status: 'ok' },
       { type: 'output', text: 'fixture-turn-finished' },
-      { type: 'done', outcome: 'completed', messageUsage: { inputTokens: 1, outputTokens: 1 } },
+      { type: 'done', outcome: 'completed', messageUsage: {
+        inputTokens: 1, outputTokens: 1, durationMs: 1, durationApiMs: 0, numTurns: 1, costUsd: 0, costEstimated: false,
+      } },
     ]);
     const { args, exitRead } = launches[0];
     assert.equal(args[args.indexOf('--tools') + 1], 'Read');

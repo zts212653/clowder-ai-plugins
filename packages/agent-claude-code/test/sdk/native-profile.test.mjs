@@ -60,6 +60,9 @@ test('same profile proof resumes the original UUID with native tools, frozen set
     { ok: true, binding: { state: 'bound', nativeSessionId: nativeId } });
   const events = await Array.fromAsync(actions.startTurn(turn, context));
   assert.ok(!events.some(event => event.type === 'native_bound'), 'do not replace the existing native ID');
+  assert.deepEqual(events.find(event => event.type === 'mcp_status'), {
+    type: 'mcp_status', servers: [{ name: 'cat-cafe', status: 'connected' }],
+  });
   assert.deepEqual(events.filter(event => event.type.startsWith('tool_')), [
     { type: 'tool_call', callId: 'tool-1', name: 'mcp__cat-cafe__read_fixture' },
     { type: 'tool_result', callId: 'tool-1', status: 'ok' },
