@@ -20,6 +20,36 @@ function create() {
             const state = await context?.nativeRuntime?.inspect?.(context.signal) ?? portMissing;
             return state;
           },
+          async catalog({ model }, context) {
+            const readCatalog = context?.nativeRuntime?.readCatalog;
+            if (!readCatalog) throw new Error('catalog_unavailable');
+            const { defaultModel, thinkingEnabled, models: rows } = await readCatalog(context.signal);
+            const models = rows.map(({ alias, defaultEffort, efforts }) => ({
+              value: alias,
+              label: alias,
+              defaultEffort,
+              efforts: (efforts ?? []).map((value) => ({ value, label: value })),
+            }));
+            const defaultEffort = models.find(({ value }) => value === defaultModel)?.defaultEffort;
+            if (defaultModel && !models.some(({ value }) => value === defaultModel)) {
+              models.unshift({ value: defaultModel, label: defaultModel, efforts: [] });
+            }
+            const selectedModel = model || defaultModel;
+            const selected = models.find(({ value }) => value === selectedModel);
+            return {
+              status: models.length ? 'configured' : 'unavailable',
+              models,
+              thinkingEnabled,
+              defaultModel,
+              defaultEffort,
+              ...(defaultModel ? { defaultModelSource: 'tool_config' } : {}),
+              ...(defaultEffort ? { defaultEffortSource: 'tool_config' } : {}),
+              selectedModel,
+              selectedEffort: selected?.defaultEffort,
+              ...(selected?.defaultEffort ? { selectedEffortSource: 'tool_config' } : {}),
+              effortOptions: selected?.efforts,
+            };
+          },
           async listLocalSessions({ limit }, context) {
             const sessions = context?.nativeRuntime?.localSessions;
             if (!sessions?.list) throw new Error('Kimi local session list unavailable');

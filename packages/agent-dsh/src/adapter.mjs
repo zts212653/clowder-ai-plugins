@@ -7,6 +7,14 @@ const unavailable = {
   status: 'unavailable',
   reason: 'native_acp_runtime_unavailable',
 };
+const promptUsageFields = {
+  inputTokens: 'inputTokens',
+  outputTokens: 'outputTokens',
+  totalTokens: 'totalTokens',
+  lastTurnInputTokens: 'lastTurnInputTokens',
+  cacheReadTokens: 'cachedReadTokens',
+  cacheCreationTokens: 'cachedWriteTokens',
+};
 
 // Provider model IDs are opaque. Display only plain names supplied by the client.
 function modelName(value) {
@@ -49,6 +57,10 @@ function create() {
           listLocalSessions({ limit }, { nativeRuntime, signal }) {
             if (!nativeRuntime?.localSessions?.list) throw new Error('DeepSeek Harness native history unavailable');
             return nativeRuntime.localSessions.list(limit, signal);
+          },
+          async inspectLocalSession({ sessionId }, { nativeRuntime, signal }) {
+            if (!nativeRuntime?.localSessions?.inspect) throw new Error('DeepSeek Harness native history unavailable');
+            return nativeRuntime.localSessions.inspect(sessionId, signal);
           },
           catalog({ providers, provider, model, savedModel }) {
             const models = providers.flatMap((source) =>
@@ -159,25 +171,23 @@ function create() {
                   continue;
                 }
                 if (frame.kind === 'terminal') {
+                  yield* turnInput.complete();
                   const errorCode = signal.aborted ? undefined : frame.errorCode;
                   if (errorCode) yield {
                     type: 'error',
                     code: errorCode,
-                    message: 'DeepSeek Harness ACP request rejected',
+                    message: frame.errorMessage ?? 'DeepSeek Harness ACP request rejected',
                     disposition: 'terminal',
                   };
                   const completed =
                     frame.finalResponse &&
                     frame.stopReason === 'end_turn' &&
                     hasOutput;
-                  const nativeUsage = turnInput.usage;
-                  const messageUsage = nativeUsage || windowUsage
-                    ? {
-                        ...windowUsage,
-                        ...nativeUsage,
-                        ...(nativeUsage?.inputTokens === undefined ? {} : { lastTurnInputTokens: nativeUsage.inputTokens }),
-                      }
-                    : undefined;
+                  const promptUsage = Object.fromEntries(Object.entries(promptUsageFields).flatMap(([key, source]) => {
+                    const value = frame.usage?.[source];
+                    return Number.isSafeInteger(value) && value >= 0 ? [[key, value]] : [];
+                  }));
+                  const messageUsage = { ...windowUsage, ...promptUsage, ...turnInput.usage };
                   yield {
                     type: 'done',
                     outcome:
@@ -187,7 +197,7 @@ function create() {
                           ? 'completed'
                           : 'failed',
                     ...(errorCode ? { errorCode } : {}),
-                    ...(messageUsage ? { messageUsage } : {}),
+                    ...(Object.keys(messageUsage).length ? { messageUsage } : {}),
                   };
                   return;
                 }

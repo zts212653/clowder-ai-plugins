@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/agent-kimi",
-  "version": "0.2.0-alpha.4",
+  "version": "0.2.0-alpha.5",
   "private": true,
   "description": "Adapt native Kimi Code CLI and ACP sessions.",
   "type": "module",

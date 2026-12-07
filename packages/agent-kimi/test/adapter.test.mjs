@@ -9,6 +9,34 @@ const record = (value) => ({ kind: 'record', value });
 const exit = (code) => ({ kind: 'exit', code });
 const identityFingerprint = createHash('sha256').update('identity').digest('hex').slice(0, 16);
 
+test('catalog projects native model aliases, defaults and selected effort options', async () => {
+  const { actions } = fixture();
+  const context = contextFor({
+    async readCatalog(signal) {
+      assert.equal(signal, context.signal);
+      return {
+        defaultModel: 'fast', thinkingEnabled: true,
+        models: [
+          { alias: 'fast', defaultEffort: 'low', efforts: ['low'] },
+          { alias: 'deep', defaultEffort: 'high', efforts: ['low', 'high'] },
+        ],
+      };
+    },
+  });
+  const catalog = await actions.catalog({ model: 'deep' }, context);
+  assert.equal(catalog.status, 'configured');
+  assert.deepEqual(catalog.models.map(({ value }) => value), ['fast', 'deep']);
+  assert.equal(catalog.defaultModel, 'fast');
+  assert.equal(catalog.defaultEffort, 'low');
+  assert.equal(catalog.thinkingEnabled, true);
+  assert.equal(catalog.selectedModel, 'deep');
+  assert.equal(catalog.selectedEffort, 'high');
+  assert.deepEqual(catalog.effortOptions, [{ value: 'low', label: 'low' }, { value: 'high', label: 'high' }]);
+  assert.equal((await actions.catalog({}, context)).selectedModel, 'fast');
+  assert.equal((await actions.catalog({}, contextFor({ readCatalog: async () => ({ models: [] }) }))).status, 'unavailable');
+  await assert.rejects(actions.catalog({}, contextFor({})), /catalog_unavailable/);
+});
+
 test('reports missing Host grant and refuses unverified native resume', async () => {
   const { actions } = fixture();
   const detection = await actions.detect({});

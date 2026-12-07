@@ -3,14 +3,14 @@ export function dshTurnInput(initialDeliveryId) {
   const deliveries = new Map();
   let nativeTurnId;
   let usage;
-  let ended = false;
+  let endReason;
   return {
     get usage() {
       return usage;
     },
     async input(input, acp, signal) {
       if (!acp?.input) return { status: 'unsupported' };
-      if (ended || nativeTurnId === undefined) return { status: 'turn_ended' };
+      if (endReason !== undefined || nativeTurnId === undefined) return { status: 'turn_ended' };
       if (input.force || input.images?.length) return { status: 'unsupported' };
       if (!input.text.trim()) return { status: 'rejected', reason: 'invalid_input' };
       const { deliveryId, text } = input;
@@ -44,14 +44,14 @@ export function dshTurnInput(initialDeliveryId) {
       return result.state === 'read' || result.state === 'accepted' ? 'accepted' : 'unknown';
     },
     async *read(event, sessionId) {
-      if (event.sessionId !== sessionId || ended) return;
+      if (event.sessionId !== sessionId) return;
       if (event.type === 'turn_started') {
         nativeTurnId ??= event.nativeTurnId;
         return;
       }
       if (event.nativeTurnId !== nativeTurnId) return;
       if (event.type === 'usage') {
-        usage ??= event.usage;
+        usage = { ...usage, ...event.usage };
       } else if (event.type === 'input_read') {
         const delivery = deliveries.get(event.deliveryId);
         if (delivery && !delivery.read) {
@@ -62,12 +62,16 @@ export function dshTurnInput(initialDeliveryId) {
           initialDeliveryId = undefined;
         }
       } else if (event.type === 'turn_ended') {
-        ended = true;
-        for (const [deliveryId, delivery] of deliveries) {
-          const { status } = await delivery.handoff;
-          if (status === 'accepted' || status === 'unknown')
-            yield { type: 'input_completion', deliveryId, completed: event.reason === 'completed' && delivery.read };
-        }
+        endReason ??= event.reason;
+      }
+    },
+    async *complete() {
+      // Prompt settlement and bridge notifications can arrive in either order.
+      const completed = endReason === 'completed';
+      for (const [deliveryId, delivery] of deliveries) {
+        const { status } = await delivery.handoff;
+        if (status === 'accepted' || status === 'unknown')
+          yield { type: 'input_completion', deliveryId, completed: completed && delivery.read };
       }
     },
   };

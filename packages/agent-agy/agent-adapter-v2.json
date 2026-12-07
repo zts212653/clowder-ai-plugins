@@ -16,7 +16,8 @@
         "cancel",
         "release",
         "quota",
-        "listLocalSessions"
+        "listLocalSessions",
+        "inspectLocalSession"
       ],
       "capabilities": { "mcp": { "schemaDelivery": "host-core" } }
     }

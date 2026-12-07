@@ -3,6 +3,20 @@ import { addAbortListener } from 'node:events';
 import { PassThrough } from 'node:stream';
 
 const encoder = new TextEncoder();
+const bridgeSettleTimeoutMs = 2_000;
+
+function describePromptFailure({ code, data, message }) {
+  const generic = { errorCode: 'dsh_prompt_rejected', errorMessage: 'DeepSeek Harness ACP request rejected' };
+  if (code !== -32603) return generic;
+  const detail = [data?.reason, data?.details, message].filter((value) => typeof value === 'string').join('\n');
+  if (/\b(?:429|RESOURCE_EXHAUSTED|rate[ _-]?limit(?:ed|ing)?|too many requests)\b/i.test(detail))
+    return { errorCode: 'dsh_prompt_rate_limited', errorMessage: 'DeepSeek Harness provider rate limit reached' };
+  if (/\b(?:401|403|UNAUTHENTICATED|UNAUTHORIZED|PERMISSION_DENIED|permission denied|invalid api key)\b/i.test(detail))
+    return { errorCode: 'dsh_prompt_permission_denied', errorMessage: 'DeepSeek Harness provider denied access' };
+  if (/\b(?:MODEL_NOT_FOUND|MODEL_UNAVAILABLE|model not found|model unavailable|no configured model|no adapter registered for provider)\b/i.test(detail))
+    return { errorCode: 'dsh_prompt_model_unavailable', errorMessage: 'DeepSeek Harness model is unavailable' };
+  return generic;
+}
 
 class DshAcpError extends Error {
   constructor({ code, data, message }, confirmedEnvelope) {
@@ -10,6 +24,7 @@ class DshAcpError extends Error {
     this.code = code;
     this.data = data;
     this.confirmed = confirmedEnvelope && Number.isSafeInteger(code) && typeof message === 'string';
+    if (this.confirmed) this.promptFailure = describePromptFailure({ code, data, message });
   }
 }
 
@@ -88,22 +103,26 @@ export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge }
             await write({ id, error: { code: -32601, message: 'Unsupported ACP method' } });
           }
         } else if (method === 'session/update') {
-          if (params.sessionId === nativeSessionId) updates?.write({ kind: 'update', update: params });
-        } else if (method === '_clowder/turn' && inputAvailable && params?.sessionId === nativeSessionId &&
+          if (params.sessionId === nativeSessionId && updates?.stream.writable) {
+            updates.stream.write({ kind: 'update', update: params });
+          }
+        } else if (method === '_clowder/turn' && inputAvailable && updates?.stream.writable && params?.sessionId === nativeSessionId &&
           Number.isSafeInteger(params.nativeTurnId) && params.nativeTurnId >= 0) {
           if (params.type === 'usage') {
-            const fields = ['inputTokens', 'outputTokens', 'totalTokens', 'cacheReadTokens', 'cacheCreationTokens', 'costUsd'];
+            const fields = ['inputTokens', 'outputTokens', 'totalTokens', 'cacheReadTokens', 'cacheCreationTokens', 'lastTurnInputTokens', 'costUsd'];
             const usage = Object.fromEntries(fields.flatMap((key) => {
               const value = params.usage?.[key];
               return (key === 'costUsd' ? Number.isFinite(value) : Number.isSafeInteger(value)) && value >= 0
                 ? [[key, value]]
                 : [];
             }));
-            if (Object.keys(usage).length) updates?.write({ kind: 'dsh_turn', event: { ...params, usage } });
+            if (Object.keys(usage).length) updates.stream.write({ kind: 'dsh_turn', event: { ...params, usage } });
           } else if (params.type === 'turn_started' ||
             (params.type === 'input_read' && typeof params.deliveryId === 'string' && params.deliveryId) ||
             (params.type === 'turn_ended' && typeof params.reason === 'string')) {
-            updates?.write({ kind: 'dsh_turn', event: params });
+            if (params.type === 'turn_started') updates.nativeTurnId ??= params.nativeTurnId;
+            updates.stream.write({ kind: 'dsh_turn', event: params });
+            if (params.type === 'turn_ended' && params.nativeTurnId === updates.nativeTurnId) updates.ended.resolve();
           }
         } else if (!method && pending.has(id)) {
           const response = pending.get(id);
@@ -177,23 +196,35 @@ export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge }
     prompt({ prompt }, signal) {
       signal.throwIfAborted();
       const stream = new PassThrough({ objectMode: true });
-      updates = stream;
+      const turn = { stream, nativeTurnId: undefined, ended: Promise.withResolvers() };
+      updates = turn;
       const abort = addAbortListener(signal, () => {
         if (!dirty) {
           dirty = true;
           void cancel().catch(() => {});
         }
         stream.end({ kind: 'terminal', stopReason: 'cancelled', finalResponse: false });
+        turn.ended.resolve();
       });
       void request('session/prompt', {
         sessionId: nativeSessionId, prompt: [{ type: 'text', text: prompt }],
       }, signal).then(
-        (result) => stream.end({ kind: 'terminal', stopReason: result?.stopReason, finalResponse: true }),
+        async (result) => {
+          if (result?.stopReason === 'end_turn' && turn.nativeTurnId !== undefined && !signal.aborted) {
+            // The bridge may send its final usage and delivery receipts after the prompt response.
+            const timer = setTimeout(turn.ended.resolve, bridgeSettleTimeoutMs);
+            await turn.ended.promise;
+            clearTimeout(timer);
+          }
+          if (!stream.writableEnded) {
+            stream.end({ kind: 'terminal', stopReason: result?.stopReason, finalResponse: true, usage: result?.usage });
+          }
+        },
         (error) => {
           dirty = true;
           if (signal.aborted) return;
-          if (error instanceof DshAcpError && error.confirmed) {
-            stream.end({ kind: 'terminal', finalResponse: true, errorCode: 'dsh_prompt_rejected' });
+          if (error instanceof DshAcpError && error.promptFailure) {
+            stream.end({ kind: 'terminal', finalResponse: true, ...error.promptFailure });
           } else {
             stream.destroy(error);
           }
@@ -208,7 +239,7 @@ export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge }
       return dirty || Boolean(closed);
     },
     async cancel() {
-      if (!updates || updates.destroyed || updates.writableEnded) return false;
+      if (!updates || updates.stream.destroyed || updates.stream.writableEnded) return false;
       dirty = true;
       await cancel();
       return true;

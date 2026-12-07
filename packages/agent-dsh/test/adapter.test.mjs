@@ -16,7 +16,7 @@ test('DSH local discovery preserves an inactive native ID without inventing acti
   const actions = actionsFor(t);
   const signal = new AbortController().signal;
   const receipt = {
-    sessions: [{ clientId: 'acp', sessionId: 'native', projectPath: 'G:/test', firstPrompt: '', turnCount: null }],
+    sessions: [{ clientId: 'acp', sessionId: 'native', projectPath: 'G:/test', firstPrompt: '', lastActivityAt: 10, turnCount: null }],
     limited: false,
   };
   const context = {
@@ -27,10 +27,16 @@ test('DSH local discovery preserves an inactive native ID without inventing acti
         assert.equal(actualSignal, signal);
         return receipt;
       },
+      async inspect(sessionId, actualSignal) {
+        assert.equal(sessionId, 'native');
+        assert.equal(actualSignal, signal);
+        return receipt.sessions[0];
+      },
     } },
   };
   assert.deepEqual(await actions.listLocalSessions({ limit: 2 }, context), receipt);
-  assert.equal(actions.inspectLocalSession, undefined);
+  assert.deepEqual(await actions.inspectLocalSession({ sessionId: 'native' }, context), receipt.sessions[0]);
+  await assert.rejects(actions.inspectLocalSession({ sessionId: 'native' }, { signal }), /unavailable/);
 });
 
 test('DSH append requires the negotiated active turn and emits native read and completion receipts', async (t) => {
@@ -47,19 +53,21 @@ test('DSH append requires the negotiated active turn and emits native read and c
         notify(send, 'input_read', { deliveryId: 'native-initial' });
         endTurn = () => {
           update({ sessionUpdate: 'usage_update', used: 7427, size: 131072 });
-          notify(send, 'usage', { nativeTurnId: 2, usage: { inputTokens: 10000 } });
-          notify(send, 'usage', { usage: { inputTokens: 44, outputTokens: 16, totalTokens: 60, cacheReadTokens: 10, costUsd: 0.001 } });
-          notify(send, 'turn_ended', { reason: 'completed' });
           update(textUpdate('reply'));
           reply({ stopReason: 'end_turn' });
+          setImmediate(() => {
+            notify(send, 'usage', { nativeTurnId: 2, usage: { inputTokens: 10000 } });
+            notify(send, 'usage', { usage: { inputTokens: 440, outputTokens: 16, totalTokens: 456, cacheReadTokens: 10, costUsd: 0.001 } });
+            notify(send, 'turn_ended', { reason: 'completed' });
+            notify(send, 'input_read', { deliveryId: 'append' });
+            notify(send, 'input_read', { deliveryId: 'append' });
+          });
         };
       },
       '_clowder/turn/steer': ({ params, send, reply }) => {
         assert.deepEqual(params, { sessionId: 'native', deliveryId: 'append', text: 'extra', expectedTurn: 7 });
         notify(send, 'input_read', { deliveryId: 'append', nativeTurnId: 2 });
         reply({ accepted: true, deliveryId: 'append', nativeTurnId: 7 });
-        notify(send, 'input_read', { deliveryId: 'append' });
-        notify(send, 'input_read', { deliveryId: 'append' });
       },
       '_clowder/turn/status': ({ params, reply }) => {
         assert.deepEqual(params, { sessionId: 'native', deliveryId: 'append' });
@@ -75,14 +83,14 @@ test('DSH append requires the negotiated active turn and emits native read and c
   assert.deepEqual(await actions.input({ ...delivery, invocationId: 'stale' }, context), { status: 'turn_ended' });
   assert.deepEqual(await actions.input(delivery, context), { status: 'accepted' });
   assert.equal(await actions.inspectInput(delivery, context), 'accepted');
-  assert.deepEqual((await turn.next()).value, { type: 'input_read', deliveryId: 'append' });
   endTurn();
   assert.deepEqual(await Array.fromAsync(turn), [
-    { type: 'input_completion', deliveryId: 'append', completed: true },
     { type: 'output', text: 'reply' },
+    { type: 'input_read', deliveryId: 'append' },
+    { type: 'input_completion', deliveryId: 'append', completed: true },
     { type: 'done', outcome: 'completed', messageUsage: {
-      inputTokens: 44, outputTokens: 16, totalTokens: 60, cacheReadTokens: 10, costUsd: 0.001,
-      lastTurnInputTokens: 44, contextUsedTokens: 7427, contextWindowSize: 131072,
+      inputTokens: 440, outputTokens: 16, totalTokens: 456, cacheReadTokens: 10, costUsd: 0.001,
+      contextUsedTokens: 7427, contextWindowSize: 131072,
     } },
   ]);
 });
@@ -123,7 +131,9 @@ test('DSH prepares startup identity and sends only the admitted user prompt', as
         update({ sessionUpdate: 'tool_call_update', toolCallId: 'read', status: 'completed', rawOutput: 'fixtures' });
         update(textUpdate('reply'));
         update({ sessionUpdate: 'usage_update', used: 12, size: 50 });
-        reply({ stopReason: 'end_turn' });
+        reply({ stopReason: 'end_turn', usage: {
+          inputTokens: 120, lastTurnInputTokens: 8, cachedReadTokens: 10, cachedWriteTokens: 11, rejectedField: 99,
+        } });
       },
     },
   });
@@ -136,6 +146,7 @@ test('DSH prepares startup identity and sends only the admitted user prompt', as
     { type: 'tool_result', callId: 'read', status: 'ok', output: 'fixtures' },
     { type: 'output', text: 'reply' },
     { type: 'done', outcome: 'completed', messageUsage: {
+      inputTokens: 120, lastTurnInputTokens: 8, cacheReadTokens: 10, cacheCreationTokens: 11,
       contextUsedTokens: 12, contextWindowSize: 50,
     } },
   ]);
@@ -169,7 +180,7 @@ test('DSH ends an explicitly rejected prompt, then releases its writer and resum
       'session/prompt': ({ params, fail, update, reply }) => {
         prompts.push(params.prompt[0].text);
         if (prompts.length === 1) {
-          fail({ code: -32603, message: 'private native details', data: { details: 'C:/fixture/private.jsonl' } });
+          fail({ code: -32603, message: 'private native details', data: { details: '429 rate limit exceeded; C:/fixture/private.jsonl' } });
           return;
         }
         assert.deepEqual(terminated, ['host']);
@@ -182,8 +193,8 @@ test('DSH ends an explicitly rejected prompt, then releases its writer and resum
     ok: true, inputAvailable: false, binding: { state: 'bound', nativeSessionId: 'native' },
   });
   assert.deepEqual(await Array.fromAsync(actions.startTurn(input, context)), [
-    { type: 'error', code: 'dsh_prompt_rejected', message: 'DeepSeek Harness ACP request rejected', disposition: 'terminal' },
-    { type: 'done', outcome: 'failed', errorCode: 'dsh_prompt_rejected' },
+    { type: 'error', code: 'dsh_prompt_rate_limited', message: 'DeepSeek Harness provider rate limit reached', disposition: 'terminal' },
+    { type: 'done', outcome: 'failed', errorCode: 'dsh_prompt_rate_limited' },
   ]);
   assert.deepEqual(prompts, ['new message']);
   assert.deepEqual(await Array.fromAsync(actions.startTurn({ ...input, invocationId: 'next', prompt: 'follow-up' }, context)), [

@@ -65,6 +65,11 @@ function create() {
             if (!sessions?.list) throw new Error('Antigravity ACP local session list unavailable');
             return sessions.list(limit, context.signal);
           },
+          async inspectLocalSession({ sessionId }, context) {
+            const sessions = context?.nativeRuntime?.localSessions;
+            if (!sessions?.inspect) throw new Error('Antigravity ACP local session inspection unavailable');
+            return sessions.inspect(sessionId, context.signal);
+          },
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
             if (!runtime?.openProcess && !runtime?.prepare && !runtime?.acp)

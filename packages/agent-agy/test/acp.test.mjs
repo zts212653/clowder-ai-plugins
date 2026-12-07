@@ -12,7 +12,7 @@ const capabilities = {
   _meta: { antigravity: { systemPrompt: { append: true } } },
 };
 
-test('ACP session list uses only the Host history port', async () => {
+test('ACP history discovery and inspection use only the read-only Host port', async () => {
   const { actions } = plugin.create().start();
   const signal = new AbortController().signal;
   const listing = {
@@ -31,7 +31,17 @@ test('ACP session list uses only the Host history port', async () => {
     listing,
   );
   await assert.rejects(actions.listLocalSessions({ limit: 2 }, { signal }), /unavailable/);
-  assert.equal(actions.inspectLocalSession, undefined);
+  const [metadata] = listing.sessions;
+  const context = {
+    signal,
+    nativeRuntime: { localSessions: { inspect: async (sessionId, active) => {
+      assert.equal(sessionId, nativeSessionId);
+      assert.equal(active, signal);
+      return metadata;
+    } } },
+  };
+  assert.deepEqual(await actions.inspectLocalSession({ sessionId: nativeSessionId }, context), metadata);
+  await assert.rejects(actions.inspectLocalSession({ sessionId: nativeSessionId }, { signal }), /unavailable/);
 });
 
 function savedAcpFixture(calls, { sessionId, resumeId, returnedId = nativeSessionId, permission, images }) {

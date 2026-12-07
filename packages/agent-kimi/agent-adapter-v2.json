@@ -16,6 +16,7 @@
         "cancel",
         "release",
         "quota",
+        "catalog",
         "listLocalSessions",
         "inspectLocalSession",
         "fork"
