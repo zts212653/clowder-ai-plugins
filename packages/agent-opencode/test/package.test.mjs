@@ -23,7 +23,7 @@ test('OpenCode package declares ACP and CLI in one agent-adapter package', async
   for (const adapterEntry of adapter.adapters) {
     assert.deepEqual(adapterEntry.operations, [
       'describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release', 'catalog',
-      ...(adapterEntry.carriers.includes('acp') ? ['fork'] : []),
+      ...(adapterEntry.carriers.includes('acp') ? ['fork', 'compact'] : []),
       'listLocalSessions', 'inspectLocalSession',
     ]);
   }
