@@ -85,8 +85,8 @@ function create() {
             try {
               if (session.acp) {
                 if (session.bindingPending && !signal.aborted) {
-                  session.bindingPending = false;
                   yield { type: 'native_bound', nativeSessionId: session.nativeSessionId };
+                  if (!signal.aborted) session.bindingPending = false;
                 }
                 yield* streamKimiAcpTurn(runtime.acp, input, session.nativeSessionId, signal);
                 return;

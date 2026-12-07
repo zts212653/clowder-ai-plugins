@@ -142,9 +142,15 @@ test('publishes a fresh ACP native binding before the first response', async () 
     ok: true, binding: { state: 'bound', nativeSessionId: 'native-1' },
   });
   const turn = { sessionId: 'host', invocationId: 'first', prompt: 'hello' };
+  const binding = { type: 'native_bound', nativeSessionId: 'native-1' };
+  const cancelled = new AbortController();
+  const interrupted = actions.startTurn({ ...turn, invocationId: 'cancelled' }, { ...ctx, signal: cancelled.signal });
+  assert.deepEqual(await interrupted.next(), { value: binding, done: false });
+  cancelled.abort();
+  assert.deepEqual(await Array.fromAsync(interrupted), [{ type: 'done', outcome: 'cancelled' }]);
   const reply = [{ type: 'output', text: 'ok' }, { type: 'done', outcome: 'completed' }];
   assert.deepEqual(await Array.fromAsync(actions.startTurn(turn, ctx)), [
-    { type: 'native_bound', nativeSessionId: 'native-1' },
+    binding,
     ...reply,
   ]);
   assert.deepEqual(await Array.fromAsync(actions.startTurn({ ...turn, invocationId: 'second' }, ctx)), reply);
