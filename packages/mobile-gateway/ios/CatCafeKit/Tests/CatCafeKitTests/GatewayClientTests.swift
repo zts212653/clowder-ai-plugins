@@ -32,6 +32,18 @@ final class GatewayClientTests: XCTestCase {
         XCTAssertEqual(try sent.map { try JSONDecoder().decode([String: Bool].self, from: $0.body) }, [["onHome": false], ["onHome": true]])
     }
 
+    func testCorrectAskPostsTheIdAndHisWord() async throws {
+        StubProtocol.answer(status: 200, body: #"{"id":"wait_demo_launch","needsOwner":false,"run":2,"version":9}"#)
+        let answer = try await client().correctAsk("wait_demo_launch", needsOwner: false)
+        XCTAssertEqual(answer, VerdictResponse(id: "wait_demo_launch", needsOwner: false, run: 2, version: 9))
+        let sent = StubProtocol.recorded
+        XCTAssertEqual(sent.map(\.method), ["POST"])
+        XCTAssertEqual(sent.map(\.path), ["/v1/ask/verdict"])
+        let body = try JSONSerialization.jsonObject(with: sent[0].body) as? [String: Any]
+        XCTAssertEqual(body?["id"] as? String, "wait_demo_launch")
+        XCTAssertEqual(body?["needsOwner"] as? Bool, false)
+    }
+
     func testDismissStaleSendsTheIdsAndTheReasonOnlyWhenWritten() async throws {
         StubProtocol.answer(status: 200, body: #"{"dismissed":["wait_demo_stale_music","wait_demo_stale_older"],"run":2,"version":7}"#)
         let answer = try await client().dismissStale(["wait_demo_stale_music"], reason: "  用不上了 ")

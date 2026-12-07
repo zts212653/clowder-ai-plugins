@@ -221,7 +221,7 @@ struct AllSheet: View {
     }
 }
 
-/// One waiting item in the corner list: the cat's first line under the @, who, and where.
+/// One waiting item in the corner list: what it asks of him (else the cat's first line under the @), who, and where.
 struct WaitingRowCard: View {
     let item: WaitingItem
 
@@ -229,7 +229,7 @@ struct WaitingRowCard: View {
         HStack(spacing: 10) {
             if let cat = item.cat { AvatarView(cat: cat, size: 30) }
             VStack(alignment: .leading, spacing: 3) {
-                Text(MarkdownBlock.plainLine(item.line))
+                Text(MarkdownBlock.plainLine(item.summary))
                     .font(.system(size: 14.5, weight: .semibold))
                     .foregroundStyle(Palette.ink)
                     .lineLimit(2)

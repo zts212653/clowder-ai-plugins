@@ -1,5 +1,5 @@
 import { DAY_MS, HOME_DATA_DEBOUNCE_MS, OWNER_TIMES_LIMIT } from '../constants.js';
-import { withoutStale, withoutWaiting, type HomeData } from '../model/home-data.js';
+import { correctedSince, withoutQuiet, withoutStale, withoutWaiting, withVerdict, type HomeData } from '../model/home-data.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
 import { ACTIVITY_WINDOW_DAYS } from '../model/quiet-view.js';
 import { readConstellation, readOwnerTimes } from '../upstream/reads.js';
@@ -135,10 +135,27 @@ export class HomeDataSync {
     this.#edited((data) => withoutWaiting(data, new Set(ids)));
   }
 
-  /** 「忽略」 went through on the host: the same, for stale and waiting items alike. */
+  /** 「忽略」 went through on the host: the same, for waiting, stale and quiet items alike. */
   dismissed(ids: readonly string[]): void {
     const gone = new Set(ids);
-    this.#edited((data) => withoutStale(withoutWaiting(data, gone), gone));
+    this.#edited((data) => withoutQuiet(withoutStale(withoutWaiting(data, gone), gone), gone));
+  }
+
+  /**
+   * His correction of one @ went through on the host, written at `at` (the host's write order: of his corrections
+   * of one @, the later write has the larger `at`): it moves in the copy at once (`withVerdict`), unless the copy
+   * already shows a correction of his written at or after `at` (this one, or another device's or the desktop's
+   * written later and seen first). So an answer that comes back after a later write does not undo it, however
+   * the requests were sent. A host older than `at` (null) wrote it too, but says nothing that orders it against
+   * what the copy shows: it moves as answered, stamped with the gateway's clock. One device sends one correction
+   * of an @ at a time, so its answers come in the order they were written; only another device's or the
+   * desktop's correction of the same @ in between can leave the copy on the earlier one until a read succeeds.
+   * The host is read again.
+   */
+  corrected(id: string, needsOwner: boolean, at: number | null): void {
+    const now = (this.#o.now ?? Date.now)();
+    if (at === null) return this.#edited((data) => withVerdict(data, id, needsOwner, now, now));
+    this.#edited((data) => (correctedSince(data, id, at) ? data : withVerdict(data, id, needsOwner, at, now)));
   }
 
   #edited(edit: (data: HomeData) => HomeData): void {

@@ -11,6 +11,8 @@ struct Peek: Identifiable, Equatable {
     var since: String
     /// The cat's words after the @ (under an "@你" chip); nil shows `latest` instead.
     var mention: String?
+    /// What the @ asks of him in a few words (the host's reading), shown above the words; nil: the words only.
+    var ask: String?
     var latest: String = ""
     /// On a waiting card, what the owner judges it by (stale, or still to do): how long ago the @ was,
     /// what others posted in the conversation since, and its status line now (nil when it repeats the @).
@@ -40,7 +42,7 @@ extension Peek {
         let conversation = star.conversation
         if let first = waiting.first {
             self.init(cat: first.cat ?? conversation.cat, title: star.name, since: TimeText.ago(first.at, nowMs: nowMs), mention: first.text,
-                      asked: TimeText.agoPhrase(first.at, nowMs: nowMs), after: Self.afterLine(first.after, nowMs: nowMs),
+                      ask: Self.askLine(first), asked: TimeText.agoPhrase(first.at, nowMs: nowMs), after: Self.afterLine(first.after, nowMs: nowMs),
                       status: Self.statusLine(star.note?.text, beside: first.text),
                       snooze: [first], conversationId: star.id, conversationTitle: conversation.title, focusMessageId: first.messageId,
                       homePinned: star.homePinned, moreWaiting: waiting.count - 1, starId: star.id)
@@ -56,10 +58,17 @@ extension Peek {
     init(item: WaitingItem, home: HomeResponse, nowMs: EpochMs) {
         let star = home.stars.first { $0.id == item.conversationId }
         self.init(cat: item.cat, title: item.conversationName, since: TimeText.ago(item.at, nowMs: nowMs), mention: item.text,
-                  asked: TimeText.agoPhrase(item.at, nowMs: nowMs), after: Self.afterLine(item.after, nowMs: nowMs),
+                  ask: Self.askLine(item), asked: TimeText.agoPhrase(item.at, nowMs: nowMs), after: Self.afterLine(item.after, nowMs: nowMs),
                   status: Self.statusLine(star?.note?.text, beside: item.text),
                   snooze: [item], conversationId: item.conversationId, conversationTitle: star?.conversation.title ?? item.conversationName,
                   focusMessageId: item.messageId, homePinned: star?.homePinned, starId: star?.id)
+    }
+
+    /// The item's ask, unless it is empty or says what the words say.
+    static func askLine(_ item: WaitingItem) -> String? {
+        guard let ask = item.ask?.trimmingCharacters(in: .whitespacesAndNewlines), !ask.isEmpty,
+              ask != item.text.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        return ask
     }
 
     /// 「之后：N 条新消息 · 最近 …」: what others posted after the @; nil when the host does not say.
@@ -91,6 +100,8 @@ struct PeekOverlay: View {
     var onIgnore: (Peek, String?) -> Void
     var onOpen: (Peek) -> Void
     var onPin: (Peek, Bool) -> Void
+    /// 不用我做 on a cat's @: it moves to 「猫说不用你做的」.
+    var onNotNeeded: (WaitingItem) -> Void = { _ in }
     /// A reason written for 忽略 that did not go through: the card opens with it again.
     var draftReason: String?
 
@@ -222,7 +233,15 @@ struct PeekOverlay: View {
                 // When it asked, above its words, as on the desktop: a week-old @ reads differently.
                 (Text("@你").font(.system(size: 11, weight: .semibold)).foregroundColor(openColor)
                     + Text(verbatim: " · \(asked)").font(.system(size: 12)).foregroundColor(secondary))
-                Text(MessageText.inline(text)).font(.system(size: 13.5)).foregroundColor(ink)
+                    .padding(.trailing, correctable ? 80 : 0)
+                if let ask = peek.ask {
+                    // What it asks first, its own words under it in grey, as on the desktop.
+                    Text(verbatim: ask).font(.system(size: 13.5, weight: .medium)).foregroundColor(ink)
+                        .accessibilityIdentifier("peekAsk")
+                    Text(MessageText.inline(text)).font(.system(size: 12.5)).foregroundColor(secondary).lineLimit(4)
+                } else {
+                    Text(MessageText.inline(text)).font(.system(size: 13.5)).foregroundColor(ink)
+                }
             } else {
                 (chip ? Text("@你 ").font(.system(size: 11, weight: .semibold)).foregroundColor(openColor) : Text("最新 · ").font(.system(size: 12)).foregroundColor(secondary))
                     + Text(chip ? MessageText.inline(text) : AttributedString(text)).font(.system(size: 13.5)).foregroundColor(ink)
@@ -237,7 +256,25 @@ struct PeekOverlay: View {
         .mask(LinearGradient(stops: [.init(color: .black, location: 0.8), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("peekBody")
+        // Over the body, not in it: the body reads as one element, and a button in it could not be found.
+        .overlay(alignment: .topTrailing) {
+            if correctable {
+                Button("不用我做", action: notNeeded)
+                    .font(.system(size: 12))
+                    .foregroundStyle(secondary)
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: 28)
+                    .contentShape(Rectangle())
+                    .offset(x: 6, y: -6)
+                    .accessibilityHint("小猫判错了：这件移到「猫说不用你做的」")
+                    .accessibilityIdentifier("peekNotForMe")
+            }
+        }
     }
+
+    /// A cat's @ shown with when it asked: he can say it asks nothing of him. Not an approval.
+    private var correctable: Bool { peek.asked != nil && peek.snooze.first?.correctable == true }
 
     /// What came after the @ and where the conversation stands now, under a hairline.
     @ViewBuilder private var context: some View {
@@ -365,6 +402,14 @@ struct PeekOverlay: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + (reduceMotion ? 0 : 0.18)) {
             onIgnore(peek, written.isEmpty ? nil : written)
         }
+    }
+
+    /// 不用我做: the card goes, and the @ moves to 「猫说不用你做的」.
+    private func notNeeded() {
+        guard !done, let item = peek.snooze.first else { return }
+        done = true
+        withAnimation(reduceMotion ? nil : .easeIn(duration: 0.18)) { shown = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (reduceMotion ? 0 : 0.18)) { onNotNeeded(item) }
     }
 
     /// Leading = Not now (or close), trailing = open, nil = close without deciding.

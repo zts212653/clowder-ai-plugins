@@ -338,6 +338,29 @@ public struct WaitingItem: Codable, Hashable, Sendable, Identifiable {
     public var staleSince: EpochMs?
     /// How much the conversation moved after this @; nil when the host does not say.
     public var after: After?
+    /// What he is asked to do, one line, written by the host's status cat; shown before `line`. Nil until
+    /// judged, on approvals, and after his correction unless both he and the status cat say he is needed.
+    public var ask: String?
+    /// Whether this @ asks anything of him, and who said so; nil until judged and on approvals.
+    public var judgement: Judgement?
+
+    public struct Judgement: Codable, Hashable, Sendable {
+        public var needsOwner: Bool
+        /// The status cat's reason (kept on his correction); may be empty.
+        public var reason: String
+        /// `status-cat`, or `owner` once he corrected it.
+        public var by: String
+        public var at: EpochMs
+
+        public var byOwner: Bool { by == "owner" }
+
+        public init(needsOwner: Bool, reason: String, by: String, at: EpochMs) {
+            self.needsOwner = needsOwner
+            self.reason = reason
+            self.by = by
+            self.at = at
+        }
+    }
 
     public struct After: Codable, Hashable, Sendable {
         public var messages: Int
@@ -350,7 +373,8 @@ public struct WaitingItem: Codable, Hashable, Sendable, Identifiable {
     }
 
     public init(id: String, kind: String, conversationId: String, conversationName: String, cat: CatRef?, line: String, text: String,
-                messageId: String?, at: EpochMs, staleSince: EpochMs? = nil, after: After? = nil) {
+                messageId: String?, at: EpochMs, staleSince: EpochMs? = nil, after: After? = nil, ask: String? = nil,
+                judgement: Judgement? = nil) {
         self.id = id
         self.kind = kind
         self.conversationId = conversationId
@@ -362,10 +386,21 @@ public struct WaitingItem: Codable, Hashable, Sendable, Identifiable {
         self.at = at
         self.staleSince = staleSince
         self.after = after
+        self.ask = ask
+        self.judgement = judgement
     }
 }
 
 extension WaitingItem {
+    /// What a row and the peek card lead with: what he is asked to do, else the first line under the @.
+    public var summary: String {
+        if let ask = ask?.trimmingCharacters(in: .whitespacesAndNewlines), !ask.isEmpty { return ask }
+        return line
+    }
+
+    /// An @-mention he can correct (不用我做 / 要我做); approvals are not judged.
+    public var correctable: Bool { kind == "mention" }
+
     /// What 「问问」 writes into the composer: the cat's handle alone on the first line, then an excerpt of
     /// its words as a Markdown quote and an empty line, after which the owner writes his question.
     /// - The handle comes first so nothing before it can hide it from the host's routing (the host skips
@@ -513,6 +548,9 @@ public struct HomeResponse: Codable, Hashable, Sendable {
     public var waiting: [WaitingItem]
     /// Items left waiting for seven days or more (they woke no cat), in the host's order; not in `waiting`.
     public var stale: [WaitingItem]
+    /// The @s that ask nothing of him (the host's status cat read them, or he said so), oldest first; in
+    /// neither list above and on no star.
+    public var quiet: [WaitingItem]
     public var allCount: Int
     /// Where the home composer sends: the star the owner spoke in last, or nil.
     public var composeTarget: ComposeTarget?
@@ -520,7 +558,7 @@ public struct HomeResponse: Codable, Hashable, Sendable {
     public var talking: [TalkingSlot]
     public var working: [WorkingItem]
 
-    enum CodingKeys: String, CodingKey { case v, serverTime, run, version, stars, starsAsOf, waiting, stale, allCount, composeTarget, talking, working }
+    enum CodingKeys: String, CodingKey { case v, serverTime, run, version, stars, starsAsOf, waiting, stale, quiet, allCount, composeTarget, talking, working }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -532,6 +570,7 @@ public struct HomeResponse: Codable, Hashable, Sendable {
         starsAsOf = try c.decodeIfPresent(EpochMs.self, forKey: .starsAsOf)
         waiting = try c.decodeIfPresent([WaitingItem].self, forKey: .waiting) ?? []
         stale = try c.decodeIfPresent([WaitingItem].self, forKey: .stale) ?? []
+        quiet = try c.decodeIfPresent([WaitingItem].self, forKey: .quiet) ?? []
         allCount = try c.decodeIfPresent(Int.self, forKey: .allCount) ?? 0
         composeTarget = try c.decodeIfPresent(ComposeTarget.self, forKey: .composeTarget)
         talking = try c.decodeIfPresent([TalkingSlot].self, forKey: .talking) ?? []
@@ -553,9 +592,10 @@ public struct HomeResponse: Codable, Hashable, Sendable {
         waiting.filter { $0.conversationId == conversationId }
     }
 
-    /// Takes waiting or stale items out at once (Not now, 忽略); the next home is the truth.
+    /// Takes waiting, stale or quiet items out at once (Not now, 忽略); the next home is the truth.
     public mutating func removeWaiting(_ ids: Set<String>) {
         stale.removeAll { ids.contains($0.id) }
+        quiet.removeAll { ids.contains($0.id) }
         let gone = waiting.filter { ids.contains($0.id) }
         guard !gone.isEmpty else { return }
         waiting.removeAll { ids.contains($0.id) }
@@ -571,6 +611,8 @@ public struct HomeResponse: Codable, Hashable, Sendable {
             stars[index].waiting = own.map(\.at).min().map { HomeStar.Waiting(count: own.count, oldestAt: $0) }
             if own.isEmpty {
                 stars[index].why.removeAll { $0 == .waiting }
+            } else if !stars[index].why.contains(.waiting) {
+                stars[index].why.append(.waiting)
             }
         }
         for index in stars.indices {
@@ -578,6 +620,38 @@ public struct HomeResponse: Codable, Hashable, Sendable {
                 stars[index].kids[k].waiting = waiting.contains { $0.conversationId == stars[index].kids[k].id }
             }
         }
+    }
+
+    /// His correction of one @ (不用我做 / 要我做), as the gateway applies it once the host took it: not
+    /// needed moves it from waiting or stale into quiet; needed moves it from quiet into waiting, or into
+    /// stale once it has waited seven days. The judgement becomes his and keeps the status cat's reason; the
+    /// status cat's `ask` stays only when he says needed. An id in none of the lists changes nothing.
+    public mutating func applyVerdict(_ id: String, needsOwner: Bool, nowMs: EpochMs) {
+        guard var item = (waiting + stale + quiet).first(where: { $0.id == id }) else { return }
+        let wasWaiting = waiting.contains { $0.id == id }
+        waiting.removeAll { $0.id == id }
+        stale.removeAll { $0.id == id }
+        quiet.removeAll { $0.id == id }
+        item.judgement = WaitingItem.Judgement(needsOwner: needsOwner, reason: item.judgement?.reason ?? "", by: "owner", at: nowMs)
+        item.staleSince = nil
+        if !needsOwner {
+            item.ask = nil
+            Self.insertInTimeOrder(&quiet, item)
+        } else if nowMs - item.at >= Self.staleAfterMs {
+            item.staleSince = item.at + Self.staleAfterMs
+            Self.insertInTimeOrder(&stale, item)
+        } else {
+            waiting.append(item)
+        }
+        if wasWaiting || waiting.contains(where: { $0.id == id }) { recountWaiting(in: [item.conversationId]) }
+    }
+
+    /// An item that has waited this long is stale, as the host lists it.
+    public static let staleAfterMs: EpochMs = 7 * 86_400_000
+
+    /// Before the first item that came after it; the host's order of the rest stays.
+    private static func insertInTimeOrder(_ list: inout [WaitingItem], _ item: WaitingItem) {
+        list.insert(item, at: list.firstIndex { $0.at > item.at } ?? list.endIndex)
     }
 
     /// Pins or unpins a star at once; a star past the first twelve folds again when unpinned.
@@ -1026,6 +1100,26 @@ public struct SetHomeResponse: Codable, Hashable, Sendable {
     public init(conversationId: String, onHome: Bool, run: Int64, version: Int64) {
         self.conversationId = conversationId
         self.onHome = onHome
+        self.run = run
+        self.version = version
+    }
+}
+
+struct VerdictRequest: Encodable {
+    var id: String
+    var needsOwner: Bool
+}
+
+public struct VerdictResponse: Codable, Hashable, Sendable {
+    public var id: String
+    public var needsOwner: Bool
+    /// The run and version of this write: every home built after it orders above them.
+    public var run: Int64
+    public var version: Int64
+
+    public init(id: String, needsOwner: Bool, run: Int64, version: Int64) {
+        self.id = id
+        self.needsOwner = needsOwner
         self.run = run
         self.version = version
     }

@@ -61,6 +61,7 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
   unknown); its retry then finds the host's receipt says that (withdrawn or deleted on another device
   meanwhile) and answers 202 with it, adding no message.
 - POST /dev/dismiss-fail {"ms"}: the next 忽略 answers 503 upstream_unavailable after ms.
+- POST /dev/verdict-fail: the next 不用我做 or 要我做 answers 503 upstream_unavailable.
 - POST /dev/restart {"putOff": [waiting ids], "push": bool}: as if the gateway started again: the next
   run, whose versions count from 1, with those waiting items put off on the desktop meanwhile; with
   "push", its first home goes out as an event at once.
@@ -264,6 +265,7 @@ class State:
         self.home_version = 0
         self.snooze_fail_once = False     # dev: the next Not now answers 503
         self.dismiss_fail_ms = None       # dev: the next 忽略 answers 503 after this long
+        self.verdict_fail_once = False    # dev: the next correction answers 503
         self.preview_delay_ms = 0         # dev: routing previews answer this late
         self.reroute_once = False         # dev: the next expectTo check finds other cats
         self.cancel_next = None           # dev: the next first send fails, and its retry's receipt says this
@@ -533,8 +535,9 @@ class State:
         """忽略: the items leave home, stale or waiting (the host closes them like the inbox's ignore; no cat
         wakes). Ids not on the lists are ignored. Answers what left, and the write's version."""
         with self.lock:
-            dismissed = [w["id"] for w in self.home.get("stale", []) if w["id"] in ids]
-            self.home["stale"] = [w for w in self.home.get("stale", []) if w["id"] not in ids]
+            dismissed = [w["id"] for key in ("stale", "quiet") for w in self.home.get(key, []) if w["id"] in ids]
+            for key in ("stale", "quiet"):
+                self.home[key] = [w for w in self.home.get(key, []) if w["id"] not in ids]
         waiting = [w["id"] for w in self.home["waiting"] if w["id"] in ids]
         if waiting:
             # Off the waiting card as a Not now takes them, but for good.
@@ -543,6 +546,48 @@ class State:
         version = self.next_version()
         self.emit("home", self.home_body())
         return dismissed, version
+
+    def verdict(self, item_id, needs_owner):
+        """His correction of one cat's @, like the gateway's `withVerdict`: not needed moves it to quiet (its
+        ask dropped), needed moves it back to waiting, or to stale once it has waited a week. Either way the
+        judgement becomes his. None when no listed @ has that id (approvals are not corrected)."""
+        with self.lock:
+            lists = ("waiting", "stale") if not needs_owner else ("quiet",)
+            found = next(((key, w) for key in lists for w in self.home.get(key, []) if w["id"] == item_id and w["kind"] == "mention"), None)
+            if not found:
+                return None
+            key, item = found
+            self.home[key] = [w for w in self.home[key] if w["id"] != item_id]
+            now = now_ms()
+            item = dict(item)
+            item["judgement"] = {"needsOwner": needs_owner, "reason": (item.get("judgement") or {}).get("reason", ""),
+                                 "by": "owner", "at": now}
+            if not needs_owner:
+                item.pop("ask", None)
+                item.pop("staleSince", None)
+                target = "quiet"
+            elif now - item["at"] >= 7 * 24 * 3600 * 1000:
+                item["staleSince"] = item["at"] + 7 * 24 * 3600 * 1000
+                target = "stale"
+            else:
+                target = "waiting"
+            rows = self.home.setdefault(target, [])
+            # Like the gateway: by time among quiet or stale; at the end of waiting (the host orders it next read).
+            later = len(rows) if target == "waiting" else next((i for i, w in enumerate(rows) if w["at"] > item["at"]), len(rows))
+            rows.insert(later, item)
+            for star in self.home["stars"]:
+                if star["id"] != item["conversationId"]:
+                    continue
+                own = [w for w in self.home["waiting"] if w["conversationId"] == star["id"]]
+                star["needsYou"] = len(own)
+                star["waiting"] = {"count": len(own), "oldestAt": min(w["at"] for w in own)} if own else None
+                kinds = [w for w in star["why"] if w["kind"] != "waiting"]
+                star["why"] = kinds + ([{"kind": "waiting"}] if own else [])
+                for kid in star.get("kids", []):
+                    kid["waiting"] = any(w["conversationId"] == kid["id"] for w in self.home["waiting"])
+        version = self.next_version()
+        self.emit("home", self.home_body())
+        return version
 
     def reset_home(self):
         """Home as the fixture has it again (times moved to now), for a test that needs the stars."""
@@ -813,6 +858,9 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["dev", "cancel-next"]:
             STATE.cancel_next = body.get("status") or "canceled"
             return self.send_json(200, {})
+        if parts == ["dev", "verdict-fail"]:
+            STATE.verdict_fail_once = True
+            return self.send_json(200, {})
         if parts == ["dev", "dismiss-fail"]:
             STATE.dismiss_fail_ms = int(body.get("ms", 0))
             return self.send_json(200, {})
@@ -845,6 +893,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(503, "upstream_unavailable", "Cat Café is not reachable on this Mac right now")
             dismissed, version = STATE.dismiss_stale(set(ids))
             return self.send_json(200, {"dismissed": dismissed, "run": STATE.run, "version": version})
+        if parts == ["v1", "ask", "verdict"]:
+            item_id, needs_owner = body.get("id"), body.get("needsOwner")
+            if not isinstance(item_id, str) or not 0 < len(item_id) <= 600 or not isinstance(needs_owner, bool):
+                return self.error(400, "bad_request", "id must be a string of at most 600 characters and needsOwner a boolean")
+            if STATE.verdict_fail_once:
+                STATE.verdict_fail_once = False
+                return self.error(503, "upstream_unavailable", "Cat Café is not reachable on this Mac right now")
+            version = STATE.verdict(item_id, needs_owner)
+            if version is None:
+                return self.error(404, "ask_not_listed", "That @ is not listed on home")
+            return self.send_json(200, {"id": item_id, "needsOwner": needs_owner, "run": STATE.run, "version": version})
         if parts == ["v1", "waiting", "snooze"]:
             ids = body.get("ids")
             if not isinstance(ids, list) or not 1 <= len(set(ids)) <= 200 or not all(isinstance(i, str) and 0 < len(i) <= 600 for i in ids):
@@ -1078,6 +1137,7 @@ class Handler(BaseHTTPRequestHandler):
                     STATE.home["stars"] = []
                     STATE.home["waiting"] = []
                     STATE.home["stale"] = []
+                    STATE.home["quiet"] = []
                     STATE.home["composeTarget"] = None
                     if "旧主机" in text:
                         STATE.home["starsAsOf"] = None

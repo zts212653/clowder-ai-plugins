@@ -523,6 +523,7 @@ export function createRoutes(s: RouteServices) {
     if (method === 'GET' && path === '/v1/home') return sendJson(res, 200, s.sync.presenter().home());
     if (method === 'POST' && path === '/v1/waiting/snooze') return home.snooze(device, req, res);
     if (method === 'POST' && path === '/v1/stale/dismiss') return home.dismiss(device, req, res);
+    if (method === 'POST' && path === '/v1/ask/verdict') return home.verdict(device, req, res);
     if (method === 'GET' && path === '/v1/conversations') {
       if ((url.searchParams.get('scope') ?? 'all') !== 'all') throw new HttpError(400, 'bad_request', 'Only scope=all is supported');
       return sendJson(res, 200, s.sync.presenter().all(url.searchParams.get('cursor') ?? undefined));

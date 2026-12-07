@@ -80,9 +80,14 @@ struct StaleSheet: View {
                 Spacer(minLength: 4)
                 Text("等了 \(daysWaited(item)) 天").font(.system(size: 12)).foregroundStyle(Palette.faint).lineLimit(1).fixedSize()
             }
+            if let ask = Peek.askLine(item) {
+                // What it asks first, its own words under it in grey, as on the desktop.
+                Text(verbatim: ask).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Palette.ink)
+                    .accessibilityIdentifier("staleAskLine-\(item.id)")
+            }
             Text(MessageText.inline(item.text.isEmpty ? item.line : item.text))
-                .font(.system(size: 13.5))
-                .foregroundStyle(Palette.body)
+                .font(.system(size: Peek.askLine(item) == nil ? 13.5 : 12.5))
+                .foregroundStyle(Peek.askLine(item) == nil ? Palette.body : Palette.faint)
                 .lineSpacing(2)
                 .lineLimit(4)
             if let cat = item.cat, cat.handle == nil {
@@ -107,6 +112,16 @@ struct StaleSheet: View {
 
     private func actions(_ item: WaitingItem) -> some View {
         HStack(spacing: 8) {
+            if item.correctable {
+                // The status cat read it wrong: it moves to 「猫说不用你做的」, wakes no cat.
+                Button("不用我做") { Task { await notNeeded(item) } }
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Palette.faint)
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 30)
+                    .contentShape(Rectangle())
+                    .accessibilityIdentifier("staleNotForMe-\(item.id)")
+            }
             Spacer()
             Button("忽略") {
                 withAnimation(.easeOut(duration: 0.18)) { reasonFor = item.id }
@@ -160,13 +175,20 @@ struct StaleSheet: View {
         if items.isEmpty, sending == 0 { dismiss() }
     }
 
+    private func notNeeded(_ item: WaitingItem) async {
+        sending += 1
+        _ = await app.correct(item, needsOwner: false)
+        sending -= 1
+        if items.isEmpty, sending == 0 { dismiss() }
+    }
+
     private func daysWaited(_ item: WaitingItem) -> Int64 {
         max(7, (app.nowMs - item.at) / 86_400_000)
     }
 }
 
 /// A small filled button: the action a row leads with.
-private struct PrimaryPill: ButtonStyle {
+struct PrimaryPill: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .medium))
@@ -178,7 +200,7 @@ private struct PrimaryPill: ButtonStyle {
 }
 
 /// A small outlined button beside it.
-private struct QuietPill: ButtonStyle {
+struct QuietPill: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13))

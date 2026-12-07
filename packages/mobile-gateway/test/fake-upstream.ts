@@ -71,6 +71,16 @@ export interface FakeState {
   dismissAnswer?: unknown;
   /** Answer `POST /api/home/waiting/snooze` with this status instead of 200 (a function decides per call). */
   snoozeStatus?: number | ((ids: string[]) => number);
+  /** Answer `POST /api/home/ask/verdict` with this status instead (404 is the host's own for an id it does not list). */
+  verdictStatus?: number;
+  /** Runs after a correction is written, before it is answered: a promise holds the answer back. */
+  holdVerdictAnswer?: (body: any) => Promise<void> | undefined;
+  /** Hold a verdict before the host writes it (a request delayed on its way in); undefined writes at once. */
+  holdVerdictWrite?: (body: any) => Promise<void> | undefined;
+  /** The host's clock for writing corrections (default `Date.now`); a fixed one puts two writes in one millisecond. */
+  verdictClock?: () => number;
+  /** Answer a verdict with this body instead of `{id, needsOwner, at}` (one without `at` is of an unknown shape). */
+  verdictAnswer?: (body: any) => unknown;
   /** The owner's thread labels `{id, name, color, sortOrder, createdBy, createdAt}`; threads carry `labels: string[]`. */
   labels?: any[];
   /** Owner composer drafts by thread: `{revision, text, contentBlocks?, replyTo?, updatedAt}` (a cleared one keeps its revision). */
@@ -119,6 +129,8 @@ export interface FakeUpstream {
   readonly snoozes: any[];
   /** `POST /api/home/stale/dismiss` requests `{body, csrf, origin, status}`. */
   readonly dismissals: any[];
+  /** `POST /api/home/ask/verdict` requests `{body, csrf, origin, status}`. */
+  readonly verdicts: any[];
   /** `POST /api/routing/preview` bodies. */
   readonly previews: any[];
   /** `GET /api/threads/:id/message-attempts/:key` lookups. */
@@ -236,6 +248,10 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const previews: any[] = [];
   const receipts: any[] = [];
   const dismissed = new Set<string>();
+  const verdicts: any[] = [];
+  /** His corrections, as the host keeps them: id → needsOwner. */
+  /** His corrections as the host keeps them: the last written wins, with when it was written. */
+  const corrected = new Map<string, { needsOwner: boolean; at: number }>();
   if (state.constellation === undefined) state.constellation = structuredClone(HOST_SAMPLE);
   const labels = () => (state.labels ??= []);
   const drafts = () => (state.drafts ??= new Map());
@@ -406,6 +422,19 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (Array.isArray(body.stars)) out.stars = body.stars.filter((star: any, i: number) => i < limit || star.pinned || star.onHome);
       if (Array.isArray(body.waiting)) out.waiting = body.waiting.filter((w: any) => !snoozed.has(w?.id) && !dismissed.has(w?.id));
       if (Array.isArray(body.stale)) out.stale = body.stale.filter((w: any) => !dismissed.has(w?.id));
+      if (Array.isArray(body.quiet)) out.quiet = body.quiet.filter((w: any) => !dismissed.has(w?.id));
+      // As the host: his corrections move an @ between the lists and keep the status cat's reason.
+      for (const [id, { needsOwner, at }] of corrected) {
+        const lists = ['waiting', 'stale', 'quiet'] as const;
+        const from = lists.find((key) => (out[key] ?? []).some((w: any) => w.id === id));
+        if (!from) continue;
+        const item = out[from].find((w: any) => w.id === id);
+        out[from] = out[from].filter((w: any) => w.id !== id);
+        const { staleSince, ...rest } = item;
+        const moved = { ...rest, ask: needsOwner && item.judgement?.needsOwner ? item.ask : null, judgement: { needsOwner, reason: item.judgement?.reason ?? '', by: 'owner', at } };
+        const to = !needsOwner ? 'quiet' : staleSince ? 'stale' : 'waiting';
+        out[to] = [...(out[to] ?? []), to === 'stale' ? { ...moved, staleSince } : moved];
+      }
       return json(res, 200, out);
     }
     if (req.method === 'POST' && path === '/api/home/waiting/snooze') {
@@ -433,12 +462,32 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       dismissals.push({ body, csrf: req.headers['x-csrf-token'], origin, status });
       if (status !== 200) return json(res, status, { error: 'unavailable' });
       // As the host: what actually left the list, which can be more than was sent; ids not on it are ignored.
-      const open = [...(state.constellation?.stale ?? []), ...(state.constellation?.waiting ?? [])];
+      const open = [...(state.constellation?.stale ?? []), ...(state.constellation?.waiting ?? []), ...(state.constellation?.quiet ?? [])];
       const listed = new Set<string>(open.filter((w: any) => !dismissed.has(w?.id)).map((w: any) => w.id));
       const sent: string[] = body.ids ?? [];
       const closed = [...new Set([...sent, ...(state.dismissAlso?.(sent) ?? [])])].filter((id) => listed.has(id));
       for (const id of closed) dismissed.add(id);
       return json(res, 200, state.dismissAnswer !== undefined ? state.dismissAnswer : { dismissed: closed });
+    }
+    if (req.method === 'POST' && path === '/api/home/ask/verdict') {
+      // As the host: owner session, CSRF and a local Origin; only an @ it lists (not an approval); wakes no cat.
+      const body = await read(req);
+      const origin = req.headers.origin;
+      const listed = [...(state.constellation?.waiting ?? []), ...(state.constellation?.stale ?? []), ...(state.constellation?.quiet ?? [])]
+        .some((w: any) => w.id === body.id && w.kind === 'mention' && !dismissed.has(w.id));
+      const status = !loopbackOrigin(origin) ? 403 : (state.verdictStatus ?? (listed ? 200 : 404));
+      verdicts.push({ body, csrf: req.headers['x-csrf-token'], origin, status });
+      if (status === 404) return json(res, 404, { error: 'That ask is not listed' });
+      if (status !== 200) return json(res, status, { error: 'unavailable' });
+      await state.holdVerdictWrite?.(body);
+      // As the host: the answer says when it wrote the correction, the item's `judgement.at` from then on; a later
+      // correction of the same @ gets a later time, also within one millisecond.
+      const last = corrected.get(body.id)?.at;
+      const now = (state.verdictClock ?? Date.now)();
+      const at = last === undefined ? now : Math.max(now, last + 1);
+      corrected.set(body.id, { needsOwner: body.needsOwner, at });
+      await state.holdVerdictAnswer?.(body);
+      return json(res, 200, state.verdictAnswer ? state.verdictAnswer(body) : { id: body.id, needsOwner: body.needsOwner, at });
     }
     if (req.method === 'GET' && path === '/api/messages') {
       const threadId = url.searchParams.get('threadId') ?? 'default';
@@ -565,6 +614,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     ownerTimesReads,
     snoozes,
     dismissals,
+    verdicts,
     previews,
     receipts,
     restart() {

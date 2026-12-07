@@ -116,6 +116,17 @@ export interface WaitingItem {
   readonly at: number;
   /** How much the conversation moved since the @ (`lastAt` null when nothing came); left out when unknown. */
   readonly after?: { readonly messages: number; readonly lastAt: number | null };
+  /** What he is asked to do, one line, shown before `line`; left out until judged and on approvals. */
+  readonly ask?: string;
+  /** Whether this @ asks anything of him, and who said so; left out until judged and on approvals. */
+  readonly judgement?: {
+    readonly needsOwner: boolean;
+    /** The status cat's reason; may be empty. */
+    readonly reason: string;
+    /** `owner` once he corrected it. */
+    readonly by: 'status-cat' | 'owner';
+    readonly at: number;
+  };
 }
 
 /** An item left waiting for seven days or more: shaped like a waiting item, plus when it reached seven days. */
@@ -137,6 +148,8 @@ export interface Home {
   readonly waiting: readonly WaitingItem[];
   /** In the host's order; not repeated in `waiting`. */
   readonly stale: readonly StaleItem[];
+  /** The @s that ask nothing of him (`judgement.needsOwner` false), oldest first; in neither list above. */
+  readonly quiet: readonly WaitingItem[];
   /** How many conversations the full list has (the host's count). */
   readonly allCount: number;
   /** The star the owner spoke in last (its `name`; the app words the button in its own language); null when there is none. */

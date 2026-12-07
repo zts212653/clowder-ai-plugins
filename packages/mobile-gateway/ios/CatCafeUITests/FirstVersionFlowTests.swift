@@ -837,6 +837,63 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertEqual(dismisses.map { $0.body?["reason"] as? String }, ["用不上了", "以后再看", nil])
         shot("32i-stale-cleared")
 
+        // 32j. 「猫说不用你做的」 (construction plan item 10): a cat's @ leads with what it asks. 不用我做, on its
+        // peek card or its row in the week-old list, moves it to the quiet list (an approval has no such
+        // button); the list gives the status cat's reason or says he changed it. 要我做 moves one back, to
+        // waiting or, a week on, to the week-old list; a correction that fails comes back with a notice;
+        // 忽略 closes one for good, and the empty list closes. None of it wakes a cat.
+        mock.call("POST", "dev/reset-home")
+        let launchRow = app.buttons["waiting-wait_demo_launch"]
+        must(launchRow, 10)
+        XCTAssertTrue(launchRow.label.contains("回一句「发」或「先不发」"), "the row leads with the ask: \(launchRow.label)")
+        let quietRow = app.buttons["quietRow"]
+        must(quietRow, 5)
+        XCTAssertTrue(quietRow.label.contains("猫说不用你做的 · 1"), quietRow.label)
+        let seqBeforeVerdict = mock.lastSeq()
+        launchRow.tap()
+        must(element("peekCard"), 5)
+        XCTAssertTrue(waitFor(element("peekBody"), labelContaining: "回一句「发」或「先不发」"), "the card leads with it too")
+        shot("32j-peek-ask")
+        app.buttons["peekNotForMe"].tap()
+        XCTAssertTrue(waitForDisappearance(element("peekCard"), timeout: 3))
+        // The notice stays 2.6 s: looked for first, as in 3a.
+        must(text(containing: "已移到「猫说不用你做的」"), 5)
+        XCTAssertTrue(waitForDisappearance(launchRow, timeout: 5), "off the waiting card")
+        XCTAssertTrue(waitFor(quietRow, labelContaining: "猫说不用你做的 · 2"), quietRow.label)
+        app.buttons["staleRow"].tap()
+        must(element("stale-wait_demo_stale_music"), 5)
+        XCTAssertFalse(app.buttons["staleNotForMe-wait_demo_stale_disk"].exists, "an approval is not corrected")
+        app.buttons["staleNotForMe-wait_demo_stale_music"].tap()
+        XCTAssertTrue(waitForDisappearance(element("stale-wait_demo_stale_music"), timeout: 5))
+        app.buttons["staleDone"].tap()
+        XCTAssertTrue(waitFor(quietRow, labelContaining: "猫说不用你做的 · 3"), quietRow.label)
+        quietRow.tap()
+        must(element("quiet-wait_demo_launch"), 5)
+        XCTAssertTrue(waitFor(element("quietReason-wait_demo_launch"), labelContaining: "你已改为不用你做"))
+        XCTAssertTrue(waitFor(element("quietReason-wait_demo_quiet_report"), labelContaining: "判断理由 · 只是告知样本跑完了"))
+        shot("32j-quiet-list")
+        mock.call("POST", "dev/verdict-fail")
+        app.buttons["quietNeedsMe-wait_demo_quiet_report"].tap()
+        must(text(containing: "暂时没能改"), 8)
+        must(element("quiet-wait_demo_quiet_report"), 5)
+        app.buttons["quietNeedsMe-wait_demo_quiet_report"].tap()
+        XCTAssertTrue(waitForDisappearance(element("quiet-wait_demo_quiet_report"), timeout: 5))
+        app.buttons["quietNeedsMe-wait_demo_stale_music"].tap()
+        XCTAssertTrue(waitForDisappearance(element("quiet-wait_demo_stale_music"), timeout: 5))
+        app.buttons["quietDismiss-wait_demo_launch"].tap()
+        XCTAssertTrue(waitForDisappearance(element("quietDone"), timeout: 8), "nothing left: the list closes")
+        XCTAssertTrue(waitForDisappearance(quietRow, timeout: 5), "and its row goes")
+        must(app.buttons["waiting-wait_demo_quiet_report"], 5)
+        XCTAssertTrue(app.buttons["staleRow"].label.contains("2"), "a week on, back in the week-old list")
+        let verdicts = mock.requests(since: seqBeforeVerdict).filter { $0.path == "/v1/ask/verdict" }
+        XCTAssertEqual(verdicts.map { "\($0.body?["id"] as? String ?? "?")=\($0.body?["needsOwner"] as? Bool ?? false)" },
+                       ["wait_demo_launch=false", "wait_demo_stale_music=false", "wait_demo_quiet_report=true",
+                        "wait_demo_quiet_report=true", "wait_demo_stale_music=true"])
+        let quietDismisses = mock.requests(since: seqBeforeVerdict).filter { $0.path == "/v1/stale/dismiss" }
+        XCTAssertEqual(quietDismisses.compactMap { $0.body?["ids"] as? [String] }, [["wait_demo_launch"]])
+        XCTAssertFalse(mock.requests(since: seqBeforeVerdict).contains { $0.method == "POST" && $0.path.hasSuffix("/messages") },
+                       "no cat was woken")
+
         // 33. Home with no stars, then a host that has no home data yet (the mock's 清空首页 / 旧主机).
         must(mainLine, 10)
         mainLine.tap()

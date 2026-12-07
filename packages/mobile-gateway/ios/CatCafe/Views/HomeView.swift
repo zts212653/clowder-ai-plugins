@@ -12,6 +12,7 @@ struct HomeView: View {
     @State private var showAll = false
     @State private var afterSheet: Route?
     @State private var showStale = false
+    @State private var showQuiet = false
     /// 「问问」 from the stale list: asked once the sheet has closed.
     @State private var askAfterSheet: WaitingItem?
     @State private var moreExpanded = false
@@ -45,6 +46,7 @@ struct HomeView: View {
                         showStale = false
                     }
                 }
+                .sheet(isPresented: $showQuiet) { QuietSheet() }
             if skyOpen, let home = app.home {
                 SkyView(home: home, theme: skyTheme, peek: $peek, onOpen: open, onClose: closeSky)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
@@ -69,6 +71,10 @@ struct HomeView: View {
                             },
                             onOpen: open,
                             onPin: { card, pinned in Task { await app.setHomePinned(card.conversationId, pinned) } },
+                            onNotNeeded: { item in
+                                self.peek = nil
+                                Task { await app.correct(item, needsOwner: false) }
+                            },
                             draftReason: peek.snooze.first.flatMap { app.ignoreReasons[$0.id] })
                     .id(peek.id)
                     .zIndex(2)
@@ -186,12 +192,14 @@ struct HomeView: View {
     }
 
     @ViewBuilder private func content(_ home: HomeResponse) -> some View {
-        if !home.waiting.isEmpty || !home.stale.isEmpty {
+        if !home.waiting.isEmpty || !home.stale.isEmpty || !home.quiet.isEmpty {
             WaitingCard(items: home.waiting, cats: home.waitingCats, nowMs: app.nowMs, expanded: $waitingExpanded,
                         stale: home.stale.count,
                         onPick: { item in peek = Peek(item: item, home: home, nowMs: app.nowMs) },
                         onSnoozeAll: { Task { await app.snooze(home.waiting) } },
-                        onOpenStale: { showStale = true })
+                        onOpenStale: { showStale = true },
+                        quiet: home.quiet.count,
+                        onOpenQuiet: { showQuiet = true })
                 .padding(.horizontal, 12)
                 .padding(.bottom, 4)
         }
@@ -220,7 +228,7 @@ struct HomeView: View {
 
     /// Tap opens the conversation; a long press peeks (the cat's @, or the status line).
     private func row(_ star: HomeStar, home: HomeResponse) -> some View {
-        StarRow(star: star, nowMs: app.nowMs, waitingLine: home.waiting(in: star.id).first?.line)
+        StarRow(star: star, nowMs: app.nowMs, waitingLine: home.waiting(in: star.id).first?.summary)
             .background(pressed == star.id ? Palette.surface3 : Color.clear)
             .onTapGesture { app.open(star.conversation) }
             .onLongPressGesture(minimumDuration: 0.38) {

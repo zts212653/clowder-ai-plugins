@@ -212,6 +212,8 @@ export class Presenter {
       messageId: w.messageId,
       at: w.at,
       ...(w.after ? { after: { messages: w.after.messages, lastAt: w.after.lastAt } } : {}),
+      ...(w.ask ? { ask: w.ask } : {}),
+      ...(w.judgement ? { judgement: { ...w.judgement } } : {}),
     };
   }
 
@@ -229,6 +231,12 @@ export class Presenter {
   stale(): StaleItem[] {
     const names = this.#starNames();
     return (this.store.homeData?.stale ?? []).map((w) => ({ ...this.#item(w, names), staleSince: w.staleSince }));
+  }
+
+  /** The @s that ask nothing of him, oldest first. */
+  quiet(): WaitingItem[] {
+    const names = this.#starNames();
+    return (this.store.homeData?.quiet ?? []).map((w) => this.#item(w, names));
   }
 
   home(): Home {
@@ -253,6 +261,7 @@ export class Presenter {
       starsAsOf: data?.generatedAt ?? null,
       waiting: this.waiting(),
       stale: this.stale(),
+      quiet: this.quiet(),
       allCount: data?.allCount ?? 0,
       composeTarget: target ? { conversationId: target.threadId, name: this.#starName(target) } : null,
       talking: view.talking.map((slot) => this.#slot(slot)),

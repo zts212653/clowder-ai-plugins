@@ -726,6 +726,13 @@
       "after": {
         "messages": 4,
         "lastAt": 1795954600000
+      },
+      "ask": "回一句「发」或「先不发」",
+      "judgement": {
+        "needsOwner": true,
+        "reason": "要他决定发不发给内测用户",
+        "by": "status-cat",
+        "at": 1795870060000
       }
     },
     {
@@ -814,6 +821,35 @@
       "after": {
         "messages": 0,
         "lastAt": null
+      }
+    }
+  ],
+  "quiet": [
+    {
+      "id": "wait_demo_quiet_report",
+      "kind": "mention",
+      "conversationId": "thread_demo_launch_check",
+      "conversationName": "上线前检查",
+      "cat": {
+        "id": "fable-5",
+        "name": "小狐狸",
+        "model": "Fable 5.2",
+        "avatarUrl": "/v1/avatars/fable-5",
+        "handle": "@fable-5"
+      },
+      "line": "验收样本跑完了，无需操作",
+      "text": "验收样本跑完了，无需操作。\n结果都写在 PR 里。",
+      "messageId": "msg_demo_quiet_report",
+      "at": 1795860000000,
+      "after": {
+        "messages": 2,
+        "lastAt": 1795861000000
+      },
+      "judgement": {
+        "needsOwner": false,
+        "reason": "只是告知样本跑完了，写明无需操作",
+        "by": "status-cat",
+        "at": 1795860060000
       }
     }
   ],

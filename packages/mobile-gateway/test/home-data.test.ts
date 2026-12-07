@@ -122,7 +122,7 @@ test('after: how much the conversation moved since the @, passed through as give
 test('a body that is not contract v1 is not used', () => {
   for (const body of [null, [], {}, { v: 2, generatedAt: AT, stars: [], waiting: [] }, { v: 1, stars: [], waiting: [] }, { v: 1, generatedAt: AT, stars: {}, waiting: [] }])
     assert.equal(parseHomeData(body), null, JSON.stringify(body));
-  assert.deepEqual(parseHomeData({ v: 1, generatedAt: AT, stars: [], waiting: [] }), { generatedAt: AT, stars: [], waiting: [], stale: [], allCount: 0 });
+  assert.deepEqual(parseHomeData({ v: 1, generatedAt: AT, stars: [], waiting: [] }), { generatedAt: AT, stars: [], waiting: [], stale: [], quiet: [], allCount: 0 });
 });
 
 test('folded: past the first 12 and not pinned to home', () => {

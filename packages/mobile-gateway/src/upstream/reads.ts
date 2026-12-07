@@ -85,6 +85,20 @@ export async function dismissStale(upstream: UpstreamClient, ids: readonly strin
   return Array.isArray(dismissed) && dismissed.every((id) => typeof id === 'string') ? dismissed : null;
 }
 
+/**
+ * His correction of the status cat's reading of one @ (`POST /api/home/ask/verdict`); no cat is woken. The host
+ * answers 404 for an id it does not list as an @ (approvals are not judged).
+ */
+/**
+ * His correction of one @ (cat-cafe `POST /api/home/ask/verdict`). `at` is when the host wrote it (the item's
+ * `judgement.at` from then on); of his corrections of one @, the one written later has the larger `at`. Null from
+ * a host older than that field, which wrote it all the same.
+ */
+export async function correctAsk(upstream: UpstreamClient, id: string, needsOwner: boolean, hubOrigin: string): Promise<{ at: number | null }> {
+  const res = await upstream.json<Record<string, unknown> | null>('POST', '/api/home/ask/verdict', { id, needsOwner }, { origin: hubOrigin });
+  return { at: typeof res?.at === 'number' && Number.isFinite(res.at) ? res.at : null };
+}
+
 /** The host's routing preview for a thread (cat-cafe `POST /api/routing/preview`), the fields the gateway reads. */
 export interface RoutingPreview {
   readonly targetCats: readonly string[];
