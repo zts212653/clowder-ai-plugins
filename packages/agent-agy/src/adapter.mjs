@@ -60,6 +60,11 @@ function create() {
             if (!windows.length) throw new Error('Antigravity quota observation unavailable');
             return { source: 'native-command', observedAt, windows };
           },
+          async listLocalSessions({ limit }, context) {
+            const sessions = context?.nativeRuntime?.localSessions;
+            if (!sessions?.list) throw new Error('Antigravity ACP local session list unavailable');
+            return sessions.list(limit, context.signal);
+          },
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
             if (!runtime?.openProcess && !runtime?.prepare && !runtime?.acp)
