@@ -138,3 +138,21 @@ test('a different native ID cannot expose role or tool output even with the same
     [{ type: 'done', outcome: 'failed', errorCode: 'claude_sdk_native_session_mismatch' }]);
   assert.equal(launches[0].exitRead, true);
 });
+
+test('native compact reports only the manual same-session boundary even when the command returns success', { timeout: 15000 }, async t => {
+  for (const [mode, eventIds] of [['compact', ['6fceb857-3fe9-4887-9b95-208027127e81']], ['compact-no-manual', []]]) {
+    const { actions, context, launches } = await runtime(t, mode);
+    const launch = { profileProof, permissionMode: 'plan', mcpEnabled: false, mcpServerNames: [] };
+    assert.equal((await actions.openSession({
+      ...open, nativeProfileLaunch: launch, resume: { nativeSessionId: nativeId, onUnavailable: 'fail' },
+    }, context)).ok, true);
+    const events = await Array.fromAsync(actions.startTurn({
+      ...turn, prompt: '/compact', manualCompactionOnly: true,
+    }, context));
+    assert.deepEqual(events.filter(event => event.type === 'compaction_observed').map(event => event.observation), eventIds.map(eventId => ({
+      eventId, runtimeSessionId: nativeId, evidenceRef: 'claude-compact-boundary:' + eventId,
+    })));
+    assert.equal(events.at(-1).outcome, 'completed');
+    assert.equal(launches[0].exitRead, true);
+  }
+});

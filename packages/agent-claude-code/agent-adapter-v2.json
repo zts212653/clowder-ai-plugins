@@ -41,6 +41,7 @@
         "input",
         "inspectInput",
         "fork",
+        "compact",
         "quota",
         "listLocalSessions",
         "inspectLocalSession"

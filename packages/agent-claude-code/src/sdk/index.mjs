@@ -58,6 +58,11 @@ export function createClaudeSdkAdapter(query) {
           yield { type: 'done', outcome: 'failed', errorCode: 'claude_sdk_native_profile_grant_mismatch' };
           return;
         }
+        const manualCompaction = input.manualCompactionOnly === true;
+        if (manualCompaction && (input.prompt !== '/compact' || !session.nativeId || nativeProfile?.permissionMode !== 'plan')) {
+          yield { type: 'done', outcome: 'failed', errorCode: 'claude_sdk_native_profile_grant_mismatch' };
+          return;
+        }
         const nativeRead = input.nativeToolMode === 'native-read';
         const controller = new AbortController();
         if (context.signal.aborted) controller.abort(context.signal.reason);
@@ -161,7 +166,7 @@ export function createClaudeSdkAdapter(query) {
             }
             if (signal.aborted) break;
             const compaction = claudeCompaction(event, session.nativeId);
-            if (compaction) yield compaction;
+            if (compaction && (!manualCompaction || event.compact_metadata?.trigger === 'manual')) yield compaction;
             turn.inputs.observeSessionState(event);
             if (nativeProfile) yield* readNativeProfileToolEvents(event);
             if (event.type === 'assistant') {

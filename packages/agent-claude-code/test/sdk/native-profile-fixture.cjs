@@ -14,13 +14,20 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     } });
   }
   if (event.type !== 'user') return;
+  const plan = ['wrong-mode', 'read-only', 'compact', 'compact-no-manual'].includes(mode);
   send({ type: 'system', subtype: 'init', model: 'fixture',
-    permissionMode: ['wrong-mode', 'read-only'].includes(mode) ? 'plan' : 'bypassPermissions',
+    permissionMode: plan ? 'plan' : 'bypassPermissions',
     apiKeySource: mode === 'wrong-auth' ? 'ANTHROPIC_API_KEY' : 'none',
     mcp_servers: [{ name: 'cat-cafe', status: mode === 'no-mcp' ? 'failed' : 'connected' }],
-    tools: mode === 'read-only' ? [] : ['mcp__cat-cafe__read_fixture'] });
+    tools: plan ? [] : ['mcp__cat-cafe__read_fixture'] });
   send({ type: 'system', subtype: 'session_state_changed', state: 'running' });
-  if (mode !== 'read-only') {
+  if (mode.startsWith('compact') && event.message.content.some(block => block.text === '/compact')) {
+    send({ type: 'system', subtype: 'compact_boundary', uuid: '65cbad40-773f-44fe-8cb9-71df91616d05',
+      compact_metadata: { trigger:'auto', pre_tokens:100 } });
+    if (mode === 'compact') send({ type: 'system', subtype: 'compact_boundary',
+      uuid: '6fceb857-3fe9-4887-9b95-208027127e81', compact_metadata: { trigger:'manual', pre_tokens:100 } });
+  }
+  if (!plan) {
     send({ type: 'assistant', message: { id: 'm1', role: 'assistant', content: [
       { type: 'tool_use', id: 'tool-1', name: 'mcp__cat-cafe__read_fixture', input: { fixturePrivate: true } },
     ] } });
