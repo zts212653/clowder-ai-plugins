@@ -18,6 +18,7 @@
         "cancel",
         "release",
         "catalog",
+        "fork",
         "listLocalSessions",
         "inspectLocalSession"
       ],

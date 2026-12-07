@@ -22,13 +22,16 @@ test('OpenCode package declares ACP and CLI in one agent-adapter package', async
   ]);
   for (const adapterEntry of adapter.adapters) {
     assert.deepEqual(adapterEntry.operations, [
-      'describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release', 'catalog', 'listLocalSessions', 'inspectLocalSession',
+      'describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release', 'catalog',
+      ...(adapterEntry.carriers.includes('acp') ? ['fork'] : []),
+      'listLocalSessions', 'inspectLocalSession',
     ]);
   }
 });
 
 test('OpenCode ACP and CLI expose the same admitted local history actions', async () => {
   const { actions, stop } = bundle.create().start();
+  assert.equal(actions['opencode.fork'], undefined, 'native fork is reserved to an authorized Host control port');
   const signal = new AbortController().signal;
   const metadata = {
     sessionId: 'ses_native', clientId: 'opencode', projectPath: 'G:/synthetic-workspace',
