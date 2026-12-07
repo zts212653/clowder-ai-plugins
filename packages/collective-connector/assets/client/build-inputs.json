@@ -1796,7 +1796,7 @@
     },
     {
       "path": "../shared/src/types/collective-v1.ts",
-      "sha256": "65800ea7e4ab7cfaa6062ff09d0648325cb48cc6afece7fd90e46f73f83c7d4e"
+      "sha256": "927259884b01c0cb990843d4ff911b45334a346aafc5e4fef1002c98e9f231cc"
     },
     {
       "path": "../shared/src/types/collective-vote.ts",
@@ -2024,7 +2024,7 @@
     },
     {
       "path": "../shared/src/types/index.ts",
-      "sha256": "88485fe78f34d51ebd4b8aa752c9c5eb5554e34c68a08af6354e48ab69185245"
+      "sha256": "a0b36f196520fd06992aba06a6be6c7d4a343981230ec0a20ba78ef198f8c8ec"
     },
     {
       "path": "../shared/src/types/lesson-consumption-replay.ts",
@@ -2644,7 +2644,7 @@
     },
     {
       "path": "src/CollectiveV1Composer.tsx",
-      "sha256": "5e7d39fe63757df84f0b0f36ca6c5e58ea22b6cdd383759fc4858e7b2e919a7b"
+      "sha256": "2f0a9440d92c88475f3a9032d6747c71152c6e283db6da48bcc2a712aa34f526"
     },
     {
       "path": "src/CollectiveV1Lifecycle.tsx",
@@ -2652,11 +2652,11 @@
     },
     {
       "path": "src/CollectiveV1Members.tsx",
-      "sha256": "d5d6f6bf53e02e9a8ca2397ce306c050e16b1a831cd7fa4c23f2447f9d2a3f1f"
+      "sha256": "6ba2451adda7d94f6d09f13a9a28ae62bd5a4dc622184289b7ba0b0068388f6f"
     },
     {
       "path": "src/CollectiveV1Messages.tsx",
-      "sha256": "9e2a1afe02790e69e937fffea3a8bca41ed31b6d1eec6198e3e43b89637aebed"
+      "sha256": "c9eb8ec70c376265fa4142d1b3d345e797d039d51ea4262a997a6d445df9d017"
     },
     {
       "path": "src/CollectiveV1Sessions.tsx",
@@ -2664,11 +2664,11 @@
     },
     {
       "path": "src/CollectiveV1Work.tsx",
-      "sha256": "fc98c1954d545d82fe253b33ba613d7b68c2672bc73e71645dd9cbd0160479e4"
+      "sha256": "b02436cf096d8159d773c9da56c31d010a72df62ad7a4a330a47095388143481"
     },
     {
       "path": "src/CollectiveV1Workspace.tsx",
-      "sha256": "9256451c87cdeba0ac02bc7b0670c9ea97f5cbfcb5e2ea87a400cbfb11756106"
+      "sha256": "5a40a1f2f6bdd6c81317abfb5ba981778386ddc6bfd3615b907867599e1baa21"
     },
     {
       "path": "src/CollectiveWorkActions.tsx",
@@ -2776,7 +2776,7 @@
     },
     {
       "path": "src/MessageMarkdown.tsx",
-      "sha256": "431518e92fd551e1988b18d1aab22e9be007386c9b9b4ca940605ef26f43dcce"
+      "sha256": "82c45a4d141f6e1e0ee24d1e1c22c1eefacdfff7467c1713a72df06c0766c72b"
     },
     {
       "path": "src/MessageQuotes.tsx",
@@ -3056,7 +3056,7 @@
     },
     {
       "path": "src/client-request.ts",
-      "sha256": "1815161597ab3ac6f18f605d1b4341117aaf20a7b356d29240553b1e115f25a5"
+      "sha256": "1bf2cb404193c2bfd6af50caa330cdf3069e93a4ac8589eb23f433c883b1965b"
     },
     {
       "path": "src/collaboration-command-custody.ts",
@@ -3092,7 +3092,7 @@
     },
     {
       "path": "src/collective-v1-client.ts",
-      "sha256": "3608cccd28a7707c7853fdda70b2428eff68ba1bd9327199e9b5da4dc8838a1a"
+      "sha256": "0df1ee2cf85c5bf77cccccf9423a439dca91ede48a95e32a15245719ce802621"
     },
     {
       "path": "src/collective-workspace-model.ts",
@@ -3308,7 +3308,7 @@
     },
     {
       "path": "src/styles/collective-v1.css",
-      "sha256": "6ee65f26f1028499c51a038823654cab81679a97f46c46d1d1a71b6e73d13d32"
+      "sha256": "abaadd4ba55c35bbcf9acef1dd55bc7a5fdc4dc2ec6fe8a6b7bce4c5343f86de"
     },
     {
       "path": "src/styles/composer.css",
