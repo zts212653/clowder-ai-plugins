@@ -95,6 +95,32 @@ test('Claude CLI reports total input, last primary message usage and the observe
   }
 });
 
+test('Claude CLI reports only an owned native compaction boundary', async () => {
+  const { actions } = plugin.create().start();
+  const session = { sessionId: 'compact', instructions: 'fixture role' };
+  const eventId = '15465c48-3612-434c-8aa9-33d926bfb33f';
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ agentFile: 'private-file' }),
+      async *run() {
+        yield { kind: 'record', value: { type: 'system', subtype: 'init', session_id: nativeId } };
+        yield { kind: 'record', value: { type: 'system', subtype: 'compact_boundary', uuid: eventId } };
+        yield { kind: 'record', value: { type: 'system', subtype: 'compact_boundary', uuid: 'malformed', session_id: nativeId } };
+        yield { kind: 'record', value: { type: 'system', subtype: 'compact_boundary', uuid: eventId, session_id: nativeId } };
+        yield { kind: 'record', value: { type: 'result', subtype: 'success' } };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  assert.equal((await actions.openSession(session, context)).ok, true);
+  const events = await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'turn', prompt: 'compact fixture' }, context));
+  assert.deepEqual(events.filter(({ type }) => type === 'compaction_observed'), [{
+    type: 'compaction_observed',
+    observation: { eventId, runtimeSessionId: nativeId, evidenceRef: 'claude-compact-boundary:' + eventId },
+  }]);
+});
+
 test('Claude CLI only publishes explicitly tagged assistant narration', async () => {
   const { actions } = plugin.create().start();
   const session = { sessionId: 'narration', instructions: 'fixture role' };

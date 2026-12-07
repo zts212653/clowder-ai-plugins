@@ -42,8 +42,8 @@ export function claudeMcpStatus(event) {
 }
 
 export function claudeCompaction(event, runtimeSessionId) {
-  if (event.type !== 'system' || event.subtype !== 'compact_boundary' ||
-      typeof event.uuid !== 'string' || !event.uuid || event.uuid.length > 512) return;
+  if (event.type !== 'system' || event.subtype !== 'compact_boundary' || event.session_id !== runtimeSessionId ||
+      typeof event.uuid !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(event.uuid)) return;
   return {
     type: 'compaction_observed',
     observation: { eventId: event.uuid, runtimeSessionId, evidenceRef: `claude-compact-boundary:${event.uuid}` },
