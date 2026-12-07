@@ -89,6 +89,16 @@ async function* runProcess(session, turn, input, context, signal, { args, finali
           const callId = frame.part?.callID ?? frame.part?.id;
           if (typeof callId === 'string' && callId) {
             yield { type: 'tool_call', callId, name: event.name, input: event.input };
+            const state = frame.part?.state;
+            if (state?.status === 'completed' || state?.status === 'error') {
+              const output = state.status === 'completed' ? state.output : state.error;
+              yield {
+                type: 'tool_result',
+                callId,
+                status: state.status === 'completed' ? 'ok' : 'error',
+                ...(typeof output === 'string' && output ? { output: output.slice(0, 8192) } : {}),
+              };
+            }
           }
         }
       }

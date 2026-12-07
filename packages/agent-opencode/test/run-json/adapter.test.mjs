@@ -231,14 +231,25 @@ test('cancelling after the tool frame does not spawn a finalizer', async (t) => 
   assert.equal(f.started.length, 1);
 });
 
-test('Run JSON preserves a final answer after repeated tools and binds once', async (t) => {
+test('Run JSON pairs native tool results and preserves the final answer', async (t) => {
+  const output = 'read marker '.repeat(800);
   const f = fixture([
     { type: 'step_start', sessionID: nativeId },
     textFrame('prelude'),
-    toolFrame(),
+    {
+      type: 'tool_use', sessionID: nativeId,
+      part: { id: 'native-read', tool: 'read', state: { status: 'completed', input: { path: 'fixture.txt' }, output } },
+    },
     { type: 'step_finish', sessionID: nativeId, part: { tokens: { input: 2, output: 1 } } },
     { type: 'step_start', sessionID: nativeId },
-    { ...toolFrame('grep'), part: { ...toolFrame('grep').part, callID: 'grep-next' } },
+    {
+      type: 'tool_use', sessionID: nativeId,
+      part: { callID: 'grep-next', tool: 'grep', state: { status: 'error', error: 'No such file' } },
+    },
+    {
+      type: 'tool_use', sessionID: nativeId,
+      part: { id: 'empty-read', tool: 'read', state: { status: 'completed', output: '' } },
+    },
     textFrame('actual final answer'),
     { type: 'step_finish', sessionID: nativeId, part: { tokens: { input: 38, output: 8 } } },
   ]);
@@ -247,7 +258,15 @@ test('Run JSON preserves a final answer after repeated tools and binds once', as
   await f.actions.openSession(member, f.context);
   const events = await Array.fromAsync(f.actions.startTurn(turn, f.context));
   assert.deepEqual(events.filter((event) => event.type === 'native_bound').map((event) => event.nativeSessionId), [nativeId]);
-  assert.deepEqual(events.filter((event) => event.type === 'tool_call').map((event) => event.name), ['read', 'grep']);
+  const toolEvents = events.filter((event) => event.type === 'tool_call' || event.type === 'tool_result');
+  assert.deepEqual(toolEvents.map(({ type, callId }) => [type, callId]), [
+    ['tool_call', 'native-read'], ['tool_result', 'native-read'],
+    ['tool_call', 'grep-next'], ['tool_result', 'grep-next'],
+    ['tool_call', 'empty-read'], ['tool_result', 'empty-read'],
+  ]);
+  assert.deepEqual(toolEvents[1], { type: 'tool_result', callId: 'native-read', status: 'ok', output: output.slice(0, 8192) });
+  assert.deepEqual(toolEvents[3], { type: 'tool_result', callId: 'grep-next', status: 'error', output: 'No such file' });
+  assert.deepEqual(toolEvents[5], { type: 'tool_result', callId: 'empty-read', status: 'ok' });
   assert.equal(events.at(-2).text, 'actual final answer');
   assert.equal(events.at(-1).messageUsage.inputTokens, 38);
   assert.equal(f.started.length, 1);
