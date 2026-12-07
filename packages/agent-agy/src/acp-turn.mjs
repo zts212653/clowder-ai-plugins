@@ -2,6 +2,7 @@ import { projectAcpTools } from './acp-tool-events.mjs';
 
 export async function* streamAgyAcpTurn(acp, input, nativeId, signal) {
   let hasOutput = false;
+  let messageUsage;
   const tools = new Map();
   try {
     const stream = await acp.prompt(
@@ -16,6 +17,7 @@ export async function* streamAgyAcpTurn(acp, input, nativeId, signal) {
         yield {
           type: 'done',
           outcome: cancelled ? 'cancelled' : completed ? 'completed' : 'failed',
+          ...(!cancelled && messageUsage ? { messageUsage } : {}),
         };
         return;
       }
@@ -24,14 +26,18 @@ export async function* streamAgyAcpTurn(acp, input, nativeId, signal) {
       if (signal.aborted) continue;
       const update = frame.update.update;
       const { sessionUpdate, content } = update;
+      if (sessionUpdate === 'usage_update' && Number.isSafeInteger(update.used) && update.used >= 0
+        && Number.isSafeInteger(update.size) && update.size > 0) {
+        messageUsage = { contextUsedTokens: update.used, contextWindowSize: update.size };
+      }
       yield* projectAcpTools(update, tools);
-      if (
-        sessionUpdate === 'agent_message_chunk' &&
-        content?.type === 'text' &&
-        content.text
-      ) {
-        hasOutput = true;
-        yield { type: 'output', text: content.text };
+      if (content?.type === 'text' && content.text) {
+        if (sessionUpdate === 'agent_message_chunk') {
+          hasOutput = true;
+          yield { type: 'output', text: content.text };
+        } else if (sessionUpdate === 'agent_thought_chunk') {
+          yield { type: 'thinking', text: content.text.slice(0, 65536) };
+        }
       }
     }
   } catch (error) {

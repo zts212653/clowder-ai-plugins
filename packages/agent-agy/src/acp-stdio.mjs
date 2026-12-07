@@ -97,7 +97,7 @@ export function createAgyStdioAcp(child) {
       }
       return nativeSessionId;
     },
-    prompt({ prompt, permission }, signal) {
+    prompt({ prompt, images = [], permission }, signal) {
       signal.throwIfAborted();
       const stream = new PassThrough({ objectMode: true });
       updates = stream;
@@ -110,7 +110,7 @@ export function createAgyStdioAcp(child) {
         stream.end({ kind: 'terminal', stopReason: 'cancelled', finalResponse: false });
       });
       void request('session/prompt', {
-        sessionId: nativeSessionId, prompt: [{ type: 'text', text: prompt }],
+        sessionId: nativeSessionId, prompt: [{ type: 'text', text: prompt }, ...images],
       }, signal).then(
         (result) => stream.end({ kind: 'terminal', stopReason: result?.stopReason, finalResponse: true }),
         (error) => {

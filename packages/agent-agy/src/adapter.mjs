@@ -60,6 +60,11 @@ function create() {
             if (!windows.length) throw new Error('Antigravity quota observation unavailable');
             return { source: 'native-command', observedAt, windows };
           },
+          async listLocalSessions({ limit }, context) {
+            const sessions = context?.nativeRuntime?.localSessions;
+            if (!sessions?.list) throw new Error('Antigravity ACP local session list unavailable');
+            return sessions.list(limit, context.signal);
+          },
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
             if (!runtime?.openProcess && !runtime?.prepare && !runtime?.acp)
@@ -197,10 +202,13 @@ function create() {
                   sessions.set(input.sessionId, session);
                 }
                 const { acp, nativeSessionId } = session;
-                await runtime.acpStdio.authorize({ hostSessionId: input.sessionId, nativeSessionId, prompt: input.prompt }, signal);
+                const images = await runtime.acpStdio.authorize({
+                  hostSessionId: input.sessionId, nativeSessionId, prompt: input.prompt,
+                }, signal);
                 yield* streamAgyAcpTurn({
                   prompt: (value, signal) => acp.prompt({
                     ...value,
+                    images,
                     permission: (requestId, params) => runtime.acpStdio.permission({ requestId, params }, signal),
                   }, signal),
                 }, input, nativeSessionId, signal);
@@ -267,12 +275,18 @@ function create() {
                       yield { type: 'output', text: turn.finalText };
                     }
                   }
+                  // The result frame reports cumulative session usage. Only steps account for this turn.
                   const usage = turn.turnUsage;
-                  const messageUsage = usage && {
-                    inputTokens: usage.inputTokens,
-                    outputTokens: usage.outputTokens,
-                    cacheReadTokens: usage.cacheReadTokens,
-                    totalTokens: usage.totalTokens,
+                  const messageUsage = {
+                    ...(usage?.inputTokens != null ? { inputTokens: usage.inputTokens } : {}),
+                    ...(usage?.outputTokens != null ? { outputTokens: usage.outputTokens } : {}),
+                    ...(usage?.cacheReadTokens != null ? { cacheReadTokens: usage.cacheReadTokens } : {}),
+                    ...(usage?.totalTokens != null ? { totalTokens: usage.totalTokens } : {}),
+                    ...(turn.lastTurnInputTokens != null ? { lastTurnInputTokens: turn.lastTurnInputTokens } : {}),
+                    ...(turn.durationSeconds != null && turn.durationSeconds >= 0
+                      ? { durationMs: Math.round(turn.durationSeconds * 1000) }
+                      : {}),
+                    ...(turn.sessionTurnCount != null ? { numTurns: turn.sessionTurnCount } : {}),
                   };
                   yield {
                     type: 'done',
@@ -281,7 +295,7 @@ function create() {
                       : success
                         ? 'completed'
                         : 'failed',
-                    ...(messageUsage ? { messageUsage } : {}),
+                    ...(!signal.aborted && Object.keys(messageUsage).length ? { messageUsage } : {}),
                     ...(turn.outcome === 'denied'
                       ? { errorCode: 'native_permission_denied' }
                       : {}),

@@ -20,6 +20,16 @@ function create() {
             const state = await context?.nativeRuntime?.inspect?.(context.signal) ?? portMissing;
             return state;
           },
+          async listLocalSessions({ limit }, context) {
+            const sessions = context?.nativeRuntime?.localSessions;
+            if (!sessions?.list) throw new Error('Kimi local session list unavailable');
+            return sessions.list(limit, context.signal);
+          },
+          async inspectLocalSession({ sessionId }, context) {
+            const sessions = context?.nativeRuntime?.localSessions;
+            if (!sessions?.inspect) throw new Error('Kimi local session inspection unavailable');
+            return sessions.inspect(sessionId, context.signal);
+          },
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
             if (!input.instructions.trim()) return { ok: false, code: 'failed', reason: 'Kimi identity is empty' };
@@ -122,6 +132,7 @@ function create() {
                   yield { type: 'native_bound', nativeSessionId: observed };
                 }
                 if (event.kind !== 'assistant') continue;
+                if (event.thinking) yield { type: 'thinking', text: event.thinking.slice(0, 65536) };
                 if (event.text) {
                   replySeen = true;
                   yield { type: 'output', text: event.text };

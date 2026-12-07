@@ -15,8 +15,12 @@
         "startTurn",
         "cancel",
         "release",
-        "quota"
-      ]
+        "quota",
+        "listLocalSessions",
+        "inspectLocalSession",
+        "fork"
+      ],
+      "capabilities": { "mcp": { "schemaDelivery": "native-deferred" } }
     }
   ]
 }

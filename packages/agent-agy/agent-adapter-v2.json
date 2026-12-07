@@ -15,8 +15,10 @@
         "startTurn",
         "cancel",
         "release",
-        "quota"
-      ]
+        "quota",
+        "listLocalSessions"
+      ],
+      "capabilities": { "mcp": { "schemaDelivery": "host-core" } }
     }
   ]
 }
