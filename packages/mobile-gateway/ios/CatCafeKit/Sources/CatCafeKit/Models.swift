@@ -21,12 +21,16 @@ public struct CatRef: Codable, Hashable, Sendable {
     public var name: String
     public var model: String?
     public var avatarUrl: String?
+    /// On waiting and stale items: the @ that reaches this cat on the host now; nil when it cannot be
+    /// reached (or the gateway does not say).
+    public var handle: String?
 
-    public init(id: String, name: String, model: String? = nil, avatarUrl: String? = nil) {
+    public init(id: String, name: String, model: String? = nil, avatarUrl: String? = nil, handle: String? = nil) {
         self.id = id
         self.name = name
         self.model = model
         self.avatarUrl = avatarUrl
+        self.handle = handle
     }
 
     /// "宪宪 · Opus 5.5", or just the name when the model is unknown.
@@ -91,13 +95,21 @@ public struct ConversationStatus: Codable, Hashable, Sendable {
     public var at: EpochMs?
     public var executionId: String?
     public var invocationId: String?
+    /// Names `text` when it is one of the gateway's own phrases (`idle`, `tool.runCommand`, …), so the
+    /// app can show it in its own language; nil when `text` is the cat's own words.
+    public var key: String?
+    /// The one value a keyed phrase takes: the cat a run is handed to, for `handoff`.
+    public var arg: String?
 
-    public init(kind: StatusKind, text: String, at: EpochMs? = nil, executionId: String? = nil, invocationId: String? = nil) {
+    public init(kind: StatusKind, text: String, at: EpochMs? = nil, executionId: String? = nil, invocationId: String? = nil,
+                key: String? = nil, arg: String? = nil) {
         self.kind = kind
         self.text = text
         self.at = at
         self.executionId = executionId
         self.invocationId = invocationId
+        self.key = key
+        self.arg = arg
     }
 
     /// Both ids the stop call needs, present only while a run is active.
@@ -133,12 +145,14 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
     public var lastHumanAt: EpochMs?
     /// Present on children and full-list items when the gateway knows the parent.
     public var parentId: String?
-    /// `lead` exactly when the conversation carries the home label (it is on home), `plain` otherwise.
+    /// `lead` exactly when the conversation carries the 「指挥」 label, `plain` otherwise.
     public var presentation: Presentation
+    /// Carries the 「首页」 label: pinned to home, it never folds under "更多".
+    public var homePinned: Bool
 
     public init(id: String, title: String, pinned: Bool = false, cat: CatRef?, status: ConversationStatus,
                 running: Int = 0, needsYou: Int = 0, unread: Int = 0, lastHumanAt: EpochMs? = nil, parentId: String? = nil,
-                presentation: Presentation = .plain) {
+                presentation: Presentation = .plain, homePinned: Bool = false) {
         self.id = id
         self.title = title
         self.pinned = pinned
@@ -150,10 +164,11 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
         self.lastHumanAt = lastHumanAt
         self.parentId = parentId
         self.presentation = presentation
+        self.homePinned = homePinned
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, pinned, cat, status, running, needsYou, unread, lastHumanAt, parentId, presentation
+        case id, title, pinned, cat, status, running, needsYou, unread, lastHumanAt, parentId, presentation, homePinned
     }
 
     public init(from decoder: Decoder) throws {
@@ -169,27 +184,224 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
         lastHumanAt = try c.decodeIfPresent(EpochMs.self, forKey: .lastHumanAt)
         parentId = try c.decodeIfPresent(String.self, forKey: .parentId)
         presentation = try c.decodeIfPresent(Presentation.self, forKey: .presentation) ?? .plain
+        homePinned = try c.decodeIfPresent(Bool.self, forKey: .homePinned) ?? false
     }
 }
 
 // MARK: - Home
 
-public struct Choice: Codable, Hashable, Sendable, Identifiable {
-    public var id: String
-    public var label: String
+/// Why a star is on home: small chips under its peek bubble. Kinds this build does not know decode as `.other`.
+public enum HomeReason: Codable, Hashable, Sendable {
+    case visits(days14: Int, days60: Int)
+    case rhythm(everyDays: Int, due: Bool)
+    case galaxy(activeKids14d: Int)
+    case waiting
+    case pinned
+    case other(String)
+
+    private enum Keys: String, CodingKey { case kind, days14, days60, everyDays, due, activeKids14d }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let kind = try c.decode(String.self, forKey: .kind)
+        switch kind {
+        case "visits": self = .visits(days14: try c.decode(Int.self, forKey: .days14), days60: try c.decode(Int.self, forKey: .days60))
+        case "rhythm": self = .rhythm(everyDays: try c.decode(Int.self, forKey: .everyDays), due: try c.decode(Bool.self, forKey: .due))
+        case "galaxy": self = .galaxy(activeKids14d: try c.decode(Int.self, forKey: .activeKids14d))
+        case "waiting": self = .waiting
+        case "pinned": self = .pinned
+        default: self = .other(kind)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .visits(let d14, let d60):
+            try c.encode("visits", forKey: .kind); try c.encode(d14, forKey: .days14); try c.encode(d60, forKey: .days60)
+        case .rhythm(let every, let due):
+            try c.encode("rhythm", forKey: .kind); try c.encode(every, forKey: .everyDays); try c.encode(due, forKey: .due)
+        case .galaxy(let kids):
+            try c.encode("galaxy", forKey: .kind); try c.encode(kids, forKey: .activeKids14d)
+        case .waiting: try c.encode("waiting", forKey: .kind)
+        case .pinned: try c.encode("pinned", forKey: .kind)
+        case .other(let kind): try c.encode(kind, forKey: .kind)
+        }
+    }
 }
 
-public struct NeedsYouItem: Codable, Hashable, Sendable, Identifiable {
+/// A conversation opened from a star: one of its moons in the sky.
+public struct StarKid: Codable, Hashable, Sendable, Identifiable {
     public var id: String
-    /// `mention`, `decision` or `error` today; kept as a string so a new kind still decodes.
+    public var title: String
+    public var lastActiveAt: EpochMs
+    public var running: Bool
+    public var waiting: Bool
+
+    public init(id: String, title: String, lastActiveAt: EpochMs, running: Bool = false, waiting: Bool = false) {
+        self.id = id
+        self.title = title
+        self.lastActiveAt = lastActiveAt
+        self.running = running
+        self.waiting = waiting
+    }
+}
+
+/// One of the host's ranked conversations: a home row and a star in the sky.
+public struct HomeStar: Codable, Hashable, Sendable, Identifiable {
+    public struct Note: Codable, Hashable, Sendable {
+        public var text: String
+        public var asOf: EpochMs
+    }
+
+    public struct Waiting: Codable, Hashable, Sendable {
+        public var count: Int
+        public var oldestAt: EpochMs
+    }
+
+    public var conversation: Conversation
+    /// The short name the host's status cat wrote (or the title until it wrote one).
+    public var name: String
+    public var rank: Int
+    /// Past the first twelve and not pinned: folded under "更多" on the list, the outer ring in the sky.
+    public var folded: Bool
+    /// The status cat's one line on where it stands; nil until it wrote one.
+    public var note: Note?
+    public var waiting: Waiting?
+    public var lastActiveAt: EpochMs
+    public var why: [HomeReason]
+    public var kids: [StarKid]
+
+    public var id: String { conversation.id }
+    public var homePinned: Bool {
+        get { conversation.homePinned }
+        set { conversation.homePinned = newValue }
+    }
+
+    enum CodingKeys: String, CodingKey { case name, rank, folded, note, waiting, lastActiveAt, why, kids }
+
+    public init(conversation: Conversation, name: String, rank: Int, folded: Bool = false, note: Note? = nil, waiting: Waiting? = nil,
+                lastActiveAt: EpochMs, why: [HomeReason] = [], kids: [StarKid] = []) {
+        self.conversation = conversation
+        self.name = name
+        self.rank = rank
+        self.folded = folded
+        self.note = note
+        self.waiting = waiting
+        self.lastActiveAt = lastActiveAt
+        self.why = why
+        self.kids = kids
+    }
+
+    public init(from decoder: Decoder) throws {
+        conversation = try Conversation(from: decoder)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? conversation.title
+        rank = try c.decode(Int.self, forKey: .rank)
+        folded = try c.decodeIfPresent(Bool.self, forKey: .folded) ?? false
+        note = try c.decodeIfPresent(Note.self, forKey: .note)
+        waiting = try c.decodeIfPresent(Waiting.self, forKey: .waiting)
+        lastActiveAt = try c.decodeIfPresent(EpochMs.self, forKey: .lastActiveAt) ?? 0
+        why = try c.decodeIfPresent([HomeReason].self, forKey: .why) ?? []
+        kids = try c.decodeIfPresent([StarKid].self, forKey: .kids) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try conversation.encode(to: encoder)
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(rank, forKey: .rank)
+        try c.encode(folded, forKey: .folded)
+        try c.encodeIfPresent(note, forKey: .note)
+        try c.encodeIfPresent(waiting, forKey: .waiting)
+        try c.encode(lastActiveAt, forKey: .lastActiveAt)
+        try c.encode(why, forKey: .why)
+        try c.encode(kids, forKey: .kids)
+    }
+}
+
+/// A cat waiting for the owner: an @-mention or an approval. The merged card and the peek cards.
+public struct WaitingItem: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    /// `mention` or `approval` today; kept as a string so a new kind still decodes.
     public var kind: String
     public var conversationId: String
-    public var conversationTitle: String
+    public var conversationName: String
     public var cat: CatRef?
-    public var summary: String
+    /// The first line under the @ (an approval's title).
+    public var line: String
+    /// The message after the @, for the peek card.
+    public var text: String
     public var messageId: String?
     public var at: EpochMs
-    public var choices: [Choice]?
+    /// On a `stale` item: when it had waited seven days. Nil on a `waiting` item.
+    public var staleSince: EpochMs?
+    /// How much the conversation moved after this @; nil when the host does not say.
+    public var after: After?
+
+    public struct After: Codable, Hashable, Sendable {
+        public var messages: Int
+        public var lastAt: EpochMs?
+
+        public init(messages: Int, lastAt: EpochMs?) {
+            self.messages = messages
+            self.lastAt = lastAt
+        }
+    }
+
+    public init(id: String, kind: String, conversationId: String, conversationName: String, cat: CatRef?, line: String, text: String,
+                messageId: String?, at: EpochMs, staleSince: EpochMs? = nil, after: After? = nil) {
+        self.id = id
+        self.kind = kind
+        self.conversationId = conversationId
+        self.conversationName = conversationName
+        self.cat = cat
+        self.line = line
+        self.text = text
+        self.messageId = messageId
+        self.at = at
+        self.staleSince = staleSince
+        self.after = after
+    }
+}
+
+extension WaitingItem {
+    /// What 「问问」 writes into the composer: the cat's handle alone on the first line, then an excerpt of
+    /// its words as a Markdown quote and an empty line, after which the owner writes his question.
+    /// - The handle comes first so nothing before it can hide it from the host's routing (the host skips
+    ///   an @ inside quotes, quote lines and code, all of which open after it). It is plain text the
+    ///   owner can change. Without a handle (the cat cannot be reached) there is no first line.
+    /// - The excerpt keeps the cat's words exactly, at most three lines and `quoteLimit` characters, and
+    ///   ends in "…" when anything was cut, by the phone or by the host (which cuts `text` at
+    ///   `hostTextLimit` code points without a mark). An @ in a quote line routes nowhere on the host.
+    public var replyDraft: String {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = words.isEmpty ? line : words
+        let lines = source.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        var cut = lines.count > 3 || text.unicodeScalars.count >= Self.hostTextLimit
+        var budget = Self.quoteLimit
+        var kept: [String] = []
+        for line in lines.prefix(3) {
+            if budget == 0 { cut = true; break }
+            if line.count > budget {
+                kept.append(String(line.prefix(budget)))
+                cut = true
+                break
+            }
+            kept.append(line)
+            budget -= line.count
+        }
+        if cut, let last = kept.popLast() { kept.append(last + "…") }
+        let who = cat.map { "\($0.name)：" } ?? ""
+        let quote = kept.enumerated().map { "> " + ($0.offset == 0 ? who : "") + $0.element }.joined(separator: "\n")
+        let address = cat?.handle.map { $0 + "\n" } ?? ""
+        return address + quote + "\n\n"
+    }
+
+    /// The most characters of the cat's words 「问问」 quotes.
+    public static let quoteLimit = 200
+    /// The host cuts `text` at this many Unicode code points, without a mark.
+    public static let hostTextLimit = 600
 }
 
 public struct WorkingItem: Codable, Hashable, Sendable, Identifiable {
@@ -201,9 +413,15 @@ public struct WorkingItem: Codable, Hashable, Sendable, Identifiable {
     public var startedAt: EpochMs
 }
 
+/// Where the home composer sends: the star the owner spoke in last. The app writes the button label.
 public struct ComposeTarget: Codable, Hashable, Sendable {
     public var conversationId: String
-    public var label: String
+    public var name: String
+
+    public init(conversationId: String, name: String) {
+        self.conversationId = conversationId
+        self.name = name
+    }
 }
 
 /// A group the owner made by hand, taking one of the home slots.
@@ -284,38 +502,98 @@ public enum TalkingSlot: Codable, Hashable, Sendable, Identifiable {
 public struct HomeResponse: Codable, Hashable, Sendable {
     public var v: Int
     public var serverTime: EpochMs
-    /// The lead conversations, owner-last-message first (pinned first among equals). The home screen.
-    public var lines: [Conversation]
-    /// Lead conversations that went quiet, same shape and order; home folds them into one row.
-    public var olderLines: [Conversation]
-    /// Where the home composer sends: the lead conversation the owner spoke in last, or nil.
+    /// The gateway's run (its starts, counted) and its counter within that run; 0 when unknown.
+    public var run: Int64
+    public var version: Int64
+    /// The host's ranking, best first. The app does not re-sort or re-filter it.
+    public var stars: [HomeStar]
+    /// When the host computed the stars; nil when the gateway has not got them (an older host).
+    public var starsAsOf: EpochMs?
+    /// The merged waiting card, in the host's order.
+    public var waiting: [WaitingItem]
+    /// Items left waiting for seven days or more (they woke no cat), in the host's order; not in `waiting`.
+    public var stale: [WaitingItem]
+    public var allCount: Int
+    /// Where the home composer sends: the star the owner spoke in last, or nil.
     public var composeTarget: ComposeTarget?
     // For the corner list.
-    public var needsYou: [NeedsYouItem]
     public var talking: [TalkingSlot]
     public var working: [WorkingItem]
 
-    enum CodingKeys: String, CodingKey { case v, serverTime, lines, olderLines, composeTarget, needsYou, talking, working }
+    enum CodingKeys: String, CodingKey { case v, serverTime, run, version, stars, starsAsOf, waiting, stale, allCount, composeTarget, talking, working }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         v = try c.decode(Int.self, forKey: .v)
         serverTime = try c.decode(EpochMs.self, forKey: .serverTime)
-        lines = try c.decodeIfPresent([Conversation].self, forKey: .lines) ?? []
-        olderLines = try c.decodeIfPresent([Conversation].self, forKey: .olderLines) ?? []
+        run = try c.decodeIfPresent(Int64.self, forKey: .run) ?? 0
+        version = try c.decodeIfPresent(Int64.self, forKey: .version) ?? 0
+        stars = try c.decodeIfPresent([HomeStar].self, forKey: .stars) ?? []
+        starsAsOf = try c.decodeIfPresent(EpochMs.self, forKey: .starsAsOf)
+        waiting = try c.decodeIfPresent([WaitingItem].self, forKey: .waiting) ?? []
+        stale = try c.decodeIfPresent([WaitingItem].self, forKey: .stale) ?? []
+        allCount = try c.decodeIfPresent(Int.self, forKey: .allCount) ?? 0
         composeTarget = try c.decodeIfPresent(ComposeTarget.self, forKey: .composeTarget)
-        needsYou = try c.decodeIfPresent([NeedsYouItem].self, forKey: .needsYou) ?? []
         talking = try c.decodeIfPresent([TalkingSlot].self, forKey: .talking) ?? []
         working = try c.decodeIfPresent([WorkingItem].self, forKey: .working) ?? []
     }
 
+    /// Home rows: the stars that do not fold, in the host's order.
+    public var rows: [HomeStar] { stars.filter { !$0.folded } }
+    /// Stars folded under "更多".
+    public var more: [HomeStar] { stars.filter(\.folded) }
+
+    /// How many different cats are waiting (a waiting item without a cat counts once).
+    public var waitingCats: Int {
+        Set(waiting.map { $0.cat?.id ?? "" }).count
+    }
+
+    /// The waiting items in one conversation, in the host's order.
+    public func waiting(in conversationId: String) -> [WaitingItem] {
+        waiting.filter { $0.conversationId == conversationId }
+    }
+
+    /// Takes waiting or stale items out at once (Not now, 忽略); the next home is the truth.
+    public mutating func removeWaiting(_ ids: Set<String>) {
+        stale.removeAll { ids.contains($0.id) }
+        let gone = waiting.filter { ids.contains($0.id) }
+        guard !gone.isEmpty else { return }
+        waiting.removeAll { ids.contains($0.id) }
+        recountWaiting(in: Set(gone.map(\.conversationId)))
+    }
+
+    /// The waiting marks of these conversations, counted from the items on home: a star's own summary,
+    /// count and "waiting" reason; a moon's ring. Conversations not listed keep what the host sent.
+    private mutating func recountWaiting(in threads: Set<String>) {
+        for index in stars.indices where threads.contains(stars[index].id) {
+            let own = waiting(in: stars[index].id)
+            stars[index].conversation.needsYou = own.count
+            stars[index].waiting = own.map(\.at).min().map { HomeStar.Waiting(count: own.count, oldestAt: $0) }
+            if own.isEmpty {
+                stars[index].why.removeAll { $0 == .waiting }
+            }
+        }
+        for index in stars.indices {
+            for k in stars[index].kids.indices where threads.contains(stars[index].kids[k].id) {
+                stars[index].kids[k].waiting = waiting.contains { $0.conversationId == stars[index].kids[k].id }
+            }
+        }
+    }
+
+    /// Pins or unpins a star at once; a star past the first twelve folds again when unpinned.
+    public mutating func setHomePinned(_ pinned: Bool, for conversationId: String) {
+        for index in stars.indices where stars[index].id == conversationId {
+            stars[index].homePinned = pinned
+            stars[index].folded = !pinned && stars[index].rank > Self.homeRows
+        }
+    }
+
+    public static let homeRows = 12
+
     /// Applies a `status` event to every place this conversation shows on home.
     public mutating func apply(status: ConversationStatus, to conversationId: String) {
-        for index in lines.indices where lines[index].id == conversationId {
-            lines[index].status = status
-        }
-        for index in olderLines.indices where olderLines[index].id == conversationId {
-            olderLines[index].status = status
+        for index in stars.indices where stars[index].id == conversationId {
+            stars[index].conversation.status = status
         }
         for index in talking.indices {
             switch talking[index] {
@@ -599,14 +877,81 @@ public struct SendMessageRequest: Codable, Hashable, Sendable {
     /// The host draft revision the composer showed, so the gateway clears that draft; left
     /// out when the message was not written in the conversation's composer.
     public var draftRevision: Int?
+    /// The cats the composer showed; the gateway sends to exactly them, or answers 409 `recipients_changed`.
+    public var expectTo: [String]?
+    /// True when this clientId was sent before and what came of it is not known: the gateway finishes that
+    /// send (to the cats it named then) and never answers "not sent" unless that is certain. Left out otherwise.
+    public var retry: Bool?
+}
+
+/// Whom the host would send a conversation's text to now (its routing preview, read-only).
+public struct RoutingPreview: Codable, Hashable, Sendable {
+    public struct Cat: Codable, Hashable, Sendable {
+        public var catId: String
+        public var name: String
+
+        public init(catId: String, name: String) {
+            self.catId = catId
+            self.name = name
+        }
+    }
+
+    public var targets: [Cat]
+    /// The host's reason, e.g. `current_message_mentions`, `recent_replier`; unknown ones decode as written.
+    public var reason: String
+    /// @-ed cats the host cannot run.
+    public var unavailable: [Cat]
+    /// The host would refuse the send as it stands.
+    public var requiresConfirmation: Bool
+
+    public init(targets: [Cat], reason: String, unavailable: [Cat] = [], requiresConfirmation: Bool = false) {
+        self.targets = targets
+        self.reason = reason
+        self.unavailable = unavailable
+        self.requiresConfirmation = requiresConfirmation
+    }
+
+    enum CodingKeys: String, CodingKey { case targets, reason, unavailable, requiresConfirmation }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        targets = try c.decodeIfPresent([Cat].self, forKey: .targets) ?? []
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        unavailable = try c.decodeIfPresent([Cat].self, forKey: .unavailable) ?? []
+        requiresConfirmation = try c.decodeIfPresent(Bool.self, forKey: .requiresConfirmation) ?? false
+    }
+
+    /// The text's own @s decide it (no fallback to the conversation's rule).
+    public var byMention: Bool { reason == "current_message_mentions" }
+}
+
+struct RoutingPreviewRequest: Encodable {
+    var text: String
 }
 
 public struct SendMessageResponse: Codable, Hashable, Sendable {
+    /// What the host did with the message: received it (`accepted`, also from a gateway that does not say),
+    /// delivered it, or, for a retry it had received before, canceled or removed it since.
+    public enum Status: String, Codable, Hashable, Sendable {
+        case accepted, delivered, canceled, removed
+    }
+
     public var clientId: String
     public var messageId: String?
+    public var status: Status
     /// When the send carried `draftRevision` and the gateway cleared that draft: the host draft's
     /// revision now (empty text). Nil when it did not clear it or does not know.
     public var draftRevision: Int?
+
+    enum CodingKeys: String, CodingKey { case clientId, messageId, status, draftRevision }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        clientId = try c.decode(String.self, forKey: .clientId)
+        messageId = try c.decodeIfPresent(String.self, forKey: .messageId)
+        status = try c.decodeIfPresent(String.self, forKey: .status).flatMap(Status.init(rawValue:)) ?? .accepted
+        draftRevision = try c.decodeIfPresent(Int.self, forKey: .draftRevision)
+    }
 }
 
 public struct StopRequest: Codable, Hashable, Sendable {
@@ -629,13 +974,60 @@ public struct SetHomeRequest: Codable, Hashable, Sendable {
     public var onHome: Bool
 }
 
+struct SnoozeRequest: Encodable {
+    var ids: [String]
+}
+
+struct DismissRequest: Encodable {
+    var ids: [String]
+    /// Left out when nil.
+    var reason: String?
+}
+
+public struct SnoozeResponse: Codable, Hashable, Sendable {
+    /// Until when the host hides them.
+    public var snoozedUntil: EpochMs
+    /// The run and version of this write: every home built after it orders above them.
+    public var run: Int64
+    public var version: Int64
+}
+
+public struct DismissResponse: Codable, Hashable, Sendable {
+    /// What left the list: can be more than was sent (the host closes older @-mentions in the same
+    /// conversation with it).
+    public var dismissed: [String]
+    /// The run and version of this write: every home built after it orders above them.
+    public var run: Int64
+    public var version: Int64
+
+    public init(dismissed: [String], run: Int64, version: Int64) {
+        self.dismissed = dismissed
+        self.run = run
+        self.version = version
+    }
+
+    enum CodingKeys: String, CodingKey { case dismissed, run, version }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dismissed = try c.decodeIfPresent([String].self, forKey: .dismissed) ?? []
+        run = try c.decode(Int64.self, forKey: .run)
+        version = try c.decode(Int64.self, forKey: .version)
+    }
+}
+
 public struct SetHomeResponse: Codable, Hashable, Sendable {
     public var conversationId: String
     public var onHome: Bool
+    /// The run and version of this write: every home built after it orders above them.
+    public var run: Int64
+    public var version: Int64
 
-    public init(conversationId: String, onHome: Bool) {
+    public init(conversationId: String, onHome: Bool, run: Int64, version: Int64) {
         self.conversationId = conversationId
         self.onHome = onHome
+        self.run = run
+        self.version = version
     }
 }
 

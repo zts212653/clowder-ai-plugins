@@ -17,11 +17,11 @@ final class GatewayClientTests: XCTestCase {
     }
 
     func testSetHomeSendsPutWithTheFlag() async throws {
-        StubProtocol.answer(status: 200, body: #"{"conversationId":"thread_demo_learning","onHome":false}"#)
+        StubProtocol.answer(status: 200, body: #"{"conversationId":"thread_demo_learning","onHome":false,"run":1,"version":42}"#)
         let response = try await client().setHome("thread_demo_learning", onHome: false)
-        XCTAssertEqual(response, SetHomeResponse(conversationId: "thread_demo_learning", onHome: false))
+        XCTAssertEqual(response, SetHomeResponse(conversationId: "thread_demo_learning", onHome: false, run: 1, version: 42))
 
-        StubProtocol.answer(status: 200, body: #"{"conversationId":"thread_demo_learning","onHome":true}"#)
+        StubProtocol.answer(status: 200, body: #"{"conversationId":"thread_demo_learning","onHome":true,"run":1,"version":43}"#)
         try await client().setHome("thread_demo_learning", onHome: true)
 
         let sent = StubProtocol.recorded
@@ -30,6 +30,72 @@ final class GatewayClientTests: XCTestCase {
         XCTAssertEqual(sent.map(\.authorization), ["Bearer mgk_demo_key", "Bearer mgk_demo_key"])
         XCTAssertEqual(sent.map(\.contentType), ["application/json; charset=utf-8", "application/json; charset=utf-8"])
         XCTAssertEqual(try sent.map { try JSONDecoder().decode([String: Bool].self, from: $0.body) }, [["onHome": false], ["onHome": true]])
+    }
+
+    func testDismissStaleSendsTheIdsAndTheReasonOnlyWhenWritten() async throws {
+        StubProtocol.answer(status: 200, body: #"{"dismissed":["wait_demo_stale_music","wait_demo_stale_older"],"run":2,"version":7}"#)
+        let answer = try await client().dismissStale(["wait_demo_stale_music"], reason: "  用不上了 ")
+        XCTAssertEqual(answer, DismissResponse(dismissed: ["wait_demo_stale_music", "wait_demo_stale_older"], run: 2, version: 7))
+        StubProtocol.answer(status: 200, body: #"{"dismissed":["wait_demo_stale_disk"],"run":2,"version":8}"#)
+        try await client().dismissStale(["wait_demo_stale_disk"], reason: "  ")
+
+        let sent = StubProtocol.recorded
+        XCTAssertEqual(sent.map(\.method), ["POST", "POST"])
+        XCTAssertEqual(sent.map(\.path), ["/v1/stale/dismiss", "/v1/stale/dismiss"])
+        let first = try JSONSerialization.jsonObject(with: sent[0].body) as? [String: Any]
+        XCTAssertEqual(first?["ids"] as? [String], ["wait_demo_stale_music"])
+        XCTAssertEqual(first?["reason"] as? String, "用不上了")
+        let second = try JSONSerialization.jsonObject(with: sent[1].body) as? [String: Any]
+        XCTAssertEqual(second?.keys.sorted(), ["ids"], "a blank reason is left out")
+    }
+
+    func testRoutingPreviewSendsTheTextAndReadsWhomItGoesTo() async throws {
+        StubProtocol.answer(status: 200, body: #"{"targets":[{"catId":"gemini-neon","name":"奶盖"},{"catId":"codex61-sol","name":"小太阳"}],"reason":"current_message_mentions","unavailable":[],"requiresConfirmation":false}"#)
+        let preview = try await client().routingPreview("thread_demo", text: "@gemini-neon @codex61-sol 一起看看")
+        XCTAssertEqual(preview.targets.map(\.name), ["奶盖", "小太阳"])
+        XCTAssertTrue(preview.byMention)
+        let sent = StubProtocol.recorded[0]
+        XCTAssertEqual(sent.path, "/v1/conversations/thread_demo/routing-preview")
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: sent.body), ["text": "@gemini-neon @codex61-sol 一起看看"])
+
+        StubProtocol.answer(status: 200, body: #"{"targets":[{"catId":"codex61-sol","name":"小太阳"}],"reason":"recent_replier"}"#)
+        let fallback = try await client().routingPreview("thread_demo", text: "还在吗")
+        XCTAssertFalse(fallback.byMention)
+        XCTAssertEqual(fallback.unavailable, [], "missing fields default")
+    }
+
+    func testASendCarriesOnlyItsText() async throws {
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c1","messageId":"m1","draftRevision":null}"#)
+        _ = try await client().send("thread_demo", clientId: "c1", text: "钢琴吧")
+        let body = try JSONSerialization.jsonObject(with: StubProtocol.recorded[0].body) as? [String: Any]
+        XCTAssertEqual(body?.keys.sorted(), ["clientId", "text"], "the host decides whom from the text")
+    }
+
+    func testASendCarriesTheCatsItsLineShowedWhenGiven() async throws {
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c2","messageId":"m2","draftRevision":null}"#)
+        _ = try await client().send("thread_demo", clientId: "c2", text: "@gemini-neon @codex61-sol 看看", expectTo: ["gemini-neon", "codex61-sol"])
+        let body = try JSONSerialization.jsonObject(with: StubProtocol.recorded[0].body) as? [String: Any]
+        XCTAssertEqual(body?["expectTo"] as? [String], ["gemini-neon", "codex61-sol"])
+    }
+
+    func testARetrySaysSoAndTheAnswerSaysWhatTheHostDidWithIt() async throws {
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c3","messageId":"m3","status":"removed","draftRevision":null}"#)
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c4","messageId":"m4","draftRevision":null}"#)
+        let removed = try await client().send("thread_demo", clientId: "c3", text: "收到", expectTo: ["opus55"], retry: true)
+        let older = try await client().send("thread_demo", clientId: "c4", text: "收到")
+        let bodies = try StubProtocol.recorded.map { try JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }
+        XCTAssertEqual(bodies[0]?["retry"] as? Bool, true)
+        XCTAssertNil(bodies[1]?["retry"], "left out on a first send")
+        XCTAssertEqual(removed.status, .removed)
+        XCTAssertEqual(older.status, .accepted, "a gateway that does not say: received now")
+    }
+
+    func testMarkReadPostsWhatThePhoneShowed() async throws {
+        StubProtocol.answer(status: 202, body: "{}")
+        try await client().markRead("thread_demo", seen: ["msg_demo_0001", "msg_demo_0002"])
+        XCTAssertEqual(StubProtocol.recorded.map(\.path), ["/v1/conversations/thread_demo/read"])
+        let body = try JSONSerialization.jsonObject(with: StubProtocol.recorded[0].body) as? [String: Any]
+        XCTAssertEqual(body?["seen"] as? [String], ["msg_demo_0001", "msg_demo_0002"])
     }
 
     func testSetHomeErrorCarriesTheGatewayCode() async {

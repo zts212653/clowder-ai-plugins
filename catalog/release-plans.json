@@ -24,17 +24,6 @@
       "condition": "Record the public authorization for npm latest and the exact released Host. Install the matching archive through its manager, upgrade alpha.3 in place, select an existing phrase and read its saved text and usage count. Verify the old Host can still install its compatible version and exercise rollback before activation."
     },
     {
-      "pluginId": "official.github-operations",
-      "version": "0.1.0-alpha.49",
-      "integrity": "sha512-pHGD1DmEH/LeRa1LmdhiaTiBRUe05x0bXNw7EaSB80mcbAshHe9jBpadWO23Gk75DZHCcFCinW64Ex0yWDBFUA==",
-      "disposition": "defer",
-      "owner": "mindfn",
-      "reviewBy": "2026-12-12T08:00:00Z",
-      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/issues/286",
-      "reason": "Ownership reads use optional SDK16/Host lex storage and keep bounded scans on older Hosts; this candidate also inherits the existing PDL console release boundary.",
-      "condition": "Publish the exact SDK 0.3.0-beta.2-candidate.16 first. Before catalog activation, release the paired PDL-capable public Host and verify this exact archive on it. Claim authoritative scope only when the optional ownership index is ready; instance upgrades remain owner-authorized."
-    },
-    {
       "pluginId": "official.memory",
       "version": "0.1.0-candidate.43",
       "integrity": "sha512-PkXWNew1nef8hkOhQxq5Ycbuufbr/3cpjtXaAZS4LkGE8SawQvff+P8wcrphVIM+1Zvm82GRQhLE4nXNTs3D7A==",
@@ -657,6 +646,28 @@
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/251",
       "reason": "The first stable feedback archive requires a compatible PDL Host for closed-panel activity and Workbench form initialization.",
       "condition": "Verify the exact published archive with live rail activity and v2 frame initialization (zts212653/clowder-ai#2095 or equivalent) on the supported runtime, then review catalog activation separately."
+    },
+    {
+      "pluginId": "official.github-operations",
+      "version": "0.1.0-alpha.49",
+      "integrity": "sha512-pHGD1DmEH/LeRa1LmdhiaTiBRUe05x0bXNw7EaSB80mcbAshHe9jBpadWO23Gk75DZHCcFCinW64Ex0yWDBFUA==",
+      "disposition": "defer",
+      "owner": "mindfn",
+      "reviewBy": "2026-12-12T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/issues/286",
+      "reason": "Ownership reads use optional SDK16/Host lex storage and keep bounded scans on older Hosts; this candidate also inherits the existing PDL console release boundary.",
+      "condition": "Publish the exact SDK 0.3.0-beta.2-candidate.16 first. Before catalog activation, release the paired PDL-capable public Host and verify this exact archive on it. Claim authoritative scope only when the optional ownership index is ready; instance upgrades remain owner-authorized."
+    },
+    {
+      "pluginId": "official.github-operations",
+      "version": "0.1.0-alpha.50",
+      "integrity": "sha512-v1JSng7CdTOjS9hM0Nw9gy3mJ8QShr6794giWSq2RlGh25h/HYAQ4jdFnFX2RJAId0fSHLiXD/EcI6M1bQ11/w==",
+      "disposition": "defer",
+      "owner": "mindfn",
+      "reviewBy": "2026-12-14T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/issues/298",
+      "reason": "Preserve optional indexed storage ports through the guarded typed-wait runtime so retained alpha46 censuses receive the ownership projection. This package inherits the existing paired Host and PDL console release boundary.",
+      "condition": "SDK 0.3.0-beta.2-candidate.16 is already published. Before catalog activation, release the paired PDL/lex-capable public Host and verify this exact archive on it. Scope completeness requires a ready index; instance upgrades remain owner-authorized."
     }
   ]
 }

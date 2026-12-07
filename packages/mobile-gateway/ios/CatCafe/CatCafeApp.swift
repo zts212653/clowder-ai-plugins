@@ -35,6 +35,7 @@ struct CatCafeApp: App {
                 } message: {
                     Text("这台手机已经连着一台 Mac。重新配对会断开现在这台。")
                 }
+                .onChange(of: relinkOffer != nil) { _, shown in app.dialogShown = shown }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {

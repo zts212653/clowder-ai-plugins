@@ -52,7 +52,7 @@ export function agentEffect(m: AgentEvent, at: number, catName: (catId: string) 
       return { ...none, activity: { type: 'status', at, text: m.content, ...ids } };
     case 'a2a_handoff':
       if (!m.targetCatId) return null;
-      return { ...none, activity: { type: 'handoff', at, text: `在交给${catName(m.targetCatId)}`, ...ids } };
+      return { ...none, activity: { type: 'handoff', at, catName: catName(m.targetCatId), ...ids } };
     case 'done':
       return { ...none, activity: { type: 'done', at, failed: Boolean(m.errorCode) }, settle: true };
     case 'error':

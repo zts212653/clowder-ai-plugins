@@ -10,56 +10,97 @@ import { bubbleCliOf, processSteps, processViewOf } from '../model/process.js';
 import type { ConversationDraft, Message } from '../model/protocol.js';
 import { PairingRejected, type DeviceRecord, type DeviceRegistry } from '../pairing/devices.js';
 import type { SseHub } from '../sse/hub.js';
-import type { HomeLabelKeeper } from '../state/home-label-keeper.js';
+import type { LabelKeeper } from '../state/label-keeper.js';
 import type { Logger } from '../state/schedule.js';
-import { isListedThread, type GatewayStore, type UpstreamThread } from '../state/store.js';
+import type { GatewayStore, UpstreamThread } from '../state/store.js';
 import type { Sync } from '../state/sync.js';
 import { readDraft, writeDraftText, type HostDraft } from '../upstream/draft.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
-import { findMessage, readMessages, readThread, type MessagePage } from '../upstream/reads.js';
-import { bearer, HttpError, readJson, sendError, sendJson } from './io.js';
+import { findMessage, previewRouting, readMessages, type MessagePage } from '../upstream/reads.js';
+import { readThreadInto, takeThreadAnswer } from '../state/thread-reads.js';
+import { createAvatarRoute, type AvatarResizer } from './avatars.js';
+import { createHomeRoutes } from './home-routes.js';
+import { createRoutingPreviewRoute } from './routing-preview.js';
+import { bearer, HttpError, readJson, sendError, sendJson, str, upstreamFailure } from './io.js';
 
 export interface RouteServices {
   readonly sync: Sync;
   readonly store: GatewayStore;
   readonly upstream: UpstreamClient;
   readonly hub: SseHub;
-  readonly homeLabel: HomeLabelKeeper;
+  readonly labels: LabelKeeper;
   readonly devices: DeviceRegistry;
   /** deviceId → the conversation that device has open. */
   readonly focus: Map<string, string | null>;
   readonly ownerName: () => Promise<string>;
   readonly webBase: string;
+  /** Makes the small PNG the phone gets for a cat avatar. */
+  readonly resizeAvatar: AvatarResizer;
   readonly log: Logger;
   readonly now: () => number;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** One send of the owner's words, as the phone made it. */
+interface OwnerSend {
+  threadId: string;
+  clientId: string;
+  text: string;
+  /** The cats the phone's line showed when the owner sent it; null when it showed none. */
+  expectTo: string[] | null;
+  draftRevision: number | null;
+}
+
+/** What the host did with a send, as its receipt says (`accepted` for a send it received just now). */
+interface SendOutcome {
+  messageId: string;
+  status: Receipt['status'];
+  draftRevision: number | null;
+}
+
+/**
+ * cat-cafe's acceptance receipt for one owner message: on its way (`accepted`), delivered, canceled before any
+ * cat got it (the queue withdrew it; history does not show it), or removed (deleted or withdrawn).
+ */
+interface Receipt {
+  status: 'accepted' | 'delivered' | 'canceled' | 'removed';
+  id: string;
+  /** When the host received it. */
+  at: number;
+}
+const RECEIPT_STATUSES = new Set<string>(['accepted', 'delivered', 'canceled', 'removed']);
+
 const SENT_MEMORY = 2000;
-const AVATAR_TTL_MS = 10 * 60_000;
-const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+
+/** A send this gateway made with one clientId: on its way until `answered`. */
+interface SentEntry {
+  readonly threadId: string;
+  readonly result: Promise<SendOutcome>;
+  answered: boolean;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const READY_WAIT_MS = 15_000;
 /** The host's limit for a draft's text. */
 const DRAFT_MAX_CHARS = 100_000;
+/** The host's answers when it cannot route to a cat the text @-s (the text alone decides whom a send goes to). */
+const TARGET_REFUSALS = new Set(['INVALID_EXPLICIT_TARGETS', 'ROUTING_TARGET_UNAVAILABLE', 'ROUTING_CONFIRMATION_REQUIRED']);
 
-function str(value: unknown, max = 500): string | null {
-  return typeof value === 'string' && value.trim() && value.length <= max ? value : null;
+/** The host's own limit for confirmed target cats. */
+const MAX_TARGETS = 50;
+
+/** 1 to `MAX_TARGETS` distinct non-blank cat ids of at most 200 characters, else undefined. */
+function catIdList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_TARGETS) return undefined;
+  if (!value.every((v) => typeof v === 'string' && v.trim() && v.length <= 200)) return undefined;
+  return new Set(value).size === value.length ? (value as string[]) : undefined;
 }
+
 
 const isRevision = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
-function upstreamFailure(error: unknown): HttpError {
-  if (error instanceof UpstreamError) {
-    if (error.status === 404) return new HttpError(404, 'conversation_not_found', 'No such conversation');
-    return new HttpError(502, 'upstream_error', `Cat Café answered ${error.status}`);
-  }
-  return new HttpError(503, 'upstream_unavailable', 'Cat Café is not reachable on this Mac right now');
-}
-
 export function createRoutes(s: RouteServices) {
   const pairFailures: number[] = [];
-  const sent = new Map<string, { threadId: string; result: Promise<{ messageId: string; draftRevision: number | null }> }>();
-  const avatars = new Map<string, { at: number; type: string; body: Buffer }>();
+  const sent = new Map<string, SentEntry>();
 
   async function requireDevice(req: IncomingMessage): Promise<DeviceRecord> {
     const key = bearer(req);
@@ -87,16 +128,14 @@ export function createRoutes(s: RouteServices) {
    * (`bubbleCli`) change on the desktop, and opening a conversation should show both as they are now.
    */
   async function refreshConversation(threadId: string): Promise<void> {
-    const mark = s.store.threadsMark();
     let thread: UpstreamThread | null;
     try {
-      thread = await readThread(s.upstream, threadId);
+      // A read that overlapped a write for it is read again, so the answer is never older than that write.
+      thread = await readThreadInto(s.store, s.upstream, threadId);
     } catch (error) {
       throw upstreamFailure(error);
     }
-    if (!thread || !isListedThread(thread)) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
-    s.store.upsertThread(thread, mark);
-    s.sync.changed();
+    if (!thread) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
   }
 
   /** The host draft for the conversation read; a draft the host cannot give never fails the read. */
@@ -155,43 +194,163 @@ export function createRoutes(s: RouteServices) {
     if (!rawClientId || !UUID.test(rawClientId)) throw new HttpError(400, 'bad_request', 'clientId must be a UUID');
     if (!text.trim()) throw new HttpError(400, 'bad_request', 'text is empty');
     if (draftRevision !== null && !isRevision(draftRevision)) throw new HttpError(400, 'bad_request', 'draftRevision must be a non-negative integer');
+    const expectTo = body.expectTo === undefined ? null : catIdList(body.expectTo);
+    if (expectTo === undefined) throw new HttpError(400, 'bad_request', `expectTo must be 1 to ${MAX_TARGETS} distinct cat ids`);
+    if (body.retry !== undefined && typeof body.retry !== 'boolean') throw new HttpError(400, 'bad_request', 'retry must be true or left out');
+    const retry = body.retry === true;
     // A UUID compared case-insensitively: normalized once here, so the upstream idempotency key, the
     // dedupe map, the 202 body and the echoed message all carry the same lowercase id.
     const clientId = rawClientId.toLowerCase();
     const previous = sent.get(clientId);
     if (previous && previous.threadId !== threadId) throw new HttpError(409, 'client_id_conflict', 'This clientId was used for another conversation');
     let entry = previous;
-    if (!entry) {
+    // A retry is answered by what the host says now: an answer this gateway gave earlier may have been
+    // withdrawn since (on another device). Only a send still on its way is shared with it; a plain resend
+    // of an answered one gets that answer again.
+    if (!entry || (retry && entry.answered)) {
       await requireConversation(threadId);
-      const result = (async () => {
-        let response: { status: number; body: unknown };
-        try {
-          response = await s.upstream.send('POST', '/api/messages', { content: text, threadId, idempotencyKey: clientId });
-        } catch (error) {
-          throw upstreamFailure(error);
-        }
-        const b = (response.body ?? {}) as { userMessageId?: string; code?: string };
-        if (response.status === 202 || response.status === 200) {
-          if (!b.userMessageId) throw new HttpError(502, 'upstream_error', 'Cat Café accepted the message without an id');
-          s.sync.ownerSent(threadId, b.userMessageId, clientId, text, s.now());
-          const draftAfter = draftRevision === null ? null : await takeSentText(threadId, draftRevision);
-          return { messageId: b.userMessageId, draftRevision: draftAfter };
-        }
-        if (response.status === 429) throw new HttpError(429, 'queue_full', 'The conversation queue is full; try again shortly');
-        if (b.code === 'THREAD_NOT_FOUND') throw new HttpError(404, 'conversation_not_found', 'No such conversation');
-        if (b.code === 'THREAD_DELETING') throw new HttpError(409, 'conversation_deleting', 'This conversation is being deleted');
-        throw new HttpError(502, 'upstream_error', `Cat Café answered ${response.status}`);
-      })();
-      entry = { threadId, result };
-      sent.set(clientId, entry);
+      const send = { threadId, clientId, text, expectTo, draftRevision };
+      const result = retry ? finishRetry(send) : firstSend(send);
+      const fresh: SentEntry = { threadId, result, answered: false };
+      entry = fresh;
+      sent.set(clientId, fresh);
       if (sent.size > SENT_MEMORY) sent.delete(sent.keys().next().value!);
       // A failed send may be retried with the same clientId; the API's idempotency key keeps it single.
-      result.catch(() => {
-        if (sent.get(clientId) === entry) sent.delete(clientId);
-      });
+      result.then(
+        () => (fresh.answered = true),
+        () => {
+          if (sent.get(clientId) === fresh) sent.delete(clientId);
+        },
+      );
     }
-    const { messageId, draftRevision: draftAfter } = await entry.result;
-    sendJson(res, 202, { clientId, messageId, draftRevision: draftAfter });
+    const { messageId, status, draftRevision: draftAfter } = await entry.result;
+    sendJson(res, 202, { clientId, messageId, status, draftRevision: draftAfter });
+  }
+
+  /**
+   * A send the phone makes for the first time with this clientId, so nothing with it has reached the host.
+   * With `expectTo` (the cats the phone's preview showed), what the owner saw is what is sent: the host's
+   * routing for this text now must be those cats, and the message is pinned to them (confirmed targets), so
+   * nothing that changes after this check moves it. Otherwise nothing is sent, and the answer says so for
+   * certain.
+   */
+  async function firstSend(send: OwnerSend): Promise<SendOutcome> {
+    if (send.expectTo) {
+      const check = await checkRecipients(send.threadId, send.text, send.expectTo);
+      if (!check.ok) throw check.error;
+    }
+    // New to the host, so its 202 is this send received now (not a replay of an earlier one).
+    const id = await post(send);
+    return settled(send, { status: 'accepted', id, at: s.now() });
+  }
+
+  /**
+   * A retry: the phone sent this clientId before and does not know what came of it, so that send may have
+   * reached the host, may still be on its way into it (a gateway that restarted while the host was storing it),
+   * or may never have arrived. It is finished, never checked anew: what the host received decides (its
+   * receipt); else the request goes again as it was, to the cats it named first, and the host's idempotent
+   * admission keeps it one message either way. Its 202 may be a replay of a message canceled or removed since,
+   * so the receipt read after it says what the phone hears. Only the host settles it: when it refuses this
+   * request and still has no receipt, the outcome stays open (409 send_unsettled), never "not sent".
+   */
+  async function finishRetry(send: OwnerSend): Promise<SendOutcome> {
+    const known = await receiptOf(send.threadId, send.clientId);
+    if (known) return settled(send, known);
+    try {
+      const id = await post(send);
+      return settled(send, (await receiptOf(send.threadId, send.clientId)) ?? { status: 'accepted', id, at: s.now() });
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.code !== 'target_unavailable') throw error;
+      const landed = await receiptOf(send.threadId, send.clientId);
+      if (landed) return settled(send, landed);
+      throw new HttpError(409, 'send_unsettled', `Not sent by this attempt, and an earlier one may still arrive: ${error.message}`);
+    }
+  }
+
+  /**
+   * Hands the message to the host, with `expectTo` pinned to those cats (without, the host reads the text's @s
+   * or the conversation's rule); returns the id it answered with. What that 202 means is the caller's to say.
+   */
+  async function post({ threadId, clientId, text, expectTo }: OwnerSend): Promise<string> {
+    let response: { status: number; body: unknown };
+    try {
+      response = await s.upstream.send('POST', '/api/messages', {
+        content: text,
+        threadId,
+        idempotencyKey: clientId,
+        ...(expectTo ? { confirmedTargetCats: [...expectTo] } : {}),
+      });
+    } catch (error) {
+      throw upstreamFailure(error);
+    }
+    const b = (response.body ?? {}) as { userMessageId?: string; code?: string; error?: unknown };
+    if (response.status === 202 || response.status === 200) {
+      if (!b.userMessageId) throw new HttpError(502, 'upstream_error', 'Cat Café accepted the message without an id');
+      return b.userMessageId;
+    }
+    if (response.status === 429) throw new HttpError(429, 'queue_full', 'The conversation queue is full; try again shortly');
+    if (b.code && TARGET_REFUSALS.has(b.code))
+      throw new HttpError(409, 'target_unavailable', typeof b.error === 'string' && b.error ? b.error : 'Cat Café cannot reach that cat now');
+    if (b.code === 'THREAD_NOT_FOUND') throw new HttpError(404, 'conversation_not_found', 'No such conversation');
+    if (b.code === 'THREAD_DELETING') throw new HttpError(409, 'conversation_deleting', 'This conversation is being deleted');
+    throw new HttpError(502, 'upstream_error', `Cat Café answered ${response.status}`);
+  }
+
+  /**
+   * The host has this send: answered as its receipt says. A message on its way or delivered is echoed at the
+   * time the host received it. One canceled before any cat got it, or removed (deleted or withdrawn), is not
+   * published: the host's history does not show it either.
+   */
+  async function settled({ threadId, clientId, text, draftRevision }: OwnerSend, receipt: Receipt): Promise<SendOutcome> {
+    if (receipt.status === 'accepted' || receipt.status === 'delivered') s.sync.ownerSent(threadId, receipt.id, clientId, text, receipt.at);
+    const draftAfter = draftRevision === null ? null : await takeSentText(threadId, draftRevision);
+    return { messageId: receipt.id, status: receipt.status, draftRevision: draftAfter };
+  }
+
+  /**
+   * Whether the host would send `text` to exactly the cats `expectTo` names now. Not when it would refuse the
+   * text as it stands (`requiresConfirmation`: an @-ed cat it cannot run), or would route it to other cats.
+   * Unavailable cats it merely mentions (one @-ed earlier, while it routes a plain message elsewhere) do not
+   * stop a send.
+   */
+  async function checkRecipients(threadId: string, text: string, expectTo: readonly string[]): Promise<{ ok: true } | { ok: false; error: HttpError }> {
+    let preview;
+    try {
+      preview = await previewRouting(s.upstream, threadId, text);
+    } catch (error) {
+      throw upstreamFailure(error);
+    }
+    if (preview.requiresConfirmation)
+      return { ok: false, error: new HttpError(409, 'target_unavailable', 'Cat Café cannot reach a cat this message @-mentions') };
+    const now = new Set(preview.targetCats);
+    if (now.size !== expectTo.length || expectTo.some((id) => !now.has(id)))
+      return {
+        ok: false,
+        error: new HttpError(409, 'recipients_changed', 'Whom this goes to changed since it was shown', {
+          targets: preview.targetCats.map((catId) => ({ catId, name: s.store.catNames(catId).name })),
+        }),
+      };
+    return { ok: true };
+  }
+
+  /**
+   * What the host received with this clientId (its acceptance receipt, cat-cafe
+   * `GET /api/threads/:id/message-attempts/:key`), else null when it does not know it: not proof that no send
+   * with it is still on its way. A lookup that fails throws: the outcome stays unknown (502).
+   */
+  async function receiptOf(threadId: string, clientId: string): Promise<Receipt | null> {
+    let res: { status?: unknown; userMessage?: { id?: unknown; timestamp?: unknown } } | null;
+    try {
+      res = await s.upstream.json('GET', `/api/threads/${encodeURIComponent(threadId)}/message-attempts/${encodeURIComponent(clientId)}`);
+    } catch (error) {
+      throw upstreamFailure(error);
+    }
+    if (res?.status === 'unknown') return null;
+    const id = res?.userMessage?.id;
+    const at = res?.userMessage?.timestamp;
+    if (!RECEIPT_STATUSES.has(res?.status as string) || typeof id !== 'string' || !id || typeof at !== 'number')
+      throw new HttpError(502, 'upstream_error', 'Cat Café answered a message receipt of an unknown shape');
+    return { status: res!.status as Receipt['status'], id, at };
   }
 
   async function stop(threadId: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -228,24 +387,6 @@ export function createRoutes(s: RouteServices) {
     if (b.cancelled === false) throw new HttpError(409, 'execution_not_active', 'That run has already finished');
     void s.sync.refreshExecutionsNow().catch(() => {});
     sendJson(res, 200, {});
-  }
-
-  /** `PUT /v1/conversations/:id/home` `{"onHome": boolean}`: add or remove only the home label. */
-  async function setHome(threadId: string, device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const body = await readJson(req);
-    if (typeof body.onHome !== 'boolean') throw new HttpError(400, 'bad_request', 'onHome must be true or false');
-    // The body was read after the key check: a revoke may have landed meanwhile.
-    requireNotRevoked(device);
-    await requireConversation(threadId);
-    let found: boolean;
-    try {
-      found = await s.homeLabel.setOnHome(threadId, body.onHome);
-    } catch (error) {
-      throw upstreamFailure(error);
-    }
-    if (!found) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
-    s.sync.changed();
-    sendJson(res, 200, { conversationId: threadId, onHome: s.store.isOnHome(threadId) });
   }
 
   /**
@@ -304,12 +445,13 @@ export function createRoutes(s: RouteServices) {
     requireNotRevoked(device);
     await requireConversation(threadId);
     let thread: UpstreamThread;
+    const sent = s.store.threadsMark();
     try {
       thread = await s.upstream.json<UpstreamThread>('PATCH', `/api/threads/${encodeURIComponent(threadId)}`, { bubbleCli: bubbleCliOf(body.view) });
     } catch (error) {
       throw upstreamFailure(error);
     }
-    s.store.upsertThread(thread);
+    void takeThreadAnswer(s.store, s.upstream, thread, sent).catch((error) => s.log('warn', 'mobile gateway: thread read failed', { error: String(error) }));
     sendJson(res, 200, { conversationId: threadId, processView: processViewOf(thread.bubbleCli) });
   }
 
@@ -341,26 +483,9 @@ export function createRoutes(s: RouteServices) {
     }
   }
 
-  async function avatar(catId: string, res: ServerResponse): Promise<void> {
-    const cached = avatars.get(catId);
-    let entry = cached && s.now() - cached.at < AVATAR_TTL_MS ? cached : undefined;
-    if (!entry) {
-      const path = s.store.cats.get(catId)?.avatar;
-      if (!path || !path.startsWith('/') || path.startsWith('//')) throw new HttpError(404, 'avatar_not_found', 'No avatar for this cat');
-      const fromApi = path.startsWith('/api/') || path.startsWith('/uploads/');
-      const session = fromApi ? await s.upstream.session().catch(() => null) : null;
-      const upstream = await s.upstream
-        .raw('GET', path, { ...(fromApi ? {} : { base: s.webBase }), headers: { accept: 'image/*', ...(session ? { cookie: session.cookie } : {}) } })
-        .catch(() => null);
-      const type = String(upstream?.headers['content-type'] ?? '');
-      if (!upstream || upstream.status !== 200 || !type.startsWith('image/') || upstream.body.length > AVATAR_MAX_BYTES)
-        throw new HttpError(404, 'avatar_not_found', 'No avatar for this cat');
-      entry = { at: s.now(), type, body: upstream.body };
-      avatars.set(catId, entry);
-    }
-    res.writeHead(200, { 'content-type': entry.type, 'content-length': entry.body.length, 'cache-control': 'private, max-age=3600' });
-    res.end(entry.body);
-  }
+  const avatar = createAvatarRoute(s);
+  const home = createHomeRoutes(s, { requireNotRevoked, requireConversation });
+  const routingPreview = createRoutingPreviewRoute(s, requireConversation);
 
   async function ready(): Promise<void> {
     if (!(await s.sync.whenReady(READY_WAIT_MS))) throw new HttpError(503, 'warming_up', 'The gateway is still reading Cat Café; try again shortly');
@@ -396,6 +521,8 @@ export function createRoutes(s: RouteServices) {
 
     await ready();
     if (method === 'GET' && path === '/v1/home') return sendJson(res, 200, s.sync.presenter().home());
+    if (method === 'POST' && path === '/v1/waiting/snooze') return home.snooze(device, req, res);
+    if (method === 'POST' && path === '/v1/stale/dismiss') return home.dismiss(device, req, res);
     if (method === 'GET' && path === '/v1/conversations') {
       if ((url.searchParams.get('scope') ?? 'all') !== 'all') throw new HttpError(400, 'bad_request', 'Only scope=all is supported');
       return sendJson(res, 200, s.sync.presenter().all(url.searchParams.get('cursor') ?? undefined));
@@ -412,7 +539,7 @@ export function createRoutes(s: RouteServices) {
       if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
       return processDetail(decodeURIComponent(processMatch[1]!), decodeURIComponent(processMatch[2]!), res);
     }
-    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home|process-view|draft))?$/);
+    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home|process-view|draft|routing-preview|read))?$/);
     if (!conv) throw new HttpError(404, 'not_found', 'No such endpoint');
     const threadId = decodeURIComponent(conv[1]!);
     const sub = conv[3];
@@ -426,10 +553,21 @@ export function createRoutes(s: RouteServices) {
       return sendJson(res, 200, await history(threadId, limit, before ?? undefined));
     }
     if (method === 'POST' && sub === 'messages') return sendMessage(threadId, req, res);
+    if (method === 'POST' && sub === 'read') {
+      // The phone showed the owner these messages at the end of this conversation, the app in front: each
+      // goes to the host as it is, which moves his read position to the latest of them (Sync.markRead).
+      const seen: unknown = (await readJson(req)).seen;
+      const ids = Array.isArray(seen) && seen.length >= 1 && seen.length <= 50 ? seen.map((id) => str(id, 100)) : null;
+      if (!ids || ids.some((id) => id === null)) throw new HttpError(400, 'bad_request', 'seen must be 1 to 50 message ids');
+      await requireConversation(threadId);
+      s.sync.markRead(threadId, ids as string[]);
+      return sendJson(res, 202, {});
+    }
     if (method === 'POST' && sub === 'stop') return stop(threadId, req, res);
-    if (method === 'PUT' && sub === 'home') return setHome(threadId, device, req, res);
+    if (method === 'PUT' && sub === 'home') return home.setHome(threadId, device, req, res);
     if (method === 'PUT' && sub === 'process-view') return setProcessView(threadId, device, req, res);
     if (method === 'PUT' && sub === 'draft') return putDraft(threadId, device, req, res);
+    if (method === 'POST' && sub === 'routing-preview') return routingPreview(threadId, req, res);
     if (method === 'GET' && sub === 'children') {
       await requireConversation(threadId);
       return sendJson(res, 200, s.sync.presenter().children(threadId));
@@ -441,7 +579,7 @@ export function createRoutes(s: RouteServices) {
     try {
       await route(req, res);
     } catch (error) {
-      if (error instanceof HttpError) return sendError(res, error.status, error.code, error.message);
+      if (error instanceof HttpError) return sendError(res, error.status, error.code, error.message, error.extra);
       s.log('warn', 'mobile gateway: request failed', { path: req.url?.split('?')[0], error: String(error) });
       sendError(res, 500, 'internal_error', 'The gateway hit an unexpected error');
     }

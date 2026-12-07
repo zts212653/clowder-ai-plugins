@@ -1,49 +1,827 @@
 {
   "v": 1,
   "serverTime": 1795960000000,
-  "needsYou": [
+  "run": 3,
+  "version": 42,
+  "stars": [
     {
-      "id": "mention:msg_demo_0042",
-      "kind": "mention",
-      "conversationId": "thread_demo_launch_check",
-      "conversationTitle": "上线前检查：示例服务",
+      "id": "thread_demo_main",
+      "title": "「总」「指挥」家里的大事",
+      "pinned": false,
       "cat": {
-        "id": "fable-5",
-        "name": "小狐狸",
-        "model": "Fable 5.2",
-        "avatarUrl": "/v1/avatars/fable-5"
+        "id": "opus55",
+        "name": "宪宪",
+        "model": "Opus 5.5",
+        "avatarUrl": "/v1/avatars/opus55"
       },
-      "summary": "示例服务要不要先发给内测用户？回一句「发」就行",
-      "messageId": "msg_demo_0042",
-      "at": 1795955000000,
-      "choices": null
+      "status": {
+        "kind": "replied",
+        "text": "刚回",
+        "at": 1795959060000,
+        "key": "replied"
+      },
+      "running": 1,
+      "needsYou": 1,
+      "unread": 0,
+      "lastHumanAt": 1795959000000,
+      "presentation": "lead",
+      "name": "家里的大事",
+      "rank": 1,
+      "folded": false,
+      "homePinned": true,
+      "note": {
+        "text": "12 月 4 日 首页改版拆成三包，都已开工",
+        "asOf": 1795952800000
+      },
+      "waiting": {
+        "count": 1,
+        "oldestAt": 1795942000000
+      },
+      "lastActiveAt": 1795959060000,
+      "why": [
+        {
+          "kind": "visits",
+          "days14": 11,
+          "days60": 30
+        },
+        {
+          "kind": "galaxy",
+          "activeKids14d": 6
+        },
+        {
+          "kind": "waiting"
+        },
+        {
+          "kind": "pinned"
+        }
+      ],
+      "kids": [
+        {
+          "id": "thread_demo_phone",
+          "title": "示例：手机 App 第一版",
+          "lastActiveAt": 1795959400000,
+          "running": true,
+          "waiting": false
+        },
+        {
+          "id": "thread_demo_kid_sky",
+          "title": "星图移植",
+          "lastActiveAt": 1795949200000,
+          "running": false,
+          "waiting": false
+        },
+        {
+          "id": "thread_demo_kid_api",
+          "title": "首页数据接口",
+          "lastActiveAt": 1795942000000,
+          "running": false,
+          "waiting": true
+        },
+        {
+          "id": "thread_demo_kid_side",
+          "title": "左边栏 Home / All",
+          "lastActiveAt": 1795927600000,
+          "running": false,
+          "waiting": false
+        },
+        {
+          "id": "thread_demo_kid_cards",
+          "title": "等你卡的规则",
+          "lastActiveAt": 1795866400000,
+          "running": false,
+          "waiting": false
+        },
+        {
+          "id": "thread_demo_kid_perf",
+          "title": "前端性能对照",
+          "lastActiveAt": 1795700800000,
+          "running": false,
+          "waiting": false
+        }
+      ]
     },
     {
-      "id": "decision:f306:demo_1",
-      "kind": "decision",
-      "conversationId": "thread_demo_learning",
-      "conversationTitle": "「学习」示例模型优化",
+      "id": "thread_demo_lead_inference",
+      "title": "「指挥」示例推理优化",
+      "pinned": false,
       "cat": {
         "id": "gemini-neon",
         "name": "奶盖",
         "model": "Gemini 4 Neon",
         "avatarUrl": "/v1/avatars/gemini-neon"
       },
-      "summary": "这一轮的对照结果要不要收进总账",
-      "messageId": "msg_demo_0107",
-      "at": 1795957000000,
-      "choices": [
+      "status": {
+        "kind": "working",
+        "text": "在跑命令",
+        "at": 1795958000000,
+        "executionId": "exec_demo_2",
+        "invocationId": "inv_demo_2",
+        "key": "tool.runCommand"
+      },
+      "running": 3,
+      "needsYou": 0,
+      "unread": 0,
+      "lastHumanAt": 1795958000000,
+      "presentation": "lead",
+      "name": "示例推理优化",
+      "rank": 2,
+      "folded": false,
+      "homePinned": false,
+      "note": {
+        "text": "12 月 4 日 A 队单卡 18.8 ms，离 18 ms 还差一点",
+        "asOf": 1795949200000
+      },
+      "waiting": null,
+      "lastActiveAt": 1795959940000,
+      "why": [
         {
-          "id": "收",
-          "label": "收"
+          "kind": "visits",
+          "days14": 9,
+          "days60": 21
         },
         {
-          "id": "先不收",
-          "label": "先不收"
+          "kind": "galaxy",
+          "activeKids14d": 3
+        }
+      ],
+      "kids": [
+        {
+          "id": "thread_demo_team_a",
+          "title": "「攻坚」示例推理优化｜A 队",
+          "lastActiveAt": 1795959940000,
+          "running": true,
+          "waiting": false
+        },
+        {
+          "id": "thread_demo_team_b",
+          "title": "「攻坚」示例推理优化｜B 队",
+          "lastActiveAt": 1795952800000,
+          "running": true,
+          "waiting": false
+        },
+        {
+          "id": "thread_demo_team_c",
+          "title": "对照实验记录",
+          "lastActiveAt": 1795873600000,
+          "running": false,
+          "waiting": false
         }
       ]
+    },
+    {
+      "id": "thread_demo_learning",
+      "title": "「学习」示例模型优化",
+      "pinned": false,
+      "cat": {
+        "id": "gemini-neon",
+        "name": "奶盖",
+        "model": "Gemini 4 Neon",
+        "avatarUrl": "/v1/avatars/gemini-neon"
+      },
+      "status": {
+        "kind": "working",
+        "text": "在读文件",
+        "at": 1795957000000,
+        "executionId": "exec_demo_3",
+        "invocationId": "inv_demo_3",
+        "key": "tool.readFile"
+      },
+      "running": 2,
+      "needsYou": 1,
+      "unread": 0,
+      "lastHumanAt": 1795957000000,
+      "presentation": "plain",
+      "name": "示例模型优化",
+      "rank": 3,
+      "folded": false,
+      "homePinned": false,
+      "note": {
+        "text": "12 月 3 日 第一步在跑，之后没有新记录",
+        "asOf": 1795873600000
+      },
+      "waiting": {
+        "count": 1,
+        "oldestAt": 1795787200000
+      },
+      "lastActiveAt": 1795957000000,
+      "why": [
+        {
+          "kind": "visits",
+          "days14": 6,
+          "days60": 14
+        },
+        {
+          "kind": "waiting"
+        }
+      ],
+      "kids": [
+        {
+          "id": "thread_demo_learn_a",
+          "title": "读第一篇",
+          "lastActiveAt": 1795787200000,
+          "running": false,
+          "waiting": false
+        },
+        {
+          "id": "thread_demo_learn_b",
+          "title": "复现实验",
+          "lastActiveAt": 1795938400000,
+          "running": true,
+          "waiting": false
+        }
+      ]
+    },
+    {
+      "id": "thread_demo_launch_check",
+      "title": "上线前检查",
+      "pinned": false,
+      "cat": {
+        "id": "fable-5",
+        "name": "小狐狸",
+        "model": "Fable 5.2",
+        "avatarUrl": "/v1/avatars/fable-5"
+      },
+      "status": {
+        "kind": "idle",
+        "text": "安静",
+        "at": 1795873600000,
+        "key": "idle"
+      },
+      "running": 0,
+      "needsYou": 1,
+      "unread": 0,
+      "lastHumanAt": 1795787200000,
+      "presentation": "plain",
+      "name": "上线前检查",
+      "rank": 4,
+      "folded": false,
+      "homePinned": false,
+      "note": {
+        "text": "12 月 3 日 内测名单已拟好，等你说发不发",
+        "asOf": 1795873600000
+      },
+      "waiting": {
+        "count": 1,
+        "oldestAt": 1795870000000
+      },
+      "lastActiveAt": 1795873600000,
+      "why": [
+        {
+          "kind": "visits",
+          "days14": 4,
+          "days60": 9
+        },
+        {
+          "kind": "waiting"
+        }
+      ],
+      "kids": []
+    },
+    {
+      "id": "thread_demo_garden",
+      "title": "阳台种菜",
+      "pinned": false,
+      "cat": {
+        "id": "codex61-sol",
+        "name": "小太阳",
+        "model": "GPT-6.1 Sol",
+        "avatarUrl": "/v1/avatars/codex61-sol"
+      },
+      "status": {
+        "kind": "replied",
+        "text": "刚回",
+        "at": 1795945600000,
+        "key": "replied"
+      },
+      "running": 0,
+      "needsYou": 0,
+      "unread": 0,
+      "lastHumanAt": 1795700800000,
+      "presentation": "plain",
+      "name": "阳台种菜",
+      "rank": 5,
+      "folded": false,
+      "homePinned": false,
+      "note": {
+        "text": "12 月 4 日 番茄苗换了大盆，周末再看叶子",
+        "asOf": 1795945600000
+      },
+      "waiting": null,
+      "lastActiveAt": 1795945600000,
+      "why": [
+        {
+          "kind": "rhythm",
+          "everyDays": 3,
+          "due": true
+        },
+        {
+          "kind": "visits",
+          "days14": 5,
+          "days60": 19
+        }
+      ],
+      "kids": []
+    },
+    {
+      "id": "thread_demo_reading",
+      "title": "每周读一篇论文",
+      "pinned": false,
+      "cat": {
+        "id": "opus55",
+        "name": "宪宪",
+        "model": "Opus 5.5",
+        "avatarUrl": "/v1/avatars/opus55"
+      },
+      "status": {
+        "kind": "idle",
+        "text": "安静",
+        "at": 1795355200000,
+        "key": "idle"
+      },
+      "running": 0,
+      "needsYou": 0,
+      "unread": 0,
+      "lastHumanAt": 1795355200000,
+      "presentation": "plain",
+      "name": "每周读一篇论文",
+      "rank": 6,
+      "folded": false,
+      "homePinned": false,
+      "note": {
+        "text": "11 月 28 日 读完第 12 篇，下一篇已选好",
+        "asOf": 1795355200000
+      },
+      "waiting": null,
+      "lastActiveAt": 1795355200000,
+      "why": [
+        {
+          "kind": "rhythm",
+          "everyDays": 7,
+          "due": true
+        },
+        {
+          "kind": "visits",
+          "days14": 2,
+          "days60": 9
+        }
+      ],
+      "kids": []
+    },
+    {
+      "id": "thread_demo_trip",
+      "title": "一起画张旅行地图",
+      "pinned": false,
+      "cat": {
+        "id": "codex61-sol",
+        "name": "小太阳",
+        "model": "GPT-6.1 Sol",
+        "avatarUrl": "/v1/avatars/codex61-sol"
+      },
+      "status": {
+        "kind": "replied",
+        "text": "刚回",
+        "at": 1795938400000,
+        "key": "replied"
+      },
+      "running": 0,
+      "needsYou": 0,
+      "unread": 0,
+      "lastHumanAt": 1795938400000,
+      "presentation": "plain",
+      "name": "旅行地图",
+      "rank": 7,
+      "folded": false,
+      "homePinned": false,
+      "note": {
+        "text": "12 月 4 日 三条路线画在一张图上了",
+        "asOf": 1795938400000
+      },
+      "waiting": null,
+      "lastActiveAt": 1795938400000,
+      "why": [
+        {
+          "kind": "visits",
+          "days14": 3,
+          "days60": 3
+        }
+      ],
+      "kids": [
+        {
+          "id": "thread_demo_trip_photo",
+          "title": "整理沿途照片",
+          "lastActiveAt": 1795873600000,
+          "running": false,
+          "waiting": false
+        }
+      ]
+    },
+    {
+      "id": "thread_demo_music",
+      "title": "配乐小样",
+      "pinned": false,
+      "cat": {
+        "id": "gemini-neon",
+        "name": "奶盖",
+        "model": "Gemini 4 Neon",
+        "avatarUrl": "/v1/avatars/gemini-neon"
+      },
+      "status": {
+        "kind": "idle",
+        "text": "安静",
+        "at": 1795787200000,
+        "key": "idle"
+      },
+      "running": 0,
+      "needsYou": 0,
+      "unread": 0,
+      "lastHumanAt": 1795787200000,
+      "presentation": "plain",
+      "name": "配乐小样",
+      "rank": 8,
+      "folded": false,
+      "homePinned": false,
+      "note": null,
+      "waiting": null,
+      "lastActiveAt": 1795787200000,
+      "why": [
+        {
+          "kind": "visits",
+          "days14": 3,
+          "days60": 5
+        }
+      ],
+      "kids": []
+    },
+    {
+      "id": "thread_demo_docs",
+      "title": "文档同步",
+      "pinned": false,
+      "cat": {
+        "id": "fable-5",
+        "name": "小狐狸",
+        "model": "Fable 5.2",
+        "avatarUrl": "/v1/avatars/fable-5"
+      },
+      "status": {
+        "kind": "replied",
+        "text": "刚回",
+        "at": 1795931200000,
+        "key": "replied"
+      },
+      "running": 0,
+      "needsYou": 0,
+      "unread": 0,
+      "lastHumanAt": 1795528000000,
+      "presentation": "plain",
+      "name": "文档同步",
+      "rank": 9,
+      "folded": false,
+      "homePinned": false,
+      "note": {
+        "text": "12 月 4 日 同步延迟降到一分钟以内",
+        "asOf": 1795931200000
+      },
+      "waiting": null,
+      "lastActiveAt": 1795931200000,
+      "why": [
+        {
+          "kind": "visits",
+          "days14": 2,
+          "days60": 12
+        },
+        {
+          "kind": "galaxy",
+          "activeKids14d": 1
+        }
+      ],
+      "kids": [
+        {
+          "id": "thread_demo_docs_a",
+          "title": "延迟测量",
+          "lastActiveAt": 1795931200000,
+          "running": false,
+          "waiting": false
+        }
+      ]
+    },
+    {
+      "id": "thread_demo_disk",
+      "title": "每周备份",
+      "pinned": false,
+      "cat": {
+        "id": "codex61-sol",
+        "name": "小太阳",
+        "model": "GPT-6.1 Sol",
+        "avatarUrl": "/v1/avatars/codex61-sol"
+      },
+      "status": {
+        "kind": "idle",
+        "text": "安静",
+        "at": 1795441600000,
+        "key": "idle"
+      },
+      "running": 0,
+      "needsYou": 0,
+      "unread": 0,
+      "lastHumanAt": 1795441600000,
+      "presentation": "plain",
+      "name": "每周备份",
+      "rank": 10,
+      "folded": false,
+      "homePinned": false,
+      "note": {
+        "text": "11 月 29 日 第 9 次备份完成，盘还剩 41%",
+        "asOf": 1795441600000
+      },
+      "waiting": null,
+      "lastActiveAt": 1795441600000,
+      "why": [
+        {
+          "kind": "rhythm",
+          "everyDays": 7,
+          "due": false
+        },
+        {
+          "kind": "visits",
+          "days14": 2,
+          "days60": 8
+        }
+      ],
+      "kids": []
+    },
+    {
+      "id": "thread_demo_cards",
+      "title": "家里的卡片规范",
+      "pinned": false,
+      "cat": {
+        "id": "opus55",
+        "name": "宪宪",
+        "model": "Opus 5.5",
+        "avatarUrl": "/v1/avatars/opus55"
+      },
+      "status": {
+        "kind": "idle",
+        "text": "安静",
+        "at": 1795614400000,
+        "key": "idle"
+      },
+      "running": 0,
+      "needsYou": 0,
+      "unread": 0,
+      "lastHumanAt": 1795614400000,
+      "presentation": "plain",
+      "name": "卡片规范",
+      "rank": 11,
+      "folded": false,
+      "homePinned": false,
+      "note": {
+        "text": "12 月 1 日 第二版定稿",
+        "asOf": 1795614400000
+      },
+      "waiting": null,
+      "lastActiveAt": 1795614400000,
+      "why": [
+        {
+          "kind": "visits",
+          "days14": 2,
+          "days60": 4
+        }
+      ],
+      "kids": []
+    },
+    {
+      "id": "thread_demo_watch",
+      "title": "手表语音",
+      "pinned": false,
+      "cat": {
+        "id": "fable-5",
+        "name": "小狐狸",
+        "model": "Fable 5.2",
+        "avatarUrl": "/v1/avatars/fable-5"
+      },
+      "status": {
+        "kind": "idle",
+        "text": "安静",
+        "at": 1795182400000,
+        "key": "idle"
+      },
+      "running": 0,
+      "needsYou": 0,
+      "unread": 0,
+      "lastHumanAt": 1795182400000,
+      "presentation": "plain",
+      "name": "手表语音",
+      "rank": 12,
+      "folded": false,
+      "homePinned": false,
+      "note": {
+        "text": "11 月 26 日 先做边说边回的样子",
+        "asOf": 1795182400000
+      },
+      "waiting": null,
+      "lastActiveAt": 1795182400000,
+      "why": [
+        {
+          "kind": "visits",
+          "days14": 1,
+          "days60": 6
+        }
+      ],
+      "kids": []
+    },
+    {
+      "id": "thread_demo_lead_old",
+      "title": "前端性能 整理思考 「指挥」",
+      "pinned": false,
+      "cat": {
+        "id": "opus55",
+        "name": "宪宪",
+        "model": "Opus 5.5",
+        "avatarUrl": "/v1/avatars/opus55"
+      },
+      "status": {
+        "kind": "idle",
+        "text": "安静",
+        "at": 1790344000000,
+        "key": "idle"
+      },
+      "running": 0,
+      "needsYou": 0,
+      "unread": 0,
+      "lastHumanAt": 1790000000000,
+      "presentation": "lead",
+      "name": "前端性能",
+      "rank": 13,
+      "folded": false,
+      "homePinned": true,
+      "note": null,
+      "waiting": null,
+      "lastActiveAt": 1790000000000,
+      "why": [
+        {
+          "kind": "pinned"
+        }
+      ],
+      "kids": []
+    },
+    {
+      "id": "thread_demo_shop",
+      "title": "家里买东西",
+      "pinned": false,
+      "cat": {
+        "id": "codex61-sol",
+        "name": "小太阳",
+        "model": "GPT-6.1 Sol",
+        "avatarUrl": "/v1/avatars/codex61-sol"
+      },
+      "status": {
+        "kind": "idle",
+        "text": "安静",
+        "at": 1794923200000,
+        "key": "idle"
+      },
+      "running": 0,
+      "needsYou": 0,
+      "unread": 0,
+      "lastHumanAt": 1794923200000,
+      "presentation": "plain",
+      "name": "家里买东西",
+      "rank": 14,
+      "folded": true,
+      "homePinned": false,
+      "note": {
+        "text": "11 月 23 日 打印纸已下单",
+        "asOf": 1794923200000
+      },
+      "waiting": null,
+      "lastActiveAt": 1794923200000,
+      "why": [
+        {
+          "kind": "visits",
+          "days14": 1,
+          "days60": 3
+        }
+      ],
+      "kids": []
     }
   ],
+  "starsAsOf": 1795959940000,
+  "waiting": [
+    {
+      "id": "wait_demo_launch",
+      "kind": "mention",
+      "conversationId": "thread_demo_launch_check",
+      "conversationName": "上线前检查",
+      "cat": {
+        "id": "fable-5",
+        "name": "小狐狸",
+        "model": "Fable 5.2",
+        "avatarUrl": "/v1/avatars/fable-5",
+        "handle": "@fable-5"
+      },
+      "line": "示例服务要不要先发给内测用户？回一句「发」就行",
+      "text": "示例服务要不要先发给内测用户？回一句「发」就行。\n名单在下面，一共 8 个人，都是之前说过想试的。\n- 先发 8 个人，一周后看反馈\n- 发之前我会把介绍页再读一遍",
+      "messageId": "msg_demo_launch_ask",
+      "at": 1795870000000,
+      "after": {
+        "messages": 4,
+        "lastAt": 1795954600000
+      }
+    },
+    {
+      "id": "wait_demo_ledger",
+      "kind": "approval",
+      "conversationId": "thread_demo_learning",
+      "conversationName": "示例模型优化",
+      "cat": {
+        "id": "gemini-neon",
+        "name": "奶盖",
+        "model": "Gemini 4 Neon",
+        "avatarUrl": "/v1/avatars/gemini-neon",
+        "handle": "@gemini-neon"
+      },
+      "line": "这一轮的对照结果要不要收进总账",
+      "text": "这一轮的对照结果要不要收进总账？\n三组对照里第二组最好，单卡快了 6%，但显存多用了一些。",
+      "messageId": "msg_demo_ledger_card",
+      "at": 1795787200000,
+      "after": {
+        "messages": 0,
+        "lastAt": null
+      }
+    },
+    {
+      "id": "wait_demo_rank",
+      "kind": "mention",
+      "conversationId": "thread_demo_main",
+      "conversationName": "家里的大事",
+      "cat": {
+        "id": "codex61-sol",
+        "name": "小太阳",
+        "model": "GPT-6.1 Sol",
+        "avatarUrl": "/v1/avatars/codex61-sol",
+        "handle": "@codex61-sol"
+      },
+      "line": "合并前请看一眼首页的排序",
+      "text": "合并前请看一眼首页的排序。\n前 12 条里有 10 条和你两周里常去的对得上，剩下两条是到日子的低频线。",
+      "messageId": "msg_demo_rank_ask",
+      "at": 1795942000000,
+      "after": {
+        "messages": 12,
+        "lastAt": 1795958800000
+      }
+    }
+  ],
+  "stale": [
+    {
+      "id": "wait_demo_stale_music",
+      "kind": "mention",
+      "conversationId": "thread_demo_music",
+      "conversationName": "配乐小样",
+      "cat": {
+        "id": "gemini-neon",
+        "name": "奶盖",
+        "model": "Gemini 4 Neon",
+        "avatarUrl": "/v1/avatars/gemini-neon",
+        "handle": "@gemini-neon"
+      },
+      "line": "第二版配乐要不要换成钢琴？",
+      "text": "第二版配乐要不要换成钢琴？我做了两段，各 30 秒，放在这条线最上面。\n你说一声「钢琴」或「原来的」就行。",
+      "messageId": "msg_demo_music_ask",
+      "at": 1794923200000,
+      "staleSince": 1795528000000,
+      "after": {
+        "messages": 7,
+        "lastAt": 1795787200000
+      }
+    },
+    {
+      "id": "wait_demo_stale_disk",
+      "kind": "approval",
+      "conversationId": "thread_demo_disk",
+      "conversationName": "每周备份",
+      "cat": {
+        "id": "codex-retired",
+        "name": "旧砚砚",
+        "model": null,
+        "avatarUrl": "/v1/avatars/codex-retired",
+        "handle": null
+      },
+      "line": "清掉旧备份盘上一年前的快照",
+      "text": "清掉旧备份盘上一年前的快照，能空出大约 300 GB。\n新盘上都有副本，清之前我会再核一遍。",
+      "messageId": "msg_demo_disk_ask",
+      "at": 1795182400000,
+      "staleSince": 1795787200000,
+      "after": {
+        "messages": 0,
+        "lastAt": null
+      }
+    }
+  ],
+  "allCount": 36,
+  "composeTarget": {
+    "conversationId": "thread_demo_main",
+    "name": "家里的大事"
+  },
   "talking": [
     {
       "kind": "conversation",
@@ -59,13 +837,15 @@
       "status": {
         "kind": "replied",
         "text": "刚回",
-        "at": 1795959060000
+        "at": 1795959060000,
+        "key": "replied"
       },
       "running": 6,
       "needsYou": 0,
       "unread": 0,
       "lastHumanAt": 1795959000000,
-      "presentation": "lead"
+      "presentation": "lead",
+      "homePinned": true
     },
     {
       "kind": "group",
@@ -87,13 +867,15 @@
           "text": "在跑命令",
           "at": 1795958060000,
           "executionId": "exec_demo_1",
-          "invocationId": "inv_demo_1"
+          "invocationId": "inv_demo_1",
+          "key": "tool.runCommand"
         },
         "running": 2,
         "needsYou": 0,
         "unread": 1,
         "lastHumanAt": 1795958000000,
-        "presentation": "plain"
+        "presentation": "plain",
+        "homePinned": false
       },
       "running": 3,
       "needsYou": 0,
@@ -123,7 +905,8 @@
       "needsYou": 1,
       "unread": 0,
       "lastHumanAt": 1795957000000,
-      "presentation": "lead"
+      "presentation": "lead",
+      "homePinned": false
     }
   ],
   "working": [
@@ -150,102 +933,6 @@
         "avatarUrl": "/v1/avatars/codex61-sol"
       },
       "startedAt": 1795957900000
-    }
-  ],
-  "composeTarget": {
-    "conversationId": "thread_demo_main",
-    "label": "跟「总」说"
-  },
-  "lines": [
-    {
-      "id": "thread_demo_main",
-      "title": "「总」「指挥」家里的大事",
-      "pinned": false,
-      "cat": {
-        "id": "opus55",
-        "name": "宪宪",
-        "model": "Opus 5.5",
-        "avatarUrl": "/v1/avatars/opus55"
-      },
-      "status": {
-        "kind": "replied",
-        "text": "刚回",
-        "at": 1795959060000
-      },
-      "running": 6,
-      "needsYou": 0,
-      "unread": 0,
-      "lastHumanAt": 1795959000000,
-      "presentation": "lead"
-    },
-    {
-      "id": "thread_demo_lead_inference",
-      "title": "「指挥」示例推理优化",
-      "pinned": true,
-      "cat": {
-        "id": "gemini-neon",
-        "name": "奶盖",
-        "model": "Gemini 4 Neon",
-        "avatarUrl": "/v1/avatars/gemini-neon"
-      },
-      "status": {
-        "kind": "working",
-        "text": "在跑命令",
-        "at": 1795958100000,
-        "executionId": "exec_demo_3",
-        "invocationId": "inv_demo_3"
-      },
-      "running": 3,
-      "needsYou": 0,
-      "unread": 1,
-      "lastHumanAt": 1795958000000,
-      "presentation": "lead"
-    },
-    {
-      "id": "thread_demo_learning",
-      "title": "「学习」示例模型优化",
-      "pinned": true,
-      "cat": {
-        "id": "gemini-neon",
-        "name": "奶盖",
-        "model": "Gemini 4 Neon",
-        "avatarUrl": "/v1/avatars/gemini-neon"
-      },
-      "status": {
-        "kind": "working",
-        "text": "在读日志",
-        "at": 1795957060000,
-        "executionId": "exec_demo_2",
-        "invocationId": "inv_demo_2"
-      },
-      "running": 2,
-      "needsYou": 1,
-      "unread": 0,
-      "lastHumanAt": 1795957000000,
-      "presentation": "lead"
-    }
-  ],
-  "olderLines": [
-    {
-      "id": "thread_demo_lead_old",
-      "title": "前端性能 整理思考 「指挥」",
-      "pinned": true,
-      "cat": {
-        "id": "opus55",
-        "name": "宪宪",
-        "model": "Opus 5.5",
-        "avatarUrl": "/v1/avatars/opus55"
-      },
-      "status": {
-        "kind": "idle",
-        "text": "安静",
-        "at": 1790000000000
-      },
-      "running": 0,
-      "needsYou": 0,
-      "unread": 0,
-      "lastHumanAt": 1790000000000,
-      "presentation": "lead"
     }
   ]
 }

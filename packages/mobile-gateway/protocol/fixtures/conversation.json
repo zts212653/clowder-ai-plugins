@@ -12,13 +12,15 @@
     "status": {
       "kind": "replied",
       "text": "刚回",
-      "at": 1795959900000
+      "at": 1795959900000,
+      "key": "replied"
     },
     "running": 6,
     "needsYou": 1,
     "unread": 0,
     "lastHumanAt": 1795959800000,
-    "presentation": "lead"
+    "presentation": "lead",
+    "homePinned": true
   },
   "children": {
     "total": 71,
