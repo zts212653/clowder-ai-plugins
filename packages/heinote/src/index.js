@@ -5,9 +5,10 @@ const MISSING_TOKEN = '请先在「设置 → 插件 → 小黑笔记」保存�
 const NETWORK_ERROR = '无法连接小黑笔记，请稍后重试。';
 
 class HeiNoteError extends Error {
-  constructor(message, status) {
+  constructor(message, status, code) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -25,11 +26,25 @@ function frame(body) {
   return { status: 200, headers: { 'cache-control': 'no-store' }, body };
 }
 
-function requestError(status) {
+async function requestError(response) {
+  const { status } = response;
+  // Only documented codes with a matching HTTP status may leave the plugin.
+  if (status === 400 || status === 409) {
+    const data = await response.json().catch(() => null);
+    if (status === 400 && data?.code === 'not_pinned') {
+      return new HeiNoteError('只能删除手动保存的固定版本。', status, 'not_pinned');
+    }
+    if (status === 409 && data?.code === 'pinned_limit_reached') {
+      return new HeiNoteError('小黑笔记固定版本已达上限，请先删除一个旧固定版本。', status, 'pinned_limit_reached');
+    }
+    if (status === 409 && data?.code === 'conflict') {
+      return new HeiNoteError('小黑笔记内容或请求 ID 冲突，请重新读取内容后再操作。', status, 'conflict');
+    }
+  }
   if (status === 401) return new HeiNoteError('小黑笔记 Agent 令牌失效，请在插件设置中更新。', status);
   if (status === 403) return new HeiNoteError('小黑笔记拒绝访问，请检查令牌和账号权限。', status);
   if (status === 404) return new HeiNoteError('小黑笔记没有找到所请求的内容或接口。', status);
-  if (status === 409) return new HeiNoteError('小黑笔记内容或请求 ID 冲突，请重新读取内容后再操作。', status);
+  if (status === 409) return new HeiNoteError('小黑笔记操作与当前状态冲突，请检查页面状态和请求参数。', status);
   return new HeiNoteError('小黑笔记请求失败（HTTP ' + status + '）。', status);
 }
 
@@ -59,7 +74,7 @@ function createClient(host) {
     } catch {
       throw new HeiNoteError(NETWORK_ERROR);
     }
-    if (!response.ok) throw requestError(response.status);
+    if (!response.ok) throw await requestError(response);
     if (response.status === 204) return null;
     try {
       return await response.json();
@@ -114,9 +129,20 @@ export default {
                 throw new Error('GET 不接受 body，请使用 query。');
               }
               await call.assertCurrent();
-              const result = await request(requestInput, call.signal);
+              let result;
+              try {
+                result = await request(requestInput, call.signal);
+              } catch (error) {
+                await call.assertCurrent();
+                if (!(error instanceof HeiNoteError) || !(error.status >= 400 && error.status < 500)) throw error;
+                // The Host redacts thrown plugin exceptions. Send vetted API errors as action data.
+                return {
+                  ok: false,
+                  error: { message: error.message, status: error.status, code: error.code ?? null },
+                };
+              }
               await call.assertCurrent();
-              return result;
+              return { ok: true, result };
             },
           },
           stop() {},

@@ -47,7 +47,7 @@ test('missing credentials and unavailable embedding get actionable messages inde
   assert.equal((await launch(actions)).body.status, 'embedDisabled');
   assert.deepEqual(await actions['heinote.invoke']({
     method: 'GET', path: '/api/v1/search', query: { q: '计划' },
-  }, scope), { hits: [{ id: 'page_a' }] });
+  }, scope), { ok: true, result: { hits: [{ id: 'page_a' }] } });
 });
 
 test('rejects unparseable origins, missing owner context and path injection before network access', async () => {
@@ -111,5 +111,5 @@ test('create sends the requested title and Markdown to the personal notes API', 
   const result = await activation().actions['heinote.invoke']({
     method: 'POST', path: '/api/v1/pages', body: { title: '测试笔记', markdown: '# 已保存' },
   }, scope);
-  assert.deepEqual(result, { id: 'page_new', revision: 'r1' });
+  assert.deepEqual(result, { ok: true, result: { id: 'page_new', revision: 'r1' } });
 });

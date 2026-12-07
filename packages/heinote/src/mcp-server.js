@@ -14,8 +14,15 @@ export function createHeiNoteMcpServer(client) {
     },
   }, async (input, call) => {
     try {
-      const result = await client.invoke(INVOKE_ACTION, input, call);
-      return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+      const reply = await client.invoke(INVOKE_ACTION, input, call);
+      if (!reply.ok) {
+        const { message, status, code } = reply.error;
+        return {
+          isError: true,
+          content: [{ type: 'text', text: JSON.stringify({ error: message, status, code: code ?? undefined }) }],
+        };
+      }
+      return { content: [{ type: 'text', text: JSON.stringify(reply.result) }] };
     } catch (error) {
       return {
         isError: true,
