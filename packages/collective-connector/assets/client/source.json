@@ -1,6 +1,6 @@
 {
   "repository": "whutzefengxie-ops/clowder-ai",
-  "sourceBaseHead": "1496fb3d171c06c174736a152e91688f34712d0c",
+  "sourceBaseHead": "18590aafeff367e231145160fe853ae76277185c",
   "sourceState": "exact-source-head",
   "package": "packages/collective-client",
   "buildEntrypoint": "packages/collective-client/scripts/build.mjs#buildRetainedClient",

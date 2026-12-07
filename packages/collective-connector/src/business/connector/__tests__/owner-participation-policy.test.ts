@@ -33,8 +33,10 @@ async function setup(clearAgentRoutes = false, actualRoster?: PluginMemberHost, 
 
   };
   const active = await module.create(manifest).start(host);
+  let stopping: Promise<void> | undefined;
+  const stop = () => (stopping ??= Promise.resolve(active.stop({ reason: 'test' })));
   const route = async () => JSON.parse(await readFile(join(f.root, 'connector/collective-connector.json'), 'utf8')).hostRoutes[f.connection.connectionId];
-  return { ...f, active, threads, route, roster, quota, async current(){if(stale)throw new Error('Owner request expired');}, expire() { stale = true; }, get creates() { return creates; }, async close() { await active.stop({reason:'test'}); await f.close(); } };
+  return { ...f, active, stop, threads, route, roster, quota, async current(){if(stale)throw new Error('Owner request expired');}, expire() { stale = true; }, get creates() { return creates; }, async close() { await stop(); await f.close(); } };
 }
 const policy = (excluded: string[] = []) => ({ defaultMode: 'include', excludedCatIds: excluded,
   channelOverrides: { general: { excludedCatIds: [] } } });
@@ -225,6 +227,7 @@ test('authenticated pairing gives only its Host owner access to v1 grants and re
       targets: [{ connectionId, sessionId: session.sessionId, title: session.title }],
     } });
     expect(await invoke('v1/return-targets', 'GET', 'foreign-owner')).toMatchObject({ status: 200, body: { targets: [] } });
+    await f.stop();
     const reopened = await f.open();
     expect(reopened.getV1Owner(connectionId)).toBe('local-owner');
     expect(await reopened.getHostRoute(connectionId)).toBeUndefined();
