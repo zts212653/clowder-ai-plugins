@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { extname, posix, win32 } from 'node:path';
 import { z } from 'zod';
 import type { FeatureContext } from '@clowder-ai/plugin-sdk';
-import { v1Id, v1ScopeId, type V1Delivery } from './business/service/v1-model.js';
+import { v1Id, v1ResourceDisplayName, v1ScopeId, type V1Delivery } from './business/service/v1-model.js';
 const markdown = z.string().trim().min(1).max(500).refine(value =>
   !posix.isAbsolute(value) && !win32.isAbsolute(value) && !value.includes(':') &&
   !value.replaceAll('\\', '/').split('/').includes('..') &&
@@ -10,7 +10,7 @@ const markdown = z.string().trim().min(1).max(500).refine(value =>
 );
 export const v1GrantInput = z.object({
   connectionId: v1Id, sessionId: v1Id, bindingId: v1Id, catId: v1Id, scopeId: v1ScopeId,
-  worktreeId: v1Id, path: markdown,
+  worktreeId: v1Id, path: markdown, displayName: v1ResourceDisplayName.optional(),
 }).strict();
 
 export function createV1ResourceGrants(storage: Pick<FeatureContext['storage'], 'get' | 'set'>) {

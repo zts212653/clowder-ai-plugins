@@ -1,8 +1,18 @@
 import { isDeepStrictEqual } from 'node:util';
-import { refreshV1Stages } from './v1-delivery.js';
-import type { V1Cat, V1Record } from './v1-model.js';
+import type { ServiceState } from './state.js';
+import { cancelV1Deliveries, refreshV1Stages } from './v1-delivery.js';
+import type { V1Binding, V1Cat, V1Record } from './v1-model.js';
 
 const PRESENCE_MS = 7_000;
+export function reconcileV1BoundCats(record: V1Record, connectionId: string, catIds: ReadonlySet<string>) {
+  const changed = record.bindings.filter(binding =>
+    binding.connectionId === connectionId && binding.acceptsMention !== catIds.has(binding.catId),
+  );
+  for (const binding of changed) binding.acceptsMention = catIds.has(binding.catId);
+  cancelV1Deliveries(record, changed.filter(binding => !binding.acceptsMention).map(binding => binding.bindingId), 'unavailable');
+  return changed.length > 0;
+}
+
 export class V1EndpointPresence {
   private readonly endpoints = new Map<string, { cats: readonly V1Cat[]; lastSeen: number; timeout: ReturnType<typeof setTimeout> }>();
 
@@ -29,6 +39,11 @@ export class V1EndpointPresence {
     for (const endpoint of this.endpoints.values()) clearTimeout(endpoint.timeout);
     this.endpoints.clear();
   }
+}
+
+export function canMentionV1Binding(state: ServiceState, endpoints: V1EndpointPresence, binding: V1Binding) {
+  return state.connections[binding.connectionId]?.status === 'connected' &&
+    (endpoints.get(binding.connectionId)?.cats.some(cat => cat.catId === binding.catId) ?? binding.acceptsMention === true);
 }
 
 export function projectV1Presence(record: V1Record, endpoints: V1EndpointPresence) {

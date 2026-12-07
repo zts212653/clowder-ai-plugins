@@ -13,7 +13,7 @@ export async function routeV1(
   response: ServerResponse,
 ) {
   const path = url.pathname.split('/').slice(3);
-  const [resource, id, action, subId] = path;
+  const [resource, id, action, subId, subject] = path;
   const method = request.method;
   const token = requireBearer(request);
 
@@ -45,12 +45,16 @@ export async function routeV1(
       if (method === 'POST') return writeJson(response, 201, await sessions.create(token, body));
     } else if (resource === 'sessions' && id) {
       if (!action && method === 'GET') return writeJson(response, 200, sessions.detail(id, token));
+      if (action === 'members' && !subId && method === 'POST')
+        return writeJson(response, 200, await sessions.addMembers(id, token, body));
       if (action === 'lifecycle' && method === 'PATCH')
         return writeJson(response, 200, await sessions.lifecycle(id, token, body));
       if (action === 'cats' && method === 'POST' && !subId)
         return writeJson(response, 200, await sessions.bind(id, token, body));
-      if (action === 'cats' && subId && method === 'DELETE')
+      if (action === 'cats' && subId && !subject && method === 'DELETE')
         return writeJson(response, 200, await sessions.unbind(id, subId, token));
+      if (action === 'cats' && subId && subject === 'resources' && method === 'POST')
+        return writeJson(response, 200, await sessions.publishResource(id, subId, token, body));
       if (action === 'messages' && method === 'POST')
         return writeJson(response, 201, await sessions.send(id, token, body));
       if (action === 'deliveries' && method === 'POST')

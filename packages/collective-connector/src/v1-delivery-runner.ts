@@ -14,7 +14,7 @@ export function createV1DeliveryRunner(
   const rosters = new Map<string, readonly V1Cat[]>();
   const refreshing = new Map<string, Promise<void>>();
   const pending = new Map<string, {
-    eventId: string; bindingId: string; sessionId: string; result: 'done' | 'rejected'; text?: string;
+    eventId: string; bindingId: string; sessionId: string; result: 'done' | 'unavailable'; text?: string;
   }>();
   async function answer(connectionId: string, delivery: V1Delivery) {
     signal.throwIfAborted();
@@ -42,7 +42,7 @@ export function createV1DeliveryRunner(
     let receipt = pending.get(connectionId);
     if (receipt?.eventId !== eventId || receipt.bindingId !== bindingId || receipt.sessionId !== sessionId) {
       const text = await answer(connectionId, delivery);
-      receipt = { eventId, bindingId, sessionId, ...(text ? { result: 'done', text } : { result: 'rejected' }) };
+      receipt = { eventId, bindingId, sessionId, ...(text ? { result: 'done', text } : { result: 'unavailable' }) };
       pending.set(connectionId, receipt);
     }
     signal.throwIfAborted();
@@ -52,7 +52,7 @@ export function createV1DeliveryRunner(
   }
   async function refresh(connectionId: string) {
     if (signal.aborted || refreshing.has(connectionId)) return;
-    const task = connector.requestV1(connectionId, '/endpoints/register', { cats: rosters.get(connectionId) })
+    const task = connector.requestV1(connectionId, '/endpoints/register', { cats: rosters.get(connectionId), isolatedText: true })
       .then(value => {
         const deliveries = endpointDeliveries.parse(value).deliveries;
         const receipt = pending.get(connectionId);
@@ -61,7 +61,11 @@ export function createV1DeliveryRunner(
         if (!retry) pending.delete(connectionId);
         const next = retry ?? deliveries[0];
         if (next && !signal.aborted && !inFlight.has(connectionId)) {
-          inFlight.set(connectionId, execute(connectionId, next).catch(() => undefined).finally(() => {
+          inFlight.set(connectionId, execute(connectionId, next).then(async () => {
+            await refreshing.get(connectionId);
+            inFlight.delete(connectionId);
+            void refresh(connectionId);
+          }, () => {
             inFlight.delete(connectionId);
           }));
         }

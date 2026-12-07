@@ -64,11 +64,26 @@ export function v1ReturnActions(options: {
       }
       if (received.method === 'POST' && received.path === 'v1/resource-grant') {
         const parsed = v1GrantInput.safeParse(received.body);
-        if (!parsed.success) return response(400, { error: 'Choose a relative Markdown summary and a short scope ID' });
+        if (!parsed.success) return response(400, { error: 'Choose a relative Markdown path and a public name without path characters' });
         const grant = parsed.data;
         if (options.connector.getV1Owner(grant.connectionId) !== caller.userId)
           return response(403, { error: 'This paired Café is owned by another user' });
         await current(caller);
+        if (grant.displayName) {
+          const resource = await options.artifactOwner?.readSessionResource?.(
+            { ownerUserId: caller.userId, worktreeId: grant.worktreeId, path: grant.path },
+            caller.signal,
+          );
+          if (resource?.status !== 'available') return response(422, { error: '所选 Markdown 摘要不可读取，请检查工作区和相对路径。' });
+          await current(caller);
+          await options.connector.requestV1(
+            grant.connectionId,
+            '/sessions/' + encodeURIComponent(grant.sessionId) + '/cats/' + encodeURIComponent(grant.bindingId) + '/resources',
+            { scopeId: grant.scopeId, displayName: grant.displayName },
+            caller.userId,
+          );
+          await current(caller);
+        }
         await options.resourceGrants.grant(grant, caller.userId);
         await current(caller);
         return response(200, { status: 'registered', scopeId: grant.scopeId });

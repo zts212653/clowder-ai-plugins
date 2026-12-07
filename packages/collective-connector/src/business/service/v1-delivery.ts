@@ -12,6 +12,7 @@ export function refreshV1Stages(record: V1Record, eventId: string) {
   event.publicStage = stages.find(delivery => delivery.stage === 'awaiting_owner_approval')?.stage
     ?? stages.find(delivery => delivery.stage === 'queued_offline')?.stage
     ?? stages.find(delivery => delivery.stage === 'executing')?.stage
+    ?? stages.find(delivery => delivery.stage === 'unavailable')?.stage
     ?? (stages.some(delivery => delivery.stage === 'done') ? 'done' : 'rejected');
 }
 
@@ -37,10 +38,10 @@ export function advanceV1Delivery(record: V1Record, delivery: Delivery, binding:
   refreshV1Stages(record, delivery.eventId);
 }
 
-export function cancelV1Deliveries(record: V1Record, bindingIds: readonly string[]) {
+export function cancelV1Deliveries(record: V1Record, bindingIds: readonly string[], stage: 'rejected' | 'unavailable' = 'rejected') {
   for (const delivery of record.deliveries) {
-    if (!bindingIds.includes(delivery.bindingId) || delivery.stage === 'done' || delivery.stage === 'rejected') continue;
-    delivery.stage = 'rejected';
+    if (!bindingIds.includes(delivery.bindingId) || delivery.stage === 'done' || delivery.stage === 'rejected' || delivery.stage === 'unavailable') continue;
+    delivery.stage = stage;
     const approval = record.approvals.find(item => item.approvalId === delivery.approvalId);
     if (approval?.decision === 'pending') approval.decision = 'rejected';
     refreshV1Stages(record, delivery.eventId);

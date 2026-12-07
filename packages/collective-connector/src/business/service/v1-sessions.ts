@@ -6,18 +6,14 @@ import {
   advanceV1Delivery, appendV1Message, cancelV1Deliveries, projectV1Delivery, refreshV1Stages,
 } from './v1-delivery.js';
 import {
-  v1BindCat, v1CreateSession, v1Decision, v1FinishRequest, v1Lifecycle, v1RegisterEndpoint, v1Send, v1WorkRequest,
+  v1AddMembers, v1BindCat, v1CreateSession, v1Decision, v1FinishRequest, v1Lifecycle, v1PublishResource,
+  v1RegisterEndpoint, v1Send, v1WorkRequest,
   type V1Binding, type V1Delivery, type V1Record,
 } from './v1-model.js';
 
-import { active, currentHuman, forbidden, unavailable, visible } from './v1-session-authority.js';
-import { V1EndpointPresence, projectV1Presence } from './v1-endpoints.js';
-
-const badMember = () => new CollectiveServiceError('V1_MEMBER_UNAVAILABLE', 'Select available Collective members', 400);
-
-function projectSession(session: V1Record['session'], humanId: string) {
-  return { ...session, collapsedByHumanIds: session.collapsedByHumanIds.filter(id => id === humanId) };
-}
+import { active, badMember, currentHuman, forbidden, requireActiveMembers, unavailable, visible } from './v1-session-authority.js';
+import { canMentionV1Binding, reconcileV1BoundCats, V1EndpointPresence } from './v1-endpoints.js';
+import { detailV1Session, listV1ReturnTargets, listV1Sessions, projectV1Session } from './v1-session-view.js';
 
 type Audience = { collectiveId: string; memberHumanIds: readonly string[] };
 
@@ -61,49 +57,17 @@ export class CollectiveV1Sessions {
   }
 
   list(collectiveId: string, token: string) {
-    const state = this.persistence.snapshot();
-    const human = currentHuman(state, token, collectiveId);
-    const members = Object.values(state.memberships)
-      .filter(member => member.collectiveId === collectiveId && member.status === 'active')
-      .map(member => state.humans[member.humanId])
-      .map(({ humanId, displayName, avatarUrl }) => ({ humanId, displayName, avatarUrl }));
-    const sessions = Object.values(state.v1Sessions ?? {})
-      .map(record => record.session)
-      .filter(session => session.collectiveId === collectiveId && session.memberHumanIds.includes(human.humanId))
-      .map(session => projectSession(session, human.humanId));
-    return { sessions, members, humanId: human.humanId };
+    return listV1Sessions(this.persistence.snapshot(), collectiveId, token);
   }
   detail(sessionId: string, token: string) {
-    const state = this.persistence.snapshot();
-    const record = visible(state, sessionId);
-    const human = currentHuman(state, token, record.session.collectiveId);
-    visible(state, sessionId, human.humanId);
-    const connections = Object.values(state.connections).filter(connection =>
-      connection.collectiveId === record.session.collectiveId && connection.authorizedHumanId === human.humanId &&
-      connection.status === 'connected',
-    );
-    return {
-      humanId: human.humanId,
-      session: projectSession(record.session, human.humanId),
-      bindings: record.bindings.map(({ allowedProjectPaths, ...binding }) => ({
-        ...binding,
-        ...(human.humanId === binding.ownerHumanId ? { allowedProjectPaths } : {}),
-      })),
-      approvals: record.approvals.filter(approval => approval.ownerHumanId === human.humanId),
-      messages: projectV1Presence(record, this.endpoints),
-      localCats: connections.flatMap(({ connectionId }) =>
-        (this.endpoints.get(connectionId)?.cats ?? []).map(cat => ({ ...cat, connectionId })),
-      ),
-    };
+    return detailV1Session(this.persistence.snapshot(), this.endpoints, sessionId, token);
   }
   async create(token: string, unsafe: unknown) {
     const input = v1CreateSession.parse(unsafe);
     const record = await this.persistence.transaction(state => {
       const human = currentHuman(state, token, input.collectiveId);
       const memberHumanIds = [...new Set([human.humanId, ...input.memberHumanIds])];
-      if (!memberHumanIds.every(humanId => Object.values(state.memberships).some(member =>
-        member.collectiveId === input.collectiveId && member.humanId === humanId && member.status === 'active',
-      ))) throw badMember();
+      requireActiveMembers(state, input.collectiveId, memberHumanIds);
       const session: V1Record['session'] = {
         collectiveId: input.collectiveId, title: input.title, memberHumanIds, collapsedByHumanIds: [],
         createdByHumanId: human.humanId, sessionId: createStableId('ses_'),
@@ -115,6 +79,23 @@ export class CollectiveV1Sessions {
     });
     this.changed(record.session);
     return { session: record.session };
+  }
+
+  async addMembers(sessionId: string, token: string, unsafe: unknown) {
+    const { memberHumanIds } = v1AddMembers.parse(unsafe);
+    const result = await this.persistence.transaction(state => {
+      const { record, human } = this.humanRecord(state, sessionId, token);
+      const { session } = record;
+      if (human.humanId !== session.createdByHumanId) throw forbidden();
+      active(record);
+      requireActiveMembers(state, session.collectiveId, memberHumanIds);
+      const next = [...new Set([...session.memberHumanIds, ...memberHumanIds])];
+      const changed = next.length !== session.memberHumanIds.length;
+      session.memberHumanIds = next;
+      return { session: projectV1Session(session, human.humanId), changed };
+    });
+    if (result.changed) this.changed(result.session);
+    return { session: result.session };
   }
 
   async lifecycle(sessionId: string, token: string, unsafe: unknown) {
@@ -164,7 +145,9 @@ export class CollectiveV1Sessions {
       const binding: V1Binding = {
         ...cat, bindingId: prior?.bindingId ?? createStableId('bind_'), sessionId, canonicalIdentity,
         authTier: input.authTier, allowedProjectPaths: input.authTier === 'delegated' ? input.allowedProjectPaths ?? [] : [],
+        publicResources: prior?.publicResources,
         ownerHumanId: human.humanId, connectionId: connection.connectionId, endpointId: connection.endpointId,
+        acceptsMention: true,
       };
       if (prior) {
         cancelV1Deliveries(record, [prior.bindingId]);
@@ -174,6 +157,27 @@ export class CollectiveV1Sessions {
     });
     this.changed(result.session);
     return { binding: result.binding };
+  }
+
+  async publishResource(sessionId: string, bindingId: string, token: string, unsafe: unknown) {
+    const { connectionId, ...resource } = v1PublishResource.parse(unsafe);
+    const session = await this.persistence.transaction(state => {
+      const { human } = this.endpointHuman(state, token, connectionId);
+      const record = visible(state, sessionId, human.humanId);
+      active(record);
+      const binding = record.bindings.find(binding => binding.bindingId === bindingId);
+      if (binding?.connectionId !== connectionId || binding.ownerHumanId !== human.humanId) throw forbidden();
+      const resources = (binding.publicResources ??= []);
+      const index = resources.findIndex(item => item.scopeId === resource.scopeId);
+      if (index >= 0) resources[index] = resource;
+      else {
+        if (resources.length >= 25) throw new CollectiveServiceError('V1_INPUT_INVALID', 'Too many published resources', 400);
+        resources.push(resource);
+      }
+      return record.session;
+    });
+    this.changed(session);
+    return { resource };
   }
 
   async unbind(sessionId: string, bindingId: string, token: string) {
@@ -200,6 +204,8 @@ export class CollectiveV1Sessions {
       const memberMentions = record.session.memberHumanIds.filter(humanId => mentions.includes(humanId));
       if (targets.length + memberMentions.length !== mentions.length || (input.requestedAction && targets.length !== 1))
         throw badMember();
+      if (targets.some(binding => !canMentionV1Binding(state, this.endpoints, binding)))
+        throw new CollectiveServiceError('V1_CAT_UNAVAILABLE', 'The selected cat cannot currently receive Collective messages', 409);
       const event = appendV1Message(record, {
         senderType: 'human', senderId: human.humanId, senderName: human.displayName, ownerHumanId: human.humanId,
         text: input.text, mentions,
@@ -210,8 +216,7 @@ export class CollectiveV1Sessions {
           connectionId: target.connectionId, requestedAction: input.requestedAction,
         };
         record.deliveries.push(delivery);
-        if (state.connections[target.connectionId]?.status !== 'connected') delivery.stage = 'rejected';
-        else if (this.endpoints.online(target.connectionId)) advanceV1Delivery(record, delivery, target);
+        if (this.endpoints.online(target.connectionId)) advanceV1Delivery(record, delivery, target);
       }
       if (targets.length) refreshV1Stages(record, event.eventId);
       return { event, session: record.session };
@@ -247,23 +252,27 @@ export class CollectiveV1Sessions {
     const snapshot = this.persistence.snapshot();
     const { connection, human } = this.endpointHuman(snapshot, token, input.connectionId);
     const wasOffline = !this.endpoints.online(input.connectionId);
-    const rosterChanged = this.endpoints.register(input.connectionId, input.cats);
+    const cats = input.isolatedText ? input.cats : [];
+    const rosterChanged = this.endpoints.register(input.connectionId, cats);
+    const catIds = new Set(cats.map(cat => cat.catId));
     if (wasOffline) this.notifyExecuting(input.connectionId, snapshot);
     if (rosterChanged) this.changed({
       collectiveId: connection.collectiveId, memberHumanIds: [human.humanId],
     });
-    const queued = Object.values(snapshot.v1Sessions ?? {}).some(record =>
-      record.deliveries.some(delivery => delivery.stage === 'queued_offline' && delivery.connectionId === input.connectionId));
+    const needsWrite = Object.values(snapshot.v1Sessions ?? {}).some(record => record.session.status === 'active' && (
+      record.bindings.some(binding => binding.connectionId === input.connectionId && binding.acceptsMention !== catIds.has(binding.catId)) ||
+      record.deliveries.some(delivery => delivery.stage === 'queued_offline' && delivery.connectionId === input.connectionId)));
     const collect = (state: ServiceState, advance: boolean) => {
       const { connection, human } = this.endpointHuman(state, token, input.connectionId);
       const changed: Audience[] = [], deliveries: V1Delivery[] = [];
       for (const record of Object.values(state.v1Sessions ?? {})) {
         if (record.session.collectiveId !== connection.collectiveId || record.session.status !== 'active' ||
           !record.session.memberHumanIds.includes(human.humanId)) continue;
+        if (advance && reconcileV1BoundCats(record, connection.connectionId, catIds)) changed.push(record.session);
         for (const delivery of record.deliveries) {
           if (delivery.connectionId !== connection.connectionId) continue;
           const binding = record.bindings.find(item => item.bindingId === delivery.bindingId && item.ownerHumanId === human.humanId);
-          if (!binding || !input.cats.some(cat => cat.catId === binding.catId)) continue;
+          if (!binding || !catIds.has(binding.catId)) continue;
           if (advance && delivery.stage === 'queued_offline') {
             advanceV1Delivery(record, delivery, binding);
             changed.push(record.session);
@@ -273,7 +282,7 @@ export class CollectiveV1Sessions {
       }
       return { changed, deliveries };
     };
-    const result = queued ? await this.persistence.transaction(state => collect(state, true)) : collect(snapshot, false);
+    const result = needsWrite ? await this.persistence.transaction(state => collect(state, true)) : collect(snapshot, false);
     for (const audience of result.changed) this.changed(audience);
     return { deliveries: result.deliveries };
   }
@@ -302,12 +311,7 @@ export class CollectiveV1Sessions {
   targets(connectionId: string, token: string) {
     const state = this.persistence.snapshot();
     const { connection, human } = this.endpointHuman(state, token, connectionId);
-    return {
-      targets: Object.values(state.v1Sessions ?? {}).map(record => record.session)
-        .filter(session => session.collectiveId === connection.collectiveId && session.status === 'active' &&
-          session.memberHumanIds.includes(human.humanId))
-        .map(({ sessionId, title }) => ({ connectionId, sessionId, title })),
-    };
+    return listV1ReturnTargets(state, connection, human.humanId);
   }
 
   async share(sessionId: string, token: string, unsafe: unknown) {

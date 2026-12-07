@@ -45,6 +45,79 @@ async function fixture() {
   return { ...first, root, owner, member, connection, memberConnection, listen, request, now, advanceTime };
 }
 
+it('lets the creator add active collective humans to a session and notifies the new member', async () => {
+  const f = await fixture();
+  const server = await f.listen(f.store);
+  const owner = f.owner.sessionToken, member = f.member.sessionToken;
+  const collectiveId = f.coordinates.collectiveId;
+  const memberHumanId = f.member.human.humanId;
+  const created = await f.request(server, '/sessions', owner, 'POST', {
+    collectiveId, title: 'People only', memberHumanIds: [],
+  });
+  const path = '/sessions/' + created.body.session.sessionId;
+  const add = (token: string, memberHumanIds: string[]) => f.request(server, path + '/members', token, 'POST', { memberHumanIds });
+  await expect(f.request(server, path, member)).resolves.toMatchObject({ status: 404 });
+  let notifications = 0;
+  const unsubscribe = f.store.v1.subscribe(member, { collectiveId }, () => { notifications++; });
+  resources.push(async () => unsubscribe());
+  await expect(add(owner, ['human-unknown', memberHumanId])).resolves.toMatchObject({ status: 400 });
+  expect(notifications).toBe(0);
+  await expect(add(owner, [memberHumanId, memberHumanId])).resolves.toMatchObject({
+    status: 200, body: { session: { memberHumanIds: [f.owner.human.humanId, memberHumanId] } },
+  });
+  expect(notifications).toBe(1);
+  await expect(add(member, [f.owner.human.humanId])).resolves.toMatchObject({ status: 403 });
+  await expect(add(owner, [memberHumanId])).resolves.toMatchObject({ status: 200 });
+  expect(notifications).toBe(1);
+  await expect(f.request(server, path, member)).resolves.toMatchObject({ status: 200, body: { bindings: [] } });
+  await expect(f.request(server, path + '/messages', owner, 'POST', { text: 'For you', mentions: [memberHumanId] }))
+    .resolves.toMatchObject({ status: 201, body: { event: { mentions: [memberHumanId] } } });
+  await expect(f.request(server, path, member)).resolves.toMatchObject({ body: { messages: [{ mentions: [memberHumanId] }] } });
+  await expect(f.request(server, path + '/lifecycle', owner, 'PATCH', { action: 'archive' })).resolves.toMatchObject({ status: 200 });
+  await expect(add(owner, [memberHumanId])).resolves.toMatchObject({ status: 409 });
+}, 40_000);
+
+it('publishes only explicitly labeled resource IDs from the owning paired endpoint', async () => {
+  const f = await fixture();
+  const server = await f.listen(f.store);
+  const owner = f.owner.sessionToken, member = f.member.sessionToken;
+  const post = (path: string, token: string, body: unknown) => f.request(server, path, token, 'POST', body);
+  const created = await post('/sessions', owner, {
+    collectiveId: f.coordinates.collectiveId, title: 'Resource choices', memberHumanIds: [f.member.human.humanId],
+  });
+  const path = '/sessions/' + created.body.session.sessionId;
+  const key = f.memberConnection.endpointCredential;
+  const connectionId = f.memberConnection.connectionId;
+  await expect(post('/endpoints/register', key, {
+    connectionId, isolatedText: true, cats: [{ catId: 'review-cat', catName: 'Reviewer' }],
+  })).resolves.toMatchObject({ status: 200 });
+  const bound = await post(path + '/cats', member, {
+    connectionId, catId: 'review-cat', authTier: 'delegated', allowedProjectPaths: ['owner-only-scope', 'release-status'],
+  });
+  const publish = path + '/cats/' + bound.body.binding.bindingId + '/resources';
+  const option = { scopeId: 'release-status', displayName: 'Release status' };
+  await expect(post(publish, member, { connectionId, ...option })).resolves.toMatchObject({ status: 401 });
+  await expect(post(publish, f.connection.endpointCredential, { connectionId: f.connection.connectionId, ...option }))
+    .resolves.toMatchObject({ status: 403 });
+  await expect(post(publish, key, { connectionId, ...option, path: 'private/status.md' })).resolves.toMatchObject({ status: 400 });
+  await expect(post(publish, key, { connectionId, ...option, displayName: 'private/status.md' })).resolves.toMatchObject({ status: 400 });
+  await expect(post(publish, key, { connectionId, ...option, scopeId: 'redis_configuration_status' }))
+    .resolves.toMatchObject({ status: 400 });
+  await expect(post(publish, key, { connectionId, ...option })).resolves.toMatchObject({ status: 200 });
+  const renamed = { ...option, displayName: 'Release summary' };
+  await expect(post(publish, key, { connectionId, ...renamed })).resolves.toMatchObject({ status: 200 });
+  const view = await f.request(server, path, owner);
+  expect(view.body.bindings[0].publicResources).toEqual([renamed]);
+  expect(JSON.stringify(view)).not.toMatch(/owner-only-scope|private\/status|worktreeId/);
+  await expect(post(path + '/messages', owner, {
+    text: 'Summarize the release', mentions: [bound.body.binding.canonicalIdentity],
+    requestedAction: { summary: renamed.displayName, targetResource: renamed.scopeId },
+  })).resolves.toMatchObject({ status: 201, body: { event: { publicStage: 'executing' } } });
+  await expect(f.request(server, path + '/cats/' + bound.body.binding.bindingId, member, 'DELETE'))
+    .resolves.toMatchObject({ status: 200 });
+  await expect(f.request(server, path, owner)).resolves.toMatchObject({ body: { bindings: [] } });
+}, 40_000);
+
 it('keeps queued work across restart and exposes private approvals exclusively to the owning member', async () => {
   const f = await fixture();
   const server = await f.listen(f.store);
@@ -60,6 +133,7 @@ it('keeps queued work across restart and exposes private approvals exclusively t
   await expect(f.request(server, path, owner)).resolves.toMatchObject({ body: { bindings: [] } });
   const register = {
     connectionId: f.memberConnection.connectionId,
+    isolatedText: true,
     cats: [{ catId: 'review-cat', catName: 'Release Reviewer' }],
   };
   await expect(post('/endpoints/register', f.memberConnection.endpointCredential, register)).resolves.toMatchObject({ status: 200 });
@@ -122,6 +196,39 @@ it('keeps queued work across restart and exposes private approvals exclusively t
   await expect(f.request(second, path, owner)).resolves.toMatchObject({ status: 404 });
 }, 40_000);
 
+it('retires a previously bound cat when its isolated-text capability is withdrawn', async () => {
+  const f = await fixture();
+  const server = await f.listen(f.store);
+  const owner = f.owner.sessionToken, member = f.member.sessionToken;
+  const post = (path: string, token: string, body: unknown) => f.request(server, path, token, 'POST', body);
+  const created = await post('/sessions', owner, {
+    collectiveId: f.coordinates.collectiveId, title: 'Capability change', memberHumanIds: [f.member.human.humanId],
+  });
+  const path = '/sessions/' + created.body.session.sessionId;
+  const { connectionId, endpointCredential } = f.memberConnection;
+  const cat = { catId: 'review-cat', catName: 'Reviewer' };
+  const register = (cats: typeof cat[]) => post('/endpoints/register', endpointCredential, { connectionId, isolatedText: true, cats });
+  await post('/endpoints/register', endpointCredential, { connectionId, cats: [cat] });
+  await expect(post(path + '/cats', member, { connectionId, catId: cat.catId, authTier: 'delegated' }))
+    .resolves.toMatchObject({ status: 404 });
+  await register([cat]);
+  const bound = await post(path + '/cats', member, { connectionId, catId: cat.catId, authTier: 'delegated' });
+  expect(bound.status).toBe(200);
+  const send = () => post(path + '/messages', owner, { text: 'Can you respond?', mentions: [bound.body.binding.canonicalIdentity] });
+  f.advanceTime(8_000);
+  await expect(send()).resolves.toMatchObject({ status: 201, body: { event: { publicStage: 'queued_offline' } } });
+  await expect(register([])).resolves.toMatchObject({ status: 200, body: { deliveries: [] } });
+  const view = await f.request(server, path, owner);
+  expect(view.body.bindings[0]).toMatchObject({ acceptsMention: false });
+  expect(view.body.messages[0]).toMatchObject({ publicStage: 'unavailable' });
+  await expect(send()).resolves.toMatchObject({ status: 409 });
+  await expect(post(path + '/cats', member, { connectionId, catId: cat.catId, authTier: 'delegated' }))
+    .resolves.toMatchObject({ status: 404 });
+  await register([cat]);
+  await expect(f.request(server, path, owner)).resolves.toMatchObject({ body: { bindings: [{ acceptsMention: true }] } });
+  await expect(send()).resolves.toMatchObject({ status: 201 });
+}, 40_000);
+
 
 it('streams session changes and carries explicit works and cat replies to both human views', async () => {
   const f = await fixture();
@@ -158,7 +265,7 @@ it('streams session changes and carries explicit works and cat replies to both h
     body: { messages: works.map(workAttachment => ({ workAttachment })) },
   });
 
-  const register = { connectionId: f.memberConnection.connectionId, cats: [{ catId: 'chat-cat', catName: 'Chat' }] };
+  const register = { connectionId: f.memberConnection.connectionId, isolatedText: true, cats: [{ catId: 'chat-cat', catName: 'Chat' }] };
   const key = f.memberConnection.endpointCredential;
   const endpointStream = '/api/v1/events/stream?connectionId=' + register.connectionId;
   await expect(fetch(server.url + endpointStream, { headers: { authorization: 'Bearer ' + owner } }))

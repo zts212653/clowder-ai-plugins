@@ -6,7 +6,7 @@ const stagedText = z.string().trim().min(1).max(16_000);
 const mentions = z.array(v1Id).max(12);
 const timestamp = z.string().datetime();
 
-export const v1Stage = z.enum(['queued_offline', 'executing', 'awaiting_owner_approval', 'done', 'rejected']);
+export const v1Stage = z.enum(['queued_offline', 'executing', 'awaiting_owner_approval', 'done', 'rejected', 'unavailable']);
 export const v1RedisConfigurationStatus = 'redis_configuration_status';
 export const v1ScopeId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/);
 export const v1Tier = z.enum(['chat_only', 'delegated', 'manual']);
@@ -17,11 +17,19 @@ export const v1Lifecycle = z.object({
 export const v1CreateSession = z.object({
   collectiveId: v1Id, title: shortText, memberHumanIds: z.array(v1Id).max(120),
 }).strict();
+export const v1AddMembers = z.object({ memberHumanIds: z.array(v1Id).min(1).max(120) }).strict();
+export const v1ResourceDisplayName = z.string().trim().min(1).max(80).refine(name => !/[\\/:\p{Cc}]/u.test(name));
+const v1PublicResource = z.object({
+  scopeId: v1ScopeId.refine(id => id !== v1RedisConfigurationStatus), displayName: v1ResourceDisplayName,
+}).strict();
+export const v1PublishResource = v1PublicResource.extend({ connectionId: v1Id });
 export const v1Cat = z.object({
   catId: z.string().trim().min(1).max(120).refine(id => !id.includes(':')),
   catName: shortText, catAvatar: shortText.optional(), modelLabel: shortText.optional(),
 }).strict();
-export const v1RegisterEndpoint = z.object({ connectionId: v1Id, cats: z.array(v1Cat).max(120) }).strict();
+export const v1RegisterEndpoint = z.object({
+  connectionId: v1Id, cats: z.array(v1Cat).max(120), isolatedText: z.literal(true).optional(),
+}).strict();
 export const v1BindCat = z.object({
   connectionId: v1Id, catId: v1Cat.shape.catId, authTier: v1Tier,
   allowedProjectPaths: z.array(v1ScopeId).max(25).optional(),
@@ -45,6 +53,8 @@ const session = z.object({
 const binding = v1Cat.extend({
   bindingId: v1Id, sessionId: v1Id, connectionId: v1Id, endpointId: v1Id, ownerHumanId: v1Id,
   canonicalIdentity: v1Id, authTier: v1Tier, allowedProjectPaths: z.array(z.string()),
+  acceptsMention: z.boolean().optional(),
+  publicResources: z.array(v1PublicResource).max(25).optional(),
 }).strict();
 const message = z.object({
   eventId: v1Id, sessionId: v1Id, seq: z.number().int().positive(), createdAt: timestamp,
@@ -71,6 +81,7 @@ export const v1WorkRequest = z.object({ connectionId: v1Id, artifact: v1Artifact
 export const v1FinishRequest = z.discriminatedUnion('result', [
   z.object({ result: z.literal('done'), connectionId: v1Id, eventId: v1Id, bindingId: v1Id, text: stagedText }).strict(),
   z.object({ result: z.literal('rejected'), connectionId: v1Id, eventId: v1Id, bindingId: v1Id }).strict(),
+  z.object({ result: z.literal('unavailable'), connectionId: v1Id, eventId: v1Id, bindingId: v1Id }).strict(),
 ]);
 export const v1Delivery = z.object({
   sessionId: v1Id, eventId: v1Id, bindingId: v1Id, catId: v1Id,

@@ -109,7 +109,9 @@ async function activateService(
             await current();
             if (context.members && connection.authorityStatus === 'connected') {
               // Continue to sync the original transport when paired to an older Service.
-              const cats = (await context.members.list()).filter(cat => cat.available).map(cat => ({
+              const cats = (await context.members.list()).filter(cat =>
+                cat.available && 'supportsIsolatedTextTurn' in cat && cat.supportsIsolatedTextTurn === true,
+              ).map(cat => ({
                 catId: cat.catId, catName: cat.displayName, modelLabel: cat.defaultModel || undefined,
               }));
               await v1Runner.sync(connection.connectionId, cats);
