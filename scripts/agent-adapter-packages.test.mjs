@@ -12,6 +12,10 @@ const packages = {
   a2a: { a2a: ['a2a', ['cli']] },
 };
 
+// F306 native controls are supplied by the registered Host transport for verified archives.
+// The Worker still has to implement every other declared action, and may not expose these.
+const hostControlOperations = new Set(['compact', 'status', 'fork', 'review', 'goal', 'capabilitySource', 'realtimeCompanion']);
+
 for (const [name, expected] of Object.entries(packages)) {
   test(`official.agent-${name} activates all of its declared carriers`, async () => {
     const root = new URL(`../packages/agent-${name}/`, import.meta.url);
@@ -24,7 +28,11 @@ for (const [name, expected] of Object.entries(packages)) {
     const { default: plugin } = await import(new URL('src/index.mjs', root));
     const activation = await plugin.create().start();
     try {
-      const actions = declaration.adapters.flatMap(({ id, operations }) => operations.map((operation) => `${id}.${operation}`));
+      const actions = declaration.adapters.flatMap(({ id, operations }) =>
+        operations
+          .filter((operation) => !hostControlOperations.has(operation))
+          .map((operation) => `${id}.${operation}`),
+      );
       assert.deepEqual(Object.keys(activation.actions).sort(), actions.sort());
       for (const { id } of declaration.adapters) {
         const description = await activation.actions[`${id}.describe`]({});
