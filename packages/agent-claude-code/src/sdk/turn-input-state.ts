@@ -42,13 +42,17 @@ class AsyncInputQueue<T> implements AsyncIterable<T> {
   }
 }
 
-export function createSdkUserMessage(text: string, sessionId: string, uuid = randomUUID()): IdentifiedSdkUserMessage {
+export function createSdkUserMessage(
+  content: SDKUserMessage['message']['content'],
+  sessionId: string,
+  uuid = randomUUID(),
+): IdentifiedSdkUserMessage {
   return {
     type: 'user',
     uuid,
     session_id: sessionId,
     parent_tool_use_id: null,
-    message: { role: 'user', content: [{ type: 'text', text }] },
+    message: { role: 'user', content: typeof content === 'string' ? [{ type: 'text', text: content }] : content },
   };
 }
 

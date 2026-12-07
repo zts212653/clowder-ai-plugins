@@ -36,6 +36,7 @@ async function fixture() {
                   response: { commands: [], models: [], account: {}, output_style: 'default' },
                 } });
               } else if (frame.type === 'user') {
+                record.input = frame.message;
                 sendEvent({ type: 'system', subtype: 'init' });
                 sendEvent({ type: 'system', subtype: 'session_state_changed', state: 'running' });
                 if (args[args.indexOf('--tools') + 1] === 'Read') {
@@ -108,4 +109,25 @@ test('unsupported native tool mode rejects before calling the Host process', { t
   const events = await Array.fromAsync(actions.startTurn({ ...initial, nativeToolMode: 'bypass' }, context));
   assert.deepEqual(events, [{ type: 'done', outcome: 'failed', errorCode: 'claude_sdk_tool_mode_unsupported' }]);
   assert.equal(launches.length, 0);
+});
+
+test('locked SDK forwards an authorized image as Anthropic base64 content', { timeout: 10000 }, async () => {
+  const { actions, context, launches } = await fixture();
+  const image = {
+    type: 'image',
+    source: {
+      type: 'base64',
+      media_type: 'image/png',
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    },
+  };
+  await actions.openSession(open, context);
+  const events = await Array.fromAsync(actions.startTurn({ ...initial, imageBlocks: [image] }, context));
+  assert.equal(events.at(-1).outcome, 'completed');
+  assert.deepEqual(launches[0].input, { role: 'user', content: [{ type: 'text', text: initial.prompt }, image] });
+  await actions.release(open);
+  await actions.openSession(open, context);
+  const attachmentOnly = await Array.fromAsync(actions.startTurn({ ...initial, prompt: '', imageBlocks: [image] }, context));
+  assert.equal(attachmentOnly.at(-1).outcome, 'completed');
+  assert.deepEqual(launches[1].input, { role: 'user', content: [image] });
 });

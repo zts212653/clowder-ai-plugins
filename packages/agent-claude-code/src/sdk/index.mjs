@@ -112,7 +112,10 @@ export function createClaudeSdkAdapter(query) {
             },
           });
           turn.query = queryStream;
-          const primary = createSdkUserMessage(input.prompt, resume ?? '');
+          const content = input.imageBlocks?.length
+            ? [...(input.prompt.trim() ? [{ type: 'text', text: input.prompt }] : []), ...input.imageBlocks]
+            : input.prompt;
+          const primary = createSdkUserMessage(content, resume ?? '');
           if (typeof input.initialDeliveryId === 'string') turn.receipts.set(primary.uuid, input.initialDeliveryId);
           turn.inputs.push(primary);
           const textBoundary = {};
