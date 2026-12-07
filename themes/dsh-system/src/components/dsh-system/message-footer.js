@@ -1,3 +1,6 @@
+/* @layer: transitional-shim
+ * @host-contract: assistant footer slot, usage popover and fold state
+ * @shim-until: Host exposes native assistant footer and fold placement controls. */
 'use strict';
 
 (function () {

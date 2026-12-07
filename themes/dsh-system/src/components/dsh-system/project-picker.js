@@ -1,3 +1,6 @@
+/* @layer: transitional-shim
+ * @host-contract: chat.pop project picker and VM.chatPop
+ * @shim-until: Host exposes a project picker layout and search extension point. */
 'use strict';
 
 (function () {
