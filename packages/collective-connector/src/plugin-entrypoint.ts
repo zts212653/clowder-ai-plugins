@@ -108,12 +108,18 @@ async function activateService(
           try {
             await current();
             if (context.members && connection.authorityStatus === 'connected') {
-              // Continue to sync the original transport when paired to an older Service.
-              const supported = new Set(await v1ArtifactOwner?.listSessionAnswerCatIds?.());
-              const cats = (await context.members.list())
-                .filter(cat => cat.available && supported.has(cat.catId))
-                .map(cat => ({ catId: cat.catId, catName: cat.displayName, modelLabel: cat.defaultModel || undefined }));
-              await v1Runner.sync(connection.connectionId, cats);
+              try {
+                const eligible = await v1ArtifactOwner?.listSessionAnswerCatIds?.() ?? [];
+                const supported = new Set(eligible);
+                const cats = eligible.length === 0 ? [] : (await context.members.list())
+                  .filter(cat => cat.available && supported.has(cat.catId))
+                  .map(cat => ({ catId: cat.catId, catName: cat.displayName, modelLabel: cat.defaultModel || undefined }));
+                await current();
+                await v1Runner.sync(connection.connectionId, cats);
+              } catch {
+                // Retry v1 on the next tick without blocking existing Collective transports.
+                await current();
+              }
             }
             await connector.sync(connection.connectionId);
             await current();
