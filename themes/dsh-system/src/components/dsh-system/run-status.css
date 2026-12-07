@@ -40,7 +40,12 @@
 .msg-meta .roll-b { flex: 0 0 auto; }
 .msg-meta .roll-b::before { content: '·'; margin-inline-end: .35em; }
 
-.cafe-m[data-mid="typing"] .msg-meta-start > .meta-btn[data-act="cafeExecOpen"]:not(:empty)::before {
+/* A quiet live reply has no execution chevron. A completed reply with tool errors still has one. */
+.msg-meta-start > .meta-btn[data-act="cafeExecOpen"]:is(
+  :has(> .roll),
+  :has(> .vw-t-warn, > .err):not(:has(> .vw-turn > .ic)),
+  .cafe-m[data-mid="typing"] :not(:empty)
+)::before {
   content: '';
   display: inline-block;
   flex: none;
@@ -49,13 +54,14 @@
   margin-inline-end: .45em;
   vertical-align: middle;
   border-radius: 50%;
-  background: var(--fg-muted);
-  animation: dsh-run-pulse 2s ease-in-out infinite;
+  background: var(--dsh-run-dot, var(--fg-muted));
+  animation: var(--dsh-run-animation, dsh-run-pulse 2s ease-in-out infinite);
 }
 
-.cafe-m[data-mid="typing"] .msg-meta:has(.err, .vw-t-warn) .msg-meta-start > .meta-btn[data-act="cafeExecOpen"]::before {
-  background: var(--warn);
-  animation: none;
+.msg-meta:has(.err),
+.msg-meta-start > .meta-btn[data-act="cafeExecOpen"]:has(> .vw-t-warn) {
+  --dsh-run-dot: var(--warn);
+  --dsh-run-animation: none;
 }
 
 .msg-meta .err { color: var(--warn); }
@@ -64,10 +70,8 @@
   50% { opacity: .43; }
 }
 
-:root[data-motion="reduce"] .cafe-m[data-mid="typing"] .msg-meta-start > .meta-btn[data-act="cafeExecOpen"]::before {
-  animation: none;
-}
+:root[data-motion="reduce"] .msg-meta { --dsh-run-animation: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .cafe-m[data-mid="typing"] .msg-meta-start > .meta-btn[data-act="cafeExecOpen"]:not(:empty)::before { animation: none; }
+  .msg-meta { --dsh-run-animation: none; }
 }
