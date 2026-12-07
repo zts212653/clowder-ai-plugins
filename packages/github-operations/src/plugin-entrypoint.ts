@@ -1,5 +1,5 @@
 import { IndexedWaitStorageUnavailableError } from './typed-wait-record.js';
-import { prepareTrackingScope, trackingScopeNeedsBackfill } from './tracking-scope-index.js';
+import { prepareTrackingScope, trackingScopeNeedsBackfill, TrackingScopeIndexNotReadyError } from './tracking-scope-index.js';
 import { sendRecoveryOwnerNotice } from './recovery-owner-notice.js';
 import { SdkCommunityPrStore } from './business/domains/community/CommunityWorkflowStores.js';
 import { createGitHubSourcePublication } from './source-publication.js';
@@ -124,7 +124,8 @@ async function activate(context: FeatureContext, options: GitHubPluginOptions) {
     await Promise.all([tracking.store.recovery.initialize(false, scopeBackfill).then(() => tracking.recover()),
       collection.prepare(), migratedIssues.initialize(false, scopeBackfill)]);
     try { await prepareTrackingScope(context.storage); }
-    catch { context.log('warn', 'Tracking ownership index is not ready; status reads retain the bounded scan fallback'); }
+    catch (error) { context.log('warn', 'Tracking ownership index is not ready; status reads retain the bounded scan fallback',
+      { reason: error instanceof TrackingScopeIndexNotReadyError ? error.reason : 'preparation_failed' }); }
   };
   if (!(await migration.held())) {
     try { await recoverOwners(); } catch (error) {

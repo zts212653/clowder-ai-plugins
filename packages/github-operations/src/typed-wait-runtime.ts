@@ -3,6 +3,7 @@ import type { FeatureContext, PluginActionContext, PluginStorageHost } from '@cl
 import type { TaskItem } from './business/model/index.js';
 import { GitHubWaitLifecycleService } from './business/domains/github-signals/GitHubWaitLifecycleService.js';
 import { GitHubWaitStorage } from './typed-wait-storage.js';
+import { fencedIndexedStorage } from './owner-indexed-storage.js';
 import { preparePrWait, prepareIssueWait, installPreparedWait, registerPrWait, registerIssueWait,
   TrackingRegistrationError } from './typed-wait-registration.js';
 import { registerPrTrackingInputSchema, registerIssueTrackingInputSchema, unregisterTrackingInputSchema } from './tracking-mcp-schemas.js';
@@ -48,11 +49,8 @@ export class TypedWaitRuntime {
   private guardedStore(check: () => Promise<void>) {
     const storage = this.options.context.storage;
     const scan = storage.scan?.bind(storage);
-    const indexed = storage.compareAndSetIndexed?.bind(storage), readDue = storage.readDue?.bind(storage), rebuild = storage.rebuildIndex?.bind(storage);
     return new GitHubWaitStorage({
-      ...(indexed ? { compareAndSetIndexed: async (...args: Parameters<typeof indexed>) => { await check(); return storage.compareAndSetIndexed!(...args); } } : {}),
-      ...(readDue ? { readDue: async (input: Parameters<typeof readDue>[0]) => { await check(); const result = await readDue(input); await check(); return result; } } : {}),
-      ...(rebuild ? { rebuildIndex: async (index: string) => { await check(); const result = await rebuild(index); await check(); return result; } } : {}),
+      ...fencedIndexedStorage(storage, check),
       get: key => storage.get(key), list: () => storage.list(),
       ...(scan ? { scan: async (input: Parameters<typeof scan>[0]) => {
         await check(); const page = await scan(input); await check(); return page;
