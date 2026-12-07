@@ -1,3 +1,5 @@
+import { joinAgySubagentOutputs } from './agy-stream-json-fields.mjs';
+
 const STEP_TYPES = new Set([
   'user_input',
   'system_message',
@@ -90,6 +92,17 @@ export function agyStepEvidenceAnomalies(
 export class AgyStepEvidence {
   first = new Map();
   invalid = new Set();
+  launchReceipts = new Map();
+
+  retainLaunchReferences(event, previous) {
+    if (!event.subagentEvidence) return event.toolOutput;
+    if (previous && (previous.type !== event.stepType || previous.toolName !== event.toolName ||
+      previous.conversationId !== event.conversationId)) return event.toolOutput;
+    const receipts = this.launchReceipts.get(event.stepIndex) ?? new Set();
+    if (event.subagentEvidence.launchReceipt) receipts.add(event.subagentEvidence.launchReceipt);
+    this.launchReceipts.set(event.stepIndex, receipts);
+    return joinAgySubagentOutputs([...receipts], event.subagentEvidence.genericOutput);
+  }
   observe(observed) {
     const previous = this.first.get(observed.stepIndex);
     const event = resolveAgyStepCompletion(
@@ -130,6 +143,7 @@ export class AgyStepEvidence {
       });
     return {
       ...event,
+      toolOutput: this.retainLaunchReferences(event, previous),
       anomalies,
       ...(anomalies.length &&
       event.stepType === 'tool' &&

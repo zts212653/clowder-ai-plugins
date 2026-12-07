@@ -34,6 +34,52 @@ export function parseAgyToolFields(value) {
     anomalies,
   };
 }
+const SUBAGENT_REQUEST_FIELDS = ['type_name', 'role', 'initial_prompt'];
+const isNonemptyString = (value) => typeof value === 'string' && value.trim().length > 0;
+
+export function joinAgySubagentOutputs(receipts, genericOutput) {
+  const parts = [...new Set([...receipts, genericOutput].filter((part) => part !== null && part !== ''))];
+  return parts.length ? parts.join('\n\n') : null;
+}
+
+/** A child reference acknowledges a launch. It does not contain the child's result. */
+export function parseAgySubagentFields(value, state) {
+  const info = asRecord(value);
+  const children = Array.isArray(info?.subagents) ? info.subagents : [];
+  const invalid = value !== undefined && !children.length ? ['subagent_info.subagents'] : [];
+  const references = [];
+  const complete = children.map((entry) => {
+    const child = asRecord(entry);
+    if (!child) {
+      invalid.push('subagent_info.subagents[]');
+      return false;
+    }
+    const missing = [...SUBAGENT_REQUEST_FIELDS, 'conversation_id', 'log_uri'].filter((key) => {
+      const required = state === 'ACTIVE' && SUBAGENT_REQUEST_FIELDS.includes(key);
+      return (required || child[key] !== undefined) && !isNonemptyString(child[key]);
+    });
+    const workspaces = child.workspace_uris;
+    const validWorkspaces = Array.isArray(workspaces) && workspaces.every((uri) => typeof uri === 'string');
+    if (workspaces !== undefined && !validWorkspaces) missing.push('workspace_uris');
+    invalid.push(...missing.map((key) => `subagent_info.subagents[].${key}`));
+    const receipt = {
+      ...(isNonemptyString(child.conversation_id) ? { conversation_id: child.conversation_id } : {}),
+      ...(isNonemptyString(child.log_uri) ? { log_uri: child.log_uri } : {}),
+      ...(validWorkspaces && workspaces.length ? { workspace_uris: workspaces } : {}),
+    };
+    if (Object.keys(receipt).length) references.push(receipt);
+    return SUBAGENT_REQUEST_FIELDS.every((key) => isNonemptyString(child[key]));
+  });
+  return {
+    toolParameters: complete.length && complete.every(Boolean) ? info : null,
+    toolOutput: references.length ? JSON.stringify({ subagents: references }) : null,
+    toolErrorMessage: invalid.length
+      ? 'Native subagent invocation unconfirmed: unreadable launch evidence.'
+      : state === 'ERROR' ? 'Native subagent invocation failed.' : null,
+    anomalies: invalid.map((field) => ({ kind: 'invalid_tool_evidence', detail: `unrecognized ${field}` })),
+  };
+}
+
 export function parseAgyResultFields(result) {
   const anomalies = [];
   const error = typeof result.error === 'string' ? result.error : null;

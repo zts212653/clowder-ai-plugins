@@ -4,7 +4,9 @@ import {
   isAgyAnonymousCompletion,
 } from './agy-step-evidence.mjs';
 import {
+  joinAgySubagentOutputs,
   parseAgyResultFields,
+  parseAgySubagentFields,
   parseAgyToolFields,
 } from './agy-stream-json-fields.mjs';
 const USAGE_FIELDS = ['inputTokens', 'outputTokens', 'thinkingTokens', 'cacheReadTokens', 'totalTokens'];
@@ -69,13 +71,26 @@ function parseStepEvent(step) {
     step.step_type === 'finish' &&
     step.state === 'DONE' &&
     step.tool_name === undefined;
+  const subagentInvocation = step.step_type === 'subagent' && step.tool_name === 'invoke_subagent';
+  let toolFields = parseAgyToolFields(step.tool_info);
+  let subagentEvidence;
+  if (subagentInvocation) {
+    const launch = parseAgySubagentFields(step.subagent_info, step.state);
+    subagentEvidence = { launchReceipt: launch.toolOutput, genericOutput: toolFields.toolOutput };
+    toolFields = {
+      toolParameters: toolFields.toolParameters ?? launch.toolParameters,
+      toolOutput: joinAgySubagentOutputs([launch.toolOutput], toolFields.toolOutput),
+      toolErrorMessage: toolFields.toolErrorMessage ?? launch.toolErrorMessage,
+      anomalies: [...toolFields.anomalies, ...launch.anomalies],
+    };
+  }
   return {
     kind: 'step',
     conversationId: asString(step.conversation_id) ?? '',
     stepIndex: asNumber(step.step_index) ?? -1,
     state: parseState(step.state),
     rawState: asString(step.state) ?? '',
-    stepType: finishCompleted
+    stepType: finishCompleted || subagentInvocation
       ? 'tool'
       : (asString(step.step_type) ?? 'unknown'),
     ...(isAgyAnonymousCompletion(step)
@@ -83,9 +98,10 @@ function parseStepEvent(step) {
           anonymousCompletion: true,
         }
       : {}),
-    textDelta: asString(step.text_delta),
+    textDelta: subagentInvocation ? null : asString(step.text_delta),
+    ...(subagentEvidence ? { subagentEvidence } : {}),
     toolName: finishCompleted ? 'finish' : asString(step.tool_name),
-    ...parseAgyToolFields(step.tool_info),
+    ...toolFields,
     durationSeconds: asNumber(step.duration_seconds),
     usage: parseUsage(step.usage),
   };

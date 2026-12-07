@@ -264,7 +264,9 @@ function create() {
                       const callId = 'agy-step-' + call.stepIndex;
                       yield { type: 'tool_call', callId, name: call.toolName.slice(0, 512), input: call.parameters };
                       const status = call.errorMessage || call.state === 'ERROR' ? 'error' : call.state === 'DONE' ? 'ok' : 'unknown';
-                      const output = call.output || call.errorMessage;
+                      const output = call.toolName === 'invoke_subagent' && call.output && call.errorMessage
+                        ? `${call.output}\n\n${call.errorMessage}`
+                        : call.output || call.errorMessage;
                       yield {
                         type: 'tool_result', callId, status,
                         ...(output ? { output: output.slice(0, 8192) } : {}),
