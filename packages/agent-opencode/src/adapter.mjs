@@ -1,4 +1,7 @@
+import { discoveryActions } from './discovery.mjs';
+
 const portMissing = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
+const tokens = (value) => Number.isSafeInteger(value) && value >= 0;
 
 function create() {
   return {
@@ -7,6 +10,7 @@ function create() {
       const turns = new Map();
       return {
         actions: {
+          ...discoveryActions,
           describe: () => ({ title: 'OpenCode' }),
           async detect(_input, context) {
             const state = (await context?.nativeRuntime?.inspect?.(context.signal)) ?? portMissing;
@@ -41,6 +45,7 @@ function create() {
             const signal = context.signal ? AbortSignal.any([context.signal, controller.signal]) : controller.signal;
             turns.set(input.sessionId, { invocationId: input.invocationId, controller });
             const startedCalls = new Set();
+            const messageUsage = {};
             let seen = false;
             try {
               const stream = await acp.prompt({ hostSessionId: input.sessionId, prompt: input.prompt }, signal);
@@ -48,14 +53,34 @@ function create() {
                 if (frame.kind === 'terminal') {
                   const canceled = signal.aborted || frame.stopReason === 'cancelled';
                   const completed = frame.finalResponse && frame.stopReason === 'end_turn' && seen;
-                  yield { type: 'done', outcome: canceled ? 'cancelled' : completed ? 'completed' : 'failed' };
+                  const { inputTokens, outputTokens, totalTokens, cachedReadTokens } = frame.usage ?? {};
+                  if (tokens(inputTokens)) {
+                    const input = inputTokens + (tokens(cachedReadTokens) ? cachedReadTokens : 0);
+                    if (tokens(input)) {
+                      messageUsage.inputTokens = input;
+                      messageUsage.lastTurnInputTokens = input;
+                    }
+                  }
+                  if (tokens(outputTokens)) messageUsage.outputTokens = outputTokens;
+                  if (tokens(totalTokens)) messageUsage.totalTokens = totalTokens;
+                  if (tokens(cachedReadTokens)) messageUsage.cacheReadTokens = cachedReadTokens;
+                  yield {
+                    type: 'done',
+                    outcome: canceled ? 'cancelled' : completed ? 'completed' : 'failed',
+                    ...(Object.keys(messageUsage).length ? { messageUsage } : {}),
+                  };
                   return;
                 }
                 if (frame.update.sessionId !== session.nativeSessionId)
                   throw new Error('Unexpected OpenCode ACP session');
                 if (signal.aborted) continue;
                 const update = frame.update.update;
-                if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text' && update.content.text) {
+                if (update?.sessionUpdate === 'usage_update') {
+                  if (tokens(update.used)) messageUsage.contextUsedTokens = update.used;
+                  if (tokens(update.size) && update.size > 0) messageUsage.contextWindowSize = update.size;
+                  if (update.cost?.currency === 'USD' && Number.isFinite(update.cost.amount) && update.cost.amount >= 0)
+                    messageUsage.costUsd = update.cost.amount;
+                } else if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text' && update.content.text) {
                   seen = true;
                   yield { type: 'output', text: update.content.text };
                 } else if (update?.sessionUpdate === 'tool_call' && typeof update.toolCallId === 'string' && update.toolCallId) {

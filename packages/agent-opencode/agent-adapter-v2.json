@@ -7,14 +7,25 @@
       "carriers": [
         "acp"
       ],
+      "capabilities": {
+        "mcp": { "schemaDelivery": "host-core" }
+      },
       "operations": [
         "describe",
         "detect",
         "openSession",
         "startTurn",
         "cancel",
-        "release"
-      ]
+        "release",
+        "catalog",
+        "listLocalSessions",
+        "inspectLocalSession"
+      ],
+      "catalogProbe": {
+        "args": ["models", "--standalone"],
+        "format": "model-id-lines",
+        "result": { "list": "models", "fields": ["id"] }
+      }
     },
     {
       "id": "opencode-run-json",
@@ -28,8 +39,16 @@
         "openSession",
         "startTurn",
         "cancel",
-        "release"
+        "release",
+        "catalog",
+        "listLocalSessions",
+        "inspectLocalSession"
       ],
+      "catalogProbe": {
+        "args": ["models", "--standalone"],
+        "format": "model-id-lines",
+        "result": { "list": "models", "fields": ["id"] }
+      },
       "legacyRefs": [
         "plugin:local.agent-opencode-run-json-candidate/opencode-run-json"
       ]

@@ -1,5 +1,6 @@
 import primary from './adapter.mjs';
 import carrier from './run-json/index.mjs';
+import { discoveryActions } from './discovery.mjs';
 
 export default {
   create(manifest) {
@@ -9,7 +10,8 @@ export default {
         const first = primary.create(manifest).start(host);
         const actions = Object.fromEntries([
           ...Object.entries(first.actions).map(([name, action]) => ['opencode.' + name, action]),
-          ...Object.entries(secondary.actions).map(([name, action]) => ['opencode-run-json.' + name, action]),
+          ...Object.entries({ ...secondary.actions, ...discoveryActions })
+            .map(([name, action]) => ['opencode-run-json.' + name, action]),
         ]);
         return {
           actions,

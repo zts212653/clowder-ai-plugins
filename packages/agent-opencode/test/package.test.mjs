@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import plugin from '../src/adapter.mjs';
+import bundle from '../src/index.mjs';
 
 const artifact = process.env.OPENCODE_PACKAGE_DIR;
 const read = (file) =>
@@ -19,7 +20,53 @@ test('OpenCode package declares ACP and CLI in one agent-adapter package', async
     ['opencode', ['acp']],
     ['opencode-run-json', ['cli']],
   ]);
-  assert.deepEqual(adapter.adapters[0].operations, ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release']);
+  for (const adapterEntry of adapter.adapters) {
+    assert.deepEqual(adapterEntry.operations, [
+      'describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release', 'catalog', 'listLocalSessions', 'inspectLocalSession',
+    ]);
+  }
+});
+
+test('OpenCode ACP and CLI expose the same admitted local history actions', async () => {
+  const { actions, stop } = bundle.create().start();
+  const signal = new AbortController().signal;
+  const metadata = {
+    sessionId: 'ses_native', clientId: 'opencode', projectPath: 'G:/synthetic-workspace',
+    firstPrompt: 'original', lastActivityAt: 10, turnCount: 1,
+  };
+  const context = {
+    signal,
+    nativeRuntime: {
+      async readCatalog(received) {
+        assert.equal(received, signal);
+        return { models: [{ id: 'localproof/fixture' }] };
+      },
+      localSessions: {
+        async list(limit, received) {
+          assert.equal(limit, 10);
+          assert.equal(received, signal);
+          return { sessions: [metadata], limited: false };
+        },
+        async inspect(sessionId, received) {
+          assert.equal(sessionId, metadata.sessionId);
+          assert.equal(received, signal);
+          return metadata;
+        },
+      },
+    },
+  };
+  for (const carrier of ['opencode', 'opencode-run-json']) {
+    assert.deepEqual(await actions[carrier + '.catalog']({}, context), {
+      status: 'live', models: [{ value: 'localproof/fixture', label: 'localproof/fixture' }],
+    });
+    assert.deepEqual(await actions[carrier + '.listLocalSessions']({ limit: 10 }, context), {
+      sessions: [metadata], limited: false,
+    });
+    assert.deepEqual(await actions[carrier + '.inspectLocalSession']({ sessionId: metadata.sessionId }, context), metadata);
+    assert.throws(() => actions[carrier + '.inspectLocalSession']({ sessionId: metadata.sessionId }, { signal }),
+      /native history unavailable/);
+  }
+  await stop();
 });
 
 test('OpenCode ACP adapter handles openSession, tool events, text output, cancel, and release', async () => {
@@ -52,7 +99,17 @@ test('OpenCode ACP adapter handles openSession, tool events, text output, cancel
               update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } },
             },
           };
-          yield { kind: 'terminal', finalResponse: true, stopReason: 'end_turn' };
+          yield {
+            kind: 'update',
+            update: {
+              sessionId: 'oc-session-1',
+              update: { sessionUpdate: 'usage_update', used: 38, size: 16000, cost: { amount: 0.015, currency: 'USD' } },
+            },
+          };
+          yield {
+            kind: 'terminal', finalResponse: true, stopReason: 'end_turn',
+            usage: { inputTokens: 25, outputTokens: 8, totalTokens: 38, cachedReadTokens: 5 },
+          };
         },
         release: async () => {},
       },
@@ -66,7 +123,10 @@ test('OpenCode ACP adapter handles openSession, tool events, text output, cancel
     { type: 'tool_call', callId: 'tc-1', name: 'read_file', input: { path: 'a.txt' } },
     { type: 'tool_result', callId: 'tc-1', status: 'ok', output: 'ok' },
     { type: 'output', text: 'done' },
-    { type: 'done', outcome: 'completed' },
+    { type: 'done', outcome: 'completed', messageUsage: {
+      inputTokens: 30, outputTokens: 8, totalTokens: 38, cacheReadTokens: 5,
+      lastTurnInputTokens: 30, contextUsedTokens: 38, contextWindowSize: 16000, costUsd: 0.015,
+    } },
   ]);
   assert.deepEqual(await actions.release({ sessionId: 's1' }, context), { ok: true });
 });
