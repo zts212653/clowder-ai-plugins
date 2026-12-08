@@ -1,0 +1,6 @@
+uuRemote:
+  plugin:
+    entry: UU Remote
+  load:
+    loading: Loading UU Remote portrait workspace…
+    error: UU Remote portrait workspace is unavailable

@@ -1,0 +1,414 @@
+/**
+ * Outbound-only mobile notifications for official.uu-remote.
+ *
+ * The notifier never opens a listener and never forwards the Host API. It only
+ * sends a small, redacted event summary to an explicitly configured external
+ * HTTPS endpoint. The Android app (or WeChat) owns delivery from there.
+ */
+
+const CHANNELS = new Set(['off', 'wxpusher', 'ntfy', 'serverchan3', 'wecom']);
+const DEFAULT_DEEP_LINK = 'uuremote://';
+const MAX_SEEN_DECISIONS = 500;
+const MAX_SUMMARY_CHARS = 120;
+const MIN_DONE_BUSY_MS = 10_000;
+
+const BLOCKED_HOSTS = new Set(['localhost', '0.0.0.0', '::', '::1', '[::1]', '169.254.169.254']);
+
+function isBlockedIpv4(host) {
+  return (
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^169\.254\./.test(host)
+  );
+}
+
+/** Reject loopback, link-local and private destinations before any fetch. */
+export function assertSafeExternalHttpsUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl));
+  } catch {
+    throw new Error('推送目标地址不是合法 URL');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('推送目标地址必须使用 https:// 协议');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    BLOCKED_HOSTS.has(host) ||
+    host.endsWith('.local') ||
+    isBlockedIpv4(host) ||
+    host.startsWith('127.') ||
+    host.startsWith('169.254.')
+  ) {
+    throw new Error(`安全策略拒绝向内网或本机地址发送推送: ${host}`);
+  }
+  return parsed.href;
+}
+
+function text(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function oneLine(value, max = MAX_SUMMARY_CHARS) {
+  const line = String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+function channelLabel(channel) {
+  return (
+    {
+      wxpusher: 'WxPusher',
+      ntfy: 'ntfy',
+      serverchan3: 'Server酱³',
+      wecom: '企业微信',
+    }[channel] ?? channel
+  );
+}
+
+export function readPushConfigFromValues(values, secret) {
+  const rawChannel = text(values?.pushChannel) || 'off';
+  const channel = CHANNELS.has(rawChannel) ? rawChannel : 'off';
+  const pushEvents = text(values?.pushEvents) || 'decisions_and_done';
+  return {
+    channel,
+    target: text(values?.pushTarget),
+    secret: text(secret),
+    pushEvents: pushEvents === 'decisions_only' ? 'decisions_only' : 'decisions_and_done',
+    uuDeepLink: text(values?.uuDeepLink) || DEFAULT_DEEP_LINK,
+  };
+}
+
+export async function readPushConfig(host) {
+  const keys = ['pushChannel', 'pushTarget', 'pushEvents', 'uuDeepLink'];
+  const values = {};
+  for (const key of keys) {
+    values[key] = await host.config.get(key).catch(() => undefined);
+  }
+  const secret = await host.secrets.get('pushSecret').catch(() => undefined);
+  return readPushConfigFromValues(values, secret);
+}
+
+function requireValue(value, label) {
+  if (!value) throw new Error(`请先填写${label}`);
+  return value;
+}
+
+async function postJson(fetchImpl, url, body, extraHeaders = {}) {
+  const safeUrl = assertSafeExternalHttpsUrl(url);
+  const res = await fetchImpl(safeUrl, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      ...extraHeaders,
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(8_000),
+  });
+  const raw = await res.text();
+  let parsed = null;
+  try {
+    parsed = raw ? JSON.parse(raw) : null;
+  } catch {
+    /* non-JSON error bodies are reported by status below */
+  }
+  return { res, parsed, raw };
+}
+
+function parseNtfyTarget(target) {
+  const raw = requireValue(target, 'ntfy 频道名或完整服务地址');
+  if (/^https:\/\//i.test(raw)) {
+    const parsed = new URL(assertSafeExternalHttpsUrl(raw));
+    const topic = parsed.pathname.split('/').filter(Boolean)[0];
+    if (!topic) throw new Error('ntfy 服务地址必须包含频道名，例如 https://ntfy.sh/my-topic');
+    return { origin: parsed.origin, topic };
+  }
+  if (raw.includes('://')) throw new Error('ntfy 地址必须使用 https://');
+  return { origin: 'https://ntfy.sh', topic: raw };
+}
+
+function serverChanUrl(secret) {
+  const key = requireValue(secret, 'Server酱 SendKey');
+  const turbo = /^sctp(\d+)t[a-zA-Z0-9]+$/.exec(key);
+  if (turbo) return `https://${turbo[1]}.push.ft07.com/send/${encodeURIComponent(key)}.send`;
+  return `https://sctapi.ftqq.com/${encodeURIComponent(key)}.send`;
+}
+
+function resolveWecomUrl(config) {
+  const secret = text(config.secret);
+  const fallback = text(config.target);
+  const raw = secret.startsWith('https://') ? secret : fallback;
+  const url = requireValue(raw, '企业微信机器人 Webhook URL');
+  const parsed = new URL(assertSafeExternalHttpsUrl(url));
+  if (parsed.hostname.toLowerCase() !== 'qyapi.weixin.qq.com') {
+    throw new Error('企业微信推送只允许 qyapi.weixin.qq.com 域名');
+  }
+  return parsed.href;
+}
+
+async function sendWxPusher(config, payload, fetchImpl) {
+  const appToken = requireValue(config.secret, 'WxPusher AppToken');
+  const uids = requireValue(config.target, 'WxPusher UID')
+    .split(',')
+    .map((uid) => uid.trim())
+    .filter(Boolean);
+  if (uids.length === 0) throw new Error('请先填写 WxPusher UID');
+  const result = await postJson(fetchImpl, 'https://wxpusher.zjiecode.com/api/send/message', {
+    appToken,
+    summary: payload.title,
+    content: payload.markdown,
+    contentType: 3,
+    uids,
+  });
+  if (result.res.status !== 200 || result.parsed?.code !== 1000) {
+    throw new Error(`WxPusher 推送失败（HTTP ${result.res.status}）`);
+  }
+}
+
+async function sendNtfy(config, payload, fetchImpl) {
+  const { origin, topic } = parseNtfyTarget(config.target);
+  const body = {
+    topic,
+    title: payload.title,
+    message: payload.summary,
+    priority: payload.kind === 'done' ? 3 : 4,
+    tags: payload.kind === 'done' ? ['cat', 'white_check_mark'] : ['cat', 'bell'],
+  };
+  if (config.uuDeepLink) {
+    body.click = config.uuDeepLink;
+    body.actions = [{ action: 'view', label: '打开 UU 远程', url: config.uuDeepLink, clear: true }];
+  }
+  const headers = config.secret ? { authorization: `Bearer ${config.secret}` } : {};
+  const result = await postJson(fetchImpl, `${origin}/`, body, headers);
+  if (result.res.status < 200 || result.res.status >= 300) {
+    throw new Error(`ntfy 推送失败（HTTP ${result.res.status}）`);
+  }
+}
+
+async function sendServerChan(config, payload, fetchImpl) {
+  const result = await postJson(fetchImpl, serverChanUrl(config.secret), {
+    title: payload.title,
+    desp: payload.markdown,
+    short: payload.summary,
+  });
+  if (result.res.status !== 200 || result.parsed?.code !== 0) {
+    throw new Error(`Server酱推送失败（HTTP ${result.res.status}）`);
+  }
+}
+
+async function sendWecom(config, payload, fetchImpl) {
+  const result = await postJson(fetchImpl, resolveWecomUrl(config), {
+    msgtype: 'markdown',
+    markdown: { content: `**${payload.title}**\n${payload.markdown}` },
+  });
+  if (result.res.status !== 200 || result.parsed?.errcode !== 0) {
+    throw new Error(`企业微信推送失败（HTTP ${result.res.status}）`);
+  }
+}
+
+/** Deliver one already-redacted payload through the selected channel. */
+export async function deliverPush(config, payload, fetchImpl = globalThis.fetch) {
+  if (config.channel === 'off') throw new Error('手机推送通道未开启');
+  if (typeof fetchImpl !== 'function') throw new Error('当前环境没有可用的 fetch');
+  if (config.channel === 'wxpusher') return sendWxPusher(config, payload, fetchImpl);
+  if (config.channel === 'ntfy') return sendNtfy(config, payload, fetchImpl);
+  if (config.channel === 'serverchan3') return sendServerChan(config, payload, fetchImpl);
+  if (config.channel === 'wecom') return sendWecom(config, payload, fetchImpl);
+  throw new Error(`不支持的推送通道: ${config.channel}`);
+}
+
+export function buildDecisionPayload(decisions) {
+  const items = decisions.slice(0, 3);
+  const names = [...new Set(items.map((item) => oneLine(item.catName, 40)).filter(Boolean))];
+  const who = names.length > 0 ? names.join('、') : '猫猫';
+  const count = decisions.length;
+  const title = `🟠 [Clowder] ${who}等 ${count} 项待你拍板`;
+  const markdown = [
+    `### 🟠 ${who}等你拍板`,
+    ...items.map((item) => {
+      const thread = oneLine(item.threadTitle || item.threadId || '当前会话', 80);
+      const summary = oneLine(item.summary || '需要你的确认', 100);
+      return `- **会话**：${thread}\n- **内容**：${summary}`;
+    }),
+    '',
+    '> 请打开手机「网易 UU 远程」进入竖屏会话处理。',
+  ].join('\n');
+  const first = items[0];
+  const firstThread = oneLine(first?.threadTitle || first?.threadId || '当前会话', 80);
+  const firstSummary = oneLine(first?.summary || '需要你的确认', 100);
+  return {
+    kind: 'decision',
+    title,
+    summary: count === 1 ? `会话「${firstThread}」：${firstSummary}` : `有 ${count} 项新待办等你处理`,
+    markdown,
+  };
+}
+
+export function buildDonePayload(meta) {
+  const title = `✅ 猫猫已完成任务 · ${oneLine(meta.threadTitle || '当前会话', 80)}`;
+  const who = oneLine(meta.catNames?.join('、') || meta.catName || '猫猫', 80);
+  return {
+    kind: 'done',
+    title,
+    summary: `${who}已完成任务`,
+    markdown: `### ✅ ${who}已完成任务\n- **会话**：${oneLine(meta.threadTitle || '当前会话', 80)}\n\n> 打开手机「网易 UU 远程」查看完整结果。`,
+  };
+}
+
+export function buildTestPayload(config) {
+  return {
+    kind: 'test',
+    title: '🟠 [Clowder] 推送连通性测试',
+    summary: '如果你看到这条通知，手机推送通道已连通。',
+    markdown: [
+      '### ✅ 推送连通性测试',
+      `- **通道**：${channelLabel(config.channel)}`,
+      '- **状态**：配置已生效',
+      '',
+      '> 打开手机「网易 UU 远程」即可继续。',
+    ].join('\n'),
+  };
+}
+
+function trimSeen(seen) {
+  while (seen.size > MAX_SEEN_DECISIONS) {
+    const oldest = seen.values().next().value;
+    if (oldest === undefined) break;
+    seen.delete(oldest);
+  }
+}
+
+/**
+ * Edge-triggered monitor. The first snapshot is always a silent baseline, so a
+ * restart or a config edit never replays the whole pending inbox.
+ */
+export class PushMonitor {
+  constructor({ host, service, fetchImpl = globalThis.fetch, pollIntervalMs = 8_000, now = Date.now }) {
+    this.host = host;
+    this.service = service;
+    this.fetchImpl = fetchImpl;
+    this.pollIntervalMs = Math.max(100, Number(pollIntervalMs) || 8_000);
+    this.now = now;
+    this.config = null;
+    this.timer = null;
+    this.running = false;
+    this.initialized = false;
+    this.seenDecisionIds = new Set();
+    this.busyRunStartedAt = null;
+    this.busyMeta = { catNames: new Set(), threadTitle: null };
+  }
+
+  async start() {
+    this.config = await readPushConfig(this.host);
+    await this.tick();
+    this.timer = setInterval(() => {
+      void this.tick();
+    }, this.pollIntervalMs);
+    this.timer.unref?.();
+  }
+
+  async reload() {
+    this.config = await readPushConfig(this.host);
+    this.initialized = false;
+    this.busyRunStartedAt = null;
+    this.busyMeta = { catNames: new Set(), threadTitle: null };
+    await this.tick();
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.running = false;
+  }
+
+  async #snapshot() {
+    if (typeof this.service.snapshotForPush !== 'function') return { decisions: [], activeExecutions: [] };
+    return this.service.snapshotForPush();
+  }
+
+  async #notify(payload) {
+    if (!this.config || this.config.channel === 'off') return;
+    try {
+      await deliverPush(this.config, payload, this.fetchImpl);
+    } catch (error) {
+      this.host.log?.('warn', 'uu-remote push failed', {
+        channel: this.config.channel,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  async tick() {
+    if (this.running) return;
+    this.running = true;
+    try {
+      const snapshot = await this.#snapshot();
+      const decisions = Array.isArray(snapshot?.decisions) ? snapshot.decisions : [];
+      const active = Array.isArray(snapshot?.activeExecutions) ? snapshot.activeExecutions : [];
+      const now = this.now();
+
+      if (!this.initialized) {
+        for (const decision of decisions) {
+          if (decision?.id) this.seenDecisionIds.add(String(decision.id));
+        }
+        trimSeen(this.seenDecisionIds);
+        if (active.length > 0) this.#markBusy(active, now);
+        this.initialized = true;
+        return;
+      }
+
+      const fresh = decisions.filter((decision) => decision?.id && !this.seenDecisionIds.has(String(decision.id)));
+      for (const decision of fresh) this.seenDecisionIds.add(String(decision.id));
+      trimSeen(this.seenDecisionIds);
+      if (fresh.length > 0 && this.config?.channel !== 'off') {
+        // Both event modes include new decisions; only completion is gated below.
+        await this.#notify(buildDecisionPayload(fresh));
+      }
+
+      if (active.length > 0) this.#markBusy(active, now);
+      if (active.length === 0 && decisions.length === 0 && this.busyRunStartedAt !== null) {
+        const shouldNotifyDone = this.config?.pushEvents === 'decisions_and_done';
+        const busyMs = now - this.busyRunStartedAt;
+        if (shouldNotifyDone && busyMs >= MIN_DONE_BUSY_MS) {
+          await this.#notify(
+            buildDonePayload({
+              catNames: [...this.busyMeta.catNames],
+              threadTitle: this.busyMeta.threadTitle,
+            }),
+          );
+        }
+        this.busyRunStartedAt = null;
+        this.busyMeta = { catNames: new Set(), threadTitle: null };
+      }
+    } catch (error) {
+      this.host.log?.('warn', 'uu-remote push monitor failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      this.running = false;
+    }
+  }
+
+  #markBusy(active, now) {
+    if (this.busyRunStartedAt === null) this.busyRunStartedAt = now;
+    for (const execution of active) {
+      if (execution?.catName) this.busyMeta.catNames.add(oneLine(execution.catName, 40));
+      if (!this.busyMeta.threadTitle && execution?.threadTitle) {
+        this.busyMeta.threadTitle = oneLine(execution.threadTitle, 80);
+      }
+    }
+  }
+}
+
+export async function sendTestPush(host, fetchImpl = globalThis.fetch) {
+  const config = await readPushConfig(host);
+  const payload = buildTestPayload(config);
+  await deliverPush(config, payload, fetchImpl);
+  return `✅ 测试推送已发送至 ${channelLabel(config.channel)}，请查看手机通知栏！`;
+}
+
+export { channelLabel };
