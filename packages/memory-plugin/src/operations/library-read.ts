@@ -8,6 +8,7 @@ import {
 import Database from 'better-sqlite3';
 
 import { MarkerQueue } from '../library/MarkerQueue.js';
+import { memorySqliteBinding } from '../open-memory-storage.js';
 
 type Document = { anchor: string; title: string; kind: string; updatedAt: string; status: string };
 type DocumentSummary = Pick<Document, 'anchor' | 'title' | 'updatedAt'>;
@@ -18,7 +19,7 @@ const settled = new Set(['approved', 'materialized', 'indexed', 'rejected']);
 
 function withReader<T>(mount: LibraryCollectionReadMount, work: (db: Database.Database) => T) {
   if (!mount.sqlitePath) return null;
-  const db = new Database(mount.sqlitePath, { readonly: true, fileMustExist: true });
+  const db = new Database(mount.sqlitePath, { readonly: true, fileMustExist: true, nativeBinding: memorySqliteBinding() });
   try {
     return work(db);
   } finally {
@@ -117,8 +118,10 @@ export function createLibraryRead(source: LibraryReadSourcePort, docsRoot: strin
       return { collections, defaultTargetCollectionId: targets.length === 1 ? targets[0].manifest.id : null };
     }
 
-    const collectionById = new Map(mounts.map(({ manifest }) => [manifest.id, manifest]));
-    const rows = (await markerQueue.list())
+    const markers = await markerQueue.list();
+    const currentMounts = await source.mounts({ operation });
+    const collectionById = new Map(currentMounts.map(({ manifest }) => [manifest.id, manifest]));
+    const rows = markers
       .filter((marker) => marker.sourceCollectionId
         ? collectionById.has(marker.sourceCollectionId)
         : !marker.sourceSensitivity || marker.sourceSensitivity === 'public' || marker.sourceSensitivity === 'internal')
@@ -142,7 +145,6 @@ export function createLibraryRead(source: LibraryReadSourcePort, docsRoot: strin
         };
       })
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-    await source.mounts({ operation });
     return { pending: rows.filter((row) => row.pending), processed: rows.filter((row) => row.settled) };
   };
 }

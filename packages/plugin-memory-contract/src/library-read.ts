@@ -38,3 +38,40 @@ export interface LibraryReadSourcePort {
 }
 
 export const libraryReadErrorSchema = z.object({ status: z.union([z.literal(404), z.literal(503)]), error: z.string() }).strict();
+
+const count = z.number().int().nonnegative();
+const documentSummary = z.object({ anchor: z.string(), title: z.string(), updatedAt: z.string() }).strict();
+const collectionDetail = z.object({
+  manifest: libraryCollectionManifestSchema,
+  overview: z.object({
+    collectionId, displayName: z.string(), sensitivity: libraryCollectionSensitivity, docCount: count,
+    topKinds: z.array(z.object({ kind: z.string(), count }).strict()),
+    recentAnchors: z.array(documentSummary), indexable: z.literal(false), sourceAnchors: z.array(z.string()),
+  }).strict().nullable(),
+  health: z.object({
+    collectionId, indexFreshness: z.string(), pendingReviewCount: count, secretFindingsCount: count,
+    orphanedAnchorCount: count, indexable: z.literal(false), sourceAnchors: z.array(z.string()),
+  }).strict().nullable(),
+}).strict();
+const pageCollection = z.object({
+  id: collectionId, name: z.string(), kind: z.string(), visibility: libraryCollectionSensitivity, status: z.string(),
+  readStatus: z.enum(['ready', 'unavailable']), docCount: count.nullable(), lastDocumentUpdatedAt: z.string().nullable(),
+}).strict();
+const feedRow = z.object({
+  id: z.string(), content: z.string(), kind: z.string(), createdAt: z.string(),
+  sourceCollectionId: z.string().nullable(), sourceVisibility: z.string().nullable(), collectionName: z.string().nullable(),
+  state: z.string(), pending: z.boolean(), settled: z.boolean(),
+}).strict();
+
+export const libraryReadOutputSchemas = {
+  'library.catalog': z.object({ collections: z.array(collectionDetail) }).strict(),
+  'library.read': collectionDetail,
+  'library.documents': z.object({
+    collectionId,
+    groups: z.array(z.object({
+      kind: z.string(), count, hasMore: z.boolean(), documents: z.array(documentSummary.extend({ status: z.string() })),
+    }).strict()),
+  }).strict(),
+  'library.page_overview': z.object({ collections: z.array(pageCollection), defaultTargetCollectionId: collectionId.nullable() }).strict(),
+  'library.feed': z.object({ pending: z.array(feedRow), processed: z.array(feedRow) }).strict(),
+} satisfies Record<LibraryReadDispatch['operation'], z.ZodType<unknown>>;
