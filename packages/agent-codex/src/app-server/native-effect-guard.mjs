@@ -8,7 +8,9 @@ export const CODEX_NATIVE_GUARD_HOOK_KEY = `${sessionFlagsPath}:pre_tool_use:0:0
 const matcher = 'Bash|Edit|Write';
 const timeout = 5;
 const statusMessage = 'Checking protected effects…';
-const quote = value => `'${value.replaceAll("'", windows ? "''" : `'"'"'`)}'`;
+const quote = value => windows
+  ? `'${value.replace(/['\u2018\u2019\u201A\u201B]/g, '$&$&')}'`
+  : `'${value.replaceAll("'", `'"'"'`)}'`;
 
 export function nativeEffectGuardHookHash(command, event = 'pre_tool_use', match = matcher) {
   // Codex computes trust over alphabetically ordered keys in the wire identity.
