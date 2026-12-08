@@ -6,11 +6,15 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
 import { normalizeKimiEvent } from './kimi-events.mjs';
+import { runKimiNativeAcp } from './kimi-native-acp.mjs';
 import { buildKimiL0AgentFileContent, buildKimiLaunchArguments } from './kimi-native-agent-file.ts';
 import { kimiApiEnvironment, kimiNativeConfiguration, readManagedKimiOAuth } from './kimi-native-config.mjs';
 import { computeKimiL0Fingerprint, lookupKimiL0Fingerprint, recordKimiL0Fingerprint } from './kimi-native-fingerprints.ts';
 import { ensureKimiSecretHooks } from './kimi-native-secret-hooks.ts';
 import { captureKimiLedgerBoundary, readKimiTurnOutcome } from './kimi-native-turn-ledger.ts';
+import {
+  inspectKimiWorkspace, openKimiWorkspaceCarrier, selectKimiLegacyAcpHome, shouldUseKimiWorkspace,
+} from './kimi-workspace-carrier.mjs';
 
 const nativeId = /^(?:session_)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -45,7 +49,7 @@ async function writeRecord(value) {
   if (!process.stdout.write(JSON.stringify(value) + '\n')) await once(process.stdout, 'drain');
 }
 
-function prepareMailbox(input, setup) {
+function prepareMailbox(input, setup, materializeAgent = true) {
   const { profileHome, accountMode, runHome, nativeSessionId } = input;
   const skillsDirectory = join(profileHome, 'skills');
   privateDirectory(skillsDirectory);
@@ -72,7 +76,7 @@ function prepareMailbox(input, setup) {
     catId: input.role, displayName: input.brand.displayName,
     l0: input.instructions, additionalSystemPrompt: input.systemPrompt,
   });
-  const agentFile = nativeSessionId ? undefined : join(runHome, 'agent.md');
+  const agentFile = materializeAgent && !nativeSessionId ? join(runHome, 'agent.md') : undefined;
   if (agentFile) writeFileSync(agentFile, instructions, { mode: 0o600, flag: 'wx' });
   return { agentFile, skillsDirectory, instructions };
 }
@@ -158,15 +162,53 @@ async function main() {
   const path = process.env.AGENT_ADAPTER_INPUT_FILE;
   if (!path) throw new Error('Kimi helper input unavailable');
   const input = JSON.parse(readFileSync(path, 'utf8'));
-  const setup = inspect(input);
-  if (process.argv[2] === 'inspect') {
+  const mode = process.argv[2];
+  if (mode === 'inspect') {
+    const setup = inspect(input);
+    if (shouldUseKimiWorkspace(input) && (!input.nativeSessionId || !setup.sessionFingerprint) &&
+        inspectKimiWorkspace(input, setup)) {
+      await writeRecord({ event: 'print_session', nativeSessionId: input.nativeSessionId, workspaceCarrier: true });
+      return;
+    }
     await writeRecord({
       event: 'print_session', nativeSessionId: setup.nativeSessionId, sessionFingerprint: setup.sessionFingerprint,
       credentialVersion: setup.oauth?.credentialVersion,
     });
     return;
   }
-  if (process.argv[2] !== 'turn') throw new Error('Kimi helper action unavailable');
+  if (mode === 'acp-workspace-turn') {
+    const setup = inspect({ ...input, nativeSessionId: undefined });
+    const workspaceCarrier = await openKimiWorkspaceCarrier(input, setup);
+    await runKimiNativeAcp(input, setup, 'turn', writeRecord, workspaceCarrier);
+    return;
+  }
+  if (mode === 'acp-check' || mode === 'acp-turn' || mode === 'acp-fork') {
+    const setup = inspect({ ...input, nativeSessionId: undefined });
+    if (mode === 'acp-check' && !input.nativeSessionId) {
+      await writeRecord({ event: 'acp_session' });
+      return;
+    }
+    if (input.nativeSessionId && !nativeId.test(input.nativeSessionId)) throw new Error('Kimi ACP ID unavailable');
+    if (input.nativeSessionId) {
+      const print = inspect(input);
+      if (print.sessionFingerprint) {
+        if (mode !== 'acp-check') throw new Error('Kimi conversation belongs to Print');
+        await writeRecord({
+          event: 'acp_session', print: true, nativeSessionId: print.nativeSessionId,
+          sessionFingerprint: print.sessionFingerprint, credentialVersion: print.oauth?.credentialVersion,
+        });
+        return;
+      }
+    }
+    const profileHome = selectKimiLegacyAcpHome(input);
+    const privateInput = { ...input, profileHome };
+    if (input.accountMode !== 'native') setup.defaultHome = profileHome;
+    if (profileHome !== input.accountHome) prepareMailbox(privateInput, setup, false);
+    await runKimiNativeAcp(privateInput, setup, mode.slice(4), writeRecord);
+    return;
+  }
+  const setup = inspect(input);
+  if (mode !== 'turn') throw new Error('Kimi helper action unavailable');
   await startPrint(input, setup);
 }
 

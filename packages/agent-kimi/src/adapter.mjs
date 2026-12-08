@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { streamKimiAcpTurn } from './kimi-acp-turn.mjs';
 import { normalizeKimiEvent } from './kimi-events.mjs';
-import { inspectKimiPrint, runKimiPrint } from './kimi-planned-process.mjs';
+import { forkKimiAcp, inspectKimiProcess, runKimiAcp, runKimiPrint } from './kimi-planned-process.mjs';
 import { parseKimiCliUsageOutput } from './kimi-quota.mjs';
 
 const portMissing = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
@@ -84,16 +84,26 @@ function create() {
                 };
             }
             if (!runtime?.prepare) return { ok: false, code: 'failed', reason: portMissing.reason };
+            const resume = input.resume?.nativeSessionId;
             // Match the fingerprint format used by existing Kimi members.
             const fingerprint = createHash('sha256').update(input.instructions).digest('hex').slice(0, 16);
             const planned = Boolean(runtime.openProcess);
-            const prepared = planned ? await inspectKimiPrint(runtime, input.sessionId, context.signal) : await runtime.prepare({
+            const plan = await runtime.prepare({
               hostSessionId: input.sessionId,
               resumeNativeSessionId: input.resume?.nativeSessionId,
               instructions: input.instructions,
             }, context.signal);
+            const carrier = !runtime.acp && plan?.carrier === 'acp' ? 'acp' : 'print';
+            const prepared = planned
+              ? await inspectKimiProcess(runtime, input.sessionId, carrier, plan?.readOnly, context.signal)
+              : plan;
             if (!prepared) return { ok: false, code: input.resume ? 'resume_unavailable' : 'failed', reason: 'Kimi session unavailable' };
-            const resume = input.resume?.nativeSessionId;
+            if (((carrier === 'acp' && !prepared.print) || prepared.workspaceCarrier) && prepared.nativeSessionId === resume) {
+              sessions.set(input.sessionId, {
+                nativeSessionId: resume, plannedAcp: true, workspace: prepared.workspaceCarrier, readOnly: plan?.readOnly,
+              });
+              return { ok: true, binding: resume ? { state: 'bound', nativeSessionId: resume } : { state: 'pending_first_input' } };
+            }
             if (resume && prepared.nativeSessionId !== resume) {
               return { ok: false, code: runtime.acp ? 'failed' : 'resume_unavailable', reason: 'Kimi session identity unavailable' };
             }
@@ -117,7 +127,8 @@ function create() {
           async *startTurn(input, context) {
             const runtime = context?.nativeRuntime;
             const session = sessions.get(input.sessionId);
-            if (!session || turns.has(input.sessionId) || (session.acp ? !runtime?.acp : session.planned ? !runtime?.openProcess : !runtime?.run))
+            if (!session || turns.has(input.sessionId) ||
+                (session.acp ? !runtime?.acp : session.planned || session.plannedAcp ? !runtime?.openProcess : !runtime?.run))
               throw new Error('Kimi session unavailable');
             const controller = new AbortController();
             const signal = context.signal ? AbortSignal.any([context.signal, controller.signal]) : controller.signal;
@@ -132,6 +143,22 @@ function create() {
                   if (!signal.aborted) session.bindingPending = false;
                 }
                 yield* streamKimiAcpTurn(runtime.acp, input, session.nativeSessionId, signal);
+                return;
+              }
+              if (session.plannedAcp) {
+                const frames = runKimiAcp(runtime, input, session, signal);
+                const first = await frames.next();
+                if (first.value?.kind === 'binding')
+                  yield { type: 'native_bound', nativeSessionId: first.value.nativeSessionId };
+                const acp = { async *prompt() {
+                  if (!first.done && first.value?.kind !== 'binding') yield first.value;
+                  yield* frames;
+                } };
+                try {
+                  yield* streamKimiAcpTurn(acp, input, session.nativeSessionId, signal);
+                } finally {
+                  await frames.return();
+                }
                 return;
               }
               const stream = session.planned
@@ -188,6 +215,15 @@ function create() {
             sessions.delete(input.sessionId);
             if (session?.acp) await context?.nativeRuntime?.acp?.release(input.sessionId);
             return { ok: true };
+          },
+          async fork(input, context) {
+            if (!context?.nativeRuntime?.openProcess ||
+                ![...sessions.values()].some(({ nativeSessionId, forkable }) => nativeSessionId === input.sessionId && forkable))
+              throw new Error('Kimi ACP fork source is unavailable');
+            const forkedRuntimeSessionId = await forkKimiAcp(
+              context.nativeRuntime, input.sessionId, input.sessionId, context.signal,
+            );
+            return { sourceRuntimeSessionId: input.sessionId, forkedRuntimeSessionId };
           },
           async quota(_input, context) {
             const terminal = context?.nativeRuntime?.terminal;

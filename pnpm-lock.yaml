@@ -38,9 +38,15 @@ importers:
 
   packages/agent-kimi:
     devDependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: 1.30.0
+        version: 1.30.0(zod@3.25.76)
       smol-toml:
         specifier: 1.6.0
         version: 1.6.0
+      zod:
+        specifier: 3.25.76
+        version: 3.25.76
 
   packages/agent-opencode: {}
 

@@ -25,7 +25,9 @@
     "prepack": "npm run build"
   },
   "devDependencies": {
-    "smol-toml": "1.6.0"
+    "@modelcontextprotocol/sdk": "1.30.0",
+    "smol-toml": "1.6.0",
+    "zod": "3.25.76"
   },
   "repository": {
     "type": "git",

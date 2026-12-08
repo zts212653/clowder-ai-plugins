@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { parse } from 'smol-toml';
 
 const oauthBase = 'https://api.kimi.com/coding/v1';
+const k3Efforts = ['low', 'high', 'max'];
 
 function privateFile(path, maxSize) {
   const entry = lstatSync(path);
@@ -50,7 +51,12 @@ export function readManagedKimiOAuth(home, model) {
 export function kimiNativeConfiguration(input) {
   const { nativeConfigurationHome: home, executionPreferences, reasoningEffortOverride } = input;
   const requested = executionPreferences?.model ?? input.model ?? '';
-  if (input.accountMode !== 'native') return { model: requested, observedModel: requested };
+  const fallback = (model) => /^k3(?:-|$)/.test(model?.trim().toLowerCase().split('/').at(-1) ?? '') ? k3Efforts : undefined;
+  if (input.accountMode !== 'native') {
+    const options = fallback(requested);
+    const effort = options?.includes(reasoningEffortOverride) ? reasoningEffortOverride : executionPreferences?.effort;
+    return { model: requested, observedModel: requested, effort: options ? (options.includes(effort) ? effort : 'high') : undefined };
+  }
   if (!home) throw new Error('Kimi native configuration unavailable');
   const config = parse(privateFile(join(home, 'config.toml'), 2 * 1024 * 1024));
   const model = requested && executionPreferences?.configurationSource !== 'native_tool' && !requested.includes('/')
@@ -59,10 +65,10 @@ export function kimiNativeConfiguration(input) {
   const providerEfforts = config.models?.[selected]?.support_efforts;
   const thinking = config.thinking?.enabled ?? config.default_thinking;
   if (thinking === false) return { model, observedModel: selected };
-  const efforts = providerEfforts ?? (config.models?.[selected] ? undefined : ['low', 'high', 'max']);
+  const efforts = providerEfforts ?? (config.models?.[selected] ? undefined : fallback(selected));
   const member = executionPreferences?.effortSource === 'platform_default' ? undefined : executionPreferences?.effort;
   const effort = efforts?.includes(reasoningEffortOverride) ? reasoningEffortOverride : member;
-  if (effort && efforts && !efforts.includes(effort)) throw new Error('Kimi reasoning effort is unavailable');
+  if (effort && efforts?.length && !efforts.includes(effort)) throw new Error('kimi_effort_unsupported:' + effort);
   return { model, observedModel: selected, effort: efforts?.length ? effort : undefined };
 }
 

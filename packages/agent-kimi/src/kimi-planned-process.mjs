@@ -8,13 +8,58 @@ function observeProcess(child) {
   return { records: readNdjson(child.stdout), exit };
 }
 
-export async function inspectKimiPrint(runtime, hostSessionId, signal) {
-  const child = await runtime.openProcess({ hostSessionId, planId: 'kimi-print-open' }, signal);
+export async function inspectKimiProcess(runtime, hostSessionId, carrier, readOnly, signal) {
+  const planId = 'kimi-' + carrier + '-open' + (readOnly ? '-read-only' : '');
+  const child = await runtime.openProcess({ hostSessionId, planId }, signal);
   const { records, exit } = observeProcess(child);
   try {
     const { value } = await records.next();
-    return (await records.next()).done && (await exit)?.code === 0 && value?.event === 'print_session'
+    return (await records.next()).done && (await exit)?.code === 0 && value?.event === carrier + '_session'
       ? value : undefined;
+  } finally {
+    await child.terminate();
+  }
+}
+
+export async function* runKimiAcp(runtime, input, session, signal) {
+  const planId = session.workspace ? 'kimi-workspace-turn' : 'kimi-acp-turn' + (session.readOnly ? '-read-only' : '');
+  const child = await runtime.openProcess({ hostSessionId: input.sessionId, planId }, signal);
+  const { records, exit } = observeProcess(child);
+  try {
+    const { value } = await records.next();
+    const { event, nativeSessionId, forkable, ...prepared } = value ?? {};
+    if (event !== 'acp_bound' || !/^(?:session_)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(nativeSessionId) ||
+        (session.nativeSessionId && session.nativeSessionId !== nativeSessionId))
+      throw new Error('Kimi ACP returned a different conversation');
+    await runtime.recordPreparedInput(prepared, signal);
+    if (!session.nativeSessionId) {
+      session.nativeSessionId = nativeSessionId;
+      session.forkable = forkable === true;
+      yield { kind: 'binding', nativeSessionId };
+    }
+    await child.writeFrozenInput();
+    await child.endInput();
+    for await (const record of records) {
+      if (record.event !== 'acp_frame') throw new Error('Kimi ACP returned an unexpected frame');
+      yield record.frame;
+    }
+    if ((await exit)?.code !== 0) throw new Error('Kimi ACP did not settle its turn');
+  } finally {
+    await child.terminate();
+  }
+}
+
+export async function forkKimiAcp(runtime, hostSessionId, source, signal) {
+  const child = await runtime.openProcess({ hostSessionId, planId: 'kimi-acp-fork' }, signal);
+  const { records, exit } = observeProcess(child);
+  try {
+    await child.endInput();
+    const { value } = await records.next();
+    if (!(await records.next()).done || (await exit)?.code !== 0 || value?.event !== 'fork' ||
+        !/^(?:session_)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value.nativeSessionId) ||
+        value.nativeSessionId === source)
+      throw new Error('Kimi ACP fork did not settle');
+    return value.nativeSessionId;
   } finally {
     await child.terminate();
   }

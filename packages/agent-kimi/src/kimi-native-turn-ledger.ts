@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { open, stat } from 'node:fs/promises';
+import { lstat, open, realpath } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 
 /**
@@ -38,7 +38,14 @@ function record(value: unknown): Record<string, unknown> {
 function boundedText(value: unknown, limit: number): string {
   if (typeof value !== 'string') return '';
   // Sanitize before truncating so a cut token cannot slip through the redactor.
-  return value.replace(/\bBearer\s+[A-Za-z0-9._~+\/=-]+/gi, "Bearer [TOKEN_REDACTED]").replace(/\b(?:sk|ak|rk|token)-[A-Za-z0-9_-]{10,}\b/gi, "[TOKEN_REDACTED]")
+  return value
+    .normalize('NFKC')
+    .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]+/gi, '[AUTH_REDACTED]')
+    .replace(/\b(?:sk|ak|rk|token)-[A-Za-z0-9_-]{10,}\b/gi, '[TOKEN_REDACTED]')
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[JWT_REDACTED]')
+    .replace(/\b(api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password)\b["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^,;}\s]+)/gi, '$1=[REDACTED]')
+    .replace(/(https?:\/\/)[^/\s@]+:[^/\s@]+@/gi, '$1[CREDENTIALS_REDACTED]@')
+    .replace(/(https?:\/\/[^\s?]+)\?[^\s]+/gi, '$1?[QUERY_REDACTED]')
     .replace(/\p{Cc}+/gu, ' ')
     .trim()
     .slice(0, limit);
@@ -93,8 +100,9 @@ export async function captureKimiLedgerBoundary(input: {
   readonly sessionId: string;
 }): Promise<KimiLedgerBoundary | null> {
   try {
-    const info = await stat(kimiSessionTurnLedgerPath(input));
-    if (!info.isFile()) return null;
+    const file = kimiSessionTurnLedgerPath(input);
+    const info = await lstat(file);
+    if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || (await realpath(file)) !== file) return null;
     return { size: info.size };
   } catch (error) {
     // No ledger yet is a valid zero boundary; any other failure stays unknown.
@@ -148,13 +156,15 @@ export async function readKimiTurnOutcome(input: {
   readonly boundary: KimiLedgerBoundary;
 }): Promise<KimiTurnOutcome> {
   const path = kimiSessionTurnLedgerPath(input);
-  let info: Awaited<ReturnType<typeof stat>>;
+  let info: Awaited<ReturnType<typeof lstat>>;
   try {
-    info = await stat(path);
+    info = await lstat(path);
+    if ((await realpath(path)) !== path) return { kind: 'unknown' };
   } catch {
     return { kind: 'unknown' };
   }
-  if (!info.isFile() || info.size < input.boundary.size) return { kind: 'unknown' };
+  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size < input.boundary.size)
+    return { kind: 'unknown' };
   if (info.size === input.boundary.size) return { kind: 'unknown' };
   const start = Math.max(input.boundary.size, info.size - TAIL_BYTES);
   const chunk = await readRange(path, start, info.size);
