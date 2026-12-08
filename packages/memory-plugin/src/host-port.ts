@@ -127,6 +127,6 @@ export interface MemoryDatabasePort {
   readonly canonicalPath: string;
   /** Storage format the Host can still read and roll back to. */
   readonly storageFormat: 1;
-  /** Host permits the Worker to provision an absent or empty canonical database. */
+  /** Host assigns the Worker canonical evidence schema ownership, including provisioning and compatible legacy upgrades. */
   readonly allowProvision?: boolean;
 }

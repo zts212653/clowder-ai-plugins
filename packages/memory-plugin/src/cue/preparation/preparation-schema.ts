@@ -1,6 +1,24 @@
 import type Database from 'better-sqlite3';
 
 /** Opportunity coordinates only. All consumption continues in memory_cue_events. */
+export const CONTEXT_SOURCE_OPPORTUNITY_SCHEMA = `
+CREATE TABLE IF NOT EXISTS memory_cue_context_opportunities (
+  opportunity_id TEXT PRIMARY KEY,
+  scope_key TEXT NOT NULL,
+  context_epoch INTEGER NOT NULL CHECK(context_epoch > 0),
+  source_message_id TEXT NOT NULL,
+  consumer_cat_id TEXT NOT NULL,
+  variant TEXT NOT NULL CHECK(variant IN ('fresh_context_sources','authorized_task_sources')),
+  evidence_json TEXT NOT NULL,
+  ingress_json TEXT NOT NULL,
+  authority_digest TEXT NOT NULL,
+  omissions_json TEXT NOT NULL DEFAULT '[]',
+  occurred_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  committed_generation_id TEXT,
+  UNIQUE(scope_key, context_epoch, consumer_cat_id)
+);`;
+
 export function installWorkPreparationSchema(db: Database.Database): void {
   const table = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='memory_cue_events'").get() as {
     sql: string;
@@ -29,15 +47,7 @@ export function installWorkPreparationSchema(db: Database.Database): void {
     db.exec('ALTER TABLE memory_cue_events_preparation RENAME TO memory_cue_events');
     for (const dependent of dependents) db.exec(dependent.sql);
   }
-  db.exec(`CREATE TABLE IF NOT EXISTS memory_cue_context_opportunities (
-    opportunity_id TEXT PRIMARY KEY, scope_key TEXT NOT NULL,
-    context_epoch INTEGER NOT NULL CHECK(context_epoch > 0),
-    source_message_id TEXT NOT NULL, consumer_cat_id TEXT NOT NULL,
-    variant TEXT NOT NULL CHECK(variant IN ('fresh_context_sources','authorized_task_sources')),
-    evidence_json TEXT NOT NULL, ingress_json TEXT NOT NULL, authority_digest TEXT NOT NULL,
-    omissions_json TEXT NOT NULL DEFAULT '[]', occurred_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
-    committed_generation_id TEXT, UNIQUE(scope_key,context_epoch,consumer_cat_id)
-  );
+  db.exec(`${CONTEXT_SOURCE_OPPORTUNITY_SCHEMA}
   CREATE TABLE IF NOT EXISTS memory_cue_preparation_opportunities (
     opportunity_id TEXT PRIMARY KEY,
     owner_user_id TEXT NOT NULL, thread_id TEXT NOT NULL, invocation_id TEXT NOT NULL,

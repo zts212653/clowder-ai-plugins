@@ -2,7 +2,11 @@ import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertMemoryEvidenceLayout } from '@clowder-ai/plugin-memory-contract/evidence-layout';
+import {
+  MEMORY_EVIDENCE_LAYOUT_VERSION,
+  assertMemoryEvidenceLayout,
+} from '@clowder-ai/plugin-memory-contract/evidence-layout';
+import { quarantineGenerationInvalidations } from '@clowder-ai/plugin-memory-contract/vector-generation-maintenance';
 import {
   installGenerationVectorTriggers,
   vectorGenerationTables,
@@ -11,6 +15,7 @@ import Database from 'better-sqlite3';
 import { EVIDENCE_SCHEMA_V84 } from './evidence-schema-v84.js';
 import { EventMemoryStore } from './events/EventMemoryStore.js';
 import type { MemoryHostPorts } from './host-port.js';
+import { migrateLegacyEvidence } from './legacy-evidence-migrations.js';
 
 export function loadMemoryVectorExtension(db: Database.Database): boolean {
   if (db.prepare("SELECT 1 FROM pragma_module_list WHERE name='vec0'").get()) return true;
@@ -32,6 +37,36 @@ export function memorySqliteBinding(): string {
 
 function isEmptyEvidence(db: Database.Database): boolean {
   return !db.prepare("SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 1").get();
+}
+
+function evidenceSchemaVersion(db: Database.Database): number | null {
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_version'").get()) return null;
+  const version = db.prepare('SELECT MAX(version) FROM schema_version').pluck().get();
+  return typeof version === 'number' && Number.isInteger(version) ? version : null;
+}
+
+function canUpgradeLegacyEvidence(db: Database.Database, version: number | null): boolean {
+  if (version === null || version < 1 || version >= MEMORY_EVIDENCE_LAYOUT_VERSION) return false;
+  const columns = new Set(db.prepare("SELECT name FROM pragma_table_info('evidence_docs')").pluck().all());
+  return ['anchor', 'kind', 'status', 'title', 'updated_at'].every((column) => columns.has(column));
+}
+
+function prepareLegacyVectorConnection(db: Database.Database): void {
+  const exists = db.prepare('SELECT 1 FROM sqlite_schema WHERE name=?');
+  const generations = (['g0', 'g1'] as const).map((id) => vectorGenerationTables(id));
+  if (!generations.some((tables) => exists.get(tables.documents) || exists.get(tables.passages))) return;
+  try {
+    if (loadMemoryVectorExtension(db)) {
+      for (const tables of generations) {
+        installGenerationVectorTriggers(db, tables, 'documents');
+        installGenerationVectorTriggers(db, tables, 'passages');
+      }
+      return;
+    }
+  } catch {
+    // Existing physical vectors require quarantine when the extension cannot register their triggers.
+  }
+  quarantineGenerationInvalidations(db);
 }
 
 function provisionEvidence(db: Database.Database): void {
@@ -59,12 +94,19 @@ export async function openMemoryStorage({ memoryDatabase, memoryData, memoryEmbe
 }> {
   const nativeBinding = memorySqliteBinding();
   const { canonicalPath, allowProvision } = memoryDatabase;
-  let needsProvision = allowProvision === true && !existsSync(canonicalPath);
+  const ownsSchema = allowProvision === true;
+  let needsProvision = ownsSchema && !existsSync(canonicalPath);
+  let maintainLegacyLayout = false;
   if (!needsProvision) {
     const probe = new Database(canonicalPath, { readonly: true, fileMustExist: true, nativeBinding });
     try {
-      needsProvision = allowProvision === true && isEmptyEvidence(probe);
-      if (!needsProvision) assertMemoryEvidenceLayout(probe, 'plugin');
+      needsProvision = ownsSchema && isEmptyEvidence(probe);
+      if (!needsProvision) {
+        const version = ownsSchema ? evidenceSchemaVersion(probe) : null;
+        const canUpgrade = ownsSchema && canUpgradeLegacyEvidence(probe, version);
+        if (!canUpgrade) assertMemoryEvidenceLayout(probe, 'plugin');
+        maintainLegacyLayout = canUpgrade || version === MEMORY_EVIDENCE_LAYOUT_VERSION;
+      }
     } finally {
       probe.close();
     }
@@ -76,6 +118,14 @@ export async function openMemoryStorage({ memoryDatabase, memoryData, memoryEmbe
     db.pragma('busy_timeout = 5000');
     db.pragma('foreign_keys = ON');
     if (needsProvision) provisionEvidence(db);
+    if (maintainLegacyLayout) {
+      prepareLegacyVectorConnection(db);
+      db.transaction(() => {
+        migrateLegacyEvidence(db);
+        assertMemoryEvidenceLayout(db, 'plugin');
+      }).immediate();
+      prepareLegacyVectorConnection(db);
+    }
     if (memoryEmbedding) loadMemoryVectorExtension(db);
     if (memoryData.eventDbPath !== ':memory:') await mkdir(dirname(memoryData.eventDbPath), { recursive: true });
     await events.initialize();
