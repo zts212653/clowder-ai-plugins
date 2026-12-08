@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fixture, member, nativeThread, nativeTurn, signal, turn } from './fixture.mjs';
 
@@ -277,6 +280,13 @@ test('one delivery ID writes at most one native input within the active turn', a
 });
 
 test('detection uses the read-only Host inspection port', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'codex-detect-'));
+  const previous = process.env;
+  process.env = { ...previous, CODEX_HOME: home, ProgramData: home, CODEX_API_KEY: '', OPENAI_API_KEY: '', OPENAI_BASE_URL: '', OPENAI_API_BASE: '' };
+  t.after(async () => {
+    process.env = previous;
+    await rm(home, { recursive: true, force: true });
+  });
   const f = fixture();
   t.after(() => f.stop());
   assert.deepEqual(await f.actions.detect({}, f.context), { status: 'unavailable' });
@@ -288,6 +298,6 @@ test('detection uses the read-only Host inspection port', async (t) => {
         return { status: 'ready', version: '0.173.0' };
       },
     },
-  }), { status: 'ready', version: '0.173.0' });
+  }), { status: 'login-required', version: '0.173.0', configurationMode: 'native', requiresSetup: true });
   assert.equal(f.starts.length, 0);
 });

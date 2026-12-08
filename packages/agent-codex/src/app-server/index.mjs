@@ -1,3 +1,4 @@
+import { codexNativeOptions, detectCodexNative } from '../native-configuration.mjs';
 import { appServerTurnUsage, prepareWatcherPlan, watcherHistoryCall, watcherToolHandler } from './watcher-session.mjs';
 import { matchesLiveMcpInventory, runLiveSession } from './live-session.mjs';
 import { createHash } from 'node:crypto';
@@ -81,10 +82,9 @@ function create() {
             input: { steer: true, readReceipt: true, inspect: true },
           }),
           async detect(_input, context) {
-            const state = await context?.nativeRuntime?.inspect?.(context.signal);
-            if (!state) return unavailable;
-            return state.version ? { status: state.status, version: state.version } : { status: state.status };
+            return (await detectCodexNative(context, true)) ?? unavailable;
           },
+          options: (input, context) => codexNativeOptions(input, context, true),
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
             if (!runtime?.openProcess || sessions.has(input.sessionId)) {

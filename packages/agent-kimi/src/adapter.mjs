@@ -1,10 +1,31 @@
 import { createHash } from 'node:crypto';
+import declaration from '../agent-adapter-v2.json' with { type: 'json' };
 import { streamKimiAcpTurn } from './kimi-acp-turn.mjs';
 import { normalizeKimiEvent } from './kimi-events.mjs';
 import { buildKimiLaunchArguments } from './kimi-launch.mjs';
 import { parseKimiCliUsageOutput } from './kimi-quota.mjs';
 
+const capabilities = { carriers: declaration.adapters[0].carriers };
 const portMissing = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
+
+async function readKimiModelOptions({ model }, context) {
+  const readCatalog = context?.nativeRuntime?.readCatalog;
+  if (!readCatalog) throw new Error('catalog_unavailable');
+  const { defaultModel, thinkingEnabled, models: rows } = await readCatalog(context.signal);
+  const models = rows.map(({ alias, defaultEffort, efforts }) => ({
+    value: alias,
+    label: alias,
+    defaultEffort,
+    efforts: (efforts ?? []).map((value) => ({ value, label: value })),
+  }));
+  const defaultEffort = models.find(({ value }) => value === defaultModel)?.defaultEffort;
+  if (defaultModel && !models.some(({ value }) => value === defaultModel)) {
+    models.unshift({ value: defaultModel, label: defaultModel, efforts: [] });
+  }
+  const selectedModel = model || defaultModel;
+  const selected = models.find(({ value }) => value === selectedModel);
+  return { defaultModel, defaultEffort, models, selectedModel, selected, thinkingEnabled };
+}
 
 // nativeRuntime is a Host grant for this call. No executable path, account
 // environment or other role's session comes from the worker's input DTO.
@@ -18,24 +39,21 @@ function create() {
           describe: () => ({ title: 'Kimi Code' }),
           async detect(_input, context) {
             const state = await context?.nativeRuntime?.inspect?.(context.signal) ?? portMissing;
-            return state;
+            return state.status === 'ready' ? { ...state, capabilities } : state;
           },
-          async catalog({ model }, context) {
-            const readCatalog = context?.nativeRuntime?.readCatalog;
-            if (!readCatalog) throw new Error('catalog_unavailable');
-            const { defaultModel, thinkingEnabled, models: rows } = await readCatalog(context.signal);
-            const models = rows.map(({ alias, defaultEffort, efforts }) => ({
-              value: alias,
-              label: alias,
-              defaultEffort,
-              efforts: (efforts ?? []).map((value) => ({ value, label: value })),
-            }));
-            const defaultEffort = models.find(({ value }) => value === defaultModel)?.defaultEffort;
-            if (defaultModel && !models.some(({ value }) => value === defaultModel)) {
-              models.unshift({ value: defaultModel, label: defaultModel, efforts: [] });
-            }
-            const selectedModel = model || defaultModel;
-            const selected = models.find(({ value }) => value === selectedModel);
+          async options(input, context) {
+            const { defaultModel, defaultEffort, models, selected } = await readKimiModelOptions(input, context);
+            return {
+              models: models.map(({ value, label, efforts }) => ({ value, label, efforts })),
+              ...(defaultModel ? { configuredModel: defaultModel } : {}),
+              ...(defaultEffort ? { configuredEffort: defaultEffort } : {}),
+              ...(selected ? { effortOptions: selected.efforts } : {}),
+              capabilities,
+            };
+          },
+          async catalog(input, context) {
+            const { defaultModel, defaultEffort, models, selectedModel, selected, thinkingEnabled } =
+              await readKimiModelOptions(input, context);
             return {
               status: models.length ? 'configured' : 'unavailable',
               models,

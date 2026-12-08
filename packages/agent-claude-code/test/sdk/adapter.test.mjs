@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { test } from 'node:test';
 import { fixtureRuntime, nativeId, open, startAdapter, turn } from './adapter-fixture.mjs';
@@ -107,7 +110,15 @@ test('Host cancellation before the first turn prevents launch', async (t) => {
   assert.equal(children.length, 0);
 });
 
-test('detection uses the read-only Host inspection port', async () => {
+test('detection uses the read-only Host inspection port', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'claude-sdk-detect-'));
+  const previous = process.env;
+  process.env = { ...previous, CLAUDE_CONFIG_DIR: home, CLAUDE_SECURESTORAGE_CONFIG_DIR: home, ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', ANTHROPIC_BASE_URL: '',
+    ANTHROPIC_MODEL: '', CLAUDE_CODE_EFFORT_LEVEL: '' };
+  t.after(async () => {
+    process.env = previous;
+    await rm(home, { recursive: true, force: true });
+  });
   const { createClaudeSdkAdapter } = await import('../../src/sdk/index.mjs');
   const adapter = createClaudeSdkAdapter(() => { assert.fail('Detection must not start an SDK query'); });
   const signal = new AbortController().signal;
@@ -120,7 +131,7 @@ test('detection uses the read-only Host inspection port', async () => {
         return { status: 'login-required' };
       },
     },
-  }), { status: 'login-required' });
+  }), { status: 'login-required', requiresExplicitModel: true });
 });
 
 
