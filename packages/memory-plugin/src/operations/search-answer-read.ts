@@ -90,6 +90,7 @@ export async function dispatchSearchAnswerRead(
           responseDigest: row.responseDigest,
           targetThreadId: row.targetThreadId,
           boundMessageId: row.boundMessageId,
+          boundBlockId: row.blockId,
           responseJson: row.responseJson,
         }),
       ),

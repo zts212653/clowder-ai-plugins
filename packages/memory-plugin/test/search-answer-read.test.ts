@@ -80,6 +80,7 @@ test('search answer direct and forwarded bindings prove the exact immutable save
     async proveAnswerSnapshot(input) {
       assert.equal(input.publicationRef, ref);
       assert.equal(input.boundMessageId, 'original');
+      assert.equal(input.boundBlockId, 'original-block');
       assert.equal(input.targetThreadId, 'birth');
       assert.equal(input.responseJson, snapshot);
       return { status: 'verified', responseJson: snapshot, changedSources: 0, decisionUpdated: false };

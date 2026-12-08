@@ -34,6 +34,7 @@ export const memorySearchAnswerProofInputSchema = memorySearchAnswerReadInputSch
   responseDigest,
   targetThreadId: threadId,
   boundMessageId: messageId,
+  boundBlockId: blockId,
   responseJson,
 });
 export const memorySearchAnswerProofResultSchema = z.discriminatedUnion('status', [
