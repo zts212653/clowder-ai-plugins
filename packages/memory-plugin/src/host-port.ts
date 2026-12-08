@@ -1,6 +1,6 @@
 import type { CueInvocationAdmission } from '@clowder-ai/plugin-memory-contract/cue';
 import type { RecallInvocationOwner } from '@clowder-ai/plugin-memory-contract/governance';
-import type { CanonicalSearchCandidate, MessagePassageCandidate, MessageSearchAdmission, MessageSearchResult } from '@clowder-ai/plugin-memory-contract/search';
+import type { CanonicalSearchCandidate, MessageNavigationAdmission, MessageNavigationRead, MessagePassageCandidate, MessageSearchAdmission, MessageSearchResult } from '@clowder-ai/plugin-memory-contract/search';
 import type { MemoryThreadKvPort } from '@clowder-ai/plugin-memory-contract/thread-kv';
 import type { MatterSourceReaders } from './matters/matter-source.js';
 import type { MatterCallAuthority } from './operations/matter.js';
@@ -21,6 +21,7 @@ export interface MemoryHostPorts {
     readonly tasteOwnerUserId?: string;
     readonly tastePublisherName?: string;
     readonly projectIndex?: {
+      readonly homeProjectPath?: string;
       readonly docsRoot: string;
       readonly roadmapPath?: string;
       readonly ownerUserId: string;
@@ -35,6 +36,9 @@ export interface MemoryHostPorts {
     caller(): Promise<MatterCallAuthority>;
     assertCurrent(): Promise<void>;
     publishMatterChange(): Promise<void>;
+    hasAuthoredHtmlWidget?(): Promise<boolean>;
+    currentWorkPreparationScope?(): Promise<{ sourceMessageId: string; contextEpoch: number; projectPath?: string } | null>;
+    readMessageNavigationSource?(input: MessageNavigationRead): Promise<MessageNavigationAdmission | null>;
     admitCueInvocation?(input: { threadId: string; invocationId: string }): Promise<CueInvocationAdmission>;
     resolveRecallInvocation?(input: { invocationId: string }): Promise<RecallInvocationOwner>;
     isRecallThreadOwned?(input: { threadId: string }): Promise<boolean>;

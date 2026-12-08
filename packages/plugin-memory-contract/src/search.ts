@@ -116,3 +116,34 @@ export interface MessageSearchAdmission {
   threadIds: string[];
   excludedSource?: { threadId: string; messageId: string };
 }
+
+export const messageNavigationReferenceSchema = z.object({
+  threadId: id,
+  messageId: id.optional(),
+  contentRevision: z.string().optional(),
+}).strict();
+export const messageNavigationReadSchema = z.object({
+  threadId: id,
+  messageId: id,
+  contentRevision: z.string(),
+}).strict();
+export type MessageNavigationRead = z.infer<typeof messageNavigationReadSchema>;
+
+const navigableMessageSchema = z.object({
+  threadId: id,
+  messageId: id,
+  content: z.string(),
+  speaker: z.string(),
+  speakerLabel: z.string().optional(),
+  timestamp: z.number(),
+  contentRevision: z.string(),
+  truncated: z.boolean(),
+}).strict();
+export const messageNavigationAdmissionSchema = z.object({
+  status: z.literal('available'),
+  target: messageNavigationReferenceSchema,
+  updated: z.boolean(),
+  message: navigableMessageSchema.optional(),
+  following: navigableMessageSchema.array().optional(),
+}).strict();
+export type MessageNavigationAdmission = z.infer<typeof messageNavigationAdmissionSchema>;
