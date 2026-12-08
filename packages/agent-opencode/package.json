@@ -16,6 +16,8 @@
   },
   "files": [
     "dist/entrypoint.mjs",
+    "src/run-json/native-turn.mjs",
+    "src/run-json/opencode-event-parser.mjs",
     "plugin.yaml",
     "agent-adapter-v2.json",
     "README.md",

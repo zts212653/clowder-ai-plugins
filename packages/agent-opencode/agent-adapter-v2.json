@@ -63,62 +63,121 @@
         "inspectLocalSession"
       ],
       "catalogProbe": {
-        "args": ["models", "--standalone"],
+        "args": [
+          "models",
+          "--standalone"
+        ],
         "format": "model-id-lines",
-        "result": { "list": "models", "fields": ["id"] }
+        "result": {
+          "list": "models",
+          "fields": [
+            "id"
+          ]
+        }
       },
       "legacyRefs": [
         "plugin:local.agent-opencode-run-json-candidate/opencode-run-json"
       ],
       "launchPlan": [
         {
+          "id": "check",
+          "action": "openSession",
+          "mode": "normal",
+          "executable": {
+            "source": "packageNode",
+            "command": "src/run-json/native-turn.mjs",
+            "nativeInput": {
+              "command": "opencode",
+              "nativePathEnvironment": [
+                "CAT_CAFE_OPENCODE_DATA_HOME",
+                "XDG_DATA_HOME"
+              ]
+            }
+          },
+          "args": [
+            "check"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "check-read-only",
+          "action": "openSession",
+          "mode": "read_only",
+          "executable": {
+            "source": "packageNode",
+            "command": "src/run-json/native-turn.mjs",
+            "nativeInput": {
+              "command": "opencode",
+              "nativePathEnvironment": [
+                "CAT_CAFE_OPENCODE_DATA_HOME",
+                "XDG_DATA_HOME"
+              ]
+            }
+          },
+          "args": [
+            "check"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
           "id": "turn",
           "action": "startTurn",
-          "requiresNativeProfile": true,
-          "executable": { "source": "path", "command": "opencode" },
+          "mode": "normal",
+          "executable": {
+            "source": "packageNode",
+            "command": "src/run-json/native-turn.mjs",
+            "nativeInput": {
+              "command": "opencode",
+              "recordPreparedInput": true,
+              "messageImages": true,
+              "workspaceInstructions": "OPENCODE.md",
+              "nativePathEnvironment": [
+                "CAT_CAFE_OPENCODE_DATA_HOME",
+                "XDG_DATA_HOME"
+              ],
+              "secretHookAsset": "secret-opencode-plugin.mjs"
+            }
+          },
+          "args": [],
           "cwd": "workspace",
           "transport": "stdio",
-          "args": [
-            "run", "--standalone",
-            { "input": "resumeSessionId", "flag": "--session" },
-            { "input": "model", "flag": "-m" },
-            "--format", "json", "--auto",
-            { "input": "messageImagePaths", "flag": "--file" },
-            "--", { "input": "prompt" }
-          ]
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"prompt\":{{input}}}"
+          }
         },
         {
           "id": "read-only-turn",
           "action": "startTurn",
-          "requiresNativeProfile": true,
-          "executable": { "source": "path", "command": "opencode" },
+          "mode": "read_only",
+          "executable": {
+            "source": "packageNode",
+            "command": "src/run-json/native-turn.mjs",
+            "nativeInput": {
+              "command": "opencode",
+              "recordPreparedInput": true,
+              "messageImages": true,
+              "workspaceInstructions": "OPENCODE.md",
+              "nativePathEnvironment": [
+                "CAT_CAFE_OPENCODE_DATA_HOME",
+                "XDG_DATA_HOME"
+              ],
+              "secretHookAsset": "secret-opencode-plugin.mjs"
+            }
+          },
+          "args": [],
           "cwd": "workspace",
           "transport": "stdio",
-          "args": [
-            "run", "--standalone", "--agent", "cat-cafe-read-only",
-            { "input": "resumeSessionId", "flag": "--session" },
-            { "input": "model", "flag": "-m" },
-            "--format", "json",
-            { "input": "messageImagePaths", "flag": "--file" },
-            "--", { "input": "prompt" }
-          ]
-        },
-        {
-          "id": "finalize-turn",
-          "action": "startTurn",
-          "requiresNativeProfile": true,
-          "executable": { "source": "path", "command": "opencode" },
-          "cwd": "workspace",
-          "transport": "stdio",
-          "args": [
-            "run", "--standalone", "--agent", "cat-cafe-no-tool-finalizer",
-            "--session", { "input": "resumeSessionId" },
-            { "input": "model", "flag": "-m" },
-            "--format", "json", "--",
-            "The previous OpenCode turn stopped after a tool call. Do not call any tools. Use the result already in this session to write the final answer. If the result is insufficient, state the limitation."
-          ]
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"prompt\":{{input}}}"
+          }
         }
-      ]
+      ],
+      "profileScope": "member",
+      "sessionLifetime": "turn"
     }
   ]
 }
