@@ -35,10 +35,12 @@ import type { MemoryHostPorts } from './host-port.js';
 import { dispatchMessageSearch } from './message-search/dispatch.js';
 import { openMemoryStorage } from './open-memory-storage.js';
 import { dispatchMemory } from './operations/dispatch.js';
+import { createEntityProposalDispatch } from './operations/entity-proposal-decisions.js';
 import { createEntityDispatch } from './operations/entity.js';
 import { createCurationRuntime } from './operations/curation.js';
 import { createDistillation } from './operations/distillation.js';
 import { createDiaryProjection } from './operations/diary.js';
+import { createEventCorrectionDispatcher } from './operations/event-correction-proposals.js';
 import { dispatchEvent } from './operations/event.js';
 import { dispatchGovernance } from './operations/governance.js';
 import { dispatchQueryReplay } from './operations/governance-query-replay.js';
@@ -65,6 +67,8 @@ import { dispatchPeopleRedaction } from './operations/people-owner-action.js';
 import { dispatchPeopleOwnerMutation } from './operations/people-owner-mutations.js';
 import { dispatchPeopleProposalTransition } from './operations/people-write.js';
 import { createPeopleReads } from './operations/people-read.js';
+import { createProfileProposalDecisionDispatcher } from './operations/profile-proposal-decisions.js';
+import { dispatchPublishedEvidenceSource } from './operations/published-evidence-source.js';
 import { dispatchProfileApproval } from './operations/profile-approval.js';
 import { dispatchProfile } from './operations/profile.js';
 import { dispatchPerspective } from './operations/perspective.js';
@@ -80,9 +84,13 @@ import {
 import { dispatchRecallPersist } from './operations/recall-write.js';
 import { dispatchSearchAnswerWrite } from './operations/search-answer-write.js';
 import { SearchOperations } from './operations/search.js';
+import { createTasteProposalCaptureDispatcher } from './operations/taste-proposal-capture.js';
+import { createTasteProposalDispatch } from './operations/taste-proposal-decisions.js';
 import { createTasteWriteDispatch } from './operations/taste-write.js';
 import { createTasteDispatch } from './operations/taste.js';
 import { createTasteObservatory } from './taste-observatory-runtime.js';
+import { TasteMemoryReader } from './taste/TasteMemoryReader.js';
+import { TasteMemoryLifecycleStore } from './taste/TasteMemoryLifecycleStore.js';
 import { FileTasteRepository } from './taste/TasteRepository.js';
 import { FileProfileRepository } from './profile/FileProfileRepository.js';
 import { ProfileMemoryLifecycleStore } from './profile/ProfileMemoryLifecycleStore.js';
@@ -95,7 +103,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady,
-  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady }: {
+  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -116,6 +124,13 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   peopleOwnerMutationsReady: boolean;
   peopleRedactionReady: boolean;
   peopleDeferredReadReady: boolean;
+  eventCorrectionReady: boolean;
+  tasteProposalReady: boolean;
+  tasteProposalWriteReady: boolean;
+  tasteProposalCaptureReady: boolean;
+  entityProposalReady: boolean;
+  profileProposalReady: boolean;
+  publishedSourceReady: boolean;
 }): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
@@ -158,6 +173,14 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...Object.keys(memoryProjectIndexResponses),
       ...Object.keys(matterOutputSchemas),
       ...Object.keys(eventOutputSchemas),
+      'event.read_usage',
+      ...(eventCorrectionReady ? ['event.correction.get', 'event.correction.decide'] : []),
+      ...(tasteProposalReady ? ['taste.proposal.get', 'taste.proposal.preview'] : []),
+      ...(tasteProposalWriteReady ? ['taste.proposal.decide'] : []),
+      ...(tasteProposalCaptureReady ? ['taste.propose'] : []),
+      ...(entityProposalReady ? ['entity.proposal.decide'] : []),
+      ...(profileProposalReady ? ['profile.proposal.get', 'profile.proposal.decide'] : []),
+      ...(publishedSourceReady ? ['evidence.published_source'] : []),
       ...Object.keys(profileOutputSchemas),
       CAPSULE_APPROVAL_OPERATION,
       CORPUS_APPROVAL_OPERATION,
@@ -231,6 +254,7 @@ async function activate(ports: MemoryHostPorts) {
   const peopleSubject = peopleRegistry && ports.memoryPeopleRead && ports.memoryPeopleSubject &&
     createPeopleSubjectResolver(peopleRegistry, memorySource, ports.memoryPeopleRead, ports.memoryPeopleSubject);
   const entity = createEntityDispatch(storage, memorySource);
+  const entityProposals = ports.memoryEntityProposals && createEntityProposalDispatch(storage, memorySource, ports.memoryEntityProposals);
   const taste = memoryData.tasteProjectRoot && createTasteDispatch(storage.db, memoryData.tasteProjectRoot, memorySource);
   const profileRepository = new FileProfileRepository({ dataDir: memoryData.dataDir });
   const capsules = new Map<string, SessionInitResult['fragments'][number]>();
@@ -254,6 +278,14 @@ async function activate(ports: MemoryHostPorts) {
     db: storage.db,
     repository: profileRepository,
   });
+  const profileProposals = ports.memoryProfileProposals && createProfileProposalDecisionDispatcher(
+    memorySource, ports.memoryProfileProposals, async (request) => {
+      const result = await dispatchProfileApproval(profileRepository, storage, memorySource, request);
+      if (request.operation === CAPSULE_APPROVAL_OPERATION && result.outcome === 'written')
+        refreshCapsule((await memorySource.caller()).userId);
+      return result;
+    },
+  );
   const search = new SearchOperations(storage.db, ports.memoryEmbedding, () => memorySource.assertCurrent());
   const projectIndexClaims = new Set<string>();
   const documents = memoryData.projectIndex && new ProjectDocumentIndex(storage, memoryData.projectIndex);
@@ -273,9 +305,24 @@ async function activate(ports: MemoryHostPorts) {
   } catch (error) {
     console.warn('[memory] Taste takeaway candidate import failed', error);
   }
+  const eventCorrections = createEventCorrectionDispatcher(storage, memorySource, ports.memoryEventCorrection);
+  const tasteProposals = ports.memoryTasteProposals &&
+    createTasteProposalDispatch(memorySource, ports.memoryTasteProposals, tasteWriter ? tasteWriter.writeProposal : undefined);
+  const tasteCapture = ports.memoryTasteProposalCapture && createTasteProposalCaptureDispatcher(
+    memorySource, ports.memoryTasteProposalCapture, memoryData.tasteProjectRoot && memoryData.tasteOwnerUserId
+      ? new TasteMemoryReader(new FileTasteRepository(memoryData.tasteProjectRoot), memoryData.tasteOwnerUserId, {
+        lifecycle: new TasteMemoryLifecycleStore(storage.db),
+      }) : undefined,
+  );
   const pendingTasteWrites = new Set<Promise<unknown>>();
   const descriptor = memoryDescriptor({
     tasteReady: Boolean(taste), projectReady: Boolean(documents), diaryReady: Boolean(diary),
+    eventCorrectionReady: Boolean(ports.memoryEventCorrection), tasteProposalReady: Boolean(tasteProposals),
+    tasteProposalWriteReady: Boolean(tasteProposals && tasteWriter),
+    tasteProposalCaptureReady: Boolean(tasteCapture),
+    entityProposalReady: Boolean(entityProposals),
+    profileProposalReady: Boolean(profileProposals),
+    publishedSourceReady: Boolean(documents && memoryData.projectIndex?.publishedRoot),
     messageSearchReady: Boolean(messageSearch), distillationReady: Boolean(distillation), observatoryReady: Boolean(observatory),
     cueBatchReady: Boolean(admitCueInvocation), cueToolsReady: Boolean(cueTools), peopleReadReady: Boolean(peopleReads),
     recallPageReady: Boolean(admitCueInvocation && memoryData.projectIndex && ports.memoryRecallPage),
@@ -326,6 +373,19 @@ async function activate(ports: MemoryHostPorts) {
           if (ports.memoryPeopleOwnerMutations &&
             (operation === 'people.claim.correct' || operation === 'people.claim.retire' || operation === 'people.event.amend'))
             return dispatchPeopleOwnerMutation(memorySource, ports.memoryPeopleOwnerMutations, input);
+          if (operation === 'event.read_usage' || operation === 'event.correction.get' || operation === 'event.correction.decide')
+            return eventCorrections(input);
+          if (tasteProposals && (operation === 'taste.proposal.get' || operation === 'taste.proposal.preview' || operation === 'taste.proposal.decide')) {
+            const pending = tasteProposals(input);
+            pendingTasteWrites.add(pending);
+            return pending.finally(() => pendingTasteWrites.delete(pending));
+          }
+          if (operation === 'taste.propose' && tasteCapture) return tasteCapture(input);
+          if (operation === 'entity.proposal.decide' && entityProposals) return entityProposals(input);
+          if ((operation === 'profile.proposal.get' || operation === 'profile.proposal.decide') && profileProposals)
+            return profileProposals(input);
+          if (operation === 'evidence.published_source' && memoryData.projectIndex)
+            return dispatchPublishedEvidenceSource(documents, memorySource, memoryData.projectIndex.ownerUserId, input);
           if (operation === 'people.abstain') return dispatchPeopleAbstain(memorySource, (input as { input?: unknown }).input);
           if (operation === 'people.defer' && peopleRegistry && ports.memoryPeopleDeferredCapture && ports.memoryPeopleRead)
             return dispatchPeopleDefer(peopleRegistry, memorySource, ports.memoryPeopleRead, ports.memoryPeopleDeferredCapture, (input as { input?: unknown }).input);

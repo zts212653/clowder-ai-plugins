@@ -61,3 +61,4 @@ export const knowledgeOperations = knowledgeDispatchSchema.options.map((schema) 
 export * from './library-read.js';
 export * from './library-knowledge-write.js';
 export * from './library-perspectives-federated.js';
+export * from './library-published-source.js';

@@ -157,6 +157,28 @@ export class ProjectDocumentIndex {
 		return this.run(paths, false, false, assertCurrent);
 	}
 
+	async readPublishedSource(anchor: string, expectedHash: string) {
+		const source = this.#published;
+		if (!source) return { status: "not_configured" as const };
+		const select = this.storage.db.prepare<[string], { source_path: string | null; source_hash: string | null }>(
+			"SELECT source_path, source_hash FROM evidence_docs WHERE anchor=? COLLATE NOCASE AND collection_id IS NULL AND world_id IS NULL",
+		);
+		const item = select.get(anchor);
+		if (!item?.source_path) return { status: "unavailable" as const };
+		if (item.source_hash !== expectedHash) return { status: "source_changed" as const };
+		const snapshot = await source.snapshot();
+		const scanned = (await snapshot.scan([item.source_path.replaceAll("\\", "/")]))
+			.find(({ item: entry }) => entry.anchor === anchor);
+		if (!scanned) return { status: "unavailable" as const };
+		const actualHash = createHash("sha256").update(scanned.rawContent).digest("hex").slice(0, 16);
+		const current = select.get(anchor);
+		if (!current) return { status: "unavailable" as const };
+		if (actualHash !== expectedHash || current.source_hash !== expectedHash || current.source_path !== item.source_path)
+			return { status: "source_changed" as const };
+		return { status: "ready" as const, content: scanned.rawContent, revision: snapshot.revision,
+			sourcePath: item.source_path, authorizationPath: resolve(this.#root, item.source_path) };
+	}
+
 	addExcludes(paths: string[]): void {
 		if (this.#published) this.#published.addExcludePatterns(paths);
 		else if (this.#scanner instanceof CatCafeScanner)

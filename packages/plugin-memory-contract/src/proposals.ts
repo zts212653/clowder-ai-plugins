@@ -1,0 +1,5 @@
+export * from './proposals-event.js';
+export * from './proposals-taste.js';
+export * from './proposals-taste-capture.js';
+export * from './proposals-entity.js';
+export * from './proposals-profile.js';

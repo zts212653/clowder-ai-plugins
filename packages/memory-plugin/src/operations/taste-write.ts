@@ -1,4 +1,7 @@
-import { tasteWriteDispatchSchema } from '@clowder-ai/plugin-memory-contract/taste';
+import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
+import type { TasteProposalRecord } from '@clowder-ai/plugin-memory-contract/proposals';
+import { type TasteVignetteApproval, tasteWriteDispatchSchema } from '@clowder-ai/plugin-memory-contract/taste';
 import type { MemoryHostPorts } from '../host-port.js';
 import type { openMemoryStorage } from '../open-memory-storage.js';
 import { TasteMemoryLifecycle } from '../taste/TasteMemoryLifecycle.js';
@@ -6,7 +9,7 @@ import { TasteMemoryLifecycleStore } from '../taste/TasteMemoryLifecycleStore.js
 import { isTastePublicationIndeterminateError, TasteMemoryProjectionWriter } from '../taste/TasteMemoryProjectionWriter.js';
 import { FileTasteRepository } from '../taste/TasteRepository.js';
 import { importTasteTakeawayCandidates } from '../taste/TasteTakeawayCandidateImporter.js';
-import { tasteDocumentAnchor, tasteMemoryId, validTasteSourcePath } from '../taste/taste-memory-identity.js';
+import { sourcePathFromTasteAnchor, tasteDocumentAnchor, tasteMemoryId, validTasteSourcePath } from '../taste/taste-memory-identity.js';
 import { createVignetteWriter } from '../taste/writeVignette.js';
 import { maintainIndexDocuments } from './index-documents.js';
 
@@ -34,7 +37,30 @@ export function createTasteWriteDispatch(
       if (sourcePath.startsWith('docs/')) options.onPublished?.();
     },
   });
+  const publishVignette = async (input: TasteVignetteApproval) => {
+    const result = await writeVignette(input);
+    if (input.privacy === 'public') options.onPublished?.();
+    return result;
+  };
   return {
+    async writeProposal(proposal: TasteProposalRecord) {
+      if (!proposal.correctionTarget) {
+        const { id, catId, scene, quote, tags, takeaway, dimension, privacy, createdAt, decisionDigest, legacyPublicationRecovery } = proposal;
+        const result = await publishVignette({
+          id, catId, scene, quote, tags, takeaway, dimension, privacy, createdAt, decisionDigest, legacyPublicationRecovery,
+        });
+        return { status: 'written' as const, ...result };
+      }
+      const target = proposal.correctionTarget;
+      const sourcePath = sourcePathFromTasteAnchor(target.sourceAnchor);
+      if (!sourcePath) return { status: 'write_conflict' as const, error: 'not_available' };
+      const requestId = 'taste-correction-' + createHash('sha256').update(proposal.id).digest('hex');
+      const result = await lifecycle.apply(proposal.userId, tasteMemoryId(sourcePath), sourcePath, {
+        action: 'correct', requestId, expectedRevision: target.expectedRevision, patch: target.suggestedPatch,
+      });
+      return 'error' in result ? { status: 'write_conflict' as const, error: result.error }
+        : { status: 'written' as const, slug: posix.basename(sourcePath, '.md'), path: sourcePath };
+    },
     importCandidates: (ownerUserId: string) =>
       importTasteTakeawayCandidates({ ownerUserId, repository, lifecycleStore: store, storage }),
     dispatch: async (value: unknown) => {
@@ -47,9 +73,7 @@ export function createTasteWriteDispatch(
           return { error: 'write_failed' };
         }
         try {
-          const result = await writeVignette(request.input);
-          if (request.input.privacy === 'public') options.onPublished?.();
-          return result;
+          return await publishVignette(request.input);
         } catch (error) {
           if (isTastePublicationIndeterminateError(error)) throw error;
           return { error: 'write_failed' };

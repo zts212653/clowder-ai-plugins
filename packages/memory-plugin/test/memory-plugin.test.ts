@@ -205,6 +205,7 @@ test('memory.describe carries no business parameters and reports exactly the v1 
       ...Object.keys(memoryProjectIndexResponses),
       ...Object.keys(matterOutputSchemas),
       ...Object.keys(eventOutputSchemas),
+      'event.read_usage',
       ...Object.keys(profileOutputSchemas),
       'profile.approveCapsule',
       'profile.approveCorpus',

@@ -105,6 +105,10 @@
     "./curation": {
       "types": "./dist/curation.d.ts",
       "import": "./dist/curation.js"
+    },
+    "./proposals": {
+      "types": "./dist/proposals.d.ts",
+      "import": "./dist/proposals.js"
     }
   },
   "main": "./dist/index.js",
