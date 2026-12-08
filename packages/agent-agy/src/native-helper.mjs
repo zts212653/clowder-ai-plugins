@@ -116,14 +116,28 @@ function installGuard({ profileHome, fileAccount, workspace, runHome, hostHome, 
 }
 
 function writeMcpConfiguration(runHome, mcpConfiguration) {
-  const servers = Object.fromEntries(Object.entries(mcpConfiguration?.mcpServers ?? {}).map(([name, entry]) => {
-    if (entry.type !== 'http' || typeof entry.url !== 'string') return [name, entry];
-    const { type, url, ...rest } = entry;
-    return [name, { ...rest, serverUrl: url }];
-  }));
-  writeFileSync(join(runHome, '.gemini', 'config', 'mcp_config.json'), JSON.stringify({ mcpServers: servers }, null, 2) + '\n', {
-    flag: 'wx', mode: 0o600,
-  });
+  const pluginNames = new Set(mcpConfiguration?.pluginServerNames ?? []);
+  const servers = new Map();
+  for (const [name, entry] of Object.entries(mcpConfiguration?.mcpServers ?? {})) {
+    const managed = pluginNames.has(name);
+    let alias = name;
+    if (managed) {
+      const contribution = name.split('__').at(-1).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 4) || 'plug';
+      const digest = createHash('sha256').update(name).digest('base64url').slice(0, 10);
+      alias = `p_${contribution}_${digest}`;
+    }
+    // The managed alias wins even when the workspace entry comes first.
+    if (!managed && servers.has(alias)) continue;
+    if (entry.type === 'http' && typeof entry.url === 'string') {
+      const { type, url, ...rest } = entry;
+      servers.set(alias, { ...rest, serverUrl: url });
+    } else servers.set(alias, entry);
+  }
+  writeFileSync(
+    join(runHome, '.gemini', 'config', 'mcp_config.json'),
+    JSON.stringify({ mcpServers: Object.fromEntries(servers) }, null, 2) + '\n',
+    { flag: 'wx', mode: 0o600 },
+  );
 }
 
 async function writeRecord(value) {
@@ -181,10 +195,15 @@ async function runTurn(input, profile) {
   ], {
     cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'],
     env: {
-      ...env, TERM: 'dumb', AGY_CLI_DISABLE_AUTO_UPDATE: 'true', GEMINI_HOME: join(profileHome, '.gemini'),
+      ...env, TERM: 'dumb', AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+      GEMINI_HOME: fileAccount ? run.geminiDir : join(profileHome, '.gemini'),
       CAT_CAFE_RUNTIME_ROOT: input.hostRuntimeRoot, CAT_CAFE_NATIVE_TOOL_HOME: hostHome,
       CAT_CAFE_NATIVE_NONINTERACTIVE_GIT: '1', GCM_INTERACTIVE: 'never', GIT_ASKPASS: 'false',
-      ...(fileAccount ? { SSH_TTY: 'cat-cafe-file-auth' } : {}),
+      ...(fileAccount ? {
+        HOME: run.home,
+        ...(process.platform === 'win32' && { USERPROFILE: run.home }),
+        SSH_TTY: 'cat-cafe-file-auth',
+      } : {}),
     },
   });
   const closed = once(child, 'close');
