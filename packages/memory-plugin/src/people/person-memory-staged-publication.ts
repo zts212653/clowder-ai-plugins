@@ -1,4 +1,5 @@
 import {
+  type DeferredPersonMemoryReceipt,
   type MemoryPeopleLegacyReadPort,
   type MemoryPeopleLegacyWritePort,
   type MemoryPeoplePublicationPort,
@@ -8,12 +9,13 @@ import {
   peoplePublicationMutationResultSchema,
 } from '@clowder-ai/plugin-memory-contract/people';
 import type { MemoryHostPorts } from '../host-port.js';
+import { terminalDeferredProposalReceipt } from './people-publication-deferred.js';
 import { planPeoplePublicationAnchor } from './people-publication-anchor.js';
 import { parseStoredCandidate, type StoredPersonMemoryCandidate } from './person-memory-decision-types.js';
 
 type PublicationResult =
   | { outcome: 'anchored'; messageId: string; replayed: boolean }
-  | { outcome: 'source_drift' | 'delta_already_captured' | 'candidate_conflict' | 'not_available' | 'publication_unavailable' };
+  | { outcome: 'source_drift' | 'delta_already_captured' | 'candidate_conflict' | 'not_available' | 'publication_unavailable' | 'deferred_receipt_transition_conflict' };
 
 export async function publishStagedPersonCandidate(
   deps: {
@@ -26,6 +28,8 @@ export async function publishStagedPersonCandidate(
     candidate: StoredPersonMemoryCandidate;
     priorRaw: string | null;
     cardBlock: PeopleProposalCard;
+    cardThreadId: string;
+    deferred?: DeferredPersonMemoryReceipt;
     revalidateSource(): Promise<boolean>;
     now(): number;
   },
@@ -38,7 +42,7 @@ export async function publishStagedPersonCandidate(
     return peoplePublicationMutationResultSchema.parse(await deps.changePublication(request));
   };
   const expected = input.candidate;
-  if (expected.deferredReceiptId || expected.writeOpportunityLineage)
+  if (expected.writeOpportunityLineage)
     return { outcome: 'not_available' };
 
   let fresh = false;
@@ -69,7 +73,7 @@ export async function publishStagedPersonCandidate(
     if (envelope.canonicalProposalId !== proposalId || envelope.ownerUserId !== ownerUserId ||
       envelope.requesterCatId !== requesterCatId || envelope.createdAt !== createdAt ||
       envelope.originRef.threadId !== originRef.threadId || envelope.originRef.messageId !== originRef.messageId ||
-      envelope.approvalCardRef.threadId !== originRef.threadId)
+      envelope.approvalCardRef.threadId !== input.cardThreadId)
       throw new Error('Approval witness does not match the admitted F276 candidate');
     return envelope;
   };
@@ -94,9 +98,27 @@ export async function publishStagedPersonCandidate(
   }
   const envelope = checkEnvelope(witness.envelope);
   const presentedAt = input.now();
+  const { deferredReceiptClaimId: claimId, deferredReceiptProcessorInvocationId: processorInvocationId, ...content } = candidate;
   const anchored: StoredPersonMemoryCandidate = {
-    ...candidate, state: 'pending_approval', publication: { state: 'anchored', envelope }, presentedAt,
+    ...content, state: 'pending_approval', publication: { state: 'anchored', envelope }, presentedAt,
   };
+  if (input.deferred) {
+    const { registryBinding, receiptId, dedupeHash: fingerprint } = input.deferred;
+    if (!registryBinding || candidate.deferredReceiptId !== receiptId || !claimId || !processorInvocationId ||
+      candidate.deltaFingerprint !== fingerprint) return { outcome: 'publication_unavailable' };
+    const result = await change({
+      kind: 'anchor', proposalId, expectedCandidateRaw: raw, anchoredCandidateRaw: JSON.stringify(anchored), envelope,
+      mutation: {
+        kind: 'deferred', receiptId, claimId, processorInvocationId, fingerprint, registryBinding,
+        terminalReceipt: terminalDeferredProposalReceipt(input.deferred, proposalId, presentedAt),
+      },
+    });
+    if (result === 'ANCHORED') {
+      await source.assertCurrent();
+      return finish(envelope, !fresh);
+    }
+    return { outcome: 'deferred_receipt_transition_conflict' };
+  }
   let result: ReturnType<typeof peoplePublicationMutationResultSchema.parse> = 'CONFLICT';
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const plan = await planPeoplePublicationAnchor(read, ingress, candidate, anchored, presentedAt);

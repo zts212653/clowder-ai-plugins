@@ -1,9 +1,17 @@
 import { z } from 'zod';
+import {
+  type DeferredPersonMemoryReceipt,
+  deferredPersonMemoryReceiptIdSchema,
+  deferredPersonMemoryReceiptSchema,
+  deferredRegistryBindingSchema,
+} from './proactive-memory-deferred-receipt.js';
 import type { MemoryPeopleDispositionPort } from './people-disposition.js';
 import { captureCandidateIdSchema, PERSON_MEMORY_CANDIDATE_STATES, personIdSchema, personMemorySourceRefSchema } from './person-memory.js';
 
 const id = z.string().trim().min(1).max(500);
 const timestamp = z.number().int().nonnegative().finite();
+const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
+export const peopleBindDeferredReceiptSchema = z.object({ receiptId: deferredPersonMemoryReceiptIdSchema, claimId: id }).strict();
 export const peopleProposalCardSchema = z.object({
   id, kind: z.literal('card'), v: z.literal(1), title: z.string(), bodyMarkdown: z.string(),
   tone: z.literal('info'),
@@ -41,6 +49,15 @@ const personLineage = {
 };
 export const peoplePublicationAnchorMutationSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('replacement'), ...replacement }).strict(),
+  z.object({
+    kind: z.literal('deferred'),
+    receiptId: deferredPersonMemoryReceiptIdSchema,
+    claimId: id,
+    processorInvocationId: id,
+    fingerprint,
+    registryBinding: deferredRegistryBindingSchema,
+    terminalReceipt: deferredPersonMemoryReceiptSchema,
+  }).strict(),
   z.object({ kind: z.literal('person_lineage_root'), ...personLineage }).strict(),
   z.object({
     kind: z.literal('person_lineage_replacement'), ...personLineage, ...replacement, previousBindingRaw: candidateRaw,
@@ -53,9 +70,21 @@ export const peoplePublicationMutationSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('anchor'), proposalId, expectedCandidateRaw: candidateRaw, anchoredCandidateRaw: candidateRaw,
     envelope: peopleApprovalEnvelopeSchema, mutation: peoplePublicationAnchorMutationSchema.optional() }).strict(),
   z.object({ kind: z.literal('abort'), proposalId, expectedCandidateRaw: candidateRaw }).strict(),
+  z.object({
+    kind: z.literal('renew_deferred'),
+    proposalId,
+    expectedCandidateRaw: candidateRaw,
+    renewedCandidateRaw: candidateRaw,
+    receiptId: deferredPersonMemoryReceiptIdSchema,
+    previousClaimId: id,
+    nextClaimId: id,
+    processorInvocationId: id,
+    fingerprint,
+    renewedAt: timestamp,
+  }).strict(),
 ]);
 export const peoplePublicationMutationResultSchema = z.enum([
-  'STAGED', 'EXISTS', 'NOT_AVAILABLE', 'DELTA_CONFLICT', 'ANCHORED', 'ABORTED', 'CONFLICT', 'LINEAGE_HANDLE_COLLISION',
+  'STAGED', 'EXISTS', 'NOT_AVAILABLE', 'DELTA_CONFLICT', 'ANCHORED', 'ABORTED', 'CONFLICT', 'LINEAGE_HANDLE_COLLISION', 'RENEWED', 'REPLAYED',
 ]);
 export type PeoplePublicationMutation = z.infer<typeof peoplePublicationMutationSchema>;
 export type PeoplePublicationMutationResult = z.infer<typeof peoplePublicationMutationResultSchema>;
@@ -74,6 +103,7 @@ export const peoplePrepareApprovalWitnessResultSchema = z.discriminatedUnion('st
 export const peopleFinishApprovalWitnessSchema = z.object({ envelope: peopleApprovalEnvelopeSchema }).strict();
 export interface MemoryPeoplePublicationPort extends Partial<Pick<MemoryPeopleDispositionPort,
   'checkDispositionCandidate' | 'readDispositionBinding' | 'readDispositionLocator'>> {
+  bindDeferredReceipt?(input: z.infer<typeof peopleBindDeferredReceiptSchema>): Promise<DeferredPersonMemoryReceipt | null>;
   ownerDisplayName(): Promise<string>;
   prepareApprovalWitness(input: z.infer<typeof peoplePrepareApprovalWitnessSchema>): Promise<
     z.infer<typeof peoplePrepareApprovalWitnessResultSchema>

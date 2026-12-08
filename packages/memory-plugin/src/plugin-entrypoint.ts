@@ -56,6 +56,7 @@ import { createCueTools } from './operations/cue-tools.js';
 import { dispatchCueBatchRead, dispatchCueMatterRead } from './operations/cue-read.js';
 import { dispatchPeopleProposal } from './operations/people-propose.js';
 import { createPeopleSubjectResolver } from './operations/people-subject.js';
+import { dispatchPeopleRedaction } from './operations/people-owner-action.js';
 import { dispatchPeopleOwnerMutation } from './operations/people-owner-mutations.js';
 import { dispatchPeopleProposalTransition } from './operations/people-write.js';
 import { createPeopleReads } from './operations/people-read.js';
@@ -89,7 +90,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady,
-  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady }: {
+  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -107,6 +108,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   queryReplayReady: boolean;
   libraryReadReady: boolean;
   peopleOwnerMutationsReady: boolean;
+  peopleRedactionReady: boolean;
 }): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
@@ -118,6 +120,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...(queryReplayReady ? ['f163.query_replay'] : []),
       ...(libraryReadReady ? libraryReadOperations : []),
       ...(peopleOwnerMutationsReady ? ['people.claim.correct', 'people.claim.retire', 'people.event.amend'] : []),
+      ...(peopleRedactionReady ? ['people.redact'] : []),
       ...(distillationReady ? distillationOperations : []),
       'memory.reflect',
       ...(curationReady ? ['curation.config.get', 'curation.config.set', 'curation.status'] : []),
@@ -269,6 +272,7 @@ async function activate(ports: MemoryHostPorts) {
     queryReplayReady: Boolean(memoryData.projectIndex && memorySource.admitQueryReplay && memorySource.resolveQueryReplay),
     libraryReadReady: Boolean(libraryRead),
     peopleOwnerMutationsReady: Boolean(ports.memoryPeopleOwnerMutations),
+    peopleRedactionReady: Boolean(ports.memoryPeopleRedaction),
     peopleSubjectReady: Boolean(peopleSubject),
     peopleListReady: Boolean(peopleReads && peopleOwnerId && ports.memoryPeopleRead?.scanPeople),
     peopleSourceReady: Boolean(peopleReads && peopleOwnerId && ports.memoryPeopleRead?.readOwnerMessage),
@@ -303,6 +307,9 @@ async function activate(ports: MemoryHostPorts) {
         const operation = (input as { operation?: unknown } | null)?.operation;
         if (typeof operation === 'string') {
           if (libraryRead && libraryReadOperations.some((candidate) => candidate === operation)) return libraryRead(input);
+          if (ports.memoryPeopleRedaction && (operation === 'people.redact' ||
+            (operation === 'people.owner.action' && (input as { input?: { action?: unknown } }).input?.action === 'redact_item')))
+            return dispatchPeopleRedaction(memorySource, ports.memoryPeopleRedaction, input);
           if (ports.memoryPeopleOwnerMutations &&
             (operation === 'people.claim.correct' || operation === 'people.claim.retire' || operation === 'people.event.amend'))
             return dispatchPeopleOwnerMutation(memorySource, ports.memoryPeopleOwnerMutations, input);

@@ -89,6 +89,7 @@ test('F276 stages a real claim, recovers its persisted card, and anchors before 
         candidate = null;
         return 'ABORTED' as const;
       }
+      assert.equal(request.kind, 'anchor');
       candidate = request.anchoredCandidateRaw;
       return 'ANCHORED' as const;
     },

@@ -1,6 +1,6 @@
 import type { LibraryReadSourcePort } from '@clowder-ai/plugin-memory-contract/library';
 import type { CurationSourcePort } from '@clowder-ai/plugin-memory-contract/curation';
-import type { MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort, MemoryPeopleSubjectPort, MemoryPeopleOwnerMutationStore } from '@clowder-ai/plugin-memory-contract/people';
+import type { MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort, MemoryPeopleSubjectPort, MemoryPeopleOwnerMutationStore, MemoryPeopleRedactionStore } from '@clowder-ai/plugin-memory-contract/people';
 import type { CueInvocationAdmission } from '@clowder-ai/plugin-memory-contract/cue';
 import type { QueryReplaySourcePort, RecallInvocationOwner } from '@clowder-ai/plugin-memory-contract/governance';
 import type { CanonicalSearchCandidate, MessageNavigationAdmission, MessageNavigationRead, MessagePassageCandidate, MessageSearchAdmission, MessageSearchResult } from '@clowder-ai/plugin-memory-contract/search';
@@ -18,6 +18,7 @@ export interface MemoryHostPorts {
   readonly memoryPeoplePublication?: MemoryPeoplePublicationPort;
   readonly memoryPeopleSubject?: MemoryPeopleSubjectPort;
   readonly memoryPeopleOwnerMutations?: MemoryPeopleOwnerMutationStore;
+  readonly memoryPeopleRedaction?: MemoryPeopleRedactionStore;
   readonly memoryLibraryRead?: LibraryReadSourcePort;
   readonly memoryThreadKv: MemoryThreadKvPort;
   readonly memoryDatabase: MemoryDatabasePort;

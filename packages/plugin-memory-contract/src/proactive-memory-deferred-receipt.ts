@@ -152,7 +152,7 @@ export const deferredPersonMemoryInputSchema = z
   })
   .strict();
 
-const deferredRegistryBindingSchema = z.discriminatedUnion('kind', [
+export const deferredRegistryBindingSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('registered_person'), ref: boundedString(240) }).strict(),
   z.object({ kind: z.literal('registered_entity'), ref: boundedString(240) }).strict(),
 ]);

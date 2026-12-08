@@ -1,6 +1,8 @@
 import {
   captureCandidateSchema,
   createPeopleDispatchSchema,
+  deferredPersonMemoryReceiptSchema,
+  type DeferredPersonMemoryReceipt,
   memoryPeopleOwnerMessageResultSchema,
   type MemoryPeopleLegacyReadPort,
   type MemoryPeopleLegacyWritePort,
@@ -12,6 +14,7 @@ import type Database from 'better-sqlite3';
 import { EntityRegistryStore } from '../entity/EntityRegistry.js';
 import type { MemoryHostPorts } from '../host-port.js';
 import { countOrdinaryTokens } from '../ordinary-token-counter.js';
+import { matchesDeferredProposalSources } from '../people/people-publication-deferred.js';
 import { candidateRepresentsPerson } from '../people/person-memory-candidate-identity.js';
 import { proposalPersonMemoryDeltaCoordinates } from '../people/person-memory-delta-lineage.js';
 import { parseStoredCandidate } from '../people/person-memory-decision-types.js';
@@ -47,9 +50,9 @@ export async function dispatchPeopleProposal(
   const request = parsed.data;
   if (request.operation !== 'people.propose') return { error: 'Invalid request body' };
   const body = request.input;
-  if (body.deferredReceipt || body.writeOpportunityRef)
+  if (body.writeOpportunityRef)
     return { error: 'unsupported_proposal_variant' };
-  if ((body.targetPersonId || body.replacesProposalId) &&
+  if (!body.deferredReceipt && (body.targetPersonId || body.replacesProposalId) &&
     (!deps.ingress.checkDispositionCandidate || !deps.ingress.readDispositionBinding || !deps.ingress.readDispositionLocator))
     return { error: 'Person memory unavailable' };
   const readProposalMessage = deps.read.readProposalMessage?.bind(deps.read);
@@ -114,24 +117,68 @@ export async function dispatchPeopleProposal(
   const person = derivePersonDraft(body.person, resolvedPerson);
   if (person.status !== 'ok') return { error: person.error };
 
-  const input = makeCandidateInput({ ...body, person: person.person }, auth, triggerMessageId, interactionEvidence, bound.bundle);
+  const readMessage = async ({ messageId }: { messageId: string }) =>
+    memoryPeopleOwnerMessageResultSchema.parse(await readProposalMessage({ messageId }));
+  let deferred: DeferredPersonMemoryReceipt | undefined;
+  if (body.deferredReceipt) {
+    const bind = deps.ingress.bindDeferredReceipt;
+    if (!bind) return { error: 'deferred_receipt_unavailable' };
+    await deps.source.assertCurrent();
+    const raw = await bind(body.deferredReceipt);
+    if (!raw) return { error: 'deferred_receipt_conflict' };
+    deferred = deferredPersonMemoryReceiptSchema.parse(raw);
+    if (deferred.ownerUserId !== userId || deferred.receiptId !== body.deferredReceipt.receiptId ||
+      deferred.claimId !== body.deferredReceipt.claimId || deferred.processorInvocationId !== invocationId ||
+      deferred.processorCatId !== auth.catId || deferred.processingMessageId !== triggerMessageId ||
+      deferred.processingThreadId !== threadId || !deferred.originMessageRef) return { error: 'deferred_receipt_conflict' };
+    if (body.replacesProposalId ||
+      !await matchesDeferredProposalSources(deferred, person.person, body.targetPersonId, bound.bundle, readMessage))
+      return { error: 'deferred_receipt_source_conflict' };
+  }
+  const input = {
+    ...makeCandidateInput({ ...body, person: person.person }, auth, triggerMessageId, interactionEvidence, bound.bundle,
+      deferred?.originMessageRef),
+    ...(deferred?.processorInvocationId ? { deferredReceiptProcessorInvocationId: deferred.processorInvocationId } : {}),
+  };
   if (input.targetPersonId) {
     const raw = await deps.read.get({ family: 'person', id: input.targetPersonId });
     const target = raw ? personIdentitySchema.parse(JSON.parse(raw)) : null;
     if (!target || target.ownerUserId !== userId || target.personId !== input.targetPersonId || target.status !== 'active')
       return { error: 'not_available' };
   }
-  const priorRaw = await deps.read.get({ family: 'candidate', id: proposalId });
-  const prior = parseStoredCandidate(priorRaw);
+  let priorRaw = await deps.read.get({ family: 'candidate', id: proposalId });
+  let prior = parseStoredCandidate(priorRaw);
   if (prior) {
     if (prior.ownerUserId !== userId || prior.candidateId !== proposalId) return { error: 'not_available' };
     if (prior.replacesProposalId !== input.replacesProposalId) return { error: 'replacement_conflict' };
-    if (prior.deferredReceiptId) return { error: 'deferred_receipt_conflict' };
+    if (prior.deferredReceiptId !== input.deferredReceiptId) return { error: 'deferred_receipt_conflict' };
     if (prior.writeOpportunityLineage) return { error: 'write_opportunity_lineage_conflict' };
     if (prior.deltaFingerprint !== input.deltaFingerprint) return { error: 'delta_lineage_conflict' };
     if (!prior.sourceBundle || digestPersonMemoryResolvedBundle(prior.sourceBundle) !== bound.bundleDigest)
       return { error: 'source_conflict' };
     if (!candidateRepresentsPerson(prior, person.person)) return { error: 'identity_conflict' };
+    if (prior.deferredReceiptClaimId !== input.deferredReceiptClaimId) {
+      const { deferredReceiptClaimId: previousClaimId, deltaFingerprint: fingerprint } = prior;
+      const { deferredReceiptClaimId: nextClaimId, deferredReceiptProcessorInvocationId: processorInvocationId, deferredReceiptId: receiptId } = input;
+      if (!priorRaw || prior.state !== 'staged' || prior.publication.state !== 'staged' ||
+        !previousClaimId || !nextClaimId || !processorInvocationId || !receiptId || !fingerprint)
+        return { error: 'deferred_receipt_claim_conflict' };
+      await deps.source.assertCurrent();
+      const renewed = await deps.changePublication({
+        kind: 'renew_deferred', proposalId, receiptId, previousClaimId, nextClaimId, processorInvocationId, fingerprint,
+        renewedAt: Date.now(), expectedCandidateRaw: priorRaw, renewedCandidateRaw: JSON.stringify({
+          ...prior, deferredReceiptClaimId: nextClaimId, deferredReceiptProcessorInvocationId: processorInvocationId,
+        }),
+      });
+      if (renewed !== 'RENEWED' && renewed !== 'REPLAYED') return { error: 'deferred_receipt_transition_conflict' };
+      priorRaw = await deps.read.get({ family: 'candidate', id: proposalId });
+      prior = parseStoredCandidate(priorRaw);
+      if (!prior || prior.ownerUserId !== userId || prior.candidateId !== proposalId ||
+        prior.deferredReceiptClaimId !== nextClaimId || prior.deferredReceiptProcessorInvocationId !== processorInvocationId)
+        return { error: 'deferred_receipt_transition_conflict' };
+    }
+    if (prior.deferredReceiptProcessorInvocationId !== input.deferredReceiptProcessorInvocationId)
+      return { error: 'deferred_receipt_invocation_conflict' };
   } else if (input.replacesProposalId) {
     if (input.replacesProposalId === proposalId) return { error: 'proposal_cannot_replace_itself' };
     const original = parseStoredCandidate(await deps.read.get({ family: 'candidate', id: input.replacesProposalId }));
@@ -142,7 +189,7 @@ export async function dispatchPeopleProposal(
     if (!candidateRepresentsPerson(original, person.person)) return { error: 'identity_conflict' };
   }
 
-  const { deltaFingerprint: _delta, deferredReceiptClaimId: _claimId, ...capture } = input;
+  const { deltaFingerprint: _delta, deferredReceiptClaimId: _claimId, deferredReceiptProcessorInvocationId: _processor, ...capture } = input;
   const validated = captureCandidateSchema.parse({ ...capture, state: 'pending_approval', presentedAt: input.createdAt });
   const candidate = prior ?? previewCandidateForProposal({
     ...input, candidateId: validated.candidateId,
@@ -152,10 +199,11 @@ export async function dispatchPeopleProposal(
   const card = preflightPersonMemoryProposalCard(candidate, await deps.ingress.ownerDisplayName());
   if (card.status === 'blocked') return { error: 'person_memory_preflight_failed', preflight: card.preflight };
   const receipt = await publishStagedPersonCandidate(deps, {
-    candidate, priorRaw, cardBlock: card.card, now: Date.now,
+    candidate, priorRaw, cardBlock: card.card, cardThreadId: threadId, deferred, now: Date.now,
     async revalidateSource() {
       const result = await resolver.revalidate(sourceBundle, { ownerUserId: userId }, targets, bound.bundleDigest, bound.bundle);
-      return result.status === 'resolved';
+      return result.status === 'resolved' && (!deferred ||
+        await matchesDeferredProposalSources(deferred, person.person, body.targetPersonId, bound.bundle, readMessage));
     },
   });
   if (receipt.outcome !== 'anchored') return { error: receipt.outcome };
