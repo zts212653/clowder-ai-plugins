@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { assertOpenCodeSessionProcessInactive } from '../history-writer.mjs';
 import { normalizeOpenCodeEvent } from './opencode-event-parser.mjs';
 
 const exec = promisify(execFile);
@@ -63,30 +64,13 @@ async function history(input, dataHome, id) {
   } finally {
     db.close();
   }
-  const windows = process.platform === 'win32';
-  const { stdout } = windows
-    ? await exec(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); Get-CimInstance Win32_Process -Filter "Name = \'opencode.exe\'" | ForEach-Object CommandLine',
-        ],
-        { windowsHide: true, timeout: 3000, maxBuffer: 4 * 1024 * 1024 },
-      )
-    : await exec('ps', ['-axo', 'command='], {
-        timeout: 1500,
-        maxBuffer: 4 * 1024 * 1024,
-      });
-  const flag = new RegExp('(?:^|\\s)(?:--session[ =]|-s )"?' + id + '"?(?:\\s|$)');
-  return stdout
-    .split('\n')
-    .some(
-      (line) => /(?:^|[\\/"\s])opencode(?:\.exe)?(?:["\s]|$)/i.test(line) && flag.test(line.split(/\s+--\s+/u, 1)[0]),
-    )
-    ? 'session_busy'
-    : 'ready';
+  try {
+    await assertOpenCodeSessionProcessInactive(id);
+  } catch (error) {
+    if (error.code === 'SESSION_ACTIVE_WRITER') return 'session_busy';
+    throw error;
+  }
+  return 'ready';
 }
 
 function managedConfiguration(programData) {

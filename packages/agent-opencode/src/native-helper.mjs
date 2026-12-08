@@ -5,6 +5,7 @@ import { extname, join, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 import { createAcpStdioRpc } from '../../acp-runtime-utils/src/stdio-rpc.mjs';
 import { prepareOpenCodeAcpConfig } from './acp-config.mjs';
+import { readOpenCodeHistory } from './history.mjs';
 
 const nativeIdPattern = /^ses_[a-zA-Z0-9]{1,196}$/;
 const denied = { outcome: 'cancelled' };
@@ -232,7 +233,13 @@ async function execute(input, mode) {
 
 const mode = process.argv[2];
 const input = JSON.parse(await readFile(process.env.AGENT_ADAPTER_INPUT_FILE, 'utf8'));
-await execute(input, mode).catch(() =>
+if (mode === 'history') {
+  try {
+    send(await readOpenCodeHistory(input));
+  } catch {
+    process.exitCode = 1;
+  }
+} else await execute(input, mode).catch(() =>
   send({
     event: 'failure',
     code: mode === 'check' ? 'resume_unavailable' : 'opencode_acp_failed',

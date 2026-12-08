@@ -206,6 +206,90 @@
           "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
           "cwd": "workspace",
           "transport": "stdio"
+        },
+        {
+          "id": "local-history-list",
+          "action": "listLocalSessions",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "nativePathEnvironment": [
+                "CAT_CAFE_OPENCODE_DATA_HOME",
+                "XDG_DATA_HOME",
+                "LOCALAPPDATA",
+                "OPENCODE_DATA_DIR",
+                "OPENCODE_CONFIG_DIR"
+              ],
+              "nativeFileEnvironment": [
+                {
+                  "name": "OPENCODE_DB",
+                  "relativeTo": {
+                    "win32": {
+                      "directory": "AppData/Local/opencode",
+                      "environment": "LOCALAPPDATA",
+                      "environmentDirectory": "opencode"
+                    },
+                    "darwin": {
+                      "directory": "Library/Application Support/opencode"
+                    },
+                    "default": {
+                      "directory": ".local/share/opencode",
+                      "environment": "XDG_DATA_HOME",
+                      "environmentDirectory": "opencode"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "args": [
+            "history"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "local-history-inspect",
+          "action": "inspectLocalSession",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "nativePathEnvironment": [
+                "CAT_CAFE_OPENCODE_DATA_HOME",
+                "XDG_DATA_HOME",
+                "LOCALAPPDATA",
+                "OPENCODE_DATA_DIR",
+                "OPENCODE_CONFIG_DIR"
+              ],
+              "nativeFileEnvironment": [
+                {
+                  "name": "OPENCODE_DB",
+                  "relativeTo": {
+                    "win32": {
+                      "directory": "AppData/Local/opencode",
+                      "environment": "LOCALAPPDATA",
+                      "environmentDirectory": "opencode"
+                    },
+                    "darwin": {
+                      "directory": "Library/Application Support/opencode"
+                    },
+                    "default": {
+                      "directory": ".local/share/opencode",
+                      "environment": "XDG_DATA_HOME",
+                      "environmentDirectory": "opencode"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "args": [
+            "history"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
         }
       ]
     },
@@ -329,6 +413,90 @@
             "input": "prompt",
             "jsonLine": "{\"prompt\":{{input}}}"
           }
+        },
+        {
+          "id": "local-history-list",
+          "action": "listLocalSessions",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "nativePathEnvironment": [
+                "CAT_CAFE_OPENCODE_DATA_HOME",
+                "XDG_DATA_HOME",
+                "LOCALAPPDATA",
+                "OPENCODE_DATA_DIR",
+                "OPENCODE_CONFIG_DIR"
+              ],
+              "nativeFileEnvironment": [
+                {
+                  "name": "OPENCODE_DB",
+                  "relativeTo": {
+                    "win32": {
+                      "directory": "AppData/Local/opencode",
+                      "environment": "LOCALAPPDATA",
+                      "environmentDirectory": "opencode"
+                    },
+                    "darwin": {
+                      "directory": "Library/Application Support/opencode"
+                    },
+                    "default": {
+                      "directory": ".local/share/opencode",
+                      "environment": "XDG_DATA_HOME",
+                      "environmentDirectory": "opencode"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "args": [
+            "history"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "local-history-inspect",
+          "action": "inspectLocalSession",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "nativePathEnvironment": [
+                "CAT_CAFE_OPENCODE_DATA_HOME",
+                "XDG_DATA_HOME",
+                "LOCALAPPDATA",
+                "OPENCODE_DATA_DIR",
+                "OPENCODE_CONFIG_DIR"
+              ],
+              "nativeFileEnvironment": [
+                {
+                  "name": "OPENCODE_DB",
+                  "relativeTo": {
+                    "win32": {
+                      "directory": "AppData/Local/opencode",
+                      "environment": "LOCALAPPDATA",
+                      "environmentDirectory": "opencode"
+                    },
+                    "darwin": {
+                      "directory": "Library/Application Support/opencode"
+                    },
+                    "default": {
+                      "directory": ".local/share/opencode",
+                      "environment": "XDG_DATA_HOME",
+                      "environmentDirectory": "opencode"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "args": [
+            "history"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
         }
       ],
       "profileScope": "member",

@@ -18,6 +18,7 @@
     "dist/entrypoint.mjs",
     "dist/native-helper.mjs",
     "src/run-json/native-turn.mjs",
+    "src/history-writer.mjs",
     "src/run-json/opencode-event-parser.mjs",
     "plugin.yaml",
     "agent-adapter-v2.json",
