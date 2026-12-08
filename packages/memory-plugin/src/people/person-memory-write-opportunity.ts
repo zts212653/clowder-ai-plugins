@@ -21,7 +21,16 @@ export async function admitPeopleOpportunity(
     return input.ref ? { error: 'write_opportunity_disposition_unavailable' } : { status: 'absent' as const };
   const binding = peopleOpportunityBindingSchema.parse(await native.bindOpportunity(input));
   await source.assertCurrent();
-  if (binding.status === 'rejected') return { error: 'write_opportunity_ref_rejected', reason: binding.reason };
+  if (binding.status === 'rejected') {
+    const { reason } = binding;
+    const unavailable =
+      reason === 'write_opportunity_terminal_ledger_unavailable' ||
+      (input.kind === 'defer' && reason === 'write_opportunity_durable_authority_unavailable');
+    return {
+      error: unavailable ? 'write_opportunity_disposition_unavailable' : 'write_opportunity_ref_rejected',
+      reason,
+    };
+  }
   if (binding.status === 'absent')
     return input.ref ? { error: 'write_opportunity_ref_rejected', reason: 'unknown_opportunity' } : binding;
   const { record, recordedAt } = binding;

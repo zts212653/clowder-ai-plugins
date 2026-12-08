@@ -16,6 +16,7 @@ import {
 import Database from 'better-sqlite3';
 import { dispatchPeopleAbstain, dispatchPeopleDefer } from '../src/operations/people-deferred-capture.js';
 import { dispatchPeopleProposal } from '../src/operations/people-propose.js';
+import { admitPeopleOpportunity } from '../src/people/person-memory-write-opportunity.js';
 
 const owner = 'owner';
 const catId = 'cat';
@@ -315,4 +316,27 @@ test('F296 defer and rearm revalidate exact source after effect and recover nati
     { error: 'write_opportunity_generation_conflict' },
   );
   assert.deepEqual(events, ['bind_claim', 'bind:defer', 'rearm', 'settle:defer', 'abort']);
+});
+
+test('F296 reports missing terminal or deferred durable authority before staging', async () => {
+  const scope = { userId: owner, catId, threadId, invocationId };
+  const terminal = 'write_opportunity_terminal_ledger_unavailable';
+  const durable = 'write_opportunity_durable_authority_unavailable';
+  const f = witness([]);
+  for (const [kind, reason] of [
+    ['propose', terminal],
+    ['abstain', terminal],
+    ['defer', durable],
+  ] as const) {
+    const native: MemoryPeopleOpportunityPort = {
+      ...f.native,
+      async bindOpportunity() {
+        return { status: 'rejected', reason };
+      },
+    };
+    assert.deepEqual(await admitPeopleOpportunity(native, source, scope, { kind, ref }), {
+      error: 'write_opportunity_disposition_unavailable',
+      reason,
+    });
+  }
 });
