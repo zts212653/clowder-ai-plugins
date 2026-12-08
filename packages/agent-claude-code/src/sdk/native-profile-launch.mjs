@@ -1,9 +1,10 @@
-import { win32 } from 'node:path';
+import { posix, win32 } from 'node:path';
 
 const proofPattern = /^[0-9a-f]{64}$/;
 const launchKeys = new Set(['profileProof', 'permissionMode', 'mcpEnabled', 'mcpConfigPath', 'mcpServerNames', 'settingsPath']);
-const absoluteFile = value => typeof value === 'string' && /^[A-Za-z]:[\\/]/.test(value)
-  && win32.isAbsolute(value) && !/[\x00-\x1f]/.test(value);
+const absoluteFile = value => typeof value === 'string'
+  && ((process.platform !== 'win32' && posix.isAbsolute(value)) || (/^[A-Za-z]:[\\/]/.test(value) && win32.isAbsolute(value)))
+  && !/[\x00-\x1f]/.test(value);
 
 // The Host creates and owns these files. The adapter passes references to the
 // pinned CLI, and does not read config, profile paths, or credentials.

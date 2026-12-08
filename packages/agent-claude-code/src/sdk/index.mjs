@@ -12,7 +12,9 @@ const nativeIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 async function inspectPlannedSession(runtime, hostSessionId, signal) {
   const coordinates = await runtime.prepare({ hostSessionId }, signal);
-  const process = await runtime.openProcess({ hostSessionId, planId: 'sdk-open' }, signal);
+  const planId = (coordinates.existingProfile ? 'sdk-native-open' : 'sdk-open') +
+    (coordinates.readOnly ? '-read-only' : '');
+  const process = await runtime.openProcess({ hostSessionId, planId }, signal);
   try {
     await process.endInput();
     const [records, exits] = await Promise.all([
@@ -30,9 +32,9 @@ export function createClaudeSdkAdapter(query) {
   const activeTurns = new Map();
   return {
     actions: {
-      describe: () => ({
+      describe: (input) => ({
         title: 'Claude Code SDK',
-        input: { steer: true, readReceipt: true, inspect: true, initialReadReceipt: true },
+        input: { steer: true, readReceipt: true, inspect: true, ...(input?.initialReadReceipt === true ? { initialReadReceipt: true } : {}) },
       }),
       async detect(_input, context) {
         const state = await context?.nativeRuntime?.inspect?.(context.signal);
@@ -79,7 +81,7 @@ export function createClaudeSdkAdapter(query) {
           yield { type: 'done', outcome: 'failed', errorCode: 'claude_sdk_tool_mode_unsupported' };
           return;
         }
-        const nativeProfile = session.nativeProfileLaunch;
+        let nativeProfile = session.nativeProfileLaunch;
         if (nativeProfile?.profileProof !== input.nativeProfileProof || (nativeProfile && input.nativeToolMode !== undefined)) {
           yield { type: 'done', outcome: 'failed', errorCode: 'claude_sdk_native_profile_grant_mismatch' };
           return;
@@ -89,9 +91,10 @@ export function createClaudeSdkAdapter(query) {
           yield { type: 'done', outcome: 'failed', errorCode: 'claude_sdk_native_profile_grant_mismatch' };
           return;
         }
-        const nativeRead = session.planned
-          ? (await runtime.prepare({ hostSessionId: input.sessionId }, context.signal)).workspaceRead === true
-          : input.nativeToolMode === 'native-read';
+        const prepared = session.planned && await runtime.prepare({ hostSessionId: input.sessionId }, context.signal);
+        const nativeRead = prepared ? prepared.workspaceRead === true : input.nativeToolMode === 'native-read';
+        const planId = (prepared?.existingProfile ? 'sdk-native-turn' : 'sdk-turn') +
+          (prepared?.readOnly ? '-read-only' : '');
         const controller = new AbortController();
         if (context.signal.aborted) controller.abort(context.signal.reason);
         const cancellation = addAbortListener(context.signal, () => controller.abort(context.signal.reason));
@@ -117,8 +120,25 @@ export function createClaudeSdkAdapter(query) {
         let settled = false;
         let exit;
         let errorCode = 'claude_sdk_turn_failed';
+        let preopened;
+        let appendInstructions;
         try {
           signal.throwIfAborted();
+          if (prepared?.existingProfile) {
+            preopened = await runtime.openProcess({ hostSessionId: input.sessionId, planId }, signal);
+            const frames = readNdjson(preopened.stdout);
+            const { value } = await frames.next();
+            nativeProfile = readNativeProfileLaunch(value?.profileOptions);
+            if (!nativeProfile) throw new Error('Claude native profile preparation did not complete');
+            if (typeof value.appendInstructions === 'string' && value.appendInstructions)
+              appendInstructions = value.appendInstructions;
+            preopened = {
+              ...preopened,
+              stdout: (async function* () {
+                for await (const frame of frames) yield Buffer.from(JSON.stringify(frame) + '\n');
+              })(),
+            };
+          }
           queryStream = query({
             prompt: turn.inputs.input,
             options: {
@@ -126,7 +146,7 @@ export function createClaudeSdkAdapter(query) {
               cwd: session.cwd,
               pathToClaudeCodeExecutable: 'claude',
               env: { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
-              systemPrompt: { type: 'custom', prompt: session.instructions, snapshot: false },
+              systemPrompt: { type: 'custom', prompt: [session.instructions, appendInstructions].filter(Boolean).join('\n\n'), snapshot: false },
               model: session.model,
               effort: session.effort,
               ...(resume ? { resume } : {}),
@@ -142,8 +162,14 @@ export function createClaudeSdkAdapter(query) {
                 const hostSessionId = input.sessionId;
                 turn.child = createSdkProcess(async () => {
                   if (!session.planned) return runtime.openProcess({ hostSessionId, args }, spawnSignal);
-                  const process = await runtime.openProcess({ hostSessionId, planId: 'sdk-turn' }, spawnSignal);
+                  const process = preopened ?? await runtime.openProcess({ hostSessionId, planId }, spawnSignal);
                   try {
+                    await runtime.recordPreparedInput({
+                      nativeInstructions: session.instructions,
+                      declaredServerNames: nativeProfile?.mcpServerNames ?? [],
+                      ...(appendInstructions && { appendInstructions }),
+                      ...((nativeProfile ? nativeProfile.permissionMode === 'plan' : !nativeRead) && { readOnly: true }),
+                    }, spawnSignal);
                     await process.write(Buffer.from(JSON.stringify({ args }) + '\n'));
                     return process;
                   } catch (error) {
@@ -269,6 +295,7 @@ export function createClaudeSdkAdapter(query) {
           cancelInput[Symbol.dispose]();
           turn.inputs.close();
           queryStream?.close();
+          if (preopened && !turn.child) await preopened.terminate();
           exit = await turn.child?.exited.catch(() => undefined);
           activeTurns.delete(input.sessionId);
         }

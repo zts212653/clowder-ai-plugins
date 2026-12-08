@@ -6,6 +6,8 @@ import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 import { readNdjson } from '../../../acp-runtime-utils/src/ndjson.mjs';
 import { nativeId, printEnvironment } from '../print-profile.mjs';
+import { nativeProfileInitError } from './native-profile-launch.mjs';
+import { prepareNativeProfileSession, sdkTranscriptPath, stageNativeSdkOptions } from './native-profile-session.mjs';
 
 const launch = JSON.parse(await readFile(process.env.AGENT_ADAPTER_INPUT_FILE, 'utf8'));
 const exec = promisify(execFile);
@@ -17,21 +19,16 @@ async function compatibleExecutable() {
   const match = /^\s*(\d+)\.(\d+)\.(\d+)\s+\(Claude Code\)\s*$/.exec(stdout);
   if (!match) return false;
   const [major, minor, patch] = match.slice(1).map(Number);
-  return major > 2 || (major === 2 && (minor > 1 || (minor === 1 && patch >= 334)));
+  const minimum = launch.existingProfile ? 335 : 334;
+  return major > 2 || (major === 2 && (minor > 1 || (minor === 1 && patch >= minimum)));
 }
 
 async function sessionAvailable() {
+  if (launch.existingProfile) return Boolean(await prepareNativeProfileSession(launch));
   if (launch.accountMode !== 'api_key' || launch.profileSettings?.mcpSupport !== false) return false;
   if (!launch.nativeSessionId) return true;
   if (!nativeId.test(launch.nativeSessionId)) return false;
-  let project = launch.workspace.replace(/[^a-zA-Z0-9]/g, '-');
-  if (project.length > 200) {
-    let hash = 0;
-    for (let index = 0; index < launch.workspace.length; index++)
-      hash = (31 * hash + launch.workspace.charCodeAt(index)) | 0;
-    project = project.slice(0, 200) + '-' + Math.abs(hash).toString(36);
-  }
-  const path = join(launch.profileHome, 'projects', project, launch.nativeSessionId + '.jsonl');
+  const path = sdkTranscriptPath(launch.profileHome, launch.workspace, launch.nativeSessionId);
   const stat = await lstat(path).catch((error) => {
     if (error.code !== 'ENOENT') throw error;
   });
@@ -61,7 +58,22 @@ async function* addAdmittedImages(chunks) {
 }
 
 async function start() {
-  if (!await sessionAvailable()) throw new Error('Exact Claude Code session is unavailable');
+  const env = {
+    ...printEnvironment(launch, {
+      ...process.env,
+      ANTHROPIC_BASE_URL: (process.env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com').replace(/\/v1\/?$/, ''),
+    }),
+    CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+  };
+  let native;
+  let profileOptions;
+  if (launch.existingProfile) {
+    env.CLAUDE_CONFIG_DIR = launch.existingProfile.path;
+    native = await prepareNativeProfileSession(launch, env);
+    await native.authenticate();
+    profileOptions = await stageNativeSdkOptions(launch);
+    process.stdout.write(JSON.stringify({ profileOptions, appendInstructions: launch.systemPrompt }) + '\n');
+  } else if (!await sessionAvailable()) throw new Error('Exact Claude Code session is unavailable');
   const input = process.stdin[Symbol.asyncIterator]();
   const launchLine = [];
   let size = 0;
@@ -80,14 +92,12 @@ async function start() {
   if (!Array.isArray(args) || args.some((arg) => typeof arg !== 'string' || arg.includes('\0')))
     throw new Error('SDK process arguments are invalid');
 
-  const env = {
-    ...printEnvironment(launch, {
-      ...process.env,
-      ANTHROPIC_BASE_URL: (process.env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com').replace(/\/v1\/?$/, ''),
-    }),
-    CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
-  };
-  const child = spawn(launch.command, [...launch.args, ...args], {
+  const sdkArgs = native ? args.flatMap((arg, index) => {
+    if (arg === '--setting-sources') return ['--setting-sources=' + native.sources];
+    if (args[index - 1] === '--setting-sources') return [];
+    return [arg.startsWith('--setting-sources=') ? '--setting-sources=' + native.sources : arg];
+  }) : args;
+  const child = spawn(launch.command, [...launch.args, ...sdkArgs], {
     cwd: launch.workspace,
     env,
     windowsHide: true,
@@ -104,12 +114,26 @@ async function start() {
   const commands = Readable.from(addAdmittedImages(remaining), { objectMode: false });
   const exit = once(child, 'close');
   child.stdin.on('error', () => commands.unpipe(child.stdin));
-  child.stdout.pipe(process.stdout, { end: false });
+  const output = native ? (async () => {
+    for await (const packet of readNdjson(child.stdout)) {
+      if (packet?.type === 'system' && packet.subtype === 'init') {
+        if (nativeProfileInitError(profileOptions, packet)) throw new Error('Claude initialized outside the admitted profile');
+        await native.bind(packet.session_id);
+      }
+      await new Promise((resolve, reject) => process.stdout.write(JSON.stringify(packet) + '\n',
+        (error) => error ? reject(error) : resolve()));
+    }
+  })() : undefined;
+  if (!output) child.stdout.pipe(process.stdout, { end: false });
   child.stderr.pipe(process.stderr, { end: false });
   commands.pipe(child.stdin);
   try {
-    const [code] = await exit;
+    const [[code]] = await Promise.all([exit, output]);
     process.exitCode = code ?? 1;
+  } catch (error) {
+    child.kill();
+    await exit.catch(() => {});
+    throw error;
   } finally {
     process.stdin.destroy();
     commands.destroy();
