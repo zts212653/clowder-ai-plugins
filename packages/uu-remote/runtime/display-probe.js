@@ -106,6 +106,50 @@ public static class UuDisplayProbe
         public int Bottom;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Msg
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public IntPtr wParam;
+        public IntPtr lParam;
+        public uint time;
+        public int ptX;
+        public int ptY;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PowerBroadcastSetting
+    {
+        public Guid PowerSetting;
+        public uint DataLength;
+        public byte Data;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WtsInfoExLevel1
+    {
+        public int SessionId;
+        public int SessionState;
+        public int SessionFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 33)] public string WinStationName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 21)] public string UserName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 18)] public string DomainName;
+        public long LogonTime;
+        public long ConnectTime;
+        public long DisconnectTime;
+        public long LastInputTime;
+        public long CurrentTime;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WtsInfoEx
+    {
+        public int Level;
+        public WtsInfoExLevel1 Level1;
+    }
+
+    private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -125,6 +169,155 @@ public static class UuDisplayProbe
 
     [DllImport("user32.dll")]
     private static extern bool SetProcessDPIAware();
+
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    private static extern bool WTSQuerySessionInformationW(IntPtr hServer, int sessionId, int wtsInfoClass, out IntPtr ppBuffer, out int pBytesReturned);
+
+    [DllImport("wtsapi32.dll")]
+    private static extern void WTSFreeMemory(IntPtr pMemory);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint WTSGetActiveConsoleSessionId();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr OpenInputDesktop(uint dwFlags, bool fInherit, uint dwDesiredAccess);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetUserObjectInformationW(IntPtr hObj, int nIndex, StringBuilder pvInfo, int nLength, out int lpnLengthNeeded);
+
+    [DllImport("user32.dll")]
+    private static extern bool CloseDesktop(IntPtr hDesktop);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr CreateWindowExW(uint dwExStyle, string lpClassName, string lpWindowName, uint dwStyle, int x, int y, int nWidth, int nHeight, IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr DefWindowProcW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetWindowLongPtrW(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr RegisterPowerSettingNotification(IntPtr hRecipient, ref Guid powerSettingGuid, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool PeekMessageW(out Msg lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+    [DllImport("user32.dll")]
+    private static extern bool TranslateMessage(ref Msg lpMsg);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr DispatchMessageW(ref Msg lpMsg);
+
+    private const int WtsSessionInfoEx = 25;
+    private const int UoiName = 2;
+    private const uint DesktopsAllAccess = 0x01FF;
+    private static readonly IntPtr HwndMessage = new IntPtr(-3);
+    private static readonly Guid ConsoleDisplayStateGuid = new Guid("6fe69556-704a-47a0-8f24-c28d936fda47");
+    private static IntPtr _powerWindow = IntPtr.Zero;
+    private static IntPtr _powerNotification = IntPtr.Zero;
+    private static int _consoleDisplayState = 1;
+    private static readonly WndProcDelegate _powerWndProc = PowerWndProc;
+
+    private static IntPtr PowerWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (msg == 0x0218 && wParam.ToInt64() == 0x8013)
+        {
+            try
+            {
+                var setting = (PowerBroadcastSetting)Marshal.PtrToStructure(lParam, typeof(PowerBroadcastSetting));
+                if (setting.PowerSetting == ConsoleDisplayStateGuid && setting.DataLength >= 1)
+                {
+                    _consoleDisplayState = setting.Data;
+                }
+            }
+            catch { }
+        }
+        return DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
+
+    private static void EnsurePowerWindow()
+    {
+        if (_powerWindow != IntPtr.Zero) return;
+        try
+        {
+            IntPtr hwnd = CreateWindowExW(0, "STATIC", "", 0, 0, 0, 0, 0, HwndMessage, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            if (hwnd == IntPtr.Zero) return;
+            SetWindowLongPtrW(hwnd, -4, Marshal.GetFunctionPointerForDelegate(_powerWndProc));
+            Guid guid = ConsoleDisplayStateGuid;
+            _powerNotification = RegisterPowerSettingNotification(hwnd, ref guid, 0);
+            _powerWindow = hwnd;
+        }
+        catch { }
+    }
+
+    private static void PumpPowerMessages()
+    {
+        EnsurePowerWindow();
+        if (_powerWindow == IntPtr.Zero) return;
+        Msg message;
+        while (PeekMessageW(out message, _powerWindow, 0, 0, 1))
+        {
+            TranslateMessage(ref message);
+            DispatchMessageW(ref message);
+        }
+    }
+
+    private static bool QueryWorkstationLocked()
+    {
+        IntPtr buffer = IntPtr.Zero;
+        int bytes = 0;
+        try
+        {
+            uint sessionId = WTSGetActiveConsoleSessionId();
+            if (sessionId == 0xFFFFFFFF) return false;
+            if (!WTSQuerySessionInformationW(IntPtr.Zero, (int)sessionId, WtsSessionInfoEx, out buffer, out bytes)) return false;
+            var info = (WtsInfoEx)Marshal.PtrToStructure(buffer, typeof(WtsInfoEx));
+            if (info.Level != 1) return false;
+            return info.Level1.SessionFlags == 0;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (buffer != IntPtr.Zero) WTSFreeMemory(buffer);
+        }
+    }
+
+    private static bool InputDesktopIsWinlogon()
+    {
+        IntPtr desktop = IntPtr.Zero;
+        try
+        {
+            desktop = OpenInputDesktop(0, false, DesktopsAllAccess);
+            if (desktop == IntPtr.Zero) return false;
+            var name = new StringBuilder(64);
+            int needed;
+            if (!GetUserObjectInformationW(desktop, UoiName, name, name.Capacity, out needed)) return false;
+            return string.Equals(name.ToString(), "Winlogon", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (desktop != IntPtr.Zero) CloseDesktop(desktop);
+        }
+    }
+
+    private static bool IsWorkstationLocked()
+    {
+        if (QueryWorkstationLocked()) return true;
+        try
+        {
+            if (Process.GetProcessesByName("LogonUI").Length > 0) return true;
+        }
+        catch { }
+        return InputDesktopIsWinlogon();
+    }
 
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
@@ -181,6 +374,8 @@ public static class UuDisplayProbe
         EnsureDpiAwareness();
 
         var displays = new List<object>();
+        bool hasPhysicalDisplay = false;
+        bool hasGameViewerDisplay = false;
         for (uint index = 0; ; index++)
         {
             var device = new DisplayDevice();
@@ -204,6 +399,8 @@ public static class UuDisplayProbe
             bool isGameViewer = haystack.IndexOf("GameViewer", StringComparison.OrdinalIgnoreCase) >= 0
                 || haystack.IndexOf("uuyc", StringComparison.OrdinalIgnoreCase) >= 0;
             bool isPrimary = (device.StateFlags & DisplayDevicePrimaryDevice) != 0;
+            if (isGameViewer) hasGameViewerDisplay = true;
+            else hasPhysicalDisplay = true;
             string orientation = width > height ? "landscape" : (width < height ? "portrait" : "square");
 
             displays.Add(new
@@ -284,6 +481,12 @@ public static class UuDisplayProbe
             // Window enumeration is an optional auxiliary signal.
         }
 
+        PumpPowerMessages();
+        bool workstationLocked = IsWorkstationLocked();
+        bool uuSessionActive = hasGameViewerDisplay || muxProcessActive || visibleWindows.Count > 0;
+        bool anyScreenUnlockedAndOpen = !workstationLocked
+            && ((hasPhysicalDisplay && _consoleDisplayState != 0) || uuSessionActive);
+
         return new
         {
             supported = true,
@@ -293,6 +496,15 @@ public static class UuDisplayProbe
                 daemonRunning = allowedProcesses.Count > 0,
                 muxProcessActive,
                 visibleUuWindows = visibleWindows
+            },
+            presence = new
+            {
+                supported = true,
+                workstationLocked,
+                consoleDisplayState = _consoleDisplayState,
+                uuSessionActive,
+                hasPhysicalDisplay,
+                anyScreenUnlockedAndOpen
             }
         };
     }
@@ -362,6 +574,19 @@ function normalizeProbe(raw, timestamp) {
   const windows = Array.isArray(runtime.visibleUuWindows)
     ? runtime.visibleUuWindows.map(normalizeWindow).filter(Boolean).slice(0, MAX_VISIBLE_WINDOWS)
     : [];
+  const rawPresence = raw.presence && typeof raw.presence === 'object' ? raw.presence : null;
+  const presence = rawPresence
+    ? {
+        supported: rawPresence.supported === true,
+        workstationLocked: rawPresence.workstationLocked === true,
+        consoleDisplayState: Number.isInteger(rawPresence.consoleDisplayState)
+          ? rawPresence.consoleDisplayState
+          : null,
+        uuSessionActive: rawPresence.uuSessionActive === true,
+        hasPhysicalDisplay: rawPresence.hasPhysicalDisplay === true,
+        anyScreenUnlockedAndOpen: rawPresence.anyScreenUnlockedAndOpen === true,
+      }
+    : null;
   return {
     supported: true,
     timestamp,
@@ -371,6 +596,7 @@ function normalizeProbe(raw, timestamp) {
       muxProcessActive: runtime.muxProcessActive === true,
       visibleUuWindows: windows,
     },
+    presence,
   };
 }
 

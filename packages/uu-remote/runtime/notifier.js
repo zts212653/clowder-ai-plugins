@@ -11,6 +11,8 @@ const DEFAULT_DEEP_LINK = 'uuremote://';
 const MAX_SEEN_DECISIONS = 500;
 const MAX_SUMMARY_CHARS = 120;
 const MIN_DONE_BUSY_MS = 10_000;
+const DONE_QUIESCENCE_MS = 16_000;
+const DONE_COOLDOWN_MS = 300_000;
 
 const BLOCKED_HOSTS = new Set(['localhost', '0.0.0.0', '::', '::1', '[::1]', '169.254.169.254']);
 
@@ -287,9 +289,22 @@ function trimSeen(seen) {
  * restart or a config edit never replays the whole pending inbox.
  */
 export class PushMonitor {
-  constructor({ host, service, fetchImpl = globalThis.fetch, pollIntervalMs = 8_000, now = Date.now }) {
+  constructor({
+    host,
+    service,
+    displayProbe = null,
+    fetchImpl = globalThis.fetch,
+    pollIntervalMs = 8_000,
+    now = Date.now,
+  }) {
     this.host = host;
     this.service = service;
+    this.displayProbe =
+      typeof displayProbe === 'function'
+        ? displayProbe
+        : typeof service?.displayProbe === 'function'
+          ? service.displayProbe
+          : null;
     this.fetchImpl = fetchImpl;
     this.pollIntervalMs = Math.max(100, Number(pollIntervalMs) || 8_000);
     this.now = now;
@@ -299,7 +314,13 @@ export class PushMonitor {
     this.initialized = false;
     this.seenDecisionIds = new Set();
     this.busyRunStartedAt = null;
-    this.busyMeta = { catNames: new Set(), threadTitle: null };
+    this.idleSince = null;
+    this.busyMeta = this.#emptyBusyMeta();
+    this.lastDonePushAt = new Map();
+  }
+
+  #emptyBusyMeta() {
+    return { catNames: new Set(), threadId: null, threadTitle: null, threadKey: null };
   }
 
   async start() {
@@ -315,7 +336,8 @@ export class PushMonitor {
     this.config = await readPushConfig(this.host);
     this.initialized = false;
     this.busyRunStartedAt = null;
-    this.busyMeta = { catNames: new Set(), threadTitle: null };
+    this.idleSince = null;
+    this.busyMeta = this.#emptyBusyMeta();
     await this.tick();
   }
 
@@ -331,15 +353,33 @@ export class PushMonitor {
   }
 
   async #notify(payload) {
-    if (!this.config || this.config.channel === 'off') return;
+    if (!this.config || this.config.channel === 'off') return false;
     try {
       await deliverPush(this.config, payload, this.fetchImpl);
+      return true;
     } catch (error) {
       this.host.log?.('warn', 'uu-remote push failed', {
         channel: this.config.channel,
         error: error instanceof Error ? error.message : String(error),
       });
+      return false;
     }
+  }
+
+  async #autoPushSuppressed() {
+    if (typeof this.displayProbe !== 'function') return false;
+    try {
+      const probe = await this.displayProbe();
+      return probe?.presence?.anyScreenUnlockedAndOpen === true;
+    } catch {
+      return false;
+    }
+  }
+
+  #resetBusy() {
+    this.busyRunStartedAt = null;
+    this.idleSince = null;
+    this.busyMeta = this.#emptyBusyMeta();
   }
 
   async tick() {
@@ -364,26 +404,54 @@ export class PushMonitor {
       const fresh = decisions.filter((decision) => decision?.id && !this.seenDecisionIds.has(String(decision.id)));
       for (const decision of fresh) this.seenDecisionIds.add(String(decision.id));
       trimSeen(this.seenDecisionIds);
+
       if (fresh.length > 0 && this.config?.channel !== 'off') {
-        // Both event modes include new decisions; only completion is gated below.
-        await this.#notify(buildDecisionPayload(fresh));
+        const suppressed = await this.#autoPushSuppressed();
+        if (suppressed) {
+          this.#resetBusy();
+        } else {
+          await this.#notify(buildDecisionPayload(fresh));
+        }
       }
 
-      if (active.length > 0) this.#markBusy(active, now);
-      if (active.length === 0 && decisions.length === 0 && this.busyRunStartedAt !== null) {
-        const shouldNotifyDone = this.config?.pushEvents === 'decisions_and_done';
-        const busyMs = now - this.busyRunStartedAt;
-        if (shouldNotifyDone && busyMs >= MIN_DONE_BUSY_MS) {
-          await this.#notify(
+      if (active.length > 0) {
+        this.#markBusy(active, now);
+        this.idleSince = null;
+        return;
+      }
+
+      if (decisions.length > 0) {
+        this.idleSince = null;
+        return;
+      }
+
+      if (this.busyRunStartedAt === null) {
+        this.idleSince = null;
+        return;
+      }
+
+      if (this.idleSince === null) this.idleSince = now;
+      if (now - this.idleSince < DONE_QUIESCENCE_MS) return;
+
+      const shouldNotifyDone = this.config?.pushEvents === 'decisions_and_done';
+      const busyMs = now - this.busyRunStartedAt;
+      const threadKey = this.busyMeta.threadKey || 'unknown';
+      const lastDoneAt = this.lastDonePushAt.get(threadKey);
+      const coolingDown = typeof lastDoneAt === 'number' && now - lastDoneAt < DONE_COOLDOWN_MS;
+
+      if (shouldNotifyDone && busyMs >= MIN_DONE_BUSY_MS && !coolingDown) {
+        const suppressed = await this.#autoPushSuppressed();
+        if (!suppressed) {
+          const delivered = await this.#notify(
             buildDonePayload({
               catNames: [...this.busyMeta.catNames],
               threadTitle: this.busyMeta.threadTitle,
             }),
           );
+          if (delivered) this.lastDonePushAt.set(threadKey, now);
         }
-        this.busyRunStartedAt = null;
-        this.busyMeta = { catNames: new Set(), threadTitle: null };
       }
+      this.#resetBusy();
     } catch (error) {
       this.host.log?.('warn', 'uu-remote push monitor failed', {
         error: error instanceof Error ? error.message : String(error),
@@ -397,10 +465,17 @@ export class PushMonitor {
     if (this.busyRunStartedAt === null) this.busyRunStartedAt = now;
     for (const execution of active) {
       if (execution?.catName) this.busyMeta.catNames.add(oneLine(execution.catName, 40));
+      if (!this.busyMeta.threadId && execution?.threadId) {
+        this.busyMeta.threadId = oneLine(execution.threadId, 100);
+      }
       if (!this.busyMeta.threadTitle && execution?.threadTitle) {
         this.busyMeta.threadTitle = oneLine(execution.threadTitle, 80);
       }
     }
+    this.busyMeta.threadKey =
+      (this.busyMeta.threadId && `id:${this.busyMeta.threadId}`) ||
+      (this.busyMeta.threadTitle && `title:${this.busyMeta.threadTitle}`) ||
+      null;
   }
 }
 

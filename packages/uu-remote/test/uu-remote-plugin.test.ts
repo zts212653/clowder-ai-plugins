@@ -16,6 +16,7 @@ import {
   sendTestPush,
 } from '../runtime/notifier.js';
 import { SmartPinyinIme } from '../runtime/smart-ime.js';
+import { isPushableExecution } from '../runtime/service.js';
 
 const realFetch = globalThis.fetch;
 const tempDirs: string[] = [];
@@ -468,6 +469,9 @@ test('official.uu-remote push monitor: silent baseline, one edge notification, c
     now += 11_000;
     snapshot = { decisions: [], activeExecutions: [] };
     await monitor.tick();
+    assert.equal(spy.calls.length, 1, 'completion waits for the quiescence window');
+    now += 16_000;
+    await monitor.tick();
     assert.equal(spy.calls.length, 2, 'completion notification fires once');
     const doneBody = JSON.parse(String(spy.calls[1]?.init?.body));
     assert.match(doneBody.title, /猫猫已完成任务/);
@@ -477,6 +481,175 @@ test('official.uu-remote push monitor: silent baseline, one edge notification, c
   } finally {
     monitor.stop();
   }
+});
+
+test('official.uu-remote push monitor suppresses events while the user screen is open', async () => {
+  let presenceOpen = true;
+  let now = 1_700_100_000_000;
+  let snapshot = {
+    decisions: [{ id: 'old', catName: '布偶猫', threadTitle: '旧待办', summary: '旧事项' }],
+    activeExecutions: [],
+  };
+  const host = pushHost({
+    pushChannel: 'ntfy',
+    pushTarget: 'https://ntfy.sh/clowder-test',
+    pushEvents: 'decisions_and_done',
+  });
+  const spy = jsonFetchSpy({});
+  const monitor = new PushMonitor({
+    host,
+    service: { snapshotForPush: async () => snapshot },
+    displayProbe: async () => ({ supported: true, presence: { anyScreenUnlockedAndOpen: presenceOpen } }),
+    fetchImpl: spy.fetchImpl,
+    pollIntervalMs: 60_000,
+    now: () => now,
+  });
+  try {
+    await monitor.start();
+    snapshot = {
+      decisions: [{ id: 'new', catName: '缅因猫', threadTitle: '新待办', summary: '新事项' }],
+      activeExecutions: [],
+    };
+    await monitor.tick();
+    assert.equal(spy.calls.length, 0, 'decision push is suppressed while the screen is open');
+    presenceOpen = false;
+    await monitor.tick();
+    assert.equal(spy.calls.length, 0, 'a suppressed decision is not replayed after locking');
+
+    now += 11_000;
+    snapshot = {
+      decisions: [],
+      activeExecutions: [{ catName: '布偶猫', threadId: 't-1', threadTitle: '长任务' }],
+    };
+    await monitor.tick();
+    snapshot = { decisions: [], activeExecutions: [] };
+    await monitor.tick();
+    now += 16_000;
+    presenceOpen = true;
+    await monitor.tick();
+    assert.equal(spy.calls.length, 0, 'done push is suppressed while the screen is open');
+    presenceOpen = false;
+    await monitor.tick();
+    assert.equal(spy.calls.length, 0, 'a suppressed done is not replayed after locking');
+  } finally {
+    monitor.stop();
+  }
+});
+
+test('official.uu-remote push monitor sends when locked or local screen is off', async () => {
+  let now = 1_700_200_000_000;
+  let snapshot = {
+    decisions: [{ id: 'old-locked', catName: '布偶猫', threadTitle: '旧待办', summary: '旧事项' }],
+    activeExecutions: [],
+  };
+  const host = pushHost({
+    pushChannel: 'ntfy',
+    pushTarget: 'https://ntfy.sh/clowder-test',
+    pushEvents: 'decisions_and_done',
+  });
+  const spy = jsonFetchSpy({});
+  const monitor = new PushMonitor({
+    host,
+    service: { snapshotForPush: async () => snapshot },
+    displayProbe: async () => ({
+      supported: true,
+      presence: {
+        workstationLocked: true,
+        consoleDisplayState: 0,
+        uuSessionActive: false,
+        anyScreenUnlockedAndOpen: false,
+      },
+    }),
+    fetchImpl: spy.fetchImpl,
+    pollIntervalMs: 60_000,
+    now: () => now,
+  });
+  try {
+    await monitor.start();
+    snapshot = {
+      decisions: [{ id: 'new-locked', catName: '缅因猫', threadTitle: '锁屏待办', summary: '锁屏新事项' }],
+      activeExecutions: [],
+    };
+    await monitor.tick();
+    assert.equal(spy.calls.length, 1, 'decision sends while locked');
+
+    now += 11_000;
+    snapshot = {
+      decisions: [],
+      activeExecutions: [{ catName: '布偶猫', threadId: 't-locked', threadTitle: '锁屏任务' }],
+    };
+    await monitor.tick();
+    snapshot = { decisions: [], activeExecutions: [] };
+    await monitor.tick();
+    now += 16_000;
+    await monitor.tick();
+    assert.equal(spy.calls.length, 2, 'done sends while the local screen is off');
+  } finally {
+    monitor.stop();
+  }
+});
+
+test('official.uu-remote done debounce keeps short gaps and cooldown from flooding', async () => {
+  let now = 1_700_300_000_000;
+  let snapshot = {
+    decisions: [],
+    activeExecutions: [{ catName: '布偶猫', threadId: 't-debounce', threadTitle: '分段任务' }],
+  };
+  const host = pushHost({
+    pushChannel: 'ntfy',
+    pushTarget: 'https://ntfy.sh/clowder-test',
+    pushEvents: 'decisions_and_done',
+  });
+  const spy = jsonFetchSpy({});
+  const monitor = new PushMonitor({
+    host,
+    service: { snapshotForPush: async () => snapshot },
+    displayProbe: async () => ({ supported: true, presence: { anyScreenUnlockedAndOpen: false } }),
+    fetchImpl: spy.fetchImpl,
+    pollIntervalMs: 60_000,
+    now: () => now,
+  });
+  try {
+    await monitor.start();
+    now += 2_000;
+    snapshot = { decisions: [], activeExecutions: [] };
+    await monitor.tick();
+    now += 8_000;
+    await monitor.tick();
+    assert.equal(spy.calls.length, 0, 'a gap shorter than 16s must not produce done');
+
+    now += 2_000;
+    snapshot = {
+      decisions: [],
+      activeExecutions: [{ catName: '布偶猫', threadId: 't-debounce', threadTitle: '分段任务' }],
+    };
+    await monitor.tick();
+    snapshot = { decisions: [], activeExecutions: [] };
+    await monitor.tick();
+    now += 16_000;
+    await monitor.tick();
+    assert.equal(spy.calls.length, 1, 'the multi-stage run emits exactly one done');
+
+    snapshot = {
+      decisions: [],
+      activeExecutions: [{ catName: '布偶猫', threadId: 't-debounce', threadTitle: '分段任务' }],
+    };
+    await monitor.tick();
+    snapshot = { decisions: [], activeExecutions: [] };
+    await monitor.tick();
+    now += 16_000;
+    await monitor.tick();
+    assert.equal(spy.calls.length, 1, 'the same thread is inside the five-minute cooldown');
+  } finally {
+    monitor.stop();
+  }
+});
+
+test('official.uu-remote filters watcher and foreign-principal executions from done', () => {
+  assert.equal(isPushableExecution({ executionKind: 'watcher' }), false);
+  assert.equal(isPushableExecution({ executionKind: 'routing_guard' }), false);
+  assert.equal(isPushableExecution({ cancelability: { reason: 'foreign_principal' } }), false);
+  assert.equal(isPushableExecution({ executionKind: 'primary' }), true);
 });
 
 test('official.uu-remote test-push action sends a test notification and reports the channel', async () => {
