@@ -91,7 +91,7 @@ test('rejects an absent new agent file and resumes only the current verified ide
   assert.deepEqual(matched, { ok: true, binding: { state: 'bound', nativeSessionId: 'old' } });
 });
 
-test('launches a new session with its agent file then resumes the bound native ID', async () => {
+test('runs the scoped Host session and keeps the exact binding on subsequent turns', async () => {
   const { actions } = fixture();
   const launches = [];
   const bindings = [];
@@ -123,8 +123,10 @@ test('launches a new session with its agent file then resumes the bound native I
     { type: 'done', outcome: 'completed', messageUsage: { inputTokens: 8, outputTokens: 3 } },
   ]);
   await Array.fromAsync(actions.startTurn({ ...input, invocationId: 'turn-2' }, ctx));
-  assert.deepEqual(launches[0].args, ['--output-format', 'stream-json', '--agent-file', 'host-managed-instructions.md', '-p', 'hello']);
-  assert.deepEqual(launches[1].args, ['--output-format', 'stream-json', '--session', 'native-1', '-p', 'hello']);
+  assert.deepEqual(launches, [
+    { hostSessionId: 'host-1', args: [] },
+    { hostSessionId: 'host-1', args: [] },
+  ]);
   assert.deepEqual(bindings, [{ hostSessionId: 'host-1', nativeSessionId: 'native-1', fingerprint: identityFingerprint }]);
   assert.deepEqual(await actions.release({ sessionId: 'host-1' }), { ok: true });
   await assert.rejects(Array.fromAsync(actions.startTurn(input, ctx)), /session unavailable/);

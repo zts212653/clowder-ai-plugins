@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { streamKimiAcpTurn } from './kimi-acp-turn.mjs';
 import { normalizeKimiEvent } from './kimi-events.mjs';
-import { buildKimiLaunchArguments } from './kimi-launch.mjs';
 import { parseKimiCliUsageOutput } from './kimi-quota.mjs';
 
 const portMissing = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
@@ -103,8 +102,6 @@ function create() {
               return { ok: false, code: 'failed', reason: 'Kimi agent file is unavailable' };
             sessions.set(input.sessionId, {
               nativeSessionId: resume,
-              agentFile: prepared.agentFile,
-              model: input.model,
               fingerprint,
             });
             const binding = resume
@@ -131,14 +128,7 @@ function create() {
                 yield* streamKimiAcpTurn(runtime.acp, input, session.nativeSessionId, signal);
                 return;
               }
-              const { args } = buildKimiLaunchArguments({
-                prompt: input.prompt,
-                imageAccessDirs: [],
-                model: session.model,
-                resumeSessionId: session.nativeSessionId,
-                agentFile: session.nativeSessionId ? undefined : session.agentFile,
-              });
-              const stream = await runtime.run({ hostSessionId: input.sessionId, args }, signal);
+              const stream = await runtime.run({ hostSessionId: input.sessionId, args: [] }, signal);
               for await (const frame of stream) {
                 if (frame.kind === 'exit') {
                   const outcome = signal.aborted ? 'cancelled' : frame.code === 0 && replySeen ? 'completed' : 'failed';
