@@ -14,7 +14,7 @@ const packages = {
 
 // F306 native controls are supplied by the registered Host transport for verified archives.
 // The Worker still has to implement every other declared action, and may not expose these.
-const hostControlOperations = new Set(['compact', 'status', 'fork', 'review', 'realtimeCompanion']);
+const hostControlOperations = new Set(['compact', 'status', 'fork', 'realtimeCompanion']);
 
 for (const [name, expected] of Object.entries(packages)) {
   test(`official.agent-${name} activates all of its declared carriers`, async () => {

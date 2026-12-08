@@ -11,6 +11,7 @@ import { nativeGoal } from './native-goal.mjs';
 import { nativeCompaction } from './native-compaction.mjs';
 import { nativeCapabilitySource } from './capability-source.mjs';
 import { nativeFork, nativeStatus } from './native-status.mjs';
+import { nativeReview } from './native-review.mjs';
 
 const STOP_GRACE_MS = 5_000;
 const ACTIVE_WRITER_WAIT_MS = 60_000;
@@ -88,6 +89,7 @@ function create() {
           capabilitySource: nativeCapabilitySource,
           status: nativeStatus,
           fork: nativeFork,
+          review: nativeReview,
           describe: () => ({
             title: 'Codex App Server',
             applies: { prompt: 'live', tools: 'restart', model: 'live', options: 'live' },
