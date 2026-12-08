@@ -1,0 +1,139 @@
+import { createRequire } from 'node:module';
+
+interface LifecycleScope {
+  readonly ownerUserId: string;
+  readonly catId: string;
+  readonly threadId: string;
+}
+
+export interface SessionInitPayload extends LifecycleScope {
+  readonly sessionEpoch: number;
+  readonly scope: string;
+  readonly workspaceRoot?: string;
+  readonly existingFingerprints: Readonly<Record<string, string>>;
+}
+
+export interface SessionInitResult {
+  readonly fragments: readonly {
+    readonly id: string;
+    readonly section: 'identity_context' | 'reference_directory';
+    readonly text: string;
+    readonly fingerprint: string;
+    readonly maxChars?: number;
+  }[];
+}
+
+export interface TurnInitPayload extends LifecycleScope {
+  readonly invocationId: string;
+  readonly sessionEpoch: number;
+  readonly triggerMessage: {
+    readonly id: string;
+    readonly text: string;
+    readonly origin: 'human' | 'cat' | 'connector';
+  };
+  readonly recentMessageRefs: readonly string[];
+  readonly turnSignals?: Readonly<Record<string, unknown>>;
+  readonly presentationBudget: { readonly maxChars: number; readonly maxFragments: number };
+}
+
+export interface LifecycleHookReceipt {
+  /** The id of the fragment whose actual delivery this receipt tracks. */
+  readonly hookId: string;
+  readonly opaqueRef: string;
+}
+
+export interface TurnInitResult {
+  readonly fragments: readonly {
+    readonly id: string;
+    readonly tier: 'hint' | 'context';
+    readonly text: string;
+    readonly maxChars?: number;
+    readonly presentationKey?: string;
+    readonly sourceRefs?: readonly string[];
+  }[];
+  readonly receipts?: readonly LifecycleHookReceipt[];
+}
+
+export interface TurnEndedPayload extends LifecycleScope {
+  readonly invocationId: string;
+  readonly status: 'completed' | 'failed' | 'cancelled';
+  readonly userMessageRef: string;
+  readonly assistantMessageRef?: string;
+  readonly deliveredReceipts?: readonly LifecycleHookReceipt[];
+  readonly usage?: { readonly inputTokens?: number; readonly outputTokens?: number };
+  readonly durationMs: number;
+}
+
+const requiredText = { type: 'string', minLength: 1 };
+const fragmentProperties = {
+  id: requiredText,
+  text: { type: 'string' },
+  maxChars: { type: 'integer', minimum: 1 },
+};
+
+export const sessionInitResultSchema = {
+  type: 'object',
+  properties: {
+    fragments: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          ...fragmentProperties,
+          section: { enum: ['identity_context', 'reference_directory'] },
+          fingerprint: requiredText,
+        },
+        required: ['id', 'section', 'text', 'fingerprint'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['fragments'],
+  additionalProperties: false,
+} as const;
+
+export const turnInitResultSchema = {
+  type: 'object',
+  properties: {
+    fragments: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          ...fragmentProperties,
+          tier: { enum: ['hint', 'context'] },
+          presentationKey: requiredText,
+          sourceRefs: { type: 'array', items: requiredText },
+        },
+        required: ['id', 'tier', 'text'],
+        additionalProperties: false,
+      },
+    },
+    receipts: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { hookId: requiredText, opaqueRef: requiredText },
+        required: ['hookId', 'opaqueRef'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['fragments'],
+  additionalProperties: false,
+} as const;
+
+const Ajv: new () => {
+  compile(schema: Readonly<Record<string, unknown>>): (value: unknown) => boolean;
+} = createRequire(import.meta.url)('ajv');
+const ajv = new Ajv();
+const validateSessionInitResult = ajv.compile(sessionInitResultSchema);
+const validateTurnInitResult = ajv.compile(turnInitResultSchema);
+
+export function isSessionInitResult(value: unknown): value is SessionInitResult {
+  return validateSessionInitResult(value);
+}
+
+export function isTurnInitResult(value: unknown): value is TurnInitResult {
+  return validateTurnInitResult(value);
+}

@@ -183,6 +183,7 @@
             "media-source",
             "service",
             "connector",
+            "lifecycle-hook",
             "cloud-conversation-host",
             "content-editor-provider",
             "content-preview-provider",
@@ -1357,6 +1358,23 @@
       ],
       "additionalProperties": false
     },
+    "HostLifecycleHookPoint": {
+      "type": "string",
+      "enum": ["session.init", "turn.init", "turn.ended"]
+    },
+    "LifecycleHookContribution": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "lifecycle-hook" },
+        "id": { "type": "string", "minLength": 1 },
+        "hook": { "$ref": "#/$defs/HostLifecycleHookPoint" },
+        "method": { "type": "string", "minLength": 1 },
+        "timeoutMs": { "type": "integer", "minimum": 1 },
+        "priority": { "type": "integer" }
+      },
+      "required": ["type", "id", "hook", "method"],
+      "additionalProperties": false
+    },
     "CloudConversationHostMethod": {
       "type": "object",
       "properties": {
@@ -2090,6 +2108,9 @@
         },
         {
           "$ref": "#/$defs/ConnectorContribution"
+        },
+        {
+          "$ref": "#/$defs/LifecycleHookContribution"
         },
         {
           "$ref": "#/$defs/CloudConversationHostContribution"

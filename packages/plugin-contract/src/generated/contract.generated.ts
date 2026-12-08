@@ -67,7 +67,7 @@ export type ResourceReference = {
   readonly id: string;
 };
 export type ContributionReference = {
-  readonly type: 'identity' | 'schedule' | 'tool' | 'mcp' | 'external-request' | 'skill' | 'limb' | 'webhook' | 'message-subscription' | 'media-source' | 'service' | 'connector' | 'cloud-conversation-host' | 'content-editor-provider' | 'content-preview-provider' | 'desktop-window';
+  readonly type: 'identity' | 'schedule' | 'tool' | 'mcp' | 'external-request' | 'skill' | 'limb' | 'webhook' | 'message-subscription' | 'media-source' | 'service' | 'connector' | 'lifecycle-hook' | 'cloud-conversation-host' | 'content-editor-provider' | 'content-preview-provider' | 'desktop-window';
   readonly id: string;
 };
 export type PackageRelativePath = string;
@@ -367,6 +367,15 @@ export type ConnectorContribution = {
   readonly inboundMethod: string;
   readonly outboundMethod: string;
 };
+export type HostLifecycleHookPoint = 'session.init' | 'turn.init' | 'turn.ended';
+export type LifecycleHookContribution = {
+  readonly type: 'lifecycle-hook';
+  readonly id: string;
+  readonly hook: HostLifecycleHookPoint;
+  readonly method: string;
+  readonly timeoutMs?: number;
+  readonly priority?: number;
+};
 export type CloudConversationHostMethod = {
   readonly method: string;
 };
@@ -509,7 +518,7 @@ export type ContentEditorProviderContribution = {
   readonly semanticMaterializer?: SemanticMaterializerDeclaration;
   readonly operations: readonly ['load' | 'settle' | 'comment' | 'tracked-change', 'load' | 'settle' | 'comment' | 'tracked-change', 'load' | 'settle' | 'comment' | 'tracked-change', 'load' | 'settle' | 'comment' | 'tracked-change'];
 };
-export type StaticContribution = IdentityContribution | ScheduleContribution | DirectToolContribution | McpContribution | ExternalRequestContribution | SkillContribution | LimbContribution | WebhookContribution | MessageSubscriptionContribution | MediaSourceContribution | ServiceContribution | ConnectorContribution | CloudConversationHostContribution | ContentEditorProviderContribution | ContentPreviewProviderContribution | DesktopWindowContribution;
+export type StaticContribution = IdentityContribution | ScheduleContribution | DirectToolContribution | McpContribution | ExternalRequestContribution | SkillContribution | LimbContribution | WebhookContribution | MessageSubscriptionContribution | MediaSourceContribution | ServiceContribution | ConnectorContribution | LifecycleHookContribution | CloudConversationHostContribution | ContentEditorProviderContribution | ContentPreviewProviderContribution | DesktopWindowContribution;
 export type PluginFeature = {
   readonly id: string;
   readonly name: string;

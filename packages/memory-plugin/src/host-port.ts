@@ -11,12 +11,14 @@ export interface MemoryHostPorts {
   readonly memoryEmbedding?: MemoryEmbeddingPort;
   readonly memoryData: {
     readonly dataDir: string;
+    readonly diaryOwnerUserId?: string;
     readonly eventDbPath: string;
     readonly tasteProjectRoot?: string;
     readonly tasteOwnerUserId?: string;
     readonly tastePublisherName?: string;
     readonly projectIndex?: {
       readonly docsRoot: string;
+      readonly roadmapPath?: string;
       readonly ownerUserId: string;
       readonly publishedRoot?: string;
       readonly excludes?: string[];

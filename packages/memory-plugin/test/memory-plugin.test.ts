@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, rmdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,7 +18,7 @@ import { matterOutputSchemas } from '@clowder-ai/plugin-memory-contract/matter';
 import { profileOutputSchemas } from '@clowder-ai/plugin-memory-contract/profile';
 
 import { createMemoryPluginModule } from '../dist/plugin-entrypoint.js';
-import type { MemoryThreadKvPort } from '../src/host-port.js';
+import type { MemoryHostPorts, MemoryThreadKvPort } from '../src/host-port.js';
 import { openMemoryStorage } from '../dist/open-memory-storage.js';
 
 const manifest = parse(await readFile(new URL('../plugin.yaml', import.meta.url), 'utf8'));
@@ -84,7 +84,7 @@ function fakeKv() {
   return { port, hashes, writes, loseNextCompareAndSet: () => { loseNext = true; } };
 }
 
-function host(memoryThreadKv?: unknown): ModulePluginHostShape {
+function host(memoryThreadKv?: unknown, dataOverrides?: Partial<MemoryHostPorts['memoryData']>, ownerUserId = 'fixture-owner'): ModulePluginHostShape {
   return {
     pluginInstanceId: 'memory-instance',
     config: { get: async () => undefined },
@@ -144,9 +144,9 @@ function host(memoryThreadKv?: unknown): ModulePluginHostShape {
     dataPath: '/tmp/memory-plugin-test-data',
     log: () => undefined,
     memoryDatabase: { canonicalPath: evidencePath, storageFormat: 1 },
-    memoryData: { dataDir, eventDbPath: ':memory:' },
+    memoryData: { dataDir, eventDbPath: ':memory:', ...dataOverrides },
     memorySource: {
-      caller: async () => ({ userId: 'fixture-owner', viewer: { type: 'user' }, threadId: 'thread-1', invocationId: 'test' }),
+      caller: async () => ({ userId: ownerUserId, viewer: { type: 'user' }, threadId: 'thread-1', invocationId: 'test' }),
       assertCurrent: async () => undefined,
       publishMatterChange: async () => undefined,
       canReadThread: async () => true,
@@ -712,4 +712,85 @@ test('after stop the dispatcher is revoked and writes stop', async () => {
     /revoked|stopped|disposed/,
   );
   assert.deepEqual(kv.writes, []);
+});
+
+test('session opening serves only the trusted owner and uses its already-loaded capsule', async () => {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), 'opening-'));
+  const profileDir = join(fixtureRoot, 'profiles', 'fixture-owner');
+  mkdirSync(profileDir, { recursive: true });
+  const capsulePath = join(profileDir, 'capsule.md');
+  writeFileSync(capsulePath, 'Owner capsule body', 'utf8');
+  const active = await createMemoryPluginModule().create(manifest).start(
+    host(fakeKv().port, { dataDir: fixtureRoot, diaryOwnerUserId: 'fixture-owner' }),
+  );
+  try {
+    const action = active.actions['memory.sessionOpening']!;
+    const input = { ownerUserId: 'fixture-owner', catId: 'codex', threadId: 'thread-1', sessionEpoch: 0, scope: 'local', existingFingerprints: {} };
+    const identity = { catId: 'codex', threadId: 'thread-1', userId: 'fixture-owner', invocationId: 'i', assertCurrent: async () => undefined };
+    // If the action reads the file, these calls cannot return the first contents.
+    writeFileSync(capsulePath, 'Replacement file bytes', 'utf8');
+    const result = await action(input, identity) as { fragments: Array<{ id: string; text: string; fingerprint: string }> };
+    assert.equal(result.fragments[0]?.id, 'profile-capsule');
+    assert.equal(result.fragments[0]?.text, '## 主人画像\n\nOwner capsule body');
+    assert.ok(result.fragments[0]?.fingerprint);
+    assert.deepEqual(await action(input, { ...identity, userId: 'other-owner' }), { fragments: [] });
+    assert.deepEqual(await action(input, { ...identity, threadId: 'other-thread' }), { fragments: [] });
+    assert.deepEqual(await action(input), { fragments: [] });
+  } finally {
+    await active.stop({ reason: 'test' });
+    rmSync(capsulePath);
+    rmdirSync(profileDir);
+    rmdirSync(join(fixtureRoot, 'profiles'));
+    rmdirSync(fixtureRoot);
+  }
+});
+
+test('diary projection preserves coordinates, rejects other owners, and fences obsolete revisions', async () => {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), 'diary-'));
+  const diaryPath = join(fixtureRoot, 'library', 'world-diary', 'evidence.sqlite');
+  const fixturePorts = { dataDir: fixtureRoot, diaryOwnerUserId: 'fixture-owner' };
+  const module = createMemoryPluginModule();
+  const wrong = await module.create(manifest).start(host(fakeKv().port, fixturePorts, 'other-owner'));
+  const diary = {
+    diaryId: 'diary-1', catId: 'codex', localDate: '2026-12-08', volumeNo: 1, revision: 1,
+    entryKind: 'evidence', traceKind: 'work', writtenAt: 1, updatedAt: 2,
+    headline: 'Day one', bodyMarkdown: 'Body tokens', summary: 'Summary', status: 'published',
+  };
+  const request = { operation: 'library.diary.project', input: { diary } };
+  try {
+    await assert.rejects(async () => wrong.actions['memory.dispatch']!(request), /diary_owner_scope_required/);
+  } finally {
+    await wrong.stop({ reason: 'test' });
+  }
+  const active = await module.create(manifest).start(host(fakeKv().port, fixturePorts));
+  try {
+    const dispatch = active.actions['memory.dispatch']!;
+    assert.deepEqual(await dispatch(request), { outcome: 'applied' });
+    const binding = `${process.platform}-${process.arch}-abi${process.versions.modules}.node`;
+    const nativeBinding = fileURLToPath(new URL(`../dist/native/${binding}`, import.meta.url));
+    const db = new Database(diaryPath, { readonly: true, nativeBinding });
+    try {
+      const entry = db.prepare('SELECT anchor, kind, status, source_path, drill_down_json FROM evidence_docs').get() as { drill_down_json: string };
+      assert.deepEqual({ ...entry, drill_down_json: JSON.parse(entry.drill_down_json) }, {
+        anchor: 'diary:diary-1', kind: 'diary', status: 'historical', source_path: 'cat-cafe-diary://diary-1',
+        drill_down_json: { tool: 'cat_cafe_read_diary', params: { diaryId: 'diary-1' }, hint: '读取这篇第一人称日记原文与 provenance' },
+      });
+      assert.deepEqual(db.prepare("SELECT doc_anchor, passage_id, content FROM evidence_passages WHERE id IN (SELECT rowid FROM passage_fts WHERE passage_fts MATCH 'tokens')").get(), {
+        doc_anchor: 'diary:diary-1', passage_id: 'diary-body-v1', content: '【现场记录未清洗】\nBody tokens',
+      });
+      await dispatch({ ...request, input: { diary: { ...diary, revision: 2, status: 'archived' } } });
+      await dispatch(request);
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM evidence_docs').pluck().get(), 0);
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM evidence_passages').pluck().get(), 0);
+      assert.equal(db.prepare('SELECT revision FROM diary_projection_revision').pluck().get(), 2);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await active.stop({ reason: 'test' });
+    rmSync(diaryPath, { force: true });
+    rmdirSync(join(fixtureRoot, 'library', 'world-diary'));
+    rmdirSync(join(fixtureRoot, 'library'));
+    rmdirSync(fixtureRoot);
+  }
 });

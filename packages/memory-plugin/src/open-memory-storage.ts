@@ -23,14 +23,18 @@ export function loadMemoryVectorExtension(db: Database.Database): boolean {
   }
 }
 
+export function memorySqliteBinding(): string {
+  const binding = `${process.platform}-${process.arch}-abi${process.versions.modules}.node`;
+  return fileURLToPath(new URL(`./native/${binding}`, import.meta.url));
+}
+
 export async function openMemoryStorage({ memoryDatabase, memoryData, memoryEmbedding }: MemoryHostPorts): Promise<{
   db: Database.Database;
   events: EventMemoryStore;
   runWrite<T>(work: () => T | Promise<T>): Promise<T>;
   close(): Promise<void>;
 }> {
-  const binding = `${process.platform}-${process.arch}-abi${process.versions.modules}.node`;
-  const nativeBinding = fileURLToPath(new URL(`./native/${binding}`, import.meta.url));
+  const nativeBinding = memorySqliteBinding();
   const probe = new Database(memoryDatabase.canonicalPath, { readonly: true, fileMustExist: true, nativeBinding });
   try {
     assertMemoryEvidenceLayout(probe, 'plugin');

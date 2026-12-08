@@ -1,3 +1,6 @@
+import type { SessionInitPayload, SessionInitResult } from '@clowder-ai/plugin-contract';
+import { validateManifest } from '@clowder-ai/plugin-contract/manifest-validation';
+import { governanceOperations } from '@clowder-ai/plugin-memory-contract/governance';
 import { isAbsolute } from 'node:path';
 import {
   MEMORY_PROTOCOL_MAJOR,
@@ -19,7 +22,7 @@ import {
 import { SEARCH_ANSWER_WRITE } from '@clowder-ai/plugin-memory-contract/search-answer';
 import { tasteBrowseOutputSchemas, tasteWriteOutputSchemas } from '@clowder-ai/plugin-memory-contract/taste';
 import {
-  definePlugin,
+  type DefinedPlugin,
   definePluginModule,
   type ModulePluginHostShape,
   type PluginModuleEntrypoint,
@@ -29,7 +32,9 @@ import type { MemoryHostPorts } from './host-port.js';
 import { openMemoryStorage } from './open-memory-storage.js';
 import { dispatchMemory } from './operations/dispatch.js';
 import { createEntityDispatch } from './operations/entity.js';
+import { createDiaryProjection } from './operations/diary.js';
 import { dispatchEvent } from './operations/event.js';
+import { dispatchGovernance } from './operations/governance.js';
 import { ProjectDocumentIndex } from './indexer/ProjectDocumentIndex.js';
 import { dispatchIndexDocuments, dispatchIndexMaintenance } from './operations/index-documents.js';
 import { dispatchThreadIndexWrite, dispatchThreadRecall } from './operations/index-threads.js';
@@ -56,6 +61,7 @@ import { createTasteWriteDispatch } from './operations/taste-write.js';
 import { createTasteDispatch } from './operations/taste.js';
 import { FileProfileRepository } from './profile/FileProfileRepository.js';
 import { ProfileMemoryLifecycleStore } from './profile/ProfileMemoryLifecycleStore.js';
+import { renderUserCapsuleSection } from './profile/profile-contract.js';
 
 /** The internal admission call made between loading actions and declaring healthy. */
 export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
@@ -63,12 +69,14 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 /** The single typed business entry point. */
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
-function memoryDescriptor(tasteReady: boolean, projectReady: boolean): MemoryDescriptor {
+function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady: boolean): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
     operations: [
       ...MEMORY_REQUIRED_OPERATIONS,
       ...MEMORY_SEARCH_OPERATIONS,
+      ...(projectReady ? governanceOperations : []),
+      ...(diaryReady ? ['library.diary.project'] : []),
       'index.status',
       INDEX_DOCUMENTS_COMMIT,
       INDEX_DOCUMENTS_MAINTAIN,
@@ -138,6 +146,21 @@ async function activate(ports: MemoryHostPorts) {
   const entity = createEntityDispatch(storage, memorySource);
   const taste = memoryData.tasteProjectRoot && createTasteDispatch(storage.db, memoryData.tasteProjectRoot, memorySource);
   const profileRepository = new FileProfileRepository({ dataDir: memoryData.dataDir });
+  const capsules = new Map<string, SessionInitResult['fragments'][number]>();
+  const refreshCapsule = (userId: string) => {
+    capsules.delete(userId);
+    try {
+      const capsule = profileRepository.readCapsule(userId);
+      if (!capsule) return;
+      const text = renderUserCapsuleSection(capsule.content);
+      if (text) capsules.set(userId, { id: 'profile-capsule', section: 'identity_context', text, fingerprint: capsule.revision });
+    } catch (error) {
+      console.warn('[memory] Profile opening projection unavailable', error);
+    }
+  };
+  const startupOwner = memoryData.projectIndex?.ownerUserId ?? memoryData.tasteOwnerUserId ?? memoryData.diaryOwnerUserId;
+  if (startupOwner) refreshCapsule(startupOwner);
+  const diary = memoryData.diaryOwnerUserId && createDiaryProjection(storage, memorySource, memoryData.dataDir, memoryData.diaryOwnerUserId);
   const profile = new ProfileMemoryLifecycleStore({
     db: storage.db,
     repository: profileRepository,
@@ -164,14 +187,26 @@ async function activate(ports: MemoryHostPorts) {
       await Promise.allSettled(pendingTasteWrites);
       await documents?.close();
       await storage.close();
+      if (diary) diary.close();
     },
     actions: {
+      'memory.sessionOpening': (input: unknown, caller?: import('@clowder-ai/plugin-sdk').PluginActionContext): SessionInitResult => {
+        const scope = input as SessionInitPayload | null;
+        if (!scope || !caller || caller.userId !== scope.ownerUserId || caller.catId !== scope.catId ||
+          caller.threadId !== scope.threadId) return { fragments: [] };
+        const fragment = capsules.get(caller.userId);
+        return { fragments: fragment ? [fragment] : [] };
+      },
       // Admission probe. Business-parameter free: a Host must be able to ask
       // "what do you speak?" before it trusts any business call.
-      [MEMORY_DESCRIBE_METHOD]: () => ({ ...memoryDescriptor(Boolean(taste), Boolean(documents)), matterDescriptionRoles: true }),
+      [MEMORY_DESCRIBE_METHOD]: () => ({ ...memoryDescriptor(Boolean(taste), Boolean(documents), Boolean(diary)), matterDescriptionRoles: true }),
       [MEMORY_DISPATCH_METHOD]: (input: unknown) => {
         const operation = (input as { operation?: unknown } | null)?.operation;
         if (typeof operation === 'string') {
+          if (operation === 'library.diary.project' && diary) return diary.dispatch(input);
+          if (operation.startsWith('f163.') && memoryData.projectIndex) {
+            return dispatchGovernance(storage, memorySource, memoryData.projectIndex.ownerUserId, input, memoryData.projectIndex);
+          }
           if (operation === INDEX_DOCUMENTS_COMMIT) return dispatchIndexDocuments(storage, memorySource, input);
           if (operation === INDEX_DOCUMENTS_MAINTAIN) return dispatchIndexMaintenance(storage, memorySource, input);
           if (operation === INDEX_THREADS_RECALL && memoryData.projectIndex) {
@@ -231,9 +266,20 @@ async function activate(ports: MemoryHostPorts) {
             operation === CORPUS_APPROVAL_OPERATION ||
             operation === PRIMER_APPROVAL_OPERATION
           ) {
-            return dispatchProfileApproval(profileRepository, storage, memorySource, input);
+            return dispatchProfileApproval(profileRepository, storage, memorySource, input).then(async (result) => {
+              if (operation === CAPSULE_APPROVAL_OPERATION && result.outcome === 'written') refreshCapsule((await memorySource.caller()).userId);
+              return result;
+            });
           }
-          if (operation.startsWith('profile.')) return dispatchProfile(profile, storage, memorySource, input);
+          if (operation.startsWith('profile.')) {
+            const result = dispatchProfile(profile, storage, memorySource, input);
+            return operation === 'profile.mutate' || operation === 'profile.recover'
+              ? result.then(async (outcome) => {
+                  refreshCapsule((await memorySource.caller()).userId);
+                  return outcome;
+                })
+              : result;
+          }
           if (operation.startsWith('entity.')) return entity(input);
           if (tasteWriter && Object.hasOwn(tasteWriteOutputSchemas, operation)) {
             // SDK stops admission before disposal. Let a publication which reached
@@ -256,14 +302,17 @@ export function createMemoryPluginModule(): PluginModuleEntrypoint {
       // Ports are bound per created definition, never shared across
       // installations: a second Host must not inherit the first Host's grant.
       let ports: MemoryHostPorts | undefined;
-      const definition = definePluginModule(() =>
-        definePlugin({
-          manifest,
-          activate: {
-            memory: () => activate(requireBoundPorts(ports)),
-          },
-        }),
-      ).create(manifest);
+      const validation = validateManifest(manifest);
+      if (!validation.valid || !validation.manifest.features.some(({ id }) => id === 'memory')) {
+        throw new TypeError('plugin manifest is invalid: ' + (validation.errors[0]?.message ?? 'memory feature required'));
+      }
+      // The Host consumes lifecycle-hook contributions. The pinned SDK understands the same
+      // module ABI but its old manifest validator would reject the new contribution type.
+      const checked = deepFreeze(structuredClone(validation.manifest));
+      const definition = definePluginModule(() => Object.freeze({
+        manifest: checked as DefinedPlugin['manifest'],
+        activate: Object.freeze({ memory: () => activate(requireBoundPorts(ports)) }),
+      })).create(checked);
       return {
         ...definition,
         start: (host) => {
@@ -273,6 +322,14 @@ export function createMemoryPluginModule(): PluginModuleEntrypoint {
       };
     },
   };
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object') {
+    for (const nested of Object.values(value)) deepFreeze(nested);
+    Object.freeze(value);
+  }
+  return value;
 }
 
 function requireBoundPorts(ports: MemoryHostPorts | undefined): MemoryHostPorts {

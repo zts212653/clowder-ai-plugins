@@ -1,6 +1,6 @@
 pluginId: official.memory
-version: 0.1.0-candidate.44
-contractVersion: 0.3.2-candidate.0
+version: 0.1.0-candidate.45
+contractVersion: 0.4.0-candidate.3
 name: Memory
 description:
   default: 保存和检索 Clowder 的线程记忆、证据检索与个人记忆，并在兼容的宿主上独立升级。
@@ -19,6 +19,10 @@ features:
   - id: memory
     name: Memory
     resources: []
+    contributions:
+      - { type: lifecycle-hook, id: opening }
+contributions:
+  - { type: lifecycle-hook, id: opening, hook: session.init, method: memory.sessionOpening }
 runtime:
   transport: builtin
   entrypoint: dist/plugin-entrypoint.js
