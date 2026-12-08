@@ -56,13 +56,18 @@ export function applyLaunchRecipe(args, recipe, env = {}) {
   const hooks = buildCodexNativeEffectGuardArgs(recipe.effectScripts);
   if (recipe.kind === 'ordinary') {
     return [
+      'app-server', '--stdio',
       ...args,
       '--config', 'apps._default.default_tools_approval_mode="writes"',
       ...(recipe.projectOnly
         ? ['--disable', 'apps', '--disable', 'plugins', '--disable', 'remote_plugin']
         : ['--config', 'features.plugins=false']),
       ...hooks,
-      ...assignments({ ...recipe.settings, ...(recipe.memberMcp && projectOrdinaryMcp(recipe.memberMcp, env)) }),
+      ...assignments({
+        ...recipe.settings,
+        ...defaultAccount,
+        ...(recipe.memberMcp && projectOrdinaryMcp(recipe.memberMcp, env)),
+      }),
     ];
   }
   const disable = readonlyFeatures.flatMap((feature) => ['--disable', feature]);

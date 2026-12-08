@@ -27,6 +27,9 @@ test('the signed launch keeps MCP values out of config, argv and shell inheritan
     settings: {},
     effectScripts: { effects: '/fixture/effects.mjs', secrets: '/fixture/secrets.mjs' },
   }, env);
+  assert.deepEqual(args.slice(0, 2), ['app-server', '--stdio']);
+  assert.ok(args.includes('model_provider="openai"'));
+  assert.ok(args.includes('forced_login_method="chatgpt"'));
   const mcp = args.find((arg) => arg.startsWith('mcp_servers='));
   const policy = args.find((arg) => arg.startsWith('shell_environment_policy='));
   assert.ok(mcp.includes('"cat-cafe.collab"'));
