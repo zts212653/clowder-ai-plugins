@@ -472,3 +472,54 @@ test('DSH worker keeps the exact CLI identity under the Host-owned ACP transport
     ['release', 'host'],
   ]);
 });
+
+
+test('DSH confirmed prompt failures preserve credential, capacity, and MCP causes without raw diagnostics', async (t) => {
+  const missing = (route) =>
+    'Internal error: turn failed: llm-pi-ai: no credential for provider route "' +
+    route + '"; its profile resolves CUSTOM_ACP_API_KEY, which is not set';
+  const cases = [
+    { code: -32603, message: missing('mcp-gateway'), expected: 'credential_missing', named: 'mcp-gateway' },
+    { code: -32603, message: missing('capacity-prod'), expected: 'credential_missing', named: 'capacity-prod' },
+    { code: -32603, message: missing('sk-proj-' + 'a'.repeat(40)), expected: 'credential_missing' },
+    { code: -32603, message: missing('x'.repeat(200) + 'sk-ant-api03-' + 'z'.repeat(60)), expected: 'credential_missing' },
+    { code: -32603, message: 'llm-deepseek: no API key for provider route "deepseek-official"; store DEEPSEEK_API_KEY through the credentials service', expected: 'credential_missing', named: 'deepseek-official' },
+    { code: -32603, message: 'MCP server error: no API key for provider route "search-provider"', expected: 'mcp_pollution' },
+    { code: -32000, message: 'Provider capacity exhausted', expected: 'model_capacity' },
+    { code: -32603, message: 'upstream returned 401 Unauthorized', expected: 'dsh_prompt_permission_denied' },
+    { code: -32603, message: 'upstream returned 429 Too Many Requests', expected: 'dsh_prompt_rate_limited' },
+    { code: -32603, message: 'upstream returned 403 Forbidden', expected: 'dsh_prompt_permission_denied' },
+    { code: -32603, message: 'Internal error: turn failed: something else went wrong', expected: 'dsh_prompt_rejected' },
+    { code: -32603, message: missing('provider capacity'), expected: 'credential_missing' },
+    { code: -32603, message: missing('A'.repeat(5000) + '\\nINJECTED'), expected: 'credential_missing' },
+    { code: -32603, message: missing('long-reference').replace('CUSTOM_ACP_API_KEY', 'B'.repeat(5000)), expected: 'credential_missing', longReference: true },
+  ];
+  for (const { code, message, expected, named, longReference } of cases) {
+    const actions = actionsFor(t);
+    const { context, requests } = dshStdioFixture({
+      methods: {
+        'session/prompt': ({ fail }) => fail({
+          code, message,
+          data: { diagnostics: 'private MCP capacity metadata fixture-token' },
+        }),
+      },
+    });
+    assert.equal((await actions.openSession(open, context)).ok, true);
+    const [error, done] = await Array.fromAsync(actions.startTurn(input, context));
+    assert.equal(error.code, expected);
+    assert.equal(done.errorCode, expected);
+    assert.equal(done.outcome, 'failed');
+    assert.doesNotMatch(error.message, /fixture-token|sk-proj-|sk-ant-api03-|private MCP capacity metadata/);
+    assert.ok(error.message.length < 4000);
+    assert.doesNotMatch(error.message, /INJECTED|BBBBBBBB|AAAAAAAA/);
+    if (named) assert.ok(error.message.includes(named));
+    if (expected === 'credential_missing') {
+      if (!longReference) assert.match(error.message, /(?:CUSTOM_ACP_API_KEY|DEEPSEEK_API_KEY)/);
+      assert.match(error.message, /^credential_missing:/);
+      assert.match(error.message, /引用名称/);
+      assert.doesNotMatch(error.message, /改成|换成|改为|alias/i);
+    }
+    assert.equal(requests.filter(([method]) => method === 'session/prompt').length, 1);
+    await actions.release(open, context);
+  }
+});

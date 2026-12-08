@@ -8,7 +8,31 @@ const bridgeSettleTimeoutMs = 2_000;
 
 function describePromptFailure({ code, data, message }) {
   const generic = { errorCode: 'dsh_prompt_rejected', errorMessage: 'DeepSeek Harness ACP request rejected' };
+  if (code === -32000)
+    return { errorCode: 'model_capacity', errorMessage: 'DeepSeek Harness provider capacity is temporarily unavailable' };
   if (code !== -32603) return generic;
+
+  const missing =
+    /llm-pi-ai:\s*no credential for provider route\s+"([^"\r\n]+)"[\s\S]*?resolves\s+([A-Za-z_][A-Za-z0-9_]*)\s*,\s*which is not set/i.exec(message) ??
+    /llm-deepseek:\s*no API key for provider route\s+"([^"\r\n]+)"[\s\S]*?store\s+([A-Za-z_][A-Za-z0-9_]*)\s+through the credentials service/i.exec(message);
+  if (missing) {
+    const [, route, reference] = missing;
+    const safeRoute =
+      /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(route) &&
+      !/^(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AIza|AKIA)/i.test(route);
+    const safeRef = /^[A-Za-z_][A-Za-z0-9_]{0,95}$/.test(reference) && !/^(?:gh[pousr]_|github_pat_|AIza|AKIA)/i.test(reference);
+    return {
+      errorCode: 'credential_missing',
+      errorMessage:
+        'credential_missing: DeepSeek Harness 当前路由' + (safeRoute ? '「' + route + '」' : '') +
+        '缺少凭据引用名称' + (safeRef ? '「' + reference + '」' : '') +
+        '。请检查当前 DSH profile 的 apiKeyEnv 和原生凭据服务。引用名称并非密钥正文。',
+    };
+  }
+  if (/\b(?:provider|model)\s+capacity\b/i.test(message))
+    return { errorCode: 'model_capacity', errorMessage: 'DeepSeek Harness provider capacity is temporarily unavailable' };
+  if (/\bMCP (?:server|client|request)\b/i.test(message))
+    return { errorCode: 'mcp_pollution', errorMessage: 'DeepSeek Harness 工具调用异常（MCP 服务端错误）。' };
   const detail = [data?.reason, data?.details, message].filter((value) => typeof value === 'string').join('\n');
   if (/\b(?:429|RESOURCE_EXHAUSTED|rate[ _-]?limit(?:ed|ing)?|too many requests)\b/i.test(detail))
     return { errorCode: 'dsh_prompt_rate_limited', errorMessage: 'DeepSeek Harness provider rate limit reached' };
