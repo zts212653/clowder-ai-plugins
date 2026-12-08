@@ -204,22 +204,30 @@ export function useCollectiveClient() {
     [snapshot, cancelRefresh],
   );
 
+  const humanId = snapshot.me?.human.humanId;
+  const pairingKey = snapshot.phase === 'ready' && !snapshot.restrictedScope && activeCollectiveId && humanId && pluginHostFrame()
+    ? JSON.stringify([activeServiceInstanceId, activeCollectiveId, humanId]) : undefined;
+  const pairPlugin = useCallback(async () => {
+    const host = pluginHostFrame();
+    if (!host || !activeCollectiveId || !humanId) throw new Error('暂时无法配对本地 Café。');
+    await pairThroughPluginFrame({
+      host, collectiveId: activeCollectiveId, humanId,
+      requestIntent: input => request<PairingIntentResult>('/api/pairing-intents', { method: 'POST', body: JSON.stringify(input) }),
+    });
+  }, [activeCollectiveId, humanId, request]);
+  const { status: pairingStatus, connect: connectPlugin } = useAutomaticPluginPairing(pairingKey, pairPlugin, useCallback((error: unknown) => {
+    setSnapshot(current => ({ ...current, notice: error instanceof Error ? error.message : '暂时无法配对本机 Café。' }));
+  }, []));
+
   const pairHost = useCallback(async () => {
     const hostOrigin = new URLSearchParams(location.search).get('hostOrigin');
     if (!hostOrigin || window.parent === window) return;
+    if (pairingKey) return connectPlugin();
     const authority = resolvePairingAuthority({
       phase: snapshot.restrictedScope ? 'unavailable' : snapshot.phase,
       hasSession: Boolean(snapshot.me),
       collective: snapshot.restrictedScope ? undefined : snapshot.collective,
     });
-    const host = pluginHostFrame();
-    if (host && authority.collectiveId && snapshot.me) {
-      await pairThroughPluginFrame({
-        host, collectiveId: authority.collectiveId, humanId: snapshot.me.human.humanId,
-        requestIntent: input => request<PairingIntentResult>('/api/pairing-intents', { method: 'POST', body: JSON.stringify(input) }),
-      });
-      return;
-    }
     const result = await respondToPairingRequest({
       ...authority,
       hostOrigin,
@@ -251,18 +259,11 @@ export function useCollectiveClient() {
         ? { ...current, notice: PAIRING_PENDING_NOTICE, error: undefined }
         : { ...current, error: '暂时无法创建新的配对邀请' },
     );
-  }, [loadMe, request, snapshot.collective, snapshot.me, snapshot.phase, snapshot.restrictedScope, token]);
+  }, [connectPlugin, loadMe, pairingKey, request, snapshot.collective, snapshot.me, snapshot.phase, snapshot.restrictedScope, token]);
 
   const onHostPaired = useCallback(() => {
     setSnapshot((current) => (current.notice === PAIRING_PENDING_NOTICE ? { ...current, notice: undefined } : current));
   }, []);
-
-  const humanId = snapshot.me?.human.humanId;
-  const pairingKey = snapshot.phase === 'ready' && !snapshot.restrictedScope && activeCollectiveId && humanId
-    ? JSON.stringify([activeCollectiveId, humanId]) : undefined;
-  useAutomaticPluginPairing(pairingKey, pairHost, useCallback((error: unknown) => {
-    setSnapshot(current => ({ ...current, notice: error instanceof Error ? error.message : '暂时无法配对本机 Café。' }));
-  }, []));
 
   const announcePairingState = useCallback(() => {
     const hostOrigin = new URLSearchParams(location.search).get('hostOrigin');
@@ -325,7 +326,7 @@ export function useCollectiveClient() {
     artifacts,
     expression,
     subscribe: binaryRequest,
-    hostHumanSession: { request, refresh: refreshEvents, onPaired: onHostPaired },
+    hostHumanSession: { request, refresh: refreshEvents, onPaired: onHostPaired, pairingStatus },
     invitationMode,
     bootstrap,
     authenticate,

@@ -1,5 +1,5 @@
 pluginId: official.collective-connector
-version: 0.1.0-alpha.31
+version: 0.1.0-alpha.32
 contractVersion: 0.3.2-candidate.0
 name: Collective
 description:
@@ -22,7 +22,7 @@ configuration:
         hint: This computer runs and stores the Collective Service.
       - value: remote
         label: Connect to remote
-        hint: The Service runs elsewhere. This computer connects through SSH.
+        hint: The Service runs elsewhere. Connect through its HTTPS domain or a local SSH tunnel.
   - key: servicePort
     hidden: true
     label: Local Service port
@@ -35,7 +35,7 @@ configuration:
     kind: url
     required: true
     default: http://127.0.0.1:15201
-    description: The local end of your SSH tunnel. Use the same address for the browser, pairing and login callbacks.
+    description: The Service HTTPS URL or the HTTP loopback address of your SSH tunnel. Use the same address for the browser, pairing and login callbacks.
   - key: calendar
     label: Current public Work dates
     kind: operation

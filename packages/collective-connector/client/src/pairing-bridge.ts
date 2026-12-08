@@ -7,8 +7,8 @@ import {
 } from '@collective/contracts';
 import type { ClientPhase } from './client-types.js';
 import { z } from 'zod';
-import { useEffect, useRef } from 'react';
-import { pluginHostFrame } from './plugin-frame-bridge.js';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { pluginHostFrame } from './plugin-frame-bridge.js';
 
 export const PAIRING_PENDING_NOTICE = 'Clowder AI 正在安全托管连接凭据…';
 
@@ -25,28 +25,58 @@ export async function pairThroughPluginFrame(options: {
 }) {
   const { host, collectiveId, humanId } = options;
   const hostOrigin = new URLSearchParams(location.search).get('hostOrigin');
-  if (!hostOrigin) return;
+  if (!hostOrigin) throw new Error('暂时无法连接本地 Café。');
   const serviceUrl = location.origin;
-  const { connections } = currentConnections.parse(await host.request('connections'));
-  if (connections.some(connection => connection.serviceUrl === serviceUrl && connection.collectiveId === collectiveId &&
-      connection.authorizedHumanId === humanId && connection.authorityStatus === 'connected')) return;
+  const isConnected = async () => {
+    const { connections } = currentConnections.parse(await host.request('connections'));
+    return connections.some(connection => connection.serviceUrl === serviceUrl && connection.collectiveId === collectiveId &&
+      connection.authorizedHumanId === humanId && connection.authorityStatus === 'connected');
+  };
+  if (await isConnected()) return true;
   const { fingerprint } = currentRoster.parse(await host.request('entry-roster'));
   const intent = await options.requestIntent({ collectiveId, hostOrigin, nonce: crypto.randomUUID().replaceAll('-', '') });
   await host.request('pair', 'POST', { serviceUrl, intent, endpointLabel: `Clowder AI on ${new URL(hostOrigin).host}`,
     rosterFingerprint: fingerprint, excludedCatIds: [] });
+  if (!(await isConnected())) throw new Error('未确认本地 Café 的连接状态，请重试。');
+  return true;
 }
+
+export type PluginPairingStatus = 'pending' | 'paired' | 'unpaired';
 
 export function useAutomaticPluginPairing(key: string | undefined, pair: () => Promise<void>, onError: (error: unknown) => void) {
   const attempted = useRef<string>();
-  useEffect(() => {
-    if (!key || !pluginHostFrame() || attempted.current === key) return;
-    attempted.current = key;
-    void pair().catch(error => {
-      if (attempted.current !== key) return;
-      attempted.current = undefined;
-      onError(error);
+  const inFlight = useRef<{ key: string; request: Promise<void> }>();
+  const [result, setResult] = useState<{ key: string; status: PluginPairingStatus }>();
+  const connect = useCallback(() => {
+    if (!key) return Promise.resolve();
+    if (inFlight.current?.key === key) return inFlight.current.request;
+    setResult({ key, status: 'pending' });
+    const request = pair().then(
+      () => {
+        if (inFlight.current?.request === request) setResult({ key, status: 'paired' });
+      },
+      (error: unknown) => {
+        if (inFlight.current?.request === request) setResult({ key, status: 'unpaired' });
+        throw error;
+      },
+    ).finally(() => {
+      if (inFlight.current?.request === request) inFlight.current = undefined;
     });
-  }, [key, onError, pair]);
+    inFlight.current = { key, request };
+    return request;
+  }, [key, pair]);
+  useEffect(() => {
+    if (!key) {
+      attempted.current = undefined;
+      return;
+    }
+    if (attempted.current === key) return;
+    attempted.current = key;
+    void connect().catch(error => {
+      if (attempted.current === key) onError(error);
+    });
+  }, [connect, key, onError]);
+  return { status: key ? (result?.key === key ? result.status : 'pending') : undefined, connect };
 }
 
 export interface PairingRequestEvent {

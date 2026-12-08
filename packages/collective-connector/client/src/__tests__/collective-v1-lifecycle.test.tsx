@@ -11,6 +11,46 @@ import { type ClientRequest, CollectiveClientRequestError } from '../client-requ
 let container: HTMLDivElement;
 let root: Root;
 
+it('blocks manual connection during auto-pairing, hides it after Host confirmation and shows retry errors', async () => {
+  window.history.replaceState({}, '', '/?hostOrigin=http://localhost:3000');
+  vi.stubGlobal('parent', { postMessage: vi.fn() });
+  const onPair = vi.fn().mockRejectedValue(new Error('配对暂时失败'));
+  const request: ClientRequest = async <Result,>() => ({ sessions: [], members: [] }) as Result;
+  const onPaired = vi.fn();
+  const subscribe = async () => new Response(null);
+  const render = async (pairingStatus: 'pending' | 'paired' | 'unpaired') =>
+    act(async () =>
+      root.render(
+        <CollectiveV1Workspace
+          collectiveId="world_fixture"
+          collectiveName="Collective"
+          canInvite={false}
+          request={request}
+          subscribe={subscribe}
+          onInvite={async () => {}}
+          onPair={onPair}
+          onPaired={onPaired}
+          pairingStatus={pairingStatus}
+        />,
+      ),
+    );
+  const button = () =>
+    [...container.querySelectorAll('button')].find((element) => element.textContent?.includes('连接本地 Café'));
+
+  await render('pending');
+  expect(button()?.disabled).toBe(true);
+  await act(async () => button()?.click());
+  expect(onPair).not.toHaveBeenCalled();
+
+  await render('paired');
+  expect(button()).toBeUndefined();
+
+  await render('unpaired');
+  await act(async () => button()?.click());
+  expect(onPair).toHaveBeenCalledTimes(1);
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('配对暂时失败');
+});
+
 it('distinguishes an unavailable target from an owner refusal and keeps the unsent draft', async () => {
   const humanId = 'human_fixture';
   const session = {
@@ -91,6 +131,7 @@ afterEach(async () => {
   container.remove();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  window.history.replaceState({}, '', '/');
 });
 
 it('lets the owner select a registered summary by name while keeping older scope IDs editable', async () => {

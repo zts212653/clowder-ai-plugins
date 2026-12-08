@@ -37,6 +37,7 @@ function LiveCollectiveClient({ embedded }: { readonly embedded: boolean }) {
           onInvite={client.createInvite}
           onPair={client.pairHost}
           onPaired={client.hostHumanSession.onPaired}
+          pairingStatus={client.hostHumanSession.pairingStatus}
         />
       );
     }

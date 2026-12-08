@@ -1,15 +1,67 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   announcePairingAvailability,
   emitFreshPairingIntent,
   isTrustedPairingRequest,
+  pairThroughPluginFrame,
   resolvePairingAuthority,
   respondToPairingRequest,
   trustedPairingHostRequest,
 } from '../pairing-bridge.js';
 
+afterEach(() => vi.unstubAllGlobals());
+
 describe('Collective pairing bridge', () => {
+  const serviceUrl = 'https://collective.example.test';
+  const hostOrigin = 'http://localhost:3000';
+  const collectiveId = 'world_fixture';
+  const humanId = 'human_fixture';
+  const connection = { serviceUrl, collectiveId, authorizedHumanId: humanId, authorityStatus: 'connected' };
+
+  it('restores an existing matching Host connection without creating a pairing intent', async () => {
+    vi.stubGlobal('location', new URL(`${serviceUrl}/?hostOrigin=${hostOrigin}`));
+    const request = vi.fn().mockResolvedValue({ connections: [connection] });
+    const requestIntent = vi.fn();
+    await expect(
+      pairThroughPluginFrame({ host: { request, theme: vi.fn() }, collectiveId, humanId, requestIntent }),
+    ).resolves.toBe(true);
+    expect(request).toHaveBeenCalledExactlyOnceWith('connections');
+    expect(requestIntent).not.toHaveBeenCalled();
+  });
+
+  it('confirms the active world and human on the Host after a new pairing', async () => {
+    vi.stubGlobal('location', new URL(`${serviceUrl}/?hostOrigin=${hostOrigin}`));
+    const otherConnections = {
+      connections: [
+        { ...connection, collectiveId: 'other_world' },
+        { ...connection, authorizedHumanId: 'other_human' },
+        { ...connection, serviceUrl: 'https://other.example.test' },
+        { ...connection, authorityStatus: 'disconnected' },
+      ],
+    };
+    const request = vi.fn()
+      .mockResolvedValueOnce(otherConnections)
+      .mockResolvedValueOnce({ fingerprint: 'roster_fixture' })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce(otherConnections);
+    const requestIntent = vi.fn().mockResolvedValue({});
+    await expect(
+      pairThroughPluginFrame({ host: { request, theme: vi.fn() }, collectiveId, humanId, requestIntent }),
+    ).rejects.toThrow('未确认本地 Café 的连接状态');
+    expect(request).toHaveBeenNthCalledWith(3, 'pair', 'POST', expect.objectContaining({ serviceUrl }));
+    expect(request).toHaveBeenNthCalledWith(4, 'connections');
+
+    request.mockClear()
+      .mockResolvedValueOnce(otherConnections)
+      .mockResolvedValueOnce({ fingerprint: 'roster_fixture' })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ connections: [...otherConnections.connections, connection] });
+    await expect(
+      pairThroughPluginFrame({ host: { request, theme: vi.fn() }, collectiveId, humanId, requestIntent }),
+    ).resolves.toBe(true);
+  });
+
   it('accepts pairing requests only from the bound Host parent', () => {
     const parent = {};
     expect(

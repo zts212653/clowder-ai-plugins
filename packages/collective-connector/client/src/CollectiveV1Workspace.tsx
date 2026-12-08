@@ -13,6 +13,7 @@ import { CollectiveV1Work } from './CollectiveV1Work.js';
 import { type ClientRequest, collectiveClientErrorMessage } from './client-request.js';
 import { collectiveV1Api, receiveCollectiveChanges, type V1Subscribe } from './collective-v1-client.js';
 import { CollectiveResourceGrant } from './CollectiveResourceGrant.js';
+import type { PluginPairingStatus } from './pairing-bridge.js';
 import { pluginHostFrame } from './plugin-frame-bridge.js';
 
 export function CollectiveV1Workspace({
@@ -25,6 +26,7 @@ export function CollectiveV1Workspace({
   onInvite,
   onPair,
   onPaired,
+  pairingStatus,
 }: {
   readonly collectiveId: string;
   readonly collectiveName: string;
@@ -35,6 +37,7 @@ export function CollectiveV1Workspace({
   readonly onInvite: () => Promise<void>;
   readonly onPair: () => Promise<void>;
   readonly onPaired: () => void;
+  readonly pairingStatus?: PluginPairingStatus;
 }) {
   const api = useMemo(() => collectiveV1Api(request), [request]);
   const hostOrigin = window.parent === window ? null : new URLSearchParams(location.search).get('hostOrigin');
@@ -56,6 +59,9 @@ export function CollectiveV1Workspace({
   input.current = selected;
   const refresh = useCallback(() => setRevision((current) => current + 1), []);
   const active = detail?.session.sessionId === selected ? detail : undefined;
+  useEffect(() => {
+    if (pairingStatus === 'paired') refresh();
+  }, [pairingStatus, refresh]);
   useEffect(() => {
     const abort = new AbortController();
     void receiveCollectiveChanges(subscribe, collectiveId, abort.signal, refresh);
@@ -219,12 +225,9 @@ export function CollectiveV1Workspace({
               邀请成员
             </button>
           )}
-          {hostOrigin && !paired && (
-            <button type="button" onClick={() => void execute(async () => {
-              await onPair();
-              if (pluginHostFrame()) setPaired(true);
-            })} disabled={busy}>
-              连接本地 Café
+          {hostOrigin && !paired && pairingStatus !== 'paired' && (
+            <button type="button" onClick={() => void execute(onPair)} disabled={busy || pairingStatus === 'pending'}>
+              {pairingStatus === 'pending' ? '正在连接本地 Café…' : '连接本地 Café'}
             </button>
           )}
           {active && (
