@@ -517,16 +517,16 @@
       },
       "versions": [
         {
-          "version": "0.2.0-alpha.7",
+          "version": "0.2.0-alpha.8",
           "contractVersion": "0.4.0-candidate.2",
           "manifestPath": "plugin.yaml",
           "artifact": {
             "kind": "npm",
             "packageName": "@clowder-ai/agent-claude-code",
-            "version": "0.2.0-alpha.7",
-            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-claude-code/-/agent-claude-code-0.2.0-alpha.7.tgz",
-            "integrity": "sha512-MhbAAEnNZ+0nJA5iwSprntqM9ekUiEc3+zY/QuxP0QlPv5QCzdozjEjqf4glfrvvoufOCRzejNtHV6Z2QoyVEA==",
-            "shasum": "cb69a0e27f4ba8b1db52517b1c1a6063d47b74ac",
+            "version": "0.2.0-alpha.8",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-claude-code/-/agent-claude-code-0.2.0-alpha.8.tgz",
+            "integrity": "sha512-Dz+0ONAZ8jP1FQl7NViNrFDv5e573a8P/kkqhcpJIdvRx+/CmWAQjZVvJe6gpChoqOHslQgVJQBm21v06tdhuA==",
+            "shasum": "11be3d8d7996f721ef0a18ae77cd9e1cec444f81",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/agent-claude-code"
@@ -717,16 +717,16 @@
       ],
       "versions": [
         {
-          "version": "0.1.0-alpha.33",
+          "version": "0.1.0-alpha.34",
           "contractVersion": "0.3.2-candidate.0",
           "manifestPath": "plugin.yaml",
           "artifact": {
             "kind": "npm",
             "packageName": "@clowder-ai/collective-connector",
-            "version": "0.1.0-alpha.33",
-            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/collective-connector/-/collective-connector-0.1.0-alpha.33.tgz",
-            "integrity": "sha512-ErQCHblYn5JYo3PmfEx+iM6MYpAmILtA8cv72X1I5rirnf3IsADb42K+F3ma8Gwm8CtuZpIqKXO0rX4PL1VJEg==",
-            "shasum": "32ca3577a93ae11ae4af50de9e189ce25201fbad",
+            "version": "0.1.0-alpha.34",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/collective-connector/-/collective-connector-0.1.0-alpha.34.tgz",
+            "integrity": "sha512-NzmbAsOWNYnnFuSqGZwtJJOuUNDKsXRPMpOo2SKtIsKKEXwNr3KkJbLR3nID9owEeDsowEOgHx2ZcHXs7pREgg==",
+            "shasum": "d072e1ade152b4c5dd143f253ef72817f87d77ae",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/collective-connector"

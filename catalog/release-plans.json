@@ -583,13 +583,13 @@
     },
     {
       "pluginId": "official.collective-connector",
-      "version": "0.1.0-alpha.33",
-      "integrity": "sha512-ErQCHblYn5JYo3PmfEx+iM6MYpAmILtA8cv72X1I5rirnf3IsADb42K+F3ma8Gwm8CtuZpIqKXO0rX4PL1VJEg==",
+      "version": "0.1.0-alpha.34",
+      "integrity": "sha512-NzmbAsOWNYnnFuSqGZwtJJOuUNDKsXRPMpOo2SKtIsKKEXwNr3KkJbLR3nID9owEeDsowEOgHx2ZcHXs7pREgg==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-16T08:00:00Z",
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/291",
-      "reason": "The review candidate isolates interactive HTML previews and offers only owner-published resource choices. Activation remains gated on paired Host acceptance.",
+      "reason": "The review candidate defaults onboarding to v1 and records only redacted delivery diagnostics. Activation remains gated on paired Host acceptance.",
       "condition": "After paired Host and Plugin review, same-build acceptance and explicit publication authorization, verify the exact registry archive integrity before catalog activation."
     },
     {
@@ -693,8 +693,8 @@
     },
     {
       "pluginId": "official.agent-claude-code",
-      "version": "0.2.0-alpha.7",
-      "integrity": "sha512-MhbAAEnNZ+0nJA5iwSprntqM9ekUiEc3+zY/QuxP0QlPv5QCzdozjEjqf4glfrvvoufOCRzejNtHV6Z2QoyVEA==",
+      "version": "0.2.0-alpha.8",
+      "integrity": "sha512-Dz+0ONAZ8jP1FQl7NViNrFDv5e573a8P/kkqhcpJIdvRx+/CmWAQjZVvJe6gpChoqOHslQgVJQBm21v06tdhuA==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-16T08:00:00Z",
