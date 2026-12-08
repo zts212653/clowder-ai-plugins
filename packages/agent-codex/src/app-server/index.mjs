@@ -9,6 +9,7 @@ import { createCodexSubexecutionTracker } from './subexecution-tracker.mjs';
 import { nativeGoal } from './native-goal.mjs';
 import { nativeCompaction } from './native-compaction.mjs';
 import { nativeCapabilitySource } from './capability-source.mjs';
+import { nativeFork, nativeStatus } from './native-status.mjs';
 
 const STOP_GRACE_MS = 5_000;
 const nativeId = (value) => typeof value === 'string' && /^[^\s\x00-\x1f]{1,512}$/.test(value);
@@ -81,6 +82,8 @@ function create() {
           goal: nativeGoal,
           compact: nativeCompaction,
           capabilitySource: nativeCapabilitySource,
+          status: nativeStatus,
+          fork: nativeFork,
           describe: () => ({
             title: 'Codex App Server',
             applies: { prompt: 'live', tools: 'restart', model: 'live', options: 'live' },

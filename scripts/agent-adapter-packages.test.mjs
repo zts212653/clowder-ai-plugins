@@ -31,7 +31,7 @@ for (const [name, expected] of Object.entries(packages)) {
       const actions = declaration.adapters.flatMap(({ id, operations }) =>
         operations
           .filter((operation) => !hostControlOperations.has(operation) ||
-            (id === 'codex-app-server' && operation === 'compact'))
+            (id === 'codex-app-server' && ['compact', 'fork', 'status'].includes(operation)))
           .map((operation) => `${id}.${operation}`),
       );
       assert.deepEqual(Object.keys(activation.actions).sort(), actions.sort());
