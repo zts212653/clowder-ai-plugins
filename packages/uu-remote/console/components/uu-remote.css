@@ -67,6 +67,14 @@ body,
   touch-action: none;
 }
 
+.uu-ime-dock,
+.uu-ime-dock *,
+.uu-remote-bar,
+.uu-remote-bar * {
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+
 html[data-uu-mobile="1"] .uu-remote-bar {
   position: fixed;
   top: 0;

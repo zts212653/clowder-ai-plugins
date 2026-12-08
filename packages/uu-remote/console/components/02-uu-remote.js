@@ -1123,16 +1123,37 @@
     }
   }
 
+  function isNonPrimaryButton(event) {
+    return typeof event.button === 'number' && event.button !== 0;
+  }
+
+  function blockNativeContextMenu(event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
   function ensureDom() {
     if (!document.body) return;
     if (!barEl || !barEl.isConnected) {
       barEl = document.createElement('div');
       barEl.className = 'uu-remote-bar';
       barEl.addEventListener('pointerdown', function (e) {
+        if (isNonPrimaryButton(e)) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         // Prevent bar buttons from stealing focus from #chat-input
         if (e.target.closest('[data-uu-cmd="ime"]')) e.preventDefault();
       });
+      barEl.addEventListener('contextmenu', blockNativeContextMenu, { capture: true });
+      barEl.addEventListener('auxclick', blockNativeContextMenu, { capture: true });
       barEl.addEventListener('click', function (e) {
+        if (isNonPrimaryButton(e)) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         const btn = e.target.closest('[data-uu-cmd]');
         if (!btn) return;
         e.stopPropagation();
@@ -1203,6 +1224,11 @@
       imeEl.addEventListener('touchstart', preventNativeImeGesture, { capture: true, passive: false });
       imeEl.addEventListener('touchmove', preventNativeImeGesture, { capture: true, passive: false });
       imeEl.addEventListener('pointerdown', function (e) {
+        if (isNonPrimaryButton(e)) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         lastImePointerAt = performance.now();
         imeGestureActive = true;
         imeGesturePointerId = e.pointerId;
@@ -1307,7 +1333,14 @@
       );
 
       // Synthetic / keyboard click fallback (skipped if pointerup already handled the tap)
+      imeEl.addEventListener('contextmenu', blockNativeContextMenu, { capture: true });
+      imeEl.addEventListener('auxclick', blockNativeContextMenu, { capture: true });
       imeEl.addEventListener('click', function (e) {
+        if (isNonPrimaryButton(e)) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         if (performance.now() - lastCandPickAt < 350) {
           e.stopPropagation();
           return;
@@ -1927,6 +1960,16 @@
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible') void autoProbeCycle();
   });
+  // Run after the host's document-level contextmenu handler so Clowder's own
+  // [data-menu-decl] menus still open, but the browser's native back/reload menu
+  // can never appear in the rotated mobile stage.
+  window.addEventListener(
+    'contextmenu',
+    function (e) {
+      if (state.rot !== 'off' && isPluginEnabled()) e.preventDefault();
+    },
+    false,
+  );
 
   setInterval(function () {
     if (!isPluginEnabled()) {
