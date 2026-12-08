@@ -694,7 +694,7 @@
     {
       "pluginId": "official.agent-claude-code",
       "version": "0.2.0-alpha.8",
-      "integrity": "sha512-Dz+0ONAZ8jP1FQl7NViNrFDv5e573a8P/kkqhcpJIdvRx+/CmWAQjZVvJe6gpChoqOHslQgVJQBm21v06tdhuA==",
+      "integrity": "sha512-eGujVMnVDEtGAIDqxVypUpAMJPlv8NIijMvA2NyPEfniVpoiNeTwoLKmnmowDel8F2CKJ1/FABLLUuXaq3P11A==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-16T08:00:00Z",

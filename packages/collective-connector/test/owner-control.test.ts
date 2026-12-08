@@ -126,7 +126,10 @@ test('retained connections and provision callers resolve non-anonymous owner dec
     const secret = (await readFile(join(directory, 'service', 'owner-bootstrap.secret'), 'utf8')).trim();
     assert.equal(launch.status, 200);
     assert.equal(launch.body.service.state, 'setup_required');
-    assert.equal(launch.body.launchUrl, origin + '#bootstrap=' + secret);
+    const launchUrl = new URL(launch.body.launchUrl);
+    assert.equal(launchUrl.origin, origin);
+    assert.equal(launchUrl.searchParams.get('view'), 'v1');
+    assert.ok(launchUrl.hash === '#bootstrap=' + secret, 'launch must include the current private bootstrap credential');
     const bootstrapped = await fetch(origin + '/api/bootstrap', {
       method: 'POST',
       headers: { origin, 'content-type': 'application/json' },

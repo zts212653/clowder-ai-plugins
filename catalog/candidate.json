@@ -525,8 +525,8 @@
             "packageName": "@clowder-ai/agent-claude-code",
             "version": "0.2.0-alpha.8",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-claude-code/-/agent-claude-code-0.2.0-alpha.8.tgz",
-            "integrity": "sha512-Dz+0ONAZ8jP1FQl7NViNrFDv5e573a8P/kkqhcpJIdvRx+/CmWAQjZVvJe6gpChoqOHslQgVJQBm21v06tdhuA==",
-            "shasum": "11be3d8d7996f721ef0a18ae77cd9e1cec444f81",
+            "integrity": "sha512-eGujVMnVDEtGAIDqxVypUpAMJPlv8NIijMvA2NyPEfniVpoiNeTwoLKmnmowDel8F2CKJ1/FABLLUuXaq3P11A==",
+            "shasum": "073fcdacd30d7ea51afd3697630d84d5bc537571",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/agent-claude-code"
