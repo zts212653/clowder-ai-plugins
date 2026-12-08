@@ -3,6 +3,20 @@
   "adapters": [
     {
       "id": "opencode",
+      "legacyAcp": {
+        "label": "OpenCode",
+        "launchers": [
+          {
+            "executable": "opencode",
+            "args": [
+              {
+                "index": 0,
+                "equals": "acp"
+              }
+            ]
+          }
+        ]
+      },
       "clientId": "opencode",
       "sessionIdPattern": "^ses_[A-Za-z0-9]{1,196}$",
       "carriers": [

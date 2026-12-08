@@ -3,6 +3,53 @@
   "adapters": [
     {
       "id": "dsh",
+      "legacyAcp": {
+        "label": "DeepSeek Harness",
+        "launchers": [
+          {
+            "executable": "dsh"
+          },
+          {
+            "executable": "node",
+            "args": [
+              {
+                "index": 0,
+                "pathSuffix": "node_modules/@deepseek-ai/dsh/lib/bin.js"
+              }
+            ]
+          },
+          {
+            "executable": "node",
+            "args": [
+              {
+                "index": 0,
+                "pathSuffix": "node_modules/@deepseek-ai/dsh/src/bin.ts"
+              }
+            ]
+          },
+          {
+            "executable": "deepseek harness",
+            "args": [
+              {
+                "index": 0,
+                "equals": "--expose-internals"
+              },
+              {
+                "index": 1,
+                "besideExecutable": "resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js"
+              },
+              {
+                "index": 2,
+                "equals": "--profile"
+              },
+              {
+                "index": 3,
+                "equals": "acp"
+              }
+            ]
+          }
+        ]
+      },
       "clientId": "acp",
       "sessionIdPattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$",
       "carriers": [

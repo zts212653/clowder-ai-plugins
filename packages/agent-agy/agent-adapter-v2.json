@@ -3,6 +3,31 @@
   "adapters": [
     {
       "id": "agy",
+      "legacyAcp": {
+        "label": "AGY",
+        "launchers": [
+          {
+            "executable": "agy",
+            "args": [
+              {
+                "index": 0,
+                "equals": "acp"
+              }
+            ]
+          },
+          {
+            "executable": "agy_acp_server.par"
+          },
+          {
+            "executable": "gemini",
+            "args": [
+              {
+                "equals": "--acp"
+              }
+            ]
+          }
+        ]
+      },
       "clientId": "google",
       "sessionIdPattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$",
       "carriers": [

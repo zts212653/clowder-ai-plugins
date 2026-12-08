@@ -3,6 +3,33 @@
   "adapters": [
     {
       "id": "kimi",
+      "legacyAcp": {
+        "label": "Kimi",
+        "launchers": [
+          {
+            "executable": "kimi",
+            "args": [
+              {
+                "index": 0,
+                "equals": "acp"
+              }
+            ]
+          },
+          {
+            "executable": "node",
+            "args": [
+              {
+                "index": 0,
+                "pathSuffix": "node_modules/@moonshot-ai/kimi-code/dist/main.mjs"
+              },
+              {
+                "index": 1,
+                "equals": "acp"
+              }
+            ]
+          }
+        ]
+      },
       "clientId": "kimi",
       "sessionIdPattern": "^[sS][eE][sS][sS][iI][oO][nN]_[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
       "carriers": [
