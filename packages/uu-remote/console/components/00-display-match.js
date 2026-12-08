@@ -75,5 +75,55 @@
     return null;
   }
 
-  root.__CLOWDER_UU_DISPLAY_MATCH__ = Object.freeze({ matchDisplayForWindow });
+  function isDirectUuWindow(windowInfo) {
+    if (!windowInfo || windowInfo.topMost !== true) return false;
+    const haystack = `${windowInfo.processName || ''} ${windowInfo.className || ''}`;
+    return /GameViewerPrivacyMonitorWindowClass|GameViewer.*(?:Remote|Overlay|Window)|uuyc/i.test(haystack);
+  }
+
+  function evaluateUuAutoTarget(snapshot, preferences = {}) {
+    const matched = snapshot && snapshot.matchedDisplay && typeof snapshot.matchedDisplay === 'object'
+      ? snapshot.matchedDisplay
+      : null;
+    const uuRuntime = snapshot && snapshot.uuRuntime && typeof snapshot.uuRuntime === 'object'
+      ? snapshot.uuRuntime
+      : {};
+    const virtualDisplay = Boolean(
+      matched && matched.attachedToDesktop === true && matched.isGameViewer === true,
+    );
+    const visibleWindows = Array.isArray(uuRuntime.visibleUuWindows) ? uuRuntime.visibleUuWindows : [];
+    const directWindow = uuRuntime.muxProcessActive === true || visibleWindows.some(isDirectUuWindow);
+    if (!virtualDisplay && !directWindow) {
+      return { active: false, targetRot: null, sessionKey: null, isGameViewer: false, direct: false };
+    }
+
+    const screen = snapshot && snapshot.screen && typeof snapshot.screen === 'object' ? snapshot.screen : {};
+    const screenPortrait =
+      Number(screen.height) > Number(screen.width) * 1.1 && Number(screen.width) >= 320;
+    const orientation =
+      matched && matched.orientation === 'portrait'
+        ? 'portrait'
+        : matched && matched.orientation === 'landscape'
+          ? 'landscape'
+          : screenPortrait
+            ? 'portrait'
+            : 'landscape';
+    const preferred = preferences.lastLandscapeRot === 'cw' ? 'cw' : 'ccw';
+    const targetRot = orientation === 'portrait' ? 'upright' : preferred;
+    const kind = virtualDisplay ? 'vdisp' : 'direct';
+    const deviceName = matched && typeof matched.deviceName === 'string' ? matched.deviceName : 'direct';
+    return {
+      active: true,
+      targetRot,
+      sessionKey: `${deviceName}:${orientation}:${kind}`,
+      isGameViewer: virtualDisplay,
+      direct: !virtualDisplay,
+      orientation,
+    };
+  }
+
+  root.__CLOWDER_UU_DISPLAY_MATCH__ = Object.freeze({
+    matchDisplayForWindow,
+    evaluateUuAutoTarget,
+  });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
