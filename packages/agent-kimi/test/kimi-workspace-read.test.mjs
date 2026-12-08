@@ -35,4 +35,11 @@ test('the Kimi workspace MCP exposes only reads of files in the admitted workspa
   assert.deepEqual((await read('note.txt')).content, [{ type: 'text', text: 'inside' }]);
   assert.equal((await read('../note.txt')).isError, true);
   assert.equal((await read(join(fixture, 'note.txt'))).isError, true);
+  const write = await client.callTool({
+    name: 'write_workspace_file',
+    arguments: { path: 'note.txt', content: 'unexpected write' },
+  });
+  assert.equal(write.isError, true);
+  assert.match(write.content[0].text, /Tool write_workspace_file not found/);
+  assert.deepEqual((await read('note.txt')).content, [{ type: 'text', text: 'inside' }]);
 });
