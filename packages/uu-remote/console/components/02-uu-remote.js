@@ -1079,6 +1079,8 @@
         const cmd = btn.getAttribute('data-uu-cmd');
         if (cmd === 'nav') {
           setAppNavOpen(!state.navOpen);
+        } else if (cmd === 'rotate90') {
+          toggleRot();
         } else if (cmd === 'cw' || cmd === 'ccw' || cmd === 'upright' || cmd === 'off') {
           setRot(cmd);
         } else if (cmd === 'width') {
@@ -1266,22 +1268,19 @@
 
   function renderBar() {
     if (!barEl) return;
-    const nativePortrait = window.innerHeight > window.innerWidth * 1.2;
+    const rotateOn = state.rot === 'cw' || state.rot === 'ccw' ? '1' : '0';
+    const rotateIcon = state.rot === 'ccw' ? '↺' : '↻';
     let html = '<div class="uu-remote-bar-row"><div class="uu-remote-bar-scroll">';
     html +=
       '<button type="button" class="uu-remote-chip" data-uu-cmd="nav" data-on="' +
       (state.navOpen ? '1' : '0') +
       '">☰会话</button>';
-    if (!(state.rot === 'upright' && nativePortrait)) {
-      html +=
-        '<button type="button" class="uu-remote-chip" data-uu-cmd="cw" data-on="' +
-        (state.rot === 'cw' ? '1' : '0') +
-        '">↻90°</button>';
-      html +=
-        '<button type="button" class="uu-remote-chip" data-uu-cmd="ccw" data-on="' +
-        (state.rot === 'ccw' ? '1' : '0') +
-        '">↺90°</button>';
-    }
+    html +=
+      '<button type="button" class="uu-remote-chip" data-uu-cmd="rotate90" data-on="' +
+      rotateOn +
+      '" title="旋转" aria-label="旋转">' +
+      rotateIcon +
+      '</button>';
     html +=
       '<button type="button" class="uu-remote-chip" data-uu-cmd="panel" data-on="' +
       (state.panelOpen ? '1' : '0') +
