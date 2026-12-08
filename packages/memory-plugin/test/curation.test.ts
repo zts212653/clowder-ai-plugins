@@ -86,7 +86,8 @@ function fixture(withHistory = true) {
       return { text: answer, success: true, modelId: 'native-model', sessionId: 'reusable', usage: { inputTokens: 4, outputTokens: 3 } };
     },
     async publishAttempt(attempt) { attempts.push(attempt); },
-    async reEmbed(input) { embeds.push(input); },
+    async encodeCurationDocument(input) { embeds.push(input); return null; },
+    async isCurationEmbeddingCurrent() { return false; },
   };
   return {
     db, messages, reads, revoked, attempts, prompts, embeds,
@@ -236,3 +237,82 @@ test('curation resumes at the next live subject after a whole occurrence is abor
   assert.deepEqual(await runtime.runScheduled({ kind: 'summary-compact' }), { processed: 2 });
   assert.deepEqual(attempted, ['A', 'B', 'A']);
 });
+
+for (const outcome of [
+  'recall during generation',
+  'abort after generation',
+  'commit throws',
+  'model fails',
+  'saved',
+  'record fails',
+  'embedding fails',
+]) {
+  test('curation run records final persistence and actual usage: ' + outcome, async (t) => {
+    const f = fixture(false);
+    t.after(() => f.db.close());
+    const occurrence = new AbortController();
+    const reported: {
+      content: string;
+      success: boolean;
+      watermark: string | null;
+      segmentCount: number;
+    }[] = [];
+    let published = 0;
+    let embeddings = 0;
+    const runtime = f.create({
+      async invokeNative() {
+        if (outcome === 'recall during generation') {
+          f.db.exec(
+            "INSERT INTO message_recall_index_suppressions VALUES ('thread-A', 'recall', 'committed', 'now', 'm1')",
+          );
+        }
+        if (outcome === 'abort after generation') occurrence.abort(new Error('occurrence canceled'));
+        if (outcome === 'commit throws') {
+          f.db.exec(
+            "CREATE TRIGGER reject_summary BEFORE INSERT ON summary_segments BEGIN SELECT RAISE(ABORT, 'commit unavailable'); END",
+          );
+        }
+        return {
+          text: outcome === 'model fails' ? 'Unparseable' : '# Overview\nAccepted change [sources: m1]',
+          success: true,
+          modelId: 'native-model',
+          usage: { inputTokens: 10, outputTokens: 5 },
+        };
+      },
+      async publishAttempt({ content, success }) {
+        reported.push({
+          content,
+          success,
+          watermark:
+            f.db.prepare<[], string | null>('SELECT last_summarized_message_id FROM summary_state').pluck().get() ??
+            null,
+          segmentCount: f.db.prepare<[], number>('SELECT count(*) FROM summary_segments').pluck().get() ?? 0,
+        });
+        if (outcome === 'record fails') throw new Error('record unavailable');
+        published++;
+      },
+      async encodeCurationDocument() {
+        embeddings++;
+        if (outcome === 'embedding fails') throw new Error('embedding unavailable');
+        return null;
+      },
+    });
+    await runtime.dispatch({ operation: 'curation.config.set', input: { enabled: true } });
+    f.createdAt(f.now + 1);
+    f.advanceClock(6);
+    f.scheduled = true;
+    const result = runtime.runScheduled({ kind: 'summary-compact' }, occurrence.signal);
+    const saved = outcome === 'saved' || outcome === 'record fails' || outcome === 'embedding fails';
+    if (outcome === 'abort after generation') await assert.rejects(result, /occurrence canceled/);
+    else assert.deepEqual(await result, { processed: saved ? 1 : 0 });
+
+    assert.equal(reported.length, 1);
+    assert.match(reported[0].content, /1 个对话，1 条消息。输入 10，输出 5/);
+    assert.equal(reported[0].content.includes('本次未提交'), !saved);
+    assert.equal(reported[0].success, saved);
+    assert.equal(reported[0].watermark, saved ? 'v2:0000000000000001:m1' : null);
+    assert.equal(reported[0].segmentCount, saved ? 1 : 0);
+    assert.equal(published, outcome === 'record fails' ? 0 : 1);
+    assert.equal(embeddings, Number(saved));
+  });
+}

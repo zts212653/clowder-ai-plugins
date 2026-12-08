@@ -14,6 +14,7 @@ import {
   writeSummaryProjection,
 } from '@clowder-ai/plugin-memory-contract/summary-writes';
 import type { openMemoryStorage } from '../open-memory-storage.js';
+import { reEmbedCurationDocument } from './document-embedding.js';
 import { generateLunaOverview, LUNA_CURATION_PROMPT_VERSION } from './luna.js';
 import { dailyCurationDue, eligible, inputSettlement, pendingAmounts } from './schedule-input.js';
 
@@ -282,7 +283,8 @@ export function createCurationSchedule({ storage, source, owner, assertCurrent, 
         curationState: result.curationState,
       }), signal)).committed;
       if (committed && !history) {
-        await source.reEmbed({ anchor, text: (row?.title ?? '') + ' ' + result.summary }).catch(() => {});
+        await reEmbedCurationDocument(storage, source, { anchor, text: (row?.title ?? '') + ' ' + result.summary }, signal)
+          .catch(() => {});
         await refresh(cursor);
       }
       return committed;

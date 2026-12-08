@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { vectorWriteModel } from './maintenance.js';
 
 const empty = z.object({}).strict();
 export const curationConfigInputSchema = z.object({
@@ -89,6 +90,13 @@ export interface CurationNativeUsage {
   readonly cacheReadTokens?: number;
 }
 
+export const curationDocumentEmbeddingSchema = z.object({
+  bindingId: z.string().min(1),
+  model: vectorWriteModel,
+  vector: z.array(z.number().finite()),
+}).strict();
+export type CurationDocumentEmbedding = z.infer<typeof curationDocumentEmbeddingSchema>;
+
 /** Each call must use activation/call authorization and a Host-pinned owner. */
 export interface CurationSourcePort {
   readPreference(): Promise<{
@@ -135,5 +143,8 @@ export interface CurationSourcePort {
     usage?: CurationNativeUsage;
   }>;
   publishAttempt(input: { content: string; usage: CurationNativeUsage; messageCount: number; elapsedMs: number; success: boolean }): Promise<void>;
-  reEmbed(input: { anchor: string; text: string }): Promise<void>;
+  /** Encode the canonical document using the current authorized scheduler binding. */
+  encodeCurationDocument(input: { anchor: string; text: string }): Promise<CurationDocumentEmbedding | null>;
+  /** Reassert the same scheduler and source access, and check that the encoding binding is still current. */
+  isCurationEmbeddingCurrent(input: { anchor: string; bindingId: string }): Promise<boolean>;
 }

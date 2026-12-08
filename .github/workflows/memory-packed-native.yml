@@ -31,7 +31,8 @@ jobs:
       - name: Build one archive for all consumers
         run: |
           test "$(npm --version)" = 11.16.0
-          pnpm --filter @clowder-ai/memory-plugin --filter @clowder-ai/plugin-memory-contract install --frozen-lockfile --ignore-scripts
+          pnpm --filter @clowder-ai/plugin-contract --filter @clowder-ai/plugin-memory-contract --filter @clowder-ai/memory-plugin install --frozen-lockfile --ignore-scripts
+          pnpm --filter @clowder-ai/plugin-contract build
           pnpm --filter @clowder-ai/plugin-memory-contract build
           pnpm --filter @clowder-ai/memory-plugin run build:release
           mkdir packed
