@@ -171,6 +171,11 @@
   let candPress = null;
   let deferredImeResult = null;
   let lastCandPickAt = 0;
+  let imeGestureActive = false;
+  let imeGesturePointerId = null;
+  let imeRenderPending = false;
+  let imeCloseTimer = 0;
+  let lastImePointerAt = 0;
 
   function smartImeFallbackBase() {
     if (location.port === '3003') return `${location.protocol}//${location.hostname}:3004`;
@@ -532,7 +537,53 @@
     }
   }
 
+  function clearImeCloseTimer() {
+    if (imeCloseTimer) {
+      clearTimeout(imeCloseTimer);
+      imeCloseTimer = 0;
+    }
+  }
+
+  function scheduleImeClose() {
+    clearImeCloseTimer();
+    // Do not let the tap that dismisses the keyboard fall through to a link
+    // or button that was previously covered by the keyboard.
+    swallowClickUntil = performance.now() + 360;
+    imeCloseTimer = setTimeout(function () {
+      imeCloseTimer = 0;
+      closeImeKeyboard();
+    }, 220);
+  }
+
+  function isPointInImeHitSlop(event) {
+    if (!imeEl || !state.imeOpen || typeof event.clientX !== 'number') return false;
+    const rect = imeEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const slop = 18;
+    return (
+      event.clientX >= rect.left - slop &&
+      event.clientX <= rect.right + slop &&
+      event.clientY >= rect.top - slop &&
+      event.clientY <= rect.bottom + slop
+    );
+  }
+
+  function endImeGesture(event) {
+    if (!imeGestureActive) return;
+    if (event && imeGesturePointerId !== null && event.pointerId !== imeGesturePointerId) return;
+    imeGestureActive = false;
+    imeGesturePointerId = null;
+    lastImePointerAt = performance.now();
+    if (imeRenderPending) {
+      imeRenderPending = false;
+      setTimeout(function () {
+        if (!imeGestureActive && imeEl && state.imeOpen) renderIme();
+      }, 0);
+    }
+  }
+
   function closeImeKeyboard() {
+    clearImeCloseTimer();
     clearBackspaceTimers();
     imeQuerySeq += 1;
     imeQueryPromise = null;
@@ -941,6 +992,10 @@
 
   function renderIme(preserveCandScroll) {
     if (!imeEl) return;
+    if (imeGestureActive) {
+      imeRenderPending = true;
+      return;
+    }
     const prevCandEl = preserveCandScroll ? imeEl.querySelector('.uu-ime-cands') : null;
     const prevScrollLeft = prevCandEl ? prevCandEl.scrollLeft : 0;
     let html = '<div class="uu-ime-top">';
@@ -1141,7 +1196,17 @@
     if (!imeEl || !imeEl.isConnected) {
       imeEl = document.createElement('div');
       imeEl.className = 'uu-ime-dock';
+      const preventNativeImeGesture = function (e) {
+        const target = e.target && e.target.closest ? e.target : null;
+        if (target && target.closest('.uu-ime-rows, .uu-ime-hide-btn')) e.preventDefault();
+      };
+      imeEl.addEventListener('touchstart', preventNativeImeGesture, { capture: true, passive: false });
+      imeEl.addEventListener('touchmove', preventNativeImeGesture, { capture: true, passive: false });
       imeEl.addEventListener('pointerdown', function (e) {
+        lastImePointerAt = performance.now();
+        imeGestureActive = true;
+        imeGesturePointerId = e.pointerId;
+        clearImeCloseTimer();
         const keyBtn = e.target.closest('.uu-ime-key');
         const hideBtn = e.target.closest('[data-ime-hide]');
         const candBtn = e.target.closest('[data-ime-cand]');
@@ -1649,16 +1714,26 @@
       if (!target) return;
 
       // Auto-hide built-in keyboard when user taps chat stream / header outside composer & keyboard!
-      if (
-        state.imeOpen &&
-        !target.closest(
-          '.uu-ime-dock, .uu-remote-bar, .composer, .composer-wrap, [data-key="composer"], .pop-host[data-pop="chat.pop"], input, textarea',
-        )
-      ) {
-        closeImeKeyboard();
+      const inImeDock = target.closest('.uu-ime-dock');
+      const keepImeOpen = target.closest(
+        '.uu-ime-dock, .uu-remote-bar, .composer, .composer-wrap, [data-key="composer"], .pop-host[data-pop="chat.pop"], input, textarea',
+      );
+      if (inImeDock) {
+        clearImeCloseTimer();
+        return;
       }
-
-      if (target.closest('.uu-ime-rows')) return;
+      if (keepImeOpen) clearImeCloseTimer();
+      if (state.imeOpen && !keepImeOpen) {
+        // The keyboard may sit a couple of pixels inside its hit rect during
+        // fast taps; do not tear it down for a near-miss.
+        if (isPointInImeHitSlop(e)) {
+          clearImeCloseTimer();
+          swallowClickUntil = performance.now() + 360;
+          return;
+        }
+        scheduleImeClose();
+        return;
+      }
       cancelInertia();
       drag.active = true;
       drag.engaged = false;
@@ -1735,12 +1810,26 @@
     }
   }
 
+  window.addEventListener('pointerup', endImeGesture, true);
+  window.addEventListener('pointercancel', endImeGesture, true);
   window.addEventListener('pointerup', finishPointer, true);
   window.addEventListener('pointercancel', finishPointer, true);
 
   window.addEventListener(
     'click',
     function (e) {
+      const clickTarget = e.target && e.target.nodeType === 1 ? e.target : null;
+      if (
+        lastImePointerAt &&
+        performance.now() - lastImePointerAt < 360 &&
+        clickTarget &&
+        !clickTarget.closest('.uu-ime-dock, .uu-remote-bar')
+      ) {
+        lastImePointerAt = 0;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (performance.now() < swallowClickUntil) {
         swallowClickUntil = 0;
         e.preventDefault();
