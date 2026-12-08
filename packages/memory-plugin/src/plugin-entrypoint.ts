@@ -64,7 +64,7 @@ import { dispatchCueBatchRead, dispatchCueMatterRead } from './operations/cue-re
 import { dispatchThreadOverview } from './operations/thread-overview.js';
 import { dispatchCueRecallPage, dispatchCueRecallPageStats } from './operations/cue-recall-page.js';
 import { runDeferredPersonDaily } from './operations/people-deferred-daily.js';
-import { dispatchPeopleOwnerDeferredAction } from './operations/people-deferred-actions.js';
+import { dispatchPeopleDeferredDispose, dispatchPeopleOwnerDeferredAction } from './operations/people-deferred-actions.js';
 import { dispatchPeopleAbstain, dispatchPeopleDefer } from './operations/people-deferred-capture.js';
 import { dispatchPeopleDeferredList } from './operations/people-deferred-read.js';
 import { dispatchPeoplePersonForget } from './operations/people-person-forget.js';
@@ -112,7 +112,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady,
-  cueBatchReady, cueToolsReady, cueInvocationReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, pageDocumentReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
+  cueBatchReady, cueToolsReady, cueInvocationReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, pageDocumentReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, peopleDeferredActionReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -135,6 +135,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   peopleOwnerMutationsReady: boolean;
   peopleRedactionReady: boolean;
   peopleDeferredReadReady: boolean;
+  peopleDeferredActionReady: boolean;
   eventCorrectionReady: boolean;
   tasteProposalReady: boolean;
   tasteProposalWriteReady: boolean;
@@ -168,6 +169,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...(peopleDeferWriteReady ? ['people.defer'] : []),
       ...(peopleAbstainReady ? ['people.abstain'] : []),
       ...(peopleDeferredReadReady ? ['people.deferred.list'] : []),
+      ...(peopleDeferredActionReady ? ['people.deferred.action'] : []),
       ...(distillationReady ? distillationOperations : []),
       'memory.reflect',
       ...(curationReady ? ['curation.config.get', 'curation.config.set', 'curation.status'] : []),
@@ -376,6 +378,8 @@ async function activate(ports: MemoryHostPorts) {
     peopleOwnerMutationsReady: Boolean(ports.memoryPeopleOwnerMutations),
     peopleRedactionReady: Boolean(ports.memoryPeopleRedaction),
     peopleDeferredReadReady: Boolean(ports.memoryPeopleDeferredRead && ports.memoryPeopleRead),
+    peopleDeferredActionReady: Boolean(ports.memoryPeopleDeferredActions ||
+      (ports.memoryPeopleOpportunity?.bindDeferredDispose && ports.memoryPeopleOpportunity.applyDeferredDispose)),
     peopleSubjectReady: Boolean(peopleSubject),
     peopleListReady: Boolean(peopleReads && peopleOwnerId && ports.memoryPeopleRead?.scanPeople),
     peopleSourceReady: Boolean(peopleReads && peopleOwnerId && ports.memoryPeopleRead?.readOwnerMessage),
@@ -449,6 +453,9 @@ async function activate(ports: MemoryHostPorts) {
               (input as { input?: unknown }).input, undefined, ports.memoryPeopleOpportunity);
           if (operation === 'people.deferred.list' && ports.memoryPeopleDeferredRead && ports.memoryPeopleRead)
             return dispatchPeopleDeferredList(memorySource, ports.memoryPeopleDeferredRead, ports.memoryPeopleRead, (input as { input?: unknown }).input);
+          if (operation === 'people.deferred.action' && ports.memoryPeopleOpportunity &&
+              (input as { input?: { action?: unknown } }).input?.action === 'dispose')
+            return dispatchPeopleDeferredDispose(memorySource, ports.memoryPeopleOpportunity, (input as { input?: unknown }).input);
           if (operation === 'people.deferred.action' && ports.memoryPeopleDeferredActions &&
             (input as { input?: { confirmed?: unknown } }).input?.confirmed === true)
             return dispatchPeopleOwnerDeferredAction(memorySource, ports.memoryPeopleDeferredActions, (input as { input?: unknown }).input);

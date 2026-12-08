@@ -11,9 +11,11 @@ import {
   deferredPersonMemoryReceiptSchema,
   peopleAbstainResultSchema,
   peopleDeferResultSchema,
+  peopleDeferredActionResultSchema,
   peopleProposeResultSchema,
 } from '@clowder-ai/plugin-memory-contract/people';
 import Database from 'better-sqlite3';
+import { dispatchPeopleDeferredDispose } from '../src/operations/people-deferred-actions.js';
 import { dispatchPeopleAbstain, dispatchPeopleDefer } from '../src/operations/people-deferred-capture.js';
 import { dispatchPeopleProposal } from '../src/operations/people-propose.js';
 import { admitPeopleOpportunity } from '../src/people/person-memory-write-opportunity.js';
@@ -339,4 +341,46 @@ test('F296 reports missing terminal or deferred durable authority before staging
       reason,
     });
   }
+});
+
+test('F276 disposes only a live exact clerk claim after its admitted generation is recorded', async () => {
+  const events: string[] = [];
+  const f = witness(events);
+  const native = f.native;
+  const disposed = { receiptId: 'deferred_person_' + 'a'.repeat(32), claimId: 'daily-claim', disposition: 'insufficient_evidence' };
+  const lineage = { ...ref, reflexId: shape.reflexId, reflexVersion: shape.reflexVersion };
+  let known: typeof lineage | undefined = lineage;
+  let owned = true;
+  native.bindDeferredDispose = async (command) => {
+    assert.deepEqual(command, disposed);
+    events.push('claim');
+    return owned ? { status: 'bound', ...(known ? { lineage: known } : {}) } : { status: 'conflict' };
+  };
+  native.applyDeferredDispose = async ({ proofRef: proved, ...command }) => {
+    assert.deepEqual(command, disposed);
+    assert.equal(proved, known ? proofRef : undefined);
+    events.push('dispose');
+    return { status: 'not_actionable' };
+  };
+  const nextRef = { ...ref, generation: 2, opportunityId: `write_opp_${'b'.repeat(24)}00000002` };
+  const call = (writeOpportunityRef?: typeof nextRef) =>
+    dispatchPeopleDeferredDispose(source, native, { action: 'dispose', ...disposed, writeOpportunityRef })
+      .then(peopleDeferredActionResultSchema.parse);
+  assert.deepEqual(await call(), { error: 'write_opportunity_ref_mismatch' });
+  assert.deepEqual(await call(ref), { error: 'write_opportunity_ref_mismatch' });
+  assert.deepEqual(await call(nextRef), { receiptId: disposed.receiptId, status: 'not_actionable' });
+  assert.deepEqual(events, ['claim', 'claim', 'bind:abstain', 'claim', 'bind:abstain', 'settle:abstain', 'dispose']);
+
+  events.length = 0;
+  f.setTerminal({ status: 'generation_conflict' });
+  assert.deepEqual(await call(nextRef), { error: 'write_opportunity_generation_conflict' });
+  assert.deepEqual(events, ['claim', 'bind:abstain', 'settle:abstain']);
+
+  events.length = 0;
+  known = undefined;
+  assert.deepEqual(await call(nextRef), { error: 'write_opportunity_ref_mismatch' });
+  assert.deepEqual(await call(), { receiptId: disposed.receiptId, status: 'not_actionable' });
+  owned = false;
+  assert.deepEqual(await call(), { error: 'deferred_receipt_conflict' });
+  assert.deepEqual(events, ['claim', 'claim', 'dispose', 'claim']);
 });

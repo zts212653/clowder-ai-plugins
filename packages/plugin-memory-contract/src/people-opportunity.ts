@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { captureCandidateIdSchema } from './person-memory-base.js';
 import {
   deferredPersonMemoryReceiptIdSchema,
+  deferredPersonMemoryClerkDispositionInputSchema,
   deferredWriteOpportunitySourceRefV1Schema,
   writeOpportunityLineageV1Schema,
   writeOpportunityRefV1Schema,
@@ -57,7 +58,27 @@ export type PeopleOpportunityBinding = z.infer<typeof peopleOpportunityBindingSc
 export type PeopleOpportunityBindingRequest = z.infer<typeof peopleOpportunityBindingRequestSchema>;
 export type PeopleOpportunityDisposition = z.infer<typeof peopleOpportunityDispositionSchema>;
 export type PeopleOpportunityDispositionResult = z.infer<typeof peopleOpportunityDispositionResultSchema>;
+export const bindDeferredDisposeSchema = deferredPersonMemoryClerkDispositionInputSchema.omit({
+  writeOpportunityRef: true,
+});
+export const bindDeferredDisposeResultSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('bound'), lineage: writeOpportunityLineageV1Schema.optional() }).strict(),
+  z.object({ status: z.literal('conflict') }).strict(),
+]);
+export const applyDeferredDisposeSchema = bindDeferredDisposeSchema.extend({ proofRef: proofRef.optional() });
+export const applyDeferredDisposeResultSchema = z
+  .object({
+    status: z.enum(['awaiting_confirmation', 'not_actionable', 'not_available', 'conflict']),
+  })
+  .strict();
+
 export interface MemoryPeopleOpportunityPort {
+  bindDeferredDispose?(
+    input: z.infer<typeof bindDeferredDisposeSchema>,
+  ): Promise<z.infer<typeof bindDeferredDisposeResultSchema>>;
+  applyDeferredDispose?(
+    input: z.infer<typeof applyDeferredDisposeSchema>,
+  ): Promise<z.infer<typeof applyDeferredDisposeResultSchema>>;
   /** Verifies canonical delivered evidence or lack of it for one exact callback operation and invocation. */
   bindOpportunity(input: PeopleOpportunityBindingRequest): Promise<PeopleOpportunityBinding>;
   /** Bind the admitted proof to an exact persisted staged effect and native terminal journal. */
