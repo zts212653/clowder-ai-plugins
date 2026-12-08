@@ -1,5 +1,5 @@
 import type { MemoryEventBrakeSourcePort } from '@clowder-ai/plugin-memory-contract/event';
-import type { MemoryApprovalSourcePort, MemoryEntityProposalPort, MemoryEventCorrectionProposalPort, MemoryProfileProposalPort, MemoryTasteProposalCapturePort, MemoryTasteProposalPort } from '@clowder-ai/plugin-memory-contract/proposals';
+import type { MemoryApprovalSourcePort, MemoryEntityProposalPort, MemoryEventCorrectionCapturePort, MemoryEventCorrectionProposalPort, MemoryProfileProposalPort, MemoryTasteProposalCapturePort, MemoryTasteProposalPort } from '@clowder-ai/plugin-memory-contract/proposals';
 import type { KnowledgeCollectionPort, LibraryReadSourcePort, MemoryPageDocumentSourcePort, PerspectiveFederatedSourcePort } from '@clowder-ai/plugin-memory-contract/library';
 import type { CurationSourcePort } from '@clowder-ai/plugin-memory-contract/curation';
 import type { MemoryPeopleDeferredActionsPort, MemoryPeopleDeferredCapturePort, MemoryPeopleDeferredReadPort, MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort, MemoryPeopleSubjectPort, MemoryPeopleOwnerMutationStore, MemoryPeopleRedactionStore, MemoryPeopleProposalForgetReadStore, MemoryPeopleProposalForgetWriteStore, MemoryPeoplePersonForgetStore, MemoryDeferredPersonDailyPort, MemoryPeopleOpportunityPort } from '@clowder-ai/plugin-memory-contract/people';
@@ -36,6 +36,7 @@ export interface MemoryHostPorts {
   readonly memoryCueInvocation?: MemoryCueInvocationPort;
   readonly memoryCueTools?: MemoryCueToolSourcePort;
   readonly memoryEventCorrection?: MemoryEventCorrectionProposalPort;
+  readonly memoryEventCorrectionCapture?: MemoryEventCorrectionCapturePort;
   readonly memoryEventBrakeSource?: MemoryEventBrakeSourcePort;
   readonly memoryApprovalSource?: MemoryApprovalSourcePort;
   readonly memoryMessageNavigation?: MemoryMessageNavigationPort;

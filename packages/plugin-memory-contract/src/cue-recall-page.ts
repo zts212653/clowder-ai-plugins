@@ -49,8 +49,21 @@ export const cueRecallReplyProjectionSchema = z.object({
 const listedThread = z.object({ id, title: z.string() }).strict();
 const threadDetail = z.object({ title: z.string().optional() }).strict();
 export type CueRecallSourceView = z.infer<typeof cueRecallSourceViewSchema>;
+export const cueRecallMessageInputSchema = z.object({ threadId: id, messageId: id, requireOwnerAuthorship: z.boolean().optional() }).strict();
+export const cueRecallTasteProposalInputSchema = z.object({ proposalId: id }).strict();
+export const cueRecallTasteProposalSchema = z.object({
+  status: z.enum(['pending', 'approving', 'approved', 'rejected']),
+  threadId: id,
+  messageId: id.optional(),
+  vignettePath: z.string().optional(),
+}).strict();
+export const cueRecallProfileNamesInputSchema = z.object({ relationshipKey: id }).strict();
 
 export interface MemoryRecallPageSourcePort {
+  admitRecallThreadEvents?(input: z.infer<typeof recallThreadSource>): Promise<{ includeMatter: boolean } | null>;
+  readRecallMessage?(input: z.infer<typeof cueRecallMessageInputSchema>): Promise<boolean>;
+  readRecallTasteProposal?(input: z.infer<typeof cueRecallTasteProposalInputSchema>): Promise<z.infer<typeof cueRecallTasteProposalSchema> | null>;
+  readRecallProfileNames?(input: z.infer<typeof cueRecallProfileNamesInputSchema>): Promise<readonly string[]>;
   listRecallThreads(): Promise<readonly z.infer<typeof listedThread>[]>;
   readRecallThread(input: z.infer<typeof cueRecallThreadInputSchema>): Promise<z.infer<typeof threadDetail> | null>;
   readRecallReplies(input: z.infer<typeof cueRecallRepliesInputSchema>): Promise<readonly z.infer<typeof cueRecallReplyProjectionSchema>[]>;
@@ -95,6 +108,32 @@ export const cueRecallPageStatsDispatchSchema = z.object({
 export const cueRecallPageStatsResponseSchema = z.union([
   z.object({
     days: z.union([z.literal(7), z.literal(14), z.literal(30)]), from: count, to: count, rows: memoryRecallStatsResult,
+  }).strict(),
+  z.object({ status: z.union([z.literal(403), z.literal(503)]), error: z.string() }).strict(),
+]);
+
+export const cueRecallThreadEventsInputSchema = z.object({
+  threadId: id,
+  limit: z.number().int().min(1).max(500),
+}).strict();
+export const cueRecallThreadEventsDispatchSchema = z.object({
+  operation: z.literal('cue.recall_thread_events'),
+  input: cueRecallThreadEventsInputSchema,
+}).strict();
+const threadRecallEvent = z.object({
+  id, catId: z.string().nullable(), invocationId: z.string().nullable(), sourceEventId: z.string().optional(),
+  consumedCount: count, toolName: z.string(), query: z.string(), mode: z.string().optional(),
+  scope: z.string().optional(), timestamp: count, source: z.string(), pushSurface: z.string().optional(),
+  presented: z.boolean(), inspected: z.boolean(), outcome: z.string(), resultCount: count.optional(), resultStatus: z.string(),
+  results: pageEventResult.array(),
+}).strict();
+export const cueRecallThreadEventsResponseSchema = z.union([
+  z.object({
+    events: threadRecallEvent.array(),
+    cueInvocationIds: id.array(),
+    sourceViews: cueRecallSourceViewSchema.extend({
+      anchor: id, invocationId: id.optional(), cueId: id.optional(), sourceRevision: id.optional(),
+    }).array(),
   }).strict(),
   z.object({ status: z.union([z.literal(403), z.literal(503)]), error: z.string() }).strict(),
 ]);

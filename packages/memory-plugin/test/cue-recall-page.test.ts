@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import Database from 'better-sqlite3';
-import { cueRecallPageResponseSchema, cueRecallPageStatsResponseSchema, type CueInvocationAdmission, type MemoryRecallPageSourcePort } from '@clowder-ai/plugin-memory-contract/cue';
+import { cueRecallPageResponseSchema, cueRecallPageStatsResponseSchema, cueRecallThreadEventsResponseSchema, type CueInvocationAdmission, type MemoryRecallPageSourcePort } from '@clowder-ai/plugin-memory-contract/cue';
 import type { MemoryHostPorts } from '../src/host-port.js';
-import { dispatchCueRecallPage, dispatchCueRecallPageStats } from '../src/operations/cue-recall-page.js';
+import { dispatchCueRecallPage, dispatchCueRecallPageStats, dispatchCueRecallThreadEvents } from '../src/operations/cue-recall-page.js';
 import { MemoryCueEpisodeStore } from '../src/cue/MemoryCueEpisodeStore.js';
 
 test('owner cue recall page joins legacy ledgers, preserves cursor ties and keeps reply text outside the contract', async (t) => {
@@ -18,7 +18,8 @@ test('owner cue recall page joins legacy ledgers, preserves cursor ties and keep
       result_count,timestamp,source,inspected)
       VALUES ('old-search','reviewer','search-turn','search_evidence','sample','visible','[{"anchor":"decision-sample"}]',
         '[{"anchor":"decision-sample"}]',1,700,'pull',1),
-        ('foreign-row','reviewer','foreign-turn','search_evidence','protected','foreign','[]','[]',0,800,'pull',0);
+        ('foreign-row','reviewer','foreign-turn','search_evidence','protected','foreign','[]','[]',0,800,'pull',0),
+        ('shared-row','reviewer','shared-turn','search_evidence','shared','default','[]','[]',0,800,'pull',0);
   `);
   const store = new MemoryCueEpisodeStore(db);
   for (const [user, invocationId, time] of [['owner', 'cue-turn', 900], ['other', 'foreign', 950]] as const) {
@@ -27,6 +28,14 @@ test('owner cue recall page joins legacy ledgers, preserves cursor ties and keep
       opportunityId: 'opportunity', scope: { ownerUserId: user, threadId: 'visible', invocationId },
       consumerCatId: 'reviewer', resolverFamily: 'taste', sourceAnchor: 'taste:revision', sourceRevision: 'one',
       catalogVersion: 9, resolverVersion: 1, axis: 'consumption', consumptionOutcome: 'presented', occurredAt: time,
+    });
+  }
+  for (const user of ['owner', 'other']) {
+    store.append({
+      cueId: 'shared-cue-' + user, eventId: 'shared-event-' + user, idempotencyKey: 'shared-presentation-' + user,
+      opportunityId: 'opportunity', scope: { ownerUserId: user, threadId: 'default', invocationId: 'shared-turn-' + user },
+      consumerCatId: 'reviewer', resolverFamily: 'cat_owned_seed', sourceAnchor: 'owned-seed:' + user, sourceRevision: 'one',
+      catalogVersion: 9, resolverVersion: 1, axis: 'consumption', consumptionOutcome: 'presented', occurredAt: 950,
     });
   }
   let userId = 'owner';
@@ -45,13 +54,9 @@ test('owner cue recall page joins legacy ledgers, preserves cursor ties and keep
   const host: MemoryRecallPageSourcePort = {
     async listRecallThreads() { threadReads++; return [{ id: 'visible', title: 'Current thread' }]; },
     async readRecallThread() { return null; },
-    async readRecallCueMetadata(coordinate) {
-      metadataReads++;
-      assert.deepEqual(coordinate, {
-        threadId: 'visible', invocationId: 'cue-turn', cueId: 'cue-owner', resolverFamily: 'taste',
-        sourceAnchor: 'taste:revision', sourceRevision: 'one', consumerCatId: 'reviewer',
-      });
-      return metadataUnavailable ? null : { kind: 'taste', title: 'Taste cue', href: null };
+    async readRecallCueMetadata() { assert.fail('Taste metadata belongs to the Worker'); },
+    async admitRecallThreadEvents({ threadId }) {
+      return threadId === 'default' || (threadId === 'visible' && userId === 'owner') ? { includeMatter: false } : null;
     },
     async readRecallReplies(read) {
       assert.deepEqual(read, { threadId: 'visible', limit: 500 });
@@ -61,10 +66,16 @@ test('owner cue recall page joins legacy ledgers, preserves cursor ties and keep
       ];
     },
   };
+  const readOwnerCue: Parameters<typeof dispatchCueRecallPage>[6] = async (threadId, coordinate) => {
+    metadataReads++;
+    assert.deepEqual([threadId, coordinate.resolverFamily, coordinate.sourceAnchor, coordinate.sourceRevision],
+      ['visible', 'taste', 'taste:revision', 'one']);
+    return metadataUnavailable ? null : { kind: 'taste', title: 'Taste cue', href: null };
+  };
   const run = (cursor?: { to: number; at: number; key: string }) =>
     dispatchCueRecallPage(db, source, 'owner', host, undefined, {
       operation: 'cue.recall_page', input: { days: '0', source: 'all', limit: 1, cursor },
-    }, 1_000).then(cueRecallPageResponseSchema.parse);
+    }, readOwnerCue, 1_000).then(cueRecallPageResponseSchema.parse);
 
   const first = await run();
   assert.ok('records' in first && first.next);
@@ -94,6 +105,26 @@ test('owner cue recall page joins legacy ledgers, preserves cursor ties and keep
   userId = 'other';
   assert.deepEqual(await run(), { status: 403, error: 'Owner required' });
   assert.equal(threadReads, 4);
+  const threadEvents = (threadId: string) => dispatchCueRecallThreadEvents(db, source, host, undefined, {
+    operation: 'cue.recall_thread_events', input: { threadId, limit: 500 },
+  }, () => readOwnerCue).then(cueRecallThreadEventsResponseSchema.parse);
+  assert.deepEqual(await threadEvents('visible'), { status: 403, error: 'Forbidden' });
+  const shared = await threadEvents('default');
+  assert.ok('events' in shared);
+  assert.deepEqual(shared.events.map(({ id }) => id), ['shared-row']);
+  assert.deepEqual(shared.cueInvocationIds, ['shared-turn-other']);
+  assert.deepEqual(shared.sourceViews.map(({ cueId }) => cueId), ['shared-cue-other']);
+  userId = 'owner';
+  assert.deepEqual(await threadEvents('foreign'), { status: 403, error: 'Forbidden' });
+  metadataUnavailable = false;
+  const legacy = await threadEvents('visible');
+  assert.ok('events' in legacy);
+  assert.deepEqual(legacy.cueInvocationIds, ['cue-turn']);
+  assert.deepEqual(legacy.events.map((event) => [event.id, event.resultStatus, event.results[0]?.title]),
+    [['old-search', 'counted', 'Decision title']]);
+  assert.deepEqual(legacy.sourceViews.map((view) => [view.anchor, view.invocationId, view.title]),
+    [['decision-sample', undefined, 'Decision title'], ['taste:revision', 'cue-turn', 'Taste cue']]);
+  userId = 'other';
   const stats = () => dispatchCueRecallPageStats(db, source, 'owner', host, {
     operation: 'cue.recall_page_stats', input: { days: '7' },
   }, () => 604_800_500).then(cueRecallPageStatsResponseSchema.parse);

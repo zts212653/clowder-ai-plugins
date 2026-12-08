@@ -43,6 +43,7 @@ import { createEntityDispatch } from './operations/entity.js';
 import { createCurationRuntime } from './operations/curation.js';
 import { createDistillation } from './operations/distillation.js';
 import { createDiaryProjection } from './operations/diary.js';
+import { dispatchEventCorrectionCapture } from './operations/event-correction-capture.js';
 import { createEventCorrectionDispatcher } from './operations/event-correction-proposals.js';
 import { dispatchEvent } from './operations/event.js';
 import { dispatchGovernance } from './operations/governance.js';
@@ -62,7 +63,8 @@ import { createMatterService, dispatchMatter } from './operations/matter.js';
 import { createCueTools } from './operations/cue-tools.js';
 import { dispatchCueBatchRead, dispatchCueMatterRead } from './operations/cue-read.js';
 import { dispatchThreadOverview } from './operations/thread-overview.js';
-import { dispatchCueRecallPage, dispatchCueRecallPageStats } from './operations/cue-recall-page.js';
+import { dispatchCueRecallPage, dispatchCueRecallPageStats, dispatchCueRecallThreadEvents } from './operations/cue-recall-page.js';
+import { createRecallCueSourceView } from './operations/recall-cue-source-view.js';
 import { runDeferredPersonDaily } from './operations/people-deferred-daily.js';
 import { dispatchPeopleDeferredDispose, dispatchPeopleOwnerDeferredAction } from './operations/people-deferred-actions.js';
 import { dispatchPeopleAbstain, dispatchPeopleDefer } from './operations/people-deferred-capture.js';
@@ -113,7 +115,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady,
-  cueBatchReady, cueToolsReady, cueInvocationReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, pageDocumentReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, peopleDeferredActionReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, searchAnswerPublicationReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
+  cueBatchReady, cueToolsReady, cueInvocationReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, pageDocumentReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, peopleDeferredActionReady, eventCorrectionReady, eventCorrectionCaptureReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, searchAnswerPublicationReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -138,6 +140,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   peopleDeferredReadReady: boolean;
   peopleDeferredActionReady: boolean;
   eventCorrectionReady: boolean;
+  eventCorrectionCaptureReady: boolean;
   tasteProposalReady: boolean;
   tasteProposalWriteReady: boolean;
   tasteProposalCaptureReady: boolean;
@@ -194,7 +197,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       'recall.anchors',
       'recall.anchors.refresh',
       'cue.invocation',
-      ...(recallPageReady ? ['cue.recall_page', 'cue.recall_page_stats'] : []),
+      ...(recallPageReady ? ['cue.recall_page', 'cue.recall_page_stats', 'cue.recall_thread_events'] : []),
       ...(cueBatchReady ? ['cue.batch_read', 'cue.matter_read'] : []),
       ...(cueToolsReady ? ['cue.prepare', 'cue.drill', 'cue.outcome'] : []),
       ...(cueInvocationReady ? cueInvocationOperations : []),
@@ -204,6 +207,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...Object.keys(eventOutputSchemas),
       'event.read_usage',
       ...(eventCorrectionReady ? ['event.correction.get', 'event.correction.decide'] : []),
+      ...(eventCorrectionCaptureReady ? ['event.correction.propose'] : []),
       ...(tasteProposalReady ? ['taste.proposal.get', 'taste.proposal.preview'] : []),
       ...(tasteProposalWriteReady ? ['taste.proposal.decide'] : []),
       ...(tasteProposalCaptureReady ? ['taste.propose'] : []),
@@ -313,6 +317,17 @@ async function activate(ports: MemoryHostPorts) {
     db: storage.db,
     repository: profileRepository,
   });
+  const { memoryRecallPage } = ports;
+  const recallTaste = memoryRecallPage && memoryData.tasteProjectRoot && memoryData.tasteOwnerUserId
+    ? {
+        owner: memoryData.tasteOwnerUserId,
+        repository: new FileTasteRepository(memoryData.tasteProjectRoot),
+        lifecycle: new TasteMemoryLifecycleStore(storage.db),
+      }
+    : undefined;
+  const recallOwnerView = memoryRecallPage && ((owner: string) => createRecallCueSourceView({
+    owner, native: memoryRecallPage, profile, events: storage.events, people: ports.memoryPeopleRead, taste: recallTaste,
+  }));
   const profileProposals = ports.memoryProfileProposals && createProfileProposalDecisionDispatcher(
     memorySource, ports.memoryProfileProposals, async (request) => {
       const result = await dispatchProfileApproval(profileRepository, storage, memorySource, request);
@@ -355,7 +370,8 @@ async function activate(ports: MemoryHostPorts) {
   const pendingTasteWrites = new Set<Promise<unknown>>();
   const descriptor = memoryDescriptor({
     tasteReady: Boolean(taste), projectReady: Boolean(documents), diaryReady: Boolean(diary),
-    eventCorrectionReady: Boolean(ports.memoryEventCorrection), tasteProposalReady: Boolean(tasteProposals),
+    eventCorrectionReady: Boolean(ports.memoryEventCorrection),
+    eventCorrectionCaptureReady: Boolean(ports.memoryEventCorrectionCapture), tasteProposalReady: Boolean(tasteProposals),
     tasteProposalWriteReady: Boolean(tasteProposals && tasteWriter),
     tasteProposalCaptureReady: Boolean(tasteCapture),
     entityProposalReady: Boolean(entityProposals),
@@ -432,6 +448,8 @@ async function activate(ports: MemoryHostPorts) {
             return dispatchPeopleOwnerMutation(memorySource, ports.memoryPeopleOwnerMutations, input);
           if (operation === 'event.read_usage' || operation === 'event.correction.get' || operation === 'event.correction.decide')
             return eventCorrections(input);
+          if (operation === 'event.correction.propose' && ports.memoryEventCorrectionCapture)
+            return dispatchEventCorrectionCapture(storage.events, memorySource, ports.memoryEventCorrectionCapture, input);
           if (tasteProposals && (operation === 'taste.proposal.get' || operation === 'taste.proposal.preview' || operation === 'taste.proposal.decide')) {
             const pending = tasteProposals(input);
             pendingTasteWrites.add(pending);
@@ -538,8 +556,11 @@ async function activate(ports: MemoryHostPorts) {
           if (operation === 'recall.stats') return dispatchRecallStats(storage.db, input);
           if (operation === 'cue.recall_page_stats' && ports.memoryRecallPage && memoryData.projectIndex)
             return dispatchCueRecallPageStats(storage.db, memorySource, memoryData.projectIndex.ownerUserId, ports.memoryRecallPage, input);
-          if (operation === 'cue.recall_page' && memoryData.projectIndex && ports.memoryRecallPage)
-            return dispatchCueRecallPage(storage.db, memorySource, memoryData.projectIndex.ownerUserId, ports.memoryRecallPage, ports.memoryPeopleRead, input);
+          if (operation === 'cue.recall_page' && memoryData.projectIndex && memoryRecallPage && recallOwnerView)
+            return dispatchCueRecallPage(storage.db, memorySource, memoryData.projectIndex.ownerUserId,
+              memoryRecallPage, ports.memoryPeopleRead, input, recallOwnerView(memoryData.projectIndex.ownerUserId));
+          if (operation === 'cue.recall_thread_events' && memoryRecallPage && recallOwnerView)
+            return dispatchCueRecallThreadEvents(storage.db, memorySource, memoryRecallPage, ports.memoryPeopleRead, input, recallOwnerView);
           if (operation === 'recall.timeline') return dispatchRecallTimeline(storage.db, memorySource, input);
           if (operation === 'recall.event') return dispatchRecallEvent(storage.db, input);
           if (operation === 'recall.candidate') return dispatchRecallCandidate(storage.db, input);

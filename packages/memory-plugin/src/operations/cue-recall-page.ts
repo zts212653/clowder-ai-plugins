@@ -1,5 +1,7 @@
 import {
   cueRecallPageDispatchSchema,
+  cueRecallThreadEventsDispatchSchema,
+  cueRecallThreadEventsResponseSchema,
   cueRecallPageStatsDispatchSchema,
   cueRecallPageResultSchema,
   type CueRecallPageResult,
@@ -13,13 +15,56 @@ import { z } from 'zod';
 import { MemoryCueEpisodeStore } from '../cue/MemoryCueEpisodeStore.js';
 import { projectInvocationCues } from '../cue/project-invocation-cues.js';
 import type { MemoryHostPorts } from '../host-port.js';
+import type { createRecallCueSourceView } from './recall-cue-source-view.js';
 import { dispatchRecallCandidate, dispatchRecallEvent, dispatchRecallStats, dispatchRecallTimeline } from './recall-read.js';
 
 const day = 86_400_000;
 const evidenceKinds = ['feature', 'decision', 'architecture', 'lesson', 'plan', 'phase', 'research', 'spec', 'adr', 'discussion'];
 const sharedEvidence = new Set(['operational_precedent', 'decision', 'project_knowledge', 'message_evidence']);
 const statuses = new Set(['counted', 'no_results', 'overflow', 'error', 'timeout', 'cancelled', 'parser_miss', 'result_unmerged', 'legacy_unknown']);
-const eventCandidates = z.object({ anchor: z.string() }).array();
+const eventCandidates = z.object({ anchor: z.string(), docKind: z.string().optional() }).array();
+
+function createRecallCandidateView(
+  db: Database.Database,
+  owner: string,
+  host: Pick<MemoryRecallPageSourcePort, 'readRecallThread'>,
+  people: Pick<MemoryPeopleLegacyReadPort, 'get'> | undefined,
+) {
+  const candidateCache = new Map<string, Promise<CueRecallSourceView>>();
+
+  const resolveCandidate = async (anchor: string): Promise<CueRecallSourceView> => {
+    if (anchor.startsWith('thread-')) {
+      const threadId = anchor.slice('thread-'.length);
+      const thread = await host.readRecallThread({ threadId });
+      return { kind: 'thread', title: thread?.title?.trim() || undefined,
+        href: thread ? '/thread/' + encodeURIComponent(threadId) : null };
+    }
+    if (anchor.startsWith('person-memory:')) {
+      const personId = anchor.slice('person-memory:'.length);
+      const result = { kind: 'person_entity', href: null };
+      if (!people || !/^person_[A-Za-z0-9_-]+$/.test(personId)) return result;
+      const raw = await people.get({ family: 'person', id: personId });
+      const person = raw ? personIdentitySchema.parse(JSON.parse(raw)) : null;
+      return person?.ownerUserId === owner && person.personId === personId && person.status === 'active'
+        ? { ...result, title: person.displayName } : result;
+    }
+    const doc = dispatchRecallCandidate(db, { operation: 'recall.candidate', input: { anchor, kinds: evidenceKinds } });
+    return doc?.title.trim() ? { ...doc, href: '/memory/search?q=' + encodeURIComponent(anchor) } : { href: null };
+  };
+  const readCandidate = (anchor: string) => {
+    let pending = candidateCache.get(anchor);
+    if (!pending) {
+      pending = resolveCandidate(anchor).catch(() => ({
+        href: null, titleStatus: 'unavailable' as const,
+        ...(anchor.startsWith('thread-') ? { kind: 'thread' } :
+          anchor.startsWith('person-memory:') ? { kind: 'person_entity' } : {}),
+      }));
+      candidateCache.set(anchor, pending);
+    }
+    return pending;
+  };
+  return readCandidate;
+}
 
 export async function dispatchCueRecallPage(
   db: Database.Database,
@@ -28,6 +73,7 @@ export async function dispatchCueRecallPage(
   host: MemoryRecallPageSourcePort,
   people: Pick<MemoryPeopleLegacyReadPort, 'get'> | undefined,
   value: unknown,
+  readOwnerCue: ReturnType<typeof createRecallCueSourceView>,
   now = Date.now(),
 ) {
   const { input } = cueRecallPageDispatchSchema.parse(value);
@@ -51,39 +97,7 @@ export async function dispatchCueRecallPage(
     const page = timeline.slice(0, input.limit);
     const store = new MemoryCueEpisodeStore(db);
     const cueCache = new Map<string, MemoryCueInvocationEntry[]>();
-    const candidateCache = new Map<string, Promise<CueRecallSourceView>>();
-
-    const resolveCandidate = async (anchor: string): Promise<CueRecallSourceView> => {
-      if (anchor.startsWith('thread-')) {
-        const threadId = anchor.slice('thread-'.length);
-        const thread = await host.readRecallThread({ threadId });
-        return { kind: 'thread', title: thread?.title?.trim() || undefined,
-          href: thread ? '/thread/' + encodeURIComponent(threadId) : null };
-      }
-      if (anchor.startsWith('person-memory:')) {
-        const personId = anchor.slice('person-memory:'.length);
-        const result = { kind: 'person_entity', href: null };
-        if (!people || !/^person_[A-Za-z0-9_-]+$/.test(personId)) return result;
-        const raw = await people.get({ family: 'person', id: personId });
-        const person = raw ? personIdentitySchema.parse(JSON.parse(raw)) : null;
-        return person?.ownerUserId === owner && person.personId === personId && person.status === 'active'
-          ? { ...result, title: person.displayName } : result;
-      }
-      const doc = dispatchRecallCandidate(db, { operation: 'recall.candidate', input: { anchor, kinds: evidenceKinds } });
-      return doc?.title.trim() ? { ...doc, href: '/memory/search?q=' + encodeURIComponent(anchor) } : { href: null };
-    };
-    const readCandidate = (anchor: string) => {
-      let pending = candidateCache.get(anchor);
-      if (!pending) {
-        pending = resolveCandidate(anchor).catch(() => ({
-          href: null, titleStatus: 'unavailable' as const,
-          ...(anchor.startsWith('thread-') ? { kind: 'thread' } :
-            anchor.startsWith('person-memory:') ? { kind: 'person_entity' } : {}),
-        }));
-        candidateCache.set(anchor, pending);
-      }
-      return pending;
-    };
+    const readCandidate = createRecallCandidateView(db, owner, host, people);
     const incomplete = (view: CueRecallSourceView) =>
       !view.sourceUnavailableReason && (!view.title || view.titleStatus === 'unavailable');
 
@@ -108,12 +122,18 @@ export async function dispatchCueRecallPage(
             continue;
           }
           const { cueId, resolverFamily, sourceAnchor, sourceRevision, consumerCatId } = cue;
-          const view = resolverFamily === 'cat_owned_seed'
-            ? { kind: resolverFamily, href: null, title: '猫的私有种子（正文仅该猫可读）' }
-            : await host.readRecallCueMetadata({ threadId: row.thread_id, invocationId: row.invocation_id,
-              cueId, resolverFamily, sourceAnchor, sourceRevision, consumerCatId })
-              ?? (sharedEvidence.has(resolverFamily) ? await readCandidate(sourceAnchor)
-                : { kind: resolverFamily, href: null, titleStatus: 'unavailable' as const });
+          let view: CueRecallSourceView | null;
+          if (resolverFamily === 'cat_owned_seed') {
+            view = { kind: resolverFamily, href: null, title: '猫的私有种子（正文仅该猫可读）' };
+          } else if (sharedEvidence.has(resolverFamily)) {
+            view = await readCandidate(sourceAnchor);
+          } else if (resolverFamily === 'thread_overview' || resolverFamily === 'matter') {
+            view = await host.readRecallCueMetadata({ threadId: row.thread_id, invocationId: row.invocation_id,
+              cueId, resolverFamily, sourceAnchor, sourceRevision, consumerCatId });
+          } else {
+            view = await readOwnerCue(row.thread_id, cue);
+          }
+          view ??= { kind: resolverFamily, href: null, titleStatus: 'unavailable' };
           const { kind: _kind, ...visible } = view;
           partial ||= incomplete(view);
           records.push({ threadId: row.thread_id, threadTitle, event: {
@@ -219,4 +239,101 @@ export async function dispatchCueRecallPageStats(
     operation: 'recall.stats', input: { threadIds: [...new Set(threads.map(({ id }) => id))], from, to },
   });
   return { days, from, to, rows };
+}
+
+export async function dispatchCueRecallThreadEvents(
+  db: Database.Database,
+  source: Pick<MemoryHostPorts['memorySource'], 'caller' | 'assertCurrent'>,
+  host: MemoryRecallPageSourcePort,
+  people: Pick<MemoryPeopleLegacyReadPort, 'get'> | undefined,
+  value: unknown,
+  createOwnerView: (owner: string) => ReturnType<typeof createRecallCueSourceView>,
+) {
+  const { input: { threadId, limit } } = cueRecallThreadEventsDispatchSchema.parse(value);
+  try {
+    const caller = await source.caller();
+    const admission = caller.viewer.type === 'user' && await host.admitRecallThreadEvents?.({ threadId });
+    if (!admission) return { status: 403, error: 'Forbidden' } as const;
+    const { userId: owner } = caller;
+    await source.assertCurrent();
+    const rows = db.prepare<[string, number], {
+      recall_id: string; cat_id: string | null; invocation_id: string | null; source_event_id: string | null;
+      tool_name: string; query: string; mode: string | null; scope: string | null; candidates_json: string | null;
+      consumed_json: string | null; result_count: number | null; result_status: string | null; timestamp: number;
+      source: string; push_surface: string | null; presented: number; inspected: number; outcome: string | null;
+    }>(`SELECT recall_id, cat_id, invocation_id, source_event_id, tool_name, query, mode, scope,
+      candidates_json, consumed_json, result_count, result_status, timestamp, source, push_surface, presented, inspected, outcome
+      FROM recall_events WHERE thread_id = ? ORDER BY timestamp DESC LIMIT ?`).all(threadId, limit);
+    const invocationIds = db.prepare<[string, string, number], { invocation_id: string }>(
+      `SELECT invocation_id FROM memory_cue_events WHERE owner_user_id = ? AND thread_id = ?
+        AND (? = 1 OR resolver_family != 'matter')
+        GROUP BY invocation_id ORDER BY MAX(occurred_at) DESC LIMIT 100`,
+    ).all(owner, threadId, Number(admission.includeMatter)).map(({ invocation_id }) => invocation_id);
+    const cues = invocationIds.length ? db.prepare<Array<string | number>,
+      Pick<MemoryCueInvocationEntry, 'cueId' | 'resolverFamily' | 'sourceAnchor' | 'sourceRevision' | 'consumerCatId'> &
+      { invocationId: string }>(`SELECT invocation_id AS invocationId, cue_id AS cueId,
+      resolver_family AS resolverFamily, source_anchor AS sourceAnchor, source_revision AS sourceRevision,
+      consumer_cat_id AS consumerCatId FROM memory_cue_events
+      WHERE owner_user_id = ? AND thread_id = ? AND invocation_id IN (${invocationIds.map(() => '?').join(',')})
+      AND (? = 1 OR resolver_family != 'matter')
+      GROUP BY invocation_id, cue_id, resolver_family, source_anchor, source_revision, consumer_cat_id
+      ORDER BY MAX(occurred_at) DESC, invocation_id DESC, cue_id DESC LIMIT 200`)
+      .all(owner, threadId, ...invocationIds, Number(admission.includeMatter)) : [];
+
+    const candidates = rows.map((row) => eventCandidates.parse(JSON.parse(row.candidates_json || '[]')));
+    const anchors = [...new Set(candidates.flatMap((group) => group.map(({ anchor }) => anchor)))];
+    const readCandidate = createRecallCandidateView(db, owner, host, people);
+    const ordinary: Array<CueRecallSourceView & { anchor: string }> = [];
+    for (let offset = 0; offset < anchors.length; offset += 4) {
+      ordinary.push(...await Promise.all(anchors.slice(offset, offset + 4).map(async (anchor) =>
+        ({ ...(await readCandidate(anchor)), anchor }))));
+    }
+    const readOwnerCue = createOwnerView(owner);
+    const sourceViews: Array<CueRecallSourceView & { anchor: string; invocationId?: string; cueId?: string; sourceRevision?: string }> = [...ordinary];
+    for (let offset = 0; offset < cues.length; offset += 4) {
+      sourceViews.push(...await Promise.all(cues.slice(offset, offset + 4).map(async (cue) => {
+        const { invocationId, cueId, resolverFamily, consumerCatId, sourceRevision, sourceAnchor } = cue;
+        let view: CueRecallSourceView | null;
+        if (resolverFamily === 'cat_owned_seed') {
+          view = { kind: resolverFamily, href: null, title: '猫的私有种子（正文仅该猫可读）' };
+        } else if (sharedEvidence.has(resolverFamily)) {
+          view = await readCandidate(sourceAnchor);
+        } else if (resolverFamily === 'thread_overview' || resolverFamily === 'matter') {
+          view = await host.readRecallCueMetadata({
+            threadId, invocationId, cueId, resolverFamily, consumerCatId, sourceRevision, sourceAnchor,
+          });
+        } else {
+          view = await readOwnerCue(threadId, cue);
+        }
+        return {
+          ...(view ?? { kind: resolverFamily, href: null as null, titleStatus: 'unavailable' as const }),
+          anchor: sourceAnchor, invocationId, cueId, sourceRevision,
+        };
+      })));
+    }
+    const byAnchor = new Map(ordinary.map((view) => [view.anchor, view]));
+    const events = rows.map((row, index) => {
+      const consumed = new Set(eventCandidates.parse(JSON.parse(row.consumed_json || '[]')).map(({ anchor }) => anchor));
+      const status = row.result_status && statuses.has(row.result_status) ? row.result_status :
+        row.result_count == null ? 'legacy_unknown' : row.result_count === 0 ? 'no_results' : 'counted';
+      return {
+        id: row.recall_id, catId: row.cat_id, invocationId: row.invocation_id,
+        sourceEventId: row.source_event_id ?? undefined, consumedCount: consumed.size, toolName: row.tool_name,
+        query: row.query, mode: row.mode ?? undefined, scope: row.scope ?? undefined, timestamp: row.timestamp,
+        source: row.source, pushSurface: row.push_surface ?? undefined, presented: row.presented === 1,
+        inspected: row.inspected === 1, outcome: row.outcome ?? (row.inspected === 1 ? 'used' : 'ignored'),
+        ...(status !== 'legacy_unknown' && row.result_count != null ? { resultCount: row.result_count } : {}),
+        resultStatus: status,
+        results: candidates[index]!.map(({ anchor, docKind }) => {
+          const view = byAnchor.get(anchor);
+          return { anchor, title: view?.title ?? '', titleStatus: view?.titleStatus,
+            href: view?.href ?? null, sourceType: view?.kind ?? docKind, consumed: consumed.has(anchor) };
+        }),
+      };
+    });
+    await source.assertCurrent();
+    return cueRecallThreadEventsResponseSchema.parse({ events, cueInvocationIds: invocationIds, sourceViews });
+  } catch {
+    return { status: 503, error: 'Recall reader unavailable' } as const;
+  }
 }

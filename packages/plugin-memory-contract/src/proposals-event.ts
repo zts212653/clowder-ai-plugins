@@ -106,3 +106,56 @@ export interface MemoryEventCorrectionProposalPort {
   beginEventCorrectionAction(input: { proposalId: string }): Promise<z.infer<typeof eventCorrectionActionJournalSchema>>;
   finishEventCorrectionAction(input: z.infer<typeof eventCorrectionActionFinishSchema>): Promise<boolean>;
 }
+
+export const eventCorrectionCaptureInputSchema = z.object({
+  eventId: id,
+  expectedRevision: revision,
+  reason: eventCorrectionProposalViewSchema.shape.reason,
+  suggestedPatch: patch,
+  clientRequestId: z.string().trim().min(32).max(200).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/),
+}).strict();
+export type EventCorrectionCaptureInput = z.infer<typeof eventCorrectionCaptureInputSchema>;
+
+export const eventCorrectionCaptureDispatchSchema = z.object({
+  operation: z.literal('event.correction.propose'),
+  input: eventCorrectionCaptureInputSchema,
+}).strict();
+export const eventCorrectionCaptureReferenceSchema = z.object(proposalId).strict();
+export const eventCorrectionCaptureSourceSchema = z.object({
+  threadId: z.string().min(1),
+  messageId: z.string().min(1),
+}).strict();
+export const eventCorrectionCaptureReservationSchema = eventCorrectionCaptureReferenceSchema.extend({
+  reserved: z.boolean(),
+});
+export const eventCorrectionCaptureResultSchema = z.union([
+  z.object({ ...proposalId, status: proposalStatus, recovered: z.literal(true).optional(), deduped: z.literal(true).optional() })
+    .strict(),
+  z.object({ status: z.literal('stale_ignored') }).strict(),
+  z.object({
+    statusCode: z.union([z.literal(403), z.literal(404), z.literal(409), z.literal(503)]),
+    error: z.string(),
+    code: z.enum(['stale_revision', 'source_unavailable']).optional(),
+    status: z.enum(['retryable', 'origin_thread_required']).optional(),
+    sourceThreadId: z.string().optional(),
+    retryAfter: z.literal(1).optional(),
+  }).strict(),
+]);
+export type EventCorrectionCaptureResult = z.infer<typeof eventCorrectionCaptureResultSchema>;
+
+type EventCorrectionCaptureReference = z.infer<typeof eventCorrectionCaptureReferenceSchema>;
+
+/** Each call is bound to one authenticated callback, validated request, and persisted origin. */
+export interface MemoryEventCorrectionCapturePort {
+  lookupEventCorrectionCapture(): Promise<string | null>;
+  readEventCorrectionCapture(input: EventCorrectionCaptureReference): Promise<z.infer<typeof eventCorrectionReadSchema>>;
+  isEventCorrectionCaptureLatest(): Promise<boolean>;
+  checkEventCorrectionCaptureSource(input: z.infer<typeof eventCorrectionCaptureSourceSchema>): Promise<boolean>;
+  reserveEventCorrectionCapture(): Promise<z.infer<typeof eventCorrectionCaptureReservationSchema>>;
+  /** Stages the validated request with native event evidence and authenticated origin. */
+  createEventCorrectionCapture(input: EventCorrectionCaptureReference): Promise<EventCorrectionRecord>;
+  releaseEventCorrectionCapture(input: EventCorrectionCaptureReference): Promise<void>;
+  isEventCorrectionCaptureOriginCurrent(input: EventCorrectionCaptureReference): Promise<boolean>;
+  /** Publishes the canonical card through ApprovalIngress; only Owner can apply it. */
+  publishEventCorrectionCapture(input: EventCorrectionCaptureReference): Promise<void>;
+}
