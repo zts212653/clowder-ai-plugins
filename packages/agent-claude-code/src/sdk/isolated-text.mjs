@@ -2,8 +2,10 @@ const unavailable = Object.freeze({ status: 'unavailable' });
 const completedReasons = new Set(['end_turn', 'max_tokens', 'stop_sequence']);
 
 function decline(type, status) {
-  const httpStatus = Number.isInteger(status) && status >= 100 && status <= 599 ? { status } : {};
-  console.warn('Claude isolated text unavailable', { type, ...httpStatus });
+  const diagnostic = type === 'http_error'
+    ? (Number.isInteger(status) && status >= 100 && status <= 599 ? 'http_error ' + status : 'invalid_response')
+    : type;
+  console.warn('isolated-text-diagnostic ' + diagnostic);
   return unavailable;
 }
 

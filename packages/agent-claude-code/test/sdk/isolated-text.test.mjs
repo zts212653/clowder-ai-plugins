@@ -19,6 +19,9 @@ test('logs only coarse local failure diagnostics and keeps the unavailable resul
   const log = t.mock.method(console, 'warn', () => {});
   const request = t.mock.method(globalThis, 'fetch', async () => new Response(apiKey, { status: 429 }));
   const context = { account: { apiKey, baseUrl: 'https://fixture.example.test', model }, signal: new AbortController().signal };
+  assert.deepEqual(await runIsolatedText({ ...input, text: '' }, context), unavailable);
+  assert.deepEqual(await runIsolatedText(input, context), unavailable);
+  request.mock.mockImplementation(async () => Response.error());
   assert.deepEqual(await runIsolatedText(input, context), unavailable);
   request.mock.mockImplementation(async () => { throw new Error(apiKey); });
   assert.deepEqual(await runIsolatedText(input, context), unavailable);
@@ -28,11 +31,13 @@ test('logs only coarse local failure diagnostics and keeps the unavailable resul
   t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort(new DOMException(apiKey, 'TimeoutError')));
   assert.deepEqual(await runIsolatedText(input, context), unavailable);
   assert.deepEqual(log.mock.calls.map(call => call.arguments), [
-    ['Claude isolated text unavailable', { type: 'http_error', status: 429 }],
-    ['Claude isolated text unavailable', { type: 'request_failed' }],
-    ['Claude isolated text unavailable', { type: 'invalid_response' }],
-    ['Claude isolated text unavailable', { type: 'cancelled' }],
-    ['Claude isolated text unavailable', { type: 'timeout' }],
+    ['isolated-text-diagnostic invalid_input'],
+    ['isolated-text-diagnostic http_error 429'],
+    ['isolated-text-diagnostic invalid_response'],
+    ['isolated-text-diagnostic request_failed'],
+    ['isolated-text-diagnostic invalid_response'],
+    ['isolated-text-diagnostic cancelled'],
+    ['isolated-text-diagnostic timeout'],
   ]);
 });
 
