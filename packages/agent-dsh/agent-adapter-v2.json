@@ -3,6 +3,7 @@
   "adapters": [
     {
       "id": "dsh",
+      "legacyAcpPreferenceDirectory": "dsh-native-overrides",
       "legacyAcp": {
         "label": "DeepSeek Harness",
         "launchers": [
