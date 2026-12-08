@@ -690,6 +690,17 @@
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/issues/298",
       "reason": "Preserve optional indexed storage ports through the guarded typed-wait runtime so retained alpha46 censuses receive the ownership projection. This package inherits the existing paired Host and PDL console release boundary.",
       "condition": "SDK 0.3.0-beta.2-candidate.16 is already published. Before catalog activation, release the paired PDL/lex-capable public Host and verify this exact archive on it. Scope completeness requires a ready index; instance upgrades remain owner-authorized."
+    },
+    {
+      "pluginId": "official.agent-claude-code",
+      "version": "0.2.0-alpha.7",
+      "integrity": "sha512-MhbAAEnNZ+0nJA5iwSprntqM9ekUiEc3+zY/QuxP0QlPv5QCzdozjEjqf4glfrvvoufOCRzejNtHV6Z2QoyVEA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-16T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/291",
+      "reason": "Isolated text requires the paired Host runtime and a verified explicit API-key role binding.",
+      "condition": "Review the compatible Host and real adapter acceptance, then authorize publication and verify the exact registry archive before catalog activation. Keep the previous version available to older Hosts."
     }
   ]
 }
