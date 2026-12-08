@@ -12,7 +12,6 @@
 /* 2. PDL 主题语义映射层（default / 自定义主题 / light / dark / 玻璃态） */
 :root,
 body,
-.uu-remote-pill,
 .uu-remote-bar,
 .uu-remote-scrim,
 .uu-ime-dock {
@@ -22,7 +21,6 @@ body,
   --uu-bg-canvas: var(--bg-rail, var(--bg-nav, #ebe7e1));
   --uu-bg-bar: var(--bg-nav, var(--bg-page, #f2eee7));
   --uu-bg-raised: var(--bg-raised, var(--bg-group, #fefaf3));
-  --uu-glass-pill: var(--glass-raised, color-mix(in srgb, var(--uu-bg-raised) 92%, transparent));
   --uu-glass-bar: var(--glass-nav, color-mix(in srgb, var(--uu-bg-bar) 94%, transparent));
 
   --uu-fg: var(--fg-strong, var(--fg, #1c1914));
@@ -62,79 +60,6 @@ body,
   --uu-key-shadow: 0 1.5px 0 color-mix(in oklab, var(--uu-fg) 18%, transparent);
 }
 
-
-/* Floating launcher pill when in normal desktop mode */
-.uu-remote-pill {
-  position: fixed;
-  left: 60px;
-  bottom: 14px;
-  z-index: 9995;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 12px 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--uu-line-strong);
-  background: var(--uu-glass-pill);
-  color: var(--uu-fg);
-  font-family: var(--uu-font-sans);
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 1;
-  box-shadow: var(--uu-shadow-raised);
-  backdrop-filter: blur(var(--uu-blur-glass));
-  -webkit-backdrop-filter: blur(var(--uu-blur-glass));
-  cursor: pointer;
-  user-select: none;
-  transition:
-    transform 140ms ease,
-    background-color 140ms ease,
-    border-color 140ms ease;
-}
-
-.uu-remote-pill:hover {
-  background: var(--uu-bg-raised);
-  border-color: var(--uu-accent);
-}
-
-.uu-remote-pill-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--uu-accent);
-  box-shadow: 0 0 0 3px var(--uu-accent-soft);
-  flex-shrink: 0;
-}
-
-.uu-remote-pill-quick {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 2px;
-  padding-left: 6px;
-  border-left: 1px solid var(--uu-line);
-}
-
-.uu-remote-pill-mini {
-  border: 0;
-  border-radius: 999px;
-  padding: 4px 7px;
-  background: var(--uu-accent-soft);
-  color: var(--uu-accent-fg);
-  font-size: 11.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.uu-remote-pill-mini:hover {
-  background: var(--uu-accent);
-  color: var(--uu-on-accent);
-}
-
-html[data-uu-mobile="1"] .uu-remote-pill {
-  display: none !important;
-}
 
 /* Top portrait control bar inside rotated mobile stage */
 .uu-remote-bar {

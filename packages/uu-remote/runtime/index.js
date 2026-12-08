@@ -1,6 +1,5 @@
 import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
-import { buildPdlPanelHtml } from './html.js';
 import { PushMonitor, sendTestPush } from './notifier.js';
 import { LoopbackRemoteServer } from './server.js';
 import { DEFAULT_REMOTE_PORT, RemoteWorkspaceService, readValidatedConfig } from './service.js';
@@ -99,7 +98,6 @@ export function createUuRemotePlugin(options = {}) {
             readFile(new URL('../ui/remote.css', import.meta.url), 'utf8'),
             readFile(new URL('../ui/remote.js', import.meta.url), 'utf8'),
           ]);
-          const panelHtml = buildPdlPanelHtml({ cssText, jsText });
           const upstream = new UpstreamClient({
             baseUrl: options.upstreamBase,
             externalEndpoint: host.external?.endpoint,
@@ -205,13 +203,6 @@ export function createUuRemotePlugin(options = {}) {
                       error: String(err?.message ?? '远程面板操作失败').slice(0, 400),
                     });
                   }
-                }
-                if (req.method === 'GET' && req.path === 'panel') {
-                  return {
-                    status: 200,
-                    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
-                    body: panelHtml,
-                  };
                 }
                 throw new Error('不支持的远程面板路由');
               },

@@ -102,7 +102,6 @@
   };
   if (state.rot !== 'off') state.lastRot = state.rot;
 
-  let pillEl = null;
   let barEl = null;
   let scrimEl = null;
   let imeEl = null;
@@ -746,28 +745,6 @@
 
   function ensureDom() {
     if (!document.body) return;
-    if (!pillEl || !pillEl.isConnected) {
-      pillEl = document.createElement('div');
-      pillEl.className = 'uu-remote-pill';
-      pillEl.setAttribute('data-uu-nodrag', '1');
-      pillEl.innerHTML =
-        '<span class="uu-remote-pill-dot"></span>' +
-        '<span data-uu-act="quick-rot">UU 竖屏旋转</span>' +
-        '<span class="uu-remote-pill-quick">' +
-        '<button type="button" class="uu-remote-pill-mini" data-uu-act="rot-cw" title="右旋 90° 铺满手机竖屏">↻90°</button>' +
-        '<button type="button" class="uu-remote-pill-mini" data-uu-act="rot-ccw" title="左旋 90° 铺满手机竖屏">↺90°</button>' +
-        '</span>';
-      pillEl.addEventListener('click', function (e) {
-        const btn = e.target.closest('[data-uu-act]');
-        const act = btn ? btn.getAttribute('data-uu-act') : 'quick-rot';
-        e.stopPropagation();
-        if (act === 'rot-cw') setRot('cw');
-        else if (act === 'rot-ccw') setRot('ccw');
-        else setRot(state.lastRot || 'cw');
-      });
-      document.body.appendChild(pillEl);
-    }
-
     if (!barEl || !barEl.isConnected) {
       barEl = document.createElement('div');
       barEl.className = 'uu-remote-bar';
@@ -1036,10 +1013,6 @@
     root.style.removeProperty('--uu-chrome-h');
     root.style.removeProperty('--uu-ime-h');
     root.style.removeProperty('--uu-transform');
-    if (pillEl) {
-      pillEl.remove();
-      pillEl = null;
-    }
     if (barEl) {
       barEl.remove();
       barEl = null;
@@ -1440,15 +1413,45 @@
 
   setInterval(function () {
     if (!isPluginEnabled()) {
-      if (pillEl || barEl || imeEl || document.documentElement.hasAttribute('data-uu-mobile')) {
+      if (barEl || imeEl || document.documentElement.hasAttribute('data-uu-mobile')) {
         syncAll();
       }
       return;
     }
-    if (!pillEl || !pillEl.isConnected || !barEl || !barEl.isConnected || !imeEl || !imeEl.isConnected) {
+    if (!barEl || !barEl.isConnected || !imeEl || !imeEl.isConnected) {
       syncAll();
     }
   }, 1500);
+
+  function toggleRot() {
+    setRot(state.rot === 'off' ? state.lastRot || 'cw' : 'off');
+  }
+
+  function registerRailAction() {
+    if (typeof A === 'object' && A) {
+      A.uuRemoteToggleRot = function () {
+        toggleRot();
+        return true;
+      };
+    }
+  }
+
+  document.addEventListener(
+    'click',
+    function (event) {
+      const target = event.target;
+      const entry =
+        target && target.closest
+          ? target.closest('button.rail-btn[aria-label="uuRemote.plugin.entry"]')
+          : null;
+      if (!entry) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      toggleRot();
+    },
+    true,
+  );
+  registerRailAction();
 
   window.__CLOWDER_UU_REMOTE_CONSOLE__ = {
     setRot: setRot,
