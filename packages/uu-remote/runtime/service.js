@@ -133,7 +133,6 @@ export class RemoteWorkspaceService {
     this.host = options.host;
     this.upstream = options.upstream;
     this.serverStatus = options.serverStatus;
-    this.openWindow = options.openWindow;
     this.touchKeyboard = options.touchKeyboard ?? null;
     this.smartIme = options.smartIme ?? null;
     this.displayProbe = options.displayProbe ?? createDisplayProbe();
@@ -484,8 +483,6 @@ export class RemoteWorkspaceService {
         return resolveUserMention(this.upstream, payload);
       case 'stop-execution':
         return this.stopExecution(payload);
-      case 'open-window':
-        return this.openWindow();
       case 'focus-window':
         return this.focusWindow();
       case 'maximize-window':

@@ -675,11 +675,11 @@ test('official.uu-remote test-push action sends a test notification and reports 
   assert.equal(spy.calls.length, 2);
 });
 
-test('official.uu-remote 0.1.9 is a local-archive package with valid PDL console assets', () => {
+test('official.uu-remote 0.1.10 is a local-archive package with valid PDL console assets', () => {
   const root = '..';
   const manifest = parse(readFileSync(new URL(root + '/plugin.yaml', import.meta.url), 'utf8'));
   assert.equal(manifest.pluginId, 'official.uu-remote');
-  assert.equal(manifest.version, '0.1.9');
+  assert.equal(manifest.version, '0.1.10');
   const pdl = readFileSync(new URL(root + '/console/pdl.yaml', import.meta.url), 'utf8');
   assert.match(pdl, /ns: uuRemote/);
   assert.match(pdl, /node: uuRemote\.rotate/);
@@ -690,13 +690,12 @@ test('official.uu-remote 0.1.9 is a local-archive package with valid PDL console
   assert.match(css, /--uu-accent-fg:\s*var\(--accent-fg/);
   const readme = readFileSync(new URL(root + '/README.md', import.meta.url), 'utf8');
   assert.match(readme, /网易 UU 远程/);
-  assert.match(readme, /0\.1\.9/);
+  assert.match(readme, /0\.1\.10/);
 });
 
 test('official.uu-remote serves loopback /remote and PDL activity/IME RPC', async () => {
   const upstreamMock = createMockUpstreamApi();
   const upstreamBase = await upstreamMock.listen();
-  const spawnedWindows: Array<{ url: string; width: number; height: number }> = [];
   const kbdActions: string[] = [];
   const imeQueries: string[] = [];
   const imePicks: string[] = [];
@@ -711,9 +710,6 @@ test('official.uu-remote serves loopback /remote and PDL activity/IME RPC', asyn
   const plugin = createUuRemotePlugin({
     listenPort: 0,
     upstreamBase,
-    spawnWindow: async (spec: { url: string; width: number; height: number }) => {
-      spawnedWindows.push(spec);
-    },
     touchKeyboard: {
       async execute(action: string) {
         kbdActions.push(action);
@@ -856,10 +852,7 @@ test('official.uu-remote serves loopback /remote and PDL activity/IME RPC', asyn
       catId: 'codex',
     });
 
-    // 7. Portrait companion window launcher (430x932) + Windows 11 touch keyboard RPC
-    await callRpc('open-window');
-    assert.deepEqual(spawnedWindows, [{ url: `${remoteOrigin}/remote`, width: 430, height: 932 }]);
-
+    // 7. Windows 11 touch keyboard RPC
     const kbdShown = await callRpc('touch-keyboard', { action: 'show' });
     assert.equal(kbdShown.visible, true);
     const kbdHidden = await callRpc('touch-keyboard', { action: 'hide' });

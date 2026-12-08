@@ -664,20 +664,9 @@
           h('div', {
             className: 'msg-body',
             text:
-              '1. 点击下方「弹出 430×932 竖屏伴侣窗」，电脑桌面多栏现场保持不动。\n' +
-              '2. 手机打开「网易 UU 远程」连入本机，点悬浮球切为「触控模式」。\n' +
-              '3. 在 UU 悬浮球「切换窗口」锁定「Clowder · 远程巡检」（或开虚拟竖屏 1080×2340 @ 200%），外出建议同步开启「隐私屏」。',
-          }),
-          h('button', {
-            type: 'button',
-            className: 'btn-touch primary',
-            text: '弹出 430×932 独立竖屏伴侣窗',
-            onClick: () =>
-              runMutation(async () => {
-                const res = await rpc('open-window', {});
-                state.sheet = null;
-                showToast(res.message || '已弹出竖屏伴侣窗');
-              }),
+              '1. 手机打开「网易 UU 远程」连入本机，点「旋转屏幕」进入竖屏。\n' +
+              '2. 电脑端插件会自动旋转；也可以在左侧点「旋转 UU 竖屏」手动切换。\n' +
+              '3. 竖屏界面可直接触控聊天、弹出拼音键盘并一键发送；外出建议开启「隐私屏」。',
           }),
         ]),
       ]);
