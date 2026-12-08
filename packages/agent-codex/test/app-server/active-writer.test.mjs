@@ -139,7 +139,10 @@ test('active-writer wording after an accepted turn never starts or replays work'
     params: { threadId, turn: { id: nativeTurn, status: 'failed', error: { message: busy.error.message } } },
   });
   const events = await streaming;
-  assert.deepEqual(events.filter(({ type }) => type === 'output'), [{ type: 'output', text: 'Output already observed' }]);
+  assert.deepEqual(events.filter(({ type }) => type === 'output'), [{
+    type: 'output', text: 'Output already observed',
+    message: { nativeId: 'existing-output', nativeTurnId: nativeTurn, channel: 'unknown', complete: false, textMode: 'append' },
+  }]);
   assert.equal(events.at(-1).outcome, 'failed');
   assert.equal(f.starts.length, 1);
   assert.equal(wire.writes.filter(({ method }) => method === 'turn/start').length, 1);

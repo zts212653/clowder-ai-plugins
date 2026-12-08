@@ -15,6 +15,7 @@ import { nativeReview } from './native-review.mjs';
 import { capacityDelays, createCapacityCheckpoint, isCapacityFailure } from './capacity-checkpoint.mjs';
 import { createCodexCapabilityConsent } from './capability-consent.mjs';
 import { runtimeElicitation } from './runtime-elicitation.mjs';
+import { createNativeOutputProjector } from '../native-output.mjs';
 
 const STOP_GRACE_MS = 5_000;
 const ACTIVE_WRITER_WAIT_MS = 60_000;
@@ -445,7 +446,7 @@ function create() {
               : undefined;
             const onAbort = () => void requestStop(session, turn)?.catch(() => undefined);
             context.signal.addEventListener('abort', onAbort, { once: true });
-            const streamed = new Set();
+            const projectOutput = createNativeOutputProjector();
             const compacted = new Set();
             const visibleCalls = new Map();
             let capacityAttempts = 0;
@@ -714,15 +715,12 @@ function create() {
                   }
                   continue;
                 }
-                if (event.method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
-                  streamed.add(params.itemId);
-                  yield { type: 'output', text: params.delta };
-                } else if (
-                  event.method === 'item/completed' && params.item?.type === 'agentMessage' &&
-                  !streamed.has(params.item.id) && typeof params.item.text === 'string'
-                ) {
-                  streamed.add(params.item.id);
-                  yield { type: 'output', text: params.item.text };
+                if (event.method === 'item/agentMessage/delta') {
+                  const output = projectOutput({ turnId: turn.id, itemId: params.itemId, text: params.delta, complete: false });
+                  if (output) yield output;
+                } else if (event.method === 'item/completed' && item?.type === 'agentMessage') {
+                  const output = projectOutput({ turnId: turn.id, itemId: item.id, text: item.text, phase: item.phase, complete: true });
+                  if (output) yield output;
                 }
               }
               yield failed;

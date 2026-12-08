@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fixture, member, nativeThread, nativeTurn, signal, turn } from './fixture.mjs';
 
+const nativeGreeting = [false, true].map(complete => ({
+  type: 'output', text: '你好，猫',
+  message: { nativeId: 'one', nativeTurnId: nativeTurn, channel: 'unknown', complete, textMode: complete ? 'replace' : 'append' },
+}));
+
 test('starts through the Host port, filters foreign frames, and cold resumes the same native thread', async (t) => {
   const f = fixture();
   t.after(() => f.stop());
@@ -17,7 +22,7 @@ test('starts through the Host port, filters foreign frames, and cold resumes the
   assert.equal(writes[3].params.approvalPolicy, 'never');
   assert.deepEqual(await Array.fromAsync(f.actions.startTurn({ ...turn, model: 'next', effort: 'high' }, f.context)), [
     { type: 'native_bound', nativeSessionId: nativeThread },
-    { type: 'output', text: '你好，猫' },
+    ...nativeGreeting,
     { type: 'done', outcome: 'completed' },
   ]);
   assert.deepEqual(writes[4].params, {
@@ -28,7 +33,7 @@ test('starts through the Host port, filters foreign frames, and cold resumes the
   });
   assert.deepEqual(writes.find((message) => message.id === 'approval').result, { decision: 'decline' });
   assert.deepEqual(await Array.fromAsync(f.actions.startTurn(turn, f.context)), [
-    { type: 'output', text: '你好，猫' },
+    ...nativeGreeting,
     { type: 'done', outcome: 'completed' },
   ]);
   assert.deepEqual(await f.actions.release(member), { ok: true });
@@ -122,7 +127,7 @@ test('a transport close after a text frame does not report a completed turn', as
   await f.actions.openSession(member, f.context);
   assert.deepEqual(await Array.fromAsync(f.actions.startTurn(turn, f.context)), [
     { type: 'native_bound', nativeSessionId: nativeThread },
-    { type: 'output', text: '你好，猫' },
+    ...nativeGreeting,
     { type: 'done', outcome: 'failed', errorCode: 'codex_app_server_unavailable' },
   ]);
 });
@@ -177,7 +182,10 @@ test('supplements the exact active turn and observes a distinct read receipt', a
   process.send({ method: 'item/agentMessage/delta', params: {
     threadId: nativeThread, turnId: nativeTurn, itemId: 'barrier', delta: 'before receipt',
   } });
-  assert.deepEqual((await stream.next()).value, { type: 'output', text: 'before receipt' });
+  assert.deepEqual((await stream.next()).value, {
+    type: 'output', text: 'before receipt',
+    message: { nativeId: 'barrier', nativeTurnId: nativeTurn, channel: 'unknown', complete: false, textMode: 'append' },
+  });
 
   observed(nativeThread, nativeTurn, input.deliveryId);
   observed(nativeThread, nativeTurn, input.deliveryId);

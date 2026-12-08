@@ -283,6 +283,38 @@ test('F306 genuine forms and URLs use the admitted owner interaction without aut
   assert.deepEqual(f.requests.find(r => r.id === 703).result, { action: 'decline' });
 });
 
+test('F322 native commentary and revised final text keep distinct item provenance across a tool', async t => {
+  const coords = { threadId, turnId: 'synthetic-turn' };
+  const delta = (itemId, text) => ({ method: 'item/agentMessage/delta', params: { ...coords, itemId, delta: text } });
+  const settle = (id, text, phase) => ({ method: 'item/completed', params: {
+    ...coords, item: { id, type: 'agentMessage', text, phase },
+  } });
+  const shell = { id: 'shell', type: 'commandExecution', command: 'fixture', status: 'inProgress' };
+  const f = fixture(t, {
+    policyConfig: { sandbox_mode: 'workspace-write', approval_policy: 'on-request' },
+    turnFrames: [
+      delta('progress', 'Inspecting.'),
+      { method: 'item/started', params: { ...coords, item: shell } },
+      { method: 'item/completed', params: { ...coords, item: { ...shell, status: 'completed' } } },
+      settle('progress', 'Inspected.', 'commentary'),
+      delta('answer', 'Draft answer.'),
+      settle('answer', 'Final answer.', 'final_answer'),
+      delta('answer', 'ignored after completion'),
+    ],
+  });
+  assert.equal((await f.open(policy, { sandbox: 'workspace-write', approvalPolicy: 'on-request' })).ok, true);
+  const events = await f.turn();
+  assert.deepEqual(events.slice(2, -1).map(({ type, text, message }) => [type, text, message]), [
+    ['output', 'Inspecting.', { nativeId: 'progress', nativeTurnId: coords.turnId, channel: 'unknown', complete: false, textMode: 'append' }],
+    ['tool_call', undefined, undefined],
+    ['tool_result', undefined, undefined],
+    ['output', 'Inspected.', { nativeId: 'progress', nativeTurnId: coords.turnId, channel: 'commentary', complete: true, textMode: 'replace' }],
+    ['output', '\n\nDraft answer.', { nativeId: 'answer', nativeTurnId: coords.turnId, channel: 'unknown', complete: false,
+      textMode: 'append', displayPrefixLength: 2 }],
+    ['output', 'Final answer.', { nativeId: 'answer', nativeTurnId: coords.turnId, channel: 'final', complete: true, textMode: 'replace' }],
+  ]);
+});
+
 test('an authorized ordinary thread preserves native shell, write and upstream approval policy', async t => {
   const shell = { id: 'shell-id', type: 'commandExecution', command: 'Write-Output fixture', cwd, status: 'inProgress' };
   const edit = { id: 'edit-id', type: 'fileChange', changes: [{ path: 'fixture.txt', kind: { type: 'add' } }], status: 'inProgress' };

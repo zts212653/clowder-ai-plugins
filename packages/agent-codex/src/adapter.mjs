@@ -1,5 +1,6 @@
 import { parseCodexModelCatalog } from './model-catalog.mjs';
 import { parseCodexQuota } from './quota.mjs';
+import { createNativeOutputProjector } from './native-output.mjs';
 
 const unavailable = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
 
@@ -72,7 +73,8 @@ function create() {
             let completed = false;
             let failed = false;
             let usage;
-            const streamed = new Set();
+            const projectOutput = createNativeOutputProjector();
+            let nativeTurnId;
             const scopedCalls = new Map();
             try {
               const args = session.nativeSessionId ? ['exec', 'resume', session.nativeSessionId] : ['exec'];
@@ -149,11 +151,15 @@ function create() {
                       : ['failed', 'error', 'declined'].includes(status) ? 'error' : 'unknown';
                     yield { type: 'tool_result', callId: id, status: resultStatus };
                   }
-                } else if (value?.type === 'item.agent_message.delta' && typeof value.item_id === 'string' && typeof value.delta === 'string') {
-                  streamed.add(value.item_id);
-                  yield { type: 'output', text: value.delta };
-                } else if (value?.type === 'item.completed' && value.item?.type === 'agent_message' && typeof value.item.text === 'string') {
-                  if (!streamed.has(value.item.id)) yield { type: 'output', text: value.item.text };
+                } else if (value?.type === 'turn.started') {
+                  nativeTurnId = value.turn_id;
+                } else if (value?.type === 'item.agent_message.delta' && typeof value.item_id === 'string') {
+                  const output = projectOutput({ turnId: nativeTurnId, itemId: value.item_id, text: value.delta, complete: false });
+                  if (output) yield output;
+                } else if (value?.type === 'item.completed' && value.item?.type === 'agent_message') {
+                  const { id, text, phase } = value.item;
+                  const output = projectOutput({ turnId: nativeTurnId, itemId: id, text, phase, complete: true });
+                  if (output) yield output;
                 } else if (value?.type === 'turn.completed') {
                   usage = projectUsage(value.usage);
                   completed = true;

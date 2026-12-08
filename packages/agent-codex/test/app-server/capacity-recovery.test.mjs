@@ -34,7 +34,10 @@ test('continues on the accepted saved wire without replaying prompt or native to
   const events = await Array.fromAsync(f.actions.startTurn(turn, context));
   assert.deepEqual(events, [
     { type: 'native_bound', nativeSessionId: nativeThread },
-    { type: 'output', text: 'Recovered successfully.' },
+    {
+      type: 'output', text: 'Recovered successfully.',
+      message: { nativeId: 'recovered-output', nativeTurnId: 'continued-turn', channel: 'unknown', complete: false, textMode: 'append' },
+    },
     { type: 'done', outcome: 'completed' },
   ]);
   assert.equal(f.starts.length, 1);
