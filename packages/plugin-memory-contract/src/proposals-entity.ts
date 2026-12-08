@@ -69,3 +69,60 @@ export interface MemoryEntityProposalPort {
   readEntityProposal(input: z.infer<typeof entityProposalReadRequestSchema>): Promise<z.infer<typeof entityProposalReadResultSchema>>;
   changeEntityProposal(input: EntityProposalJournalRequest): Promise<EntityProposalRecord | null>;
 }
+
+export const entityProposalCaptureInputSchema = z.object({
+  entityId: z.string().min(1).max(200),
+  entityType,
+  canonicalName: z.string().min(1).max(200),
+  aliases: z.array(z.string().min(1).max(200)).min(1).max(20),
+  stance: z.enum(ENTITY_STANCES),
+  visibilityScope: z.literal('workspace'),
+  provenance: z.array(entityProvenanceSchema).min(1).max(10),
+  rationale: z.string().min(1).max(1000),
+  clientRequestId: z.string().min(1).max(200),
+});
+export type EntityProposalCaptureInput = z.infer<typeof entityProposalCaptureInputSchema>;
+
+export const entityProposalCaptureDispatchSchema = z.object({
+  operation: z.literal('entity.propose'),
+  input: entityProposalCaptureInputSchema,
+}).strict();
+export const entityProposalCaptureRecordSchema = entityProposalRecordSchema.extend({ sourceCatId: id });
+export type EntityProposalCaptureRecord = z.infer<typeof entityProposalCaptureRecordSchema>;
+export const entityProposalCaptureReadResultSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('owned'), proposal: entityProposalCaptureRecordSchema }).strict(),
+  z.object({ status: z.literal('missing') }).strict(),
+  z.object({ status: z.literal('foreign') }).strict(),
+]);
+export const entityProposalCaptureReservationSchema = entityProposalReadRequestSchema.extend({ reserved: z.boolean() });
+export const entityProposalCaptureResultSchema = z.union([
+  z.object({
+    proposalId,
+    status,
+    entityId: id,
+    recovered: z.literal(true).optional(),
+    deduped: z.literal(true).optional(),
+  }).strict(),
+  z.object({
+    statusCode: z.union([z.literal(403), z.literal(409), z.literal(503)]),
+    error: z.string(),
+    status: z.enum(['retryable', 'origin_thread_required']).optional(),
+    sourceThreadId: z.string().optional(),
+    retryAfter: z.literal(1).optional(),
+  }).strict(),
+]);
+export type EntityProposalCaptureResult = z.infer<typeof entityProposalCaptureResultSchema>;
+
+type EntityProposalCaptureReference = z.infer<typeof entityProposalReadRequestSchema>;
+
+/** Scoped to one authenticated callback and its exact validated proposal. */
+export interface MemoryEntityProposalCapturePort {
+  lookupEntityCapture(): Promise<string | null>;
+  reserveEntityCapture(): Promise<z.infer<typeof entityProposalCaptureReservationSchema>>;
+  readEntityCapture(input: EntityProposalCaptureReference): Promise<z.infer<typeof entityProposalCaptureReadResultSchema>>;
+  createEntityCapture(input: EntityProposalCaptureReference): Promise<EntityProposalCaptureRecord>;
+  releaseEntityCapture(input: EntityProposalCaptureReference): Promise<void>;
+  isEntityCaptureOriginCurrent(input: EntityProposalCaptureReference): Promise<boolean>;
+  /** Publishes or reopens the original approval card using the saved origin. */
+  publishEntityCapture(input: EntityProposalCaptureReference): Promise<void>;
+}

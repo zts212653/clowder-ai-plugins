@@ -16,6 +16,7 @@ import { eventOutputSchemas } from '@clowder-ai/plugin-memory-contract/event';
 import { memoryProjectIndexResponses } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { matterOutputSchemas } from '@clowder-ai/plugin-memory-contract/matter';
 import { profileOutputSchemas } from '@clowder-ai/plugin-memory-contract/profile';
+import { eventPageResultSchemas } from '@clowder-ai/plugin-memory-contract/proposals';
 
 import { createMemoryPluginModule } from '../dist/plugin-entrypoint.js';
 import type { MemoryHostPorts, MemoryThreadKvPort } from '../src/host-port.js';
@@ -206,6 +207,7 @@ test('memory.describe carries no business parameters and reports exactly the v1 
       ...Object.keys(matterOutputSchemas),
       ...Object.keys(eventOutputSchemas),
       'event.read_usage',
+      ...Object.keys(eventPageResultSchemas),
       ...Object.keys(profileOutputSchemas),
       'profile.approveCapsule',
       'profile.approveCorpus',

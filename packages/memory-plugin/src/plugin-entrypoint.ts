@@ -39,12 +39,14 @@ import { createMemoryApprovalRead } from './operations/approval-read.js';
 import { openMemoryStorage } from './open-memory-storage.js';
 import { dispatchMemory } from './operations/dispatch.js';
 import { createEntityProposalDispatch } from './operations/entity-proposal-decisions.js';
+import { dispatchEntityProposalCapture } from './operations/entity-proposal-capture.js';
 import { createEntityDispatch } from './operations/entity.js';
 import { createCurationRuntime } from './operations/curation.js';
 import { createDistillation } from './operations/distillation.js';
 import { createDiaryProjection } from './operations/diary.js';
 import { dispatchEventCorrectionCapture } from './operations/event-correction-capture.js';
 import { createEventCorrectionDispatcher } from './operations/event-correction-proposals.js';
+import { createEventPageDispatcher } from './operations/event-page.js';
 import { dispatchEvent } from './operations/event.js';
 import { dispatchGovernance } from './operations/governance.js';
 import { dispatchQueryReplay } from './operations/governance-query-replay.js';
@@ -115,7 +117,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady,
-  cueBatchReady, cueToolsReady, cueInvocationReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, pageDocumentReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, peopleDeferredActionReady, eventCorrectionReady, eventCorrectionCaptureReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, searchAnswerPublicationReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
+  cueBatchReady, cueToolsReady, cueInvocationReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, pageDocumentReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, peopleDeferredActionReady, eventCorrectionReady, eventCorrectionCaptureReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, entityProposalCaptureReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, searchAnswerPublicationReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -145,6 +147,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   tasteProposalWriteReady: boolean;
   tasteProposalCaptureReady: boolean;
   entityProposalReady: boolean;
+  entityProposalCaptureReady: boolean;
   profileProposalReady: boolean;
   publishedSourceReady: boolean;
   approvalReadReady: boolean;
@@ -206,12 +209,14 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...Object.keys(matterOutputSchemas),
       ...Object.keys(eventOutputSchemas),
       'event.read_usage',
+      'event.view.list', 'event.view.detail', 'event.view.source',
       ...(eventCorrectionReady ? ['event.correction.get', 'event.correction.decide'] : []),
       ...(eventCorrectionCaptureReady ? ['event.correction.propose'] : []),
       ...(tasteProposalReady ? ['taste.proposal.get', 'taste.proposal.preview'] : []),
       ...(tasteProposalWriteReady ? ['taste.proposal.decide'] : []),
       ...(tasteProposalCaptureReady ? ['taste.propose'] : []),
       ...(entityProposalReady ? ['entity.proposal.decide'] : []),
+      ...(entityProposalCaptureReady ? ['entity.propose'] : []),
       ...(profileProposalReady ? ['profile.proposal.get', 'profile.proposal.decide'] : []),
       ...(publishedSourceReady ? ['evidence.published_source'] : []),
       ...(approvalReadReady ? ['approvals.read'] : []),
@@ -359,6 +364,7 @@ async function activate(ports: MemoryHostPorts) {
     console.warn('[memory] Taste takeaway candidate import failed', error);
   }
   const eventCorrections = createEventCorrectionDispatcher(storage, memorySource, ports.memoryEventCorrection);
+  const eventPage = await createEventPageDispatcher(storage, memorySource, ports.memoryEventPage);
   const tasteProposals = ports.memoryTasteProposals &&
     createTasteProposalDispatch(memorySource, ports.memoryTasteProposals, tasteWriter ? tasteWriter.writeProposal : undefined);
   const tasteCapture = ports.memoryTasteProposalCapture && createTasteProposalCaptureDispatcher(
@@ -375,6 +381,7 @@ async function activate(ports: MemoryHostPorts) {
     tasteProposalWriteReady: Boolean(tasteProposals && tasteWriter),
     tasteProposalCaptureReady: Boolean(tasteCapture),
     entityProposalReady: Boolean(entityProposals),
+    entityProposalCaptureReady: Boolean(ports.memoryEntityProposalCapture),
     profileProposalReady: Boolean(profileProposals),
     publishedSourceReady: Boolean(documents && memoryData.projectIndex?.publishedRoot),
     approvalReadReady: Boolean(approvalRead),
@@ -446,6 +453,7 @@ async function activate(ports: MemoryHostPorts) {
           if (ports.memoryPeopleOwnerMutations &&
             (operation === 'people.claim.correct' || operation === 'people.claim.retire' || operation === 'people.event.amend'))
             return dispatchPeopleOwnerMutation(memorySource, ports.memoryPeopleOwnerMutations, input);
+          if (operation.startsWith('event.view.')) return eventPage(input);
           if (operation === 'event.read_usage' || operation === 'event.correction.get' || operation === 'event.correction.decide')
             return eventCorrections(input);
           if (operation === 'event.correction.propose' && ports.memoryEventCorrectionCapture)
@@ -456,6 +464,8 @@ async function activate(ports: MemoryHostPorts) {
             return pending.finally(() => pendingTasteWrites.delete(pending));
           }
           if (operation === 'taste.propose' && tasteCapture) return tasteCapture(input);
+          if (operation === 'entity.propose' && ports.memoryEntityProposalCapture)
+            return dispatchEntityProposalCapture(memorySource, ports.memoryEntityProposalCapture, input);
           if (operation === 'entity.proposal.decide' && entityProposals) return entityProposals(input);
           if ((operation === 'profile.proposal.get' || operation === 'profile.proposal.decide') && profileProposals)
             return profileProposals(input);

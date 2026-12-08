@@ -27,6 +27,20 @@ export function memoryReadConsumerScope(principal: PeopleCallbackAuthority): str
   );
 }
 
+function orderedReadItems(items: readonly MemoryReadItem[]) {
+  return [...new Map(items.map((item) => [stableJson(item), item])).values()].sort((a, b) =>
+    stableJson(a).localeCompare(stableJson(b)),
+  );
+}
+
+export function memoryReadRequestDigest(
+  principal: PeopleCallbackAuthority,
+  requestSemantics: unknown,
+  items: readonly MemoryReadItem[],
+): string {
+  return hash([memoryReadConsumerScope(principal), requestSemantics, orderedReadItems(items)]);
+}
+
 /** Retries retain the first observation; changing the returned set/version never rewrites it. */
 export function recordMemoryDirectRead(
   db: Database.Database,
@@ -35,9 +49,7 @@ export function recordMemoryDirectRead(
   items: readonly MemoryReadItem[],
   requestDigest: string,
 ): void {
-  const ordered = [...new Map(items.map((item) => [stableJson(item), item])).values()].sort((a, b) =>
-    stableJson(a).localeCompare(stableJson(b)),
-  );
+  const ordered = orderedReadItems(items);
   const key = hash([principal.userId, principal.catId, requestId]);
   db.transaction(() => {
     const prior = db.prepare('SELECT request_digest FROM memory_direct_read_requests WHERE request_key = ?').get(key) as
