@@ -9,15 +9,21 @@ import { restoreAgyAcpSnapshot } from '../src/native-acp-snapshot.mjs';
 
 function field(tag, value) {
   const bytes = Buffer.from(value);
-  assert.ok(bytes.length < 128);
-  return Buffer.concat([Buffer.from([tag * 8 + 2, bytes.length]), bytes]);
+  let remaining = bytes.length;
+  const header = [tag * 8 + 2];
+  while (remaining >= 128) {
+    header.push((remaining & 127) | 128);
+    remaining >>>= 7;
+  }
+  header.push(remaining);
+  return Buffer.concat([Buffer.from(header), bytes]);
 }
 
 test('AGY ACP restores only the trajectory matching its saved workspace binding', async (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'agy-acp-recovery-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const legacyHistoryDirectory = join(root, 'legacy');
-  const workspace = join(root, 'work');
+  const workspace = join(root, 'work-' + 'fixture'.repeat(16));
   const profileHome = join(root, 'profile');
   const runHome = join(root, 'run');
   for (const directory of [join(legacyHistoryDirectory, 'conversations'), workspace, profileHome, runHome])
