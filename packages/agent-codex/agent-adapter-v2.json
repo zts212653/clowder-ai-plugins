@@ -5,6 +5,90 @@
       "id": "codex",
       "clientId": "openai",
       "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+      "profileScope": "member",
+      "sessionLifetime": "turn",
+      "launchPlan": [
+        {
+          "id": "codex-exec",
+          "mode": "normal",
+          "action": "startTurn",
+          "carrier": "cli",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "src/exec-helper.mjs",
+            "nativeInput": {
+              "command": "codex",
+              "useFrozenAccountProfile": true,
+              "historyAppend": { "directory": "sessions", "suffix": ".jsonl" },
+              "mcpConfiguration": "codex",
+              "nativeSettings": true,
+              "messageImages": true,
+              "recordPreparedInput": true,
+              "accountSlots": {
+                "apiKey": "OPENAI_API_KEY",
+                "endpoint": "OPENAI_BASE_URL"
+              }
+            }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "credentialEnv": [
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "OPENAI_ORGANIZATION",
+            "OPENAI_PROJECT",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY"
+          ],
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"text\":{{input}}}"
+          }
+        },
+        {
+          "id": "codex-exec-readonly",
+          "mode": "read_only",
+          "action": "startTurn",
+          "carrier": "cli",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "src/exec-helper.mjs",
+            "nativeInput": {
+              "command": "codex",
+              "useFrozenAccountProfile": true,
+              "historyAppend": { "directory": "sessions", "suffix": ".jsonl" },
+              "nativeSettings": true,
+              "recordPreparedInput": true,
+              "accountSlots": {
+                "apiKey": "OPENAI_API_KEY",
+                "endpoint": "OPENAI_BASE_URL"
+              }
+            }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "credentialEnv": [
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "OPENAI_ORGANIZATION",
+            "OPENAI_PROJECT",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY"
+          ],
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"text\":{{input}}}"
+          }
+        }
+      ],
       "carriers": [
         "cli"
       ],

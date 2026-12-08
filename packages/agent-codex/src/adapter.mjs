@@ -1,5 +1,6 @@
 import { parseCodexModelCatalog } from './model-catalog.mjs';
 import { parseCodexQuota } from './quota.mjs';
+import { runDeclaredExec } from './declared-exec.mjs';
 import { createNativeOutputProjector } from './native-output.mjs';
 import { readCliContext } from './cli-context.mjs';
 import { createNativeSignatureFinalizer } from './native-signature.mjs';
@@ -54,7 +55,7 @@ function create() {
               instructions: input.instructions,
             }, context.signal);
             const scopedMcpServer = prepared.scopedMcpServer;
-            const allowTools = Boolean(prepared.allowTools) && !scopedMcpServer;
+            const allowTools = (prepared.readOnly === false || Boolean(prepared.allowTools)) && !scopedMcpServer;
             if (nativeSessionId && (scopedMcpServer || (!allowTools && prepared.nativeSessionId !== nativeSessionId)))
               return { ok: false, code: 'resume_unavailable', reason: 'Codex session identity unavailable' };
             sessions.set(input.sessionId, {
@@ -70,7 +71,8 @@ function create() {
           async *startTurn(input, context) {
             const runtime = context?.nativeRuntime;
             const session = sessions.get(input.sessionId);
-            if (!runtime?.run || !session || turns.has(input.sessionId) || (session.scopedMcpServer && session.nativeSessionId))
+            if ((!runtime?.run && !runtime?.openProcess) || !session || turns.has(input.sessionId) ||
+                (session.scopedMcpServer && session.nativeSessionId))
               throw new Error('Codex session unavailable');
             const controller = new AbortController();
             const signal = AbortSignal.any([context.signal, controller.signal]);
@@ -86,11 +88,18 @@ function create() {
             let nativeTurnId;
             const scopedCalls = new Map();
             try {
-              const args = session.nativeSessionId ? ['exec', 'resume', session.nativeSessionId] : ['exec'];
-              args.push('--json', '-c', `developer_instructions=${JSON.stringify(session.instructions)}`);
-              if (session.model) args.push('--model', session.model);
-              args.push('--', '-');
-              const stream = await runtime.run({ hostSessionId: input.sessionId, args, stdin: input.prompt }, signal);
+              let stream;
+              if (runtime.openProcess) {
+                const prepared = await runtime.prepare({ hostSessionId: input.sessionId }, signal);
+                session.allowTools = prepared.readOnly === false;
+                stream = runDeclaredExec(input, runtime, signal, prepared.readOnly);
+              } else {
+                const args = session.nativeSessionId ? ['exec', 'resume', session.nativeSessionId] : ['exec'];
+                args.push('--json', '-c', `developer_instructions=${JSON.stringify(session.instructions)}`);
+                if (session.model) args.push('--model', session.model);
+                args.push('--', '-');
+                stream = await runtime.run({ hostSessionId: input.sessionId, args, stdin: input.prompt }, signal);
+              }
               for await (const frame of stream) {
                 if (frame.kind === 'exit') {
                   const outcome = signal.aborted ? 'cancelled' : frame.code === 0 && completed && !failed ? 'completed' : 'failed';
