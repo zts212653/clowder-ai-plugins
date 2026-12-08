@@ -283,31 +283,50 @@ test('scoped Kimi ACP keeps the verified ID and never falls back to print', asyn
   assert.deepEqual(released, ['host']);
 });
 
-test('Kimi ACP carries authoritative used/size and genuine thinking through settlement', async () => {
+test('Kimi ACP settles only context usage reported for the bound native conversation', async () => {
   const { actions } = fixture();
   const usage = (used, size) => ({ sessionUpdate: 'usage_update', used, size });
+  const reply = { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'answer' } };
+  let updates = [
+    usage(30, 200_000),
+    { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'checking' } },
+    reply,
+    usage(85, 200_000),
+    usage(-1, 0),
+  ];
+  let reportedSession = 'native-1';
   const ctx = contextFor({
     acp: {
       async open() { return { ok: true, nativeSessionId: 'native-1' }; },
       async *prompt() {
-        for (const update of [
-          usage(30, 200_000),
-          { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'checking' } },
-          { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'answer' } },
-          usage(85, 200_000),
-          usage(-1, 0),
-        ]) yield { kind: 'update', update: { sessionId: 'native-1', update } };
+        for (const update of updates)
+          yield { kind: 'update', update: { sessionId: reportedSession, update } };
         yield { kind: 'terminal', stopReason: 'end_turn', finalResponse: true };
       },
     },
   });
-  await actions.openSession({ sessionId: 'host', instructions: 'identity' }, ctx);
+  const session = { sessionId: 'host', instructions: 'identity' };
+  await actions.openSession(session, ctx);
   assert.deepEqual(await Array.fromAsync(actions.startTurn({ sessionId: 'host', invocationId: 'usage', prompt: 'hello' }, ctx)), [
     { type: 'native_bound', nativeSessionId: 'native-1' },
     { type: 'thinking', text: 'checking' },
     { type: 'output', text: 'answer' },
     { type: 'done', outcome: 'completed', messageUsage: { contextUsedTokens: 85, contextWindowSize: 200_000 } },
   ]);
+
+  // Missing or unusable current-turn usage stays unknown even after a previous reading.
+  updates = [usage(42, 0), reply];
+  assert.deepEqual(await Array.fromAsync(actions.startTurn({ sessionId: 'host', invocationId: 'no-usage', prompt: 'again' }, ctx)), [
+    { type: 'output', text: 'answer' },
+    { type: 'done', outcome: 'completed' },
+  ]);
+
+  reportedSession = 'foreign-native';
+  updates = [usage(42, 200_000)];
+  await assert.rejects(
+    Array.fromAsync(actions.startTurn({ sessionId: 'host', invocationId: 'foreign', prompt: 'again' }, ctx)),
+    /Unexpected Kimi ACP session/,
+  );
 });
 
 test('existing print history stays on print when a workspace carrier has no matching binding', async () => {
