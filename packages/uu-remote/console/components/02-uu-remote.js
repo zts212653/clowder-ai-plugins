@@ -31,13 +31,13 @@
     try {
       const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
       return {
-        lastRot: ['cw', 'ccw', 'upright'].includes(raw.lastRot) ? raw.lastRot : 'cw',
+        lastRot: ['cw', 'ccw', 'upright'].includes(raw.lastRot) ? raw.lastRot : 'ccw',
         widthPreset: WIDTH_PRESETS.includes(Number(raw.widthPreset)) ? Number(raw.widthPreset) : 412,
         phrasesOpen: Boolean(raw.phrasesOpen),
         imeLang: raw.imeLang === 'en' ? 'en' : 'zh',
       };
     } catch {
-      return { lastRot: 'cw', widthPreset: 412, phrasesOpen: false, imeLang: 'zh' };
+      return { lastRot: 'ccw', widthPreset: 412, phrasesOpen: false, imeLang: 'zh' };
     }
   }
 
@@ -306,6 +306,8 @@
       displays,
       uuRuntime: host && host.uuRuntime ? host.uuRuntime : null,
       matchedDisplay,
+      hostSupported: Boolean(host && host.supported),
+      autoRotateMode: host && host.autoRotateMode === 'off' ? 'off' : 'auto',
       ...(probeError ? { probeError } : {}),
     };
   }
@@ -618,10 +620,12 @@
   }
 
   function handleAutoSnapshot(snapshot) {
-    if (!snapshot || snapshot.autoRotateMode === 'off') {
+    if (!snapshot) return true;
+    if (snapshot.probeError) return true;
+    if (snapshot.autoRotateMode === 'off') {
       if (autoState.phase === 'active') requestAutoRestore();
       else if (autoState.phase === 'suppressed') resetAutoState();
-      return false;
+      return true;
     }
     if (tryPendingRestore()) return true;
 
@@ -1314,13 +1318,18 @@
     }
   }
 
-  function resetMobileView() {
-    enterFullscreen();
-    void smartImeRpc('maximize-window', {}).catch(function () {
-      /* host may be unavailable; fullscreen is still attempted */
-    });
+  async function resetMobileView() {
     const viewport = window.visualViewport;
     if (viewport && Math.abs(Number(viewport.scale) - 1) > 0.02) {
+      autoState.lastLandscapeRot = 'ccw';
+      saveAutoState();
+      try {
+        sessionStorage.setItem(SESSION_ROT_KEY, 'ccw');
+      } catch {
+        /* ignore quota */
+      }
+      const maximize = smartImeRpc('maximize-window', {}).catch(function () {});
+      await Promise.race([maximize, new Promise(function (resolve) { setTimeout(resolve, 500); })]);
       try {
         location.reload();
         return;
@@ -1328,6 +1337,10 @@
         /* fall through to the soft reset */
       }
     }
+    enterFullscreen();
+    void smartImeRpc('maximize-window', {}).catch(function () {
+      /* host may be unavailable; fullscreen is still attempted */
+    });
     state.navOpen = false;
     state.panelOpen = false;
     state.phrasesOpen = false;
@@ -1821,6 +1834,9 @@
   });
   document.addEventListener('fullscreenchange', function () {
     if (state.rot !== 'off') syncAll();
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') void autoProbeCycle();
   });
 
   setInterval(function () {
