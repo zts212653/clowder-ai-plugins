@@ -20,6 +20,146 @@
         ],
         "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/47807797482"
       }
+    },
+    {
+      "directory": "packages/agent-a2a",
+      "packageName": "@clowder-ai/agent-a2a",
+      "owner": "whutzefengxie-ops",
+      "firstPublication": {
+        "version": "0.2.0-alpha.3",
+        "integrity": "sha512-SiawF0kMfEGoTEJHy1uE7U5wsNEwIHgug4eus+eMqG+TmLyQ4cBg2R4z5kX904PU+2N7oklDQz7aXy9+szC3Uw==",
+        "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/47992566146/attempts/1"
+      },
+      "trustedPublisher": {
+        "repository": "zts212653/clowder-ai-plugins",
+        "workflow": "contract-ci.yml",
+        "environment": null,
+        "permissions": [
+          "createPackage",
+          "createStagedPackage"
+        ],
+        "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/48003815147/attempts/1"
+      }
+    },
+    {
+      "directory": "packages/agent-agy",
+      "packageName": "@clowder-ai/agent-agy",
+      "owner": "whutzefengxie-ops",
+      "firstPublication": {
+        "version": "0.1.0-alpha.6",
+        "integrity": "sha512-/d0ra9PDsexrQiwRLfv3tKquqWUmGNYLTuG4Bi1zXAv5+fvLt6TKXKxV13RHsYd2SzdxZ1rzjm1muITQInz3eQ==",
+        "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/47542798126"
+      },
+      "trustedPublisher": {
+        "repository": "zts212653/clowder-ai-plugins",
+        "workflow": "contract-ci.yml",
+        "environment": null,
+        "permissions": [
+          "createPackage",
+          "createStagedPackage"
+        ],
+        "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/47992566084/attempts/1"
+      }
+    },
+    {
+      "directory": "packages/agent-claude-code",
+      "packageName": "@clowder-ai/agent-claude-code",
+      "owner": "whutzefengxie-ops",
+      "firstPublication": {
+        "version": "0.1.0-alpha.3",
+        "integrity": "sha512-Wvi79+64lv9LunBoGcs3Z96W/cxr1tBQch8dDSVvaY/adn2JSMBsPawwuyG+InXX2Z2JL+28C0QaeyETF8ftcw==",
+        "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/47542794890"
+      },
+      "trustedPublisher": {
+        "repository": "zts212653/clowder-ai-plugins",
+        "workflow": "contract-ci.yml",
+        "environment": null,
+        "permissions": [
+          "createPackage",
+          "createStagedPackage"
+        ],
+        "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/47992566919/attempts/1"
+      }
+    },
+    {
+      "directory": "packages/agent-codex",
+      "packageName": "@clowder-ai/agent-codex",
+      "owner": "whutzefengxie-ops",
+      "firstPublication": {
+        "version": "0.1.0-alpha.4",
+        "integrity": "sha512-cDIWH3DdQLWGdlfLxSiNjniRUOyE5/VvdjzVTvtVqQwxA+Y+Qxg85Iv2sE8JY0+fXH9y+wFaMhsKI9qwS0K98Q==",
+        "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/47542801410"
+      },
+      "trustedPublisher": {
+        "repository": "zts212653/clowder-ai-plugins",
+        "workflow": "contract-ci.yml",
+        "environment": null,
+        "permissions": [
+          "createPackage",
+          "createStagedPackage"
+        ],
+        "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/47992566090/attempts/1"
+      }
+    },
+    {
+      "directory": "packages/agent-dsh",
+      "packageName": "@clowder-ai/agent-dsh",
+      "owner": "whutzefengxie-ops",
+      "firstPublication": {
+        "version": "0.1.0-alpha.9",
+        "integrity": "sha512-GaKCgowqRakAjrvB+ipBYWOUQTWd8NoT3EXp3dhPOtSWh4m/OfXXD43X+Hb4ypMMV+GmgkJPxUcEhCMwAT0q9A==",
+        "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/47542807906"
+      },
+      "trustedPublisher": {
+        "repository": "zts212653/clowder-ai-plugins",
+        "workflow": "contract-ci.yml",
+        "environment": null,
+        "permissions": [
+          "createPackage",
+          "createStagedPackage"
+        ],
+        "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/47992566246/attempts/1"
+      }
+    },
+    {
+      "directory": "packages/agent-kimi",
+      "packageName": "@clowder-ai/agent-kimi",
+      "owner": "whutzefengxie-ops",
+      "firstPublication": {
+        "version": "0.1.0-alpha.5",
+        "integrity": "sha512-d2GWPjy0dGF+gfwi0i9BLyfklNpTlLWgMv1jdB+tgywfutwjbFmy9s3suu3s8XRobeQqHVEpRRELdcL9kRBpbg==",
+        "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/47542804460"
+      },
+      "trustedPublisher": {
+        "repository": "zts212653/clowder-ai-plugins",
+        "workflow": "contract-ci.yml",
+        "environment": null,
+        "permissions": [
+          "createPackage",
+          "createStagedPackage"
+        ],
+        "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/47992567057/attempts/1"
+      }
+    },
+    {
+      "directory": "packages/agent-opencode",
+      "packageName": "@clowder-ai/agent-opencode",
+      "owner": "whutzefengxie-ops",
+      "firstPublication": {
+        "version": "0.1.0-alpha.3",
+        "integrity": "sha512-J1cgnx1EF9mwv5m3J0xP+9LIBjtJpVy/Rbe1Ja5YGWwEEjuWsyUjOc3dmwSWnqs7q52CHSXTYCB3/lsAJMSfiA==",
+        "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/47542811379"
+      },
+      "trustedPublisher": {
+        "repository": "zts212653/clowder-ai-plugins",
+        "workflow": "contract-ci.yml",
+        "environment": null,
+        "permissions": [
+          "createPackage",
+          "createStagedPackage"
+        ],
+        "evidenceRef": "https://github.com/zts212653/clowder-ai-plugins/actions/runs/47992607069/attempts/1"
+      }
     }
   ]
 }

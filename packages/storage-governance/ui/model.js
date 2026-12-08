@@ -166,7 +166,7 @@
 
   function fileType(path) {
     if (/\.avd[\\/]snapshots[\\/][^\\/]+[\\/]ram\.img$/i.test(path))
-      return { id: 'disk-image', label: '模拟器内存快照' };
+      return { id: 'disk-image', label: '磁盘映像', note: '模拟器内存快照' };
     var ext = extensionOf(path);
     if (['img', 'iso', 'vhd', 'vhdx', 'qcow2', 'dmg', 'vmdk', 'wim', 'vdi'].indexOf(ext) >= 0)
       return { id: 'disk-image', label: '磁盘映像' };

@@ -411,21 +411,30 @@ test('current replay refuses a next tag that does not identify the current relea
   assert.deepEqual(result.state.mutations, []);
 });
 
-test('feedback and quick-phrases publication cannot fall back to the repository npm token', async () => {
+test('feedback, quick-phrases and agent adapter publications cannot fall back to the repository npm token', async () => {
   const workflow = parse(await readFile(new URL('../.github/workflows/contract-ci.yml', import.meta.url), 'utf8'));
   const action = parse(await readFile(new URL('../.github/actions/publish-prerelease/action.yml', import.meta.url), 'utf8'));
   const steps = workflow.jobs.publish.steps.filter(step => step.uses === './.github/actions/publish-prerelease');
-  const oidcOnly = steps.filter(step => ['packages/feedback', 'packages/quick-phrases']
-    .includes(step.with?.['package-directory']));
-  assert.equal(oidcOnly.length, 2);
-  for (const step of oidcOnly) {
-    assert.equal(step.with['npm-token'], '', `${step.with['package-directory']} must explicitly pass no fallback token`);
+  const oidcOnly = new Set([
+    'packages/agent-a2a',
+    'packages/agent-agy',
+    'packages/agent-claude-code',
+    'packages/agent-codex',
+    'packages/agent-dsh',
+    'packages/agent-kimi',
+    'packages/agent-opencode',
+    'packages/feedback',
+    'packages/quick-phrases',
+  ]);
+  const directories = steps.map(step => step.with['package-directory']);
+  for (const directory of oidcOnly) assert.ok(directories.includes(directory), `${directory} needs a publisher`);
+  for (const step of steps) {
+    const directory = step.with['package-directory'];
+    const expected = oidcOnly.has(directory) ? '' : '${{ secrets.NPM_TOKEN }}';
+    assert.equal(step.with['npm-token'], expected, `${directory} must use its authorized npm token input`);
   }
   assert.equal(action.inputs['npm-token'].required, false);
   assert.equal(action.inputs['npm-token'].default, '');
-  for (const step of steps.filter(step => !oidcOnly.includes(step))) {
-    assert.equal(step.with['npm-token'], '${{ secrets.NPM_TOKEN }}', 'other packages retain their existing inputs');
-  }
 });
 
 test('npm publishes with an OIDC credential but does not publish when exchange is rejected', async t => {
