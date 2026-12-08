@@ -14,8 +14,13 @@ test('automatic compaction reports one public observation for the exact ordinary
     const event = { method: 'item/completed', params: { threadId: nativeThread, turnId: nativeTurn,
       item: { type: 'contextCompaction', id: 'root-item' } } };
     for (const observed of [
+      ...['valueOf', 'hasOwnProperty', 'toString', 'constructor', '__proto__', 'turn/interrupted', 'thread/compacted']
+        .map(method => ({ ...event, method })),
       { ...event, params: { ...event.params, threadId: 'foreign' } },
       { ...event, params: { ...event.params, turnId: 'older' } },
+      { ...event, params: { ...event.params, turnId: '' } },
+      { ...event, params: { ...event.params, item: { type: 'contextCompaction' } } },
+      { ...event, method: 'item/started' },
       event, event,
     ]) send(observed);
     send({ method: 'turn/completed', params: { threadId: nativeThread, turn: { id: nativeTurn, status: 'completed' } } });
