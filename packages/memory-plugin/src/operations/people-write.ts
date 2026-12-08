@@ -1,4 +1,5 @@
 import {
+  humanDispositionFeedbackInputSchema,
   memoryPeopleLegacyTransitionResultSchema,
   peopleProposalDecideInputSchema,
   type MemoryPeopleLegacyReadPort,
@@ -8,6 +9,7 @@ import { z } from 'zod';
 import type { MemoryHostPorts } from '../host-port.js';
 import { createPeopleDecisionStorage } from '../people/people-decision-storage.js';
 import { approvePersonMemoryDrafts } from '../people/person-memory-approval.js';
+import { rejectPersonMemoryCandidate } from '../people/person-memory-reject.js';
 import { undoPersonMemoryDecision } from '../people/person-memory-undo.js';
 import { storedPersonCandidateSchema } from '../people/stored-person-candidate.js';
 
@@ -44,7 +46,20 @@ export async function dispatchPeopleProposalTransition(
       ...(result.outcome === 'replayed' ? { deduped: true as const } : {}),
     };
   }
-  if (action === 'reject') return { error: 'unsupported_decision_action' as const };
+  if (action === 'reject') {
+    const feedback = humanDispositionFeedbackInputSchema.optional().safeParse(input.feedback);
+    if (!feedback.success) return { error: 'invalid_feedback' as const, reason: 'invalid_input' as const };
+    if (feedback.data && !['not_important', 'wrong_lane', 'bad_evidence', 'wrong', 'other'].includes(feedback.data.reasonCode))
+      return { error: 'invalid_feedback' as const, reason: 'reason_not_allowed' as const };
+    const { checkDispositionCandidate, readDispositionBinding, readDispositionLocator, readDispositionSuppression, commitRejection } = write;
+    if (!checkDispositionCandidate || !readDispositionBinding || !readDispositionLocator || !readDispositionSuppression || !commitRejection)
+      return { error: 'unsupported_decision_action' as const };
+    return rejectPersonMemoryCandidate(
+      { checkDispositionCandidate, readDispositionBinding, readDispositionLocator, readDispositionSuppression, commitRejection },
+      (id) => read.get({ family: 'candidate', id }), () => host.assertCurrent(),
+      { userId, proposalId, decisionId, decidedAt: now, feedback: feedback.data },
+    );
+  }
   const getRaw = () => read.get({ family: 'candidate', id: proposalId });
   const expectedRaw = await getRaw();
   if (!expectedRaw) return missing;

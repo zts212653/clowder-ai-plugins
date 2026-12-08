@@ -331,6 +331,7 @@ export const peopleProposalDecideResultSchema = z.union([
   peopleDecisionReceiptSchema.extend({ ...proposal, status: z.enum(['partially_materialized', 'materialized']), deduped: z.literal(true).optional() }),
   peopleUndoReceiptSchema.extend({ ...proposal, status: z.enum(['pending_approval', 'partially_materialized', 'withdrawn']), deduped: z.literal(true).optional() }),
   z.object({ ...proposal, status: candidateState, deduped: z.literal(true).optional() }).strict(),
+  z.object({ error: z.literal('invalid_feedback'), reason: z.enum(['invalid_input', 'reason_not_allowed']) }).strict(),
   error,
 ]);
 export const peopleProposeResultSchema = z.union([

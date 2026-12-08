@@ -11,12 +11,11 @@ import type { WorkspacePersonAliasSetResolution } from './WorkspacePersonResolve
 
 type StagePersonMemoryCandidateInput = Pick<StoredPersonMemoryCandidate,
   'candidateId' | 'ownerUserId' | 'requesterCatId' | 'sourceMessageRef' | 'targetPersonId' | 'claimDrafts' |
-  'relationshipDraft' | 'interactionDraft' | 'sourceBundle' | 'remainingDraftIds' | 'createdAt'> & {
+  'relationshipDraft' | 'interactionDraft' | 'sourceBundle' | 'remainingDraftIds' | 'createdAt' | 'replacesProposalId'> & {
   personDraft: PersonIdentityDraft;
   deferredReceiptId?: string;
   deferredReceiptClaimId?: string;
   deltaFingerprint?: string;
-  replacesProposalId?: string;
   retention: 'owner_controlled_no_ttl';
 };
 

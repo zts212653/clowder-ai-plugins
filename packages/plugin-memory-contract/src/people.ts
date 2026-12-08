@@ -9,3 +9,5 @@ export * from './people-decision-storage.js';
 export * from './people-publication.js';
 export type { PersonMemoryInformedEvidence, PersonMemoryProposalPreflightIssue } from './person-memory-preflight.js';
 export type { PersonMemoryProposalPreflightBlock, PersonMemoryProposalPreflightBudget } from './person-memory-preflight.js';
+export * from './human-disposition-feedback.js';
+export * from './people-disposition.js';
