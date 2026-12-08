@@ -7,7 +7,12 @@ import { promisify } from 'node:util';
 import { readNdjson } from '../../../acp-runtime-utils/src/ndjson.mjs';
 import { nativeId, printEnvironment } from '../print-profile.mjs';
 import { nativeProfileInitError } from './native-profile-launch.mjs';
-import { prepareNativeProfileSession, sdkTranscriptPath, stageNativeSdkOptions } from './native-profile-session.mjs';
+import {
+  assertNativeHistoryIdle,
+  prepareNativeProfileSession,
+  sdkTranscriptPath,
+  stageNativeSdkOptions,
+} from './native-profile-session.mjs';
 
 const launch = JSON.parse(await readFile(process.env.AGENT_ADAPTER_INPUT_FILE, 'utf8'));
 const exec = promisify(execFile);
@@ -57,7 +62,7 @@ async function* addAdmittedImages(chunks) {
   }
 }
 
-async function start() {
+async function start(action) {
   const env = {
     ...printEnvironment(launch, {
       ...process.env,
@@ -71,8 +76,30 @@ async function start() {
     env.CLAUDE_CONFIG_DIR = launch.existingProfile.path;
     native = await prepareNativeProfileSession(launch, env);
     await native.authenticate();
+    if (action === 'compact' || action === 'fork') {
+      if (!launch.nativeSessionId || !await compatibleExecutable())
+        throw new Error('Claude native control session is unavailable');
+      await assertNativeHistoryIdle(launch);
+    }
+    if (action === 'fork') {
+      const target = launch.existingProfile.target;
+      if (!target?.threadId || !target.durableSessionId) throw new Error('Claude fork target is unavailable');
+      process.env.CLAUDE_CONFIG_DIR = env.CLAUDE_CONFIG_DIR;
+      const { forkSession } = await import('@anthropic-ai/claude-agent-sdk');
+      const result = await forkSession(launch.nativeSessionId, { dir: launch.workspace });
+      const forkedRuntimeSessionId = result?.sessionId;
+      if (!nativeId.test(forkedRuntimeSessionId) || forkedRuntimeSessionId === launch.nativeSessionId ||
+          !await lstat(sdkTranscriptPath(env.CLAUDE_CONFIG_DIR, launch.workspace, forkedRuntimeSessionId)).then((entry) => entry.isFile()))
+        throw new Error('Claude fork returned no new session');
+      await native.bind(forkedRuntimeSessionId, target);
+      process.stdout.write(JSON.stringify({ sourceRuntimeSessionId: launch.nativeSessionId, forkedRuntimeSessionId }) + '\n');
+      return;
+    }
     profileOptions = await stageNativeSdkOptions(launch);
-    process.stdout.write(JSON.stringify({ profileOptions, appendInstructions: launch.systemPrompt }) + '\n');
+    process.stdout.write(JSON.stringify({
+      profileOptions,
+      appendInstructions: action === 'compact' ? launch.instructions : launch.systemPrompt,
+    }) + '\n');
   } else if (!await sessionAvailable()) throw new Error('Exact Claude Code session is unavailable');
   const input = process.stdin[Symbol.asyncIterator]();
   const launchLine = [];
@@ -143,7 +170,7 @@ async function start() {
 try {
   if (process.argv[2] === 'inspect')
     process.stdout.write(JSON.stringify({ available: await sessionAvailable() && await compatibleExecutable() }) + '\n');
-  else await start();
+  else await start(process.argv[2]);
 } catch {
   process.stderr.write('Claude SDK could not start the admitted process.\n');
   process.exitCode = 1;

@@ -263,6 +263,52 @@
             }
           },
           "args": ["turn"], "cwd": "workspace", "transport": "stdio"
+        },
+        {
+          "id": "sdk-native-fork",
+          "action": "fork",
+          "carrier": "sdk",
+          "configurationSource": "native_tool",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": {
+              "command": "claude",
+              "existingProfile": {
+                "homeEnvironment": "CLAUDE_CONFIG_DIR", "homeDirectory": ".claude",
+                "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
+                "userFiles": [".claude.json"], "workspaceConfigDirectory": ".claude",
+                "workspaceFiles": ["settings.json", "settings.local.json"],
+                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true
+              }
+            }
+          },
+          "args": ["fork"], "cwd": "workspace", "transport": "stdio"
+        },
+        {
+          "id": "sdk-native-compact",
+          "action": "compact",
+          "carrier": "sdk",
+          "configurationSource": "native_tool",
+          "mode": "read_only",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": {
+              "command": "claude",
+              "nativeSettings": true,
+              "existingProfile": {
+                "homeEnvironment": "CLAUDE_CONFIG_DIR", "homeDirectory": ".claude",
+                "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
+                "userFiles": [".claude.json"], "workspaceConfigDirectory": ".claude",
+                "workspaceFiles": ["settings.json", "settings.local.json"],
+                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true
+              }
+            }
+          },
+          "args": ["compact"], "cwd": "workspace", "transport": "stdio"
         }
       ],
       "operations": [
@@ -281,6 +327,7 @@
         "listLocalSessions",
         "inspectLocalSession"
       ],
+      "nativeControls": { "source": "claude_sdk" },
       "legacyRefs": [
         "plugin:local.agent-claude-code-sdk-candidate/claude-sdk"
       ],

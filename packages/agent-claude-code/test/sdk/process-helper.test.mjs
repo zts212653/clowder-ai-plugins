@@ -119,7 +119,7 @@ test('the locked SDK opens and resumes through the signed process selector and t
   assert.deepEqual(calls, ['sdk-open', 'sdk-turn', 'sdk-open', 'sdk-open', 'sdk-turn']);
 });
 
-test('the signed native-profile helper resumes the owned login with one authentication probe per turn', { timeout: 20_000 }, async (t) => {
+test('the signed native-profile helper resumes, compacts and forks exact SDK history', { timeout: 45_000 }, async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'claude-sdk-native-plan-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const profile = join(root, 'profile');
@@ -138,16 +138,27 @@ test('the signed native-profile helper resumes the owned login with one authenti
         configDirectory: process.env.CLAUDE_CONFIG_DIR, authMethod: 'claude.ai' }));
     } else {`)
     .replace("subtype: 'init', session_id: session, model: 'fixture', tools: []", `subtype: 'init', session_id: session, model: 'fixture', tools: [],
-      permissionMode: process.argv[process.argv.indexOf('--permission-mode') + 1], apiKeySource: 'none'`);
+      permissionMode: process.argv[process.argv.indexOf('--permission-mode') + 1], apiKeySource: 'none'`)
+    .replace("const background = prompt?.startsWith('background-');", `
+      if (prompt === '/compact') {
+        send({ type: 'system', subtype: 'compact_boundary', session_id: session,
+          uuid: '80aafcdb-87bb-4195-9d1d-515be8cd8ab0', compact_metadata: { trigger: 'auto', pre_tokens: 100 } });
+        send({ type: 'system', subtype: 'compact_boundary', session_id: session,
+          uuid: 'dc7efbf9-b31b-499a-8b1e-4c2effeee9f2', compact_metadata: { trigger: 'manual', pre_tokens: 100 } });
+      }
+      const background = prompt?.startsWith('background-');`);
   await writeFile(fixture, source);
   const { actions, stop } = await startAdapter();
   if (stop) t.after(stop);
-  const helper = fileURLToPath(new URL('../../src/sdk/process-helper.mjs', import.meta.url));
+  const helper = fileURLToPath(new URL('../../dist/sdk-helper.mjs', import.meta.url));
   let resume;
+  let readOnly = false;
+  const observed = [];
   const context = {
-    signal: AbortSignal.timeout(16_000),
+    signal: AbortSignal.timeout(35_000),
     nativeRuntime: {
-      async prepare() { return { existingProfile: true }; },
+      async prepare() { return { existingProfile: true, cwd: root, model: 'fixture', readOnly }; },
+      async publishCompaction(event) { observed.push(event); },
       async recordPreparedInput(facts) {
         assert.deepEqual(facts, {
           nativeInstructions: 'native fixture role', declaredServerNames: [], appendInstructions: 'native fixture appendix',
@@ -159,10 +170,15 @@ test('the signed native-profile helper resumes the owned login with one authenti
         await writeFile(input, JSON.stringify({
           command: process.execPath, args: [fixture], accountMode: 'native', workspace: root, role: 'native-fixture',
           hostHome: root, runHome, profileHome: profile, nativeSessionId: resume,
-          secretHook: hook, systemPrompt: 'native fixture appendix',
-          existingProfile: { path: profile, policy: 'user', ownership, owner: 'operator', thread: 'thread', project: root, durableSession: 'session' },
+          secretHook: hook, systemPrompt: 'native fixture appendix', readOnly, instructions: 'compact fixture role',
+          existingProfile: {
+            path: profile, policy: 'user', ownership, owner: 'operator', thread: 'thread', project: root, durableSession: 'session',
+            target: { threadId: 'fork thread', durableSessionId: 'fork durable' },
+          },
         }));
-        const child = spawn(process.execPath, [helper, planId.endsWith('open') ? 'inspect' : 'turn'], {
+        const action = { 'sdk-native-open': 'inspect', 'sdk-native-turn': 'turn', 'sdk-native-compact': 'compact', 'sdk-native-fork': 'fork' }[planId];
+        assert.ok(action);
+        const child = spawn(process.execPath, [helper, action], {
           cwd: root, windowsHide: true, signal,
           env: {
             ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
@@ -202,4 +218,35 @@ test('the signed native-profile helper resumes the owned login with one authenti
   assert.equal(continued.at(-1)?.outcome, 'completed');
   assert.equal(await readFile(probes, 'utf8'), 'auth\nauth\n');
   assert.equal((await readdir(ownership)).length, 1);
+  await actions.release(open);
+
+  if (process.platform === 'win32') {
+    readOnly = true;
+    const compaction = await actions.compact({ sessionId: nativeId }, context);
+    assert.deepEqual(observed, [{
+      eventId: 'dc7efbf9-b31b-499a-8b1e-4c2effeee9f2', runtimeSessionId: nativeId,
+      evidenceRef: 'claude-compact-boundary:dc7efbf9-b31b-499a-8b1e-4c2effeee9f2',
+    }]);
+    assert.deepEqual(compaction, observed[0]);
+    assert.equal(await readFile(probes, 'utf8'), 'auth\nauth\nauth\n');
+
+    readOnly = false;
+    const registry = join(profile, 'sessions');
+    await mkdir(registry);
+    await writeFile(join(registry, process.pid + '.json'), JSON.stringify({ pid: process.pid, sessionId: nativeId }));
+    await assert.rejects(actions.fork({ sessionId: nativeId }, context), /native fork did not complete/);
+    assert.equal((await readdir(ownership)).length, 1);
+    await rm(join(registry, process.pid + '.json'));
+
+    const message = {
+      type: 'user', cwd: root, sessionId: nativeId, uuid: '252e934f-2180-471e-8f15-9776a621c3e4',
+      parentUuid: null, isSidechain: false, timestamp: new Date().toISOString(), message: { role: 'user', content: 'fixture' },
+    };
+    await writeFile(join(directory, nativeId + '.jsonl'), JSON.stringify(message) + '\n');
+    const forked = await actions.fork({ sessionId: nativeId }, context);
+    assert.equal(forked.sourceRuntimeSessionId, nativeId);
+    assert.notEqual(forked.forkedRuntimeSessionId, nativeId);
+    assert.match(await readFile(join(directory, forked.forkedRuntimeSessionId + '.jsonl'), 'utf8'), /fixture/);
+    assert.equal((await readdir(ownership)).length, 2);
+  }
 });

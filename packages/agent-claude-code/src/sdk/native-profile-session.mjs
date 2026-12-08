@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { lstat, readFile, realpath, writeFile } from 'node:fs/promises';
+import { lstat, opendir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { nativeId } from '../print-profile.mjs';
@@ -78,8 +78,8 @@ export async function prepareNativeProfileSession(launch, env) {
     currentGeneration = digest(['settings:user', user, project, local]);
   }
   if (!currentGeneration) throw new Error('Claude native profile has no stored login');
-  const receipt = (id) => digest([
-    'claude-native-profile-v1', profile.owner, profile.thread, launch.role, profile.durableSession,
+  const receipt = (id, target = { threadId: profile.thread, durableSessionId: profile.durableSession }) => digest([
+    'claude-native-profile-v1', profile.owner, target.threadId, launch.role, target.durableSessionId,
     profile.project.toLowerCase(), launch.workspace.toLowerCase(),
     ...(profile.lockedWorkspace ? [profile.lockedWorkspace.volume, profile.lockedWorkspace.file] : []),
     ...(profile.lockedProject ? [profile.lockedProject.volume, profile.lockedProject.file] : []),
@@ -104,15 +104,56 @@ export async function prepareNativeProfileSession(launch, env) {
           typeof status.configDirectory !== 'string' || !samePath(status.configDirectory, profile.path))
         throw new Error('Claude native login could not be confirmed');
     },
-    async bind(id) {
-      if (resume || !nativeId.test(id)) return;
-      const proof = receipt(id);
-      const path = locateReceipt(id);
+    async bind(id, target) {
+      if ((!target && resume) || !nativeId.test(id)) return;
+      const proof = receipt(id, target);
+      const path = join(profile.ownership, proof);
       await writeFile(path, proof, { flag: 'wx', mode: 0o600 }).catch(async (error) => {
         if (error.code !== 'EEXIST' || !await physicalFile(path) || await readFile(path, 'utf8') !== proof) throw error;
       });
     },
   };
+}
+
+export async function assertNativeHistoryIdle(launch) {
+  const profile = launch.existingProfile.path;
+  const id = launch.nativeSessionId;
+  const file = sdkTranscriptPath(profile, launch.workspace, id);
+  const registry = await opendir(join(profile, 'sessions')).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (registry) {
+    let checked = 0;
+    for await (const entry of registry) {
+      if (!entry.isFile() || !/^\d+\.json$/.test(entry.name)) continue;
+      if (++checked > 128) throw new Error('Claude live-session registry exceeds its budget');
+      const path = join(profile, 'sessions', entry.name);
+      const metadata = await physicalFile(path);
+      if (!metadata) continue;
+      if (metadata.size > 16_384) throw new Error('Claude process metadata exceeds its read budget');
+      const data = JSON.parse(await readFile(path, 'utf8'));
+      if (data.sessionId !== id || !Number.isSafeInteger(data.pid) || data.pid <= 0) continue;
+      try {
+        process.kill(data.pid, 0);
+      } catch (error) {
+        if (error.code === 'ESRCH') continue;
+        throw error;
+      }
+      throw new Error('Claude session already has an active writer');
+    }
+  }
+  const command = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  if (process.platform === 'win32') {
+    await execute(command, ['-NoProfile', '-NonInteractive', '-Command',
+      "$ErrorActionPreference = 'Stop'; $file = [IO.File]::Open($env:AGENT_CONTROL_TRANSCRIPT, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read -bor [IO.FileShare]::Delete); $file.Dispose()",
+    ], {
+      env: { ...process.env, AGENT_CONTROL_TRANSCRIPT: file }, timeout: 5_000, maxBuffer: 65_536, windowsHide: true,
+    });
+  } else {
+    const { stdout } = await execute('lsof', ['-F', 'fa', '--', file], { timeout: 1500, maxBuffer: 65_536 })
+      .catch((error) => { if (error.code === 1) return { stdout: '' }; throw error; });
+    if (/^a[wu]$/m.test(stdout)) throw new Error('Claude session already has an active writer');
+  }
 }
 
 export async function stageNativeSdkOptions(launch) {

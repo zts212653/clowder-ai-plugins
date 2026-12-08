@@ -30,7 +30,7 @@ async function inspectPlannedSession(runtime, hostSessionId, signal) {
 export function createClaudeSdkAdapter(query) {
   const sessions = new Map();
   const activeTurns = new Map();
-  return {
+  const adapter = {
     actions: {
       describe: (input) => ({
         title: 'Claude Code SDK',
@@ -42,6 +42,45 @@ export function createClaudeSdkAdapter(query) {
         return state.version ? { status: state.status, version: state.version } : { status: state.status };
       },
       catalog: (input, context) => readClaudeSdkCatalog(query, input, context),
+      async fork({ sessionId }, { nativeRuntime, signal }) {
+        const child = await nativeRuntime.openProcess({ hostSessionId: sessionId, planId: 'sdk-native-fork' }, signal);
+        try {
+          await child.endInput();
+          const [records, exits] = await Promise.all([
+            Array.fromAsync(readNdjson(child.stdout)), Array.fromAsync(child.exit),
+          ]);
+          if (records.length !== 1 || exits[0]?.code !== 0) throw new Error('Claude native fork did not complete');
+          return records[0];
+        } finally {
+          await child.terminate();
+        }
+      },
+      async compact({ sessionId }, context) {
+        const { nativeRuntime, signal } = context;
+        const prepared = await nativeRuntime.prepare({ hostSessionId: sessionId }, signal);
+        if (!prepared.existingProfile || !prepared.readOnly || sessions.has(sessionId) || !nativeIdPattern.test(sessionId))
+          throw new Error('Claude native compaction session is unavailable');
+        sessions.set(sessionId, {
+          cwd: prepared.cwd, model: prepared.model, nativeId: sessionId, planned: prepared,
+        });
+        let observed;
+        let completed = false;
+        try {
+          for await (const event of adapter.actions.startTurn(
+            { sessionId, invocationId: sessionId, prompt: '/compact', manualCompactionOnly: true }, context,
+          )) {
+            if (event.type === 'compaction_observed' && !observed) {
+              await nativeRuntime.publishCompaction(event.observation, signal);
+              observed = event.observation;
+            }
+            if (event.type === 'done') completed = event.outcome === 'completed';
+          }
+          if (!completed || !observed) throw new Error('Claude native session produced no manual compaction boundary');
+          return observed;
+        } finally {
+          sessions.delete(sessionId);
+        }
+      },
       openSession(input, context) {
         if (!input.instructions.trim() || activeTurns.has(input.sessionId)) {
           return { ok: false, code: 'failed', reason: 'Claude SDK session is unavailable' };
@@ -87,14 +126,15 @@ export function createClaudeSdkAdapter(query) {
           return;
         }
         const manualCompaction = input.manualCompactionOnly === true;
-        if (manualCompaction && (input.prompt !== '/compact' || !session.nativeId || nativeProfile?.permissionMode !== 'plan')) {
+        if (manualCompaction && (input.prompt !== '/compact' || !session.nativeId ||
+          !(nativeProfile?.permissionMode === 'plan' || session.planned?.readOnly))) {
           yield { type: 'done', outcome: 'failed', errorCode: 'claude_sdk_native_profile_grant_mismatch' };
           return;
         }
         const prepared = session.planned && await runtime.prepare({ hostSessionId: input.sessionId }, context.signal);
         const nativeRead = prepared ? prepared.workspaceRead === true : input.nativeToolMode === 'native-read';
-        const planId = (prepared?.existingProfile ? 'sdk-native-turn' : 'sdk-turn') +
-          (prepared?.readOnly ? '-read-only' : '');
+        const planId = manualCompaction && prepared ? 'sdk-native-compact' :
+          (prepared?.existingProfile ? 'sdk-native-turn' : 'sdk-turn') + (prepared?.readOnly ? '-read-only' : '');
         const controller = new AbortController();
         if (context.signal.aborted) controller.abort(context.signal.reason);
         const cancellation = addAbortListener(context.signal, () => controller.abort(context.signal.reason));
@@ -164,12 +204,14 @@ export function createClaudeSdkAdapter(query) {
                   if (!session.planned) return runtime.openProcess({ hostSessionId, args }, spawnSignal);
                   const process = preopened ?? await runtime.openProcess({ hostSessionId, planId }, spawnSignal);
                   try {
-                    await runtime.recordPreparedInput({
-                      nativeInstructions: session.instructions,
-                      declaredServerNames: nativeProfile?.mcpServerNames ?? [],
-                      ...(appendInstructions && { appendInstructions }),
-                      ...((nativeProfile ? nativeProfile.permissionMode === 'plan' : !nativeRead) && { readOnly: true }),
-                    }, spawnSignal);
+                    if (!manualCompaction) {
+                      await runtime.recordPreparedInput({
+                        nativeInstructions: session.instructions,
+                        declaredServerNames: nativeProfile?.mcpServerNames ?? [],
+                        ...(appendInstructions && { appendInstructions }),
+                        ...((nativeProfile ? nativeProfile.permissionMode === 'plan' : !nativeRead) && { readOnly: true }),
+                      }, spawnSignal);
+                    }
                     await process.write(Buffer.from(JSON.stringify({ args }) + '\n'));
                     return process;
                   } catch (error) {
@@ -400,6 +442,7 @@ export function createClaudeSdkAdapter(query) {
       sessions.clear();
     },
   };
+  return adapter;
 }
 
 export default {
