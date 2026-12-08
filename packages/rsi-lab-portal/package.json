@@ -17,6 +17,7 @@
   "files": [
     "dist",
     "plugin.yaml",
+    "npm-shrinkwrap.json",
     "README.md",
     "README.en.md",
     "assets",
