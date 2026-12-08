@@ -77,16 +77,21 @@ export function createRemoteServiceStatusReader(serviceUrl: string, signal: Abor
 }
 
 export function remoteServiceLabel(status: CollectiveRemoteServiceStatus) {
-  const address = new URL(status.serviceUrl).host;
+  const { host: address, protocol } = new URL(status.serviceUrl);
+  const https = protocol === 'https:';
   if (status.probe === 'timed_out')
     return `Remote Service check timed out (${address}) · The configured destination and existing data are retained while the next check retries.`;
   switch (status.state) {
     case 'unconfirmed':
       return `Remote Service status is not confirmed yet (${address}) · The configured destination is retained.`;
     case 'offline':
-      return `Cannot reach remote Service (${address}) · Check the SSH tunnel and Service. Existing connections and data are retained.`;
+      return https
+        ? `Cannot reach remote Service (${address}) · Check the HTTPS address, TLS certificate and Service. Existing connections and data are retained.`
+        : `Cannot reach remote Service (${address}) · Check the SSH tunnel and Service. Existing connections and data are retained.`;
     case 'instance_mismatch':
-      return 'This address reaches a different Service · Original connections remain unchanged. Check the SSH destination.';
+      return https
+        ? 'This address reaches a different Service · Original connections remain unchanged. Check the HTTPS reverse proxy destination.'
+        : 'This address reaches a different Service · Original connections remain unchanged. Check the SSH destination.';
     case 'setup_required':
       return 'Remote Service is online · Open Collective to finish its initial setup.';
     case 'unpaired':

@@ -152,6 +152,7 @@ export type WorkResultFileRecord = CollectiveWorkResultFile & {
 };
 
 export interface ServiceState {
+  readonly v1Sessions?: Record<string, import('./v1-model.js').V1Record>;
   readonly materialPublications: Record<
     string,
     import('../contracts/types/collective-material.js').CollectiveMaterialPublication

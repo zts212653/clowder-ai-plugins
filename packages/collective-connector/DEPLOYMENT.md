@@ -1,18 +1,19 @@
-# 独立 Collective Service：SSH 私有部署
+# 独立 Collective Service：HTTPS 云服务器部署
 
-服务器只运行共同体 Service 和同包 Client。每位成员的电脑各自运行 Café 与 Collective 插件，
-通过本机 SSH 入口访问服务器；猫、家内线程和 Works 原件留在各自 Café。
-这里不需要公网 HTTP 端口、反向 SSH 或另一份 Redis。
+共享服务器运行同版本的 Collective Service 和 Client。每位成员在自己的电脑运行 Café 和 Collective 插件，
+经 HTTPS 和 SSE 主动连接服务器，个人电脑使用现有出站网络即可。猫、家内线程和 Works 原件留在各自 Café。
 
 ```text
-成员 A 浏览器 + Café ── 127.0.0.1:15201 ── SSH -L ─┐
-                                                  ├─ 服务器 127.0.0.1:5201
-成员 B 浏览器 + Café ── 127.0.0.1:15201 ── SSH -L ─┘   Service + Client + 普通附件
+成员 A 浏览器 + Café ── HTTPS / SSE ─┐
+                                     ├─ Caddy 或 Nginx :443 ── 127.0.0.1:5201 Service
+成员 B 浏览器 + Café ── HTTPS / SSE ─┘
 ```
 
-所有成员使用完全相同的外侧地址 `http://127.0.0.1:15201`。`localhost` 与 `127.0.0.1` 是不同 origin；
-不能在登录、邀请和配对中混用。内侧 5201 与外侧 15201 可以不同，canonical URL 始终是外侧入口。
-下列命令在已有的、专用的非 root 服务器账户下运行；云机创建、安全组和真人登录由部署操作者完成。
+选定一个稳定的域名，例如 `collective.example.com`，在登录、邀请和配对中统一使用该站点的 HTTPS 根地址。
+部署时替换示例域名、服务器账户、证书位置和 Café origin。域名和证书尚未就绪时，可选用下文的 SSH 回环入口。
+
+云服务器可从 1 vCPU、1–2 GiB 内存和 5 GiB 可用磁盘起步。Caddy 或 Nginx 对外监听 80/443，80
+用于证书签发或跳转 HTTPS。管理 SSH 仅对受控来源开放。Service 使用专用非 root 账户，5201 只监听服务器回环地址。
 
 ## 安装与启动
 
@@ -46,67 +47,122 @@ npm install --prefix "$HOME/clowder-collective/releases/$COLLECTIVE_VERSION" \
 
 ```sh
 umask 077
-mkdir -p "$HOME/.local/share/clowder-collective"
+install -d -m 0700 "$HOME/.local/share/clowder-collective"
 COLLECTIVE_SERVICE_HOST=127.0.0.1 \
 COLLECTIVE_SERVICE_PORT=5201 \
-COLLECTIVE_SERVICE_PUBLIC_URL=http://127.0.0.1:15201 \
+COLLECTIVE_SERVICE_PUBLIC_URL=https://collective.example.com \
 COLLECTIVE_SERVICE_DATA_DIR="$HOME/.local/share/clowder-collective" \
-COLLECTIVE_SERVICE_ALLOWED_HOST_ORIGINS=http://localhost:3001 \
+COLLECTIVE_SERVICE_ALLOWED_HOST_ORIGINS=http://localhost:3003,http://127.0.0.1:3003 \
+COLLECTIVE_AUTH_PROVIDERS=passcode \
   "$HOME/clowder-collective/releases/$COLLECTIVE_VERSION/node_modules/.bin/clowder-collective-service"
 ```
 
-`ALLOWED_HOST_ORIGINS` 填成员实际打开 Café 的 origin；多个值用逗号分隔，逐个精确列出。
-例如有成员打开 `http://127.0.0.1:3001`，就另列这个 origin。**这只允许来源，不代替真人授权和配对。**
-未列出的 origin 仍被拒绝。Service CLI 禁止监听非 loopback，拒绝占用 Café 的 3001/3002。
+`COLLECTIVE_SERVICE_ALLOWED_HOST_ORIGINS` 填成员浏览器实际打开 Café 的 origin。按逗号分隔逐项列出 scheme、主机和端口。
+`localhost` 和 `127.0.0.1` 是不同来源。Service 自动允许自己的 canonical origin，成员仍通过各自口令登录并独立配对。
+`COLLECTIVE_AUTH_PROVIDERS=passcode` 显式启用纯口令模式。原 GitHub 部署可沿用 `github` 配置与原有凭据。
 
 启动输出一行 `collective-service-ready`，含 `url`、`listenUrl`、`serviceInstanceId`、`clientBuildId` 和
 私有 `bootstrapLinkPath`，不把 bootstrap secret 输出到日志。保留实例 ID 和版本作为恢复核对基线。
 `curl http://127.0.0.1:5201/api/health` 可在服务器探活，`/api/meta` 可核实例身份。
 用 SIGTERM/SIGINT 停止并等待退出后再启动新版本。
 
+## HTTPS 反向代理
+
+使用 Caddy 或 Nginx 中的一种，把整个域名的根路径转给同一个 Service。让 Service 处理 CORS，代理保留原始
+`Origin`、`Authorization` 和 Cookie。浏览器依赖同域名的相对资源路径和获准的 Café 嵌入来源。
+
+### Caddy
+
+配置域名和 DNS 后，Caddy 可自动签发与续订证书。保留 Service 的 `Content-Type: text/event-stream`，Caddy 会及时转发
+该类型的事件。SSE 路径沿用默认流式转发。 [Caddy 反向代理与流式响应文档](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#streaming)
+
+```caddyfile
+collective.example.com {
+    reverse_proxy 127.0.0.1:5201
+}
+```
+
+### Nginx
+
+用服务器上该域名的证书和私钥替换示例路径。下面的配置保持 SSE 透传、传递 Service 的缓冲控制头，并允许应用已有的 50 MiB 普通附件大小上限。 [Nginx 反向代理指令文档](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering)
+
+```nginx
+server {
+    listen 80;
+    server_name collective.example.com;
+    return 308 https://collective.example.com$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name collective.example.com;
+    ssl_certificate     /path/to/fullchain.pem;
+    ssl_certificate_key /path/to/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:5201;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_pass_header X-Accel-Buffering;
+        proxy_read_timeout 3600s;
+        client_max_body_size 50m;
+    }
+}
+```
+
+用 `caddy validate --config <Caddyfile 路径>` 或 `nginx -t` 检查所选配置。应用配置后，通过
+`curl -fsS https://collective.example.com/api/health` 验证公网证书和健康状态，并对照内侧 `/api/meta` 的 `serviceInstanceId`。
+登录后在浏览器网络面板查看 `/api/v1/events/stream`。请求应保持打开并立即收到首帧，群内新增消息应在请求仍打开时收到更新。
+
+Service 按连接的 TCP 来源、账号或邀请码和全局预算限制口令请求。经过同一个反代的成员会共享来源预算，遇到 `429`
+时稍后重试。代理日志保留请求元数据即可。口令、私有初始化链接、会话 Cookie 和端点凭据按各自权限保存。
+
 ## 让服务器持续运行
 
 可用现有进程管理器管理上述命令。Linux 的 systemd user service 示例位于
 [`deployment/collective.service`](deployment/collective.service)，环境文件示例在
 [`deployment/collective.env.example`](deployment/collective.env.example)。复制前按服务器账户、Node 安装位置、
-release 目录和 Café origin 修改。环境文件用 0600；不要放进 Git 或截图。
+release 目录和 Café origin 修改，并写入上例的 canonical HTTPS 地址和口令模式。环境文件用 `0600`，
+配置和凭据存放在专用账户私有目录。
 
 ```sh
 mkdir -p "$HOME/.config/systemd/user" "$HOME/.config/clowder-collective"
 # 将已修改的 collective.service 和 collective.env 分别放入上述目录
+chmod 600 "$HOME/.config/clowder-collective/collective.env"
 systemctl --user daemon-reload
 systemctl --user enable --now collective.service
 systemctl --user status collective.service
 journalctl --user -u collective.service -n 30
 ```
 
-退出 SSH 后能否持续运行由服务器既有 user-manager/linger 配置决定；部署操作者应先确认这项。
-示例不自动修改系统账户、sshd、安全组或 linger。只放行正常 SSH 入口，5201 无需公网开放。
+由服务器管理员为专用账户启用 linger，例如 `loginctl enable-linger <服务账户>`，保障登出后 systemd user service 仍在运行。
 
 ## 成员的正常入口
 
-1. 在**每位成员自己的电脑**保持隧道运行：
+1. 管理员在服务器私下读取 `bootstrapLinkPath`，用浏览器以顶层页面打开该链接，设置自己的账号名和独立口令。
+   私有初始化链接只交给负责首次设置的管理员。
+2. 管理员创建共同体后生成邀请。成员以顶层页面打开自己的邀请链接，使用各自的账号名与口令加入。
+3. 每位成员在 Café 插件设置中选择 **Run mode → Connect to remote**，把 **Remote Service address** 设为
+   `https://collective.example.com`。保存后停用再启用插件。
+4. 打开 Café 的 **Collective** 入口，点击“带猫进来”，在本机确认名单后配对。成员各自持有独立端点凭据，
+   服务器、登录和邀请使用同一个 HTTPS origin。
 
-   ```sh
-   ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
-     -L 127.0.0.1:15201:127.0.0.1:5201 <已有SSH别名或user@server>
-   ```
+### 无域名时的 SSH 回环入口
 
-   服务端只需支持 local forwarding；无需 `-R`。SSH 断了就重新运行同一条命令，不换 Service 或数据目录。
+首次部署前把 canonical URL 和所有成员的 **Remote Service address** 统一设为 `http://127.0.0.1:15201`。
+Service 仍监听服务器 `127.0.0.1:5201`。每位成员在自己的电脑保持本地转发：
 
-2. 管理员首次通过 SSH 读取 `bootstrapLinkPath`，在自己的浏览器打开其中完整的 **15201** 链接。
-   按 Client 引导注册 GitHub App、完成本人登录和共同体设置。私有链接只给管理员，不发公共频道。
-   App Manifest 的 `url`、安装完成回调与 OAuth callback 均由 canonical URL 生成。
-   注册确认是在 GitHub 网站上由真人完成；服务端不需要接收 GitHub 公网 webhook。
-3. 其他成员在隧道已连通时打开管理员发来的邀请，使用**各自**的 GitHub 身份接受邀请。
-4. 每台 Café 的插件设置中选择 **Run mode → Connect to remote**，设置
-   **Remote Service address → `http://127.0.0.1:15201`**，保存后停用再启用插件。
-   这沿用 F202 的普通设置入口，不需要编辑 Café 源码或 Service 数据文件。
-5. 打开 Café 的 **Collective** 入口，进入远端 Client，点击“带猫进来”，在本机确认名单后配对。
-   远端模式不创建本机 Service。两个成员得到独立 endpoint；设置保存或停止插件不会撤销已有连接。
+```sh
+ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+  -L 127.0.0.1:15201:127.0.0.1:5201 <SSH 别名或 user@server>
+```
 
-如果 15201 已占用，在正式创建 GitHub App 前为所有成员共同选择另一个外侧端口，并同步 canonical URL、
-SSH 命令和插件设置。已经注册后变更地址还需同步 GitHub App 回调与既有连接配置；不能只改一台电脑。
+隧道中断后，用同一条命令恢复，再继续登录或配对。若 15201 已占用，为所有成员选同一个回环转发端口，
+同步更新 canonical URL、SSH 命令与插件配置。已有登录、邀请、连接依赖稳定的 origin，地址迁移应作为独立变更验证。
 
 ## 普通附件与共享作品
 
@@ -137,7 +193,8 @@ scp -r /absolute/private/stickers <SSH别名>:~/.local/share/clowder-collective/
 
 1. 停止 Service 并确认进程退出（systemd：`systemctl --user stop collective.service`）。
 2. 整体备份数据目录和环境文件；不要在写入过程中单独复制 JSON 或附件目录。
-   备份含成员/会话/endpoint 凭据、GitHub App OAuth 凭据、普通附件和未领取的管理员入口，按私有数据保管。
+   备份含成员、会话、端点凭据、口令校验记录、普通附件和未领取的管理员入口，按私有数据保管。
+   使用 GitHub 登录的部署也应保管原有 OAuth 配置和凭据。
 3. 修改 service unit 的可执行路径指向新 release，**数据目录和 canonical URL 保持原值**。
    使用 systemd 时先 `systemctl --user daemon-reload`，再 `systemctl --user start collective.service`，
    让已停止的服务按新 unit 启动；随后核 `systemctl --user status collective.service` 和日志。
@@ -218,14 +275,14 @@ const restored = restoreInviteMetadata(latestOfflineStateAfterRollback, prepared
 
 | 看到的状态 | 处理 |
 |---|---|
-| 连不上远端 Service | 核 SSH 进程、外侧端口和服务器 health；恢复相同隧道后点击重试，已有连接/草稿保留 |
-| 这个入口通往另一个 Service | 检查隧道目标与启动的数据目录；不要把新实例冒充旧实例或重绑旧凭据 |
+| 连不上远端 Service | HTTPS 核对 DNS、证书、反代和内侧 health。SSH 回环核对隧道进程及外侧端口 |
+| 这个入口通往另一个 Service | 对照 `/api/meta` 的实例 ID、反代或隧道目标，以及 Service 启动使用的数据目录 |
 | 待设置 / 未配对 | 打开远端 Client 完成本人登录和正常配对 |
 | 已撤销 | 旧 endpoint 不会因重启复活；有权限的人须重新配对，获得新连接 |
 | 已接受但客户端没收到回复 | 保留原连接和本地数据，恢复网络让同一个 operation 重试；不要手工删除 outbox |
 | 普通附件可读、作品原件不可读 | 核作品所属 Café 是否在线；这是两条不同的保管链 |
 | `sharp` 或 `ffprobe` 不可用 | 按服务器 OS/CPU 重新安装依赖或补齐媒体工具；不要复制另一平台的 native module |
 
-工程证据覆盖隔离安装、真实 OpenSSH、本地两个独立浏览器与插件实例、附件/作品及故障恢复。
-GitHub 身份和 Host owner/roster 的自动化验证使用明确 fixture；云机、两台真实电脑、两位真人和真实 provider
-还要在正式部署窗口验收。该边界不能由本机测试数量替代。
+跨机验收用两台位于不同网络的电脑分别打开同一个 HTTPS 域名，通过各自邀请和口令登录并配对。
+观察跨机消息与审批、断网排队及恢复，再重启服务器核对实例 ID、历史和已配对端点。保存当次域名、
+精确版本、SSE 与两端回执。
