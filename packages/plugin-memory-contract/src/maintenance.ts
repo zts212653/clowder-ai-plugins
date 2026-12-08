@@ -100,6 +100,26 @@ const document = z.object({
 });
 export type MemoryIndexDocument = z.infer<typeof document>;
 
+/** Reconcile only the activation's configured global knowledge source roots. */
+export const INDEX_GLOBAL_REBUILD = 'index.global.rebuild' as const;
+export const memoryGlobalRebuildRequest = z.object({
+  operation: z.literal(INDEX_GLOBAL_REBUILD),
+  input: z.object({}).strict(),
+}).strict();
+export type MemoryGlobalRebuildRequest = z.infer<typeof memoryGlobalRebuildRequest>;
+
+export const memoryGlobalRebuildResult = z.object({
+  docsIndexed: z.number().int().nonnegative(),
+  docsSkipped: z.number().int().nonnegative(),
+  durationMs: z.number().nonnegative(),
+  privacyAudit: z.object({
+    personalSources: z.number().int().nonnegative(),
+    purgedFromGlobal: z.number().int().nonnegative(),
+    reLayeredPrivate: z.number().int().nonnegative(),
+  }).strict(),
+}).strict();
+export type MemoryGlobalRebuildResult = z.infer<typeof memoryGlobalRebuildResult>;
+
 export const INDEX_DOCUMENTS_COMMIT = 'index.documents.commit' as const;
 export const memoryIndexDocumentsCommit = z.object({
   operation: z.literal(INDEX_DOCUMENTS_COMMIT),

@@ -3,7 +3,7 @@ import type { SessionInitPayload, SessionInitResult } from '@clowder-ai/plugin-c
 import { validateManifest } from '@clowder-ai/plugin-contract/manifest-validation';
 import { knowledgeOperations, libraryPageDocumentOperations, libraryReadOperations } from '@clowder-ai/plugin-memory-contract/library';
 import { distillationOperations, governanceOperations, reflectDispatchSchema } from '@clowder-ai/plugin-memory-contract/governance';
-import { isAbsolute } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import {
   MEMORY_PROTOCOL_MAJOR,
   MEMORY_REQUIRED_OPERATIONS,
@@ -13,7 +13,7 @@ import {
 } from '@clowder-ai/plugin-memory-contract';
 import { entityOutputSchemas } from '@clowder-ai/plugin-memory-contract/entity';
 import { eventOutputSchemas } from '@clowder-ai/plugin-memory-contract/event';
-import { INDEX_DOCUMENTS_COMMIT, INDEX_DOCUMENTS_MAINTAIN, INDEX_PROJECT_DOCUMENTS, INDEX_SUMMARY_COMMIT, INDEX_SUMMARY_MAINTAIN, INDEX_THREADS_RECALL, INDEX_THREADS_WRITE, INDEX_VECTORS_COMMIT, INDEX_VECTORS_PREPARE, INDEX_VECTORS_FINISH, INDEX_VECTORS_MAINTAIN, memoryProjectDocuments, memoryProjectIndexResponses } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { INDEX_DOCUMENTS_COMMIT, INDEX_DOCUMENTS_MAINTAIN, INDEX_GLOBAL_REBUILD, INDEX_PROJECT_DOCUMENTS, INDEX_SUMMARY_COMMIT, INDEX_SUMMARY_MAINTAIN, INDEX_THREADS_RECALL, INDEX_THREADS_WRITE, INDEX_VECTORS_COMMIT, INDEX_VECTORS_PREPARE, INDEX_VECTORS_FINISH, INDEX_VECTORS_MAINTAIN, memoryProjectDocuments, memoryProjectIndexResponses } from '@clowder-ai/plugin-memory-contract/maintenance';
 import { matterOutputSchemas } from '@clowder-ai/plugin-memory-contract/matter';
 import {
   CAPSULE_APPROVAL_OPERATION,
@@ -43,7 +43,8 @@ import { createEntityProposalDispatch } from './operations/entity-proposal-decis
 import { dispatchEntityProposalCapture } from './operations/entity-proposal-capture.js';
 import { createEntityDispatch } from './operations/entity.js';
 import { createCurationRuntime } from './operations/curation.js';
-import { createDistillation } from './operations/distillation.js';
+import { createDistillation, openKnowledgeProjection } from './operations/distillation.js';
+import { createGlobalKnowledgeRebuild } from './operations/global-knowledge-rebuild.js';
 import { dispatchCallbackEvidence } from './operations/callback-evidence.js';
 import { createDiaryProjection } from './operations/diary.js';
 import { dispatchEventCorrectionCapture } from './operations/event-correction-capture.js';
@@ -125,7 +126,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 /** The single typed business entry point. */
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
-function memoryDescriptor({ tasteReady, tasteViewReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady, recallLifecycleReady, recallTrajectoryReady,
+function memoryDescriptor({ tasteReady, tasteViewReady, projectReady, diaryReady, messageSearchReady, distillationReady, globalRebuildReady, observatoryReady, recallPageReady, recallLifecycleReady, recallTrajectoryReady,
   cueBatchReady, cueToolsReady, cueInvocationReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, pageDocumentReady, peopleOwnerMutationsReady, peopleBrowserOwnerActionsReady, peopleRedactionReady, peopleDeferredReadReady, peopleDeferredActionReady, eventCorrectionReady, eventCorrectionCaptureReady, eventOwnerActionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, entityProposalCaptureReady, profileProposalReady, profileProposalCaptureReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, searchAnswerPublicationReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
   tasteReady: boolean;
   tasteViewReady: boolean;
@@ -133,6 +134,7 @@ function memoryDescriptor({ tasteReady, tasteViewReady, projectReady, diaryReady
   diaryReady: boolean;
   messageSearchReady: boolean;
   distillationReady: boolean;
+  globalRebuildReady: boolean;
   observatoryReady: boolean;
   cueBatchReady: boolean;
   cueToolsReady: boolean;
@@ -196,6 +198,7 @@ function memoryDescriptor({ tasteReady, tasteViewReady, projectReady, diaryReady
       ...(peopleDeferredReadReady ? ['people.deferred.list'] : []),
       ...(peopleDeferredActionReady ? ['people.deferred.action'] : []),
       ...(distillationReady ? distillationOperations : []),
+      ...(globalRebuildReady ? [INDEX_GLOBAL_REBUILD] : []),
       'memory.reflect',
       ...(curationReady ? ['curation.config.get', 'curation.config.set', 'curation.status'] : []),
       ...(peopleReadReady ? ['people.recall', 'people.drill', 'people.proposal.status'] : []),
@@ -292,6 +295,16 @@ function requireMemoryPorts(host: ModulePluginHostShape): MemoryHostPorts {
   ) {
     throw new TypeError('memory plugin requires the canonical Host Profile and Event data locations');
   }
+  const globalScope = memoryData?.globalKnowledge;
+  if (globalScope && (
+    typeof globalScope.ownerUserId !== 'string' || !globalScope.ownerUserId.trim() ||
+    !isAbsolute(memoryData?.globalDbPath ?? '') ||
+    !isAbsolute(globalScope.skillsRoot ?? '') ||
+    !isAbsolute(globalScope.memoryRoot ?? '') ||
+    (globalScope.personalDbPath !== undefined && !isAbsolute(globalScope.personalDbPath))
+  )) {
+    throw new TypeError('memory plugin requires configured global knowledge source and database locations');
+  }
   return ports as ModulePluginHostShape & MemoryHostPorts;
 }
 
@@ -358,10 +371,22 @@ async function activate(ports: MemoryHostPorts) {
       console.warn('[memory] Profile opening projection unavailable', error);
     }
   };
-  const startupOwner = memoryData.projectIndex?.ownerUserId ?? memoryData.tasteOwnerUserId ?? memoryData.diaryOwnerUserId;
+  const { globalDbPath, globalKnowledge } = memoryData;
+  const startupOwner = memoryData.projectIndex?.ownerUserId ?? memoryData.tasteOwnerUserId ??
+    memoryData.diaryOwnerUserId ?? globalKnowledge?.ownerUserId;
   if (startupOwner) refreshCapsule(startupOwner);
-  const distillation = startupOwner && memoryData.globalDbPath && createDistillation(storage, memorySource,
-    { dataDir: memoryData.dataDir, globalDbPath: memoryData.globalDbPath, ownerUserId: startupOwner });
+  const distillation = startupOwner && globalDbPath && createDistillation(storage, memorySource,
+    { dataDir: memoryData.dataDir, globalDbPath, ownerUserId: startupOwner });
+  let personalProjection: ReturnType<typeof openKnowledgeProjection> | undefined;
+  const globalRebuild = globalKnowledge && globalDbPath && distillation &&
+    createGlobalKnowledgeRebuild(storage, memorySource, {
+      ...globalKnowledge,
+      distilledRoot: join(memoryData.dataDir, 'distilled-truths'),
+      openGlobal: distillation.openGlobalProjection,
+      openPersonal: () => globalKnowledge.personalDbPath
+        ? (personalProjection ??= openKnowledgeProjection(globalKnowledge.personalDbPath, [storage.db.name, globalDbPath]))
+        : undefined,
+    });
   const diary = memoryData.diaryOwnerUserId && createDiaryProjection(storage, memorySource, memoryData.dataDir, memoryData.diaryOwnerUserId);
   const profile = new ProfileMemoryLifecycleStore({
     db: storage.db,
@@ -440,7 +465,8 @@ async function activate(ports: MemoryHostPorts) {
     peopleProposalWriteReady: Boolean(ports.memoryPeopleRead?.readProposalMessage && ports.memoryPeopleWrite?.changePublication && ports.memoryPeoplePublication),
     peopleDeferWriteReady: Boolean(peopleRegistry && ports.memoryPeopleRead?.readProposalMessage && ports.memoryPeopleDeferredCapture?.bindDeferredCaptureReentry && ports.memoryPeopleDeferredCapture.rearmDeferredCapture && ports.memoryPeopleOpportunity),
     peopleAbstainReady: Boolean(ports.memoryPeopleOpportunity),
-    messageSearchReady: Boolean(messageSearch), distillationReady: Boolean(distillation), observatoryReady: Boolean(observatory),
+    messageSearchReady: Boolean(messageSearch), distillationReady: Boolean(distillation),
+    globalRebuildReady: Boolean(globalRebuild), observatoryReady: Boolean(observatory),
     cueBatchReady: Boolean(admitCueInvocation), cueToolsReady: Boolean(cueTools), peopleReadReady: Boolean(peopleReads),
     cueInvocationReady: Boolean(cueInvocation),
     recallPageReady: Boolean(admitCueInvocation && memoryData.projectIndex && ports.memoryRecallPage),
@@ -472,6 +498,7 @@ async function activate(ports: MemoryHostPorts) {
       turnHooks.close();
       if (diary) diary.close();
       if (distillation) distillation.close();
+      personalProjection?.close();
     },
     actions: {
       'memory.turnOpening': turnHooks.init,
@@ -596,6 +623,7 @@ async function activate(ports: MemoryHostPorts) {
             return dispatchPerspective(storage.db, memorySource, search, memoryData.projectIndex, input, ports.memoryPerspectiveSource);
           }
           if (operation.startsWith('knowledge.') && knowledge) return knowledge.dispatch(input);
+          if (operation === INDEX_GLOBAL_REBUILD && globalRebuild) return globalRebuild(input);
           if (operation.startsWith('distillation.') && distillation) return distillation.dispatch(input);
           if (operation === 'search.callback_evidence')
             return dispatchCallbackEvidence(storage.db, new EntityRegistryStore(storage.db), memorySource, input);

@@ -37,8 +37,11 @@ export function createDistillation(
 ) {
   const { db } = storage;
   let global: Database.Database | undefined;
+  const openGlobalProjection = (): Database.Database =>
+    (global ??= openKnowledgeProjection(paths.globalDbPath, [db.name]));
   const candidateTableExists = () => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'distillation_candidates'").get());
   return {
+    openGlobalProjection,
     close() {
       global?.close();
     },
@@ -82,18 +85,7 @@ export function createDistillation(
           const target = join(root, `${id}.md`);
           const existing = lstatSync(target, { throwIfNoEntry: false });
           if (existing && !existing.isFile()) return { status: 503, error: 'Distilled truth source is unavailable' };
-          if (!global) {
-            if (paths.globalDbPath !== ':memory:' && db.name !== ':memory:') {
-              const local = statSync(db.name, { bigint: true });
-              const target = statSync(paths.globalDbPath, { bigint: true });
-              if (local.dev === target.dev && local.ino === target.ino) throw new Error('Global knowledge must use a separate database');
-            }
-            global = new Database(paths.globalDbPath, {
-              nativeBinding: memorySqliteBinding(), fileMustExist: paths.globalDbPath !== ':memory:',
-            });
-            loadMemoryVectorExtension(global);
-          }
-          const projection = global;
+          const projection = openGlobalProjection();
           const content = formatDistilledTruth(row, evidence, caller.userId, reviewedAt);
           projection.transaction(() => {
             projection.prepare(`
@@ -161,6 +153,26 @@ export function createDistillation(
       });
     },
   };
+}
+
+/** A projection must never alias a canonical database owned by a different lane. */
+export function openKnowledgeProjection(path: string, otherPaths: readonly string[]): Database.Database {
+  if (path !== ':memory:') {
+    const target = statSync(path, { bigint: true });
+    for (const other of otherPaths) {
+      if (other === ':memory:') continue;
+      const canonical = statSync(other, { bigint: true });
+      if (target.dev === canonical.dev && target.ino === canonical.ino) {
+        throw new Error('Global knowledge must use a separate database');
+      }
+    }
+  }
+  const db = new Database(path, {
+    nativeBinding: memorySqliteBinding(), fileMustExist: path !== ':memory:',
+  });
+  db.pragma('busy_timeout = 5000');
+  loadMemoryVectorExtension(db);
+  return db;
 }
 
 function resolveDistilledTruthRoot(dataDir: string): string {
