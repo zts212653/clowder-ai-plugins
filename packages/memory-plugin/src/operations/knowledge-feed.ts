@@ -1,7 +1,10 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 
-import { knowledgeDispatchSchema, type KnowledgeMarker } from '@clowder-ai/plugin-memory-contract/library';
+import {
+  type KnowledgeCollectionPort, type KnowledgeMarker, knowledgeApprovalCollectionsResultSchema,
+  knowledgeApprovedDocumentResultSchema, knowledgeDispatchSchema,
+} from '@clowder-ai/plugin-memory-contract/library';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 
@@ -19,12 +22,14 @@ const settled = new Set<KnowledgeMarker['status']>(['approved', 'materialized', 
 const sensitivity = z.enum(['private', 'restricted', 'internal', 'public']);
 const collectionMetadata = z.object({ id: z.string(), sensitivity }).array();
 const PROJECT = 'project:cat-cafe';
+const sensitivityOrder = { restricted: 0, private: 1, internal: 2, public: 3 } as const;
 
 export function createKnowledgeFeed(
   db: Database.Database,
   source: Pick<MemoryHostPorts['memorySource'], 'caller' | 'assertCurrent'>,
   config: { dataDir: string; docsRoot: string; ownerUserId: string },
   updateIndex: (paths: string[], assertCurrent: () => Promise<void>) => Promise<unknown>,
+  collections?: KnowledgeCollectionPort,
 ) {
   const markers = new MarkerQueue(join(config.docsRoot, 'markers'));
   let writes = Promise.resolve();
@@ -59,44 +64,87 @@ export function createKnowledgeFeed(
           return { status, markerId };
         }
         const { targetCollectionId, confirmVisibilityWidening } = request.input;
-        if (targetCollectionId && targetCollectionId !== PROJECT) {
-          return { status: 503, error: 'Target collection store unavailable: ' + targetCollectionId };
-        }
         const marker = (await markers.list()).find((row) => row.id === markerId);
         if (!marker) return { status: 500, error: 'Failed to approve candidate' };
-        if (!targetCollectionId && marker.targetCollectionId && marker.targetCollectionId !== PROJECT) {
-          return { status: 503, error: 'Target collection store unavailable: ' + marker.targetCollectionId };
+        const sourceCollectionId = marker.sourceCollectionId;
+        const requestCollections = {
+          ...(sourceCollectionId ? { sourceCollectionId } : {}),
+          ...(targetCollectionId ? { targetCollectionId } : {}),
+        };
+        const current = collections
+          ? knowledgeApprovalCollectionsResultSchema.parse(await collections.describeApprovalCollections(requestCollections))
+          : undefined;
+        const target = current?.target;
+        if (targetCollectionId && collections) {
+          if (!current?.catalogAvailable) return { status: 400, error: 'Collection catalog unavailable' };
+          if (target?.id !== targetCollectionId) return { status: 400, error: 'Unknown target collection: ' + targetCollectionId };
+          if (target.status === 'archived') return { status: 409, error: 'Target collection is archived: ' + targetCollectionId };
+        } else if (targetCollectionId && targetCollectionId !== PROJECT) {
+          return { status: 503, error: 'Target collection store unavailable: ' + targetCollectionId };
         }
-        const sourceCollection = marker.sourceCollectionId;
-        const sourceRank = marker.sourceSensitivity ?? collectionSensitivity(config.dataDir, sourceCollection);
-        if (sourceCollection && !sourceRank) return { status: 400, error: 'Source collection sensitivity is unavailable' };
-        if (sourceRank === 'private' || sourceRank === 'restricted') {
-          if (!targetCollectionId) return { status: 400, error: 'targetCollectionId required for private/restricted source markers' };
-          if (confirmVisibilityWidening !== true) return {
+
+        const sourceSensitivity = marker.sourceSensitivity ??
+          (collections ? current?.sourceSensitivity : collectionSensitivity(config.dataDir, sourceCollectionId));
+        if (!collections && sourceCollectionId && !sourceSensitivity) {
+          return { status: 400, error: 'Source collection sensitivity is unavailable' };
+        }
+        if (!targetCollectionId && (sourceSensitivity === 'private' || sourceSensitivity === 'restricted')) {
+          return { status: 400, error: 'targetCollectionId required for private/restricted source markers' };
+        }
+        if (targetCollectionId && sourceCollectionId !== targetCollectionId && sourceSensitivity) {
+          const from = sensitivity.safeParse(sourceSensitivity);
+          if (!from.success) {
+            return { status: 400, error: `visibility-widening blocked: unrecognized source sensitivity "${sourceSensitivity}"` };
+          }
+          const to = target?.sensitivity ?? 'internal';
+          if (sensitivityOrder[to] > sensitivityOrder[from.data] && confirmVisibilityWidening !== true) return {
             status: 400,
             error: 'visibility-widening requires confirmation',
-            detail: `Promoting from ${sourceRank} (${sourceCollection ?? 'unknown source collection'}) to internal (${targetCollectionId}) widens visibility. Set confirmVisibilityWidening: true to proceed.`,
+            detail: `Promoting from ${from.data} (${sourceCollectionId ?? 'unknown source collection'}) to ${to} (${targetCollectionId}) widens visibility. Set confirmVisibilityWidening: true to proceed.`,
           };
         }
-        if (sourceRank !== undefined && !sensitivity.safeParse(sourceRank).success) {
-          return { status: 400, error: `visibility-widening blocked: unrecognized source sensitivity "${sourceRank}"` };
+        if (target && !target.hasStore) {
+          return { status: 400, error: 'Target collection store unavailable: ' + target.id };
         }
+
+        await source.assertCurrent();
         await markers.transition(markerId, 'approved', targetCollectionId ? { targetCollectionId } : undefined);
         try {
-          const target = { ...marker, targetCollectionId: targetCollectionId ?? marker.targetCollectionId };
-          const docsRoot = realpathSync(config.docsRoot);
-          const materialized = await materializeKnowledge(docsRoot, target, async (path, anchor) => {
+          const approved = { ...marker, targetCollectionId: targetCollectionId ?? marker.targetCollectionId };
+          const external = target && target.id !== PROJECT && !target.defaultTarget ? target : undefined;
+          if (external && !isAbsolute(external.root)) throw new Error('Invalid collection root');
+          const docsRoot = realpathSync(external?.root ?? config.docsRoot);
+          const assertMaterializationCurrent = async () => {
+            await source.assertCurrent();
+            if (!external || !collections) return;
+            const refreshed = knowledgeApprovalCollectionsResultSchema.parse(await collections.describeApprovalCollections(requestCollections));
+            const same = refreshed.target;
+            if (!same || same.id !== external.id || same.root !== external.root || same.status === 'archived' ||
+              !same.hasStore || same.defaultTarget || same.sensitivity !== external.sensitivity ||
+              refreshed.sourceSensitivity !== current?.sourceSensitivity) throw new Error('Target collection changed');
+          };
+          const materialized = await materializeKnowledge(docsRoot, approved, async (path, anchor) => {
+            if (external && collections) {
+              const result = knowledgeApprovedDocumentResultSchema.parse(await collections.indexApprovedDocument({
+                collectionId: external.id, relativePath: relative(docsRoot, path).replaceAll('\\', '/'), anchor,
+              }));
+              return result.status === 'indexed';
+            }
             await updateIndex([path], source.assertCurrent);
             const row = db.prepare<[string], { source_path: string | null }>('SELECT source_path FROM evidence_docs WHERE anchor = ?').get(anchor);
             return row?.source_path?.replaceAll('\\', '/') === relative(docsRoot, path).replaceAll('\\', '/');
-          }, source.assertCurrent);
+          }, assertMaterializationCurrent);
           await markers.transition(markerId, 'materialized');
           return { status: 'approved', markerId, materialized, targetCollectionId };
         } catch {
           // Keep the source approved if its document could not be created.
           return { status: 'approved', markerId, targetCollectionId };
         }
-      });
+      }).catch(() => ({
+        status: 500,
+        error: request.operation === 'knowledge.approve' ? 'Failed to approve candidate'
+          : request.operation === 'knowledge.reject' ? 'Failed to reject candidate' : 'Failed to undo approval',
+      }));
     },
   };
 }
@@ -145,6 +193,7 @@ async function materializeKnowledge(
   const kind = marker.targetKind ?? 'lesson';
   if (!Object.hasOwn(targetDirectories, kind)) throw new Error(`Invalid targetKind: ${kind}`);
   const directory = join(docsRoot, targetDirectories[kind as keyof typeof targetDirectories]);
+  await assertCurrent();
   const entry = lstatSync(directory, { throwIfNoEntry: false });
   if (!entry) mkdirSync(directory);
   else if (!entry.isDirectory()) throw new Error('Invalid knowledge destination');

@@ -1,4 +1,4 @@
-import type { LibraryReadSourcePort } from '@clowder-ai/plugin-memory-contract/library';
+import type { KnowledgeCollectionPort, LibraryReadSourcePort } from '@clowder-ai/plugin-memory-contract/library';
 import type { CurationSourcePort } from '@clowder-ai/plugin-memory-contract/curation';
 import type { MemoryPeopleDeferredActionsPort, MemoryPeopleDeferredCapturePort, MemoryPeopleDeferredReadPort, MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort, MemoryPeopleSubjectPort, MemoryPeopleOwnerMutationStore, MemoryPeopleRedactionStore, MemoryPeopleProposalForgetReadStore } from '@clowder-ai/plugin-memory-contract/people';
 import type { CueInvocationAdmission } from '@clowder-ai/plugin-memory-contract/cue';
@@ -24,6 +24,7 @@ export interface MemoryHostPorts {
   readonly memoryPeopleDeferredActions?: MemoryPeopleDeferredActionsPort;
   readonly memoryPeopleProposalForgetRead?: MemoryPeopleProposalForgetReadStore;
   readonly memoryLibraryRead?: LibraryReadSourcePort;
+  readonly memoryKnowledgeCollections?: KnowledgeCollectionPort;
   readonly memoryThreadKv: MemoryThreadKvPort;
   readonly memoryDatabase: MemoryDatabasePort;
   readonly memoryEmbedding?: MemoryEmbeddingPort;

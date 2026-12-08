@@ -256,7 +256,7 @@ async function activate(ports: MemoryHostPorts) {
   const documents = memoryData.projectIndex && new ProjectDocumentIndex(storage, memoryData.projectIndex);
   const knowledge = documents && memoryData.projectIndex && createKnowledgeFeed(storage.db, memorySource,
     { dataDir: memoryData.dataDir, docsRoot: memoryData.projectIndex.docsRoot, ownerUserId: memoryData.projectIndex.ownerUserId },
-    (paths, assertCurrent) => documents.update(paths, assertCurrent));
+    (paths, assertCurrent) => documents.update(paths, assertCurrent), ports.memoryKnowledgeCollections);
   const tasteWriter = memoryData.tasteProjectRoot && createTasteWriteDispatch(
     storage, memoryData.tasteProjectRoot, memorySource, {
       publisherName: memoryData.tastePublisherName,

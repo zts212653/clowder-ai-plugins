@@ -68,3 +68,87 @@ test('knowledge feed keeps owner-scoped marker history and project approval, und
   assert.deepEqual(await feed.dispatch({ operation: 'knowledge.reject', input: { markerId: 'sample' } }),
     { status: 'rejected', markerId: 'sample' });
 });
+
+test('knowledge approval preserves external target policy, exact file paths and scanner results', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'clowder-knowledge-external-'));
+  const docsRoot = join(root, 'docs');
+  const externalRoot = join(root, 'external');
+  const markers = join(docsRoot, 'markers');
+  mkdirSync(markers, { recursive: true });
+  mkdirSync(externalRoot);
+  const db = new Database(':memory:');
+  const markerIds = ['external', 'same', 'declined'];
+  for (const id of markerIds) {
+    writeFileSync(join(markers, id + '.yaml'), [
+      'id: ' + id, 'status: needs_review', 'source: local', 'created_at: 2026-12-08',
+      'target_kind: lesson', 'source_collection_id: source:private', 'content: |', '  Verified material',
+    ].join('\n') + '\n', 'utf8');
+  }
+  const lessons = join(externalRoot, 'lessons');
+  let indexed: string[] = [];
+  let catalogAvailable = true;
+  let availableStore = true;
+  let state = 'active';
+  let targetSensitivity: 'private' | 'internal' = 'internal';
+  const feed = createKnowledgeFeed(db, {
+    async caller() { return { userId: 'owner', viewer: { type: 'user' }, threadId: '', invocationId: 'owner-test' }; },
+    async assertCurrent() {},
+  }, { docsRoot, dataDir: root, ownerUserId: 'owner' }, async () => { throw new Error('project scanner invoked for external target'); }, {
+    async describeApprovalCollections(input) {
+      assert.equal(input.sourceCollectionId, 'source:private');
+      return {
+        catalogAvailable,
+        sourceSensitivity: 'private',
+        ...(input.targetCollectionId === 'external:warehouse' ? {
+          target: {
+            id: input.targetCollectionId, sensitivity: targetSensitivity, status: state,
+            root: externalRoot, hasStore: availableStore, defaultTarget: false,
+          },
+        } : {}),
+      };
+    },
+    async indexApprovedDocument(input) {
+      assert.equal(input.collectionId, 'external:warehouse');
+      assert.match(input.relativePath, /^lessons\/lesson-(external|same|declined)\.md$/);
+      const generated = readFileSync(join(externalRoot, input.relativePath), 'utf8');
+      assert.match(generated, /target_collection: external:warehouse\nsource_collection: source:private/);
+      indexed.push(input.anchor);
+      return { status: input.anchor === 'lesson-declined' ? 'declined' : 'indexed' };
+    },
+  });
+  t.after(async () => {
+    await feed.close();
+    db.close();
+    for (const id of markerIds) {
+      rmSync(join(markers, id + '.yaml'));
+      rmSync(join(lessons, 'lesson-' + id + '.md'), { force: true });
+    }
+    try { rmdirSync(lessons); } catch {}
+    for (const directory of [markers, docsRoot, externalRoot, root]) rmdirSync(directory);
+  });
+  const approve = (markerId: string, confirmVisibilityWidening = false, targetCollectionId: string | undefined = 'external:warehouse') =>
+    feed.dispatch({ operation: 'knowledge.approve', input: { markerId, targetCollectionId, confirmVisibilityWidening } });
+  catalogAvailable = false;
+  assert.deepEqual(await approve('external'), { status: 400, error: 'Collection catalog unavailable' });
+  catalogAvailable = true;
+  assert.deepEqual(await approve('external', false, 'missing'), { status: 400, error: 'Unknown target collection: missing' });
+  state = 'archived';
+  assert.deepEqual(await approve('external', true), { status: 409, error: 'Target collection is archived: external:warehouse' });
+  state = 'active';
+  availableStore = false;
+  assert.deepEqual(await approve('external', true), { status: 400, error: 'Target collection store unavailable: external:warehouse' });
+  availableStore = true;
+  const denied = await approve('external');
+  assert.ok('error' in denied && denied.error === 'visibility-widening requires confirmation');
+  assert.deepEqual(indexed, []);
+  const approved = await approve('external', true);
+  assert.ok('materialized' in approved && approved.materialized?.reindexed);
+  assert.equal(approved.materialized?.outputPath, join(lessons, 'lesson-external.md'));
+  targetSensitivity = 'private';
+  const same = await approve('same');
+  assert.ok('materialized' in same && same.materialized?.reindexed);
+  const declined = await approve('declined');
+  assert.ok('materialized' in declined && declined.materialized?.reindexed === false);
+  assert.match(declined.materialized.reindexError ?? '', /Scanner declined/);
+  assert.deepEqual(indexed, ['lesson-external', 'lesson-same', 'lesson-declined']);
+});
