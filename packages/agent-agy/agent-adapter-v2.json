@@ -161,7 +161,7 @@
               "skillMount": "gemini",
               "approvalBridge": {
                 "providerId": "agy-native",
-                "method": "ACP request_permission",
+                "method": "session/request_permission",
                 "titlePrefix": "AGY 请求执行"
               },
               "recordPreparedInput": true
