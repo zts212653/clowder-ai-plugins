@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { forwardNativeDiagnostics, prepareNativeDiagnostics } from '../native-served-model.mjs';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { applyLaunchRecipe } from './launch-recipe.mjs';
 
 const { command, args, workspace, startup } = JSON.parse(await readFile(process.env.AGENT_ADAPTER_INPUT_FILE, 'utf8'));
 const env = { ...process.env, ...startup.env };
@@ -11,7 +12,9 @@ for (const [name, slot] of Object.entries(startup.credentialNames)) {
   delete env[slot];
 }
 const observe = prepareNativeDiagnostics(env);
-const child = spawn(command, [...args, ...startup.args], { cwd: workspace, env, windowsHide: true });
+const child = spawn(command, [...args, ...applyLaunchRecipe(startup.args, startup.recipe)], {
+  cwd: workspace, env, windowsHide: true,
+});
 const closed = once(child, 'close');
 child.stdin.on('error', () => {});
 process.stdin.pipe(child.stdin);
