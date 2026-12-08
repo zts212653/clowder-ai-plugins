@@ -67,7 +67,7 @@ export function readOpenCodeLocalSessions(path, selection) {
   }
 }
 
-export async function inspectOpenCodeLocalSession(path, sessionId) {
+export function readOpenCodeIdleSessionMetadata(path, sessionId) {
   const [session] = readOpenCodeLocalSessions(path, { sessionId }).sessions;
   const db = readOnlyDatabase(path);
   try {
@@ -81,6 +81,11 @@ export async function inspectOpenCodeLocalSession(path, sessionId) {
   } finally {
     db.close();
   }
+  return session;
+}
+
+export async function inspectOpenCodeLocalSession(path, sessionId) {
+  const session = readOpenCodeIdleSessionMetadata(path, sessionId);
   await assertOpenCodeSessionProcessInactive(sessionId);
   return session;
 }

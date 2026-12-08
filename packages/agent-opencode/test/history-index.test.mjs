@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { DatabaseSync as Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { inspectOpenCodeLocalSession, readOpenCodeLocalSessions } from '../src/history.mjs';
+import { readOpenCodeIdleSessionMetadata, readOpenCodeLocalSessions } from '../src/history.mjs';
 
 const exec = promisify(execFile);
 const helper = fileURLToPath(new URL('../src/native-helper.mjs', import.meta.url));
@@ -89,17 +89,17 @@ test('OpenCode v2 native busy and idle timestamps distinguish active writers fro
   const id = 'ses_modernwriter';
   db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, NULL, NULL, ?, ?)').run(id, root, now, now, old);
   try {
-    await assert.rejects(inspectOpenCodeLocalSession(path, id), (error) => {
+    assert.throws(() => readOpenCodeIdleSessionMetadata(path, id), (error) => {
       return error.code === 'SESSION_ACTIVE_WRITER';
     });
     db.prepare('UPDATE session_v2 SET time_idle = ? WHERE id = ?').run(now + 1, id);
-    assert.equal((await inspectOpenCodeLocalSession(path, id)).sessionId, id);
+    assert.equal((readOpenCodeIdleSessionMetadata(path, id)).sessionId, id);
     db.prepare('UPDATE session_v2 SET time_busy = ?, time_updated = ?, time_idle = NULL WHERE id = ?').run(
       old,
       old,
       id,
     );
-    assert.equal((await inspectOpenCodeLocalSession(path, id)).sessionId, id);
+    assert.equal((readOpenCodeIdleSessionMetadata(path, id)).sessionId, id);
   } finally {
     db.close();
     await rm(root, { recursive: true });
@@ -156,14 +156,14 @@ test('OpenCode preflight rejects Desktop/server unfinished turns and leaves hist
     JSON.stringify({ role: 'assistant', time: { created: now } }),
   );
   try {
-    await assert.rejects(
-      inspectOpenCodeLocalSession(path, 'ses_f322writerfixture'),
+    assert.throws(
+      () => readOpenCodeIdleSessionMetadata(path, 'ses_f322writerfixture'),
       (error) => error.code === 'SESSION_ACTIVE_WRITER',
     );
     db.prepare('UPDATE message SET data = ?').run(
       JSON.stringify({ role: 'assistant', time: { created: 1, completed: 2 } }),
     );
-    assert.equal((await inspectOpenCodeLocalSession(path, 'ses_f322writerfixture')).sessionId, 'ses_f322writerfixture');
+    assert.equal((readOpenCodeIdleSessionMetadata(path, 'ses_f322writerfixture')).sessionId, 'ses_f322writerfixture');
     assert.equal((db.prepare('SELECT COUNT(*) AS n FROM message').get()).n, 1);
   } finally {
     db.close();
@@ -188,10 +188,10 @@ test('an old interrupted OpenCode turn is importable, while a newly updated unfi
     JSON.stringify({ role: 'assistant', time: { created: old } }),
   );
   try {
-    assert.equal((await inspectOpenCodeLocalSession(path, 'ses_f322oldturn')).sessionId, 'ses_f322oldturn');
+    assert.equal((readOpenCodeIdleSessionMetadata(path, 'ses_f322oldturn')).sessionId, 'ses_f322oldturn');
     db.prepare('UPDATE message SET time_updated = ?').run(Date.now());
-    await assert.rejects(
-      inspectOpenCodeLocalSession(path, 'ses_f322oldturn'),
+    assert.throws(
+      () => readOpenCodeIdleSessionMetadata(path, 'ses_f322oldturn'),
       (e) => e.code === 'SESSION_ACTIVE_WRITER',
     );
     assert.equal((db.prepare('SELECT COUNT(*) AS n FROM message').get()).n, 1);
