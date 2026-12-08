@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/agent-claude-code",
-  "version": "0.2.0-alpha.7",
+  "version": "0.2.0-alpha.8",
   "private": true,
   "description": "Adapt native Claude Code CLI and SDK sessions.",
   "type": "module",
