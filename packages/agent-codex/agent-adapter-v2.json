@@ -264,6 +264,9 @@
       "clientId": "openai",
       "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
       "profileScope": "session",
+      "nativeFileResources": [
+        { "id": "gateway-configuration", "root": "profile", "access": "stage", "path": "config.toml", "immutable": true }
+      ],
       "launchPlan": [
         {
           "id": "codex-app-server",

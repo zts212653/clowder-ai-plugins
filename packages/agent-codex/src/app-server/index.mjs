@@ -1,6 +1,7 @@
 import { appServerTurnUsage, prepareWatcherPlan, watcherHistoryCall, watcherToolHandler } from './watcher-session.mjs';
 import { matchesLiveMcpInventory, runLiveSession } from './live-session.mjs';
 import { detectAppServer } from './detect.mjs';
+import { stageGatewayProfile } from './gateway-profile.mjs';
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -154,6 +155,7 @@ function create() {
               let failureReason = 'Codex App Server transport unavailable';
               try {
                 context.signal.throwIfAborted();
+                if (input.gatewayProfile && !replace) await stageGatewayProfile(input.gatewayProfile, context);
                 const process = replace
                   ? await runtime.replaceProcess(context.signal)
                   : await runtime.openProcess({
