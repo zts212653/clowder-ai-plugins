@@ -1,4 +1,5 @@
 import { AppServerConnectionClosed, createAppServerRpc } from './app-server-rpc.mjs';
+import { verifyControlAccount } from './control-account.mjs';
 
 export function projectControlProcess(context, experimentalApi = false) {
   if (!context.nativeRuntime?.withControlProcess) return context;
@@ -12,8 +13,8 @@ export function projectControlProcess(context, experimentalApi = false) {
 }
 
 function withControlProcess(nativeRuntime, signal, use, onNotification, experimentalApi) {
-  return nativeRuntime.withControlProcess(signal, async ({ process, verifyAccount, publishReview }) => {
-    const rpc = createAppServerRpc(process);
+  return nativeRuntime.withControlProcess(signal, async (control) => {
+    const rpc = createAppServerRpc(control.process);
     const interrupted = Promise.withResolvers();
     void interrupted.promise.catch(() => undefined);
     const abort = () => interrupted.reject(signal.reason);
@@ -38,8 +39,8 @@ function withControlProcess(nativeRuntime, signal, use, onNotification, experime
         capabilities: experimentalApi ? { experimentalApi: true } : {},
       });
       await rpc.notify('initialized');
-      await verifyAccount(request);
-      return await Promise.race([use({ initialized, request, publishReview }), interrupted.promise]);
+      await verifyControlAccount(request, control);
+      return await Promise.race([use({ initialized, request, publishReview: control.publishReview }), interrupted.promise]);
     } catch (error) {
       if (error instanceof AppServerConnectionClosed) throw new Error('authoritative_native_rpc_stream_closed');
       throw error;

@@ -92,7 +92,11 @@ test('packaged compact rejects failed, lost or ungranted terminal evidence', asy
 });
 
 test('compact reports a disconnected declared process as missing terminal evidence', async (t) => {
-  const f = fixture({ resumeThread: sessionId, onResume: () => f.processes[0].disconnect() });
+  const f = fixture({
+    resumeThread: sessionId,
+    onResume: () => f.processes[0].disconnect(),
+    onAccountRead({ reply }) { reply({ account: { type: 'chatgpt' } }); },
+  });
   t.after(() => f.stop());
   let authenticated = false;
   await assert.rejects(f.actions.compact({ sessionId }, {
@@ -100,7 +104,11 @@ test('compact reports a disconnected declared process as missing terminal eviden
     nativeRuntime: {
       async withControlProcess(scopedSignal, run) {
         const process = await f.context.nativeRuntime.openProcess({ hostSessionId: sessionId }, scopedSignal);
-        return run({ process, verifyAccount: async () => { authenticated = true; } });
+        return run({
+          process,
+          account: { mode: 'auto', cwd: member.cwd, stateDirectory: member.cwd },
+          readCurrentPrincipal: async () => { authenticated = true; return {}; },
+        });
       },
     },
   }), /authoritative_compaction_stream_closed/);

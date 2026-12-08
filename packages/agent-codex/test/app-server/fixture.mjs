@@ -60,6 +60,7 @@ export function fixture({
             writes.push(message);
             const reply = (result) => send({ id: message.id, result });
             if (message.method === 'initialize') reply({ userAgent: initializeUserAgent });
+            if (message.method === 'configRequirements/read') reply({ requirements: null });
             if (message.method === 'account/read') onAccountRead?.({ message, reply, send });
             if (message.method === 'thread/read') onThreadRead?.({ message, reply, send });
             if (message.method === 'config/read') {
