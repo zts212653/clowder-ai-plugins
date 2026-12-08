@@ -11,3 +11,4 @@ export type { PersonMemoryInformedEvidence, PersonMemoryProposalPreflightIssue }
 export type { PersonMemoryProposalPreflightBlock, PersonMemoryProposalPreflightBudget } from './person-memory-preflight.js';
 export * from './human-disposition-feedback.js';
 export * from './people-disposition.js';
+export * from './people-subject.js';

@@ -1,7 +1,7 @@
 import type { CurationSourcePort } from '@clowder-ai/plugin-memory-contract/curation';
-import type { MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort } from '@clowder-ai/plugin-memory-contract/people';
+import type { MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort, MemoryPeopleSubjectPort } from '@clowder-ai/plugin-memory-contract/people';
 import type { CueInvocationAdmission } from '@clowder-ai/plugin-memory-contract/cue';
-import type { RecallInvocationOwner } from '@clowder-ai/plugin-memory-contract/governance';
+import type { QueryReplaySourcePort, RecallInvocationOwner } from '@clowder-ai/plugin-memory-contract/governance';
 import type { CanonicalSearchCandidate, MessageNavigationAdmission, MessageNavigationRead, MessagePassageCandidate, MessageSearchAdmission, MessageSearchResult } from '@clowder-ai/plugin-memory-contract/search';
 import type { MemoryThreadKvPort } from '@clowder-ai/plugin-memory-contract/thread-kv';
 import type { MatterSourceReaders } from './matters/matter-source.js';
@@ -15,6 +15,7 @@ export interface MemoryHostPorts {
   readonly memoryPeopleRead?: MemoryPeopleLegacyReadPort;
   readonly memoryPeopleWrite?: MemoryPeopleLegacyWritePort;
   readonly memoryPeoplePublication?: MemoryPeoplePublicationPort;
+  readonly memoryPeopleSubject?: MemoryPeopleSubjectPort;
   readonly memoryThreadKv: MemoryThreadKvPort;
   readonly memoryDatabase: MemoryDatabasePort;
   readonly memoryEmbedding?: MemoryEmbeddingPort;
@@ -38,7 +39,7 @@ export interface MemoryHostPorts {
       readonly listExcludedThreadIds?: () => Promise<string[]>;
     };
   };
-  readonly memorySource: MatterSourceReaders & {
+  readonly memorySource: MatterSourceReaders & Partial<QueryReplaySourcePort> & {
     caller(): Promise<MatterCallAuthority>;
     assertCurrent(): Promise<void>;
     publishMatterChange(): Promise<void>;

@@ -19,7 +19,8 @@ import {
   personMemoryProposalDispositionLineageBindingSchema,
   personMemoryProposalDispositionLineageHandleLocatorSchema,
 } from './person-memory-disposition-records.js';
-import { normalizePrivateAlias, PersonMemoryKeys } from './person-memory-keys.js';
+import { candidateSubjectRefs } from './person-memory-candidate-subject.js';
+import { PersonMemoryKeys } from './person-memory-keys.js';
 
 interface RejectInput {
   userId: string;
@@ -57,7 +58,7 @@ export async function rejectPersonMemoryCandidate(
     const replay = candidate.state === 'rejected' && candidate.humanDispositionLedgerEntry !== undefined;
 
     const {
-      personDraft, relationshipDraft: _relationshipDraft, interactionDraft: _interactionDraft,
+      personDraft: _personDraft, relationshipDraft: _relationshipDraft, interactionDraft: _interactionDraft,
       sourceBundle: _sourceBundle, ...preserved
     } = candidate;
     const updated: StoredPersonMemoryCandidate = {
@@ -65,9 +66,7 @@ export async function rejectPersonMemoryCandidate(
     };
     if (feedback) updated.latestHumanDisposition = feedback;
     else delete updated.latestHumanDisposition;
-    const subjectRefs = personDraft
-      ? [...new Set([personDraft.displayName, ...personDraft.privateAliases].map(normalizePrivateAlias).filter(Boolean))]
-      : [];
+    const subjectRefs = candidateSubjectRefs(candidate);
     const newSuppression = (subjectRefs.length > 0 && rejectable) ? personMemorySuppressionTokenSchema.parse({
       tokenId: 'person_suppression_' + proposalId.replace(/^person_candidate_/, ''),
       ownerUserId: userId, candidateId: proposalId, subjectRefs, createdAt: decidedAt,

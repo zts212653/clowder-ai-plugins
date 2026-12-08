@@ -29,6 +29,7 @@ import {
   type PluginModuleEntrypoint,
 } from '@clowder-ai/plugin-sdk';
 
+import { EntityRegistryStore } from './entity/EntityRegistry.js';
 import { createEntityNudgeHooks } from './entity-nudge/entity-nudge-hooks.js';
 import type { MemoryHostPorts } from './host-port.js';
 import { dispatchMessageSearch } from './message-search/dispatch.js';
@@ -40,6 +41,7 @@ import { createDistillation } from './operations/distillation.js';
 import { createDiaryProjection } from './operations/diary.js';
 import { dispatchEvent } from './operations/event.js';
 import { dispatchGovernance } from './operations/governance.js';
+import { dispatchQueryReplay } from './operations/governance-query-replay.js';
 import { ProjectDocumentIndex } from './indexer/ProjectDocumentIndex.js';
 import { dispatchIndexDocuments, dispatchIndexMaintenance } from './operations/index-documents.js';
 import { dispatchThreadIndexWrite, dispatchThreadRecall } from './operations/index-threads.js';
@@ -52,6 +54,7 @@ import { createMatterService, dispatchMatter } from './operations/matter.js';
 import { createCueTools } from './operations/cue-tools.js';
 import { dispatchCueBatchRead, dispatchCueMatterRead } from './operations/cue-read.js';
 import { dispatchPeopleProposal } from './operations/people-propose.js';
+import { createPeopleSubjectResolver } from './operations/people-subject.js';
 import { dispatchPeopleProposalTransition } from './operations/people-write.js';
 import { createPeopleReads } from './operations/people-read.js';
 import { dispatchProfileApproval } from './operations/profile-approval.js';
@@ -84,7 +87,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady,
-  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, curationReady }: {
+  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -97,7 +100,9 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   peopleOwnerReady: boolean;
   peopleListReady: boolean;
   peopleSourceReady: boolean;
+  peopleSubjectReady: boolean;
   curationReady: boolean;
+  queryReplayReady: boolean;
 }): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
@@ -106,6 +111,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...MEMORY_SEARCH_OPERATIONS,
       ...(messageSearchReady ? ['search.messages'] : []),
       ...(projectReady ? [...governanceOperations, ...knowledgeOperations, 'perspectives.run'] : []),
+      ...(queryReplayReady ? ['f163.query_replay'] : []),
       ...(distillationReady ? distillationOperations : []),
       'memory.reflect',
       ...(curationReady ? ['curation.config.get', 'curation.config.set', 'curation.status'] : []),
@@ -113,6 +119,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...(peopleOwnerReady ? ['people.owner.get', 'people.owner.usage'] : []),
       ...(peopleListReady ? ['people.owner.list'] : []),
       ...(peopleSourceReady ? ['people.owner.source'] : []),
+      ...(peopleSubjectReady ? ['people.subject_proof'] : []),
       ...(observatoryReady ? ['taste.observatory'] : []),
       ...(diaryReady ? ['library.diary.project'] : []),
       'index.status',
@@ -199,6 +206,8 @@ async function activate(ports: MemoryHostPorts) {
     storage, source: ports.memoryCuration, owner: peopleOwnerId, assertCurrent,
   });
   const peopleReads = ports.memoryPeopleRead && await createPeopleReads(storage, memorySource, ports.memoryPeopleRead, peopleOwnerId);
+  const peopleSubject = ports.memoryPeopleRead && ports.memoryPeopleSubject &&
+    createPeopleSubjectResolver(new EntityRegistryStore(storage.db), memorySource, ports.memoryPeopleRead, ports.memoryPeopleSubject);
   const entity = createEntityDispatch(storage, memorySource);
   const taste = memoryData.tasteProjectRoot && createTasteDispatch(storage.db, memoryData.tasteProjectRoot, memorySource);
   const profileRepository = new FileProfileRepository({ dataDir: memoryData.dataDir });
@@ -249,6 +258,8 @@ async function activate(ports: MemoryHostPorts) {
     cueBatchReady: Boolean(admitCueInvocation), cueToolsReady: Boolean(cueTools), peopleReadReady: Boolean(peopleReads),
     peopleOwnerReady: Boolean(peopleReads && peopleOwnerId),
     curationReady: Boolean(curation),
+    queryReplayReady: Boolean(memoryData.projectIndex && memorySource.admitQueryReplay && memorySource.resolveQueryReplay),
+    peopleSubjectReady: Boolean(peopleSubject),
     peopleListReady: Boolean(peopleReads && peopleOwnerId && ports.memoryPeopleRead?.scanPeople),
     peopleSourceReady: Boolean(peopleReads && peopleOwnerId && ports.memoryPeopleRead?.readOwnerMessage),
   });
@@ -281,6 +292,8 @@ async function activate(ports: MemoryHostPorts) {
       [MEMORY_DISPATCH_METHOD]: (input: unknown, caller?: import('@clowder-ai/plugin-sdk').PluginActionContext & { signal?: AbortSignal }) => {
         const operation = (input as { operation?: unknown } | null)?.operation;
         if (typeof operation === 'string') {
+          if (operation === 'people.subject_proof' && peopleSubject)
+            return peopleSubject((input as { input?: unknown }).input);
           if (operation === 'people.propose' && ports.memoryPeopleRead && ports.memoryPeopleWrite?.changePublication && ports.memoryPeoplePublication) {
             return dispatchPeopleProposal({
               db: storage.db, source: memorySource, read: ports.memoryPeopleRead,
@@ -312,6 +325,9 @@ async function activate(ports: MemoryHostPorts) {
             return dispatchMessageSearch(storage.db, messageSearch, ports.memoryEmbedding, input, caller?.signal);
           }
           if (operation === 'library.diary.project' && diary) return diary.dispatch(input);
+          if (operation === 'f163.query_replay' && memoryData.projectIndex) {
+            return dispatchQueryReplay(storage.db, memorySource, memoryData.projectIndex.ownerUserId, input);
+          }
           if (operation.startsWith('f163.') && memoryData.projectIndex) {
             return dispatchGovernance(storage, memorySource, memoryData.projectIndex.ownerUserId, input, memoryData.projectIndex, search);
           }

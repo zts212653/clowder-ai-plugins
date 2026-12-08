@@ -167,3 +167,4 @@ export const tasteObservatoryResultSchema = z.object({
   }).strict(),
 }).strict();
 export type TasteObservatorySnapshot = z.infer<typeof tasteObservatoryResultSchema>;
+export * from './governance-query-replay.js';
