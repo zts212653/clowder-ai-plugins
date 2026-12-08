@@ -140,6 +140,47 @@ test('Antigravity qualifies one conversation and resumes through the NDJSON port
   );
 });
 
+test('Antigravity reports each completed native checkpoint only once before terminal settlement', async () => {
+  const { actions } = plugin.create().start();
+  const session = { sessionId: 'compact', instructions: 'fixture L0', resume: { nativeSessionId } };
+  const checkpoint = (state, stepIndex) => ({
+    event: 'step_update',
+    step_update: { conversation_id: nativeSessionId, step_index: stepIndex, step_type: 'checkpoint', state },
+  });
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ agentFile: join('profile', 'cat-agent', 'agent.md'), nativeSessionId }),
+      async *run() {
+        for (const value of [
+          { ...initial, conversation_id: nativeSessionId },
+          checkpoint('ACTIVE', 4),
+          checkpoint('DONE', 4),
+          checkpoint('DONE', 4),
+          checkpoint('DONE', 4.5),
+          checkpoint('ERROR', 5),
+          result(nativeSessionId, 'fixture continuation'),
+          checkpoint('DONE', 6),
+        ]) yield { kind: 'record', value };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+
+  assert.equal((await actions.openSession(session, context)).ok, true);
+  const events = await Array.fromAsync(
+    actions.startTurn({ ...session, invocationId: 'compact-turn', prompt: 'continue' }, context),
+  );
+  assert.deepEqual(events.filter(({ type }) => type === 'compaction_observed'), [{
+    type: 'compaction_observed',
+    observation: {
+      eventId: `agy-native:${nativeSessionId}:checkpoint:4`,
+      runtimeSessionId: nativeSessionId,
+      evidenceRef: `agy_native_checkpoint:${nativeSessionId}:4`,
+    },
+  }]);
+});
+
 test('Antigravity rejects two terminal results from the same CLI process', async () => {
   const { actions } = plugin.create().start();
   let launches = 0;

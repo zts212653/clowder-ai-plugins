@@ -237,6 +237,7 @@ function create() {
             if (session.nativeSessionId)
               args.push('--conversation', session.nativeSessionId);
             const events = [];
+            const checkpoints = new Set();
             let initConversationId;
             let hasTerminalResult = false;
             try {
@@ -320,6 +321,7 @@ function create() {
                   JSON.stringify(frame.value),
                 );
                 if (!event) continue;
+                const currentConversationId = session.nativeSessionId;
                 if (event.kind === 'init') initConversationId = frame.value.conversation_id;
                 if (event.conversationId) {
                   if (
@@ -343,6 +345,27 @@ function create() {
                     return;
                   }
                   hasTerminalResult = true;
+                }
+                if (
+                  !hasTerminalResult &&
+                  currentConversationId &&
+                  event.conversationId === currentConversationId &&
+                  event.kind === 'step' &&
+                  event.stepType === 'checkpoint' &&
+                  event.state === 'DONE' &&
+                  Number.isSafeInteger(event.stepIndex) &&
+                  event.stepIndex >= 0 &&
+                  !checkpoints.has(event.stepIndex)
+                ) {
+                  checkpoints.add(event.stepIndex);
+                  yield {
+                    type: 'compaction_observed',
+                    observation: {
+                      eventId: `agy-native:${currentConversationId}:checkpoint:${event.stepIndex}`,
+                      runtimeSessionId: currentConversationId,
+                      evidenceRef: `agy_native_checkpoint:${currentConversationId}:${event.stepIndex}`,
+                    },
+                  };
                 }
                 events.push(event);
               }
