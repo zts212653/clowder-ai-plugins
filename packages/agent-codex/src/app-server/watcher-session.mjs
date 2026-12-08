@@ -9,9 +9,7 @@ export async function prepareWatcherPlan(port) {
       !object(config?.mcp_servers) || Object.values(config.mcp_servers).some(server => server?.enabled !== false))
     throw new Error('Invalid bounded or panel watcher plan');
   if (plan.mode === 'panel') {
-    if (config.model_provider !== 'openai' || config.model_providers !== undefined)
-      throw new Error('Invalid panel watcher plan');
-    return plan;
+    return { ...plan, config: { model_provider: 'openai', mcp_servers: config.mcp_servers } };
   }
   const provider = config.model_providers?.[config.model_provider];
   const endpoint = typeof provider?.base_url === 'string' ? URL.parse(provider.base_url) : null;

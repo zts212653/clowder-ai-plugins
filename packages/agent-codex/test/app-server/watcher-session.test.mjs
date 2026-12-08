@@ -175,10 +175,12 @@ test('the Panel plan keeps all ambient MCP disabled without a bounded model endp
     instructions: 'Watch the admitted thread',
     tools: [{ name: 'cat_cafe_offer_suggestion', inputSchema: { type: 'object' } }],
     outputSchema: {},
-    config: { model_provider: 'openai', mcp_servers: { ambient: { enabled: false } } },
+    config: { mcp_servers: { ambient: { enabled: false } } },
   };
   const port = { prepare: async () => plan };
-  assert.equal(await prepareWatcherPlan(port), plan);
+  assert.deepEqual(await prepareWatcherPlan(port), {
+    ...plan, config: { ...plan.config, model_provider: 'openai' },
+  });
   plan.config.mcp_servers.ambient.enabled = true;
   await assert.rejects(prepareWatcherPlan(port), /Invalid .*watcher plan/);
 });
