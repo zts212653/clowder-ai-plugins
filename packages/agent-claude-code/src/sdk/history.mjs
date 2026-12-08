@@ -1,5 +1,5 @@
 import { lstat, open, realpath } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { humanSessionFirstLine, isCatCafeSessionInput } from '../../../acp-runtime-utils/src/session-preview.mjs';
 import { assertNativeHistoryIdle, sdkTranscriptPath } from './native-profile-session.mjs';
@@ -134,5 +134,6 @@ export async function readClaudeHistory(launch) {
   return {
     sessionId: input.sessionId, clientId: 'anthropic', projectPath: cwd,
     firstPrompt: humanSessionFirstLine(info.firstPrompt ?? ''), lastActivityAt: info.lastModified, turnCount: null,
+    historyFile: relative(root, transcript).split(sep).join('/'),
   };
 }

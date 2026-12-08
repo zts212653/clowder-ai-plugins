@@ -407,6 +407,11 @@
         "inspectLocalSession"
       ],
       "nativeControls": { "source": "claude_sdk" },
+      "nativeHistorySnapshot": {
+        "home": { "directory": ".claude", "overrideEnv": "CLAUDE_CONFIG_DIR" },
+        "accountType": "api_key",
+        "requiresMcpDisabled": true
+      },
       "legacyRefs": [
         "plugin:local.agent-claude-code-sdk-candidate/claude-sdk"
       ],

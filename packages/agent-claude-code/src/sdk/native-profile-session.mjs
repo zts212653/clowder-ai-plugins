@@ -116,6 +116,7 @@ export async function prepareNativeProfileSession(launch, env) {
 }
 
 export async function assertNativeHistoryIdle(launch) {
+  const activeWriter = () => Object.assign(new Error('Claude session already has an active writer'), { code: 'SESSION_ACTIVE_WRITER' });
   const profile = launch.existingProfile.path;
   const id = launch.nativeSessionId;
   const file = sdkTranscriptPath(profile, launch.workspace, id);
@@ -139,20 +140,31 @@ export async function assertNativeHistoryIdle(launch) {
         if (error.code === 'ESRCH') continue;
         throw error;
       }
-      throw new Error('Claude session already has an active writer');
+      throw activeWriter();
     }
   }
   const command = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   if (process.platform === 'win32') {
-    await execute(command, ['-NoProfile', '-NonInteractive', '-Command',
-      "$ErrorActionPreference = 'Stop'; $file = [IO.File]::Open($env:AGENT_CONTROL_TRANSCRIPT, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read -bor [IO.FileShare]::Delete); $file.Dispose()",
-    ], {
+    await execute(command, ['-NoProfile', '-NonInteractive', '-Command', [
+      "$ErrorActionPreference = 'Stop'",
+      'try {',
+      '  $file = [IO.File]::Open($env:AGENT_CONTROL_TRANSCRIPT, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read -bor [IO.FileShare]::Delete)',
+      '  $file.Dispose()',
+      '} catch {',
+      '  $cause = $_.Exception.GetBaseException()',
+      '  if ($cause -is [IO.IOException] -and ($cause.HResult -band 0xffff) -eq 32) { exit 32 }',
+      '  throw',
+      '}',
+    ].join('\n')], {
       env: { ...process.env, AGENT_CONTROL_TRANSCRIPT: file }, timeout: 5_000, maxBuffer: 65_536, windowsHide: true,
+    }).catch((error) => {
+      if (error.code === 32) throw activeWriter();
+      throw error;
     });
   } else {
     const { stdout } = await execute('lsof', ['-F', 'fa', '--', file], { timeout: 1500, maxBuffer: 65_536 })
       .catch((error) => { if (error.code === 1) return { stdout: '' }; throw error; });
-    if (/^a[wu]$/m.test(stdout)) throw new Error('Claude session already has an active writer');
+    if (/^a[wu]$/m.test(stdout)) throw activeWriter();
   }
 }
 

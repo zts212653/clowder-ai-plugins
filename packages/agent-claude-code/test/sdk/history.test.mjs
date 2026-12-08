@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -70,10 +70,17 @@ test('the signed history plan reads the selected root and only exposes an exact 
     const inspected = await actions.inspectLocalSession({ sessionId: nativeId }, context);
     assert.equal(inspected.sessionId, nativeId);
     assert.equal(inspected.projectPath, workspace);
+    assert.match(inspected.historyFile, /^projects\/.+\.jsonl$/);
+    const writer = await open(transcript, 'r+');
+    try {
+      assert.deepEqual(await actions.inspectLocalSession({ sessionId: nativeId }, context), { blocked: 'SESSION_ACTIVE_WRITER' });
+    } finally {
+      await writer.close();
+    }
     const sessions = join(profile, 'sessions');
     await mkdir(sessions);
     await writeFile(join(sessions, process.pid + '.json'), JSON.stringify({ sessionId: nativeId, pid: process.pid }));
-    await assert.rejects(actions.inspectLocalSession({ sessionId: nativeId }, context), /history is unavailable/);
+    assert.deepEqual(await actions.inspectLocalSession({ sessionId: nativeId }, context), { blocked: 'SESSION_ACTIVE_WRITER' });
   }
 });
 
