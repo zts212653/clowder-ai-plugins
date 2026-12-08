@@ -583,13 +583,13 @@
     },
     {
       "pluginId": "official.collective-connector",
-      "version": "0.1.0-alpha.32",
-      "integrity": "sha512-fJX61IOpyG1cwEBnTCuTZ2Vij2qVjUAfa8hHPbTz0Ar/sLhOAa2fEIR2jYlTzXpbkmeIZqb4FMEaE3rU7TaOhQ==",
+      "version": "0.1.0-alpha.33",
+      "integrity": "sha512-ErQCHblYn5JYo3PmfEx+iM6MYpAmILtA8cv72X1I5rirnf3IsADb42K+F3ma8Gwm8CtuZpIqKXO0rX4PL1VJEg==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-16T08:00:00Z",
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/291",
-      "reason": "The review candidate restores the browser state from the verified Host pairing and remains gated on paired Host acceptance.",
+      "reason": "The review candidate isolates interactive HTML previews and offers only owner-published resource choices. Activation remains gated on paired Host acceptance.",
       "condition": "After paired Host and Plugin review, same-build acceptance and explicit publication authorization, verify the exact registry archive integrity before catalog activation."
     },
     {
