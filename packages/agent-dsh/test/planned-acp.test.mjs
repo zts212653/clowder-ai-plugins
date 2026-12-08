@@ -82,9 +82,16 @@ test('declared DSH ACP reopens the exact session and admits only recorded per-tu
   assert.equal((await actions.openSession({ sessionId: 'resume', instructions, resume: { nativeSessionId: 'exact-session' } }, context)).ok, true);
   assert.equal((await actions.openSession({ sessionId: 'wrong', instructions, resume: { nativeSessionId: 'foreign-session' } }, context)).code, 'resume_unavailable');
   const list = await actions.listLocalSessions({ sessionId: 'list', limit: 4 }, context);
-  assert.deepEqual(list.sessions.map(({ sessionId }) => sessionId), ['exact-session']);
+  assert.deepEqual(list.sessions.map(({ sessionId, projectPath }) => [sessionId, projectPath]), [
+    ['exact-session', root], ['normalizable-session', root],
+  ]);
   const history = await actions.inspectLocalSession({ sessionId: 'exact-session' }, context);
   assert.equal(history.sessionId, 'exact-session');
+  assert.equal(history.projectPath, root);
+  for (const sessionId of ['foreign-session', 'traversal-session', 'uri-session']) {
+    const denied = await actions.inspectLocalSession({ sessionId }, context);
+    assert.equal(denied.ok, false);
+  }
   assert.ok(exitStates.every(Boolean));
 });
 
@@ -95,7 +102,12 @@ const ACP = [
   '  const {id,method,params} = JSON.parse(line); let result;',
   '  if (method === "initialize") result = {agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{resume:{}, list:{}, close:{}}}};',
   '  if (method === "session/new" || method === "session/resume") result = {sessionId:"exact-session"};',
-  '  if (method === "session/list") result = {sessions:[{sessionId:"exact-session",cwd:params.cwd},{sessionId:"foreign-session",cwd:params.cwd+"/sub"}]};',
+  '  if (method === "session/list") {',
+  '    const cwd = process.platform === "win32" ? "/" + params.cwd.replaceAll("\\\\", "/") : params.cwd;',
+  '    result = params.cursor ? {sessions:[{sessionId:"exact-session",cwd},{sessionId:"normalizable-session",cwd:cwd+"/./"}]}',
+  '      : {nextCursor:"second",sessions:[{sessionId:"exact-session",cwd:cwd+"-other"},{sessionId:"foreign-session",cwd:cwd+"/sub"},',
+  '        {sessionId:"traversal-session",cwd:cwd+"/child/.."},{sessionId:"uri-session",cwd:"file://"+cwd}]};',
+  '  }',
   '  if (method === "session/prompt") {',
   '    if (params.sessionId !== "exact-session" || params.prompt[1]?.data !== Buffer.from("dsh staged image").toString("base64")) process.exit(9);',
   '    send({method:"session/update",params:{sessionId:params.sessionId,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:params.prompt[0].text}}}});',
