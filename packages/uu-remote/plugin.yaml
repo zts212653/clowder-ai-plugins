@@ -25,15 +25,17 @@ configuration:
     default: 48125
   - key: autoRotateMode
     label: UU 连接时自动旋转
-    description: 检测到手机通过 UU 挂载 GameViewer 虚拟屏时自动旋转；关闭后保留手动旋转。
+    description: 进入 UU 虚拟屏时自动旋转；可选择仅手机长宽比虚拟屏或关闭自动旋转。
     kind: select
     required: false
     default: auto
     options:
       - value: auto
-        label: 自动旋转（推荐）
+        label: 进入 UU 虚拟屏自动旋转（默认）
+      - value: phone-aspect
+        label: 仅手机长宽比虚拟屏自动旋转（长边/短边 ≥ 1.9）
       - value: off
-        label: 关闭
+        label: 关闭自动旋转
   - key: holdToApproveMs
     label: 审批长按防误触时长（毫秒）
     description: 串流触控下按住批准按钮达到该时长才提交，防止划屏误触（建议 600ms；填 0 改为二次确认条）。

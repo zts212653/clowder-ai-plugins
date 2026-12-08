@@ -14,6 +14,14 @@ test('mobile stage blocks native edge-swipe and double-tap gestures', () => {
   assert.match(css, /\.uu-remote-bar\s*\{[\s\S]*?touch-action:\s*none;/);
 });
 
+test('candidate pills are allowed into the custom horizontal drag engine', () => {
+  assert.match(
+    js,
+    /if \(inImeDock\) \{[\s\S]*?clearImeCloseTimer\(\);[\s\S]*?target\.closest\('\.uu-ime-rows, \.uu-ime-hide-btn, \.uu-ime-py-badge'\)[\s\S]*?return;/,
+  );
+  assert.match(css, /\.uu-ime-cands\s*\{[\s\S]*?overflow-x:\s*auto;/);
+});
+
 test('IME contextmenu is cancelled and non-primary pointers are ignored', () => {
   const start = js.indexOf('  function isNonPrimaryButton(event) {');
   const end = js.indexOf('\n  function ensureDom()', start);

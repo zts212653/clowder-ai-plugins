@@ -487,11 +487,11 @@ export class RemoteWorkspaceService {
         let autoRotateMode = 'auto';
         try {
           const configured = await this.host?.config?.get?.('autoRotateMode');
-          if (configured === 'off') autoRotateMode = 'off';
+          if (configured === 'off' || configured === 'phone-aspect') autoRotateMode = configured;
         } catch {
           /* configuration is optional; default to auto */
         }
-        return autoRotateMode === 'off' ? { ...result, autoRotateMode: 'off' } : result;
+        return autoRotateMode === 'auto' ? result : { ...result, autoRotateMode };
       }
       case 'touch-keyboard': {
         if (!this.touchKeyboard) {
