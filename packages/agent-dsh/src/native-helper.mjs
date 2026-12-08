@@ -5,6 +5,7 @@ import { lstat, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, normalize, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runDshDiagnostic } from './connection-diagnostic.mjs';
 import { createDshStdioAcp, dshOpenFailure } from './stdio-acp.mjs';
 
 const send = (value) => process.stdout.write(JSON.stringify(value) + '\n');
@@ -79,12 +80,13 @@ async function prepareDesktop(input, environment) {
   };
 }
 
-async function verifyStandalone({ command, args }) {
+async function verifyStandalone({ command, args }, diagnostic = false) {
   const selectors = [...args];
   const entry = /^node(?:\.exe)?$/i.test(basename(command)) ? selectors.shift() : command;
+  const patch = selectors.length === 4 && selectors[2] === '--patch' && isAbsolute(selectors[3]);
   if (!entry || !isAbsolute(entry) || relative(entry, await realpath(entry)) ||
       !/[/\\]lib[/\\]bin\.js$/.test(entry) ||
-      selectors.length !== 2 || selectors[0] !== '--profile' || !/^[A-Za-z0-9_-]+$/.test(selectors[1]))
+      (selectors.length !== 2 && !(diagnostic && patch)) || selectors[0] !== '--profile' || !/^[A-Za-z0-9_-]+$/.test(selectors[1]))
     throw new Error('The saved DSH ACP launcher is unsupported');
   const manifest = JSON.parse(await readFile(join(dirname(dirname(entry)), 'package.json'), 'utf8'));
   const version = /^(\d+)\.(\d+)\.(\d+)(?:-([a-z0-9.-]+))?$/i.exec(manifest.version);
@@ -258,6 +260,12 @@ async function run(input, mode) {
 }
 
 const input = JSON.parse(await readFile(process.env.AGENT_ADAPTER_INPUT_FILE, 'utf8'));
-await run(input, process.argv[2]).catch(() => send({
-  event: 'failure', result: { ok: false, code: 'failed', reason: 'dsh_native_launch_failed' },
-}));
+if (process.argv[2] === 'diagnostic') {
+  const result = await runDshDiagnostic(input, verifyStandalone)
+    .catch(() => ({ outcome: 'failed', reasonCode: 'dsh_setup_start_failed' }));
+  send(result);
+} else {
+  await run(input, process.argv[2]).catch(() => send({
+    event: 'failure', result: { ok: false, code: 'failed', reason: 'dsh_native_launch_failed' },
+  }));
+}
