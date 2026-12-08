@@ -1,4 +1,5 @@
 import { readonlyFeatures } from '../readonly-features.mjs';
+import { buildCodexNativeEffectGuardArgs } from './native-effect-guard.mjs';
 
 const restricted = {
   sandbox_mode: 'read-only',
@@ -25,6 +26,18 @@ const assignments = (configuration) =>
 
 export function applyLaunchRecipe(args, recipe) {
   if (!recipe) return args;
+  const hooks = buildCodexNativeEffectGuardArgs(recipe.effectScripts);
+  if (recipe.kind === 'ordinary') {
+    return [
+      ...args,
+      '--config', 'apps._default.default_tools_approval_mode="writes"',
+      ...(recipe.projectOnly
+        ? ['--disable', 'apps', '--disable', 'plugins', '--disable', 'remote_plugin']
+        : ['--config', 'features.plugins=false']),
+      ...hooks,
+      ...assignments(recipe.settings),
+    ];
+  }
   const disable = readonlyFeatures.flatMap((feature) => ['--disable', feature]);
   if (recipe.kind === 'live') {
     return [
@@ -33,7 +46,7 @@ export function applyLaunchRecipe(args, recipe) {
       '--enable', 'code_mode_host',
       '--enable', 'multi_agent',
       '--enable', 'realtime_conversation',
-      ...recipe.hooks,
+      ...hooks,
       ...assignments({
         ...recipe.settings,
         ...restricted,
@@ -44,7 +57,7 @@ export function applyLaunchRecipe(args, recipe) {
   const usesDefaultProvider = curation || recipe.mode === 'panel';
   return [
     ...args,
-    ...recipe.hooks,
+    ...hooks,
     ...disable,
     '--disable', 'hooks',
     '--disable', 'multi_agent',
