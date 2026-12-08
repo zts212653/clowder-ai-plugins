@@ -296,6 +296,32 @@
           "args": ["--version"],
           "cwd": "privateHome",
           "transport": "stdio"
+        },
+        {
+          "id": "codex-app-server-history-list",
+          "action": "listLocalSessions",
+          "carrier": "app_server",
+          "executable": {
+            "source": "packageNode",
+            "command": "src/app-server/launch-helper.mjs",
+            "nativeInput": { "command": "codex", "accountHistoryControl": true }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "codex-app-server-history-inspect",
+          "action": "inspectLocalSession",
+          "carrier": "app_server",
+          "executable": {
+            "source": "packageNode",
+            "command": "src/app-server/launch-helper.mjs",
+            "nativeInput": { "command": "codex", "accountHistoryControl": true }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio"
         }
       ],
       "carriers": [

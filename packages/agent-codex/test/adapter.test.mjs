@@ -1,7 +1,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import declaration from '../agent-adapter-v2.json' with { type: 'json' };
 import plugin from '../src/adapter.mjs';
 import packaged from '../src/index.mjs';
+
+test('both Codex carriers explicitly declare scoped processes for listing and inspecting local history', () => {
+  for (const carrier of declaration.adapters) {
+    for (const action of ['listLocalSessions', 'inspectLocalSession']) {
+      const plans = carrier.launchPlan.filter((plan) => plan.action === action);
+      assert.equal(plans.length, 1, `${carrier.id}.${action}`);
+      const [plan] = plans;
+      assert.deepEqual(plan.executable, {
+        source: 'packageNode',
+        command: 'src/app-server/launch-helper.mjs',
+        nativeInput: { command: 'codex', accountHistoryControl: true },
+      });
+      assert.equal(plan.carrier, carrier.carriers[0]);
+      assert.equal(plan.cwd, 'workspace');
+      assert.equal(plan.transport, 'stdio');
+    }
+  }
+});
 
 test('both Codex carriers plan managed login without an execution port', () => {
   const { actions } = packaged.create().start();
