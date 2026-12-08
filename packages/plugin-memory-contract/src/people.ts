@@ -14,3 +14,6 @@ export * from './people-disposition.js';
 export * from './people-subject.js';
 export * from './people-owner-mutations.js';
 export * from './people-owner-actions.js';
+export * from './people-deferred-read.js';
+export * from './people-deferred-actions.js';
+export * from './people-proposal-forget.js';

@@ -54,6 +54,9 @@ import { ThreadKvOperations } from './operations/kv.js';
 import { createMatterService, dispatchMatter } from './operations/matter.js';
 import { createCueTools } from './operations/cue-tools.js';
 import { dispatchCueBatchRead, dispatchCueMatterRead } from './operations/cue-read.js';
+import { dispatchPeopleOwnerDeferredAction } from './operations/people-deferred-actions.js';
+import { dispatchPeopleDeferredList } from './operations/people-deferred-read.js';
+import { dispatchPeopleProposalForgetInspect } from './operations/people-proposal-forget.js';
 import { dispatchPeopleProposal } from './operations/people-propose.js';
 import { createPeopleSubjectResolver } from './operations/people-subject.js';
 import { dispatchPeopleRedaction } from './operations/people-owner-action.js';
@@ -90,7 +93,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady,
-  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady }: {
+  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -109,6 +112,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   libraryReadReady: boolean;
   peopleOwnerMutationsReady: boolean;
   peopleRedactionReady: boolean;
+  peopleDeferredReadReady: boolean;
 }): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
@@ -121,6 +125,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...(libraryReadReady ? libraryReadOperations : []),
       ...(peopleOwnerMutationsReady ? ['people.claim.correct', 'people.claim.retire', 'people.event.amend'] : []),
       ...(peopleRedactionReady ? ['people.redact'] : []),
+      ...(peopleDeferredReadReady ? ['people.deferred.list'] : []),
       ...(distillationReady ? distillationOperations : []),
       'memory.reflect',
       ...(curationReady ? ['curation.config.get', 'curation.config.set', 'curation.status'] : []),
@@ -273,6 +278,7 @@ async function activate(ports: MemoryHostPorts) {
     libraryReadReady: Boolean(libraryRead),
     peopleOwnerMutationsReady: Boolean(ports.memoryPeopleOwnerMutations),
     peopleRedactionReady: Boolean(ports.memoryPeopleRedaction),
+    peopleDeferredReadReady: Boolean(ports.memoryPeopleDeferredRead && ports.memoryPeopleRead),
     peopleSubjectReady: Boolean(peopleSubject),
     peopleListReady: Boolean(peopleReads && peopleOwnerId && ports.memoryPeopleRead?.scanPeople),
     peopleSourceReady: Boolean(peopleReads && peopleOwnerId && ports.memoryPeopleRead?.readOwnerMessage),
@@ -313,6 +319,14 @@ async function activate(ports: MemoryHostPorts) {
           if (ports.memoryPeopleOwnerMutations &&
             (operation === 'people.claim.correct' || operation === 'people.claim.retire' || operation === 'people.event.amend'))
             return dispatchPeopleOwnerMutation(memorySource, ports.memoryPeopleOwnerMutations, input);
+          if (operation === 'people.deferred.list' && ports.memoryPeopleDeferredRead && ports.memoryPeopleRead)
+            return dispatchPeopleDeferredList(memorySource, ports.memoryPeopleDeferredRead, ports.memoryPeopleRead, (input as { input?: unknown }).input);
+          if (operation === 'people.deferred.action' && ports.memoryPeopleDeferredActions &&
+            (input as { input?: { confirmed?: unknown } }).input?.confirmed === true)
+            return dispatchPeopleOwnerDeferredAction(memorySource, ports.memoryPeopleDeferredActions, (input as { input?: unknown }).input);
+          if (operation === 'people.forget' && ports.memoryPeopleProposalForgetRead &&
+            (input as { input?: { inspect?: unknown } }).input?.inspect === true)
+            return dispatchPeopleProposalForgetInspect(memorySource, ports.memoryPeopleProposalForgetRead, input);
           if (operation === 'people.subject_proof' && peopleSubject)
             return peopleSubject((input as { input?: unknown }).input);
           if (operation === 'people.propose' && ports.memoryPeopleRead && ports.memoryPeopleWrite?.changePublication && ports.memoryPeoplePublication) {
