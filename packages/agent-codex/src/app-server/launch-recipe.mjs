@@ -14,6 +14,17 @@ const restricted = {
   'orchestrator.mcp.enabled': false,
 };
 
+const defaultAccount = {
+  model_provider: 'openai',
+  forced_login_method: 'chatgpt',
+  cli_auth_credentials_store: 'file',
+  chatgpt_base_url: 'https://chatgpt.com/backend-api/',
+};
+
+function disabledServers(inheritedServers) {
+  return Object.fromEntries(inheritedServers.map((name) => [name, { enabled: false }]));
+}
+
 function toml(value) {
   if (typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)) return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(toml).join(',')}]`;
@@ -56,6 +67,9 @@ export function applyLaunchRecipe(args, recipe, env = {}) {
   }
   const disable = readonlyFeatures.flatMap((feature) => ['--disable', feature]);
   if (recipe.kind === 'live') {
+    const { mcp_servers: active = {}, ...settings } = recipe.configured;
+    if (recipe.inheritedServers.some((name) => Object.hasOwn(active, name)))
+      throw new Error('Live cannot share an inherited MCP server name');
     return [
       ...args,
       ...disable,
@@ -64,13 +78,22 @@ export function applyLaunchRecipe(args, recipe, env = {}) {
       '--enable', 'realtime_conversation',
       ...hooks,
       ...assignments({
-        ...recipe.settings,
+        ...settings,
+        ...defaultAccount,
         ...restricted,
+        mcp_servers: { ...disabledServers(recipe.inheritedServers), ...active },
       }),
     ];
   }
   const curation = recipe.mode === 'summarize' || recipe.mode === 'recall';
-  const usesDefaultProvider = curation || recipe.mode === 'panel';
+  const usesDefaultProvider = curation || recipe.mode === 'watcher_panel' || recipe.mode === 'panel';
+  const account = usesDefaultProvider ? defaultAccount : {
+    ...defaultAccount,
+    model_provider: 'openai_https',
+    model_providers: {
+      openai_https: { name: 'OpenAI', wire_api: 'responses', requires_openai_auth: true, supports_websockets: false },
+    },
+  };
   return [
     ...args,
     ...(recipe.initialAccount ? managedOAuthArgs(recipe.initialAccount) : []),
@@ -81,10 +104,10 @@ export function applyLaunchRecipe(args, recipe, env = {}) {
     curation ? '--disable' : '--enable', 'code_mode_host',
     ...assignments({
       ...restricted,
-      ...recipe.settings,
-      ...(usesDefaultProvider ? {} : { model_context_window: 30_000 }),
+      ...account,
+      ...(curation || recipe.mode === 'panel' ? {} : { model_context_window: 30_000 }),
       check_for_update_on_startup: false,
-      mcp_servers: recipe.disabledServers,
+      mcp_servers: disabledServers(recipe.inheritedServers ?? []),
       'agents.enabled': false,
       'features.multi_agent_v2': { enabled: false, disable_native_tools: true },
       'features.enable_request_compression': false,
