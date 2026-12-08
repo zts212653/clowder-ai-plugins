@@ -183,6 +183,46 @@ test('Antigravity reports each completed native checkpoint only once before term
   }]);
 });
 
+test('Antigravity binds a fresh init before its first checkpoint and requires init for saved checkpoints', async () => {
+  const { actions } = plugin.create().start();
+  const checkpoint = {
+    event: 'step_update',
+    step_update: { conversation_id: nativeSessionId, step_index: 0, step_type: 'checkpoint', state: 'DONE' },
+  };
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async ({ resumeNativeSessionId }) => ({
+        agentFile: join('profile', 'cat-agent', 'agent.md'),
+        nativeSessionId: resumeNativeSessionId,
+      }),
+      async *run({ hostSessionId }) {
+        if (hostSessionId === 'fresh')
+          yield { kind: 'record', value: { ...initial, conversation_id: nativeSessionId } };
+        yield { kind: 'record', value: checkpoint };
+        yield { kind: 'record', value: result(nativeSessionId, 'fixture reply') };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  for (const session of [
+    { sessionId: 'fresh', instructions: 'fixture L0' },
+    { sessionId: 'saved', instructions: 'fixture L0', resume: { nativeSessionId } },
+  ]) {
+    assert.equal((await actions.openSession(session, context)).ok, true);
+    const events = await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'compact-init', prompt: 'continue' }, context));
+    const receipts = events.filter(({ type }) => type === 'native_bound' || type === 'compaction_observed');
+    assert.deepEqual(receipts, session.resume ? [] : [
+      { type: 'native_bound', nativeSessionId },
+      { type: 'compaction_observed', observation: {
+        eventId: `agy-native:${nativeSessionId}:checkpoint:0`,
+        runtimeSessionId: nativeSessionId,
+        evidenceRef: `agy_native_checkpoint:${nativeSessionId}:0`,
+      } },
+    ]);
+  }
+});
+
 test('Antigravity rejects two terminal results from the same CLI process', async () => {
   const { actions } = plugin.create().start();
   let launches = 0;

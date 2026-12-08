@@ -322,20 +322,25 @@ function create() {
                 );
                 if (!event) continue;
                 const currentConversationId = session.nativeSessionId;
-                if (event.kind === 'init') initConversationId = frame.value.conversation_id;
-                if (event.conversationId) {
+                const observed = event.kind === 'init' ? frame.value.conversation_id : event.conversationId || undefined;
+                if (observed !== undefined) {
                   if (
-                    !nativeKey.test(event.conversationId) ||
-                    (session.nativeSessionId &&
-                      session.nativeSessionId !== event.conversationId)
+                    typeof observed !== 'string' ||
+                    !nativeKey.test(observed) ||
+                    (session.nativeSessionId && session.nativeSessionId !== observed)
                   ) {
+                    if (event.kind === 'init') {
+                      yield { type: 'done', outcome: 'failed', errorCode: 'native_protocol_error' };
+                      return;
+                    }
                     throw new Error('Unexpected Antigravity native session');
                   }
+                  if (event.kind === 'init') initConversationId = observed;
                   if (!session.nativeSessionId) {
-                    session.nativeSessionId = event.conversationId;
+                    session.nativeSessionId = observed;
                     yield {
                       type: 'native_bound',
-                      nativeSessionId: event.conversationId,
+                      nativeSessionId: observed,
                     };
                   }
                 }
@@ -349,6 +354,7 @@ function create() {
                 if (
                   !hasTerminalResult &&
                   currentConversationId &&
+                  initConversationId === currentConversationId &&
                   event.conversationId === currentConversationId &&
                   event.kind === 'step' &&
                   event.stepType === 'checkpoint' &&
