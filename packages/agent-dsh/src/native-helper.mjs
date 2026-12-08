@@ -72,7 +72,9 @@ async function prepareDesktop(input, environment) {
   return {
     args: [...input.args, '--patch', patch],
     nativeInstructions: marker + '\n' + input.instructions,
-    configurationScope: ['dsh-acp-v1', input.role, home, input.workspace, desktopVersion, patchText],
+    configurationScope: createHash('sha256')
+      .update(JSON.stringify(['dsh-acp-v1', input.role, home, input.workspace, desktopVersion, patchText]))
+      .digest('hex'),
     turnBridge,
   };
 }
@@ -140,7 +142,9 @@ async function run(input, mode) {
     },
   }, {
     cwd: input.workspace,
-    configurationScope: desktop?.configurationScope ?? [input.role, input.workspace, ...input.args],
+    configurationScope: desktop?.configurationScope ?? JSON.stringify([
+      input.role, input.profileOwner?.userId, input.profileOwner?.threadId, input.workspace, input.args.at(-1),
+    ]),
     turnBridge: desktop?.turnBridge,
     originalPreferences: input.originalPreferences,
     mcpServers: input.acpMcpServers,
