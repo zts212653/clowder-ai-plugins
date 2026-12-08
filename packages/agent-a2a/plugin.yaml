@@ -1,5 +1,5 @@
 pluginId: official.agent-a2a
-version: 0.2.0-alpha.4
+version: 0.2.0-alpha.5
 contractVersion: 0.4.0-candidate.2
 name: HTTP A2A
 description:
