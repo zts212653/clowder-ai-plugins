@@ -4,6 +4,7 @@ import {
   isAgyAnonymousCompletion,
 } from './agy-step-evidence.mjs';
 import {
+  agyMcpToolName,
   joinAgySubagentOutputs,
   parseAgyResultFields,
   parseAgySubagentFields,
@@ -211,6 +212,24 @@ function absorbStep(state, observed) {
   }
   if (event.stepType !== 'tool' || !event.toolName) return;
   const previous = state.toolCalls.get(event.stepIndex);
+  if (previous?.identityConflict) return;
+  const priorMcpName = agyMcpToolName(previous?.toolName, previous?.parameters);
+  const mcpName = agyMcpToolName(event.toolName, event.toolParameters);
+  const changedMcpName = priorMcpName && mcpName && mcpName !== priorMcpName;
+  if (previous && (event.toolName !== previous.toolName || changedMcpName)) {
+    const detail = 'step ' + event.stepIndex + ': tool identity changed during an existing step';
+    state.anomalies.push({ kind: 'invalid_tool_identity', detail });
+    state.toolCalls.set(event.stepIndex, {
+      ...previous,
+      identityConflict: true,
+      ...(previous.state !== 'DONE' && {
+        state: 'ERROR',
+        errorMessage: [previous.errorMessage, 'Native tool result unconfirmed: ' + detail].filter(Boolean).join('\n\n'),
+      }),
+    });
+    return;
+  }
+  if (previous?.state === 'DONE' && event.anomalies.length) return;
   const hadPriorDone = previous
     ? previous.state === 'DONE'
       ? true
@@ -221,7 +240,7 @@ function absorbStep(state, observed) {
     state: event.state,
     rawState: event.rawState,
     toolName: event.toolName,
-    parameters: event.toolParameters ?? previous?.parameters ?? {},
+    parameters: priorMcpName ? previous.parameters : event.toolParameters ?? previous?.parameters ?? {},
     output: event.toolOutput ?? previous?.output ?? '',
     errorMessage: event.anomalies.length
       ? (previous?.errorMessage ?? event.toolErrorMessage ?? null)

@@ -6,6 +6,7 @@ import {
   parseAgyStreamJsonLine,
   summarizeAgyStreamJsonTurn,
 } from './agy-stream-json-parser.mjs';
+import { agyMcpToolName } from './agy-stream-json-fields.mjs';
 import { parseAgyCliUsageWindows } from './quota.mjs';
 
 const unavailable = {
@@ -267,11 +268,16 @@ function create() {
                   if (!signal.aborted) {
                     for (const call of turn.toolCalls) {
                       const callId = 'agy-step-' + call.stepIndex;
-                      yield { type: 'tool_call', callId, name: call.toolName.slice(0, 512), input: call.parameters };
+                      const mcpName = agyMcpToolName(call.toolName, call.parameters);
+                      const args = call.parameters.Arguments;
+                      const toolInput = mcpName && args && typeof args === 'object' && !Array.isArray(args)
+                        ? args
+                        : call.parameters;
+                      yield { type: 'tool_call', callId, name: mcpName ?? call.toolName.slice(0, 512), input: toolInput };
                       const status = call.errorMessage || call.state === 'ERROR' ? 'error' : call.state === 'DONE' ? 'ok' : 'unknown';
-                      const output = call.toolName === 'invoke_subagent' && call.output && call.errorMessage
-                        ? `${call.output}\n\n${call.errorMessage}`
-                        : call.output || call.errorMessage;
+                      const output = [call.output, call.errorMessage && !call.output?.includes(call.errorMessage) ? call.errorMessage : '']
+                        .filter(Boolean)
+                        .join('\n\n');
                       yield {
                         type: 'tool_result', callId, status,
                         ...(output ? { output: output.slice(0, 8192) } : {}),
