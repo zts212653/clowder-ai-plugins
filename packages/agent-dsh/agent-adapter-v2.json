@@ -84,7 +84,7 @@
           "path": "src/dsh-l0-series.mjs"
         },
         {
-          "id": "turnBridge",
+          "id": "turn-bridge",
           "path": "src/dsh-turn-bridge.mjs"
         }
       ],

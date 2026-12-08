@@ -58,7 +58,7 @@ async function prepareDesktop(input, environment) {
     { id: 'acp', disabled: true },
     { insert: [{
       id: 'clowder-dsh-turn',
-      name: await stageAsset('turn-bridge', input.nativeAssets.turnBridge),
+      name: await stageAsset('turn-bridge', input.nativeAssets['turn-bridge']),
       inject: ['acpAppStartup', 'catCafeSecretContent', 'credentials'],
       config: { nativeScope, provider: route.provider, model: route.model },
     }] },
