@@ -65,7 +65,7 @@
         "inspectLocalSession",
         "fork"
       ],
-      "capabilities": { "mcp": { "schemaDelivery": "native-deferred" } }
+      "capabilities": { "mcp": { "schemaDelivery": "native-deferred" }, "scopedMemberAcp": true }
     }
   ]
 }
