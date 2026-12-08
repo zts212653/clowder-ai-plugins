@@ -114,3 +114,10 @@ export const perspectiveRunSchema = z.object({
   operation: z.literal('perspectives.run'),
   input: z.object({ featureId: z.string().min(1), slug: z.string().min(1), actorCatId: z.string().min(1).optional() }).strict(),
 }).strict();
+
+export const tasteObservatoryDispatchSchema = z.object({
+  operation: z.literal('taste.observatory'),
+  input: z.object({ includePrivate: z.boolean().optional(), includeDimensionHints: z.boolean().optional() }).strict(),
+}).strict();
+
+export type RecallInvocationOwner = { kind: 'owned'; threadId: string } | { kind: 'foreign' } | { kind: 'unverified' };

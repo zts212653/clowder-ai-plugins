@@ -1,3 +1,4 @@
+import type { RecallInvocationOwner } from '@clowder-ai/plugin-memory-contract/governance';
 import type { CanonicalSearchCandidate, MessagePassageCandidate, MessageSearchAdmission, MessageSearchResult } from '@clowder-ai/plugin-memory-contract/search';
 import type { MemoryThreadKvPort } from '@clowder-ai/plugin-memory-contract/thread-kv';
 import type { MatterSourceReaders } from './matters/matter-source.js';
@@ -33,6 +34,8 @@ export interface MemoryHostPorts {
     caller(): Promise<MatterCallAuthority>;
     assertCurrent(): Promise<void>;
     publishMatterChange(): Promise<void>;
+    resolveRecallInvocation?(input: { invocationId: string }): Promise<RecallInvocationOwner>;
+    isRecallThreadOwned?(input: { threadId: string }): Promise<boolean>;
     admitMessageSearch?(input: { threadId?: string }): Promise<MessageSearchAdmission>;
     projectMessageSearchCandidates?(input: { query: string; candidates: MessagePassageCandidate[] }): Promise<Array<CanonicalSearchCandidate | null>>;
     lookupMessageSearchDecisions?(input: { coordinates: Array<{ threadId: string; messageId: string }> }): Promise<{

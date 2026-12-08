@@ -44,12 +44,13 @@ export async function visibleTasteMemories(
   owner: string,
   privateAccess: boolean,
   lifecycle?: Pick<TasteMemoryLifecycleStore, 'isReadable'>,
+  includeRetired = true,
 ) {
   const { paths, reader, snapshot } = await browseReader(repository, owner, privateAccess, lifecycle);
   await snapshot?.prefetch?.(paths);
   const memories = [];
   for (const sourcePath of paths) {
-    const memory = await reader.read({ ownerUserId: owner, sourcePath, includeRetired: true });
+    const memory = await reader.read({ ownerUserId: owner, sourcePath, includeRetired });
     if (memory) memories.push(memory);
   }
   return memories.sort(

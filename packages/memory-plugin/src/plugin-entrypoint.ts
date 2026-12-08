@@ -65,6 +65,8 @@ import { dispatchSearchAnswerWrite } from './operations/search-answer-write.js';
 import { SearchOperations } from './operations/search.js';
 import { createTasteWriteDispatch } from './operations/taste-write.js';
 import { createTasteDispatch } from './operations/taste.js';
+import { createTasteObservatory } from './taste-observatory-runtime.js';
+import { FileTasteRepository } from './taste/TasteRepository.js';
 import { FileProfileRepository } from './profile/FileProfileRepository.js';
 import { ProfileMemoryLifecycleStore } from './profile/ProfileMemoryLifecycleStore.js';
 import { renderUserCapsuleSection } from './profile/profile-contract.js';
@@ -75,7 +77,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 /** The single typed business entry point. */
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
-function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady: boolean, messageSearchReady: boolean, distillationReady: boolean): MemoryDescriptor {
+function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady: boolean, messageSearchReady: boolean, distillationReady: boolean, observatoryReady: boolean): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
     operations: [
@@ -85,6 +87,7 @@ function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady
       ...(projectReady ? [...governanceOperations, ...knowledgeOperations, 'perspectives.run'] : []),
       ...(distillationReady ? distillationOperations : []),
       'memory.reflect',
+      ...(observatoryReady ? ['taste.observatory'] : []),
       ...(diaryReady ? ['library.diary.project'] : []),
       'index.status',
       INDEX_DOCUMENTS_COMMIT,
@@ -151,7 +154,11 @@ function requireMemoryPorts(host: ModulePluginHostShape): MemoryHostPorts {
 async function activate(ports: MemoryHostPorts) {
   const storage = await openMemoryStorage(ports);
   const { memorySource, memoryData } = ports;
-  const { admitMessageSearch, projectMessageSearchCandidates, lookupMessageSearchDecisions, assertCurrent } = memorySource;
+  const { admitMessageSearch, projectMessageSearchCandidates, lookupMessageSearchDecisions, assertCurrent,
+    resolveRecallInvocation, isRecallThreadOwned, caller } = memorySource;
+  const observatory = memoryData.tasteProjectRoot && memoryData.tasteOwnerUserId && resolveRecallInvocation && isRecallThreadOwned
+    && createTasteObservatory(storage.db, new FileTasteRepository(memoryData.tasteProjectRoot), memoryData.tasteOwnerUserId,
+      { resolveRecallInvocation, isRecallThreadOwned, assertCurrent, caller });
   const messageSearch = admitMessageSearch && projectMessageSearchCandidates
     ? { admitMessageSearch, projectMessageSearchCandidates, lookupMessageSearchDecisions, assertCurrent }
     : undefined;
@@ -206,6 +213,7 @@ async function activate(ports: MemoryHostPorts) {
     dispose: async () => {
       await Promise.allSettled(pendingTasteWrites);
       if (knowledge) await knowledge.close();
+      if (observatory) await observatory.close();
       await documents?.close();
       await storage.close();
       entityNudgeHooks.close();
@@ -224,7 +232,7 @@ async function activate(ports: MemoryHostPorts) {
       },
       // Admission probe. Business-parameter free: a Host must be able to ask
       // "what do you speak?" before it trusts any business call.
-      [MEMORY_DESCRIBE_METHOD]: () => ({ ...memoryDescriptor(Boolean(taste), Boolean(documents), Boolean(diary), Boolean(messageSearch), Boolean(distillation)), matterDescriptionRoles: true }),
+      [MEMORY_DESCRIBE_METHOD]: () => ({ ...memoryDescriptor(Boolean(taste), Boolean(documents), Boolean(diary), Boolean(messageSearch), Boolean(distillation), Boolean(observatory)), matterDescriptionRoles: true }),
       [MEMORY_DISPATCH_METHOD]: (input: unknown, caller?: import('@clowder-ai/plugin-sdk').PluginActionContext & { signal?: AbortSignal }) => {
         const operation = (input as { operation?: unknown } | null)?.operation;
         if (typeof operation === 'string') {
@@ -234,6 +242,7 @@ async function activate(ports: MemoryHostPorts) {
             return { reflection: '[reflect not configured — use search_evidence to find project knowledge]',
               degraded: false, dispositionMode: 'off' as const };
           }
+          if (operation === 'taste.observatory' && observatory) return observatory.dispatch(input);
           if (operation === 'perspectives.run' && memoryData.projectIndex) {
             return dispatchPerspective(storage.db, memorySource, search, memoryData.projectIndex, input);
           }
