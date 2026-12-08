@@ -1,0 +1,30 @@
+{
+  "name": "@clowder-ai/agent-a2a",
+  "version": "0.2.0-alpha.3",
+  "private": true,
+  "description": "HTTP A2A adapter for remote Clowder AI members",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zts212653/clowder-ai-plugins.git",
+    "directory": "packages/agent-a2a"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./manifest": "./plugin.yaml"
+  },
+  "files": [
+    "src",
+    "plugin.yaml",
+    "agent-adapter-v2.json",
+    "README.md",
+    "README.en.md",
+    "npm-shrinkwrap.json"
+  ],
+  "scripts": {
+    "build": "node --check src/index.mjs",
+    "test": "node --test test/*.test.mjs",
+    "prepack": "npm run build"
+  }
+}

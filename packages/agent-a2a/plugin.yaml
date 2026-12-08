@@ -1,0 +1,16 @@
+pluginId: official.agent-a2a
+version: 0.2.0-alpha.3
+contractVersion: 0.4.0-candidate.2
+name: HTTP A2A
+description:
+  default: 接入使用 HTTP A2A 的远端 Agent。
+  translations:
+    en: Connect remote agents over HTTP A2A.
+features:
+  - id: a2a
+    name: HTTP A2A
+    resources: []
+runtime:
+  transport: builtin
+  entrypoint: src/index.mjs
+  dataDirectory: agent-a2a

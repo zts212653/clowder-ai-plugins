@@ -1,0 +1,389 @@
+import { basename, dirname } from 'node:path';
+import { createAgyStdioAcp } from './acp-stdio.mjs';
+import { streamAgyAcpTurn } from './acp-turn.mjs';
+import {
+  encodeAgyStreamJsonUserMessage,
+  parseAgyStreamJsonLine,
+  summarizeAgyStreamJsonTurn,
+} from './agy-stream-json-parser.mjs';
+import { parseAgyCliUsageWindows } from './quota.mjs';
+
+const unavailable = {
+  status: 'unavailable',
+  reason: 'native_runtime_port_unavailable',
+};
+const nativeKey = /^[a-z0-9][a-z0-9_-]{0,127}$/i;
+
+const deniedTerminalPatterns = [
+  /\b(?:401|403|UNAUTHENTICATED|UNAUTHORIZED|PERMISSION_DENIED)\b|permission denied/i,
+  /invalid api key|authentication (?:failed|required|interrupted)|profile is not authenticated|Not logged in/i,
+  /forbidden.*api|provided authorization grant is invalid/i,
+  /flagged for possible cybersecurity risk|Your previous response was blocked by content safety filters/i,
+];
+function create() {
+  return {
+    start() {
+      const sessions = new Map();
+      const turns = new Map();
+      async function openAcp(runtime, hostSessionId, resumeId, signal) {
+        const child = await runtime.openProcess({ hostSessionId, args: [] }, signal);
+        const acp = createAgyStdioAcp(child);
+        try {
+          const nativeSessionId = await acp.open(
+            resumeId,
+            (capabilities) => runtime.acpStdio.plan({ hostSessionId, capabilities }, signal),
+            signal,
+          );
+          await runtime.acpStdio.bind({ hostSessionId, nativeSessionId }, signal);
+          return { carrier: 'acp', acp, nativeSessionId };
+        } catch (error) {
+          await acp.release().catch(() => {});
+          signal.throwIfAborted();
+          throw error;
+        }
+      }
+      return {
+        actions: {
+          describe: () => ({ title: 'Antigravity' }),
+          async detect(_input, context) {
+            const state =
+              (await context?.nativeRuntime?.inspect?.(context.signal)) ??
+              unavailable;
+            return state;
+          },
+
+          async quota(_input, context) {
+            const terminal = context?.nativeRuntime?.terminal;
+            if (!terminal) throw new Error(unavailable.reason);
+            const { output, observedAt } = await terminal.capture({ submit: '/usage' }, context.signal);
+            const windows = parseAgyCliUsageWindows(output);
+            if (!windows.length) throw new Error('Antigravity quota observation unavailable');
+            return { source: 'native-command', observedAt, windows };
+          },
+          async listLocalSessions({ limit }, context) {
+            const sessions = context?.nativeRuntime?.localSessions;
+            if (!sessions?.list) throw new Error('Antigravity ACP local session list unavailable');
+            return sessions.list(limit, context.signal);
+          },
+          async inspectLocalSession({ sessionId }, context) {
+            const sessions = context?.nativeRuntime?.localSessions;
+            if (!sessions?.inspect) throw new Error('Antigravity ACP local session inspection unavailable');
+            return sessions.inspect(sessionId, context.signal);
+          },
+          async openSession(input, context) {
+            const runtime = context?.nativeRuntime;
+            if (!runtime?.openProcess && !runtime?.prepare && !runtime?.acp)
+              return { ok: false, code: 'failed', reason: unavailable.reason };
+            if (!input.instructions.trim())
+              return {
+                ok: false,
+                code: 'failed',
+                reason: 'Antigravity identity is empty',
+              };
+            const nativeSessionId = input.resume?.nativeSessionId;
+            if (nativeSessionId && !nativeKey.test(nativeSessionId)) {
+              return {
+                ok: false,
+                code: 'resume_unavailable',
+                reason: 'Invalid Antigravity conversation ID',
+              };
+            }
+            if (runtime.acp) {
+              const result = await runtime.acp.open({
+                hostSessionId: input.sessionId,
+                ...(nativeSessionId ? { resumeNativeSessionId: nativeSessionId } : {}),
+              }, context.signal);
+              if (!result.ok) return { ...result, reason: result.reason ?? 'Antigravity ACP session unavailable' };
+              if (!nativeKey.test(result.nativeSessionId) || (nativeSessionId && result.nativeSessionId !== nativeSessionId)) {
+                await runtime.acp.release(input.sessionId);
+                return {
+                  ok: false, code: nativeSessionId ? 'resume_unavailable' : 'failed',
+                  reason: 'Unexpected Antigravity ACP session',
+                };
+              }
+              sessions.set(input.sessionId, { carrier: 'host-acp', nativeSessionId: result.nativeSessionId });
+              return { ok: true, binding: { state: 'bound', nativeSessionId: result.nativeSessionId } };
+            }
+            if (runtime.openProcess && runtime.acpStdio) {
+              try {
+                const session = await openAcp(runtime, input.sessionId, nativeSessionId, context.signal);
+                sessions.set(input.sessionId, session);
+                return { ok: true, binding: { state: 'bound', nativeSessionId: session.nativeSessionId } };
+              } catch {
+                context.signal.throwIfAborted();
+                return {
+                  ok: false, code: nativeSessionId ? 'resume_unavailable' : 'failed', reason: 'Antigravity ACP session unavailable',
+                };
+              }
+            }
+            if (!runtime.prepare || runtime.openProcess) {
+              return { ok: false, code: 'failed', reason: unavailable.reason };
+            }
+            const prepared = await runtime.prepare(
+              {
+                hostSessionId: input.sessionId,
+                resumeNativeSessionId: nativeSessionId,
+                instructions: input.instructions,
+              },
+              context.signal,
+            );
+            const verifiedNativeSessionId = prepared.nativeSessionId;
+            if (
+              verifiedNativeSessionId !== undefined &&
+              (typeof verifiedNativeSessionId !== 'string' ||
+                !nativeKey.test(verifiedNativeSessionId))
+            ) {
+              return {
+                ok: false,
+                code: 'resume_unavailable',
+                reason: 'Unexpected Antigravity conversation ID',
+              };
+            }
+            if (
+              nativeSessionId &&
+              verifiedNativeSessionId !== nativeSessionId
+            ) {
+              return {
+                ok: false,
+                code: 'resume_unavailable',
+                reason: 'Antigravity conversation unavailable',
+              };
+            }
+            // The Host may hand over a verified conversation without a redundant
+            // resume request; adopt it so the first turn continues that profile.
+            const boundNativeSessionId =
+              nativeSessionId ?? verifiedNativeSessionId;
+            const agentName =
+              prepared.agentFile && basename(dirname(prepared.agentFile));
+            if (
+              !agentName ||
+              !nativeKey.test(agentName) ||
+              basename(prepared.agentFile) !== 'agent.md'
+            ) {
+              return {
+                ok: false,
+                code: 'failed',
+                reason: 'Antigravity agent file is unavailable',
+              };
+            }
+            sessions.set(input.sessionId, {
+              nativeSessionId: boundNativeSessionId,
+              agentName,
+              model: input.model,
+            });
+            return {
+              ok: true,
+              binding: boundNativeSessionId
+                ? { state: 'bound', nativeSessionId: boundNativeSessionId }
+                : { state: 'pending_first_input' },
+            };
+          },
+          async *startTurn(input, context) {
+            let session = sessions.get(input.sessionId);
+            const runtime = context?.nativeRuntime;
+            const granted = session?.carrier === 'host-acp' ? runtime?.acp
+              : session?.carrier === 'acp' ? runtime?.acpStdio : runtime?.run;
+            if (!session || turns.has(input.sessionId) || !granted)
+              throw new Error('Antigravity session unavailable');
+            const controller = new AbortController();
+            const signal = AbortSignal.any([context.signal, controller.signal]);
+            turns.set(input.sessionId, {
+              invocationId: input.invocationId,
+              controller,
+            });
+            if (session.carrier === 'host-acp') {
+              try {
+                yield* streamAgyAcpTurn(runtime.acp, input, session.nativeSessionId, signal);
+              } finally {
+                turns.delete(input.sessionId);
+              }
+              return;
+            }
+            if (session.carrier === 'acp') {
+              try {
+                if (session.acp.needsReopen) {
+                  await session.acp.release();
+                  session = await openAcp(runtime, input.sessionId, session.nativeSessionId, signal);
+                  sessions.set(input.sessionId, session);
+                }
+                const { acp, nativeSessionId } = session;
+                const images = await runtime.acpStdio.authorize({
+                  hostSessionId: input.sessionId, nativeSessionId, prompt: input.prompt,
+                }, signal);
+                yield* streamAgyAcpTurn({
+                  prompt: (value, signal) => acp.prompt({
+                    ...value,
+                    images,
+                    permission: (requestId, params) => runtime.acpStdio.permission({ requestId, params }, signal),
+                  }, signal),
+                }, input, nativeSessionId, signal);
+              } finally {
+                turns.delete(input.sessionId);
+                await runtime.acpStdio.finish?.();
+              }
+              return;
+            }
+            const args = [
+              '--agent',
+              session.agentName,
+              '--input-format',
+              'stream-json',
+              '--output-format',
+              'stream-json',
+              '--print=',
+            ];
+            if (session.model) args.push('--model', session.model);
+            if (session.nativeSessionId)
+              args.push('--conversation', session.nativeSessionId);
+            const events = [];
+            let initConversationId;
+            let hasTerminalResult = false;
+            try {
+              const stream = await runtime.run(
+                {
+                  hostSessionId: input.sessionId,
+                  args,
+                  stdin: encodeAgyStreamJsonUserMessage(input.prompt) + '\n',
+                },
+                signal,
+              );
+              for await (const frame of stream) {
+                if (frame.kind === 'exit') {
+                  const turn = summarizeAgyStreamJsonTurn(events, (error) =>
+                    deniedTerminalPatterns.some((pattern) => pattern.test(error)),
+                  );
+                  const terminal = events.at(-1);
+                  const associatedResponse =
+                    events[0]?.kind === 'init' &&
+                    initConversationId === session.nativeSessionId &&
+                    terminal?.kind === 'result' &&
+                    terminal.conversationId === session.nativeSessionId &&
+                    terminal.hasResponse &&
+                    events.slice(1, -1).every((event) => event.kind === 'step');
+                  const cleanExit = frame.code === 0 && Boolean(session.nativeSessionId);
+                  const unconfirmed = turn.outcome === 'unconfirmed' && !turn.deniedActions.length && associatedResponse;
+                  const success = cleanExit && (turn.outcome === 'ok' || unconfirmed);
+                  const denialExplanation = cleanExit && turn.outcome === 'denied' && associatedResponse && turn.finalText.trim();
+                  if (!signal.aborted) {
+                    for (const call of turn.toolCalls) {
+                      const callId = 'agy-step-' + call.stepIndex;
+                      yield { type: 'tool_call', callId, name: call.toolName.slice(0, 512), input: call.parameters };
+                      const status = call.errorMessage || call.state === 'ERROR' ? 'error' : call.state === 'DONE' ? 'ok' : 'unknown';
+                      const output = call.toolName === 'invoke_subagent' && call.output && call.errorMessage
+                        ? `${call.output}\n\n${call.errorMessage}`
+                        : call.output || call.errorMessage;
+                      yield {
+                        type: 'tool_result', callId, status,
+                        ...(output ? { output: output.slice(0, 8192) } : {}),
+                      };
+                    }
+                    if (success || denialExplanation) {
+                      if (unconfirmed) yield { type: 'status', detail: 'AGY 部分步骤身份未确认，已保留完整回复。' };
+                      yield { type: 'output', text: turn.finalText };
+                    }
+                  }
+                  // The result frame reports cumulative session usage. Only steps account for this turn.
+                  const usage = turn.turnUsage;
+                  const messageUsage = {
+                    ...(usage?.inputTokens != null ? { inputTokens: usage.inputTokens } : {}),
+                    ...(usage?.outputTokens != null ? { outputTokens: usage.outputTokens } : {}),
+                    ...(usage?.cacheReadTokens != null ? { cacheReadTokens: usage.cacheReadTokens } : {}),
+                    ...(usage?.totalTokens != null ? { totalTokens: usage.totalTokens } : {}),
+                    ...(turn.lastTurnInputTokens != null ? { lastTurnInputTokens: turn.lastTurnInputTokens } : {}),
+                    ...(turn.durationSeconds != null && turn.durationSeconds >= 0
+                      ? { durationMs: Math.round(turn.durationSeconds * 1000) }
+                      : {}),
+                    ...(turn.sessionTurnCount != null ? { numTurns: turn.sessionTurnCount } : {}),
+                  };
+                  yield {
+                    type: 'done',
+                    outcome: signal.aborted
+                      ? 'cancelled'
+                      : success
+                        ? 'completed'
+                        : 'failed',
+                    ...(!signal.aborted && Object.keys(messageUsage).length ? { messageUsage } : {}),
+                    ...(turn.outcome === 'denied'
+                      ? { errorCode: 'native_permission_denied' }
+                      : {}),
+                  };
+                  return;
+                }
+                if (signal.aborted) continue;
+                const event = parseAgyStreamJsonLine(
+                  JSON.stringify(frame.value),
+                );
+                if (!event) continue;
+                if (event.kind === 'init') initConversationId = frame.value.conversation_id;
+                if (event.conversationId) {
+                  if (
+                    !nativeKey.test(event.conversationId) ||
+                    (session.nativeSessionId &&
+                      session.nativeSessionId !== event.conversationId)
+                  ) {
+                    throw new Error('Unexpected Antigravity native session');
+                  }
+                  if (!session.nativeSessionId) {
+                    session.nativeSessionId = event.conversationId;
+                    yield {
+                      type: 'native_bound',
+                      nativeSessionId: event.conversationId,
+                    };
+                  }
+                }
+                if (event.kind === 'result') {
+                  if (hasTerminalResult) {
+                    yield { type: 'done', outcome: 'failed', errorCode: 'native_protocol_error' };
+                    return;
+                  }
+                  hasTerminalResult = true;
+                }
+                events.push(event);
+              }
+            } finally {
+              turns.delete(input.sessionId);
+            }
+          },
+          cancel(input, context) {
+            const turn = turns.get(input.sessionId);
+            if (!turn || turn.invocationId !== input.invocationId)
+              return { ok: false, code: 'turn_ended' };
+            const session = sessions.get(input.sessionId);
+            if (session?.carrier === 'acp' || session?.carrier === 'host-acp') {
+              const acp = session.acp ?? context?.nativeRuntime?.acp;
+              if (!acp) return { ok: false, code: 'turn_ended' };
+              return acp.cancel(input.sessionId).then((cancelled) => {
+                if (!cancelled) return { ok: false, code: 'turn_ended' };
+                turn.controller.abort();
+                return { ok: true };
+              });
+            }
+            turn.controller.abort();
+            return { ok: true };
+          },
+          release(input, context) {
+            turns.get(input.sessionId)?.controller.abort();
+            const session = sessions.get(input.sessionId);
+            sessions.delete(input.sessionId);
+            if (session?.carrier === 'acp') {
+              return session.acp.release().then(() => ({ ok: true }));
+            }
+            if (session?.carrier === 'host-acp') {
+              return context.nativeRuntime.acp.release(input.sessionId).then(() => ({ ok: true }));
+            }
+            return { ok: true };
+          },
+        },
+        async stop() {
+          for (const turn of turns.values()) turn.controller.abort();
+          turns.clear();
+          const stopping = Promise.allSettled([...sessions.values()].flatMap(({ acp }) => acp ? [acp.release()] : []));
+          sessions.clear();
+          await stopping;
+        },
+      };
+    },
+  };
+}
+
+export default { create };

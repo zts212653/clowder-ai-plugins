@@ -1,0 +1,19 @@
+pluginId: official.agent-kimi
+version: 0.2.0-alpha.5
+contractVersion: 0.4.0-candidate.2
+name: Kimi Code
+icon:
+  type: png
+  src: assets/icon.png
+description:
+  default: 接入 Kimi Code CLI 和 ACP 原生会话。
+  translations:
+    en: Adapt native Kimi Code CLI and ACP sessions.
+features:
+  - id: kimi
+    name: Kimi Code
+    resources: []
+runtime:
+  transport: builtin
+  entrypoint: src/index.mjs
+  dataDirectory: agent-kimi

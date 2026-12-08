@@ -1,0 +1,59 @@
+{
+  "protocolVersion": 2,
+  "adapters": [
+    {
+      "id": "opencode",
+      "clientId": "opencode",
+      "carriers": [
+        "acp"
+      ],
+      "capabilities": {
+        "mcp": { "schemaDelivery": "host-core" }
+      },
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release",
+        "catalog",
+        "fork",
+        "compact",
+        "listLocalSessions",
+        "inspectLocalSession"
+      ],
+      "catalogProbe": {
+        "args": ["models", "--standalone"],
+        "format": "model-id-lines",
+        "result": { "list": "models", "fields": ["id"] }
+      }
+    },
+    {
+      "id": "opencode-run-json",
+      "clientId": "opencode",
+      "carriers": [
+        "cli"
+      ],
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release",
+        "catalog",
+        "listLocalSessions",
+        "inspectLocalSession"
+      ],
+      "catalogProbe": {
+        "args": ["models", "--standalone"],
+        "format": "model-id-lines",
+        "result": { "list": "models", "fields": ["id"] }
+      },
+      "legacyRefs": [
+        "plugin:local.agent-opencode-run-json-candidate/opencode-run-json"
+      ]
+    }
+  ]
+}

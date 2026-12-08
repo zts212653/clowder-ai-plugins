@@ -1,0 +1,23 @@
+{
+  "protocolVersion": 2,
+  "adapters": [
+    {
+      "id": "a2a",
+      "clientId": "a2a",
+      "carriers": [
+        "cli"
+      ],
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release"
+      ],
+      "capabilities": {
+        "remoteHttp": true
+      }
+    }
+  ]
+}

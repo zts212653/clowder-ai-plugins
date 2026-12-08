@@ -1,0 +1,362 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import plugin from '../src/adapter.mjs';
+import packaged from '../src/index.mjs';
+
+test('both Codex carriers plan managed login without an execution port', () => {
+  const { actions } = packaged.create().start();
+  const inaccessibleNativeRuntime = new Proxy({}, {
+    get() {
+      assert.fail('a credential-free login plan must not access a native port');
+    },
+  });
+  for (const carrier of ['codex', 'codex-app-server'])
+    assert.deepEqual(
+      actions[carrier + '.login']({ args: ['untrusted'] }, { nativeRuntime: inaccessibleNativeRuntime }),
+      ['-c', 'cli_auth_credentials_store="file"', 'login'],
+    );
+});
+
+test('both Codex carriers consume one pre-authorized catalog read', async () => {
+  const { actions } = packaged.create().start();
+  const signal = new AbortController().signal;
+  let calls = 0;
+  const context = {
+      signal,
+      nativeRuntime: {
+        async readCatalog(...input) {
+          assert.deepEqual(input, [signal]);
+          calls++;
+          return { models: [{ visibility: 'list', slug: 'shown' }] };
+        },
+      },
+  };
+  for (const carrier of ['codex', 'codex-app-server'])
+    assert.deepEqual(await actions[carrier + '.catalog']({ args: ['do-not-run'] }, context),
+      { status: 'live', models: [{ value: 'shown', label: 'shown' }] });
+  assert.equal(calls, 2);
+  await assert.rejects(actions['codex.catalog']({}, { signal }), /catalog_unavailable/);
+});
+
+
+test('Codex exec binds its native identifier, streams once, forwards usage, and resumes over stdin', async () => {
+  const { actions } = plugin.create().start();
+  const records = [];
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      inspect: async () => ({ status: 'ready', version: '0.169.1' }),
+      prepare: async () => ({}),
+      async *run(plan) {
+        records.push(plan);
+        for (const value of [
+          { type: 'thread.started', thread_id: 'native-thread' },
+          { type: 'item.agent_message.delta', item_id: 'item-1', delta: 'hello' },
+          { type: 'item.completed', item: { id: 'item-1', type: 'agent_message', text: 'hello' } },
+          { type: 'turn.completed', usage: { input_tokens: 11, output_tokens: 4, cached_input_tokens: 2 } },
+        ]) yield { kind: 'record', value };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  assert.equal((await actions.detect({}, context)).version, '0.169.1');
+  const sessionId = 'host-session';
+  const open = await actions.openSession({ sessionId, instructions: 'identity' }, context);
+  assert.deepEqual(open, { ok: true, binding: { state: 'pending_first_input' } });
+  const first = await Array.fromAsync(actions.startTurn({ sessionId, invocationId: 'first', prompt: 'stdin secret' }, context));
+  assert.deepEqual(first, [
+    { type: 'native_bound', nativeSessionId: 'native-thread' },
+    { type: 'output', text: 'hello' },
+    { type: 'done', outcome: 'completed', messageUsage: { inputTokens: 11, outputTokens: 4, cacheReadTokens: 2 } },
+  ]);
+  assert.equal(records[0].stdin, 'stdin secret');
+  assert.deepEqual(records[0].args, ['exec', '--json', '-c', 'developer_instructions="identity"', '--', '-']);
+  await Array.fromAsync(actions.startTurn({ sessionId, invocationId: 'second', prompt: 'continue' }, context));
+  assert.deepEqual(records[1].args.slice(0, 3), ['exec', 'resume', 'native-thread']);
+  assert.deepEqual(actions.release({ sessionId }), { ok: true });
+  await assert.rejects(Array.fromAsync(actions.startTurn({ sessionId, invocationId: 'released', prompt: '' }, context)), /unavailable/i);
+});
+
+test('Codex exec rejects an unapproved resume and requires a native terminal even on successful exit', async () => {
+  const { actions } = plugin.create().start();
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ nativeSessionId: 'other-session' }),
+      async *run() {
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  const session = { sessionId: 'host-session', instructions: 'identity' };
+  assert.equal((await actions.openSession({ ...session, resume: { nativeSessionId: 'expected' } }, context)).code, 'resume_unavailable');
+  assert.equal((await actions.openSession(session, context)).ok, true);
+  assert.deepEqual(await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'empty', prompt: 'hello' }, context)), [
+    { type: 'done', outcome: 'failed' },
+  ]);
+});
+
+test('Codex projects only the admitted scoped MCP server and never publishes its ephemeral thread ID', async () => {
+  const { actions } = plugin.create().start();
+  const admitted = { id: 'call-1', type: 'mcp_tool_call', server: 'member_tools', tool: 'probe', arguments: { marker: true } };
+  const failed = { ...admitted, id: 'call-2' };
+  const foreign = { ...admitted, id: 'foreign-id', server: 'ambient_tools' };
+  const nativeOutcome = {
+    ...admitted,
+    status: 'completed',
+    result: { content: [{ type: 'text', text: 'admitted-output' }, { type: 'image', data: 'omitted-image' }] },
+  };
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ scopedMcpServer: 'member_tools', allowTools: true }),
+      async *run(plan) {
+        assert.equal(plan.args[0], 'exec');
+        assert.ok(!plan.args.includes('resume'));
+        for (const value of [
+          { type: 'thread.started', thread_id: 'ephemeral-thread' },
+          { type: 'item.started', item: foreign },
+          { type: 'item.completed', item: { ...foreign, status: 'completed' } },
+          { type: 'item.started', item: { id: 'cmd', type: 'command_execution', command: 'not an MCP tool' } },
+          { type: 'item.completed', item: { id: 'foreign-edit', type: 'file_change', status: 'completed' } },
+          { type: 'item.completed', item: { ...nativeOutcome, id: 'orphan' } },
+          { type: 'item.started', item: admitted },
+          { type: 'item.started', item: admitted },
+          { type: 'item.completed', item: { ...nativeOutcome, tool: 'different_tool' } },
+          { type: 'item.completed', item: nativeOutcome },
+          { type: 'item.completed', item: nativeOutcome },
+          { type: 'item.started', item: failed },
+          { type: 'item.completed', item: { ...failed, status: 'failed', error: { message: 'tool-error' } } },
+          { type: 'item.completed', item: { id: 'answer', type: 'agent_message', text: 'hello' } },
+          { type: 'turn.completed', usage: { input_tokens: 4 } },
+        ]) yield { kind: 'record', value };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  const session = { sessionId: 'scoped', instructions: 'approved role' };
+  assert.deepEqual(await actions.openSession(session, context), { ok: true, binding: { state: 'pending_first_input' } });
+  assert.deepEqual(await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'scope-invocation', prompt: 'hello' }, context)), [
+    { type: 'tool_call', callId: 'call-1', name: 'mcp:member_tools/probe', input: { marker: true } },
+    { type: 'tool_result', callId: 'call-1', status: 'ok', output: 'admitted-output' },
+    { type: 'tool_call', callId: 'call-2', name: 'mcp:member_tools/probe', input: { marker: true } },
+    { type: 'tool_result', callId: 'call-2', status: 'error', output: 'tool-error' },
+    { type: 'output', text: 'hello' },
+    { type: 'done', outcome: 'completed', messageUsage: { inputTokens: 4 } },
+  ]);
+});
+
+test('Codex accepts MCP scope only from the native grant and a scoped lease cannot resume ordinary history', async () => {
+  const { actions } = plugin.create().start();
+  const item = { id: 'call-1', type: 'mcp_tool_call', server: 'member_tools', tool: 'probe' };
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ nativeSessionId: 'ordinary-native-id' }),
+      async *run() {
+        yield { kind: 'record', value: { type: 'item.started', item } };
+        yield { kind: 'record', value: { type: 'item.completed', item: { ...item, status: 'completed' } } };
+        yield { kind: 'record', value: { type: 'turn.completed' } };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  const session = { sessionId: 'ordinary', instructions: 'identity', scopedMcpServer: 'member_tools' };
+  assert.equal((await actions.openSession(session, context)).ok, true);
+  const events = await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'ordinary-invocation', prompt: 'hello' }, context));
+  assert.deepEqual(events.map(({ type }) => type), ['done']);
+  const corruptedGrant = {
+    ...context,
+    nativeRuntime: {
+      ...context.nativeRuntime,
+      prepare: async () => ({ nativeSessionId: 'ordinary-native-id', scopedMcpServer: 'member_tools' }),
+    },
+  };
+  const reply = await actions.openSession({
+    ...session, resume: { nativeSessionId: 'ordinary-native-id' },
+  }, corruptedGrant);
+  assert.equal(reply.code, 'resume_unavailable');
+});
+
+test('Codex scoped cancellation reaches the native run and suppresses late tool output', async () => {
+  const { actions } = plugin.create().start();
+  let runSignal;
+  const tool = { id: 'call-1', type: 'mcp_tool_call', server: 'member_tools', tool: 'probe' };
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ scopedMcpServer: 'member_tools' }),
+      async *run(_plan, signal) {
+        runSignal = signal;
+        yield { kind: 'record', value: { type: 'thread.started', thread_id: 'ephemeral' } };
+        yield { kind: 'record', value: { type: 'item.started', item: tool } };
+        assert.equal(signal.aborted, true);
+        yield { kind: 'record', value: { type: 'item.completed', item: { ...tool, status: 'completed' } } };
+        yield { kind: 'exit', code: null };
+      },
+    },
+  };
+  const session = { sessionId: 'scoped-cancel', instructions: 'identity' };
+  assert.equal((await actions.openSession(session, context)).ok, true);
+  const input = { ...session, invocationId: 'owned-invocation', prompt: 'hello' };
+  const stream = actions.startTurn(input, context);
+  assert.equal((await stream.next()).value.type, 'tool_call');
+  assert.deepEqual(actions.cancel({ ...input, invocationId: 'foreign' }), { ok: false, code: 'turn_ended' });
+  assert.equal(runSignal.aborted, false);
+  assert.deepEqual(actions.cancel(input), { ok: true });
+  assert.deepEqual((await stream.next()).value, { type: 'done', outcome: 'cancelled' });
+  assert.equal((await stream.next()).done, true);
+  assert.deepEqual(actions.release(session), { ok: true });
+  await assert.rejects(Array.fromAsync(actions.startTurn(input, context)), /unavailable/i);
+});
+
+test('Codex streams command, MCP and file changes only when Host grants allowTools', async () => {
+  const { actions } = plugin.create().start();
+  const cmd = { id: 'cmd-1', type: 'command_execution', command: 'echo hi', aggregated_output: 'hi', exit_code: 0, status: 'completed' };
+  const mcp = { id: 'mcp-1', type: 'mcp_tool_call', server: 'cat-cafe', tool: 'search', status: 'completed', result: { content: [{ type: 'text', text: 'found' }] } };
+  const edit = {
+    id: 'edit-1', type: 'file_change', status: 'completed',
+    changes: [{ path: 'private-file-canary', diff: 'private-diff-canary' }],
+  };
+  const failedEdit = { ...edit, id: 'edit-2', status: 'failed', error: { message: 'private-error-canary' } };
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ allowTools: true }),
+      async *run() {
+        for (const value of [
+          { type: 'thread.started', thread_id: 'native-cli-1' },
+          { type: 'item.started', item: cmd },
+          { type: 'item.completed', item: { ...edit, id: cmd.id } },
+          { type: 'item.completed', item: cmd },
+          { type: 'item.started', item: mcp },
+          { type: 'item.completed', item: mcp },
+          { type: 'item.completed', item: edit },
+          { type: 'item.completed', item: edit },
+          { type: 'item.started', item: failedEdit },
+          { type: 'item.started', item: failedEdit },
+          { type: 'item.completed', item: failedEdit },
+          { type: 'item.completed', item: { id: 'ans', type: 'agent_message', text: 'ok' } },
+          { type: 'turn.completed', usage: { input_tokens: 5, output_tokens: 2 } },
+        ]) yield { kind: 'record', value };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  const open = await actions.openSession({ sessionId: 'cli-1', instructions: 'sys' }, context);
+  assert.equal(open.ok, true);
+  const events = await Array.fromAsync(actions.startTurn({ sessionId: 'cli-1', invocationId: 'inv-cli', prompt: 'hi' }, context));
+  assert.deepEqual(events.map((e) => e.type), [
+    'native_bound',
+    'tool_call',
+    'tool_result',
+    'tool_call',
+    'tool_result',
+    'tool_call',
+    'tool_result',
+    'tool_call',
+    'tool_result',
+    'output',
+    'done',
+  ]);
+  assert.deepEqual(events.filter((event) => event.callId === edit.id || event.callId === failedEdit.id), [
+    { type: 'tool_call', callId: edit.id, name: 'file_change' },
+    { type: 'tool_result', callId: edit.id, status: 'ok' },
+    { type: 'tool_call', callId: failedEdit.id, name: 'file_change' },
+    { type: 'tool_result', callId: failedEdit.id, status: 'error' },
+  ]);
+  assert.deepEqual(events.at(-1), { type: 'done', outcome: 'completed', messageUsage: { inputTokens: 5, outputTokens: 2 } });
+
+  const noTools = { ...context, nativeRuntime: { ...context.nativeRuntime, prepare: async () => ({ allowTools: false }) } };
+  assert.equal((await actions.openSession({ sessionId: 'read-only', instructions: 'sys' }, noTools)).ok, true);
+  const restricted = await Array.fromAsync(
+    actions.startTurn({ sessionId: 'read-only', invocationId: 'inv-read-only', prompt: 'hi' }, noTools),
+  );
+  assert.deepEqual(restricted.map((event) => event.type), ['native_bound', 'output', 'done']);
+});
+
+test('both Codex carriers use the same fixed quota GET and preserve body priority and header-only values', async () => {
+  const { actions } = packaged.create().start();
+  const signal = new AbortController().signal;
+  let requests = 0;
+  const context = {
+    signal,
+    nativeRuntime: {
+      async requestJson(...args) {
+        assert.deepEqual(args, [{ requestId: 'quota', body: {} }, signal]);
+        requests++;
+        return {
+          status: 200,
+          statusText: '',
+          payload: {
+            observedAt: 12345,
+            usage: { rate_limit: { primary_window: { used_percent: 14.25, limit_window_seconds: 7200 } } },
+            headers: {
+              'x-codex-primary-used-percent': '89',
+              'x-codex-primary-reset-at': '1893456000',
+              'x-codex-secondary-used-percent': '7',
+              'x-codex-credits-balance': '12.5',
+            },
+          },
+        };
+      },
+    },
+  };
+  const expected = {
+    source: 'provider-response',
+    observedAt: 12345,
+    windows: [
+      { id: 'codex-main', label: '2小时使用限额', unit: 'ratio', used: 0.1425, resetsAt: '2030-01-01T00:00:00.000Z' },
+      { id: 'codex-main', label: '每周使用限额', unit: 'ratio', used: 0.07 },
+      { id: 'codex-overflow', label: '溢出额度', unit: 'ratio', used: 0.875 },
+    ],
+  };
+  for (const carrier of ['codex', 'codex-app-server'])
+    assert.deepEqual(await actions[carrier + '.quota']({ url: 'https://irrelevant.example' }, context), expected);
+  assert.equal(requests, 2);
+  await assert.rejects(actions['codex.quota']({}, { signal }), /quota_unavailable/);
+  await assert.rejects(
+    actions['codex.quota']({}, { signal, nativeRuntime: { requestJson: async () => ({ status: 429 }) } }),
+    /quota_unavailable/,
+  );
+  await assert.rejects(
+    actions['codex.quota']({}, {
+      signal,
+      nativeRuntime: {
+        requestJson: async () => ({ status: 200, payload: { observedAt: 12345, usage: {}, headers: {} } }),
+      },
+    }),
+    /quota_unavailable/,
+  );
+});
+
+test('both Codex carriers forward local history through the scoped Host port', async () => {
+  const { actions } = packaged.create().start();
+  const signal = new AbortController().signal;
+  const session = { sessionId: 'legacy-native' };
+  const context = {
+    signal,
+    nativeRuntime: {
+      localSessions: {
+        async list(...args) {
+          assert.deepEqual(args, [3, signal]);
+          return { sessions: [session] };
+        },
+        async inspect(...args) {
+          assert.deepEqual(args, [session.sessionId, signal]);
+          return session;
+        },
+      },
+    },
+  };
+  for (const carrier of ['codex', 'codex-app-server']) {
+    assert.deepEqual(
+      await actions[carrier + '.listLocalSessions']({ limit: 3, cwd: 'ignored', account: 'ignored' }, context),
+      { sessions: [session] },
+    );
+    assert.equal(
+      await actions[carrier + '.inspectLocalSession']({ ...session, cwd: 'ignored', account: 'ignored' }, context),
+      session,
+    );
+  }
+});

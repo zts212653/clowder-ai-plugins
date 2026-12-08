@@ -1,0 +1,29 @@
+{
+  "protocolVersion": 2,
+  "adapters": [
+    {
+      "id": "dsh",
+      "clientId": "acp",
+      "carriers": [
+        "acp"
+      ],
+      "capabilities": {
+        "mcp": { "schemaDelivery": "host-core" }
+      },
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "input",
+        "inspectInput",
+        "cancel",
+        "release",
+        "listLocalSessions",
+        "inspectLocalSession",
+        "catalog"
+      ],
+      "implicitBinding": false
+    }
+  ]
+}

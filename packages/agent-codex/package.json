@@ -1,0 +1,31 @@
+{
+  "name": "@clowder-ai/agent-codex",
+  "version": "0.2.0-alpha.5",
+  "private": true,
+  "description": "Adapt native Codex CLI and App Server sessions.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zts212653/clowder-ai-plugins.git",
+    "directory": "packages/agent-codex"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./manifest": "./plugin.yaml"
+  },
+  "files": [
+    "src",
+    "assets",
+    "plugin.yaml",
+    "agent-adapter-v2.json",
+    "README.md",
+    "README.en.md",
+    "npm-shrinkwrap.json"
+  ],
+  "scripts": {
+    "build": "node --check src/index.mjs",
+    "test": "node --test test/*.test.mjs test/app-server/*.test.mjs",
+    "prepack": "npm run build"
+  }
+}

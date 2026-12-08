@@ -495,6 +495,15 @@ test('main publishes the public dependency chain through one hardened action', (
     orderedPackages,
     'the dependency-order declaration must cover the exact publication list',
   );
+  for (const name of ['agy', 'claude-code', 'codex', 'dsh', 'kimi', 'opencode', 'a2a']) {
+    const directory = 'packages/agent-' + name;
+    const bundled = JSON.parse(
+      readFileSync(new URL('../../../../' + directory + '/package.json', import.meta.url), 'utf8'),
+    ) as ContractPackage;
+    assert.equal(bundled.private, true);
+    assert.ok(!publishedPackages.includes(directory));
+    assert.ok(!catalogPackages.includes(directory));
+  }
   for (const packageDirectory of catalogPackages) {
     assert.ok(
       publishedPackages.includes(packageDirectory),
