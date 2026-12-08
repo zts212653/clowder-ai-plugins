@@ -57,6 +57,7 @@ try {
     }
     assert.ok(!members.has('agent-adapter.json') && ![...members].some((member) => member.startsWith('candidates/')));
     if (name === 'claude-code') assert.ok(members.has('dist/SDK-LICENSE.md'));
+    if (name === 'dsh') assert.ok(members.has('src/dsh-l0-series.mjs'), filename + ' is missing its Desktop startup module');
     const archive = join(staging, filename);
     const unpacked = mkdtempSync(join(staging, 'unpacked-'));
     // GNU tar treats a colon in an archive path as a remote host separator.

@@ -16,6 +16,7 @@
   },
   "files": [
     "dist/entrypoint.mjs",
+    "src/dsh-l0-series.mjs",
     "assets",
     "plugin.yaml",
     "agent-adapter-v2.json",

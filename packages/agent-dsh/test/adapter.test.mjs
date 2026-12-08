@@ -116,6 +116,19 @@ test('DSH classifies native resume failure without exposing details or starting 
   assert.deepEqual(terminated, ['host']);
 });
 
+test('DSH does not open a native process when the Host rejects startup preparation', async (t) => {
+  const actions = actionsFor(t);
+  const { context, requests } = dshStdioFixture({
+    prepare() {
+      throw new Error('desktop startup denied');
+    },
+  });
+  const openProcess = t.mock.method(context.nativeRuntime, 'openProcess');
+  await assert.rejects(actions.openSession(open, context), /desktop startup denied/);
+  assert.equal(openProcess.mock.callCount(), 0);
+  assert.deepEqual(requests, []);
+});
+
 test('DSH prepares startup identity and sends only the admitted user prompt', async (t) => {
   const actions = actionsFor(t);
   const { context, requests } = dshStdioFixture({
