@@ -679,6 +679,83 @@
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/issues/298",
       "reason": "Preserve optional indexed storage ports through the guarded typed-wait runtime so retained alpha46 censuses receive the ownership projection. This package inherits the existing paired Host and PDL console release boundary.",
       "condition": "SDK 0.3.0-beta.2-candidate.16 is already published. Before catalog activation, release the paired PDL/lex-capable public Host and verify this exact archive on it. Scope completeness requires a ready index; instance upgrades remain owner-authorized."
+    },
+    {
+      "pluginId": "official.agent-a2a",
+      "version": "0.2.0-alpha.3",
+      "integrity": "sha512-SiawF0kMfEGoTEJHy1uE7U5wsNEwIHgug4eus+eMqG+TmLyQ4cBg2R4z5kX904PU+2N7oklDQz7aXy9+szC3Uw==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-15T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "The seven Agent Adapter prereleases share a separate live catalog activation after the npm release.",
+      "condition": "Confirm all seven declared versions are available from npm and the registry archives match these candidate integrities, then review the separate live catalog activation PR."
+    },
+    {
+      "pluginId": "official.agent-agy",
+      "version": "0.2.0-alpha.7",
+      "integrity": "sha512-yaG/NlcUM2yp5+/y7gYUN9uGAzS6ZTXJgf+uiccbNG6gk9/VL0OI7uNGBnASFhTPks3e9Xzw5zI55bf3LCkq4g==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-15T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "The seven Agent Adapter prereleases share a separate live catalog activation after the npm release.",
+      "condition": "Confirm all seven declared versions are available from npm and the registry archives match these candidate integrities, then review the separate live catalog activation PR."
+    },
+    {
+      "pluginId": "official.agent-claude-code",
+      "version": "0.2.0-alpha.6",
+      "integrity": "sha512-X0Eci1F6vmGuIq4koSCFzGx+15RvezaHNY4bxjwxsRL2mZZXN0pLey8NRJvdx6oyyu8I5PYoSY/XMdyZXmT1ew==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-15T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "The seven Agent Adapter prereleases share a separate live catalog activation after the npm release.",
+      "condition": "Confirm all seven declared versions are available from npm and the registry archives match these candidate integrities, then review the separate live catalog activation PR."
+    },
+    {
+      "pluginId": "official.agent-codex",
+      "version": "0.2.0-alpha.5",
+      "integrity": "sha512-U4P/zLu7D1oL7vwODFUg1sYZL1a1cloHNOBBsjA8AAfaUXOH75zlGYNVfbqpsVRE8C4J19tdhiDTG14nXL3FQg==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-15T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "The seven Agent Adapter prereleases share a separate live catalog activation after the npm release.",
+      "condition": "Confirm all seven declared versions are available from npm and the registry archives match these candidate integrities, then review the separate live catalog activation PR."
+    },
+    {
+      "pluginId": "official.agent-dsh",
+      "version": "0.2.0-alpha.4",
+      "integrity": "sha512-I06hAmYFmTZwgsKbVgFzv/sQcd38Wiosh9dbZtEQ+XO+tASXo2HRxvJ6zjjy2LdugWHA3s+0nvU7RXmh5g2RGg==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-15T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "The seven Agent Adapter prereleases share a separate live catalog activation after the npm release.",
+      "condition": "Confirm all seven declared versions are available from npm and the registry archives match these candidate integrities, then review the separate live catalog activation PR."
+    },
+    {
+      "pluginId": "official.agent-kimi",
+      "version": "0.2.0-alpha.5",
+      "integrity": "sha512-HPUnhy8xwsZpsMiGVMBt5xF20f0k6oBQoNx17d8Gkt/aKnRp1E5szhrBXmcxTu5eO2zqjU3reTTdy7f2I1zRTQ==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-15T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "The seven Agent Adapter prereleases share a separate live catalog activation after the npm release.",
+      "condition": "Confirm all seven declared versions are available from npm and the registry archives match these candidate integrities, then review the separate live catalog activation PR."
+    },
+    {
+      "pluginId": "official.agent-opencode",
+      "version": "0.2.0-alpha.6",
+      "integrity": "sha512-kYDSXAueNAqjOi8IuzUdGUwQvRarkBtbxM3ucp2D0Nt1+sUPufTVLNLnN5LRqHtXVVAR01Cc13/+dBI0dnHPjA==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-15T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/258",
+      "reason": "The seven Agent Adapter prereleases share a separate live catalog activation after the npm release.",
+      "condition": "Confirm all seven declared versions are available from npm and the registry archives match these candidate integrities, then review the separate live catalog activation PR."
     }
   ]
 }
