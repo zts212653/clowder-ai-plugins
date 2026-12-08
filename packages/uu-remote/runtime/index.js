@@ -122,6 +122,7 @@ export function createUuRemotePlugin(options = {}) {
             smartIme,
             displayProbe: options.displayProbe,
             focusWindow: options.focusWindow,
+            maximizeWindow: options.maximizeWindow,
             listenPortOverride: options.listenPort,
             serverStatus: () => server.status(),
             openWindow: () =>

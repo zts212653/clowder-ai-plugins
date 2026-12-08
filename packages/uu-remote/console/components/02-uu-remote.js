@@ -1316,6 +1316,9 @@
 
   function resetMobileView() {
     enterFullscreen();
+    void smartImeRpc('maximize-window', {}).catch(function () {
+      /* host may be unavailable; fullscreen is still attempted */
+    });
     const viewport = window.visualViewport;
     if (viewport && Math.abs(Number(viewport.scale) - 1) > 0.02) {
       try {
@@ -1351,6 +1354,8 @@
       }
       syncAll();
     }, 50);
+    setTimeout(syncAll, 350);
+    setTimeout(syncAll, 1200);
   }
 
   function renderBar() {

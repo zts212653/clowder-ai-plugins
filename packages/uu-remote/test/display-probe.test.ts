@@ -47,6 +47,17 @@ test('focus-window RPC delegates only the narrow focus action', async () => {
   assert.deepEqual(await service.dispatchRpc('focus-window'), expected);
 });
 
+test('maximize-window RPC delegates only the narrow maximize action', async () => {
+  const expected = { supported: true, focused: true, maximized: true };
+  const service = new RemoteWorkspaceService({
+    host: {},
+    upstream: {},
+    serverStatus: () => ({ state: 'idle' }),
+    maximizeWindow: async () => expected,
+  });
+  assert.deepEqual(await service.dispatchRpc('maximize-window'), expected);
+});
+
 test('focus helper scopes window matching to browser processes and Clowder title', async () => {
   assert.equal(isClowderBrowserWindow('msedge', 'Clowder AI - 用户配置 1 - Microsoft Edge'), true);
   assert.equal(isClowderBrowserWindow('chrome', 'Clowder AI'), true);

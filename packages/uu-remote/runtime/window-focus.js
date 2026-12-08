@@ -28,6 +28,7 @@ const BROWSER_PROCESS_NAMES = new Set([
  * returned to the page, logged, or included in the RPC result.
  */
 const WINDOWS_FOCUS_SCRIPT = String.raw`
+param([switch]$Maximize)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -42,6 +43,7 @@ using System.Text;
 public static class ClowderWindowFocus
 {
     private const int SwRestore = 9;
+    private const int SwMaximize = 3;
     private const int GwlExStyle = -20;
     private const long WsExTopmost = 0x00000008;
     private static readonly IntPtr HwndTopmost = new IntPtr(-1);
@@ -91,7 +93,7 @@ public static class ClowderWindowFocus
         "clowder ai", "clowder-ai", "clowder", "cat-cafe", "catcafe"
     };
 
-    public static object Focus()
+    public static object Focus(bool maximize)
     {
         var candidates = new List<IntPtr>();
         try
@@ -134,6 +136,7 @@ public static class ClowderWindowFocus
         try
         {
             if (IsIconic(target)) ShowWindowAsync(target, SwRestore);
+            if (maximize) ShowWindowAsync(target, SwMaximize);
             SetWindowPos(target, HwndTopmost, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpShowwindow);
             bool foreground = SetForegroundWindow(target);
             BringWindowToTop(target);
@@ -142,6 +145,7 @@ public static class ClowderWindowFocus
             {
                 supported = true,
                 focused = true,
+                maximized = maximize,
                 foreground,
                 alreadyForeground = GetForegroundWindow() == target
             };
@@ -155,7 +159,7 @@ public static class ClowderWindowFocus
 '@
 
 try {
-    $result = [ClowderWindowFocus]::Focus()
+    $result = [ClowderWindowFocus]::Focus($Maximize.IsPresent)
     Write-Output ('@@UU_FOCUS@@' + ($result | ConvertTo-Json -Compress -Depth 4))
 } catch {
     Write-Output ('@@UU_FOCUS@@' + (@{ supported = $true; focused = $false; reason = 'focus_failed' } | ConvertTo-Json -Compress))
@@ -211,7 +215,9 @@ export async function focusClowderWindow(options = {}) {
       try {
         child = spawn(
           powershell,
-          ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
+          ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath].concat(
+            options.maximize ? ['-Maximize'] : [],
+          ),
           { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
         );
       } catch {
@@ -240,6 +246,10 @@ export async function focusClowderWindow(options = {}) {
   } finally {
     if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+export function maximizeClowderWindow(options = {}) {
+  return focusClowderWindow({ ...options, maximize: true });
 }
 
 export { FOCUS_MARKER, WINDOWS_FOCUS_SCRIPT };
