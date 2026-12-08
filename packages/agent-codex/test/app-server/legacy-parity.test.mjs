@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { fixture, member, nativeThread, nativeTurn, turn } from './fixture.mjs';
+
+test('F322 imported history can replace a failed pre-turn carrier while still requiring the saved ID',
+  { todo: 'the Host grants one process per open action' }, async (t) => {
+    const f = fixture({ resumeFrames: [null], onResume() {
+      if (f.starts.length === 1) f.processes[0].disconnect();
+    } });
+    t.after(() => f.stop());
+    const result = await f.actions.openSession({ ...member, resume: { nativeSessionId: nativeThread } }, f.context);
+    assert.deepEqual(result, { ok: true, binding: { state: 'bound', nativeSessionId: nativeThread } });
+    assert.equal(f.starts.length, 2);
+    assert.ok(f.processes.every(({ writes }) => !writes.some(({ method }) => method === 'thread/start' || method === 'turn/start')));
+  });
+
+test('F296 automatic compaction steers the same accepted turn with the exact recorded source context',
+  { todo: 'the Worker has the compaction observation, but needs the Host active-work context port' }, async (t) => {
+    const f = fixture({ onTurnStart({ reply, send }) {
+      reply({ turn: { id: nativeTurn, status: 'inProgress', items: [] } });
+      send({ method: 'item/completed', params: { threadId: nativeThread, turnId: nativeTurn,
+        item: { id: 'compaction', type: 'contextCompaction' } } });
+      send({ method: 'turn/completed', params: { threadId: nativeThread, turn: { id: nativeTurn, status: 'completed' } } });
+    } });
+    t.after(() => f.stop());
+    assert.equal((await f.actions.openSession(member, f.context)).ok, true);
+    await Array.fromAsync(f.actions.startTurn(turn, f.context));
+    const steers = f.processes[0].writes.filter(({ method }) => method === 'turn/steer');
+    assert.equal(steers.length, 1);
+    assert.equal(steers[0].params.expectedTurnId, nativeTurn);
+    assert.equal(typeof steers[0].params.additionalContext?.['cat-cafe.active-work']?.value, 'string');
+  });
+
+test('F306 approved Computer Use consent is handled by the exact active provider item',
+  { todo: 'the Worker does not yet project the MCP approval authority' }, async (t) => {
+    const f = fixture({ onTurnStart({ reply, send }) {
+      reply({ turn: { id: nativeTurn, status: 'inProgress', items: [] } });
+      const coordinates = { threadId: nativeThread, turnId: nativeTurn };
+      send({ method: 'item/started', params: { ...coordinates, item: {
+        id: 'computer-use-item', type: 'mcpToolCall', status: 'inProgress', server: 'cua_repl',
+        tool: 'js', pluginId: 'computer-use@openai-bundled',
+      } } });
+      for (const [event, status] of [['started', 'inProgress'], ['completed', 'approved']]) send({
+        method: 'item/autoApprovalReview/' + event,
+        params: { ...coordinates, targetItemId: 'computer-use-item', reviewId: 'review-fixture',
+          action: { type: 'mcpToolCall', server: 'cua_repl', toolName: 'js' }, review: { status } },
+      });
+      send({ id: 79, method: 'mcpServer/elicitation/request', params: {
+        ...coordinates, serverName: 'cua_repl', mode: 'form', message: 'Fixture consent',
+        requestedSchema: { type: 'object', properties: {}, additionalProperties: false },
+        _meta: { callId: 'computer-use-item', codex_approval_kind: 'mcp_tool_call',
+          connector_id: 'computer-use', tool_name: 'get_app_state', tool_params: { app: 'fixture.app' } },
+      } });
+      send({ method: 'turn/completed', params: { threadId: nativeThread, turn: { id: nativeTurn, status: 'completed' } } });
+    } });
+    t.after(() => f.stop());
+    const accepted = [];
+    const context = { ...f.context, nativeRuntime: { ...f.context.nativeRuntime,
+      requestInteraction: async ({ provider }) => { accepted.push(provider); return { kind: 'answers', answers: {} }; },
+    } };
+    assert.equal((await f.actions.openSession(member, context)).ok, true);
+    await Array.fromAsync(f.actions.startTurn(turn, context));
+    assert.equal(accepted.length, 1);
+    assert.equal(accepted[0].itemId, 'computer-use-item');
+    assert.equal(accepted[0].turnId, nativeTurn);
+  });
+
+test('F320 a transient OAuth discovery connection failure admits a clean replacement without exposing input',
+  { todo: 'account discovery cannot reopen a one-shot neutral process grant' }, async (t) => {
+    const id = '87af1625-0b14-4b2e-8a38-02e43ed38635';
+    const f = fixture({
+      resumeThread: id,
+      resumeFrames: [{ result: { thread: { id, cwd: member.cwd, modelProvider: 'openai' } } }],
+      onAccountRead({ reply }) {
+        if (f.starts.length === 1) f.processes[0].disconnect();
+        else reply({ account: { type: 'chatgpt', email: 'fixture@example.invalid' }, userId: 'fixture-user',
+          workspaceRouting: { chatgptAccountId: 'fixture-workspace' } });
+      },
+    });
+    t.after(() => f.stop());
+    const context = { ...f.context, nativeRuntime: { ...f.context.nativeRuntime, authorizeAccount: async () => true } };
+    const result = await f.actions.openSession({ ...member, resume: { nativeSessionId: id },
+      nativePolicy: { sandbox: 'read-only', approvalPolicy: 'never' }, mcpPolicy: [] }, context);
+    assert.ok(f.processes[0].writes.some(({ method }) => method === 'account/read'));
+    assert.equal(result.ok, true);
+    assert.equal(f.starts.length, 2);
+    assert.ok(f.processes.every(({ writes }) => !writes.some(({ method }) => method === 'turn/start')));
+  });

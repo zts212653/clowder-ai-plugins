@@ -46,7 +46,7 @@ export function createCapacityCheckpoint(threadId) {
           return;
         }
         const next = plan.find(item => item.status === 'inProgress') ?? plan.find(item => item.status === 'pending');
-        planStep = next && [...next.step.trim().replace(/\s+/gu, ' ')].slice(0, 160).join('');
+        planStep = next?.step.trim().replace(/\s+/gu, ' ').slice(0, 160).replace(/[\uD800-\uDBFF]$/u, '');
         return;
       }
       if (progressDeltas.has(method) && exactId(params.itemId)) return;

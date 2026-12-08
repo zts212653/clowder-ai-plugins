@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { capacityDelays } from '../../src/app-server/capacity-checkpoint.mjs';
+import { capacityDelays, createCapacityCheckpoint } from '../../src/app-server/capacity-checkpoint.mjs';
 import { fixture, member, nativeThread, nativeTurn, turn } from './fixture.mjs';
 
 const open = { ...member, resume: { nativeSessionId: nativeThread } };
@@ -121,6 +121,15 @@ const toolStart = rootItem('started', { ...command, status: 'inProgress' });
 const toolDone = rootItem('completed', { ...command, status: 'completed', exitCode: 0 });
 const withRecorder = (f, recordContinuation) => ({
   ...f.context, nativeRuntime: { ...f.context.nativeRuntime, recordContinuation },
+});
+
+test('the bounded recovery instruction keeps whole Unicode characters', () => {
+  const checkpoint = createCapacityCheckpoint(nativeThread);
+  checkpoint.observe({ ...publicPlan, params: { ...publicPlan.params, plan: [
+    { step: 'a'.repeat(159) + '😼rest', status: 'inProgress' },
+  ] } }, nativeTurn);
+  assert.equal(checkpoint.instruction().isWellFormed(), true);
+  assert.match(checkpoint.instruction(), new RegExp('step: ' + 'a'.repeat(159) + '\\. Do not'));
 });
 
 test('F299 records the exact next unfinished step after the matched tool completes on the original wire', async (t) => {
