@@ -141,6 +141,22 @@
       "id": "codex-app-server",
       "clientId": "openai",
       "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+      "profileScope": "session",
+      "launchPlan": [
+        {
+          "id": "codex-app-server",
+          "action": "openSession",
+          "carrier": "app_server",
+          "executable": {
+            "source": "packageNode",
+            "command": "src/app-server/launch-helper.mjs",
+            "nativeInput": { "command": "codex" }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio"
+        }
+      ],
       "carriers": [
         "app_server"
       ],

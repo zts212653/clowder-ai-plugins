@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { forwardNativeDiagnostics } from './native-served-model.mjs';
 import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -156,7 +157,8 @@ async function dispatch(launch) {
   void closed.catch(() => undefined);
   child.stdin.on('error', () => {});
   child.stdin.end(text);
-  child.stderr.pipe(process.stderr, { end: false });
+  const diagnostics = forwardNativeDiagnostics(child.stderr, 'exec', Boolean(env.RUST_LOG));
+  void diagnostics.catch(() => undefined);
   let acceptedSession;
   let acceptedTurn;
   let started = false;
@@ -192,6 +194,7 @@ async function dispatch(launch) {
       await write({ kind: 'record', value });
     }
     const [code] = await closed;
+    await diagnostics;
     if ((code === 0 || drained) && completed && !ambiguous) await write({ kind: 'completed' });
     process.exitCode = drained && !ambiguous ? 0 : (code ?? 1);
   } finally {

@@ -8,22 +8,28 @@ export function parseMcpPolicy(value) {
   if (!Array.isArray(value) || value.length > 100) return null;
   const servers = new Map();
   for (const entry of value) {
-    if (!record(entry) || Object.keys(entry).some(key => !['name', 'approvalMode', 'toolNames', 'toolInventorySha256', 'optionalEmpty', 'allowStartingCached'].includes(key)) ||
+    if (!record(entry) || Object.keys(entry).some(key => !['name', 'approvalMode', 'toolNames', 'toolInventorySha256', 'optionalEmpty', 'allowStartingCached', 'scopedGateway'].includes(key)) ||
         (entry.optionalEmpty !== undefined && (entry.optionalEmpty !== true || entry.toolInventorySha256 !== emptyInventoryDigest)) ||
         (entry.allowStartingCached !== undefined &&
           (entry.allowStartingCached !== true || typeof entry.toolInventorySha256 !== 'string')) ||
         !toolName(entry.name) || servers.has(entry.name) ||
         (entry.approvalMode !== undefined && !['approve', 'prompt', 'auto'].includes(entry.approvalMode)) ||
-        (entry.toolInventorySha256 !== undefined
-          ? entry.toolNames !== undefined || typeof entry.toolInventorySha256 !== 'string' ||
-            !/^[a-f0-9]{64}$/u.test(entry.toolInventorySha256)
-          : !Array.isArray(entry.toolNames) || !entry.toolNames.every(toolName) ||
-            new Set(entry.toolNames).size !== entry.toolNames.length)) return null;
+        (entry.scopedGateway !== undefined
+          ? entry.scopedGateway !== true || entry.toolNames !== undefined || entry.toolInventorySha256 !== undefined
+          : entry.toolInventorySha256 !== undefined
+            ? entry.toolNames !== undefined || typeof entry.toolInventorySha256 !== 'string' ||
+              !/^[a-f0-9]{64}$/u.test(entry.toolInventorySha256)
+            : !Array.isArray(entry.toolNames) || !entry.toolNames.every(toolName) ||
+              new Set(entry.toolNames).size !== entry.toolNames.length)) return null;
     servers.set(entry.name, {
       approvalMode: entry.approvalMode,
       optionalEmpty: entry.optionalEmpty === true,
       allowStartingCached: entry.allowStartingCached === true,
-      ...(entry.toolInventorySha256 ? { digest: entry.toolInventorySha256 } : { toolNames: new Set(entry.toolNames) }),
+      ...(entry.scopedGateway
+        ? { scopedGateway: true }
+        : entry.toolInventorySha256
+          ? { digest: entry.toolInventorySha256 }
+          : { toolNames: new Set(entry.toolNames) }),
     });
   }
   return servers;
@@ -51,7 +57,10 @@ export function matchesMcpInventory(payload, policy) {
           (server.runtimeStatus === null || (expected.allowStartingCached && server.runtimeStatus === 'starting')))) ||
         server.toolsError != null || !record(server.tools)) return false;
     const tools = Object.keys(server.tools);
-    if (expected.digest) {
+    if (expected.scopedGateway) {
+      if (!tools.every(toolName)) return false;
+      seen.set(server.name, new Set(tools));
+    } else if (expected.digest) {
       if (!tools.every(toolName) || createHash('sha256').update(JSON.stringify(tools.sort())).digest('hex') !== expected.digest)
         return false;
       seen.set(server.name, new Set(tools));

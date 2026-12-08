@@ -150,7 +150,10 @@ function create() {
                 context.signal.throwIfAborted();
                 const process = replace
                   ? await runtime.replaceProcess(context.signal)
-                  : await runtime.openProcess({ hostSessionId: input.sessionId, args: ['app-server'] }, context.signal);
+                  : await runtime.openProcess({
+                    hostSessionId: input.sessionId,
+                    ...(input.processPlanId ? { planId: input.processPlanId } : { args: ['app-server'] }),
+                  }, context.signal);
                 rpc = createAppServerRpc(process);
                 const initialized = await rpc.request('initialize', {
                   clientInfo: { name: 'clowder-ai', title: 'Clowder AI', version: '1' },
@@ -516,7 +519,10 @@ function create() {
               // Cold replay omits the thread-level override from the first model request.
               const turnParams = {
                 threadId: session.nativeId,
-                input: [{ type: 'text', text: input.prompt, text_elements: [] }],
+                input: [
+                  { type: 'text', text: input.prompt, text_elements: [] },
+                  ...(input.nativeImagePaths ?? []).map(path => ({ type: 'localImage', path })),
+                ],
                 ...(watcher && !panel ? { outputSchema: watcher.outputSchema } : {}),
                 ...(role ? {
                   collaborationMode: {
