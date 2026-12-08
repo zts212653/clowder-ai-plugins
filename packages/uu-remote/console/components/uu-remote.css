@@ -64,6 +64,7 @@ body,
 /* Top portrait control bar inside rotated mobile stage */
 .uu-remote-bar {
   display: none;
+  touch-action: none;
 }
 
 html[data-uu-mobile="1"] .uu-remote-bar {
@@ -201,6 +202,15 @@ html[data-uu-mobile="1"] {
   overflow: hidden !important;
   background: var(--uu-bg-canvas) !important;
   overscroll-behavior: none !important;
+  overscroll-behavior-x: none !important;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html[data-uu-mobile="1"] body {
+  overscroll-behavior: none !important;
+  overscroll-behavior-x: none !important;
+  touch-action: manipulation;
 }
 
 html[data-uu-rot="cw"] body,
@@ -444,6 +454,9 @@ html[data-uu-mobile="1"][data-uu-kbd-lift="1"] .pop-host[data-pop="chat.pop"] > 
 }
 
 html[data-uu-mobile="1"][data-uu-ime-open="1"] .uu-ime-dock {
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
   position: fixed;
   left: 0;
   right: 0;
@@ -462,6 +475,7 @@ html[data-uu-mobile="1"][data-uu-ime-open="1"] .uu-ime-dock {
 }
 
 .uu-ime-top {
+  touch-action: none;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -493,6 +507,7 @@ html[data-uu-mobile="1"][data-uu-ime-open="1"] .uu-ime-dock {
 .uu-ime-cands {
   flex: 1 1 auto;
   min-width: 0;
+  touch-action: none;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -556,6 +571,7 @@ html[data-uu-mobile="1"][data-uu-ime-open="1"] .uu-ime-dock {
   flex: 0 0 auto;
   width: 34px;
   height: 28px;
+  touch-action: none;
   border-radius: 7px;
   border: 1px solid var(--uu-line);
   background: var(--uu-key-fn-bg);
@@ -572,6 +588,8 @@ html[data-uu-mobile="1"][data-uu-ime-open="1"] .uu-ime-dock {
   justify-content: space-between;
   padding: 6px 4px 8px;
   gap: 5px;
+  touch-action: none;
+  overscroll-behavior: none;
 }
 
 .uu-ime-row {
@@ -580,6 +598,7 @@ html[data-uu-mobile="1"][data-uu-ime-open="1"] .uu-ime-dock {
   justify-content: center;
   gap: 4.5px;
   flex: 1 1 0;
+  touch-action: none;
 }
 
 .uu-ime-row[data-indent="1"] {
@@ -589,6 +608,8 @@ html[data-uu-mobile="1"][data-uu-ime-open="1"] .uu-ime-dock {
 .uu-ime-key {
   flex: 1 1 0;
   min-width: 0;
+  touch-action: none;
+  -webkit-touch-callout: none;
   border: 0;
   border-radius: 7.5px;
   background: var(--uu-key-bg);
