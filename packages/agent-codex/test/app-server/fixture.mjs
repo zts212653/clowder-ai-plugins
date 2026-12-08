@@ -12,6 +12,7 @@ export function fixture({
   resumeFrames = [],
   onResume,
   onAccountRead,
+  onThreadRead,
   resumePreferences = { model: 'gpt-5.2', reasoningEffort: 'medium' },
   initializeUserAgent = 'clowder-ai/0.173.0 (Windows; x86_64)',
   interrupted = false,
@@ -60,6 +61,7 @@ export function fixture({
             const reply = (result) => send({ id: message.id, result });
             if (message.method === 'initialize') reply({ userAgent: initializeUserAgent });
             if (message.method === 'account/read') onAccountRead?.({ message, reply, send });
+            if (message.method === 'thread/read') onThreadRead?.({ message, reply, send });
             if (message.method === 'config/read') {
               if (configResponse === null) send({ id: message.id, error: { code: -32601, message: 'Config unavailable' } });
               else reply(configResponse);

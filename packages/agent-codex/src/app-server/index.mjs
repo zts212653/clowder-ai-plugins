@@ -3,7 +3,7 @@ import { matchesLiveMcpInventory, runLiveSession } from './live-session.mjs';
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createAppServerRpc, isActiveWriterRejection, isMissingSavedThread } from './app-server-rpc.mjs';
+import { AppServerConnectionClosed, createAppServerRpc, isActiveWriterRejection, isMissingSavedThread } from './app-server-rpc.mjs';
 import { parseMcpPolicy, matchesMcpConfiguration, matchesMcpInventory } from './mcp-inventory.mjs';
 import { projectCodexSubexecution } from './subexecution-identity.mjs';
 import { createCodexSubexecutionTracker } from './subexecution-tracker.mjs';
@@ -133,129 +133,140 @@ function create() {
               return { ok: false, code: 'failed', reason: 'Codex App Server native tool policy is invalid' };
             const expected = input.resume?.nativeSessionId;
             const roleInstructions = expected && input.instructions?.trim() ? input.instructions : undefined;
-            let rpc;
-            let checkingSavedThread = false;
-            let waitingForWriter = false;
-            let failureReason = 'Codex App Server transport unavailable';
-            try {
-              context.signal.throwIfAborted();
-              const process = await runtime.openProcess({ hostSessionId: input.sessionId, args: ['app-server'] }, context.signal);
-              rpc = createAppServerRpc(process);
-              const initialized = await rpc.request('initialize', {
-                clientInfo: { name: 'clowder-ai', title: 'Clowder AI', version: '1' },
-                capabilities: watcher || liveMcpServers !== undefined || roleInstructions || planMode ? { experimentalApi: true } : {},
-              });
-              const compatible = compatibleAppServer(initialized?.userAgent);
-              if (!compatible && (roleInstructions || planMode)) {
-                await rpc.close().catch(() => undefined);
-                return { ok: false, code: 'failed', reason: planMode
-                  ? 'Codex planning mode requires App Server 0.173.0 or newer'
-                  : 'Codex role-aware resume requires App Server 0.173.0 or newer' };
-              }
-              await rpc.notify('initialized');
-              // An ordinary CLI profile may carry secrets in its tool config. Host-owned
-              // launch policy and explicit inventory expectations replace a config dump.
-              const inspected = authorizeAccount ? undefined :
-                await rpc.request('config/read', { cwd: input.cwd, includeLayers: false }).catch(() => undefined);
-              context.signal.throwIfAborted();
-              const config = inspected?.config;
-              const oauth = Boolean(authorizeAccount) || oauthProviders.includes(config?.model_provider) || config?.forced_login_method === 'chatgpt';
-              let watcherPlan;
-              let modelProvider = authorizeAccount ? 'openai' : config?.model_provider;
-              if (nativePolicy && !authorizeAccount && (!oauth || config?.sandbox_mode !== nativePolicy.sandbox ||
-                config?.approval_policy !== nativePolicy.approvalPolicy)) {
-                await rpc.close().catch(() => undefined);
-                return { ok: false, code: 'failed', reason: 'Codex App Server could not verify the authorized native tool policy' };
-              }
-              if (!authorizeAccount && (!matchesMcpConfiguration(config?.mcp_servers, mcpPolicy) || (mcpPolicy && !oauth))) {
-                await rpc.close().catch(() => undefined);
-                return {
-                  ok: false,
-                  code: 'failed',
-                  reason: mcpPolicy ? 'Codex App Server could not verify the authorized MCP configuration'
-                    : config?.mcp_servers !== null && typeof config?.mcp_servers === 'object' && !Array.isArray(config.mcp_servers)
-                      ? 'Codex App Server MCP configuration is not empty'
-                      : 'Codex App Server could not verify an empty MCP configuration',
-                };
-              }
-              if (oauth) {
-                failureReason = oauthUnavailable;
-                if (!compatible ||
-                  !(await verifyOAuthAccount(rpc, config, context.signal, authorizeAccount))) throw new Error(oauthUnavailable);
-                if (watcher) {
-                  failureReason = 'Codex watcher configuration unavailable';
-                  watcherPlan = await prepareWatcherPlan(watcher);
-                  modelProvider = watcherPlan.config.model_provider;
-                  context.signal.throwIfAborted();
+            async function open(replace = false) {
+              let rpc;
+              let checkingSavedThread = false;
+              let waitingForWriter = false;
+              let replaceOnClose = false;
+              let failureReason = 'Codex App Server transport unavailable';
+              try {
+                context.signal.throwIfAborted();
+                const process = replace
+                  ? await runtime.replaceProcess(context.signal)
+                  : await runtime.openProcess({ hostSessionId: input.sessionId, args: ['app-server'] }, context.signal);
+                rpc = createAppServerRpc(process);
+                const initialized = await rpc.request('initialize', {
+                  clientInfo: { name: 'clowder-ai', title: 'Clowder AI', version: '1' },
+                  capabilities: watcher || liveMcpServers !== undefined || roleInstructions || planMode ? { experimentalApi: true } : {},
+                });
+                const compatible = compatibleAppServer(initialized?.userAgent);
+                if (!compatible && (roleInstructions || planMode)) {
+                  await rpc.close().catch(() => undefined);
+                  return { ok: false, code: 'failed', reason: planMode
+                    ? 'Codex planning mode requires App Server 0.173.0 or newer'
+                    : 'Codex role-aware resume requires App Server 0.173.0 or newer' };
                 }
-                failureReason = 'Codex App Server could not verify the OAuth thread';
-                if (expected) {
-                  if (!savedOAuthId.test(expected)) throw new Error(failureReason);
-                  checkingSavedThread = true;
-                  const lookup = await rpc.request('thread/read', { threadId: expected, includeTurns: false });
-                  context.signal.throwIfAborted();
-                  if (lookup?.thread?.id !== expected || !matchesOAuthThread(lookup.thread, input.cwd, modelProvider))
-                    throw new Error(failureReason);
+                await rpc.notify('initialized');
+                // An ordinary CLI profile may carry secrets in its tool config. Host-owned
+                // launch policy and explicit inventory expectations replace a config dump.
+                const inspected = authorizeAccount ? undefined :
+                  await rpc.request('config/read', { cwd: input.cwd, includeLayers: false }).catch(() => undefined);
+                context.signal.throwIfAborted();
+                const config = inspected?.config;
+                const oauth = Boolean(authorizeAccount) || oauthProviders.includes(config?.model_provider) || config?.forced_login_method === 'chatgpt';
+                let watcherPlan;
+                let modelProvider = authorizeAccount ? 'openai' : config?.model_provider;
+                if (nativePolicy && !authorizeAccount && (!oauth || config?.sandbox_mode !== nativePolicy.sandbox ||
+                  config?.approval_policy !== nativePolicy.approvalPolicy)) {
+                  await rpc.close().catch(() => undefined);
+                  return { ok: false, code: 'failed', reason: 'Codex App Server could not verify the authorized native tool policy' };
                 }
-              }
-              checkingSavedThread = Boolean(expected);
-              const threadParams = {
-                ...(expected ? { threadId: expected, excludeTurns: true } : {}),
-                ...(input.cwd ? { cwd: input.cwd } : {}),
-                ...(watcherPlan ? {
-                  baseInstructions: watcherPlan.instructions, developerInstructions: '', config: watcherPlan.config,
-                  ...(input.model ? { model: input.model } : {}),
-                  ...(!expected ? { dynamicTools: watcherPlan.tools.map(t => ({ type: 'function', name: t.name,
-                    description: t.description ?? '', inputSchema: t.inputSchema })) } : {}),
-                } : input.instructions ? { developerInstructions: input.instructions } : {}),
-                sandbox: nativePolicy?.sandbox ?? 'read-only',
-                approvalPolicy: nativePolicy?.approvalPolicy ?? 'never',
-                ...(nativePolicy ? { approvalsReviewer: 'auto_review' } : {}),
-              };
-              let result;
-              let resumeSignal = context.signal;
-              let retryDelay = ACTIVE_WRITER_FIRST_DELAY_MS;
-              for (;;) {
-                try {
-                  result = await rpc.request(expected ? 'thread/resume' : 'thread/start', threadParams, resumeSignal);
-                  break;
-                } catch (error) {
-                  if (input.waitForActiveWriter !== true || watcher || liveMcpServers !== undefined ||
-                      !isActiveWriterRejection(error, expected)) throw error;
-                  if (!waitingForWriter) {
-                    waitingForWriter = true;
-                    resumeSignal = AbortSignal.any([context.signal, AbortSignal.timeout(ACTIVE_WRITER_WAIT_MS)]);
+                if (!authorizeAccount && (!matchesMcpConfiguration(config?.mcp_servers, mcpPolicy) || (mcpPolicy && !oauth))) {
+                  await rpc.close().catch(() => undefined);
+                  return {
+                    ok: false,
+                    code: 'failed',
+                    reason: mcpPolicy ? 'Codex App Server could not verify the authorized MCP configuration'
+                      : config?.mcp_servers !== null && typeof config?.mcp_servers === 'object' && !Array.isArray(config.mcp_servers)
+                        ? 'Codex App Server MCP configuration is not empty'
+                        : 'Codex App Server could not verify an empty MCP configuration',
+                  };
+                }
+                if (oauth) {
+                  failureReason = oauthUnavailable;
+                  replaceOnClose = Boolean(expected && authorizeAccount && !watcher && liveMcpServers === undefined);
+                  if (!compatible ||
+                    !(await verifyOAuthAccount(rpc, config, context.signal, authorizeAccount))) throw new Error(oauthUnavailable);
+                  replaceOnClose = false;
+                  if (watcher) {
+                    failureReason = 'Codex watcher configuration unavailable';
+                    watcherPlan = await prepareWatcherPlan(watcher);
+                    modelProvider = watcherPlan.config.model_provider;
+                    context.signal.throwIfAborted();
                   }
-                  await delay(retryDelay, undefined, { signal: resumeSignal });
-                  retryDelay = Math.min(retryDelay * 2, ACTIVE_WRITER_MAX_DELAY_MS);
+                  failureReason = 'Codex App Server could not verify the OAuth thread';
+                  if (expected) {
+                    if (!savedOAuthId.test(expected)) throw new Error(failureReason);
+                    checkingSavedThread = true;
+                    const lookup = await rpc.request('thread/read', { threadId: expected, includeTurns: false });
+                    context.signal.throwIfAborted();
+                    if (lookup?.thread?.id !== expected || !matchesOAuthThread(lookup.thread, input.cwd, modelProvider))
+                      throw new Error(failureReason);
+                  }
                 }
+                checkingSavedThread = Boolean(expected);
+                replaceOnClose = Boolean(expected && !oauth);
+                const threadParams = {
+                  ...(expected ? { threadId: expected, excludeTurns: true } : {}),
+                  ...(input.cwd ? { cwd: input.cwd } : {}),
+                  ...(watcherPlan ? {
+                    baseInstructions: watcherPlan.instructions, developerInstructions: '', config: watcherPlan.config,
+                    ...(input.model ? { model: input.model } : {}),
+                    ...(!expected ? { dynamicTools: watcherPlan.tools.map(t => ({ type: 'function', name: t.name,
+                      description: t.description ?? '', inputSchema: t.inputSchema })) } : {}),
+                  } : input.instructions ? { developerInstructions: input.instructions } : {}),
+                  sandbox: nativePolicy?.sandbox ?? 'read-only',
+                  approvalPolicy: nativePolicy?.approvalPolicy ?? 'never',
+                  ...(nativePolicy ? { approvalsReviewer: 'auto_review' } : {}),
+                };
+                let result;
+                let resumeSignal = context.signal;
+                let retryDelay = ACTIVE_WRITER_FIRST_DELAY_MS;
+                for (;;) {
+                  try {
+                    result = await rpc.request(expected ? 'thread/resume' : 'thread/start', threadParams, resumeSignal);
+                    break;
+                  } catch (error) {
+                    if (input.waitForActiveWriter !== true || watcher || liveMcpServers !== undefined ||
+                        !isActiveWriterRejection(error, expected)) throw error;
+                    if (!waitingForWriter) {
+                      waitingForWriter = true;
+                      resumeSignal = AbortSignal.any([context.signal, AbortSignal.timeout(ACTIVE_WRITER_WAIT_MS)]);
+                    }
+                    await delay(retryDelay, undefined, { signal: resumeSignal });
+                    retryDelay = Math.min(retryDelay * 2, ACTIVE_WRITER_MAX_DELAY_MS);
+                  }
+                }
+                const id = result?.thread?.id;
+                context.signal.throwIfAborted();
+                if (oauth && (!savedOAuthId.test(id ?? '') || (expected && id !== expected) ||
+                  !matchesOAuthThread(result?.thread, input.cwd, modelProvider))) throw new Error(failureReason);
+                if (!nativeId(id) || (expected && id !== expected)) {
+                  await rpc.close().catch(() => undefined);
+                  return expected && !waitingForWriter && !replace ? resumeUnavailable
+                    : { ok: false, code: 'failed', reason: failureReason };
+                }
+                sessions.set(input.sessionId, {
+                  rpc, nativeId: id, model: input.model, effort: input.effort, mcpPolicy, nativePolicy,
+                  watcher: watcherPlan, liveMcpServers,
+                  resumedRole: !watcher && (roleInstructions || planMode) && {
+                    mode: planMode ? 'plan' : 'default',
+                    instructions: planMode ? input.instructions : roleInstructions,
+                    model: result.model, effort: result.reasoningEffort,
+                  },
+                });
+                return { ok: true, binding: { state: 'bound', nativeSessionId: id } };
+              } catch (error) {
+                await rpc?.close().catch(() => undefined);
+                if (waitingForWriter || isActiveWriterRejection(error, expected))
+                  return { ok: false, code: 'failed', reason: 'Codex native thread resume stopped after writer contention' };
+                if (replaceOnClose && !replace && runtime.replaceProcess && !context.signal.aborted &&
+                    error instanceof AppServerConnectionClosed) return open(true);
+                if (!context.signal.aborted && !replace && checkingSavedThread && isMissingSavedThread(error, expected)) return resumeUnavailable;
+                return { ok: false, code: 'failed', reason: failureReason };
               }
-              const id = result?.thread?.id;
-              context.signal.throwIfAborted();
-              if (oauth && (!savedOAuthId.test(id ?? '') || (expected && id !== expected) ||
-                !matchesOAuthThread(result?.thread, input.cwd, modelProvider))) throw new Error(failureReason);
-              if (!nativeId(id) || (expected && id !== expected)) {
-                await rpc.close().catch(() => undefined);
-                return expected && !waitingForWriter ? resumeUnavailable
-                  : { ok: false, code: 'failed', reason: failureReason };
-              }
-              sessions.set(input.sessionId, {
-                rpc, nativeId: id, model: input.model, effort: input.effort, mcpPolicy, nativePolicy,
-                watcher: watcherPlan, liveMcpServers,
-                resumedRole: !watcher && (roleInstructions || planMode) && {
-                  mode: planMode ? 'plan' : 'default',
-                  instructions: planMode ? input.instructions : roleInstructions,
-                  model: result.model, effort: result.reasoningEffort,
-                },
-              });
-              return { ok: true, binding: { state: 'bound', nativeSessionId: id } };
-            } catch (error) {
-              await rpc?.close().catch(() => undefined);
-              if (waitingForWriter || isActiveWriterRejection(error, expected))
-                return { ok: false, code: 'failed', reason: 'Codex native thread resume stopped after writer contention' };
-              if (!context.signal.aborted && checkingSavedThread && isMissingSavedThread(error, expected)) return resumeUnavailable;
-              return { ok: false, code: 'failed', reason: failureReason };
             }
+            return open();
           },
           inspectSessionContinuity({ sessionId, requestedRuntimeSessionId }) {
             const session = sessions.get(sessionId);

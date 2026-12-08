@@ -2,17 +2,41 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fixture, member, nativeThread, nativeTurn, turn } from './fixture.mjs';
 
-test('F322 imported history can replace a failed pre-turn carrier while still requiring the saved ID',
-  { todo: 'the Host grants one process per open action' }, async (t) => {
+test('F322 imported history can replace a failed pre-turn carrier while still requiring the saved ID', async (t) => {
     const f = fixture({ resumeFrames: [null], onResume() {
       if (f.starts.length === 1) f.processes[0].disconnect();
     } });
     t.after(() => f.stop());
+    f.context.nativeRuntime.replaceProcess = async (signal) => {
+      assert.equal(f.processes[0].lifecycle.ended, true);
+      return f.context.nativeRuntime.openProcess(f.starts[0].plan, signal);
+    };
     const result = await f.actions.openSession({ ...member, resume: { nativeSessionId: nativeThread } }, f.context);
     assert.deepEqual(result, { ok: true, binding: { state: 'bound', nativeSessionId: nativeThread } });
     assert.equal(f.starts.length, 2);
-    assert.ok(f.processes.every(({ writes }) => !writes.some(({ method }) => method === 'thread/start' || method === 'turn/start')));
+    for (const { writes } of f.processes) {
+      assert.deepEqual(writes.filter(({ method }) => method === 'thread/resume').map(({ params }) => params.threadId), [nativeThread]);
+      assert.ok(!writes.some(({ method }) => method === 'thread/start' || method === 'turn/start'));
+    }
   });
+
+test('F322 a second carrier reporting a different or missing saved thread cannot authorize a new thread', async (t) => {
+  for (const frame of [
+    { result: { thread: { id: 'different' } } },
+    { error: { code: -32600, message: 'no rollout found for thread id 87af1625-0b14-4b2e-8a38-02e43ed38635' } },
+  ]) {
+    const id = '87af1625-0b14-4b2e-8a38-02e43ed38635';
+    const f = fixture({ resumeFrames: [null, frame], onResume() {
+      if (f.starts.length === 1) f.processes[0].disconnect();
+    } });
+    t.after(() => f.stop());
+    f.context.nativeRuntime.replaceProcess = (signal) => f.context.nativeRuntime.openProcess(f.starts[0].plan, signal);
+    const result = await f.actions.openSession({ ...member, resume: { nativeSessionId: id } }, f.context);
+    assert.equal(result.code, 'failed');
+    assert.equal(f.starts.length, 2);
+    assert.ok(f.processes.every(({ writes }) => writes.every(({ method }) => method !== 'thread/start')));
+  }
+});
 
 test('F296 automatic compaction steers the same accepted turn with the exact recorded source context', async (t) => {
     const f = fixture({ onTurnStart({ reply, send }) {
@@ -104,8 +128,7 @@ test('F306 approved Computer Use consent is handled by the exact active provider
     assert.equal(accepted[0].turnId, nativeTurn);
   });
 
-test('F320 a transient OAuth discovery connection failure admits a clean replacement without exposing input',
-  { todo: 'account discovery cannot reopen a one-shot neutral process grant' }, async (t) => {
+test('F320 a transient OAuth discovery connection failure admits a clean replacement without exposing input', async (t) => {
     const id = '87af1625-0b14-4b2e-8a38-02e43ed38635';
     const f = fixture({
       resumeThread: id,
@@ -115,13 +138,24 @@ test('F320 a transient OAuth discovery connection failure admits a clean replace
         else reply({ account: { type: 'chatgpt', email: 'fixture@example.invalid' }, userId: 'fixture-user',
           workspaceRouting: { chatgptAccountId: 'fixture-workspace' } });
       },
+      onThreadRead({ reply }) {
+        reply({ thread: { id, cwd: member.cwd, modelProvider: 'openai' } });
+      },
     });
     t.after(() => f.stop());
-    const context = { ...f.context, nativeRuntime: { ...f.context.nativeRuntime, authorizeAccount: async () => true } };
+    let accountGrants = 0;
+    f.context.nativeRuntime.authorizeAccount = async () => { accountGrants++; return true; };
+    f.context.nativeRuntime.replaceProcess = async (signal) => {
+      assert.equal(f.processes[0].lifecycle.ended, true);
+      return f.context.nativeRuntime.openProcess(f.starts[0].plan, signal);
+    };
     const result = await f.actions.openSession({ ...member, resume: { nativeSessionId: id },
-      nativePolicy: { sandbox: 'read-only', approvalPolicy: 'never' }, mcpPolicy: [] }, context);
+      nativePolicy: { sandbox: 'read-only', approvalPolicy: 'never' }, mcpPolicy: [] }, f.context);
     assert.ok(f.processes[0].writes.some(({ method }) => method === 'account/read'));
     assert.equal(result.ok, true);
     assert.equal(f.starts.length, 2);
+    assert.equal(accountGrants, 1);
+    assert.ok(f.processes[0].writes.every(({ method }) => !method?.startsWith('thread/')));
+    assert.equal(f.processes[1].writes.find(({ method }) => method === 'thread/resume').params.threadId, id);
     assert.ok(f.processes.every(({ writes }) => !writes.some(({ method }) => method === 'turn/start')));
   });

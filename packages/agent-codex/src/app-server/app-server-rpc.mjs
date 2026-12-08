@@ -1,6 +1,12 @@
 const REQUEST_TIMEOUT_MS = 30_000;
 const EXIT_GRACE_MS = 2_000;
 
+export class AppServerConnectionClosed extends Error {
+  constructor() {
+    super('Codex App Server connection closed');
+  }
+}
+
 class AppServerRejection extends Error {
   constructor(error) {
     super('Codex App Server rejected the request');
@@ -31,14 +37,14 @@ export function createAppServerRpc(process) {
   let onServerRequest;
   let onQuestion;
   let onWatcherTool;
-  let closed = false;
+  let closed;
   let closing;
 
   const write = (message) => process.write(encoder.encode(JSON.stringify(message) + '\n'));
-  const finish = () => {
+  const finish = (cause = new Error('Codex App Server transport failed')) => {
     if (closed) return;
-    closed = true;
-    for (const { reject } of pending.values()) reject(new Error('Codex App Server connection closed'));
+    closed = cause;
+    for (const { reject } of pending.values()) reject(closed);
     onEvent?.(null);
   };
   const dispatch = async (line) => {
@@ -55,12 +61,12 @@ export function createAppServerRpc(process) {
           // A native turn acknowledgment may immediately follow the request on this pipe.
           void onQuestion(message).then(response => {
             if (response && !closed) return write({ id: message.id, ...response });
-          }).catch(finish);
+          }).catch(() => finish());
         } else if (message.method === 'item/tool/call' && onWatcherTool) {
           // A tool request can precede its turn/start reply on the same pipe.
           void onWatcherTool(message.params).then(result => {
             if (!closed) return write({ id: message.id, result });
-          }).catch(finish);
+          }).catch(() => finish());
         } else await write({ id: message.id, error: { code: -32601, message: 'Server request unsupported by this adapter' } });
       } else {
         onEvent?.(message);
@@ -82,7 +88,7 @@ export function createAppServerRpc(process) {
       for (const line of lines) await dispatch(line);
     }
     await dispatch(partial + decoder.decode());
-  })().catch(() => undefined).finally(finish);
+  })().then(() => finish(new AppServerConnectionClosed()), () => finish());
   void (async () => {
     for await (const _chunk of process.stderr) {
       // Drain the pipe without forwarding provider diagnostics.
@@ -95,7 +101,7 @@ export function createAppServerRpc(process) {
     },
     async request(method, params, signal) {
       signal?.throwIfAborted();
-      if (closed) throw new Error('Codex App Server connection closed');
+      if (closed) throw closed;
       const id = nextId++;
       const response = Promise.withResolvers();
       pending.set(id, response);
