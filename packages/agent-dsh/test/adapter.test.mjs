@@ -149,6 +149,37 @@ for (const status of ['accepted', 'rejected', 'unknown']) {
   });
 }
 
+for (const transportFailure of [false, true]) {
+  test(`DSH retains matching append completion when the prompt has no terminal frame (failure=${transportFailure})`, async (t) => {
+    const actions = actionsFor(t);
+    const consoleEvent = (type, fields = {}) => ({
+      kind: 'dsh_turn', event: { sessionId: 'native', nativeTurnId: 7, type, ...fields },
+    });
+    const acp = {
+      async open() { return { ok: true, nativeSessionId: 'native', inputAvailable: true }; },
+      async input({ deliveryId }) { return { accepted: true, deliveryId, nativeTurnId: 7 }; },
+      async *prompt() {
+        yield consoleEvent('turn_started');
+        yield consoleEvent('input_read', { deliveryId: 'native-initial' });
+        yield consoleEvent('input_read', { deliveryId: 'append' });
+        yield consoleEvent('turn_ended', { reason: 'completed' });
+        if (transportFailure) throw Error('native prompt transport closed');
+      },
+    };
+    const context = { nativeRuntime: { acp }, signal: t.signal };
+    assert.equal((await actions.openSession(open, context)).inputAvailable, true);
+    const turn = actions.startTurn({ ...input, initialDeliveryId: 'initial' }, context);
+    assert.deepEqual((await turn.next()).value, { type: 'input_read', deliveryId: 'initial' });
+    assert.equal((await actions.input({
+      sessionId: 'host', invocationId: 'turn', deliveryId: 'append', text: 'extra', mode: 'append',
+    }, context)).status, 'accepted');
+    assert.deepEqual((await turn.next()).value, { type: 'input_read', deliveryId: 'append' });
+    assert.deepEqual((await turn.next()).value, { type: 'input_completion', deliveryId: 'append', completed: true });
+    if (transportFailure) await assert.rejects(turn.next(), /native prompt transport closed/);
+    else assert.deepEqual(await Array.fromAsync(turn), [{ type: 'done', outcome: 'failed' }]);
+  });
+}
+
 test('DSH classifies native resume failure without exposing details or starting a new session', async (t) => {
   const actions = actionsFor(t);
   const { context, requests, terminated } = dshStdioFixture({

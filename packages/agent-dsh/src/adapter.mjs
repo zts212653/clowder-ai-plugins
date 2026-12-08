@@ -144,6 +144,7 @@ function create() {
               input: turnInput,
             });
             let hasOutput = false;
+            let completionStarted = false;
             let windowUsage;
             const tools = new Map();
             try {
@@ -172,6 +173,7 @@ function create() {
                   continue;
                 }
                 if (frame.kind === 'terminal') {
+                  completionStarted = true;
                   yield* turnInput.complete(acp, input.sessionId, signal);
                   const errorCode = signal.aborted ? undefined : frame.errorCode;
                   if (errorCode) yield {
@@ -220,11 +222,15 @@ function create() {
                   yield { type: 'output', text: content.text };
                 }
               }
+              completionStarted = true;
+              yield* turnInput.complete(acp, input.sessionId, signal);
               yield {
                 type: 'done',
                 outcome: signal.aborted ? 'cancelled' : 'failed',
               };
             } catch (error) {
+              // Native turn receipts can survive a lost or rejected prompt RPC.
+              if (!completionStarted) yield* turnInput.complete(acp, input.sessionId, signal);
               if (!signal.aborted) throw error;
               yield { type: 'done', outcome: 'cancelled' };
             } finally {
