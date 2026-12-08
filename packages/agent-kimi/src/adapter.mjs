@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { streamKimiAcpTurn } from './kimi-acp-turn.mjs';
 import { normalizeKimiEvent } from './kimi-events.mjs';
+import { inspectKimiPrint, runKimiPrint } from './kimi-planned-process.mjs';
 import { parseKimiCliUsageOutput } from './kimi-quota.mjs';
 
 const portMissing = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
@@ -85,11 +86,13 @@ function create() {
             if (!runtime?.prepare) return { ok: false, code: 'failed', reason: portMissing.reason };
             // Match the fingerprint format used by existing Kimi members.
             const fingerprint = createHash('sha256').update(input.instructions).digest('hex').slice(0, 16);
-            const prepared = await runtime.prepare({
+            const planned = Boolean(runtime.openProcess);
+            const prepared = planned ? await inspectKimiPrint(runtime, input.sessionId, context.signal) : await runtime.prepare({
               hostSessionId: input.sessionId,
               resumeNativeSessionId: input.resume?.nativeSessionId,
               instructions: input.instructions,
             }, context.signal);
+            if (!prepared) return { ok: false, code: input.resume ? 'resume_unavailable' : 'failed', reason: 'Kimi session unavailable' };
             const resume = input.resume?.nativeSessionId;
             if (resume && prepared.nativeSessionId !== resume) {
               return { ok: false, code: runtime.acp ? 'failed' : 'resume_unavailable', reason: 'Kimi session identity unavailable' };
@@ -98,11 +101,13 @@ function create() {
               const identityStatus = prepared.sessionFingerprint === undefined ? 'unverifiable' : 'stale';
               return { ok: false, code: runtime.acp ? 'failed' : 'resume_unavailable', reason: 'Kimi session identity changed', identityStatus };
             }
-            if (!resume && !prepared.agentFile)
+            if (!resume && !planned && !prepared.agentFile)
               return { ok: false, code: 'failed', reason: 'Kimi agent file is unavailable' };
             sessions.set(input.sessionId, {
               nativeSessionId: resume,
               fingerprint,
+              planned,
+              ...(planned ? { credentialVersion: prepared.credentialVersion } : {}),
             });
             const binding = resume
               ? { state: 'bound', nativeSessionId: resume }
@@ -112,7 +117,8 @@ function create() {
           async *startTurn(input, context) {
             const runtime = context?.nativeRuntime;
             const session = sessions.get(input.sessionId);
-            if (!session || turns.has(input.sessionId) || (session.acp ? !runtime?.acp : !runtime?.run)) throw new Error('Kimi session unavailable');
+            if (!session || turns.has(input.sessionId) || (session.acp ? !runtime?.acp : session.planned ? !runtime?.openProcess : !runtime?.run))
+              throw new Error('Kimi session unavailable');
             const controller = new AbortController();
             const signal = context.signal ? AbortSignal.any([context.signal, controller.signal]) : controller.signal;
             turns.set(input.sessionId, { invocationId: input.invocationId, controller });
@@ -128,10 +134,13 @@ function create() {
                 yield* streamKimiAcpTurn(runtime.acp, input, session.nativeSessionId, signal);
                 return;
               }
-              const stream = await runtime.run({ hostSessionId: input.sessionId, args: [] }, signal);
+              const stream = session.planned
+                ? runKimiPrint(runtime, input, session, signal)
+                : await runtime.run({ hostSessionId: input.sessionId, args: [] }, signal);
               for await (const frame of stream) {
                 if (frame.kind === 'exit') {
-                  const outcome = signal.aborted ? 'cancelled' : frame.code === 0 && replySeen ? 'completed' : 'failed';
+                  const outcome = signal.aborted ? 'cancelled' : frame.code === 0 && replySeen && !frame.failure ? 'completed' : 'failed';
+                  if (frame.failure && !signal.aborted) yield { type: 'status', detail: frame.failure };
                   yield { type: 'done', outcome, ...(messageUsage ? { messageUsage } : {}) };
                   return;
                 }

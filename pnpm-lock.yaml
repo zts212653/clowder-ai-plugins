@@ -36,7 +36,11 @@ importers:
 
   packages/agent-dsh: {}
 
-  packages/agent-kimi: {}
+  packages/agent-kimi:
+    devDependencies:
+      smol-toml:
+        specifier: 1.6.0
+        version: 1.6.0
 
   packages/agent-opencode: {}
 
@@ -865,6 +869,10 @@ importers:
         version: 2.9.0
 
 packages:
+
+  smol-toml@1.6.0:
+    resolution: {integrity: sha512-4zemZi0HvTnYwLfrpk/CF9LOd9Lt87kAt50GnqhMpyF9U3poDAP2+iukq2bZsO/ufegbYehBkqINbsWxj4l4cw==}
+    engines: {node: '>= 18'}
   '@acemir/cssom@0.9.31':
     resolution: {integrity: sha512-ZnR3GSaH+/vJ0YlHau21FjfLYjMpYVIzTD8M8vIEQvIGxeOXyXdzCI140rrCY862p/C/BbzWsjc1dgnM9mkoTA==}
 
@@ -3345,6 +3353,8 @@ packages:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
 snapshots:
+
+  smol-toml@1.6.0: {}
   '@acemir/cssom@0.9.31': {}
 
   '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.285':

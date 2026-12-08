@@ -48,6 +48,107 @@
           "blockKind": "type", "blockValue": "text", "text": "text"
         }
       },
+      "profileScope": "member",
+      "legacyAccountProfiles": {
+        "native": {
+          "directory": "kimi-native-execution",
+          "key": [
+            "project",
+            "accountRevision",
+            "workspace",
+            "role"
+          ]
+        },
+        "oauth": {
+          "directory": "kimi-oauth-execution",
+          "key": [
+            "project",
+            "accountRevision",
+            "workspace",
+            "role"
+          ]
+        },
+        "api_key": {
+          "directory": "kimi-api-execution",
+          "key": [
+            "project",
+            "accountRevision",
+            "workspace",
+            "role"
+          ]
+        }
+      },
+      "launchPlan": [
+        {
+          "id": "kimi-print-open",
+          "carrier": "cli",
+          "carrierFallback": true,
+          "action": "openSession",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "kimi",
+              "nativeConfiguration": {
+                "defaultDirectory": ".kimi-code",
+                "overrideEnvironment": "KIMI_CODE_HOME",
+                "identityFile": "config.toml"
+              },
+              "accountStorage": {
+                "homeEnvironment": "KIMI_CODE_HOME"
+              }
+            }
+          },
+          "args": [
+            "inspect"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "kimi-print-turn",
+          "carrier": "cli",
+          "carrierFallback": true,
+          "action": "startTurn",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "kimi",
+              "nativeConfiguration": {
+                "defaultDirectory": ".kimi-code",
+                "overrideEnvironment": "KIMI_CODE_HOME",
+                "identityFile": "config.toml"
+              },
+              "accountStorage": {
+                "homeEnvironment": "KIMI_CODE_HOME",
+                "lockFile": ".clowder-oauth-refresh.lock"
+              },
+              "accountSlots": {
+                "apiKey": "KIMI_MODEL_API_KEY",
+                "endpoint": "KIMI_MODEL_BASE_URL"
+              },
+              "mcpConfiguration": "kimi",
+              "workspaceMcpFile": ".kimi-code/mcp.json",
+              "secretHookAsset": "secret-kimi-hook.mjs",
+              "nativeSettings": true,
+              "messageImages": true,
+              "recordPreparedInput": true
+            }
+          },
+          "args": [
+            "turn"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"prompt\":{{input}}}"
+          }
+        }
+      ],
       "carriers": [
         "cli",
         "acp"

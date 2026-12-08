@@ -10,10 +10,12 @@ export async function* streamKimiAcpTurn(acp, input, nativeId, signal) {
     for await (const frame of stream) {
       if (frame.kind === 'terminal') {
         const canceled = signal.aborted || frame.stopReason === 'cancelled';
-        const completed = frame.finalResponse && frame.stopReason === 'end_turn' && seen;
+        const completed = frame.finalResponse && frame.stopReason === 'end_turn' && seen && !frame.errorCode && !frame.errorMessage;
+        if (!canceled && frame.errorMessage) yield { type: 'status', detail: frame.errorMessage };
         yield {
           type: 'done',
           outcome: canceled ? 'cancelled' : completed ? 'completed' : 'failed',
+          ...(!canceled && frame.errorCode ? { errorCode: frame.errorCode } : {}),
           ...(!canceled && messageUsage ? { messageUsage } : {}),
         };
         return;
