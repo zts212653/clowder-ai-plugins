@@ -1,17 +1,16 @@
 import {
-  captureCandidateIdSchema,
-  candidateClaimDraftIdSchema,
   peopleCallbackAuthoritySchema,
-  peopleDecisionReceiptSchema,
   peopleDrillInputSchema,
   peopleProposalStatusInputSchema,
   peopleRecallInputSchema,
-  peopleUndoReceiptSchema,
-  PERSON_MEMORY_CANDIDATE_STATES,
+  peopleOwnerGetInputSchema,
+  peopleOwnerListInputSchema,
+  peopleOwnerUsageInputSchema,
+  peopleOwnerSourceInputSchema,
+  memoryPeopleOwnerMessageResultSchema,
   type MemoryPeopleLegacyReadPort,
   type PeopleReadObservation,
 } from '@clowder-ai/plugin-memory-contract/people';
-import { z } from 'zod';
 import { EntityRegistryStore } from '../entity/EntityRegistry.js';
 import type { MemoryHostPorts } from '../host-port.js';
 import type { openMemoryStorage } from '../open-memory-storage.js';
@@ -19,47 +18,75 @@ import { DIRECT_MEMORY_READ_SCHEMA } from '../people/direct-read-schema.js';
 import { LegacyPersonRead } from '../people/legacy-person-read.js';
 import { MemoryDirectReadConflict, memoryReadConsumerScope, recordMemoryDirectRead } from '../people/MemoryDirectReadEvidence.js';
 import { personMemoryCardRevision } from '../people/person-memory-card-revision.js';
+import { PersonMemoryOwnerSourceReader } from '../people/PersonMemoryOwnerSourceReader.js';
+import { PersonMemoryOwnerReadService } from '../people/PersonMemoryOwnerReadService.js';
+import { readMemoryUsage } from '../people/MemoryReadUsageReader.js';
+import { personAggregateOwnerRevision } from '../people/person-memory-owner-revision.js';
+import { personDeliveryRevision } from '../people/person-memory-owner-delivery.js';
 import { PersonMemoryRecallService } from '../people/PersonMemoryRecallService.js';
 import { createWorkspacePersonResolver } from '../people/WorkspacePersonResolver.js';
 
-const storedStatusSchema = z.object({
-  ownerUserId: z.string(),
-  candidateId: captureCandidateIdSchema,
-  state: z.enum(['staged', ...PERSON_MEMORY_CANDIDATE_STATES]),
-  remainingDraftIds: candidateClaimDraftIdSchema.array(),
-  publication: z.discriminatedUnion('state', [
-    z.object({ state: z.literal('anchored'), envelope: z.object({ approvalCardRef: z.object({ messageId: z.string() }) }) }),
-    z.object({ state: z.literal('staged') }),
-    z.object({ state: z.literal('tombstoned') }),
-    z.object({ state: z.literal('legacy_unanchored') }),
-  ]),
-  approval: z.object({ approvedDraftIds: z.string().array() }).optional(),
-  replacesProposalId: captureCandidateIdSchema.optional(),
-  replacedByProposalId: captureCandidateIdSchema.optional(),
-  latestDecisionReceipt: peopleDecisionReceiptSchema.optional(),
-  latestUndoReceipt: peopleUndoReceiptSchema.optional(),
-});
-
 export async function createPeopleReads(
   storage: Pick<Awaited<ReturnType<typeof openMemoryStorage>>, 'db' | 'runWrite'>,
-  source: Pick<MemoryHostPorts['memorySource'], 'assertCurrent'>,
+  source: Pick<MemoryHostPorts['memorySource'], 'assertCurrent'> & Partial<Pick<MemoryHostPorts['memorySource'], 'caller'>>,
   port: MemoryPeopleLegacyReadPort,
+  configuredOwner?: string,
 ) {
   await storage.runWrite(() => storage.db.exec(DIRECT_MEMORY_READ_SCHEMA));
   const store = new LegacyPersonRead(port);
   const reader = new PersonMemoryRecallService(store, createWorkspacePersonResolver(new EntityRegistryStore(storage.db)));
 
-  return async (operation: 'people.recall' | 'people.drill' | 'people.proposal.status', value: unknown) => {
+  const readOwnerMessage = port.readOwnerMessage?.bind(port);
+  const sourceReader = readOwnerMessage && new PersonMemoryOwnerSourceReader({
+    readOwnerMessage: async (input) => memoryPeopleOwnerMessageResultSchema.parse(await readOwnerMessage(input)),
+    readOwnerArtifact: port.readOwnerArtifact?.bind(port),
+  });
+  const ownerReader = new PersonMemoryOwnerReadService(store, sourceReader);
+  return async (operation: 'people.recall' | 'people.drill' | 'people.proposal.status' |
+    'people.owner.get' | 'people.owner.list' | 'people.owner.usage' | 'people.owner.source', value: unknown) => {
+    if (operation === 'people.owner.get' || operation === 'people.owner.list' || operation === 'people.owner.usage' || operation === 'people.owner.source') {
+      const caller = await source.caller?.();
+      if (!caller || caller.viewer.type !== 'user' || !caller.privateOwnerAccess || caller.userId !== configuredOwner)
+        return { error: 'Owner required' as const };
+      await source.assertCurrent();
+      const owner = caller.userId;
+      if (operation === 'people.owner.list') {
+        const { limit = 20, offset = 0 } = peopleOwnerListInputSchema.parse(value);
+        const result = await ownerReader.list(owner, { limit, offset });
+        await source.assertCurrent();
+        return result;
+      }
+      if (operation === 'people.owner.source') {
+        const { personId, ...selector } = peopleOwnerSourceInputSchema.parse(value);
+        if (!sourceReader) return { status: 'unavailable' as const, sources: [] as [] };
+        const result = await ownerReader.readSource(owner, personId, selector);
+        await source.assertCurrent();
+        if (result.status === 'not_available') return { error: 'not_available' as const };
+        return result.status === 'ready' ? result : { status: 'unavailable' as const, sources: [] as [] };
+      }
+      if (operation === 'people.owner.get') {
+        const { personId, deliveryRevision } = peopleOwnerGetInputSchema.parse(value);
+        const result = await ownerReader.readDetail(owner, personId, deliveryRevision);
+        await source.assertCurrent();
+        if (result.status !== 'ready') return { error: result.status === 'version_changed' ? 'Revision changed' : result.status };
+        return result.detail;
+      }
+      const { personId, revision } = peopleOwnerUsageInputSchema.parse(value);
+      const loaded = await ownerReader.loadOwnedPerson(owner, personId);
+      await source.assertCurrent();
+      if (!loaded) return { error: 'not_available' as const };
+      if (personAggregateOwnerRevision(loaded) !== revision) return { error: 'Revision changed' as const };
+      return readMemoryUsage(storage.db, { owner, family: 'person_entity', anchor: `person-memory:${personId}`, revision,
+        cueRevision: personDeliveryRevision(loaded) });
+    }
     const principal = peopleCallbackAuthoritySchema.parse(await port.caller());
     await source.assertCurrent();
 
     if (operation === 'people.proposal.status') {
       const { proposalId } = peopleProposalStatusInputSchema.parse(value);
-      const raw = await store.getCandidate(proposalId);
+      const candidate = await store.getCandidateForOwner(principal.userId, proposalId);
       await source.assertCurrent();
-      if (!raw) return { error: 'not_available' as const };
-      const candidate = storedStatusSchema.parse(JSON.parse(raw));
-      if (candidate.ownerUserId !== principal.userId || candidate.candidateId !== proposalId) return { error: 'not_available' as const };
+      if (!candidate) return { error: 'not_available' as const };
       const { latestDecisionReceipt: decision, latestUndoReceipt: undo } = candidate;
       const retained = (candidate.approval?.approvedDraftIds.length ?? 0) > 0;
       const receiptCoversRetained = decision?.candidateId === candidate.candidateId &&

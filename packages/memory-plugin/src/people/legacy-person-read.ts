@@ -1,5 +1,7 @@
 import {
+  captureCandidateIdSchema,
   interactionEventSchema,
+  memoryPeopleLegacyScanResultSchema,
   type MemoryPeopleLegacyReadPort,
   personClaimVersionSchema,
   personIdentitySchema,
@@ -7,18 +9,47 @@ import {
   type PersonIdentity,
 } from '@clowder-ai/plugin-memory-contract/people';
 import type { z } from 'zod';
+import { storedPersonCandidateSchema } from './stored-person-candidate.js';
 import type { PersonAliasResolution, PersonMemoryRecallStore } from './PersonMemoryRecallService.js';
 
 export class LegacyPersonRead implements PersonMemoryRecallStore {
-  constructor(private readonly port: Pick<MemoryPeopleLegacyReadPort, 'get' | 'members'>) {}
+  constructor(private readonly port: Pick<MemoryPeopleLegacyReadPort, 'get' | 'members' | 'scanPeople'>) {}
 
   private async record<T>(request: Parameters<MemoryPeopleLegacyReadPort['get']>[0], schema: z.ZodType<T, z.ZodTypeDef, unknown>) {
     const raw = await this.port.get(request);
     return raw ? schema.parse(JSON.parse(raw)) : null;
   }
 
-  getCandidate(candidateId: string) {
-    return this.port.get({ family: 'candidate', id: candidateId });
+  async getCandidateForOwner(owner: string, candidateId: string) {
+    const candidate = await this.record({ family: 'candidate', id: candidateId }, storedPersonCandidateSchema);
+    return candidate?.ownerUserId === owner && candidate.candidateId === candidateId ? candidate : null;
+  }
+
+  async listCandidateIdsForPerson(_owner: string, personId: string) {
+    const [materialized, targeted] = await Promise.all([
+      this.port.members({ family: 'personCandidates', id: personId }),
+      this.port.members({ family: 'targetCandidates', id: personId }),
+    ]);
+    return [...new Set([...materialized, ...targeted])].flatMap((id) => {
+      const parsed = captureCandidateIdSchema.safeParse(id);
+      return parsed.success ? [parsed.data] : [];
+    });
+  }
+
+  async listPeople(owner: string) {
+    if (!this.port.scanPeople) throw new Error('F276 owner index is unavailable');
+    const people = new Map<string, PersonIdentity>();
+    let cursor: string | null = '0';
+    do {
+      const page: ReturnType<typeof memoryPeopleLegacyScanResultSchema.parse> =
+        memoryPeopleLegacyScanResultSchema.parse(await this.port.scanPeople({ cursor }));
+      for (const raw of page.records) {
+        const person = personIdentitySchema.parse(JSON.parse(raw));
+        if (person.ownerUserId === owner) people.set(person.personId, person);
+      }
+      cursor = page.nextCursor;
+    } while (cursor !== null);
+    return [...people.values()];
   }
 
   async getPerson(owner: string, personId: string) {

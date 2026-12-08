@@ -1,3 +1,4 @@
+import type { OwnerMessageSourceCoordinate, OwnerMessageSourceResult } from './people-owner-source.js';
 import { z } from 'zod';
 
 const id = z.string().min(1).max(500);
@@ -6,8 +7,15 @@ export const memoryPeopleLegacyGetRequestSchema = z.object({
   id,
 }).strict();
 export const memoryPeopleLegacyMembersRequestSchema = z.object({
-  family: z.enum(['alias', 'personClaims', 'personRelationships', 'personEvents']),
+  family: z.enum(['alias', 'personClaims', 'personRelationships', 'personEvents', 'personCandidates', 'targetCandidates']),
   id,
+}).strict();
+
+const scanCursor = z.string().regex(/^(0|[1-9]\d{0,19})$/).refine((cursor) => BigInt(cursor) <= 0xffff_ffff_ffff_ffffn);
+export const memoryPeopleLegacyScanRequestSchema = z.object({ cursor: scanCursor.optional() }).strict();
+export const memoryPeopleLegacyScanResultSchema = z.object({
+  nextCursor: scanCursor.nullable(),
+  records: z.string().array().readonly(),
 }).strict();
 
 export const peopleCallbackAuthoritySchema = z.discriminatedUnion('kind', [
@@ -25,6 +33,9 @@ export type PeopleReadObservation = z.infer<typeof peopleReadObservationSchema>;
 export interface MemoryPeopleLegacyReadPort {
   get(input: z.infer<typeof memoryPeopleLegacyGetRequestSchema>): Promise<string | null>;
   members(input: z.infer<typeof memoryPeopleLegacyMembersRequestSchema>): Promise<readonly string[]>;
+  scanPeople?(input: z.infer<typeof memoryPeopleLegacyScanRequestSchema>): Promise<z.infer<typeof memoryPeopleLegacyScanResultSchema>>;
+  readOwnerMessage?(input: OwnerMessageSourceCoordinate): Promise<OwnerMessageSourceResult>;
+  readOwnerArtifact?(input: { artifactLocator: string }): Promise<{ digest: string; boundedText: string } | null>;
   caller(): Promise<PeopleCallbackAuthority>;
   readRequestDigest(items: readonly PeopleReadObservation[]): Promise<string | null>;
 }

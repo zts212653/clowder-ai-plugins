@@ -50,6 +50,7 @@ import { ThreadKvOperations } from './operations/kv.js';
 import { createMatterService, dispatchMatter } from './operations/matter.js';
 import { createCueTools } from './operations/cue-tools.js';
 import { dispatchCueBatchRead, dispatchCueMatterRead } from './operations/cue-read.js';
+import { dispatchPeopleProposalTransition } from './operations/people-write.js';
 import { createPeopleReads } from './operations/people-read.js';
 import { dispatchProfileApproval } from './operations/profile-approval.js';
 import { dispatchProfile } from './operations/profile.js';
@@ -80,7 +81,21 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 /** The single typed business entry point. */
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
-function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady: boolean, messageSearchReady: boolean, distillationReady: boolean, observatoryReady: boolean, cueBatchReady: boolean, cueToolsReady: boolean, peopleReadReady: boolean): MemoryDescriptor {
+function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady,
+  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady }: {
+  tasteReady: boolean;
+  projectReady: boolean;
+  diaryReady: boolean;
+  messageSearchReady: boolean;
+  distillationReady: boolean;
+  observatoryReady: boolean;
+  cueBatchReady: boolean;
+  cueToolsReady: boolean;
+  peopleReadReady: boolean;
+  peopleOwnerReady: boolean;
+  peopleListReady: boolean;
+  peopleSourceReady: boolean;
+}): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
     operations: [
@@ -91,6 +106,9 @@ function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady
       ...(distillationReady ? distillationOperations : []),
       'memory.reflect',
       ...(peopleReadReady ? ['people.recall', 'people.drill', 'people.proposal.status'] : []),
+      ...(peopleOwnerReady ? ['people.owner.get', 'people.owner.usage'] : []),
+      ...(peopleListReady ? ['people.owner.list'] : []),
+      ...(peopleSourceReady ? ['people.owner.source'] : []),
       ...(observatoryReady ? ['taste.observatory'] : []),
       ...(diaryReady ? ['library.diary.project'] : []),
       'index.status',
@@ -172,7 +190,8 @@ async function activate(ports: MemoryHostPorts) {
   const kv = new ThreadKvOperations(ports.memoryThreadKv);
   const matter = createMatterService(storage, memorySource);
   const cueTools = await createCueTools(storage, ports, matter);
-  const peopleReads = ports.memoryPeopleRead && await createPeopleReads(storage, memorySource, ports.memoryPeopleRead);
+  const peopleOwnerId = memoryData.projectIndex?.ownerUserId ?? memoryData.diaryOwnerUserId ?? memoryData.tasteOwnerUserId;
+  const peopleReads = ports.memoryPeopleRead && await createPeopleReads(storage, memorySource, ports.memoryPeopleRead, peopleOwnerId);
   const entity = createEntityDispatch(storage, memorySource);
   const taste = memoryData.tasteProjectRoot && createTasteDispatch(storage.db, memoryData.tasteProjectRoot, memorySource);
   const profileRepository = new FileProfileRepository({ dataDir: memoryData.dataDir });
@@ -217,6 +236,14 @@ async function activate(ports: MemoryHostPorts) {
     console.warn('[memory] Taste takeaway candidate import failed', error);
   }
   const pendingTasteWrites = new Set<Promise<unknown>>();
+  const descriptor = memoryDescriptor({
+    tasteReady: Boolean(taste), projectReady: Boolean(documents), diaryReady: Boolean(diary),
+    messageSearchReady: Boolean(messageSearch), distillationReady: Boolean(distillation), observatoryReady: Boolean(observatory),
+    cueBatchReady: Boolean(admitCueInvocation), cueToolsReady: Boolean(cueTools), peopleReadReady: Boolean(peopleReads),
+    peopleOwnerReady: Boolean(peopleReads && peopleOwnerId),
+    peopleListReady: Boolean(peopleReads && peopleOwnerId && ports.memoryPeopleRead?.scanPeople),
+    peopleSourceReady: Boolean(peopleReads && peopleOwnerId && ports.memoryPeopleRead?.readOwnerMessage),
+  });
   return {
     dispose: async () => {
       await Promise.allSettled(pendingTasteWrites);
@@ -240,11 +267,14 @@ async function activate(ports: MemoryHostPorts) {
       },
       // Admission probe. Business-parameter free: a Host must be able to ask
       // "what do you speak?" before it trusts any business call.
-      [MEMORY_DESCRIBE_METHOD]: () => ({ ...memoryDescriptor(Boolean(taste), Boolean(documents), Boolean(diary), Boolean(messageSearch), Boolean(distillation), Boolean(observatory), Boolean(admitCueInvocation), Boolean(cueTools), Boolean(peopleReads)), matterDescriptionRoles: true }),
+      [MEMORY_DESCRIBE_METHOD]: () => ({ ...descriptor, matterDescriptionRoles: true }),
       [MEMORY_DISPATCH_METHOD]: (input: unknown, caller?: import('@clowder-ai/plugin-sdk').PluginActionContext & { signal?: AbortSignal }) => {
         const operation = (input as { operation?: unknown } | null)?.operation;
         if (typeof operation === 'string') {
-          if (peopleReads && (operation === 'people.recall' || operation === 'people.drill' || operation === 'people.proposal.status')) {
+          if (operation === 'people.proposal.decide' && ports.memoryPeopleRead && ports.memoryPeopleWrite)
+            return dispatchPeopleProposalTransition(memorySource, ports.memoryPeopleRead, ports.memoryPeopleWrite, (input as { input?: unknown }).input);
+          if (peopleReads && (operation === 'people.recall' || operation === 'people.drill' || operation === 'people.proposal.status' ||
+            operation === 'people.owner.get' || operation === 'people.owner.usage' || operation === 'people.owner.list' || operation === 'people.owner.source')) {
             return peopleReads(operation, (input as { input?: unknown }).input);
           }
           if (operation === 'memory.reflect') {
