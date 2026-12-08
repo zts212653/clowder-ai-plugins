@@ -1,3 +1,4 @@
+import { AppServerRejection } from './app-server-rpc.mjs';
 import { createCodexSubexecutionTracker } from './subexecution-tracker.mjs';
 import { projectCodexSubexecution } from './subexecution-identity.mjs';
 
@@ -43,7 +44,10 @@ export async function* runLiveSession({ rpc, scope, live, signal, initialTurn, i
     try {
       requestSignal.throwIfAborted();
       signal.throwIfAborted();
-      if (authorize && !(await authorize())) throw new Error('Live context authority changed');
+      if (authorize && !(await authorize())) {
+        outcome = 'cancelled';
+        throw new Error('Live context authority changed');
+      }
       const previous = turnId;
       if (input.contextKind === 'owner_voice_context' && !previous)
         throw new Error('Owner voice context requires an active native turn');
@@ -60,9 +64,10 @@ export async function* runLiveSession({ rpc, scope, live, signal, initialTurn, i
         ...(input.clientUserMessageId ? { clientUserMessageId: input.clientUserMessageId } : {}),
         ...(!previous && input.kind === 'context' ? { turnTrigger: 'live_context' } : {}),
       });
-      accepted = previous ? reply?.turnId : reply?.turn?.id;
-      if (typeof accepted !== 'string' || !accepted || (previous && accepted !== previous))
+      const acknowledgedTurnId = previous ? reply?.turnId : reply?.turn?.id;
+      if (typeof acknowledgedTurnId !== 'string' || !acknowledgedTurnId || (previous && acknowledgedTurnId !== previous))
         throw new Error('Live input acceptance identity unavailable');
+      accepted = acknowledgedTurnId;
       outcome = 'accepted';
       if (!previous) {
         turnId = accepted;
@@ -71,6 +76,7 @@ export async function* runLiveSession({ rpc, scope, live, signal, initialTurn, i
       }
     } catch (error) {
       if (requestSignal.aborted || signal.aborted) outcome = 'cancelled';
+      else if (error instanceof AppServerRejection) outcome = 'rejected';
       throw error;
     } finally {
       await live.settleInput({ requestId: prepared.requestId, outcome, ...(accepted ? { nativeTurnId: accepted } : {}) });

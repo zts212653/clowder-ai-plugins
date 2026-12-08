@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PassThrough } from 'node:stream';
 import plugin from '../../src/app-server/index.mjs';
+import { AppServerRejection } from '../../src/app-server/app-server-rpc.mjs';
 import { runLiveSession } from '../../src/app-server/live-session.mjs';
 
 test('keeps the same App Server live after the first turn, handles owner text and stops on exact completion', async () => {
@@ -15,6 +16,7 @@ test('keeps the same App Server live after the first turn, handles owner text an
   let onBoundary;
   let closed = false;
   let startedTurns = 0;
+  const cancelledContext = new AbortController();
   const scope = { hostSessionId: 'host', nativeSessionId: 'native' };
   const rpc = {
     subscribe(fn) {
@@ -28,7 +30,12 @@ test('keeps the same App Server live after the first turn, handles owner text an
         return {};
       }
       assert.equal(params.threadId, scope.nativeSessionId);
-      if (method === 'turn/start') return { turn: { id: 'turn-' + ++startedTurns } };
+      if (method === 'turn/start') {
+        if (params.input[0].text === 'provider refusal')
+          throw new AppServerRejection({ code: -32603, message: 'native refused' });
+        return { turn: { id: 'turn-' + ++startedTurns } };
+      }
+      if (method === 'turn/steer') return { turnId: 'foreign-acknowledgement' };
       if (method === 'thread/realtime/start') {
         onEvent({ method: 'thread/realtime/sdp', params: { threadId: 'foreign', sdp: 'foreign' } });
         onEvent({ method: 'thread/realtime/sdp', params: { threadId: 'native', sdp: 'verified' } });
@@ -53,6 +60,7 @@ test('keeps the same App Server live after the first turn, handles owner text an
     async observeSubexecution(event) { childRecords.push(event); },
     async atSafeBoundary(kind) { await onBoundary?.(kind); },
     async prepareInput(input) {
+      if (input.text === 'cancel after prepare') cancelledContext.abort();
       return input.kind === 'text'
         ? { requestId: 'owner-text', message: input.text }
         : { requestId: 'host-context', message: 'host-trigger', applicationContext: input.text };
@@ -74,7 +82,12 @@ test('keeps the same App Server live after the first turn, handles owner text an
     async () => true), /outside a safe boundary/);
   await peer.request('thread/realtime/start', { threadId: 'native' });
   const firstTurnEnded = Promise.withResolvers();
-  onBoundary = (kind) => { if (kind === 'turn_complete') firstTurnEnded.resolve(); };
+  onBoundary = async (kind) => {
+    if (kind !== 'turn_complete') return;
+    await assert.rejects(peer.submitContextAtBoundary('idle owner voice', ['source'], 'owner_voice_context',
+      controller.signal, async () => true), /requires an active native turn/);
+    firstTurnEnded.resolve();
+  };
   onEvent({ method: 'item/started', params: { threadId: 'native', turnId: 'turn-1', item: {
     type: 'subAgentActivity', kind: 'started', id: 'activity-1', agentThreadId: 'linked-child', agentPath: '/root/aux',
   } } });
@@ -85,6 +98,8 @@ test('keeps the same App Server live after the first turn, handles owner text an
   await assert.rejects(peer.request('turn/interrupt', { threadId: 'native', turnId: 'unverified' }), /outside the attached/);
   assert.ok(!sent.some(([method]) => method === 'turn/interrupt'));
   assert.equal(closed, false);
+  assert.equal(sent.filter(([method]) => method === 'turn/start').length, 1);
+  await assert.rejects(peer.submitText('provider refusal', 'refused-message'), /rejected the request/);
   assert.equal(await peer.submitText('owner text', 'stored-message'), 'turn-2');
   onEvent({ method: 'item/completed', params: { threadId: 'linked-child', turnId: 'child-turn', item: {
     type: 'agentMessage', id: 'child-output', text: 'admitted child result', phase: 'final_answer',
@@ -99,6 +114,12 @@ test('keeps the same App Server live after the first turn, handles owner text an
     if (kind !== 'idle') return;
     await assert.rejects(peer.submitContextAtBoundary('revoked', ['source'], 'meeting_context', controller.signal,
       async () => false), /authority changed/);
+    await assert.rejects(peer.submitContextAtBoundary('foreign receipt', ['source'], 'owner_voice_context',
+      controller.signal, async () => true), /acceptance identity unavailable/);
+    const beforeCancel = sent.length;
+    await assert.rejects(peer.submitContextAtBoundary('cancel after prepare', ['source'], 'owner_voice_context',
+      cancelledContext.signal, async () => true), { name: 'AbortError' });
+    assert.equal(sent.length, beforeCancel);
     contextAccepted.resolve();
   };
   await peer.wakeBoundary();
@@ -114,7 +135,13 @@ test('keeps the same App Server live after the first turn, handles owner text an
   assert.deepEqual((await done).value, { type: 'done', outcome: 'completed' });
   assert.equal((await generator.next()).done, true);
   assert.equal(closed, true);
-  assert.deepEqual(receipts, [{ requestId: 'owner-text', outcome: 'accepted', nativeTurnId: 'turn-2' }]);
+  assert.deepEqual(receipts, [
+    { requestId: 'host-context', outcome: 'error' },
+    { requestId: 'owner-text', outcome: 'rejected' },
+    { requestId: 'owner-text', outcome: 'accepted', nativeTurnId: 'turn-2' },
+    { requestId: 'host-context', outcome: 'error' },
+    { requestId: 'host-context', outcome: 'cancelled' },
+  ]);
   assert.equal(observed.filter((x) => x.method === 'thread/realtime/sdp').length, 1);
   assert.deepEqual(childRecords.map(({ stage, rootTurnId, subexecutionId }) => [stage, rootTurnId, subexecutionId]), [
     ['started', 'turn-1', 'linked-child'], ['started', 'turn-1', 'linked-child'],

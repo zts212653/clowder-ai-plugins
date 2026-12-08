@@ -7,7 +7,7 @@ export class AppServerConnectionClosed extends Error {
   }
 }
 
-class AppServerRejection extends Error {
+export class AppServerRejection extends Error {
   constructor(error) {
     super('Codex App Server rejected the request');
     if (error?.code === -32600 && typeof error.message === 'string') {
