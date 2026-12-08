@@ -6,8 +6,57 @@
       "clientId": "openai",
       "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
       "profileScope": "member",
+      "contextCarrier": "exec_json",
       "sessionLifetime": "turn",
       "launchPlan": [
+        {
+          "id": "codex-exec-detect",
+          "action": "detect",
+          "executable": {
+            "source": "path",
+            "command": "codex"
+          },
+          "args": [
+            "--version"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio",
+          "requiresNativeProfile": true
+        },
+        {
+          "id": "codex-exec-history-list",
+          "action": "listLocalSessions",
+          "carrier": "cli",
+          "executable": {
+            "source": "packageNode",
+            "command": "src/app-server/launch-helper.mjs",
+            "nativeInput": {
+              "command": "codex",
+              "accountHistoryControl": true
+            }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "requiresNativeProfile": true
+        },
+        {
+          "id": "codex-exec-history-inspect",
+          "action": "inspectLocalSession",
+          "carrier": "cli",
+          "executable": {
+            "source": "packageNode",
+            "command": "src/app-server/launch-helper.mjs",
+            "nativeInput": {
+              "command": "codex",
+              "accountHistoryControl": true
+            }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "requiresNativeProfile": true
+        },
         {
           "id": "codex-exec-open",
           "action": "openSession",

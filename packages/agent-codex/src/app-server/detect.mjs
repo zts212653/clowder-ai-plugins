@@ -12,7 +12,7 @@ async function readBanner(stream) {
   return banner + decoder.decode();
 }
 
-export async function detectAppServer({ requestId, planId }, { nativeRuntime, signal }) {
+export async function detectAppServer({ requestId, planId }, { nativeRuntime, signal }, minimumMinor = 173) {
   if (!planId || !nativeRuntime?.openProcess) return unavailable;
   try {
     const child = await nativeRuntime.openProcess({ hostSessionId: requestId, planId }, signal);
@@ -30,7 +30,7 @@ export async function detectAppServer({ requestId, planId }, { nativeRuntime, si
       const version = /^codex-cli[ \t]+(\d+\.\d+\.\d+)[ \t]*\r?$/m.exec(stdout + '\n' + stderr)?.[1];
       if (!version) return unavailable;
       const [major, minor] = version.split('.').map(Number);
-      return major > 0 || minor >= 173 ? { status: 'ready', version } : unavailable;
+      return major > 0 || minor >= minimumMinor ? { status: 'ready', version } : unavailable;
     } finally {
       clearTimeout(timer);
       await child.terminate();

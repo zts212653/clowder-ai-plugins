@@ -1,3 +1,4 @@
+import { detectAppServer } from './app-server/detect.mjs';
 import { parseCodexModelCatalog } from './model-catalog.mjs';
 import { parseCodexQuota } from './quota.mjs';
 import { runDeclaredExec } from './declared-exec.mjs';
@@ -40,10 +41,7 @@ function create() {
             if (result.status < 200 || result.status >= 300 || !result.payload) throw new Error('quota_unavailable');
             return parseCodexQuota(result.payload);
           },
-          async detect(_input, context) {
-            const state = await context?.nativeRuntime?.inspect?.(context.signal) ?? unavailable;
-            return state;
-          },
+          detect: (input, context) => detectAppServer(input, context, 0),
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
             if (!runtime?.prepare) return { ok: false, code: 'failed', reason: unavailable.reason };
