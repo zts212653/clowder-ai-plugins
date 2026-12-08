@@ -90,6 +90,7 @@ import {
   dispatchRecallTimeline,
 } from './operations/recall-read.js';
 import { dispatchRecallPersist } from './operations/recall-write.js';
+import { dispatchSearchAnswerPublication } from './operations/search-answer-publication.js';
 import { dispatchSearchAnswerRead } from './operations/search-answer-read.js';
 import { dispatchSearchAnswerWrite } from './operations/search-answer-write.js';
 import { SearchOperations } from './operations/search.js';
@@ -112,7 +113,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady,
-  cueBatchReady, cueToolsReady, cueInvocationReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, pageDocumentReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, peopleDeferredActionReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
+  cueBatchReady, cueToolsReady, cueInvocationReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, pageDocumentReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, peopleDeferredActionReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, searchAnswerPublicationReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -146,6 +147,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   approvalReadReady: boolean;
   navigationSourceReady: boolean;
   searchAnswerReadReady: boolean;
+  searchAnswerPublicationReady: boolean;
   threadOverviewReady: boolean;
   peopleForgetReady: boolean;
   peopleProposalWriteReady: boolean;
@@ -211,6 +213,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...(approvalReadReady ? ['approvals.read'] : []),
       ...(navigationSourceReady ? ['search.navigation_source'] : []),
       ...(searchAnswerReadReady ? ['search.answer.read'] : []),
+      ...(searchAnswerPublicationReady ? ['search.answer.publication'] : []),
       ...(threadOverviewReady ? ['cue.thread_overview.resolve', 'cue.thread_overview.read'] : []),
       ...Object.keys(profileOutputSchemas),
       CAPSULE_APPROVAL_OPERATION,
@@ -361,6 +364,7 @@ async function activate(ports: MemoryHostPorts) {
     approvalReadReady: Boolean(approvalRead),
     navigationSourceReady: Boolean(ports.memoryMessageNavigation),
     searchAnswerReadReady: Boolean(ports.memorySearchAnswerRead),
+    searchAnswerPublicationReady: Boolean(ports.memorySearchAnswerPublication),
     threadOverviewReady: Boolean(ports.memoryThreadOverview),
     peopleForgetReady: Boolean(ports.memoryPeopleProposalForgetRead && ports.memoryPeopleProposalForgetWrite && ports.memoryPeoplePersonForget),
     peopleProposalWriteReady: Boolean(ports.memoryPeopleRead?.readProposalMessage && ports.memoryPeopleWrite?.changePublication && ports.memoryPeoplePublication),
@@ -440,6 +444,8 @@ async function activate(ports: MemoryHostPorts) {
           if (operation === 'approvals.read' && approvalRead) return approvalRead(input);
           if ((operation === 'cue.thread_overview.resolve' || operation === 'cue.thread_overview.read') && ports.memoryThreadOverview)
             return dispatchThreadOverview(storage.db, memorySource, ports.memoryThreadOverview, input, caller?.signal);
+          if (operation === 'search.answer.publication' && ports.memorySearchAnswerPublication)
+            return dispatchSearchAnswerPublication(storage, memorySource, ports.memorySearchAnswerPublication, input, caller?.signal);
           if (operation === 'search.answer.read' && ports.memorySearchAnswerRead)
             return dispatchSearchAnswerRead(storage.db, memorySource, ports.memorySearchAnswerRead, input, caller?.signal);
           if (operation === 'search.navigation_source' && ports.memoryMessageNavigation)
@@ -575,7 +581,7 @@ async function activate(ports: MemoryHostPorts) {
             return dispatchProjectIndex(storage, projectIndexClaims, () => memorySource.assertCurrent(), input);
           }
           if (operation.startsWith('matter.')) return dispatchMatter(matter, memorySource.caller, input);
-          if (operation.startsWith('event.')) return dispatchEvent(storage.events, memorySource, input);
+          if (operation.startsWith('event.')) return dispatchEvent(storage.events, memorySource, input, ports.memoryEventBrakeSource);
           if (
             operation === CAPSULE_APPROVAL_OPERATION ||
             operation === CORPUS_APPROVAL_OPERATION ||

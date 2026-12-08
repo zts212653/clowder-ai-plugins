@@ -1,10 +1,11 @@
+import type { MemoryEventBrakeSourcePort } from '@clowder-ai/plugin-memory-contract/event';
 import type { MemoryApprovalSourcePort, MemoryEntityProposalPort, MemoryEventCorrectionProposalPort, MemoryProfileProposalPort, MemoryTasteProposalCapturePort, MemoryTasteProposalPort } from '@clowder-ai/plugin-memory-contract/proposals';
 import type { KnowledgeCollectionPort, LibraryReadSourcePort, MemoryPageDocumentSourcePort, PerspectiveFederatedSourcePort } from '@clowder-ai/plugin-memory-contract/library';
 import type { CurationSourcePort } from '@clowder-ai/plugin-memory-contract/curation';
 import type { MemoryPeopleDeferredActionsPort, MemoryPeopleDeferredCapturePort, MemoryPeopleDeferredReadPort, MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort, MemoryPeopleSubjectPort, MemoryPeopleOwnerMutationStore, MemoryPeopleRedactionStore, MemoryPeopleProposalForgetReadStore, MemoryPeopleProposalForgetWriteStore, MemoryPeoplePersonForgetStore, MemoryDeferredPersonDailyPort, MemoryPeopleOpportunityPort } from '@clowder-ai/plugin-memory-contract/people';
 import type { MemoryThreadOverviewPort, CueInvocationAdmission, MemoryCueInvocationPort, MemoryCueToolSourcePort, MemoryRecallPageSourcePort } from '@clowder-ai/plugin-memory-contract/cue';
 import type { QueryReplaySourcePort, RecallInvocationOwner } from '@clowder-ai/plugin-memory-contract/governance';
-import type { MemorySearchAnswerReadPort, MemoryMessageNavigationPort, CanonicalSearchCandidate, MessageNavigationAdmission, MessageNavigationRead, MessagePassageCandidate, MessageSearchAdmission, MessageSearchResult } from '@clowder-ai/plugin-memory-contract/search';
+import type { MemorySearchAnswerPublicationPort, MemorySearchAnswerReadPort, MemoryMessageNavigationPort, CanonicalSearchCandidate, MessageNavigationAdmission, MessageNavigationRead, MessagePassageCandidate, MessageSearchAdmission, MessageSearchResult } from '@clowder-ai/plugin-memory-contract/search';
 import type { MemoryThreadKvPort } from '@clowder-ai/plugin-memory-contract/thread-kv';
 import type { MatterSourceReaders } from './matters/matter-source.js';
 import type { MatterCallAuthority } from './operations/matter.js';
@@ -35,9 +36,11 @@ export interface MemoryHostPorts {
   readonly memoryCueInvocation?: MemoryCueInvocationPort;
   readonly memoryCueTools?: MemoryCueToolSourcePort;
   readonly memoryEventCorrection?: MemoryEventCorrectionProposalPort;
+  readonly memoryEventBrakeSource?: MemoryEventBrakeSourcePort;
   readonly memoryApprovalSource?: MemoryApprovalSourcePort;
   readonly memoryMessageNavigation?: MemoryMessageNavigationPort;
   readonly memorySearchAnswerRead?: MemorySearchAnswerReadPort;
+  readonly memorySearchAnswerPublication?: MemorySearchAnswerPublicationPort;
   readonly memoryTasteProposals?: MemoryTasteProposalPort;
   readonly memoryTasteProposalCapture?: MemoryTasteProposalCapturePort;
   readonly memoryEntityProposals?: MemoryEntityProposalPort;

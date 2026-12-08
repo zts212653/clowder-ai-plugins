@@ -1,10 +1,15 @@
-import { eventDispatchSchema } from '@clowder-ai/plugin-memory-contract/event';
+import {
+  eventBrakeSourceResultSchema,
+  eventDispatchSchema,
+  type MemoryEventBrakeSourcePort,
+} from '@clowder-ai/plugin-memory-contract/event';
 import type { EventMemoryStore } from '../events/EventMemoryStore.js';
 
 export async function dispatchEvent(
   store: EventMemoryStore,
   source: { caller(): Promise<{ userId: string }>; assertCurrent(): Promise<void> },
   value: unknown,
+  brakeSource?: MemoryEventBrakeSourcePort,
 ) {
   const request = eventDispatchSchema.parse(value);
   const { userId: ownerUserId } = await source.caller();
@@ -12,6 +17,15 @@ export async function dispatchEvent(
     case 'event.get': {
       const event = store.getEvent(request.input.eventId);
       return event?.ownerUserId === ownerUserId ? event : null;
+    }
+    case 'event.brake_source': {
+      const event = store.getEvent(request.input.eventId);
+      if (!brakeSource || !event || event.ownerUserId !== ownerUserId || event.trigger !== 'human_brake' || event.confidence === 'low')
+        return { title: null, canOpen: false };
+      await source.assertCurrent();
+      const response = await brakeSource.read({ eventId: event.eventId, threadId: event.threadId, messageId: event.messageId });
+      await source.assertCurrent();
+      return eventBrakeSourceResultSchema.parse(response);
     }
     case 'event.list':
       return store.listEvents({ ...request.input, ownerUserId });

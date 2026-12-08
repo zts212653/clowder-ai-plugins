@@ -119,3 +119,4 @@ export interface MessageSearchAdmission {
 
 export * from './search-navigation.js';
 export * from './search-answer-read.js';
+export * from './search-answer-publication.js';
