@@ -121,3 +121,49 @@ export const tasteObservatoryDispatchSchema = z.object({
 }).strict();
 
 export type RecallInvocationOwner = { kind: 'owned'; threadId: string } | { kind: 'foreign' } | { kind: 'unverified' };
+
+const tasteCueCountsSchema = z.object({
+  presented: count,
+  drilled: count,
+  applied: count,
+  dismissed: count,
+}).strict();
+const tasteCueLatestSchema = z.object({
+  threadId: z.string(),
+  invocationId: z.string(),
+  presentedAt: count,
+  outcome: z.enum(['applied', 'dismissed', 'drilled', 'presented_unreported', 'invalidated']),
+}).strict().nullable();
+
+export const tasteObservatoryResultSchema = z.object({
+  entries: z.object({
+    sourcePath: z.string(),
+    visibility: z.enum(['public', 'private']),
+    dimension: z.string().nullable(),
+    namedDelivery: z.object({
+      trigger: z.enum(['eli5', 'f315_review']),
+      counts: tasteCueCountsSchema,
+      latest: tasteCueLatestSchema,
+    }).strict().nullable(),
+    dimensionHint: z.object({ attribution: z.literal('constellation_only'), dimension: z.string() }).strict().nullable(),
+    search: z.object({
+      hits: count,
+      opened: count,
+      unverified: count,
+      latest: z.object({ threadId: z.string(), recalledAt: count, opened: z.boolean() }).strict().nullable(),
+    }).strict().nullable(),
+  }).strict().array(),
+  constellations: z.object({
+    dimension: z.string(),
+    attribution: z.literal('shared_hint'),
+    hints: tasteCueCountsSchema,
+    latest: tasteCueLatestSchema,
+  }).strict().array(),
+  dimensionHints: tasteCueCountsSchema.optional(),
+  coverage: z.object({
+    scope: z.literal('verified_invocations_and_owner_threads'),
+    totalUnverified: count,
+    sharedUnknownPolicy: z.literal('excluded'),
+  }).strict(),
+}).strict();
+export type TasteObservatorySnapshot = z.infer<typeof tasteObservatoryResultSchema>;

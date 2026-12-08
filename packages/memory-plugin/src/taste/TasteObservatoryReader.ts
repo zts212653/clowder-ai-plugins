@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import type { RecallInvocationOwner } from '@clowder-ai/plugin-memory-contract/governance';
+import type { RecallInvocationOwner, TasteObservatorySnapshot } from '@clowder-ai/plugin-memory-contract/governance';
 import type { MemoryHostPorts } from '../host-port.js';
 import type { TasteRepository } from './TasteRepository.js';
 import {
@@ -9,7 +9,6 @@ import {
 import { type MemoryCueSourceSummary, MemoryCueSourceSummaryReader } from '../cue/MemoryCueSourceSummaryReader.js';
 import { F315_WORKSPACE_READABILITY_TASTE_BUNDLE_V1, tasteTaskBundleAnchor } from '../cue/TasteTaskBundleCatalog.js';
 import type { TasteMemoryLifecycleStore } from './TasteMemoryLifecycleStore.js';
-import type { TasteMemoryVisibility } from './TasteMemoryReader.js';
 import { visibleTasteMemories } from './taste-browse-reader.js';
 import type { TastePullRecallRow } from './taste-pull-recall-rows.js';
 
@@ -20,40 +19,9 @@ type RecallAuthority = Required<Pick<MemoryHostPorts['memorySource'], 'resolveRe
 type Counts = MemoryCueSourceSummary['counts'];
 type Latest = MemoryCueSourceSummary['latest'];
 
-interface SearchStats {
-  hits: number;
-  opened: number;
-  unverified: number;
-  latest: { threadId: string; recalledAt: number; opened: boolean } | null;
-}
-
-interface TasteEntry {
-  sourcePath: string;
-  visibility: TasteMemoryVisibility;
-  dimension: string | null;
-  namedDelivery: { trigger: 'eli5' | 'f315_review'; counts: Counts; latest: Latest } | null;
-  dimensionHint: { attribution: 'constellation_only'; dimension: string } | null;
-  search: SearchStats | null;
-}
-
-interface Constellation {
-  dimension: string;
-  attribution: 'shared_hint';
-  hints: Counts;
-  latest: Latest;
-}
-
-export interface TasteObservatorySnapshot {
-  entries: TasteEntry[];
-  constellations: Constellation[];
-  dimensionHints?: Counts;
-  coverage: {
-    scope: 'verified_invocations_and_owner_threads';
-    totalUnverified: number;
-    sharedUnknownPolicy: 'excluded';
-  };
-}
-
+type TasteEntry = TasteObservatorySnapshot['entries'][number];
+type SearchStats = NonNullable<TasteEntry['search']>;
+type Constellation = TasteObservatorySnapshot['constellations'][number];
 
 const ZERO_COUNTS = (): Counts => ({ presented: 0, drilled: 0, applied: 0, dismissed: 0 });
 const ZERO_SEARCH = (): SearchStats => ({
