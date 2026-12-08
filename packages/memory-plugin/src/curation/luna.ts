@@ -27,7 +27,7 @@ export function overviewSourceIds(summary: string | null, threadId: string): str
   return [...ids];
 }
 
-function prepare(messages: readonly CurationMessageFrame[]) {
+export function prepareCurationFrames(messages: readonly CurationMessageFrame[]) {
   const contents: string[] = [];
   let length = 0;
   for (const message of messages) {
@@ -104,7 +104,7 @@ export async function generateLunaOverview(options: {
 } | null> {
   const { db, owner, source, curatorCatId, threadId, previousSummary, messages, signal } = options;
   const started = options.now();
-  const prepared = prepare(messages);
+  const prepared = prepareCurationFrames(messages);
   const batch = messages.slice(0, prepared.count);
   const usage: { -readonly [Key in keyof CurationNativeUsage]: CurationNativeUsage[Key] } = {};
   try {

@@ -58,6 +58,7 @@ import { ThreadKvOperations } from './operations/kv.js';
 import { createMatterService, dispatchMatter } from './operations/matter.js';
 import { createCueTools } from './operations/cue-tools.js';
 import { dispatchCueBatchRead, dispatchCueMatterRead } from './operations/cue-read.js';
+import { dispatchThreadOverview } from './operations/thread-overview.js';
 import { dispatchCueRecallPage } from './operations/cue-recall-page.js';
 import { dispatchPeopleOwnerDeferredAction } from './operations/people-deferred-actions.js';
 import { dispatchPeopleAbstain, dispatchPeopleDefer } from './operations/people-deferred-capture.js';
@@ -106,7 +107,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady,
-  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady }: {
+  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, threadOverviewReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -137,6 +138,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   approvalReadReady: boolean;
   navigationSourceReady: boolean;
   searchAnswerReadReady: boolean;
+  threadOverviewReady: boolean;
 }): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
@@ -190,6 +192,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...(approvalReadReady ? ['approvals.read'] : []),
       ...(navigationSourceReady ? ['search.navigation_source'] : []),
       ...(searchAnswerReadReady ? ['search.answer.read'] : []),
+      ...(threadOverviewReady ? ['cue.thread_overview.resolve', 'cue.thread_overview.read'] : []),
       ...Object.keys(profileOutputSchemas),
       CAPSULE_APPROVAL_OPERATION,
       CORPUS_APPROVAL_OPERATION,
@@ -336,6 +339,7 @@ async function activate(ports: MemoryHostPorts) {
     approvalReadReady: Boolean(approvalRead),
     navigationSourceReady: Boolean(ports.memoryMessageNavigation),
     searchAnswerReadReady: Boolean(ports.memorySearchAnswerRead),
+    threadOverviewReady: Boolean(ports.memoryThreadOverview),
     messageSearchReady: Boolean(messageSearch), distillationReady: Boolean(distillation), observatoryReady: Boolean(observatory),
     cueBatchReady: Boolean(admitCueInvocation), cueToolsReady: Boolean(cueTools), peopleReadReady: Boolean(peopleReads),
     recallPageReady: Boolean(admitCueInvocation && memoryData.projectIndex && ports.memoryRecallPage),
@@ -398,6 +402,8 @@ async function activate(ports: MemoryHostPorts) {
           if ((operation === 'profile.proposal.get' || operation === 'profile.proposal.decide') && profileProposals)
             return profileProposals(input);
           if (operation === 'approvals.read' && approvalRead) return approvalRead(input);
+          if ((operation === 'cue.thread_overview.resolve' || operation === 'cue.thread_overview.read') && ports.memoryThreadOverview)
+            return dispatchThreadOverview(storage.db, memorySource, ports.memoryThreadOverview, input, caller?.signal);
           if (operation === 'search.answer.read' && ports.memorySearchAnswerRead)
             return dispatchSearchAnswerRead(storage.db, memorySource, ports.memorySearchAnswerRead, input, caller?.signal);
           if (operation === 'search.navigation_source' && ports.memoryMessageNavigation)
