@@ -93,6 +93,10 @@
     "./recall": {
       "types": "./dist/recall.d.ts",
       "import": "./dist/recall.js"
+    },
+    "./cue": {
+      "types": "./dist/cue.d.ts",
+      "import": "./dist/cue.js"
     }
   },
   "main": "./dist/index.js",

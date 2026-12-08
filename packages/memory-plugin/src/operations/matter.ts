@@ -14,20 +14,26 @@ export interface MatterCallAuthority {
   triggerMessageId?: string;
 }
 
-export function createMatterDispatch(
+export function createMatterService(
   store: Pick<MatterMemoryDeps, 'db' | 'runWrite'>,
   source: Omit<MatterMemoryDeps, 'db' | 'runWrite' | 'appendMatterRead' | 'onChanged'> & {
-    caller(): Promise<MatterCallAuthority>;
     publishMatterChange(): Promise<void>;
   },
 ) {
   const cueStore = new MemoryCueEpisodeStore(store.db);
-  const service = new MatterMemoryService({
+  return new MatterMemoryService({
     ...source,
     ...store,
     appendMatterRead: (input) => cueStore.appendMatterRead(input),
     onChanged: source.publishMatterChange,
   });
+}
+
+export function createMatterDispatch(
+  store: Parameters<typeof createMatterService>[0],
+  source: Parameters<typeof createMatterService>[1] & { caller(): Promise<MatterCallAuthority> },
+) {
+  const service = createMatterService(store, source);
   return (value: unknown) => dispatchMatter(service, source.caller, value);
 }
 

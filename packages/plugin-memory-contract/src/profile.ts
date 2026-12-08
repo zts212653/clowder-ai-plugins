@@ -124,3 +124,6 @@ export const profileApprovalResult = z.object({
 export type ProfileApprovalResult = z.infer<typeof profileApprovalResult>;
 export const capsuleApprovalResult = profileApprovalResult;
 export type CapsuleApprovalResult = ProfileApprovalResult;
+
+export const CURRENT_RELATIONSHIP_PROFILE_URI = 'cat-cafe-profile://relationship/current' as const;
+export const CURRENT_CORPUS_PROFILE_URI = 'cat-cafe-profile://corpus/current' as const;

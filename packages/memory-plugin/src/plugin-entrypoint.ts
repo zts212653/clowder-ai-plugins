@@ -47,7 +47,8 @@ import { dispatchIndexVectorsCommit } from './operations/index-vectors.js';
 import { dispatchIndexStatus } from './operations/index-status.js';
 import { createKnowledgeFeed } from './operations/knowledge-feed.js';
 import { ThreadKvOperations } from './operations/kv.js';
-import { createMatterDispatch } from './operations/matter.js';
+import { createMatterService, dispatchMatter } from './operations/matter.js';
+import { dispatchCueBatchRead, dispatchCueMatterRead } from './operations/cue-read.js';
 import { dispatchProfileApproval } from './operations/profile-approval.js';
 import { dispatchProfile } from './operations/profile.js';
 import { dispatchPerspective } from './operations/perspective.js';
@@ -77,7 +78,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 /** The single typed business entry point. */
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
-function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady: boolean, messageSearchReady: boolean, distillationReady: boolean, observatoryReady: boolean): MemoryDescriptor {
+function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady: boolean, messageSearchReady: boolean, distillationReady: boolean, observatoryReady: boolean, cueBatchReady: boolean): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
     operations: [
@@ -101,6 +102,7 @@ function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady
       'recall.anchors',
       'recall.anchors.refresh',
       'cue.invocation',
+      ...(cueBatchReady ? ['cue.batch_read', 'cue.matter_read'] : []),
       SEARCH_ANSWER_WRITE,
       ...Object.keys(memoryProjectIndexResponses),
       ...Object.keys(matterOutputSchemas),
@@ -155,7 +157,7 @@ async function activate(ports: MemoryHostPorts) {
   const storage = await openMemoryStorage(ports);
   const { memorySource, memoryData } = ports;
   const { admitMessageSearch, projectMessageSearchCandidates, lookupMessageSearchDecisions, assertCurrent,
-    resolveRecallInvocation, isRecallThreadOwned, caller } = memorySource;
+    resolveRecallInvocation, isRecallThreadOwned, admitCueInvocation, caller } = memorySource;
   const observatory = memoryData.tasteProjectRoot && memoryData.tasteOwnerUserId && resolveRecallInvocation && isRecallThreadOwned
     && createTasteObservatory(storage.db, new FileTasteRepository(memoryData.tasteProjectRoot), memoryData.tasteOwnerUserId,
       { resolveRecallInvocation, isRecallThreadOwned, assertCurrent, caller });
@@ -164,7 +166,7 @@ async function activate(ports: MemoryHostPorts) {
     : undefined;
   const entityNudgeHooks = createEntityNudgeHooks(storage, memorySource);
   const kv = new ThreadKvOperations(ports.memoryThreadKv);
-  const matter = createMatterDispatch(storage, memorySource);
+  const matter = createMatterService(storage, memorySource);
   const entity = createEntityDispatch(storage, memorySource);
   const taste = memoryData.tasteProjectRoot && createTasteDispatch(storage.db, memoryData.tasteProjectRoot, memorySource);
   const profileRepository = new FileProfileRepository({ dataDir: memoryData.dataDir });
@@ -232,7 +234,7 @@ async function activate(ports: MemoryHostPorts) {
       },
       // Admission probe. Business-parameter free: a Host must be able to ask
       // "what do you speak?" before it trusts any business call.
-      [MEMORY_DESCRIBE_METHOD]: () => ({ ...memoryDescriptor(Boolean(taste), Boolean(documents), Boolean(diary), Boolean(messageSearch), Boolean(distillation), Boolean(observatory)), matterDescriptionRoles: true }),
+      [MEMORY_DESCRIBE_METHOD]: () => ({ ...memoryDescriptor(Boolean(taste), Boolean(documents), Boolean(diary), Boolean(messageSearch), Boolean(distillation), Boolean(observatory), Boolean(admitCueInvocation)), matterDescriptionRoles: true }),
       [MEMORY_DISPATCH_METHOD]: (input: unknown, caller?: import('@clowder-ai/plugin-sdk').PluginActionContext & { signal?: AbortSignal }) => {
         const operation = (input as { operation?: unknown } | null)?.operation;
         if (typeof operation === 'string') {
@@ -282,6 +284,12 @@ async function activate(ports: MemoryHostPorts) {
             return dispatchRecallAnchors(storage, memorySource, input);
           }
           if (operation === SEARCH_ANSWER_WRITE) return dispatchSearchAnswerWrite(storage, memorySource, input);
+          if (operation === 'cue.matter_read' && admitCueInvocation) {
+            return dispatchCueMatterRead(storage.db, { caller: memorySource.caller, assertCurrent, admitCueInvocation }, matter, input, caller?.signal);
+          }
+          if (operation === 'cue.batch_read' && admitCueInvocation) {
+            return dispatchCueBatchRead(storage.db, { caller: memorySource.caller, assertCurrent, admitCueInvocation }, matter, input, caller?.signal);
+          }
           if (operation === 'cue.invocation') return dispatchCueInvocation(storage.db, memorySource, input);
           if (operation === INDEX_PROJECT_DOCUMENTS && documents) {
             const request = memoryProjectDocuments.parse(input).input;
@@ -307,7 +315,7 @@ async function activate(ports: MemoryHostPorts) {
           if (operation.startsWith('index.project.')) {
             return dispatchProjectIndex(storage, projectIndexClaims, () => memorySource.assertCurrent(), input);
           }
-          if (operation.startsWith('matter.')) return matter(input);
+          if (operation.startsWith('matter.')) return dispatchMatter(matter, memorySource.caller, input);
           if (operation.startsWith('event.')) return dispatchEvent(storage.events, memorySource, input);
           if (
             operation === CAPSULE_APPROVAL_OPERATION ||

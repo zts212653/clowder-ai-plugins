@@ -1,3 +1,4 @@
+import type { CueInvocationAdmission } from '@clowder-ai/plugin-memory-contract/cue';
 import type { RecallInvocationOwner } from '@clowder-ai/plugin-memory-contract/governance';
 import type { CanonicalSearchCandidate, MessagePassageCandidate, MessageSearchAdmission, MessageSearchResult } from '@clowder-ai/plugin-memory-contract/search';
 import type { MemoryThreadKvPort } from '@clowder-ai/plugin-memory-contract/thread-kv';
@@ -34,6 +35,7 @@ export interface MemoryHostPorts {
     caller(): Promise<MatterCallAuthority>;
     assertCurrent(): Promise<void>;
     publishMatterChange(): Promise<void>;
+    admitCueInvocation?(input: { threadId: string; invocationId: string }): Promise<CueInvocationAdmission>;
     resolveRecallInvocation?(input: { invocationId: string }): Promise<RecallInvocationOwner>;
     isRecallThreadOwned?(input: { threadId: string }): Promise<boolean>;
     admitMessageSearch?(input: { threadId?: string }): Promise<MessageSearchAdmission>;
