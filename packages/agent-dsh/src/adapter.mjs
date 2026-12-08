@@ -3,6 +3,7 @@ import { isAcpTokenCount, projectAcpContextUsage } from '../../acp-runtime-utils
 import { createDshStdioAcp, dshOpenFailure } from './stdio-acp.mjs';
 import { configureNativePreferences } from './native-preferences.mjs';
 import { dshTurnInput } from './turn-input.mjs';
+import { openPlannedDsh } from './planned-acp.mjs';
 
 const unavailable = {
   status: 'unavailable',
@@ -41,6 +42,14 @@ function create() {
           };
         }
         const prepared = await runtime.prepare({ hostSessionId: sessionId, resumeNativeSessionId, instructions }, signal);
+        if (prepared.profileHome && prepared.carrier === 'acp') {
+          const result = await openPlannedDsh(runtime, sessionId, 'saved-acp-open', signal);
+          if (!result.nativeSessionId) return result;
+          return {
+            planned: true, nativeId: result.nativeSessionId, instructions,
+            fresh: resumeNativeSessionId === undefined, inputAvailable: result.inputAvailable === true,
+          };
+        }
         const child = await runtime.openProcess({ hostSessionId: sessionId, args: [] }, signal);
         const acp = createDshStdioAcp(child, prepared);
         try {
@@ -58,11 +67,13 @@ function create() {
             title: 'DeepSeek Harness',
             input: { readReceipt: true, completionReceipt: true, inspect: true },
           }),
-          listLocalSessions({ limit }, { nativeRuntime, signal }) {
+          listLocalSessions({ limit, sessionId }, { nativeRuntime, signal }) {
+            if (nativeRuntime?.openProcess) return openPlannedDsh(nativeRuntime, sessionId, 'saved-acp-list', signal);
             if (!nativeRuntime?.localSessions?.list) throw new Error('DeepSeek Harness native history unavailable');
             return nativeRuntime.localSessions.list(limit, signal);
           },
           async inspectLocalSession({ sessionId }, { nativeRuntime, signal }) {
+            if (nativeRuntime?.openProcess) return openPlannedDsh(nativeRuntime, sessionId, 'saved-acp-inspect', signal);
             if (!nativeRuntime?.localSessions?.inspect) throw new Error('DeepSeek Harness native history unavailable');
             return nativeRuntime.localSessions.inspect(sessionId, signal);
           },
@@ -134,7 +145,7 @@ function create() {
             const session = sessions.get(input.sessionId);
             const runtime = context?.nativeRuntime;
             if (!session || turns.has(input.sessionId) ||
-                (session.hostBacked ? !runtime?.acp : !runtime?.authorizeTurn))
+                (session.planned ? !runtime?.openProcess : session.hostBacked ? !runtime?.acp : !runtime?.authorizeTurn))
               throw new Error('DeepSeek Harness session unavailable');
             let acp = session.hostBacked ? runtime.acp : session.acp;
             const { nativeId, instructions } = session;
@@ -151,7 +162,12 @@ function create() {
             let windowUsage;
             const tools = new Map();
             try {
-              if (!session.hostBacked && acp.needsReopen) {
+              if (session.planned) {
+                const opened = await openPlannedDsh(runtime, input.sessionId, 'saved-acp-turn', signal);
+                if (!opened.acp || opened.nativeSessionId !== nativeId) throw new Error(opened.reason ?? 'DeepSeek Harness native session cannot be resumed');
+                acp = opened.acp;
+                turns.get(input.sessionId).acp = acp;
+              } else if (!session.hostBacked && acp.needsReopen) {
                 await acp.release();
                 const reopened = await openNative(context.nativeRuntime, input.sessionId, nativeId, instructions, signal);
                 if (!reopened.acp) throw new Error(reopened.reason ?? 'DeepSeek Harness native session cannot be resumed');
@@ -162,7 +178,7 @@ function create() {
                 await configureNativePreferences(acp, input.sessionId, nativeId, input.preferences ?? {}, dataPath, signal, session.fresh);
                 session.fresh = false;
               }
-              if (!session.hostBacked) {
+              if (!session.planned && !session.hostBacked) {
                 const authorization = await runtime.authorizeTurn({
                   hostSessionId: input.sessionId, nativeSessionId: nativeId, prompt: input.prompt,
                 }, signal);
@@ -180,6 +196,7 @@ function create() {
                 if (frame.kind === 'terminal') {
                   completionStarted = true;
                   yield* turnInput.complete(acp, input.sessionId, signal);
+                  if (session.planned) await acp.release();
                   const errorCode = signal.aborted ? undefined : frame.errorCode;
                   if (errorCode) yield {
                     type: 'error',
@@ -229,37 +246,40 @@ function create() {
               }
               completionStarted = true;
               yield* turnInput.complete(acp, input.sessionId, signal);
+              if (session.planned) await acp.release();
               yield {
                 type: 'done',
                 outcome: signal.aborted ? 'cancelled' : 'failed',
               };
             } catch (error) {
               // Native turn receipts can survive a lost or rejected prompt RPC.
-              if (!completionStarted) yield* turnInput.complete(acp, input.sessionId, signal);
+              if (!completionStarted && acp) yield* turnInput.complete(acp, input.sessionId, signal);
               if (!signal.aborted) throw error;
+              if (session.planned) await acp?.release();
               yield { type: 'done', outcome: 'cancelled' };
             } finally {
               turns.delete(input.sessionId);
+              if (session.planned) await acp?.release();
             }
           },
           async input(input, context) {
             const turn = turns.get(input.sessionId);
             if (turn?.invocationId !== input.invocationId) return { status: 'turn_ended' };
             const session = sessions.get(input.sessionId);
-            const acp = session.hostBacked ? context?.nativeRuntime?.acp : session.acp;
+            const acp = session.planned ? turn.acp : session.hostBacked ? context?.nativeRuntime?.acp : session.acp;
             return turn.input.input(input, session.inputAvailable ? acp : undefined, context.signal);
           },
           async inspectInput(input, context) {
             const turn = turns.get(input.sessionId);
             if (turn?.invocationId !== input.invocationId) return 'unknown';
             const session = sessions.get(input.sessionId);
-            const acp = session.hostBacked ? context?.nativeRuntime?.acp : session.acp;
+            const acp = session.planned ? turn.acp : session.hostBacked ? context?.nativeRuntime?.acp : session.acp;
             return turn.input.inspect(input, session.inputAvailable ? acp : undefined, context.signal);
           },
           async cancel(input, context) {
             const turn = turns.get(input.sessionId);
             const session = sessions.get(input.sessionId);
-            const acp = session?.hostBacked ? context?.nativeRuntime?.acp : session?.acp;
+            const acp = session?.planned ? turn?.acp : session?.hostBacked ? context?.nativeRuntime?.acp : session?.acp;
             if (!turn || !acp || turn.invocationId !== input.invocationId)
               return { ok: false, code: 'turn_ended' };
             if (!(await acp.cancel(input.sessionId)))

@@ -48,18 +48,25 @@ export function dshOpenFailure(resume, error) {
     : { ok: false, code: 'failed', reason: reason ?? 'dsh_resume_unclassified: 原会话恢复失败，已保留原历史。' };
 }
 
-export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge, originalPreferences }) {
+export function createDshStdioAcp(child, {
+  cwd, configurationScope, turnBridge, originalPreferences, mcpServers = [], onPermission, promptContent,
+}) {
   let nativeSessionId;
   let configOptions;
   let capabilities;
   let updates;
   let dirty = false;
   let inputAvailable = false;
+  let admittedServers = [];
 
   const rpc = createAcpStdioRpc(child, {
     closedMessage: 'DeepSeek Harness ACP pipe closed',
     requestError: (error, confirmed) => new DshAcpError(error, confirmed),
     onPermission(_id, params, respond) {
+      if (onPermission && updates?.stream.writable && params.sessionId === nativeSessionId) {
+        void onPermission(params).then(respond, () => respond({ outcome: 'cancelled' })).catch(() => {});
+        return;
+      }
       const options = params.options ?? [];
       const rejected = options.find(({ kind }) => kind === 'reject_once') ??
         options.find(({ kind }) => kind === 'reject_always') ??
@@ -100,6 +107,11 @@ export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge, 
   });
   const cancel = () => write({ method: 'session/cancel', params: { sessionId: nativeSessionId } });
   return {
+    async listSessions(cursor, signal) {
+      capabilities ??= (await request('initialize', { protocolVersion: 1 }, signal)).agentCapabilities;
+      if (!capabilities?.sessionCapabilities?.list) throw new Error('DeepSeek Harness session inventory is unavailable');
+      return request('session/list', { cwd, ...(cursor && { cursor }) }, signal);
+    },
     async open(resumeNativeSessionId, signal) {
       capabilities = (await request('initialize', { protocolVersion: 1 }, signal)).agentCapabilities;
       if (turnBridge) {
@@ -109,9 +121,14 @@ export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge, 
         inputAvailable = bridge?.protocol === 1 && bridge.bridge === 'cat-cafe-dsh-turn' &&
           bridge.steer === true && bridge.nativeTurns === true;
       }
-      const options = { cwd, mcpServers: [] };
+      const options = {
+        cwd,
+        mcpServers: mcpServers.filter(({ type }) =>
+          !type || type === 'stdio' || capabilities?.mcpCapabilities?.[type] === true),
+      };
+      admittedServers = options.mcpServers.map(({ name }) => name);
       const restored = await (resumeNativeSessionId
-        ? request('session/resume', { ...options, sessionId: resumeNativeSessionId }, signal)
+        ? request(capabilities?.loadSession && !capabilities?.sessionCapabilities?.resume ? 'session/load' : 'session/resume', { ...options, sessionId: resumeNativeSessionId }, signal)
         : request('session/new', options, signal));
       signal.throwIfAborted();
       const actual = restored?.sessionId ?? (restored && resumeNativeSessionId);
@@ -121,6 +138,8 @@ export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge, 
       configOptions = restored.configOptions;
       return nativeSessionId;
     },
+    get declaredServerNames() { return admittedServers; },
+    get acceptsImages() { return capabilities?.promptCapabilities?.image === true; },
     get inputAvailable() {
       return inputAvailable;
     },
@@ -155,7 +174,7 @@ export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge, 
         turn.ended.resolve();
       });
       void request('session/prompt', {
-        sessionId: nativeSessionId, prompt: [{ type: 'text', text: prompt }],
+        sessionId: nativeSessionId, prompt: promptContent ? promptContent(prompt) : [{ type: 'text', text: prompt }],
       }, signal).then(
         async (result) => {
           if (result?.stopReason === 'end_turn' && turn.nativeTurnId !== undefined && !signal.aborted) {

@@ -57,7 +57,10 @@
         "acp"
       ],
       "capabilities": {
-        "mcp": { "schemaDelivery": "host-core" }
+        "mcp": {
+          "schemaDelivery": "host-core"
+        },
+        "initialReadReceipt": true
       },
       "operations": [
         "describe",
@@ -72,7 +75,136 @@
         "inspectLocalSession",
         "catalog"
       ],
-      "implicitBinding": false
+      "implicitBinding": false,
+      "profileScope": "member",
+      "sessionLifetime": "turn",
+      "nativeAssets": [
+        {
+          "id": "l0",
+          "path": "src/dsh-l0-series.mjs"
+        },
+        {
+          "id": "turnBridge",
+          "path": "src/dsh-turn-bridge.mjs"
+        }
+      ],
+      "launchPlan": [
+        {
+          "id": "saved-acp-open",
+          "action": "openSession",
+          "carrier": "acp",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "dsh",
+              "registeredAcp": {
+                "homeEnvironment": "DSH_HOME"
+              },
+              "acpMcpConfiguration": true,
+              "secretHookAsset": "secret-dsh-plugin.mjs"
+            }
+          },
+          "args": [
+            "open"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "credentialEnv": [
+            "DEEPSEEK_API_KEY",
+            "DSH_DEEPSEEK_API_KEY",
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_BASE_URL"
+          ]
+        },
+        {
+          "id": "saved-acp-turn",
+          "action": "startTurn",
+          "carrier": "acp",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "dsh",
+              "registeredAcp": {
+                "homeEnvironment": "DSH_HOME"
+              },
+              "acpMcpConfiguration": true,
+              "secretHookAsset": "secret-dsh-plugin.mjs",
+              "messageImages": true,
+              "approvalBridge": {
+                "providerId": "dsh",
+                "method": "session/request_permission",
+                "titlePrefix": "DeepSeek Harness 请求执行操作"
+              },
+              "recordPreparedInput": true
+            }
+          },
+          "args": [
+            "turn"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "credentialEnv": [
+            "DEEPSEEK_API_KEY",
+            "DSH_DEEPSEEK_API_KEY",
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_BASE_URL"
+          ],
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"prompt\":{{input}}}"
+          }
+        },
+        {
+          "id": "saved-acp-list",
+          "action": "listLocalSessions",
+          "carrier": "acp",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "dsh",
+              "registeredAcp": {
+                "homeEnvironment": "DSH_HOME"
+              },
+              "acpMcpConfiguration": true,
+              "secretHookAsset": "secret-dsh-plugin.mjs"
+            }
+          },
+          "args": [
+            "history"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "saved-acp-inspect",
+          "action": "inspectLocalSession",
+          "carrier": "acp",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "dsh",
+              "registeredAcp": {
+                "homeEnvironment": "DSH_HOME"
+              },
+              "acpMcpConfiguration": true,
+              "secretHookAsset": "secret-dsh-plugin.mjs"
+            }
+          },
+          "args": [
+            "history"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
+        }
+      ]
     }
   ]
 }

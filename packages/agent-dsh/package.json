@@ -16,6 +16,8 @@
   },
   "files": [
     "dist/entrypoint.mjs",
+    "dist/native-helper.mjs",
+    "src/dsh-turn-bridge.mjs",
     "src/dsh-l0-series.mjs",
     "assets",
     "plugin.yaml",
@@ -25,7 +27,7 @@
     "npm-shrinkwrap.json"
   ],
   "scripts": {
-    "build": "node ../../scripts/build-acp-agent.mjs",
+    "build": "node ../../scripts/build-acp-agent.mjs --native-helper",
     "test": "node --test test/*.test.mjs",
     "prepack": "npm run build"
   }
