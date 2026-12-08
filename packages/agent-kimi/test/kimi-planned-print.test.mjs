@@ -20,7 +20,7 @@ test('planned Kimi Print records F299, restores its fingerprint and respects the
   const prompt = 'fixture message';
   await Promise.all([mkdir(workspace), mkdir(profileHome)]);
   await writeFile(fixture, [
-    'import { mkdirSync, appendFileSync, readFileSync } from "node:fs";',
+    'import { existsSync, mkdirSync, appendFileSync, readFileSync, readdirSync } from "node:fs";',
     'import { createHash } from "node:crypto";',
     'import { dirname, basename, join } from "node:path";',
     'const args = process.argv.slice(2);',
@@ -33,6 +33,8 @@ test('planned Kimi Print records F299, restores its fingerprint and respects the
     '  const agent = readFileSync(args[args.indexOf("--agent-file") + 1], "utf8");',
     '  const servers = JSON.parse(readFileSync(join(process.env.KIMI_CODE_HOME, "mcp.json"), "utf8")).mcpServers;',
     '  if (Object.keys(servers).join(",") !== "approved-only" || !agent.includes("mcp__approved-only__*") || agent.includes("\u0024{base_prompt}")) process.exit(7);',
+    '  if (existsSync(join(process.env.KIMI_CODE_HOME, "credentials")) || readdirSync(join(process.env.KIMI_CODE_HOME, "skills")).length) process.exit(8);',
+    '  if (!agent.includes("subagents: []") || agent.includes("fixture-token-not-a-real-key") || JSON.stringify(servers).includes("fixture-token-not-a-real-key")) process.exit(9);',
     '}',
     'const id = ' + JSON.stringify(id) + ';',
     'const cwd = process.cwd();',
