@@ -1,4 +1,5 @@
 import { decideHubApproval, listPendingDecisions, resolveUserMention, respondRuntimeInteraction } from './decisions.js';
+import { probeDisplayState } from './display-probe.js';
 
 export const DEFAULT_REMOTE_PORT = 48125;
 export const FORBIDDEN_PORTS = new Set([3001, 3002, 3003, 3004, 3011, 3012, 5102, 6379, 6397, 6398, 6399]);
@@ -127,6 +128,7 @@ export class RemoteWorkspaceService {
     this.openWindow = options.openWindow;
     this.touchKeyboard = options.touchKeyboard ?? null;
     this.smartIme = options.smartIme ?? null;
+    this.displayProbe = options.displayProbe ?? probeDisplayState;
     this.listenPortOverride = options.listenPortOverride;
   }
 
@@ -465,6 +467,8 @@ export class RemoteWorkspaceService {
         return this.stopExecution(payload);
       case 'open-window':
         return this.openWindow();
+      case 'display-probe':
+        return this.displayProbe();
       case 'touch-keyboard': {
         if (!this.touchKeyboard) {
           return { ok: false, supported: false, visible: false, message: '触摸键盘控制器未启用' };
