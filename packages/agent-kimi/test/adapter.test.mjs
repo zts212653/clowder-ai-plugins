@@ -37,6 +37,32 @@ test('catalog projects native model aliases, defaults and selected effort option
   await assert.rejects(actions.catalog({}, contextFor({})), /catalog_unavailable/);
 });
 
+test('catalog distinguishes disabled thinking and unreported default effort for native aliases', async () => {
+  const { actions } = fixture();
+  const rows = [
+    { key: 'native/known', fields: { support_efforts: ['low', 'high', 'max'], default_effort: 'max' } },
+    { key: 'native/tier-unspecified', fields: { support_efforts: ['low', 'medium', 'high'] } },
+    { key: 'native/no-tiers', fields: {} },
+  ];
+  const context = (enabled) => contextFor({
+    readCatalog: async () => ({
+      config: { default_model: 'native/tier-unspecified', 'thinking.enabled': enabled },
+      rows,
+    }),
+  });
+  const enabled = await actions.catalog({}, context(true));
+  assert.equal(enabled.thinkingEnabled, true);
+  assert.equal(enabled.models[0].defaultEffort, 'max');
+  assert.equal(enabled.defaultModel, 'native/tier-unspecified');
+  assert.equal(enabled.defaultEffort, undefined);
+  assert.equal(enabled.selectedEffort, undefined);
+  assert.deepEqual(enabled.models[2].efforts, []);
+  const disabled = await actions.catalog({ model: 'native/known' }, context(false));
+  assert.equal(disabled.thinkingEnabled, false);
+  assert.equal(disabled.models[0].defaultEffort, undefined);
+  assert.equal(disabled.selectedEffort, undefined);
+});
+
 test('reports missing Host grant and refuses unverified native resume', async () => {
   const { actions } = fixture();
   const detection = await actions.detect({});
