@@ -63,6 +63,7 @@ import { dispatchCueRecallPage } from './operations/cue-recall-page.js';
 import { dispatchPeopleOwnerDeferredAction } from './operations/people-deferred-actions.js';
 import { dispatchPeopleAbstain, dispatchPeopleDefer } from './operations/people-deferred-capture.js';
 import { dispatchPeopleDeferredList } from './operations/people-deferred-read.js';
+import { dispatchPeoplePersonForget } from './operations/people-person-forget.js';
 import { dispatchPeopleProposalForget, dispatchPeopleProposalForgetInspect } from './operations/people-proposal-forget.js';
 import { dispatchPeopleProposal } from './operations/people-propose.js';
 import { createPeopleSubjectResolver } from './operations/people-subject.js';
@@ -107,7 +108,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady,
-  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, threadOverviewReady }: {
+  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, threadOverviewReady, peopleForgetReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -139,6 +140,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   navigationSourceReady: boolean;
   searchAnswerReadReady: boolean;
   threadOverviewReady: boolean;
+  peopleForgetReady: boolean;
 }): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
@@ -151,6 +153,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...(libraryReadReady ? libraryReadOperations : []),
       ...(peopleOwnerMutationsReady ? ['people.claim.correct', 'people.claim.retire', 'people.event.amend'] : []),
       ...(peopleRedactionReady ? ['people.redact'] : []),
+      ...(peopleForgetReady ? ['people.forget'] : []),
       ...(peopleDeferredReadReady ? ['people.deferred.list'] : []),
       ...(distillationReady ? distillationOperations : []),
       'memory.reflect',
@@ -340,6 +343,7 @@ async function activate(ports: MemoryHostPorts) {
     navigationSourceReady: Boolean(ports.memoryMessageNavigation),
     searchAnswerReadReady: Boolean(ports.memorySearchAnswerRead),
     threadOverviewReady: Boolean(ports.memoryThreadOverview),
+    peopleForgetReady: Boolean(ports.memoryPeopleProposalForgetRead && ports.memoryPeopleProposalForgetWrite && ports.memoryPeoplePersonForget),
     messageSearchReady: Boolean(messageSearch), distillationReady: Boolean(distillation), observatoryReady: Boolean(observatory),
     cueBatchReady: Boolean(admitCueInvocation), cueToolsReady: Boolean(cueTools), peopleReadReady: Boolean(peopleReads),
     recallPageReady: Boolean(admitCueInvocation && memoryData.projectIndex && ports.memoryRecallPage),
@@ -425,6 +429,10 @@ async function activate(ports: MemoryHostPorts) {
             const kind = (input as { input?: { kind?: unknown } }).input?.kind;
             if (kind === 'browser_proposal' || kind === 'callback_proposal')
               return dispatchPeopleProposalForget(memorySource, ports.memoryPeopleProposalForgetRead, ports.memoryPeopleProposalForgetWrite, input);
+          }
+          if (operation === 'people.forget' && ports.memoryPeoplePersonForget) {
+            const kind = (input as { input?: { kind?: unknown } }).input?.kind;
+            if (kind === 'browser_person' || kind === 'callback_person') return dispatchPeoplePersonForget(memorySource, ports.memoryPeoplePersonForget, input);
           }
           if (operation === 'people.subject_proof' && peopleSubject)
             return peopleSubject((input as { input?: unknown }).input);

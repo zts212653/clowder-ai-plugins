@@ -18,3 +18,4 @@ export * from './people-deferred-read.js';
 export * from './people-deferred-actions.js';
 export * from './people-proposal-forget.js';
 export * from './people-deferred-capture.js';
+export * from './people-person-forget.js';
