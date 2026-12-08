@@ -94,6 +94,16 @@ function create() {
             }
             yield { type: 'done', outcome: signal.aborted ? 'cancelled' : 'failed' };
           },
+          async compact(_input, { nativeRuntime, signal }) {
+            if (!nativeRuntime?.executeControl) throw new Error('OpenCode ACP compaction is unavailable');
+            let started;
+            return nativeRuntime.executeControl(signal, ({ messageId, status }) => {
+              if (status === 'started') started = messageId;
+              if (messageId !== started) return false;
+              if (status === 'failed') started = undefined;
+              return status === 'completed';
+            });
+          },
           cancel(input) {
             const turn = turns.get(input.sessionId);
             if (!turn || turn.invocationId !== input.invocationId) return { ok: false, code: 'turn_ended' };

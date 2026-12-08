@@ -12,8 +12,8 @@ const packages = {
   a2a: { a2a: ['a2a', ['cli']] },
 };
 
-// F306 native controls are supplied by the registered Host transport for verified archives.
-// The Worker still has to implement every other declared action, and may not expose these.
+// F306 native controls use the registered Host transport for verified archives.
+// Some Workers also implement the protocol handling for their admitted control.
 const hostControlOperations = new Set(['compact', 'status', 'fork', 'realtimeCompanion']);
 
 for (const [name, expected] of Object.entries(packages)) {
@@ -31,7 +31,8 @@ for (const [name, expected] of Object.entries(packages)) {
       const actions = declaration.adapters.flatMap(({ id, operations }) =>
         operations
           .filter((operation) => !hostControlOperations.has(operation) ||
-            (id === 'codex-app-server' && ['compact', 'fork', 'status'].includes(operation)))
+            (id === 'codex-app-server' && ['compact', 'fork', 'status'].includes(operation)) ||
+            (id === 'opencode' && operation === 'compact'))
           .map((operation) => `${id}.${operation}`),
       );
       assert.deepEqual(Object.keys(activation.actions).sort(), actions.sort());

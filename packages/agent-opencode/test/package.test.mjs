@@ -72,6 +72,33 @@ test('OpenCode ACP and CLI expose the same admitted local history actions', asyn
   await stop();
 });
 
+test('OpenCode ACP compaction pairs only current successful native markers inside its scoped control', async () => {
+  const { actions, stop } = bundle.create().start();
+  const signal = new AbortController().signal;
+  const markers = [
+    { status: 'completed', messageId: 'replayed' },
+    { status: 'started', messageId: 'failed' },
+    { status: 'failed', messageId: 'failed' },
+    { status: 'completed', messageId: 'failed' },
+    { status: 'started', messageId: 'current' },
+    { status: 'completed', messageId: 'replayed' },
+    { status: 'completed', messageId: 'current' },
+  ];
+  const compact = actions['opencode.compact'];
+  await assert.rejects(compact({ sessionId: 'ses_native' }, { signal }), /unavailable/);
+  const result = await compact({ sessionId: 'ses_native' }, {
+    signal,
+    nativeRuntime: {
+      async executeControl(received, observe) {
+        assert.equal(received, signal);
+        return markers.map(observe);
+      },
+    },
+  });
+  assert.deepEqual(result, [false, false, false, false, false, false, true]);
+  await stop();
+});
+
 test('OpenCode ACP adapter handles openSession, tool events, text output, cancel, and release', async () => {
   const { actions } = plugin.create().start();
   const context = {
