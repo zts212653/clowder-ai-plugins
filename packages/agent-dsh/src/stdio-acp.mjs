@@ -48,7 +48,7 @@ export function dshOpenFailure(resume, error) {
     : { ok: false, code: 'failed', reason: reason ?? 'dsh_resume_unclassified: 原会话恢复失败，已保留原历史。' };
 }
 
-export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge }) {
+export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge, originalPreferences }) {
   let nativeSessionId;
   let configOptions;
   let capabilities;
@@ -96,6 +96,7 @@ export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge }
     nativeSessionId,
     preferenceScope: createHash('sha256').update(JSON.stringify([configurationScope, nativeSessionId])).digest('hex'),
     configOptions,
+    originalPreferences,
   });
   const cancel = () => write({ method: 'session/cancel', params: { sessionId: nativeSessionId } });
   return {

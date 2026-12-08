@@ -35,14 +35,17 @@ function create() {
             await runtime.acp.release(sessionId);
             return { ok: false, code: 'resume_unavailable' };
           }
-          return { hostBacked: true, nativeId: result.nativeSessionId, instructions, inputAvailable: result.inputAvailable === true };
+          return {
+            hostBacked: true, nativeId: result.nativeSessionId, instructions,
+            fresh: resumeNativeSessionId === undefined, inputAvailable: result.inputAvailable === true,
+          };
         }
         const prepared = await runtime.prepare({ hostSessionId: sessionId, resumeNativeSessionId, instructions }, signal);
         const child = await runtime.openProcess({ hostSessionId: sessionId, args: [] }, signal);
         const acp = createDshStdioAcp(child, prepared);
         try {
           const nativeId = await acp.open(resumeNativeSessionId, signal);
-          return { acp, nativeId, instructions, inputAvailable: acp.inputAvailable };
+          return { acp, nativeId, instructions, fresh: resumeNativeSessionId === undefined, inputAvailable: acp.inputAvailable };
         } catch (error) {
           await acp.release().catch(() => {});
           signal.throwIfAborted();
@@ -155,8 +158,10 @@ function create() {
                 sessions.set(input.sessionId, reopened);
                 acp = reopened.acp;
               }
-              if (input.preferences !== undefined)
-                await configureNativePreferences(acp, input.sessionId, nativeId, input.preferences, dataPath, signal);
+              if (input.preferences !== undefined || (session.fresh && dataPath && acp.readConfiguration)) {
+                await configureNativePreferences(acp, input.sessionId, nativeId, input.preferences ?? {}, dataPath, signal, session.fresh);
+                session.fresh = false;
+              }
               if (!session.hostBacked) {
                 const authorization = await runtime.authorizeTurn({
                   hostSessionId: input.sessionId, nativeSessionId: nativeId, prompt: input.prompt,
