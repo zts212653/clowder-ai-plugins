@@ -15,6 +15,7 @@ export function fixture({
   initializeUserAgent = 'clowder-ai/0.173.0 (Windows; x86_64)',
   interrupted = false,
   holdTurn = false,
+  onTurnStart,
   steerAcknowledgement = { turnId: nativeTurn },
   disconnect = false,
   configResponse = { config: { mcp_servers: {} }, origins: {} },
@@ -69,6 +70,7 @@ export function fixture({
             }
             if (message.method === 'turn/start') {
               turnRequested.resolve();
+              if (onTurnStart) return onTurnStart({ message, reply, send });
               if (!interrupted && !holdTurn) {
                 send({ id: 'approval', method: 'item/commandExecution/requestApproval', params: { threadId: nativeThread, turnId: nativeTurn } });
                 send({ method: 'item/agentMessage/delta', params: { threadId: 'foreign', turnId: nativeTurn, delta: 'wrong' } });

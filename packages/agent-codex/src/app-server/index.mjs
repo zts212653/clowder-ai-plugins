@@ -17,6 +17,7 @@ const STOP_GRACE_MS = 5_000;
 const ACTIVE_WRITER_WAIT_MS = 60_000;
 const ACTIVE_WRITER_MAX_DELAY_MS = 5_000;
 const ACTIVE_WRITER_FIRST_DELAY_MS = 250;
+const CAPACITY_RETRY_DELAY_MS = 1_000;
 const nativeId = (value) => typeof value === 'string' && /^[^\s\x00-\x1f]{1,512}$/.test(value);
 const unavailable = { status: 'unavailable' };
 const failed = { type: 'done', outcome: 'failed', errorCode: 'codex_app_server_unavailable' };
@@ -25,6 +26,7 @@ const approvalPolicies = ['untrusted', 'on-failure', 'on-request', 'never'];
 
 function requestStop(session, turn) {
   turn.cancelRequested = true;
+  turn.capacityWait?.abort();
   turn.stopTimer ??= setTimeout(() => void session.rpc.close(true).catch(() => undefined), STOP_GRACE_MS);
   turn.stopTimer.unref?.();
   if (!turn.id) return;
@@ -320,7 +322,7 @@ function create() {
             const panel = watcher?.mode === 'panel';
             const usage = panel ? undefined : appServerTurnUsage(Boolean(watcher));
             const turn = { invocationId: input.invocationId, inputDeliveries: new Map() };
-            const acknowledged = Promise.withResolvers();
+            let acknowledged = Promise.withResolvers();
             session.turn = turn;
             const received = [];
             const panelToolReceipt = Symbol('panel tool receipt');
@@ -382,6 +384,7 @@ function create() {
             const streamed = new Set();
             const visibleCalls = new Map();
             let visibleMcpTools, mcpStatus;
+            let capacityRetried = false;
             try {
               context.signal.throwIfAborted();
               if (watcher) {
@@ -437,7 +440,7 @@ function create() {
               if (role && (typeof resolvedModel !== 'string' || !resolvedModel.trim()))
                 throw new Error('Codex thread did not provide an effective model');
               // Cold replay omits the thread-level override from the first model request.
-              const result = await session.rpc.request('turn/start', {
+              const turnParams = {
                 threadId: session.nativeId,
                 input: [{ type: 'text', text: input.prompt, text_elements: [] }],
                 ...(watcher && !panel ? { outputSchema: watcher.outputSchema } : {}),
@@ -451,7 +454,8 @@ function create() {
                     },
                   },
                 } : { ...(model ? { model } : {}), ...(effort ? { effort } : {}) }),
-              });
+              };
+              const result = await session.rpc.request('turn/start', turnParams);
               if (!nativeId(result?.turn?.id) || result.turn.status === 'failed')
                 throw new Error('Codex App Server did not acknowledge the turn');
               turn.id = result.turn.id;
@@ -491,6 +495,43 @@ function create() {
                 if (subexecution.scope !== 'root' || params.threadId !== session.nativeId) continue;
                 if (matchesCompletion(event)) {
                   const status = params.turn.status;
+                  const error = params.turn.error;
+                  if (!capacityRetried && !watcher && role && typeof input.capacityRecoveryContext === 'string' &&
+                      input.capacityRecoveryContext && !turn.cancelRequested && !connectionClosed &&
+                      !turn.inputDeliveries.size && !streamed.size && !visibleCalls.size &&
+                      result.turn.status === 'inProgress' && status === 'failed' &&
+                      error?.codexErrorInfo === 'serverOverloaded' &&
+                      error.message === 'Selected model is at capacity. Please try a different model.') {
+                    const originalTurnId = turn.id;
+                    capacityRetried = true;
+                    turn.id = undefined;
+                    const wait = new AbortController();
+                    turn.capacityWait = wait;
+                    await delay(CAPACITY_RETRY_DELAY_MS, undefined, {
+                      signal: AbortSignal.any([context.signal, wait.signal]),
+                    });
+                    turn.capacityWait = undefined;
+                    context.signal.throwIfAborted();
+                    if (turn.cancelRequested || connectionClosed) throw new Error('Codex capacity continuation expired');
+                    acknowledged = Promise.withResolvers();
+                    turn.ended = false;
+                    const continuation = await session.rpc.request('turn/start', {
+                      ...turnParams,
+                      input: [],
+                      additionalContext: {
+                        'cat-cafe.capacity-recovery': { kind: 'application', value: input.capacityRecoveryContext },
+                      },
+                    }, context.signal);
+                    const continued = continuation?.turn;
+                    if (!nativeId(continued?.id) || continued.id === originalTurnId || continued.status !== 'inProgress')
+                      throw new Error('Codex did not acknowledge the capacity continuation');
+                    turn.id = continued.id;
+                    turn.ended ||= received.some(matchesCompletion);
+                    subexecutions.advanceRootTurn(turn.id);
+                    acknowledged.resolve();
+                    if (turn.cancelRequested) void requestStop(session, turn)?.catch(() => undefined);
+                    continue;
+                  }
                   if (watcher && status === 'completed') {
                     if (turn.cancelRequested || context.signal.aborted) {
                       yield { type: 'done', outcome: 'cancelled' };
@@ -503,7 +544,8 @@ function create() {
                   const messageUsage = usage?.messageUsage;
                   yield {
                     type: 'done',
-                    outcome: status === 'completed' ? 'completed' : status === 'interrupted' ? 'cancelled' : 'failed',
+                    outcome: status === 'interrupted' || (capacityRetried && turn.cancelRequested)
+                      ? 'cancelled' : status === 'completed' ? 'completed' : 'failed',
                     ...(messageUsage ? { messageUsage } : {}),
                   };
                   return;
@@ -569,17 +611,20 @@ function create() {
                   event.method === 'item/completed' && params.item?.type === 'agentMessage' &&
                   !streamed.has(params.item.id) && typeof params.item.text === 'string'
                 ) {
+                  streamed.add(params.item.id);
                   yield { type: 'output', text: params.item.text };
                 }
               }
               yield failed;
             } catch {
+              if (capacityRetried) await session.rpc.close(true).catch(() => undefined);
               if (watcher && !turn.ended) {
                 if (turn.id) await requestStop(session, turn).catch(() => undefined);
                 await session.rpc.close(true).catch(() => undefined);
               }
               turn.ended = true;
-              yield failed;
+              yield capacityRetried && (turn.cancelRequested || context.signal.aborted)
+                ? { type: 'done', outcome: 'cancelled' } : failed;
             } finally {
               acknowledged.resolve();
               clearTimeout(turn.stopTimer);
