@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const parts = ['bridge.js', 'format.js', 'model.js', 'render.js', 'app.js', 'retention.js'];
+const parts = ['bridge.js', 'format.js', 'model.js', 'render.js', 'retention.js', 'governance.js', 'app.js'];
 const [shell, css] = await Promise.all([
   readFile(join(root, 'ui', 'shell.html'), 'utf8'),
   readFile(join(root, 'ui', 'style.css'), 'utf8'),

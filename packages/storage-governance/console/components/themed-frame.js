@@ -8,12 +8,15 @@
     const theme = getComputedStyle(page);
     const tokens = {
       '--canvas': '--bg-page',
-      '--surface-1': '--bg-page',
-      '--surface-2': '--bg-group',
-      '--surface-3': '--bg-field',
+      '--surface-subtle': '--bg-nav',
+      '--surface-card': '--bg-group',
+      '--surface-field': '--bg-field',
+      '--surface-hover': '--bg-hover',
+      '--surface-selected': '--bg-selected',
+      '--shadow-raised': '--shadow-raised',
       '--hairline': '--line',
       '--hairline-strong': '--line-strong',
-      '--ink': '--ink',
+      '--fg-strong': '--fg-strong',
       '--body': '--fg',
       '--muted': '--fg-muted',
       '--primary': '--accent',
@@ -24,13 +27,18 @@
       '--warning': '--warn',
       '--critical': '--danger',
       '--info': '--accent-fg',
+      '--focus': '--focus',
+      '--switch-on': '--switch-on',
       '--sans': '--font-text',
-      '--serif': '--font-display',
       '--mono': '--font-mono',
     };
     const colors = Object.fromEntries(
       Object.entries(tokens).map(([local, host]) => [local, theme.getPropertyValue(host).trim()]),
     );
+    colors['--sans'] = colors['--sans']
+      .split(',')
+      .filter((font) => !/^(?:["'])?(?:Microsoft YaHei|微软雅黑)(?:["'])?$/i.test(font.trim()))
+      .join(',');
     const mode = page.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     return { type: 'storage-governance.theme', mode, colors };
   }
