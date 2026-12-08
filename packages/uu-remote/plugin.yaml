@@ -1,0 +1,154 @@
+pluginId: official.uu-remote
+version: 0.1.9
+contractVersion: 0.4.0-candidate.0
+name: UU 远程竖屏工作台
+description:
+  default: 复用 Clowder 原生猫猫会话的手机竖屏工作台：支持 90° 满屏旋转、随画面正立的内置雾凇拼音整句键盘、手指按住滑动与单向手机推送。
+  translations:
+    en: "Native Clowder portrait workspace for NetEase UU Remote: 90° rotation, a built-in upright Rime Ice sentence keyboard, finger scrolling, and outbound mobile notifications."
+icon:
+  type: svg
+  src: assets/icon.svg
+steps:
+  - text: 启用插件后，点左下角「UU 竖屏旋转 → ↻90°（或 ↺90°）」，再在手机网易 UU 远程点「旋转屏幕」，原生猫猫会话即正立铺满全屏。
+  - text: 手指点输入框会自动在画面底部弹出随页面同步旋转的「内嵌竖屏中文拼音键盘」（支持全拼/简拼连打、中英数切换、@选猫与一键发送），彻底告别横屏键盘。
+  - text: 手指直接按住聊天流或输入框上下滑动即可顺畅滚动；回到电脑点右上角「✕桌面」立即还原。
+test:
+  action:
+    method: uu-remote.check
+configuration:
+  - key: port
+    label: 本机回环端口
+    description: 仅监听 127.0.0.1，供本机竖屏伴侣窗访问 /remote（默认 48125，避开 Clowder 与 Redis 保留端口）。
+    kind: number
+    required: false
+    default: 48125
+  - key: holdToApproveMs
+    label: 审批长按防误触时长（毫秒）
+    description: 串流触控下按住批准按钮达到该时长才提交，防止划屏误触（建议 600ms；填 0 改为二次确认条）。
+    kind: number
+    required: false
+    default: 600
+  - key: quickPhrases
+    label: 免打字快捷推进胶囊（逗号分隔）
+    description: 常驻屏幕底部的单手推进指令，轻触即可预览路由并一键发送。
+    kind: string
+    required: false
+    default: 继续推进,按推荐方案执行,跑测试并汇报,汇总当前进度,先暂停等我回电脑
+  - key: pushChannel
+    label: 手机推送通道
+    description: 当猫猫等你审批、@你或任务全部跑完时，向安卓手机发送提醒通知。
+    kind: select
+    required: false
+    default: off
+    options:
+      - value: off
+        label: 关闭推送
+      - value: wxpusher
+        label: 个人微信 (WxPusher)
+      - value: ntfy
+        label: 开源原生通知 (ntfy · 支持一键拉起 UU)
+      - value: serverchan3
+        label: 国产厂商通道 (Server酱³ / Turbo)
+      - value: wecom
+        label: 企业微信机器人 / 微信插件
+  - key: pushTarget
+    label: 推送目标标识（UID / Topic / 服务地址）
+    description: 按所选通道填写：WxPusher 填你的 UID（如 UID_xxx）；ntfy 填频道名或完整 https://ntfy.sh/频道名；Server酱与企微可留空。
+    kind: string
+    required: false
+    default: ""
+  - key: pushSecret
+    label: 推送密钥（AppToken / SendKey / Webhook URL）
+    description: 加密存储：WxPusher 填 AT_xxx；Server酱³ 填 sctp...t...（或 SCT...）；企微填完整 https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...；ntfy 公开频道可留空（私有频道填 tk_xxx Bearer Token）。
+    kind: secret
+    required: false
+  - key: pushEvents
+    label: 推送触发范围
+    description: 选择哪些状态变化需要发手机通知（内置自动去重，同一待办绝不重复打扰）。
+    kind: select
+    required: false
+    default: decisions_and_done
+    options:
+      - value: decisions_only
+        label: 仅在需要我拍板时（待审批 / 提问 / @我）
+      - value: decisions_and_done
+        label: 需要我拍板 + 耗时任务全部跑完时（推荐）
+  - key: uuDeepLink
+    label: 点击通知唤醒协议（URL Scheme）
+    description: 在支持点击动作的通道（如 ntfy）中附带的一键唤醒链接，默认拉起手机端网易 UU 远程。
+    kind: string
+    required: false
+    default: uuremote://
+  - key: pushTestOperation
+    label: 推送连通性测试
+    description: 保存上方推送配置后，点击立即向手机发送一条测试通知以确认通道畅通。
+    kind: operation
+    required: false
+    actions:
+      - id: send-test-push
+        label: 发送手机测试推送
+        render: button
+        resultRender: text
+        action:
+          method: uu-remote.test-push
+  - key: companionWindow
+    label: 独立竖屏伴侣窗
+    description: 在本机弹出无地址栏的 430×932 竖屏窗口（Edge/Chrome App 模式），供网易 UU 远程直接锁定捕获。
+    kind: operation
+    required: false
+    actions:
+      - id: open-window
+        label: 弹出独立竖屏伴侣窗 (430×932)
+        render: button
+        resultRender: text
+        action:
+          method: uu-remote.open-window
+      - id: status
+        label: 查看 /remote 运行状态
+        render: button
+        resultRender: text
+        action:
+          method: uu-remote.status
+contributions:
+  - type: webhook
+    id: uu-remote.page
+    path: panel
+    methods:
+      - GET
+    action:
+      method: uu-remote.panel
+  - type: webhook
+    id: uu-remote.activity
+    path: activity
+    methods:
+      - GET
+    action:
+      method: uu-remote.panel
+  - type: webhook
+    id: uu-remote.rpc
+    path: panel/rpc
+    methods:
+      - POST
+    requestBodyLimitBytes: 1048576
+    action:
+      method: uu-remote.panel
+features:
+  - id: uu-remote
+    name: UU 远程竖屏工作台
+    resources: []
+    contributions:
+      - type: webhook
+        id: uu-remote.page
+      - type: webhook
+        id: uu-remote.activity
+      - type: webhook
+        id: uu-remote.rpc
+data:
+  - name: remote-preferences
+    dataClass: user-authored
+    strategy: retained
+runtime:
+  transport: builtin
+  entrypoint: runtime/index.js
+  dataDirectory: uu-remote

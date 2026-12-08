@@ -1,0 +1,38 @@
+ns: uuRemote
+icons:
+  uu-remote-mark: <rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10 5.5h4"/><circle cx="12" cy="12.5" r="1.8" fill="currentColor" stroke="none"/><path d="M9.5 17.5h5"/>
+inserts:
+  - id: uu-remote
+    anchor: inbox
+    at: before
+    node:
+      title: t:uuRemote.plugin.entry
+      icon: uu-remote-mark
+      sources:
+        remoteActivity: activity
+      activity: '@remoteActivity.badge'
+      open:
+        node: uuRemote.panel
+        as: float
+popups:
+  uuRemote:
+    at: center
+    focus: true
+    exit:
+      - x
+      - esc
+views:
+  uuRemote.panel:
+    type: frame
+    html:
+      request: panel
+    popup: uuRemote
+    title: t:uuRemote.plugin.entry
+    loading: t:uuRemote.load.loading
+    error: t:uuRemote.load.error
+requests:
+  panel:
+    path: panel
+  activity:
+    path: activity
+    refreshMs: 5000
