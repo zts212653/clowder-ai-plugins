@@ -1077,7 +1077,11 @@
         if (!btn) return;
         e.stopPropagation();
         const cmd = btn.getAttribute('data-uu-cmd');
-        if (cmd === 'nav') {
+        if (cmd === 'back') {
+          goBackFromSettings();
+        } else if (cmd === 'reset') {
+          resetMobileView();
+        } else if (cmd === 'nav') {
           setAppNavOpen(!state.navOpen);
         } else if (cmd === 'rotate90') {
           toggleRot();
@@ -1266,11 +1270,62 @@
     return Boolean(document.querySelector('.split.has-panel > .panel, .v2-shell .v2-workbench'));
   }
 
+  function isSettingsSurface() {
+    const hash = location.hash.replace(/^#/, '');
+    return Boolean(hash && hash !== 'home' && !hash.startsWith('chat-'));
+  }
+
+  function goBackFromSettings() {
+    try {
+      if (typeof A === 'object' && A && typeof A.go === 'function') {
+        A.go({ page: 'chat' });
+      } else if (location.hash) {
+        location.hash = '';
+      }
+    } catch {
+      /* navigation is best effort */
+    }
+    setTimeout(syncAll, 250);
+  }
+
+  function resetMobileView() {
+    state.navOpen = false;
+    state.panelOpen = false;
+    state.phrasesOpen = false;
+    state.manualKbdLift = false;
+    state.imeOpen = false;
+    state.imeBuffer = '';
+    state.imeDisplayPy = '';
+    state.imeCandidates = [];
+    autoState.lastLandscapeRot = 'ccw';
+    if (autoState.phase === 'active') saveAutoState();
+    setRot('ccw');
+    try {
+      window.scrollTo(0, 0);
+    } catch {
+      /* ignore */
+    }
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+    setTimeout(function () {
+      try {
+        window.scrollTo(0, 0);
+      } catch {
+        /* ignore */
+      }
+      syncAll();
+    }, 50);
+  }
+
   function renderBar() {
     if (!barEl) return;
     const rotateOn = state.rot === 'cw' || state.rot === 'ccw' ? '1' : '0';
     const rotateIcon = state.rot === 'ccw' ? '↺' : '↻';
     let html = '<div class="uu-remote-bar-row"><div class="uu-remote-bar-scroll">';
+    if (isSettingsSurface()) {
+      html +=
+        '<button type="button" class="uu-remote-chip" data-uu-cmd="back" title="返回" aria-label="返回">‹</button>';
+    }
     html +=
       '<button type="button" class="uu-remote-chip" data-uu-cmd="nav" data-on="' +
       (state.navOpen ? '1' : '0') +
@@ -1288,9 +1343,7 @@
       (state.panelOpen ? '回对话' : '工作台') +
       '</button>';
     html +=
-      '<button type="button" class="uu-remote-chip" data-uu-cmd="ime" data-on="' +
-      (state.imeOpen ? '1' : '0') +
-      '">⌨️键盘</button>';
+      '<button type="button" class="uu-remote-chip" data-uu-cmd="reset" title="复位">复位</button>';
     html += '</div>';
     html += '<button type="button" class="uu-remote-chip" data-uu-cmd="off" data-tone="exit">✕桌面</button>';
     html += '</div>';
@@ -1716,6 +1769,13 @@
   });
 
   window.addEventListener('resize', function () {
+    if (state.rot !== 'off') syncAll();
+  });
+
+  window.addEventListener('hashchange', function () {
+    if (state.rot !== 'off') syncAll();
+  });
+  window.addEventListener('popstate', function () {
     if (state.rot !== 'off') syncAll();
   });
 
