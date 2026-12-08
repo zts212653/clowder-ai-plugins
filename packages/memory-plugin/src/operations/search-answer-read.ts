@@ -123,6 +123,7 @@ export async function dispatchSearchAnswerRead(
       responseJson: proof.responseJson,
       changedSources: proof.changedSources,
       decisionUpdated: proof.decisionUpdated,
+      ...(proof.readRefs ? { readRefs: proof.readRefs } : {}),
     };
   } finally {
     listener?.[Symbol.dispose]();

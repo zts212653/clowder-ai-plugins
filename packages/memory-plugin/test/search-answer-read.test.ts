@@ -7,6 +7,14 @@ import Database from 'better-sqlite3';
 import { dispatchSearchAnswerRead } from '../src/operations/search-answer-read.js';
 
 const snapshot = JSON.stringify({ results: [{ threadId: 'source', messageId: 'source-message' }] });
+const expectedReadRefs = [
+  {
+    kind: 'message' as const,
+    threadId: 'source',
+    messageId: 'source-message',
+    expectedRevision: 'same-source-revision',
+  },
+];
 
 function fixture(t: { after: (callback: () => void) => void }) {
   const db = new Database(':memory:');
@@ -83,7 +91,13 @@ test('search answer direct and forwarded bindings prove the exact immutable save
       assert.equal(input.boundBlockId, 'original-block');
       assert.equal(input.targetThreadId, 'birth');
       assert.equal(input.responseJson, snapshot);
-      return { status: 'verified', responseJson: snapshot, changedSources: 0, decisionUpdated: false };
+      return {
+        status: 'verified',
+        responseJson: snapshot,
+        changedSources: 0,
+        decisionUpdated: false,
+        readRefs: expectedReadRefs,
+      };
     },
   };
   for (const forwarded of [false, true]) {
@@ -92,6 +106,7 @@ test('search answer direct and forwarded bindings prove the exact immutable save
     if (output.status === 'available') {
       assert.equal(output.publicationRef, ref);
       assert.equal(output.responseJson, snapshot);
+      assert.deepEqual(output.readRefs, expectedReadRefs);
     }
   }
   assert.deepEqual(views, { direct: 2, forwarded: 2 });
@@ -128,7 +143,13 @@ test('search answer discards evidence after its immutable binding is withdrawn a
     },
     async proveAnswerSnapshot() {
       withdrawn = true;
-      return { status: 'verified', responseJson: snapshot, changedSources: 0, decisionUpdated: false };
+      return {
+        status: 'verified',
+        responseJson: snapshot,
+        changedSources: 0,
+        decisionUpdated: false,
+        readRefs: expectedReadRefs,
+      };
     },
   };
   assert.deepEqual(await call(port), { status: 'unavailable' });

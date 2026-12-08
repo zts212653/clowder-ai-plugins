@@ -11,6 +11,17 @@ const projected = z
     responseJson,
     changedSources: z.number().int().min(0).max(20),
     decisionUpdated: z.boolean(),
+    readRefs: z
+      .object({
+        kind: z.literal('message'),
+        threadId: z.string().min(1).max(2048),
+        messageId: z.string().min(1).max(2048),
+        expectedRevision: z.string().min(1).max(300),
+      })
+      .strict()
+      .array()
+      .max(20)
+      .optional(),
   })
   .strict();
 
