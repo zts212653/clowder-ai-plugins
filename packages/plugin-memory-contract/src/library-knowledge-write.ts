@@ -26,6 +26,7 @@ export const knowledgeApprovedDocumentInputSchema = z.object({
 export const knowledgeApprovedDocumentResultSchema = z.object({ status: z.enum(['indexed', 'declined']) }).strict();
 
 export interface KnowledgeCollectionPort {
+  visibleSourceCollectionIds?(): Promise<readonly string[]>;
   describeApprovalCollections(input: z.infer<typeof knowledgeApprovalCollectionsInputSchema>): Promise<
     z.infer<typeof knowledgeApprovalCollectionsResultSchema>
   >;

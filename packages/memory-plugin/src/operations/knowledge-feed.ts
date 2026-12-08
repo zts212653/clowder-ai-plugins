@@ -48,7 +48,16 @@ export function createKnowledgeFeed(
       }
       if (request.operation === 'knowledge.stats' || request.operation === 'knowledge.feed') {
         await source.assertCurrent();
-        const all = await markers.list();
+        const sourceIds = collections?.visibleSourceCollectionIds
+          ? new Set(await collections.visibleSourceCollectionIds()) : undefined;
+        const all = (await markers.list()).filter((marker) => {
+          const sourceId = marker.sourceCollectionId;
+          const known = marker.sourceSensitivity ?? (sourceIds ? undefined : collectionSensitivity(config.dataDir, sourceId));
+          if ((known === 'private' || known === 'restricted') && !caller.privateOwnerAccess) return false;
+          if (!sourceId) return true;
+          return sourceIds ? sourceIds.has(sourceId) : known !== undefined;
+        });
+        await source.assertCurrent();
         const needsReview = all.filter((marker) => pending.has(marker.status));
         const approved = all.filter((marker) => settled.has(marker.status));
         if (request.operation === 'knowledge.stats') return { pending: needsReview.length, settled: approved.length, total: all.length };

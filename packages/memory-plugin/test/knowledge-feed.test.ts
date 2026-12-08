@@ -26,8 +26,9 @@ test('knowledge feed keeps owner-scoped marker history and project approval, und
     CREATE TABLE evidence_docs (anchor TEXT PRIMARY KEY, source_path TEXT);
   `);
   let userId = 'other';
+  let directOwner = true;
   const feed = createKnowledgeFeed(db, {
-    async caller() { return { userId, viewer: { type: 'user' }, threadId: 'thread', invocationId: 'test' }; },
+    async caller() { return { userId, privateOwnerAccess: directOwner, viewer: { type: 'user' }, threadId: 'thread', invocationId: 'test' }; },
     async assertCurrent() {},
   }, { docsRoot, dataDir: root, ownerUserId: 'owner' }, async (paths, assertCurrent) => {
     await assertCurrent();
@@ -47,6 +48,11 @@ test('knowledge feed keeps owner-scoped marker history and project approval, und
   assert.deepEqual(await feed.dispatch({ operation: 'knowledge.stats', input: {} }),
     { status: 403, error: 'The configured owner is required' });
   userId = 'owner';
+  directOwner = false;
+  assert.deepEqual(await feed.dispatch({ operation: 'knowledge.stats', input: {} }), { pending: 1, settled: 0, total: 1 });
+  const remoteFeed = await feed.dispatch({ operation: 'knowledge.feed', input: {} });
+  assert.ok('needsReview' in remoteFeed && remoteFeed.needsReview?.every((item) => item.id !== 'private'));
+  directOwner = true;
   const initial = await feed.dispatch({ operation: 'knowledge.feed', input: {} });
   assert.deepEqual('stats' in initial && initial.stats, { decisions: 1, lessons: 0, methods: 1, total: 3 });
   assert.deepEqual(await feed.dispatch({ operation: 'knowledge.approve', input: { markerId: 'private' } }),
