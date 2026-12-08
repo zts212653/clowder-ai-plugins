@@ -124,6 +124,7 @@ export function createClaudeSdkAdapter(query) {
           if (typeof input.initialDeliveryId === 'string') turn.receipts.set(primary.uuid, input.initialDeliveryId);
           turn.inputs.push(primary);
           const textBoundary = {};
+          let primaryMessageOpen = false;
           for await (const event of queryStream) {
             if (signal.aborted && !turn.initialized) break;
             if (event.type === 'system' && event.subtype === 'init') {
@@ -168,6 +169,13 @@ export function createClaudeSdkAdapter(query) {
             const compaction = claudeCompaction(event, session.nativeId);
             if (compaction && (!manualCompaction || event.compact_metadata?.trigger === 'manual')) yield compaction;
             turn.inputs.observeSessionState(event);
+            if (event.type === 'stream_event' && !event.parent_tool_use_id) {
+              if (event.event.type === 'message_start') primaryMessageOpen = event.event.message.model !== '<synthetic>';
+              if (event.event.type === 'message_stop' && primaryMessageOpen) {
+                primaryMessageOpen = false;
+                yield { type: 'agent_loop' };
+              }
+            }
             if (nativeProfile) yield* readNativeProfileToolEvents(event);
             if (event.type === 'assistant') {
               if (!event.parent_tool_use_id) {

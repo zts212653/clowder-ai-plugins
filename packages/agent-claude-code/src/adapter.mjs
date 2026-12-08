@@ -79,6 +79,7 @@ function create() {
             const textBoundary = {};
             const activeMessages = new Map();
             const streamedText = new Map();
+            const toolCalls = new Map();
             let initialized = false;
             let lastAssistantThinkingOnly = false;
             let lastTurnInputTokens;
@@ -143,7 +144,7 @@ function create() {
                   } else if (event?.type === 'message_delta' && lane === null && activeMessages.has(lane)) {
                     lastTurnInputTokens ??= claudeInputTokens(event.usage);
                   } else if (event?.type === 'message_stop') {
-                    activeMessages.delete(lane);
+                    if (activeMessages.delete(lane) && lane === null) yield { type: 'agent_loop' };
                   } else {
                     const active = activeMessages.get(lane);
                     if (active && event?.type === 'content_block_start') active.index = event.index;
@@ -184,7 +185,8 @@ function create() {
                       publicNarration ||= text.type === 'provider_summary';
                       yield text;
                     }
-                    else if (block?.type === 'tool_use' && typeof block.id === 'string' && block.id && typeof block.name === 'string' && block.name) {
+                    else if (block?.type === 'tool_use' && typeof block.id === 'string' && block.id && typeof block.name === 'string' && block.name && !toolCalls.has(block.id)) {
+                      toolCalls.set(block.id, false);
                       yield {
                         type: 'tool_call',
                         callId: block.id,
@@ -201,7 +203,8 @@ function create() {
                   );
                 } else if (value?.type === 'user' && Array.isArray(value.message?.content)) {
                   for (const block of value.message.content) {
-                    if (block?.type === 'tool_result' && typeof block.tool_use_id === 'string' && block.tool_use_id) {
+                    if (block?.type === 'tool_result' && toolCalls.get(block.tool_use_id) === false) {
+                      toolCalls.set(block.tool_use_id, true);
                       const rawOutput = Array.isArray(block.content)
                         ? block.content.map((entry) => (typeof entry?.text === 'string' ? entry.text : '')).filter(Boolean).join('\n')
                         : typeof block.content === 'string'
@@ -217,12 +220,20 @@ function create() {
                   }
                 } else if (value?.type === 'result') {
                   terminal = value;
-                  if (value.is_error && typeof value.result === 'string' && value.result.trim()) {
+                  if (value.is_error || value.subtype !== 'success') {
+                    const known = new Map([
+                      ['error_max_turns', 'Max turns exceeded'],
+                      ['error_max_budget_usd', 'Budget limit reached'],
+                      ['error_during_execution', 'Execution error'],
+                      ['error_max_structured_output_retries', 'Structured output retries exceeded'],
+                    ]);
+                    const code = known.has(value.subtype) ? value.subtype : 'claude_cli_error';
+                    const detail = typeof value.result === 'string' ? value.result.trim() : '';
                     yield {
                       type: 'error',
-                      code: typeof value.subtype === 'string' ? value.subtype : 'claude_cli_error',
+                      code,
                       disposition: 'terminal',
-                      message: value.result.trim().slice(0, 600),
+                      message: detail.slice(0, 600) || known.get(code) || 'Claude Code turn failed.',
                     };
                   }
                 }

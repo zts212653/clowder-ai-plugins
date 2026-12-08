@@ -68,7 +68,10 @@ test('same profile proof resumes the original UUID with native tools, frozen set
     { type: 'tool_result', callId: 'tool-1', status: 'ok' },
   ]);
   assert.ok(events.some(event => event.type === 'output' && event.text === 'native-persona-honored'));
+  assert.equal(events.filter(event => event.type === 'agent_loop').length, 1);
   assert.equal(events.at(-1).outcome, 'completed');
+  assert.equal(events.at(-1).messageUsage.cacheCreation5mTokens, 0);
+  assert.equal(events.at(-1).messageUsage.cacheCreation1hTokens, 3);
   assert.equal(launches.length, 1);
   const { args, exitRead } = launches[0];
   assert.equal(exitRead, true);

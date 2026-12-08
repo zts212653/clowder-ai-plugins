@@ -17,6 +17,8 @@ export function claudeUsage(terminal, lastTurnInputTokens, model) {
     ['outputTokens', raw?.output_tokens],
     ['cacheReadTokens', raw?.cache_read_input_tokens],
     ['cacheCreationTokens', raw?.cache_creation_input_tokens],
+    ['cacheCreation5mTokens', raw?.cache_creation?.ephemeral_5m_input_tokens],
+    ['cacheCreation1hTokens', raw?.cache_creation?.ephemeral_1h_input_tokens],
     ['lastTurnInputTokens', lastTurnInputTokens],
     ['contextUsedTokens', lastTurnInputTokens],
     ['contextWindowSize', window > 0 ? window : undefined],
@@ -31,8 +33,11 @@ export function claudeUsage(terminal, lastTurnInputTokens, model) {
 const mcpStatuses = new Set(['connected', 'pending', 'failed', 'disabled', 'needs-auth']);
 
 export function claudeMcpStatus(event) {
-  if (!Array.isArray(event.mcp_servers)) return;
-  const servers = event.mcp_servers.slice(0, 128).flatMap((server) => {
+  const raw = event.mcp_servers;
+  const entries = Array.isArray(raw) ? raw : raw && typeof raw === 'object'
+    ? Object.entries(raw).map(([name, value]) => ({ name, status: typeof value === 'string' ? value : value?.status }))
+    : [];
+  const servers = entries.slice(0, 128).flatMap((server) => {
     const { name, status } = server ?? {};
     return typeof name === 'string' && name.length <= 512 && name === name.trim() && name && mcpStatuses.has(status)
       ? [{ name, status }]
