@@ -32,7 +32,7 @@ jobs:
         with:
           node-version: '24.18.0'
       - name: Install pinned agent build inputs
-        run: pnpm --filter @clowder-ai/plugins-workspace --filter @clowder-ai/agent-claude-code install --frozen-lockfile --ignore-scripts
+        run: pnpm --filter @clowder-ai/plugins-workspace --filter './packages/agent-*' --filter @clowder-ai/acp-runtime-utils install --frozen-lockfile --ignore-scripts
       - name: Verify all bundled adapter declarations and carriers
         run: node --test scripts/agent-adapter-packages.test.mjs
       - name: Verify agent packages
