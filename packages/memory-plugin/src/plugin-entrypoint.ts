@@ -63,7 +63,7 @@ import { createKnowledgeFeed } from './operations/knowledge-feed.js';
 import { ThreadKvOperations } from './operations/kv.js';
 import { createMatterService, dispatchMatter } from './operations/matter.js';
 import { createCueTools } from './operations/cue-tools.js';
-import { dispatchCueBatchRead, dispatchCueMatterRead } from './operations/cue-read.js';
+import { dispatchCueBatchRead, dispatchCueMatterRead, dispatchCueSourceSummary } from './operations/cue-read.js';
 import { dispatchThreadOverview } from './operations/thread-overview.js';
 import { dispatchCueRecallPage, dispatchCueRecallPageStats, dispatchCueRecallThreadEvents } from './operations/cue-recall-page.js';
 import { createRecallCueSourceView } from './operations/recall-cue-source-view.js';
@@ -79,6 +79,7 @@ import { dispatchPeopleRedaction } from './operations/people-owner-action.js';
 import { dispatchPeopleOwnerMutation } from './operations/people-owner-mutations.js';
 import { dispatchPeopleProposalTransition } from './operations/people-write.js';
 import { createPeopleReads } from './operations/people-read.js';
+import { dispatchProfileProposalCapture } from './operations/profile-proposal-capture.js';
 import { createProfileProposalDecisionDispatcher } from './operations/profile-proposal-decisions.js';
 import { dispatchPublishedEvidenceSource } from './operations/published-evidence-source.js';
 import { dispatchProfileApproval } from './operations/profile-approval.js';
@@ -117,7 +118,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady,
-  cueBatchReady, cueToolsReady, cueInvocationReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, pageDocumentReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, peopleDeferredActionReady, eventCorrectionReady, eventCorrectionCaptureReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, entityProposalCaptureReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, searchAnswerPublicationReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
+  cueBatchReady, cueToolsReady, cueInvocationReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, pageDocumentReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, peopleDeferredActionReady, eventCorrectionReady, eventCorrectionCaptureReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, entityProposalCaptureReady, profileProposalReady, profileProposalCaptureReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, searchAnswerPublicationReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -149,6 +150,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   entityProposalReady: boolean;
   entityProposalCaptureReady: boolean;
   profileProposalReady: boolean;
+  profileProposalCaptureReady: boolean;
   publishedSourceReady: boolean;
   approvalReadReady: boolean;
   navigationSourceReady: boolean;
@@ -202,6 +204,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       'cue.invocation',
       ...(recallPageReady ? ['cue.recall_page', 'cue.recall_page_stats', 'cue.recall_thread_events'] : []),
       ...(cueBatchReady ? ['cue.batch_read', 'cue.matter_read'] : []),
+      'cue.source_summary',
       ...(cueToolsReady ? ['cue.prepare', 'cue.drill', 'cue.outcome'] : []),
       ...(cueInvocationReady ? cueInvocationOperations : []),
       SEARCH_ANSWER_WRITE,
@@ -218,6 +221,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...(entityProposalReady ? ['entity.proposal.decide'] : []),
       ...(entityProposalCaptureReady ? ['entity.propose'] : []),
       ...(profileProposalReady ? ['profile.proposal.get', 'profile.proposal.decide'] : []),
+      ...(profileProposalCaptureReady ? ['profile.propose'] : []),
       ...(publishedSourceReady ? ['evidence.published_source'] : []),
       ...(approvalReadReady ? ['approvals.read'] : []),
       ...(navigationSourceReady ? ['search.navigation_source'] : []),
@@ -383,6 +387,7 @@ async function activate(ports: MemoryHostPorts) {
     entityProposalReady: Boolean(entityProposals),
     entityProposalCaptureReady: Boolean(ports.memoryEntityProposalCapture),
     profileProposalReady: Boolean(profileProposals),
+    profileProposalCaptureReady: Boolean(ports.memoryProfileProposalCapture),
     publishedSourceReady: Boolean(documents && memoryData.projectIndex?.publishedRoot),
     approvalReadReady: Boolean(approvalRead),
     navigationSourceReady: Boolean(ports.memoryMessageNavigation),
@@ -467,6 +472,8 @@ async function activate(ports: MemoryHostPorts) {
           if (operation === 'entity.propose' && ports.memoryEntityProposalCapture)
             return dispatchEntityProposalCapture(memorySource, ports.memoryEntityProposalCapture, input);
           if (operation === 'entity.proposal.decide' && entityProposals) return entityProposals(input);
+          if (operation === 'profile.propose' && ports.memoryProfileProposalCapture)
+            return dispatchProfileProposalCapture(profile, memorySource, ports.memoryProfileProposalCapture, input);
           if ((operation === 'profile.proposal.get' || operation === 'profile.proposal.decide') && profileProposals)
             return profileProposals(input);
           if (operation === 'approvals.read' && approvalRead) return approvalRead(input);
@@ -583,6 +590,8 @@ async function activate(ports: MemoryHostPorts) {
           if (operation === 'cue.matter_read' && admitCueInvocation) {
             return dispatchCueMatterRead(storage.db, { caller: memorySource.caller, assertCurrent, admitCueInvocation }, matter, input, caller?.signal);
           }
+          if (operation === 'cue.source_summary')
+            return dispatchCueSourceSummary(storage.db, memorySource, matter, input, caller?.signal);
           if (operation === 'cue.batch_read' && admitCueInvocation) {
             return dispatchCueBatchRead(storage.db, { caller: memorySource.caller, assertCurrent, admitCueInvocation }, matter, input, caller?.signal);
           }

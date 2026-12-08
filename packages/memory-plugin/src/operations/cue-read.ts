@@ -2,17 +2,48 @@ import type Database from 'better-sqlite3';
 import {
   type CueInvocationAdmission,
   type CueInvocationRead,
+  type CueSourceSummaryResult,
   type OwnerCueEntry,
   cueBatchReadDispatchSchema,
   cueMatterReadDispatchSchema,
+  cueSourceSummaryDispatchSchema,
 } from '@clowder-ai/plugin-memory-contract/cue';
 import type { MemoryHostPorts } from '../host-port.js';
 import type { MatterMemoryService } from '../matters/MatterMemoryService.js';
 import { MemoryCueEpisodeStore } from '../cue/MemoryCueEpisodeStore.js';
+import { MemoryCueSourceSummaryReader } from '../cue/MemoryCueSourceSummaryReader.js';
 import { projectInvocationCues } from '../cue/project-invocation-cues.js';
 
 type CueAuthority = Pick<MemoryHostPorts['memorySource'], 'caller' | 'assertCurrent'>
   & Required<Pick<MemoryHostPorts['memorySource'], 'admitCueInvocation'>>;
+
+export async function dispatchCueSourceSummary(
+  db: Database.Database,
+  source: Pick<MemoryHostPorts['memorySource'], 'caller' | 'assertCurrent'>,
+  matter: Pick<MatterMemoryService, 'project'>,
+  request: unknown,
+  signal?: AbortSignal,
+): Promise<CueSourceSummaryResult> {
+  const { input: { resolverFamily, sourceAnchor } } = cueSourceSummaryDispatchSchema.parse(request);
+  const { userId, viewer, privateOwnerAccess } = await source.caller();
+  if (viewer.type !== 'user' || privateOwnerAccess !== true) return { status: 403, error: 'Owner required' };
+  await source.assertCurrent();
+  signal?.throwIfAborted();
+
+  if (resolverFamily === 'matter') {
+    const missing = { status: 404, error: 'not_available' } as const;
+    const matterId = sourceAnchor.startsWith('matter:') ? sourceAnchor.slice('matter:'.length) : '';
+    if (!matterId || matterId !== matterId.trim() || matterId.length > 200) return missing;
+
+    const page = await matter.project({ userId, viewer, signal }, matterId).catch(() => undefined);
+    await source.assertCurrent();
+    signal?.throwIfAborted();
+    if (page === undefined) return { status: 503, error: 'Cue source unavailable' };
+    if (!page) return missing;
+  }
+
+  return new MemoryCueSourceSummaryReader(db).summarize(userId, resolverFamily, sourceAnchor.trim());
+}
 
 export async function dispatchCueBatchRead(
   db: Database.Database,

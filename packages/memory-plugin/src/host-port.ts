@@ -1,5 +1,5 @@
 import type { MemoryEventBrakeSourcePort } from '@clowder-ai/plugin-memory-contract/event';
-import type { MemoryApprovalSourcePort, MemoryEntityProposalCapturePort, MemoryEntityProposalPort, MemoryEventCorrectionCapturePort, MemoryEventCorrectionProposalPort, MemoryEventPageSourcePort, MemoryProfileProposalPort, MemoryTasteProposalCapturePort, MemoryTasteProposalPort } from '@clowder-ai/plugin-memory-contract/proposals';
+import type { MemoryApprovalSourcePort, MemoryEntityProposalCapturePort, MemoryEntityProposalPort, MemoryEventCorrectionCapturePort, MemoryEventCorrectionProposalPort, MemoryEventPageSourcePort, MemoryProfileProposalCapturePort, MemoryProfileProposalPort, MemoryTasteProposalCapturePort, MemoryTasteProposalPort } from '@clowder-ai/plugin-memory-contract/proposals';
 import type { KnowledgeCollectionPort, LibraryReadSourcePort, MemoryPageDocumentSourcePort, PerspectiveFederatedSourcePort } from '@clowder-ai/plugin-memory-contract/library';
 import type { CurationSourcePort } from '@clowder-ai/plugin-memory-contract/curation';
 import type { MemoryPeopleDeferredActionsPort, MemoryPeopleDeferredCapturePort, MemoryPeopleDeferredReadPort, MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort, MemoryPeopleSubjectPort, MemoryPeopleOwnerMutationStore, MemoryPeopleRedactionStore, MemoryPeopleProposalForgetReadStore, MemoryPeopleProposalForgetWriteStore, MemoryPeoplePersonForgetStore, MemoryDeferredPersonDailyPort, MemoryPeopleOpportunityPort } from '@clowder-ai/plugin-memory-contract/people';
@@ -48,6 +48,7 @@ export interface MemoryHostPorts {
   readonly memoryEntityProposals?: MemoryEntityProposalPort;
   readonly memoryEntityProposalCapture?: MemoryEntityProposalCapturePort;
   readonly memoryProfileProposals?: MemoryProfileProposalPort;
+  readonly memoryProfileProposalCapture?: MemoryProfileProposalCapturePort;
   readonly memoryPerspectiveSource?: PerspectiveFederatedSourcePort;
   readonly memoryKnowledgeCollections?: KnowledgeCollectionPort;
   readonly memoryThreadKv: MemoryThreadKvPort;
@@ -126,4 +127,6 @@ export interface MemoryDatabasePort {
   readonly canonicalPath: string;
   /** Storage format the Host can still read and roll back to. */
   readonly storageFormat: 1;
+  /** Host permits the Worker to provision an absent or empty canonical database. */
+  readonly allowProvision?: boolean;
 }

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { cueEnvelopeV1Schema, memoryCueDocumentWindowRequestSchema } from './memory-cue.js';
 import { matterOutputSchemas } from './matter.js';
-import { memoryCueInvocationResult } from './recall.js';
+import { memoryCueInvocationResult, memoryCueResolverFamilies } from './recall.js';
 
 export * from './memory-cue.js';
 export * from './memory-cue-context.js';
@@ -27,6 +27,34 @@ export const cueInvocationAdmissionSchema = z.union([
   z.object(cueFailureShape).strict(),
 ]);
 export type CueInvocationAdmission = z.infer<typeof cueInvocationAdmissionSchema>;
+
+export const cueSourceSummaryInputSchema = z.object({
+  resolverFamily: z.enum(memoryCueResolverFamilies),
+  // Matter validates its raw coordinate before trimming other families for lookup.
+  sourceAnchor: z.string().max(500).refine((anchor) => anchor.trim().length > 0),
+}).strict();
+export const cueSourceSummaryDispatchSchema = z.object({
+  operation: z.literal('cue.source_summary'),
+  input: cueSourceSummaryInputSchema,
+}).strict();
+export const cueSourceSummaryResultSchema = z.union([
+  z.object({
+    resolverFamily: cueSourceSummaryInputSchema.shape.resolverFamily,
+    sourceAnchor: z.string(),
+    counts: z.object({ presented: count, drilled: count, applied: count, dismissed: count }).strict(),
+    latest: z.object({
+      threadId: z.string(),
+      invocationId: z.string(),
+      presentedAt: z.number().finite(),
+      outcome: memoryCueInvocationResult.element.shape.status,
+    }).strict().nullable(),
+  }).strict(),
+  z.object({
+    status: z.union([z.literal(403), z.literal(404), z.literal(503)]),
+    error: z.string(),
+  }).strict(),
+]);
+export type CueSourceSummaryResult = z.infer<typeof cueSourceSummaryResultSchema>;
 
 const matterReadSummarySchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('current'), matterId: z.string(), title: z.string(), messageCount: count, summaryCount: count.optional() }).strict(),

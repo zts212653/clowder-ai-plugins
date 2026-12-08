@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +8,7 @@ import {
   vectorGenerationTables,
 } from '@clowder-ai/plugin-memory-contract/vector-source-invalidation';
 import Database from 'better-sqlite3';
+import { EVIDENCE_SCHEMA_V84 } from './evidence-schema-v84.js';
 import { EventMemoryStore } from './events/EventMemoryStore.js';
 import type { MemoryHostPorts } from './host-port.js';
 
@@ -28,6 +30,27 @@ export function memorySqliteBinding(): string {
   return fileURLToPath(new URL(`./native/${binding}`, import.meta.url));
 }
 
+function isEmptyEvidence(db: Database.Database): boolean {
+  return !db.prepare("SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 1").get();
+}
+
+function provisionEvidence(db: Database.Database): void {
+  db.pragma('journal_mode = WAL');
+  db.transaction(() => {
+    if (isEmptyEvidence(db)) {
+      db.exec(EVIDENCE_SCHEMA_V84);
+      db.exec('INSERT INTO memory_source_revision (id, revision) VALUES (1, 0)');
+      const appliedAt = new Date().toISOString();
+      const installVersion = db.prepare('INSERT INTO schema_version (version, applied_at) VALUES (?, ?)');
+      // Preserve the historical markers, including the V74 Profile read observation boundary.
+      for (let version = 1; version <= 84; version++) {
+        if (version <= 52 || version >= 59) installVersion.run(version, appliedAt);
+      }
+    }
+    assertMemoryEvidenceLayout(db, 'plugin');
+  }).immediate();
+}
+
 export async function openMemoryStorage({ memoryDatabase, memoryData, memoryEmbedding }: MemoryHostPorts): Promise<{
   db: Database.Database;
   events: EventMemoryStore;
@@ -35,17 +58,24 @@ export async function openMemoryStorage({ memoryDatabase, memoryData, memoryEmbe
   close(): Promise<void>;
 }> {
   const nativeBinding = memorySqliteBinding();
-  const probe = new Database(memoryDatabase.canonicalPath, { readonly: true, fileMustExist: true, nativeBinding });
-  try {
-    assertMemoryEvidenceLayout(probe, 'plugin');
-  } finally {
-    probe.close();
+  const { canonicalPath, allowProvision } = memoryDatabase;
+  let needsProvision = allowProvision === true && !existsSync(canonicalPath);
+  if (!needsProvision) {
+    const probe = new Database(canonicalPath, { readonly: true, fileMustExist: true, nativeBinding });
+    try {
+      needsProvision = allowProvision === true && isEmptyEvidence(probe);
+      if (!needsProvision) assertMemoryEvidenceLayout(probe, 'plugin');
+    } finally {
+      probe.close();
+    }
   }
-  const db = new Database(memoryDatabase.canonicalPath, { fileMustExist: true, nativeBinding });
+  if (needsProvision) await mkdir(dirname(canonicalPath), { recursive: true });
+  const db = new Database(canonicalPath, { fileMustExist: !needsProvision, nativeBinding });
   const events = new EventMemoryStore(memoryData.eventDbPath, (path) => new Database(path, { nativeBinding }));
   try {
     db.pragma('busy_timeout = 5000');
     db.pragma('foreign_keys = ON');
+    if (needsProvision) provisionEvidence(db);
     if (memoryEmbedding) loadMemoryVectorExtension(db);
     if (memoryData.eventDbPath !== ':memory:') await mkdir(dirname(memoryData.eventDbPath), { recursive: true });
     await events.initialize();
@@ -84,7 +114,10 @@ export async function openMemoryStorage({ memoryDatabase, memoryData, memoryEmbe
         prepareVectorWriter();
         return work();
       });
-      pending = result.then(() => undefined, () => undefined);
+      pending = result.then(
+        () => undefined,
+        () => undefined,
+      );
       return result;
     },
     close() {
