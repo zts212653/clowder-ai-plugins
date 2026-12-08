@@ -93,7 +93,11 @@ export function printEnvironment(launch, inherited) {
   if (launch.accountMode === 'native') {
     env.HOME = launch.hostHome;
     env.USERPROFILE = launch.hostHome;
-    env.CLAUDE_CONFIG_DIR = launch.configurationHome ?? join(launch.hostHome, '.claude');
+    env.CLAUDE_CONFIG_DIR = launch.nativeEnvironment?.CLAUDE_CONFIG_DIR ?? join(launch.hostHome, '.claude');
+    if (process.platform === 'win32') {
+      env.APPDATA = join(launch.hostHome, 'AppData', 'Roaming');
+      env.LOCALAPPDATA = join(launch.hostHome, 'AppData', 'Local');
+    }
     for (const key of protectedAuth) delete env[key];
     delete env.CLAUDE_CODE_OAUTH_TOKEN;
   } else {

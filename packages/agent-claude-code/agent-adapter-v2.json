@@ -53,8 +53,8 @@
               "command": "claude",
               "accountSlots": { "apiKey": "ANTHROPIC_API_KEY", "endpoint": "ANTHROPIC_BASE_URL" },
               "nativeSettings": true,
-              "configurationHome": "CLAUDE_CONFIG_DIR",
-              "mcpConfiguration": true,
+              "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"],
+              "mcpConfiguration": "claude",
               "messageImages": true,
               "recordPreparedInput": true
             }
@@ -78,7 +78,7 @@
               "command": "claude",
               "accountSlots": { "apiKey": "ANTHROPIC_API_KEY", "endpoint": "ANTHROPIC_BASE_URL" },
               "nativeSettings": true,
-              "configurationHome": "CLAUDE_CONFIG_DIR",
+              "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"],
               "recordPreparedInput": true
             }
           },
