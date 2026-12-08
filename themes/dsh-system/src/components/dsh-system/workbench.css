@@ -28,11 +28,23 @@
   max-inline-size: 100%;
   min-inline-size: 0;
   overflow-x: auto;
-  scrollbar-width: thin;
   background: transparent;
   border-radius: 0;
   border-block-end: 1px solid var(--line);
   padding: 0;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .panel.ws .panel-body :is(.seg, .ctabs) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+}
+.panel.ws .panel-body :is(.seg, .ctabs)::-webkit-scrollbar { width: 6px; height: 6px; }
+.panel.ws .panel-body :is(.seg, .ctabs)::-webkit-scrollbar-track { background: transparent; }
+.panel.ws .panel-body :is(.seg, .ctabs)::-webkit-scrollbar-button { display: none; }
+.panel.ws .panel-body :is(.seg, .ctabs)::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 6px;
 }
 .panel.ws .panel-body :is(.seg, .ctabs) > button {
   flex: none;

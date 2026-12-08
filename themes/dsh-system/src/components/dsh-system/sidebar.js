@@ -22,13 +22,9 @@
     const activity = btn(S.lang === 'en' ? 'Live activity' : '正在发生', {
       act: 'wsTool', iconOnly: true, icon: 'pulse', data: argAttrs({ k: 'home' })
     });
-    const toggle = btn(S.lang === 'en' ? 'Collapse sidebar' : '收起侧栏', {
-      act: 'toggle', iconOnly: true, icon: 'split2', cls: 'dsh-sidebar-collapse',
-      data: argAttrs({ path: 'cs.navHidden' })
-    });
     return drawNav({ ...props, slot: null, actions: [] }, scope, root).replace(start, () =>
       start + '<div class="dsh-shortcuts">' + shortcuts + works + '</div>' +
-      '<div class="dsh-workspace-label"><span>' + h(workspaceLabel) + '</span>' + activity + tools + toggle + '</div>');
+      '<div class="dsh-workspace-label"><span>' + h(workspaceLabel) + '</span>' + activity + tools + '</div>');
   };
   PDL_COMPONENTS.navShell.catalog = drawNav.catalog;
 

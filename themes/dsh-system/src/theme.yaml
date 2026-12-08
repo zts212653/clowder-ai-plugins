@@ -1,10 +1,11 @@
 id: dsh-system
 name: DSH Workbench · 系统底包
-version: "0.3.0"
+version: "0.3.1"
 contractVersion: 0.4.0
 uses: [dsh-system]
 pdl:
   layout:
+    shellHeader: panels.topbar
     background:
       image: none
       veil: 100
