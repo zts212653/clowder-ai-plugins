@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
 import { normalizeKimiEvent } from './kimi-events.mjs';
 import { runKimiNativeAcp } from './kimi-native-acp.mjs';
@@ -16,6 +16,7 @@ import { prepareScopedKimiAcp } from './kimi-scoped-acp.mjs';
 import {
   inspectKimiWorkspace, openKimiWorkspaceCarrier, selectKimiLegacyAcpHome, shouldUseKimiWorkspace,
 } from './kimi-workspace-carrier.mjs';
+import { kimiWorkspaceMcpName, kimiWorkspaceReaderId, serveKimiWorkspaceRead } from './kimi-workspace-mcp.ts';
 
 const nativeId = /^(?:session_)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -50,8 +51,11 @@ async function writeRecord(value) {
   if (!process.stdout.write(JSON.stringify(value) + '\n')) await once(process.stdout, 'drain');
 }
 
-function prepareMailbox(input, setup, materializeAgent = true) {
+function prepareMailbox(input, setup, materializeAgent = true, workspaceRead) {
   const { profileHome, accountMode, runHome, nativeSessionId, scopedMemberMcp } = input;
+  const profileMcp = scopedMemberMcp ?? workspaceRead;
+  const tools = scopedMemberMcp ? ['mcp__' + scopedMemberMcp.name + '__*']
+    : workspaceRead ? ['select_tools', kimiWorkspaceReaderId] : undefined;
   const skillsDirectory = join(profileHome, 'skills');
   privateDirectory(skillsDirectory);
   if (accountMode !== 'native') {
@@ -69,21 +73,21 @@ function prepareMailbox(input, setup, materializeAgent = true) {
       ...(setup.oauth ? ['default_model = ' + JSON.stringify(setup.model)] : []),
       'auto_session_title = false', 'merge_all_available_skills = false',
       'builtin_product_skills = false', 'telemetry = false',
-      ...(scopedMemberMcp ? ['[tools]', 'enabled = ' + JSON.stringify(['mcp__' + scopedMemberMcp.name + '__*'])] : []),
+      ...(tools ? ['[tools]', 'enabled = ' + JSON.stringify(tools)] : []),
       '[mcp]', 'default_deferred = true',
       '[experimental]', 'tool-select = true', '', setup.oauth?.launchConfig ?? '',
     ].join('\n');
     writeFileSync(configPath, config, { mode: 0o600 });
   }
-  if (scopedMemberMcp) {
-    const { name, ...server } = scopedMemberMcp;
+  if (profileMcp) {
+    const { name, ...server } = profileMcp;
     writeFileSync(join(profileHome, 'mcp.json'), JSON.stringify({ mcpServers: { [name]: server } }), { mode: 0o600 });
     writeFileSync(join(profileHome, 'tui.toml'), '[upgrade]\nauto_install = false\n', { mode: 0o600 });
   }
-  const instructions = scopedMemberMcp
+  const instructions = tools
     ? [
         '---', 'name: ' + JSON.stringify('member-' + input.role), 'description: Host-approved member identity and tools',
-        'tools: ' + JSON.stringify(['mcp__' + scopedMemberMcp.name + '__*']), 'subagents: []', '---', '', input.instructions, '',
+        'tools: ' + JSON.stringify(tools), 'subagents: []', '---', '', input.instructions, '',
       ].join('\n')
     : buildKimiL0AgentFileContent({
     catId: input.role, displayName: input.brand.displayName,
@@ -100,7 +104,14 @@ async function startPrint(input, setup) {
   const fingerprint = computeKimiL0Fingerprint(input.instructions);
   if (nativeSessionId && (setup.nativeSessionId !== nativeSessionId || setup.sessionFingerprint !== fingerprint))
     throw new Error('Kimi saved identity is unavailable');
-  const prepared = prepareMailbox(input, setup);
+  const workspaceRead = accountMode !== 'native' && !scopedMemberMcp &&
+    input.workspaceMcpStaged && !input.mcpConfiguration ? {
+      name: kimiWorkspaceMcpName,
+      command: process.execPath,
+      args: [fileURLToPath(import.meta.url), 'workspace-read', workspace],
+      deferred: true,
+    } : undefined;
+  const prepared = prepareMailbox(input, setup, true, workspaceRead);
   if (input.secretHook) await ensureKimiSecretHooks(join(setup.defaultHome, 'config.toml'), input.secretHook);
   const hints = messageImagePaths.map((path) => '[Local image path: ' + path + ']');
   const promptSuffix = hints.length ? '\n\n' + hints.join('\n') : undefined;
@@ -111,7 +122,7 @@ async function startPrint(input, setup) {
     promptSuffix,
     nativeModel: setup.observedModel || undefined,
     nativeEffort: setup.effort,
-    ...(scopedMemberMcp && { declaredServerNames: [scopedMemberMcp.name] }),
+    ...((scopedMemberMcp ?? workspaceRead) && { declaredServerNames: [(scopedMemberMcp ?? workspaceRead).name] }),
     credentialVersion: setup.oauth?.credentialVersion,
   });
   const stdin = readNdjson(process.stdin);
@@ -176,10 +187,11 @@ async function startPrint(input, setup) {
 }
 
 async function main() {
+  const mode = process.argv[2];
+  if (mode === 'workspace-read') return serveKimiWorkspaceRead(process.argv[3]);
   const path = process.env.AGENT_ADAPTER_INPUT_FILE;
   if (!path) throw new Error('Kimi helper input unavailable');
   const input = JSON.parse(readFileSync(path, 'utf8'));
-  const mode = process.argv[2];
   if (mode === 'scope-acp-inspect' || mode === 'scope-acp-turn') {
     const workspace = prepareScopedKimiAcp(input, mode === 'scope-acp-turn');
     if (mode === 'scope-acp-inspect') {

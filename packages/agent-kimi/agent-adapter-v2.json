@@ -624,6 +624,7 @@
         "fork"
       ],
       "capabilities": {
+        "staleIdentityRequiresHistory": true,
         "mcp": {
           "schemaDelivery": "native-deferred"
         }
