@@ -130,6 +130,46 @@ test('launches a new session with its agent file then resumes the bound native I
   await assert.rejects(Array.fromAsync(actions.startTurn(input, ctx)), /session unavailable/);
 });
 
+test('the print Worker interprets native resume hints before publishing a binding and projects tool output', async () => {
+  const { actions } = fixture();
+  const nativeSessionId = '0082d805-2250-498d-9550-293108e62992';
+  const bindings = [];
+  const ctx = contextFor({
+    prepare: async () => ({ agentFile: 'identity.md' }),
+    async recordSessionFingerprint(binding) {
+      bindings.push(binding);
+    },
+    async *run() {
+      yield record({ role: 'user', session_id: '11111111-1111-1111-1111-111111111111' });
+      yield record({ line: `To resume this session: kimi -r ${nativeSessionId}` });
+      yield record({ role: 'meta', type: 'session.resume_hint', sessionId: nativeSessionId });
+      yield record({
+        role: 'assistant',
+        content: ['first', { content: 'second' }],
+        reasoning_content: 'private evidence check',
+        tool_calls: [
+          { function: { name: 'check', arguments: '{"value":1}' } },
+          { function: { name: 'record', arguments: '{broken' } },
+        ],
+        stats: { input_tokens: 17, output_tokens: 4, cached_input_tokens: 8, context_window: 128 },
+      });
+      yield exit(0);
+    },
+  });
+  await actions.openSession({ sessionId: 'host-1', instructions: 'identity' }, ctx);
+  const turn = actions.startTurn({ sessionId: 'host-1', invocationId: 'turn-1', prompt: 'hello' }, ctx);
+  assert.deepEqual((await turn.next()).value, { type: 'native_bound', nativeSessionId });
+  assert.deepEqual(bindings, [{ hostSessionId: 'host-1', nativeSessionId, fingerprint: identityFingerprint }]);
+  assert.deepEqual(await Array.fromAsync(turn), [
+    { type: 'thinking', text: 'private evidence check' },
+    { type: 'output', text: 'first\nsecond' },
+    { type: 'tool_call', callId: 'tool-1', name: 'check', input: { value: 1 } },
+    { type: 'tool_call', callId: 'tool-2', name: 'record', input: { raw: '{broken' } },
+    { type: 'done', outcome: 'completed', messageUsage: { inputTokens: 17, outputTokens: 4, cacheReadTokens: 8, contextWindowSize: 128 } },
+  ]);
+  assert.equal(bindings.length, 1);
+});
+
 test('cancels the expected turn and drains its exit outcome', async () => {
   const { actions } = fixture();
   const ctx = contextFor({
