@@ -52,6 +52,7 @@ const managedOAuthArgs = (settings) => assignments({
 
 export function applyLaunchRecipe(args, recipe, env = {}) {
   if (!recipe || recipe.kind === 'control') return args;
+  if (recipe.kind === 'gateway') return ['app-server'];
   if (recipe.kind === 'managedOAuth') return [...args, ...managedOAuthArgs(recipe.settings)];
   const hooks = buildCodexNativeEffectGuardArgs(recipe.effectScripts);
   if (recipe.kind === 'ordinary') {
