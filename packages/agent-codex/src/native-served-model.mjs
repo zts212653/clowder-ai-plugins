@@ -245,6 +245,13 @@ function isRecord(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+export function prepareNativeDiagnostics(env) {
+  const enabled = env.CLOWDER_AGENT_OBSERVE_SERVED_MODEL === '1';
+  delete env.CLOWDER_AGENT_OBSERVE_SERVED_MODEL;
+  if (enabled) env.RUST_LOG = mergeRustLogDirective(env.RUST_LOG);
+  return enabled;
+}
+
 const observationPrefix = 'agent-adapter:served-model:';
 
 export async function forwardNativeDiagnostics(stderr, carrier, observe) {
@@ -259,6 +266,7 @@ export async function forwardNativeDiagnostics(stderr, carrier, observe) {
     if (latest) {
       const facts = {
         ...snapshotFromObservation(latest),
+        provider: 'codex',
         carrier,
         eventType: latest.eventType,
         ...(latest.promptCacheKey && { nativeSessionId: latest.promptCacheKey }),

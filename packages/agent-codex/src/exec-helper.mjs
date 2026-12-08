@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { forwardNativeDiagnostics } from './native-served-model.mjs';
+import { forwardNativeDiagnostics, prepareNativeDiagnostics } from './native-served-model.mjs';
 import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -152,12 +152,13 @@ async function dispatch(launch) {
   for await (const chunk of process.stdin) chunks.push(chunk);
   const { text } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   if (text !== launch.prompt) throw new Error('Codex turn prompt is unavailable');
+  const observe = prepareNativeDiagnostics(env);
   const child = spawn(launch.command, [...launch.args, ...args], { cwd: workspace, env, windowsHide: true });
   const closed = once(child, 'close');
   void closed.catch(() => undefined);
   child.stdin.on('error', () => {});
   child.stdin.end(text);
-  const diagnostics = forwardNativeDiagnostics(child.stderr, 'exec', Boolean(env.RUST_LOG));
+  const diagnostics = forwardNativeDiagnostics(child.stderr, 'exec', observe);
   void diagnostics.catch(() => undefined);
   let acceptedSession;
   let acceptedTurn;

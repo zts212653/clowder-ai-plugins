@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { forwardNativeDiagnostics } from '../native-served-model.mjs';
+import { forwardNativeDiagnostics, prepareNativeDiagnostics } from '../native-served-model.mjs';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 
@@ -10,12 +10,13 @@ for (const [name, slot] of Object.entries(startup.credentialNames)) {
   env[name] = env[slot];
   delete env[slot];
 }
+const observe = prepareNativeDiagnostics(env);
 const child = spawn(command, [...args, ...startup.args], { cwd: workspace, env, windowsHide: true });
 const closed = once(child, 'close');
 child.stdin.on('error', () => {});
 process.stdin.pipe(child.stdin);
 child.stdout.pipe(process.stdout, { end: false });
-const diagnostics = forwardNativeDiagnostics(child.stderr, 'app_server', Boolean(env.RUST_LOG));
+const diagnostics = forwardNativeDiagnostics(child.stderr, 'app_server', observe);
 void diagnostics.catch(() => undefined);
 const [code] = await closed;
 await diagnostics;
