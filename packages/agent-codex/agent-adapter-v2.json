@@ -36,8 +36,7 @@
           },
           "args": [],
           "cwd": "workspace",
-          "transport": "stdio",
-          "requiresNativeProfile": true
+          "transport": "stdio"
         },
         {
           "id": "codex-exec-history-inspect",
@@ -53,8 +52,7 @@
           },
           "args": [],
           "cwd": "workspace",
-          "transport": "stdio",
-          "requiresNativeProfile": true
+          "transport": "stdio"
         },
         {
           "id": "codex-exec-open",

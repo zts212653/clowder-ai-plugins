@@ -1,3 +1,4 @@
+import { projectOrdinaryMcp } from './ordinary-mcp.mjs';
 import { readonlyFeatures } from '../readonly-features.mjs';
 import { buildCodexNativeEffectGuardArgs } from './native-effect-guard.mjs';
 
@@ -38,7 +39,7 @@ const managedOAuthArgs = (settings) => assignments({
   'features.apps': false,
 });
 
-export function applyLaunchRecipe(args, recipe) {
+export function applyLaunchRecipe(args, recipe, env = {}) {
   if (!recipe) return args;
   if (recipe.kind === 'managedOAuth') return [...args, ...managedOAuthArgs(recipe.settings)];
   const hooks = buildCodexNativeEffectGuardArgs(recipe.effectScripts);
@@ -50,7 +51,7 @@ export function applyLaunchRecipe(args, recipe) {
         ? ['--disable', 'apps', '--disable', 'plugins', '--disable', 'remote_plugin']
         : ['--config', 'features.plugins=false']),
       ...hooks,
-      ...assignments(recipe.settings),
+      ...assignments({ ...recipe.settings, ...(recipe.memberMcp && projectOrdinaryMcp(recipe.memberMcp, env)) }),
     ];
   }
   const disable = readonlyFeatures.flatMap((feature) => ['--disable', feature]);

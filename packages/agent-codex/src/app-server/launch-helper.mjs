@@ -12,7 +12,7 @@ for (const [name, slot] of Object.entries(startup.credentialNames)) {
   delete env[slot];
 }
 const observe = prepareNativeDiagnostics(env);
-const child = spawn(command, [...args, ...applyLaunchRecipe(startup.args, startup.recipe)], {
+const child = spawn(command, [...args, ...applyLaunchRecipe(startup.args, startup.recipe, env)], {
   cwd: workspace, env, windowsHide: true,
 });
 const closed = once(child, 'close');
