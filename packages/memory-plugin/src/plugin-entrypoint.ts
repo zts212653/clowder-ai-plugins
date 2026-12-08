@@ -1,3 +1,4 @@
+import { cueInvocationOperations } from '@clowder-ai/plugin-memory-contract/cue';
 import type { SessionInitPayload, SessionInitResult } from '@clowder-ai/plugin-contract';
 import { validateManifest } from '@clowder-ai/plugin-contract/manifest-validation';
 import { knowledgeOperations, libraryPageDocumentOperations, libraryReadOperations } from '@clowder-ai/plugin-memory-contract/library';
@@ -52,6 +53,7 @@ import { dispatchThreadIndexWrite, dispatchThreadRecall } from './operations/ind
 import { dispatchSummaryCommit, dispatchSummaryMaintenance } from './operations/index-summary.js';
 import { dispatchIndexVectorsCommit } from './operations/index-vectors.js';
 import { dispatchIndexStatus } from './operations/index-status.js';
+import { createCueInvocation } from './operations/cue-invocation.js';
 import { createMemoryPageDocuments } from './operations/library-page-documents.js';
 import { createLibraryRead } from './operations/library-read.js';
 import { createKnowledgeFeed } from './operations/knowledge-feed.js';
@@ -110,7 +112,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady,
-  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, pageDocumentReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
+  cueBatchReady, cueToolsReady, cueInvocationReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, pageDocumentReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -119,6 +121,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   observatoryReady: boolean;
   cueBatchReady: boolean;
   cueToolsReady: boolean;
+  cueInvocationReady: boolean;
   recallPageReady: boolean;
   peopleReadReady: boolean;
   peopleOwnerReady: boolean;
@@ -190,6 +193,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...(recallPageReady ? ['cue.recall_page', 'cue.recall_page_stats'] : []),
       ...(cueBatchReady ? ['cue.batch_read', 'cue.matter_read'] : []),
       ...(cueToolsReady ? ['cue.prepare', 'cue.drill', 'cue.outcome'] : []),
+      ...(cueInvocationReady ? cueInvocationOperations : []),
       SEARCH_ANSWER_WRITE,
       ...Object.keys(memoryProjectIndexResponses),
       ...Object.keys(matterOutputSchemas),
@@ -315,6 +319,7 @@ async function activate(ports: MemoryHostPorts) {
   const search = new SearchOperations(storage.db, ports.memoryEmbedding, () => memorySource.assertCurrent());
   const pageDocuments = ports.memoryPageDocuments && memoryData.projectIndex &&
     createMemoryPageDocuments(ports.memoryPageDocuments, search, memorySource, memoryData.projectIndex.ownerUserId);
+  const cueInvocation = ports.memoryCueInvocation && createCueInvocation(storage, memorySource, ports.memoryCueInvocation);
   const projectIndexClaims = new Set<string>();
   const documents = memoryData.projectIndex && new ProjectDocumentIndex(storage, memoryData.projectIndex);
   const knowledge = documents && memoryData.projectIndex && createKnowledgeFeed(storage.db, memorySource,
@@ -361,6 +366,7 @@ async function activate(ports: MemoryHostPorts) {
     peopleAbstainReady: Boolean(ports.memoryPeopleOpportunity),
     messageSearchReady: Boolean(messageSearch), distillationReady: Boolean(distillation), observatoryReady: Boolean(observatory),
     cueBatchReady: Boolean(admitCueInvocation), cueToolsReady: Boolean(cueTools), peopleReadReady: Boolean(peopleReads),
+    cueInvocationReady: Boolean(cueInvocation),
     recallPageReady: Boolean(admitCueInvocation && memoryData.projectIndex && ports.memoryRecallPage),
     peopleOwnerReady: Boolean(peopleReads && peopleOwnerId),
     curationReady: Boolean(curation),
@@ -405,6 +411,8 @@ async function activate(ports: MemoryHostPorts) {
       [MEMORY_DISPATCH_METHOD]: (input: unknown, caller?: import('@clowder-ai/plugin-sdk').PluginActionContext & { signal?: AbortSignal }) => {
         const operation = (input as { operation?: unknown } | null)?.operation;
         if (typeof operation === 'string') {
+          if (cueInvocation && cueInvocationOperations.some((candidate) => candidate === operation))
+            return cueInvocation(input, caller?.signal);
           if (libraryRead && libraryReadOperations.some((candidate) => candidate === operation)) return libraryRead(input);
           if (pageDocuments && libraryPageDocumentOperations.some((candidate) => candidate === operation))
             return pageDocuments(input, caller?.signal);
