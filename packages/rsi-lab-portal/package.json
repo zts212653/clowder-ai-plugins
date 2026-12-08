@@ -1,0 +1,51 @@
+{
+  "name": "@clowder-ai/rsi-lab-portal",
+  "version": "0.1.0-alpha.0",
+  "description": "RSI Lab Portal and dynamic MCP integration for Clowder AI",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./manifest": "./plugin.yaml"
+  },
+  "files": [
+    "dist",
+    "plugin.yaml",
+    "README.md",
+    "README.en.md",
+    "assets",
+    "console",
+    "skills"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test test/**/*.test.mjs",
+    "prepack": "pnpm build"
+  },
+  "dependencies": {
+    "@clowder-ai/plugin-contract": "0.4.0-candidate.0",
+    "@clowder-ai/plugin-sdk": "0.3.0-beta.2-candidate.16",
+    "@modelcontextprotocol/sdk": "1.26.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "yaml": "2.9.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zts212653/clowder-ai-plugins.git",
+    "directory": "packages/rsi-lab-portal"
+  }
+}
