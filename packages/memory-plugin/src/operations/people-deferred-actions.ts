@@ -38,7 +38,8 @@ export async function dispatchPeopleOwnerDeferredAction(
   const applied = { action, outcome: 'applied' } as const;
   try {
     const caller = await source.caller();
-    if (caller.viewer.type !== 'user' || !caller.privateOwnerAccess) return { error: 'invalid_action' };
+    // Native checks the exact callback grant or direct-local Owner before reading the receipt.
+    if (caller.viewer.type === 'user' && !caller.privateOwnerAccess) return { error: 'invalid_action' };
     await source.assertCurrent();
     const read = async () => {
       const result = ownerDeferredReceiptReadResultSchema.parse(await port.readOwnerDeferredReceipt({ receiptId }));

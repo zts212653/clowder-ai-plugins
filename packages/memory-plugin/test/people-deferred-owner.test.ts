@@ -113,3 +113,46 @@ test('confirmed deferred forget preserves durable recovery and never requests pu
   assert.deepEqual(await run(), { action: 'forget', outcome: 'replayed' });
   await assert.rejects(run({ ...input, confirmed: false }));
 });
+
+test('deferred callback delegates exact receipt authorization while browser access still needs Owner confirmation', async () => {
+  const withdrawn = deferredPersonMemoryReceiptSchema.parse({ ...record, state: 'withdrawn' });
+  const input = { action: 'withdraw', confirmed: true, receiptId, requestId, expectedRevision: deferredOwnerRevision(withdrawn) };
+  const ownerScope = scope();
+  let reads = 0;
+  let authorized = true;
+  const native: MemoryPeopleDeferredActionsPort = {
+    async readOwnerDeferredReceipt({ receiptId: requested }) {
+      reads++;
+      if (!authorized || requested !== receiptId) throw new Error('native receipt authorization denied');
+      return { raw: JSON.stringify(withdrawn), lineageInvalidationAvailable: true };
+    },
+    async commitOwnerDeferredReceipt() {
+      assert.fail('A callback replay cannot write');
+    },
+    async invalidateOwnerDeferredReceipt() {
+      assert.fail('A receipt without a write opportunity has no lineage to invalidate');
+    },
+  };
+  const callbackScope = {
+    ...ownerScope,
+    async caller() {
+      return {
+        ...(await ownerScope.caller()),
+        viewer: { type: 'cat' as const, catId: 'clerk' },
+        privateOwnerAccess: false,
+      };
+    },
+  };
+  const unconfirmedBrowser = {
+    ...ownerScope,
+    async caller() {
+      return { ...(await ownerScope.caller()), privateOwnerAccess: false };
+    },
+  };
+  assert.deepEqual(await dispatchPeopleOwnerDeferredAction(unconfirmedBrowser, native, input), { error: 'invalid_action' });
+  assert.equal(reads, 0);
+  assert.deepEqual(await dispatchPeopleOwnerDeferredAction(callbackScope, native, input), { action: 'withdraw', outcome: 'replayed' });
+  authorized = false;
+  assert.deepEqual(await dispatchPeopleOwnerDeferredAction(callbackScope, native, input), { error: 'deferred_memory_unavailable' });
+  assert.equal(reads, 2);
+});
