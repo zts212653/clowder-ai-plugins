@@ -60,6 +60,7 @@ import { createCueTools } from './operations/cue-tools.js';
 import { dispatchCueBatchRead, dispatchCueMatterRead } from './operations/cue-read.js';
 import { dispatchThreadOverview } from './operations/thread-overview.js';
 import { dispatchCueRecallPage } from './operations/cue-recall-page.js';
+import { runDeferredPersonDaily } from './operations/people-deferred-daily.js';
 import { dispatchPeopleOwnerDeferredAction } from './operations/people-deferred-actions.js';
 import { dispatchPeopleAbstain, dispatchPeopleDefer } from './operations/people-deferred-capture.js';
 import { dispatchPeopleDeferredList } from './operations/people-deferred-read.js';
@@ -372,6 +373,8 @@ async function activate(ports: MemoryHostPorts) {
     actions: {
       'memory.turnOpening': entityNudgeHooks.init,
       'memory.turnClosed': entityNudgeHooks.ended,
+      'deferredPeople.runDaily': (input: unknown, context?: import('@clowder-ai/plugin-sdk').PluginActionContext & { signal?: AbortSignal }) =>
+        ports.memoryDeferredPersonDaily ? runDeferredPersonDaily(ports.memoryDeferredPersonDaily, input, context?.signal) : { processed: 0 },
       'curation.runScheduled': (input: unknown, context?: import('@clowder-ai/plugin-sdk').PluginActionContext & { signal?: AbortSignal }) =>
         curation ? curation.runScheduled(input, context?.signal) : { processed: 0 },
       'memory.sessionOpening': (input: unknown, caller?: import('@clowder-ai/plugin-sdk').PluginActionContext): SessionInitResult => {
