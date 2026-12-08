@@ -308,6 +308,7 @@ function create() {
                 if (role && !model) throw new Error('Codex resumed Live thread did not provide an effective model');
                 yield* runLiveSession({
                   rpc: session.rpc, live, signal: context.signal,
+                  invocationId: input.invocationId,
                   scope: { hostSessionId: input.sessionId, nativeSessionId: session.nativeId },
                   initialTurn: {
                     threadId: session.nativeId, input: [{ type: 'text', text: input.prompt, text_elements: [] }],

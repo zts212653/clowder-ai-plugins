@@ -1,4 +1,5 @@
 import { createCodexSubexecutionTracker } from './subexecution-tracker.mjs';
+import { projectCodexSubexecution } from './subexecution-identity.mjs';
 
 const safeItemTypes = new Set(['commandExecution', 'fileChange', 'mcpToolCall', 'dynamicToolCall', 'collabAgentToolCall']);
 const realtimeControls = new Set(['thread/realtime/start', 'thread/realtime/stop', 'thread/realtime/appendSpeech']);
@@ -14,7 +15,7 @@ export function matchesLiveMcpInventory(inventory, names) {
 }
 
 /** Own the realtime wire and input ordering in the Codex Worker for one admitted call. */
-export async function* runLiveSession({ rpc, scope, live, signal, initialTurn }) {
+export async function* runLiveSession({ rpc, scope, live, signal, initialTurn, invocationId }) {
   let turnId;
   let completedTurnId;
   let children;
@@ -178,7 +179,7 @@ export async function* runLiveSession({ rpc, scope, live, signal, initialTurn })
         children.advanceRootTurn(turnId);
       }
       const child = await children.observe(next.notice);
-      if (child.event) await live.observeSubexecution?.(child.event);
+      if (child.event) await live.observeSubexecution?.(projectCodexSubexecution(child.event, invocationId).event);
       if (params?.threadId !== threadId || child.scope !== 'root') continue;
       const completed = method === 'turn/completed' && params.turn?.id === turnId;
       if (completed) {

@@ -62,6 +62,7 @@ test('keeps the same App Server live after the first turn, handles owner text an
   const controller = new AbortController();
   const generator = runLiveSession({
     rpc, scope, live, signal: controller.signal,
+    invocationId: 'live-invocation',
     initialTurn: { threadId: 'native', input: [{ type: 'text', text: 'bootstrap' }] },
   });
   assert.deepEqual((await generator.next()).value, { type: 'native_bound', nativeSessionId: 'native' });
@@ -115,11 +116,12 @@ test('keeps the same App Server live after the first turn, handles owner text an
   assert.equal(closed, true);
   assert.deepEqual(receipts, [{ requestId: 'owner-text', outcome: 'accepted', nativeTurnId: 'turn-2' }]);
   assert.equal(observed.filter((x) => x.method === 'thread/realtime/sdp').length, 1);
-  assert.deepEqual(childRecords.map(({ stage, root_turn_id, subexecution_id }) => [stage, root_turn_id, subexecution_id]), [
+  assert.deepEqual(childRecords.map(({ stage, rootTurnId, subexecutionId }) => [stage, rootTurnId, subexecutionId]), [
     ['started', 'turn-1', 'linked-child'], ['started', 'turn-1', 'linked-child'],
     ['message', 'turn-1', 'linked-child'], ['completed', 'turn-1', 'linked-child'],
   ]);
   assert.equal(childRecords[2].content, 'admitted child result');
+  assert.ok(childRecords.every(({ invocationId, kind }) => invocationId === 'live-invocation' && kind === 'subexecution'));
   assert.ok(!observed.some(({ params }) => params.threadId === 'linked-child'));
   assert.ok(sent.some(([method, params]) => method === 'turn/start' && params.clientUserMessageId === 'stored-message'));
   assert.ok(!sent.some(([, params]) => params.input?.[0]?.text === 'revoked'));
