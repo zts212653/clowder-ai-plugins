@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { stageNativeSdkOptions } from '../../src/sdk/native-profile-session.mjs';
 import { startBundledClaudeSdk } from './bundled-adapter.mjs';
 
 const nativeId = '6bc154f6-d6ed-4ad9-9dbe-3a5fc96712ee';
@@ -157,5 +161,29 @@ test('native compact reports only the manual same-session boundary even when the
     })));
     assert.equal(events.at(-1).outcome, 'completed');
     assert.equal(launches[0].exitRead, true);
+  }
+});
+
+test('the signed Claude SDK installs the admitted Bash hook even when local settings disable hooks', async (t) => {
+  const runHome = await mkdtemp(join(tmpdir(), 'claude-hook-options-'));
+  t.after(() => rm(runHome, { recursive: true, force: true }));
+  const custom = { matcher: 'Read', hooks: [{ type: 'command', command: 'local-fixture-hook' }] };
+  const settingsDocument = JSON.stringify({
+    disableAllHooks: true,
+    hooks: { PreToolUse: [custom], PostToolUse: [custom] },
+  });
+  const secretHook = join(runHome, 'secret-native-hook.mjs');
+  const { settingsPath } = await stageNativeSdkOptions({ runHome, settingsDocument, secretHook });
+  const settings = JSON.parse(await readFile(settingsPath, 'utf8'));
+  assert.equal(settings.disableAllHooks, false);
+  for (const event of ['PreToolUse', 'PostToolUse']) {
+    const [local, admitted] = settings.hooks[event];
+    assert.deepEqual(local, custom);
+    assert.equal(admitted.matcher, 'Bash');
+    assert.equal(admitted.hooks.length, 1);
+    assert.equal(admitted.hooks[0].type, 'command');
+    assert.equal(admitted.hooks[0].timeout, 8);
+    assert.ok(admitted.hooks[0].command.includes(process.execPath));
+    assert.ok(admitted.hooks[0].command.includes(secretHook));
   }
 });
