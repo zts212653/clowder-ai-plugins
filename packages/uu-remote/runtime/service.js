@@ -1,6 +1,6 @@
 import { decideHubApproval, listPendingDecisions, resolveUserMention, respondRuntimeInteraction } from './decisions.js';
 import { probeDisplayState } from './display-probe.js';
-import { focusClowderWindow } from './window-focus.js';
+import { focusClowderWindow, maximizeClowderWindow } from './window-focus.js';
 
 export const DEFAULT_REMOTE_PORT = 48125;
 export const FORBIDDEN_PORTS = new Set([3001, 3002, 3003, 3004, 3011, 3012, 5102, 6379, 6397, 6398, 6399]);
@@ -131,6 +131,7 @@ export class RemoteWorkspaceService {
     this.smartIme = options.smartIme ?? null;
     this.displayProbe = options.displayProbe ?? probeDisplayState;
     this.focusWindow = options.focusWindow ?? focusClowderWindow;
+    this.maximizeWindow = options.maximizeWindow ?? maximizeClowderWindow;
     this.listenPortOverride = options.listenPortOverride;
   }
 
@@ -471,6 +472,8 @@ export class RemoteWorkspaceService {
         return this.openWindow();
       case 'focus-window':
         return this.focusWindow();
+      case 'maximize-window':
+        return this.maximizeWindow();
       case 'display-probe': {
         const result = await this.displayProbe();
         let autoRotateMode = 'auto';
