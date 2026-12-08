@@ -28,6 +28,7 @@ import {
   type PluginModuleEntrypoint,
 } from '@clowder-ai/plugin-sdk';
 
+import { createEntityNudgeHooks } from './entity-nudge/entity-nudge-hooks.js';
 import type { MemoryHostPorts } from './host-port.js';
 import { dispatchMessageSearch } from './message-search/dispatch.js';
 import { openMemoryStorage } from './open-memory-storage.js';
@@ -147,6 +148,7 @@ async function activate(ports: MemoryHostPorts) {
   const messageSearch = admitMessageSearch && projectMessageSearchCandidates
     ? { admitMessageSearch, projectMessageSearchCandidates, lookupMessageSearchDecisions, assertCurrent }
     : undefined;
+  const entityNudgeHooks = createEntityNudgeHooks(storage, memorySource);
   const kv = new ThreadKvOperations(ports.memoryThreadKv);
   const matter = createMatterDispatch(storage, memorySource);
   const entity = createEntityDispatch(storage, memorySource);
@@ -193,9 +195,12 @@ async function activate(ports: MemoryHostPorts) {
       await Promise.allSettled(pendingTasteWrites);
       await documents?.close();
       await storage.close();
+      entityNudgeHooks.close();
       if (diary) diary.close();
     },
     actions: {
+      'memory.turnOpening': entityNudgeHooks.init,
+      'memory.turnClosed': entityNudgeHooks.ended,
       'memory.sessionOpening': (input: unknown, caller?: import('@clowder-ai/plugin-sdk').PluginActionContext): SessionInitResult => {
         const scope = input as SessionInitPayload | null;
         if (!scope || !caller || caller.userId !== scope.ownerUserId || caller.catId !== scope.catId ||

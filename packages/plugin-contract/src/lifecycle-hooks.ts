@@ -23,6 +23,14 @@ export interface SessionInitResult {
   }[];
 }
 
+export interface LifecycleFragmentValidation {
+  readonly fragments: readonly {
+    readonly id: string;
+    readonly presentationKey?: string;
+    readonly opaqueRefs: readonly string[];
+  }[];
+}
+
 export interface TurnInitPayload extends LifecycleScope {
   readonly invocationId: string;
   readonly sessionEpoch: number;
@@ -32,7 +40,9 @@ export interface TurnInitPayload extends LifecycleScope {
     readonly origin: 'human' | 'cat' | 'connector';
   };
   readonly recentMessageRefs: readonly string[];
-  readonly turnSignals?: Readonly<Record<string, unknown>>;
+  readonly turnSignals?: Readonly<Record<string, unknown>> & {
+    readonly lifecycleValidation?: LifecycleFragmentValidation;
+  };
   readonly presentationBudget: { readonly maxChars: number; readonly maxFragments: number };
 }
 

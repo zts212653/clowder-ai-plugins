@@ -21,8 +21,12 @@ features:
     resources: []
     contributions:
       - { type: lifecycle-hook, id: opening }
+      - { type: lifecycle-hook, id: turn-opening }
+      - { type: lifecycle-hook, id: turn-closed }
 contributions:
   - { type: lifecycle-hook, id: opening, hook: session.init, method: memory.sessionOpening }
+  - { type: lifecycle-hook, id: turn-opening, hook: turn.init, method: memory.turnOpening }
+  - { type: lifecycle-hook, id: turn-closed, hook: turn.ended, method: memory.turnClosed }
 runtime:
   transport: builtin
   entrypoint: dist/plugin-entrypoint.js
