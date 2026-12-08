@@ -45,10 +45,15 @@ export async function buildCollectiveClient(outdir = path.resolve(root, '../asse
     sha256: hash(landing),
     contentType: 'image/png',
   });
-  const htmlSource = await readFile(path.join(root, 'src/index.html'), 'utf8');
-  const html = Buffer.from(htmlSource.replaceAll('\r\n', '\n'));
-  await writeFile(path.join(outdir, 'index.html'), html);
-  files.push({ path: '/index.html', size: html.length, sha256: hash(html), contentType: 'text/html; charset=utf-8' });
+  for (const [source, destination] of [
+    ['index.html', 'index.html'],
+    ['html-preview.html', 'collective-client/html-preview.html'],
+  ]) {
+    const htmlSource = await readFile(path.join(root, 'src', source), 'utf8');
+    const html = Buffer.from(htmlSource.replaceAll('\r\n', '\n'));
+    await writeFile(path.join(outdir, destination), html);
+    files.push({ path: '/' + destination, size: html.length, sha256: hash(html), contentType: 'text/html; charset=utf-8' });
+  }
   files.sort((a, b) => a.path.localeCompare(b.path, 'en'));
   const clientBuildId = 'collective-client-v2';
   const assetDigest = hash(JSON.stringify(files.map(({ path, size, sha256 }) => ({ path, size, sha256 }))));

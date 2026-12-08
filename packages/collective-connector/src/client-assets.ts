@@ -22,11 +22,25 @@ export function createCollectiveAssetResponder(assets: CollectiveClientAssets | 
       gzip: compressed && compressed.length < asset.bytes.length ? compressed : undefined,
     }];
   }));
-  return (request: IncomingMessage, response: ServerResponse, path: string, documentNonce: string) => {
+  return (
+    request: IncomingMessage, response: ServerResponse, path: string, documentNonce: string,
+    allowedOrigins: ReadonlySet<string>,
+  ) => {
     if (request.method !== 'GET') return false;
     const asset = prepared.get(path === '/' ? '/index.html' : path);
     if (!asset) return false;
     response.setHeader('content-type', asset.contentType);
+    if (path === '/collective-client/html-preview.html') {
+      const frameAncestors = ["'self'", ...allowedOrigins].join(' ');
+      response.setHeader(
+        'content-security-policy',
+        `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; sandbox allow-scripts; frame-ancestors ${frameAncestors}`,
+      );
+      response.setHeader('connection-allowlist', '()');
+      response.setHeader('x-dns-prefetch-control', 'off');
+      response.writeHead(200, { 'content-length': asset.bytes.length }).end(asset.bytes);
+      return true;
+    }
     if (asset.html) {
       const bytes = Buffer.from(asset.bytes.toString('utf8').replace('</head>',
         `<meta name="collective-widget-nonce" content="${documentNonce}"></head>`));

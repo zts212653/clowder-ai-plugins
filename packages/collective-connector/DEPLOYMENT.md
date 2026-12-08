@@ -70,6 +70,8 @@ COLLECTIVE_AUTH_PROVIDERS=passcode \
 
 使用 Caddy 或 Nginx 中的一种，把整个域名的根路径转给同一个 Service。让 Service 处理 CORS，代理保留原始
 `Origin`、`Authorization` 和 Cookie。浏览器依赖同域名的相对资源路径和获准的 Café 嵌入来源。
+使用自定义代理规则时，透传 `/collective-client/html-preview.html` 的 `Content-Security-Policy` 和
+`Connection-Allowlist` 响应头，以保持 HTML 作品预览的隔离。
 
 ### Caddy
 

@@ -31,6 +31,7 @@ it('builds the distributed client from the plugin source and locked build depend
       '/collective-client/app.css',
       '/collective-client/app.js',
       '/collective-client/collective-landing-A.png',
+      '/collective-client/html-preview.html',
       '/index.html',
     ]);
     for (const file of manifest.files) {

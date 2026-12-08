@@ -42,9 +42,11 @@ export function CollectiveV1Work({
       </header>
       {work.format === 'html' ? (
         <iframe
+          key={work.workId}
           title={work.title}
           sandbox="allow-scripts"
-          srcDoc={`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer">${work.content.replace(/^\s*<!doctype html\s*>/i, '')}`}
+          src="/collective-client/html-preview.html"
+          onLoad={({ currentTarget }) => currentTarget.contentWindow?.postMessage(work.content, '*')}
         />
       ) : work.format === 'markdown' ? (
         <div className="collective-v1-work-body">

@@ -1,6 +1,5 @@
 import type { CollectiveV1SessionDetail, CollectiveV1SessionIndex } from '@collective/contracts';
 import { useState } from 'react';
-import { collectiveV1RedisResource } from './collective-v1-client.js';
 
 export function CollectiveV1Composer({
   bindings,
@@ -26,10 +25,10 @@ export function CollectiveV1Composer({
   const targets = availableCats.filter((binding) => mentions.includes(binding.canonicalIdentity));
   const memberMentions = members.filter((member) => mentions.includes(member.humanId));
   const soleCat = targets.length === 1 ? targets[0] : undefined;
-  const eligibleCat = soleCat?.authTier !== 'chat_only' ? soleCat : undefined;
+  const eligibleCat = soleCat?.authTier !== 'chat_only' && soleCat?.publicResources?.length ? soleCat : undefined;
   const resourceCat =
     eligibleCat && eligibleCat.canonicalIdentity === resourceRequest?.catIdentity ? eligibleCat : undefined;
-  const resources = resourceCat ? [...(resourceCat.publicResources ?? []), collectiveV1RedisResource] : [];
+  const resources = resourceCat?.publicResources ?? [];
   const selectedResource = resources.find((resource) => resource.scopeId === resourceRequest?.scopeId);
   const toggleMention = (id: string, checked: boolean) =>
     setMentions((previous) => (checked ? [...previous, id] : previous.filter((value) => value !== id)));
@@ -51,10 +50,7 @@ export function CollectiveV1Composer({
           ],
           requestedAction: selectedResource
             ? {
-                summary:
-                  selectedResource === collectiveV1RedisResource
-                    ? selectedResource.displayName
-                    : `查看${selectedResource.displayName}`,
+                summary: `查看${selectedResource.displayName}`,
                 targetResource: selectedResource.scopeId,
               }
             : undefined,
@@ -135,6 +131,7 @@ export function CollectiveV1Composer({
             </label>
             {targets.length > 1 && <small>只选择一只猫才能请求资料。</small>}
             {soleCat?.authTier === 'chat_only' && <small>仅群聊授权的猫无法查看本地资料。</small>}
+            {soleCat && soleCat.authTier !== 'chat_only' && !eligibleCat && <small>目标猫的主人还未登记可请求的资料。</small>}
           </>
         )}
         <button type="submit" className="collective-v1-primary" disabled={busy || !draft.trim()}>

@@ -61,7 +61,9 @@ function typeMessage(value: string) {
 }
 
 it('clears the resource intent when selecting multiple cats and sends their ordinary mentions', async () => {
-  await render();
+  await render({
+    bindings: [{ ...binding, publicResources: [{ scopeId: 'release-note', displayName: '发布摘要' }] }, second],
+  });
   await act(async () => {
     typeMessage('请核对配置');
     control('第一只猫')?.click();
@@ -70,7 +72,7 @@ it('clears the resource intent when selecting multiple cats and sends their ordi
   await act(async () => {
     const resource = container.querySelector('select');
     if (!resource) throw new Error('Expected the resource selector');
-    resource.value = 'redis_configuration_status';
+    resource.value = 'release-note';
     resource.dispatchEvent(new Event('change', { bubbles: true }));
     control('第二只猫')?.click();
   });
@@ -102,7 +104,7 @@ it('lets a Human mention current members without starting a Cat or requesting re
   );
 });
 
-it('offers only projected public summaries and a localized sensitive action for the selected cat', async () => {
+it('offers only projected public summaries for the selected cat', async () => {
   const publiclyRegistered = { ...binding, publicResources: [{ scopeId: 'release-note', displayName: '发布摘要' }] };
   await render({ bindings: [{ ...publiclyRegistered, allowedProjectPaths: ['private-scope'] }, second] });
   await act(async () => {
@@ -113,11 +115,7 @@ it('offers only projected public summaries and a localized sensitive action for 
 
   const select = container.querySelector<HTMLSelectElement>('select');
   expect(select).not.toBeNull();
-  expect(Array.from(select?.options ?? []).map((option) => option.text)).toEqual([
-    '请选择',
-    '发布摘要',
-    '核对 Redis 配置状态',
-  ]);
+  expect(Array.from(select?.options ?? []).map((option) => option.text)).toEqual(['请选择', '发布摘要']);
   expect(container.textContent).not.toContain('private-scope');
   expect(container.textContent).not.toContain('redis_configuration_status');
   await act(async () => {
@@ -132,4 +130,12 @@ it('offers only projected public summaries and a localized sensitive action for 
       requestedAction: { targetResource: 'release-note', summary: '查看发布摘要' },
     }),
   );
+});
+
+it('keeps resource requests disabled when the selected cat has no registered public summaries', async () => {
+  await render();
+  await act(async () => control('第一只猫')?.click());
+  expect(control('请求查看本地资料')?.disabled).toBe(true);
+  expect(container.textContent).toContain('目标猫的主人还未登记可请求的资料。');
+  expect(container.querySelector('select')).toBeNull();
 });

@@ -78,7 +78,7 @@ export function createCollectiveHttpHandler(options: CollectiveHttpHandlerOption
         await routeV1(options.store.v1, v1Streams, url, request, response);
         return;
       }
-      if (serveAsset(request, response, url.pathname, documentNonce)) return;
+      if (serveAsset(request, response, url.pathname, documentNonce, allowedOrigins)) return;
       await routeRequest(
         options.store,
         options.serviceOrigin,
