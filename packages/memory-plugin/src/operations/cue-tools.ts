@@ -39,6 +39,7 @@ export async function createCueTools(storage: Storage, ports: MemoryHostPorts, m
     !admitMessageSearch || !projectMessageSearchCandidates || !readMessageNavigationSource || !hasAuthoredHtmlWidget)
     return native ? createPreparedCueTools(storage, source, { native }) : undefined;
   const { assertCurrent, lookupMessageSearchDecisions } = source;
+  const readPreparationProjectGeneration = native?.readPreparationProjectGeneration?.bind(native);
   const tasteLifecycle = new TasteMemoryLifecycleStore(storage.db);
   const repository = new FileTasteRepository(memoryData.tasteProjectRoot);
   const taste = new CanonicalTasteMemoryCueSource(repository, memoryData.tasteOwnerUserId, tasteLifecycle);
@@ -47,6 +48,9 @@ export async function createCueTools(storage: Storage, ports: MemoryHostPorts, m
     homeProjectPath: config.homeProjectPath, homeDocsRoot: config.docsRoot,
     async currentProjectPath() { return (await currentWorkPreparationScope())?.projectPath; },
     assertCurrent, embedding,
+    ...(readPreparationProjectGeneration ? {
+      readGeneration: (collectionId: string) => readPreparationProjectGeneration({ collectionId }),
+    } : {}),
     published: config.publishedRoot ? new PublishedDocumentSource(config.publishedRoot, {
       exclude: config.excludes, lifecycle: tasteLifecycle, ownerUserId: config.ownerUserId,
     }) : undefined,

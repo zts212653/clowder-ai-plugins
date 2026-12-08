@@ -60,6 +60,7 @@ export class ContextProjectCueSource {
     currentProjectPath(): Promise<string | undefined>;
     assertCurrent(): Promise<void>;
     embedding?: MemoryHostPorts['memoryEmbedding'];
+    readGeneration?(collectionId: string): Promise<VectorGenerationId | null>;
     published?: Pick<PublishedDocumentSource, 'snapshot'>;
   }) {}
 
@@ -71,14 +72,10 @@ export class ContextProjectCueSource {
       realpath(this.config.homeProjectPath).catch(() => null),
     ]);
     if (!project || !home) return null;
-    if (project === home) {
-      const root = await realpath(this.config.homeDocsRoot).catch(() => null);
-      const id = 'project:cat-cafe';
-      return root ? { id, root, binding: sha(JSON.stringify([id, project, root])), privateSource: false } : null;
-    }
+    const homeBound = project === home;
     let name = basename(path).toLowerCase().replace(/[^a-z0-9-]/g, '-');
     if (!/^[a-z]/.test(name)) name = `p${name}`;
-    const id = `project:${name}-${sha(resolve(path)).slice(0, 8)}`;
+    const id = homeBound ? 'project:cat-cafe' : `project:${name}-${sha(resolve(path)).slice(0, 8)}`;
     const saved = await readFile(join(this.config.dataDir, 'library', 'collections.json'), 'utf8').catch(() => null);
     if (!saved) return null;
     const manifests = z.array(z.unknown()).parse(JSON.parse(saved))
@@ -88,12 +85,13 @@ export class ContextProjectCueSource {
     const [manifest] = manifests;
     if (!manifest || manifest.kind !== 'project' || manifest.status !== 'active') return null;
     const root = await realpath(manifest.root).catch(() => null);
-    if (root !== project) return null;
+    const expectedRoot = homeBound ? await realpath(this.config.homeDocsRoot).catch(() => null) : project;
+    if (!root || root !== expectedRoot) return null;
     const privateSource = manifest.sensitivity === 'private' || manifest.sensitivity === 'restricted';
     if (privateSource && manifest.ownerUserId !== scope.ownerUserId) return null;
     return {
       id, root,
-      dbPath: join(this.config.dataDir, 'library', id.replace(':', '-'), 'evidence.sqlite'),
+      ...(homeBound ? {} : { dbPath: join(this.config.dataDir, 'library', id.replace(':', '-'), 'evidence.sqlite') }),
       binding: sha(JSON.stringify([id, project, root, manifest.ownerUserId ?? null,
         manifest.sensitivity, manifest.status, manifest.updatedAt])),
       privateSource,
@@ -202,8 +200,11 @@ export class ContextProjectCueSource {
     const bound = coordinate ? await this.bind(input.scope) : null;
     if (!coordinate || !bound || coordinate.collectionId !== bound.id || coordinate.binding !== bound.binding)
       return unavailable('scope_revoked');
-    const candidate = await this.config.embedding?.embedQuery(coordinate.anchor);
-    const current = await this.project(bound, coordinate.anchor, candidate?.model.generationId === 'g1' ? 'g1' : 'g0');
+    const generation = this.config.readGeneration
+      ? await this.config.readGeneration(bound.id)
+      : (await this.config.embedding?.embedQuery(coordinate.anchor))?.model.generationId === 'g1' ? 'g1' : 'g0';
+    if (!generation) return unavailable('scope_revoked');
+    const current = await this.project(bound, coordinate.anchor, generation);
     if (current.failure) return unavailable(current.failure);
     if (current.source.revision !== input.expectedRevision) return unavailable('source_corrected');
     if ((await this.bind(input.scope))?.binding !== bound.binding) return unavailable('scope_revoked');

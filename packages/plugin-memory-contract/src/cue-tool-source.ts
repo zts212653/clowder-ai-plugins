@@ -89,4 +89,6 @@ export interface MemoryCueToolSourcePort {
   verifyCueHandle(input: z.infer<typeof cueToolVerifyHandleSchema>): CueToolHandleVerification;
   readCueSource(input: z.infer<typeof cueToolReadSourceSchema>): Promise<z.infer<typeof cueToolReadResultSchema>>;
   hasCueApplicationEvidence(input: z.infer<typeof cueToolApplicationEvidenceSchema>): Promise<boolean>;
+  /** Returns the active generation of this prepared handle's mounted project collection. */
+  readPreparationProjectGeneration?(input: { collectionId: string }): Promise<'g0' | 'g1' | null>;
 }
