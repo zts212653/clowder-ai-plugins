@@ -5,11 +5,14 @@
   var F = window.SGFormat;
   var request = window.SGBridge.request;
   var copy = window.SGBridge.copy;
+  var governance = window.SGGovernance;
 
   var els = {
     empty: document.getElementById('empty'),
     registration: document.getElementById('registered-sources'),
     data: document.getElementById('data'),
+    hero: document.getElementById('hero-card'),
+    categoryFilters: document.getElementById('category-filters'),
     progress: document.getElementById('progress'),
     totals: document.getElementById('totals'),
     volumes: document.getElementById('volumes'),
@@ -30,19 +33,9 @@
     search: document.getElementById('file-search'),
     volume: document.getElementById('filter-volume'),
     thread: document.getElementById('filter-thread'),
-    category: document.getElementById('filter-category'),
     clear: document.getElementById('clear-filters'),
     resultCount: document.getElementById('result-count'),
     drawer: document.getElementById('drawer'),
-    archives: document.getElementById('conversation-archives'),
-    archiveSearch: document.getElementById('conversation-archive-search'),
-    archiveMore: document.getElementById('conversation-archive-more'),
-    archiveStatus: document.getElementById('conversation-archive-status'),
-    archiveItems: document.getElementById('conversation-archive-items'),
-    conversationTrash: document.getElementById('conversation-trash'),
-    trashStatus: document.getElementById('conversation-trash-status'),
-    trashMore: document.getElementById('conversation-trash-more'),
-    trashItems: document.getElementById('conversation-trash-items'),
   };
 
   var state = {
@@ -61,9 +54,6 @@
     sourcePath: '',
     conversationPath: [],
     filters: { query: '', volume: '', threadId: '', category: '' },
-    archiveFilters: {},
-    archivePage: { nextOffset: null, read: 0 },
-    trashPage: { nextOffset: null, read: 0 },
     offset: 0,
     limit: 50,
     busy: false,
@@ -73,7 +63,7 @@
     error: '',
     requestSeq: 0,
     summaryKey: '',
-    categoryKey: null,
+    volumeKey: null,
     filterOptionsKey: '',
     scanStartedAt: 0,
     lastScanMs: null,
@@ -334,10 +324,10 @@
     if (autoHide) {
       state.noticeTimer = setTimeout(function () {
         state.notice = null;
-        render();
+        renderChrome();
       }, 3500);
     }
-    render();
+    renderChrome();
   }
 
   function render() {
@@ -362,7 +352,7 @@
       state.phase === 'unavailable';
 
     els.scanBtn.hidden = state.phase === 'unavailable' || state.sourceUnavailable;
-    els.scanBtn.textContent = running ? '正在扫描…' : '开始扫描';
+    els.scanBtn.textContent = running ? '正在扫描…' : dataVisible ? '重新扫描' : '开始扫描';
     els.scanBtn.disabled = running || state.busy || state.phase === 'loading';
     els.meta.textContent = metaText(running);
 
@@ -392,6 +382,7 @@
     }
 
     els.data.hidden = !dataVisible;
+    els.hero.hidden = !dataVisible;
     els.registration.hidden = dataVisible || state.registration.length === 0;
     if (!els.registration.hidden && !els.registration.firstChild) {
       var roots = state.registration.map(function (root) {
@@ -422,13 +413,13 @@
     var key = summaryRenderKey(summary);
     if (key !== state.summaryKey) {
       state.summaryKey = key;
-      state.categoryKey = null;
-      R.clear(els.totals);
-      R.clear(els.volumes);
+      state.volumeKey = null;
+
       R.clear(els.unscanned);
       R.clear(els.scope);
-      els.totals.appendChild(R.renderTotals(summary));
-      els.volumes.appendChild(R.renderVolumes(summary));
+      els.volumes.replaceChildren(R.renderVolumes(summary, chooseVolume));
+      els.categoriesSection.hidden = summary.categories.length === 0;
+      els.categories.replaceChildren(R.renderCategories(summary, { onCategory: pickCategory }));
       var unscanned = R.renderUnscanned(summary);
       if (unscanned) els.unscanned.appendChild(unscanned);
       var scope = R.renderScope(summary, state.detailsAvailable ? function (root) {
@@ -447,19 +438,23 @@
         els.scopeNote.hidden = true;
       }
     }
-    if (state.categoryKey !== state.filters.category) {
-      state.categoryKey = state.filters.category;
-      R.clear(els.categories);
-      els.categoriesSection.hidden = summary.categories.length === 0;
-      if (!els.categoriesSection.hidden) {
-        els.categories.appendChild(
-          R.renderCategories(summary, {
-            category: state.filters.category,
-            onCategory: pickCategory,
-          }),
-        );
-      }
+    syncCapacityFilters();
+  }
+
+  function syncCapacityFilters() {
+    var selectedVolume = state.filters.volume;
+    if (state.volumeKey !== selectedVolume) {
+      state.volumeKey = selectedVolume;
+      els.totals.replaceChildren(R.renderTotals(state.summary, selectedVolume));
+      els.volumes.querySelectorAll('button[data-volume]').forEach(function (button) {
+        button.setAttribute('aria-pressed', String(button.dataset.volume === selectedVolume));
+      });
     }
+    [els.categories, els.categoryFilters].forEach(function (group) {
+      group.querySelectorAll('button[data-category]').forEach(function (button) {
+        button.setAttribute('aria-pressed', String(button.dataset.category === state.filters.category));
+      });
+    });
   }
 
   function renderFilesView() {
@@ -485,9 +480,9 @@
           if (state.conversationPath.length !== 1 || row.id === '__unknown__') return entry;
           return R.el('div', { class: 'head-actions' }, [entry,
             R.el('button', { class: 'btn ghost', type: 'button', text: '归档',
-              onClick: function () { void changeConversation(row.id, 'archive'); } }),
+              onClick: function () { void governance.changeConversation(row.id, 'archive'); } }),
             R.el('button', { class: 'btn ghost danger-text', type: 'button', text: '移至回收站',
-              onClick: function () { void changeConversation(row.id, 'trash'); } })]);
+              onClick: function () { void governance.changeConversation(row.id, 'trash'); } })]);
         })));
       } else if (state.view === 'worktrees') {
         els.files.appendChild(
@@ -528,6 +523,7 @@
           : '文件';
     }
     syncFilterValues();
+    syncCapacityFilters();
     els.resultCount.textContent = resultText();
     els.clear.hidden = !M.filterActive(state.filters);
   }
@@ -541,53 +537,25 @@
         onClick: function () { state.sourcePath = ''; void loadFiles(true); } }));
       return;
     }
-    if (state.filters.category === 'transcript') {
-      els.viewSwitch.hidden = false;
-      var grouped = state.view === 'conversations';
-      var parent = state.conversationPath.at(-1);
-      if (grouped && parent) {
-        els.viewSwitch.appendChild(R.el('button', { class: 'btn ghost', type: 'button', text: '返回 · ' + parent.label,
-          onClick: function () { state.conversationPath.pop(); void loadFiles(true); } }));
-      }
-      els.viewSwitch.appendChild(R.el('button', { class: 'btn ghost', type: 'button', text: grouped ? '按文件查看' : '按会话汇总',
-        onClick: function () {
-          state.view = grouped ? 'files' : 'conversations';
-          state.conversationPath = [];
-          void loadFiles(true);
-        } }));
-      return;
+    els.viewSwitch.hidden = false;
+    var grouped = state.view === 'conversations';
+    var parent = state.conversationPath.at(-1);
+    if (grouped && parent) {
+      els.viewSwitch.appendChild(R.el('button', { class: 'btn ghost', type: 'button', text: '返回 · ' + parent.label,
+        onClick: function () { state.conversationPath.pop(); void loadFiles(true); } }));
     }
-    var visible = state.filters.category === 'worktree' || state.view === 'worktrees' || !!state.worktreePath;
-    els.viewSwitch.hidden = !visible;
-    if (!visible) return;
-    var label = state.view === 'worktrees'
-      ? '按实际工作树目录聚合，点击目录展开文件'
-      : state.worktreePath
-        ? '工作树 · ' + M.worktreeName(state.worktreePath)
-        : '文件视图';
-    els.viewSwitch.appendChild(R.el('span', { class: 'view-label', text: label }));
-    if (state.view === 'worktrees') {
-      els.viewSwitch.appendChild(R.el('button', {
-        class: 'btn ghost',
-        type: 'button',
-        text: '按文件查看',
-        onClick: switchToFiles,
-      }));
-    } else if (state.worktreePath) {
-      els.viewSwitch.appendChild(R.el('button', {
-        class: 'btn ghost',
-        type: 'button',
-        text: '返回工作树',
-        onClick: openWorktrees,
-      }));
-    } else {
-      els.viewSwitch.appendChild(R.el('button', {
-        class: 'btn ghost',
-        type: 'button',
-        text: '按工作树汇总',
-        onClick: openWorktrees,
-      }));
-    }
+    [
+      ['按文件查看', state.view === 'files' && !state.worktreePath, switchToFiles],
+      [state.worktreePath ? '返回工作树' : '按工作树汇总', state.view === 'worktrees', openWorktrees],
+      ...(state.filters.category === 'transcript' ? [['按会话汇总', grouped, function () {
+        state.view = 'conversations';
+        state.conversationPath = [];
+        void loadFiles(true);
+      }]] : []),
+    ].forEach(function (item) {
+      els.viewSwitch.appendChild(R.el('button', { class: 'btn ghost', type: 'button', text: item[0],
+        'aria-pressed': String(item[1]), onClick: item[2] }));
+    });
   }
 
   function metaText(running) {
@@ -634,13 +602,10 @@
   function syncFilterValues() {
     var volumes = state.summary ? state.summary.volumes || [] : [];
     var threads = state.report && Array.isArray(state.report.threads) ? state.report.threads : [];
-    var categories = state.summary ? state.summary.categories || [] : [];
     els.volume.value = state.filters.volume;
     els.thread.value = state.filters.threadId;
-    els.category.value = state.filters.category;
     els.volume.disabled = volumes.length === 0;
     els.thread.disabled = threads.length === 0;
-    els.category.disabled = categories.length === 0;
     if (els.search.value !== state.filters.query) els.search.value = state.filters.query;
   }
 
@@ -655,18 +620,9 @@
       '全部卷',
     );
     var categories = state.summary.categories.length > 0
-      ? state.summary.categories.map(function (category) {
-          return {
-            value: category.id,
-            label: category.id === 'worktree' && state.summary.worktreeCount !== null
-              ? category.label + ' · ' + F.countText(state.summary.worktreeCount) + ' 个目录'
-              : category.label + ' · ' + F.countText(category.fileCount),
-          };
-        })
-      : M.knownCategories().map(function (id) {
-          return { value: id, label: M.categoryLabel(id) };
-        });
-    fillSelect(els.category, categories, '全部类别');
+      ? state.summary.categories
+      : M.knownCategories().map(function (id) { return { id: id, label: M.categoryLabel(id) }; });
+    els.categoryFilters.replaceChildren(R.renderCategoryFilters(categories, chooseCategory));
     var threads = state.report && Array.isArray(state.report.threads) ? state.report.threads : [];
     fillSelect(
       els.thread,
@@ -676,6 +632,7 @@
       '全部来源',
     );
     syncFilterValues();
+    syncCapacityFilters();
   }
 
   function fillSelect(select, options, allLabel) {
@@ -875,86 +832,6 @@
     }
   }
 
-  async function readRetainedConversations(archived, offset = 0) {
-    var status = archived ? els.archiveStatus : els.trashStatus;
-    var list = archived ? els.archiveItems : els.trashItems;
-    var collection = archived ? 'archived' : 'trash';
-    var page = archived ? state.archivePage : state.trashPage;
-    var more = archived ? els.archiveMore : els.trashMore;
-    var read = ++page.read;
-    var filters = state.archiveFilters;
-    if (!offset) {
-      page.nextOffset = null;
-      more.hidden = true;
-    }
-    more.disabled = true;
-    try {
-      var response = await request('POST', 'conversation-lifecycle', {
-        action: archived ? 'list-archived' : 'list-trash',
-        ...(archived ? filters : {}),
-        ...(offset ? { offset: offset } : {}),
-      });
-      if (read !== page.read) return;
-      if (!Array.isArray(response[collection])) {
-        status.textContent = response.reason === 'invalid-request' && (archived || offset)
-          ? (archived ? '当前宿主尚未提供归档筛选或分页。' : '当前宿主尚未提供回收站分页。')
-          : '当前宿主尚未提供此会话管理能力。';
-        return;
-      }
-      status.textContent = response[collection].length || offset ? '' : archived
-        ? (filters.query || filters.project ? '没有符合筛选条件的归档会话。' : '当前账号没有已归档会话。')
-        : '会话回收站为空。';
-      var rows = response[collection].map(function (thread) {
-        return R.el('li', { class: 'retention-row' }, [
-          R.el('div', {}, [
-            R.el('strong', { text: thread.title || '未命名会话' }),
-            ...(thread.projectPath ? [R.el('p', { class: 'retention-path', text: thread.projectPath })] : []),
-          ]),
-          R.el('button', { class: 'btn ghost', type: 'button', text: archived ? '取消归档' : '恢复',
-            onClick: function () { void changeConversation(thread.threadId, archived ? 'unarchive' : 'restore'); } }),
-        ]);
-      });
-      if (offset) list.append(...rows);
-      else list.replaceChildren(...rows);
-      page.nextOffset = response.nextOffset ?? null;
-      more.hidden = page.nextOffset === null;
-    } catch {
-      if (read !== page.read) return;
-      status.textContent = '暂时无法读取会话列表。';
-    } finally {
-      if (read === page.read) more.disabled = false;
-    }
-  }
-
-  async function changeConversation(threadId, intent) {
-    try {
-      var plan = await request('POST', 'conversation-lifecycle', { action: 'plan', threadId: threadId, intent: intent });
-      if (!plan.planId) {
-        setNotice('warn', plan.state === 'unavailable' ? '当前宿主尚未提供此会话管理能力。' : '无法为此会话准备操作，请核对当前状态。');
-        return;
-      }
-      var labels = { archive: '归档', unarchive: '取消归档', trash: '移至回收站', restore: '恢复' };
-      var impact = plan.transcript ? intent === 'trash' ? '本次会同时移入宿主管理的执行记录。' : '本次会同时还原宿主管理的执行记录。' : '';
-      if (intent === 'trash' && plan.worktrees?.length) impact += plan.worktrees.length + ' 个关联工位继续由工位隔离管理。';
-      if (!await window.SGBridge.confirm(labels[intent] + '「' + (plan.title || '未命名会话') + '」？' + impact)) return;
-      var receipt = await request('POST', 'conversation-lifecycle', {
-        action: 'apply', planId: plan.planId, operationId: plan.operationId || plan.planId, selectedIds: [],
-      });
-      if (receipt.state === 'applied') {
-        var receipts = { archive: '会话已归档。', unarchive: '会话已取消归档。', trash: '会话已移至回收站。', restore: '会话已恢复。' };
-        setNotice('ok', receipts[intent]);
-        if (els.archives.open) await readRetainedConversations(true);
-        if (els.conversationTrash.open) await readRetainedConversations(false);
-      } else {
-        var errors = { 'restore-path-occupied': '原执行记录路径已被占用。请核对路径后再恢复。',
-          'thread-working': '会话仍有运行中的任务。请等待完成后再试。' };
-        setNotice('warn', errors[receipt.reason] || '会话状态已变化，请重新核对。');
-      }
-    } catch {
-      setNotice('danger', '会话状态暂时无法更新。');
-    }
-  }
-
   function schedulePoll(delay) {
     clearTimeout(state.pollTimer);
     state.pollTimer = setTimeout(poll, delay);
@@ -1003,48 +880,30 @@
     }
   }
 
+  function chooseVolume(id) {
+    if (state.filters.volume === id) return;
+    state.filters.volume = id;
+    syncFilterValues();
+    syncCapacityFilters();
+    void loadFiles(true);
+  }
+
   function chooseCategory(id) {
     state.filters.category = id;
     state.view = id === 'worktree' ? 'worktrees' : 'files';
     state.conversationPath = [];
     state.sourcePath = '';
     state.worktreePath = '';
-    state.offset = 0;
-    if (state.summary) {
-      state.categoryKey = null;
-      renderStatic();
-    }
+    syncCapacityFilters();
     void loadFiles(true);
   }
 
   function pickCategory(id) {
-    if (state.filters.category === id) {
-      state.filters.category = '';
-      state.view = 'files';
-      state.worktreePath = '';
-      state.offset = 0;
-      if (state.summary) {
-        state.categoryKey = null;
-        renderStatic();
-      }
-      void loadFiles(true);
-    } else {
-      chooseCategory(id);
-    }
-    var target = document.getElementById('files-section');
-    if (target) target.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    chooseCategory(state.filters.category === id ? '' : id);
   }
 
   function openWorktrees() {
-    state.filters.category = 'worktree';
-    state.view = 'worktrees';
-    state.worktreePath = '';
-    state.offset = 0;
-    if (state.summary) {
-      state.categoryKey = null;
-      renderStatic();
-    }
-    void loadFiles(true);
+    chooseCategory('worktree');
   }
 
   function openWorktree(directory) {
@@ -1061,7 +920,7 @@
   function switchToFiles() {
     state.view = 'files';
     state.worktreePath = '';
-    state.offset = 0;
+    state.conversationPath = [];
     void loadFiles(true);
   }
 
@@ -1072,10 +931,6 @@
     state.sourcePath = '';
     state.offset = 0;
     els.search.value = '';
-    if (state.summary) {
-      state.categoryKey = null;
-      renderStatic();
-    }
     void loadFiles(true);
   }
 
@@ -1092,11 +947,12 @@
   }
 
   function openDrawer(row, trigger) {
+    governance.close(false);
     state.drawerTrigger = trigger;
     R.clear(els.drawer);
     els.drawer.appendChild(
       R.renderDrawer(row, {
-        onClose: closeDrawer,
+        onClose: function () { closeDrawer(); },
         onCopy: function (path) {
           copy(path)
             .then(function () {
@@ -1113,9 +969,8 @@
     els.drawer.querySelector('button').focus({ preventScroll: true });
   }
 
-  function closeDrawer() {
+  function closeDrawer(restoreFocus = true) {
     var trigger = state.drawerTrigger;
-    var restoreFocus = els.drawer.contains(document.activeElement);
     state.drawerTrigger = null;
     els.drawer.hidden = true;
     R.clear(els.drawer);
@@ -1123,23 +978,6 @@
   }
 
   function bind() {
-    els.archives.addEventListener('toggle', function () {
-      if (els.archives.open) void readRetainedConversations(true);
-    });
-    window.SGBridge.bindFormAction(els.archiveSearch, function () {
-      var fields = new FormData(els.archiveSearch);
-      state.archiveFilters = Object.fromEntries([...fields].map(([key, value]) => [key, value.trim()]).filter(([, value]) => value));
-      void readRetainedConversations(true);
-    });
-    els.archiveMore.addEventListener('click', function () {
-      if (state.archivePage.nextOffset !== null) void readRetainedConversations(true, state.archivePage.nextOffset);
-    });
-    els.conversationTrash.addEventListener('toggle', function () {
-      if (els.conversationTrash.open) void readRetainedConversations(false);
-    });
-    els.trashMore.addEventListener('click', function () {
-      if (state.trashPage.nextOffset !== null) void readRetainedConversations(false, state.trashPage.nextOffset);
-    });
     els.scanBtn.addEventListener('click', function () { void startScan(); });
     els.search.addEventListener('input', function () {
       clearTimeout(state.searchTimer);
@@ -1149,22 +987,25 @@
       }, 300);
     });
     els.volume.addEventListener('change', function () {
-      state.filters.volume = els.volume.value;
-      void loadFiles(true);
+      chooseVolume(els.volume.value);
     });
     els.thread.addEventListener('change', function () {
       state.filters.threadId = els.thread.value;
       void loadFiles(true);
     });
-    els.category.addEventListener('change', function () {
-      chooseCategory(els.category.value);
-    });
     els.clear.addEventListener('click', clearFilters);
     document.addEventListener('keydown', function (event) {
-      if (event.key === 'Escape' && !els.drawer.hidden) closeDrawer();
+      if (event.key === 'Escape' && !event.defaultPrevented && !els.drawer.hidden &&
+          !document.querySelector('dialog[open]')) closeDrawer();
     });
   }
 
+  governance.bind(setNotice, function () { closeDrawer(false); }, function () {
+    return new Map((state.report?.threads || []).map(function (thread) {
+      return [thread.id, thread.projectPath];
+    }));
+  });
   bind();
   void boot();
+  void window.SGRetention.refresh();
 })();

@@ -9,7 +9,9 @@
     if (event.source !== parent) return;
     var data = event.data;
     if (data && data.type === 'storage-governance.theme') {
-      var style = document.documentElement.style;
+      var root = document.documentElement;
+      root.dataset.theme = data.mode;
+      var style = root.style;
       Object.entries(data.colors).forEach(function (entry) {
         style.setProperty(entry[0], entry[1]);
       });

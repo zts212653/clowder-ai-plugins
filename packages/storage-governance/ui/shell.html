@@ -9,146 +9,181 @@
 </head>
 <body>
   <main class="page-scroll">
-  <div class="page" id="app">
-    <header class="page-head">
-      <div class="head-copy">
-        <h1 class="page-title">存储空间治理</h1>
-        <p class="page-sub">统计 Host 登记的会话、附件、作品、工作树、数据库与缓存占用。扫描只读，不移动、不删除任何文件。</p>
-      </div>
-      <div class="head-actions">
-        <span class="scan-meta" id="scan-meta" aria-live="polite"></span>
-        <button class="btn primary" id="scan-btn" type="button">开始扫描</button>
-      </div>
-    </header>
-
-    <details class="section" id="retention" aria-labelledby="retention-title">
-      <summary id="retention-title">我的隔离工位</summary>
-      <div class="section-head">
-        <button class="btn ghost" id="retention-refresh" type="button">刷新隔离清单</button></div>
-      <p class="section-note">工位可恢复到原路径。隔离满十四天后，可逐项确认永久清理。</p>
-      <p id="retention-status" role="status">正在读取隔离工位…</p>
-      <ul id="retention-items" class="retention-list"></ul>
-    </details>
-    <details class="section" id="worktree-policy">
-      <summary>工位保留预演</summary>
-      <form id="worktree-policy-preview" class="head-actions">
-        <label for="worktree-retain">每项目保留数</label>
-        <input class="input" id="worktree-retain" type="number" min="0" max="1000" value="15" required>
-        <button class="btn ghost" type="button">预演</button>
-      </form>
-      <div id="worktree-policy-settings" class="head-actions" hidden>
-        <label><input id="worktree-policy-auto" type="checkbox"> 自动隔离超出保留数的合格工位</label>
-        <label><input id="worktree-policy-prompt" type="checkbox" checked> 手动隔离前确认</label>
-        <button id="worktree-policy-save" class="btn primary" type="button">保存设置</button>
-      </div>
-      <p class="section-note" id="worktree-policy-status" role="status"></p>
-      <div id="worktree-policy-results"></div>
-    </details>
-    <details class="section" id="conversation-archives">
-      <summary>已归档会话</summary>
-      <form class="head-actions" id="conversation-archive-search">
-        <label>会话名称 <input class="input" name="query" type="search" maxlength="200"></label>
-        <label>项目路径 <input class="input" name="project" type="search" maxlength="500"></label>
-        <button class="btn ghost" type="button">筛选</button>
-      </form>
-      <p class="section-note" id="conversation-archive-status" role="status"></p>
-      <ul id="conversation-archive-items" class="retention-list"></ul>
-      <button class="btn ghost" id="conversation-archive-more" type="button" hidden>加载更多归档</button>
-    </details>
-    <details class="section" id="conversation-trash">
-      <summary>会话回收站</summary>
-      <p class="section-note" id="conversation-trash-status" role="status"></p>
-      <ul id="conversation-trash-items" class="retention-list"></ul>
-      <button class="btn ghost" id="conversation-trash-more" type="button" hidden>加载更多回收会话</button>
-    </details>
-    <dialog id="retention-confirm" aria-labelledby="retention-confirm-title" aria-describedby="retention-target">
-      <h2 class="section-title" id="retention-confirm-title">永久清理这个工位？</h2>
-      <p id="retention-target" class="retention-path"></p>
-      <p>清理后无法从隔离区恢复。宿主会再次核对账号、进程占用与文件变更。</p>
-      <div class="head-actions"><button class="btn ghost" type="button" value="cancel" autofocus>取消</button>
-        <button class="btn ghost danger-text" id="retention-purge" type="button" value="purge">确认永久清理此项</button></div>
-    </dialog>
-    <dialog id="storage-confirm" aria-labelledby="storage-confirm-message">
-      <p id="storage-confirm-message"></p>
-      <div class="head-actions">
-        <button class="btn ghost" type="button" value="cancel" autofocus>取消</button>
-        <button class="btn primary" type="button" value="confirm">确认</button>
-      </div>
-    </dialog>
-
-    <div id="notice" class="notice-slot" aria-live="polite"></div>
-    <div id="progress" class="progress-slot"></div>
-    <div id="empty" class="empty-slot" hidden></div>
-    <div id="registered-sources" class="fold-slot" hidden></div>
-
-    <div id="data" class="data" hidden>
-      <div id="totals"></div>
-      <p class="section-note capacity-note">想知道占了多少硬盘，看「磁盘占用」。稀疏或压缩文件的占用可能小于显示的「文件大小」。</p>
-
-      <section class="section" aria-labelledby="volumes-title">
-        <div class="section-head">
-          <div>
-            <h2 class="section-title" id="volumes-title">卷</h2>
-            <p class="section-note">整盘用量包含系统和其他应用；本应用占用只计本次扫描范围。</p>
-          </div>
+    <div class="page" id="app">
+      <header class="page-head">
+        <div class="head-copy">
+          <h1 class="page-title">存储空间治理</h1>
+          <p class="page-sub">扫描只读，不移动、不删除文件</p>
         </div>
+        <div class="head-actions">
+          <span class="scan-meta" id="scan-meta" aria-live="polite"></span>
+          <button class="btn primary" id="scan-btn" type="button">开始扫描</button>
+        </div>
+      </header>
+
+      <div id="notice" class="notice-slot" aria-live="polite"></div>
+      <div id="progress" class="progress-slot"></div>
+      <div id="empty" class="empty-slot" hidden></div>
+      <div id="registered-sources" class="fold-slot" hidden></div>
+
+      <section id="hero-card" class="hero-card" aria-label="容量全景" hidden>
+        <div id="totals"></div>
         <div id="volumes"></div>
+        <div id="categories-section" role="group" aria-label="类别占用分布">
+          <div id="categories"></div>
+        </div>
+        <p class="section-note capacity-note">磁盘占用为去重后的落盘空间。稀疏或压缩文件的磁盘占用可能小于文件大小。</p>
       </section>
 
-      <section class="section" id="categories-section" aria-labelledby="categories-title">
-        <div class="section-head">
-          <div>
-            <h2 class="section-title" id="categories-title">类别</h2>
-          </div>
-        </div>
-        <div id="categories"></div>
+      <section class="governance-cards" id="governance-cards" aria-label="治理工作区">
+        <button class="governance-card" data-governance-tab="policy" aria-haspopup="dialog" type="button">
+          <span class="governance-card-title">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg>
+            工位保留策略
+          </span>
+          <span class="governance-summary" id="governance-policy-summary">保留设置与隔离预演</span>
+          <span class="governance-card-action">配置策略 <span aria-hidden="true">›</span></span>
+        </button>
+        <button class="governance-card" data-governance-tab="isolation" aria-haspopup="dialog" type="button">
+          <span class="governance-card-title">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/></svg>
+            我的隔离工位
+          </span>
+          <span class="governance-summary" id="governance-isolation-summary">正在读取隔离清单…</span>
+          <span class="governance-card-action">管理隔离区 <span aria-hidden="true">›</span></span>
+        </button>
+        <button class="governance-card" data-governance-tab="conversations" aria-haspopup="dialog" type="button">
+          <span class="governance-card-title">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m5 4v6m4-6v6"/></svg>
+            会话归档与回收站
+          </span>
+          <span class="governance-summary" id="governance-conversations-summary">查看已归档和已删除会话</span>
+          <span class="governance-card-action">查看与恢复 <span aria-hidden="true">›</span></span>
+        </button>
       </section>
 
-      <section class="section" id="files-section" aria-labelledby="files-title">
-        <div class="section-head">
-          <div>
-            <h2 class="section-title" id="files-title">文件</h2>
-            <p class="section-note" id="result-count"></p>
+      <div id="data" class="data" hidden>
+        <section class="section explorer" id="files-section" aria-labelledby="files-title">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title" id="files-title">文件与工作树</h2>
+              <p class="section-note" id="result-count"></p>
+            </div>
+            <div id="view-switch" class="view-switch" hidden></div>
           </div>
-        </div>
-        <div class="toolbar">
-          <label class="sr-only" for="file-search">搜索路径或来源</label>
-          <input class="input search" id="file-search" type="search" placeholder="搜索路径" autocomplete="off" spellcheck="false">
-          <label class="sr-only" for="filter-volume">按卷筛选</label>
-          <select class="input select" id="filter-volume" aria-label="按卷筛选"></select>
-          <label class="sr-only" for="filter-thread">按来源筛选</label>
-          <select class="input select wide-select" id="filter-thread" aria-label="按来源筛选"></select>
-          <label class="sr-only" for="filter-category">按类别筛选</label>
-          <select class="input select" id="filter-category" aria-label="按类别筛选"></select>
-          <button class="btn ghost" id="clear-filters" type="button" hidden>清除筛选</button>
-        </div>
-        <div id="view-switch" class="view-switch" hidden></div>
-        <div id="files-table"></div>
-        <div id="pager" class="pager"></div>
-      </section>
-
-      <div id="unscanned" class="fold-slot"></div>
-
-      <section class="section scope-section" id="scope-section" aria-labelledby="scope-title">
-        <div class="section-head">
-          <div>
-            <h2 class="section-title" id="scope-title">扫描范围</h2>
-            <p class="section-note">只统计 Host 登记的根，不做全盘扫描。</p>
+          <div id="category-filters" class="category-filters" role="group" aria-label="按类别筛选"></div>
+          <div class="toolbar">
+            <label class="sr-only" for="file-search">搜索路径或来源</label>
+            <input class="input search" id="file-search" type="search" placeholder="搜索路径或来源" autocomplete="off" spellcheck="false">
+            <select class="input select" id="filter-volume" aria-label="按卷筛选"></select>
+            <select class="input select wide-select" id="filter-thread" aria-label="按来源筛选"></select>
+            <button class="btn ghost" id="clear-filters" type="button" hidden>清除筛选</button>
           </div>
+          <div id="files-table"></div>
+          <div id="pager" class="pager"></div>
+        </section>
+
+        <div id="unscanned" class="fold-slot"></div>
+
+        <section class="section scope-section" id="scope-section" aria-labelledby="scope-title">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title" id="scope-title">扫描范围</h2>
+              <p class="section-note">只统计 Host 登记的根，不做全盘扫描。</p>
+            </div>
+          </div>
+          <div id="scope" class="fold-slot"></div>
+          <p class="scope-note" id="scope-note" hidden>同一磁盘上的硬链接保留所有路径，汇总时只计一次。</p>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <aside class="drawer file-drawer" id="drawer" role="dialog" aria-modal="false" aria-label="文件详情" hidden></aside>
+  <div id="governance-scrim" aria-hidden="true"></div>
+  <aside class="drawer governance-drawer" id="governance-drawer" role="dialog" aria-modal="false" aria-label="治理工作区" hidden>
+    <div class="governance-drawer-head">
+      <div class="governance-tabs" role="tablist" aria-label="治理工作区">
+        <button class="btn" id="governance-tab-policy" data-governance-panel="policy" type="button" role="tab" aria-controls="governance-panel-policy" aria-selected="true">保留策略与预演</button>
+        <button class="btn" id="governance-tab-isolation" data-governance-panel="isolation" type="button" role="tab" aria-controls="governance-panel-isolation" aria-selected="false" tabindex="-1">隔离工位</button>
+        <button class="btn" id="governance-tab-conversations" data-governance-panel="conversations" type="button" role="tab" aria-controls="governance-panel-conversations" aria-selected="false" tabindex="-1">会话清理</button>
+      </div>
+      <button class="btn ghost close-button" id="governance-close" type="button" aria-label="关闭治理工作区">×</button>
+    </div>
+
+    <div class="governance-panel" id="governance-panel-policy" role="tabpanel" aria-labelledby="governance-tab-policy">
+      <section id="worktree-policy">
+        <h2 class="section-title">工位保留策略</h2>
+        <form id="worktree-policy-preview" class="governance-form">
+          <label for="worktree-retain">每项目保留数</label>
+          <input class="input" id="worktree-retain" type="number" min="0" max="1000" value="15" required>
+          <button class="btn secondary" id="worktree-policy-run" type="button">执行预演</button>
+        </form>
+        <div id="worktree-policy-settings" class="governance-form" hidden>
+          <label><input class="switch" id="worktree-policy-auto" type="checkbox" role="switch"> 自动隔离合格工位</label>
+          <label><input class="switch" id="worktree-policy-prompt" type="checkbox" role="switch" checked> 手动隔离前确认</label>
+          <button id="worktree-policy-save" class="btn primary" type="button">保存设置</button>
         </div>
-        <div id="scope" class="fold-slot"></div>
-        <p class="scope-note" id="scope-note" hidden>同一磁盘上的硬链接保留所有路径，汇总时只计一次。</p>
+        <p class="section-note" id="worktree-policy-status" role="status"></p>
+        <div id="worktree-policy-results"></div>
       </section>
     </div>
 
+    <div class="governance-panel" id="governance-panel-isolation" role="tabpanel" aria-labelledby="governance-tab-isolation" hidden>
+      <section id="retention" aria-labelledby="retention-title">
+        <div class="section-head">
+          <h2 class="section-title" id="retention-title">我的隔离工位</h2>
+          <button class="btn secondary" id="retention-refresh" type="button">刷新隔离清单</button>
+        </div>
+        <p class="section-note">工位可恢复到原路径。隔离满十四天后，可逐项确认永久清理。</p>
+        <p id="retention-status" role="status">正在读取隔离工位…</p>
+        <ul id="retention-items" class="retention-list"></ul>
+      </section>
+    </div>
 
+    <div class="governance-panel" id="governance-panel-conversations" role="tabpanel" aria-labelledby="governance-tab-conversations" hidden>
+      <section id="conversation-archives" aria-labelledby="conversation-archive-title">
+        <h2 class="section-title" id="conversation-archive-title">已归档会话</h2>
+        <form class="governance-form archive-search" id="conversation-archive-search">
+          <label>会话名称 <input class="input" name="query" type="search" maxlength="200"></label>
+          <label>项目路径 <input class="input" name="project" type="search" maxlength="500"></label>
+          <button class="btn secondary" type="button">筛选</button>
+        </form>
+        <p class="section-note" id="conversation-archive-status" role="status"></p>
+        <ul id="conversation-archive-items" class="retention-list"></ul>
+        <button class="btn ghost" id="conversation-archive-more" type="button" hidden>加载更多归档</button>
+      </section>
+      <section id="conversation-trash" aria-labelledby="conversation-trash-title">
+        <div class="section-head">
+          <h2 class="section-title" id="conversation-trash-title">会话回收站</h2>
+          <span class="tag" id="conversation-trash-count"></span>
+        </div>
+        <label class="sr-only" for="conversation-trash-search">搜索回收站会话</label>
+        <input class="input trash-search" id="conversation-trash-search" type="search" maxlength="200" placeholder="搜索回收站会话">
+        <p class="section-note" id="conversation-trash-status" role="status"></p>
+        <ul id="conversation-trash-items" class="retention-list"></ul>
+        <button class="btn ghost" id="conversation-trash-more" type="button" hidden>加载更多回收会话</button>
+      </section>
+    </div>
+  </aside>
 
-    <footer class="page-foot">
-      <span>扫描只读 · 不移动、不删除文件 · 硬链接按文件身份去重</span>
-    </footer>
-  </div>
-  </main>
-  <aside class="drawer" id="drawer" role="dialog" aria-modal="false" aria-label="文件详情" hidden></aside>
+  <dialog id="retention-confirm" aria-labelledby="retention-confirm-title" aria-describedby="retention-target">
+    <h2 class="section-title" id="retention-confirm-title">永久清理这个工位？</h2>
+    <p id="retention-target" class="retention-path"></p>
+    <p>清理后无法从隔离区恢复。宿主会再次核对账号、进程占用与文件变更。</p>
+    <div class="head-actions">
+      <button class="btn secondary" type="button" value="cancel" autofocus>取消</button>
+      <button class="btn secondary danger-text" id="retention-purge" type="button" value="purge">确认永久清理此项</button>
+    </div>
+  </dialog>
+  <dialog id="storage-confirm" aria-labelledby="storage-confirm-message">
+    <p id="storage-confirm-message"></p>
+    <div class="head-actions">
+      <button class="btn secondary" type="button" value="cancel" autofocus>取消</button>
+      <button class="btn primary" type="button" value="confirm">确认</button>
+    </div>
+  </dialog>
+
   {{SCRIPTS}}
 </body>
 </html>

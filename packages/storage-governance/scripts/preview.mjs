@@ -1,11 +1,57 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { makeFixture } from './preview-fixture.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const html = await readFile(join(root, 'dist', 'page.html'), 'utf8');
+const frame = await readFile(join(root, 'console', 'components', 'themed-frame.js'), 'utf8');
+
+// Resolved Host values from the DSH system and Clowder default light token sets.
+const dsh = {
+  '--bg-page': '#ffffff', '--bg-nav': '#f9fafb', '--bg-group': '#ffffff', '--bg-field': '#f5f7fa',
+  '--bg-raised': '#ffffff', '--accent': '#0f1115', '--accent-hover': '#292929',
+  '--accent-fg': '#4176e6', '--focus': '#4176e6', '--switch-on': '#4176e6',
+  '--accent-soft': '#edf3fe', '--fg-on-accent': '#ffffff', '--fg-strong': '#0f1115',
+  '--fg': '#3c3c3d', '--fg-muted': '#61666b', '--line': 'rgba(15, 17, 21, 0.10)',
+  '--line-strong': 'rgba(15, 17, 21, 0.16)',
+  '--shadow-raised': '0 4px 12px rgba(15, 17, 21, 0.04), 0 1px 3px rgba(15, 17, 21, 0.03)',
+};
+
+function themeMessage(mode, host) {
+  const components = {};
+  runInNewContext(frame, {
+    document: { documentElement: { dataset: { theme: mode } } },
+    getComputedStyle: () => ({ getPropertyValue: (token) => host[token] || '' }),
+    PDL_COMPONENTS: components,
+    onRender: () => {},
+    pvBlocks: ([block]) => block.message,
+  });
+  return components['plugin:official.storage-governance/themed-frame']({});
+}
+
+const themes = {
+  light: themeMessage('light', dsh),
+  dark: themeMessage('dark', {
+    ...dsh,
+    '--bg-page': '#151517', '--bg-nav': '#1b1b1c', '--bg-group': '#232324', '--bg-field': '#232324',
+    '--bg-raised': '#2c2c2e', '--accent': '#f9fafb', '--accent-hover': '#ffffff',
+    '--accent-fg': '#7aaaff', '--focus': '#5686fe', '--switch-on': '#5686fe',
+    '--accent-soft': '#263148', '--fg-on-accent': '#0f1115', '--fg-strong': '#f9fafb',
+    '--fg': '#cfd3d6', '--fg-muted': '#adb2b8', '--line': 'rgba(255, 255, 255, 0.08)',
+    '--line-strong': 'rgba(255, 255, 255, 0.16)',
+  }),
+  warm: themeMessage('light', {
+    '--bg-page': '#f5f1ea', '--bg-nav': '#f2eee7', '--bg-group': '#fefaf3',
+    '--bg-raised': '#fefaf3', '--bg-field': 'rgba(0, 0, 0, 0.04)',
+    '--accent': '#a9624a', '--focus': '#a9624a', '--fg-on-accent': '#ffffff',
+    '--fg-strong': '#000000', '--ink': '#000000', '--fg': '#252421', '--fg-muted': '#575552',
+  }),
+};
+
 const fixture = makeFixture('ready');
+fixture.report.threads.push({ id: 'trashed-thread', title: '回收站验收会话', projectPath: '项目/回收站' });
 const data = { report: fixture.report, rows: fixture.rows, worktrees: fixture.report.worktrees };
 
 const mock = `<script>
@@ -67,7 +113,13 @@ const mock = `<script>
   window.addEventListener('message', async function (event) {
     if (event.source !== window) return;
     var message = event.data;
-    if (!message || message.channel !== 'clowder-plugin-ui/v1' || !message.request) return;
+    if (!message || message.channel !== 'clowder-plugin-ui/v1') return;
+    if (message.type === 'clipboard.text') {
+      window.__sgCopied = message.value;
+      parent.postMessage({ channel: message.channel, nonce: window.name, requestId: message.requestId, result: {} }, '*');
+      return;
+    }
+    if (!message.request) return;
     // A top-level preview receives its own outbound message; keep the page's bridge listener from resolving it.
     event.stopImmediatePropagation();
     var method = String(message.request.method || 'GET').toUpperCase();
@@ -88,13 +140,17 @@ const mock = `<script>
         var command=message.request.body;
         if(method==='GET') reply={items:window.__sgQuarantine.slice()};
         else if(command.action==='policy') reply={value:{retain:15,automatic:false,promptManual:true},revision:null};
-        else if(command.action==='save-policy') reply={value:command.value,revision:1};
-        else if(command.action==='preview') reply={retain:command.retain,projects:[{projectPath:'合成项目',decisions:[
+        else if(command.action==='save-policy') {
+          reply = command.value.automatic && command.value.retain !== window.__sgPreviewedRetain
+            ? { reason:'preview-required' } : { value:command.value, revision:1 };
+        } else if(command.action==='preview') {
+          window.__sgPreviewedRetain = command.retain;
+          reply={retain:command.retain,projects:[{projectPath:'合成项目',decisions:[
           {path:'fixture/fresh',name:'活跃工位',decision:'keep',reason:'recently-active',activitySource:'worktree-file',lastActivityAt:Date.now()},
           {path:'fixture/idle',name:'已合入工位',decision:command.retain>0?'keep':'isolate',
             reason:command.retain>0?'retained-by-count':'merged-idle',isolationId:'fixture-isolate'},
-        ]}]};
-        else if(command.action==='isolate' && command.itemId==='fixture-isolate' &&
+          ]}]};
+        } else if(command.action==='isolate' && command.itemId==='fixture-isolate' &&
             command.confirmItemId===command.itemId) reply={state:'isolated'};
         else if(!window.__sgQuarantine.some(function(row){return row.id===command.id;}) ||
             (command.action==='purge' && command.confirmItemId!==command.id)) reply={reason:'confirm-item'};
@@ -105,8 +161,10 @@ const mock = `<script>
       }
     } else if (url.pathname === '/conversation-lifecycle') {
       var command=message.request.body;
-      window.__sgArchived ??= [{threadId:'archived-thread',title:'归档验收会话'}];
-      window.__sgTrash ??= [{threadId:'trashed-thread',title:'回收站验收会话'}];
+      window.__sgArchived ??= [{threadId:'archived-thread',title:'归档验收会话',projectPath:'项目/归档'}];
+      window.__sgTrash ??= [{
+        threadId:'trashed-thread',title:'回收站验收会话',deletedAt:Date.UTC(2026, 11, 15)
+      }];
       if (command.action === 'list-archived') {
         var matches = window.__sgArchived.filter(function (row) {
           return row.title.includes(command.query || '') && (row.projectPath || '').includes(command.project || '');
@@ -168,7 +226,10 @@ const mock = `<script>
 const index = html.indexOf('<script>');
 if (index < 0) throw new Error('page.html has no inline scripts');
 const preview = html.slice(0, index) + mock + html.slice(index) + `<script>
-if (new URLSearchParams(location.search).get('open') === '1') {
+const params = new URLSearchParams(location.search);
+const themes = ${JSON.stringify(themes)};
+if (params.get('theme') !== 'fallback') parent.postMessage(themes[params.get('theme')] || themes.light, '*');
+if (params.get('open') === '1') {
   setTimeout(function () {
     document.querySelectorAll('details').forEach(function (node) { node.open = true; });
   }, 800);
