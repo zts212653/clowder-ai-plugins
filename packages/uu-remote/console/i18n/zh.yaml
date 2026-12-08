@@ -1,6 +1,3 @@
 uuRemote:
   plugin:
-    entry: UU 远程竖屏
-  load:
-    loading: 正在加载远程竖屏工作台…
-    error: 远程竖屏工作台暂时无法加载
+    entry: 旋转 UU 竖屏

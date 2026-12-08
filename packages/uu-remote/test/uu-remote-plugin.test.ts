@@ -503,7 +503,8 @@ test('official.uu-remote 0.1.9 is a local-archive package with valid PDL console
   assert.equal(manifest.version, '0.1.9');
   const pdl = readFileSync(new URL(root + '/console/pdl.yaml', import.meta.url), 'utf8');
   assert.match(pdl, /ns: uuRemote/);
-  assert.match(pdl, /uuRemote\.panel/);
+  assert.match(pdl, /node: uuRemote\.rotate/);
+  assert.doesNotMatch(pdl, /uuRemote\.panel/);
   const css = readFileSync(new URL(root + '/console/components/uu-remote.css', import.meta.url), 'utf8');
   assert.match(css, /--uu-bg-raised:\s*var\(--bg-raised/);
   assert.match(css, /--uu-accent-fg:\s*var\(--accent-fg/);
@@ -512,7 +513,7 @@ test('official.uu-remote 0.1.9 is a local-archive package with valid PDL console
   assert.match(readme, /0\.1\.9/);
 });
 
-test('official.uu-remote serves loopback /remote with CSRF guard, approvals, routing preview, quick send, and PDL panel', async () => {
+test('official.uu-remote serves loopback /remote and PDL activity/IME RPC', async () => {
   const upstreamMock = createMockUpstreamApi();
   const upstreamBase = await upstreamMock.listen();
   const spawnedWindows: Array<{ url: string; width: number; height: number }> = [];
@@ -692,7 +693,7 @@ test('official.uu-remote serves loopback /remote with CSRF guard, approvals, rou
     assert.equal(picked.ok, true);
     assert.deepEqual(imePicks, ['现在']);
 
-    // 8. Embedded PDL Console frame webhook (activity + panel + panel/rpc)
+    // 8. Embedded PDL Console webhook (activity + IME RPC; the old panel page is removed)
     const ownerCtx = {
       kind: 'owner-http-request',
       pluginInstanceId: 'inst-uu-1',
@@ -710,14 +711,6 @@ test('official.uu-remote serves loopback /remote with CSRF guard, approvals, rou
       ownerCtx,
     );
     assert.equal(actRes.status, 200);
-
-    const panelRes = await activation.actions['uu-remote.panel'](
-      { request: { method: 'GET', path: 'panel' } },
-      null,
-      ownerCtx,
-    );
-    assert.equal(panelRes.status, 200);
-    assert.match(String(panelRes.body), /data-mode="pdl-frame"/);
   } finally {
     await activation.stop({ reason: 'test-cleanup' });
     assert.equal(kbdClosed, true, 'touchKeyboard worker must be closed on plugin stop');

@@ -21,21 +21,3 @@ export function buildStandaloneHtml({ csrfToken }) {
 </body>
 </html>`;
 }
-
-export function buildPdlPanelHtml({ cssText, jsText }) {
-  const safeJs = String(jsText).replaceAll('</script', '<\\/script');
-  const safeCss = String(cssText).replaceAll('</style', '<\\/style');
-  return `<!doctype html>
-<html lang="zh-CN" data-mode="pdl-frame">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Clowder · 远程巡检</title>
-  <style>${safeCss}</style>
-</head>
-<body>
-  <div id="app"></div>
-  <script>${safeJs}</script>
-</body>
-</html>`;
-}

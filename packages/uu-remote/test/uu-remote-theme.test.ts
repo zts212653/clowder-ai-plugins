@@ -28,7 +28,8 @@ test('0.1.9 keeps rotation geometry independent from theme colors', () => {
 });
 
 test('0.1.9 component rules contain no bare color literals after the alias block', () => {
-  const componentStart = css.indexOf('/* Floating launcher pill');
+  // Launcher pill was removed; the rail icon owns rotation now.
+  const componentStart = css.indexOf('/* Top portrait control bar');
   assert.ok(componentStart > 0);
   const components = css.slice(componentStart);
   assert.doesNotMatch(components, /#[0-9a-fA-F]{3,8}\b/);
