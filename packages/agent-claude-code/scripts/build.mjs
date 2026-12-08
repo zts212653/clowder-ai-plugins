@@ -22,7 +22,11 @@ assert.equal(version, config.devDependencies.esbuild);
 const outputDir = join(root, 'dist');
 const result = await build({
   absWorkingDir: root,
-  entryPoints: { entrypoint: 'src/index.mjs', 'print-helper': 'src/print-helper.mjs' },
+  entryPoints: {
+    entrypoint: 'src/index.mjs',
+    'print-helper': 'src/print-helper.mjs',
+    'sdk-helper': 'src/sdk/process-helper.mjs',
+  },
   outdir: 'dist',
   outExtension: { '.js': '.mjs' },
   alias: { [sdkName]: sdkPath },
@@ -38,7 +42,7 @@ for (const output of Object.values(result.metafile.outputs)) {
   assert.ok(output.imports.every((dependency) => dependency.external && isBuiltin(dependency.path)),
     'The agent plugin entrypoint may only import Node builtins from outside the bundle');
 }
-assert.equal(result.outputFiles.length, 2);
+assert.equal(result.outputFiles.length, 3);
 await mkdir(outputDir, { recursive: true });
 await copyFile(join(sdkRoot, 'LICENSE.md'), join(outputDir, 'SDK-LICENSE.md'));
 await Promise.all(result.outputFiles.map(({ path, contents }) => writeFile(path, contents)));

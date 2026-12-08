@@ -23,6 +23,7 @@
     "npm-shrinkwrap.json",
     "dist/entrypoint.mjs",
     "dist/print-helper.mjs",
+    "dist/sdk-helper.mjs",
     "dist/SDK-LICENSE.md"
   ],
   "scripts": {

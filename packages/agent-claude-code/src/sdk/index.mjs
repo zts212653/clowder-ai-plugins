@@ -1,5 +1,6 @@
 import { addAbortListener } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
+import { readNdjson } from '../../../acp-runtime-utils/src/ndjson.mjs';
 import { assistantTextEvent } from '../assistant-text-event.mjs';
 import { claudeCompaction, claudeInputTokens, claudeMcpStatus, claudeUsage } from '../observations.mjs';
 import { readClaudeSdkCatalog } from './catalog-probe.mjs';
@@ -9,14 +10,29 @@ import { ClaudeSdkTurnInputState, consumedClientInputIds, createSdkUserMessage }
 
 const nativeIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
+async function inspectPlannedSession(runtime, hostSessionId, signal) {
+  const coordinates = await runtime.prepare({ hostSessionId }, signal);
+  const process = await runtime.openProcess({ hostSessionId, planId: 'sdk-open' }, signal);
+  try {
+    await process.endInput();
+    const [records, exits] = await Promise.all([
+      Array.fromAsync(readNdjson(process.stdout)),
+      Array.fromAsync(process.exit),
+    ]);
+    return records.length === 1 && records[0].available === true && exits[0]?.code === 0 ? coordinates : undefined;
+  } finally {
+    await process.terminate();
+  }
+}
+
 export function createClaudeSdkAdapter(query) {
   const sessions = new Map();
   const activeTurns = new Map();
   return {
     actions: {
-      describe: (input) => ({
+      describe: () => ({
         title: 'Claude Code SDK',
-        input: { steer: true, readReceipt: true, inspect: true, ...(input?.initialReadReceipt === true ? { initialReadReceipt: true } : {}) },
+        input: { steer: true, readReceipt: true, inspect: true, initialReadReceipt: true },
       }),
       async detect(_input, context) {
         const state = await context?.nativeRuntime?.inspect?.(context.signal);
@@ -38,9 +54,19 @@ export function createClaudeSdkAdapter(query) {
           || (previous && !isDeepStrictEqual(previous.nativeProfileLaunch, nativeProfileLaunch))) {
           return { ok: false, code: 'failed', reason: 'Claude native profile grant is unavailable' };
         }
-        sessions.set(input.sessionId, { ...input, nativeId, nativeProfileLaunch });
-        // The v2 Host projects its requested binding. The SDK must confirm it before any output escapes.
-        return { ok: true, binding: nativeId ? { state: 'bound', nativeSessionId: nativeId } : { state: 'pending_first_input' } };
+        const opened = (planned) => {
+          sessions.set(input.sessionId, { ...input, nativeId, nativeProfileLaunch, planned });
+          // The SDK still verifies that the actual native process opens the selected identity.
+          return { ok: true, binding: nativeId ? { state: 'bound', nativeSessionId: nativeId } : { state: 'pending_first_input' } };
+        };
+        const runtime = context?.nativeRuntime;
+        if (!nativeProfileLaunch && runtime?.prepare && runtime.openProcess)
+          return inspectPlannedSession(runtime, input.sessionId, context.signal).then((planned) => (
+            planned ? opened(planned) : {
+              ok: false, code: nativeId ? 'resume_unavailable' : 'failed', reason: 'Exact Claude Code session is unavailable',
+            }
+          ));
+        return opened();
       },
       async *startTurn(input, context) {
         const runtime = context?.nativeRuntime;
@@ -63,7 +89,9 @@ export function createClaudeSdkAdapter(query) {
           yield { type: 'done', outcome: 'failed', errorCode: 'claude_sdk_native_profile_grant_mismatch' };
           return;
         }
-        const nativeRead = input.nativeToolMode === 'native-read';
+        const nativeRead = session.planned
+          ? (await runtime.prepare({ hostSessionId: input.sessionId }, context.signal)).workspaceRead === true
+          : input.nativeToolMode === 'native-read';
         const controller = new AbortController();
         if (context.signal.aborted) controller.abort(context.signal.reason);
         const cancellation = addAbortListener(context.signal, () => controller.abort(context.signal.reason));
@@ -111,7 +139,18 @@ export function createClaudeSdkAdapter(query) {
               }),
               spawnClaudeCodeProcess({ args, signal: spawnSignal }) {
                 if (turn.child) throw new Error('Claude SDK requested more than one process');
-                turn.child = createSdkProcess(() => runtime.openProcess({ hostSessionId: input.sessionId, args }, spawnSignal));
+                const hostSessionId = input.sessionId;
+                turn.child = createSdkProcess(async () => {
+                  if (!session.planned) return runtime.openProcess({ hostSessionId, args }, spawnSignal);
+                  const process = await runtime.openProcess({ hostSessionId, planId: 'sdk-turn' }, spawnSignal);
+                  try {
+                    await process.write(Buffer.from(JSON.stringify({ args }) + '\n'));
+                    return process;
+                  } catch (error) {
+                    await process.terminate();
+                    throw error;
+                  }
+                });
                 return turn.child.process;
               },
             },

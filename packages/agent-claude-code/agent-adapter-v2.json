@@ -120,6 +120,52 @@
       "carriers": [
         "sdk"
       ],
+      "profileScope": "session",
+      "sessionLifetime": "turn",
+      "legacyAccountProfiles": {
+        "native": { "directory": "claude-v2-canary", "key": ["role", "durableSession", "accountRevision", "project", "workspace"] },
+        "oauth": { "directory": "claude-v2-canary", "key": ["role", "durableSession", "accountRevision", "project", "workspace"] },
+        "api_key": { "directory": "claude-v2-canary", "key": ["role", "durableSession", "accountRevision", "project", "workspace"] }
+      },
+      "launchPlan": [
+        {
+          "id": "sdk-open",
+          "action": "openSession",
+          "carrier": "sdk",
+          "configurationSource": "managed_account",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": { "command": "claude", "profileFields": ["mcpSupport"] }
+          },
+          "args": ["inspect"],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "sdk-turn",
+          "action": "startTurn",
+          "carrier": "sdk",
+          "configurationSource": "managed_account",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": {
+              "command": "claude",
+              "accountSlots": { "apiKey": "ANTHROPIC_API_KEY", "endpoint": "ANTHROPIC_BASE_URL" },
+              "profileFields": ["mcpSupport"],
+              "messageImages": true,
+              "scopedWorkspaceRead": true
+            }
+          },
+          "args": ["turn"],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "credentialEnv": ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"]
+        }
+      ],
       "operations": [
         "describe",
         "detect",
