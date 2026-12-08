@@ -24,8 +24,23 @@ function toml(value) {
 const assignments = (configuration) =>
   Object.entries(configuration).flatMap(([name, value]) => ['--config', `${name}=${toml(value)}`]);
 
+const managedOAuthArgs = (settings) => assignments({
+  ...settings,
+  approval_policy: 'never',
+  sandbox_mode: 'read-only',
+  web_search: 'disabled',
+  check_for_update_on_startup: false,
+  mcp_servers: {},
+  'features.shell_tool': false,
+  'features.unified_exec': false,
+  'features.hooks': false,
+  'features.plugins': false,
+  'features.apps': false,
+});
+
 export function applyLaunchRecipe(args, recipe) {
   if (!recipe) return args;
+  if (recipe.kind === 'managedOAuth') return [...args, ...managedOAuthArgs(recipe.settings)];
   const hooks = buildCodexNativeEffectGuardArgs(recipe.effectScripts);
   if (recipe.kind === 'ordinary') {
     return [
@@ -57,6 +72,7 @@ export function applyLaunchRecipe(args, recipe) {
   const usesDefaultProvider = curation || recipe.mode === 'panel';
   return [
     ...args,
+    ...(recipe.initialAccount ? managedOAuthArgs(recipe.initialAccount) : []),
     ...hooks,
     ...disable,
     '--disable', 'hooks',

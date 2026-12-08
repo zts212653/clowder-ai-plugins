@@ -15,21 +15,24 @@ async function readBanner(stream) {
 export async function detectAppServer({ requestId, planId }, { nativeRuntime, signal }) {
   if (!planId || !nativeRuntime?.openProcess) return unavailable;
   try {
-    const child = await nativeRuntime.openProcess(
-      { hostSessionId: requestId, planId }, AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
-    );
+    const child = await nativeRuntime.openProcess({ hostSessionId: requestId, planId }, signal);
+    const deadline = Promise.withResolvers();
+    const timer = setTimeout(() => deadline.resolve(undefined), 8_000).unref();
     try {
       await child.endInput();
-      const [stdout, stderr, exits] = await Promise.all([
-        readBanner(child.stdout), readBanner(child.stderr), Array.fromAsync(child.exit),
+      const output = await Promise.race([
+        Promise.all([readBanner(child.stdout), readBanner(child.stderr), Array.fromAsync(child.exit)]),
+        deadline.promise,
       ]);
+      if (!output) return unavailable;
+      const [stdout, stderr, exits] = output;
       if (exits[0]?.code !== 0) return unavailable;
-      const output = stdout + '\n' + stderr;
-      const version = /^codex-cli[ \t]+(\d+\.\d+\.\d+)[ \t]*\r?$/m.exec(output)?.[1];
+      const version = /^codex-cli[ \t]+(\d+\.\d+\.\d+)[ \t]*\r?$/m.exec(stdout + '\n' + stderr)?.[1];
       if (!version) return unavailable;
       const [major, minor] = version.split('.').map(Number);
       return major > 0 || minor >= 173 ? { status: 'ready', version } : unavailable;
     } finally {
+      clearTimeout(timer);
       await child.terminate();
     }
   } catch {
