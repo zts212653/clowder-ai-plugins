@@ -30,6 +30,94 @@
       },
       "clientId": "google",
       "sessionIdPattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$",
+      "profileScope": "session",
+      "legacyProfile": {
+        "directory": "agy-adapter",
+        "profileDirectory": "profiles",
+        "key": ["instance", "role", "project", "workspace", "operator", "thread", "accountRevision", "credentialVersion"],
+        "unidentifiedAccount": "native"
+      },
+      "launchPlan": [
+        {
+          "id": "native-cli-open",
+          "carrier": "cli",
+          "action": "openSession",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "agy",
+              "fileAccount": true,
+              "profileFields": ["agyProfile.enabled", "agyProfile.carrier", "agyProfile.model", "agyProfile.autoApprove", "agyProfile.trustedWorkspaces", "cli.command", "executionApproval"]
+            }
+          },
+          "args": ["inspect"],
+          "cwd": "privateHome",
+          "privateCwd": { "directory": "cwd", "suffix": "workspaceHash" },
+          "transport": "stdio"
+        },
+        {
+          "id": "native-cli-turn",
+          "carrier": "cli",
+          "mode": "normal",
+          "action": "startTurn",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "agy",
+              "fileAccount": true,
+              "mcpConfiguration": true,
+              "profileFields": ["agyProfile.enabled", "agyProfile.carrier", "agyProfile.model", "agyProfile.autoApprove", "agyProfile.trustedWorkspaces", "agyProfile.allowWorkspaceWrites", "agyProfile.allowWorkspaceExecutableConfig", "cli.command", "executionApproval"],
+              "runDirectory": ".cat-cafe-native-runs",
+              "profileLease": {
+                "runMarker": { "prefix": "--gemini_dir=", "path": ".gemini" },
+                "orphanCredentialDirectory": ".gemini/config/cat-cafe-credentials"
+              },
+              "effectGuard": true,
+              "skillMount": "gemini",
+              "approvalBridge": { "providerId": "agy-native", "method": "PreToolUse", "titlePrefix": "AGY 请求执行" },
+              "recordPreparedInput": true
+            }
+          },
+          "args": ["turn"],
+          "cwd": "privateHome",
+          "privateCwd": { "directory": "cwd", "suffix": "workspaceHash" },
+          "transport": "stdio",
+          "frozenStdin": { "input": "prompt", "jsonLine": "{\"event\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":{{input}}}]}}" }
+        },
+        {
+          "id": "native-cli-read-only",
+          "carrier": "cli",
+          "mode": "read_only",
+          "action": "startTurn",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "agy",
+              "fileAccount": true,
+              "profileFields": ["agyProfile.enabled", "agyProfile.carrier", "agyProfile.model", "agyProfile.autoApprove", "agyProfile.trustedWorkspaces", "cli.command", "executionApproval"],
+              "runDirectory": ".cat-cafe-native-runs",
+              "profileLease": {
+                "runMarker": { "prefix": "--gemini_dir=", "path": ".gemini" },
+                "orphanCredentialDirectory": ".gemini/config/cat-cafe-credentials"
+              },
+              "effectGuard": true,
+              "skillMount": "gemini",
+              "recordPreparedInput": true
+            }
+          },
+          "args": ["turn"],
+          "cwd": "privateHome",
+          "privateCwd": { "directory": "cwd", "suffix": "workspaceHash" },
+          "transport": "stdio",
+          "frozenStdin": { "input": "prompt", "jsonLine": "{\"event\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":{{input}}}]}}" }
+        }
+      ],
       "carriers": [
         "cli",
         "acp"

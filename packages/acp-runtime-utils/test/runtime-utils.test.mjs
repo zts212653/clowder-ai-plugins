@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
+import { readNdjson } from '../src/ndjson.mjs';
 import { createAcpStdioRpc } from '../src/stdio-rpc.mjs';
 import { projectAcpTools, projectAcpSplitToolUpdates } from '../src/tool-events.mjs';
 import { projectAcpContextUsage } from '../src/usage.mjs';
@@ -79,4 +80,20 @@ test('ACP context usage validates used and size independently', () => {
   assert.deepEqual(projectAcpContextUsage({ used: 13, size: 32_000 }), {
     contextUsedTokens: 13, contextWindowSize: 32_000,
   });
+});
+
+test('native NDJSON counts wire bytes across chunks, including an unterminated last record', async () => {
+  const bytes = Buffer.from('  \r\n{"text":"输入"}\r\n{"ok":true}');
+  const chunks = [...bytes].map((byte) => Buffer.from([byte]));
+  assert.deepEqual(await Array.fromAsync(readNdjson(chunks, 18)), [
+    { text: '输入' },
+    { ok: true },
+  ]);
+  await assert.rejects(Array.fromAsync(readNdjson(chunks, 16)), /record exceeds its byte limit/);
+  const fragment = JSON.stringify({ text: 'x'.repeat(100_000) });
+  assert.deepEqual(await Array.fromAsync(readNdjson([
+    Buffer.from(fragment.slice(0, 37_000)),
+    Buffer.from(fragment.slice(37_000, 90_000)),
+    Buffer.from(fragment.slice(90_000) + '\n'),
+  ])), [JSON.parse(fragment)]);
 });

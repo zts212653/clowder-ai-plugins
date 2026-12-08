@@ -7,13 +7,14 @@ import {
   summarizeAgyStreamJsonTurn,
 } from './agy-stream-json-parser.mjs';
 import { agyMcpToolName } from './agy-stream-json-fields.mjs';
+import { inspectAgyNativeProcess, runAgyNativeProcess } from './native-process.mjs';
 import { parseAgyCliUsageWindows } from './quota.mjs';
 
 const unavailable = {
   status: 'unavailable',
   reason: 'native_runtime_port_unavailable',
 };
-const nativeKey = /^[a-z0-9][a-z0-9_-]{0,127}$/i;
+const nativeKey = /^[a-z0-9][a-z0-9_-]{0,199}$/i;
 
 const deniedTerminalPatterns = [
   /\b(?:401|403|UNAUTHENTICATED|UNAUTHORIZED|PERMISSION_DENIED)\b|permission denied/i,
@@ -117,6 +118,25 @@ function create() {
                 };
               }
             }
+            if (runtime.openProcess && runtime.prepare) {
+              try {
+                const child = await runtime.openProcess({ hostSessionId: input.sessionId, planId: 'native-cli-open' }, context.signal);
+                const verified = await inspectAgyNativeProcess(child, context.signal);
+                if (!verified.ok || verified.nativeSessionId !== nativeSessionId) {
+                  return {
+                    ok: false, code: nativeSessionId ? 'resume_unavailable' : 'failed',
+                    reason: verified.setupRequired ? 'AGY_NATIVE_SETUP_REQUIRED' : 'Antigravity conversation unavailable',
+                  };
+                }
+                sessions.set(input.sessionId, { carrier: 'cli', nativeSessionId });
+                return {
+                  ok: true, binding: nativeSessionId ? { state: 'bound', nativeSessionId } : { state: 'pending_first_input' },
+                };
+              } catch {
+                context.signal.throwIfAborted();
+                return { ok: false, code: nativeSessionId ? 'resume_unavailable' : 'failed', reason: 'Antigravity CLI unavailable' };
+              }
+            }
             if (!runtime.prepare || runtime.openProcess) {
               return { ok: false, code: 'failed', reason: unavailable.reason };
             }
@@ -183,7 +203,8 @@ function create() {
             let session = sessions.get(input.sessionId);
             const runtime = context?.nativeRuntime;
             const granted = session?.carrier === 'host-acp' ? runtime?.acp
-              : session?.carrier === 'acp' ? runtime?.acpStdio : runtime?.run;
+              : session?.carrier === 'acp' ? runtime?.acpStdio
+              : session?.carrier === 'cli' ? runtime?.openProcess : runtime?.run;
             if (!session || turns.has(input.sessionId) || !granted)
               throw new Error('Antigravity session unavailable');
             const controller = new AbortController();
@@ -241,14 +262,22 @@ function create() {
             let initConversationId;
             let hasTerminalResult = false;
             try {
-              const stream = await runtime.run(
-                {
+              const stream = session.carrier === 'cli'
+                ? await (async () => {
+                  const { readOnly } = await runtime.prepare({
+                    hostSessionId: input.sessionId, resumeNativeSessionId: session.nativeSessionId, instructions: input.instructions,
+                  }, signal);
+                  const child = await runtime.openProcess({
+                    hostSessionId: input.sessionId, planId: readOnly ? 'native-cli-read-only' : 'native-cli-turn',
+                  }, signal);
+                  return runAgyNativeProcess(child, { nativeSessionId: session.nativeSessionId }, signal,
+                    runtime.recordPreparedInput.bind(runtime));
+                })()
+                : await runtime.run({
                   hostSessionId: input.sessionId,
                   args,
                   stdin: encodeAgyStreamJsonUserMessage(input.prompt) + '\n',
-                },
-                signal,
-              );
+                }, signal);
               for await (const frame of stream) {
                 if (frame.kind === 'exit') {
                   const turn = summarizeAgyStreamJsonTurn(events, (error) =>
@@ -336,7 +365,7 @@ function create() {
                     throw new Error('Unexpected Antigravity native session');
                   }
                   if (event.kind === 'init') initConversationId = observed;
-                  if (!session.nativeSessionId) {
+                  if (!session.nativeSessionId || (session.carrier === 'cli' && event.kind === 'init')) {
                     session.nativeSessionId = observed;
                     yield {
                       type: 'native_bound',
