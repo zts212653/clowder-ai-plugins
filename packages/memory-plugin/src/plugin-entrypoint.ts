@@ -219,7 +219,7 @@ async function activate(ports: MemoryHostPorts) {
           }
           if (operation === 'library.diary.project' && diary) return diary.dispatch(input);
           if (operation.startsWith('f163.') && memoryData.projectIndex) {
-            return dispatchGovernance(storage, memorySource, memoryData.projectIndex.ownerUserId, input, memoryData.projectIndex);
+            return dispatchGovernance(storage, memorySource, memoryData.projectIndex.ownerUserId, input, memoryData.projectIndex, search);
           }
           if (operation === INDEX_DOCUMENTS_COMMIT) return dispatchIndexDocuments(storage, memorySource, input);
           if (operation === INDEX_DOCUMENTS_MAINTAIN) return dispatchIndexMaintenance(storage, memorySource, input);

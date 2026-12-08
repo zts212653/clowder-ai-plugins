@@ -33,6 +33,10 @@ export const governanceDispatchSchema = z.discriminatedUnion('operation', [
     operation: z.literal('f163.flag_review'),
     input: z.object({ anchor, reason: z.string().min(1) }).strict(),
   }).strict(),
+  z.object({
+    operation: z.literal('f163.contradictions.check'),
+    input: z.object({ title: z.string().min(1), summary: z.string().optional(), kind: z.string().min(1) }).strict(),
+  }).strict(),
   z.object({ operation: z.literal('f163.review_queue'), input: empty }).strict(),
   z.object({ operation: z.literal('f163.health_report'), input: empty }).strict(),
   z.object({ operation: z.literal('f163.orphan_edges.dry_run'), input: empty }).strict(),

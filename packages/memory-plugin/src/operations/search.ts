@@ -157,10 +157,10 @@ export class SearchOperations {
     this.#assertCurrent = assertCurrent;
   }
 
-  async query(input: SearchInput): Promise<SearchResultDto> {
+  async query(input: SearchInput, kind?: string): Promise<SearchResultDto> {
     await this.#assertCurrent();
     const query = input.query.trim();
-    const filters = searchFilters(input.options);
+    const filters = { ...searchFilters(input.options), ...(kind === undefined ? {} : { kind }) };
     const request: Request = {
       query,
       mode: input.options.mode ?? 'lexical',

@@ -1,14 +1,17 @@
-import { readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { dirname } from 'node:path';
 
 import { governanceDispatchSchema } from '@clowder-ai/plugin-memory-contract/governance';
 
+import { ContradictionDetector } from '../governance/f163-contradiction-detector.js';
 import { DuplicateScanner } from '../governance/f163-duplicate-scanner.js';
 import { F163ExperimentLogger } from '../governance/f163-experiment-logger.js';
 import { generateHealthReport } from '../governance/f163-health-report.js';
 import { queryReviewQueue } from '../governance/f163-review-queue.js';
 import { computeVariantId, freezeFlags } from '../governance/f163-types.js';
 import { applyOrphanRepair, dryRunOrphanRepair } from '../governance/f188-orphan-edge-repair.js';
+import { computeLibraryHealth } from '../governance/f188-library-health.js';
+import { gatherDiskAnchors, getEvidenceReadRef, readMarkerStatus } from '../governance/governance-source-files.js';
+import type { SearchOperations } from './search.js';
 import { executeVerificationAction } from '../governance/f188-verification-workflow.js';
 import type { MemoryHostPorts } from '../host-port.js';
 import type { openMemoryStorage } from '../open-memory-storage.js';
@@ -18,10 +21,11 @@ type Authority = (typeof authorityLevels)[number];
 
 export async function dispatchGovernance(
   storage: Pick<Awaited<ReturnType<typeof openMemoryStorage>>, 'db' | 'runWrite'>,
-  source: MemoryHostPorts['memorySource'],
+  source: Pick<MemoryHostPorts['memorySource'], 'caller' | 'assertCurrent'>,
   ownerUserId: string,
   value: unknown,
   project: { docsRoot: string; roadmapPath?: string },
+  search: SearchOperations,
 ) {
   const request = governanceDispatchSchema.parse(value);
   const caller = await source.caller();
@@ -38,7 +42,23 @@ export async function dispatchGovernance(
 
   switch (request.operation) {
     case 'f163.health_report':
-      return generateHealthReport(db);
+      return {
+        ...generateHealthReport(db),
+        ...computeLibraryHealth(db, { docsRoot: project.docsRoot, repoRoot: dirname(project.docsRoot), markers: readMarkerStatus(project.docsRoot) }),
+      };
+    case 'f163.contradictions.check': {
+      if (flags.contradictionDetection === 'off') {
+        return { status: 403, error: 'contradiction detection is disabled (F163_CONTRADICTION_DETECTION=off)' };
+      }
+      const detector = new ContradictionDetector({
+        search: async (query, kind) => (await search.query({ query, options: { limit: 10 } }, kind)).hits,
+      });
+      const hits = await detector.check(request.input);
+      await write(() => new F163ExperimentLogger(db).log('contradiction_check', computeVariantId(flags), flags, {
+        hitsFound: hits.length,
+      })).catch(() => undefined);
+      return { hits, flags: { contradictionDetection: flags.contradictionDetection } };
+    }
     case 'f163.review_queue':
       if (flags.reviewQueue === 'off') return { status: 403, error: 'review queue is disabled (F163_REVIEW_QUEUE=off)' };
       return { items: queryReviewQueue(db), flags: { reviewQueue: flags.reviewQueue } };
@@ -134,10 +154,10 @@ export async function dispatchGovernance(
       if (!row.summary_of_anchor) return { status: 400, error: `${anchor} is not a summary (no summary_of_anchor)` };
       const anchors: string[] = row.source_ids ? JSON.parse(row.source_ids) : [];
       return {
-        summary: projectEvidence(row),
+        summary: projectEvidence(row, project.docsRoot),
         sources: anchors.flatMap((id) => {
           const item = read.get(id);
-          return item ? [projectEvidence(item)] : [];
+          return item ? [projectEvidence(item, project.docsRoot)] : [];
         }),
       };
     }
@@ -176,7 +196,8 @@ interface EvidenceRow {
   drill_down_json: string | null;
 }
 
-function projectEvidence(row: EvidenceRow) {
+function projectEvidence(row: EvidenceRow, docsRoot: string) {
+  const drillDown: unknown = row.drill_down_json && JSON.parse(row.drill_down_json);
   return Object.fromEntries(Object.entries({
     anchor: row.anchor,
     kind: row.kind,
@@ -205,25 +226,7 @@ function projectEvidence(row: EvidenceRow) {
     sceneId: row.scene_id,
     reviewStatus: row.review_status,
     firstIndexedAt: row.first_indexed_at,
-    drillDown: row.drill_down_json && JSON.parse(row.drill_down_json),
+    drillDown,
+    readRef: getEvidenceReadRef({ kind: row.kind, sourcePath: row.source_path, drillDown, docsRoot }),
   }).filter(([, value]) => value != null));
-}
-
-function gatherDiskAnchors({ docsRoot, roadmapPath }: { docsRoot: string; roadmapPath?: string }): Set<string> | undefined {
-  if (!roadmapPath) return undefined;
-  try {
-    const root = realpathSync(docsRoot);
-    const roadmap = realpathSync(resolve(root, roadmapPath.replace(/^docs[\\/]/u, '')));
-    const subPath = relative(root, roadmap);
-    if (isAbsolute(subPath) || subPath === '..' || subPath.startsWith('..' + sep)) return undefined;
-    const features = resolve(root, 'features');
-    const files = realpathSync(features) === features ? readdirSync(features) : [];
-    const rows = readFileSync(roadmap, 'utf8').matchAll(/\|\s*(F\d{3})\s*\|/gu);
-    return new Set([
-      ...files.flatMap((file) => file.match(/^(F\d{3})\b/u)?.[1] ?? []),
-      ...Array.from(rows, (row) => row[1]!),
-    ]);
-  } catch {
-    return undefined;
-  }
 }
