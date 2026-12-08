@@ -157,7 +157,14 @@
           ],
           "frozenStdin": {
             "input": "prompt",
-            "jsonLine": "{\"prompt\":{{input}}}"
+            "jsonLine": "{\"prompt\":{{input}}}",
+            "controlMethods": [
+              "input",
+              "inspectInput",
+              "readConfiguration",
+              "setConfiguration",
+              "cancel"
+            ]
           }
         },
         {
