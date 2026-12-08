@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import vm from 'node:vm';
-import { createDisplayProbe } from '../runtime/display-probe.js';
+import { createDisplayProbe, WindowsDisplayProbeWorker } from '../runtime/display-probe.js';
 import { focusClowderWindow, isClowderBrowserWindow } from '../runtime/window-focus.js';
 import { RemoteWorkspaceService } from '../runtime/service.js';
 
@@ -235,9 +237,320 @@ test('client probe never requests getScreenDetails unless permission is granted 
   assert.equal(result.screenDetails.permission, 'prompt');
   assert.equal(result.matchedDisplay?.deviceName, '\\\\.\\DISPLAY1');
   assert.equal(result.uuRuntime?.daemonRunning, true);
+  assert.equal(result.hostSupported, true);
+  assert.equal(result.autoRotateMode, 'auto');
 
   await probe({ requestPermission: true });
   assert.equal(screenDetailRequests, 1);
+});
+
+test('client probe preserves host off/error metadata', async () => {
+  const source = readFileSync(new URL('../console/components/02-uu-remote.js', import.meta.url), 'utf8');
+  const start = source.indexOf('  async function probeDisplay(');
+  const end = source.indexOf('\n  function isPluginEnabled()', start);
+  const helperSource = readFileSync(new URL('../console/components/00-display-match.js', import.meta.url), 'utf8');
+  const helperContext = vm.createContext({});
+  vm.runInContext(helperSource, helperContext);
+  const factory = new Function(
+    'screen',
+    'window',
+    'navigator',
+    'globalThis',
+    'smartImeRpc',
+    `${source.slice(start, end)}\nreturn probeDisplay;`,
+  );
+  const screenMock = {
+    width: 1707,
+    height: 960,
+    availWidth: 1707,
+    availHeight: 960,
+    availLeft: 0,
+    availTop: 0,
+    isExtended: false,
+    orientation: { type: 'landscape-primary' },
+  };
+  const windowMock = {
+    innerWidth: 1200,
+    innerHeight: 800,
+    outerWidth: 1200,
+    outerHeight: 800,
+    screenX: 100,
+    screenY: 100,
+    devicePixelRatio: 1,
+  };
+  const navigatorMock = { permissions: { query: async () => ({ state: 'prompt' }) } };
+  const build = (rpc) => factory(screenMock, windowMock, navigatorMock, helperContext, rpc);
+
+  const off = await build(async () => ({
+    supported: true,
+    autoRotateMode: 'off',
+    displays: [],
+    uuRuntime: {},
+  }))();
+  assert.equal(off.autoRotateMode, 'off');
+  assert.equal(off.hostSupported, true);
+
+  const failed = await build(async () => {
+    throw new Error('rpc down');
+  })();
+  assert.equal(failed.autoRotateMode, 'auto');
+  assert.equal(failed.hostSupported, false);
+  assert.equal(failed.probeError, 'rpc down');
+});
+
+test('auto snapshot off/probeError transitions stay idempotent', () => {
+  const source = readFileSync(new URL('../console/components/02-uu-remote.js', import.meta.url), 'utf8');
+  const start = source.indexOf('  function handleAutoSnapshot(snapshot) {');
+  const end = source.indexOf('\n  async function autoProbeCycle()', start);
+  assert.ok(start > 0 && end > start);
+  const fnSource = source.slice(start, end);
+
+  const build = ({ phase = 'active', previousRot = 'off', rot = 'ccw', missCount = 0, target = null }) => {
+    const calls: string[] = [];
+    const autoState = {
+      phase,
+      previousRot,
+      sessionKey: 'session-a',
+      suppressedSessionKey: '',
+      lastLandscapeRot: 'ccw',
+      loadedActive: false,
+      loadedSuppressed: false,
+      pendingRestore: false,
+      pendingRestoreAt: 0,
+      missCount,
+      focusRequested: false,
+    };
+    const state = { rot, imeOpen: false, imeBuffer: '' };
+    const saveAutoState = () => {};
+    const resetAutoState = () => {
+      autoState.phase = 'idle';
+      autoState.sessionKey = '';
+      autoState.suppressedSessionKey = '';
+      autoState.pendingRestore = false;
+      autoState.pendingRestoreAt = 0;
+      autoState.loadedActive = false;
+      autoState.loadedSuppressed = false;
+      autoState.missCount = 0;
+    };
+    const setRot = (next: string) => {
+      calls.push(next);
+      state.rot = next;
+    };
+    const requestAutoRestore = () => {
+      if (autoState.phase !== 'active') {
+        resetAutoState();
+        return;
+      }
+      const previous = autoState.previousRot || 'off';
+      resetAutoState();
+      setRot(previous);
+    };
+    const tryPendingRestore = () => false;
+    const applyAutoTarget = (next: { active?: boolean; targetRot?: string } | null) => {
+      if (next?.active && next.targetRot && state.rot !== next.targetRot) setRot(next.targetRot);
+    };
+    const globalMock = {
+      __CLOWDER_UU_DISPLAY_MATCH__: {
+        evaluateUuAutoTarget: () => target ?? { active: false, targetRot: null, sessionKey: null },
+      },
+    };
+    const handle = new Function(
+      'autoState',
+      'state',
+      'saveAutoState',
+      'resetAutoState',
+      'setRot',
+      'requestAutoRestore',
+      'tryPendingRestore',
+      'applyAutoTarget',
+      'requestAutoFocus',
+      'globalThis',
+      `${fnSource}\nreturn handleAutoSnapshot;`,
+    )(
+      autoState,
+      state,
+      saveAutoState,
+      resetAutoState,
+      setRot,
+      requestAutoRestore,
+      tryPendingRestore,
+      applyAutoTarget,
+      () => {},
+      globalMock,
+    );
+    return { handle, autoState, state, calls };
+  };
+
+  const offActive = build({ phase: 'active', rot: 'ccw' });
+  assert.equal(offActive.handle({ autoRotateMode: 'off' }), true);
+  assert.equal(offActive.autoState.phase, 'idle');
+  assert.equal(offActive.state.rot, 'off');
+
+  const offSuppressed = build({ phase: 'suppressed' });
+  assert.equal(offSuppressed.handle({ autoRotateMode: 'off' }), true);
+  assert.equal(offSuppressed.autoState.phase, 'idle');
+
+  const networkJitter = build({ phase: 'active', rot: 'ccw', missCount: 1 });
+  assert.equal(networkJitter.handle({ probeError: 'temporary network failure' }), true);
+  assert.equal(networkJitter.autoState.phase, 'active');
+  assert.equal(networkJitter.autoState.missCount, 1);
+  assert.equal(networkJitter.state.rot, 'ccw');
+  assert.deepEqual(networkJitter.calls, []);
+
+  const recovered = build({
+    phase: 'active',
+    rot: 'ccw',
+    target: { active: true, targetRot: 'ccw', sessionKey: 'session-b' },
+  });
+  assert.equal(recovered.handle({ autoRotateMode: 'off' }), true);
+  assert.equal(recovered.autoState.phase, 'idle');
+  assert.equal(recovered.handle({ autoRotateMode: 'auto', displays: [] }), true);
+  assert.equal(recovered.autoState.phase, 'active');
+  assert.equal(recovered.state.rot, 'ccw');
+  assert.deepEqual(recovered.calls, ['off', 'ccw']);
+});
+
+test('reset reload persists ccw before maximizing and skips fullscreen', async () => {
+  const source = readFileSync(new URL('../console/components/02-uu-remote.js', import.meta.url), 'utf8');
+  const start = source.indexOf('  async function resetMobileView() {');
+  const end = source.indexOf('\n  function renderBar()', start);
+  assert.ok(start > 0 && end > start);
+
+  let saved = 0;
+  let maximized = 0;
+  let fullscreened = 0;
+  let reloaded = 0;
+  let stored = null;
+  const autoState = { lastLandscapeRot: 'cw', phase: 'active' };
+  const state = { navOpen: true, panelOpen: true, phrasesOpen: true, manualKbdLift: true, imeOpen: true };
+  const storage = {
+    setItem(key: string, value: string) {
+      if (key === 'clowder.uuRemote.rot.v2') stored = value;
+    },
+  };
+  const windowMock = {
+    visualViewport: { scale: 1.25 },
+    scrollTo() {},
+    innerHeight: 800,
+    innerWidth: 1200,
+  };
+  const documentMock = { documentElement: { scrollTop: 9 }, body: { scrollTop: 9 } };
+  const locationMock = { reload: () => { reloaded += 1; } };
+  const reset = new Function(
+    'autoState',
+    'state',
+    'saveAutoState',
+    'sessionStorage',
+    'SESSION_ROT_KEY',
+    'smartImeRpc',
+    'enterFullscreen',
+    'syncAll',
+    'window',
+    'document',
+    'location',
+    `${source.slice(start, end)}\nreturn resetMobileView;`,
+  )(
+    autoState,
+    state,
+    () => { saved += 1; },
+    storage,
+    'clowder.uuRemote.rot.v2',
+    async () => { maximized += 1; },
+    () => { fullscreened += 1; },
+    () => {},
+    windowMock,
+    documentMock,
+    locationMock,
+  );
+
+  await reset();
+  assert.equal(autoState.lastLandscapeRot, 'ccw');
+  assert.equal(saved, 1);
+  assert.equal(stored, 'ccw');
+  assert.equal(maximized, 1);
+  assert.equal(fullscreened, 0);
+  assert.equal(reloaded, 1);
+});
+
+test('client refreshes auto rotation when the page becomes visible', () => {
+  const source = readFileSync(new URL('../console/components/02-uu-remote.js', import.meta.url), 'utf8');
+  assert.match(
+    source,
+    /document\.addEventListener\('visibilitychange', function \(\) \{[\s\S]*?document\.visibilityState === 'visible'[\s\S]*?autoProbeCycle\(\)/,
+  );
+});
+
+test('display probe disposes the persistent worker once', async () => {
+  let disposed = 0;
+  const worker = {
+    probe: async () => rawProbe,
+    dispose: () => {
+      disposed += 1;
+    },
+  };
+  const probe = createDisplayProbe({ platform: 'win32', worker });
+  assert.equal(typeof probe.dispose, 'function');
+  await probe();
+  probe.dispose();
+  assert.equal(disposed, 1);
+});
+
+test('persistent worker restarts after an unexpected exit', async () => {
+  let spawns = 0;
+  let lastChild: EventEmitter & { kill: () => void } = null;
+  const spawnImpl = () => {
+    spawns += 1;
+    const child = new EventEmitter() as EventEmitter & {
+      stdout: PassThrough;
+      stderr: PassThrough;
+      stdin: PassThrough;
+      kill: () => void;
+    };
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdin = new PassThrough();
+    child.kill = () => {
+      child.emit('exit');
+    };
+    lastChild = child;
+    child.stdin.on('data', (chunk) => {
+      if (!String(chunk).includes('probe')) return;
+      setImmediate(() => {
+        child.stdout.write(`@@UU_DISPLAY@@${JSON.stringify(rawProbe)}\n`);
+      });
+    });
+    setImmediate(() => {
+      child.stdout.write('@@UU_DISPLAY_READY@@{"ready":true}\n');
+    });
+    return child;
+  };
+
+  const worker = new WindowsDisplayProbeWorker({ platform: 'win32', spawnImpl });
+  const first = await worker.probe();
+  assert.equal(first.supported, true);
+  assert.equal(spawns, 1);
+  lastChild.emit('exit');
+  const second = await worker.probe();
+  assert.equal(second.supported, true);
+  assert.equal(spawns, 2);
+  worker.dispose();
+});
+
+test('service dispose releases the display probe worker', () => {
+  let disposed = 0;
+  const displayProbe = Object.assign(async () => rawProbe, {
+    dispose: () => {
+      disposed += 1;
+    },
+  });
+  const service = new RemoteWorkspaceService({
+    host: {},
+    upstream: {},
+    serverStatus: () => ({ state: 'idle' }),
+    displayProbe,
+  });
+  service.dispose();
+  assert.equal(disposed, 1);
 });
 
 test('client auto target uses real A/B/C display fixtures', () => {

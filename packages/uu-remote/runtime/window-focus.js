@@ -52,10 +52,49 @@ public static class ClowderWindowFocus
     private const uint SwpNosize = 0x0001;
     private const uint SwpShowwindow = 0x0040;
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MonitorInfo
+    {
+        public int cbSize;
+        public Rect rcMonitor;
+        public Rect rcWork;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szDevice;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DisplayDevice
+    {
+        public int cb;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+        public int StateFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+    }
+
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MonitorInfo lpmi);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool EnumDisplayDevicesW(string lpDevice, uint iDevNum, ref DisplayDevice lpDisplayDevice, uint dwFlags);
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
@@ -92,6 +131,43 @@ public static class ClowderWindowFocus
         "msedge", "chrome", "brave", "firefox", "vivaldi", "opera",
         "clowder ai", "clowder-ai", "clowder", "cat-cafe", "catcafe"
     };
+
+    private static HashSet<string> GameViewerMonitorDevices()
+    {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (uint index = 0; ; index++)
+        {
+            var device = new DisplayDevice();
+            device.cb = Marshal.SizeOf(typeof(DisplayDevice));
+            if (!EnumDisplayDevicesW(null, index, ref device, 0)) break;
+            if ((device.StateFlags & 0x00000001) == 0) continue;
+            string haystack = (device.DeviceName ?? "") + " " + (device.DeviceString ?? "");
+            if (haystack.IndexOf("GameViewer", StringComparison.OrdinalIgnoreCase) >= 0
+                || haystack.IndexOf("uuyc", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                result.Add(device.DeviceName ?? "");
+            }
+        }
+        return result;
+    }
+
+    private static int MonitorPriority(IntPtr hWnd, HashSet<string> gameViewerDevices)
+    {
+        try
+        {
+            var info = new MonitorInfo();
+            info.cbSize = Marshal.SizeOf(typeof(MonitorInfo));
+            IntPtr monitor = MonitorFromWindow(hWnd, 2);
+            if (monitor == IntPtr.Zero || !GetMonitorInfoW(monitor, ref info)) return 0;
+            if (gameViewerDevices.Contains(info.szDevice ?? "")) return 3;
+            if ((info.dwFlags & 0x00000001) == 0) return 2;
+            return 1;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
 
     public static object Focus(bool maximize)
     {
@@ -132,7 +208,18 @@ public static class ClowderWindowFocus
             return new { supported = true, focused = false, reason = "not_found" };
         }
 
-        var target = candidates[0];
+        var gameViewerDevices = GameViewerMonitorDevices();
+        IntPtr target = candidates[0];
+        int bestPriority = -1;
+        foreach (IntPtr candidate in candidates)
+        {
+            int priority = MonitorPriority(candidate, gameViewerDevices);
+            if (priority > bestPriority)
+            {
+                bestPriority = priority;
+                target = candidate;
+            }
+        }
         try
         {
             if (IsIconic(target)) ShowWindowAsync(target, SwRestore);

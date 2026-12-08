@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const PROBE_MARKER = '@@UU_DISPLAY@@';
+const READY_MARKER = '@@UU_DISPLAY_READY@@';
 const DEFAULT_CACHE_TTL_MS = 1000;
 const PROBE_TIMEOUT_MS = 4000;
 const MAX_VISIBLE_WINDOWS = 50;
@@ -298,11 +299,15 @@ public static class UuDisplayProbe
 }
 '@
 
-try {
-    $result = [UuDisplayProbe]::Probe()
-    Write-Output ('@@UU_DISPLAY@@' + ($result | ConvertTo-Json -Compress -Depth 8))
-} catch {
-    Write-Output ('@@UU_DISPLAY@@' + (@{ supported = $false; error = 'display_probe_failed' } | ConvertTo-Json -Compress))
+Write-Output '@@UU_DISPLAY_READY@@{"ready":true}'
+while (($line = [Console]::In.ReadLine()) -ne $null) {
+    if ($line.Trim().ToLowerInvariant() -eq 'exit') { break }
+    try {
+        $result = [UuDisplayProbe]::Probe()
+        Write-Output ('@@UU_DISPLAY@@' + ($result | ConvertTo-Json -Compress -Depth 8))
+    } catch {
+        Write-Output ('@@UU_DISPLAY@@' + (@{ supported = $false; error = 'display_probe_failed' } | ConvertTo-Json -Compress))
+    }
 }
 `;
 
@@ -370,97 +375,258 @@ function normalizeProbe(raw, timestamp) {
 }
 
 /**
- * Run the read-only Win32 probe once. It writes a static PowerShell program to
- * stdin (avoiding cmd.exe command-line length limits), and accepts only the
- * marker-prefixed JSON from stdout.
+ * Persistent PowerShell worker.
+ *
+ * Add-Type runs once when the worker boots. Each probe is one stdin line and
+ * one stdout JSON line, so the 2.5s auto-rotate poll does not pay for a new
+ * powershell.exe process or a fresh C# compile.
  */
-export async function runWindowsProbe() {
-  if (process.platform !== 'win32') return { supported: false, error: 'unsupported_platform' };
+export class WindowsDisplayProbeWorker {
+  #platform;
+  #powershell;
+  #probeTimeoutMs;
+  #bootTimeoutMs;
+  #child = null;
+  #boot = null;
+  #pending = null;
+  #buffer = '';
+  #queue = Promise.resolve();
+  #closed = false;
+  #tempDir = null;
+  #spawnImpl;
 
-  const powershell = join(
-    process.env.SystemRoot || 'C:\\Windows',
-    'System32',
-    'WindowsPowerShell',
-    'v1.0',
-    'powershell.exe',
-  );
-  let tempDir = null;
-  try {
-    tempDir = await mkdtemp(join(tmpdir(), 'uu-display-probe-'));
-    const scriptPath = join(tempDir, 'probe.ps1');
-    await writeFile(scriptPath, WINDOWS_PROBE_SCRIPT, { mode: 0o600, encoding: 'utf8' });
+  constructor(options = {}) {
+    this.#platform = options.platform ?? process.platform;
+    this.#spawnImpl = options.spawnImpl ?? spawn;
+    this.#powershell =
+      options.powershell ??
+      join(
+        process.env.SystemRoot || 'C:\\Windows',
+        'System32',
+        'WindowsPowerShell',
+        'v1.0',
+        'powershell.exe',
+      );
+    this.#probeTimeoutMs = Math.max(500, Number(options.probeTimeoutMs) || PROBE_TIMEOUT_MS);
+    this.#bootTimeoutMs = Math.max(1000, Number(options.bootTimeoutMs) || 10_000);
+  }
 
-    return await new Promise((resolve) => {
-      let settled = false;
-      let stdout = '';
-      let stderr = '';
-      let timer = null;
-      const finish = (result) => {
-        if (settled) return;
-        settled = true;
-        if (timer) clearTimeout(timer);
-        resolve(result);
+  async probe() {
+    if (this.#platform !== 'win32') {
+      return { supported: false, error: 'unsupported_platform' };
+    }
+    if (this.#closed) return { supported: false, error: 'display_probe_closed' };
+
+    const run = this.#queue.then(() => this.#sendProbe());
+    this.#queue = run.catch(() => {});
+    try {
+      return await run;
+    } catch (error) {
+      return {
+        supported: false,
+        error: String(error?.message || error || 'display_probe_failed').slice(0, 80),
       };
-      let child;
-      try {
-        child = spawn(
-          powershell,
-          ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
-          { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
-        );
-      } catch {
-        resolve({ supported: false, error: 'display_probe_spawn_failed' });
-        return;
-      }
-      timer = setTimeout(() => {
-        try {
-          child.kill();
-        } catch {
-          /* best effort */
-        }
-        finish({ supported: false, error: 'display_probe_timeout' });
-      }, PROBE_TIMEOUT_MS);
+    }
+  }
+
+  close() {
+    this.#closed = true;
+    this.#cleanupChild('display_probe_closed');
+  }
+
+  dispose() {
+    this.close();
+  }
+
+  async #ensureWorker() {
+    if (this.#closed) throw new Error('display_probe_closed');
+    if (this.#child && !this.#boot) return;
+
+    let tempDir = null;
+    let scriptPath = null;
+    try {
+      tempDir = await mkdtemp(join(tmpdir(), 'uu-display-probe-'));
+      scriptPath = join(tempDir, 'probe.ps1');
+      await writeFile(scriptPath, WINDOWS_PROBE_SCRIPT, { mode: 0o600, encoding: 'utf8' });
+    } catch {
+      if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+      throw new Error('display_probe_temp_failed');
+    }
+
+    if (this.#closed) {
+      await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+      throw new Error('display_probe_closed');
+    }
+
+    this.#tempDir = tempDir;
+    let child;
+    try {
+      child = this.#spawnImpl(
+        this.#powershell,
+        ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
+        { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] },
+      );
+    } catch {
+      this.#cleanupChild('display_probe_spawn_failed');
+      throw new Error('display_probe_spawn_failed');
+    }
+    this.#child = child;
+    this.#buffer = '';
+
+    const boot = { resolve: null, reject: null, timer: null };
+    boot.promise = new Promise((resolve, reject) => {
+      boot.resolve = resolve;
+      boot.reject = reject;
+    });
+    this.#boot = boot;
+    boot.timer = setTimeout(() => {
+      this.#cleanupChild('display_probe_start_timeout');
+    }, this.#bootTimeoutMs);
+    boot.timer.unref?.();
+
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => this.#onData(chunk));
+    child.once('error', () => {
+      this.#cleanupChild('display_probe_process_failed');
+    });
+    child.once('exit', () => {
+      this.#cleanupChild('display_probe_process_exited');
+    });
+
+    await boot.promise;
+  }
+
+  async #sendProbe() {
+    await this.#ensureWorker();
+    const child = this.#child;
+    if (!child?.stdin?.writable) {
+      this.#cleanupChild('display_probe_process_exited');
+      await this.#ensureWorker();
+    }
+
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.#pending?.timer === timer) this.#pending = null;
+        this.#cleanupChild('display_probe_timeout');
+        resolve({ supported: false, error: 'display_probe_timeout' });
+      }, this.#probeTimeoutMs);
       timer.unref?.();
 
-      child.stdout.setEncoding('utf8');
-      child.stderr.setEncoding('utf8');
-      child.stdout.on('data', (chunk) => {
-        stdout += chunk;
-        if (stdout.length > 2_000_000) stdout = stdout.slice(-1_000_000);
-      });
-      child.stderr.on('data', (chunk) => {
-        stderr += chunk;
-        if (stderr.length > 20_000) stderr = stderr.slice(-10_000);
-      });
-      child.on('error', () => finish({ supported: false, error: 'display_probe_process_failed' }));
-      child.on('close', () => {
-        if (process.env.UU_DISPLAY_PROBE_DEBUG === '1' && stderr) {
-          process.stderr.write(stderr.slice(-2000));
-        }
-        const parsed = parseProbeOutput(stdout);
-        finish(parsed.supported === true ? parsed : { supported: false, error: parsed.error ?? 'display_probe_failed' });
-      });
+      this.#pending = {
+        timer,
+        resolve: (payload) => {
+          clearTimeout(timer);
+          resolve(payload);
+        },
+      };
+
+      try {
+        this.#child.stdin.write('probe\n', 'utf8');
+      } catch {
+        this.#cleanupChild('display_probe_write_failed');
+        resolve({ supported: false, error: 'display_probe_write_failed' });
+      }
     });
-  } catch {
-    return { supported: false, error: 'display_probe_failed' };
-  } finally {
-    if (tempDir) {
-      await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+  }
+
+  #onData(chunk) {
+    this.#buffer += chunk;
+    if (this.#buffer.length > 2_000_000) this.#buffer = this.#buffer.slice(-1_000_000);
+    let index = this.#buffer.indexOf('\n');
+    while (index >= 0) {
+      const line = this.#buffer.slice(0, index).trim();
+      this.#buffer = this.#buffer.slice(index + 1);
+      this.#onLine(line);
+      index = this.#buffer.indexOf('\n');
     }
+  }
+
+  #onLine(line) {
+    if (!line) return;
+    if (line.startsWith(READY_MARKER)) {
+      this.#resolveBoot();
+      return;
+    }
+    if (!line.startsWith(PROBE_MARKER)) return;
+    let payload;
+    try {
+      payload = JSON.parse(line.slice(PROBE_MARKER.length));
+    } catch {
+      payload = { supported: false, error: 'display_probe_invalid_json' };
+    }
+    const pending = this.#pending;
+    if (!pending) return;
+    this.#pending = null;
+    clearTimeout(pending.timer);
+    pending.resolve(payload);
+  }
+
+  #resolveBoot() {
+    const boot = this.#boot;
+    if (!boot) return;
+    this.#boot = null;
+    clearTimeout(boot.timer);
+    boot.resolve();
+  }
+
+  #cleanupChild(reason = 'display_probe_process_exited') {
+    const child = this.#child;
+    const boot = this.#boot;
+    const pending = this.#pending;
+    this.#child = null;
+    this.#boot = null;
+    this.#pending = null;
+    this.#buffer = '';
+    if (boot) {
+      clearTimeout(boot.timer);
+      boot.reject(new Error(reason));
+    }
+    if (pending) {
+      clearTimeout(pending.timer);
+      pending.resolve({ supported: false, error: reason });
+    }
+    if (child) {
+      try {
+        child.stdin?.end();
+      } catch {
+        /* ignore */
+      }
+      try {
+        child.kill();
+      } catch {
+        /* ignore */
+      }
+    }
+    const tempDir = this.#tempDir;
+    this.#tempDir = null;
+    if (tempDir) void rm(tempDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** One-shot compatibility helper used by diagnostics/tests; production uses the persistent worker. */
+export async function runWindowsProbe() {
+  const worker = new WindowsDisplayProbeWorker();
+  try {
+    return await worker.probe();
+  } finally {
+    worker.close();
   }
 }
 
 export function createDisplayProbe({
   platform = process.platform,
   now = Date.now,
-  run = runWindowsProbe,
+  run = null,
+  worker = null,
   cacheTtlMs = DEFAULT_CACHE_TTL_MS,
 } = {}) {
   let cached = null;
   let inFlight = null;
   const ttl = Math.max(0, Number(cacheTtlMs) || DEFAULT_CACHE_TTL_MS);
+  const activeWorker = worker ?? (run ? null : new WindowsDisplayProbeWorker({ platform }));
+  const execute = run ?? (() => activeWorker.probe());
 
-  return async function probe() {
+  const probe = async function probe() {
     const startedAt = now();
     if (cached && startedAt - cached.at < ttl) return cached.value;
     if (inFlight) return inFlight;
@@ -468,7 +634,7 @@ export function createDisplayProbe({
     inFlight = (async () => {
       if (platform !== 'win32') return { supported: false, timestamp: startedAt, error: 'unsupported_platform' };
       try {
-        return normalizeProbe(await run(), startedAt);
+        return normalizeProbe(await execute(), startedAt);
       } catch {
         return { supported: false, timestamp: startedAt, error: 'display_probe_failed' };
       }
@@ -481,7 +647,13 @@ export function createDisplayProbe({
       inFlight = null;
     }
   };
+
+  probe.dispose = () => {
+    if (typeof activeWorker?.dispose === 'function') activeWorker.dispose();
+    else if (typeof activeWorker?.close === 'function') activeWorker.close();
+  };
+  return probe;
 }
 
 export const probeDisplayState = createDisplayProbe();
-export { DEFAULT_CACHE_TTL_MS, PROBE_MARKER, WINDOWS_PROBE_SCRIPT };
+export { DEFAULT_CACHE_TTL_MS, PROBE_MARKER, READY_MARKER, WINDOWS_PROBE_SCRIPT };

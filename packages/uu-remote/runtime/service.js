@@ -1,5 +1,5 @@
 import { decideHubApproval, listPendingDecisions, resolveUserMention, respondRuntimeInteraction } from './decisions.js';
-import { probeDisplayState } from './display-probe.js';
+import { createDisplayProbe } from './display-probe.js';
 import { focusClowderWindow, maximizeClowderWindow } from './window-focus.js';
 
 export const DEFAULT_REMOTE_PORT = 48125;
@@ -129,7 +129,7 @@ export class RemoteWorkspaceService {
     this.openWindow = options.openWindow;
     this.touchKeyboard = options.touchKeyboard ?? null;
     this.smartIme = options.smartIme ?? null;
-    this.displayProbe = options.displayProbe ?? probeDisplayState;
+    this.displayProbe = options.displayProbe ?? createDisplayProbe();
     this.focusWindow = options.focusWindow ?? focusClowderWindow;
     this.maximizeWindow = options.maximizeWindow ?? maximizeClowderWindow;
     this.listenPortOverride = options.listenPortOverride;
@@ -448,6 +448,14 @@ export class RemoteWorkspaceService {
     const avatarPath = cats.avatars.get(catId);
     if (!avatarPath) return null;
     return this.#fetchAvatarBytes(avatarPath);
+  }
+
+  dispose() {
+    try {
+      this.displayProbe?.dispose?.();
+    } catch {
+      /* probe shutdown is best effort */
+    }
   }
 
   async dispatchRpc(op, payload = {}) {

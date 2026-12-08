@@ -163,6 +163,7 @@ export function createUuRemotePlugin(options = {}) {
           } catch (error) {
             pushMonitor?.stop();
             touchKeyboard.close?.();
+            service?.dispose?.();
             upstream.close();
             if (activeServer === server) activeServer = null;
             throw error;
@@ -228,6 +229,7 @@ export function createUuRemotePlugin(options = {}) {
                 await server.stop();
               } finally {
                 touchKeyboard.close?.();
+                service?.dispose?.();
                 upstream.close();
                 if (activeServer === server) activeServer = null;
               }
