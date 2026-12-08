@@ -47,7 +47,10 @@ async function kimiProfileRequirements(signal) {
     const [preamble] = config.split(/^[ \t]*\[/mu, 1);
     const [, quoted, literal] = /^[ \t]*default_model[ \t]*=[ \t]*(?:"([^"\\\r\n]+)"|'([^'\r\n]+)')[ \t]*(?:#.*)?$/mu
       .exec(preamble) ?? [];
-    return models.includes(quoted ?? literal) ? {} : { requiresExplicitModel: true };
+    return {
+      requiresSetup: false,
+      ...(!models.includes(quoted ?? literal) && { requiresExplicitModel: true }),
+    };
   } catch {
     signal.throwIfAborted();
     return { requiresSetup: true };

@@ -76,12 +76,12 @@ test('Kimi version alone is not a usable native profile', async (t) => {
   assert.equal((await run()).requiresSetup, true, 'a token without a configured model route is insufficient');
   await writeFile(join(configRoot, 'config.toml'), config);
   const configured = await run();
-  assert.equal(configured.requiresSetup, undefined);
+  assert.equal(configured.requiresSetup, false, 'confirmed credentials and a declared route establish readiness');
   assert.equal(configured.requiresExplicitModel, undefined);
   assert.equal(JSON.stringify(configured).includes('fixture-refresh'), false);
 
   await writeFile(join(configRoot, 'config.toml'), config.slice(config.indexOf('\n') + 1));
   const noDefault = await run();
-  assert.equal(noDefault.requiresSetup, undefined);
+  assert.equal(noDefault.requiresSetup, false);
   assert.equal(noDefault.requiresExplicitModel, true);
 });
