@@ -6,6 +6,7 @@ import { createAppServerRpc, isMissingSavedThread } from './app-server-rpc.mjs';
 import { parseMcpPolicy, matchesMcpConfiguration, matchesMcpInventory } from './mcp-inventory.mjs';
 import { projectCodexSubexecution } from './subexecution-identity.mjs';
 import { createCodexSubexecutionTracker } from './subexecution-tracker.mjs';
+import { nativeGoal } from './native-goal.mjs';
 
 const STOP_GRACE_MS = 5_000;
 const nativeId = (value) => typeof value === 'string' && /^[^\s\x00-\x1f]{1,512}$/.test(value);
@@ -75,6 +76,7 @@ function create() {
       const sessions = new Map();
       return {
         actions: {
+          goal: nativeGoal,
           describe: () => ({
             title: 'Codex App Server',
             applies: { prompt: 'live', tools: 'restart', model: 'live', options: 'live' },
