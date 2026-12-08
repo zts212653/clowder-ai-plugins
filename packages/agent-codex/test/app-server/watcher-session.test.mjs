@@ -54,7 +54,15 @@ async function fixture(t, options = {}) {
   }, { signal, nativeRuntime: {
     openProcess: async () => proc,
     authorizeAccount: async () => { order.push('account'); return options.owner !== false; },
-    watcher: { async prepare() { order.push('prepare'); return options.plan ?? plan; } },
+    watcher: {
+      async prepare(nativeAccount) {
+        order.push('prepare');
+        assert.equal(nativeAccount.account.type, 'chatgpt');
+        assert.equal(nativeAccount.config.model_provider, 'openai_https');
+        assert.equal(nativeAccount.config.model_providers.openai_https.base_url, 'https://chatgpt.com/backend-api/codex');
+        return options.plan ?? plan;
+      },
+    },
   } });
   const accepted = Promise.withResolvers();
   const port = {

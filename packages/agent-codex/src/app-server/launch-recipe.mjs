@@ -21,6 +21,25 @@ const defaultAccount = {
   chatgpt_base_url: 'https://chatgpt.com/backend-api/',
 };
 
+const boundedWatcherProvider = {
+  name: 'OpenAI',
+  wire_api: 'responses',
+  requires_openai_auth: true,
+  supports_websockets: false,
+};
+
+export function boundedWatcherAccount() {
+  return {
+    config: {
+      model_provider: 'openai_https',
+      model_providers: {
+        openai_https: { ...boundedWatcherProvider, base_url: defaultAccount.chatgpt_base_url + 'codex' },
+      },
+    },
+    account: { type: 'chatgpt' },
+  };
+}
+
 function disabledServers(inheritedServers) {
   return Object.fromEntries(inheritedServers.map((name) => [name, { enabled: false }]));
 }
@@ -97,7 +116,7 @@ export function applyLaunchRecipe(args, recipe, env = {}) {
     ...defaultAccount,
     model_provider: 'openai_https',
     model_providers: {
-      openai_https: { name: 'OpenAI', wire_api: 'responses', requires_openai_auth: true, supports_websockets: false },
+      openai_https: boundedWatcherProvider,
     },
   };
   return [

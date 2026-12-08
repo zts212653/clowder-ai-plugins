@@ -1,9 +1,10 @@
 import { readonlyFeatures } from '../readonly-features.mjs';
+import { boundedWatcherAccount } from './launch-recipe.mjs';
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export async function prepareWatcherPlan(port) {
-  const plan = await port.prepare();
+  const plan = await port.prepare(boundedWatcherAccount());
   const config = plan?.config;
   if (typeof plan?.instructions !== 'string' || !object(plan.outputSchema) ||
       !Array.isArray(plan.tools) || plan.tools.some(tool =>
