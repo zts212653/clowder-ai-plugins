@@ -265,9 +265,13 @@ test('Run JSON pairs native tool results and preserves the final answer', async 
   assert.equal(f.started.length, 1);
 });
 
-test('Run JSON recovery replaces an incomplete prelude and handles whitespace honestly', async (t) => {
+test('Run JSON recovery keeps private tool results out of the replacement answer', async (t) => {
+  const privateOutput = 'file:///test-only/private.pem sk-fixture-private-test';
+  const tool = toolFrame();
+  tool.part.state.status = 'completed';
+  tool.part.state.output = privateOutput;
   for (const expected of ['  ', 'Line one\n\nLine two']) {
-    const f = fixture([textFrame('prelude'), toolFrame(), textFrame('  ')]);
+    const f = fixture([textFrame('prelude'), tool, textFrame('  ')]);
     t.after(f.stop);
     f.context.nativeRuntime.prepare = async () => ({ readOnly: false });
     const open = f.context.nativeRuntime.openProcess;
@@ -281,6 +285,8 @@ test('Run JSON recovery replaces an incomplete prelude and handles whitespace ho
     assert.equal(final.textMode, 'replace');
     if (expected.trim()) assert.equal(final.text, expected);
     else assert.match(final.text, /did not produce a final answer/);
+    assert.equal(events.find(({ type }) => type === 'tool_result').output, privateOutput);
+    assert.doesNotMatch(final.text, /test-only|sk-fixture-private-test/);
     assert.equal(f.started.length, 2);
   }
 });
