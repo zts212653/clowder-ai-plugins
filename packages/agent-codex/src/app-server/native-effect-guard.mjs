@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto';
 
-export const CODEX_NATIVE_GUARD_HOOK_KEY = '/<session-flags>/config.toml:pre_tool_use:0:0';
+// Codex uses a fixed virtual config-layer path, independent of the actual installation and workspace drives.
+// https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/hooks/src/engine/discovery.rs#L452-L461
+const windows = process.platform === 'win32';
+const sessionFlagsPath = windows ? String.raw`C:\<session-flags>\config.toml` : '/<session-flags>/config.toml';
+export const CODEX_NATIVE_GUARD_HOOK_KEY = `${sessionFlagsPath}:pre_tool_use:0:0`;
 const matcher = 'Bash|Edit|Write';
 const timeout = 5;
 const statusMessage = 'Checking protected effects…';
-const quote = value => `'${value.replaceAll("'", `'"'"'`)}'`;
+const quote = value => `'${value.replaceAll("'", windows ? "''" : `'"'"'`)}'`;
 
 export function nativeEffectGuardHookHash(command, event = 'pre_tool_use', match = matcher) {
   // Codex computes trust over alphabetically ordered keys in the wire identity.
@@ -15,8 +19,9 @@ export function nativeEffectGuardHookHash(command, event = 'pre_tool_use', match
 }
 
 export function buildCodexNativeEffectGuardArgs({ effects, secrets, nativeShellSafetyCheck }, node = process.execPath) {
-  const command = `${quote(node)} ${quote(effects)}`;
-  const secretCommand = `${quote(node)} ${quote(secrets)}`;
+  const invoke = windows ? `& ${quote(node)}` : quote(node);
+  const command = `${invoke} ${quote(effects)}`;
+  const secretCommand = `${invoke} ${quote(secrets)}`;
   const groups = [
     { event: 'PreToolUse', key: 'pre_tool_use', matcher: nativeShellSafetyCheck ? 'Edit|Write' : matcher, command, index: 0 },
     ...(nativeShellSafetyCheck ? [
@@ -34,7 +39,7 @@ export function buildCodexNativeEffectGuardArgs({ effects, secrets, nativeShellS
       ).join(',')}],`,
     ),
     `state={${groups.map(({ key, matcher, command, index }) =>
-      `${string(`/<session-flags>/config.toml:${key}:${index}:0`)}={enabled=true,trusted_hash=${string(nativeEffectGuardHookHash(command, key, matcher))}}`,
+      `${string(`${sessionFlagsPath}:${key}:${index}:0`)}={enabled=true,trusted_hash=${string(nativeEffectGuardHookHash(command, key, matcher))}}`,
     ).join(',')}}`,
     '}',
   ].join('');
