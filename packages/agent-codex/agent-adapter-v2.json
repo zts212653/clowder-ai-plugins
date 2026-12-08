@@ -150,7 +150,10 @@
           "executable": {
             "source": "packageNode",
             "command": "src/app-server/launch-helper.mjs",
-            "nativeInput": { "command": "codex" }
+            "nativeInput": {
+              "command": "codex",
+              "generatedImages": { "directory": "generated_images", "provider": "codex", "tool": "image_gen" }
+            }
           },
           "args": [],
           "cwd": "workspace",

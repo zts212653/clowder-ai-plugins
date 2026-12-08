@@ -15,6 +15,7 @@ import { nativeReview } from './native-review.mjs';
 import { capacityDelays, createCapacityCheckpoint, isCapacityFailure } from './capacity-checkpoint.mjs';
 import { createCodexCapabilityConsent } from './capability-consent.mjs';
 import { runtimeElicitation } from './runtime-elicitation.mjs';
+import { generatedImageObservation } from './generated-image.mjs';
 import { projectControlProcess } from './control-process.mjs';
 import { createNativeOutputProjector } from '../native-output.mjs';
 import { createNativeSignatureFinalizer } from '../native-signature.mjs';
@@ -361,6 +362,8 @@ function create() {
             let connectionClosed = false;
             const recordContinuation = !watcher && context.nativeRuntime?.recordContinuation;
             const prepareActiveWork = !watcher && context.nativeRuntime?.prepareActiveWorkContinuation;
+            const publishImage = !watcher && context.nativeRuntime?.publishGeneratedImage;
+            const generatedImages = publishImage ? new Map() : undefined;
             const requestInteraction = !watcher && session.nativePolicy && context.nativeRuntime?.requestInteraction;
             const consent = requestInteraction ? createCodexCapabilityConsent(session.nativeId) : undefined;
             let earlyConsentFrames;
@@ -632,6 +635,7 @@ function create() {
                     if (!nativeId(continued?.id) || continued.id === originalTurnId || continued.status !== 'inProgress')
                       throw new Error('Codex did not acknowledge the capacity continuation');
                     turn.id = continued.id;
+                    generatedImages?.clear();
                     bindCheckpoint(turn.id);
                     turn.ended ||= received.some(matchesCompletion);
                     subexecutions.advanceRootTurn(turn.id);
@@ -649,6 +653,11 @@ function create() {
                         ...(usage?.value ? { usage: usage.value } : {}) }));
                   }
                   const messageUsage = usage?.messageUsage;
+                  if (publishImage && status === 'completed' && !turn.cancelRequested && !context.signal.aborted) {
+                    for (const image of generatedImages.values()) {
+                      if (image) await publishImage(image, context.signal).catch(() => undefined);
+                    }
+                  }
                   const signature = status === 'completed' && !turn.cancelRequested && !context.signal.aborted
                     ? signatures?.finish() : undefined;
                   yield {
@@ -661,6 +670,14 @@ function create() {
                   return;
                 }
                 if (params.turnId !== turn.id) continue;
+                if (generatedImages && event.method === 'item/completed') {
+                  const image = generatedImageObservation(params.item, session.nativeId, turn.id);
+                  if (image) {
+                    const prior = generatedImages.get(image.itemId);
+                    generatedImages.set(image.itemId,
+                      prior === undefined || prior?.digest === image.digest && prior.path === image.path ? image : null);
+                  }
+                }
                 if (usage && event.method === 'thread/tokenUsage/updated') usage.observe(params.tokenUsage);
                 const delivery = event.method === 'item/completed' && params.item?.type === 'userMessage'
                   ? turn.inputDeliveries.get(params.item.clientId)
