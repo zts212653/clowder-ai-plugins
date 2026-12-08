@@ -6,6 +6,7 @@ import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 import { readNdjson } from '../../../acp-runtime-utils/src/ndjson.mjs';
 import { nativeId, printEnvironment } from '../print-profile.mjs';
+import { readClaudeHistory } from './history.mjs';
 import { nativeProfileInitError } from './native-profile-launch.mjs';
 import { parseClaudeStableVersion, runClaudeCatalog } from './declared-catalog.mjs';
 import {
@@ -175,6 +176,8 @@ try {
     process.stdout.write(JSON.stringify(await runClaudeCatalog(launch, query)) + '\n');
   } else if (process.argv[2] === 'inspect')
     process.stdout.write(JSON.stringify({ available: Boolean(await sessionAvailable() && await compatibleExecutable()) }) + '\n');
+  else if (process.argv[2] === 'history')
+    process.stdout.write(JSON.stringify(await readClaudeHistory(launch)) + '\n');
   else await start(process.argv[2]);
 } catch {
   process.stderr.write('Claude SDK could not start the admitted process.\n');

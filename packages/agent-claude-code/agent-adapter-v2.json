@@ -87,6 +87,26 @@
           "transport": "stdio",
           "credentialEnv": ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"],
           "frozenStdin": { "input": "prompt", "jsonLine": "{\"text\":{{input}}}" }
+        },
+        {
+          "id": "history-list",
+          "action": "listLocalSessions",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": { "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"] }
+          },
+          "args": ["history"], "cwd": "privateHome", "transport": "stdio"
+        },
+        {
+          "id": "history-inspect",
+          "action": "inspectLocalSession",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": { "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"] }
+          },
+          "args": ["history"], "cwd": "privateHome", "transport": "stdio"
         }
       ],
       "operations": [
@@ -348,6 +368,26 @@
           ],
           "cwd": "privateHome",
           "transport": "stdio"
+        },
+        {
+          "id": "history-list",
+          "action": "listLocalSessions",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": { "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"] }
+          },
+          "args": ["history"], "cwd": "privateHome", "transport": "stdio"
+        },
+        {
+          "id": "history-inspect",
+          "action": "inspectLocalSession",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": { "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"] }
+          },
+          "args": ["history"], "cwd": "privateHome", "transport": "stdio"
         }
       ],
       "operations": [
