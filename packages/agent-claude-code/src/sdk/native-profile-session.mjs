@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { lstat, opendir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { isolateMcpEnvironment, nativeId } from '../print-profile.mjs';
+import { isolateMcpEnvironment, nativeId, withCompactionHook } from '../print-profile.mjs';
 
 const execute = promisify(execFile);
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -195,7 +195,9 @@ export async function stageNativeSdkOptions(launch) {
       PostToolUse: [...(Array.isArray(settings.hooks?.PostToolUse) ? settings.hooks.PostToolUse : []), hook],
     };
   }
-  await writeFile(settingsPath, JSON.stringify(settings), { flag: 'wx', mode: 0o600 });
+  await writeFile(settingsPath, JSON.stringify(withCompactionHook(settings, launch.compactionHook)), {
+    flag: 'wx', mode: 0o600,
+  });
   return {
     profileProof: randomBytes(32).toString('hex'), permissionMode,
     mcpEnabled: names.length > 0, mcpServerNames: names, mcpConfigPath, settingsPath,

@@ -56,6 +56,7 @@
               "nativeSettings": true,
               "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"],
               "mcpConfiguration": "claude",
+              "compactionHook": { "identity": "f296-node-v1", "script": "assets/compaction-hook.mjs" },
               "messageImages": true,
               "recordPreparedInput": true
             }
@@ -179,6 +180,7 @@
               "accountSlots": { "apiKey": "ANTHROPIC_API_KEY", "endpoint": "ANTHROPIC_BASE_URL" },
               "profileFields": ["mcpSupport"],
               "messageImages": true,
+              "compactionHook": { "identity": "f296-node-v1", "script": "assets/compaction-hook.mjs" },
               "scopedWorkspaceRead": true,
               "recordPreparedInput": true
             }
@@ -247,6 +249,7 @@
               "nativeSettings": true,
               "mcpConfiguration": "claude",
               "secretHookAsset": "secret-native-hook.mjs",
+              "compactionHook": { "identity": "f296-node-v1", "script": "assets/compaction-hook.mjs" },
               "messageImages": true,
               "recordPreparedInput": true,
               "existingProfile": {

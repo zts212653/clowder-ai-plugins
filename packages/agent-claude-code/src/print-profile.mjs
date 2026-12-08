@@ -71,8 +71,31 @@ function settingsDocument(value) {
   return doc;
 }
 
+export function withCompactionHook(settings, hook) {
+  if (!hook || settings.disableAllHooks) return settings;
+  const existing = settings.hooks ?? {};
+  const quote = (value) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
+  const command = quote(process.execPath) + ' ' + quote(hook.script);
+  return {
+    ...settings,
+    hooks: {
+      ...existing,
+      PreCompact: [
+        ...(Array.isArray(existing.PreCompact) ? existing.PreCompact : []),
+        { matcher: 'manual|auto', hooks: [{ type: 'command', command: command + ' pre', statusMessage: 'F24: Saving session state...' }] },
+      ],
+      SessionStart: [
+        ...(Array.isArray(existing.SessionStart) ? existing.SessionStart : []),
+        { matcher: 'compact', hooks: [{ type: 'command', command: command + ' post', statusMessage: 'F296: Restoring context...' }] },
+      ],
+    },
+  };
+}
+
 export async function printSettings(launch, sources) {
-  const overlay = launch.readOnly ? '{"disableAllHooks":true}' : launch.settingsDocument;
+  const overlay = launch.readOnly ? '{"disableAllHooks":true}'
+    : launch.compactionHook ? JSON.stringify(withCompactionHook(settingsDocument(launch.settingsDocument), launch.compactionHook))
+    : launch.settingsDocument;
   if (launch.accountMode !== 'oauth') return overlay;
   const doc = settingsDocument(overlay);
   if (sources.includes('user')) settingsDocument(await readLocalFile(join(launch.profileHome, 'settings.json')));
@@ -138,5 +161,10 @@ export function printEnvironment(launch, inherited) {
   }
   if (launch.readOnly) env.CAT_CAFE_READONLY = 'true';
   else if (launch.credentialFile) env.CAT_CAFE_CREDENTIAL_FILE = launch.credentialFile;
+  if (!launch.readOnly && launch.compactionHook) {
+    env.CAT_CAFE_INVOCATION_ID = launch.invocationId;
+    env.CAT_CAFE_API_URL = launch.compactionHook.apiUrl;
+    env.CLOWDER_HOOK_PRODUCT_NAME = launch.compactionHook.productName;
+  }
   return env;
 }

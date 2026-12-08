@@ -1,11 +1,11 @@
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { lstat, readFile, realpath } from 'node:fs/promises';
+import { lstat, readFile, realpath, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 import { readNdjson } from '../../../acp-runtime-utils/src/ndjson.mjs';
-import { nativeId, printEnvironment } from '../print-profile.mjs';
+import { nativeId, printEnvironment, withCompactionHook } from '../print-profile.mjs';
 import { readClaudeHistory } from './history.mjs';
 import { nativeProfileInitError } from './native-profile-launch.mjs';
 import { parseClaudeStableVersion, runClaudeCatalog } from './declared-catalog.mjs';
@@ -122,6 +122,11 @@ async function start(action) {
     if (args[index - 1] === '--setting-sources') return [];
     return [arg.startsWith('--setting-sources=') ? '--setting-sources=' + native.sources : arg];
   }) : args;
+  if (!native && launch.compactionHook) {
+    const path = join(launch.runHome, 'compaction-settings.json');
+    await writeFile(path, JSON.stringify(withCompactionHook({}, launch.compactionHook)), { flag: 'wx', mode: 0o600 });
+    sdkArgs.push('--settings', path);
+  }
   const child = spawn(launch.command, [...launch.args, ...sdkArgs], {
     cwd: launch.workspace,
     env,
