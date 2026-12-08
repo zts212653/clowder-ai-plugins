@@ -13,6 +13,82 @@
       "carriers": [
         "cli"
       ],
+      "profileScope": "member",
+      "legacyAccountProfiles": {
+        "native": { "directory": "claude-native-identities", "key": ["role", "project", "workspace"] },
+        "oauth": { "directory": "claude-oauth-execution", "key": ["project", "accountRevision", "accountEndpoint", "workspace"] },
+        "api_key": { "directory": "claude-api-execution", "key": ["project", "accountRevision", "accountEndpoint", "workspace"] }
+      },
+      "launchPlan": [
+        {
+          "id": "print-open",
+          "action": "openSession",
+          "carrier": "cli",
+          "requiresNativeProfile": true,
+          "executable": { "source": "packageNode", "command": "dist/print-helper.mjs", "nativeInput": { "command": "claude" } },
+          "args": ["open"],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "print-open-read-only",
+          "action": "openSession",
+          "carrier": "cli",
+          "mode": "read_only",
+          "requiresNativeProfile": true,
+          "executable": { "source": "packageNode", "command": "dist/print-helper.mjs", "nativeInput": { "command": "claude" } },
+          "args": ["open"],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "print-turn",
+          "action": "startTurn",
+          "carrier": "cli",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/print-helper.mjs",
+            "nativeInput": {
+              "command": "claude",
+              "accountSlots": { "apiKey": "ANTHROPIC_API_KEY", "endpoint": "ANTHROPIC_BASE_URL" },
+              "nativeSettings": true,
+              "configurationHome": "CLAUDE_CONFIG_DIR",
+              "mcpConfiguration": true,
+              "messageImages": true,
+              "recordPreparedInput": true
+            }
+          },
+          "args": ["turn"],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "credentialEnv": ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"],
+          "frozenStdin": { "input": "prompt", "jsonLine": "{\"text\":{{input}}}" }
+        },
+        {
+          "id": "print-turn-read-only",
+          "action": "startTurn",
+          "carrier": "cli",
+          "mode": "read_only",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/print-helper.mjs",
+            "nativeInput": {
+              "command": "claude",
+              "accountSlots": { "apiKey": "ANTHROPIC_API_KEY", "endpoint": "ANTHROPIC_BASE_URL" },
+              "nativeSettings": true,
+              "configurationHome": "CLAUDE_CONFIG_DIR",
+              "recordPreparedInput": true
+            }
+          },
+          "args": ["turn"],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "credentialEnv": ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"],
+          "frozenStdin": { "input": "prompt", "jsonLine": "{\"text\":{{input}}}" }
+        }
+      ],
       "operations": [
         "describe",
         "detect",
@@ -27,6 +103,8 @@
       ],
       "capabilities": {
         "providerSummary": true,
+        "nativeCompaction": true,
+        "staleIdentityRequiresHistory": true,
         "mcp": { "schemaDelivery": "native-deferred" }
       }
     },

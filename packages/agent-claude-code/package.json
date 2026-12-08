@@ -22,6 +22,7 @@
     "README.en.md",
     "npm-shrinkwrap.json",
     "dist/entrypoint.mjs",
+    "dist/print-helper.mjs",
     "dist/SDK-LICENSE.md"
   ],
   "scripts": {

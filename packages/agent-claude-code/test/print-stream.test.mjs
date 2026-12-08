@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import plugin from '../src/adapter.mjs';
+import { fixturePrintPort } from './print-port-fixture.mjs';
 
 const nativeId = '7c606b22-27ee-4f43-a580-704e7316403f';
 
@@ -13,9 +14,7 @@ test('Claude Print emits live text and consumes the remaining text of an indexed
   let passedPrefix = false;
   const context = {
     signal: AbortSignal.timeout(5_000),
-    nativeRuntime: {
-      prepare: async () => ({ agentFile: 'G:/fixture-id.md' }),
-      async *run() {
+    nativeRuntime: fixturePrintPort(async function* () {
         yield record({ type: 'system', subtype: 'init' });
         yield stream({ type: 'message_start', message: { id: 'first' } });
         yield stream({ type: 'content_block_start', index: 0, content_block: { type: 'thinking' } });
@@ -49,8 +48,7 @@ test('Claude Print emits live text and consumes the remaining text of an indexed
         yield stream({ type: 'message_stop' });
         yield record({ type: 'result', subtype: 'success', result: 'final' });
         yield { kind: 'exit', code: 0 };
-      },
-    },
+    }),
   };
   assert.equal((await actions.openSession(turn, context)).ok, true);
   const events = actions.startTurn(turn, context);
@@ -74,9 +72,7 @@ test('Claude Print projects MCP status, cache tiers and a known failure with no 
   const turn = { sessionId: 'fixture', invocationId: 'one', instructions: 'Role', prompt: 'Prompt' };
   const context = {
     signal: AbortSignal.timeout(5_000),
-    nativeRuntime: {
-      prepare: async () => ({ agentFile: 'fixture-role.md' }),
-      async *run() {
+    nativeRuntime: fixturePrintPort(async function* () {
         yield { kind: 'record', value: {
           type: 'system', subtype: 'init', session_id: nativeId,
           mcp_servers: { waiting: 'pending', ready: { status: 'connected' }, unknown: 'connecting' },
@@ -89,8 +85,7 @@ test('Claude Print projects MCP status, cache tiers and a known failure with no 
           },
         } };
         yield { kind: 'exit', code: 0 };
-      },
-    },
+    }),
   };
   assert.equal((await actions.openSession(turn, context)).ok, true);
   assert.deepEqual(await Array.fromAsync(actions.startTurn(turn, context)), [
