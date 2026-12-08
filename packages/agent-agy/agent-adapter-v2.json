@@ -45,7 +45,7 @@
         "listLocalSessions",
         "inspectLocalSession"
       ],
-      "capabilities": { "mcp": { "schemaDelivery": "host-core" } }
+      "capabilities": { "mcp": { "schemaDelivery": "host-core" }, "nativeCompaction": true }
     }
   ]
 }
