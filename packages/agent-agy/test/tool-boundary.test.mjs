@@ -78,6 +78,18 @@ test('a late MCP envelope can qualify an originally unresolved call without crea
   ]);
 });
 
+test('a later sparse envelope fills missing arguments without rewriting the known MCP identity', async () => {
+  const { Arguments, ...identity } = params;
+  const events = await run(
+    tool('call_mcp_tool', 'ACTIVE', { parameters: identity }),
+    tool('call_mcp_tool', 'DONE', { parameters: { ToolName: params.ToolName, Arguments }, output: 'fixture result' }),
+    tool('call_mcp_tool', 'DONE', { parameters: { Arguments: { reason: 'different' } }, output: 'fixture result' }),
+  );
+  assert.deepEqual(events.filter(({ type }) => type === 'tool_call'), [
+    { type: 'tool_call', callId, name: canonical, input: Arguments },
+  ]);
+});
+
 test('native and MCP renames cannot replace the original tool identity or authorize result success', async (t) => {
   for (const { name, canonicalName, original, conflicting } of [
     {
@@ -86,14 +98,16 @@ test('native and MCP renames cannot replace the original tool identity or author
       original: { parameters: { path: 'fixture.txt' }, error: { message: 'original error' } },
       conflicting: tool('finish', 'DONE', { output: 'wrong tool result' }),
     },
-    {
+    ...[
+      { ...params, ToolName: 'alternate_tool' },
+      { ToolName: 'alternate_tool' },
+      { ServerName: null },
+    ].map((parameters) => ({
       name: 'call_mcp_tool',
       canonicalName: canonical,
       original: { parameters: params, error: { message: 'original error' } },
-      conflicting: tool('call_mcp_tool', 'DONE', {
-        parameters: { ...params, ToolName: 'alternate_tool' }, output: 'wrong tool result',
-      }),
-    },
+      conflicting: tool('call_mcp_tool', 'DONE', { parameters, output: 'wrong tool result' }),
+    })),
   ]) {
     await t.test(name, async () => {
       const events = await run(
