@@ -27,6 +27,22 @@ async function inspectPlannedSession(runtime, hostSessionId, signal) {
   }
 }
 
+async function readPlannedDiscovery({ requestId, planId }, { nativeRuntime, signal }) {
+  const process = await nativeRuntime.openProcess({ hostSessionId: requestId, planId }, signal);
+  try {
+    await process.endInput();
+    const [records, exits] = await Promise.all([
+      Array.fromAsync(readNdjson(process.stdout)),
+      Array.fromAsync(process.exit),
+      Array.fromAsync(process.stderr),
+    ]);
+    if (records.length !== 1 || exits[0]?.code !== 0) throw new Error('Claude SDK discovery is unavailable');
+    return records[0];
+  } finally {
+    await process.terminate();
+  }
+}
+
 export function createClaudeSdkAdapter(query) {
   const sessions = new Map();
   const activeTurns = new Map();
@@ -36,12 +52,21 @@ export function createClaudeSdkAdapter(query) {
         title: 'Claude Code SDK',
         input: { steer: true, readReceipt: true, inspect: true, ...(input?.initialReadReceipt === true ? { initialReadReceipt: true } : {}) },
       }),
-      async detect(_input, context) {
+      async detect(input, context) {
+        if (input.planId) {
+          try { return await readPlannedDiscovery(input, context); }
+          catch {
+            context.signal.throwIfAborted();
+            return { status: 'unavailable', reason: 'claude_v2_native_executable_unavailable' };
+          }
+        }
         const state = await context?.nativeRuntime?.inspect?.(context.signal);
         if (!state) return { status: 'unavailable' };
         return state.version ? { status: state.status, version: state.version } : { status: state.status };
       },
-      catalog: (input, context) => readClaudeSdkCatalog(query, input, context),
+      catalog: (input, context) => input.planId
+        ? readPlannedDiscovery(input, context)
+        : readClaudeSdkCatalog(query, input, context),
       async fork({ sessionId }, { nativeRuntime, signal }) {
         const child = await nativeRuntime.openProcess({ hostSessionId: sessionId, planId: 'sdk-native-fork' }, signal);
         try {

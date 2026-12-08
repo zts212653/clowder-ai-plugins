@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { readNdjson } from '../../../acp-runtime-utils/src/ndjson.mjs';
 import { nativeId, printEnvironment } from '../print-profile.mjs';
 import { nativeProfileInitError } from './native-profile-launch.mjs';
+import { parseClaudeStableVersion, runClaudeCatalog } from './declared-catalog.mjs';
 import {
   assertNativeHistoryIdle,
   prepareNativeProfileSession,
@@ -21,11 +22,7 @@ async function compatibleExecutable() {
   const { stdout } = await exec(launch.command, [...launch.args, '--version'], {
     cwd: launch.workspace, windowsHide: true, timeout: 7000, maxBuffer: 8192,
   });
-  const match = /^\s*(\d+)\.(\d+)\.(\d+)\s+\(Claude Code\)\s*$/.exec(stdout);
-  if (!match) return false;
-  const [major, minor, patch] = match.slice(1).map(Number);
-  const minimum = launch.existingProfile ? 335 : 334;
-  return major > 2 || (major === 2 && (minor > 1 || (minor === 1 && patch >= minimum)));
+  return parseClaudeStableVersion(stdout, launch.existingProfile ? 335 : 334);
 }
 
 async function sessionAvailable() {
@@ -168,8 +165,16 @@ async function start(action) {
 }
 
 try {
-  if (process.argv[2] === 'inspect')
-    process.stdout.write(JSON.stringify({ available: await sessionAvailable() && await compatibleExecutable() }) + '\n');
+  if (process.argv[2] === 'detect') {
+    const version = await compatibleExecutable();
+    process.stdout.write(JSON.stringify(version ? { status: 'ready', version } : { status: 'unavailable' }) + '\n');
+  } else if (process.argv[2] === 'catalog') {
+    if (process.platform === 'win32' && (extname(launch.command).toLowerCase() !== '.exe' || launch.args.length))
+      throw new Error('Claude catalog requires a direct native executable');
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    process.stdout.write(JSON.stringify(await runClaudeCatalog(launch, query)) + '\n');
+  } else if (process.argv[2] === 'inspect')
+    process.stdout.write(JSON.stringify({ available: Boolean(await sessionAvailable() && await compatibleExecutable()) }) + '\n');
   else await start(process.argv[2]);
 } catch {
   process.stderr.write('Claude SDK could not start the admitted process.\n');

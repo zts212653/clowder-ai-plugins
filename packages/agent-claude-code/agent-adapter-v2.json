@@ -309,6 +309,45 @@
             }
           },
           "args": ["compact"], "cwd": "workspace", "transport": "stdio"
+        },
+        {
+          "id": "sdk-detect",
+          "action": "detect",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": {
+              "command": "claude"
+            }
+          },
+          "args": [
+            "detect"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio"
+        },
+        {
+          "id": "sdk-catalog",
+          "action": "catalog",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": {
+              "command": "claude",
+              "nativePathEnvironment": [
+                "CLAUDE_CONFIG_DIR"
+              ],
+              "catalogEnvironment": [
+                "ANTHROPIC_MODEL",
+                "CLAUDE_CODE_EFFORT_LEVEL"
+              ]
+            }
+          },
+          "args": [
+            "catalog"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio"
         }
       ],
       "operations": [
