@@ -1,6 +1,7 @@
 import { parseCodexModelCatalog } from './model-catalog.mjs';
 import { parseCodexQuota } from './quota.mjs';
 import { createNativeOutputProjector } from './native-output.mjs';
+import { readCliContext } from './cli-context.mjs';
 
 const unavailable = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
 
@@ -73,6 +74,8 @@ function create() {
             let completed = false;
             let failed = false;
             let usage;
+            let contextUsage;
+            let sawAppend = false;
             const projectOutput = createNativeOutputProjector();
             let nativeTurnId;
             const scopedCalls = new Map();
@@ -85,10 +88,17 @@ function create() {
               for await (const frame of stream) {
                 if (frame.kind === 'exit') {
                   const outcome = signal.aborted ? 'cancelled' : frame.code === 0 && completed && !failed ? 'completed' : 'failed';
+                  if (outcome === 'completed' && contextUsage) usage = { ...usage, ...contextUsage };
                   yield { type: 'done', outcome, ...(usage ? { messageUsage: usage } : {}) };
                   return;
                 }
                 if (signal.aborted) continue;
+                if (frame.kind === 'session_file_append') {
+                  contextUsage = !sawAppend && completed && !failed && frame.nativeSessionId === session.nativeSessionId
+                    ? readCliContext(frame, session.nativeSessionId, input.prompt, nativeTurnId) : undefined;
+                  sawAppend = true;
+                  continue;
+                }
                 const value = frame.value;
                 if (value?.type === 'thread.started' && typeof value.thread_id === 'string' && value.thread_id) {
                   if (session.nativeSessionId && session.nativeSessionId !== value.thread_id)

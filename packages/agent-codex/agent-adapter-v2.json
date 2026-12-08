@@ -22,7 +22,8 @@
         "inspectLocalSession"
       ],
       "capabilities": {
-        "mcp": { "schemaDelivery": "host-core" }
+        "mcp": { "schemaDelivery": "host-core" },
+        "nativeContextFromArtifact": true
       },
       "catalogConfigInputs": [
         { "home": { "directory": ".codex", "overrideEnv": "CODEX_HOME" }, "path": "config.toml" },

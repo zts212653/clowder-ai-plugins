@@ -96,6 +96,60 @@ test('Codex exec rejects an unapproved resume and requires a native terminal eve
   ]);
 });
 
+test('Codex CLI reads current context only from the exact captured turn append', async (t) => {
+  const prompt = 'Use the accepted input';
+  const thread = 'native-session';
+  const time = 10_000;
+  const record = (payload, timestamp = time) => JSON.stringify({
+    type: 'event_msg', payload, timestamp: new Date(timestamp).toISOString(),
+  });
+  const started = record({ type: 'task_started', turn_id: 'native-turn' });
+  const user = record({ type: 'user_message', message: prompt });
+  const tokens = (window, timestamp) => record({
+    type: 'token_count', info: { model_context_window: window, last_token_usage: { input_tokens: 32 } },
+  }, timestamp);
+  const complete = record({ type: 'task_complete', turn_id: 'native-turn' });
+  for (const { name, accepted, lines = [started, user, tokens(2000), complete], id = thread, headerId = thread, repeat = false } of [
+    { name: 'latest exact usage beats old rate-limit row', accepted: true, lines: [tokens(1000, 2_000), started, user, tokens(2000), complete] },
+    { name: 'different file binding', id: 'other' },
+    { name: 'foreign file header', headerId: 'other' },
+    { name: 'unclosed turn', lines: [started, user, tokens(2000)] },
+    { name: 'captured range missing start', lines: [tokens(2000), complete] },
+    { name: 'foreign input', lines: [started, record({ type: 'user_message', message: 'different' }), tokens(2000), complete] },
+    { name: 'crossed native turn', lines: [record({ type: 'task_started', turn_id: 'other' }), user, tokens(2000), complete] },
+    { name: 'second span', lines: [started, user, tokens(2000), complete, started] },
+    { name: 'repeated file capture', repeat: true },
+  ]) await t.test(name, async () => {
+    const { actions } = plugin.create().start();
+    const append = {
+      kind: 'session_file_append', nativeSessionId: id, startedAt: 9_000, completedAt: 11_000,
+      header: JSON.stringify({ type: 'session_meta', payload: { id: headerId } }),
+      appended: lines.join('\n') + '\n',
+    };
+    const context = {
+      signal: new AbortController().signal,
+      nativeRuntime: {
+        prepare: async () => ({}),
+        async *run() {
+          yield { kind: 'record', value: { type: 'thread.started', thread_id: thread } };
+          yield { kind: 'record', value: { type: 'turn.started', turn_id: 'native-turn' } };
+          yield { kind: 'record', value: { type: 'turn.completed', usage: { input_tokens: 11 } } };
+          yield append;
+          if (repeat) yield append;
+          yield { kind: 'exit', code: 0 };
+        },
+      },
+    };
+    const sessionId = 'host-session';
+    assert.equal((await actions.openSession({ sessionId, instructions: 'identity' }, context)).ok, true);
+    const events = await Array.fromAsync(actions.startTurn({ sessionId, invocationId: 'one', prompt }, context));
+    assert.deepEqual(events.at(-1), {
+      type: 'done', outcome: 'completed', messageUsage: { inputTokens: 11,
+        ...(accepted ? { contextWindowSize: 2000, contextUsedTokens: 32 } : {}) },
+    });
+  });
+});
+
 test('Codex projects only the admitted scoped MCP server and never publishes its ephemeral thread ID', async () => {
   const { actions } = plugin.create().start();
   const admitted = { id: 'call-1', type: 'mcp_tool_call', server: 'member_tools', tool: 'probe', arguments: { marker: true } };
