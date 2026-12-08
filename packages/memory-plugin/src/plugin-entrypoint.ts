@@ -50,6 +50,7 @@ import { ThreadKvOperations } from './operations/kv.js';
 import { createMatterService, dispatchMatter } from './operations/matter.js';
 import { createCueTools } from './operations/cue-tools.js';
 import { dispatchCueBatchRead, dispatchCueMatterRead } from './operations/cue-read.js';
+import { createPeopleReads } from './operations/people-read.js';
 import { dispatchProfileApproval } from './operations/profile-approval.js';
 import { dispatchProfile } from './operations/profile.js';
 import { dispatchPerspective } from './operations/perspective.js';
@@ -79,7 +80,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 /** The single typed business entry point. */
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
-function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady: boolean, messageSearchReady: boolean, distillationReady: boolean, observatoryReady: boolean, cueBatchReady: boolean, cueToolsReady: boolean): MemoryDescriptor {
+function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady: boolean, messageSearchReady: boolean, distillationReady: boolean, observatoryReady: boolean, cueBatchReady: boolean, cueToolsReady: boolean, peopleReadReady: boolean): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
     operations: [
@@ -89,6 +90,7 @@ function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady
       ...(projectReady ? [...governanceOperations, ...knowledgeOperations, 'perspectives.run'] : []),
       ...(distillationReady ? distillationOperations : []),
       'memory.reflect',
+      ...(peopleReadReady ? ['people.recall', 'people.drill', 'people.proposal.status'] : []),
       ...(observatoryReady ? ['taste.observatory'] : []),
       ...(diaryReady ? ['library.diary.project'] : []),
       'index.status',
@@ -170,6 +172,7 @@ async function activate(ports: MemoryHostPorts) {
   const kv = new ThreadKvOperations(ports.memoryThreadKv);
   const matter = createMatterService(storage, memorySource);
   const cueTools = await createCueTools(storage, ports, matter);
+  const peopleReads = ports.memoryPeopleRead && await createPeopleReads(storage, memorySource, ports.memoryPeopleRead);
   const entity = createEntityDispatch(storage, memorySource);
   const taste = memoryData.tasteProjectRoot && createTasteDispatch(storage.db, memoryData.tasteProjectRoot, memorySource);
   const profileRepository = new FileProfileRepository({ dataDir: memoryData.dataDir });
@@ -237,10 +240,13 @@ async function activate(ports: MemoryHostPorts) {
       },
       // Admission probe. Business-parameter free: a Host must be able to ask
       // "what do you speak?" before it trusts any business call.
-      [MEMORY_DESCRIBE_METHOD]: () => ({ ...memoryDescriptor(Boolean(taste), Boolean(documents), Boolean(diary), Boolean(messageSearch), Boolean(distillation), Boolean(observatory), Boolean(admitCueInvocation), Boolean(cueTools)), matterDescriptionRoles: true }),
+      [MEMORY_DESCRIBE_METHOD]: () => ({ ...memoryDescriptor(Boolean(taste), Boolean(documents), Boolean(diary), Boolean(messageSearch), Boolean(distillation), Boolean(observatory), Boolean(admitCueInvocation), Boolean(cueTools), Boolean(peopleReads)), matterDescriptionRoles: true }),
       [MEMORY_DISPATCH_METHOD]: (input: unknown, caller?: import('@clowder-ai/plugin-sdk').PluginActionContext & { signal?: AbortSignal }) => {
         const operation = (input as { operation?: unknown } | null)?.operation;
         if (typeof operation === 'string') {
+          if (peopleReads && (operation === 'people.recall' || operation === 'people.drill' || operation === 'people.proposal.status')) {
+            return peopleReads(operation, (input as { input?: unknown }).input);
+          }
           if (operation === 'memory.reflect') {
             reflectDispatchSchema.parse(input);
             // This is the existing manual reflector, whose deployment has no model backend configured.

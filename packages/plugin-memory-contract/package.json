@@ -94,6 +94,10 @@
       "types": "./dist/recall.d.ts",
       "import": "./dist/recall.js"
     },
+    "./people": {
+      "types": "./dist/people.d.ts",
+      "import": "./dist/people.js"
+    },
     "./cue": {
       "types": "./dist/cue.d.ts",
       "import": "./dist/cue.js"
