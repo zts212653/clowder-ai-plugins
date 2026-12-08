@@ -15,6 +15,7 @@ import { nativeReview } from './native-review.mjs';
 import { capacityDelays, createCapacityCheckpoint, isCapacityFailure } from './capacity-checkpoint.mjs';
 import { createCodexCapabilityConsent } from './capability-consent.mjs';
 import { runtimeElicitation } from './runtime-elicitation.mjs';
+import { projectControlProcess } from './control-process.mjs';
 import { createNativeOutputProjector } from '../native-output.mjs';
 import { createNativeSignatureFinalizer } from '../native-signature.mjs';
 import { createAsyncQuestionProjector } from '../native-question.mjs';
@@ -88,17 +89,25 @@ function matchesOAuthThread(thread, cwd, provider) {
 }
 
 function create() {
+  const controls = Object.fromEntries(
+    Object.entries({
+      goal: nativeGoal,
+      compact: nativeCompaction,
+      capabilitySource: nativeCapabilitySource,
+      status: nativeStatus,
+      fork: nativeFork,
+      review: nativeReview,
+    }).map(([name, action]) => [
+      name,
+      (input, context) => action(input, projectControlProcess(context, name === 'fork')),
+    ]),
+  );
   return {
     start() {
       const sessions = new Map();
       return {
         actions: {
-          goal: nativeGoal,
-          compact: nativeCompaction,
-          capabilitySource: nativeCapabilitySource,
-          status: nativeStatus,
-          fork: nativeFork,
-          review: nativeReview,
+          ...controls,
           describe: () => ({
             title: 'Codex App Server',
             applies: { prompt: 'live', tools: 'restart', model: 'live', options: 'live' },
