@@ -158,6 +158,14 @@
           "args": [],
           "cwd": "workspace",
           "transport": "stdio"
+        },
+        {
+          "id": "codex-app-server-detect",
+          "action": "detect",
+          "executable": { "source": "path", "command": "codex" },
+          "args": ["--version"],
+          "cwd": "privateHome",
+          "transport": "stdio"
         }
       ],
       "carriers": [

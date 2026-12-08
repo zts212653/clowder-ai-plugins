@@ -284,18 +284,41 @@ test('one delivery ID writes at most one native input within the active turn', a
   assert.deepEqual(await Array.fromAsync(stream), [{ type: 'done', outcome: 'completed' }]);
 });
 
-test('detection uses the read-only Host inspection port', async (t) => {
+test('the declared version probe accepts supported stable Codex banners and retires each process', async (t) => {
   const f = fixture();
   t.after(() => f.stop());
-  assert.deepEqual(await f.actions.detect({}, f.context), { status: 'unavailable' });
-  assert.deepEqual(await f.actions.detect({}, {
-    signal,
-    nativeRuntime: {
-      async inspect(actualSignal) {
-        assert.equal(actualSignal, signal);
-        return { status: 'ready', version: '0.173.0' };
+  const unavailable = { status: 'unavailable', reason: 'codex_v2_native_version_unavailable' };
+  assert.deepEqual(await f.actions.detect({}, f.context), unavailable);
+  const probe = { requestId: 'discovery-1', planId: 'codex-app-server-detect' };
+  const banners = [
+    ['codex-cli 0.173.0\r\n', '0.173.0'],
+    ['codex-cli 0.174.1\n', '0.174.1'],
+    ['codex-cli 1.0.0\n', '1.0.0'],
+    ['codex-cli 0.172.99'],
+    ['codex-cli 0.173.0-alpha.1'],
+    ['v24.20.0'],
+    ['launcher 9.8.7'],
+    ['codex-cli 2.3.4 x'],
+  ];
+  for (const [banner, version] of banners) {
+    let closed = false;
+    const result = await f.actions.detect(probe, {
+      signal,
+      nativeRuntime: {
+        async openProcess(request) {
+          assert.deepEqual(request, { hostSessionId: probe.requestId, planId: probe.planId });
+          return {
+            stdout: [Buffer.from(banner.slice(0, 6)), Buffer.from(banner.slice(6))],
+            stderr: [],
+            exit: [{ code: 0 }],
+            async endInput() {},
+            async terminate() { closed = true; },
+          };
+        },
       },
-    },
-  }), { status: 'ready', version: '0.173.0' });
+    });
+    assert.deepEqual(result, version ? { status: 'ready', version } : unavailable, banner);
+    assert.ok(closed);
+  }
   assert.equal(f.starts.length, 0);
 });

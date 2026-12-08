@@ -1,5 +1,6 @@
 import { appServerTurnUsage, prepareWatcherPlan, watcherHistoryCall, watcherToolHandler } from './watcher-session.mjs';
 import { matchesLiveMcpInventory, runLiveSession } from './live-session.mjs';
+import { detectAppServer } from './detect.mjs';
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -28,7 +29,6 @@ const ACTIVE_WRITER_WAIT_MS = 60_000;
 const ACTIVE_WRITER_MAX_DELAY_MS = 5_000;
 const ACTIVE_WRITER_FIRST_DELAY_MS = 250;
 const nativeId = (value) => typeof value === 'string' && /^[^\s\x00-\x1f]{1,512}$/.test(value);
-const unavailable = { status: 'unavailable' };
 const failed = { type: 'done', outcome: 'failed', errorCode: 'codex_app_server_unavailable' };
 const sandboxModes = ['read-only', 'workspace-write', 'danger-full-access'];
 const approvalPolicies = ['untrusted', 'on-failure', 'on-request', 'never'];
@@ -114,11 +114,7 @@ function create() {
             applies: { prompt: 'live', tools: 'restart', model: 'live', options: 'live' },
             input: { steer: true, readReceipt: true, inspect: true },
           }),
-          async detect(_input, context) {
-            const state = await context?.nativeRuntime?.inspect?.(context.signal);
-            if (!state) return unavailable;
-            return state.version ? { status: state.status, version: state.version } : { status: state.status };
-          },
+          detect: detectAppServer,
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
             if (!runtime?.openProcess || sessions.has(input.sessionId)) {
