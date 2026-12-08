@@ -123,7 +123,7 @@ test('detection uses the read-only Host inspection port', async (t) => {
   const adapter = createClaudeSdkAdapter(() => { assert.fail('Detection must not start an SDK query'); });
   const signal = new AbortController().signal;
   assert.deepEqual(await adapter.actions.detect({}, { signal, nativeRuntime: {} }), { status: 'unavailable' });
-  assert.deepEqual(await adapter.actions.detect({}, {
+  const context = {
     signal,
     nativeRuntime: {
       async inspect(actualSignal) {
@@ -131,7 +131,14 @@ test('detection uses the read-only Host inspection port', async (t) => {
         return { status: 'login-required' };
       },
     },
-  }), { status: 'login-required', requiresExplicitModel: true });
+  };
+  assert.deepEqual(await adapter.actions.detect({}, context), {
+    status: 'login-required', requiresExplicitModel: true, requiresSetup: true,
+  });
+  process.env.ANTHROPIC_AUTH_TOKEN = 'fake-gateway-token';
+  assert.deepEqual(await adapter.actions.detect({}, context), {
+    status: 'login-required', configurationMode: 'custom', requiresExplicitModel: true, requiresSetup: true,
+  });
 });
 
 

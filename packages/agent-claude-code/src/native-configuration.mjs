@@ -76,15 +76,17 @@ export async function detectClaudeNative(context, { requiresExplicitModel } = {}
   const state = await context?.nativeRuntime?.inspect?.(context.signal);
   if (!state || (state.status !== 'ready' && state.status !== 'login-required')) return state;
   const { ready, custom, ...defaults } = await readConfiguration(context.signal, true);
+  const requiresSetup = requiresExplicitModel && (!ready || custom);
   const { reason, ...observed } = state;
   return {
     ...observed,
     ...defaults,
-    status: ready && !(requiresExplicitModel && custom) ? 'ready' : 'login-required',
+    status: ready && !requiresSetup ? 'ready' : 'login-required',
     ...(!ready && reason && { reason }),
     ...(custom && { configurationMode: 'custom' }),
+    ...(ready && !custom && { configurationMode: 'native' }),
     ...(requiresExplicitModel && { requiresExplicitModel }),
-    ...(requiresExplicitModel && custom && { requiresSetup: true }),
+    ...(requiresSetup && { requiresSetup: true }),
   };
 }
 

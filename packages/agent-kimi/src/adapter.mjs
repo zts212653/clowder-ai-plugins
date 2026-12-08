@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { lstat, readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import declaration from '../agent-adapter-v2.json' with { type: 'json' };
 import { streamKimiAcpTurn } from './kimi-acp-turn.mjs';
 import { normalizeKimiEvent } from './kimi-events.mjs';
@@ -7,6 +10,50 @@ import { parseKimiCliUsageOutput } from './kimi-quota.mjs';
 
 const capabilities = { carriers: declaration.adapters[0].carriers };
 const portMissing = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
+
+// Inspect only ordinary local profile files. Reuse the model catalog for the option list.
+async function readLocalProfileFile(path, signal) {
+  const info = await lstat(path);
+  if (info.isFile() && info.size > 0 && info.size <= 256 * 1024) {
+    return readFile(path, { encoding: 'utf8', signal });
+  }
+}
+
+async function kimiProfileRequirements(signal) {
+  const nativeHome = process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME;
+  const home = process.env.KIMI_CODE_HOME || join(nativeHome || homedir(), '.kimi-code');
+  try {
+    const config = await readLocalProfileFile(join(home, 'config.toml'), signal);
+    if (!config) return { requiresSetup: true };
+    // Recognize the model sections written by Kimi Code without treating arbitrary TOML as a configured route.
+    if (config.includes('"""') || config.includes("'''")) return { requiresSetup: true };
+    const models = config.split(/(?=^[ \t]*\[)/mu).flatMap((section) => {
+      const header = /^[ \t]*\[models\.(?:"([^"\\\r\n]+)"|'([^'\r\n]+)'|([\w-]+))\][ \t]*(?:#.*)?\r?$/u
+        .exec(section.split('\n', 1)[0]);
+      if (!header || !/^[ \t]*provider[ \t]*=[ \t]*["'][^"'\r\n]+["']/mu.test(section) ||
+        !/^[ \t]*model[ \t]*=[ \t]*["'][^"'\r\n]+["']/mu.test(section)) return [];
+      const [, quoted, literal, bare] = header;
+      return [quoted ?? literal ?? bare];
+    });
+    if (!models.length) return { requiresSetup: true };
+
+    // A version probe and a model table do not establish a native login.
+    const raw = await readLocalProfileFile(join(home, 'credentials', 'kimi-code.json'), signal);
+    const credential = raw && JSON.parse(raw);
+    if (![credential?.access_token, credential?.refresh_token].some((value) =>
+      typeof value === 'string' && Boolean(value.trim()),
+    )) return { requiresSetup: true };
+
+    const [preamble] = config.split(/^[ \t]*\[/mu, 1);
+    const [, quoted, literal] = /^[ \t]*default_model[ \t]*=[ \t]*(?:"([^"\\\r\n]+)"|'([^'\r\n]+)')[ \t]*(?:#.*)?$/mu
+      .exec(preamble) ?? [];
+    return models.includes(quoted ?? literal) ? {} : { requiresExplicitModel: true };
+  } catch {
+    signal.throwIfAborted();
+    return { requiresSetup: true };
+  }
+}
+
 
 async function readKimiModelOptions({ model }, context) {
   const readCatalog = context?.nativeRuntime?.readCatalog;
@@ -39,7 +86,8 @@ function create() {
           describe: () => ({ title: 'Kimi Code' }),
           async detect(_input, context) {
             const state = await context?.nativeRuntime?.inspect?.(context.signal) ?? portMissing;
-            return state.status === 'ready' ? { ...state, capabilities } : state;
+            if (state.status !== 'ready') return state;
+            return { ...state, capabilities, ...(await kimiProfileRequirements(context.signal)) };
           },
           async options(input, context) {
             const { defaultModel, defaultEffort, models, selected } = await readKimiModelOptions(input, context);

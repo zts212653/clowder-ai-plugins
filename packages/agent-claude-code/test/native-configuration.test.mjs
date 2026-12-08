@@ -36,11 +36,14 @@ test('Claude discovers a local gateway without launching auth or returning its s
       },
     },
   });
-  assert.equal((await detect()).status, 'login-required', 'a version probe alone cannot establish auth');
+  const unconfigured = await detect();
+  assert.equal(unconfigured.status, 'login-required', 'a version probe alone cannot establish auth');
+  assert.equal(unconfigured.configurationMode, undefined);
   const credential = join(home, '.credentials.json');
   await writeFile(credential, JSON.stringify({ claudeAiOauth: { accessToken: 'fake-oauth-access', refreshToken: 'fake-oauth-refresh' } }));
   const oauth = await detect();
   assert.equal(oauth.status, 'ready');
+  assert.equal(oauth.configurationMode, 'native');
   assert.doesNotMatch(JSON.stringify(oauth), /fake-oauth/);
   await rm(credential);
   const settingsPath = join(home, 'settings.json');
@@ -55,6 +58,7 @@ test('Claude discovers a local gateway without launching auth or returning its s
   await writeFile(settingsPath, settings);
   const fromSettings = await detect();
   assert.equal(fromSettings.status, 'ready');
+  assert.equal(fromSettings.configurationMode, 'custom');
   assert.equal(fromSettings.configuredModel, 'fixture/settings-model');
   assert.equal(fromSettings.configuredEffort, 'high');
   assert.doesNotMatch(JSON.stringify(fromSettings), /fake-do-not-project|gateway\.invalid/);
