@@ -38,6 +38,7 @@ function fixture(events, { exitCode = 0 } = {}) {
 test('runs once through the Host port and binds before emitting decoded output and cached usage', async (t) => {
   const f = fixture([
     { type: 'step_start', sessionID: nativeId },
+    { type: 'reasoning', sessionID: nativeId, part: { text: 'context note' } },
     { type: 'text', sessionID: nativeId, part: { type: 'text', text: '你好，猫' } },
     { type: 'step_finish', sessionID: nativeId, part: { tokens: { input: 3, output: 2, cache: { read: 5 } } } },
   ]);
@@ -46,11 +47,11 @@ test('runs once through the Host port and binds before emitting decoded output a
   assert.deepEqual(f.started, []);
   assert.deepEqual(await Array.fromAsync(f.actions.startTurn(turn, f.context)), [
     { type: 'native_bound', nativeSessionId: nativeId },
+    { type: 'thinking', text: 'context note' },
     { type: 'output', text: '你好，猫' },
     { type: 'done', outcome: 'completed', messageUsage: { inputTokens: 8, lastTurnInputTokens: 8, outputTokens: 2, cacheReadTokens: 5 } },
   ]);
-  assert.deepEqual(f.started, [{ hostSessionId: member.sessionId,
-    args: ['run', '--standalone', '-m', 'qa/fixture', '--format', 'json', '--auto', '--', '--literal hello'] }]);
+  assert.deepEqual(f.started, [{ hostSessionId: member.sessionId, planId: 'turn' }]);
   assert.equal(f.terminated, 0);
 });
 
@@ -62,10 +63,7 @@ test('resumes the requested native ID without opening a different session', asyn
   assert.deepEqual(await Array.fromAsync(f.actions.startTurn(turn, f.context)), [
     { type: 'output', text: 'continued' }, { type: 'done', outcome: 'completed' },
   ]);
-  assert.deepEqual(f.started[0].args, [
-    'run', '--standalone', '--session', nativeId, '-m', 'qa/fixture', '--format', 'json', '--auto', '--', '--literal hello',
-  ]);
-  assert.equal(f.started.length, 1);
+  assert.deepEqual(f.started, [{ hostSessionId: member.sessionId, planId: 'turn' }]);
 });
 
 test('rejects a native ID mismatch before any output, without retrying', async (t) => {
@@ -147,7 +145,7 @@ test('reports an occupied native session from the Host process grant without for
     { type: 'output', text: 'continued' },
     { type: 'done', outcome: 'completed' },
   ]);
-  assert.ok(f.started[0].args.includes(nativeId));
+  assert.deepEqual(f.started, [{ hostSessionId: member.sessionId, planId: 'turn' }]);
 });
 
 const toolFrame = (tool = 'read') => ({
@@ -167,10 +165,7 @@ test('read-only authorization selects the restricted agent without auto approval
   await f.actions.openSession(member, f.context);
   const events = await Array.fromAsync(f.actions.startTurn(turn, f.context));
   assert.equal(events.at(-1).outcome, 'completed');
-  assert.deepEqual(f.started[0].args, [
-    'run', '--standalone', '--agent', 'cat-cafe-read-only',
-    '-m', 'qa/fixture', '--format', 'json', '--', '--literal hello',
-  ]);
+  assert.deepEqual(f.started, [{ hostSessionId: member.sessionId, planId: 'read-only-turn' }]);
 });
 
 test('a trailing tool result recovers once in the same native session without tools', async (t) => {
@@ -187,12 +182,10 @@ test('a trailing tool result recovers once in the same native session without to
   assert.deepEqual(events.map((event) => event.type), ['native_bound', 'output', 'tool_call', 'output', 'done']);
   assert.equal(events.at(-2).text, 'final answer');
   assert.equal(events.at(-1).outcome, 'completed');
-  assert.equal(f.started.length, 2);
-  assert.deepEqual(f.started[1].args.slice(0, -1), [
-    'run', '--standalone', '--agent', 'cat-cafe-no-tool-finalizer',
-    '--session', nativeId, '-m', 'qa/fixture', '--format', 'json', '--',
+  assert.deepEqual(f.started, [
+    { hostSessionId: member.sessionId, planId: 'turn' },
+    { hostSessionId: member.sessionId, planId: 'finalize-turn' },
   ]);
-  assert.match(f.started[1].args.at(-1), /Do not call any tools/);
 });
 
 test('a recovery that attempts a tool or changes native session never publishes its output', async (t) => {

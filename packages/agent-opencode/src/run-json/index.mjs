@@ -2,7 +2,6 @@ import { addAbortListener } from 'node:events';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { normalizeOpenCodeEvent } from './opencode-event-parser.mjs';
-import { buildOpenCodeLaunchArguments } from './opencode-launch-arguments.mjs';
 
 const nativeIdPattern = /^ses_[a-zA-Z0-9]+$/;
 const unavailable = { ok: false, code: 'resume_unavailable', reason: 'OpenCode native session unavailable' };
@@ -19,10 +18,7 @@ function terminate(turn) {
   return (turn.termination = turn.process.terminate());
 }
 
-const finalizerPrompt =
-  'The previous OpenCode turn stopped after a tool call. Do not call any tools. Use the result already in this session to write the final answer. If the result is insufficient, state the limitation.';
-
-async function* runProcess(session, turn, input, context, signal, { args, finalizer = false }) {
+async function* runProcess(session, turn, input, context, signal, { planId, finalizer = false }) {
   const expected = session.nativeId;
   let bound;
   let usage;
@@ -35,7 +31,7 @@ async function* runProcess(session, turn, input, context, signal, { args, finali
 
   try {
     signal.throwIfAborted();
-    const process = await context.nativeRuntime.openProcess({ hostSessionId: input.sessionId, args }, signal);
+    const process = await context.nativeRuntime.openProcess({ hostSessionId: input.sessionId, planId }, signal);
     turn.process = process;
     const stderr = Readable.from(process.stderr, { objectMode: false });
     // Drain private diagnostics without making them part of the agent stream.
@@ -83,6 +79,8 @@ async function* runProcess(session, turn, input, context, signal, { args, finali
           if (event.text.trim()) trailingTool = false;
           if (finalizer) buffered.push(event.text);
           else yield { type: 'output', text: event.text };
+        } else if (event.kind === 'thinking' && !finalizer) {
+          yield { type: 'thinking', text: event.text.slice(0, 65_536) };
         } else if (event.kind === 'usage') usage = event.usage;
         else if (event.kind === 'tool') {
           trailingTool = true;
@@ -137,35 +135,15 @@ async function* runTurn(session, input, context) {
   let usage;
 
   try {
-    const model = input.model ?? session.model;
     const native = context.nativeRuntime;
     const prepared = await native.prepare?.({ hostSessionId: input.sessionId }, signal);
     const readOnly = prepared?.readOnly === true;
-    const { args } = buildOpenCodeLaunchArguments({
-      prompt: input.prompt,
-      sessionId: session.nativeId,
-      model,
-      transportArgs: ['--standalone'],
-      readOnly,
-      readOnlyAgent: 'cat-cafe-read-only',
-      approvalFlag: readOnly ? undefined : '--auto',
-    });
-    const primary = yield* runProcess(session, turn, input, context, signal, { args });
+    const primary = yield* runProcess(session, turn, input, context, signal, { planId: readOnly ? 'read-only-turn' : 'turn' });
     failure = primary.failure;
     usage = primary.usage;
     if (!signal.aborted && !failure && primary.trailingTool && session.nativeId) {
       const final = prepared
-        ? yield* runProcess(session, turn, input, context, signal, {
-            args: buildOpenCodeLaunchArguments({
-              prompt: finalizerPrompt,
-              sessionId: session.nativeId,
-              model,
-              transportArgs: ['--standalone'],
-              readOnly: true,
-              readOnlyAgent: 'cat-cafe-no-tool-finalizer',
-            }).args,
-            finalizer: true,
-          })
+        ? yield* runProcess(session, turn, input, context, signal, { planId: 'finalize-turn', finalizer: true })
         : undefined;
       if (final?.failure === 'opencode_native_exit_unconfirmed') failure = final.failure;
       if (!signal.aborted && !failure) {
@@ -207,7 +185,7 @@ function create() {
             if (sessions.has(input.sessionId)) return { ok: false, code: 'failed', reason: 'OpenCode Host session already exists' };
             const expected = input.resume?.nativeSessionId;
             if (expected !== undefined && !nativeIdPattern.test(expected)) return unavailable;
-            sessions.set(input.sessionId, { nativeId: expected, model: input.model });
+            sessions.set(input.sessionId, { nativeId: expected });
             return { ok: true, binding: expected ? { state: 'bound', nativeSessionId: expected } : { state: 'pending_first_input' } };
           },
           async *startTurn(input, context) {

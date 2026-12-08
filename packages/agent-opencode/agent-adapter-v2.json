@@ -69,6 +69,55 @@
       },
       "legacyRefs": [
         "plugin:local.agent-opencode-run-json-candidate/opencode-run-json"
+      ],
+      "launchPlan": [
+        {
+          "id": "turn",
+          "action": "startTurn",
+          "requiresNativeProfile": true,
+          "executable": { "source": "path", "command": "opencode" },
+          "cwd": "workspace",
+          "transport": "stdio",
+          "args": [
+            "run", "--standalone",
+            { "input": "resumeSessionId", "flag": "--session" },
+            { "input": "model", "flag": "-m" },
+            "--format", "json", "--auto",
+            { "input": "messageImagePaths", "flag": "--file" },
+            "--", { "input": "prompt" }
+          ]
+        },
+        {
+          "id": "read-only-turn",
+          "action": "startTurn",
+          "requiresNativeProfile": true,
+          "executable": { "source": "path", "command": "opencode" },
+          "cwd": "workspace",
+          "transport": "stdio",
+          "args": [
+            "run", "--standalone", "--agent", "cat-cafe-read-only",
+            { "input": "resumeSessionId", "flag": "--session" },
+            { "input": "model", "flag": "-m" },
+            "--format", "json",
+            { "input": "messageImagePaths", "flag": "--file" },
+            "--", { "input": "prompt" }
+          ]
+        },
+        {
+          "id": "finalize-turn",
+          "action": "startTurn",
+          "requiresNativeProfile": true,
+          "executable": { "source": "path", "command": "opencode" },
+          "cwd": "workspace",
+          "transport": "stdio",
+          "args": [
+            "run", "--standalone", "--agent", "cat-cafe-no-tool-finalizer",
+            "--session", { "input": "resumeSessionId" },
+            { "input": "model", "flag": "-m" },
+            "--format", "json", "--",
+            "The previous OpenCode turn stopped after a tool call. Do not call any tools. Use the result already in this session to write the final answer. If the result is insufficient, state the limitation."
+          ]
+        }
       ]
     }
   ]
