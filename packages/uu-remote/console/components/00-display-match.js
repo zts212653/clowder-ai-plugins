@@ -75,26 +75,25 @@
     return null;
   }
 
-  function isDirectUuWindow(windowInfo) {
-    if (!windowInfo || windowInfo.topMost !== true) return false;
-    const haystack = `${windowInfo.processName || ''} ${windowInfo.className || ''}`;
-    return /GameViewerPrivacyMonitorWindowClass|GameViewer.*(?:Remote|Overlay|Window)|uuyc/i.test(haystack);
-  }
-
   function evaluateUuAutoTarget(snapshot, preferences = {}) {
-    const matched = snapshot && snapshot.matchedDisplay && typeof snapshot.matchedDisplay === 'object'
-      ? snapshot.matchedDisplay
-      : null;
-    const uuRuntime = snapshot && snapshot.uuRuntime && typeof snapshot.uuRuntime === 'object'
-      ? snapshot.uuRuntime
-      : {};
+    const matched =
+      snapshot && snapshot.matchedDisplay && typeof snapshot.matchedDisplay === 'object'
+        ? snapshot.matchedDisplay
+        : null;
     const virtualDisplay = Boolean(
       matched && matched.attachedToDesktop === true && matched.isGameViewer === true,
     );
-    const visibleWindows = Array.isArray(uuRuntime.visibleUuWindows) ? uuRuntime.visibleUuWindows : [];
-    const directWindow = uuRuntime.muxProcessActive === true || visibleWindows.some(isDirectUuWindow);
-    if (!virtualDisplay && !directWindow) {
+    if (!virtualDisplay) {
       return { active: false, targetRot: null, sessionKey: null, isGameViewer: false, direct: false };
+    }
+
+    const mode = preferences.autoRotateMode === 'phone-aspect' ? 'phone-aspect' : 'auto';
+    const bounds = normalizeBounds(matched.physicalBounds) || normalizeBounds(matched.logicalBounds);
+    const longEdge = bounds ? Math.max(bounds.width, bounds.height) : 0;
+    const shortEdge = bounds ? Math.min(bounds.width, bounds.height) : 0;
+    const aspectRatio = shortEdge > 0 ? longEdge / shortEdge : 0;
+    if (mode === 'phone-aspect' && aspectRatio < 1.9) {
+      return { active: false, targetRot: null, sessionKey: null, isGameViewer: true, direct: false };
     }
 
     const screen = snapshot && snapshot.screen && typeof snapshot.screen === 'object' ? snapshot.screen : {};
@@ -110,15 +109,16 @@
             : 'landscape';
     const preferred = preferences.lastLandscapeRot === 'cw' ? 'cw' : 'ccw';
     const targetRot = orientation === 'portrait' ? 'upright' : preferred;
-    const kind = virtualDisplay ? 'vdisp' : 'direct';
-    const deviceName = matched && typeof matched.deviceName === 'string' ? matched.deviceName : 'direct';
+    const deviceName = typeof matched.deviceName === 'string' ? matched.deviceName : 'gameviewer';
     return {
       active: true,
       targetRot,
-      sessionKey: `${deviceName}:${orientation}:${kind}`,
-      isGameViewer: virtualDisplay,
-      direct: !virtualDisplay,
+      sessionKey: `${deviceName}:${orientation}:vdisp`,
+      isGameViewer: true,
+      direct: false,
       orientation,
+      aspectRatio: Number(aspectRatio.toFixed(3)),
+      mode,
     };
   }
 

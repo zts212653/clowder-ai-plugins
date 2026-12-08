@@ -312,7 +312,10 @@
       uuRuntime: host && host.uuRuntime ? host.uuRuntime : null,
       matchedDisplay,
       hostSupported: Boolean(host && host.supported),
-      autoRotateMode: host && host.autoRotateMode === 'off' ? 'off' : 'auto',
+      autoRotateMode:
+        host && (host.autoRotateMode === 'off' || host.autoRotateMode === 'phone-aspect')
+          ? host.autoRotateMode
+          : 'auto',
       ...(probeError ? { probeError } : {}),
     };
   }
@@ -683,7 +686,10 @@
     const helper = globalThis && globalThis.__CLOWDER_UU_DISPLAY_MATCH__;
     const target =
       helper && typeof helper.evaluateUuAutoTarget === 'function'
-        ? helper.evaluateUuAutoTarget(snapshot, { lastLandscapeRot: autoState.lastLandscapeRot })
+        ? helper.evaluateUuAutoTarget(snapshot, {
+            lastLandscapeRot: autoState.lastLandscapeRot,
+            autoRotateMode: snapshot.autoRotateMode,
+          })
         : { active: false };
 
     if (autoState.phase === 'active') {
@@ -1753,7 +1759,9 @@
       );
       if (inImeDock) {
         clearImeCloseTimer();
-        return;
+        // Candidate pills must reach the custom horizontal drag engine below.
+        // Rows, the hide button and the raw-pinyin badge stay tap-only.
+        if (target.closest('.uu-ime-rows, .uu-ime-hide-btn, .uu-ime-py-badge')) return;
       }
       if (keepImeOpen) clearImeCloseTimer();
       if (state.imeOpen && !keepImeOpen) {

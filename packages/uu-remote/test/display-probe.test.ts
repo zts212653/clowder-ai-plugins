@@ -88,6 +88,18 @@ test('display-probe RPC honors autoRotateMode=off without changing probe data', 
   assert.deepEqual(result.displays, [display]);
 });
 
+test('display-probe RPC preserves phone-aspect mode', async () => {
+  const service = new RemoteWorkspaceService({
+    host: { config: { get: async () => 'phone-aspect' } },
+    upstream: {},
+    serverStatus: () => ({ state: 'idle' }),
+    displayProbe: async () => ({ ...rawProbe, timestamp: 9876 }),
+  });
+  const result = await service.dispatchRpc('display-probe');
+  assert.equal(result.autoRotateMode, 'phone-aspect');
+  assert.equal(result.timestamp, 9876);
+});
+
 test('display probe degrades gracefully on non-Windows platforms', async () => {
   const probe = createDisplayProbe({ platform: 'linux', now: () => 1000 });
   const result = await probe();
@@ -289,6 +301,15 @@ test('client probe preserves host off/error metadata', async () => {
   }))();
   assert.equal(off.autoRotateMode, 'off');
   assert.equal(off.hostSupported, true);
+
+  const phoneAspect = await build(async () => ({
+    supported: true,
+    autoRotateMode: 'phone-aspect',
+    displays: [],
+    uuRuntime: {},
+  }))();
+  assert.equal(phoneAspect.autoRotateMode, 'phone-aspect');
+  assert.equal(phoneAspect.hostSupported, true);
 
   const failed = await build(async () => {
     throw new Error('rpc down');
@@ -553,6 +574,12 @@ test('service dispose releases the display probe worker', () => {
   assert.equal(disposed, 1);
 });
 
+test('auto rotate manifest exposes the phone-aspect option', () => {
+  const manifest = readFileSync(new URL('../plugin.yaml', import.meta.url), 'utf8');
+  assert.match(manifest, /- value: auto[\s\S]*?- value: phone-aspect[\s\S]*?- value: off/);
+  assert.match(manifest, /长边\/短边 ≥ 1\.9/);
+});
+
 test('client auto target uses real A/B/C display fixtures', () => {
   const source = readFileSync(new URL('../console/components/00-display-match.js', import.meta.url), 'utf8');
   const context = vm.createContext({});
@@ -592,10 +619,32 @@ test('client auto target uses real A/B/C display fixtures', () => {
   direct.matchedDisplay.isGameViewer = false;
   direct.uuRuntime.muxProcessActive = true;
   const directTarget = evaluate(direct, { lastLandscapeRot: 'ccw' });
-  assert.equal(directTarget.active, true);
+  assert.equal(directTarget.active, false);
   assert.equal(directTarget.isGameViewer, false);
-  assert.equal(directTarget.targetRot, 'ccw');
-  assert.equal(directTarget.sessionKey, '\\\\.\\DISPLAY8:landscape:direct');
+  assert.equal(directTarget.targetRot, null);
+
+  const sixteenByNine = fixture('B');
+  const notPhoneAspect = evaluate(sixteenByNine, {
+    lastLandscapeRot: 'ccw',
+    autoRotateMode: 'phone-aspect',
+  });
+  assert.equal(notPhoneAspect.active, false);
+  assert.equal(notPhoneAspect.isGameViewer, true);
+
+  const phoneAspect = fixture('B');
+  phoneAspect.matchedDisplay.physicalBounds = { left: 0, top: 0, width: 1080, height: 2400 };
+  phoneAspect.matchedDisplay.logicalBounds = { left: 0, top: 0, width: 1080, height: 2400 };
+  phoneAspect.matchedDisplay.orientation = 'portrait';
+  phoneAspect.screen.width = 1080;
+  phoneAspect.screen.height = 2400;
+  const phoneTarget = evaluate(phoneAspect, {
+    lastLandscapeRot: 'ccw',
+    autoRotateMode: 'phone-aspect',
+  });
+  assert.equal(phoneTarget.active, true);
+  assert.equal(phoneTarget.targetRot, 'upright');
+  assert.equal(phoneTarget.aspectRatio, 2.222);
+  assert.equal(phoneTarget.mode, 'phone-aspect');
 });
 
 test('client display matcher falls back to physical pixels when logical bounds are absent', () => {
