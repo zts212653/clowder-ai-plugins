@@ -1,6 +1,6 @@
 import type { SessionInitPayload, SessionInitResult } from '@clowder-ai/plugin-contract';
 import { validateManifest } from '@clowder-ai/plugin-contract/manifest-validation';
-import { knowledgeOperations } from '@clowder-ai/plugin-memory-contract/library';
+import { knowledgeOperations, libraryReadOperations } from '@clowder-ai/plugin-memory-contract/library';
 import { distillationOperations, governanceOperations, reflectDispatchSchema } from '@clowder-ai/plugin-memory-contract/governance';
 import { isAbsolute } from 'node:path';
 import {
@@ -48,6 +48,7 @@ import { dispatchThreadIndexWrite, dispatchThreadRecall } from './operations/ind
 import { dispatchSummaryCommit, dispatchSummaryMaintenance } from './operations/index-summary.js';
 import { dispatchIndexVectorsCommit } from './operations/index-vectors.js';
 import { dispatchIndexStatus } from './operations/index-status.js';
+import { createLibraryRead } from './operations/library-read.js';
 import { createKnowledgeFeed } from './operations/knowledge-feed.js';
 import { ThreadKvOperations } from './operations/kv.js';
 import { createMatterService, dispatchMatter } from './operations/matter.js';
@@ -55,6 +56,7 @@ import { createCueTools } from './operations/cue-tools.js';
 import { dispatchCueBatchRead, dispatchCueMatterRead } from './operations/cue-read.js';
 import { dispatchPeopleProposal } from './operations/people-propose.js';
 import { createPeopleSubjectResolver } from './operations/people-subject.js';
+import { dispatchPeopleOwnerMutation } from './operations/people-owner-mutations.js';
 import { dispatchPeopleProposalTransition } from './operations/people-write.js';
 import { createPeopleReads } from './operations/people-read.js';
 import { dispatchProfileApproval } from './operations/profile-approval.js';
@@ -87,7 +89,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady,
-  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady }: {
+  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -103,6 +105,8 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   peopleSubjectReady: boolean;
   curationReady: boolean;
   queryReplayReady: boolean;
+  libraryReadReady: boolean;
+  peopleOwnerMutationsReady: boolean;
 }): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
@@ -112,6 +116,8 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...(messageSearchReady ? ['search.messages'] : []),
       ...(projectReady ? [...governanceOperations, ...knowledgeOperations, 'perspectives.run'] : []),
       ...(queryReplayReady ? ['f163.query_replay'] : []),
+      ...(libraryReadReady ? libraryReadOperations : []),
+      ...(peopleOwnerMutationsReady ? ['people.claim.correct', 'people.claim.retire', 'people.event.amend'] : []),
       ...(distillationReady ? distillationOperations : []),
       'memory.reflect',
       ...(curationReady ? ['curation.config.get', 'curation.config.set', 'curation.status'] : []),
@@ -202,6 +208,8 @@ async function activate(ports: MemoryHostPorts) {
   const matter = createMatterService(storage, memorySource);
   const cueTools = await createCueTools(storage, ports, matter);
   const peopleOwnerId = memoryData.projectIndex?.ownerUserId ?? memoryData.diaryOwnerUserId ?? memoryData.tasteOwnerUserId;
+  const libraryRead = ports.memoryLibraryRead && memoryData.projectIndex &&
+    createLibraryRead(ports.memoryLibraryRead, memoryData.projectIndex.docsRoot);
   const curation = ports.memoryCuration && peopleOwnerId && createCurationRuntime({
     storage, source: ports.memoryCuration, owner: peopleOwnerId, assertCurrent,
   });
@@ -259,6 +267,8 @@ async function activate(ports: MemoryHostPorts) {
     peopleOwnerReady: Boolean(peopleReads && peopleOwnerId),
     curationReady: Boolean(curation),
     queryReplayReady: Boolean(memoryData.projectIndex && memorySource.admitQueryReplay && memorySource.resolveQueryReplay),
+    libraryReadReady: Boolean(libraryRead),
+    peopleOwnerMutationsReady: Boolean(ports.memoryPeopleOwnerMutations),
     peopleSubjectReady: Boolean(peopleSubject),
     peopleListReady: Boolean(peopleReads && peopleOwnerId && ports.memoryPeopleRead?.scanPeople),
     peopleSourceReady: Boolean(peopleReads && peopleOwnerId && ports.memoryPeopleRead?.readOwnerMessage),
@@ -292,6 +302,10 @@ async function activate(ports: MemoryHostPorts) {
       [MEMORY_DISPATCH_METHOD]: (input: unknown, caller?: import('@clowder-ai/plugin-sdk').PluginActionContext & { signal?: AbortSignal }) => {
         const operation = (input as { operation?: unknown } | null)?.operation;
         if (typeof operation === 'string') {
+          if (libraryRead && libraryReadOperations.some((candidate) => candidate === operation)) return libraryRead(input);
+          if (ports.memoryPeopleOwnerMutations &&
+            (operation === 'people.claim.correct' || operation === 'people.claim.retire' || operation === 'people.event.amend'))
+            return dispatchPeopleOwnerMutation(memorySource, ports.memoryPeopleOwnerMutations, input);
           if (operation === 'people.subject_proof' && peopleSubject)
             return peopleSubject((input as { input?: unknown }).input);
           if (operation === 'people.propose' && ports.memoryPeopleRead && ports.memoryPeopleWrite?.changePublication && ports.memoryPeoplePublication) {

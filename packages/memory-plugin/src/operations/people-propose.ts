@@ -5,6 +5,7 @@ import {
   type MemoryPeopleLegacyReadPort,
   type MemoryPeopleLegacyWritePort,
   type MemoryPeoplePublicationPort,
+  personIdentitySchema,
   validatePersonMemoryAssertionMatrix,
 } from '@clowder-ai/plugin-memory-contract/people';
 import type Database from 'better-sqlite3';
@@ -46,8 +47,11 @@ export async function dispatchPeopleProposal(
   const request = parsed.data;
   if (request.operation !== 'people.propose') return { error: 'Invalid request body' };
   const body = request.input;
-  if (body.targetPersonId || body.replacesProposalId || body.deferredReceipt || body.writeOpportunityRef)
+  if (body.deferredReceipt || body.writeOpportunityRef)
     return { error: 'unsupported_proposal_variant' };
+  if ((body.targetPersonId || body.replacesProposalId) &&
+    (!deps.ingress.checkDispositionCandidate || !deps.ingress.readDispositionBinding || !deps.ingress.readDispositionLocator))
+    return { error: 'Person memory unavailable' };
   const readProposalMessage = deps.read.readProposalMessage?.bind(deps.read);
   if (!readProposalMessage) return { error: 'Person memory unavailable' };
 
@@ -111,17 +115,31 @@ export async function dispatchPeopleProposal(
   if (person.status !== 'ok') return { error: person.error };
 
   const input = makeCandidateInput({ ...body, person: person.person }, auth, triggerMessageId, interactionEvidence, bound.bundle);
+  if (input.targetPersonId) {
+    const raw = await deps.read.get({ family: 'person', id: input.targetPersonId });
+    const target = raw ? personIdentitySchema.parse(JSON.parse(raw)) : null;
+    if (!target || target.ownerUserId !== userId || target.personId !== input.targetPersonId || target.status !== 'active')
+      return { error: 'not_available' };
+  }
   const priorRaw = await deps.read.get({ family: 'candidate', id: proposalId });
   const prior = parseStoredCandidate(priorRaw);
   if (prior) {
     if (prior.ownerUserId !== userId || prior.candidateId !== proposalId) return { error: 'not_available' };
-    if (prior.replacesProposalId) return { error: 'replacement_conflict' };
+    if (prior.replacesProposalId !== input.replacesProposalId) return { error: 'replacement_conflict' };
     if (prior.deferredReceiptId) return { error: 'deferred_receipt_conflict' };
     if (prior.writeOpportunityLineage) return { error: 'write_opportunity_lineage_conflict' };
     if (prior.deltaFingerprint !== input.deltaFingerprint) return { error: 'delta_lineage_conflict' };
     if (!prior.sourceBundle || digestPersonMemoryResolvedBundle(prior.sourceBundle) !== bound.bundleDigest)
       return { error: 'source_conflict' };
     if (!candidateRepresentsPerson(prior, person.person)) return { error: 'identity_conflict' };
+  } else if (input.replacesProposalId) {
+    if (input.replacesProposalId === proposalId) return { error: 'proposal_cannot_replace_itself' };
+    const original = parseStoredCandidate(await deps.read.get({ family: 'candidate', id: input.replacesProposalId }));
+    if (!original || original.ownerUserId !== userId || original.candidateId !== input.replacesProposalId)
+      return { error: 'not_available' };
+    if (original.publication.state !== 'anchored' || (original.state !== 'pending_approval' && original.state !== 'not_now'))
+      return { error: 'proposal_not_replaceable' };
+    if (!candidateRepresentsPerson(original, person.person)) return { error: 'identity_conflict' };
   }
 
   const { deltaFingerprint: _delta, deferredReceiptClaimId: _claimId, ...capture } = input;
@@ -145,6 +163,7 @@ export async function dispatchPeopleProposal(
     candidateId: proposalId,
     status: candidate.state === 'staged' ? 'pending_approval' as const : candidate.state,
     messageId: receipt.messageId,
+    ...(candidate.replacesProposalId ? { replacesProposalId: candidate.replacesProposalId } : {}),
     ...(receipt.replayed ? { deduped: true as const } : {}),
   };
 }

@@ -57,3 +57,5 @@ export const knowledgeDispatchSchema = z.discriminatedUnion('operation', [
   }).strict() }).strict(),
 ]);
 export const knowledgeOperations = knowledgeDispatchSchema.options.map((schema) => schema.shape.operation.value);
+
+export * from './library-read.js';

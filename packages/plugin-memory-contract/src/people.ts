@@ -12,3 +12,4 @@ export type { PersonMemoryProposalPreflightBlock, PersonMemoryProposalPreflightB
 export * from './human-disposition-feedback.js';
 export * from './people-disposition.js';
 export * from './people-subject.js';
+export * from './people-owner-mutations.js';

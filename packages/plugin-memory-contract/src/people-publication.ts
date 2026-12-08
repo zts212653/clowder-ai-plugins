@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { captureCandidateIdSchema, PERSON_MEMORY_CANDIDATE_STATES, personMemorySourceRefSchema } from './person-memory.js';
+import type { MemoryPeopleDispositionPort } from './people-disposition.js';
+import { captureCandidateIdSchema, PERSON_MEMORY_CANDIDATE_STATES, personIdSchema, personMemorySourceRefSchema } from './person-memory.js';
 
 const id = z.string().trim().min(1).max(500);
 const timestamp = z.number().int().nonnegative().finite();
@@ -26,14 +27,35 @@ export type PeopleApprovalEnvelope = z.infer<typeof peopleApprovalEnvelopeSchema
 
 const candidateRaw = z.string().min(1);
 const proposalId = captureCandidateIdSchema;
+const replacement = {
+  originalProposalId: proposalId,
+  expectedOriginalRaw: candidateRaw,
+  withdrawnOriginalRaw: candidateRaw,
+};
+const personLineage = {
+  personId: personIdSchema,
+  rootProposalId: proposalId,
+  opaqueLineageHandle: z.string().regex(/^f281_lineage_[A-Za-z0-9_-]{43}$/),
+  bindingRaw: candidateRaw,
+  locatorRaw: candidateRaw,
+};
+export const peoplePublicationAnchorMutationSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('replacement'), ...replacement }).strict(),
+  z.object({ kind: z.literal('person_lineage_root'), ...personLineage }).strict(),
+  z.object({
+    kind: z.literal('person_lineage_replacement'), ...personLineage, ...replacement, previousBindingRaw: candidateRaw,
+  }).strict(),
+]);
+export type PeoplePublicationAnchorMutation = z.infer<typeof peoplePublicationAnchorMutationSchema>;
+
 export const peoplePublicationMutationSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('stage'), proposalId, candidateRaw }).strict(),
   z.object({ kind: z.literal('anchor'), proposalId, expectedCandidateRaw: candidateRaw, anchoredCandidateRaw: candidateRaw,
-    envelope: peopleApprovalEnvelopeSchema }).strict(),
+    envelope: peopleApprovalEnvelopeSchema, mutation: peoplePublicationAnchorMutationSchema.optional() }).strict(),
   z.object({ kind: z.literal('abort'), proposalId, expectedCandidateRaw: candidateRaw }).strict(),
 ]);
 export const peoplePublicationMutationResultSchema = z.enum([
-  'STAGED', 'EXISTS', 'NOT_AVAILABLE', 'DELTA_CONFLICT', 'ANCHORED', 'ABORTED', 'CONFLICT',
+  'STAGED', 'EXISTS', 'NOT_AVAILABLE', 'DELTA_CONFLICT', 'ANCHORED', 'ABORTED', 'CONFLICT', 'LINEAGE_HANDLE_COLLISION',
 ]);
 export type PeoplePublicationMutation = z.infer<typeof peoplePublicationMutationSchema>;
 export type PeoplePublicationMutationResult = z.infer<typeof peoplePublicationMutationResultSchema>;
@@ -50,7 +72,8 @@ export const peoplePrepareApprovalWitnessResultSchema = z.discriminatedUnion('st
   z.object({ status: z.literal('rejected_before_card'), error: z.string() }).strict(),
 ]);
 export const peopleFinishApprovalWitnessSchema = z.object({ envelope: peopleApprovalEnvelopeSchema }).strict();
-export interface MemoryPeoplePublicationPort {
+export interface MemoryPeoplePublicationPort extends Partial<Pick<MemoryPeopleDispositionPort,
+  'checkDispositionCandidate' | 'readDispositionBinding' | 'readDispositionLocator'>> {
   ownerDisplayName(): Promise<string>;
   prepareApprovalWitness(input: z.infer<typeof peoplePrepareApprovalWitnessSchema>): Promise<
     z.infer<typeof peoplePrepareApprovalWitnessResultSchema>

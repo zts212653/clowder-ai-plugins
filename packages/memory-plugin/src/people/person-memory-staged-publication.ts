@@ -8,6 +8,7 @@ import {
   peoplePublicationMutationResultSchema,
 } from '@clowder-ai/plugin-memory-contract/people';
 import type { MemoryHostPorts } from '../host-port.js';
+import { planPeoplePublicationAnchor } from './people-publication-anchor.js';
 import { parseStoredCandidate, type StoredPersonMemoryCandidate } from './person-memory-decision-types.js';
 
 type PublicationResult =
@@ -37,7 +38,7 @@ export async function publishStagedPersonCandidate(
     return peoplePublicationMutationResultSchema.parse(await deps.changePublication(request));
   };
   const expected = input.candidate;
-  if (expected.targetPersonId || expected.replacesProposalId || expected.deferredReceiptId || expected.writeOpportunityLineage)
+  if (expected.deferredReceiptId || expected.writeOpportunityLineage)
     return { outcome: 'not_available' };
 
   let fresh = false;
@@ -92,12 +93,21 @@ export async function publishStagedPersonCandidate(
     return { outcome: 'publication_unavailable' };
   }
   const envelope = checkEnvelope(witness.envelope);
+  const presentedAt = input.now();
   const anchored: StoredPersonMemoryCandidate = {
-    ...candidate, state: 'pending_approval', publication: { state: 'anchored', envelope }, presentedAt: input.now(),
+    ...candidate, state: 'pending_approval', publication: { state: 'anchored', envelope }, presentedAt,
   };
-  const result = await change({
-    kind: 'anchor', proposalId, expectedCandidateRaw: raw, anchoredCandidateRaw: JSON.stringify(anchored), envelope,
-  });
+  let result: ReturnType<typeof peoplePublicationMutationResultSchema.parse> = 'CONFLICT';
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const plan = await planPeoplePublicationAnchor(read, ingress, candidate, anchored, presentedAt);
+    if (plan.status !== 'ready') return { outcome: 'publication_unavailable' };
+    result = await change({
+      kind: 'anchor', proposalId, expectedCandidateRaw: raw,
+      anchoredCandidateRaw: JSON.stringify(plan.candidate), envelope,
+      ...(plan.mutation ? { mutation: plan.mutation } : {}),
+    });
+    if (result !== 'LINEAGE_HANDLE_COLLISION' || plan.mutation?.kind !== 'person_lineage_root') break;
+  }
   if (result !== 'ANCHORED') {
     if (result === 'CONFLICT') {
       const observed = parseStoredCandidate(await getRaw());
