@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { isBuiltin } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const additions = process.argv.includes('--native-helper') ? { 'native-helper': 'src/native-helper.mjs' } : {};
+// Use YAML's ESM parser for the Desktop configuration. Its CommonJS entry
+// relies on dynamic require after becoming part of the self-contained bundle.
+const alias = process.argv.includes('--yaml-esm')
+  ? { yaml: fileURLToPath(new URL('browser/index.js', import.meta.resolve('yaml/package.json'))) }
+  : undefined;
 const result = await build({
   entryPoints: { entrypoint: 'src/index.mjs', ...additions },
   outdir: 'dist',
@@ -12,6 +18,7 @@ const result = await build({
   platform: 'node',
   format: 'esm',
   target: 'node24',
+  alias,
   metafile: true,
   write: false,
 });
