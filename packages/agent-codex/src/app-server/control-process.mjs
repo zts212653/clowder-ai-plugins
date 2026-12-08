@@ -1,4 +1,4 @@
-import { createAppServerRpc } from './app-server-rpc.mjs';
+import { AppServerConnectionClosed, createAppServerRpc } from './app-server-rpc.mjs';
 
 export function projectControlProcess(context, experimentalApi = false) {
   if (!context.nativeRuntime?.withControlProcess) return context;
@@ -20,7 +20,7 @@ function withControlProcess(nativeRuntime, signal, use, onNotification, experime
     signal.addEventListener('abort', abort, { once: true });
     const unsubscribe = rpc.subscribe((event) => {
       if (event) onNotification?.(event);
-      else interrupted.reject(new Error('Codex App Server control connection closed'));
+      else interrupted.reject(new AppServerConnectionClosed());
     });
     const unsubscribeInteractions = rpc.subscribeInteractions(async ({ method, params }) => {
       const ids = method === 'item/tool/requestUserInput' && Array.isArray(params?.questions)
@@ -40,6 +40,9 @@ function withControlProcess(nativeRuntime, signal, use, onNotification, experime
       await rpc.notify('initialized');
       await verifyAccount(request);
       return await Promise.race([use({ initialized, request, publishReview }), interrupted.promise]);
+    } catch (error) {
+      if (error instanceof AppServerConnectionClosed) throw new Error('authoritative_native_rpc_stream_closed');
+      throw error;
     } finally {
       unsubscribe();
       unsubscribeInteractions();

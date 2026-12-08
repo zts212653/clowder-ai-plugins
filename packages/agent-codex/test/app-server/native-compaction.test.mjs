@@ -90,3 +90,19 @@ test('packaged compact rejects failed, lost or ungranted terminal evidence', asy
   await assert.rejects(compact([item], 'authoritative_native_rpc_stream_closed'), /authoritative_compaction_stream_closed/);
   await assert.rejects(compact(undefined), /authoritative_compaction_scope_unavailable/);
 });
+
+test('compact reports a disconnected declared process as missing terminal evidence', async (t) => {
+  const f = fixture({ resumeThread: sessionId, onResume: () => f.processes[0].disconnect() });
+  t.after(() => f.stop());
+  let authenticated = false;
+  await assert.rejects(f.actions.compact({ sessionId }, {
+    signal,
+    nativeRuntime: {
+      async withControlProcess(scopedSignal, run) {
+        const process = await f.context.nativeRuntime.openProcess({ hostSessionId: sessionId }, scopedSignal);
+        return run({ process, verifyAccount: async () => { authenticated = true; } });
+      },
+    },
+  }), /authoritative_compaction_stream_closed/);
+  assert.equal(authenticated, true);
+});
