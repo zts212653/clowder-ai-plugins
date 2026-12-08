@@ -98,6 +98,57 @@ test('DSH append requires the negotiated active turn and emits native read and c
   ]);
 });
 
+for (const status of ['accepted', 'rejected', 'unknown']) {
+  test(`DSH settles a pending ${status} append after native end without replay`, { timeout: 5_000 }, async (t) => {
+    const actions = actionsFor(t);
+    const handoff = Promise.withResolvers();
+    let endTurn;
+    const notify = (send, type, fields = {}) =>
+      send({ method: '_clowder/turn', params: { sessionId: 'native', type, nativeTurnId: 7, ...fields } });
+    const { context, requests } = dshStdioFixture({
+      turnBridge: true,
+      methods: {
+        '_clowder/hello': ({ reply }) => reply({ protocol: 1, bridge: 'cat-cafe-dsh-turn', steer: true, nativeTurns: true }),
+        'session/prompt': ({ send, reply, update }) => {
+          notify(send, 'turn_started');
+          notify(send, 'input_read', { deliveryId: 'native-initial' });
+          endTurn = () => {
+            update(textUpdate('reply'));
+            reply({ stopReason: 'end_turn' });
+            notify(send, 'turn_ended', { reason: 'completed' });
+          };
+        },
+        '_clowder/turn/steer': ({ reply }) => handoff.resolve(reply),
+        '_clowder/turn/status': ({ reply }) => reply({ state: 'accepted', nativeTurnId: 7 }),
+      },
+    });
+    assert.equal((await actions.openSession(open, context)).inputAvailable, true);
+    const turn = actions.startTurn({ ...input, initialDeliveryId: 'initial' }, context);
+    assert.deepEqual((await turn.next()).value, { type: 'input_read', deliveryId: 'initial' });
+    const delivery = { sessionId: 'host', invocationId: 'turn', deliveryId: 'append', text: 'extra', mode: 'append' };
+    const accepted = actions.input(delivery, context);
+    const nativeReply = await handoff.promise;
+    endTurn();
+    assert.deepEqual((await turn.next()).value, { type: 'output', text: 'reply' });
+    let settled = false;
+    const receipts = Array.fromAsync(turn).then((events) => {
+      settled = true;
+      return events;
+    });
+    await new Promise(setImmediate);
+    assert.equal(settled, false, 'completion cannot race ahead of the matching native handoff receipt');
+    nativeReply(status === 'rejected'
+      ? { accepted: false, reason: 'provider_rejected' }
+      : { accepted: true, nativeTurnId: 7, deliveryId: status === 'accepted' ? 'append' : 'foreign' });
+    assert.equal((await accepted).status, status);
+    assert.deepEqual(await receipts, [
+      ...(status === 'rejected' ? [] : [{ type: 'input_completion', deliveryId: 'append', completed: false }]),
+      { type: 'done', outcome: 'completed' },
+    ]);
+    assert.equal(requests.filter(([method]) => method === '_clowder/turn/steer').length, 1);
+  });
+}
+
 test('DSH classifies native resume failure without exposing details or starting a new session', async (t) => {
   const actions = actionsFor(t);
   const { context, requests, terminated } = dshStdioFixture({
