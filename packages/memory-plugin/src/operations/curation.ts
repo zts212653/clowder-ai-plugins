@@ -25,7 +25,8 @@ type Preference = Pick<CurationConfigResult, 'enabled' | 'startedAt' | 'curatorC
 
 export function createCurationRuntime({ storage, source, owner, assertCurrent, now = Date.now }: CurationOptions) {
   let preferenceUpdate = Promise.resolve();
-  const scheduler = createCurationSchedule({ storage, source, owner, assertCurrent, now });
+  const assertScheduled = async () => { await source.scheduleScope(); };
+  const scheduler = createCurationSchedule({ storage, source, owner, assertCurrent: assertScheduled, now });
 
   const normalize = (value: Awaited<ReturnType<CurationSourcePort['readPreference']>>): Preference => ({
     enabled: value.stored?.enabled ?? value.defaultEnabled,
@@ -47,11 +48,12 @@ export function createCurationRuntime({ storage, source, owner, assertCurrent, n
       const previous = await source.readPreference();
       const current = normalize(previous);
       if (onlyIfUninitialized && (!current.enabled || current.startedAt !== null)) return current;
-      await assertCurrent();
+      const assertAuthorized = onlyIfUninitialized ? assertScheduled : assertCurrent;
+      await assertAuthorized();
       if (input.enabled) await source.operationsThread({ ensure: true });
       if (input.enabled && current.startedAt === null) {
         await storage.runWrite(async () => {
-          await assertCurrent();
+          await assertAuthorized();
           maintainSummaryProjection(storage.db, owner, { kind: 'reset' });
         });
       }
@@ -126,7 +128,6 @@ export function createCurationRuntime({ storage, source, owner, assertCurrent, n
     async runScheduled(value: unknown, signal?: AbortSignal) {
       const { kind } = curationScheduleInputSchema.parse(value);
       const { timeZone } = await source.scheduleScope();
-      await assertCurrent();
       signal?.throwIfAborted();
       let preference = normalize(await source.readPreference());
       if (!preference.enabled) return { processed: 0 };
