@@ -33,6 +33,8 @@ import { EntityRegistryStore } from './entity/EntityRegistry.js';
 import { createEntityNudgeHooks } from './entity-nudge/entity-nudge-hooks.js';
 import type { MemoryHostPorts } from './host-port.js';
 import { dispatchMessageSearch } from './message-search/dispatch.js';
+import { dispatchMessageNavigationSource } from './message-search/navigation-source.js';
+import { createMemoryApprovalRead } from './operations/approval-read.js';
 import { openMemoryStorage } from './open-memory-storage.js';
 import { dispatchMemory } from './operations/dispatch.js';
 import { createEntityProposalDispatch } from './operations/entity-proposal-decisions.js';
@@ -103,7 +105,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady,
-  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady }: {
+  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -131,6 +133,8 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   entityProposalReady: boolean;
   profileProposalReady: boolean;
   publishedSourceReady: boolean;
+  approvalReadReady: boolean;
+  navigationSourceReady: boolean;
 }): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
@@ -181,6 +185,8 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...(entityProposalReady ? ['entity.proposal.decide'] : []),
       ...(profileProposalReady ? ['profile.proposal.get', 'profile.proposal.decide'] : []),
       ...(publishedSourceReady ? ['evidence.published_source'] : []),
+      ...(approvalReadReady ? ['approvals.read'] : []),
+      ...(navigationSourceReady ? ['search.navigation_source'] : []),
       ...Object.keys(profileOutputSchemas),
       CAPSULE_APPROVAL_OPERATION,
       CORPUS_APPROVAL_OPERATION,
@@ -254,6 +260,7 @@ async function activate(ports: MemoryHostPorts) {
   const peopleSubject = peopleRegistry && ports.memoryPeopleRead && ports.memoryPeopleSubject &&
     createPeopleSubjectResolver(peopleRegistry, memorySource, ports.memoryPeopleRead, ports.memoryPeopleSubject);
   const entity = createEntityDispatch(storage, memorySource);
+  const approvalRead = ports.memoryApprovalSource && createMemoryApprovalRead(storage, memorySource, ports.memoryApprovalSource);
   const entityProposals = ports.memoryEntityProposals && createEntityProposalDispatch(storage, memorySource, ports.memoryEntityProposals);
   const taste = memoryData.tasteProjectRoot && createTasteDispatch(storage.db, memoryData.tasteProjectRoot, memorySource);
   const profileRepository = new FileProfileRepository({ dataDir: memoryData.dataDir });
@@ -323,6 +330,8 @@ async function activate(ports: MemoryHostPorts) {
     entityProposalReady: Boolean(entityProposals),
     profileProposalReady: Boolean(profileProposals),
     publishedSourceReady: Boolean(documents && memoryData.projectIndex?.publishedRoot),
+    approvalReadReady: Boolean(approvalRead),
+    navigationSourceReady: Boolean(ports.memoryMessageNavigation),
     messageSearchReady: Boolean(messageSearch), distillationReady: Boolean(distillation), observatoryReady: Boolean(observatory),
     cueBatchReady: Boolean(admitCueInvocation), cueToolsReady: Boolean(cueTools), peopleReadReady: Boolean(peopleReads),
     recallPageReady: Boolean(admitCueInvocation && memoryData.projectIndex && ports.memoryRecallPage),
@@ -384,6 +393,9 @@ async function activate(ports: MemoryHostPorts) {
           if (operation === 'entity.proposal.decide' && entityProposals) return entityProposals(input);
           if ((operation === 'profile.proposal.get' || operation === 'profile.proposal.decide') && profileProposals)
             return profileProposals(input);
+          if (operation === 'approvals.read' && approvalRead) return approvalRead(input);
+          if (operation === 'search.navigation_source' && ports.memoryMessageNavigation)
+            return dispatchMessageNavigationSource(storage.db, ports.memoryMessageNavigation, memorySource.assertCurrent, input, caller?.signal);
           if (operation === 'evidence.published_source' && memoryData.projectIndex)
             return dispatchPublishedEvidenceSource(documents, memorySource, memoryData.projectIndex.ownerUserId, input);
           if (operation === 'people.abstain') return dispatchPeopleAbstain(memorySource, (input as { input?: unknown }).input);

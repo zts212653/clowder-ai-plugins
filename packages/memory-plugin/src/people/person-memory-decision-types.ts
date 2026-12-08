@@ -39,6 +39,7 @@ const candidate = z.object({
   closedAt: z.number().int().nonnegative().optional(),
   notNowAt: z.number().int().nonnegative().optional(),
   replacesProposalId: captureCandidateIdSchema.optional(),
+  replacedByProposalId: captureCandidateIdSchema.optional(),
   targetPersonId: personIdSchema.optional(),
   materializedPersonId: personIdSchema.optional(),
   deltaFingerprint: z.string().optional(),
