@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import plugin from '../src/adapter.mjs';
 
-const fixtureDir = process.env.CLOWDER_AGY_NATIVE_FIXTURES;
+const fixtureDir = process.env.CLOWDER_AGY_NATIVE_FIXTURES
+  ?? fileURLToPath(new URL('./fixtures/stream-json', import.meta.url));
 const nativeSessionId = 'fixture-native-1';
 const initial = {
   event: 'init',
@@ -277,7 +279,6 @@ for (const [fixture, outcome, errorCode] of [
 ]) {
   test(
     'replays captured native Antigravity output ' + fixture,
-    { skip: !fixtureDir },
     async () => {
       const events = readFileSync(join(fixtureDir, fixture + '.ndjson'), 'utf8')
         .trim()
