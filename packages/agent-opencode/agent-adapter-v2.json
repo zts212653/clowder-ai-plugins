@@ -23,7 +23,9 @@
         "acp"
       ],
       "capabilities": {
-        "mcp": { "schemaDelivery": "host-core" }
+        "mcp": {
+          "schemaDelivery": "host-core"
+        }
       },
       "operations": [
         "describe",
@@ -39,10 +41,173 @@
         "inspectLocalSession"
       ],
       "catalogProbe": {
-        "args": ["models", "--standalone"],
+        "args": [
+          "models",
+          "--standalone"
+        ],
         "format": "model-id-lines",
-        "result": { "list": "models", "fields": ["id"] }
-      }
+        "result": {
+          "list": "models",
+          "fields": [
+            "id"
+          ]
+        }
+      },
+      "profileScope": "member",
+      "sessionLifetime": "turn",
+      "nativeControls": {
+        "source": "opencode_acp"
+      },
+      "launchPlan": [
+        {
+          "id": "acp-check",
+          "action": "openSession",
+          "carrier": "acp",
+          "mode": "normal",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "opencode",
+              "nativePathEnvironment": [
+                "CAT_CAFE_OPENCODE_DATA_HOME",
+                "XDG_DATA_HOME",
+                "XDG_CONFIG_HOME"
+              ],
+              "profileFields": [
+                "provider",
+                "executionApproval"
+              ],
+              "accountModels": true,
+              "accountSlots": {
+                "apiKey": "CLOWDER_OPENCODE_API_KEY",
+                "endpoint": "CLOWDER_OPENCODE_ENDPOINT"
+              },
+              "secretHookAsset": "secret-opencode-plugin.mjs"
+            }
+          },
+          "args": [
+            "check"
+          ],
+          "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "acp-turn",
+          "action": "startTurn",
+          "carrier": "acp",
+          "mode": "normal",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "opencode",
+              "nativePathEnvironment": [
+                "CAT_CAFE_OPENCODE_DATA_HOME",
+                "XDG_DATA_HOME",
+                "XDG_CONFIG_HOME"
+              ],
+              "profileFields": [
+                "provider",
+                "executionApproval"
+              ],
+              "accountModels": true,
+              "accountSlots": {
+                "apiKey": "CLOWDER_OPENCODE_API_KEY",
+                "endpoint": "CLOWDER_OPENCODE_ENDPOINT"
+              },
+              "secretHookAsset": "secret-opencode-plugin.mjs",
+              "acpMcpConfiguration": true,
+              "messageImages": true,
+              "approvalBridge": {
+                "providerId": "opencode",
+                "method": "session/request_permission",
+                "titlePrefix": "OpenCode 请求执行"
+              },
+              "recordPreparedInput": true
+            }
+          },
+          "args": [
+            "turn"
+          ],
+          "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"prompt\":{{input}}}"
+          }
+        },
+        {
+          "id": "acp-fork",
+          "action": "fork",
+          "carrier": "acp",
+          "mode": "normal",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "opencode",
+              "nativePathEnvironment": [
+                "CAT_CAFE_OPENCODE_DATA_HOME",
+                "XDG_DATA_HOME",
+                "XDG_CONFIG_HOME"
+              ],
+              "profileFields": [
+                "provider",
+                "executionApproval"
+              ],
+              "accountModels": true,
+              "accountSlots": {
+                "apiKey": "CLOWDER_OPENCODE_API_KEY",
+                "endpoint": "CLOWDER_OPENCODE_ENDPOINT"
+              },
+              "secretHookAsset": "secret-opencode-plugin.mjs"
+            }
+          },
+          "args": [
+            "fork"
+          ],
+          "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "acp-compact",
+          "action": "compact",
+          "carrier": "acp",
+          "mode": "normal",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "opencode",
+              "nativePathEnvironment": [
+                "CAT_CAFE_OPENCODE_DATA_HOME",
+                "XDG_DATA_HOME",
+                "XDG_CONFIG_HOME"
+              ],
+              "profileFields": [
+                "provider",
+                "executionApproval"
+              ],
+              "accountModels": true,
+              "accountSlots": {
+                "apiKey": "CLOWDER_OPENCODE_API_KEY",
+                "endpoint": "CLOWDER_OPENCODE_ENDPOINT"
+              },
+              "secretHookAsset": "secret-opencode-plugin.mjs"
+            }
+          },
+          "args": [
+            "compact"
+          ],
+          "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
+          "cwd": "workspace",
+          "transport": "stdio"
+        }
+      ]
     },
     {
       "id": "opencode-run-json",
@@ -94,6 +259,7 @@
           "args": [
             "check"
           ],
+          "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
           "cwd": "workspace",
           "transport": "stdio"
         },
@@ -112,6 +278,7 @@
           "args": [
             "check"
           ],
+          "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
           "cwd": "workspace",
           "transport": "stdio"
         },

@@ -16,6 +16,7 @@
   },
   "files": [
     "dist/entrypoint.mjs",
+    "dist/native-helper.mjs",
     "src/run-json/native-turn.mjs",
     "src/run-json/opencode-event-parser.mjs",
     "plugin.yaml",
@@ -25,7 +26,7 @@
     "npm-shrinkwrap.json"
   ],
   "scripts": {
-    "build": "node ../../scripts/build-acp-agent.mjs",
+    "build": "node ../../scripts/build-acp-agent.mjs --native-helper",
     "test": "node --test test/*.test.mjs test/run-json/*.test.mjs",
     "typecheck": "node --check src/index.mjs",
     "lint": "node --check src/index.mjs",
