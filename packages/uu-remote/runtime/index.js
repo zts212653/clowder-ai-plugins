@@ -120,6 +120,7 @@ export function createUuRemotePlugin(options = {}) {
             upstream,
             touchKeyboard,
             smartIme,
+            displayProbe: options.displayProbe,
             listenPortOverride: options.listenPort,
             serverStatus: () => server.status(),
             openWindow: () =>

@@ -165,6 +165,82 @@
     throw lastErr || new Error('输入法请求失败');
   }
 
+  async function probeDisplay(options = {}) {
+    const screenInfo = {
+      width: Number(screen.width) || 0,
+      height: Number(screen.height) || 0,
+      availWidth: Number(screen.availWidth) || 0,
+      availHeight: Number(screen.availHeight) || 0,
+      availLeft: Number(screen.availLeft) || 0,
+      availTop: Number(screen.availTop) || 0,
+      isExtended: screen.isExtended === true,
+      orientation: screen.orientation && typeof screen.orientation.type === 'string' ? screen.orientation.type : null,
+    };
+    const windowInfo = {
+      innerWidth: Number(window.innerWidth) || 0,
+      innerHeight: Number(window.innerHeight) || 0,
+      outerWidth: Number(window.outerWidth) || 0,
+      outerHeight: Number(window.outerHeight) || 0,
+      screenX: Number(window.screenX) || 0,
+      screenY: Number(window.screenY) || 0,
+      devicePixelRatio: Number(window.devicePixelRatio) || 1,
+    };
+    const screenDetails = { permission: 'unavailable', current: null, screens: [] };
+    let screenDetailsError = null;
+    try {
+      if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+        const permission = await navigator.permissions.query({ name: 'window-management' });
+        screenDetails.permission = permission && typeof permission.state === 'string' ? permission.state : 'unavailable';
+        if (
+          (screenDetails.permission === 'granted' || options.requestPermission === true) &&
+          typeof window.getScreenDetails === 'function'
+        ) {
+          const details = await window.getScreenDetails();
+          const shape = (item) => ({
+            label: typeof item.label === 'string' ? item.label : '',
+            width: Number(item.width) || 0,
+            height: Number(item.height) || 0,
+            availLeft: Number(item.availLeft) || 0,
+            availTop: Number(item.availTop) || 0,
+            isPrimary: item.isPrimary === true,
+            isInternal: item.isInternal === true,
+          });
+          screenDetails.current = details.currentScreen ? shape(details.currentScreen) : null;
+          screenDetails.screens = Array.isArray(details.screens) ? details.screens.map(shape) : [];
+        }
+      }
+    } catch (error) {
+      screenDetailsError = String(error && error.message ? error.message : error).slice(0, 200);
+    }
+
+    let host = null;
+    let probeError = null;
+    try {
+      host = await smartImeRpc('display-probe', {});
+    } catch (error) {
+      probeError = String(error && error.message ? error.message : error).slice(0, 200);
+    }
+    const displays = host && Array.isArray(host.displays) ? host.displays : [];
+    const matcher =
+      typeof globalThis === 'object' && globalThis && globalThis.__CLOWDER_UU_DISPLAY_MATCH__;
+    const matchedDisplay =
+      matcher && typeof matcher.matchDisplayForWindow === 'function'
+        ? matcher.matchDisplayForWindow(displays, windowInfo)
+        : null;
+
+    return {
+      timestamp: Date.now(),
+      screen: screenInfo,
+      window: windowInfo,
+      screenDetails,
+      ...(screenDetailsError ? { screenDetailsError } : {}),
+      displays,
+      uuRuntime: host && host.uuRuntime ? host.uuRuntime : null,
+      matchedDisplay,
+      ...(probeError ? { probeError } : {}),
+    };
+  }
+
   function isPluginEnabled() {
     if (typeof plugOn === 'function') {
       try {
@@ -1448,6 +1524,7 @@
   registerRailAction();
 
   window.__CLOWDER_UU_REMOTE_CONSOLE__ = {
+    probeDisplay: probeDisplay,
     setRot: setRot,
     openIme: function () {
       openImeKeyboard(true);
