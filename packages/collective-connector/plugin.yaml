@@ -1,5 +1,5 @@
 pluginId: official.collective-connector
-version: 0.1.0-alpha.27
+version: 0.1.0-alpha.31
 contractVersion: 0.3.2-candidate.0
 name: Collective
 description:
@@ -166,10 +166,20 @@ steps:
 features:
   - id: collective-backend
     name: Collective backend
-    resources: []
+    resources:
+      - type: host-capability
+        id: isolated-text
+      - type: host-capability
+        id: workspace-text
     contributions:
       - type: webhook
         id: collective-console-client
+      - type: webhook
+        id: collective-v1-return-artifact
+      - type: webhook
+        id: collective-v1-return-targets
+      - type: webhook
+        id: collective-v1-resource-grant
       - type: webhook
         id: collective-owner-10
       - type: webhook
@@ -232,6 +242,21 @@ runtime:
   entrypoint: dist/plugin-entrypoint.js
   dataDirectory: collective
 contributions:
+  - type: webhook
+    id: collective-v1-return-artifact
+    path: v1/return-artifact
+    methods: [ POST ]
+    action: { method: collective.v1.owner.http }
+  - type: webhook
+    id: collective-v1-resource-grant
+    path: v1/resource-grant
+    methods: [ POST ]
+    action: { method: collective.v1.owner.http }
+  - type: webhook
+    id: collective-v1-return-targets
+    path: v1/return-targets
+    methods: [ GET ]
+    action: { method: collective.v1.owner.http }
   - type: webhook
     id: collective-console-client
     path: console/client

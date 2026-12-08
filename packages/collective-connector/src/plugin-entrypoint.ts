@@ -24,6 +24,10 @@ import { createOwnerControlHttp } from './owner-control-http.js';
 import { createPluginService } from './plugin-service.js';
 import { CollectiveConnector } from './business/connector/connector.js';
 import { startCollectiveBackgroundSync } from './collective-background-sync.js';
+import { v1ReturnActions } from './v1-owner.js';
+import type { V1Host } from './v1-host.js';
+import { createV1DeliveryRunner } from './v1-delivery-runner.js';
+import { createV1ResourceGrants } from './v1-resource-grant.js';
 
 export type CollectivePluginModuleOptions = Readonly<Record<string, never>>;
 
@@ -42,6 +46,7 @@ async function activateService(
     readonly attachments?: import('./business/contracts/message-attachment-owner.js').CollectiveMessageAttachmentOwnerPort;
   },
   materialSource?: CollectiveMaterialSourcePort,
+  v1Host?: V1Host,
 ): Promise<FeatureActivation> {
   let stopped = false;
   const assertActive = () => {
@@ -85,6 +90,8 @@ async function activateService(
   connector.setArtifactOwner(artifactOwner);
   connector.setMaterialSource(materialSource);
   const background = new AbortController();
+  const resourceGrants = createV1ResourceGrants(context.storage);
+  const v1Runner = createV1DeliveryRunner(connector, v1Host, resourceGrants, background.signal);
   let stopBackground: (() => Promise<void>) | undefined;
   try {
     await service.start();
@@ -101,6 +108,20 @@ async function activateService(
           if (connection.authorityStatus === 'revoked') continue;
           try {
             await current();
+            if (context.members && connection.authorityStatus === 'connected') {
+              try {
+                const eligible = await v1Host?.isolatedText?.listEligibleMemberIds() ?? [];
+                const supported = new Set(eligible);
+                const cats = eligible.length === 0 ? [] : (await context.members.list())
+                  .filter(cat => cat.available && supported.has(cat.catId))
+                  .map(cat => ({ catId: cat.catId, catName: cat.displayName, modelLabel: cat.defaultModel || undefined }));
+                await current();
+                await v1Runner.sync(connection.connectionId, cats);
+              } catch {
+                // Retry v1 on the next tick without blocking existing Collective transports.
+                await current();
+              }
+            }
             await connector.sync(connection.connectionId);
             await current();
             await native.syncModule(connection.connectionId, current, background.signal);
@@ -187,6 +208,7 @@ async function activateService(
         'collective.connector.send': createCollectiveOwnerSendAction({ connector, roster, verification, assertActive }),
         ...createRecoveryActions(connector, async () => assertActive()),
         'collective.control.http': ownerControl,
+        ...v1ReturnActions({ connector, assertActive, host: v1Host, resourceGrants }),
         'collective.media.http': createCollectiveMediaHttp({
           connector,
           owner: artifactOwner,
@@ -202,6 +224,7 @@ async function activateService(
         background.abort();
         try {
           await stopBackground?.();
+          await v1Runner.close();
         } finally {
           try {
             await connector.stopMediaReads();
@@ -215,7 +238,7 @@ async function activateService(
   } catch (error) {
     stopped = true;
     background.abort();
-    await Promise.allSettled([stopBackground?.(), connector.stopMediaReads(), service.close()]);
+    await Promise.allSettled([stopBackground?.(), v1Runner.close(), connector.stopMediaReads(), service.close()]);
     throw error;
   }
 }
@@ -234,6 +257,7 @@ export function createCollectivePluginModule(_options: CollectivePluginModuleOpt
     create(manifest) {
       let artifactOwner: import('@clowder-ai/plugin-sdk').CollectiveArtifactOwnerPort | undefined;
       let materialSource: CollectiveMaterialSourcePort | undefined;
+      let v1Host: V1Host | undefined;
       const entrypoint = definePluginModule((manifest) => {
         const plugin = definePlugin({ manifest });
         let backend: WorkBackend | undefined;
@@ -249,6 +273,7 @@ export function createCollectivePluginModule(_options: CollectivePluginModuleOpt
                 plugin.manifest.features.some((feature) => feature.id === 'collective-work'),
                 artifactOwner,
                 materialSource,
+                v1Host,
               ),
             ...(plugin.manifest.features.some((feature) => feature.id === 'collective-work')
               ? {
@@ -267,6 +292,7 @@ export function createCollectivePluginModule(_options: CollectivePluginModuleOpt
         ...definition,
         start(host) {
           artifactOwner = host.collectiveArtifactOwner;
+          v1Host = host;
           materialSource = (host as typeof host & { collectiveMaterialSource?: CollectiveMaterialSourcePort })
             .collectiveMaterialSource;
           return definition.start(host);

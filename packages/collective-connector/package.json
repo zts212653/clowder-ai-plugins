@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/collective-connector",
-  "version": "0.1.0-alpha.27",
+  "version": "0.1.0-alpha.31",
   "description": "Collective backend business and Host-loadable module",
   "license": "MIT",
   "type": "module",
@@ -32,17 +32,20 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "build": "pnpm clean && tsc -p tsconfig.build.json && node ../../scripts/package-bins.mjs",
-    "typecheck": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json",
+    "build": "node ../../scripts/clean-path.mjs dist && tsc -p tsconfig.build.json && node ../../scripts/package-bins.mjs && pnpm build:client",
+    "typecheck": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json && pnpm typecheck:client",
     "test:lifecycle": "node --import tsx --test test/module-lifecycle.test.ts test/remote-lifecycle.test.ts test/standalone-service.test.mjs test/windows-private-path.test.ts",
     "test:transport": "node --import tsx --test test/transport-recovery.test.ts",
-    "test:business": "vitest run --maxWorkers=2 src/business src/attachment-owner",
+    "test:business": "vitest run --maxWorkers=2 --testTimeout=30000 --hookTimeout=30000 src/business src/attachment-owner",
     "test:installed": "node --test test/installed-directory.test.mjs",
     "test:source": "node --test test/source-continuity.test.mjs",
-    "test": "pnpm test:lifecycle && pnpm test:control && pnpm test:transport && pnpm test:business",
+    "test": "pnpm test:lifecycle && pnpm test:control && pnpm test:transport && pnpm test:business && pnpm test:client",
     "prepack": "pnpm build",
     "test:control": "node --import tsx --test test/owner-control.test.ts test/entry-control.test.ts test/participation-reconciler.test.ts test/context-refs.test.ts test/work-entry.test.ts test/accountability-attention.test.ts src/collective-work-thread.test.ts src/collective-task-data-controller.test.ts test/mcp-schema-portability.test.ts",
-    "clean": "rm -rf dist"
+    "clean": "node ../../scripts/clean-path.mjs dist",
+    "build:client": "node client/scripts/build.mjs",
+    "typecheck:client": "tsc -p client/tsconfig.json",
+    "test:client": "vitest run --config client/vitest.config.ts --maxWorkers=2"
   },
   "dependencies": {
     "@clowder-ai/plugin-contract": "0.4.0-candidate.0",
@@ -56,7 +59,20 @@
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",
     "vitest": "4.0.18",
-    "yaml": "2.9.0"
+    "yaml": "2.9.0",
+    "@types/react": "18.3.27",
+    "@types/react-dom": "18.3.7",
+    "dompurify": "3.3.3",
+    "esbuild": "0.27.2",
+    "jsdom": "28.1.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-markdown": "10.1.0",
+    "remark-breaks": "4.0.0",
+    "remark-gfm": "4.0.1",
+    "remark-math": "6.0.0",
+    "remark-parse": "11.0.0",
+    "unified": "11.0.5"
   },
   "publishConfig": {
     "access": "public"

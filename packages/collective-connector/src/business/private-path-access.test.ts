@@ -76,7 +76,7 @@ describe('private path boundary', () => {
     ).not.toThrow();
   });
 
-  it('retains owner-only POSIX checks after centralizing the platform boundary', async () => {
+  it.skipIf(process.platform === 'win32')('retains owner-only POSIX checks after centralizing the platform boundary', async () => {
     const directory = await temporaryDirectory();
     await chmod(directory, 0o700);
     const boundary = await establishPrivateDirectoryAccessForPlatform(directory, 'linux', async () => {});
@@ -101,7 +101,7 @@ describe('private path boundary', () => {
     ).toThrow('open mode');
   });
 
-  it('rejects an existing POSIX root that is not mode 0700', async () => {
+  it.skipIf(process.platform === 'win32')('rejects an existing POSIX root that is not mode 0700', async () => {
     const directory = await temporaryDirectory();
     await chmod(directory, 0o750);
     await expect(establishPrivateDirectoryAccessForPlatform(directory, 'linux', async () => {})).rejects.toThrow(

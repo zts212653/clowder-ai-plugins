@@ -36,7 +36,7 @@ Opening material, returning a result and sealing completion verify current publi
 Embedded mode uses the matching Host content custodian. A standalone Service retains ordinary attachments in its own durable directory, independently of the sender’s Café. A missing applicable custodian returns an explicit unavailable response; an unsent file is never presented as published. Members can paste or choose images/files,
 preview, remove, send and open authenticated original bytes. Draft versions and read positions belong to the
 Human and Channel; concurrent edits require an explicit choice. Private drafts never become public history.
-The packaged Client source commit, build inputs, manifest and byte digests are in `assets/client/source.json`.
+The packaged Client is built from `client/` by `pnpm build:client`. The runtime checks every file against `assets/client/manifest.json`.
 Keep a pre-upgrade business-directory snapshot. After new structured messages or private state have been
 written, the old strict reader cannot directly downgrade; preserve new writes and repair forward.
 The packaged Client also carries original catalogue stickers, sourced quotes, applicable rich content and speech-to-text.

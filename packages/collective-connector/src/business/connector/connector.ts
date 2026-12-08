@@ -55,6 +55,7 @@ import {
   type ConnectorInboxItem,
   type ConnectorRouteFailure,
   type ConnectorRouteReceipt,
+  type ConnectorState,
   type HostRouteConfig,
   type SetHostRouteInput,
   type VerifiedAgent,
@@ -137,6 +138,7 @@ export class CollectiveConnector {
     serviceUrl: string;
     intent: CollectivePairingIntent;
     endpointLabel: string;
+    pairedOwnerUserId?: string;
     initialExcludedCatIds?: readonly string[];
   }): Promise<ConnectorProjection> {
     const intent = collectivePairingIntentSchema.parse(input.intent);
@@ -171,6 +173,7 @@ export class CollectiveConnector {
         endpointId: paired.endpointId,
         authorizedHumanId: paired.authorizedHumanId,
         endpointLabel: input.endpointLabel.trim(),
+        ...(input.pairedOwnerUserId === undefined ? {} : { pairedOwnerUserId: input.pairedOwnerUserId }),
         endpointCredential: paired.endpointCredential,
         ...(initialExcludedCatIds.length
           ? {
@@ -199,6 +202,28 @@ export class CollectiveConnector {
       connectionId,
       unsafeInput,
     });
+  }
+
+  watchV1(connectionId: string, signal: AbortSignal, changed: () => void) {
+    const connection = requireConnection(this.persistence.snapshot().connections[connectionId]);
+    if (connection.authorityStatus !== 'connected') return Promise.resolve();
+    return this.service.watchV1(connection, signal, changed);
+  }
+
+  requestV1(connectionId: string, path: string, body: Record<string, unknown>, ownerUserId?: string) {
+    return this.withAuthority(connectionId, async () => {
+      const state = this.persistence.snapshot();
+      const connection = requireConnection(state.connections[connectionId]);
+      if (connection.authorityStatus !== 'connected' ||
+        (ownerUserId !== undefined && v1Owner(state, connectionId) !== ownerUserId)) {
+        throw new ConnectorTransportError('Collective connection belongs to another owner or was revoked', 403, 'FORBIDDEN');
+      }
+      return this.service.requestV1(connection, path, body);
+    });
+  }
+
+  getV1Owner(connectionId: string): string | undefined {
+    return v1Owner(this.persistence.snapshot(), connectionId);
   }
 
   async sync(connectionId: string, hooks: ConnectorSyncHooks = {}): Promise<ConnectorProjection> {
@@ -1158,6 +1183,12 @@ export class CollectiveConnector {
       recordHostAdmission: (input) => this.workAcceptance.recordHostAdmission(connectionId, input),
     };
   }
+}
+
+function v1Owner(state: ConnectorState, connectionId: string): string | undefined {
+  const connection = state.connections[connectionId];
+  if (connection?.authorityStatus !== 'connected') return undefined;
+  return connection.pairedOwnerUserId ?? state.hostRoutes[connectionId]?.localOwnerUserId;
 }
 
 function requireConnection<Connection extends ConnectorConnectionState>(

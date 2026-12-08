@@ -127,7 +127,7 @@ export function createOwnerControlHttp(options: OwnerControlOptions) {
     }
     if (request.path === 'entry-roster' && request.method === 'GET' && options.entry) return finish(200, await options.entry.entryRoster(current));
     if (request.path === 'pair' && request.method === 'POST' && options.entry) {
-      const result = await options.entry.pair(request.body, typeof origin === 'string' ? origin : undefined, current);
+      const result = await options.entry.pair(request.body, typeof origin === 'string' ? origin : undefined, request.principal.id, current);
       return finish(result.status, result.body);
     }
     const reconcile = /^connections\/([A-Za-z0-9_-]{1,240})\/participation\/(reconcile|policy)$/.exec(request.path);
@@ -151,7 +151,11 @@ export function createOwnerControlHttp(options: OwnerControlOptions) {
       try {
         const connections = await connector.listConnections();
         const remote = await options.remoteStatus?.();
-        return finish(200, collectiveClient(connections, hostOrigin, remote, options.status()));
+        const { threadId, messageId, blockId } = request.query ?? {};
+        const id = z.string().min(1).max(240);
+        const share = threadId || messageId || blockId ?
+          z.object({ threadId: id, messageId: id, blockId: id.optional() }).parse({ threadId, messageId, blockId: blockId || undefined }) : undefined;
+        return finish(200, collectiveClient(connections, hostOrigin, remote, options.status(), share));
       } catch (error) {
         await current();
         return response(400, { error: error instanceof Error ? error.message : 'Collective client unavailable' });
