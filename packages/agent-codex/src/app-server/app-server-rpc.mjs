@@ -35,7 +35,7 @@ export function createAppServerRpc(process) {
   let nextId = 1;
   let onEvent;
   let onServerRequest;
-  let onQuestion;
+  let onInteraction;
   let onWatcherTool;
   let closed;
   let closing;
@@ -57,9 +57,9 @@ export function createAppServerRpc(process) {
         const decision = ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(message.method)
           ? 'decline' : ['execCommandApproval', 'applyPatchApproval'].includes(message.method) ? 'denied' : undefined;
         if (decision) await write({ id: message.id, result: { decision } });
-        else if (message.method === 'item/tool/requestUserInput' && onQuestion) {
+        else if (['item/tool/requestUserInput', 'mcpServer/elicitation/request'].includes(message.method) && onInteraction) {
           // A native turn acknowledgment may immediately follow the request on this pipe.
-          void onQuestion(message).then(response => {
+          void onInteraction(message).then(response => {
             if (response && !closed) return write({ id: message.id, ...response });
           }).catch(() => finish());
         } else if (message.method === 'item/tool/call' && onWatcherTool) {
@@ -136,10 +136,10 @@ export function createAppServerRpc(process) {
       onWatcherTool = listener;
       return () => { if (onWatcherTool === listener) onWatcherTool = undefined; };
     },
-    subscribeQuestions(listener) {
-      onQuestion = listener;
+    subscribeInteractions(listener) {
+      onInteraction = listener;
       return () => {
-        if (onQuestion === listener) onQuestion = undefined;
+        if (onInteraction === listener) onInteraction = undefined;
       };
     },
     close(force = false) {

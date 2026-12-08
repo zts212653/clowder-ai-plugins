@@ -13,6 +13,8 @@ import { nativeCapabilitySource } from './capability-source.mjs';
 import { nativeFork, nativeStatus } from './native-status.mjs';
 import { nativeReview } from './native-review.mjs';
 import { capacityDelays, createCapacityCheckpoint, isCapacityFailure } from './capacity-checkpoint.mjs';
+import { createCodexCapabilityConsent } from './capability-consent.mjs';
+import { runtimeElicitation } from './runtime-elicitation.mjs';
 
 const STOP_GRACE_MS = 5_000;
 const ACTIVE_WRITER_WAIT_MS = 60_000;
@@ -341,6 +343,9 @@ function create() {
             let connectionClosed = false;
             const recordContinuation = !watcher && context.nativeRuntime?.recordContinuation;
             const prepareActiveWork = !watcher && context.nativeRuntime?.prepareActiveWorkContinuation;
+            const requestInteraction = !watcher && session.nativePolicy && context.nativeRuntime?.requestInteraction;
+            const consent = requestInteraction ? createCodexCapabilityConsent(session.nativeId) : undefined;
+            let earlyConsentFrames;
             const checkpoint = recordContinuation ? createCapacityCheckpoint(session.nativeId) : undefined;
             let checkpointTurnId;
             let earlyCheckpointFrames;
@@ -351,6 +356,7 @@ function create() {
               if (event === null) {
                 connectionClosed = true;
                 turn.ended = true;
+                consent?.close();
               } else {
                 if (checkpointTurnId) checkpoint.observe(event, checkpointTurnId);
                 else if (earlyCheckpointFrames) {
@@ -358,6 +364,11 @@ function create() {
                   else checkpoint.block();
                 }
                 if (event.params?.threadId) {
+                  if (turn.id) consent?.observe(event);
+                  else if (earlyConsentFrames && event.params.threadId === session.nativeId) {
+                    if (earlyConsentFrames.length < 1_024) earlyConsentFrames.push(event);
+                    else consent.close();
+                  }
                   if (matchesCompletion(event)) turn.ended = true;
                   received.push(event);
                 }
@@ -370,7 +381,7 @@ function create() {
               for (const event of earlyCheckpointFrames) checkpoint.observe(event, id);
               earlyCheckpointFrames = undefined;
             };
-            const requestInteraction = context.nativeRuntime?.requestInteraction;
+            let visibleMcpTools, mcpStatus;
             const unsubscribeWatcher = watcher ? session.rpc.subscribeWatcherTools(
               watcherToolHandler(session, turn, watcherPort, acknowledged.promise, context.signal, panel ? (tool, result) => {
                 if (turn.ended || turn.cancelRequested || context.signal.aborted || !nativeId(tool.callId)) return;
@@ -379,15 +390,38 @@ function create() {
                 wake?.();
               } : undefined),
             ) : undefined;
-            const unsubscribeQuestions = !watcher && session.nativePolicy && requestInteraction
-              ? session.rpc.subscribeQuestions(async ({ id, method, params }) => {
+            const unsubscribeInteractions = requestInteraction
+              ? session.rpc.subscribeInteractions(async ({ id, method, params }) => {
                 const unavailable = { error: { code: -32001, message: 'Runtime interaction unavailable' } };
                 const invalid = { error: { code: -32602, message: 'Invalid runtime interaction provider binding' } };
-                if (params?.threadId !== session.nativeId || !nativeId(params?.turnId) ||
-                  !nativeId(params?.itemId) || !Number.isSafeInteger(id) || !Array.isArray(params.questions)) return invalid;
+                if (!Number.isSafeInteger(id) || !params) return invalid;
                 await acknowledged.promise;
-                if (params.turnId !== turn.id) return invalid;
+                if (method === 'mcpServer/elicitation/request') {
+                  const activeInventory = turn.ended || turn.cancelRequested || context.signal.aborted
+                    ? undefined : visibleMcpTools;
+                  const result = consent.resolve(params, activeInventory);
+                  if (result) return { result };
+                }
+                if (params.threadId !== session.nativeId || !nativeId(params.turnId) || params.turnId !== turn.id)
+                  return invalid;
                 if (turn.ended || turn.cancelRequested || context.signal.aborted) return unavailable;
+                if (method === 'mcpServer/elicitation/request') {
+                  const elicitation = runtimeElicitation(params);
+                  if (!elicitation || !visibleMcpTools?.has(elicitation.serverName)) return invalid;
+                  try {
+                    const response = await requestInteraction({
+                      provider: { providerId: 'openai', method, requestId: id, threadId: session.nativeId, turnId: turn.id },
+                      elicitation,
+                    }, context.signal);
+                    if (turn.ended || turn.cancelRequested || context.signal.aborted || response?.kind !== 'decision' ||
+                        !['accept', 'decline', 'cancel'].includes(response.decisionId)) return unavailable;
+                    return { result: { action: response.decisionId,
+                      ...(response.decisionId === 'accept' && response.content ? { content: response.content } : {}) } };
+                  } catch {
+                    return unavailable;
+                  }
+                }
+                if (!nativeId(params.itemId) || !Array.isArray(params.questions)) return invalid;
                 const questionIds = params.questions.map(question => question?.id);
                 if (questionIds.length && questionIds.every(id =>
                   typeof id === 'string' && id.startsWith('mcp_tool_call_approval_'))) {
@@ -413,7 +447,6 @@ function create() {
             const streamed = new Set();
             const compacted = new Set();
             const visibleCalls = new Map();
-            let visibleMcpTools, mcpStatus;
             let capacityAttempts = 0;
             try {
               context.signal.throwIfAborted();
@@ -486,10 +519,16 @@ function create() {
                 } : { ...(model ? { model } : {}), ...(effort ? { effort } : {}) }),
               };
               if (checkpoint) earlyCheckpointFrames = [];
+              if (consent) earlyConsentFrames = [];
               const result = await session.rpc.request('turn/start', turnParams);
               if (!nativeId(result?.turn?.id) || result.turn.status === 'failed')
                 throw new Error('Codex App Server did not acknowledge the turn');
               turn.id = result.turn.id;
+              if (consent && result.turn.status === 'inProgress') {
+                consent.bind(turn.id);
+                for (const event of earlyConsentFrames) consent.observe(event);
+              }
+              earlyConsentFrames = undefined;
               bindCheckpoint(turn.id);
               turn.ended ||= received.some(matchesCompletion);
               const subexecutions = createCodexSubexecutionTracker({
@@ -700,7 +739,7 @@ function create() {
               clearTimeout(turn.stopTimer);
               context.signal.removeEventListener('abort', onAbort);
               unsubscribe();
-              unsubscribeQuestions?.();
+              unsubscribeInteractions?.();
               unsubscribeWatcher?.();
               session.turn = undefined;
             }

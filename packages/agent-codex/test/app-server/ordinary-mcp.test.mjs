@@ -13,7 +13,7 @@ const ready = { name: 'cat-cafe-collab', runtimeStatus: 'connected', tools: { ge
 const mcpStatus = { type: 'mcp_status', servers: [{ name: ready.name, status: 'connected' }] };
 
 function fixture(t, { config = configured, inventory = [ready], holdInventory = false, items = [], policyConfig, serverRequests = [],
-  requestInteraction, waitForResponse, accountReply, authorizeAccount,
+  requestInteraction, waitForResponse, accountReply, authorizeAccount, turnFrames = [],
   initializeUserAgent = 'clowder-ai/0.173.0 (Windows; x86_64)' } = {}) {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
@@ -49,6 +49,7 @@ function fixture(t, { config = configured, inventory = [ready], holdInventory = 
         reply({ turn: { id: 'synthetic-turn', status: 'inProgress' } });
         for (const [method, item] of items)
           sends({ method, params: { threadId, turnId: 'synthetic-turn', item } });
+        for (const frame of turnFrames) sends(frame);
         if (waitForResponse === undefined) complete();
       }
     },
@@ -185,6 +186,101 @@ test('genuine current-turn question awaits the Host answer after the native ACK 
     answers: ['__codex_mcp_decline__'],
   } } });
   assert.deepEqual(f.requests.find(r => r.id === 153).result, { answers: { pick: { answers: ['One'] } } });
+});
+
+test('F306 exact provider-reviewed Computer Use stays on the admitted Worker wire', async t => {
+  const coords = { threadId, turnId: 'synthetic-turn' };
+  const callId = 'cua-item';
+  const reviewId = 'review-id';
+  const item = { id: callId, type: 'mcpToolCall', status: 'inProgress', server: 'cua_repl', tool: 'js',
+    pluginId: 'unified-computer-use@openai-bundled' };
+  const started = { method: 'item/started', params: { ...coords, item } };
+  const review = (kind, status, overrides = {}) => ({ method: 'item/autoApprovalReview/' + kind, params: {
+    ...coords, targetItemId: callId, reviewId, review: { status },
+    action: { type: 'mcpToolCall', server: 'cua_repl', toolName: 'js' }, ...overrides,
+  } });
+  const began = review('started', 'inProgress');
+  const approved = review('completed', 'approved');
+  const native = { sandbox: 'workspace-write', approvalPolicy: 'on-request' };
+  for (const { name, frames, accepted, call = callId, turn = coords.turnId, catalog = true } of [
+    { name: 'exact', frames: [started, began, approved], accepted: true },
+    { name: 'unadmitted', frames: [started, began, approved], catalog: false },
+    { name: 'foreign plugin', frames: [{ ...started, params: { ...coords, item: { ...item, pluginId: 'foreign' } } }, began, approved] },
+    { name: 'unreviewed', frames: [started] },
+    { name: 'denied', frames: [started, began, review('completed', 'denied')] },
+    { name: 'foreign review turn', frames: [started, began, review('completed', 'approved', { turnId: 'foreign-turn' })] },
+    { name: 'ordered pair', frames: [started, approved, began] },
+    { name: 'duplicate item', frames: [started, began, approved, started] },
+    { name: 'duplicate review', frames: [started, began, approved, approved] },
+    { name: 'rereview', frames: [started, began, approved, review('started', 'inProgress', { reviewId: 'other' })] },
+    { name: 'completed item', frames: [started, began, approved, { ...started, method: 'item/completed' }] },
+    { name: 'foreign request binding', frames: [started, began, approved], turn: 'foreign-turn' },
+    { name: 'altered item coordinate', frames: [started, began, approved], call: ' cua-item ' },
+  ]) await t.test(name, async sub => {
+    const inventory = catalog ? [{ name: 'cua_repl', runtimeStatus: 'connected', tools: { js: {} } }] : [];
+    const allowed = catalog ? [{ name: 'cua_repl', toolNames: ['js'] }] : [];
+    const request = { id: 809, method: 'mcpServer/elicitation/request', params: {
+      threadId, turnId: turn, serverName: 'cua_repl', mode: 'form', message: 'Fixture consent',
+      requestedSchema: { type: 'object', properties: {}, additionalProperties: false },
+      _meta: { callId: call, codex_approval_kind: 'mcp_tool_call', connector_id: 'computer-use',
+        tool_name: 'get_app_state', tool_params: { app: 'fixture.app' } },
+    } };
+    const f = fixture(sub, {
+      inventory, config: catalog ? { cua_repl: { enabled: true } } : {},
+      policyConfig: { sandbox_mode: native.sandbox, approval_policy: native.approvalPolicy },
+      turnFrames: [...frames, request],
+      waitForResponse: request.id,
+      requestInteraction: async () => assert.fail('Internal consent cannot become a human interaction'),
+    });
+    assert.equal((await f.open(allowed, native)).ok, true);
+    assert.equal((await f.turn()).at(-1).outcome, 'completed');
+    const response = f.requests.find(({ id }) => id === request.id)?.result;
+    if (accepted) assert.deepEqual(response, {
+      action: 'accept', content: { source: 'provider-auto-review', scope: 'session' },
+      _meta: { source: 'cat-cafe-capability-lifecycle', persist: 'session' },
+    });
+    else {
+      assert.equal(response?.action, 'decline');
+      assert.match(response._meta.reasonCode, /^capability_/);
+    }
+  });
+});
+
+test('F306 genuine forms and URLs use the admitted owner interaction without auto-approving', async t => {
+  const method = 'mcpServer/elicitation/request';
+  const base = { threadId, turnId: 'synthetic-turn', serverName: ready.name, message: 'Choose an option.' };
+  const form = { ...base, mode: 'form', requestedSchema: {
+    type: 'object', properties: { pick: { type: 'string', enum: ['One'], format: 'uri', description: null } },
+    required: ['pick'],
+  } };
+  const url = { ...base, mode: 'url', url: 'https://fixture.invalid/finish', elicitationId: 'owner-followup' };
+  const observed = [];
+  const f = fixture(t, {
+    policyConfig: { sandbox_mode: 'workspace-write', approval_policy: 'on-request' },
+    turnFrames: [
+      { id: 701, method, params: { ...form, serverName: 'unadmitted' } },
+      { id: 702, method, params: form },
+      { id: 703, method, params: url },
+    ],
+    waitForResponse: 703,
+    requestInteraction: async (request) => {
+      observed.push(request);
+      return request.elicitation.mode === 'form' ? { kind: 'decision', decisionId: 'accept', content: { pick: 'One' } }
+        : { kind: 'decision', decisionId: 'decline' };
+    },
+  });
+  assert.equal((await f.open(policy, { sandbox: 'workspace-write', approvalPolicy: 'on-request' })).ok, true);
+  assert.equal((await f.turn()).at(-1).outcome, 'completed');
+  assert.deepEqual(observed.map(({ provider }) => provider), [702, 703].map(requestId => ({
+    providerId: 'openai', method, requestId, threadId, turnId: 'synthetic-turn',
+  })));
+  assert.deepEqual(observed[0].elicitation.requestedSchema, {
+    type: 'object', properties: { pick: { type: 'string', enum: ['One'] } }, required: ['pick'], additionalProperties: false,
+  });
+  assert.equal(observed[1].elicitation.url, url.url);
+  assert.equal(f.requests.find(r => r.id === 701).error.code, -32602);
+  assert.deepEqual(f.requests.find(r => r.id === 702).result, { action: 'accept', content: { pick: 'One' } });
+  assert.deepEqual(f.requests.find(r => r.id === 703).result, { action: 'decline' });
 });
 
 test('an authorized ordinary thread preserves native shell, write and upstream approval policy', async t => {
