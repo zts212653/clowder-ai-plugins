@@ -7,6 +7,7 @@ import {
   type MemoryPeopleLegacyReadPort,
   type MemoryPeopleLegacyWritePort,
   type MemoryPeoplePublicationPort,
+  type MemoryPeopleOpportunityPort,
   personIdentitySchema,
   validatePersonMemoryAssertionMatrix,
 } from '@clowder-ai/plugin-memory-contract/people';
@@ -20,6 +21,7 @@ import { proposalPersonMemoryDeltaCoordinates } from '../people/person-memory-de
 import { parseStoredCandidate } from '../people/person-memory-decision-types.js';
 import { assertionTargets, candidateIdForProposal, derivePersonDraft, makeCandidateInput, previewCandidateForProposal } from '../people/person-memory-proposal-candidate.js';
 import { preflightPersonMemoryProposalCard, proposalPreflightFailure, proposalSchemaPreflight } from '../people/person-memory-proposal-preflight.js';
+import { admitPeopleOpportunity, recordPeopleOpportunity } from '../people/person-memory-write-opportunity.js';
 import { publishStagedPersonCandidate } from '../people/person-memory-staged-publication.js';
 import {
   digestPersonMemoryResolvedBundle,
@@ -38,6 +40,7 @@ export async function dispatchPeopleProposal(
     read: MemoryPeopleLegacyReadPort;
     changePublication: NonNullable<MemoryPeopleLegacyWritePort['changePublication']>;
     ingress: MemoryPeoplePublicationPort;
+    opportunity?: MemoryPeopleOpportunityPort;
   },
   raw: unknown,
 ) {
@@ -50,7 +53,7 @@ export async function dispatchPeopleProposal(
   const request = parsed.data;
   if (request.operation !== 'people.propose') return { error: 'Invalid request body' };
   const body = request.input;
-  if (body.writeOpportunityRef)
+  if (body.writeOpportunityRef && !deps.opportunity)
     return { error: 'unsupported_proposal_variant' };
   if (!body.deferredReceipt && (body.targetPersonId || body.replacesProposalId) &&
     (!deps.ingress.checkDispositionCandidate || !deps.ingress.readDispositionBinding || !deps.ingress.readDispositionLocator))
@@ -63,6 +66,9 @@ export async function dispatchPeopleProposal(
     return { error: 'Exact source message is required for an approval proposal' };
   const auth = { userId, threadId, invocationId, catId: viewer.catId };
   await deps.source.assertCurrent();
+  const opportunity = await admitPeopleOpportunity(deps.opportunity, deps.source, auth, { kind: 'propose', ref: body.writeOpportunityRef });
+  if ('error' in opportunity) return opportunity;
+  const lineage = opportunity.status === 'resolved' ? opportunity.lineage : undefined;
   const resolver = new PersonMemoryProposalSourceResolver({
     readProposalMessage: async (ref) => memoryPeopleOwnerMessageResultSchema.parse(await readProposalMessage(ref)),
     readOwnerArtifact: deps.read.readOwnerArtifact?.bind(deps.read),
@@ -139,6 +145,7 @@ export async function dispatchPeopleProposal(
     ...makeCandidateInput({ ...body, person: person.person }, auth, triggerMessageId, interactionEvidence, bound.bundle,
       deferred?.originMessageRef),
     ...(deferred?.processorInvocationId ? { deferredReceiptProcessorInvocationId: deferred.processorInvocationId } : {}),
+    ...(lineage ? { writeOpportunityLineage: lineage } : {}),
   };
   if (input.targetPersonId) {
     const raw = await deps.read.get({ family: 'person', id: input.targetPersonId });
@@ -152,7 +159,8 @@ export async function dispatchPeopleProposal(
     if (prior.ownerUserId !== userId || prior.candidateId !== proposalId) return { error: 'not_available' };
     if (prior.replacesProposalId !== input.replacesProposalId) return { error: 'replacement_conflict' };
     if (prior.deferredReceiptId !== input.deferredReceiptId) return { error: 'deferred_receipt_conflict' };
-    if (prior.writeOpportunityLineage) return { error: 'write_opportunity_lineage_conflict' };
+    if (JSON.stringify(prior.writeOpportunityLineage) !== JSON.stringify(lineage))
+      return { error: 'write_opportunity_lineage_conflict' };
     if (prior.deltaFingerprint !== input.deltaFingerprint) return { error: 'delta_lineage_conflict' };
     if (!prior.sourceBundle || digestPersonMemoryResolvedBundle(prior.sourceBundle) !== bound.bundleDigest)
       return { error: 'source_conflict' };
@@ -198,14 +206,19 @@ export async function dispatchPeopleProposal(
   });
   const card = preflightPersonMemoryProposalCard(candidate, await deps.ingress.ownerDisplayName());
   if (card.status === 'blocked') return { error: 'person_memory_preflight_failed', preflight: card.preflight };
+  const native = deps.opportunity;
+  const settleOpportunity = native && opportunity.status === 'resolved' ? () => recordPeopleOpportunity(native, deps.source, {
+    proofRef: opportunity.proofRef, kind: 'propose', proposalId,
+  }) : undefined;
   const receipt = await publishStagedPersonCandidate(deps, {
-    candidate, priorRaw, cardBlock: card.card, cardThreadId: threadId, deferred, now: Date.now,
+    candidate, priorRaw, cardBlock: card.card, cardThreadId: threadId, deferred, now: Date.now, settleOpportunity,
     async revalidateSource() {
       const result = await resolver.revalidate(sourceBundle, { ownerUserId: userId }, targets, bound.bundleDigest, bound.bundle);
       return result.status === 'resolved' && (!deferred ||
         await matchesDeferredProposalSources(deferred, person.person, body.targetPersonId, bound.bundle, readMessage));
     },
   });
+  if (receipt.outcome === 'opportunity_error') return receipt.failure;
   if (receipt.outcome !== 'anchored') return { error: receipt.outcome };
   return {
     candidateId: proposalId,

@@ -3,9 +3,11 @@ import {
   type DeferredPersonMemoryResolvedSource,
   type DeferredPersonMemorySourceInput,
   type MemoryPeopleDeferredCapturePort,
+  type MemoryPeopleOpportunityPort,
   type MemoryPeopleLegacyReadPort,
   type OwnerMessageSourceResult,
   deferredPersonMemoryReceiptSchema,
+  deferredWriteOpportunityReceiptV1Schema,
   memoryPeopleOwnerMessageResultSchema,
   peopleAbstainInputSchema,
   peopleDeferInputSchema,
@@ -23,18 +25,28 @@ import {
   explicitlyConfirmsAccuracy,
   ownerMessageTextProof,
 } from '../people/person-memory-owner-source-provenance.js';
+import { admitPeopleOpportunity, recordPeopleOpportunity } from '../people/person-memory-write-opportunity.js';
 import { deferredOwnerRevision } from './people-deferred-read.js';
 
 export async function dispatchPeopleAbstain(
   source: Pick<MemoryHostPorts['memorySource'], 'caller' | 'assertCurrent'>,
   value: unknown,
+  native?: MemoryPeopleOpportunityPort,
 ) {
   const request = peopleAbstainInputSchema.parse(value);
   const caller = await source.caller();
   if (caller.viewer.type !== 'cat') return { error: 'not_available' };
   await source.assertCurrent();
-  if (request.writeOpportunityRef) return { error: 'write_opportunity_disposition_unavailable' };
-  // Without a delivered ref the original callback records no terminal generation.
+  const binding = await admitPeopleOpportunity(native, source, {
+    userId: caller.userId, catId: caller.viewer.catId, invocationId: caller.invocationId, threadId: caller.threadId,
+  }, { kind: 'abstain', ref: request.writeOpportunityRef });
+  if ('error' in binding) return binding;
+  if (native && binding.status === 'resolved') {
+    const failure = await recordPeopleOpportunity(native, source, {
+      kind: 'abstain', proofRef: binding.proofRef, reasonCode: request.reasonCode,
+    });
+    if (failure) return failure;
+  }
   return { status: 'recorded' };
 }
 
@@ -45,6 +57,7 @@ export async function dispatchPeopleDefer(
   store: MemoryPeopleDeferredCapturePort,
   value: unknown,
   now = Date.now(),
+  native?: MemoryPeopleOpportunityPort,
 ) {
   const request = peopleDeferInputSchema.parse(value);
   const auth = await source.caller();
@@ -58,8 +71,9 @@ export async function dispatchPeopleDefer(
   const origin = await readMessage({ messageId: triggerMessageId });
   if (origin.status !== 'ready' || origin.threadId !== threadId || origin.messageId !== triggerMessageId)
     return { error: 'invocation_origin_not_eligible' };
-  if (request.writeOpportunityRef) return { error: 'write_opportunity_disposition_unavailable' };
-  if (request.reentryReceipt) return { error: 'write_opportunity_reentry_receipt_unexpected' };
+  if (request.writeOpportunityRef && !native)
+    return { error: 'write_opportunity_disposition_unavailable', reason: 'write_opportunity_durable_authority_unavailable' };
+  if (request.reentryReceipt && !request.writeOpportunityRef) return { error: 'write_opportunity_reentry_receipt_unexpected' };
 
   const registryBinding = await resolveRegisteredPeopleTarget(registry, read, userId, request.subject);
   if (registryBinding.kind !== 'registered_entity' && registryBinding.kind !== 'registered_person')
@@ -122,30 +136,81 @@ export async function dispatchPeopleDefer(
   if (bundle.bundleDigest !== preflight.bundleDigest) return { error: 'source_drift' };
   const receiptId = 'deferred_person_' +
     createHash('sha256').update([userId, viewer.catId, request.clientRequestId].join('\0')).digest('hex').slice(0, 32);
-  const receipt = deferredPersonMemoryReceiptSchema.parse({
-    receiptId, ownerUserId: userId, requesterCatId: viewer.catId, invocationId,
-    originMessageRef: { kind: 'message', threadId, messageId: triggerMessageId },
-    subject: request.subject, normalizedSubject, registryBinding, sourceCoordinates: bundle.coordinates,
-    sourceBundleDigest: bundle.bundleDigest, dedupeHash: personMemoryDeltaFingerprint(registryBinding, bundle.coordinates),
-    state: bundle.ready ? 'deferred' : 'awaiting_confirmation', retention: 'owner_controlled_no_ttl',
-    createdAt: now, updatedAt: now,
-  });
+  const destinationReceiptId = request.reentryReceipt?.receiptId ?? receiptId;
   await source.assertCurrent();
-  const staged = stageDeferredCaptureResultSchema.parse(await store.stageDeferredCapture({
-    clientRequestId: request.clientRequestId, receipt,
-  }));
+  if (request.reentryReceipt && (
+    !store.bindDeferredCaptureReentry || !store.rearmDeferredCapture ||
+    !(await store.bindDeferredCaptureReentry(request.reentryReceipt))
+  )) return { error: 'deferred_receipt_conflict' };
+  const binding = await admitPeopleOpportunity(native, source, {
+    userId, catId: viewer.catId, threadId, invocationId,
+  }, { kind: 'defer', ref: request.writeOpportunityRef });
+  if ('error' in binding) return binding;
+  const bound = binding.status === 'resolved' ? binding : undefined;
+  if (request.reentryReceipt && !bound) return { error: 'write_opportunity_reentry_receipt_unexpected' };
+  if (bound && bound.lineage.generation > 1 && !request.reentryReceipt)
+    return { error: 'write_opportunity_reentry_receipt_required' };
+  if (bound && bound.recordedAt + 1 >= bound.record.expiresAt)
+    return { error: 'write_opportunity_ref_rejected', reason: 'expired' };
+  const proofRef = bound?.proofRef;
+  const lineage = bound && {
+    writeOpportunityLineage: bound.lineage,
+    writeOpportunityReceipt: deferredWriteOpportunityReceiptV1Schema.parse({
+      ...bound.lineage, v: 1, receiptId: destinationReceiptId, sourceRefs: bound.record.sourceRefs,
+      eligibleAt: bound.recordedAt + 1, expiresAt: bound.record.expiresAt, rearmPredicate: bound.record.rearmPredicate,
+      destinationProposalContract: bound.record.destinationProposalContract, state: 'deferred',
+    }),
+  };
+  const recordedAt = bound?.recordedAt ?? now;
+  const dedupeHash = personMemoryDeltaFingerprint(registryBinding, bundle.coordinates);
+  await source.assertCurrent();
+  const staged = stageDeferredCaptureResultSchema.parse(lineage && proofRef && request.reentryReceipt && store.rearmDeferredCapture
+    ? await store.rearmDeferredCapture({ ...request.reentryReceipt, ...lineage, proofRef, dedupeHash })
+    : await store.stageDeferredCapture({
+      clientRequestId: request.clientRequestId, ...(proofRef ? { proofRef } : {}),
+      receipt: deferredPersonMemoryReceiptSchema.parse({
+        receiptId, ownerUserId: userId, requesterCatId: viewer.catId, invocationId,
+        originMessageRef: { kind: 'message', threadId, messageId: triggerMessageId },
+        subject: request.subject, normalizedSubject, registryBinding, sourceCoordinates: bundle.coordinates,
+        sourceBundleDigest: bundle.bundleDigest, dedupeHash, ...lineage,
+        state: bundle.ready ? 'deferred' : 'awaiting_confirmation', retention: 'owner_controlled_no_ttl',
+        createdAt: recordedAt, updatedAt: recordedAt,
+      }),
+    }));
   if (staged.outcome === 'already_proposed') return { error: 'delta_already_proposed', proposalId: staged.proposalId };
-  if (staged.outcome === 'conflict' || staged.receipt.ownerUserId !== userId) return { error: 'deferred_receipt_conflict' };
+  if (staged.outcome === 'not_available') return { error: 'write_opportunity_reentry_receipt_not_available' };
+  if (!('receipt' in staged) || staged.receipt.ownerUserId !== userId) return { error: 'deferred_receipt_conflict' };
+  if (bound && (destinationReceiptId !== staged.receipt.receiptId ||
+      JSON.stringify(staged.receipt.writeOpportunityLineage) !== JSON.stringify(bound.lineage)))
+    return { error: 'deferred_receipt_conflict' };
+  const abort = async () => {
+    await source.assertCurrent();
+    await store.abortDeferredCapture({
+      clientRequestId: request.clientRequestId, receiptId: destinationReceiptId,
+      expectedRevision: deferredOwnerRevision(staged.receipt), ...(proofRef ? { proofRef } : {}),
+    });
+  };
   const current = await captureSources();
   if ('error' in current || current.bundleDigest !== bundle.bundleDigest) {
-    if (staged.outcome === 'created' && staged.receipt.receiptId === receiptId) {
+    if (proofRef && native) {
       await source.assertCurrent();
-      await store.abortDeferredCapture({
-        clientRequestId: request.clientRequestId, receiptId, expectedRevision: deferredOwnerRevision(staged.receipt),
-      });
+      if (!(await native.invalidateOpportunity({ proofRef, reason: 'source_corrected' }).catch(() => false)))
+        return { error: 'write_opportunity_invalidation_unavailable' };
     }
+    if ((staged.outcome === 'created' || staged.outcome === 'rearmed') && staged.receipt.receiptId === destinationReceiptId)
+      await abort();
     return { error: 'source_drift' };
   }
+  if (proofRef && native) {
+    const failure = await recordPeopleOpportunity(native, source, { proofRef, kind: 'defer', receiptId: destinationReceiptId });
+    if (failure) {
+      if (failure.error === 'write_opportunity_generation_conflict') await abort();
+      return failure;
+    }
+  }
   await source.assertCurrent();
-  return { receiptId: staged.receipt.receiptId, status: staged.receipt.state, deduped: staged.outcome !== 'created' };
+  return {
+    receiptId: staged.receipt.receiptId, status: staged.receipt.state,
+    deduped: staged.outcome !== 'created' && staged.outcome !== 'rearmed',
+  };
 }

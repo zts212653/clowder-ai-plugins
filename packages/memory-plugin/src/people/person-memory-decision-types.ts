@@ -17,6 +17,7 @@ import {
   personIdentityDraftSchema,
   personMemoryResolvedSourceBundleSchema,
   personMemorySourceRefSchema,
+  writeOpportunityLineageV1Schema,
 } from '@clowder-ai/plugin-memory-contract/people';
 import { z } from 'zod';
 
@@ -44,6 +45,7 @@ const candidate = z.object({
   materializedPersonId: personIdSchema.optional(),
   deltaFingerprint: z.string().optional(),
   deferredReceiptId: deferredPersonMemoryReceiptIdSchema.optional(),
+  writeOpportunityLineage: writeOpportunityLineageV1Schema.optional(),
   deferredReceiptClaimId: z.string().optional(),
   deferredReceiptProcessorInvocationId: z.string().optional(),
   latestHumanDisposition: humanDispositionFeedbackInputSchema.optional(),

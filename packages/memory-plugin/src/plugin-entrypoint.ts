@@ -109,7 +109,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady,
-  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, threadOverviewReady, peopleForgetReady }: {
+  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -142,6 +142,9 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   searchAnswerReadReady: boolean;
   threadOverviewReady: boolean;
   peopleForgetReady: boolean;
+  peopleProposalWriteReady: boolean;
+  peopleDeferWriteReady: boolean;
+  peopleAbstainReady: boolean;
 }): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
@@ -155,6 +158,9 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...(peopleOwnerMutationsReady ? ['people.claim.correct', 'people.claim.retire', 'people.event.amend'] : []),
       ...(peopleRedactionReady ? ['people.redact'] : []),
       ...(peopleForgetReady ? ['people.forget'] : []),
+      ...(peopleProposalWriteReady ? ['people.propose'] : []),
+      ...(peopleDeferWriteReady ? ['people.defer'] : []),
+      ...(peopleAbstainReady ? ['people.abstain'] : []),
       ...(peopleDeferredReadReady ? ['people.deferred.list'] : []),
       ...(distillationReady ? distillationOperations : []),
       'memory.reflect',
@@ -345,6 +351,9 @@ async function activate(ports: MemoryHostPorts) {
     searchAnswerReadReady: Boolean(ports.memorySearchAnswerRead),
     threadOverviewReady: Boolean(ports.memoryThreadOverview),
     peopleForgetReady: Boolean(ports.memoryPeopleProposalForgetRead && ports.memoryPeopleProposalForgetWrite && ports.memoryPeoplePersonForget),
+    peopleProposalWriteReady: Boolean(ports.memoryPeopleRead?.readProposalMessage && ports.memoryPeopleWrite?.changePublication && ports.memoryPeoplePublication),
+    peopleDeferWriteReady: Boolean(peopleRegistry && ports.memoryPeopleRead?.readProposalMessage && ports.memoryPeopleDeferredCapture?.bindDeferredCaptureReentry && ports.memoryPeopleDeferredCapture.rearmDeferredCapture && ports.memoryPeopleOpportunity),
+    peopleAbstainReady: Boolean(ports.memoryPeopleOpportunity),
     messageSearchReady: Boolean(messageSearch), distillationReady: Boolean(distillation), observatoryReady: Boolean(observatory),
     cueBatchReady: Boolean(admitCueInvocation), cueToolsReady: Boolean(cueTools), peopleReadReady: Boolean(peopleReads),
     recallPageReady: Boolean(admitCueInvocation && memoryData.projectIndex && ports.memoryRecallPage),
@@ -417,9 +426,11 @@ async function activate(ports: MemoryHostPorts) {
             return dispatchMessageNavigationSource(storage.db, ports.memoryMessageNavigation, memorySource.assertCurrent, input, caller?.signal);
           if (operation === 'evidence.published_source' && memoryData.projectIndex)
             return dispatchPublishedEvidenceSource(documents, memorySource, memoryData.projectIndex.ownerUserId, input);
-          if (operation === 'people.abstain') return dispatchPeopleAbstain(memorySource, (input as { input?: unknown }).input);
+          if (operation === 'people.abstain')
+            return dispatchPeopleAbstain(memorySource, (input as { input?: unknown }).input, ports.memoryPeopleOpportunity);
           if (operation === 'people.defer' && peopleRegistry && ports.memoryPeopleDeferredCapture && ports.memoryPeopleRead)
-            return dispatchPeopleDefer(peopleRegistry, memorySource, ports.memoryPeopleRead, ports.memoryPeopleDeferredCapture, (input as { input?: unknown }).input);
+            return dispatchPeopleDefer(peopleRegistry, memorySource, ports.memoryPeopleRead, ports.memoryPeopleDeferredCapture,
+              (input as { input?: unknown }).input, undefined, ports.memoryPeopleOpportunity);
           if (operation === 'people.deferred.list' && ports.memoryPeopleDeferredRead && ports.memoryPeopleRead)
             return dispatchPeopleDeferredList(memorySource, ports.memoryPeopleDeferredRead, ports.memoryPeopleRead, (input as { input?: unknown }).input);
           if (operation === 'people.deferred.action' && ports.memoryPeopleDeferredActions &&
@@ -443,6 +454,7 @@ async function activate(ports: MemoryHostPorts) {
             return dispatchPeopleProposal({
               db: storage.db, source: memorySource, read: ports.memoryPeopleRead,
               changePublication: ports.memoryPeopleWrite.changePublication, ingress: ports.memoryPeoplePublication,
+              opportunity: ports.memoryPeopleOpportunity,
             }, (input as { input?: unknown }).input);
           }
           if (operation === 'people.proposal.decide' && ports.memoryPeopleRead && ports.memoryPeopleWrite)

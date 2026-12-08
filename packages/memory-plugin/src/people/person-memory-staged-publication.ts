@@ -9,12 +9,14 @@ import {
   peoplePublicationMutationResultSchema,
 } from '@clowder-ai/plugin-memory-contract/people';
 import type { MemoryHostPorts } from '../host-port.js';
+import type { OpportunityError } from './person-memory-write-opportunity.js';
 import { terminalDeferredProposalReceipt } from './people-publication-deferred.js';
 import { planPeoplePublicationAnchor } from './people-publication-anchor.js';
 import { parseStoredCandidate, type StoredPersonMemoryCandidate } from './person-memory-decision-types.js';
 
 type PublicationResult =
   | { outcome: 'anchored'; messageId: string; replayed: boolean }
+  | { outcome: 'opportunity_error'; failure: OpportunityError }
   | { outcome: 'source_drift' | 'delta_already_captured' | 'candidate_conflict' | 'not_available' | 'publication_unavailable' | 'deferred_receipt_transition_conflict' };
 
 export async function publishStagedPersonCandidate(
@@ -31,6 +33,7 @@ export async function publishStagedPersonCandidate(
     cardThreadId: string;
     deferred?: DeferredPersonMemoryReceipt;
     revalidateSource(): Promise<boolean>;
+    settleOpportunity?(): Promise<OpportunityError | null>;
     now(): number;
   },
 ): Promise<PublicationResult> {
@@ -42,7 +45,7 @@ export async function publishStagedPersonCandidate(
     return peoplePublicationMutationResultSchema.parse(await deps.changePublication(request));
   };
   const expected = input.candidate;
-  if (expected.writeOpportunityLineage)
+  if (expected.writeOpportunityLineage && !input.settleOpportunity)
     return { outcome: 'not_available' };
 
   let fresh = false;
@@ -60,12 +63,22 @@ export async function publishStagedPersonCandidate(
   const candidate = parseStoredCandidate(raw);
   if (!candidate || candidate.candidateId !== proposalId || candidate.ownerUserId !== ownerUserId ||
     candidate.requesterCatId !== requesterCatId || candidate.sourceMessageRef.threadId !== originRef.threadId ||
-    candidate.sourceMessageRef.messageId !== originRef.messageId || candidate.createdAt !== createdAt)
+    candidate.sourceMessageRef.messageId !== originRef.messageId || candidate.createdAt !== createdAt ||
+    JSON.stringify(candidate.writeOpportunityLineage) !== JSON.stringify(expected.writeOpportunityLineage))
     return { outcome: 'candidate_conflict' };
 
   if (!(await input.revalidateSource())) {
     if (fresh) await change({ kind: 'abort', proposalId, expectedCandidateRaw: raw });
     return { outcome: 'source_drift' };
+  }
+
+  if (input.settleOpportunity) {
+    const failure = await input.settleOpportunity();
+    if (failure) {
+      if (fresh && (failure.error === 'write_opportunity_disposition_rejected' || failure.error === 'write_opportunity_generation_conflict'))
+        await change({ kind: 'abort', proposalId, expectedCandidateRaw: raw });
+      return { outcome: 'opportunity_error', failure };
+    }
   }
 
   const checkEnvelope = (value: unknown) => {
