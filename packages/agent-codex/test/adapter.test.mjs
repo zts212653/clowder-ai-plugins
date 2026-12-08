@@ -415,33 +415,42 @@ test('both Codex carriers use the same fixed quota GET and preserve body priorit
   );
 });
 
-test('both Codex carriers forward local history through the scoped Host port', async () => {
+test('both Codex carriers run history RPC through the scoped Host connection', async () => {
   const { actions } = packaged.create().start();
   const signal = new AbortController().signal;
-  const session = { sessionId: 'legacy-native' };
+  const sessionId = '9605a591-75d1-48e9-b7fa-d861a29f16eb';
+  const thread = { id: sessionId, cwd: '/workspace', preview: 'visible first line', updatedAt: 1 };
+  const metadata = {
+    sessionId, projectPath: thread.cwd, firstPrompt: thread.preview, lastActivityAt: 1000,
+    clientId: 'openai', turnCount: null,
+  };
+  const calls = [];
   const context = {
     signal,
     nativeRuntime: {
-      localSessions: {
-        async list(...args) {
-          assert.deepEqual(args, [3, signal]);
-          return { sessions: [session] };
-        },
-        async inspect(...args) {
-          assert.deepEqual(args, [session.sessionId, signal]);
-          return session;
-        },
+      async withControlConnection(scopedSignal, run) {
+        assert.equal(scopedSignal, signal);
+        return run({
+          async request(method, params) {
+            calls.push([method, params]);
+            if (method === 'thread/list') return { data: params.sourceKinds[0] === 'cli' ? [thread] : [] };
+            assert.equal(params.threadId, sessionId);
+            return { thread };
+          },
+        });
       },
     },
   };
   for (const carrier of ['codex', 'codex-app-server']) {
+    calls.length = 0;
     assert.deepEqual(
       await actions[carrier + '.listLocalSessions']({ limit: 3, cwd: 'ignored', account: 'ignored' }, context),
-      { sessions: [session] },
+      { sessions: [metadata], limited: false },
     );
-    assert.equal(
-      await actions[carrier + '.inspectLocalSession']({ ...session, cwd: 'ignored', account: 'ignored' }, context),
-      session,
+    assert.deepEqual(
+      await actions[carrier + '.inspectLocalSession']({ sessionId, cwd: 'ignored', account: 'ignored' }, context),
+      metadata,
     );
+    assert.deepEqual(calls.map(([method]) => method), ['thread/list', 'thread/list', 'thread/read', 'thread/resume']);
   }
 });
