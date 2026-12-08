@@ -209,7 +209,11 @@ test('the four recovery writes share one exact context and publish only the fina
   assert.equal(recorded.length, 4);
   assert.ok(writes.slice(1).every(({ params }) => !params.input.length &&
     params.additionalContext['cat-cafe.capacity-recovery'].value === recorded[0].nativeInstruction));
-  assert.deepEqual(events.filter(event => event.type === 'done'), [{ type: 'done', outcome: 'failed' }]);
+  assert.deepEqual(events.filter(event => event.type === 'done'), [{
+    type: 'done',
+    outcome: 'failed',
+    nativeTurnEvidence: { nativeSessionId: nativeThread, failure: { reasonCode: 'server_overloaded' } },
+  }]);
   assert.equal(f.starts.length, 1);
 });
 

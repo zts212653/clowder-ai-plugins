@@ -1,3 +1,5 @@
+import { codexServedModelPrefix } from '../native-served-model.mjs';
+
 const REQUEST_TIMEOUT_MS = 30_000;
 const EXIT_GRACE_MS = 2_000;
 
@@ -36,7 +38,7 @@ export function createAppServerRpc(process) {
   let onEvent;
   let onServerRequest;
   let onInteraction;
-  let onWatcherTool;
+  let onWatcherTool, onTurnAcknowledged, onServedModel;
   let closed;
   let closing;
 
@@ -45,10 +47,20 @@ export function createAppServerRpc(process) {
     if (closed) return;
     closed = cause;
     for (const { reject } of pending.values()) reject(closed);
-    onEvent?.(null);
+    onEvent?.(null, cause instanceof AppServerConnectionClosed && !closing);
   };
   const dispatch = async (line) => {
     if (!line.trim()) return;
+    if (line.startsWith(codexServedModelPrefix)) {
+      if (!onServedModel || line.length > 4096) return;
+      try {
+        const observation = JSON.parse(line.slice(codexServedModelPrefix.length));
+        if (observation?.provider === 'codex' && observation.carrier === 'app_server') onServedModel(observation);
+      } catch {
+        // Invalid observation is not a provider response.
+      }
+      return;
+    }
     const message = JSON.parse(line);
     if (!message || typeof message !== 'object') return;
     if (typeof message.method === 'string') {
@@ -76,7 +88,10 @@ export function createAppServerRpc(process) {
     const waiter = pending.get(message.id);
     if (!waiter) return;
     if (Object.hasOwn(message, 'error')) waiter.reject(new AppServerRejection(message.error));
-    else if (Object.hasOwn(message, 'result')) waiter.resolve(message.result);
+    else if (Object.hasOwn(message, 'result')) {
+      if (waiter.threadId) onTurnAcknowledged?.(waiter.threadId, message.result?.turn);
+      waiter.resolve(message.result);
+    }
   };
 
   void (async () => {
@@ -104,7 +119,7 @@ export function createAppServerRpc(process) {
       if (closed) throw closed;
       const id = nextId++;
       const response = Promise.withResolvers();
-      pending.set(id, response);
+      pending.set(id, { ...response, ...(method === 'turn/start' && { threadId: params.threadId }) });
       const onAbort = () => response.reject(signal.reason);
       signal?.addEventListener('abort', onAbort, { once: true });
       let timer;
@@ -121,14 +136,16 @@ export function createAppServerRpc(process) {
         pending.delete(id);
       }
     },
-    subscribe(listener, serverRequest) {
+    subscribe(listener, serverRequest, accepted, servedModel) {
       onEvent = listener;
       onServerRequest = serverRequest;
+      onTurnAcknowledged = accepted;
+      onServedModel = servedModel;
       if (closed) listener(null);
       return () => {
         if (onEvent === listener) {
           onEvent = undefined;
-          onServerRequest = undefined;
+          onServerRequest = onTurnAcknowledged = onServedModel = undefined;
         }
       };
     },

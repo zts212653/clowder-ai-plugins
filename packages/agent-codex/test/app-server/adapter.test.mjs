@@ -322,3 +322,91 @@ test('the declared version probe accepts supported stable Codex banners and reti
   }
   assert.equal(f.starts.length, 0);
 });
+
+
+const upstreamId = 'de13cfee-b18f-4827-87ea-33f510a86bc2';
+const accepted = { turn: { id: nativeTurn, status: 'inProgress', items: [] } };
+const retry = (details, threadId = nativeThread, turnId = nativeTurn) => ({
+  method: 'error',
+  params: { threadId, turnId, error: { message: 'Reconnecting... 1/5', additionalDetails: details } },
+});
+const terminal = (status, error) => ({
+  method: 'turn/completed',
+  params: { threadId: nativeThread, turn: { id: nativeTurn, status, error } },
+});
+const processing = 'An error occurred while processing your request. request ID ' + upstreamId;
+const highDemand = 'Currently experiencing high demand, which may cause temporary errors.';
+
+test('the accepted turn reports only fixed upstream evidence, with terminal and recovery precedence', async (t) => {
+  for (const [error, reason, requestId] of [
+    [{ message: 'stream disconnected before completion' }, 'upstream_service_error', upstreamId],
+    [{ message: 'connect ETIMEDOUT' }, 'network_error', undefined],
+    [{ message: 'unexpected opaque diagnostic', additionalDetails: 'token=never-surface-this' }, undefined, undefined],
+  ]) {
+    const f = fixture({ onTurnStart({ reply, send }) {
+      send(retry(highDemand));
+      reply(accepted);
+      send(retry(processing + ' Authorization: Bearer never-surface-this'));
+      send(retry(highDemand, 'foreign-thread'));
+      send(retry(highDemand, nativeThread, 'stale-turn'));
+      send(terminal('failed', error));
+      send(retry(highDemand));
+    } });
+    t.after(() => f.stop());
+    assert.equal((await f.actions.openSession(member, f.context)).ok, true);
+    const events = await Array.fromAsync(f.actions.startTurn(turn, f.context));
+    assert.deepEqual(events.at(-1).nativeTurnEvidence, {
+      nativeSessionId: nativeThread,
+      failure: { ...(reason && { reasonCode: reason }), ...(requestId && { upstreamRequestId: requestId }) },
+    });
+    assert.doesNotMatch(JSON.stringify(events.at(-1)), /never-surface-this|foreign-thread|stale-turn/);
+  }
+});
+
+test('genuine EOF reports only accepted evidence and successful progress clears an earlier cause', async (t) => {
+  for (const scenario of ['accepted', 'recovered', 'sparse', 'disposed']) {
+    const f = fixture({ onTurnStart({ reply, send }) {
+      send(retry(highDemand));
+      reply(scenario === 'sparse' ? { turn: { id: nativeTurn, status: 'inProgress' } } : accepted);
+      send(retry(processing));
+      if (scenario === 'recovered') send({
+        method: 'item/completed',
+        params: { threadId: nativeThread, turnId: nativeTurn, item: { id: 'item', status: 'completed' } },
+      });
+    } });
+    t.after(() => f.stop());
+    await f.actions.openSession(member, f.context);
+    const stream = f.actions.startTurn(turn, f.context);
+    await stream.next();
+    if (scenario === 'disposed') await f.actions.release(member);
+    else f.processes[0].disconnect();
+    const events = await Array.fromAsync(stream);
+    const expected = scenario === 'accepted' ? { reasonCode: 'upstream_service_error', upstreamRequestId: upstreamId }
+      : scenario === 'recovered' ? { reasonCode: 'stream_disconnected' } : undefined;
+    assert.deepEqual(events.at(-1).nativeTurnEvidence?.failure, expected, scenario);
+  }
+});
+
+test('served model evidence stays in the exact accepted root turn and never carries extra trace fields', async (t) => {
+  let first = true;
+  const observation = {
+    provider: 'codex', carrier: 'app_server', eventType: 'response.completed',
+    servedModel: 'gpt-5.3-codex', servedResponseId: 'resp_exact', servedModelSource: 'sse_response_object',
+  };
+  const f = fixture({ onTurnStart({ reply, send, sendModel }) {
+    sendModel({ ...observation, nativeSessionId: nativeThread, servedModel: 'stale' });
+    reply(accepted);
+    sendModel({ ...observation, nativeSessionId: 'foreign-thread', servedModel: 'unowned' });
+    if (first) sendModel({ ...observation, nativeSessionId: nativeThread, token: 'never-surface-this' });
+    first = false;
+    send(terminal('completed'));
+  } });
+  t.after(() => f.stop());
+  await f.actions.openSession(member, f.context);
+  const events = await Array.fromAsync(f.actions.startTurn(turn, f.context));
+  const evidence = events.at(-1).nativeTurnEvidence;
+  assert.equal(evidence?.nativeSessionId, nativeThread);
+  assert.deepEqual(JSON.parse(JSON.stringify(evidence.servedModel)), observation);
+  const next = await Array.fromAsync(f.actions.startTurn({ ...turn, invocationId: 'next' }, f.context));
+  assert.equal(next.at(-1).nativeTurnEvidence, undefined);
+});

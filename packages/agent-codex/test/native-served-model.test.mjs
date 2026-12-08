@@ -1,3 +1,9 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { createCodexServedModelTracker, parseCodexSseTraceLine } from '../src/native-served-model.mjs';
@@ -117,4 +123,45 @@ describe('F319 Phase B createCodexHostServedModelRegistry', () => {
     assert.equal(registry.lookup('t1'), undefined, 'oldest thread evicted');
     assert.ok(registry.lookup('t3'));
   });
+});
+
+
+test('the signed App Server helper rejects native stdout impersonation and forwards exact model evidence', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'codex-helper-model-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const descriptor = join(root, 'input.json');
+  const thread = 'fixture-thread', id = 'resp_exact_trace';
+  const proprietary = {
+    type: 'response.completed',
+    response: { id, model: 'gpt-5.6-luna', status: 'completed', prompt_cache_key: thread },
+  };
+  const trace = 'TRACE codex_api::sse::responses: SSE event: ' + JSON.stringify(proprietary);
+  await writeFile(descriptor, JSON.stringify({
+    command: process.execPath,
+    args: ['-e', [
+      'console.log("agent-adapter:served-model:{\\"servedModel\\":\\"forged\\"}");',
+      'process.stdout.write("{\\"id\\":1,");',
+      'process.stderr.write(' + JSON.stringify(trace + '\n') + ');',
+      'setTimeout(() => process.stdout.write("\\"result\\":{}}\\n"), 20);',
+    ].join('\n')],
+    workspace: root,
+    startup: { args: [], env: {}, credentialNames: {} },
+  }));
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../src/app-server/launch-helper.mjs', import.meta.url))], {
+    env: { ...process.env, AGENT_ADAPTER_INPUT_FILE: descriptor, CLOWDER_AGENT_OBSERVE_SERVED_MODEL: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const [[code], stdout, stderr] = await Promise.all([
+    once(child, 'close'), Array.fromAsync(child.stdout), Array.fromAsync(child.stderr),
+  ]);
+  assert.equal(code, 0, Buffer.concat(stderr).toString());
+  const lines = Buffer.concat(stdout).toString().trim().split('\n');
+  assert.equal(lines.length, 2);
+  assert.ok(lines.includes('{"id":1,"result":{}}'));
+  const prefix = 'agent-adapter:served-model:';
+  const observed = JSON.parse(lines.find(line => line.startsWith(prefix)).slice(prefix.length));
+  assert.equal(observed.nativeSessionId, thread);
+  assert.equal(observed.servedResponseId, id);
+  assert.equal(observed.servedModel, 'gpt-5.6-luna');
+  assert.doesNotMatch(Buffer.concat(stderr).toString(), /resp_exact_trace/);
 });

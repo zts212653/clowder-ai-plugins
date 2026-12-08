@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { forwardNativeDiagnostics, prepareNativeDiagnostics } from '../native-served-model.mjs';
+import { codexServedModelPrefix, forwardNativeDiagnostics, prepareNativeDiagnostics } from '../native-served-model.mjs';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
@@ -34,11 +34,21 @@ if (input) {
     child.stdin.end();
   })().catch(() => child.stdin.destroy());
 } else process.stdin.pipe(child.stdin);
-child.stdout.pipe(process.stdout, { end: false });
-const diagnostics = forwardNativeDiagnostics(child.stderr, 'app_server', observe);
+// Both producers write complete lines so the scoped observation cannot split a provider frame.
+async function writeLine(line) {
+  if (!process.stdout.write(line + '\n')) await once(process.stdout, 'drain');
+}
+const output = (async () => {
+  for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
+    if (!line.startsWith(codexServedModelPrefix)) await writeLine(line);
+  }
+})();
+const diagnostics = forwardNativeDiagnostics(child.stderr, 'app_server', observe, facts =>
+  writeLine(codexServedModelPrefix + JSON.stringify(facts)));
+void output.catch(() => undefined);
 void diagnostics.catch(() => undefined);
 const [code] = await closed;
-await diagnostics;
+await Promise.all([diagnostics, output]);
 input?.close();
 process.stdin.pause();
 process.exitCode = code ?? 1;

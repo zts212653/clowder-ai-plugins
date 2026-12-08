@@ -252,16 +252,17 @@ export function prepareNativeDiagnostics(env) {
   return enabled;
 }
 
-const observationPrefix = 'agent-adapter:served-model:';
+export const codexServedModelPrefix = 'agent-adapter:served-model:';
 
-export async function forwardNativeDiagnostics(stderr, carrier, observe) {
+export async function forwardNativeDiagnostics(stderr, carrier, observe,
+  publish = facts => process.stderr.write(codexServedModelPrefix + JSON.stringify(facts) + '\n')) {
   const update = !observe
     ? undefined
     : carrier === 'exec'
       ? createCodexServedModelTracker().onStderrLine
       : createCodexHostServedModelRegistry().ingestStderrLine;
   for await (const line of createInterface({ input: stderr })) {
-    if (line.length > 32_768 || line.startsWith(observationPrefix)) continue;
+    if (line.length > 32_768 || line.startsWith(codexServedModelPrefix)) continue;
     const latest = update?.(line);
     if (latest) {
       const facts = {
@@ -271,7 +272,7 @@ export async function forwardNativeDiagnostics(stderr, carrier, observe) {
         eventType: latest.eventType,
         ...(latest.promptCacheKey && { nativeSessionId: latest.promptCacheKey }),
       };
-      process.stderr.write(observationPrefix + JSON.stringify(facts) + '\n');
+      await publish(facts);
     }
     if (retainCodexDiagnosticLine(line)) process.stderr.write(line + '\n');
   }

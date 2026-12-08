@@ -1,3 +1,4 @@
+import { createTurnEvidence } from './turn-evidence.mjs';
 import { appServerTurnUsage, prepareWatcherPlan, watcherHistoryCall, watcherToolHandler } from './watcher-session.mjs';
 import { matchesLiveMcpInventory, runLiveSession } from './live-session.mjs';
 import { detectAppServer } from './detect.mjs';
@@ -357,7 +358,7 @@ function create() {
             const received = [];
             const panelToolReceipt = Symbol('panel tool receipt');
             let wake;
-            let connectionClosed = false;
+            let connectionClosed = false, connectionLost = false;
             const recordContinuation = !watcher && context.nativeRuntime?.recordContinuation;
             const prepareActiveWork = !watcher && context.nativeRuntime?.prepareActiveWorkContinuation;
             const publishImage = !watcher && context.nativeRuntime?.publishGeneratedImage;
@@ -366,17 +367,25 @@ function create() {
             const consent = requestInteraction ? createCodexCapabilityConsent(session.nativeId) : undefined;
             let earlyConsentFrames;
             const checkpoint = recordContinuation ? createCapacityCheckpoint(session.nativeId) : undefined;
+            const evidence = createTurnEvidence(session.nativeId, nativeId);
+            const terminalEvidence = (outcome, disconnected = false) => {
+              if (turn.cancelRequested || context.signal.aborted) return {};
+              const nativeTurnEvidence = evidence.snapshot(outcome, disconnected);
+              return nativeTurnEvidence ? { nativeTurnEvidence } : {};
+            };
             let checkpointTurnId;
             let earlyCheckpointFrames;
             const matchesCompletion = (event) =>
               turn.id && event.method === 'turn/completed' && event.params.threadId === session.nativeId &&
               event.params.turn?.id === turn.id;
-            const unsubscribe = session.rpc.subscribe((event) => {
+            const unsubscribe = session.rpc.subscribe((event, unexpectedEof) => {
               if (event === null) {
                 connectionClosed = true;
+                connectionLost = unexpectedEof;
                 turn.ended = true;
                 consent?.close();
               } else {
+                evidence.observe(event);
                 if (checkpointTurnId) checkpoint.observe(event, checkpointTurnId);
                 else if (earlyCheckpointFrames) {
                   if (earlyCheckpointFrames.length < 1_024) earlyCheckpointFrames.push(event);
@@ -393,7 +402,8 @@ function create() {
                 }
               }
               wake?.();
-            }, () => { if (checkpointTurnId || earlyCheckpointFrames) checkpoint.block(); });
+            }, () => { if (checkpointTurnId || earlyCheckpointFrames) checkpoint.block(); },
+            evidence.acknowledge, evidence.observeServedModel);
             const bindCheckpoint = (id) => {
               if (!checkpoint) return;
               checkpointTurnId = id;
@@ -622,6 +632,7 @@ function create() {
                     earlyCheckpointFrames = [];
                     acknowledged = Promise.withResolvers();
                     turn.ended = false;
+                    evidence.reset();
                     const continuation = await session.rpc.request('turn/start', {
                       ...turnParams,
                       input: [],
@@ -664,6 +675,7 @@ function create() {
                       ? 'cancelled' : status === 'completed' ? 'completed' : 'failed',
                     ...(messageUsage ? { messageUsage } : {}),
                     ...(signature ? { signature } : {}),
+                    ...terminalEvidence(status === 'completed' ? 'completed' : 'failed'),
                   };
                   return;
                 }
@@ -802,7 +814,7 @@ function create() {
                   if (!watcher) yield* projectQuestions(item);
                 }
               }
-              yield failed;
+              yield { ...failed, ...terminalEvidence('failed', connectionLost) };
             } catch {
               if (capacityAttempts > 0) await session.rpc.close(true).catch(() => undefined);
               if (watcher && !turn.ended) {
@@ -811,7 +823,7 @@ function create() {
               }
               turn.ended = true;
               yield capacityAttempts > 0 && (turn.cancelRequested || context.signal.aborted)
-                ? { type: 'done', outcome: 'cancelled' } : failed;
+                ? { type: 'done', outcome: 'cancelled' } : { ...failed, ...terminalEvidence('failed', connectionLost) };
             } finally {
               acknowledged.resolve();
               clearTimeout(turn.stopTimer);
