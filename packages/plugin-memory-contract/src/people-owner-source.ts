@@ -45,3 +45,6 @@ export const memoryPeopleOwnerMessageResultSchema = z.discriminatedUnion('status
   z.object({ status: z.literal('unavailable'), reason: memoryPeopleOwnerSourceRejectionReasonSchema }).strict(),
 ]);
 export type OwnerMessageSourceResult = z.infer<typeof memoryPeopleOwnerMessageResultSchema>;
+
+export const memoryPeopleProposalMessageRequestSchema = memoryPeopleOwnerMessageRequestSchema.omit({ threadId: true });
+export type PeopleProposalMessageCoordinate = z.infer<typeof memoryPeopleProposalMessageRequestSchema>;

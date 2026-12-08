@@ -24,7 +24,7 @@ export function hasHistoricalBodyApproval(
     item.recordedAt === approval.authorizedAt;
 }
 
-const normalize = (value: string) => value.normalize('NFKC').trim();
+export const normalizeOwnerMessageText = (value: string) => value.normalize('NFKC').trim();
 
 function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
@@ -39,10 +39,10 @@ function stableJson(value: unknown): string {
 }
 
 export function digestPersonMemorySourceMaterial(value: unknown): string {
-  return createHash('sha256').update(typeof value === 'string' ? normalize(value) : stableJson(value)).digest('hex');
+  return createHash('sha256').update(typeof value === 'string' ? normalizeOwnerMessageText(value) : stableJson(value)).digest('hex');
 }
 
-function ownerAttachmentTranscript(block: unknown): string {
+export function ownerAttachmentTranscript(block: unknown): string {
   if (!block || typeof block !== 'object') return '';
   const value = block as Record<string, unknown>;
   if (value.type === 'text' && typeof value.text === 'string') return value.text;
@@ -62,13 +62,31 @@ function ownerAttachmentTranscript(block: unknown): string {
   return '';
 }
 
-function explicitlyConfirmsAccuracy(segments: readonly string[]): boolean {
+export function explicitlyConfirmsAccuracy(segments: readonly string[]): boolean {
   if (segments.some((text) => /(?:不对|不准确|未确认|not correct|inaccurate)/iu.test(text))) return false;
   return segments.some((text) =>
     /(?:^|[\s，,。.!！])(?:对|是的|没错)(?:[\s，,。.!！]|$)|(?:转写|记录|内容).{0,24}(?:准确|没错|已确认)|\bconfirm(?:ed)?\b/iu.test(
       text,
     ),
   );
+}
+
+export function ownerMessageTextProof(message: OwnerMessageSourceProjection) {
+  const body = normalizeOwnerMessageText(message.content);
+  const quoteComments = message.quoteComments.flatMap(({ contentBlockIndex, attachment }) => {
+    const comment = normalizeOwnerMessageText(attachment.comment);
+    return comment ? [{ contentBlockIndex, attachment: { ...attachment, comment } }] : [];
+  });
+  const segments = [body, ...quoteComments.map(({ attachment }) => attachment.comment)];
+  const messageProof = quoteComments.length ? { domain: 'f276-owner-message-text-v2', body, quoteComments } : body;
+  return { body, segments, messageProof };
+}
+
+export function resolveOwnerMessageExcerptSegment(segments: readonly string[], excerpt: string): string | null {
+  const normalized = normalizeOwnerMessageText(excerpt);
+  if (!normalized) return null;
+  const matches = segments.filter((text) => text.includes(normalized));
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function matchesProof(expected: string, current: unknown, historical?: unknown): boolean {
@@ -83,22 +101,15 @@ export async function sourceProofRejection(
   readArtifact?: (input: { artifactLocator: string }) => Promise<OwnerArtifactResolution | null>,
 ): Promise<string | null> {
   if (source.kind === 'message_attachment') {
-    const transcript = normalize(ownerAttachmentTranscript(message.selectedAttachment));
-    if (!transcript.includes(normalize(source.boundedTranscript))) return 'attachment_transcript_mismatch';
+    const transcript = normalizeOwnerMessageText(ownerAttachmentTranscript(message.selectedAttachment));
+    if (!transcript.includes(normalizeOwnerMessageText(source.boundedTranscript))) return 'attachment_transcript_mismatch';
     return matchesProof(source.resolvedDigest, message.selectedAttachment) ? null : 'source_digest_mismatch';
   }
 
-  const body = normalize(message.content);
-  const quoteComments = message.quoteComments.flatMap(({ contentBlockIndex, attachment }) => {
-    const comment = normalize(attachment.comment);
-    return comment ? [{ contentBlockIndex, attachment: { ...attachment, comment } }] : [];
-  });
-  const segments = [body, ...quoteComments.map(({ attachment }) => attachment.comment)];
-  const messageProof = quoteComments.length ? { domain: 'f276-owner-message-text-v2', body, quoteComments } : body;
+  const { body, segments, messageProof } = ownerMessageTextProof(message);
   if (source.kind === 'message_text') {
-    const excerpt = normalize(source.excerpt);
-    if (!excerpt || segments.filter((text) => text.includes(excerpt)).length !== 1) return 'source_excerpt_mismatch';
-    const bodyProof = historicalBodyApproved && body.includes(excerpt) ? body : undefined;
+    if (!resolveOwnerMessageExcerptSegment(segments, source.excerpt)) return 'source_excerpt_mismatch';
+    const bodyProof = historicalBodyApproved && body.includes(normalizeOwnerMessageText(source.excerpt)) ? body : undefined;
     return matchesProof(source.resolvedDigest, messageProof, bodyProof) ? null : 'source_digest_mismatch';
   }
 
@@ -107,10 +118,10 @@ export async function sourceProofRejection(
   }
   let confirmation: { transcript: string } | { artifactDigest: string };
   if (source.kind === 'owner_confirmed_transcript') {
-    confirmation = { transcript: normalize(source.transcript) };
+    confirmation = { transcript: normalizeOwnerMessageText(source.transcript) };
   } else {
     const artifact = await readArtifact?.({ artifactLocator: source.artifactLocator });
-    if (!artifact || !normalize(artifact.boundedText).includes(normalize(source.boundedExcerpt))) {
+    if (!artifact || !normalizeOwnerMessageText(artifact.boundedText).includes(normalizeOwnerMessageText(source.boundedExcerpt))) {
       return 'invalid_private_artifact';
     }
     confirmation = { artifactDigest: artifact.digest };

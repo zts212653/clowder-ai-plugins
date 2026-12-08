@@ -1,4 +1,4 @@
-import type { MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort } from '@clowder-ai/plugin-memory-contract/people';
+import type { MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort } from '@clowder-ai/plugin-memory-contract/people';
 import type { CueInvocationAdmission } from '@clowder-ai/plugin-memory-contract/cue';
 import type { RecallInvocationOwner } from '@clowder-ai/plugin-memory-contract/governance';
 import type { CanonicalSearchCandidate, MessageNavigationAdmission, MessageNavigationRead, MessagePassageCandidate, MessageSearchAdmission, MessageSearchResult } from '@clowder-ai/plugin-memory-contract/search';
@@ -12,6 +12,7 @@ export type { MemoryThreadKvPort };
 export interface MemoryHostPorts {
   readonly memoryPeopleRead?: MemoryPeopleLegacyReadPort;
   readonly memoryPeopleWrite?: MemoryPeopleLegacyWritePort;
+  readonly memoryPeoplePublication?: MemoryPeoplePublicationPort;
   readonly memoryThreadKv: MemoryThreadKvPort;
   readonly memoryDatabase: MemoryDatabasePort;
   readonly memoryEmbedding?: MemoryEmbeddingPort;

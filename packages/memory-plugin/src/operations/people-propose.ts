@@ -1,0 +1,150 @@
+import {
+  captureCandidateSchema,
+  createPeopleDispatchSchema,
+  memoryPeopleOwnerMessageResultSchema,
+  type MemoryPeopleLegacyReadPort,
+  type MemoryPeopleLegacyWritePort,
+  type MemoryPeoplePublicationPort,
+  validatePersonMemoryAssertionMatrix,
+} from '@clowder-ai/plugin-memory-contract/people';
+import type Database from 'better-sqlite3';
+import { EntityRegistryStore } from '../entity/EntityRegistry.js';
+import type { MemoryHostPorts } from '../host-port.js';
+import { countOrdinaryTokens } from '../ordinary-token-counter.js';
+import { candidateRepresentsPerson } from '../people/person-memory-candidate-identity.js';
+import { proposalPersonMemoryDeltaCoordinates } from '../people/person-memory-delta-lineage.js';
+import { parseStoredCandidate } from '../people/person-memory-decision-types.js';
+import { assertionTargets, candidateIdForProposal, derivePersonDraft, makeCandidateInput, previewCandidateForProposal } from '../people/person-memory-proposal-candidate.js';
+import { preflightPersonMemoryProposalCard, proposalPreflightFailure, proposalSchemaPreflight } from '../people/person-memory-proposal-preflight.js';
+import { publishStagedPersonCandidate } from '../people/person-memory-staged-publication.js';
+import {
+  digestPersonMemoryResolvedBundle,
+  legacyPersonMemoryProposalSourceBundle,
+  PersonMemoryProposalSourceResolver,
+  requiredPersonMemoryInteractionFields,
+} from '../people/PersonMemoryProposalSourceResolver.js';
+import { createWorkspacePersonResolver, resolveWorkspacePersonAliasSet } from '../people/WorkspacePersonResolver.js';
+
+const proposalSchema = createPeopleDispatchSchema(countOrdinaryTokens);
+
+export async function dispatchPeopleProposal(
+  deps: {
+    db: Database.Database;
+    source: Pick<MemoryHostPorts['memorySource'], 'caller' | 'assertCurrent'>;
+    read: MemoryPeopleLegacyReadPort;
+    changePublication: NonNullable<MemoryPeopleLegacyWritePort['changePublication']>;
+    ingress: MemoryPeoplePublicationPort;
+  },
+  raw: unknown,
+) {
+  const parsed = proposalSchema.safeParse({ operation: 'people.propose', input: raw });
+  if (!parsed.success) {
+    const preflight = proposalSchemaPreflight(parsed.error.issues);
+    return preflight ? { error: 'person_memory_preflight_failed', preflight }
+      : { error: 'Invalid request body', details: parsed.error.issues };
+  }
+  const request = parsed.data;
+  if (request.operation !== 'people.propose') return { error: 'Invalid request body' };
+  const body = request.input;
+  if (body.targetPersonId || body.replacesProposalId || body.deferredReceipt || body.writeOpportunityRef)
+    return { error: 'unsupported_proposal_variant' };
+  const readProposalMessage = deps.read.readProposalMessage?.bind(deps.read);
+  if (!readProposalMessage) return { error: 'Person memory unavailable' };
+
+  const { viewer, userId, threadId, invocationId, triggerMessageId } = await deps.source.caller();
+  if (viewer.type !== 'cat' || !triggerMessageId)
+    return { error: 'Exact source message is required for an approval proposal' };
+  const auth = { userId, threadId, invocationId, catId: viewer.catId };
+  await deps.source.assertCurrent();
+  const resolver = new PersonMemoryProposalSourceResolver({
+    readProposalMessage: async (ref) => memoryPeopleOwnerMessageResultSchema.parse(await readProposalMessage(ref)),
+    readOwnerArtifact: deps.read.readOwnerArtifact?.bind(deps.read),
+  });
+  const sourceMessageId = await resolver.resolveProposalSourceMessageId(body, triggerMessageId);
+  if (sourceMessageId === null) return proposalPreflightFailure('invalid_proposal_source', 'source', {
+    code: 'source_not_eligible', message: '提案来源不符合 owner/private-memory 证据要求。',
+    action: '改用同一 owner 仍可见的精确原始消息后重新提交。', path: 'sourceMessageId',
+  }).payload;
+
+  const sourceBundle = body.sourceBundle ?? legacyPersonMemoryProposalSourceBundle(body, sourceMessageId);
+  const matrixErrors = validatePersonMemoryAssertionMatrix({
+    claims: body.claims.map((claim) => claim.payload),
+    hasRelationship: body.relationship !== undefined, hasInteraction: body.interaction !== undefined,
+    requiredInteractionFields: requiredPersonMemoryInteractionFields(body.interaction),
+    bindings: sourceBundle.assertionBindings,
+  });
+  if (matrixErrors.some((error) => error.startsWith('agent_inference'))) {
+    return proposalPreflightFailure('owner_confirmation_required', 'materializability', {
+      code: 'owner_confirmation_required', message: '当前内容仍是 agent inference，不能写入 owner-private memory。',
+      action: '请 owner 直接确认要记录的事实，再使用 owner-confirmed evidence 重提。',
+    }, { draft: '我目前只能推断……如果你确认，请直接陈述要记录的事实。' }).payload;
+  }
+  if (matrixErrors.length) return proposalPreflightFailure('invalid_assertion_binding', 'materializability', {
+    code: 'assertion_not_materializable', message: '至少一条 assertion role 不能支持所声明的目标字段。',
+    action: '修正 source role 与 target field 的绑定后重新提交。', path: 'sourceBundle.assertionBindings',
+  }, { details: matrixErrors }).payload;
+
+  const proposalId = candidateIdForProposal(body, auth);
+  const targets = assertionTargets(proposalId, body);
+  const bound = await resolver.resolve(sourceBundle, { ownerUserId: userId }, targets);
+  if (bound.status === 'invalid') return proposalPreflightFailure(!body.sourceBundle && body.interaction ? 'invalid_interaction_source' : bound.error, 'source', {
+    code: 'source_not_eligible', message: '至少一个证据来源无法通过 owner、隐私、可见性或 digest 校验。',
+    action: '改用仍可见且属于当前 owner 的精确来源后重新提交。', path: 'sourceBundle.sources',
+  }).payload;
+  if (proposalPersonMemoryDeltaCoordinates(bound.bundle).status === 'duplicate')
+    return { error: 'duplicate_source_coordinate' };
+  if (!await resolver.resolvedBindingsAreMaterializable(bound.bundle)) {
+    return proposalPreflightFailure('invalid_assertion_binding', 'materializability', {
+      code: 'assertion_not_materializable', message: '转述或 transcript-accuracy 证据不能证明 interaction fact。',
+      action: '改绑为 owner direct observation，或只把转述保留为 quoted third-party evidence。', path: 'sourceBundle.assertionBindings',
+    }).payload;
+  }
+  const interactionEvidence = body.sourceBundle ? [] : await resolver.resolveInteractionSourceEvidence(body.interaction);
+  if (!interactionEvidence) return proposalPreflightFailure('invalid_interaction_source', 'source', {
+    code: 'source_not_eligible', message: '互动证据来源不再符合 owner/visibility 要求。',
+    action: '重新选择仍可见的 owner 原始消息，并逐字段绑定后提交。', path: 'interaction.sources',
+  }).payload;
+
+  const identity = createWorkspacePersonResolver(new EntityRegistryStore(deps.db));
+  const resolvedPerson = await resolveWorkspacePersonAliasSet(identity, [body.person.displayName, ...body.person.privateAliases]);
+  const person = derivePersonDraft(body.person, resolvedPerson);
+  if (person.status !== 'ok') return { error: person.error };
+
+  const input = makeCandidateInput({ ...body, person: person.person }, auth, triggerMessageId, interactionEvidence, bound.bundle);
+  const priorRaw = await deps.read.get({ family: 'candidate', id: proposalId });
+  const prior = parseStoredCandidate(priorRaw);
+  if (prior) {
+    if (prior.ownerUserId !== userId || prior.candidateId !== proposalId) return { error: 'not_available' };
+    if (prior.replacesProposalId) return { error: 'replacement_conflict' };
+    if (prior.deferredReceiptId) return { error: 'deferred_receipt_conflict' };
+    if (prior.writeOpportunityLineage) return { error: 'write_opportunity_lineage_conflict' };
+    if (prior.deltaFingerprint !== input.deltaFingerprint) return { error: 'delta_lineage_conflict' };
+    if (!prior.sourceBundle || digestPersonMemoryResolvedBundle(prior.sourceBundle) !== bound.bundleDigest)
+      return { error: 'source_conflict' };
+    if (!candidateRepresentsPerson(prior, person.person)) return { error: 'identity_conflict' };
+  }
+
+  const { deltaFingerprint: _delta, deferredReceiptClaimId: _claimId, ...capture } = input;
+  const validated = captureCandidateSchema.parse({ ...capture, state: 'pending_approval', presentedAt: input.createdAt });
+  const candidate = prior ?? previewCandidateForProposal({
+    ...input, candidateId: validated.candidateId,
+    claimDrafts: validated.claimDrafts, relationshipDraft: validated.relationshipDraft,
+    interactionDraft: validated.interactionDraft, remainingDraftIds: validated.remainingDraftIds,
+  });
+  const card = preflightPersonMemoryProposalCard(candidate, await deps.ingress.ownerDisplayName());
+  if (card.status === 'blocked') return { error: 'person_memory_preflight_failed', preflight: card.preflight };
+  const receipt = await publishStagedPersonCandidate(deps, {
+    candidate, priorRaw, cardBlock: card.card, now: Date.now,
+    async revalidateSource() {
+      const result = await resolver.revalidate(sourceBundle, { ownerUserId: userId }, targets, bound.bundleDigest, bound.bundle);
+      return result.status === 'resolved';
+    },
+  });
+  if (receipt.outcome !== 'anchored') return { error: receipt.outcome };
+  return {
+    candidateId: proposalId,
+    status: candidate.state === 'staged' ? 'pending_approval' as const : candidate.state,
+    messageId: receipt.messageId,
+    ...(receipt.replayed ? { deduped: true as const } : {}),
+  };
+}

@@ -50,6 +50,7 @@ import { ThreadKvOperations } from './operations/kv.js';
 import { createMatterService, dispatchMatter } from './operations/matter.js';
 import { createCueTools } from './operations/cue-tools.js';
 import { dispatchCueBatchRead, dispatchCueMatterRead } from './operations/cue-read.js';
+import { dispatchPeopleProposal } from './operations/people-propose.js';
 import { dispatchPeopleProposalTransition } from './operations/people-write.js';
 import { createPeopleReads } from './operations/people-read.js';
 import { dispatchProfileApproval } from './operations/profile-approval.js';
@@ -271,6 +272,12 @@ async function activate(ports: MemoryHostPorts) {
       [MEMORY_DISPATCH_METHOD]: (input: unknown, caller?: import('@clowder-ai/plugin-sdk').PluginActionContext & { signal?: AbortSignal }) => {
         const operation = (input as { operation?: unknown } | null)?.operation;
         if (typeof operation === 'string') {
+          if (operation === 'people.propose' && ports.memoryPeopleRead && ports.memoryPeopleWrite?.changePublication && ports.memoryPeoplePublication) {
+            return dispatchPeopleProposal({
+              db: storage.db, source: memorySource, read: ports.memoryPeopleRead,
+              changePublication: ports.memoryPeopleWrite.changePublication, ingress: ports.memoryPeoplePublication,
+            }, (input as { input?: unknown }).input);
+          }
           if (operation === 'people.proposal.decide' && ports.memoryPeopleRead && ports.memoryPeopleWrite)
             return dispatchPeopleProposalTransition(memorySource, ports.memoryPeopleRead, ports.memoryPeopleWrite, (input as { input?: unknown }).input);
           if (peopleReads && (operation === 'people.recall' || operation === 'people.drill' || operation === 'people.proposal.status' ||

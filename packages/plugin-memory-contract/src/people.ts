@@ -6,3 +6,6 @@ export type { MemoryReadUsage } from './memory-read-usage.js';
 export * from './people-owner-source.js';
 export * from './people-legacy-write.js';
 export * from './people-decision-storage.js';
+export * from './people-publication.js';
+export type { PersonMemoryInformedEvidence, PersonMemoryProposalPreflightIssue } from './person-memory-preflight.js';
+export type { PersonMemoryProposalPreflightBlock, PersonMemoryProposalPreflightBudget } from './person-memory-preflight.js';

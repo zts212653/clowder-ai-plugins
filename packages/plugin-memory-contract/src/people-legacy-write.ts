@@ -1,3 +1,4 @@
+import type { PeoplePublicationMutation, PeoplePublicationMutationResult } from './people-publication.js';
 import type { MemoryPeopleDecisionStore } from './people-decision-storage.js';
 import { z } from 'zod';
 
@@ -13,6 +14,7 @@ export const memoryPeopleLegacyTransitionRequestSchema = z.object({
 }).strict();
 export const memoryPeopleLegacyTransitionResultSchema = z.enum(['applied', 'conflict', 'not_available']);
 export interface MemoryPeopleLegacyWritePort extends Partial<MemoryPeopleDecisionStore> {
+  changePublication?(request: PeoplePublicationMutation): Promise<PeoplePublicationMutationResult>;
   transition(request: z.infer<typeof memoryPeopleLegacyTransitionRequestSchema>): Promise<
     z.infer<typeof memoryPeopleLegacyTransitionResultSchema>
   >;

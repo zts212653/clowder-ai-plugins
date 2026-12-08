@@ -1,4 +1,4 @@
-import type { OwnerMessageSourceCoordinate, OwnerMessageSourceResult } from './people-owner-source.js';
+import type { OwnerMessageSourceCoordinate, OwnerMessageSourceResult, PeopleProposalMessageCoordinate } from './people-owner-source.js';
 import { z } from 'zod';
 
 const id = z.string().min(1).max(500);
@@ -34,6 +34,7 @@ export interface MemoryPeopleLegacyReadPort {
   get(input: z.infer<typeof memoryPeopleLegacyGetRequestSchema>): Promise<string | null>;
   members(input: z.infer<typeof memoryPeopleLegacyMembersRequestSchema>): Promise<readonly string[]>;
   scanPeople?(input: z.infer<typeof memoryPeopleLegacyScanRequestSchema>): Promise<z.infer<typeof memoryPeopleLegacyScanResultSchema>>;
+  readProposalMessage?(input: PeopleProposalMessageCoordinate): Promise<OwnerMessageSourceResult>;
   readOwnerMessage?(input: OwnerMessageSourceCoordinate): Promise<OwnerMessageSourceResult>;
   readOwnerArtifact?(input: { artifactLocator: string }): Promise<{ digest: string; boundedText: string } | null>;
   caller(): Promise<PeopleCallbackAuthority>;
