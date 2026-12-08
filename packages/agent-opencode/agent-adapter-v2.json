@@ -4,6 +4,7 @@
     {
       "id": "opencode",
       "clientId": "opencode",
+      "sessionIdPattern": "^ses_[A-Za-z0-9]{1,196}$",
       "carriers": [
         "acp"
       ],
@@ -32,6 +33,7 @@
     {
       "id": "opencode-run-json",
       "clientId": "opencode",
+      "sessionIdPattern": "^ses_[A-Za-z0-9]{1,196}$",
       "carriers": [
         "cli"
       ],

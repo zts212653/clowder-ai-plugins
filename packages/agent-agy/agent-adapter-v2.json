@@ -4,6 +4,7 @@
     {
       "id": "agy",
       "clientId": "google",
+      "sessionIdPattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$",
       "carriers": [
         "cli",
         "acp"

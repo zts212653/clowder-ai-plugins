@@ -4,6 +4,7 @@
     {
       "id": "codex",
       "clientId": "openai",
+      "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
       "carriers": [
         "cli"
       ],
@@ -49,6 +50,7 @@
     {
       "id": "codex-app-server",
       "clientId": "openai",
+      "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
       "carriers": [
         "app_server"
       ],

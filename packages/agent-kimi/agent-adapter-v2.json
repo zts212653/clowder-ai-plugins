@@ -4,6 +4,7 @@
     {
       "id": "kimi",
       "clientId": "kimi",
+      "sessionIdPattern": "^[sS][eE][sS][sS][iI][oO][nN]_[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
       "carriers": [
         "cli",
         "acp"
