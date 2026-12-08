@@ -172,4 +172,47 @@ test('F287 selects exact catalog clues and uses one native source account before
       generationId: confirmation.generationId,
     })),
   );
+  const openingReceipt = {
+    scope: { ownerUserId, threadId, invocationId },
+    consumerCatId,
+    sourceRevision: 'sha256:capsule-v3',
+    requestGenerationId: 'generation-f299',
+    observedAt: now + 9,
+  };
+  scope = { phase: 'presented', origin: 'profile_opening', receipt: { ...openingReceipt, consumerCatId: 'other-cat' } };
+  await assert.rejects(run('cue.invocation.presented'), /memory_source_access_denied/);
+  scope = { phase: 'presented', origin: 'profile_opening', receipt: openingReceipt };
+  assert.deepEqual(await run('cue.invocation.presented'), { recorded: true });
+  assert.deepEqual(await run('cue.invocation.presented'), { recorded: true });
+  const nativeHash = createHash('sha256')
+    .update(
+      JSON.stringify([
+        openingReceipt.scope,
+        consumerCatId,
+        openingReceipt.requestGenerationId,
+        openingReceipt.sourceRevision,
+      ]),
+    )
+    .digest('hex');
+  const nativeId = `native-profile-${nativeHash}`;
+  assert.deepEqual(
+    db
+      .prepare(`
+    SELECT event_id, idempotency_key, cue_id, opportunity_id, catalog_version, resolver_version,
+      source_anchor, source_revision, occurred_at FROM memory_cue_events WHERE event_id = ?
+  `)
+      .get(nativeId),
+    {
+      event_id: nativeId,
+      idempotency_key: nativeId,
+      cue_id: nativeId,
+      opportunity_id: 'native-profile-generation-f299',
+      catalog_version: RECALL_OPPORTUNITY_CATALOG_VERSION,
+      resolver_version: 3,
+      source_anchor: 'profile:opening-capsule',
+      source_revision: openingReceipt.sourceRevision,
+      occurred_at: openingReceipt.observedAt,
+    },
+  );
+  assert.equal(contexts.length, 2, 'native Profile observation does not settle a cue context');
 });

@@ -102,6 +102,36 @@ export function createCueInvocation(
     }
 
     if (dispatch.phase === 'presented') {
+      if (dispatch.origin === 'profile_opening') {
+        const receipt = dispatch.receipt;
+        if (receipt.consumerCatId !== catId || !sameScope(receipt.scope, scope))
+          throw new Error('memory_source_access_denied');
+        const id = createHash('sha256')
+          .update(JSON.stringify([receipt.scope, catId, receipt.requestGenerationId, receipt.sourceRevision]))
+          .digest('hex');
+        const eventId = `native-profile-${id}`;
+        await storage.runWrite(async () => {
+          await source.assertCurrent();
+          signal?.throwIfAborted();
+          episodes.append({
+            eventId,
+            idempotencyKey: eventId,
+            cueId: eventId,
+            opportunityId: `native-profile-${receipt.requestGenerationId}`,
+            scope: receipt.scope,
+            consumerCatId: catId,
+            resolverFamily: 'profile',
+            sourceAnchor: 'profile:opening-capsule',
+            sourceRevision: receipt.sourceRevision,
+            catalogVersion: RECALL_OPPORTUNITY_CATALOG_VERSION,
+            resolverVersion: 3,
+            axis: 'consumption',
+            consumptionOutcome: 'presented',
+            occurredAt: receipt.observedAt,
+          });
+        });
+        return { recorded: true as const };
+      }
       dispatch.receipts.forEach(checkReceipt);
       const { generationId, evidenceRef } = dispatch.confirmation;
       await storage.runWrite(async () => {

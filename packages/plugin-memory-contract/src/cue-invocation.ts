@@ -149,10 +149,27 @@ export const cueInvocationOutputSchemas = {
   'cue.invocation.presented': z.object({ recorded: z.literal(true) }).strict(),
 } satisfies Record<(typeof cueInvocationOperations)[number], z.ZodType<unknown>>;
 
+export const cueNativeProfileOpeningReceiptSchema = z
+  .object({
+    scope: recallScopeV1Schema,
+    consumerCatId: z.string().trim().min(1).max(120),
+    sourceRevision: id,
+    requestGenerationId: id,
+    observedAt: instant,
+  })
+  .strict();
+export type CueNativeProfileOpeningReceipt = z.infer<typeof cueNativeProfileOpeningReceiptSchema>;
+
 export type CueInvocationScope =
   | { phase: 'resolve'; now: number; seeds: readonly CueInvocationSeed[] }
   | { phase: 'validate'; receipt: CueInvocationDeliveryReceipt }
-  | { phase: 'presented'; receipts: readonly CueInvocationDeliveryReceipt[]; confirmation: CueInvocationConfirmation };
+  | {
+      phase: 'presented';
+      origin?: 'invocation_cues';
+      receipts: readonly CueInvocationDeliveryReceipt[];
+      confirmation: CueInvocationConfirmation;
+    }
+  | { phase: 'presented'; origin: 'profile_opening'; receipt: CueNativeProfileOpeningReceipt };
 
 export interface MemoryCueInvocationPort {
   /** Bound to the current invocation. Presented scope is issued by the observed carrier path. */
