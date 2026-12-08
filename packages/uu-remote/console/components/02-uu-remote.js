@@ -1281,10 +1281,6 @@
         '<button type="button" class="uu-remote-chip" data-uu-cmd="ccw" data-on="' +
         (state.rot === 'ccw' ? '1' : '0') +
         '">↺90°</button>';
-      html +=
-        '<button type="button" class="uu-remote-chip" data-uu-cmd="upright" data-on="' +
-        (state.rot === 'upright' ? '1' : '0') +
-        '">0°</button>';
     }
     html +=
       '<button type="button" class="uu-remote-chip" data-uu-cmd="panel" data-on="' +
@@ -1737,7 +1733,15 @@
   }, 1500);
 
   function toggleRot() {
-    setRot(state.rot === 'off' ? state.lastRot || 'cw' : 'off');
+    const next =
+      state.rot === 'cw'
+        ? 'ccw'
+        : state.rot === 'ccw'
+          ? 'cw'
+          : state.lastRot === 'cw' || state.lastRot === 'ccw'
+            ? state.lastRot
+            : 'ccw';
+    setRot(next);
   }
 
   function registerRailAction() {
