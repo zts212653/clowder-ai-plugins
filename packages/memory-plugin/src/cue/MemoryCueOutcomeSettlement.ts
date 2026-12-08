@@ -55,9 +55,9 @@ export async function readMemoryCueCurrentSource(
 }
 
 export async function resolveMemoryCueOutcomeSettlement(input: {
-  handles: MemoryCueDrillHandleService;
+  handles: Pick<MemoryCueDrillHandleService, 'verify'>;
   episodeStore: MemoryCueEpisodeStore;
-  sourceReader: MemoryCueSourceReader;
+  readCurrentSource(coordinate: MemoryCueDrillCoordinate, catId: string): Promise<MemoryCueCurrentSourceResolution>;
   handle: string;
   scope: RecallScopeV1;
   catId: string;
@@ -89,7 +89,7 @@ export async function resolveMemoryCueOutcomeSettlement(input: {
   );
   if (!hasDrill) return { status: 'expired', coordinate };
 
-  const currentSource = await readMemoryCueCurrentSource(input.sourceReader, coordinate, input.catId);
+  const currentSource = await input.readCurrentSource(coordinate, input.catId);
   if (currentSource.status === 'source_read_failed') return currentSource;
   if (currentSource.status === 'not_available') {
     return {

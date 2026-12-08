@@ -2,7 +2,7 @@ import type { MemoryApprovalSourcePort, MemoryEntityProposalPort, MemoryEventCor
 import type { KnowledgeCollectionPort, LibraryReadSourcePort, MemoryPageDocumentSourcePort, PerspectiveFederatedSourcePort } from '@clowder-ai/plugin-memory-contract/library';
 import type { CurationSourcePort } from '@clowder-ai/plugin-memory-contract/curation';
 import type { MemoryPeopleDeferredActionsPort, MemoryPeopleDeferredCapturePort, MemoryPeopleDeferredReadPort, MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort, MemoryPeopleSubjectPort, MemoryPeopleOwnerMutationStore, MemoryPeopleRedactionStore, MemoryPeopleProposalForgetReadStore, MemoryPeopleProposalForgetWriteStore, MemoryPeoplePersonForgetStore, MemoryDeferredPersonDailyPort, MemoryPeopleOpportunityPort } from '@clowder-ai/plugin-memory-contract/people';
-import type { MemoryThreadOverviewPort, CueInvocationAdmission, MemoryCueInvocationPort, MemoryRecallPageSourcePort } from '@clowder-ai/plugin-memory-contract/cue';
+import type { MemoryThreadOverviewPort, CueInvocationAdmission, MemoryCueInvocationPort, MemoryCueToolSourcePort, MemoryRecallPageSourcePort } from '@clowder-ai/plugin-memory-contract/cue';
 import type { QueryReplaySourcePort, RecallInvocationOwner } from '@clowder-ai/plugin-memory-contract/governance';
 import type { MemorySearchAnswerReadPort, MemoryMessageNavigationPort, CanonicalSearchCandidate, MessageNavigationAdmission, MessageNavigationRead, MessagePassageCandidate, MessageSearchAdmission, MessageSearchResult } from '@clowder-ai/plugin-memory-contract/search';
 import type { MemoryThreadKvPort } from '@clowder-ai/plugin-memory-contract/thread-kv';
@@ -33,6 +33,7 @@ export interface MemoryHostPorts {
   readonly memoryRecallPage?: MemoryRecallPageSourcePort;
   readonly memoryThreadOverview?: MemoryThreadOverviewPort;
   readonly memoryCueInvocation?: MemoryCueInvocationPort;
+  readonly memoryCueTools?: MemoryCueToolSourcePort;
   readonly memoryEventCorrection?: MemoryEventCorrectionProposalPort;
   readonly memoryApprovalSource?: MemoryApprovalSourcePort;
   readonly memoryMessageNavigation?: MemoryMessageNavigationPort;

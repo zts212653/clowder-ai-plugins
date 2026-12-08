@@ -8,7 +8,7 @@ import {
 import { countOrdinaryTokens as estimateTokens } from '../../ordinary-token-counter.js';
 import { checkDiscoveryLifetime, discoverKnowledge, type KnowledgeDiscoverySource } from '../../knowledge-discovery.js';
 import { ContextSourceWorkBudget } from '../ContextSourceWorkBudget.js';
-import type { MemoryCueDrillCoordinate, MemoryCueDrillHandleService } from '../MemoryCueDrillHandleService.js';
+import type { MemoryCueDrillCoordinate } from '../MemoryCueDrillHandleService.js';
 import type { MemoryCueEpisodeStore, MemoryCueInvalidationReason } from '../MemoryCueEpisodeStore.js';
 import { buildCueEnvelope } from '../MemoryCueResolverRegistry.js';
 import type { MemoryCueSourceReader } from '../MemoryCueSourceReader.js';
@@ -57,7 +57,7 @@ export class WorkPreparationService {
         appendIsolated(event: Parameters<MemoryCueEpisodeStore['append']>[0]): Promise<unknown>;
         appendPreparationReadIsolated(input: Parameters<MemoryCueEpisodeStore['appendPreparationRead']>[0]): Promise<unknown>;
       };
-      handles: MemoryCueDrillHandleService;
+      handles: { issue(coordinate: MemoryCueDrillCoordinate): string };
       sources: WorkPreparationSources;
       logger?: WorkPreparationLogger;
     },
