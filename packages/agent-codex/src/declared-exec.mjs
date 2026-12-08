@@ -12,11 +12,8 @@ async function* readFrames(stdout) {
   if (final.trim()) yield JSON.parse(final);
 }
 
-export async function* runDeclaredExec(input, runtime, signal, readOnly) {
-  const process = await runtime.openProcess({
-    hostSessionId: input.sessionId,
-    planId: readOnly ? 'codex-exec-readonly' : 'codex-exec',
-  }, signal);
+export async function* runDeclaredExec(input, runtime, signal, planId) {
+  const process = await runtime.openProcess({ hostSessionId: input.sessionId, planId }, signal);
   const drain = (async () => { for await (const _chunk of process.stderr) { /* The gatekeeper owns diagnostics. */ } })();
   void drain.catch(() => undefined);
   let retired = false;

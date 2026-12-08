@@ -91,8 +91,11 @@ function create() {
               let stream;
               if (runtime.openProcess) {
                 const prepared = await runtime.prepare({ hostSessionId: input.sessionId }, signal);
-                session.allowTools = prepared.readOnly === false;
-                stream = runDeclaredExec(input, runtime, signal, prepared.readOnly);
+                session.allowTools = prepared.readOnly === false && !session.scopedMcpServer;
+                const planId = session.scopedMcpServer
+                  ? 'codex-exec-scoped'
+                  : prepared.readOnly ? 'codex-exec-readonly' : 'codex-exec';
+                stream = runDeclaredExec(input, runtime, signal, planId);
               } else {
                 const args = session.nativeSessionId ? ['exec', 'resume', session.nativeSessionId] : ['exec'];
                 args.push('--json', '-c', `developer_instructions=${JSON.stringify(session.instructions)}`);

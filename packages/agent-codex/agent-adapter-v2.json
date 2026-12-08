@@ -9,6 +9,80 @@
       "sessionLifetime": "turn",
       "launchPlan": [
         {
+          "id": "codex-exec-open",
+          "action": "openSession",
+          "carrier": "cli",
+          "requiresNativeProfile": true,
+          "executable": { "source": "packageNode", "command": "src/exec-helper.mjs" },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "codex-exec-open-readonly",
+          "mode": "read_only",
+          "action": "openSession",
+          "carrier": "cli",
+          "requiresNativeProfile": true,
+          "executable": { "source": "packageNode", "command": "src/exec-helper.mjs" },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "codex-exec-open-scoped",
+          "action": "openSession",
+          "carrier": "cli",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "src/exec-helper.mjs",
+            "nativeInput": { "scopedMemberMcp": "selected-account", "isolatedProfile": true }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "codex-exec-scoped",
+          "action": "startTurn",
+          "carrier": "cli",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "src/exec-helper.mjs",
+            "nativeInput": {
+              "command": "codex",
+              "scopedMemberMcp": "selected-account",
+              "isolatedProfile": true,
+              "accountCredentialFile": "auth.json",
+              "recordPreparedInput": true,
+              "nativeSettings": true,
+              "accountSlots": {
+                "apiKey": "OPENAI_API_KEY",
+                "endpoint": "OPENAI_BASE_URL"
+              }
+            }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "credentialEnv": [
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "OPENAI_ORGANIZATION",
+            "OPENAI_PROJECT",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY"
+          ],
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"text\":{{input}}}"
+          }
+        },
+        {
           "id": "codex-exec",
           "mode": "normal",
           "action": "startTurn",

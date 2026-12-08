@@ -1,25 +1,4 @@
-const readonlyFeatures = [
-  'shell_tool',
-  'unified_exec',
-  'shell_snapshot',
-  'apply_patch_freeform',
-  'apps',
-  'plugins',
-  'remote_plugin',
-  'memories',
-  'external_agent_memory_import',
-  'skill_search',
-  'skill_mcp_dependency_install',
-  'browser_use',
-  'browser_use_external',
-  'computer_use',
-  'image_generation',
-  'in_app_browser',
-  'in_app_local_automation',
-  'goals',
-  'tool_suggest',
-  'view_image',
-];
+import { readonlyFeatures } from '../readonly-features.mjs';
 
 const restricted = {
   sandbox_mode: 'read-only',

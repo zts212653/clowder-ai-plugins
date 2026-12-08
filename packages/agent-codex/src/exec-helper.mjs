@@ -1,10 +1,12 @@
 import { spawn } from 'node:child_process';
 import { forwardNativeDiagnostics, prepareNativeDiagnostics } from './native-served-model.mjs';
 import { once } from 'node:events';
-import { readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { constants } from 'node:fs';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { delimiter, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { applyScopedExecPolicy } from './scoped-exec-policy.mjs';
 
 const nativeId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const completionGraceMs = 5_000;
@@ -25,7 +27,8 @@ async function dispatch(launch) {
   const apiKeyMode = launch.accountMode === 'api_key';
   const oauthMode = launch.accountMode === 'oauth';
   const endpoint = process.env.OPENAI_BASE_URL;
-  const tools = readOnly ? {} : launch.mcpConfiguration?.mcpServers ?? {};
+  const scoped = launch.scopedMemberMcp;
+  const tools = scoped ? { [scoped.name]: scoped } : readOnly ? {} : launch.mcpConfiguration?.mcpServers ?? {};
   const env = {
     ...process.env,
     HOME: apiKeyMode ? dirname(profileHome) : launch.hostHome,
@@ -39,10 +42,28 @@ async function dispatch(launch) {
     if (process.platform !== 'win32' && env[name]) env[name.toLowerCase()] = env[name];
   }
 
+  if (scoped) {
+    if (nativeSessionId || (!apiKeyMode && !oauthMode)) throw new Error('Codex scoped session is unavailable');
+    const home = join(launch.runHome, 'home');
+    const scratch = join(launch.runHome, 'tmp');
+    await Promise.all([mkdir(home, { mode: 0o700 }), mkdir(scratch, { mode: 0o700 })]);
+    Object.assign(env, {
+      HOME: home, USERPROFILE: home, CODEX_SQLITE_HOME: profileHome,
+      TEMP: scratch, TMP: scratch, TMPDIR: scratch,
+      PATH: [dirname(process.execPath), ...(process.platform === 'win32'
+        ? (env.SystemRoot ? [join(env.SystemRoot, 'System32')] : []) : ['/usr/bin', '/bin'])].join(delimiter),
+    });
+    if (oauthMode) {
+      if (!launch.accountCredentialFile) throw new Error('Codex OAuth account is unavailable');
+      await copyFile(launch.accountCredentialFile, join(profileHome, 'auth.json'), constants.COPYFILE_EXCL);
+    }
+  }
   const args = nativeSessionId ? ['exec', 'resume', nativeSessionId] : ['exec'];
   args.push('--json', '--skip-git-repo-check');
   const config = (key, value) => args.push('--config', key + '=' + toml(value));
-  if (readOnly) {
+  if (scoped) {
+    applyScopedExecPolicy(args, config);
+  } else if (readOnly) {
     args.push('--ignore-user-config', '--disable', 'hooks', '--disable', 'plugins', '--disable', 'apps');
     config('sandbox_mode', 'read-only');
     config('approval_policy', 'never');
@@ -55,9 +76,9 @@ async function dispatch(launch) {
   }
   if (readOnly) {
     config('mcp_servers', {});
-  } else if (launch.mcpConfiguration) {
-    config('mcp_servers.cat-cafe', { command: 'echo', args: ['legacy-shim'], enabled: false });
-    for (const [name, server] of Object.entries(launch.mcpConfiguration.suppressedServers ?? {})) {
+  } else if (scoped || launch.mcpConfiguration) {
+    if (!scoped) config('mcp_servers.cat-cafe', { command: 'echo', args: ['legacy-shim'], enabled: false });
+    for (const [name, server] of Object.entries(launch.mcpConfiguration?.suppressedServers ?? {})) {
       config('mcp_servers.' + JSON.stringify(name), server.url
         ? { url: server.url, enabled: false }
         : { command: 'echo', args: ['disabled-shim'], enabled: false });
@@ -78,21 +99,32 @@ async function dispatch(launch) {
         });
       } else if (server.command) {
         const path = join(launch.runHome, 'mcp-' + index + '.json');
+        const serverEnv = scoped ? Object.fromEntries(Object.entries(server.env).filter(
+          ([name]) => !/^(?:CODEX|OPENAI)_/i.test(name),
+        )) : server.env;
+        if (scoped) {
+          const home = join(launch.runHome, 'mcp-home');
+          await mkdir(home, { mode: 0o700 });
+          Object.assign(serverEnv, { HOME: home, USERPROFILE: home, PATH: env.PATH, TMPDIR: env.TMPDIR });
+        }
         await writeFile(path, JSON.stringify({
-          command: server.command, args: server.args, cwd: server.cwd, env: server.env,
+          command: server.command, args: server.args, cwd: server.cwd, env: serverEnv,
         }), { mode: 0o600, flag: 'wx' });
-        config(key, {
+        const definition = {
           command: process.execPath,
           args: [fileURLToPath(new URL('./exec-mcp.mjs', import.meta.url)), path],
           enabled: true,
           ...(server.env?.CAT_CAFE_CREDENTIAL_FILE && { default_tools_approval_mode: 'approve' }),
-        });
+        };
+        if (scoped) config('mcp_servers', { [name]: definition });
+        else config(key, definition);
       }
     }
   }
   config('developer_instructions', launch.instructions);
   const effort = launch.nativeReasoningEffort;
   if (effort) config('model_reasoning_effort', effort);
+  if (launch.serviceTier) config('service_tier', launch.serviceTier === 'standard' ? 'default' : launch.serviceTier);
   const window = launch.contextWindowTokens;
   if (window > 0) {
     config('model_context_window', window);
@@ -117,6 +149,10 @@ async function dispatch(launch) {
     config('model_providers.custom.wire_api', 'responses');
     config('model_providers.custom.env_key', 'OPENAI_API_KEY');
     config('model_providers.custom.requires_openai_auth', false);
+    const headers = Object.fromEntries([
+      ['OpenAI-Organization', 'OPENAI_ORGANIZATION'], ['OpenAI-Project', 'OPENAI_PROJECT'],
+    ].filter(([, slot]) => env[slot]));
+    if (Object.keys(headers).length) config('model_providers.custom.env_http_headers', headers);
     const host = new URL(endpoint).hostname;
     if (['localhost', '127.0.0.1', '[::1]'].includes(host)) {
       config('features.respect_system_proxy', false);
@@ -128,7 +164,15 @@ async function dispatch(launch) {
       if (process.platform !== 'win32') env.no_proxy = noProxy;
     }
   } else if (oauthMode) {
-    config('model_provider', 'openai');
+    if (scoped && nativePolicy?.oauthTransport === 'https') {
+      config('model_provider', 'openai_https');
+      config('model_providers.openai_https.name', 'OpenAI');
+      config('model_providers.openai_https.wire_api', 'responses');
+      config('model_providers.openai_https.requires_openai_auth', true);
+      config('model_providers.openai_https.supports_websockets', false);
+    } else {
+      config('model_provider', 'openai');
+    }
     config('forced_login_method', 'chatgpt');
     config('cli_auth_credentials_store', 'file');
     if (launch.accountWorkspaceId) config('forced_chatgpt_workspace_id', launch.accountWorkspaceId);
