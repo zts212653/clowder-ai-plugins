@@ -50,6 +50,7 @@ import { ThreadKvOperations } from './operations/kv.js';
 import { createMatterDispatch } from './operations/matter.js';
 import { dispatchProfileApproval } from './operations/profile-approval.js';
 import { dispatchProfile } from './operations/profile.js';
+import { dispatchPerspective } from './operations/perspective.js';
 import { dispatchProjectIndex } from './operations/project-index-state.js';
 import {
   dispatchCueInvocation,
@@ -81,7 +82,7 @@ function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady
       ...MEMORY_REQUIRED_OPERATIONS,
       ...MEMORY_SEARCH_OPERATIONS,
       ...(messageSearchReady ? ['search.messages'] : []),
-      ...(projectReady ? [...governanceOperations, ...knowledgeOperations] : []),
+      ...(projectReady ? [...governanceOperations, ...knowledgeOperations, 'perspectives.run'] : []),
       ...(distillationReady ? distillationOperations : []),
       'memory.reflect',
       ...(diaryReady ? ['library.diary.project'] : []),
@@ -232,6 +233,9 @@ async function activate(ports: MemoryHostPorts) {
             // This is the existing manual reflector, whose deployment has no model backend configured.
             return { reflection: '[reflect not configured — use search_evidence to find project knowledge]',
               degraded: false, dispositionMode: 'off' as const };
+          }
+          if (operation === 'perspectives.run' && memoryData.projectIndex) {
+            return dispatchPerspective(storage.db, memorySource, search, memoryData.projectIndex, input);
           }
           if (operation.startsWith('knowledge.') && knowledge) return knowledge.dispatch(input);
           if (operation.startsWith('distillation.') && distillation) return distillation.dispatch(input);

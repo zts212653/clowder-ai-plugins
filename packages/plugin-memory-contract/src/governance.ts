@@ -109,3 +109,8 @@ export const reflectResultSchema = z.object({
   degradeReason: z.string().optional(),
   dispositionMode: z.enum(['off', 'template_only']),
 }).strict();
+
+export const perspectiveRunSchema = z.object({
+  operation: z.literal('perspectives.run'),
+  input: z.object({ featureId: z.string().min(1), slug: z.string().min(1), actorCatId: z.string().min(1).optional() }).strict(),
+}).strict();
