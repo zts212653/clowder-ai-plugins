@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import adapter from '../src/adapter.mjs';
+
+test('AGY declared ACP launches a signed helper that owns native L0 and reads only admitted first input', { timeout: 15_000 }, async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'agy-acp-helper-fixture-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspace = join(root, 'workspace');
+  const profileHome = join(root, 'profiles', 'fixture-member', 'acp');
+  for (const folder of [workspace, profileHome]) await mkdir(folder, { recursive: true, mode: 0o700 });
+  const fixture = join(root, 'native-acp.mjs');
+  const instructions = '# Fixture native L0';
+  const prompt = 'the frozen request';
+  await writeFile(fixture, FIXTURE);
+  const helper = fileURLToPath(new URL('../src/native-helper.mjs', import.meta.url));
+  let recorded = false;
+  let currentNativeSessionId;
+  let launched = 0;
+  let frozen = false;
+  const runtime = {
+    async prepare() { return { carrier: 'acp', readOnly: true }; },
+    async recordPreparedInput(input) {
+      assert.deepEqual(input, { nativeInstructions: instructions });
+      assert.equal(frozen, false);
+      recorded = true;
+    },
+    async openProcess({ planId }) {
+      const isOpen = planId === 'native-acp-open-read-only';
+      assert.equal(planId, isOpen ? 'native-acp-open-read-only' : 'native-acp-turn-read-only');
+      const runHome = join(profileHome, 'run-' + launched++);
+      await mkdir(runHome, { mode: 0o700 });
+      const input = join(runHome, 'input.json');
+      await writeFile(input, JSON.stringify({
+        profileHome, workspace, runHome, hostHome: root, hostRuntimeRoot: root, skillMounts: [],
+        command: process.execPath, args: [fixture], role: 'fixture-member', model: 'fixture-model', instructions,
+        effectGuard: fixture, nativeSessionId: currentNativeSessionId, readOnly: true,
+        acpRegistration: { authType: 'oauth', command: 'agy', startupArgs: ['acp'] },
+        profileSettings: { 'agyProfile.enabled': true, 'agyProfile.carrier': 'acp', 'agyProfile.model': 'fixture-model', 'agyProfile.trustedWorkspaces': [workspace] },
+      }), { mode: 0o600 });
+      const child = spawn(process.execPath, [helper, isOpen ? 'acp-inspect' : 'acp-turn'], {
+        cwd: profileHome, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+        env: { ...process.env, AGENT_ADAPTER_INPUT_FILE: input, HOME: profileHome, USERPROFILE: profileHome },
+      });
+      const closed = once(child, 'close');
+      t.after(async () => { if (child.exitCode === null && child.signalCode === null) child.kill(); await closed; });
+      return {
+        stdout: child.stdout,
+        stderr: child.stderr,
+        exit: (async function* () { const [code, signal] = await closed; yield { code, signal }; })(),
+        async writeFrozenInput() {
+          assert.equal(recorded, true);
+          frozen = true;
+          child.stdin.write(JSON.stringify({ prompt }) + '\n');
+        },
+        async endInput() { child.stdin.end(); },
+        async terminate() {
+          if (child.exitCode === null && child.signalCode === null) child.kill();
+          await closed;
+        },
+      };
+    },
+  };
+  const actions = adapter.create().start().actions;
+  const context = { signal: t.signal, nativeRuntime: runtime };
+  const opened = await actions.openSession({ sessionId: 'host-fixture', instructions }, context);
+  assert.deepEqual(opened, { ok: true, binding: { state: 'pending_first_input' } });
+  const events = await Array.fromAsync(actions.startTurn({
+    sessionId: 'host-fixture', invocationId: 'turn-fixture', prompt,
+  }, context));
+  assert.deepEqual(events, [
+    { type: 'native_bound', nativeSessionId: 'native-fixture' },
+    { type: 'output', text: 'Native ACP fixture' },
+    { type: 'done', outcome: 'completed' },
+  ]);
+  assert.deepEqual(JSON.parse(await readFile(join(profileHome, '.gemini/antigravity-acp/settings.json'), 'utf8')), {
+    auth: { type: 'oauth-personal' },
+  });
+  currentNativeSessionId = 'native-fixture';
+  const resumed = await actions.openSession({
+    sessionId: 'host-resume', instructions, resume: { nativeSessionId: currentNativeSessionId },
+  }, context);
+  assert.deepEqual(resumed, { ok: true, binding: { state: 'bound', nativeSessionId: 'native-fixture' } });
+});
+
+const FIXTURE = '' +
+  'import { createInterface } from "node:readline";\n' +
+  'for await (const line of createInterface(process.stdin)) {\n' +
+  '  const frame = JSON.parse(line); let result;\n' +
+  '  if (frame.method === "initialize") result = { agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } };\n' +
+  '  if (frame.method === "session/new" || frame.method === "session/load") {\n' +
+  '    if (frame.params._meta.antigravity.systemPrompt.append !== "# Fixture native L0") process.exit(2);\n' +
+  '    if (frame.params._meta.antigravity.enabledTools.length !== 0) process.exit(3);\n' +
+  '    result = { sessionId: "native-fixture", models: { currentModelId: "fixture-model" } };\n' +
+  '  }\n' +
+  '  if (frame.method === "session/prompt") {\n' +
+  '    if (frame.params.prompt[0].text !== "the frozen request") process.exit(4);\n' +
+  '    console.log(JSON.stringify({ jsonrpc:"2.0", method:"session/update", params:{ sessionId:"native-fixture", update:{ sessionUpdate:"agent_message_chunk", content:{ type:"text", text:"Native ACP fixture" } } } }));\n' +
+  '    result = { stopReason: "end_turn" };\n' +
+  '  }\n' +
+  '  if (frame.id !== undefined) console.log(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result }));\n' +
+  '}\n';

@@ -1,4 +1,5 @@
 import { basename, dirname } from 'node:path';
+import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
 import { createAgyStdioAcp } from './acp-stdio.mjs';
 import { streamAgyAcpTurn } from './acp-turn.mjs';
 import {
@@ -120,10 +121,11 @@ function create() {
             }
             if (runtime.openProcess && runtime.prepare) {
               try {
-                const { readOnly } = await runtime.prepare({
+                const { readOnly, carrier } = await runtime.prepare({
                   hostSessionId: input.sessionId, resumeNativeSessionId: nativeSessionId, instructions: input.instructions,
                 }, context.signal);
-                const planId = readOnly ? 'native-cli-open-read-only' : 'native-cli-open';
+                const plan = carrier === 'acp' ? 'native-acp-open' : 'native-cli-open';
+                const planId = readOnly ? plan + '-read-only' : plan;
                 const child = await runtime.openProcess({ hostSessionId: input.sessionId, planId }, context.signal);
                 const verified = await inspectAgyNativeProcess(child, context.signal);
                 if (!verified.ok || verified.nativeSessionId !== nativeSessionId) {
@@ -132,7 +134,7 @@ function create() {
                     reason: verified.setupRequired ? 'AGY_NATIVE_SETUP_REQUIRED' : 'Antigravity conversation unavailable',
                   };
                 }
-                sessions.set(input.sessionId, { carrier: 'cli', nativeSessionId });
+                sessions.set(input.sessionId, { carrier: carrier === 'acp' ? 'planned-acp' : 'cli', nativeSessionId });
                 return {
                   ok: true, binding: nativeSessionId ? { state: 'bound', nativeSessionId } : { state: 'pending_first_input' },
                 };
@@ -208,7 +210,7 @@ function create() {
             const runtime = context?.nativeRuntime;
             const granted = session?.carrier === 'host-acp' ? runtime?.acp
               : session?.carrier === 'acp' ? runtime?.acpStdio
-              : session?.carrier === 'cli' ? runtime?.openProcess : runtime?.run;
+              : session?.carrier === 'cli' || session?.carrier === 'planned-acp' ? runtime?.openProcess : runtime?.run;
             if (!session || turns.has(input.sessionId) || !granted)
               throw new Error('Antigravity session unavailable');
             const controller = new AbortController();
@@ -246,6 +248,47 @@ function create() {
               } finally {
                 turns.delete(input.sessionId);
                 await runtime.acpStdio.finish?.();
+              }
+              return;
+            }
+            if (session.carrier === 'planned-acp') {
+              let child;
+              try {
+                const { readOnly } = await runtime.prepare({
+                  hostSessionId: input.sessionId, resumeNativeSessionId: session.nativeSessionId, instructions: input.instructions,
+                }, signal);
+                child = await runtime.openProcess({
+                  hostSessionId: input.sessionId, planId: readOnly ? 'native-acp-turn-read-only' : 'native-acp-turn',
+                }, signal);
+                const retired = Array.fromAsync(child.exit);
+                void retired.catch(() => undefined);
+                void (async () => { for await (const _ of child.stderr) { /* drained */ } })().catch(() => undefined);
+                const frames = readNdjson(child.stdout);
+                const { value } = await frames.next();
+                const id = value?.nativeSessionId;
+                if (
+                  value?.event !== 'acp_bound' || typeof id !== 'string' || !nativeKey.test(id) ||
+                  (session.nativeSessionId && session.nativeSessionId !== id)
+                ) throw new Error('Antigravity ACP did not confirm its admitted conversation');
+                await runtime.recordPreparedInput({ nativeInstructions: value.nativeInstructions }, signal);
+                session.nativeSessionId = id;
+                yield { type: 'native_bound', nativeSessionId: id };
+                await child.writeFrozenInput();
+                await child.endInput();
+                const acp = { async *prompt() {
+                  for await (const packet of frames) {
+                    if (packet.event !== 'acp_frame') throw new Error('Antigravity ACP returned an unexpected frame');
+                    if (packet.frame.kind === 'terminal') {
+                      const [exit] = await retired;
+                      if (exit?.code !== 0) throw new Error('Antigravity ACP did not retire normally');
+                    }
+                    yield packet.frame;
+                  }
+                } };
+                yield* streamAgyAcpTurn(acp, input, id, signal);
+              } finally {
+                turns.delete(input.sessionId);
+                await child?.terminate();
               }
               return;
             }

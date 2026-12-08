@@ -5,6 +5,7 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 
 import { dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
+import { inspectAgyAcp, runAgyAcpHelper } from './native-acp-helper.mjs';
 import { materializeAgyNativeAgentFile } from './native-cli/agy-native-agent-file.ts';
 import { prepareAgyNativeKeychain } from './native-cli/agy-native-keychain.ts';
 import { buildAgyNativePolicy, discoverAdmittedWorkspaceCustomizations, preflightAgyNativeWorkspace } from './native-cli/agy-native-policy.ts';
@@ -215,6 +216,8 @@ async function main() {
   const inputPath = process.env.AGENT_ADAPTER_INPUT_FILE;
   if (!inputPath) throw new Error('Antigravity helper input unavailable');
   const input = JSON.parse(readFileSync(inputPath, 'utf8'));
+  if (process.argv[2] === 'acp-inspect') return writeRecord(inspectAgyAcp(input));
+  if (process.argv[2] === 'acp-turn') return runAgyAcpHelper(input, writeRecord);
   const profile = resolveProfile(input);
   if (process.argv[2] === 'inspect') {
     const { profileHome, nativeSessionId } = input;

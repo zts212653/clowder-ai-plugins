@@ -39,6 +39,206 @@
       },
       "launchPlan": [
         {
+          "id": "native-acp-open",
+          "carrier": "acp",
+          "action": "openSession",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "agy",
+              "configuredProfile": {
+                "rootField": "agyProfile.homeRoot",
+                "rootEnvironment": "CAT_CAFE_AGY_PROFILE_ROOT",
+                "defaultRoot": ".cat-cafe/agy-profiles",
+                "nameField": "agyProfile.profileId",
+                "directory": "acp"
+              },
+              "resumeBinding": true,
+              "profileFields": [
+                "agyProfile.enabled",
+                "agyProfile.carrier",
+                "agyProfile.model",
+                "agyProfile.autoApprove",
+                "agyProfile.trustedWorkspaces",
+                "agyProfile.allowWorkspaceWrites",
+                "agyProfile.allowWorkspaceExecutableConfig",
+                "executionApproval"
+              ]
+            }
+          },
+          "args": [
+            "acp-inspect"
+          ],
+          "cwd": "privateHome",
+          "privateCwd": {
+            "directory": "cwd",
+            "suffix": "workspaceHash"
+          },
+          "transport": "stdio"
+        },
+        {
+          "id": "native-acp-open-read-only",
+          "carrier": "acp",
+          "mode": "read_only",
+          "action": "openSession",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "agy",
+              "configuredProfile": {
+                "rootField": "agyProfile.homeRoot",
+                "rootEnvironment": "CAT_CAFE_AGY_PROFILE_ROOT",
+                "defaultRoot": ".cat-cafe/agy-profiles",
+                "nameField": "agyProfile.profileId",
+                "directory": "acp"
+              },
+              "resumeBinding": true,
+              "profileFields": [
+                "agyProfile.enabled",
+                "agyProfile.carrier",
+                "agyProfile.model",
+                "agyProfile.autoApprove",
+                "agyProfile.trustedWorkspaces",
+                "agyProfile.allowWorkspaceWrites",
+                "agyProfile.allowWorkspaceExecutableConfig",
+                "executionApproval"
+              ]
+            }
+          },
+          "args": [
+            "acp-inspect"
+          ],
+          "cwd": "privateHome",
+          "privateCwd": {
+            "directory": "cwd",
+            "suffix": "workspaceHash"
+          },
+          "transport": "stdio"
+        },
+        {
+          "id": "native-acp-turn",
+          "carrier": "acp",
+          "action": "startTurn",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "agy",
+              "configuredProfile": {
+                "rootField": "agyProfile.homeRoot",
+                "rootEnvironment": "CAT_CAFE_AGY_PROFILE_ROOT",
+                "defaultRoot": ".cat-cafe/agy-profiles",
+                "nameField": "agyProfile.profileId",
+                "directory": "acp"
+              },
+              "resumeBinding": true,
+              "profileFields": [
+                "agyProfile.enabled",
+                "agyProfile.carrier",
+                "agyProfile.model",
+                "agyProfile.autoApprove",
+                "agyProfile.trustedWorkspaces",
+                "agyProfile.allowWorkspaceWrites",
+                "agyProfile.allowWorkspaceExecutableConfig",
+                "executionApproval"
+              ],
+              "acpMcpConfiguration": true,
+              "messageImages": true,
+              "runDirectory": ".cat-cafe-native-runs",
+              "profileLease": {
+                "runMarker": {
+                  "prefix": "--gemini_dir=",
+                  "path": ".gemini"
+                },
+                "orphanCredentialDirectory": ".gemini/config/cat-cafe-credentials"
+              },
+              "effectGuard": true,
+              "skillMount": "gemini",
+              "approvalBridge": {
+                "providerId": "agy-native",
+                "method": "ACP request_permission",
+                "titlePrefix": "AGY 请求执行"
+              },
+              "recordPreparedInput": true
+            }
+          },
+          "args": [
+            "acp-turn"
+          ],
+          "cwd": "privateHome",
+          "privateCwd": {
+            "directory": "cwd",
+            "suffix": "workspaceHash"
+          },
+          "transport": "stdio",
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"prompt\":{{input}}}"
+          }
+        },
+        {
+          "id": "native-acp-turn-read-only",
+          "carrier": "acp",
+          "mode": "read_only",
+          "action": "startTurn",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "agy",
+              "configuredProfile": {
+                "rootField": "agyProfile.homeRoot",
+                "rootEnvironment": "CAT_CAFE_AGY_PROFILE_ROOT",
+                "defaultRoot": ".cat-cafe/agy-profiles",
+                "nameField": "agyProfile.profileId",
+                "directory": "acp"
+              },
+              "resumeBinding": true,
+              "profileFields": [
+                "agyProfile.enabled",
+                "agyProfile.carrier",
+                "agyProfile.model",
+                "agyProfile.autoApprove",
+                "agyProfile.trustedWorkspaces",
+                "agyProfile.allowWorkspaceWrites",
+                "agyProfile.allowWorkspaceExecutableConfig",
+                "executionApproval"
+              ],
+              "messageImages": true,
+              "runDirectory": ".cat-cafe-native-runs",
+              "profileLease": {
+                "runMarker": {
+                  "prefix": "--gemini_dir=",
+                  "path": ".gemini"
+                },
+                "orphanCredentialDirectory": ".gemini/config/cat-cafe-credentials"
+              },
+              "effectGuard": true,
+              "skillMount": "gemini",
+              "recordPreparedInput": true
+            }
+          },
+          "args": [
+            "acp-turn"
+          ],
+          "cwd": "privateHome",
+          "privateCwd": {
+            "directory": "cwd",
+            "suffix": "workspaceHash"
+          },
+          "transport": "stdio",
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"prompt\":{{input}}}"
+          }
+        },
+        {
           "id": "native-cli-open",
           "carrier": "cli",
           "action": "openSession",

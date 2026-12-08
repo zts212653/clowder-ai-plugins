@@ -31,7 +31,7 @@ export function createAgyStdioAcp(child) {
     async open(resumeId, plan, signal) {
       capabilities = (await request('initialize', { protocolVersion: 1 }, signal)).agentCapabilities;
       const prepared = await plan(capabilities);
-      const params = { cwd: prepared.cwd, mcpServers: [], _meta: prepared.meta };
+      const params = { cwd: prepared.cwd, mcpServers: prepared.mcpServers ?? [], _meta: prepared.meta };
       const restored = await (resumeId
         ? request(prepared.resume ? 'session/resume' : 'session/load', { ...params, sessionId: resumeId }, signal)
         : request('session/new', params, signal));
