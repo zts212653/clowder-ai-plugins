@@ -27,7 +27,7 @@ test('Kimi options use admitted local defaults and selected model effort capabil
   });
 
   assert.equal(reads, 1);
-  assert.deepEqual(result.capabilities.carriers, ['cli', 'acp']);
+  assert.equal(Object.hasOwn(result, 'capabilities'), false);
   assert.equal(result.configuredModel, 'team');
   assert.equal(result.configuredEffort, 'medium');
   assert.deepEqual(result.effortOptions, [{ value: 'low', label: 'low' }]);

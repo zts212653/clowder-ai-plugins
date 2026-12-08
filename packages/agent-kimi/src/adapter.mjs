@@ -99,7 +99,6 @@ function create() {
               ...(defaultModel ? { configuredModel: defaultModel } : {}),
               ...(defaultEffort ? { configuredEffort: defaultEffort } : {}),
               ...(selected ? { effortOptions: selected.efforts } : {}),
-              capabilities,
             };
           },
           async catalog(input, context) {
