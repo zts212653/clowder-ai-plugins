@@ -1,6 +1,6 @@
 import type { SessionInitPayload, SessionInitResult } from '@clowder-ai/plugin-contract';
 import { validateManifest } from '@clowder-ai/plugin-contract/manifest-validation';
-import { knowledgeOperations, libraryReadOperations } from '@clowder-ai/plugin-memory-contract/library';
+import { knowledgeOperations, libraryPageDocumentOperations, libraryReadOperations } from '@clowder-ai/plugin-memory-contract/library';
 import { distillationOperations, governanceOperations, reflectDispatchSchema } from '@clowder-ai/plugin-memory-contract/governance';
 import { isAbsolute } from 'node:path';
 import {
@@ -52,6 +52,7 @@ import { dispatchThreadIndexWrite, dispatchThreadRecall } from './operations/ind
 import { dispatchSummaryCommit, dispatchSummaryMaintenance } from './operations/index-summary.js';
 import { dispatchIndexVectorsCommit } from './operations/index-vectors.js';
 import { dispatchIndexStatus } from './operations/index-status.js';
+import { createMemoryPageDocuments } from './operations/library-page-documents.js';
 import { createLibraryRead } from './operations/library-read.js';
 import { createKnowledgeFeed } from './operations/knowledge-feed.js';
 import { ThreadKvOperations } from './operations/kv.js';
@@ -109,7 +110,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady,
-  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
+  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, pageDocumentReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -127,6 +128,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   curationReady: boolean;
   queryReplayReady: boolean;
   libraryReadReady: boolean;
+  pageDocumentReady: boolean;
   peopleOwnerMutationsReady: boolean;
   peopleRedactionReady: boolean;
   peopleDeferredReadReady: boolean;
@@ -155,6 +157,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...(projectReady ? [...governanceOperations, ...knowledgeOperations, 'perspectives.run'] : []),
       ...(queryReplayReady ? ['f163.query_replay'] : []),
       ...(libraryReadReady ? libraryReadOperations : []),
+      ...(pageDocumentReady ? libraryPageDocumentOperations : []),
       ...(peopleOwnerMutationsReady ? ['people.claim.correct', 'people.claim.retire', 'people.event.amend'] : []),
       ...(peopleRedactionReady ? ['people.redact'] : []),
       ...(peopleForgetReady ? ['people.forget'] : []),
@@ -310,6 +313,8 @@ async function activate(ports: MemoryHostPorts) {
     },
   );
   const search = new SearchOperations(storage.db, ports.memoryEmbedding, () => memorySource.assertCurrent());
+  const pageDocuments = ports.memoryPageDocuments && memoryData.projectIndex &&
+    createMemoryPageDocuments(ports.memoryPageDocuments, search, memorySource, memoryData.projectIndex.ownerUserId);
   const projectIndexClaims = new Set<string>();
   const documents = memoryData.projectIndex && new ProjectDocumentIndex(storage, memoryData.projectIndex);
   const knowledge = documents && memoryData.projectIndex && createKnowledgeFeed(storage.db, memorySource,
@@ -361,6 +366,7 @@ async function activate(ports: MemoryHostPorts) {
     curationReady: Boolean(curation),
     queryReplayReady: Boolean(memoryData.projectIndex && memorySource.admitQueryReplay && memorySource.resolveQueryReplay),
     libraryReadReady: Boolean(libraryRead),
+    pageDocumentReady: Boolean(pageDocuments),
     peopleOwnerMutationsReady: Boolean(ports.memoryPeopleOwnerMutations),
     peopleRedactionReady: Boolean(ports.memoryPeopleRedaction),
     peopleDeferredReadReady: Boolean(ports.memoryPeopleDeferredRead && ports.memoryPeopleRead),
@@ -400,6 +406,8 @@ async function activate(ports: MemoryHostPorts) {
         const operation = (input as { operation?: unknown } | null)?.operation;
         if (typeof operation === 'string') {
           if (libraryRead && libraryReadOperations.some((candidate) => candidate === operation)) return libraryRead(input);
+          if (pageDocuments && libraryPageDocumentOperations.some((candidate) => candidate === operation))
+            return pageDocuments(input, caller?.signal);
           if (ports.memoryPeopleRedaction && (operation === 'people.redact' ||
             (operation === 'people.owner.action' && (input as { input?: { action?: unknown } }).input?.action === 'redact_item')))
             return dispatchPeopleRedaction(memorySource, ports.memoryPeopleRedaction, input);
