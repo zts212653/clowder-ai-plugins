@@ -81,7 +81,7 @@
     lastRot: prefs.lastRot,
     widthPreset: prefs.widthPreset,
     manualKbdLift: false,
-    phrasesOpen: prefs.phrasesOpen,
+    phrasesOpen: false,
     navOpen: false,
     panelOpen: false,
     scale: 1,
@@ -1087,6 +1087,16 @@
           savePrefs();
           syncAll();
         } else if (cmd === 'panel') {
+          if (!hasWorkbenchPanel() && typeof A === 'object' && A && typeof A.wsReopen === 'function') {
+            try {
+              A.wsReopen({}, null);
+              state.panelOpen = true;
+              setTimeout(syncAll, 500);
+              return;
+            } catch {
+              /* fall through to the existing panel toggle */
+            }
+          }
           state.panelOpen = !state.panelOpen;
           syncAll();
         } else if (cmd === 'ime') {
@@ -1257,7 +1267,6 @@
   function renderBar() {
     if (!barEl) return;
     const nativePortrait = window.innerHeight > window.innerWidth * 1.2;
-    const showPanelBtn = hasWorkbenchPanel();
     let html = '<div class="uu-remote-bar-row"><div class="uu-remote-bar-scroll">';
     html +=
       '<button type="button" class="uu-remote-chip" data-uu-cmd="nav" data-on="' +
@@ -1278,23 +1287,15 @@
         '">0°</button>';
     }
     html +=
-      '<button type="button" class="uu-remote-chip" data-uu-cmd="width">' + widthLabel(state.widthPreset) + '</button>';
-    if (showPanelBtn) {
-      html +=
-        '<button type="button" class="uu-remote-chip" data-uu-cmd="panel" data-on="' +
-        (state.panelOpen ? '1' : '0') +
-        '">' +
-        (state.panelOpen ? '回对话' : '工作台') +
-        '</button>';
-    }
+      '<button type="button" class="uu-remote-chip" data-uu-cmd="panel" data-on="' +
+      (state.panelOpen ? '1' : '0') +
+      '">' +
+      (state.panelOpen ? '回对话' : '工作台') +
+      '</button>';
     html +=
       '<button type="button" class="uu-remote-chip" data-uu-cmd="ime" data-on="' +
       (state.imeOpen ? '1' : '0') +
       '">⌨️键盘</button>';
-    html +=
-      '<button type="button" class="uu-remote-chip" data-uu-cmd="phrases" data-on="' +
-      (state.phrasesOpen ? '1' : '0') +
-      '">快捷</button>';
     html += '</div>';
     html += '<button type="button" class="uu-remote-chip" data-uu-cmd="off" data-tone="exit">✕桌面</button>';
     html += '</div>';
