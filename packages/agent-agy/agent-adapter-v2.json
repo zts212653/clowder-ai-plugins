@@ -55,7 +55,13 @@
                 "nameField": "agyProfile.profileId",
                 "directory": "acp"
               },
-              "profileFields": ["agyProfile.enabled", "agyProfile.carrier", "agyProfile.model"]
+              "profileFields": ["agyProfile.enabled", "agyProfile.carrier", "agyProfile.model"],
+              "runDirectory": ".cat-cafe-native-runs",
+              "profileLease": {
+                "scope": "profile",
+                "runMarker": { "prefix": "--gemini_dir=", "path": ".gemini" },
+                "orphanCredentialDirectory": ".gemini/config/cat-cafe-credentials"
+              }
             }
           },
           "args": ["acp-history"],
@@ -80,7 +86,13 @@
                 "nameField": "agyProfile.profileId",
                 "directory": "acp"
               },
-              "profileFields": ["agyProfile.enabled", "agyProfile.carrier", "agyProfile.model"]
+              "profileFields": ["agyProfile.enabled", "agyProfile.carrier", "agyProfile.model"],
+              "runDirectory": ".cat-cafe-native-runs",
+              "profileLease": {
+                "scope": "profile",
+                "runMarker": { "prefix": "--gemini_dir=", "path": ".gemini" },
+                "orphanCredentialDirectory": ".gemini/config/cat-cafe-credentials"
+              }
             }
           },
           "args": ["acp-history"],
@@ -201,6 +213,7 @@
               "messageImages": true,
               "runDirectory": ".cat-cafe-native-runs",
               "profileLease": {
+                "scope": "profile",
                 "runMarker": {
                   "prefix": "--gemini_dir=",
                   "path": ".gemini"
@@ -263,6 +276,7 @@
               "messageImages": true,
               "runDirectory": ".cat-cafe-native-runs",
               "profileLease": {
+                "scope": "profile",
                 "runMarker": {
                   "prefix": "--gemini_dir=",
                   "path": ".gemini"

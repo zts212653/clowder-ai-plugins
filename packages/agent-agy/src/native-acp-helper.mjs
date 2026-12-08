@@ -102,7 +102,7 @@ function openAgyAcpProcess(input, gemini) {
   const env = { ...process.env };
   delete env.AGENT_ADAPTER_INPUT_FILE;
   const native = spawn(input.command, [...input.args, 'acp'], {
-    cwd: process.cwd(), windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'],
+    cwd: process.cwd(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...env, GEMINI_HOME: gemini, AGY_ACP_DEFAULT_MODEL: input.model,
       CAT_CAFE_RUNTIME_ROOT: input.hostRuntimeRoot, CAT_CAFE_NATIVE_TOOL_HOME: input.hostHome,
@@ -111,7 +111,19 @@ function openAgyAcpProcess(input, gemini) {
   });
   const closed = once(native, 'close');
   void closed.catch(() => undefined);
-  return createAgyStdioAcp({
+  let activeSession;
+  let failed = false;
+  let diagnostic = '';
+  native.stderr.on('data', (chunk) => {
+    const lines = (diagnostic + chunk.toString()).slice(-8192).split('\n');
+    diagnostic = lines.pop() ?? '';
+    for (const line of lines) {
+      const id =
+        /(?:Antigravity SDK error processing prompt for session|Agent connection lost for session|Failed to rebuild agent for session)\s+([A-Za-z0-9_-]+)(?:\s|$)/.exec(line)?.[1];
+      if (id && id === activeSession) failed = true;
+    }
+  });
+  const acp = createAgyStdioAcp({
     stdout: native.stdout, stderr: [],
     write: (bytes) => new Promise((resolve, reject) => native.stdin.write(bytes, (error) => error ? reject(error) : resolve())),
     async terminate() {
@@ -119,6 +131,13 @@ function openAgyAcpProcess(input, gemini) {
       await closed;
     },
   });
+  return {
+    acp,
+    observeSession(id) {
+      activeSession = id;
+      return () => failed;
+    },
+  };
 }
 
 export async function readAgyAcpHistory(input) {
@@ -140,7 +159,7 @@ export async function readAgyAcpHistory(input) {
     if (!isAbsolute(reported) || reported.split(/[/\\]/).includes('..')) return false;
     return windows ? resolve(reported).toLowerCase() === workspace.toLowerCase() : normalize(reported) === workspace;
   };
-  const acp = openAgyAcpProcess(input, gemini);
+  const { acp } = openAgyAcpProcess(input, gemini);
   const signal = AbortSignal.timeout(8_000);
   const seen = new Set();
   let cursor;
@@ -149,7 +168,7 @@ export async function readAgyAcpHistory(input) {
       if (cursor) seen.add(cursor);
       const page = await acp.list(workspace, cursor, signal);
       const sessions = page.sessions.flatMap(({ sessionId, updatedAt, cwd }) => {
-        if (!nativeKey.test(sessionId) || !sameWorkspace(cwd)) return [];
+        if (typeof sessionId !== 'string' || !nativeKey.test(sessionId) || !sameWorkspace(cwd)) return [];
         const timestamp = Date.parse(updatedAt ?? '');
         return [{
           sessionId, clientId: 'google', projectPath: workspace, firstPrompt: '', turnCount: null,
@@ -171,7 +190,7 @@ export async function runAgyAcpHelper(input, writeRecord) {
   const preferences = config(input);
   const gemini = prepareProfile(input);
   await restoreAgyAcpSnapshot(input, preferences.saved);
-  const acp = openAgyAcpProcess(input, gemini);
+  const { acp, observeSession } = openAgyAcpProcess(input, gemini);
   const signal = AbortSignal.timeout(10 * 60_000);
   try {
     let imagesAllowed = false;
@@ -237,8 +256,17 @@ export async function runAgyAcpHelper(input, writeRecord) {
       });
       return decision.decision === 'allow' ? { outcome: 'selected', optionId: allow } : denied;
     };
-    for await (const frame of acp.prompt({ prompt: packet.value.prompt, images, permission }, signal))
+    const providerFailed = observeSession(id);
+    for await (const frame of acp.prompt({ prompt: packet.value.prompt, images, permission }, signal)) {
+      if (frame.kind === 'terminal' && frame.stopReason === 'end_turn') {
+        await new Promise((resolve) => setImmediate(resolve));
+        if (providerFailed()) {
+          await writeRecord({ event: 'acp_frame', frame: { ...frame, stopReason: 'refusal' } });
+          break;
+        }
+      }
       await writeRecord({ event: 'acp_frame', frame });
+    }
   } finally {
     await acp.release();
   }

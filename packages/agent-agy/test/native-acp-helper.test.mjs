@@ -23,6 +23,7 @@ test('AGY declared ACP launches a signed helper that owns native L0 and reads on
   let currentNativeSessionId;
   let launched = 0;
   let frozen = false;
+  let nativeError = false;
   const runtime = {
     async prepare() { return { carrier: 'acp', readOnly: true }; },
     async recordPreparedInput(input) {
@@ -39,7 +40,7 @@ test('AGY declared ACP launches a signed helper that owns native L0 and reads on
       const input = join(runHome, 'input.json');
       await writeFile(input, JSON.stringify({
         profileHome, workspace, runHome, hostHome: root, hostRuntimeRoot: root, skillMounts: [],
-        command: process.execPath, args: [fixture], role: 'fixture-member', model: 'fixture-model', instructions,
+        command: process.execPath, args: [fixture, ...(nativeError ? ['native-error'] : [])], role: 'fixture-member', model: 'fixture-model', instructions,
         effectGuard: fixture, nativeSessionId: currentNativeSessionId, readOnly: true,
         localSession: isHistory ? (planId === 'native-acp-list' ? { limit: 2 } : { sessionId: hostSessionId }) : undefined,
         acpRegistration: { authType: 'oauth', command: 'agy', startupArgs: ['acp'] },
@@ -96,6 +97,13 @@ test('AGY declared ACP launches a signed helper that owns native L0 and reads on
     ...metadata, sessionId: 'older-fixture', lastActivityAt: 0,
   });
   await assert.rejects(actions.inspectLocalSession({ sessionId: 'foreign-fixture' }, context), /local sessions unavailable/);
+  nativeError = true;
+  recorded = false;
+  frozen = false;
+  const failed = await Array.fromAsync(actions.startTurn({
+    sessionId: 'host-resume', invocationId: 'turn-error', prompt,
+  }, context));
+  assert.equal(failed.at(-1)?.outcome, 'failed');
 });
 
 const FIXTURE = '' +
@@ -111,6 +119,10 @@ const FIXTURE = '' +
   '  }\n' +
   '  if (frame.method === "session/prompt") {\n' +
   '    if (frame.params.prompt[0].text !== "the frozen request") process.exit(4);\n' +
+  '    if (process.argv.includes("native-error")) {\n' +
+  '      process.stderr.write("ERROR: Antigravity SDK error processing prompt for ses");\n' +
+  '      process.stderr.write("sion native-fixture\\n");\n' +
+  '    }\n' +
   '    console.log(JSON.stringify({ jsonrpc:"2.0", method:"session/update", params:{ sessionId:"native-fixture", update:{ sessionUpdate:"agent_message_chunk", content:{ type:"text", text:"Native ACP fixture" } } } }));\n' +
   '    result = { stopReason: "end_turn" };\n' +
   '  }\n' +
