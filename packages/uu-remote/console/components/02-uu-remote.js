@@ -3,12 +3,6 @@
   'use strict';
 
   const PLUGIN_ID = 'official.uu-remote';
-  if (typeof PDL_COMPONENTS === 'object' && PDL_COMPONENTS) {
-    PDL_COMPONENTS['plugin:official.uu-remote/hud'] = function () {
-      return '';
-    };
-  }
-
   if (window.__CLOWDER_UU_REMOTE_CONSOLE__) {
     window.__CLOWDER_UU_REMOTE_CONSOLE__.refresh();
     return;
