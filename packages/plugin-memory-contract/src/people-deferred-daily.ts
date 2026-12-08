@@ -49,7 +49,7 @@ export function getDeferredPersonDailySlot(now: number, timeZone: string): strin
 
 /** Native storage and envelope delivery scoped by the one active declared schedule occurrence. */
 export interface MemoryDeferredPersonDailyPort {
-  scheduleScope(): Promise<{ ownerUserId: string; timeZone: string; now: number }>;
+  scheduleScope(): Promise<{ ownerUserId: string; timeZone: string; now: number; scheduledAt?: number }>;
   openDailyOccurrence(input: z.infer<typeof deferredPersonDailyOccurrenceSchema>): Promise<boolean>;
   listReady(input: z.infer<typeof deferredPersonDailyListSchema>): Promise<readonly DeferredPersonMemoryReceipt[]>;
   expireClaim(input: z.infer<typeof deferredPersonDailyClaimRefSchema>): Promise<void>;

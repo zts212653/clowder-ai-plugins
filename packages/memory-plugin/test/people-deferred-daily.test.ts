@@ -42,6 +42,7 @@ const old = row('c');
 
 function fixture() {
   let time = now;
+  let scheduledAt: number | undefined;
   let accepted = true;
   let eligible = true;
   let bind = true;
@@ -63,7 +64,7 @@ function fixture() {
   ]);
   const port: MemoryDeferredPersonDailyPort = {
     async scheduleScope() {
-      return { ownerUserId, now: time, timeZone: 'Asia/Shanghai' };
+      return { ownerUserId, now: time, timeZone: 'Asia/Shanghai', scheduledAt };
     },
     async openDailyOccurrence({ localDay }) {
       assert.equal(localDay, '2026-12-08');
@@ -130,6 +131,9 @@ function fixture() {
   let next = 0;
   return {
     events,
+    setScheduledAt: (time: number) => {
+      scheduledAt = time;
+    },
     port,
     receipts,
     setTime: (t: number) => {
@@ -232,4 +236,13 @@ test('deferred clerk keeps native approved reentry, releases retry-later and omi
   assert.deepEqual(await f.run(), { processed: 1 });
   assert.ok(f.events.includes('release:2'));
   assert.ok(!f.events.includes('release:3'));
+});
+
+test('a queued approved daily occurrence uses its scheduled calendar slot and actual lease expiry clock', async () => {
+  const f = fixture();
+  f.setScheduledAt(now - 20_000);
+  f.setTime(now + 90_000);
+  assert.equal(getDeferredPersonDailySlot(now + 90_000, 'Asia/Shanghai'), null);
+  assert.deepEqual(await f.run(), { processed: 2 });
+  assert.ok(f.events.includes('expire'));
 });

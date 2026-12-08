@@ -21,8 +21,8 @@ export async function runDeferredPersonDaily(
 ) {
   deferredPersonDailyScheduleInputSchema.parse(value);
   signal?.throwIfAborted();
-  const { ownerUserId, timeZone, now } = await native.scheduleScope();
-  const localDay = getDeferredPersonDailySlot(now, timeZone);
+  const { ownerUserId, timeZone, now, scheduledAt } = await native.scheduleScope();
+  const localDay = getDeferredPersonDailySlot(scheduledAt ?? now, timeZone);
   if (!localDay || !(await native.openDailyOccurrence({ localDay }))) return { processed: 0 };
   const ready = deferredPersonMemoryReceiptSchema
     .array()
