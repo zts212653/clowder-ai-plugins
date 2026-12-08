@@ -156,8 +156,9 @@ test('supplements the exact active turn and observes a distinct read receipt', a
   assert.deepEqual(await f.actions.input({ ...input, invocationId: 'stale' }), { status: 'turn_ended' });
   assert.deepEqual(await f.actions.input({ ...input, text: '  ' }), { status: 'rejected', reason: 'invalid_input' });
   assert.deepEqual(await f.actions.input({ ...input, force: true, images: ['G:/isolated-project/figure.png'] }), {
-    status: 'accepted',
+    status: 'rejected', reason: 'invalid_input',
   });
+  assert.deepEqual(await f.actions.input({ ...input, force: true }), { status: 'accepted' });
   assert.equal(await f.actions.inspectInput(input), 'accepted');
   assert.equal(await f.actions.inspectInput({ ...input, invocationId: 'stale' }), 'unknown');
   const process = f.processes[0];
@@ -167,10 +168,7 @@ test('supplements the exact active turn and observes a distinct read receipt', a
     threadId: nativeThread,
     expectedTurnId: nativeTurn,
     clientUserMessageId: input.deliveryId,
-    input: [
-      { type: 'text', text: input.text },
-      { type: 'localImage', path: 'G:/isolated-project/figure.png' },
-    ],
+    input: [{ type: 'text', text: input.text }],
   });
 
   const observed = (threadId, turnId, clientId, method = 'item/completed') =>

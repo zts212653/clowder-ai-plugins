@@ -267,7 +267,7 @@ function create() {
                 }
                 sessions.set(input.sessionId, {
                   rpc, nativeId: id, model: input.model, effort: input.effort, mcpPolicy, nativePolicy,
-                  watcher: watcherPlan, liveMcpServers,
+                  watcher: watcherPlan, liveMcpServers, inputDisabled: input.inputDisabled === true,
                   resumedRole: !watcher && (roleInstructions || planMode) && {
                     mode: planMode ? 'plan' : 'default',
                     instructions: planMode ? input.instructions : roleInstructions,
@@ -836,35 +836,28 @@ function create() {
           },
           async input({ sessionId, invocationId, deliveryId, text, images }) {
             const session = sessions.get(sessionId);
-            if (session?.liveMcpServers) return { status: 'rejected', reason: 'invalid_input' };
+            if (session?.watcher || session?.liveMcpServers || session?.inputDisabled || (Array.isArray(images) && images.length))
+              return { status: 'rejected', reason: 'invalid_input' };
             const turn = session?.turn;
             if (!turn?.id || turn.invocationId !== invocationId || turn.ended || turn.cancelRequested)
               return { status: 'turn_ended' };
 
-            if (session.watcher) return { status: 'rejected', reason: 'invalid_input' };
-            const hasText = text.trim().length > 0;
-            const imagePaths = (images ?? []).filter((path) => path.length > 0);
-            if (!hasText && imagePaths.length === 0) return { status: 'rejected', reason: 'invalid_input' };
-            const input = [
-              ...(hasText ? [{ type: 'text', text }] : []),
-              ...imagePaths.map((path) => ({ type: 'localImage', path })),
-            ];
-            const content = JSON.stringify(input);
+            if (!text.trim()) return { status: 'rejected', reason: 'invalid_input' };
             const previous = turn.inputDeliveries.get(deliveryId);
             if (previous)
-              return previous.content === content ? previous.result : { status: 'rejected', reason: 'invalid_input' };
+              return previous.content === text ? previous.result : { status: 'rejected', reason: 'invalid_input' };
 
             const result = session.rpc.request('turn/steer', {
               threadId: session.nativeId,
               expectedTurnId: turn.id,
               clientUserMessageId: deliveryId,
-              input,
+              input: [{ type: 'text', text }],
             }).then(
               (reply) => ({ status: reply?.turnId === turn.id ? 'accepted' : 'unknown' }),
               // A lost response does not prove the turn did not receive the input.
               () => ({ status: 'unknown' }),
             );
-            turn.inputDeliveries.set(deliveryId, { content, result, read: false });
+            turn.inputDeliveries.set(deliveryId, { content: text, result, read: false });
             return result;
           },
           async inspectInput({ sessionId, invocationId, deliveryId }) {
