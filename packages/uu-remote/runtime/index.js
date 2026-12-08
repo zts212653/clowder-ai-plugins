@@ -155,6 +155,7 @@ export function createUuRemotePlugin(options = {}) {
             pushMonitor = new PushMonitor({
               host,
               service,
+              displayProbe: service.displayProbe,
               fetchImpl: options.fetchImpl,
               pollIntervalMs: options.pollIntervalMs,
               now: options.now,

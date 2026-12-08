@@ -136,6 +136,33 @@ test('display probe normalizes the Windows response and caches it for 1000ms', a
   assert.equal(third.timestamp, 2500);
 });
 
+test('display probe normalizes workstation presence fields', async () => {
+  const probe = createDisplayProbe({
+    platform: 'win32',
+    now: () => 2000,
+    run: async () => ({
+      ...rawProbe,
+      presence: {
+        supported: true,
+        workstationLocked: false,
+        consoleDisplayState: 0,
+        uuSessionActive: true,
+        hasPhysicalDisplay: true,
+        anyScreenUnlockedAndOpen: true,
+      },
+    }),
+  });
+  const result = await probe();
+  assert.deepEqual(result.presence, {
+    supported: true,
+    workstationLocked: false,
+    consoleDisplayState: 0,
+    uuSessionActive: true,
+    hasPhysicalDisplay: true,
+    anyScreenUnlockedAndOpen: true,
+  });
+});
+
 test('client display matcher handles negative coordinates and 150% DPI logical bounds', () => {
   const source = readFileSync(new URL('../console/components/00-display-match.js', import.meta.url), 'utf8');
   const context = vm.createContext({});

@@ -119,6 +119,13 @@ function isSafeAvatarPath(rawPath) {
   );
 }
 
+export function isPushableExecution(execution) {
+  if (!execution || typeof execution !== 'object') return false;
+  if (execution.executionKind === 'watcher' || execution.executionKind === 'routing_guard') return false;
+  if (execution.cancelability?.reason === 'foreign_principal') return false;
+  return true;
+}
+
 export class RemoteWorkspaceService {
   #catsCache = { at: 0, list: [], names: new Map(), avatars: new Map(), avatarDataUrls: new Map() };
 
@@ -226,6 +233,7 @@ export class RemoteWorkspaceService {
       this.upstream.json('GET', '/api/executions/active?scope=all').catch(() => ({ executions: [] })),
     ]);
     const rawExecs = Array.isArray(execRes?.executions) ? execRes.executions : [];
+    const primaryExecs = rawExecs.filter(isPushableExecution);
     return {
       decisions: decisions.map((decision) => ({
         id: decision.id,
@@ -235,7 +243,7 @@ export class RemoteWorkspaceService {
         threadTitle: decision.threadTitle ?? (decision.threadId ? threadTitles.get(decision.threadId) : null) ?? null,
         summary: decision.summary ?? '需要你的确认',
       })),
-      activeExecutions: rawExecs.map((execution) => ({
+      activeExecutions: primaryExecs.map((execution) => ({
         executionId: String(execution.executionId ?? execution.id ?? ''),
         threadId: String(execution.threadId ?? ''),
         threadTitle: threadTitles.get(execution.threadId) ?? '当前对话',
