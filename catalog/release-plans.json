@@ -3,6 +3,17 @@
   "releases": [
     {
       "pluginId": "official.storage-governance",
+      "version": "0.1.0-alpha.24",
+      "integrity": "sha512-/mjVesSiiI/C58GzFXnX8H0EjG81bE/V9NICbhuZMPyq5ErsQmKgiFkX8i2tqmg/tPvX0QcWR7ZBhM8WOKzBTQ==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-15T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/issues/302",
+      "reason": "Publish the Plan C dashboard as a prerelease while the paired Host discovery review remains pending.",
+      "condition": "Before a separate activation PR, match the npm archive to this integrity and record the paired Host review and isolated Windows acceptance for this exact installed version."
+    },
+    {
+      "pluginId": "official.storage-governance",
       "version": "0.1.0-alpha.23",
       "integrity": "sha512-NDnM680UgbZAXeOFiySZbNQzyN6jesB02xffYLUrcE6BoNUeG6xkmDftXEx8620rHsWuS0QQSypEFpjB1jWjwQ==",
       "disposition": "defer",
