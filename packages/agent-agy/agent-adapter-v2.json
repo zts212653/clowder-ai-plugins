@@ -39,6 +39,56 @@
       },
       "launchPlan": [
         {
+          "id": "native-acp-list",
+          "carrier": "acp",
+          "action": "listLocalSessions",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "agy",
+              "configuredProfile": {
+                "rootField": "agyProfile.homeRoot",
+                "rootEnvironment": "CAT_CAFE_AGY_PROFILE_ROOT",
+                "defaultRoot": ".cat-cafe/agy-profiles",
+                "nameField": "agyProfile.profileId",
+                "directory": "acp"
+              },
+              "profileFields": ["agyProfile.enabled", "agyProfile.carrier", "agyProfile.model"]
+            }
+          },
+          "args": ["acp-history"],
+          "cwd": "privateHome",
+          "privateCwd": { "directory": "cwd", "suffix": "workspaceHash" },
+          "transport": "stdio"
+        },
+        {
+          "id": "native-acp-history",
+          "carrier": "acp",
+          "action": "inspectLocalSession",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "agy",
+              "configuredProfile": {
+                "rootField": "agyProfile.homeRoot",
+                "rootEnvironment": "CAT_CAFE_AGY_PROFILE_ROOT",
+                "defaultRoot": ".cat-cafe/agy-profiles",
+                "nameField": "agyProfile.profileId",
+                "directory": "acp"
+              },
+              "profileFields": ["agyProfile.enabled", "agyProfile.carrier", "agyProfile.model"]
+            }
+          },
+          "args": ["acp-history"],
+          "cwd": "privateHome",
+          "privateCwd": { "directory": "cwd", "suffix": "workspaceHash" },
+          "transport": "stdio"
+        },
+        {
           "id": "native-acp-open",
           "carrier": "acp",
           "action": "openSession",

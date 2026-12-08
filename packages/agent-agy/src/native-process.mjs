@@ -72,7 +72,7 @@ export async function* runAgyNativeProcess(child, expected, signal, recordPrepar
   }
 }
 
-export async function inspectAgyNativeProcess(child, signal) {
+export async function readAgyNativeRecord(child, signal) {
   const inspect = (async () => {
     const frames = readNdjson(child.stdout);
     const { value, done } = await frames.next();
@@ -86,9 +86,14 @@ export async function inspectAgyNativeProcess(child, signal) {
       (async () => { for await (const _chunk of child.stderr) { /* drained */ } })(),
     ]);
     signal.throwIfAborted();
-    if (result?.code === 0 && frame?.event === 'binding') return { ok: true, nativeSessionId: frame.nativeSessionId };
-    return { ok: false, setupRequired: frame?.code === 'AGY_NATIVE_SETUP_REQUIRED' };
+    return { frame, result };
   } finally {
     await child.terminate();
   }
+}
+
+export async function inspectAgyNativeProcess(child, signal) {
+  const { frame, result } = await readAgyNativeRecord(child, signal);
+  if (result?.code === 0 && frame?.event === 'binding') return { ok: true, nativeSessionId: frame.nativeSessionId };
+  return { ok: false, setupRequired: frame?.code === 'AGY_NATIVE_SETUP_REQUIRED' };
 }

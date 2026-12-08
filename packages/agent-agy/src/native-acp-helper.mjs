@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { basename, extname, isAbsolute, join } from 'node:path';
+import { basename, extname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
 import { createAgyStdioAcp } from './acp-stdio.mjs';
 import { materializeAgyNativeSkills } from './native-cli/agy-native-skills.ts';
@@ -40,7 +40,7 @@ function retainedSession(input, readOnly) {
   return saved;
 }
 
-function config(input) {
+function assertAgyAcpRegistration(input) {
   const fields = input.profileSettings;
   const registration = input.acpRegistration;
   if (
@@ -51,12 +51,16 @@ function config(input) {
     !/^agy(?:\.exe)?$/i.test(basename(registration.command)) ||
     (isAbsolute(registration.command) ? realpathSync(registration.command) !== input.command : basename(registration.command) !== registration.command)
   ) throw new Error('AGY_NATIVE_SETUP_REQUIRED');
+  if (fields['agyProfile.enabled'] !== true || fields['agyProfile.carrier'] !== 'acp' ||
+      fields['agyProfile.model'] !== input.model) throw new Error('AGY_NATIVE_SETUP_REQUIRED');
+  return fields;
+}
+
+function config(input) {
+  const fields = assertAgyAcpRegistration(input);
   const trusted = fields['agyProfile.trustedWorkspaces']?.some((path) =>
     lstatSync(path, { throwIfNoEntry: false }) && realpathSync(path) === input.workspace);
-  if (
-    fields['agyProfile.enabled'] !== true || fields['agyProfile.carrier'] !== 'acp' ||
-    fields['agyProfile.model'] !== input.model || (!trusted && fields['agyProfile.autoApprove'] !== true)
-  ) throw new Error('AGY_NATIVE_SETUP_REQUIRED');
+  if (!trusted && fields['agyProfile.autoApprove'] !== true) throw new Error('AGY_NATIVE_SETUP_REQUIRED');
   const allowWorkspaceWrites = !input.readOnly && trusted && fields.executionApproval !== 'ask_user' &&
     input.executionPreferences?.workspaceWriteApproval !== 'ask_user' &&
     Boolean(fields['agyProfile.autoApprove'] || fields['agyProfile.allowWorkspaceWrites']);
@@ -94,10 +98,7 @@ function prepareProfile(input) {
   return gemini;
 }
 
-export async function runAgyAcpHelper(input, writeRecord) {
-  const preferences = config(input);
-  const gemini = prepareProfile(input);
-  await restoreAgyAcpSnapshot(input, preferences.saved);
+function openAgyAcpProcess(input, gemini) {
   const env = { ...process.env };
   delete env.AGENT_ADAPTER_INPUT_FILE;
   const native = spawn(input.command, [...input.args, 'acp'], {
@@ -110,7 +111,7 @@ export async function runAgyAcpHelper(input, writeRecord) {
   });
   const closed = once(native, 'close');
   void closed.catch(() => undefined);
-  const acp = createAgyStdioAcp({
+  return createAgyStdioAcp({
     stdout: native.stdout, stderr: [],
     write: (bytes) => new Promise((resolve, reject) => native.stdin.write(bytes, (error) => error ? reject(error) : resolve())),
     async terminate() {
@@ -118,6 +119,59 @@ export async function runAgyAcpHelper(input, writeRecord) {
       await closed;
     },
   });
+}
+
+export async function readAgyAcpHistory(input) {
+  assertAgyAcpRegistration(input);
+  const { workspace, profileHome, localSession } = input;
+  const selected = localSession?.sessionId;
+  const limit = localSession?.limit;
+  if (selected ? !nativeKey.test(selected) : !Number.isInteger(limit) || limit < 1 || limit > 200)
+    throw new Error('Antigravity ACP history query is invalid');
+  const gemini = join(profileHome, '.gemini');
+  const settings = join(gemini, 'antigravity-acp', 'settings.json');
+  if (!lstatSync(settings, { throwIfNoEntry: false })?.isFile() || realpathSync(settings) !== settings ||
+      JSON.parse(readFileSync(settings, 'utf8')).auth?.type !== 'oauth-personal')
+    throw new Error('Saved Antigravity ACP profile is unavailable');
+  const sameWorkspace = (path) => {
+    if (typeof path !== 'string') return false;
+    const windows = process.platform === 'win32';
+    const reported = windows && /^\/[a-z]:\//i.test(path) ? path.slice(1) : path;
+    if (!isAbsolute(reported) || reported.split(/[/\\]/).includes('..')) return false;
+    return windows ? resolve(reported).toLowerCase() === workspace.toLowerCase() : normalize(reported) === workspace;
+  };
+  const acp = openAgyAcpProcess(input, gemini);
+  const signal = AbortSignal.timeout(8_000);
+  const seen = new Set();
+  let cursor;
+  try {
+    do {
+      if (cursor) seen.add(cursor);
+      const page = await acp.list(workspace, cursor, signal);
+      const sessions = page.sessions.flatMap(({ sessionId, updatedAt, cwd }) => {
+        if (!nativeKey.test(sessionId) || !sameWorkspace(cwd)) return [];
+        const timestamp = Date.parse(updatedAt ?? '');
+        return [{
+          sessionId, clientId: 'google', projectPath: workspace, firstPrompt: '', turnCount: null,
+          ...(Number.isFinite(timestamp) && timestamp >= 0 ? { lastActivityAt: timestamp } : {}),
+        }];
+      });
+      cursor = page.nextCursor;
+      if (!selected) return { sessions: sessions.slice(0, limit), limited: Boolean(cursor) || sessions.length > limit };
+      const found = sessions.find(({ sessionId }) => sessionId === selected);
+      if (found) return { lastActivityAt: 0, ...found };
+    } while (cursor && !seen.has(cursor));
+    throw new Error('Antigravity ACP session is unavailable in this workspace');
+  } finally {
+    await acp.release();
+  }
+}
+
+export async function runAgyAcpHelper(input, writeRecord) {
+  const preferences = config(input);
+  const gemini = prepareProfile(input);
+  await restoreAgyAcpSnapshot(input, preferences.saved);
+  const acp = openAgyAcpProcess(input, gemini);
   const signal = AbortSignal.timeout(10 * 60_000);
   try {
     let imagesAllowed = false;

@@ -30,9 +30,10 @@ test('AGY declared ACP launches a signed helper that owns native L0 and reads on
       assert.equal(frozen, false);
       recorded = true;
     },
-    async openProcess({ planId }) {
+    async openProcess({ planId, hostSessionId }) {
       const isOpen = planId === 'native-acp-open-read-only';
-      assert.equal(planId, isOpen ? 'native-acp-open-read-only' : 'native-acp-turn-read-only');
+      const isHistory = ['native-acp-list', 'native-acp-history'].includes(planId);
+      assert.ok(isOpen || isHistory || planId === 'native-acp-turn-read-only');
       const runHome = join(profileHome, 'run-' + launched++);
       await mkdir(runHome, { mode: 0o700 });
       const input = join(runHome, 'input.json');
@@ -40,10 +41,11 @@ test('AGY declared ACP launches a signed helper that owns native L0 and reads on
         profileHome, workspace, runHome, hostHome: root, hostRuntimeRoot: root, skillMounts: [],
         command: process.execPath, args: [fixture], role: 'fixture-member', model: 'fixture-model', instructions,
         effectGuard: fixture, nativeSessionId: currentNativeSessionId, readOnly: true,
+        localSession: isHistory ? (planId === 'native-acp-list' ? { limit: 2 } : { sessionId: hostSessionId }) : undefined,
         acpRegistration: { authType: 'oauth', command: 'agy', startupArgs: ['acp'] },
         profileSettings: { 'agyProfile.enabled': true, 'agyProfile.carrier': 'acp', 'agyProfile.model': 'fixture-model', 'agyProfile.trustedWorkspaces': [workspace] },
       }), { mode: 0o600 });
-      const child = spawn(process.execPath, [helper, isOpen ? 'acp-inspect' : 'acp-turn'], {
+      const child = spawn(process.execPath, [helper, isHistory ? 'acp-history' : isOpen ? 'acp-inspect' : 'acp-turn'], {
         cwd: profileHome, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
         env: { ...process.env, AGENT_ADAPTER_INPUT_FILE: input, HOME: profileHome, USERPROFILE: profileHome },
       });
@@ -86,13 +88,22 @@ test('AGY declared ACP launches a signed helper that owns native L0 and reads on
     sessionId: 'host-resume', instructions, resume: { nativeSessionId: currentNativeSessionId },
   }, context);
   assert.deepEqual(resumed, { ok: true, binding: { state: 'bound', nativeSessionId: 'native-fixture' } });
+  const metadata = { clientId: 'google', projectPath: workspace, firstPrompt: '', turnCount: null };
+  assert.deepEqual(await actions.listLocalSessions({ limit: 2, sessionId: 'list-request' }, context), {
+    sessions: [{ ...metadata, sessionId: 'native-fixture' }], limited: true,
+  });
+  assert.deepEqual(await actions.inspectLocalSession({ sessionId: 'older-fixture' }, context), {
+    ...metadata, sessionId: 'older-fixture', lastActivityAt: 0,
+  });
+  await assert.rejects(actions.inspectLocalSession({ sessionId: 'foreign-fixture' }, context), /local sessions unavailable/);
 });
 
 const FIXTURE = '' +
   'import { createInterface } from "node:readline";\n' +
   'for await (const line of createInterface(process.stdin)) {\n' +
   '  const frame = JSON.parse(line); let result;\n' +
-  '  if (frame.method === "initialize") result = { agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } };\n' +
+  '  if (frame.method === "initialize") result = { agentCapabilities: { sessionCapabilities: { list: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } };\n' +
+  '  if (frame.method === "session/list") result = frame.params.cursor ? { sessions: [{ sessionId: "older-fixture", cwd: frame.params.cwd }] } : { sessions: [{ sessionId: "native-fixture", cwd: frame.params.cwd }, { sessionId: "foreign-fixture", cwd: frame.params.cwd + "-other" }], nextCursor: "next" };\n' +
   '  if (frame.method === "session/new" || frame.method === "session/load") {\n' +
   '    if (frame.params._meta.antigravity.systemPrompt.append !== "# Fixture native L0") process.exit(2);\n' +
   '    if (frame.params._meta.antigravity.enabledTools.length !== 0) process.exit(3);\n' +

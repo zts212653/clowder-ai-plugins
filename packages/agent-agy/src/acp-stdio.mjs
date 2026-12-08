@@ -47,6 +47,11 @@ export function createAgyStdioAcp(child) {
       }
       return nativeSessionId;
     },
+    async list(cwd, cursor, signal) {
+      capabilities ??= (await request('initialize', { protocolVersion: 1 }, signal)).agentCapabilities;
+      if (!capabilities?.sessionCapabilities?.list) throw new Error('Antigravity ACP session listing unavailable');
+      return request('session/list', { cwd, ...(cursor && { cursor }) }, signal);
+    },
     prompt({ prompt, images = [], permission }, signal) {
       signal.throwIfAborted();
       const stream = new PassThrough({ objectMode: true });

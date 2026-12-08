@@ -8,7 +8,7 @@ import {
   summarizeAgyStreamJsonTurn,
 } from './agy-stream-json-parser.mjs';
 import { agyMcpToolName } from './agy-stream-json-fields.mjs';
-import { inspectAgyNativeProcess, runAgyNativeProcess } from './native-process.mjs';
+import { inspectAgyNativeProcess, readAgyNativeRecord, runAgyNativeProcess } from './native-process.mjs';
 import { parseAgyCliUsageWindows } from './quota.mjs';
 
 const unavailable = {
@@ -28,6 +28,12 @@ function create() {
     start() {
       const sessions = new Map();
       const turns = new Map();
+      async function readLocalHistory(nativeRuntime, sessionId, planId, signal) {
+        const child = await nativeRuntime.openProcess({ hostSessionId: sessionId, planId }, signal);
+        const { frame, result } = await readAgyNativeRecord(child, signal);
+        if (result?.code !== 0 || !frame) throw new Error('Antigravity ACP local sessions unavailable');
+        return frame;
+      }
       async function openAcp(runtime, hostSessionId, resumeId, signal) {
         const child = await runtime.openProcess({ hostSessionId, args: [] }, signal);
         const acp = createAgyStdioAcp(child);
@@ -63,12 +69,16 @@ function create() {
             if (!windows.length) throw new Error('Antigravity quota observation unavailable');
             return { source: 'native-command', observedAt, windows };
           },
-          async listLocalSessions({ limit }, context) {
+          async listLocalSessions({ limit, sessionId }, context) {
+            if (context?.nativeRuntime?.openProcess)
+              return readLocalHistory(context.nativeRuntime, sessionId, 'native-acp-list', context.signal);
             const sessions = context?.nativeRuntime?.localSessions;
             if (!sessions?.list) throw new Error('Antigravity ACP local session list unavailable');
             return sessions.list(limit, context.signal);
           },
           async inspectLocalSession({ sessionId }, context) {
+            if (context?.nativeRuntime?.openProcess)
+              return readLocalHistory(context.nativeRuntime, sessionId, 'native-acp-history', context.signal);
             const sessions = context?.nativeRuntime?.localSessions;
             if (!sessions?.inspect) throw new Error('Antigravity ACP local session inspection unavailable');
             return sessions.inspect(sessionId, context.signal);
