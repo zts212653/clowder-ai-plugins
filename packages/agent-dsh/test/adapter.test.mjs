@@ -149,8 +149,12 @@ for (const status of ['accepted', 'rejected', 'unknown']) {
   });
 }
 
-for (const transportFailure of [false, true]) {
-  test(`DSH retains matching append completion when the prompt has no terminal frame (failure=${transportFailure})`, async (t) => {
+for (const { transportFailure, nativeEnd } of [
+  { transportFailure: true, nativeEnd: true },
+  { transportFailure: false, nativeEnd: true },
+  { transportFailure: false, nativeEnd: false },
+]) {
+  test(`DSH closes append with exact receipts on prompt loss (failure=${transportFailure}, endEvent=${nativeEnd})`, async (t) => {
     const actions = actionsFor(t);
     const consoleEvent = (type, fields = {}) => ({
       kind: 'dsh_turn', event: { sessionId: 'native', nativeTurnId: 7, type, ...fields },
@@ -162,7 +166,7 @@ for (const transportFailure of [false, true]) {
         yield consoleEvent('turn_started');
         yield consoleEvent('input_read', { deliveryId: 'native-initial' });
         yield consoleEvent('input_read', { deliveryId: 'append' });
-        yield consoleEvent('turn_ended', { reason: 'completed' });
+        if (nativeEnd) yield consoleEvent('turn_ended', { reason: 'completed' });
         if (transportFailure) throw Error('native prompt transport closed');
       },
     };
@@ -174,7 +178,10 @@ for (const transportFailure of [false, true]) {
       sessionId: 'host', invocationId: 'turn', deliveryId: 'append', text: 'extra', mode: 'append',
     }, context)).status, 'accepted');
     assert.deepEqual((await turn.next()).value, { type: 'input_read', deliveryId: 'append' });
-    assert.deepEqual((await turn.next()).value, { type: 'input_completion', deliveryId: 'append', completed: true });
+    assert.deepEqual((await turn.next()).value, { type: 'input_completion', deliveryId: 'append', completed: nativeEnd });
+    assert.deepEqual(await actions.input({
+      sessionId: 'host', invocationId: 'turn', deliveryId: 'late', text: 'late', mode: 'append',
+    }, context), { status: 'turn_ended' });
     if (transportFailure) await assert.rejects(turn.next(), /native prompt transport closed/);
     else assert.deepEqual(await Array.fromAsync(turn), [{ type: 'done', outcome: 'failed' }]);
   });

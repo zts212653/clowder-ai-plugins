@@ -4,13 +4,14 @@ export function dshTurnInput(initialDeliveryId) {
   let nativeTurnId;
   let usage;
   let endReason;
+  let accepting = true;
   return {
     get usage() {
       return usage;
     },
     async input(input, acp, signal) {
       if (!acp?.input) return { status: 'unsupported' };
-      if (endReason !== undefined || nativeTurnId === undefined) return { status: 'turn_ended' };
+      if (!accepting || nativeTurnId === undefined) return { status: 'turn_ended' };
       if (input.force || input.images?.length) return { status: 'unsupported' };
       if (!input.text.trim()) return { status: 'rejected', reason: 'invalid_input' };
       const { deliveryId, text } = input;
@@ -63,9 +64,11 @@ export function dshTurnInput(initialDeliveryId) {
         }
       } else if (event.type === 'turn_ended') {
         endReason ??= event.reason;
+        accepting = false;
       }
     },
     async *complete(acp, hostSessionId, signal) {
+      accepting = false;
       const completed = endReason === 'completed';
       for (const [deliveryId, delivery] of deliveries) {
         const { status } = await delivery.handoff;
