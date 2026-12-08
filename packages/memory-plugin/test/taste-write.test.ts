@@ -19,15 +19,16 @@ test('the admitted Taste writer publishes only the approved vignette', async (t)
   const git = (...args: string[]) =>
     execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 30_000 }).trim();
   git('init', '--quiet', '--bare', '--initial-branch=main', bare);
-  git('clone', '--quiet', pathToFileURL(bare).href, repository);
+  git('init', '--quiet', '--initial-branch=main', repository);
   const projectGit = (...args: string[]) => git('-C', repository, ...args);
+  projectGit('remote', 'add', 'origin', pathToFileURL(bare).href);
   projectGit('config', 'user.name', 'Taste fixture');
   projectGit('config', 'user.email', 'taste-fixture@example.invalid');
   await mkdir(join(repository, 'docs/taste/vignettes'), { recursive: true });
   await writeFile(join(repository, 'docs/taste/index.md'), '# Taste\n');
   projectGit('add', 'docs/taste/index.md');
   projectGit('commit', '--quiet', '-m', 'Seed fixture');
-  projectGit('push', '--quiet', 'origin', 'main');
+  projectGit('push', '--quiet', '--set-upstream', 'origin', 'main');
   const draft = 'docs/taste/vignettes/untouched-draft.md';
   await writeFile(join(repository, draft), 'This worktree draft must stay private.\n');
   const db = join(root, 'evidence.sqlite');

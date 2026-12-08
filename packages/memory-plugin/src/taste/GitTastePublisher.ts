@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { retainPublishedTasteSnapshot } from './PublishedTasteSnapshot.js';
@@ -107,17 +108,13 @@ async function prepareCheckout(
 ): Promise<string> {
   const originUrl = await runGit(sourceRoot, ['remote', 'get-url', 'origin']);
   const hooksPath = await runGit(sourceRoot, ['rev-parse', '--path-format=absolute', '--git-path', 'hooks']);
-  // Unrelated local branches/tags also inflate fetch/push negotiation in this disposable clone.
-  await runGit(sourceRoot, [
-    'clone',
-    '--no-checkout',
-    '--shared',
-    '--single-branch',
-    '--no-tags',
-    sourceRoot,
-    checkoutRoot,
-  ]);
-  await runGit(checkoutRoot, ['remote', 'set-url', 'origin', originUrl]);
+  const sourceObjects = await runGit(sourceRoot, ['rev-parse', '--path-format=absolute', '--git-path', 'objects']);
+  const objectFormat = await runGit(sourceRoot, ['rev-parse', '--show-object-format']);
+  await mkdir(checkoutRoot);
+  await runGit(checkoutRoot, ['init', '--quiet', '--initial-branch=main', `--object-format=${objectFormat}`]);
+  // Reuse local history for negotiation while taking the publication base from the exact origin/main fetch.
+  await writeFile(join(checkoutRoot, '.git', 'objects', 'info', 'alternates'), sourceObjects + '\n');
+  await runGit(checkoutRoot, ['remote', 'add', '--track', 'main', 'origin', originUrl]);
   // Read back the published bytes on Windows too; the checkout is disposable.
   await runGit(checkoutRoot, ['config', 'core.autocrlf', 'false']);
   // Shared-object connectivity needs publication ancestry, not every ref in the source repository.
