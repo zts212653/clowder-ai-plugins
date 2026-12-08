@@ -99,7 +99,7 @@ test('keeps the same App Server live after the first turn, handles owner text an
   assert.ok(!sent.some(([method]) => method === 'turn/interrupt'));
   assert.equal(closed, false);
   assert.equal(sent.filter(([method]) => method === 'turn/start').length, 1);
-  await assert.rejects(peer.submitText('provider refusal', 'refused-message'), /rejected the request/);
+  assert.deepEqual(await peer.submitText('provider refusal', 'refused-message'), { outcome: 'rejected' });
   assert.equal(await peer.submitText('owner text', 'stored-message'), 'turn-2');
   onEvent({ method: 'item/completed', params: { threadId: 'linked-child', turnId: 'child-turn', item: {
     type: 'agentMessage', id: 'child-output', text: 'admitted child result', phase: 'final_answer',

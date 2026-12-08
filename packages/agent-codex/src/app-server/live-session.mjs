@@ -169,7 +169,8 @@ export async function* runLiveSession({ rpc, scope, live, signal, initialTurn, i
         try {
           next.receipt.resolve(await send(next.input));
         } catch (error) {
-          next.receipt.reject(error);
+          if (!signal.aborted && error instanceof AppServerRejection) next.receipt.resolve({ outcome: 'rejected' });
+          else next.receipt.reject(error);
         } finally {
           pending.delete(next.receipt);
         }
