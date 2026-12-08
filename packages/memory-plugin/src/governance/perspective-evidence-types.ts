@@ -1,10 +1,10 @@
 import type { SearchOptionsDto } from '@clowder-ai/plugin-memory-contract';
 
-import type { getEvidenceReadRef } from './governance-source-files.js';
+import type { PerspectiveReadRef } from '@clowder-ai/plugin-memory-contract/library';
 
 export type SearchDimension = 'project' | 'global' | 'all' | 'library' | 'collection';
 export type SearchOptions = SearchOptionsDto & { dimension?: SearchDimension; collections?: string[] };
-export type ReadRef = NonNullable<ReturnType<typeof getEvidenceReadRef>>;
+export type ReadRef = PerspectiveReadRef;
 export interface EvidenceDrillDown { tool: string; params: Record<string, unknown>; hint: string }
 export interface EvidenceItem {
   anchor: string;

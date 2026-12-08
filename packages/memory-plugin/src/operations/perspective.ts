@@ -1,6 +1,7 @@
 import { dirname } from 'node:path';
 
 import { perspectiveRunSchema } from '@clowder-ai/plugin-memory-contract/governance';
+import type { PerspectiveFederatedSourcePort } from '@clowder-ai/plugin-memory-contract/library';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 
@@ -8,12 +9,9 @@ import { getEvidenceReadRef } from '../governance/governance-source-files.js';
 import { PerspectivePlanLoader } from '../governance/PerspectivePlanLoader.js';
 import { PerspectiveRunner } from '../governance/PerspectiveRunner.js';
 import type { MemoryHostPorts } from '../host-port.js';
+import { createFederatedPerspectiveAdapters, createPerspectiveAnchorReader } from '../perspectives/federated-adapters.js';
 import type { SearchOperations } from './search.js';
 
-const readers = new Set([
-  'cat_cafe_get_thread_context', 'cat_cafe_read_session_digest', 'cat_cafe_read_session_events',
-  'cat_cafe_read_invocation_detail', 'cat_cafe_read_file_slice', 'cat_cafe_search_evidence',
-]);
 const readPointer = z.object({ tool: z.string(), params: z.record(z.unknown()), hint: z.string() });
 
 export async function dispatchPerspective(
@@ -22,11 +20,13 @@ export async function dispatchPerspective(
   search: SearchOperations,
   project: { docsRoot: string; ownerUserId: string },
   value: unknown,
+  federation?: PerspectiveFederatedSourcePort,
 ) {
   const { input } = perspectiveRunSchema.parse(value);
   const caller = await source.caller();
   if (caller.userId !== project.ownerUserId) return { status: 403, error: 'The configured owner is required' };
   const planId = `${input.featureId}/${input.slug}`;
+  await source.assertCurrent();
   let loaded: Awaited<ReturnType<PerspectivePlanLoader['loadById']>>;
   try {
     loaded = await new PerspectivePlanLoader({ repoRoot: dirname(project.docsRoot) }).loadById(planId);
@@ -35,6 +35,13 @@ export async function dispatchPerspective(
       return { status: 404, error: `Perspective plan not found: ${planId}` };
     }
     return { status: 400, error: error instanceof Error ? error.message : String(error) };
+  }
+  const actorCatId = caller.viewer.type === 'cat' ? caller.viewer.catId : input.actorCatId ?? 'unknown';
+  if (federation) {
+    const runner = new PerspectiveRunner(createFederatedPerspectiveAdapters(federation, planId, () => source.assertCurrent()));
+    const result = await runner.run(loaded.plan, { actorCatId });
+    await source.assertCurrent();
+    return result;
   }
   if (loaded.plan.steps.some((step) => step.type === 'graph_resolve' ||
     (step.type === 'search_evidence' && ((step.dimension && step.dimension !== 'project') ||
@@ -69,21 +76,8 @@ export async function dispatchPerspective(
         meta: { degraded, degradeReason, effectiveMode },
       };
     },
-    async openAnchor(candidate) {
-      await source.assertCurrent();
-      if (candidate.readRef) return {
-        anchor: candidate.anchor,
-        status: 'route_identified',
-        tool: 'cat_cafe_read_memory',
-        readRef: candidate.readRef,
-        content: 'Pass the complete readRef to cat_cafe_read_memory; this route has not read its source.',
-      };
-      const drillDown = candidate.drillDown;
-      if (!drillDown) throw new Error(`Unsupported anchor type: ${candidate.anchor} has no drillDown hint`);
-      if (!readers.has(drillDown.tool)) throw new Error(`Unsupported typed reader: ${drillDown.tool}`);
-      return { anchor: candidate.anchor, status: 'route_identified', tool: drillDown.tool, content: drillDown.hint };
-    },
+    openAnchor: createPerspectiveAnchorReader(() => source.assertCurrent()),
   });
   await source.assertCurrent();
-  return runner.run(loaded.plan, { actorCatId: caller.viewer.type === 'cat' ? caller.viewer.catId : input.actorCatId ?? 'unknown' });
+  return runner.run(loaded.plan, { actorCatId });
 }

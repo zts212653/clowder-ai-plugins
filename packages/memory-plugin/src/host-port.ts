@@ -1,7 +1,7 @@
-import type { KnowledgeCollectionPort, LibraryReadSourcePort } from '@clowder-ai/plugin-memory-contract/library';
+import type { KnowledgeCollectionPort, LibraryReadSourcePort, PerspectiveFederatedSourcePort } from '@clowder-ai/plugin-memory-contract/library';
 import type { CurationSourcePort } from '@clowder-ai/plugin-memory-contract/curation';
 import type { MemoryPeopleDeferredActionsPort, MemoryPeopleDeferredCapturePort, MemoryPeopleDeferredReadPort, MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort, MemoryPeopleSubjectPort, MemoryPeopleOwnerMutationStore, MemoryPeopleRedactionStore, MemoryPeopleProposalForgetReadStore } from '@clowder-ai/plugin-memory-contract/people';
-import type { CueInvocationAdmission } from '@clowder-ai/plugin-memory-contract/cue';
+import type { CueInvocationAdmission, MemoryRecallPageSourcePort } from '@clowder-ai/plugin-memory-contract/cue';
 import type { QueryReplaySourcePort, RecallInvocationOwner } from '@clowder-ai/plugin-memory-contract/governance';
 import type { CanonicalSearchCandidate, MessageNavigationAdmission, MessageNavigationRead, MessagePassageCandidate, MessageSearchAdmission, MessageSearchResult } from '@clowder-ai/plugin-memory-contract/search';
 import type { MemoryThreadKvPort } from '@clowder-ai/plugin-memory-contract/thread-kv';
@@ -24,6 +24,8 @@ export interface MemoryHostPorts {
   readonly memoryPeopleDeferredActions?: MemoryPeopleDeferredActionsPort;
   readonly memoryPeopleProposalForgetRead?: MemoryPeopleProposalForgetReadStore;
   readonly memoryLibraryRead?: LibraryReadSourcePort;
+  readonly memoryRecallPage?: MemoryRecallPageSourcePort;
+  readonly memoryPerspectiveSource?: PerspectiveFederatedSourcePort;
   readonly memoryKnowledgeCollections?: KnowledgeCollectionPort;
   readonly memoryThreadKv: MemoryThreadKvPort;
   readonly memoryDatabase: MemoryDatabasePort;

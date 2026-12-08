@@ -54,6 +54,7 @@ import { ThreadKvOperations } from './operations/kv.js';
 import { createMatterService, dispatchMatter } from './operations/matter.js';
 import { createCueTools } from './operations/cue-tools.js';
 import { dispatchCueBatchRead, dispatchCueMatterRead } from './operations/cue-read.js';
+import { dispatchCueRecallPage } from './operations/cue-recall-page.js';
 import { dispatchPeopleOwnerDeferredAction } from './operations/people-deferred-actions.js';
 import { dispatchPeopleAbstain, dispatchPeopleDefer } from './operations/people-deferred-capture.js';
 import { dispatchPeopleDeferredList } from './operations/people-deferred-read.js';
@@ -93,7 +94,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 /** The single typed business entry point. */
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
-function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady,
+function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady,
   cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady }: {
   tasteReady: boolean;
   projectReady: boolean;
@@ -103,6 +104,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   observatoryReady: boolean;
   cueBatchReady: boolean;
   cueToolsReady: boolean;
+  recallPageReady: boolean;
   peopleReadReady: boolean;
   peopleOwnerReady: boolean;
   peopleListReady: boolean;
@@ -149,6 +151,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       'recall.anchors',
       'recall.anchors.refresh',
       'cue.invocation',
+      ...(recallPageReady ? ['cue.recall_page'] : []),
       ...(cueBatchReady ? ['cue.batch_read', 'cue.matter_read'] : []),
       ...(cueToolsReady ? ['cue.prepare', 'cue.drill', 'cue.outcome'] : []),
       SEARCH_ANSWER_WRITE,
@@ -275,6 +278,7 @@ async function activate(ports: MemoryHostPorts) {
     tasteReady: Boolean(taste), projectReady: Boolean(documents), diaryReady: Boolean(diary),
     messageSearchReady: Boolean(messageSearch), distillationReady: Boolean(distillation), observatoryReady: Boolean(observatory),
     cueBatchReady: Boolean(admitCueInvocation), cueToolsReady: Boolean(cueTools), peopleReadReady: Boolean(peopleReads),
+    recallPageReady: Boolean(admitCueInvocation && memoryData.projectIndex && ports.memoryRecallPage),
     peopleOwnerReady: Boolean(peopleReads && peopleOwnerId),
     curationReady: Boolean(curation),
     queryReplayReady: Boolean(memoryData.projectIndex && memorySource.admitQueryReplay && memorySource.resolveQueryReplay),
@@ -358,7 +362,7 @@ async function activate(ports: MemoryHostPorts) {
           }
           if (operation === 'taste.observatory' && observatory) return observatory.dispatch(input);
           if (operation === 'perspectives.run' && memoryData.projectIndex) {
-            return dispatchPerspective(storage.db, memorySource, search, memoryData.projectIndex, input);
+            return dispatchPerspective(storage.db, memorySource, search, memoryData.projectIndex, input, ports.memoryPerspectiveSource);
           }
           if (operation.startsWith('knowledge.') && knowledge) return knowledge.dispatch(input);
           if (operation.startsWith('distillation.') && distillation) return distillation.dispatch(input);
@@ -391,6 +395,8 @@ async function activate(ports: MemoryHostPorts) {
           }
           if (operation === 'index.status') return dispatchIndexStatus(storage.db, input);
           if (operation === 'recall.stats') return dispatchRecallStats(storage.db, input);
+          if (operation === 'cue.recall_page' && memoryData.projectIndex && ports.memoryRecallPage)
+            return dispatchCueRecallPage(storage.db, memorySource, memoryData.projectIndex.ownerUserId, ports.memoryRecallPage, ports.memoryPeopleRead, input);
           if (operation === 'recall.timeline') return dispatchRecallTimeline(storage.db, memorySource, input);
           if (operation === 'recall.event') return dispatchRecallEvent(storage.db, input);
           if (operation === 'recall.candidate') return dispatchRecallCandidate(storage.db, input);
