@@ -35,8 +35,13 @@ async function prepareDesktop(input, environment) {
   const marker = '<!-- clowder-l0:' + createHash('sha256').update(input.instructions ?? '').digest('hex') + ' -->';
   const turnBridge = desktopVersion === '0.2.2-rc.5';
   const asset = (path) => pathToFileURL(path).href;
+  async function stageAsset(id, source) {
+    const path = join(input.runHome, id + '.mjs');
+    await writeFile(path, await readFile(source), { flag: 'wx', mode: 0o600 });
+    return asset(path);
+  }
   const startup = [{ insert: [{
-    id: 'clowder-l0-series', name: asset(input.nativeAssets.l0), config: { marker, body: input.instructions ?? '' },
+    id: 'clowder-l0-series', name: await stageAsset('l0', input.nativeAssets.l0), config: { marker, body: input.instructions ?? '' },
   }] }];
   if (desktopVersion === '0.2.3-alpha.2') {
     const origin = fileURLToPath(credential.name);
@@ -53,7 +58,7 @@ async function prepareDesktop(input, environment) {
     { id: 'acp', disabled: true },
     { insert: [{
       id: 'clowder-dsh-turn',
-      name: asset(input.nativeAssets.turnBridge),
+      name: await stageAsset('turn-bridge', input.nativeAssets.turnBridge),
       inject: ['acpAppStartup', 'catCafeSecretContent', 'credentials'],
       config: { nativeScope, provider: route.provider, model: route.model },
     }] },
