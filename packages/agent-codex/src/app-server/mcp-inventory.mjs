@@ -1,3 +1,25 @@
+import { createHash } from 'node:crypto';
+
+const ambientNames = ['codex_app', 'codex_apps', 'cua_repl', 'magpie-artifacts', 'node_repl', 'magpie-memory'];
+const nodeReplToolNames = ['js', 'js_add_node_module_dir', 'js_reset', 'turn_ended'];
+
+/** App Server's native discovery does not itself authorize any ambient tool. */
+export function projectNativeMcp(value) {
+  if (!record(value)) return;
+  const { legacy, definitions } = value;
+  if (typeof legacy !== 'boolean' || !Array.isArray(definitions) || definitions.some(
+    (definition) =>
+      !record(definition) ||
+      !ambientNames.includes(definition.name) ||
+      (definition.name === 'node_repl' && definition.verifiedDesktopNodeRepl !== true) ||
+      (definition.name.startsWith('magpie-') && definition.commandAndArgsOnly !== true),
+  )) return;
+  return {
+    inventory: legacy ? [{ name: 'node_repl', toolNames: nodeReplToolNames }] : [],
+    disabled: ambientNames.filter((name) => !legacy || name !== 'node_repl'),
+  };
+}
+
 const emptyInventoryDigest = createHash('sha256').update('[]').digest('hex');
 
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -71,5 +93,4 @@ export function matchesMcpInventory(payload, policy) {
   }
   return [...policy].every(([name, expected]) => seen.has(name) || expected.optionalEmpty) && seen;
 }
-import { createHash } from 'node:crypto';
 

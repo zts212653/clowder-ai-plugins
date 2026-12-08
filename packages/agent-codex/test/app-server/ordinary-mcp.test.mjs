@@ -62,11 +62,12 @@ function fixture(t, { config = configured, inventory = [ready], holdInventory = 
     authorizeAccount,
   } };
   t.after(() => worker.stop());
-  const open = (mcpPolicy = policy, nativePolicy, planMode) => worker.actions.openSession({
+  const open = (mcpPolicy = policy, nativePolicy, planMode, nativeMcp) => worker.actions.openSession({
     sessionId: 'host-invocation', cwd, instructions: 'keep the original role', resume: { nativeSessionId: threadId },
     ...(mcpPolicy ? { mcpPolicy } : {}),
     ...(nativePolicy ? { nativePolicy } : {}),
     ...(planMode ? { planMode } : {}),
+    ...(nativeMcp ? { nativeMcp } : {}),
   }, context);
   const turn = (options = {}) => Array.fromAsync(worker.actions.startTurn({
     sessionId: 'host-invocation', invocationId: 'host-invocation', prompt: 'synthetic prompt', ...options,
@@ -631,4 +632,24 @@ test('ordinary empty MCP authority must be explicit and observed before any mode
   const missing = scoped([]);
   assert.equal((await missing.open(null,native)).ok,false);
   assert.deepEqual(missing.opened,[]);
+});
+
+test('ordinary Worker binds only the signed legacy Node REPL inventory before sending a turn', async t => {
+  const definition = { name: 'node_repl', commandAndArgsOnly: false, verifiedDesktopNodeRepl: true };
+  const nativeMcp = { legacy: true, definitions: [definition] };
+  const config = { ...configured, node_repl: { enabled: true } };
+  const tools = { js: {}, js_add_node_module_dir: {}, js_reset: {}, turn_ended: {} };
+  const repl = { name: 'node_repl', runtimeStatus: 'connected', tools };
+  const accepted = fixture(t, { config, inventory: [ready, repl] });
+  assert.equal((await accepted.open(policy, undefined, undefined, nativeMcp)).ok, true);
+  assert.equal((await accepted.turn()).at(-1).outcome, 'completed');
+  const extra = fixture(t, { config, inventory: [ready, { ...repl, tools: { ...tools, unknown: {} } }] });
+  assert.equal((await extra.open(policy, undefined, undefined, nativeMcp)).ok, true);
+  assert.equal((await extra.turn()).at(-1).outcome, 'failed');
+  assert.equal(extra.requests.some(({ method }) => method === 'turn/start'), false);
+  const spoof = fixture(t, { config });
+  assert.equal((await spoof.open(policy, undefined, undefined, {
+    legacy: true, definitions: [{ ...definition, verifiedDesktopNodeRepl: false }],
+  })).ok, false);
+  assert.deepEqual(spoof.opened, []);
 });

@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AppServerConnectionClosed, createAppServerRpc, isActiveWriterRejection, isMissingSavedThread } from './app-server-rpc.mjs';
-import { parseMcpPolicy, matchesMcpConfiguration, matchesMcpInventory } from './mcp-inventory.mjs';
+import { parseMcpPolicy, matchesMcpConfiguration, matchesMcpInventory, projectNativeMcp } from './mcp-inventory.mjs';
 import { projectCodexSubexecution } from './subexecution-identity.mjs';
 import { createCodexSubexecutionTracker } from './subexecution-tracker.mjs';
 import { nativeGoal, projectNativeGoal } from './native-goal.mjs';
@@ -122,8 +122,11 @@ function create() {
             if (!runtime?.openProcess || sessions.has(input.sessionId)) {
               return { ok: false, code: 'failed', reason: 'Codex App Server transport unavailable' };
             }
-            const mcpPolicy = input.mcpPolicy === undefined ? undefined : parseMcpPolicy(input.mcpPolicy);
-            if (mcpPolicy === null)
+            const nativeMcp = input.nativeMcp === undefined ? undefined : projectNativeMcp(input.nativeMcp);
+            const mcpPolicy = input.mcpPolicy === undefined
+              ? undefined
+              : parseMcpPolicy(Array.isArray(input.mcpPolicy) ? [...input.mcpPolicy, ...(nativeMcp?.inventory ?? [])] : null);
+            if (mcpPolicy === null || (input.nativeMcp !== undefined && !nativeMcp))
               return { ok: false, code: 'failed', reason: 'Codex App Server MCP policy is invalid' };
             const nativePolicy = input.nativePolicy;
             const authorizeAccount = runtime.authorizeAccount;
