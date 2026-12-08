@@ -122,3 +122,32 @@ test('signed OpenCode helper admits only the exact available session in its work
       code: 'resume_unavailable',
     });
 });
+
+test(
+  'the signed helper refuses read-only startup over a machine OpenCode policy',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'opencode-managed-')));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const policy = join(root, 'opencode');
+    await mkdir(policy);
+    await writeFile(join(policy, 'opencode.json'), '{"fixture":true}');
+    const file = join(root, 'input.json');
+    await writeFile(
+      file,
+      JSON.stringify({
+        hostHome: root,
+        readOnly: true,
+        nativeEnvironment: { PROGRAMDATA: root, XDG_DATA_HOME: root },
+      }),
+    );
+    const { stdout } = await promisify(execFile)(process.execPath, [helper], {
+      env: { ...process.env, AGENT_ADAPTER_INPUT_FILE: file },
+      windowsHide: true,
+      timeout: 5000,
+    });
+    assert.deepEqual(JSON.parse(stdout), { type: 'opencode_launch_error', code: 'opencode_managed_permission' });
+  },
+);

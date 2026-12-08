@@ -1,6 +1,8 @@
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { lstat, readFile, realpath, writeFile } from 'node:fs/promises';
+import { userInfo } from 'node:os';
 import { join, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
@@ -85,6 +87,21 @@ async function history(input, dataHome, id) {
     )
     ? 'session_busy'
     : 'ready';
+}
+
+function managedConfiguration(programData) {
+  const windows = process.platform === 'win32';
+  const darwin = process.platform === 'darwin';
+  const root = windows
+    ? programData && join(programData, 'opencode')
+    : darwin
+      ? '/Library/Application Support/opencode'
+      : '/etc/opencode';
+  if (root && ['opencode.json', 'opencode.jsonc'].some((name) => existsSync(join(root, name)))) return true;
+  if (!darwin) return false;
+  const preferences = '/Library/Managed Preferences';
+  const name = 'ai.opencode.managed.plist';
+  return existsSync(join(preferences, name)) || existsSync(join(preferences, userInfo().username, name));
 }
 
 function restrictions(input, selected) {
@@ -202,6 +219,8 @@ async function main(input) {
     if (status !== 'ready') return send({ type: 'opencode_launch_error', code: status });
   }
   if (mode === 'check') return send({ type: 'opencode_resume_ready' });
+  const managed = managedConfiguration(input.nativeEnvironment?.PROGRAMDATA);
+  if (managed && input.readOnly) return send({ type: 'opencode_launch_error', code: 'opencode_managed_permission' });
   const [version, help] = await Promise.all([
     exec(input.command, [...input.args, '--version'], {
       env,
@@ -266,7 +285,7 @@ async function main(input) {
   if (!primary.trailingTool) return;
   const ready = await history(input, dataHome, primary.bound).catch(() => 'resume_unavailable');
   const answer =
-    ready === 'ready'
+    !managed && ready === 'ready'
       ? await run(input, env, agent.finalize, primary.bound, finalPrompt, []).catch(() => undefined)
       : undefined;
   send({

@@ -9,6 +9,7 @@ const diagnostics = {
   resume_unavailable: unavailable.reason,
   session_busy: 'OpenCode session is in use. Finish the active run and retry this session.',
   opencode_native_failed: 'OpenCode native turn failed',
+  opencode_managed_permission: 'Machine-managed OpenCode configuration cannot prove read-only tool permissions.',
   opencode_native_exit_unconfirmed: 'OpenCode native process exit is unconfirmed',
 };
 

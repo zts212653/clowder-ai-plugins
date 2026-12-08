@@ -88,10 +88,7 @@
             "command": "src/run-json/native-turn.mjs",
             "nativeInput": {
               "command": "opencode",
-              "nativePathEnvironment": [
-                "CAT_CAFE_OPENCODE_DATA_HOME",
-                "XDG_DATA_HOME"
-              ]
+              "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "PROGRAMDATA"]
             }
           },
           "args": [
@@ -109,10 +106,7 @@
             "command": "src/run-json/native-turn.mjs",
             "nativeInput": {
               "command": "opencode",
-              "nativePathEnvironment": [
-                "CAT_CAFE_OPENCODE_DATA_HOME",
-                "XDG_DATA_HOME"
-              ]
+              "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "PROGRAMDATA"]
             }
           },
           "args": [
@@ -133,10 +127,7 @@
               "recordPreparedInput": true,
               "messageImages": true,
               "workspaceInstructions": "OPENCODE.md",
-              "nativePathEnvironment": [
-                "CAT_CAFE_OPENCODE_DATA_HOME",
-                "XDG_DATA_HOME"
-              ],
+              "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "PROGRAMDATA"],
               "secretHookAsset": "secret-opencode-plugin.mjs"
             }
           },
@@ -160,10 +151,7 @@
               "recordPreparedInput": true,
               "messageImages": true,
               "workspaceInstructions": "OPENCODE.md",
-              "nativePathEnvironment": [
-                "CAT_CAFE_OPENCODE_DATA_HOME",
-                "XDG_DATA_HOME"
-              ],
+              "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "PROGRAMDATA"],
               "secretHookAsset": "secret-opencode-plugin.mjs"
             }
           },
