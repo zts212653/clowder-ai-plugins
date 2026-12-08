@@ -690,6 +690,17 @@
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/issues/298",
       "reason": "Preserve optional indexed storage ports through the guarded typed-wait runtime so retained alpha46 censuses receive the ownership projection. This package inherits the existing paired Host and PDL console release boundary.",
       "condition": "SDK 0.3.0-beta.2-candidate.16 is already published. Before catalog activation, release the paired PDL/lex-capable public Host and verify this exact archive on it. Scope completeness requires a ready index; instance upgrades remain owner-authorized."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.45",
+      "integrity": "sha512-EZo0EI3e9wk0a4rqXBC/tD0bFVBwxfdtqfv72ky2G9/OzWghxl9uNJJ4rCVxrWoWchYu6WCIFzdQOvyPKxl+yw==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-14T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/308",
+      "reason": "Public discovery awaits acceptance of the exact paired Host, the live Memory predecessor upgrade path, and the published npm archive.",
+      "condition": "Verify the matching Host admits and exercises this exact archive. Validate upgrade from and rollback to the live 0.1.0-candidate.44 predecessor using isolated historical Memory data, and verify the published npm archive matches the candidate integrity and shasum. Then review live catalog activation separately."
     }
   ]
 }
