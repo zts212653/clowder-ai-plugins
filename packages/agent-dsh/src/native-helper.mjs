@@ -121,7 +121,18 @@ async function run(input, mode) {
   delete environment.AGENT_ADAPTER_INPUT_FILE;
   const desktop = input.registeredAcp.environment.ELECTRON_RUN_AS_NODE
     ? await prepareDesktop(input, environment) : undefined;
-  if (!desktop) await verifyStandalone(input);
+  if (!desktop) {
+    await verifyStandalone(input);
+    const home = environment.DSH_HOME ?? input.nativeEnvironment?.DSH_HOME ?? (input.hostHome && join(input.hostHome, '.dsh'));
+    if (home) {
+      const status = await lstat(home).catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (status && (!status.isDirectory() || relative(home, await realpath(home))))
+        throw new Error('The saved DSH ACP home is unsafe');
+      environment.DSH_HOME = home;
+    }
+  }
   const appendInstructions = input.systemPrompt?.trim() || undefined;
   const nativeInstructions = desktop?.nativeInstructions ?? input.instructions ?? '';
   const images = await Promise.all((input.messageImagePaths ?? []).map(async (path) => ({

@@ -102,7 +102,10 @@
                 "homeEnvironment": "DSH_HOME"
               },
               "acpMcpConfiguration": true,
-              "secretHookAsset": "secret-dsh-plugin.mjs"
+              "secretHookAsset": "secret-dsh-plugin.mjs",
+              "nativePathEnvironment": [
+                "DSH_HOME"
+              ]
             }
           },
           "args": [
@@ -139,7 +142,10 @@
                 "method": "session/request_permission",
                 "titlePrefix": "DeepSeek Harness 请求执行操作"
               },
-              "recordPreparedInput": true
+              "recordPreparedInput": true,
+              "nativePathEnvironment": [
+                "DSH_HOME"
+              ]
             }
           },
           "args": [
@@ -180,7 +186,10 @@
                 "homeEnvironment": "DSH_HOME"
               },
               "acpMcpConfiguration": true,
-              "secretHookAsset": "secret-dsh-plugin.mjs"
+              "secretHookAsset": "secret-dsh-plugin.mjs",
+              "nativePathEnvironment": [
+                "DSH_HOME"
+              ]
             }
           },
           "args": [
@@ -202,7 +211,10 @@
                 "homeEnvironment": "DSH_HOME"
               },
               "acpMcpConfiguration": true,
-              "secretHookAsset": "secret-dsh-plugin.mjs"
+              "secretHookAsset": "secret-dsh-plugin.mjs",
+              "nativePathEnvironment": [
+                "DSH_HOME"
+              ]
             }
           },
           "args": [
