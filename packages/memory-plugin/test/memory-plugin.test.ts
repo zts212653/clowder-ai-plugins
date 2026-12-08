@@ -189,6 +189,7 @@ test('memory.describe carries no business parameters and reports exactly the v1 
     operations: [
       ...MEMORY_REQUIRED_OPERATIONS,
       ...MEMORY_SEARCH_OPERATIONS,
+      'memory.reflect',
       'index.status',
       'index.documents.commit',
       'index.documents.maintain',
@@ -793,4 +794,16 @@ test('diary projection preserves coordinates, rejects other owners, and fences o
     rmdirSync(join(fixtureRoot, 'library'));
     rmdirSync(fixtureRoot);
   }
+});
+
+test('manual reflection retains the configured deployment response through plugin dispatch', async (t) => {
+  const active = await start();
+  t.after(() => active.stop({ reason: 'test' }));
+  const dispatch = active.actions['memory.dispatch']!;
+  assert.deepEqual(await dispatch({ operation: 'memory.reflect', input: { query: 'Reflect on a working session' } }), {
+    reflection: '[reflect not configured — use search_evidence to find project knowledge]',
+    degraded: false,
+    dispositionMode: 'off',
+  });
+  await assert.rejects(async () => dispatch({ operation: 'memory.reflect', input: { query: ' ' } }));
 });

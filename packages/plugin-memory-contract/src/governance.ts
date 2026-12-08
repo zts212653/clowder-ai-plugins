@@ -76,7 +76,36 @@ export const healthReportSchema = z.object({
 }).passthrough();
 export type HealthReport = z.infer<typeof healthReportSchema>;
 
+export const distillationDispatchSchema = z.discriminatedUnion('operation', [
+  z.object({
+    operation: z.literal('distillation.mark_generalizable'),
+    input: z.object({ anchor, generalizable: z.boolean() }).strict(),
+  }).strict(),
+  z.object({
+    operation: z.literal('distillation.nominate'),
+    input: z.object({ anchor, projectPath: z.string().min(1), personNames: z.string().min(1).array().optional() }).strict(),
+  }).strict(),
+  z.object({
+    operation: z.literal('distillation.review'),
+    input: z.object({ id: z.string().uuid(), decision: z.enum(['approve', 'reject']), reviewerId: z.string().min(1).optional() }).strict(),
+  }).strict(),
+  z.object({ operation: z.literal('distillation.candidates'), input: empty }).strict(),
+]);
+export type DistillationDispatchInput = z.infer<typeof distillationDispatchSchema>;
+export const distillationOperations = distillationDispatchSchema.options.map((schema) => schema.shape.operation.value);
+
 export const verificationActionResultSchema = z.union([
   z.object({ ok: z.literal(true), previousStatus: z.string().nullable(), newStatus: z.string().nullable() }),
   governanceErrorSchema,
 ]);
+
+export const reflectDispatchSchema = z.object({
+  operation: z.literal('memory.reflect'),
+  input: z.object({ query: z.string().trim().min(1) }).strict(),
+}).strict();
+export const reflectResultSchema = z.object({
+  reflection: z.string(),
+  degraded: z.boolean(),
+  degradeReason: z.string().optional(),
+  dispositionMode: z.enum(['off', 'template_only']),
+}).strict();

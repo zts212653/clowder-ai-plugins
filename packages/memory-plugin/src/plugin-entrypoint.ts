@@ -1,6 +1,6 @@
 import type { SessionInitPayload, SessionInitResult } from '@clowder-ai/plugin-contract';
 import { validateManifest } from '@clowder-ai/plugin-contract/manifest-validation';
-import { governanceOperations } from '@clowder-ai/plugin-memory-contract/governance';
+import { distillationOperations, governanceOperations, reflectDispatchSchema } from '@clowder-ai/plugin-memory-contract/governance';
 import { isAbsolute } from 'node:path';
 import {
   MEMORY_PROTOCOL_MAJOR,
@@ -34,6 +34,7 @@ import { dispatchMessageSearch } from './message-search/dispatch.js';
 import { openMemoryStorage } from './open-memory-storage.js';
 import { dispatchMemory } from './operations/dispatch.js';
 import { createEntityDispatch } from './operations/entity.js';
+import { createDistillation } from './operations/distillation.js';
 import { createDiaryProjection } from './operations/diary.js';
 import { dispatchEvent } from './operations/event.js';
 import { dispatchGovernance } from './operations/governance.js';
@@ -71,7 +72,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 /** The single typed business entry point. */
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
-function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady: boolean, messageSearchReady: boolean): MemoryDescriptor {
+function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady: boolean, messageSearchReady: boolean, distillationReady: boolean): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
     operations: [
@@ -79,6 +80,8 @@ function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady
       ...MEMORY_SEARCH_OPERATIONS,
       ...(messageSearchReady ? ['search.messages'] : []),
       ...(projectReady ? governanceOperations : []),
+      ...(distillationReady ? distillationOperations : []),
+      'memory.reflect',
       ...(diaryReady ? ['library.diary.project'] : []),
       'index.status',
       INDEX_DOCUMENTS_COMMIT,
@@ -134,7 +137,8 @@ function requireMemoryPorts(host: ModulePluginHostShape): MemoryHostPorts {
   if (
     !isAbsolute(memoryData?.dataDir ?? '') ||
     (memoryData?.eventDbPath !== ':memory:' && !isAbsolute(memoryData?.eventDbPath ?? '')) ||
-    (memoryData?.tasteProjectRoot !== undefined && !isAbsolute(memoryData.tasteProjectRoot))
+    (memoryData?.tasteProjectRoot !== undefined && !isAbsolute(memoryData.tasteProjectRoot)) ||
+    (memoryData?.globalDbPath !== undefined && memoryData.globalDbPath !== ':memory:' && !isAbsolute(memoryData.globalDbPath))
   ) {
     throw new TypeError('memory plugin requires the canonical Host Profile and Event data locations');
   }
@@ -168,6 +172,8 @@ async function activate(ports: MemoryHostPorts) {
   };
   const startupOwner = memoryData.projectIndex?.ownerUserId ?? memoryData.tasteOwnerUserId ?? memoryData.diaryOwnerUserId;
   if (startupOwner) refreshCapsule(startupOwner);
+  const distillation = startupOwner && memoryData.globalDbPath && createDistillation(storage, memorySource,
+    { dataDir: memoryData.dataDir, globalDbPath: memoryData.globalDbPath, ownerUserId: startupOwner });
   const diary = memoryData.diaryOwnerUserId && createDiaryProjection(storage, memorySource, memoryData.dataDir, memoryData.diaryOwnerUserId);
   const profile = new ProfileMemoryLifecycleStore({
     db: storage.db,
@@ -197,6 +203,7 @@ async function activate(ports: MemoryHostPorts) {
       await storage.close();
       entityNudgeHooks.close();
       if (diary) diary.close();
+      if (distillation) distillation.close();
     },
     actions: {
       'memory.turnOpening': entityNudgeHooks.init,
@@ -210,10 +217,17 @@ async function activate(ports: MemoryHostPorts) {
       },
       // Admission probe. Business-parameter free: a Host must be able to ask
       // "what do you speak?" before it trusts any business call.
-      [MEMORY_DESCRIBE_METHOD]: () => ({ ...memoryDescriptor(Boolean(taste), Boolean(documents), Boolean(diary), Boolean(messageSearch)), matterDescriptionRoles: true }),
+      [MEMORY_DESCRIBE_METHOD]: () => ({ ...memoryDescriptor(Boolean(taste), Boolean(documents), Boolean(diary), Boolean(messageSearch), Boolean(distillation)), matterDescriptionRoles: true }),
       [MEMORY_DISPATCH_METHOD]: (input: unknown, caller?: import('@clowder-ai/plugin-sdk').PluginActionContext & { signal?: AbortSignal }) => {
         const operation = (input as { operation?: unknown } | null)?.operation;
         if (typeof operation === 'string') {
+          if (operation === 'memory.reflect') {
+            reflectDispatchSchema.parse(input);
+            // This is the existing manual reflector, whose deployment has no model backend configured.
+            return { reflection: '[reflect not configured — use search_evidence to find project knowledge]',
+              degraded: false, dispositionMode: 'off' as const };
+          }
+          if (operation.startsWith('distillation.') && distillation) return distillation.dispatch(input);
           if (operation === 'search.messages' && messageSearch) {
             return dispatchMessageSearch(storage.db, messageSearch, ports.memoryEmbedding, input, caller?.signal);
           }

@@ -14,6 +14,7 @@ export interface MemoryHostPorts {
     readonly dataDir: string;
     readonly diaryOwnerUserId?: string;
     readonly eventDbPath: string;
+    readonly globalDbPath?: string;
     readonly tasteProjectRoot?: string;
     readonly tasteOwnerUserId?: string;
     readonly tastePublisherName?: string;
