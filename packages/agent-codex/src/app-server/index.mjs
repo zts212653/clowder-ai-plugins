@@ -12,12 +12,12 @@ import { nativeCompaction } from './native-compaction.mjs';
 import { nativeCapabilitySource } from './capability-source.mjs';
 import { nativeFork, nativeStatus } from './native-status.mjs';
 import { nativeReview } from './native-review.mjs';
+import { capacityDelays, createCapacityCheckpoint, isCapacityFailure } from './capacity-checkpoint.mjs';
 
 const STOP_GRACE_MS = 5_000;
 const ACTIVE_WRITER_WAIT_MS = 60_000;
 const ACTIVE_WRITER_MAX_DELAY_MS = 5_000;
 const ACTIVE_WRITER_FIRST_DELAY_MS = 250;
-const CAPACITY_RETRY_DELAY_MS = 1_000;
 const nativeId = (value) => typeof value === 'string' && /^[^\s\x00-\x1f]{1,512}$/.test(value);
 const unavailable = { status: 'unavailable' };
 const failed = { type: 'done', outcome: 'failed', errorCode: 'codex_app_server_unavailable' };
@@ -328,6 +328,10 @@ function create() {
             const panelToolReceipt = Symbol('panel tool receipt');
             let wake;
             let connectionClosed = false;
+            const recordContinuation = !watcher && context.nativeRuntime?.recordContinuation;
+            const checkpoint = recordContinuation ? createCapacityCheckpoint(session.nativeId) : undefined;
+            let checkpointTurnId;
+            let earlyCheckpointFrames;
             const matchesCompletion = (event) =>
               turn.id && event.method === 'turn/completed' && event.params.threadId === session.nativeId &&
               event.params.turn?.id === turn.id;
@@ -335,12 +339,25 @@ function create() {
               if (event === null) {
                 connectionClosed = true;
                 turn.ended = true;
-              } else if (event.params?.threadId) {
-                if (matchesCompletion(event)) turn.ended = true;
-                received.push(event);
+              } else {
+                if (checkpointTurnId) checkpoint.observe(event, checkpointTurnId);
+                else if (earlyCheckpointFrames) {
+                  if (earlyCheckpointFrames.length < 1_024) earlyCheckpointFrames.push(event);
+                  else checkpoint.block();
+                }
+                if (event.params?.threadId) {
+                  if (matchesCompletion(event)) turn.ended = true;
+                  received.push(event);
+                }
               }
               wake?.();
-            });
+            }, () => { if (checkpointTurnId || earlyCheckpointFrames) checkpoint.block(); });
+            const bindCheckpoint = (id) => {
+              if (!checkpoint) return;
+              checkpointTurnId = id;
+              for (const event of earlyCheckpointFrames) checkpoint.observe(event, id);
+              earlyCheckpointFrames = undefined;
+            };
             const requestInteraction = context.nativeRuntime?.requestInteraction;
             const unsubscribeWatcher = watcher ? session.rpc.subscribeWatcherTools(
               watcherToolHandler(session, turn, watcherPort, acknowledged.promise, context.signal, panel ? (tool, result) => {
@@ -382,9 +399,10 @@ function create() {
             const onAbort = () => void requestStop(session, turn)?.catch(() => undefined);
             context.signal.addEventListener('abort', onAbort, { once: true });
             const streamed = new Set();
+            const compacted = new Set();
             const visibleCalls = new Map();
             let visibleMcpTools, mcpStatus;
-            let capacityRetried = false;
+            let capacityAttempts = 0;
             try {
               context.signal.throwIfAborted();
               if (watcher) {
@@ -455,10 +473,12 @@ function create() {
                   },
                 } : { ...(model ? { model } : {}), ...(effort ? { effort } : {}) }),
               };
+              if (checkpoint) earlyCheckpointFrames = [];
               const result = await session.rpc.request('turn/start', turnParams);
               if (!nativeId(result?.turn?.id) || result.turn.status === 'failed')
                 throw new Error('Codex App Server did not acknowledge the turn');
               turn.id = result.turn.id;
+              bindCheckpoint(turn.id);
               turn.ended ||= received.some(matchesCompletion);
               const subexecutions = createCodexSubexecutionTracker({
                 binding: { threadId: session.nativeId, turnId: turn.id },
@@ -495,37 +515,43 @@ function create() {
                 if (subexecution.scope !== 'root' || params.threadId !== session.nativeId) continue;
                 if (matchesCompletion(event)) {
                   const status = params.turn.status;
-                  const error = params.turn.error;
-                  if (!capacityRetried && !watcher && role && typeof input.capacityRecoveryContext === 'string' &&
-                      input.capacityRecoveryContext && !turn.cancelRequested && !connectionClosed &&
-                      !turn.inputDeliveries.size && !streamed.size && !visibleCalls.size &&
-                      result.turn.status === 'inProgress' && status === 'failed' &&
-                      error?.codexErrorInfo === 'serverOverloaded' &&
-                      error.message === 'Selected model is at capacity. Please try a different model.') {
+                  const retryInstruction = checkpoint?.instruction();
+                  if (retryInstruction && capacityAttempts < capacityDelays.length &&
+                      !turn.cancelRequested && !connectionClosed && !turn.inputDeliveries.size &&
+                      result.turn.status === 'inProgress' && status === 'failed' && isCapacityFailure(params.turn.error)) {
                     const originalTurnId = turn.id;
-                    capacityRetried = true;
+                    const retryDelay = capacityDelays[capacityAttempts++];
                     turn.id = undefined;
                     const wait = new AbortController();
                     turn.capacityWait = wait;
-                    await delay(CAPACITY_RETRY_DELAY_MS, undefined, {
+                    await delay(retryDelay, undefined, {
                       signal: AbortSignal.any([context.signal, wait.signal]),
                     });
                     turn.capacityWait = undefined;
                     context.signal.throwIfAborted();
                     if (turn.cancelRequested || connectionClosed) throw new Error('Codex capacity continuation expired');
+                    if (checkpoint.instruction() !== retryInstruction) throw new Error('Codex checkpoint changed');
+                    await recordContinuation({ boundaryReason: 'provider_capacity_recovery', nativeInstruction: retryInstruction },
+                      context.signal);
+                    context.signal.throwIfAborted();
+                    if (turn.cancelRequested || connectionClosed || checkpoint.instruction() !== retryInstruction)
+                      throw new Error('Codex capacity continuation lost its checkpoint');
+                    checkpointTurnId = undefined;
+                    earlyCheckpointFrames = [];
                     acknowledged = Promise.withResolvers();
                     turn.ended = false;
                     const continuation = await session.rpc.request('turn/start', {
                       ...turnParams,
                       input: [],
                       additionalContext: {
-                        'cat-cafe.capacity-recovery': { kind: 'application', value: input.capacityRecoveryContext },
+                        'cat-cafe.capacity-recovery': { kind: 'application', value: retryInstruction },
                       },
                     }, context.signal);
                     const continued = continuation?.turn;
                     if (!nativeId(continued?.id) || continued.id === originalTurnId || continued.status !== 'inProgress')
                       throw new Error('Codex did not acknowledge the capacity continuation');
                     turn.id = continued.id;
+                    bindCheckpoint(turn.id);
                     turn.ended ||= received.some(matchesCompletion);
                     subexecutions.advanceRootTurn(turn.id);
                     acknowledged.resolve();
@@ -544,7 +570,7 @@ function create() {
                   const messageUsage = usage?.messageUsage;
                   yield {
                     type: 'done',
-                    outcome: status === 'interrupted' || (capacityRetried && turn.cancelRequested)
+                    outcome: status === 'interrupted' || (capacityAttempts > 0 && turn.cancelRequested)
                       ? 'cancelled' : status === 'completed' ? 'completed' : 'failed',
                     ...(messageUsage ? { messageUsage } : {}),
                   };
@@ -564,6 +590,18 @@ function create() {
                 if (event.method === 'item/reasoning/summaryTextDelta' && typeof params.delta === 'string' && params.delta)
                   yield { type: 'thinking', text: params.delta.slice(0, 65536) };
                 const item = params.item;
+                if (event.method === 'item/completed' && item?.type === 'contextCompaction' && nativeId(item.id)) {
+                  const key = `${session.nativeId}:${turn.id}:${item.id}`;
+                  if (key.length <= 470 && !compacted.has(key)) {
+                    compacted.add(key);
+                    yield { type: 'compaction_observed', observation: {
+                      eventId: `context-compaction:codex:app_server:${key}`,
+                      runtimeSessionId: session.nativeId,
+                      evidenceRef: `codex_app_server_context_compaction:${key}`,
+                    } };
+                  }
+                  continue;
+                }
                 if (item?.type === 'mcpToolCall') {
                   if (!nativeId(item.id) || !visibleMcpTools?.get(item.server)?.has(item.tool)) continue;
                   const name = 'mcp:' + item.server + '/' + item.tool;
@@ -617,13 +655,13 @@ function create() {
               }
               yield failed;
             } catch {
-              if (capacityRetried) await session.rpc.close(true).catch(() => undefined);
+              if (capacityAttempts > 0) await session.rpc.close(true).catch(() => undefined);
               if (watcher && !turn.ended) {
                 if (turn.id) await requestStop(session, turn).catch(() => undefined);
                 await session.rpc.close(true).catch(() => undefined);
               }
               turn.ended = true;
-              yield capacityRetried && (turn.cancelRequested || context.signal.aborted)
+              yield capacityAttempts > 0 && (turn.cancelRequested || context.signal.aborted)
                 ? { type: 'done', outcome: 'cancelled' } : failed;
             } finally {
               acknowledged.resolve();

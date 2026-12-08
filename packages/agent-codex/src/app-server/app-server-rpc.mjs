@@ -28,6 +28,7 @@ export function createAppServerRpc(process) {
   void exit.catch(() => undefined);
   let nextId = 1;
   let onEvent;
+  let onServerRequest;
   let onQuestion;
   let onWatcherTool;
   let closed = false;
@@ -46,6 +47,7 @@ export function createAppServerRpc(process) {
     if (!message || typeof message !== 'object') return;
     if (typeof message.method === 'string') {
       if (typeof message.id === 'number' || typeof message.id === 'string') {
+        onServerRequest?.();
         const decision = ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(message.method)
           ? 'decline' : ['execCommandApproval', 'applyPatchApproval'].includes(message.method) ? 'denied' : undefined;
         if (decision) await write({ id: message.id, result: { decision } });
@@ -113,11 +115,15 @@ export function createAppServerRpc(process) {
         pending.delete(id);
       }
     },
-    subscribe(listener) {
+    subscribe(listener, serverRequest) {
       onEvent = listener;
+      onServerRequest = serverRequest;
       if (closed) listener(null);
       return () => {
-        if (onEvent === listener) onEvent = undefined;
+        if (onEvent === listener) {
+          onEvent = undefined;
+          onServerRequest = undefined;
+        }
       };
     },
     subscribeWatcherTools(listener) {

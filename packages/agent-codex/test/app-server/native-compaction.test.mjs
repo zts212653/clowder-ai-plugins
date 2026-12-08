@@ -1,11 +1,37 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import entry from '../../src/index.mjs';
+import { fixture, member, nativeThread, nativeTurn, turn } from './fixture.mjs';
 
 const sessionId = 'native-thread-1';
 const item = { kind: 'compaction', threadId: sessionId, turnId: 'compact-turn-1', itemId: 'compact-item-1' };
 const terminal = { kind: 'settled', threadId: sessionId, turnId: item.turnId, status: 'completed' };
 const signal = new AbortController().signal;
+
+test('automatic compaction reports one public observation for the exact ordinary root turn', async (t) => {
+  const f = fixture({ onTurnStart({ reply, send }) {
+    reply({ turn: { id: nativeTurn, status: 'inProgress', items: [] } });
+    const event = { method: 'item/completed', params: { threadId: nativeThread, turnId: nativeTurn,
+      item: { type: 'contextCompaction', id: 'root-item' } } };
+    for (const observed of [
+      { ...event, params: { ...event.params, threadId: 'foreign' } },
+      { ...event, params: { ...event.params, turnId: 'older' } },
+      event, event,
+    ]) send(observed);
+    send({ method: 'turn/completed', params: { threadId: nativeThread, turn: { id: nativeTurn, status: 'completed' } } });
+  } });
+  t.after(() => f.stop());
+  assert.equal((await f.actions.openSession(member, f.context)).ok, true);
+  const events = await Array.fromAsync(f.actions.startTurn(turn, f.context));
+  assert.deepEqual(events.filter(({ type }) => type === 'compaction_observed'), [{
+    type: 'compaction_observed',
+    observation: {
+      eventId: 'context-compaction:codex:app_server:native-thread:native-turn:root-item',
+      runtimeSessionId: nativeThread,
+      evidenceRef: 'codex_app_server_context_compaction:native-thread:native-turn:root-item',
+    },
+  }]);
+});
 
 async function compact(executeControl) {
   const worker = await entry.create().start();

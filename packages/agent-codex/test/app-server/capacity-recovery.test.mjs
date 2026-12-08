@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { capacityDelays } from '../../src/app-server/capacity-checkpoint.mjs';
 import { fixture, member, nativeThread, nativeTurn, turn } from './fixture.mjs';
 
 const open = { ...member, resume: { nativeSessionId: nativeThread } };
-const recovery = 'Continue only the interrupted turn.';
-const authorizedTurn = { ...turn, capacityRecoveryContext: recovery };
 const overload = {
   codexErrorInfo: 'serverOverloaded',
   message: 'Selected model is at capacity. Please try a different model.',
@@ -29,8 +28,10 @@ test('continues on the accepted saved wire without replaying prompt or native to
     }
   } });
   t.after(() => f.stop());
-  assert.equal((await f.actions.openSession(open, f.context)).ok, true);
-  const events = await Array.fromAsync(f.actions.startTurn(authorizedTurn, f.context));
+  const recorded = [];
+  const context = withRecorder(f, async (receipt) => recorded.push(receipt));
+  assert.equal((await f.actions.openSession(open, context)).ok, true);
+  const events = await Array.fromAsync(f.actions.startTurn(turn, context));
   assert.deepEqual(events, [
     { type: 'native_bound', nativeSessionId: nativeThread },
     { type: 'output', text: 'Recovered successfully.' },
@@ -45,49 +46,42 @@ test('continues on the accepted saved wire without replaying prompt or native to
   assert.deepEqual(continuation.params, {
     ...original.params,
     input: [],
-    additionalContext: { 'cat-cafe.capacity-recovery': { kind: 'application', value: recovery } },
+    additionalContext: { 'cat-cafe.capacity-recovery': { kind: 'application', value: recorded[0].nativeInstruction } },
   });
   assert.equal(starts, 2);
 });
 
-test('capacity failed again or an incorrect continuation ACK is terminal on the original process', async (t) => {
-  for (const id of ['continued-turn', nativeTurn]) {
-    await t.test(id, async (caseTest) => {
-      let starts = 0;
-      const f = fixture({ onTurnStart({ reply, send }) {
-        const accepted = ++starts === 1 ? nativeTurn : id;
-        reply({ turn: { id: accepted, status: 'inProgress' } });
-        send(terminal(accepted, 'failed', overload));
-      } });
-      caseTest.after(() => f.stop());
-      assert.equal((await f.actions.openSession(open, f.context)).ok, true);
-      const events = await Array.fromAsync(f.actions.startTurn(authorizedTurn, f.context));
-      assert.equal(events.at(-1).outcome, 'failed');
-      assert.equal(starts, 2);
-      assert.equal(f.starts.length, 1);
-      if (id === nativeTurn) assert.equal(f.processes[0].lifecycle.terminated, true);
-    });
-  }
+test('a continuation ACK reusing the failed turn ID is terminal on the original process', async (t) => {
+  let starts = 0;
+  const f = fixture({ onTurnStart({ reply, send }) {
+    starts++;
+    reply({ turn: { id: nativeTurn, status: 'inProgress', items: [] } });
+    send(terminal(nativeTurn, 'failed', overload));
+  } });
+  t.after(() => f.stop());
+  const context = withRecorder(f, async () => {});
+  assert.equal((await f.actions.openSession(open, context)).ok, true);
+  const events = await Array.fromAsync(f.actions.startTurn(turn, context));
+  assert.equal(events.at(-1).outcome, 'failed');
+  assert.equal(starts, 2);
+  assert.equal(f.starts.length, 1);
+  assert.equal(f.processes[0].lifecycle.terminated, true);
 });
 
-test('grant, exact provider cause, and prior output gate the continuation', async (t) => {
-  for (const [name, input, error, visible] of [
-    ['no authority', turn, overload, false],
-    ['different provider cause', authorizedTurn, { ...overload, codexErrorInfo: 'other' }, false],
-    ['visible output', authorizedTurn, overload, true],
+test('the exact Host grant and exact provider cause gate the continuation', async (t) => {
+  for (const [name, authorized, error] of [
+    ['no authority', false, overload],
+    ['different provider cause', true, { ...overload, codexErrorInfo: 'other' }],
   ]) {
     await t.test(name, async (caseTest) => {
       const f = fixture({ onTurnStart({ reply, send }) {
-        reply({ turn: { id: nativeTurn, status: 'inProgress' } });
-        if (visible) send({
-          method: 'item/agentMessage/delta',
-          params: { threadId: nativeThread, turnId: nativeTurn, itemId: 'first-output', delta: 'Keep first output.' },
-        });
+        reply({ turn: { id: nativeTurn, status: 'inProgress', items: [] } });
         send(terminal(nativeTurn, 'failed', error));
       } });
       caseTest.after(() => f.stop());
-      assert.equal((await f.actions.openSession(open, f.context)).ok, true);
-      const events = await Array.fromAsync(f.actions.startTurn(input, f.context));
+      const context = authorized ? withRecorder(f, async () => assert.fail('unexpected recovery')) : f.context;
+      assert.equal((await f.actions.openSession(open, context)).ok, true);
+      const events = await Array.fromAsync(f.actions.startTurn(turn, context));
       assert.equal(events.at(-1).outcome, 'failed');
       assert.equal(f.processes[0].writes.filter(({ method }) => method === 'turn/start').length, 1);
     });
@@ -96,12 +90,13 @@ test('grant, exact provider cause, and prior output gate the continuation', asyn
 
 test('owner cancellation during the recovery wait never sends a second prompt or interrupts the failed ID', async (t) => {
   const f = fixture({ onTurnStart({ reply, send }) {
-    reply({ turn: { id: nativeTurn, status: 'inProgress' } });
+    reply({ turn: { id: nativeTurn, status: 'inProgress', items: [] } });
     send(terminal(nativeTurn, 'failed', overload));
   } });
   t.after(() => f.stop());
-  assert.equal((await f.actions.openSession(open, f.context)).ok, true);
-  const stream = f.actions.startTurn(authorizedTurn, f.context);
+  const context = withRecorder(f, async () => assert.fail('unexpected recovery after cancellation'));
+  assert.equal((await f.actions.openSession(open, context)).ok, true);
+  const stream = f.actions.startTurn(turn, context);
   assert.equal((await stream.next()).value.type, 'native_bound');
   const closing = stream.next();
   await new Promise((resolve) => setImmediate(resolve));
@@ -111,4 +106,130 @@ test('owner cancellation during the recovery wait never sends a second prompt or
   assert.equal(f.processes[0].writes.filter(({ method }) => method === 'turn/start').length, 1);
   assert.equal(f.processes[0].writes.some(({ method }) => method === 'turn/interrupt'), false);
   assert.equal(f.processes[0].lifecycle.terminated, true);
+});
+
+const publicPlan = {
+  method: 'turn/plan/updated', params: { threadId: nativeThread, turnId: nativeTurn, plan: [
+    { step: 'Gather exact evidence', status: 'completed' },
+    { step: 'Verify the original fixture', status: 'inProgress' },
+    { step: 'Publish the verdict', status: 'pending' },
+  ] },
+};
+const rootItem = (stage, item) => ({ method: 'item/' + stage, params: { threadId: nativeThread, turnId: nativeTurn, item } });
+const command = { type: 'commandExecution', id: 'native-command', command: 'fixture sensitive command argument' };
+const toolStart = rootItem('started', { ...command, status: 'inProgress' });
+const toolDone = rootItem('completed', { ...command, status: 'completed', exitCode: 0 });
+const withRecorder = (f, recordContinuation) => ({
+  ...f.context, nativeRuntime: { ...f.context.nativeRuntime, recordContinuation },
+});
+
+test('F299 records the exact next unfinished step after the matched tool completes on the original wire', async (t) => {
+  const writes = [];
+  const f = fixture({ onTurnStart({ message, reply, send }) {
+    writes.push(message);
+    const id = writes.length === 1 ? nativeTurn : 'recovered-turn';
+    reply({ turn: { id, status: 'inProgress', items: [] } });
+    if (writes.length === 1) {
+      for (const frame of [publicPlan, toolStart, toolDone]) send(frame);
+      send(terminal(id, 'failed', overload));
+    } else send(terminal(id, 'completed'));
+  } });
+  t.after(() => f.stop());
+  const receipts = [];
+  const context = withRecorder(f, async (receipt) => {
+    assert.equal(writes.length, 1);
+    receipts.push(receipt);
+  });
+  assert.equal((await f.actions.openSession(open, context)).ok, true);
+  const events = await Array.fromAsync(f.actions.startTurn(turn, context));
+  assert.equal(events.at(-1).outcome, 'completed');
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].boundaryReason, 'provider_capacity_recovery');
+  assert.match(receipts[0].nativeInstruction, /Verify the original fixture/u);
+  assert.doesNotMatch(receipts[0].nativeInstruction, /Gather exact evidence|Publish the verdict|sensitive command argument/u);
+  assert.deepEqual(writes[1].params, { ...writes[0].params, input: [], additionalContext: {
+    'cat-cafe.capacity-recovery': { kind: 'application', value: receipts[0].nativeInstruction },
+  } });
+  assert.equal(f.starts.length, 1);
+});
+
+test('pending or unknown side effects and complete tools without an exact current checkpoint leave one delivery', async (t) => {
+  for (const [name, frames] of [
+    ['pending tool', [publicPlan, toolStart]],
+    ['unmatched completion', [publicPlan, toolDone]],
+    ['failed command', [publicPlan, toolStart, rootItem('completed', { ...command, status: 'completed', exitCode: 1 })]],
+    ['unknown tool', [publicPlan, rootItem('started', { id: 'alien', type: 'unknownTool', status: 'inProgress' })]],
+    ['no progress', [toolStart, toolDone]],
+  ]) {
+    await t.test(name, async (caseTest) => {
+      let writes = 0;
+      const f = fixture({ onTurnStart({ reply, send }) {
+        writes++;
+        reply({ turn: { id: nativeTurn, status: 'inProgress', items: [] } });
+        for (const frame of frames) send(frame);
+        send(terminal(nativeTurn, 'failed', overload));
+      } });
+      caseTest.after(() => f.stop());
+      const context = withRecorder(f, async () => assert.fail('unsafe recovery reached F299'));
+      assert.equal((await f.actions.openSession(open, context)).ok, true);
+      const events = await Array.fromAsync(f.actions.startTurn(turn, context));
+      assert.equal(events.at(-1).outcome, 'failed');
+      assert.equal(writes, 1);
+    });
+  }
+});
+
+test('the four recovery writes share one exact context and publish only the final exhausted failure', { timeout: 45_000 }, async (t) => {
+  assert.deepEqual(capacityDelays, [1_000, 3_000, 8_000, 15_000]);
+  const writes = [];
+  const f = fixture({ onTurnStart({ message, reply, send }) {
+    writes.push(message);
+    const id = 'native-attempt-' + writes.length;
+    reply({ turn: { id, status: 'inProgress', items: [] } });
+    send(terminal(id, 'failed', overload));
+  } });
+  t.after(() => f.stop());
+  const recorded = [];
+  const context = withRecorder(f, async (receipt) => recorded.push(receipt));
+  assert.equal((await f.actions.openSession(open, context)).ok, true);
+  const events = await Array.fromAsync(f.actions.startTurn(turn, context));
+  assert.equal(writes.length, 5);
+  assert.equal(recorded.length, 4);
+  assert.ok(writes.slice(1).every(({ params }) => !params.input.length &&
+    params.additionalContext['cat-cafe.capacity-recovery'].value === recorded[0].nativeInstruction));
+  assert.deepEqual(events.filter(event => event.type === 'done'), [{ type: 'done', outcome: 'failed' }]);
+  assert.equal(f.starts.length, 1);
+});
+
+test('record rejection, cancellation and late native tool activity fence a held recovery proposal', async (t) => {
+  for (const outcome of ['rejected', 'cancelled', 'late-tool']) {
+    await t.test(outcome, async (caseTest) => {
+      const recording = Promise.withResolvers();
+      const recorded = Promise.withResolvers();
+      let writes = 0;
+      const f = fixture({ onTurnStart({ reply, send }) {
+        writes++;
+        reply({ turn: { id: nativeTurn, status: 'inProgress', items: [] } });
+        send(terminal(nativeTurn, 'failed', overload));
+      } });
+      caseTest.after(() => f.stop());
+      const context = withRecorder(f, async () => { recording.resolve(); await recorded.promise; });
+      assert.equal((await f.actions.openSession(open, context)).ok, true);
+      const streaming = Array.fromAsync(f.actions.startTurn(turn, context));
+      await recording.promise;
+      assert.equal(writes, 1);
+      if (outcome === 'rejected') recorded.reject(new Error('F299 failed closed'));
+      else {
+        if (outcome === 'cancelled') await f.actions.cancel(turn);
+        else {
+          f.processes[0].send(toolStart);
+          await new Promise(setImmediate);
+        }
+        recorded.resolve();
+      }
+      const events = await streaming;
+      assert.equal(events.at(-1).outcome, outcome === 'cancelled' ? 'cancelled' : 'failed');
+      assert.equal(writes, 1);
+    });
+  }
 });
