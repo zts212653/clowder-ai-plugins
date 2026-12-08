@@ -154,28 +154,29 @@ it('the scoped action reports only the admitted skills and marks other inventori
   try {
     for (const skillsAvailable of [true, false]) {
       const snapshot = await worker.actions['codex-app-server.capabilitySource'](
-        { sessionId: 'native-session' },
+        { sessionId: 'native-session', cwd: '/verified-workspace' },
         {
           signal,
           nativeRuntime: {
-            async executeControl(...args) {
-              assert.deepEqual(args, [signal]);
-              return {
-                providerVersion: '0.174.0',
-                skillsAvailable,
-                skills: {
-                  data: [
-                    {
-                      skills: [{ name: 'approved-skill', enabled: true }],
-                      errors: [],
-                    },
-                  ],
+            async withControlConnection(scopedSignal, run) {
+              assert.equal(scopedSignal, signal);
+              return run({
+                initialized: { userAgent: 'clowder fixture/0.174.0' },
+                async request(method, params) {
+                  assert.equal(method, 'skills/list');
+                  assert.deepEqual(params, { cwds: ['/verified-workspace'], forceReload: false });
+                  if (!skillsAvailable) throw new Error('provider-private error');
+                  return { data: [{
+                    skills: [{ name: 'approved-skill', enabled: true, secret: 'provider-private field' }],
+                    errors: [{ path: 'provider-private path' }],
+                  }], apps: [{ name: 'provider-private app' }] };
                 },
-              };
+              });
             },
           },
         },
       );
+      assert.doesNotMatch(JSON.stringify(snapshot), /provider-private/);
       assert.equal(snapshot.providerVersion, '0.174.0');
       assert.equal(snapshot.availability, skillsAvailable ? 'degraded' : 'unavailable');
       assert.deepEqual(

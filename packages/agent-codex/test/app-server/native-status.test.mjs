@@ -5,15 +5,21 @@ import entry from '../../src/index.mjs';
 const sessionId = 'native-source';
 const signal = new AbortController().signal;
 
-async function invoke(action, evidence) {
+async function invoke(action, responses) {
   const worker = await entry.create().start();
   try {
-    return await worker.actions[`codex-app-server.${action}`]({ sessionId }, {
+    return await worker.actions[`codex-app-server.${action}`]({ sessionId, cwd: '/project' }, {
       signal,
       nativeRuntime: {
-        async executeControl(...args) {
-          assert.deepEqual(args, [signal]);
-          return evidence;
+        async withControlConnection(scopedSignal, run) {
+          assert.equal(scopedSignal, signal);
+          return run({
+            async request(method) {
+              const result = responses[method];
+              if (result instanceof Error) throw result;
+              return result;
+            },
+          });
         },
       },
     });
@@ -24,12 +30,12 @@ async function invoke(action, evidence) {
 
 test('the status action keeps independent availability for all six admitted groups', async () => {
   const { observedAt, ...status } = await invoke('status', {
-    thread: { status: 'idle', canAcceptDirectInput: true },
-    capabilities: { imageGeneration: true, namespaceTools: false, webSearch: true },
-    permissionProfiles: 'invalid_response',
-    account: { authenticated: true, kind: 'chatgpt', plan: 'pro' },
-    rateLimits: 'provider_request_failed',
-    nativeThreadList: { count: 2, boundThreadPresent: true, hasMore: true },
+    'thread/read': { thread: { id: sessionId, status: { type: 'idle' }, canAcceptDirectInput: true } },
+    'modelProvider/capabilities/read': { imageGeneration: true, namespaceTools: false, webSearch: true },
+    'permissionProfile/list': { data: 123 },
+    'account/read': { requiresOpenaiAuth: true, account: { type: 'chatgpt', planType: 'pro' } },
+    'account/rateLimits/read': new Error('provider fixture'),
+    'thread/list': { data: [{ id: sessionId }, { id: 'another' }], nextCursor: 'more' },
   });
   assert.ok(Number.isFinite(observedAt));
   assert.deepEqual(status, {
@@ -45,12 +51,18 @@ test('the status action keeps independent availability for all six admitted grou
 });
 
 test('the fork action returns only the authorized minted fork binding', async () => {
-  const { observedAt, ...binding } = await invoke('fork', 'native-fork');
+  const { observedAt, ...binding } = await invoke('fork', {
+    'thread/resume': { thread: { id: sessionId } },
+    'thread/fork': { thread: { id: 'native-fork', forkedFromId: sessionId } },
+  });
   assert.ok(Number.isFinite(observedAt));
   assert.deepEqual(binding, {
     sourceRuntimeSessionId: sessionId,
     forkedRuntimeSessionId: 'native-fork',
     source: 'codex_app_server',
   });
-  await assert.rejects(invoke('fork', { id: 'unverified' }), /authoritative_native_fork_response_invalid/);
+  await assert.rejects(invoke('fork', {
+    'thread/resume': { thread: { id: sessionId } },
+    'thread/fork': { thread: { id: 'unverified', forkedFromId: 'wrong-source' } },
+  }), /authoritative_native_fork_response_invalid/);
 });

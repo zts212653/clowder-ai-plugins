@@ -30,18 +30,20 @@ const READ_REQUESTS = [
   ['plugin/installed', (cwd) => ({ cwds: [cwd], installSuggestionPluginNames: [] }), 'marketplaces'],
   ['mcpServerStatus/list', () => ({ cursor: null, detail: 'full', limit: 100 }), 'data'],
 ];
-export async function nativeCapabilitySource({ sessionId }, { nativeRuntime, signal }) {
-  if (!nativeRuntime?.executeControl || typeof sessionId !== 'string' || !sessionId)
+export async function nativeCapabilitySource({ sessionId, cwd }, { nativeRuntime, signal }) {
+  if (!nativeRuntime?.withControlConnection || !sessionId)
     throw new Error('authoritative_capability_source_scope_unavailable');
-  const { providerVersion, skills, skillsAvailable } = await nativeRuntime.executeControl(signal);
-  return collectCodexCapabilitySource({
-    cwd: '',
-    providerVersion,
-    request: (method) =>
-      method === 'skills/list' && skillsAvailable
-        ? Promise.resolve(skills)
-        : Promise.reject(new Error('outside the scoped skills inventory')),
-  });
+  return nativeRuntime.withControlConnection(signal, ({ initialized, request }) =>
+    collectCodexCapabilitySource({
+      cwd,
+      providerVersion: typeof initialized?.userAgent === 'string'
+        ? initialized.userAgent.match(/\b\d+\.\d+\.\d+\b/)?.[0] : undefined,
+      request: (method, params) =>
+        method === 'skills/list'
+          ? request(method, params)
+          : Promise.reject(new Error('outside the scoped skills inventory')),
+    }),
+  );
 }
 
 export async function collectCodexCapabilitySource(options) {

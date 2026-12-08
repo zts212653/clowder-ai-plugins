@@ -10,37 +10,51 @@ const reply = {
   tokensUsed: 0, timeUsedSeconds: 0, createdAt: 100, updatedAt: 101,
 };
 
-test('the registered Worker interprets a scoped native goal receipt without selecting the operation', async () => {
+function scopedGoal(response, requests = [], resumeId = sessionId) {
+  return {
+    async withControlConnection(scopedSignal, run) {
+      assert.equal(scopedSignal, signal);
+      return run({
+        async request(method, params) {
+          requests.push([method, params]);
+          return method === 'thread/resume' ? { thread: { id: resumeId } } : response;
+        },
+      });
+    },
+  };
+}
+
+test('the registered Worker reuses the scoped native session and sends each selected goal control', async () => {
   for (const [action, response, expected] of [
     ['set', { goal: reply }, Object.fromEntries(Object.entries(reply).filter(([key]) => key !== 'threadId'))],
     ['get', { goal: null }, null],
     ['clear', { cleared: true }, null],
   ]) {
     const requests = [];
-    const result = await goal({ sessionId, action }, { signal, nativeRuntime: {
-      async executeControl(...args) {
-        requests.push(args);
-        return response;
-      },
-    } });
+    const extra = action === 'set' ? { objective: 'Ship Phase C', status: 'active', tokenBudget: 20000 } : {};
+    const result = await goal({ sessionId, request: { action, ...extra } }, {
+      signal, nativeRuntime: scopedGoal(response, requests),
+    });
     assert.deepEqual(result, { action, runtimeSessionId: sessionId, goal: expected });
-    assert.deepEqual(requests, [[signal]]);
+    assert.deepEqual(requests, [
+      ['thread/resume', { threadId: sessionId }],
+      [`thread/goal/${action}`, { threadId: sessionId, ...extra }],
+    ]);
   }
 });
 
 test('goal refuses missing authority, different native IDs and incomplete provider receipts', async () => {
-  await assert.rejects(goal({ sessionId, action: 'set' }, { signal }), /goal_scope_unavailable/);
+  const set = { sessionId, request: { action: 'set' } };
+  await assert.rejects(goal(set, { signal }), /goal_scope_unavailable/);
   for (const response of [
     { goal: { ...reply, threadId: 'other-thread' } },
     { goal: { ...reply, status: 'unknown' } },
     { goal: { ...reply, updatedAt: NaN } },
     { goal: null },
-  ]) {
-    await assert.rejects(goal({ sessionId, action: 'set' }, {
-      signal, nativeRuntime: { executeControl: async () => response },
-    }), /goal_response_invalid/);
-  }
-  await assert.rejects(goal({ sessionId, action: 'clear' }, {
-    signal, nativeRuntime: { executeControl: async () => ({ cleared: false }) },
-  }), /goal_response_invalid/);
+  ]) await assert.rejects(goal(set, { signal, nativeRuntime: scopedGoal(response) }), /goal_response_invalid/);
+  const clear = { sessionId, request: { action: 'clear' } };
+  await assert.rejects(goal(clear, { signal, nativeRuntime: scopedGoal({ cleared: false }) }), /goal_response_invalid/);
+  const requests = [];
+  await assert.rejects(goal(clear, { signal, nativeRuntime: scopedGoal({ cleared: true }, requests, 'foreign') }), /rejoin_mismatch/);
+  assert.deepEqual(requests.map(([method]) => method), ['thread/resume']);
 });
