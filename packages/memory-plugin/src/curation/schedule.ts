@@ -36,6 +36,7 @@ interface HistoricalState {
 
 type Preference = Pick<CurationConfigResult, 'startedAt' | 'curatorCatId'>;
 const PAGE_SIZE = 200;
+const RECOVERY_THREADS_PER_TICK = 24;
 
 export function createCurationSchedule({ storage, source, owner, assertCurrent, now }: {
   storage: Pick<Awaited<ReturnType<typeof openMemoryStorage>>, 'db' | 'runWrite'>;
@@ -47,6 +48,9 @@ export function createCurationSchedule({ storage, source, owner, assertCurrent, 
   const { db } = storage;
   const active = new Set<string>();
   let preparation: Promise<void> | undefined;
+  let recoveryAfter = '';
+  let recovering = false;
+  let nextLiveThreadId: string | undefined;
 
   async function write<T>(fn: () => T, signal?: AbortSignal): Promise<T> {
     return storage.runWrite(async () => {
@@ -61,6 +65,10 @@ export function createCurationSchedule({ storage, source, owner, assertCurrent, 
     write(() => maintainSummaryProjection(db, owner, input), signal);
   const summaryState = (threadId: string) =>
     db.prepare('SELECT * FROM summary_state WHERE thread_id=?').get(threadId) as SummaryState | undefined;
+
+  const readCoverage = (threadId: string) =>
+    db.prepare('SELECT backfill_complete AS done FROM thread_curation_state WHERE owner_user_id=? AND thread_id=?')
+      .get(owner, threadId) as { done: number } | undefined;
 
   function fenceOf(threadId: string) {
     const rows = db.prepare(
@@ -101,6 +109,57 @@ export function createCurationSchedule({ storage, source, owner, assertCurrent, 
       target,
       complete: !target || (preference.startedAt !== null && thread.createdAt >= preference.startedAt),
     }, signal);
+  }
+
+  async function recoverPending(threads: readonly CurationThread[], preference: Preference, signal?: AbortSignal) {
+    if (recovering || preference.startedAt === null || !threads.length) return;
+    recovering = true;
+    try {
+      // Redis message cursors stay canonical while the Plugin is disabled. Refill
+      // missing scheduling hints with bounded metadata reads before live paging.
+      const ordered = [...threads].sort((a, b) => (a.id < b.id ? -1 : 1));
+      const start = ordered.findIndex((thread) => thread.id > recoveryAfter);
+      const window = (start > 0 ? [...ordered.slice(start), ...ordered.slice(0, start)] : ordered)
+        .slice(0, RECOVERY_THREADS_PER_TICK);
+      for (const thread of window) {
+        signal?.throwIfAborted();
+        recoveryAfter = thread.id;
+        const coverage = readCoverage(thread.id);
+        if (!coverage?.done) continue;
+        const state = summaryState(thread.id);
+        const document = db.prepare('SELECT 1 FROM evidence_docs WHERE anchor=?').get('thread-' + thread.id);
+        if (document && (state?.pending_message_count ?? 0) > 0) continue;
+        const at = await source.lastActivity({ threadId: thread.id }).catch(() => null);
+        signal?.throwIfAborted();
+        if (at === null || at < preference.startedAt) continue;
+        const latest = await source.latestCursor({ threadId: thread.id }).catch(() => null);
+        signal?.throwIfAborted();
+        if (!latest) continue;
+        const expected = state?.last_summarized_message_id ?? null;
+        if (expected) {
+          const canonical = async (cursor: string) => cursor.startsWith('v2:')
+            ? cursor
+            : source.canonicalizeCursor({ threadId: thread.id, cursor });
+          const [head, saved] = await Promise.all([canonical(latest), canonical(expected)]);
+          if (!head || !saved || head <= saved) continue;
+        }
+        await write(() => {
+          maintainSummaryProjection(db, owner, {
+            kind: 'ensure-document',
+            threadId: thread.id,
+            title: thread.title,
+            now: new Date(now()).toISOString(),
+          });
+          db.prepare(
+            'INSERT INTO summary_state(thread_id,pending_message_count,pending_input_revision) VALUES(?,1,1) ' +
+            'ON CONFLICT(thread_id) DO UPDATE SET pending_message_count=1,pending_input_revision=pending_input_revision+1 ' +
+            'WHERE last_summarized_message_id IS ? AND pending_message_count=0',
+          ).run(thread.id, expected);
+        }, signal);
+      }
+    } finally {
+      recovering = false;
+    }
   }
 
   async function prepare(threads: readonly CurationThread[], preference: Preference, signal?: AbortSignal) {
@@ -249,6 +308,7 @@ export function createCurationSchedule({ storage, source, owner, assertCurrent, 
       const threads = (await source.listThreads()).filter((thread) => !thread.systemKind);
       const byId = new Map(threads.map((thread) => [thread.id, thread]));
       await prepare(threads, preference, signal);
+      await recoverPending(threads, preference, signal);
       let processed = 0;
       if (kind === 'thread-overview-backfill') {
         for (const thread of threads) await initialize(thread, preference, signal);
@@ -269,19 +329,30 @@ export function createCurationSchedule({ storage, source, owner, assertCurrent, 
         if (!thread) continue;
         signal?.throwIfAborted();
         await initialize(thread, preference, signal);
-        const coverage = db.prepare('SELECT backfill_complete AS done FROM thread_curation_state WHERE owner_user_id=? AND thread_id=?')
-          .get(owner, thread.id) as { done: number } | undefined;
+        const coverage = readCoverage(thread.id);
         if (!coverage?.done || !(await reconcile(item, preference.startedAt, signal))) continue;
         const state = summaryState(thread.id)!;
         const fallback = dailyCurationDue(state, timeZone, now());
         const activity = await source.lastActivity({ threadId: thread.id });
         if (eligible(state, activity, preference.startedAt, now(), fallback)) (fallback ? daily : event).push(thread);
       }
-      const events = event.slice(0, 5);
-      for (const [index, thread] of [...events, ...daily].entries()) {
+      const live = [
+        ...event.map((thread) => ({ thread, daily: false })),
+        ...daily.map((thread) => ({ thread, daily: true })),
+      ];
+      const resume = live.findIndex(({ thread }) => thread.id === nextLiveThreadId);
+      const ordered = resume > 0 ? [...live.slice(resume), ...live.slice(0, resume)] : live;
+      let eventBudget = 5;
+      for (const [index, item] of ordered.entries()) {
         signal?.throwIfAborted();
-        if (await process(thread, preference, signal, undefined, index >= events.length).catch(() => false)) processed++;
+        if (!item.daily && eventBudget-- <= 0) continue;
+        // The generic scheduler caps the occurrence. Advance the next subject
+        // before waiting on one provider so slower subjects cannot monopolize it.
+        nextLiveThreadId = ordered[(index + 1) % ordered.length].thread.id;
+        if (await process(item.thread, preference, signal, undefined, item.daily).catch(() => false)) processed++;
+        signal?.throwIfAborted();
       }
+      nextLiveThreadId = undefined;
       return { processed };
     },
   };

@@ -9,7 +9,7 @@ import {
 import Database from 'better-sqlite3';
 import { createCurationRuntime } from '../src/operations/curation.js';
 
-function fixture() {
+function fixture(withHistory = true) {
   const db = new Database(':memory:');
   db.exec(`
     CREATE TABLE evidence_docs (
@@ -33,6 +33,8 @@ function fixture() {
     CREATE TABLE message_recall_index_suppressions (
       doc_anchor TEXT, lease_id TEXT, state TEXT, committed_at TEXT, passage_id TEXT
     );
+  `);
+  if (withHistory) db.exec(`
     INSERT INTO evidence_docs VALUES ('thread-A', 'thread', 'active', 'Thread A', 'Existing text', NULL, NULL);
     INSERT INTO summary_state (thread_id,last_summarized_message_id,pending_message_count,pending_token_count)
       VALUES ('A','old-watermark',8,20);
@@ -89,13 +91,14 @@ function fixture() {
   return {
     db, messages, reads, revoked, attempts, prompts, embeds,
     get now() { return now; },
-    advanceClock() { now += 60 * 60_000; },
+    advanceClock(hours = 1) { now += hours * 60 * 60_000; },
+    createdAt(at: number) { thread.createdAt = at; },
     get writes() { return calls; },
     set scheduled(value: boolean) { scheduled = value; },
     set answer(value: string) { answer = value; },
-    create: () => createCurationRuntime({
+    create: (overrides: Partial<CurationSourcePort> = {}) => createCurationRuntime({
       storage: { db, async runWrite<T>(work: () => T | Promise<T>) { return work(); } },
-      source,
+      source: { ...source, ...overrides },
       owner: 'fixture-owner',
       async assertCurrent() {},
       now: () => now,
@@ -162,4 +165,74 @@ test('curation authenticates scheduled work, resumes historical coverage, and re
   assert.deepEqual((await status()).entries.map(({ summary }) => summary), ['Second message （来源：A#m2）']);
   assert.equal(f.reads.slice(1).every((read) => read.startedAt === firstEnabledAt && read.until === undefined), true);
   assert.deepEqual(f.embeds, [{ anchor: 'thread-A', text: 'Thread A Second message （来源：A#m2）' }]);
+});
+
+test('curation reactivation registers a new active thread without paging pre-enable history', async (t) => {
+  const f = fixture(false);
+  t.after(() => f.db.close());
+  let runtime = f.create();
+  await runtime.dispatch({ operation: 'curation.config.set', input: { enabled: true } });
+  const baseline = f.now;
+  await runtime.dispatch({ operation: 'curation.config.set', input: { enabled: false } });
+  f.createdAt(baseline + 1);
+  f.advanceClock(6);
+  f.scheduled = true;
+  runtime = f.create();
+  assert.deepEqual(await runtime.runScheduled({ kind: 'summary-compact' }), { processed: 0 });
+  assert.deepEqual([...f.reads], []);
+  const setting = curationConfigResultSchema.parse(await runtime.dispatch({
+    operation: 'curation.config.set', input: { enabled: true },
+  }));
+  assert.equal(setting.startedAt, baseline);
+  assert.deepEqual(await runtime.runScheduled({ kind: 'summary-compact' }), { processed: 1 });
+  assert.equal(f.db.prepare('SELECT last_summarized_message_id FROM summary_state').pluck().get(), 'v2:0000000000000001:m1');
+  assert.equal(f.db.prepare('SELECT backfill_complete FROM thread_curation_state').pluck().get(), 1);
+  assert.equal(f.db.prepare('SELECT title FROM evidence_docs').pluck().get(), 'Thread A');
+  assert.ok(f.reads.length > 0);
+  assert.equal(f.reads.every((read) => read.startedAt === baseline && read.until === undefined), true);
+
+  f.messages.push('m2');
+  f.answer = '# Updated\nSecond message [sources: m2]';
+  f.advanceClock(24);
+  assert.deepEqual(await runtime.runScheduled({ kind: 'summary-compact' }), { processed: 1 });
+  assert.equal(f.db.prepare('SELECT last_summarized_message_id FROM summary_state').pluck().get(), 'v2:0000000000000002:m2');
+  assert.deepEqual(await runtime.runScheduled({ kind: 'summary-compact' }), { processed: 0 });
+});
+
+test('curation resumes at the next live subject after a whole occurrence is aborted', async (t) => {
+  const f = fixture(false);
+  t.after(() => f.db.close());
+  const threads = [
+    { id: 'A', title: 'Thread A', createdAt: f.now + 1 },
+    { id: 'B', title: 'Thread B', createdAt: f.now + 2 },
+  ];
+  const attempted: string[] = [];
+  const first = new AbortController();
+  const coordinate = (threadId: string) => 'v2:0000000000000001:m' + threadId;
+  const runtime = f.create({
+    async listThreads() { return threads; },
+    async readThread({ threadId }) { return threads.find(({ id }) => id === threadId) ?? null; },
+    async latestCursor({ threadId }) { return coordinate(threadId); },
+    async hasReadableSource() { return true; },
+    async readBatch({ threadId, after }) {
+      if (after === coordinate(threadId)) return { messages: [], scannedMessages: [], scanIncomplete: false };
+      return {
+        messages: [{ id: 'm' + threadId, heading: 'Message', parts: [{ heading: 'Body', text: threadId }] }],
+        scannedMessages: [{ id: 'm' + threadId, cursor: coordinate(threadId), tokenCount: 2 }],
+        scanIncomplete: false,
+      };
+    },
+    async invokeNative({ threadId }) {
+      attempted.push(threadId);
+      if (attempted.length === 1) first.abort(new Error('occurrence ended'));
+      return { success: true, text: 'Summary [sources: m' + threadId + ']', modelId: 'native-model' };
+    },
+  });
+  await runtime.dispatch({ operation: 'curation.config.set', input: { enabled: true } });
+  f.advanceClock(6);
+  f.scheduled = true;
+  await assert.rejects(runtime.runScheduled({ kind: 'summary-compact' }, first.signal), /occurrence ended/);
+  assert.deepEqual([...attempted], ['A']);
+  assert.deepEqual(await runtime.runScheduled({ kind: 'summary-compact' }), { processed: 2 });
+  assert.deepEqual(attempted, ['A', 'B', 'A']);
 });
