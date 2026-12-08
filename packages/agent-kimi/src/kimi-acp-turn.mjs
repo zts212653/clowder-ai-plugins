@@ -1,5 +1,6 @@
 import { projectAcpSplitToolUpdates } from '../../acp-runtime-utils/src/tool-events.mjs';
 import { projectAcpContextUsage } from '../../acp-runtime-utils/src/usage.mjs';
+import { formatKimiTurnFailure } from './kimi-native-turn-ledger.ts';
 
 export async function* streamKimiAcpTurn(acp, input, nativeId, signal) {
   let seen = false;
@@ -9,13 +10,25 @@ export async function* streamKimiAcpTurn(acp, input, nativeId, signal) {
     const stream = await acp.prompt({ hostSessionId: input.sessionId, prompt: input.prompt }, signal);
     for await (const frame of stream) {
       if (frame.kind === 'terminal') {
-        const canceled = signal.aborted || frame.stopReason === 'cancelled';
-        const completed = frame.finalResponse && frame.stopReason === 'end_turn' && seen && !frame.errorCode && !frame.errorMessage;
-        if (!canceled && frame.errorMessage) yield { type: 'status', detail: frame.errorMessage };
+        const ledger = frame.terminalLedger;
+        const canceled = signal.aborted || frame.stopReason === 'cancelled' || ledger?.reason === 'cancelled';
+        const failure = ledger?.reason === 'failed' ? formatKimiTurnFailure({
+          name: ledger['error.name'],
+          code: ledger['error.code'],
+          statusCode: ledger['error.details.statusCode'],
+          message: ledger['error.message'],
+        }) : undefined;
+        const completed = frame.finalResponse && frame.stopReason === 'end_turn' && seen && !failure &&
+          !frame.errorCode && !frame.errorMessage;
+        const detail = failure
+          ? (seen ? '失败前已输出部分内容。' : '') + failure
+          : frame.errorMessage || (!seen && frame.stopReason === 'end_turn' ? '上游未提供失败原因' : undefined);
+        const errorCode = frame.errorCode ?? (failure || !seen ? (seen ? 'prompt_failure' : 'empty_response') : undefined);
+        if (!canceled && detail) yield { type: 'status', detail };
         yield {
           type: 'done',
           outcome: canceled ? 'cancelled' : completed ? 'completed' : 'failed',
-          ...(!canceled && frame.errorCode ? { errorCode: frame.errorCode } : {}),
+          ...(!canceled && !completed && errorCode ? { errorCode } : {}),
           ...(!canceled && messageUsage ? { messageUsage } : {}),
         };
         return;

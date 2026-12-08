@@ -31,6 +31,15 @@
         ]
       },
       "clientId": "kimi",
+      "acpTerminalLedger": {
+        "home": { "directory": ".kimi-code", "overrideEnv": "KIMI_CODE_HOME" },
+        "sessionsDirectory": "sessions",
+        "workspacePrefix": "wd_",
+        "sessionPrefix": "session_",
+        "path": "agents/main/wire.jsonl",
+        "record": { "key": "type", "value": "turn.ended" },
+        "fields": ["reason", "error.name", "error.code", "error.message", "error.details.statusCode"]
+      },
       "sessionIdPattern": "^[sS][eE][sS][sS][iI][oO][nN]_[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
       "catalogConfigInputs": [
         { "home": { "directory": ".kimi-code", "overrideEnv": "KIMI_CODE_HOME" }, "path": "config.toml" }
