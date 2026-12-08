@@ -23,7 +23,8 @@
       ],
       "capabilities": {
         "mcp": { "schemaDelivery": "host-core" },
-        "nativeContextFromArtifact": true
+        "nativeContextFromArtifact": true,
+        "nativeOutputSignatures": true
       },
       "catalogConfigInputs": [
         { "home": { "directory": ".codex", "overrideEnv": "CODEX_HOME" }, "path": "config.toml" },
@@ -106,6 +107,8 @@
         "liveCompanion": true,
         "memoryCuration": true,
         "requiredToolsPreflight": true,
+        "nativeCompaction": true,
+        "nativeOutputSignatures": true,
         "mcp": { "schemaDelivery": "host-core" }
       }
     }

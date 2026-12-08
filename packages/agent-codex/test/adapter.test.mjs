@@ -150,6 +150,37 @@ test('Codex CLI reads current context only from the exact captured turn append',
   });
 });
 
+test('uncoordinated CLI completion preserves interleaved tool chronology when text is unchanged', async () => {
+  const { actions } = plugin.create().start();
+  const command = { id: 'tool', type: 'command_execution', command: 'fixture', status: 'in_progress' };
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ allowTools: true }),
+      async *run() {
+        for (const value of [
+          { type: 'thread.started', thread_id: 'native-thread' },
+          { type: 'item.agent_message.delta', item_id: 'answer', delta: 'Result.' },
+          { type: 'item.started', item: command },
+          { type: 'item.completed', item: { ...command, status: 'completed' } },
+          { type: 'item.completed', item: { id: 'answer', type: 'agent_message', text: 'Result.' } },
+          { type: 'turn.completed' },
+        ]) yield { kind: 'record', value };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  const sessionId = 'host-session';
+  assert.equal((await actions.openSession({ sessionId, instructions: 'identity' }, context)).ok, true);
+  const events = await Array.fromAsync(actions.startTurn({
+    sessionId, invocationId: 'one', prompt: 'Work.',
+    nativeSignatureProfile: { roleId: 'member', name: 'Fixture', model: 'GPT-X' },
+  }, context));
+  assert.deepEqual(events.map(({ type }) => type), ['native_bound', 'output', 'tool_call', 'tool_result', 'done']);
+  assert.deepEqual(events[1], { type: 'output', text: 'Result.' });
+  assert.equal(events.at(-1).signature.text, '\n\n[Fixture/GPT-X🐾]');
+});
+
 test('Codex projects only the admitted scoped MCP server and never publishes its ephemeral thread ID', async () => {
   const { actions } = plugin.create().start();
   const admitted = { id: 'call-1', type: 'mcp_tool_call', server: 'member_tools', tool: 'probe', arguments: { marker: true } };

@@ -2,6 +2,10 @@ import { parseCodexModelCatalog } from './model-catalog.mjs';
 import { parseCodexQuota } from './quota.mjs';
 import { createNativeOutputProjector } from './native-output.mjs';
 import { readCliContext } from './cli-context.mjs';
+import { createNativeSignatureFinalizer } from './native-signature.mjs';
+import { createAsyncQuestionProjector } from './native-question.mjs';
+import { projectNativeReasoning, projectNativeReconnect, projectNativeTaskList } from './native-progress.mjs';
+import { nativeMcpGallery, toolOutputFacts } from './native-tool-output.mjs';
 
 const unavailable = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
 
@@ -76,7 +80,9 @@ function create() {
             let usage;
             let contextUsage;
             let sawAppend = false;
-            const projectOutput = createNativeOutputProjector();
+            const signatures = !session.scopedMcpServer ? createNativeSignatureFinalizer(input.nativeSignatureProfile) : undefined;
+            const projectOutput = createNativeOutputProjector(signatures);
+            const projectQuestions = createAsyncQuestionProjector();
             let nativeTurnId;
             const scopedCalls = new Map();
             try {
@@ -89,7 +95,8 @@ function create() {
                 if (frame.kind === 'exit') {
                   const outcome = signal.aborted ? 'cancelled' : frame.code === 0 && completed && !failed ? 'completed' : 'failed';
                   if (outcome === 'completed' && contextUsage) usage = { ...usage, ...contextUsage };
-                  yield { type: 'done', outcome, ...(usage ? { messageUsage: usage } : {}) };
+                  const signature = outcome === 'completed' ? signatures?.finish() : undefined;
+                  yield { type: 'done', outcome, ...(usage ? { messageUsage: usage } : {}), ...(signature ? { signature } : {}) };
                   return;
                 }
                 if (signal.aborted) continue;
@@ -100,6 +107,28 @@ function create() {
                   continue;
                 }
                 const value = frame.value;
+                if (value?.item?.type === 'todo_list' && ['item.started', 'item.updated', 'item.completed'].includes(value.type)) {
+                  yield projectNativeTaskList(value.item);
+                  continue;
+                }
+                if (value?.type === 'item.completed' && value.item?.type === 'web_search') {
+                  yield { type: 'web_search' };
+                  continue;
+                }
+                if (value?.type === 'error') {
+                  const reconnect = projectNativeReconnect(value.message);
+                  if (reconnect) yield reconnect;
+                  continue;
+                }
+                if (value?.type === 'item.completed' && value.item?.type === 'reasoning') {
+                  const reasoning = projectNativeReasoning(value.item);
+                  if (reasoning) yield reasoning;
+                  continue;
+                }
+                if (value?.type === 'item.completed' && value.item?.type === 'error' && typeof value.item.message === 'string') {
+                  yield { type: 'warning', message: value.item.message.slice(0, 8192) };
+                  continue;
+                }
                 if (value?.type === 'thread.started' && typeof value.thread_id === 'string' && value.thread_id) {
                   if (session.nativeSessionId && session.nativeSessionId !== value.thread_id)
                     throw new Error('Unexpected Codex native session');
@@ -123,15 +152,15 @@ function create() {
                     (scopedCalls.get(id) === name || (session.allowTools && !scopedCalls.has(id)))
                   ) {
                     scopedCalls.set(id, null);
-                    const parts = Array.isArray(result?.content)
-                      ? result.content.flatMap((entry) => entry?.type === 'text' && typeof entry.text === 'string' ? [entry.text] : [])
-                      : [];
-                    const failure = typeof result?.Err === 'string' ? result.Err : error?.message;
-                    const output = (parts.join('\n') || (typeof failure === 'string' ? failure : '')).slice(0, 8192);
+                    const facts = toolOutputFacts({ server, tool, result, error, status }, false);
+                    const output = facts.output.slice(0, 8192);
                     const resultStatus = status === 'failed' || status === 'error' || result?.isError === true
                       ? 'error'
                       : status === 'completed' ? 'ok' : 'unknown';
-                    yield { type: 'tool_result', callId: id, status: resultStatus, ...(output ? { output } : {}) };
+                    yield { type: 'tool_result', callId: id, status: resultStatus, ...(output ? { output } : {}),
+                      ...(facts.errorCode ? { errorCode: facts.errorCode } : {}) };
+                    const gallery = nativeMcpGallery(value.item, name, input.invocationId);
+                    if (gallery) yield gallery;
                   }
                 } else if (session.allowTools && value?.item?.type === 'command_execution') {
                   const { id, command, aggregated_output, exit_code, status } = value.item;
@@ -170,6 +199,7 @@ function create() {
                   const { id, text, phase } = value.item;
                   const output = projectOutput({ turnId: nativeTurnId, itemId: id, text, phase, complete: true });
                   if (output) yield output;
+                  if (!session.scopedMcpServer) yield* projectQuestions(value.item);
                 } else if (value?.type === 'turn.completed') {
                   usage = projectUsage(value.usage);
                   completed = true;

@@ -43,6 +43,7 @@ test('F296 automatic compaction steers the same accepted turn with the exact rec
       reply({ turn: { id: nativeTurn, status: 'inProgress', items: [] } });
       const item = { id: 'compaction', type: 'contextCompaction' };
       send({ method: 'item/completed', params: { threadId: nativeThread, turnId: 'foreign', item } });
+      send({ method: 'item/started', params: { threadId: nativeThread, turnId: nativeTurn, item } });
       for (let i = 0; i < 2; i++)
         send({ method: 'item/completed', params: { threadId: nativeThread, turnId: nativeTurn, item } });
     }, onSteer({ reply, send }) {

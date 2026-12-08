@@ -1,5 +1,20 @@
 const goalStatuses = new Set(['active', 'paused', 'blocked', 'usageLimited', 'budgetLimited', 'complete']);
 
+export function projectNativeGoal(method, params, runtimeSessionId) {
+  if (params.threadId !== runtimeSessionId) return;
+  const evidence = { runtimeSessionId, source: 'codex_app_server' };
+  if (method === 'thread/goal/cleared') return { type: 'native_goal_observed', observation: { state: 'cleared', ...evidence } };
+  if (method !== 'thread/goal/updated') return;
+  const { goal } = params;
+  const objective = typeof goal?.objective === 'string' ? goal.objective.trim() : undefined;
+  if (goal?.threadId !== runtimeSessionId || !objective || objective.length > 8192 ||
+      !goalStatuses.has(goal.status) || !Number.isFinite(goal.updatedAt) || goal.updatedAt < 0) return;
+  return { type: 'native_goal_observed', observation: {
+    state: 'updated', ...evidence, objective, status: goal.status, providerUpdatedAt: goal.updatedAt,
+    tokenBudget: Number.isFinite(goal.tokenBudget) ? goal.tokenBudget : null,
+  } };
+}
+
 export async function nativeGoal({ sessionId, action }, { nativeRuntime, signal }) {
   if (!nativeRuntime?.executeControl || typeof sessionId !== 'string' || !sessionId ||
       !['set', 'get', 'clear'].includes(action)) throw new Error('authoritative_native_goal_scope_unavailable');

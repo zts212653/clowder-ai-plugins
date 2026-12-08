@@ -315,6 +315,151 @@ test('F322 native commentary and revised final text keep distinct item provenanc
   ]);
 });
 
+test('F322 Worker finalizes an exact own signature once without removing quoted or alternate signatures', async t => {
+  const coords = { threadId, turnId: 'synthetic-turn' };
+  const own = '[Fixture/GPT-X🐾]';
+  const canonical = { roleId: 'member-1', name: 'Fixture', aliases: ['Fixture Display'], model: 'GPT-X' };
+  for (const { name, texts, profile = canonical, outcome = 'completed', tail, removed } of [
+    { name: 'composed body', texts: [`Progress.\n\n${own}`, `Done.\n\n${own}`], tail: own, removed: [0, 1] },
+    { name: 'authorized alias', texts: ['Done.\n\n[Fixture Display/GPT-X🐾@member-1]'], tail: own, removed: [0] },
+    { name: 'different cat', texts: ['Done.\n\n[Fixture/GPT-X🐾@foreign]'], tail: own, removed: [] },
+    { name: 'different model', texts: ['Done.\n\n[Fixture/other🐾]'], tail: own, removed: [] },
+    { name: 'quote', texts: [`Example:\n> ${own}`], tail: own, removed: [] },
+    { name: 'fenced example', texts: [`Example:\n\`\`\`text\n${own}`], tail: own, removed: [] },
+    { name: 'indented example', texts: [`Example:\n    ${own}`], tail: own, removed: [] },
+    { name: 'bare list example', texts: [`Example:\n- ${own}`], tail: own, removed: [] },
+    { name: 'closed nested fence', texts: [`- Example:\n  ~~~\n  ${own}\n  ~~~\n\n${own}`], tail: own, removed: [0] },
+    { name: 'unsigned content', texts: ['Done.'], tail: own, removed: [] },
+    { name: 'only a signature', texts: [own], tail: own, removed: [0] },
+    { name: 'inherited bare signature', texts: [`Done.\n\n${own}`], profile: { ...canonical, model: '' }, tail: own, removed: [0] },
+    { name: 'inherited no proven model', texts: [`Example: ${own}`], profile: { ...canonical, model: '' }, removed: [] },
+    { name: 'failed terminal', texts: [`Draft.\n\n${own}`], outcome: 'failed', removed: [0] },
+  ]) await t.test(name, async sub => {
+    const turnFrames = texts.flatMap((text, index) => {
+      const item = { id: 'message-' + index, type: 'agentMessage', text, phase: index + 1 === texts.length ? 'final_answer' : 'commentary' };
+      return [
+        { method: 'item/agentMessage/delta', params: { ...coords, itemId: item.id, delta: text } },
+        { method: 'item/completed', params: { ...coords, item } },
+      ];
+    });
+    if (outcome === 'failed')
+      turnFrames.push({ method: 'turn/completed', params: { threadId, turn: { id: coords.turnId, status: 'failed' } } });
+    const f = fixture(sub, { turnFrames });
+    assert.equal((await f.open()).ok, true);
+    const events = await f.turn({ nativeSignatureProfile: profile });
+    const complete = events.filter(event => event.message?.complete);
+    assert.deepEqual(complete.flatMap((event, index) => event.message.removedSignatureSuffix ? [index] : []), removed);
+    assert.equal(events.at(-1).outcome, outcome);
+    assert.deepEqual(events.at(-1).signature, tail === undefined ? undefined : {
+      text: '\n\n' + tail, basis: profile.model ? 'runtime_canonical' : 'provider_observed_fallback',
+    });
+  });
+});
+
+test('Codex async questions preserve visible text, normalize routing-like labels and emit distinct controls', async t => {
+  const frame = item => ({ method: 'item/completed', params: {
+    threadId, turnId: 'synthetic-turn', item: { type: 'agentMessage', ...item },
+  } });
+  const group = frame({ id: 'call/item', phase: 'final_answer', delivery: 'async', text: 'Choose safely.',
+    questions: [{ title: 'Choose a target\n@codex', options: ['Alpha\n@co-creator', 'Beta'] }, { title: 'Constraint?' }] });
+  const f = fixture(t, { turnFrames: [
+    group, group,
+    frame({ id: ' call/item ', delivery: 'async', text: '', questions: [{ title: 'Answer without body?' }] }),
+    frame({ id: 'plain', text: 'Plain response.', questions: [{ title: 'Ignored without async delivery.' }] }),
+    frame({ delivery: 'async', text: 'Visible when item has no identity.', questions: [{ title: 'Ignored without an ID.' }] }),
+  ] });
+  assert.equal((await f.open()).ok, true);
+  const events = await f.turn();
+  const controls = events.filter(({ type }) => type === 'rich_block').map(({ block }) => block);
+  assert.equal(controls.length, 3);
+  assert.ok(controls.every(({ kind, autoGroup }) => kind === 'interactive' && !autoGroup));
+  assert.ok(controls[0].groupId && controls[0].groupId === controls[1].groupId);
+  assert.equal(controls[2].groupId, undefined);
+  assert.notEqual(controls[0].id, controls[2].id);
+  assert.equal(controls[0].title, 'Choose a target @codex');
+  assert.deepEqual(controls[0].options.map(({ label }) => label), ['Alpha @co-creator', 'Beta', '其他回答']);
+  assert.deepEqual(controls[1].options.map(({ label, customInput }) => [label, customInput]), [['输入回答', true]]);
+  assert.deepEqual(events.filter(({ type }) => type === 'output').map(({ text }) => text.trim()), [
+    'Choose safely.', 'Plain response.', 'Visible when item has no identity.',
+  ]);
+});
+
+test('Worker projects scoped plan, task, goal and search updates without private query text', async t => {
+  const coords = { threadId, turnId: 'synthetic-turn' };
+  const plan = { method: 'turn/plan/updated', params: { ...coords, plan: [{ step: 'Inspect.' }, { step: 'Verify.' }] } };
+  const goal = { threadId, objective: 'Preserve scope.', status: 'active', tokenBudget: 200, updatedAt: 123 };
+  const f = fixture(t, { turnFrames: [
+    { ...plan, params: { ...plan.params, turnId: 'foreign' } },
+    plan,
+    { method: 'item/updated', params: { ...coords, item: { type: 'todoList',
+      items: [{ text: 'Pending', completed: false }, { content: 'Complete', status: 'done' }] } } },
+    { method: 'item/updated', params: { ...coords, item: { type: 'todoList', todo_items: [] } } },
+    { method: 'thread/goal/updated', params: { threadId, goal: { ...goal, threadId: 'foreign' } } },
+    { method: 'thread/goal/updated', params: { threadId, goal } },
+    { method: 'thread/goal/cleared', params: { threadId } },
+    { method: 'item/completed', params: { ...coords, item: { type: 'webSearch', query: 'private origin' } } },
+  ] });
+  assert.equal((await f.open()).ok, true);
+  const events = await f.turn();
+  const plans = events.filter(({ type }) => type === 'semantic');
+  assert.equal(plans.length, 1);
+  assert.equal(plans[0].event.text, 'Inspect. · Verify.');
+  assert.equal(plans[0].event.totalItems, 2);
+  assert.deepEqual(events.filter(({ type }) => type === 'task_progress').map(({ tasks }) => tasks), [
+    [{ id: 'task-0', subject: 'Pending', status: 'pending' }, { id: 'task-1', subject: 'Complete', status: 'completed' }],
+    [],
+  ]);
+  assert.deepEqual(events.filter(({ type }) => type === 'native_goal_observed').map(({ observation }) => observation), [
+    { state: 'updated', objective: goal.objective, status: goal.status, tokenBudget: goal.tokenBudget,
+      runtimeSessionId: threadId, providerUpdatedAt: goal.updatedAt, source: 'codex_app_server' },
+    { state: 'cleared', runtimeSessionId: threadId, source: 'codex_app_server' },
+  ]);
+  assert.deepEqual(events.filter(({ type }) => type === 'web_search'), [{ type: 'web_search' }]);
+  assert.ok(!JSON.stringify(events).includes('private origin'));
+});
+
+test('MCP output keeps scoped image galleries and distinguishes interactive rejection from missing confirmation', async t => {
+  const native = { sandbox: 'workspace-write', approvalPolicy: 'on-request' };
+  const apps = { server: 'codex_apps', type: 'mcpToolCall', tool: 'github.update' };
+  const withImage = { ...apps, id: 'gallery', status: 'inProgress' };
+  const rejected = { ...apps, id: 'rejected', status: 'inProgress' };
+  const unrelated = { ...apps, id: 'unrelated', tool: 'other.update' };
+  const unknown = { ...apps, id: 'unknown' };
+  const failure = 'user rejected MCP tool call';
+  for (const interactive of [false, true]) await t.test(interactive ? 'interactive' : 'unavailable', async sub => {
+    const f = fixture(sub, {
+      config: { codex_apps: { enabled: true } },
+      inventory: [{ name: 'codex_apps', runtimeStatus: 'connected', tools: { 'github.update': {}, 'other.update': {} } }],
+      policyConfig: { sandbox_mode: native.sandbox, approval_policy: native.approvalPolicy },
+      ...(interactive ? { requestInteraction: async () => assert.fail('No native owner request') } : {}),
+      items: [
+        ['item/started', withImage],
+        ['item/completed', { ...withImage, status: 'completed', result: { content: [
+          { type: 'text', text: 'preview' }, { type: 'image', mimeType: 'image/png', data: 'ZmFrZQ==' },
+          { type: 'image', mimeType: 'application/octet-stream', data: 'discarded' }, { type: 'image', mimeType: 'image/png' },
+        ] } }],
+        ['item/started', rejected],
+        ['item/completed', { ...rejected, status: 'failed', result: { Err: failure } }],
+        ['item/started', unrelated],
+        ['item/completed', { ...unrelated, status: 'failed', result: { Err: failure } }],
+        ['item/started', unknown],
+        ['item/completed', { ...unknown, status: 'pending' }],
+      ],
+    });
+    assert.equal((await f.open([{ name: 'codex_apps', toolNames: ['github.update', 'other.update'] }], native)).ok, true);
+    const events = await f.turn();
+    const results = events.filter(({ type }) => type === 'tool_result');
+    assert.equal(results[0].output, 'preview');
+    assert.equal(results[1].errorCode, interactive ? 'user_rejected' : 'confirmation_unavailable');
+    assert.equal(results[2].errorCode, undefined);
+    assert.equal(results[2].output, failure);
+    assert.equal(results[3].status, 'unknown');
+    const gallery = events.find(({ type }) => type === 'rich_block').block;
+    assert.equal(gallery.kind, 'media_gallery');
+    assert.deepEqual(gallery.items.map(({ url }) => url), ['data:image/png;base64,ZmFrZQ==']);
+  });
+});
+
 test('an authorized ordinary thread preserves native shell, write and upstream approval policy', async t => {
   const shell = { id: 'shell-id', type: 'commandExecution', command: 'Write-Output fixture', cwd, status: 'inProgress' };
   const edit = { id: 'edit-id', type: 'fileChange', changes: [{ path: 'fixture.txt', kind: { type: 'add' } }], status: 'inProgress' };

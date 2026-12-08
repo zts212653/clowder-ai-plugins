@@ -7,7 +7,7 @@ import { AppServerConnectionClosed, createAppServerRpc, isActiveWriterRejection,
 import { parseMcpPolicy, matchesMcpConfiguration, matchesMcpInventory } from './mcp-inventory.mjs';
 import { projectCodexSubexecution } from './subexecution-identity.mjs';
 import { createCodexSubexecutionTracker } from './subexecution-tracker.mjs';
-import { nativeGoal } from './native-goal.mjs';
+import { nativeGoal, projectNativeGoal } from './native-goal.mjs';
 import { nativeCompaction } from './native-compaction.mjs';
 import { nativeCapabilitySource } from './capability-source.mjs';
 import { nativeFork, nativeStatus } from './native-status.mjs';
@@ -16,6 +16,10 @@ import { capacityDelays, createCapacityCheckpoint, isCapacityFailure } from './c
 import { createCodexCapabilityConsent } from './capability-consent.mjs';
 import { runtimeElicitation } from './runtime-elicitation.mjs';
 import { createNativeOutputProjector } from '../native-output.mjs';
+import { createNativeSignatureFinalizer } from '../native-signature.mjs';
+import { createAsyncQuestionProjector } from '../native-question.mjs';
+import { createNativePlanProjector, projectNativeReasoning, projectNativeReconnect, projectNativeTaskList } from '../native-progress.mjs';
+import { nativeMcpGallery, toolOutputFacts } from '../native-tool-output.mjs';
 
 const STOP_GRACE_MS = 5_000;
 const ACTIVE_WRITER_WAIT_MS = 60_000;
@@ -446,8 +450,13 @@ function create() {
               : undefined;
             const onAbort = () => void requestStop(session, turn)?.catch(() => undefined);
             context.signal.addEventListener('abort', onAbort, { once: true });
-            const projectOutput = createNativeOutputProjector();
+            const signatures = !watcher ? createNativeSignatureFinalizer(input.nativeSignatureProfile) : undefined;
+            const projectOutput = createNativeOutputProjector(signatures);
+            const projectQuestions = createAsyncQuestionProjector();
+            const projectPlan = createNativePlanProjector(input.invocationId);
+            const reasoningItems = new Set();
             const compacted = new Set();
+            const continuedCompactions = new Set();
             const visibleCalls = new Map();
             let capacityAttempts = 0;
             try {
@@ -566,6 +575,10 @@ function create() {
                 const subexecution = await subexecutions.observe(event);
                 if (subexecution.event && !turn.cancelRequested) yield projectCodexSubexecution(subexecution.event, input.invocationId);
                 if (subexecution.scope !== 'root' || params.threadId !== session.nativeId) continue;
+                if (!watcher && !turn.cancelRequested) {
+                  const goal = projectNativeGoal(event.method, params, session.nativeId);
+                  if (goal) { yield goal; continue; }
+                }
                 if (matchesCompletion(event)) {
                   const status = params.turn.status;
                   const retryInstruction = checkpoint?.instruction();
@@ -621,11 +634,14 @@ function create() {
                         ...(usage?.value ? { usage: usage.value } : {}) }));
                   }
                   const messageUsage = usage?.messageUsage;
+                  const signature = status === 'completed' && !turn.cancelRequested && !context.signal.aborted
+                    ? signatures?.finish() : undefined;
                   yield {
                     type: 'done',
                     outcome: status === 'interrupted' || (capacityAttempts > 0 && turn.cancelRequested)
                       ? 'cancelled' : status === 'completed' ? 'completed' : 'failed',
                     ...(messageUsage ? { messageUsage } : {}),
+                    ...(signature ? { signature } : {}),
                   };
                   return;
                 }
@@ -640,38 +656,69 @@ function create() {
                   continue;
                 }
                 if (turn.cancelRequested) continue;
-                if (event.method === 'item/reasoning/summaryTextDelta' && typeof params.delta === 'string' && params.delta)
+                if (event.method === 'turn/plan/updated') {
+                  yield projectPlan(params);
+                  continue;
+                }
+                if (event.method === 'error') {
+                  const reconnect = projectNativeReconnect(params.error?.message);
+                  if (reconnect) yield reconnect;
+                  continue;
+                }
+                if (event.method === 'item/reasoning/summaryTextDelta' && typeof params.delta === 'string' && params.delta) {
+                  if (nativeId(params.itemId)) reasoningItems.add(params.itemId);
                   yield { type: 'thinking', text: params.delta.slice(0, 65536) };
+                }
                 const item = params.item;
-                if (event.method === 'item/completed' && item?.type === 'contextCompaction' && nativeId(item.id)) {
+                if (event.method === 'item/completed' && item?.type === 'reasoning' && !reasoningItems.has(item.id)) {
+                  const reasoning = projectNativeReasoning(item);
+                  if (reasoning) yield reasoning;
+                  continue;
+                }
+                if (event.method === 'item/completed' && item?.type === 'error' && typeof item.message === 'string') {
+                  yield { type: 'warning', message: item.message.slice(0, 8192) };
+                  continue;
+                }
+                if (item?.type === 'todoList' && ['item/started', 'item/updated', 'item/completed'].includes(event.method)) {
+                  yield projectNativeTaskList(item);
+                  continue;
+                }
+                if (event.method === 'item/completed' && item?.type === 'webSearch') {
+                  yield { type: 'web_search' };
+                  continue;
+                }
+                if (['item/started', 'item/completed'].includes(event.method) && item?.type === 'contextCompaction' && nativeId(item.id)) {
                   const key = `${session.nativeId}:${turn.id}:${item.id}`;
-                  if (key.length <= 470 && !compacted.has(key)) {
+                  if (key.length > 470) continue;
+                  const eventId = `context-compaction:codex:app_server:${key}`;
+                  if (!compacted.has(key)) {
                     compacted.add(key);
-                    const eventId = `context-compaction:codex:app_server:${key}`;
                     yield { type: 'compaction_observed', observation: {
                       eventId,
                       runtimeSessionId: session.nativeId,
                       evidenceRef: `codex_app_server_context_compaction:${key}`,
                     } };
-                    if (!prepareActiveWork || turn.ended || turn.cancelRequested || context.signal.aborted) continue;
-                    const expectedTurnId = turn.id;
-                    try {
-                      const prepared = await prepareActiveWork({ runtimeSessionId: session.nativeId, eventId }, context.signal);
-                      if (!prepared || turn.ended || turn.cancelRequested || context.signal.aborted) continue;
-                      const reply = await session.rpc.request('turn/steer', {
-                        threadId: session.nativeId,
-                        expectedTurnId,
-                        input: [{ type: 'text', text: prepared.message }],
-                        additionalContext: {
-                          'cat-cafe.active-work': { kind: 'application', value: prepared.applicationContext },
-                        },
-                      }, context.signal);
-                      if (reply?.turnId !== expectedTurnId) throw new Error('Codex compaction continuation turn mismatch');
-                    } catch (error) {
-                      if (turn.cancelRequested || context.signal.aborted) continue;
-                      await session.rpc.close(true).catch(() => undefined);
-                      throw error;
-                    }
+                  }
+                  if (event.method !== 'item/completed' || continuedCompactions.has(key) || !prepareActiveWork ||
+                      turn.ended || turn.cancelRequested || context.signal.aborted) continue;
+                  continuedCompactions.add(key);
+                  const expectedTurnId = turn.id;
+                  try {
+                    const prepared = await prepareActiveWork({ runtimeSessionId: session.nativeId, eventId }, context.signal);
+                    if (!prepared || turn.ended || turn.cancelRequested || context.signal.aborted) continue;
+                    const reply = await session.rpc.request('turn/steer', {
+                      threadId: session.nativeId,
+                      expectedTurnId,
+                      input: [{ type: 'text', text: prepared.message }],
+                      additionalContext: {
+                        'cat-cafe.active-work': { kind: 'application', value: prepared.applicationContext },
+                      },
+                    }, context.signal);
+                    if (reply?.turnId !== expectedTurnId) throw new Error('Codex compaction continuation turn mismatch');
+                  } catch (error) {
+                    if (turn.cancelRequested || context.signal.aborted) continue;
+                    await session.rpc.close(true).catch(() => undefined);
+                    throw error;
                   }
                   continue;
                 }
@@ -683,13 +730,14 @@ function create() {
                     yield { type: 'tool_call', callId: item.id, name, input: item.arguments };
                   } else if (event.method === 'item/completed' && visibleCalls.get(item.id) === name) {
                     visibleCalls.set(item.id, null);
-                    const status = item.status === 'failed' || item.result?.isError === true
+                    const status = ['failed', 'error'].includes(item.status) || item.result?.isError === true
                       ? 'error' : item.status === 'completed' ? 'ok' : 'unknown';
-                    const text = Array.isArray(item.result?.content)
-                      ? item.result.content.flatMap((part) => part?.type === 'text' && typeof part.text === 'string' ? [part.text] : []).join('\n')
-                      : typeof item.error?.message === 'string' ? item.error.message : '';
-                    const output = text.slice(0, 4096);
-                    yield { type: 'tool_result', callId: item.id, status, ...(output ? { output } : {}) };
+                    const facts = toolOutputFacts(item, Boolean(requestInteraction));
+                    const output = facts.output.slice(0, 4096);
+                    yield { type: 'tool_result', callId: item.id, status, ...(output ? { output } : {}),
+                      ...(facts.errorCode ? { errorCode: facts.errorCode } : {}) };
+                    const gallery = nativeMcpGallery(item, name, input.invocationId);
+                    if (gallery) yield gallery;
                   }
                   continue;
                 }
@@ -721,6 +769,7 @@ function create() {
                 } else if (event.method === 'item/completed' && item?.type === 'agentMessage') {
                   const output = projectOutput({ turnId: turn.id, itemId: item.id, text: item.text, phase: item.phase, complete: true });
                   if (output) yield output;
+                  if (!watcher) yield* projectQuestions(item);
                 }
               }
               yield failed;
