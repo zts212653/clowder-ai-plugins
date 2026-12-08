@@ -345,7 +345,7 @@ export const peopleProposeResultSchema = z.union([
 export const peopleDeferResultSchema = z.union([
   z.object({ ...receipt, status: z.enum(DEFERRED_PERSON_MEMORY_RECEIPT_STATES), deduped: z.boolean() }).strict(),
   staleIgnored,
-  error.extend({ preflight: personMemoryProposalPreflightBlockSchema.optional(), draft: z.string().optional() }),
+  error.extend({ preflight: personMemoryProposalPreflightBlockSchema.optional(), draft: z.string().optional(), proposalId: captureCandidateIdSchema.optional() }),
 ]);
 export const peopleAbstainResultSchema = z.union([z.object({ status: z.literal('recorded') }).strict(), staleIgnored, error]);
 const scopedMutationError = z.object({ outcome: z.enum(['conflict', 'not_available']) }).strict();

@@ -4,17 +4,15 @@ import {
   type MemoryPeopleSubjectPort,
   type PeopleSubjectProof,
   peopleSubjectInputSchema,
-  personIdentitySchema,
   personMemorySuppressionTokenSchema,
 } from '@clowder-ai/plugin-memory-contract/people';
 import type { EntityRegistryStore } from '../entity/EntityRegistry.js';
 import type { MemoryHostPorts } from '../host-port.js';
+import { normalizeCandidatePhrase, resolveRegisteredPeopleTarget } from '../people/people-registered-target.js';
 import { candidateSubjectRefs } from '../people/person-memory-candidate-subject.js';
 import { parseStoredCandidate, type StoredPersonMemoryCandidate } from '../people/person-memory-decision-types.js';
 import { PersonMemoryDispositionClosureReader } from '../people/PersonMemoryDispositionClosure.js';
 import { normalizePrivateAlias } from '../people/person-memory-keys.js';
-
-const normalizeCandidatePhrase = (phrase: string) => phrase.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
 
 export function createPeopleSubjectResolver(
   registry: Pick<EntityRegistryStore, 'resolveExactAlias'>,
@@ -39,14 +37,7 @@ export function createPeopleSubjectResolver(
     try {
       const { userId } = await source.caller();
       await source.assertCurrent();
-      if (registry.resolveExactAlias(phrase, userId).length > 0) return unknown;
-      const aliasMembers = await read.members({ family: 'alias', id: normalizedAlias });
-      const people = await Promise.all(aliasMembers.slice(0, 4).map((id) => read.get({ family: 'person', id })));
-      if (people.some((raw) => {
-        if (!raw) return false;
-        const person = personIdentitySchema.parse(JSON.parse(raw));
-        return person.ownerUserId === userId && person.status === 'active';
-      })) return unknown;
+      if ((await resolveRegisteredPeopleTarget(registry, read, userId, phrase)).kind !== 'absent') return unknown;
       const hasEntityProposal = async (state: 'pending' | 'settled') =>
         (await proof.listEntityProposals({ state })).some((candidate) =>
           candidate.ownerUserId === userId && candidate.status === (state === 'pending' ? 'pending' : 'rejected') &&

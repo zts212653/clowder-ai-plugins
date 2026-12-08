@@ -55,6 +55,7 @@ import { createMatterService, dispatchMatter } from './operations/matter.js';
 import { createCueTools } from './operations/cue-tools.js';
 import { dispatchCueBatchRead, dispatchCueMatterRead } from './operations/cue-read.js';
 import { dispatchPeopleOwnerDeferredAction } from './operations/people-deferred-actions.js';
+import { dispatchPeopleAbstain, dispatchPeopleDefer } from './operations/people-deferred-capture.js';
 import { dispatchPeopleDeferredList } from './operations/people-deferred-read.js';
 import { dispatchPeopleProposalForgetInspect } from './operations/people-proposal-forget.js';
 import { dispatchPeopleProposal } from './operations/people-propose.js';
@@ -222,8 +223,10 @@ async function activate(ports: MemoryHostPorts) {
     storage, source: ports.memoryCuration, owner: peopleOwnerId, assertCurrent,
   });
   const peopleReads = ports.memoryPeopleRead && await createPeopleReads(storage, memorySource, ports.memoryPeopleRead, peopleOwnerId);
-  const peopleSubject = ports.memoryPeopleRead && ports.memoryPeopleSubject &&
-    createPeopleSubjectResolver(new EntityRegistryStore(storage.db), memorySource, ports.memoryPeopleRead, ports.memoryPeopleSubject);
+  const peopleRegistry = ports.memoryPeopleRead && (ports.memoryPeopleSubject || ports.memoryPeopleDeferredCapture)
+    ? new EntityRegistryStore(storage.db) : undefined;
+  const peopleSubject = peopleRegistry && ports.memoryPeopleRead && ports.memoryPeopleSubject &&
+    createPeopleSubjectResolver(peopleRegistry, memorySource, ports.memoryPeopleRead, ports.memoryPeopleSubject);
   const entity = createEntityDispatch(storage, memorySource);
   const taste = memoryData.tasteProjectRoot && createTasteDispatch(storage.db, memoryData.tasteProjectRoot, memorySource);
   const profileRepository = new FileProfileRepository({ dataDir: memoryData.dataDir });
@@ -319,6 +322,9 @@ async function activate(ports: MemoryHostPorts) {
           if (ports.memoryPeopleOwnerMutations &&
             (operation === 'people.claim.correct' || operation === 'people.claim.retire' || operation === 'people.event.amend'))
             return dispatchPeopleOwnerMutation(memorySource, ports.memoryPeopleOwnerMutations, input);
+          if (operation === 'people.abstain') return dispatchPeopleAbstain(memorySource, (input as { input?: unknown }).input);
+          if (operation === 'people.defer' && peopleRegistry && ports.memoryPeopleDeferredCapture && ports.memoryPeopleRead)
+            return dispatchPeopleDefer(peopleRegistry, memorySource, ports.memoryPeopleRead, ports.memoryPeopleDeferredCapture, (input as { input?: unknown }).input);
           if (operation === 'people.deferred.list' && ports.memoryPeopleDeferredRead && ports.memoryPeopleRead)
             return dispatchPeopleDeferredList(memorySource, ports.memoryPeopleDeferredRead, ports.memoryPeopleRead, (input as { input?: unknown }).input);
           if (operation === 'people.deferred.action' && ports.memoryPeopleDeferredActions &&
