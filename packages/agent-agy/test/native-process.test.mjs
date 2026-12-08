@@ -3,6 +3,8 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { runAgyNativeProcess } from '../src/native-process.mjs';
+import adapter from '../src/adapter.mjs';
+import manifest from '../agent-adapter-v2.json' with { type: 'json' };
 
 const expected = {
   agentName: 'cat-cafe-host-fixture',
@@ -26,6 +28,26 @@ const result = {
   event: 'result',
   result: { conversation_id: expected.nativeSessionId, response: '回话', status: 'SUCCESS' },
 };
+
+test('read-only CLI open selects a signed plan with the same policy', async (t) => {
+  const runtime = {
+    async prepare() { return { readOnly: true }; },
+    async openProcess({ planId }) {
+      const declared = manifest.adapters[0].launchPlan.find(({ id }) => id === planId);
+      assert.equal(declared?.mode, 'read_only');
+      assert.equal(declared?.action, 'openSession');
+      return {
+        stdout: [Buffer.from(JSON.stringify({ event: 'binding' }) + '\n')],
+        stderr: [], exit: [{ code: 0 }], async terminate() {},
+      };
+    },
+  };
+  const { openSession } = adapter.create().start().actions;
+  assert.deepEqual(await openSession(
+    { sessionId: 'fixture-host', instructions: 'Identity' },
+    { signal: t.signal, nativeRuntime: runtime },
+  ), { ok: true, binding: { state: 'pending_first_input' } });
+});
 
 test('planned AGY waits for init, sends the authorised input, and reads the same conversation through process exit', async (t) => {
   const frozen = '{"user":"固定输入"}\n';

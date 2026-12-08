@@ -120,7 +120,11 @@ function create() {
             }
             if (runtime.openProcess && runtime.prepare) {
               try {
-                const child = await runtime.openProcess({ hostSessionId: input.sessionId, planId: 'native-cli-open' }, context.signal);
+                const { readOnly } = await runtime.prepare({
+                  hostSessionId: input.sessionId, resumeNativeSessionId: nativeSessionId, instructions: input.instructions,
+                }, context.signal);
+                const planId = readOnly ? 'native-cli-open-read-only' : 'native-cli-open';
+                const child = await runtime.openProcess({ hostSessionId: input.sessionId, planId }, context.signal);
                 const verified = await inspectAgyNativeProcess(child, context.signal);
                 if (!verified.ok || verified.nativeSessionId !== nativeSessionId) {
                   return {
