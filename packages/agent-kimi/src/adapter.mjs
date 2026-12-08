@@ -23,11 +23,24 @@ function create() {
           async catalog({ model }, context) {
             const readCatalog = context?.nativeRuntime?.readCatalog;
             if (!readCatalog) throw new Error('catalog_unavailable');
-            const { defaultModel, thinkingEnabled, models: rows } = await readCatalog(context.signal);
+            const projection = await readCatalog(context.signal);
+            const { config } = projection;
+            const observed = config
+              ? {
+                  defaultModel: typeof config.default_model === 'string' ? config.default_model : undefined,
+                  thinkingEnabled: [config['thinking.enabled'], config.default_thinking].find((value) => typeof value === 'boolean'),
+                  models: projection.rows.map(({ key, fields }) => {
+                    const efforts = Array.isArray(fields.support_efforts) ? fields.support_efforts : undefined;
+                    const preferred = [config['thinking.effort'], fields['overrides.default_effort'] ?? fields.default_effort];
+                    return { alias: key, efforts, defaultEffort: preferred.find((value) => efforts?.includes(value)) };
+                  }),
+                }
+              : projection;
+            const { defaultModel, thinkingEnabled, models: rows } = observed;
             const models = rows.map(({ alias, defaultEffort, efforts }) => ({
               value: alias,
               label: alias,
-              defaultEffort,
+              defaultEffort: thinkingEnabled === false ? undefined : defaultEffort,
               efforts: (efforts ?? []).map((value) => ({ value, label: value })),
             }));
             const defaultEffort = models.find(({ value }) => value === defaultModel)?.defaultEffort;

@@ -15,10 +15,10 @@ test('catalog projects native model aliases, defaults and selected effort option
     async readCatalog(signal) {
       assert.equal(signal, context.signal);
       return {
-        defaultModel: 'fast', thinkingEnabled: true,
-        models: [
-          { alias: 'fast', defaultEffort: 'low', efforts: ['low'] },
-          { alias: 'deep', defaultEffort: 'high', efforts: ['low', 'high'] },
+        config: { default_model: 'fast', default_thinking: true },
+        rows: [
+          { key: 'fast', fields: { default_effort: 'low', support_efforts: ['low'] } },
+          { key: 'deep', fields: { 'overrides.default_effort': 'high', support_efforts: ['low', 'high'] } },
         ],
       };
     },

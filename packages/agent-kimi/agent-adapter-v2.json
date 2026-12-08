@@ -38,7 +38,24 @@
             "directory": ".kimi-code",
             "overrideEnv": "KIMI_CODE_HOME"
           },
-          "path": "config.toml"
+          "path": "config.toml",
+          "projection": {
+            "syntax": "toml",
+            "fields": [
+              "default_model",
+              "default_thinking",
+              "thinking.enabled",
+              "thinking.effort"
+            ],
+            "table": {
+              "name": "models",
+              "fields": [
+                "support_efforts",
+                "default_effort",
+                "overrides.default_effort"
+              ]
+            }
+          }
         }
       ],
       "localSessionHistory": {
