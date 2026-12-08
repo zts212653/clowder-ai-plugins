@@ -1177,7 +1177,6 @@ select {
   display: none;
   z-index: 21;
   background: rgb(15 17 21 / 22%);
-  pointer-events: none;
 }
 
 body:has(#governance-drawer:not([hidden])) #governance-scrim {

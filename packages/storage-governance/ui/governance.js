@@ -46,7 +46,7 @@
         R.el('p', { class: 'retention-path', text: project || '项目归属未提供' }),
         archived ? null : R.el('small', { class: 'section-note', text: '删除时间 · ' + window.SGFormat.dateText(thread.deletedAt) }),
       ]),
-      R.el('button', { class: 'btn ghost', type: 'button', text: archived ? '取消归档' : '恢复',
+      R.el('button', { class: 'btn secondary', type: 'button', text: archived ? '取消归档' : '恢复',
         'aria-label': (archived ? '取消归档' : '恢复') + ' ' + title,
         onClick: function () { void changeConversation(thread.threadId, archived ? 'unarchive' : 'restore'); } }),
     ]);
@@ -207,6 +207,7 @@
       });
     });
     document.getElementById('governance-close').addEventListener('click', function () { close(); });
+    document.getElementById('governance-scrim').addEventListener('click', function () { close(); });
     document.addEventListener('keydown', function (event) {
       if (event.key === 'Escape' && !drawer.hidden && !document.querySelector('dialog[open]')) close();
     });

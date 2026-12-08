@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -175,6 +175,7 @@ try {
   assert.equal(await evaluate("getComputedStyle(document.querySelector('#scan-btn')).backgroundColor"), 'rgb(15, 17, 21)');
   assert.equal(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--focus').trim()"), '#4176e6');
   assert.equal(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--switch-on').trim()"), '#4176e6');
+  assert.equal(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--info').trim()"), '#4176e6');
   assert.ok(await evaluate(noHorizontalOverflow));
   await screenshot('panorama-dsh-light.png');
   pass('DSH light uses resolved white cards, subtle surfaces, near-black scan and blue focus');
@@ -194,6 +195,13 @@ try {
   assert.equal(await evaluate("document.activeElement.dataset.governanceTab"), 'policy');
   await evaluate("(document.querySelector('.page-scroll') || document.scrollingElement).scrollTo(0, 0)");
   pass('opening, switching and closing governance preserves scroll and restores card focus');
+
+  await openGovernance('policy');
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 32, y: 80, button: 'left', clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 32, y: 80, button: 'left', clickCount: 1 });
+  assert.deepEqual(await evaluate(`[document.querySelector('#governance-drawer').hidden,
+    document.activeElement.dataset.governanceTab, ${scrollPosition}]`), [true, 'policy', 0]);
+  pass('clicking the governance scrim closes it and restores card focus');
 
   await openGovernance('isolation');
   await waitFor("document.querySelectorAll('#retention-items .retention-row').length===2",'account quarantine');
@@ -531,12 +539,13 @@ try {
   pass('failed publication keeps the displayed snapshot and offers a working retry');
 
   for (const theme of [
-    { key: 'dark', mode: 'dark', canvas: '#151517', card: 'rgb(35, 35, 36)', subtle: 'rgb(27, 27, 28)' },
-    { key: 'warm', mode: 'light', canvas: '#f5f1ea', card: 'rgb(254, 250, 243)', subtle: 'rgb(242, 238, 231)' },
+    { key: 'dark', mode: 'dark', canvas: '#151517', info: '#7aaaff', card: 'rgb(35, 35, 36)', subtle: 'rgb(27, 27, 28)' },
+    { key: 'warm', mode: 'light', canvas: '#f5f1ea', info: '#a9624a', card: 'rgb(254, 250, 243)', subtle: 'rgb(242, 238, 231)' },
   ]) {
     await send('Page.navigate', { url: previewUrl + '?theme=' + theme.key });
     await waitFor(`document.documentElement.dataset.theme === '${theme.mode}' && document.querySelectorAll('.file-row').length === 50`, theme.key + ' theme');
     assert.equal(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim()"), theme.canvas);
+    assert.equal(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--info').trim()"), theme.info);
     assert.equal(await evaluate("getComputedStyle(document.querySelector('.hero-card')).backgroundColor"), theme.card);
     assert.equal(await evaluate("getComputedStyle(document.querySelector('#governance-cards')).backgroundColor"), theme.subtle);
     assert.ok(await evaluate(noHorizontalOverflow));
@@ -550,7 +559,7 @@ try {
   }
 
   await send('Page.navigate', { url: previewUrl });
-  await waitFor("!document.querySelector('#data').hidden", 'responsive content');
+  await waitFor("document.querySelector('#data')?.hidden === false", 'responsive content');
   await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 900, deviceScaleFactor: 1, mobile: false });
   await waitFor("innerWidth === 375", 'narrow viewport');
   assert.ok(await evaluate(noHorizontalOverflow));
@@ -566,11 +575,37 @@ try {
   pass('no runtime exceptions');
 } finally {
   previewServer.close();
+  previewServer.closeAllConnections?.();
+  const waitForChrome = (ms) =>
+    Promise.race([chromeExited.then(() => true), sleep(ms, false, { ref: false })]);
   if (socket?.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({ id: ++sequence, method: 'Browser.close' }));
-    await Promise.race([chromeExited, sleep(3000)]);
-    socket.close();
+    await waitForChrome(2000);
   }
-  if (chrome.exitCode === null) chrome.kill();
-  await chromeExited;
+  socket?.close();
+
+  if (chrome.pid && chrome.exitCode === null && chrome.signalCode === null) {
+    let killError;
+    if (process.platform === 'win32') {
+      killError = await new Promise((resolve) => {
+        execFile('taskkill.exe', ['/pid', String(chrome.pid), '/t', '/f'], { timeout: 4000, windowsHide: true }, resolve);
+      });
+    } else {
+      chrome.kill();
+    }
+    if (killError === null) {
+      // taskkill confirmed the tree ended even if Node has yet to report the child's exit.
+      chrome.unref();
+    } else if (!(await waitForChrome(2000))) {
+      chrome.unref();
+      let stillRunning = true;
+      try {
+        process.kill(chrome.pid, 0);
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw error;
+        stillRunning = false;
+      }
+      if (stillRunning) throw new Error('Chrome did not exit after shutdown', { cause: killError });
+    }
+  }
 }

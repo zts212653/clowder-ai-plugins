@@ -76,12 +76,12 @@
       progress.setAttribute('aria-label', '冷静期 ' + days + ' / 14 天');
       copy.append(progress, element('small', days + ' / 14 天', 'section-note'));
       var actions = element('div', '', 'head-actions');
-      var restore = element('button', '恢复到原处', 'btn ghost');
+      var restore = element('button', '恢复到原处', 'btn secondary');
       restore.type = 'button';
       restore.onclick = function () {
         void act(item, 'restore');
       };
-      var purge = element('button', '永久清理…', 'btn ghost danger-text');
+      var purge = element('button', '永久清理…', 'btn secondary danger-text');
       purge.type = 'button';
       purge.disabled = Date.now() < until.getTime();
       purge.onclick = function () {
@@ -169,14 +169,15 @@
           var item = element('li', '', 'retention-row');
           var label = labels[row.decision] + ' · ' + row.name;
           var notes = explanations[row.reason] || reason(row.reason);
-          var detail = element('div', row.path, 'retention-path');
-          item.append(element('strong', label), element('span', notes), detail);
+          var copy = element('div', '');
+          copy.append(element('strong', label), element('div', notes), element('div', row.path, 'retention-path'));
           var activityLabel = activityLabels.get(row.activitySource);
           if (activityLabel && Number.isFinite(row.lastActivityAt)) {
-            item.append(element('span', activityLabel + ' · ' + new Date(row.lastActivityAt).toLocaleString('zh-CN')));
+            copy.append(element('div', activityLabel + ' · ' + new Date(row.lastActivityAt).toLocaleString('zh-CN')));
           }
+          item.append(copy);
           if (row.isolationId) {
-            var isolate = element('button', '隔离', 'btn ghost');
+            var isolate = element('button', '隔离', 'btn secondary');
             isolate.type = 'button';
             isolate.onclick = async function () {
               if (manualConfirmation && !await window.SGBridge.confirm('隔离「' + row.name + '」？可以恢复到原路径。')) return;

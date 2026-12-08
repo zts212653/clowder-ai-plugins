@@ -35,6 +35,7 @@
     const colors = Object.fromEntries(
       Object.entries(tokens).map(([local, host]) => [local, theme.getPropertyValue(host).trim()]),
     );
+    colors['--info'] ||= colors['--primary'];
     colors['--sans'] = colors['--sans']
       .split(',')
       .filter((font) => !/^(?:["'])?(?:Microsoft YaHei|微软雅黑)(?:["'])?$/i.test(font.trim()))
