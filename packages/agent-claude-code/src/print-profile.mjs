@@ -144,17 +144,20 @@ export function printEnvironment(launch, inherited) {
         throw new Error('Claude subscription is unavailable');
       for (const key of protectedAuth) delete env[key];
     } else {
-      if (!env.ANTHROPIC_API_KEY || !env.ANTHROPIC_BASE_URL) throw new Error('Claude gateway is unavailable');
+      if (!env.ANTHROPIC_API_KEY) throw new Error('Claude gateway is unavailable');
+      env.ANTHROPIC_BASE_URL ??= 'https://api.anthropic.com';
       const endpoint = new URL(env.ANTHROPIC_BASE_URL);
       const local = ['127.0.0.1', '[::1]', 'localhost'].includes(endpoint.hostname);
       if ((endpoint.protocol !== 'https:' && !(local && endpoint.protocol === 'http:')) ||
           endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
         throw new Error('Claude gateway address is unavailable');
       if (local) env.NO_PROXY = '127.0.0.1,localhost,::1';
+      env.ANTHROPIC_BASE_URL = env.ANTHROPIC_BASE_URL.replace(/\/v1\/?$/, '');
       delete env.CLAUDE_CODE_OAUTH_TOKEN;
       if (launch.model && !launch.model.startsWith('claude-')) {
         env.ANTHROPIC_MODEL = launch.model;
-        if (launch.contextWindowTokens > 0 && !/^(?:default|best|fable|opus(?:plan)?|sonnet|haiku)$|\[1m\]/i.test(launch.model))
+        const cliOwnsWindow = /claude-|^(?:default|best|fable|opus(?:plan)?|sonnet|haiku)$|\[1m\]/i.test(launch.model);
+        if (Number.isSafeInteger(launch.contextWindowTokens) && launch.contextWindowTokens > 0 && !cliOwnsWindow)
           env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(launch.contextWindowTokens);
       }
     }

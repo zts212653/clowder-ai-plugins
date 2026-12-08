@@ -54,3 +54,33 @@ test('read-only launches disable hooks and managed settings cannot override the 
   await writeFile(join(workspace, '.claude', 'settings.json'), '{"env":{"CLAUDE_CODE_OAUTH_TOKEN":"foreign"}}');
   await assert.rejects(printSettings(scope, ['project']), /override the selected subscription/);
 });
+test('gateway launch preserves selected key, bearer and direct or configured destination', () => {
+  const launch = { accountMode: 'api_key', profileHome: 'private' };
+  const selected = { ANTHROPIC_API_KEY: 'selected-fixture-key', ANTHROPIC_AUTH_TOKEN: 'selected-fixture-bearer' };
+  assert.equal(printEnvironment(launch, selected).ANTHROPIC_BASE_URL, 'https://api.anthropic.com');
+  const env = printEnvironment(launch, {
+    ...selected, ANTHROPIC_BASE_URL: 'https://selected-gateway.invalid/team/v1/',
+  });
+  assert.equal(env.ANTHROPIC_BASE_URL, 'https://selected-gateway.invalid/team');
+  assert.equal(env.ANTHROPIC_API_KEY, selected.ANTHROPIC_API_KEY);
+  assert.equal(env.ANTHROPIC_AUTH_TOKEN, selected.ANTHROPIC_AUTH_TOKEN);
+});
+
+test('only a valid native token count and a plain custom gateway model set the CLI window', () => {
+  const environment = { ANTHROPIC_API_KEY: 'selected-fixture-key', ANTHROPIC_BASE_URL: 'https://gateway.invalid' };
+  const launch = { accountMode: 'api_key', profileHome: 'private', model: 'glm-5.3-flash', contextWindowTokens: 1_000_000 };
+  assert.equal(printEnvironment(launch, environment).CLAUDE_CODE_MAX_CONTEXT_TOKENS, '1000000');
+  for (const contextWindowTokens of [0, -1, 1.5, NaN, Infinity, null, undefined]) {
+    assert.equal(printEnvironment({ ...launch, contextWindowTokens }, environment).CLAUDE_CODE_MAX_CONTEXT_TOKENS,
+      undefined, String(contextWindowTokens));
+  }
+  for (const model of [
+    'claude-sonnet-4-6', 'CLAUDE-SONNET-4-6', 'sonnet', 'opus', 'anthropic/claude-opus-4-8', 'glm-5[1m]',
+  ]) {
+    assert.equal(printEnvironment({ ...launch, model }, environment).CLAUDE_CODE_MAX_CONTEXT_TOKENS, undefined, model);
+  }
+  const subscription = printEnvironment(
+    { ...launch, accountMode: 'oauth' }, { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-selected-fixture' },
+  );
+  assert.equal(subscription.CLAUDE_CODE_MAX_CONTEXT_TOKENS, undefined);
+});
