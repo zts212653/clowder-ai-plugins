@@ -1,11 +1,45 @@
 import { ALL_PAGE } from '../constants.js';
 import type { GatewayStore } from '../state/store.js';
-import { leadShortName } from './home-label.js';
-import type { CatRef, Conversation, ConversationStatus, GroupSlot, Home, NeedsYouItem, TalkingSlot, WorkingItem } from './protocol.js';
+import { catHandle } from './cat-handle.js';
+import { foldedOf, listedStars, type HomeStar, type HomeWaitingItem } from './home-data.js';
+import type { CatRef, Conversation, ConversationStatus, GroupSlot, Home, StaleItem, Star, TalkingSlot, WaitingItem, WorkingItem } from './protocol.js';
 import { buildQuietView, descendantsOf, indexThreads, leadingCat, type QuietView, type QuietViewInput, type ThreadIndex } from './quiet-view.js';
 import { composeStatus, conversationStatus } from './status.js';
 
 const UNTITLED = '未命名对话';
+
+/** A cat is at work in it: something under it runs, or its own cat is thinking, working or replying. */
+const ACTIVE: ReadonlySet<string> = new Set(['thinking', 'working', 'replying']);
+const atWork = (star: Star) => star.running > 0 || ACTIVE.has(star.status.kind);
+
+/**
+ * The order home lists its stars in (the owner, 12-05: a conversation with a cat at work belongs on top).
+ * Which ones are on home is the host's score; the home rows come first, then the folded ones, and within
+ * each a cat at work first, then the most recently active, ties by rank (the score order).
+ */
+function byActivity(stars: Star[]): Star[] {
+  return stars.sort(
+    (a, b) =>
+      Number(a.folded) - Number(b.folded) ||
+      Number(atWork(b)) - Number(atWork(a)) ||
+      b.lastActiveAt - a.lastActiveAt ||
+      a.rank - b.rank,
+  );
+}
+
+/**
+ * The order home lists its stars in. The host orders home itself (`homeOrder`, construction plan item 15);
+ * the folded stars follow, by activity. From a host older than that field, all of them by activity.
+ */
+function homeOrdered(stars: ReadonlyArray<readonly [Star, number | null]>): Star[] {
+  // A host without `homeOrder` (older than it): everything by activity.
+  if (!stars.some(([, order]) => order !== null)) return byActivity(stars.map(([star]) => star));
+  const rows = stars.filter(([star]) => !star.folded);
+  const placed = rows.filter(([, order]) => order !== null).sort(([, a], [, b]) => a! - b!).map(([star]) => star);
+  // A row the host has not ranked yet (pinned since its last ranking) follows the ranked ones.
+  const unranked = byActivity(rows.filter(([, order]) => order === null).map(([star]) => star));
+  return [...placed, ...unranked, ...byActivity(stars.filter(([star]) => star.folded).map(([star]) => star))];
+}
 
 export function avatarUrl(catId: string): string {
   return `/v1/avatars/${encodeURIComponent(catId)}`;
@@ -47,12 +81,15 @@ export class Presenter {
   readonly input: QuietViewInput;
   readonly index: ThreadIndex;
   readonly #running: Set<string>;
+  /** Waiting items per conversation (the host's list, after any Not now this gateway passed on). */
+  readonly #waiting = new Map<string, number>();
   #view: QuietView | null = null;
 
   constructor(private readonly store: GatewayStore) {
     this.input = store.quietInput();
     this.index = indexThreads(this.input.threads);
     this.#running = new Set(this.input.running.map((r) => r.threadId));
+    for (const w of store.homeData?.waiting ?? []) this.#waiting.set(w.threadId, (this.#waiting.get(w.threadId) ?? 0) + 1);
   }
 
   get view(): QuietView {
@@ -78,10 +115,6 @@ export class Presenter {
     return statusFor(this.store, threadId, this.leadCatId(threadId));
   }
 
-  needsYouCount(threadId: string): number {
-    return this.store.needsYou.filter((n) => n.conversationId === threadId).length;
-  }
-
   conversation(threadId: string): Conversation {
     const thread = this.store.threads.get(threadId);
     return {
@@ -91,10 +124,11 @@ export class Presenter {
       cat: this.cat(this.leadCatId(threadId)),
       status: this.status(threadId),
       running: this.runningUnder(threadId),
-      needsYou: this.needsYouCount(threadId),
+      needsYou: this.#waiting.get(threadId) ?? 0,
       unread: thread?.unread ?? 0,
       lastHumanAt: this.store.ownerLastAt(threadId),
-      presentation: this.index.byId.get(threadId)?.onHome ? 'lead' : 'plain',
+      presentation: this.store.isLead(threadId) ? 'lead' : 'plain',
+      homePinned: this.store.isOnHome(threadId),
     };
   }
 
@@ -123,41 +157,115 @@ export class Presenter {
     return group;
   }
 
-  needsYouItems(): NeedsYouItem[] {
-    return this.store.needsYou.map((n) => ({
-      id: n.id,
-      kind: n.kind,
-      conversationId: n.conversationId,
-      conversationTitle: n.conversationTitle ?? (this.store.threads.get(n.conversationId)?.title?.trim() || UNTITLED),
-      cat: this.cat(n.catId),
-      summary: n.summary,
-      messageId: n.messageId,
-      at: n.at,
-      choices: n.choices ? n.choices.map((c) => ({ ...c })) : null,
-    }));
+  #title(threadId: string): string {
+    return this.store.threads.get(threadId)?.title?.trim() || UNTITLED;
+  }
+
+  /** Home rows and the sky use the host's short name; the title stands in until the status cat wrote one. */
+  #starName(star: HomeStar): string {
+    return star.name ?? this.#title(star.threadId);
+  }
+
+  /**
+   * One of the host's stars: the usual conversation plus where it stands on home. Pinning is the live
+   * label, so a pin shows (and unfolds) before the host ranks again; `lastActiveAt` also takes the
+   * gateway's own knowledge, since the home data is not re-read for every message.
+   */
+  #star(star: HomeStar): Star {
+    const base = this.conversation(star.threadId);
+    const seen = Math.max(this.store.threads.get(star.threadId)?.lastActiveAt ?? 0, this.store.lastOf(star.threadId)?.at ?? 0);
+    return {
+      ...base,
+      cat: star.leadCatId ? this.cat(star.leadCatId) : base.cat,
+      lastHumanAt: star.ownerLastAt,
+      name: this.#starName(star),
+      rank: star.rank,
+      folded: foldedOf(star, base.homePinned),
+      // Read or not is the host's (his read position, on any device); the gateway's own count stands in for an older host.
+      unread: star.unread === null ? base.unread : star.unread ? Math.max(1, base.unread) : 0,
+      note: star.status ? { text: star.status.text, asOf: star.status.asOf } : null,
+      waiting: star.waiting ? { count: star.waiting.count, oldestAt: star.waiting.oldestAt } : null,
+      lastActiveAt: Math.max(star.lastActiveAt, seen),
+      why: star.why.map((w) => ({ ...w })),
+      kids: star.kids.map((k) => ({
+        id: k.threadId,
+        title: k.title.trim() || UNTITLED,
+        lastActiveAt: k.lastActiveAt,
+        running: k.running || this.#running.has(k.threadId),
+        waiting: k.waiting,
+      })),
+    };
+  }
+
+  /** A waiting (or stale) item, named the way home names its conversation. */
+  #item(w: HomeWaitingItem, names: ReadonlyMap<string, string>): WaitingItem {
+    const cat = this.cat(w.catId);
+    return {
+      id: w.id,
+      kind: w.kind,
+      conversationId: w.threadId,
+      conversationName: names.get(w.threadId) ?? this.#title(w.threadId),
+      // 「问问」 writes the handle so the owner's reply goes to the cat that asked.
+      cat: cat && { ...cat, handle: catHandle(cat.id, this.store.cats.values()) },
+      line: w.line,
+      text: w.text,
+      messageId: w.messageId,
+      at: w.at,
+      ...(w.after ? { after: { messages: w.after.messages, lastAt: w.after.lastAt } } : {}),
+      ...(w.ask ? { ask: w.ask } : {}),
+      ...(w.judgement ? { judgement: { ...w.judgement } } : {}),
+    };
+  }
+
+  #starNames(): Map<string, string> {
+    return new Map((this.store.homeData?.stars ?? []).map((s) => [s.threadId, this.#starName(s)] as const));
+  }
+
+  /** The waiting items in the host's order. */
+  waiting(): WaitingItem[] {
+    const names = this.#starNames();
+    return (this.store.homeData?.waiting ?? []).map((w) => this.#item(w, names));
+  }
+
+  /** The items left waiting for seven days or more, in the host's order. */
+  stale(): StaleItem[] {
+    const names = this.#starNames();
+    return (this.store.homeData?.stale ?? []).map((w) => ({ ...this.#item(w, names), staleSince: w.staleSince }));
+  }
+
+  /** The @s that ask nothing of him, oldest first. */
+  quiet(): WaitingItem[] {
+    const names = this.#starNames();
+    return (this.store.homeData?.quiet ?? []).map((w) => this.#item(w, names));
   }
 
   home(): Home {
     const view = this.view;
+    const data = this.store.homeData;
     const working: WorkingItem[] = view.working.map((w) => ({
       id: w.threadId,
-      title: this.store.threads.get(w.threadId)?.title?.trim() || UNTITLED,
+      title: this.#title(w.threadId),
       parentId: w.parentId,
       cat: this.cat(w.leadCatId),
       startedAt: w.startedAt,
     }));
-    const composeTarget: Home['composeTarget'] = view.composeTarget
-      ? { conversationId: view.composeTarget, label: `跟「${leadShortName(this.store.threads.get(view.composeTarget)?.title)}」说` }
-      : null;
+    const stars = listedStars(data, this.store.threads);
+    // The star the owner spoke in last; among equals the host's order decides.
+    const target = stars.reduce<HomeStar | null>((best, s) => (s.ownerLastAt !== null && s.ownerLastAt > (best?.ownerLastAt ?? -Infinity) ? s : best), null);
     return {
       v: 1,
       serverTime: this.input.now,
-      needsYou: this.needsYouItems(),
+      run: this.store.run,
+      version: this.store.nextHomeVersion(),
+      stars: homeOrdered(stars.map((s) => [this.#star(s), s.homeOrder] as const)),
+      starsAsOf: data?.generatedAt ?? null,
+      waiting: this.waiting(),
+      stale: this.stale(),
+      quiet: this.quiet(),
+      allCount: data?.allCount ?? 0,
+      composeTarget: target ? { conversationId: target.threadId, name: this.#starName(target) } : null,
       talking: view.talking.map((slot) => this.#slot(slot)),
       working,
-      composeTarget,
-      lines: view.lines.map((l) => this.conversation(l.threadId)),
-      olderLines: view.olderLines.map((l) => this.conversation(l.threadId)),
     };
   }
 

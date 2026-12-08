@@ -17,6 +17,11 @@ struct PendingMessage: Codable, Hashable, Identifiable {
     var state: State
     /// The host draft revision the composer showed when this was sent (nil from the home composer).
     var draftRevision: Int?
+    /// The cats the composer said it goes to when sent; the gateway sends to exactly them or refuses.
+    var expectTo: [String]? = nil
+    /// Whether it has gone out to the gateway at least once; nil in outboxes from older builds (taken as yes).
+    /// After that, every send of it is a retry: the gateway finishes that send and says "not sent" only when certain.
+    var transmitted: Bool? = nil
 
     var id: String { clientId }
 }
@@ -89,11 +94,37 @@ final class ConversationStore {
     private(set) var draftSync = DraftSync()
     /// What the composer held before a choice replaced it, offered back by 「撤销」 for a moment.
     var replacedDraft: String?
+    /// Whom the composer's text goes to, said above it; nil for an empty draft. The text alone decides
+    /// it (the host's routing preview), and a send carries the cats it shows, so what the owner saw is
+    /// what is sent (or nothing is, and he is told).
+    private(set) var routing: RoutingLine?
+    /// The text `routing` was answered for (`ready` / `unknown`).
+    @ObservationIgnored private var routedText: String?
+    @ObservationIgnored private var routingTask: Task<Void, Never>?
+
+    enum RoutingLine: Equatable {
+        /// The text changed and the host has not answered for it yet: nothing to show, nothing to send.
+        case checking
+        case ready(RoutingPreview)
+        /// The host could not say; a send then goes as the host routes it.
+        case unknown
+    }
+
+    /// The composer may send: the line speaks for the current text.
+    var routingSettled: Bool {
+        switch routing {
+        case .checking?: false
+        default: true
+        }
+    }
 
     /// The composer's text.
     var draft: String { draftSync.text }
 
     @ObservationIgnored private weak var app: AppModel?
+    /// His read position (PROTOCOL `…/read`): what was shown at the end and is still to be said.
+    @ObservationIgnored private var reads = ReadReports()
+    @ObservationIgnored private var readSending = false
     /// Process view switches on their way: a fetch landing meanwhile does not undo them.
     @ObservationIgnored private var processViewWrites = 0
     /// The pause after typing before the draft is saved.
@@ -137,6 +168,32 @@ final class ConversationStore {
         }
     }
 
+    /// Asks the host whom the composer's text would go to, `after` a pause (typing), replacing any ask
+    /// on its way. An empty draft clears it at once. The conversation screen calls it whenever the text
+    /// changes, however it changed (typing, a host draft read, a choice, a refused send coming back).
+    /// The line for an older text is dropped at once (`checking`) and the send waits for the new one.
+    func refreshRouting(after delay: Duration = .milliseconds(300)) {
+        routingTask?.cancel()
+        let text = draftSync.text
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let client else {
+            routing = nil
+            routedText = nil
+            return
+        }
+        if routedText != text {
+            routing = .checking
+            routedText = nil
+        }
+        routingTask = Task { [weak self, id] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            let preview = try? await client.routingPreview(id, text: text)
+            guard !Task.isCancelled, let self, self.draftSync.text == text else { return }
+            self.routing = preview.map { .ready($0) } ?? .unknown
+            self.routedText = text
+        }
+    }
+
     private var client: GatewayClient? { app?.client }
 
     private static func pendingDraftKey(_ id: String) -> String { "draft-pending-\(id)" }
@@ -157,7 +214,7 @@ final class ConversationStore {
             pending.map { ($0.createdAt, .pending($0)) } + streams.map { ($0.startedAt, .stream($0)) }
         rows += local.sorted { $0.0 < $1.0 }.map(\.1)
         if streams.isEmpty, let status = conversation?.status, status.kind.isActive {
-            rows.append(.thinking(status.text))
+            rows.append(.thinking(status.displayText))
         }
         return rows
     }
@@ -177,6 +234,50 @@ final class ConversationStore {
     func loadIfNeeded() async {
         if loadState == .loading { return }
         await refresh()
+    }
+
+    /// The owner sees these delivered messages on screen at the end of this conversation, with the app in
+    /// front and this conversation on top (a visit to the end): the Mac moves his read position to the latest
+    /// of them in its own order, so home on every device knows he has seen them. Each is said at least once
+    /// per visit; one request at a time, what is shown meanwhile going next. A request that does not reach
+    /// the Mac goes back in front of the queue and is said again after 2, 5 and 10 s, then with the next
+    /// thing shown.
+    func showed(_ ids: [String]) {
+        reads.showed(ids)
+        sendReads()
+    }
+
+    /// He no longer sees the end (scrolled up, the app in the background, another screen on top): the visit
+    /// ends. The next one says what it shows again, so a read the Mac could not take then is taken now.
+    func leftEnd() {
+        reads.leftEnd()
+    }
+
+    private static let readRetry: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
+
+    private func sendReads() {
+        guard !readSending, !reads.waiting.isEmpty, let client else { return }
+        readSending = true
+        Task {
+            var failures = 0
+            while let batch = reads.next() {
+                do {
+                    try await client.markRead(id, seen: batch)
+                    failures = 0
+                } catch {
+                    reads.failed(batch)
+                    guard failures < Self.readRetry.count else { break }
+                    try? await Task.sleep(for: Self.readRetry[failures])
+                    failures += 1
+                }
+            }
+            readSending = false
+        }
+    }
+
+    /// The delivered messages among these rows (ids as in `rows`), in timeline order.
+    func messageIds(inRows rowIds: Set<String>) -> [String] {
+        messages.filter { rowIds.contains(ConversationRow.message($0).id) }.map(\.id)
     }
 
     /// The screen is (re)appearing: remember the newest message held before focus is sent and
@@ -250,22 +351,28 @@ final class ConversationStore {
 
     /// Sends what the composer holds and empties it; the send carries the host draft revision
     /// so the gateway clears that draft.
+    /// Sends the composer's text to the cats its line shows (`expectTo`): the gateway sends to exactly
+    /// them, or sends nothing when the host would route it elsewhere now.
     func sendComposer() {
         let text = draftSync.text
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, routingSettled else { return }
+        var expectTo: [String]?
+        if case .ready(let preview)? = routing, routedText == text, !preview.targets.isEmpty {
+            expectTo = preview.targets.map(\.catId)
+        }
         draftSaveTask?.cancel()
         replacedDraft = nil
         let revision = draftSync.sent()
         persistPendingDraft()
-        send(text, draftRevision: revision)
+        send(text, draftRevision: revision, expectTo: expectTo)
     }
 
-    func send(_ raw: String, draftRevision: Int? = nil) {
+    func send(_ raw: String, draftRevision: Int? = nil, expectTo: [String]? = nil) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         // Lowercase, as the gateway returns client ids.
         let message = PendingMessage(clientId: UUID().uuidString.lowercased(), text: text, createdAt: Date().epochMs,
-                                     state: .sending, draftRevision: draftRevision)
+                                     state: .sending, draftRevision: draftRevision, expectTo: expectTo, transmitted: false)
         pending.append(message)
         persistOutbox()
         version += 1
@@ -286,8 +393,15 @@ final class ConversationStore {
             setPending(clientId, .failed("没有配对"))
             return
         }
+        // Marked before it goes, so a launch after a crash mid-send retries it as one.
+        let retry = message.transmitted ?? true
+        if !retry, let index = pending.firstIndex(where: { $0.clientId == clientId }) {
+            pending[index].transmitted = true
+            persistOutbox()
+        }
         do {
-            let response = try await client.send(id, clientId: clientId, text: message.text, draftRevision: message.draftRevision)
+            let response = try await client.send(id, clientId: clientId, text: message.text, draftRevision: message.draftRevision,
+                                                 expectTo: message.expectTo, retry: retry)
             // Where the host draft is now: the next save starts from it, after reading its text (a draft
             // another device changed since is left alone and reported the same way). Nil: the host
             // draft is unknown here; the next appear's conversation read brings it.
@@ -295,14 +409,53 @@ final class ConversationStore {
                 draftSync.sendAccepted(draftRevision: cleared)
                 persistPendingDraft()
             }
+            switch response.status {
+            case .removed:
+                // The host had it, and it was withdrawn or deleted since (on another device): nothing to show.
+                // Whether a cat got it first the receipt does not say, so neither does the notice.
+                dropPending(clientId)
+                toast = String(localized: "这条在别处撤回或删掉了")
+                return
+            case .canceled:
+                // The host took it in, and its queue withdrew it before any cat got it: not sent, for good. The
+                // words go back to the owner, who may send them again (a new message).
+                dropPending(clientId)
+                giveBack(message.text)
+                toast = String(localized: "这条在别处取消了，猫没收到。原话放回输入框了")
+                return
+            case .accepted, .delivered:
+                break
+            }
             // Still waiting for the `message` event; if the stream is down, look it up after a while.
             if pending.contains(where: { $0.clientId == clientId }) { setPending(clientId, .accepted) }
             try? await Task.sleep(for: .seconds(12))
             if pending.contains(where: { $0.clientId == clientId && $0.state == .accepted }) { await refresh() }
+        } catch GatewayError.http(409, let code?, _) where code == "target_unavailable" || code == "recipients_changed" {
+            // Nothing was sent, for certain (the gateway says so only then): an @-ed cat cannot be reached now,
+            // or the host would now send this to other cats than the line showed. The words go back into the
+            // composer, whose line then says whom they would reach; nothing is rerouted on the owner's behalf.
+            // Sent again, they are a new message with a new clientId.
+            dropPending(clientId)
+            giveBack(message.text)
+            toast = code == "recipients_changed"
+                ? String(localized: "没发出去：收件的猫变了。原话放回输入框了，看一眼上面写的发给谁再发")
+                : String(localized: "没发出去：要发给的猫现在叫不到。原话放回输入框了，改一下 @ 再发")
         } catch {
             app?.handle(error)
             setPending(clientId, .failed(AppModel.describe(error)))
         }
+    }
+
+    private func dropPending(_ clientId: String) {
+        pending.removeAll { $0.clientId == clientId }
+        persistOutbox()
+        version += 1
+    }
+
+    /// Words that were not sent go back into the composer, ahead of whatever it holds now.
+    private func giveBack(_ text: String) {
+        let held = draftSync.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        editDraft(held.isEmpty ? text : text + "\n\n" + held)
     }
 
     private func setPending(_ clientId: String, _ state: PendingMessage.State) {
@@ -350,6 +503,21 @@ final class ConversationStore {
         guard sentence != previous else { return }
         draftSync.edit(sentence)
         replacedDraft = previous.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : previous
+        persistPendingDraft()
+        draftSaveTask?.cancel()
+        startDraftSave()
+    }
+
+    /// 问问 on an item left waiting a week: the reply draft (`WaitingItem.replyDraft`: the cat's words
+    /// quoted, then its handle) goes into the composer ahead of what it holds, and into the host draft.
+    /// It never sends: the cat wakes when the owner sends.
+    func quote(_ item: WaitingItem) {
+        let reply = item.replyDraft
+        let previous = draftSync.text
+        guard !previous.hasPrefix(reply) else { return } // asked about twice
+        let rest = previous.trimmingCharacters(in: .whitespacesAndNewlines)
+        draftSync.edit(rest.isEmpty ? reply : reply + rest)
+        replacedDraft = nil
         persistPendingDraft()
         draftSaveTask?.cancel()
         startDraftSave()

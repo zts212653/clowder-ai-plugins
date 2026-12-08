@@ -1,3 +1,6 @@
+/* @layer: visual
+ * @host-contract: file-tree row and document preview presentation
+ * @shim-until: Host exposes public file-tree and document preview styling hooks. */
 .dsh-file-tree .lr[data-layout="tree"] {
   --row-h-1: 29px;
   --row-h: 29px;

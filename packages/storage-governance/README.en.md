@@ -6,7 +6,7 @@ Inspect the disk space used by Clowder AI files by volume, conversation, and cat
 
 ## Coverage
 
-Requires a Host with [PR #2065](https://github.com/zts212653/clowder-ai/pull/2065). The Host supplies the current owner's conversation records, attachment references, registered worktrees, work stores, and known Codex, Claude, DeepSeek Harness and temporary data directories. Old archives, independent data stores for other native clients, unregistered exports, and project files without conversation evidence need additional sources. The inventory surfaces inaccessible paths and shared files without a conversation attribution.
+Requires a Host with [PR #2206](https://github.com/zts212653/clowder-ai/pull/2206). The Host supplies the current owner's conversation records, attachment references, registered worktrees, work stores, and known Codex, Claude, DeepSeek Harness and temporary data directories. Old archives, independent data stores for other native clients, unregistered exports, and project files without conversation evidence need additional sources. The inventory surfaces inaccessible paths and shared files without a conversation attribution.
 
 Disk usage is the space allocated to a file by the filesystem. A sparse or compressed file can use less disk space than its displayed file size. Hardlinks retain their individual paths and count once on each volume. The scanner skips symlinks, junctions, and cross-device mounts. Missing measurements are shown as unknown. Results are a point-in-time inventory of a live filesystem.
 

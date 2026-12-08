@@ -16,6 +16,7 @@ const errorSchema: z.ZodType<DiagnosticError> = z.lazy(() => z.object({
   cause: errorSchema.optional(), truncated: z.boolean().optional(),
 }).strict());
 const schema = z.object({
+  userId: z.string().min(1).optional(),
   requestKey: z.string().regex(/^[a-f0-9]{64}$/), subject: z.string(), catId: z.string(), threadId: z.string(),
   at: z.number(), attempts: z.number().int().positive(),
   phase: z.enum(['verify_authority', 'load_subscription', 'read_github', 'save_subscription', 'complete']),
@@ -33,7 +34,7 @@ export async function writeRegistrationDiagnostic(storage: PluginStorageHost, ca
   for (let attempt = 0; attempt < 3; attempt++) {
     const current = await storage.get(key);
     const previous = current ? schema.parse(current.value) : undefined;
-    const record = schema.parse({ requestKey, subject, catId: caller.catId, threadId: caller.threadId,
+    const record = schema.parse({ requestKey, subject, userId: caller.userId, catId: caller.catId, threadId: caller.threadId,
       attempts: (previous?.attempts ?? 0) + (value.status === 'started' ? 1 : 0), ...value });
     if ((await storage.compareAndSet(key, current?.revision ?? null, record)).applied) return;
   }
@@ -66,7 +67,9 @@ export async function diagnosticError(error: unknown, secrets: FeatureContext['s
       .replace(/((?:authorization|proxy-authorization|x-callback-token|x-clowder-plugin-action-token|cookie|set-cookie)["']?\s*[:=]\s*)[^\r\n]+/gi, '$1[redacted]')
       .replace(/((?:access_token|refresh_token|client_secret|password|GH_TOKEN|GITHUB_TOKEN|CAT_CAFE_CALLBACK_TOKEN|CLOWDER_PLUGIN_ACTION_TOKEN)["']?\s*[:=]\s*["']?)[^\s"'&,]+/gi, '$1[redacted]')
       .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi, '$1[redacted]@');
-    const size = Math.max(0, Math.min(limit, remaining));
+    let size = Math.max(0, Math.min(limit, remaining));
+    if (size > 0 && safe.charCodeAt(size - 1) >= 0xd800 && safe.charCodeAt(size - 1) <= 0xdbff
+      && safe.charCodeAt(size) >= 0xdc00 && safe.charCodeAt(size) <= 0xdfff) size--;
     remaining -= Math.min(size, safe.length);
     return safe.length > size ? safe.slice(0, size) + '[truncated]' : safe;
   };

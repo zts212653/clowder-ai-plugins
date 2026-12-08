@@ -5,11 +5,12 @@ export interface Source {
   path: string;
   category: string;
   threadId?: string;
+  session?: { threadId: string; catId: string; sessionId: string };
   optional?: boolean;
 }
 
 export interface Sources {
-  threads: { id: string; title: string | null }[];
+  threads: { id: string; title: string | null; projectPath?: string }[];
   roots: Source[];
   files: Source[];
   nativeSessions: { id: string; threadId: string }[];
@@ -24,6 +25,8 @@ export interface StorageFile {
   logicalBytes: number;
   allocatedBytes: number | null;
   modifiedAt: number;
+  sourcePath?: string;
+  session?: Source['session'];
   duplicateOf?: string;
   worktreePath?: string;
 }
@@ -34,6 +37,7 @@ interface Volume {
   uniqueFiles: number;
   logicalBytes: number;
   allocatedBytes: number | null;
+  knownAllocatedBytes: number;
   unmeasuredFiles: number;
 }
 
@@ -91,7 +95,7 @@ export async function scanStorage(
   const report = (phase: StorageProgress['phase']) =>
     onProgress?.({ phase, rootsDone, rootsTotal, filesSeen: results.size });
   const directories = new Set<string>();
-  const identities = new Map<string, StorageFile>();
+  const identities = new Map<string, StorageFile[]>();
   const rootsByPath = indexSources(sources.roots);
   const filesByPath = indexSources(sources.files);
   const worktreeRoots = new Map(
@@ -149,6 +153,7 @@ export async function scanStorage(
     device?: bigint,
     directFile = false,
     optional = false,
+    scope?: Source,
   ): Promise<void> {
     signal.throwIfAborted();
     const key = pathKey(path);
@@ -170,6 +175,7 @@ export async function scanStorage(
     }
 
     const specific = rootsByPath.get(key);
+    const source = specific?.source ?? scope;
     const owners = specific ? [...new Set([...inherited, ...specific.owners])] : inherited;
     const location = specific?.source.category ?? category;
     const worktreePath = worktreeRoots.get(key) ?? parentWorktree;
@@ -186,7 +192,7 @@ export async function scanStorage(
           const child = join(path, entry.name);
           if (worktreePath && entry.name === '.git') continue;
           if (entry.isSymbolicLink()) omit(child, 'link-or-mount');
-          else await walk(child, location, owners, worktreePath, stats.dev);
+          else await walk(child, location, owners, worktreePath, stats.dev, false, false, source);
         }
       } catch (error) {
         signal.throwIfAborted();
@@ -216,13 +222,15 @@ export async function scanStorage(
     const allocatedBytes = typeof stats.blocks === 'bigint' ? safeBytes(stats.blocks * 512n) : null;
     const row: StorageFile = {
       path, volume, category: categoryForFile, threadIds, logicalBytes, allocatedBytes, modifiedAt: Number(stats.mtimeMs),
+      ...(source ? { sourcePath: source.path } : {}),
+      ...(categoryForFile === 'transcript' && source?.session ? { session: source.session } : {}),
       ...(worktreePath ? { worktreePath } : {}),
     };
     if (stats.nlink > 1n && stats.ino !== 0n && stats.dev !== 0n) {
       const identity = String(stats.dev) + ':' + String(stats.ino);
-      const first = identities.get(identity);
-      if (first) row.duplicateOf = first.path;
-      else identities.set(identity, row);
+      const paths = identities.get(identity);
+      if (paths) paths.push(row);
+      else identities.set(identity, [row]);
     }
     results.set(key, row);
     if (results.size % 256 === 0) report('enumerating');
@@ -247,6 +255,18 @@ export async function scanStorage(
 
   rootsDone = rootsTotal;
   report('finalizing');
+  for (const paths of identities.values()) {
+    const [first, second] = paths;
+    if (!first || !second) continue;
+    const primary = paths.find((row) => row.category === 'work' || row.category === 'attachment')
+      ?? paths.find((row) => row.category === 'transcript') ?? first;
+    primary.threadIds = [...new Set(paths.flatMap((row) => row.threadIds))].sort();
+    const segments = new Set(paths.flatMap((row) => row.session ? [JSON.stringify(row.session)] : []));
+    if (segments.size > 1) delete primary.session;
+    for (const row of paths) {
+      if (row !== primary) row.duplicateOf = primary.path;
+    }
+  }
   const files = [...results.values()].sort(
     (a, b) =>
       (b.allocatedBytes ?? -1) - (a.allocatedBytes ?? -1) ||
@@ -277,6 +297,8 @@ export async function scanStorage(
         fileCount: items.length,
         uniqueFiles: usage.reduce((total, row) => total + row.uniqueFiles, 0),
         logicalBytes: usage.reduce((total, row) => total + row.logicalBytes, 0),
+        knownAllocatedBytes: usage.reduce((total, row) => total + row.knownAllocatedBytes, 0),
+        unmeasuredFiles: usage.reduce((total, row) => total + row.unmeasuredFiles, 0),
         allocatedBytes: usage.every((row) => row.allocatedBytes !== null)
           ? usage.reduce((total, row) => total + (row.allocatedBytes ?? 0), 0)
           : null,
@@ -313,6 +335,7 @@ export function summarize(files: readonly StorageFile[]) {
   for (const file of files) {
     const volume = volumes.get(file.volume) ?? {
       volume: file.volume, fileCount: 0, uniqueFiles: 0, logicalBytes: 0, allocatedBytes: 0, unmeasuredFiles: 0,
+      knownAllocatedBytes: 0,
     };
     volumes.set(volume.volume, volume);
     volume.fileCount += 1;
@@ -324,8 +347,9 @@ export function summarize(files: readonly StorageFile[]) {
     if (file.allocatedBytes === null) {
       volume.unmeasuredFiles += 1;
       volume.allocatedBytes = null;
-    } else if (volume.allocatedBytes !== null) {
-      volume.allocatedBytes += file.allocatedBytes;
+    } else {
+      volume.knownAllocatedBytes += file.allocatedBytes;
+      if (volume.allocatedBytes !== null) volume.allocatedBytes += file.allocatedBytes;
     }
   }
   return [...volumes.values()].sort((a, b) => b.logicalBytes - a.logicalBytes || a.volume.localeCompare(b.volume));

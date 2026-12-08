@@ -1,0 +1,68 @@
+import type { MemoryThreadKvPort } from '@clowder-ai/plugin-memory-contract/thread-kv';
+import type { MatterSourceReaders } from './matters/matter-source.js';
+import type { MatterCallAuthority } from './operations/matter.js';
+
+export type { MemoryThreadKvPort };
+
+/** Existing data coordinates and invocation-bound grants supplied to the official worker. */
+export interface MemoryHostPorts {
+  readonly memoryThreadKv: MemoryThreadKvPort;
+  readonly memoryDatabase: MemoryDatabasePort;
+  readonly memoryEmbedding?: MemoryEmbeddingPort;
+  readonly memoryData: {
+    readonly dataDir: string;
+    readonly eventDbPath: string;
+    readonly tasteProjectRoot?: string;
+    readonly tasteOwnerUserId?: string;
+    readonly tastePublisherName?: string;
+    readonly projectIndex?: {
+      readonly docsRoot: string;
+      readonly ownerUserId: string;
+      readonly publishedRoot?: string;
+      readonly excludes?: string[];
+      readonly onIndexed?: () => void;
+      readonly transcriptDataDir?: string;
+      readonly listExcludedThreadIds?: () => Promise<string[]>;
+    };
+  };
+  readonly memorySource: MatterSourceReaders & {
+    caller(): Promise<MatterCallAuthority>;
+    assertCurrent(): Promise<void>;
+    publishMatterChange(): Promise<void>;
+  };
+}
+
+/** Query vector and index identity supplied by the Host's authorized embedding port. */
+export interface MemoryQueryVector {
+  readonly model: {
+    readonly modelId: string;
+    readonly modelRev: string;
+    readonly dim: number;
+    readonly generationId?: string;
+    readonly representationFingerprint?: string;
+  };
+  readonly vector: readonly number[];
+}
+
+export interface MemoryEmbeddingPort {
+  embedQuery(query: string): Promise<MemoryQueryVector | null>;
+}
+
+/**
+ * The evidence database the Host resolved for this deployment.
+ *
+ * Only the coordinate travels: the plugin runs in a worker thread and cannot be
+ * handed a connection. The activation opens exactly one handle on this path
+ * (`openMemoryStorage`) and every evidence consumer shares it; the plugin never
+ * derives a path of its own — `dataPath`, the deployment default, or any other
+ * root is not a substitute, because that path may name a different file entirely.
+ *
+ * `storageFormat` stays the literal `1` so a Host that resolves a different
+ * format cannot be admitted by widening the type here.
+ */
+export interface MemoryDatabasePort {
+  /** Absolute path the Host resolved for evidence storage. Diagnostic and open target only. */
+  readonly canonicalPath: string;
+  /** Storage format the Host can still read and roll back to. */
+  readonly storageFormat: 1;
+}

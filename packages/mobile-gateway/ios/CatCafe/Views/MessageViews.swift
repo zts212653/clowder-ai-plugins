@@ -220,7 +220,7 @@ struct OwnerBubble: View {
             } label: {
                 HStack(spacing: 5) {
                     Circle().fill(Palette.critical).frame(width: 7, height: 7)
-                    Text("未送到 · 重试")
+                    Text("没确认送到 · 重试")
                 }
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Palette.criticalText)

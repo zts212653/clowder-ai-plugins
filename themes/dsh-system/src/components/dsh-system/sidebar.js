@@ -1,3 +1,6 @@
+/* @layer: transitional-shim
+ * @host-contract: VM.navThreads, PDL navShell, and native thread actions
+ * @shim-until: Host exposes DSH row layout, priority and inline editing via extension points. */
 'use strict';
 
 (function () {
@@ -138,7 +141,8 @@
   threadRow = function (row, declaration, root, movable) {
     const tags = root?.dshLabels;
     if (row.renaming) return drawRow(row, declaration, root, movable);
-    const state = row.running || row.runs?.length ? 'running' : row.unread > 0 ? 'unread' : '';
+    const state = row.pending > 0 ? 'waiting'
+      : row.running || row.runs?.length ? 'running' : row.unread > 0 ? 'unread' : '';
     const assigned = tags?.[row.id] || [];
     const labels = [...new Set(assigned.map(label => label.name))];
     const edit = { label: editLabels(), act: 'dshLabelsEdit', args: { id: '@id' } };
@@ -176,9 +180,8 @@
     }
     html = html.replace('<span class="lr-sub">&#8203;</span>', '');
     if (!state) return html;
-    const label = state === 'running'
-      ? (S.lang === 'en' ? 'Running' : '运行中')
-      : (S.lang === 'en' ? 'Unread' : '有未读消息');
+    const label = state === 'waiting' ? labelText('等你决定', 'Needs decision')
+      : state === 'running' ? labelText('运行中', 'Running') : labelText('有未读消息', 'Unread');
     const status = '<span class="dsh-thread-status" data-dsh-status="' + state +
       '" role="img" aria-label="' + h(label) + '"></span>';
     return html.replace(/(<div class="lr-head"[^>]*>)/, '$1' + status);

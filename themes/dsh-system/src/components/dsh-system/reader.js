@@ -1,3 +1,6 @@
+/* @layer: transitional-shim
+ * @host-contract: file-tree row and document preview presentation
+ * @shim-until: Host exposes public file-tree and document preview styling hooks. */
 'use strict';
 
 (function () {

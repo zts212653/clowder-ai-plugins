@@ -8,6 +8,7 @@
 
   var els = {
     empty: document.getElementById('empty'),
+    registration: document.getElementById('registered-sources'),
     data: document.getElementById('data'),
     progress: document.getElementById('progress'),
     totals: document.getElementById('totals'),
@@ -15,6 +16,7 @@
     categories: document.getElementById('categories'),
     categoriesSection: document.getElementById('categories-section'),
     files: document.getElementById('files-table'),
+    fileSection: document.getElementById('files-section'),
     filesTitle: document.getElementById('files-title'),
     viewSwitch: document.getElementById('view-switch'),
     pager: document.getElementById('pager'),
@@ -32,6 +34,15 @@
     clear: document.getElementById('clear-filters'),
     resultCount: document.getElementById('result-count'),
     drawer: document.getElementById('drawer'),
+    archives: document.getElementById('conversation-archives'),
+    archiveSearch: document.getElementById('conversation-archive-search'),
+    archiveMore: document.getElementById('conversation-archive-more'),
+    archiveStatus: document.getElementById('conversation-archive-status'),
+    archiveItems: document.getElementById('conversation-archive-items'),
+    conversationTrash: document.getElementById('conversation-trash'),
+    trashStatus: document.getElementById('conversation-trash-status'),
+    trashMore: document.getElementById('conversation-trash-more'),
+    trashItems: document.getElementById('conversation-trash-items'),
   };
 
   var state = {
@@ -40,9 +51,19 @@
     summary: null,
     active: null,
     page: null,
+    detailsAvailable: false,
+    sourceUnavailable: false,
+    needsLegacyPoll: false,
+    confirmingSnapshot: false,
+    registration: [],
     view: 'files',
     worktreePath: '',
+    sourcePath: '',
+    conversationPath: [],
     filters: { query: '', volume: '', threadId: '', category: '' },
+    archiveFilters: {},
+    archivePage: { nextOffset: null, read: 0 },
+    trashPage: { nextOffset: null, read: 0 },
     offset: 0,
     limit: 50,
     busy: false,
@@ -85,6 +106,8 @@
       freeBytes: nullableNumber(volume.freeBytes),
       appLogicalBytes: num(volume.logicalBytes),
       appAllocatedBytes: volume.allocatedBytes === undefined ? null : volume.allocatedBytes,
+      knownAllocatedBytes: num(volume.knownAllocatedBytes),
+      unmeasuredFiles: num(volume.unmeasuredFiles),
       fileCount: num(volume.uniqueFiles === undefined ? volume.fileCount : volume.uniqueFiles),
     };
   }
@@ -95,6 +118,8 @@
       label: M.categoryLabel(category.category),
       logicalBytes: num(category.logicalBytes),
       allocatedBytes: category.allocatedBytes === undefined ? null : category.allocatedBytes,
+      knownAllocatedBytes: num(category.knownAllocatedBytes),
+      unmeasuredFiles: num(category.unmeasuredFiles),
       reclaimableBytes: category.reclaimableBytes === undefined ? null : category.reclaimableBytes,
       fileCount: num(category.uniqueFiles === undefined ? category.fileCount : category.uniqueFiles),
       retention: M.retentionFor(category.category),
@@ -118,9 +143,13 @@
     var logical = 0;
     var allocated = volumes.length > 0 ? 0 : null;
     var files = 0;
+    var knownAllocatedBytes = 0;
+    var unmeasuredFiles = 0;
     volumes.forEach(function (volume) {
       logical += volume.appLogicalBytes;
       files += volume.fileCount;
+      knownAllocatedBytes += volume.knownAllocatedBytes;
+      unmeasuredFiles += volume.unmeasuredFiles;
       if (volume.appAllocatedBytes === null) allocated = null;
       else if (allocated !== null) allocated += volume.appAllocatedBytes;
     });
@@ -147,6 +176,8 @@
       totals: {
         logicalBytes: logical,
         allocatedBytes: allocated,
+        knownAllocatedBytes: knownAllocatedBytes,
+        unmeasuredFiles: unmeasuredFiles,
         fileCount: files,
         volumeCount: volumes.length,
       },
@@ -199,7 +230,7 @@
       revision: 0,
       rows: rows,
       nextOffset: typeof report.nextOffset === 'number' ? report.nextOffset : null,
-      totalMatched: typeof report.total === 'number' ? report.total : rows.length,
+      totalMatched: typeof report.total === 'number' ? report.total : null,
     };
   }
 
@@ -245,6 +276,9 @@
   }
 
   function mapPage(report) {
+    if (state.view === 'conversations') {
+      return { rows: report.conversations || [], nextOffset: report.nextOffset ?? null, totalMatched: report.total || 0 };
+    }
     return state.view === 'worktrees' ? mapWorktreesPage(report) : mapFilesPage(report);
   }
 
@@ -284,6 +318,12 @@
       return '当前 Host 版本还不支持会话存储来源。更新 Host 后重试；插件不会自行猜测数据目录。';
     }
     if (body.error === 'sources-unavailable') return 'Host 未能读取会话存储来源。请稍后重试。';
+    if (body.error === 'scan-incomplete') return '部分来源读取失败，仍显示上次可用的扫描结果。';
+    if (body.error === 'detail-index-unavailable') return '本次文件明细写入失败，仍显示上次可用的扫描结果。';
+    if (body.confirming) return '暂时无法确认本次刷新是否已保存，正在重新读取。';
+    if (body.error === 'snapshot-commit-failed') {
+      return state.summary ? '本次刷新未能保存，仍显示上次已提交的扫描结果。请重试。' : '扫描结果未能保存。请重试。';
+    }
     if (body.error === 'scan-failed') return '扫描没有完成。请重试；如果一直失败，检查 Host 日志。';
     return '扫描没有完成。请重试；如果一直失败，检查 Host 日志。';
   }
@@ -321,7 +361,7 @@
       state.phase === 'error' ||
       state.phase === 'unavailable';
 
-    els.scanBtn.hidden = state.phase === 'unavailable';
+    els.scanBtn.hidden = state.phase === 'unavailable' || state.sourceUnavailable;
     els.scanBtn.textContent = running ? '正在扫描…' : '开始扫描';
     els.scanBtn.disabled = running || state.busy || state.phase === 'loading';
     els.meta.textContent = metaText(running);
@@ -334,7 +374,8 @@
     R.clear(els.progress);
     if (running) {
       var scan = state.active || syntheticProgress();
-      els.progress.appendChild(R.renderProgress(scan, { estimate: scanEstimate(scan) }));
+      var cancel = ['publishing', 'cancelling'].includes(scan.progress.phase) ? null : cancelScan;
+      els.progress.appendChild(R.renderProgress(scan, { estimate: scanEstimate(scan), onCancel: cancel }));
     }
 
     R.clear(els.empty);
@@ -351,6 +392,13 @@
     }
 
     els.data.hidden = !dataVisible;
+    els.registration.hidden = dataVisible || state.registration.length === 0;
+    if (!els.registration.hidden && !els.registration.firstChild) {
+      var roots = state.registration.map(function (root) {
+        return { path: root.path, role: rootRole(root.category), category: root.category, pending: true };
+      });
+      els.registration.appendChild(R.renderScope({ roots: roots }));
+    }
     if (!dataVisible) els.resultCount.textContent = '';
   }
 
@@ -383,7 +431,14 @@
       els.volumes.appendChild(R.renderVolumes(summary));
       var unscanned = R.renderUnscanned(summary);
       if (unscanned) els.unscanned.appendChild(unscanned);
-      var scope = R.renderScope(summary);
+      var scope = R.renderScope(summary, state.detailsAvailable ? function (root) {
+        state.view = 'files';
+        state.worktreePath = '';
+        state.sourcePath = root.path;
+        state.filters = { query: '', volume: '', threadId: '', category: '' };
+        void loadFiles(true);
+        els.fileSection.scrollIntoView({ block: 'start' });
+      } : null);
       els.scopeSection.hidden = !scope;
       if (scope) {
         els.scope.appendChild(scope);
@@ -413,18 +468,27 @@
     els.files.setAttribute('aria-busy', loading ? 'true' : 'false');
     els.files.classList.toggle('is-loading', loading);
 
-    // Polling a running scan must not repaint the last file table every second.
-    if (state.phase === 'running' && page && !loading) {
-      renderViewSwitch();
-      syncFilterValues();
-      return;
-    }
+    els.fileSection.hidden = !state.detailsAvailable;
+    if (!state.detailsAvailable) return;
 
     if (!loading || !page) {
       R.clear(els.files);
       R.clear(els.pager);
       if (loading) {
         els.files.appendChild(R.el('div', { class: 'table-loading', text: '正在读取清单…' }));
+      } else if (state.view === 'conversations') {
+        els.files.appendChild(R.el('div', { class: 'fold-body' }, (page?.rows || []).map(function (row) {
+          var label = row.label + ' · ' + R.allocatedText(row.knownAllocatedBytes, row);
+          var entry = row.hasChildren ? R.el('button', { class: 'btn ghost', type: 'button', text: label,
+            onClick: function () { state.conversationPath.push(row); void loadFiles(true); } })
+            : R.el('p', { class: 'fold-row', text: label });
+          if (state.conversationPath.length !== 1 || row.id === '__unknown__') return entry;
+          return R.el('div', { class: 'head-actions' }, [entry,
+            R.el('button', { class: 'btn ghost', type: 'button', text: '归档',
+              onClick: function () { void changeConversation(row.id, 'archive'); } }),
+            R.el('button', { class: 'btn ghost danger-text', type: 'button', text: '移至回收站',
+              onClick: function () { void changeConversation(row.id, 'trash'); } })]);
+        })));
       } else if (state.view === 'worktrees') {
         els.files.appendChild(
           R.renderWorktrees(page, {
@@ -455,7 +519,9 @@
 
     renderViewSwitch();
     if (els.filesTitle) {
-      els.filesTitle.textContent = state.view === 'worktrees'
+      els.filesTitle.textContent = state.view === 'conversations'
+        ? ['项目', '会话', '成员', '运行段'][state.conversationPath.length]
+        : state.view === 'worktrees'
         ? '工作树'
         : state.worktreePath
           ? '工作树 · ' + M.worktreeName(state.worktreePath)
@@ -468,6 +534,29 @@
 
   function renderViewSwitch() {
     R.clear(els.viewSwitch);
+    if (state.sourcePath) {
+      els.viewSwitch.hidden = false;
+      els.viewSwitch.appendChild(R.el('span', { class: 'view-label', text: state.sourcePath }));
+      els.viewSwitch.appendChild(R.el('button', { class: 'btn ghost', type: 'button', text: '查看全部来源',
+        onClick: function () { state.sourcePath = ''; void loadFiles(true); } }));
+      return;
+    }
+    if (state.filters.category === 'transcript') {
+      els.viewSwitch.hidden = false;
+      var grouped = state.view === 'conversations';
+      var parent = state.conversationPath.at(-1);
+      if (grouped && parent) {
+        els.viewSwitch.appendChild(R.el('button', { class: 'btn ghost', type: 'button', text: '返回 · ' + parent.label,
+          onClick: function () { state.conversationPath.pop(); void loadFiles(true); } }));
+      }
+      els.viewSwitch.appendChild(R.el('button', { class: 'btn ghost', type: 'button', text: grouped ? '按文件查看' : '按会话汇总',
+        onClick: function () {
+          state.view = grouped ? 'files' : 'conversations';
+          state.conversationPath = [];
+          void loadFiles(true);
+        } }));
+      return;
+    }
     var visible = state.filters.category === 'worktree' || state.view === 'worktrees' || !!state.worktreePath;
     els.viewSwitch.hidden = !visible;
     if (!visible) return;
@@ -507,6 +596,7 @@
     if (running) parts.push('上次结果');
     if (state.summary.generatedAt !== null) parts.push('扫描于 ' + F.dateText(state.summary.generatedAt));
     if (state.summary.state === 'partial') parts.push('部分完成');
+    if (!state.detailsAvailable) parts.push('重新扫描可更新文件明细');
     return parts.join(' · ');
   }
 
@@ -517,9 +607,11 @@
     if (!state.page) return '';
     if (state.page.unavailable) return '工作树汇总不可用 · 请重新扫描或更新 Host';
     var prefix = M.filterActive(state.filters) ? '筛选后 ' : '';
+    if (state.view === 'conversations') return F.countText(state.page.totalMatched) + ' 项';
     if (state.view === 'worktrees') {
       return prefix + F.countText(state.page.totalMatched) + ' 个工作树 · 文件数为各目录内路径数';
     }
+    if (state.page.totalMatched === null) return prefix + '本页 ' + F.countText(state.page.rows.length) + ' 个文件';
     var duplicate =
       !M.filterActive(state.filters) &&
       state.page.totalMatched !== state.summary.totals.fileCount;
@@ -619,11 +711,20 @@
     if (state.filters.threadId) query.threadId = state.filters.threadId;
     if (state.filters.category) query.category = state.filters.category;
     if (state.view === 'files' && state.worktreePath) query.worktreePath = state.worktreePath;
+    if (state.view === 'files' && state.sourcePath) query.sourcePath = state.sourcePath;
+    if (state.view === 'files' && (state.filters.query || state.filters.volume || state.filters.category ||
+      state.filters.threadId || state.sourcePath || state.worktreePath)) query.count = false;
+    if (state.view === 'conversations') {
+      delete query.threadId;
+      state.conversationPath.forEach(function (row, index) {
+        query[['projectId', 'threadId', 'catId'][index]] = row.id;
+      });
+    }
     return query;
   }
 
   function fetchState() {
-    return request('GET', 'scan');
+    return request('GET', 'overview');
   }
 
   function fetchPage(offset) {
@@ -638,8 +739,7 @@
       state.lastScanMs = body.previousDurationMs ?? state.lastScanMs;
       state.active = syntheticProgress(body);
       state.busy = false;
-      state.filesLoading = false;
-      render();
+      renderChrome();
       schedulePoll(800);
       return;
     }
@@ -648,6 +748,7 @@
       state.active = null;
       state.scanStartedAt = 0;
       state.summary = null;
+      state.detailsAvailable = false;
       state.page = null;
       state.report = null;
       state.offset = 0;
@@ -660,7 +761,6 @@
       state.active = null;
       state.scanStartedAt = 0;
       state.busy = false;
-      state.filesLoading = false;
       state.error = errorText(body);
       state.phase = state.summary
         ? 'ready'
@@ -668,8 +768,11 @@
           ? 'unavailable'
           : 'error';
       render();
-      if (state.summary) {
-        setNotice('danger', state.error, { label: '重试', onClick: function () { void boot(); } });
+      if (body.confirming) setNotice('warn', state.error);
+      else if (state.summary) {
+        setNotice('danger', state.error, state.sourceUnavailable ? null : {
+          label: '重试', onClick: function () { void startScan(); },
+        });
       }
       return;
     }
@@ -680,8 +783,6 @@
       }
       state.report = body;
       state.summary = mapSummary(body);
-      state.page = mapPage(body);
-      state.offset = 0;
       state.active = null;
       state.scanStartedAt = 0;
       state.phase = 'ready';
@@ -696,11 +797,34 @@
   }
 
   async function applyScanPage(body) {
-    if (body.state === 'ready' && (state.view === 'worktrees' || state.worktreePath || M.filterActive(state.filters))) {
-      var page = await fetchPage(0);
-      body = page.state === 'ready' ? Object.assign({}, body, page) : page;
+    var job = body.job || body;
+    var wasConfirming = state.confirmingSnapshot;
+    state.confirmingSnapshot = job.confirming === true;
+    if (wasConfirming && !state.confirmingSnapshot) state.notice = null;
+    if (state.confirmingSnapshot) schedulePoll(2000);
+    if (body.registration) state.registration = body.registration;
+    state.needsLegacyPoll = body.needsLegacyPoll === true;
+    state.sourceUnavailable = job.error === 'host-capability-unavailable';
+    if (body.state !== 'ready') {
+      applyBody(job);
+      return;
     }
-    applyBody(body);
+    var replace = !state.summary || body.scannedAt !== state.summary.scanId ||
+      state.detailsAvailable !== body.detailsAvailable;
+    if (replace) {
+      state.detailsAvailable = body.detailsAvailable;
+      applyBody(body);
+    }
+    if (job.state === 'running' || job.state === 'error') applyBody(job);
+    if (job.state === 'ready' && !replace && state.phase === 'running') applyBody(body);
+    if (job.confirmed && (replace || wasConfirming)) setNotice('ok', '扫描完成。');
+    if (job.state === 'idle' && !replace && state.phase === 'running') {
+      state.phase = 'ready';
+      state.active = null;
+      state.scanStartedAt = 0;
+      renderChrome();
+    }
+    if (replace && state.detailsAvailable) await loadFiles(false);
   }
 
   async function boot() {
@@ -722,6 +846,7 @@
     if (state.busy || state.phase === 'running') return;
     state.busy = true;
     state.notice = null;
+    state.confirmingSnapshot = false;
     state.phase = 'running';
     state.scanStartedAt = Date.now();
     state.active = syntheticProgress();
@@ -738,23 +863,108 @@
     }
   }
 
+  async function cancelScan() {
+    clearTimeout(state.pollTimer);
+    try {
+      var result = await request('POST', 'scan', { action: 'cancel' });
+      await boot();
+      if (result.state === 'idle') setNotice('ok', '已停止扫描。');
+    } catch (error) {
+      setNotice('danger', error instanceof Error ? error.message : String(error));
+      schedulePoll(1000);
+    }
+  }
+
+  async function readRetainedConversations(archived, offset = 0) {
+    var status = archived ? els.archiveStatus : els.trashStatus;
+    var list = archived ? els.archiveItems : els.trashItems;
+    var collection = archived ? 'archived' : 'trash';
+    var page = archived ? state.archivePage : state.trashPage;
+    var more = archived ? els.archiveMore : els.trashMore;
+    var read = ++page.read;
+    var filters = state.archiveFilters;
+    if (!offset) {
+      page.nextOffset = null;
+      more.hidden = true;
+    }
+    more.disabled = true;
+    try {
+      var response = await request('POST', 'conversation-lifecycle', {
+        action: archived ? 'list-archived' : 'list-trash',
+        ...(archived ? filters : {}),
+        ...(offset ? { offset: offset } : {}),
+      });
+      if (read !== page.read) return;
+      if (!Array.isArray(response[collection])) {
+        status.textContent = response.reason === 'invalid-request' && (archived || offset)
+          ? (archived ? '当前宿主尚未提供归档筛选或分页。' : '当前宿主尚未提供回收站分页。')
+          : '当前宿主尚未提供此会话管理能力。';
+        return;
+      }
+      status.textContent = response[collection].length || offset ? '' : archived
+        ? (filters.query || filters.project ? '没有符合筛选条件的归档会话。' : '当前账号没有已归档会话。')
+        : '会话回收站为空。';
+      var rows = response[collection].map(function (thread) {
+        return R.el('li', { class: 'retention-row' }, [
+          R.el('div', {}, [
+            R.el('strong', { text: thread.title || '未命名会话' }),
+            ...(thread.projectPath ? [R.el('p', { class: 'retention-path', text: thread.projectPath })] : []),
+          ]),
+          R.el('button', { class: 'btn ghost', type: 'button', text: archived ? '取消归档' : '恢复',
+            onClick: function () { void changeConversation(thread.threadId, archived ? 'unarchive' : 'restore'); } }),
+        ]);
+      });
+      if (offset) list.append(...rows);
+      else list.replaceChildren(...rows);
+      page.nextOffset = response.nextOffset ?? null;
+      more.hidden = page.nextOffset === null;
+    } catch {
+      if (read !== page.read) return;
+      status.textContent = '暂时无法读取会话列表。';
+    } finally {
+      if (read === page.read) more.disabled = false;
+    }
+  }
+
+  async function changeConversation(threadId, intent) {
+    try {
+      var plan = await request('POST', 'conversation-lifecycle', { action: 'plan', threadId: threadId, intent: intent });
+      if (!plan.planId) {
+        setNotice('warn', plan.state === 'unavailable' ? '当前宿主尚未提供此会话管理能力。' : '无法为此会话准备操作，请核对当前状态。');
+        return;
+      }
+      var labels = { archive: '归档', unarchive: '取消归档', trash: '移至回收站', restore: '恢复' };
+      var impact = plan.transcript ? intent === 'trash' ? '本次会同时移入宿主管理的执行记录。' : '本次会同时还原宿主管理的执行记录。' : '';
+      if (intent === 'trash' && plan.worktrees?.length) impact += plan.worktrees.length + ' 个关联工位继续由工位隔离管理。';
+      if (!await window.SGBridge.confirm(labels[intent] + '「' + (plan.title || '未命名会话') + '」？' + impact)) return;
+      var receipt = await request('POST', 'conversation-lifecycle', {
+        action: 'apply', planId: plan.planId, operationId: plan.operationId || plan.planId, selectedIds: [],
+      });
+      if (receipt.state === 'applied') {
+        var receipts = { archive: '会话已归档。', unarchive: '会话已取消归档。', trash: '会话已移至回收站。', restore: '会话已恢复。' };
+        setNotice('ok', receipts[intent]);
+        if (els.archives.open) await readRetainedConversations(true);
+        if (els.conversationTrash.open) await readRetainedConversations(false);
+      } else {
+        var errors = { 'restore-path-occupied': '原执行记录路径已被占用。请核对路径后再恢复。',
+          'thread-working': '会话仍有运行中的任务。请等待完成后再试。' };
+        setNotice('warn', errors[receipt.reason] || '会话状态已变化，请重新核对。');
+      }
+    } catch {
+      setNotice('danger', '会话状态暂时无法更新。');
+    }
+  }
+
   function schedulePoll(delay) {
     clearTimeout(state.pollTimer);
     state.pollTimer = setTimeout(poll, delay);
   }
 
   async function poll() {
-    if (state.phase !== 'running') return;
+    if (state.phase !== 'running' && !state.confirmingSnapshot) return;
     try {
-      var body = await fetchState();
-      if (body.state === 'running') {
-        state.lastScanMs = body.previousDurationMs ?? state.lastScanMs;
-        state.active = syntheticProgress(body);
-        render();
-        schedulePoll(1000);
-        return;
-      }
-      await applyScanPage(body);
+      if (state.needsLegacyPoll) await request('GET', 'scan');
+      await applyScanPage(await fetchState());
     } catch (error) {
       setNotice('warn', '扫描状态暂时读不到：' + (error instanceof Error ? error.message : String(error)));
       schedulePoll(3000);
@@ -762,7 +972,7 @@
   }
 
   async function loadFiles(reset) {
-    if (!state.summary) return;
+    if (!state.detailsAvailable) return;
     if (reset) state.offset = 0;
     var seq = ++state.requestSeq;
     state.filesLoading = true;
@@ -796,6 +1006,8 @@
   function chooseCategory(id) {
     state.filters.category = id;
     state.view = id === 'worktree' ? 'worktrees' : 'files';
+    state.conversationPath = [];
+    state.sourcePath = '';
     state.worktreePath = '';
     state.offset = 0;
     if (state.summary) {
@@ -857,6 +1069,7 @@
     state.filters = { query: '', volume: '', threadId: '', category: '' };
     state.view = 'files';
     state.worktreePath = '';
+    state.sourcePath = '';
     state.offset = 0;
     els.search.value = '';
     if (state.summary) {
@@ -910,6 +1123,23 @@
   }
 
   function bind() {
+    els.archives.addEventListener('toggle', function () {
+      if (els.archives.open) void readRetainedConversations(true);
+    });
+    window.SGBridge.bindFormAction(els.archiveSearch, function () {
+      var fields = new FormData(els.archiveSearch);
+      state.archiveFilters = Object.fromEntries([...fields].map(([key, value]) => [key, value.trim()]).filter(([, value]) => value));
+      void readRetainedConversations(true);
+    });
+    els.archiveMore.addEventListener('click', function () {
+      if (state.archivePage.nextOffset !== null) void readRetainedConversations(true, state.archivePage.nextOffset);
+    });
+    els.conversationTrash.addEventListener('toggle', function () {
+      if (els.conversationTrash.open) void readRetainedConversations(false);
+    });
+    els.trashMore.addEventListener('click', function () {
+      if (state.trashPage.nextOffset !== null) void readRetainedConversations(false, state.trashPage.nextOffset);
+    });
     els.scanBtn.addEventListener('click', function () { void startScan(); });
     els.search.addEventListener('input', function () {
       clearTimeout(state.searchTimer);

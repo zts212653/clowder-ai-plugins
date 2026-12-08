@@ -23,6 +23,8 @@ on:
       - 'packages/plugin-contract/**'
       - 'packages/plugin-sdk/**'
       - 'packages/agent-*/**'
+      - 'packages/plugin-memory-contract/**'
+      - 'packages/memory-plugin/**'
       - 'packages/companion/**'
       - 'packages/collective-connector/**'
       - 'packages/connector-dingtalk/**'
@@ -281,6 +283,13 @@ jobs:
         if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
         run: pnpm --filter @clowder-ai/quick-phrases build && node -e "const {version} = require('./packages/quick-phrases/package.json'); require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'prerelease=' + version.includes('-') + '\n')"
 
+      - name: Build the memory registry archive
+        id: build_memory
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: |
+          pnpm --filter @clowder-ai/plugin-memory-contract build
+          pnpm --filter @clowder-ai/memory-plugin run build:release
+
       - name: Verify Storage Governance package
         id: build_storage
         if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
@@ -530,6 +539,13 @@ jobs:
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/genoffice-docx
+          npm-token: ${{ secrets.NPM_TOKEN }}
+
+      - name: Publish memory prerelease
+        if: ${{ !cancelled() && steps.build_memory.outcome == 'success' }}
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/memory-plugin
           npm-token: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish Xiangqi prerelease
