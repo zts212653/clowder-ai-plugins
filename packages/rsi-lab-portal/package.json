@@ -1,5 +1,6 @@
 {
   "name": "@clowder-ai/rsi-lab-portal",
+  "private": true,
   "version": "0.1.0-alpha.0",
   "description": "RSI Lab Portal and dynamic MCP integration for Clowder AI",
   "license": "MIT",
