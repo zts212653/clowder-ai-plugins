@@ -5,6 +5,11 @@
       "id": "claude-code",
       "clientId": "anthropic",
       "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+      "catalogConfigInputs": [
+        { "home": { "directory": ".claude", "overrideEnv": "CLAUDE_CONFIG_DIR" }, "path": "settings.json" },
+        { "path": ".claude/settings.json" },
+        { "path": ".claude/settings.local.json" }
+      ],
       "carriers": [
         "cli"
       ],
@@ -29,6 +34,11 @@
       "id": "claude-sdk",
       "clientId": "anthropic",
       "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+      "catalogConfigInputs": [
+        { "home": { "directory": ".claude", "overrideEnv": "CLAUDE_CONFIG_DIR" }, "path": "settings.json" },
+        { "path": ".claude/settings.json" },
+        { "path": ".claude/settings.local.json" }
+      ],
       "carriers": [
         "sdk"
       ],

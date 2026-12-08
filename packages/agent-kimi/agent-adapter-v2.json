@@ -32,6 +32,9 @@
       },
       "clientId": "kimi",
       "sessionIdPattern": "^[sS][eE][sS][sS][iI][oO][nN]_[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+      "catalogConfigInputs": [
+        { "home": { "directory": ".kimi-code", "overrideEnv": "KIMI_CODE_HOME" }, "path": "config.toml" }
+      ],
       "localSessionHistory": {
         "home": { "directory": ".kimi-code", "overrideEnv": "KIMI_CODE_HOME" },
         "index": { "path": "session_index.jsonl", "id": "sessionId", "directory": "sessionDir", "workspace": "workDir" },

@@ -24,6 +24,10 @@
       "capabilities": {
         "mcp": { "schemaDelivery": "host-core" }
       },
+      "catalogConfigInputs": [
+        { "home": { "directory": ".codex", "overrideEnv": "CODEX_HOME" }, "path": "config.toml" },
+        { "home": { "directory": ".codex", "overrideEnv": "CODEX_HOME" }, "path": "auth.json" }
+      ],
       "catalogProbe": {
         "args": [
           "debug",
@@ -78,6 +82,10 @@
       ],
       "legacyRefs": [
         "plugin:local.agent-codex-app-server-candidate/codex-app-server"
+      ],
+      "catalogConfigInputs": [
+        { "home": { "directory": ".codex", "overrideEnv": "CODEX_HOME" }, "path": "config.toml" },
+        { "home": { "directory": ".codex", "overrideEnv": "CODEX_HOME" }, "path": "auth.json" }
       ],
       "catalogProbe": {
         "args": ["debug", "models"],
