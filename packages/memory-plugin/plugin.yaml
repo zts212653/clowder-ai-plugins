@@ -23,10 +23,22 @@ features:
       - { type: lifecycle-hook, id: opening }
       - { type: lifecycle-hook, id: turn-opening }
       - { type: lifecycle-hook, id: turn-closed }
+      - { type: schedule, id: summary-compact }
+      - { type: schedule, id: thread-overview-backfill }
 contributions:
   - { type: lifecycle-hook, id: opening, hook: session.init, method: memory.sessionOpening }
   - { type: lifecycle-hook, id: turn-opening, hook: turn.init, method: memory.turnOpening }
   - { type: lifecycle-hook, id: turn-closed, hook: turn.ended, method: memory.turnClosed }
+  - type: schedule
+    id: summary-compact
+    schedule: { kind: interval, everyMs: 1800000 }
+    action: { method: curation.runScheduled, params: { kind: summary-compact } }
+    policy: { overlap: skip, timeoutMs: 120000 }
+  - type: schedule
+    id: thread-overview-backfill
+    schedule: { kind: interval, everyMs: 60000 }
+    action: { method: curation.runScheduled, params: { kind: thread-overview-backfill } }
+    policy: { overlap: skip, timeoutMs: 120000 }
 runtime:
   transport: builtin
   entrypoint: dist/plugin-entrypoint.js

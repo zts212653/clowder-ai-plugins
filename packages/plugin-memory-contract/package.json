@@ -101,6 +101,10 @@
     "./cue": {
       "types": "./dist/cue.d.ts",
       "import": "./dist/cue.js"
+    },
+    "./curation": {
+      "types": "./dist/curation.d.ts",
+      "import": "./dist/curation.js"
     }
   },
   "main": "./dist/index.js",

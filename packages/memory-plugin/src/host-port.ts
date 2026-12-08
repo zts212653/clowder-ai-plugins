@@ -1,3 +1,4 @@
+import type { CurationSourcePort } from '@clowder-ai/plugin-memory-contract/curation';
 import type { MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort } from '@clowder-ai/plugin-memory-contract/people';
 import type { CueInvocationAdmission } from '@clowder-ai/plugin-memory-contract/cue';
 import type { RecallInvocationOwner } from '@clowder-ai/plugin-memory-contract/governance';
@@ -10,6 +11,7 @@ export type { MemoryThreadKvPort };
 
 /** Existing data coordinates and invocation-bound grants supplied to the official worker. */
 export interface MemoryHostPorts {
+  readonly memoryCuration?: CurationSourcePort;
   readonly memoryPeopleRead?: MemoryPeopleLegacyReadPort;
   readonly memoryPeopleWrite?: MemoryPeopleLegacyWritePort;
   readonly memoryPeoplePublication?: MemoryPeoplePublicationPort;

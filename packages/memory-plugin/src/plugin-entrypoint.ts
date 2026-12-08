@@ -35,6 +35,7 @@ import { dispatchMessageSearch } from './message-search/dispatch.js';
 import { openMemoryStorage } from './open-memory-storage.js';
 import { dispatchMemory } from './operations/dispatch.js';
 import { createEntityDispatch } from './operations/entity.js';
+import { createCurationRuntime } from './operations/curation.js';
 import { createDistillation } from './operations/distillation.js';
 import { createDiaryProjection } from './operations/diary.js';
 import { dispatchEvent } from './operations/event.js';
@@ -83,7 +84,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady,
-  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady }: {
+  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, curationReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -96,6 +97,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   peopleOwnerReady: boolean;
   peopleListReady: boolean;
   peopleSourceReady: boolean;
+  curationReady: boolean;
 }): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
@@ -106,6 +108,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...(projectReady ? [...governanceOperations, ...knowledgeOperations, 'perspectives.run'] : []),
       ...(distillationReady ? distillationOperations : []),
       'memory.reflect',
+      ...(curationReady ? ['curation.config.get', 'curation.config.set', 'curation.status'] : []),
       ...(peopleReadReady ? ['people.recall', 'people.drill', 'people.proposal.status'] : []),
       ...(peopleOwnerReady ? ['people.owner.get', 'people.owner.usage'] : []),
       ...(peopleListReady ? ['people.owner.list'] : []),
@@ -192,6 +195,9 @@ async function activate(ports: MemoryHostPorts) {
   const matter = createMatterService(storage, memorySource);
   const cueTools = await createCueTools(storage, ports, matter);
   const peopleOwnerId = memoryData.projectIndex?.ownerUserId ?? memoryData.diaryOwnerUserId ?? memoryData.tasteOwnerUserId;
+  const curation = ports.memoryCuration && peopleOwnerId && createCurationRuntime({
+    storage, source: ports.memoryCuration, owner: peopleOwnerId, assertCurrent,
+  });
   const peopleReads = ports.memoryPeopleRead && await createPeopleReads(storage, memorySource, ports.memoryPeopleRead, peopleOwnerId);
   const entity = createEntityDispatch(storage, memorySource);
   const taste = memoryData.tasteProjectRoot && createTasteDispatch(storage.db, memoryData.tasteProjectRoot, memorySource);
@@ -242,6 +248,7 @@ async function activate(ports: MemoryHostPorts) {
     messageSearchReady: Boolean(messageSearch), distillationReady: Boolean(distillation), observatoryReady: Boolean(observatory),
     cueBatchReady: Boolean(admitCueInvocation), cueToolsReady: Boolean(cueTools), peopleReadReady: Boolean(peopleReads),
     peopleOwnerReady: Boolean(peopleReads && peopleOwnerId),
+    curationReady: Boolean(curation),
     peopleListReady: Boolean(peopleReads && peopleOwnerId && ports.memoryPeopleRead?.scanPeople),
     peopleSourceReady: Boolean(peopleReads && peopleOwnerId && ports.memoryPeopleRead?.readOwnerMessage),
   });
@@ -259,6 +266,8 @@ async function activate(ports: MemoryHostPorts) {
     actions: {
       'memory.turnOpening': entityNudgeHooks.init,
       'memory.turnClosed': entityNudgeHooks.ended,
+      'curation.runScheduled': (input: unknown, context?: import('@clowder-ai/plugin-sdk').PluginActionContext & { signal?: AbortSignal }) =>
+        curation ? curation.runScheduled(input, context?.signal) : { processed: 0 },
       'memory.sessionOpening': (input: unknown, caller?: import('@clowder-ai/plugin-sdk').PluginActionContext): SessionInitResult => {
         const scope = input as SessionInitPayload | null;
         if (!scope || !caller || caller.userId !== scope.ownerUserId || caller.catId !== scope.catId ||
@@ -283,6 +292,9 @@ async function activate(ports: MemoryHostPorts) {
           if (peopleReads && (operation === 'people.recall' || operation === 'people.drill' || operation === 'people.proposal.status' ||
             operation === 'people.owner.get' || operation === 'people.owner.usage' || operation === 'people.owner.list' || operation === 'people.owner.source')) {
             return peopleReads(operation, (input as { input?: unknown }).input);
+          }
+          if (curation && (operation === 'curation.config.get' || operation === 'curation.config.set' || operation === 'curation.status')) {
+            return curation.dispatch(input);
           }
           if (operation === 'memory.reflect') {
             reflectDispatchSchema.parse(input);
