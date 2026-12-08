@@ -5,6 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const additions = process.argv.includes('--native-helper') ? { 'native-helper': 'src/native-helper.mjs' } : {};
+for (const flag of process.argv.slice(2).filter((arg) => arg.startsWith('--entry='))) {
+  const [name, source] = flag.slice('--entry='.length).split(':', 2);
+  additions[name] = source;
+}
 // Use YAML's ESM parser for the Desktop configuration. Its CommonJS entry
 // relies on dynamic require after becoming part of the self-contained bundle.
 const alias = process.argv.includes('--yaml-esm')

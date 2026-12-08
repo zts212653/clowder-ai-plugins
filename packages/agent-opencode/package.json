@@ -17,9 +17,7 @@
   "files": [
     "dist/entrypoint.mjs",
     "dist/native-helper.mjs",
-    "src/run-json/native-turn.mjs",
-    "src/history-writer.mjs",
-    "src/run-json/opencode-event-parser.mjs",
+    "dist/run-json-helper.mjs",
     "plugin.yaml",
     "agent-adapter-v2.json",
     "README.md",
@@ -27,8 +25,8 @@
     "npm-shrinkwrap.json"
   ],
   "scripts": {
-    "build": "node ../../scripts/build-acp-agent.mjs --native-helper",
-    "test": "node --test test/*.test.mjs test/run-json/*.test.mjs",
+    "build": "node ../../scripts/build-acp-agent.mjs --native-helper --entry=run-json-helper:src/run-json/native-turn.mjs",
+    "test": "npm run build && node --test test/*.test.mjs test/run-json/*.test.mjs",
     "typecheck": "node --check src/index.mjs",
     "lint": "node --check src/index.mjs",
     "prepack": "npm run build"

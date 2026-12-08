@@ -334,7 +334,7 @@
           "mode": "normal",
           "executable": {
             "source": "packageNode",
-            "command": "src/run-json/native-turn.mjs",
+            "command": "dist/run-json-helper.mjs",
             "nativeInput": {
               "command": "opencode",
               "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "PROGRAMDATA"]
@@ -353,7 +353,7 @@
           "mode": "read_only",
           "executable": {
             "source": "packageNode",
-            "command": "src/run-json/native-turn.mjs",
+            "command": "dist/run-json-helper.mjs",
             "nativeInput": {
               "command": "opencode",
               "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "PROGRAMDATA"]
@@ -372,7 +372,7 @@
           "mode": "normal",
           "executable": {
             "source": "packageNode",
-            "command": "src/run-json/native-turn.mjs",
+            "command": "dist/run-json-helper.mjs",
             "nativeInput": {
               "command": "opencode",
               "recordPreparedInput": true,
@@ -396,7 +396,7 @@
           "mode": "read_only",
           "executable": {
             "source": "packageNode",
-            "command": "src/run-json/native-turn.mjs",
+            "command": "dist/run-json-helper.mjs",
             "nativeInput": {
               "command": "opencode",
               "recordPreparedInput": true,

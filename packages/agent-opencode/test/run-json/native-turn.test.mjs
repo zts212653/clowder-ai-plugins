@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { access, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -10,11 +10,16 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-const helper = fileURLToPath(new URL('../../src/run-json/native-turn.mjs', import.meta.url));
+const manifest = JSON.parse(await readFile(new URL('../../agent-adapter-v2.json', import.meta.url), 'utf8'));
+const runJson = manifest.adapters.find(({ id }) => id === 'opencode-run-json');
+const command = runJson.launchPlan.find(({ id }) => id === 'turn').executable.command;
+const helper = fileURLToPath(new URL('../../' + command, import.meta.url));
 
 test('signed OpenCode helper waits for the recorded launch and passes the staged image to native CLI', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'opencode-native-helper-'));
   t.after(() => rm(root, { recursive: true, force: true }));
+  const isolatedHelper = join(root, 'run-json-helper.mjs');
+  await copyFile(helper, isolatedHelper);
   const fixture = join(root, 'fixture.mjs');
   const inputPath = join(root, 'input.json');
   const startedPath = join(root, 'started');
@@ -51,7 +56,7 @@ test('signed OpenCode helper waits for the recorded launch and passes the staged
       messageImagePaths: [image],
     }),
   );
-  const child = spawn(process.execPath, [helper], {
+  const child = spawn(process.execPath, [isolatedHelper], {
     env: { ...process.env, AGENT_ADAPTER_INPUT_FILE: inputPath },
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'ignore'],
