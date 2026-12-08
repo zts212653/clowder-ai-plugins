@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -36,7 +37,8 @@ function canonicalContentDigest(packageRoot) {
 
 mkdirSync(destination, { recursive: true });
 const destinationRoot = realpathSync(destination);
-const staging = mkdtempSync(join(destinationRoot, '.pack-'));
+const stagingRoot = realpathSync(tmpdir());
+const staging = mkdtempSync(join(stagingRoot, 'clowder-agent-pack-'));
 try {
   const verified = packages.map((name) => {
     const cwd = join(root, 'packages', 'agent-' + name);
@@ -69,6 +71,16 @@ try {
     assert.equal(manifest.version, packed.version);
     assert.equal(manifest.runtime.transport, 'builtin');
     assert.ok(members.has(manifest.runtime.entrypoint), `${filename} is missing its runtime entrypoint`);
+    for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+      assert.deepEqual(packed[field] ?? {}, {}, `${filename} must be self-contained`);
+    }
+    execFileSync(process.execPath, [
+      '--no-global-search-paths',
+      '--input-type=module',
+      '--eval',
+      'import assert from "node:assert/strict"; const { default: entry } = await import(process.argv[1]); assert.equal(typeof entry.create, "function");',
+      pathToFileURL(join(packageRoot, manifest.runtime.entrypoint)).href,
+    ], { cwd: packageRoot, stdio: 'inherit' });
     assert.equal(adapterDeclaration.protocolVersion, 2);
     assert.ok(adapterDeclaration.adapters.length > 0);
     const bytes = readFileSync(archive);
@@ -91,6 +103,6 @@ try {
   }
   writeFileSync(join(destinationRoot, 'agent-archives.json'), JSON.stringify({ packages: verified }, null, 2) + '\n');
 } finally {
-  assert.equal(dirname(realpathSync(staging)), destinationRoot);
+  assert.equal(dirname(realpathSync(staging)), stagingRoot);
   rmSync(staging, { recursive: true, force: true });
 }

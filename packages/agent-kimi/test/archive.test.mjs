@@ -15,14 +15,9 @@ test('the bundled Kimi package passes prepack and ships only its declared runtim
     'README.md',
     'agent-adapter-v2.json',
     'assets/icon.png',
+    'dist/entrypoint.mjs',
     'npm-shrinkwrap.json',
     'package.json',
     'plugin.yaml',
-    'src/adapter.mjs',
-    'src/index.mjs',
-    'src/kimi-acp-turn.mjs',
-    'src/kimi-events.mjs',
-    'src/kimi-launch.mjs',
-    'src/kimi-quota.mjs',
   ]);
 });

@@ -15,5 +15,5 @@ features:
     resources: []
 runtime:
   transport: builtin
-  entrypoint: src/index.mjs
+  entrypoint: dist/entrypoint.mjs
   dataDirectory: agent-opencode

@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'packages/agent-*/**'
+      - 'packages/acp-runtime-utils/**'
+      - 'scripts/build-acp-agent.mjs'
       - 'scripts/pack-h9-agents.mjs'
       - 'scripts/agent-adapter-packages.test.mjs'
       - 'pnpm-lock.yaml'
@@ -34,7 +36,7 @@ jobs:
       - name: Verify all bundled adapter declarations and carriers
         run: node --test scripts/agent-adapter-packages.test.mjs
       - name: Verify agent packages
-        run: pnpm --filter './packages/agent-*' test
+        run: pnpm --filter './packages/agent-*' --filter @clowder-ai/acp-runtime-utils test
       - name: Pack and verify seven bundled agent archives
         shell: bash
         run: npm run pack:h9-agents -- "$RUNNER_TEMP/agent-archives"

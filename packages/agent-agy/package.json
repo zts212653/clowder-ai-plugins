@@ -11,11 +11,11 @@
     "directory": "packages/agent-agy"
   },
   "exports": {
-    ".": "./src/index.mjs",
+    ".": "./dist/entrypoint.mjs",
     "./manifest": "./plugin.yaml"
   },
   "files": [
-    "src",
+    "dist/entrypoint.mjs",
     "assets",
     "plugin.yaml",
     "agent-adapter-v2.json",
@@ -24,7 +24,7 @@
     "npm-shrinkwrap.json"
   ],
   "scripts": {
-    "build": "node --check src/index.mjs",
+    "build": "node ../../scripts/build-acp-agent.mjs",
     "test": "node --test test/*.test.mjs",
     "prepack": "npm run build"
   }

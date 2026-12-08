@@ -1,7 +1,8 @@
+import { projectAcpSplitToolUpdates } from '../../acp-runtime-utils/src/tool-events.mjs';
+import { isAcpTokenCount, projectAcpContextUsage } from '../../acp-runtime-utils/src/usage.mjs';
 import { discoveryActions } from './discovery.mjs';
 
 const portMissing = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
-const tokens = (value) => Number.isSafeInteger(value) && value >= 0;
 
 function create() {
   return {
@@ -54,16 +55,16 @@ function create() {
                   const canceled = signal.aborted || frame.stopReason === 'cancelled';
                   const completed = frame.finalResponse && frame.stopReason === 'end_turn' && seen;
                   const { inputTokens, outputTokens, totalTokens, cachedReadTokens } = frame.usage ?? {};
-                  if (tokens(inputTokens)) {
-                    const input = inputTokens + (tokens(cachedReadTokens) ? cachedReadTokens : 0);
-                    if (tokens(input)) {
+                  if (isAcpTokenCount(inputTokens)) {
+                    const input = inputTokens + (isAcpTokenCount(cachedReadTokens) ? cachedReadTokens : 0);
+                    if (isAcpTokenCount(input)) {
                       messageUsage.inputTokens = input;
                       messageUsage.lastTurnInputTokens = input;
                     }
                   }
-                  if (tokens(outputTokens)) messageUsage.outputTokens = outputTokens;
-                  if (tokens(totalTokens)) messageUsage.totalTokens = totalTokens;
-                  if (tokens(cachedReadTokens)) messageUsage.cacheReadTokens = cachedReadTokens;
+                  if (isAcpTokenCount(outputTokens)) messageUsage.outputTokens = outputTokens;
+                  if (isAcpTokenCount(totalTokens)) messageUsage.totalTokens = totalTokens;
+                  if (isAcpTokenCount(cachedReadTokens)) messageUsage.cacheReadTokens = cachedReadTokens;
                   yield {
                     type: 'done',
                     outcome: canceled ? 'cancelled' : completed ? 'completed' : 'failed',
@@ -76,51 +77,14 @@ function create() {
                 if (signal.aborted) continue;
                 const update = frame.update.update;
                 if (update?.sessionUpdate === 'usage_update') {
-                  if (tokens(update.used)) messageUsage.contextUsedTokens = update.used;
-                  if (tokens(update.size) && update.size > 0) messageUsage.contextWindowSize = update.size;
+                  Object.assign(messageUsage, projectAcpContextUsage(update));
                   if (update.cost?.currency === 'USD' && Number.isFinite(update.cost.amount) && update.cost.amount >= 0)
                     messageUsage.costUsd = update.cost.amount;
                 } else if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text' && update.content.text) {
                   seen = true;
                   yield { type: 'output', text: update.content.text };
-                } else if (update?.sessionUpdate === 'tool_call' && typeof update.toolCallId === 'string' && update.toolCallId) {
-                  const callId = update.toolCallId.slice(0, 512);
-                  startedCalls.add(callId);
-                  yield {
-                    type: 'tool_call',
-                    callId,
-                    name: String(update.title || update.kind || 'tool').slice(0, 512),
-                    ...(update.rawInput === undefined ? {} : { input: update.rawInput }),
-                  };
-                } else if (
-                  update?.sessionUpdate === 'tool_call_update' &&
-                  typeof update.toolCallId === 'string' &&
-                  update.toolCallId &&
-                  (update.status === 'completed' || update.status === 'failed')
-                ) {
-                  const callId = update.toolCallId.slice(0, 512);
-                  if (!startedCalls.has(callId)) {
-                    startedCalls.add(callId);
-                    yield {
-                      type: 'tool_call',
-                      callId,
-                      name: String(update.title || update.kind || 'tool').slice(0, 512),
-                    };
-                  }
-                  const textOut = Array.isArray(update.content)
-                    ? update.content
-                        .map((entry) => (typeof entry?.content?.text === 'string' ? entry.content.text : typeof entry?.text === 'string' ? entry.text : ''))
-                        .filter(Boolean)
-                        .join('\n')
-                    : typeof update.rawOutput === 'string'
-                      ? update.rawOutput
-                      : '';
-                  yield {
-                    type: 'tool_result',
-                    callId,
-                    status: update.status === 'failed' ? 'error' : 'ok',
-                    ...(textOut ? { output: textOut.slice(0, 8192) } : {}),
-                  };
+                } else if (update) {
+                  yield* projectAcpSplitToolUpdates(update, startedCalls);
                 }
               }
             } catch (error) {

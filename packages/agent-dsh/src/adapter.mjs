@@ -1,4 +1,5 @@
-import { projectAcpTools } from './acp-tool-events.mjs';
+import { projectAcpTools } from '../../acp-runtime-utils/src/tool-events.mjs';
+import { isAcpTokenCount, projectAcpContextUsage } from '../../acp-runtime-utils/src/usage.mjs';
 import { createDshStdioAcp, dshOpenFailure } from './stdio-acp.mjs';
 import { configureNativePreferences } from './native-preferences.mjs';
 import { dshTurnInput } from './turn-input.mjs';
@@ -185,7 +186,7 @@ function create() {
                     hasOutput;
                   const promptUsage = Object.fromEntries(Object.entries(promptUsageFields).flatMap(([key, source]) => {
                     const value = frame.usage?.[source];
-                    return Number.isSafeInteger(value) && value >= 0 ? [[key, value]] : [];
+                    return isAcpTokenCount(value) ? [[key, value]] : [];
                   }));
                   const messageUsage = { ...windowUsage, ...promptUsage, ...turnInput.usage };
                   yield {
@@ -205,17 +206,10 @@ function create() {
                   throw new Error('Unexpected DeepSeek Harness native session');
                 if (signal.aborted) continue;
                 const update = frame.update.update;
-                const { sessionUpdate, content, used, size } = update;
+                const { sessionUpdate, content } = update;
                 yield* projectAcpTools(update, tools);
                 if (sessionUpdate === 'usage_update') {
-                  windowUsage = {
-                    ...(Number.isSafeInteger(used) && used >= 0
-                      ? { contextUsedTokens: used }
-                      : {}),
-                    ...(Number.isSafeInteger(size) && size > 0
-                      ? { contextWindowSize: size }
-                      : {}),
-                  };
+                  windowUsage = projectAcpContextUsage(update);
                 }
                 if (
                   sessionUpdate === 'agent_message_chunk' &&
