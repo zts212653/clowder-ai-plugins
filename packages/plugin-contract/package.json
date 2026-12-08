@@ -10,6 +10,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./lifecycle-hooks": {
+      "types": "./dist/lifecycle-hooks.d.ts",
+      "import": "./dist/lifecycle-hooks.js"
+    },
     "./conformance": {
       "types": "./dist/conformance/index.d.ts",
       "import": "./dist/conformance/index.js"

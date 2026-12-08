@@ -1,4 +1,16 @@
-import { createRequire } from 'node:module';
+import { Ajv } from 'ajv';
+
+import {
+  turnPresentationPlanSchema,
+  turnProviderPreparePayloadSchema,
+  turnProviderSettlePayloadSchema,
+  turnProviderSettleResultSchema,
+  type TurnPresentationPlan,
+  type TurnPresentationPreparation,
+  type TurnProviderPreparePayload,
+  type TurnProviderSettlePayload,
+  type TurnProviderSettleResult,
+} from './provider-presentation.js';
 
 interface LifecycleScope {
   readonly ownerUserId: string;
@@ -44,6 +56,7 @@ export interface TurnInitPayload extends LifecycleScope {
     readonly lifecycleValidation?: LifecycleFragmentValidation;
   };
   readonly presentationBudget: { readonly maxChars: number; readonly maxFragments: number };
+  readonly presentation?: TurnPresentationPreparation;
 }
 
 export interface LifecycleHookReceipt {
@@ -62,6 +75,7 @@ export interface TurnInitResult {
     readonly sourceRefs?: readonly string[];
   }[];
   readonly receipts?: readonly LifecycleHookReceipt[];
+  readonly presentationPlan?: TurnPresentationPlan;
 }
 
 export interface TurnEndedPayload extends LifecycleScope {
@@ -119,6 +133,7 @@ export const turnInitResultSchema = {
         additionalProperties: false,
       },
     },
+    presentationPlan: turnPresentationPlanSchema,
     receipts: {
       type: 'array',
       items: {
@@ -133,12 +148,13 @@ export const turnInitResultSchema = {
   additionalProperties: false,
 } as const;
 
-const Ajv: new () => {
-  compile(schema: Readonly<Record<string, unknown>>): (value: unknown) => boolean;
-} = createRequire(import.meta.url)('ajv');
+
 const ajv = new Ajv();
 const validateSessionInitResult = ajv.compile(sessionInitResultSchema);
 const validateTurnInitResult = ajv.compile(turnInitResultSchema);
+const validateTurnProviderPreparePayload = ajv.compile(turnProviderPreparePayloadSchema);
+const validateTurnProviderSettlePayload = ajv.compile(turnProviderSettlePayloadSchema);
+const validateTurnProviderSettleResult = ajv.compile(turnProviderSettleResultSchema);
 
 export function isSessionInitResult(value: unknown): value is SessionInitResult {
   return validateSessionInitResult(value);
@@ -146,4 +162,16 @@ export function isSessionInitResult(value: unknown): value is SessionInitResult 
 
 export function isTurnInitResult(value: unknown): value is TurnInitResult {
   return validateTurnInitResult(value);
+}
+
+export function isTurnProviderPreparePayload(value: unknown): value is TurnProviderPreparePayload {
+  return validateTurnProviderPreparePayload(value);
+}
+
+export function isTurnProviderSettlePayload(value: unknown): value is TurnProviderSettlePayload {
+  return validateTurnProviderSettlePayload(value);
+}
+
+export function isTurnProviderSettleResult(value: unknown): value is TurnProviderSettleResult {
+  return validateTurnProviderSettleResult(value);
 }

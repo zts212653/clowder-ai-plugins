@@ -36,6 +36,7 @@ export * from './types/index.js';
 export * from './validation/index.js';
 
 export * from './lifecycle-hooks.js';
+export * from './provider-presentation.js';
 
 // Wire protocol types, constants, registry, and validators
 // Mechanized from #1165 frozen shape (rev11, SHA 7e26e5af…)

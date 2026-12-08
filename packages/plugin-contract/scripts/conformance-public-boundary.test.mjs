@@ -43,6 +43,9 @@ test('the built conformance boundary exports the stdio harness', async () => {
 
 test('the built public entry exports runtime manifest and catalog validators', async () => {
   const contract = await import('@clowder-ai/plugin-contract');
+  const lifecycle = await import('@clowder-ai/plugin-contract/lifecycle-hooks');
+  assert.equal(lifecycle.isTurnProviderPreparePayload, contract.isTurnProviderPreparePayload);
+  assert.equal(lifecycle.isTurnProviderSettlePayload, contract.isTurnProviderSettlePayload);
   assert.equal(typeof contract.validateManifest, 'function');
   assert.equal(typeof contract.validatePluginCatalog, 'function');
   assert.equal(typeof contract.listCatalogPlugins, 'function');

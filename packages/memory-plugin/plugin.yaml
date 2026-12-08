@@ -28,7 +28,7 @@ features:
       - { type: schedule, id: deferred-person-memory-daily }
 contributions:
   - { type: lifecycle-hook, id: opening, hook: session.init, method: memory.sessionOpening }
-  - { type: lifecycle-hook, id: turn-opening, hook: turn.init, method: memory.turnOpening }
+  - { type: lifecycle-hook, id: turn-opening, hook: turn.init, method: memory.turnOpening, providerPresentation: true }
   - { type: lifecycle-hook, id: turn-closed, hook: turn.ended, method: memory.turnClosed }
   - type: schedule
     id: summary-compact

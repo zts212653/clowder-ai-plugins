@@ -21,3 +21,4 @@ export * from './people-deferred-capture.js';
 export * from './people-person-forget.js';
 export * from './people-deferred-daily.js';
 export * from './people-opportunity.js';
+export * from './people-asr-presentation.js';

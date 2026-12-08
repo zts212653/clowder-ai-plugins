@@ -2,10 +2,11 @@ import type { MemoryEventBrakeSourcePort } from '@clowder-ai/plugin-memory-contr
 import type { MemoryApprovalSourcePort, MemoryEntityProposalCapturePort, MemoryEntityProposalPort, MemoryEventCorrectionCapturePort, MemoryEventCorrectionProposalPort, MemoryEventPageSourcePort, MemoryProfileProposalCapturePort, MemoryProfileProposalPort, MemoryTasteProposalCapturePort, MemoryTasteProposalPort } from '@clowder-ai/plugin-memory-contract/proposals';
 import type { KnowledgeCollectionPort, LibraryReadSourcePort, MemoryPageDocumentSourcePort, PerspectiveFederatedSourcePort } from '@clowder-ai/plugin-memory-contract/library';
 import type { CurationSourcePort } from '@clowder-ai/plugin-memory-contract/curation';
-import type { MemoryPeopleDeferredActionsPort, MemoryPeopleDeferredCapturePort, MemoryPeopleDeferredReadPort, MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort, MemoryPeopleSubjectPort, MemoryPeopleOwnerMutationStore, MemoryPeopleRedactionStore, MemoryPeopleProposalForgetReadStore, MemoryPeopleProposalForgetWriteStore, MemoryPeoplePersonForgetStore, MemoryDeferredPersonDailyPort, MemoryPeopleOpportunityPort } from '@clowder-ai/plugin-memory-contract/people';
+import type { MemoryAsrPersonMemoryPresentationPort, MemoryPeopleDeferredActionsPort, MemoryPeopleDeferredCapturePort, MemoryPeopleDeferredReadPort, MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort, MemoryPeopleSubjectPort, MemoryPeopleOwnerMutationStore, MemoryPeopleRedactionStore, MemoryPeopleProposalForgetReadStore, MemoryPeopleProposalForgetWriteStore, MemoryPeoplePersonForgetStore, MemoryDeferredPersonDailyPort, MemoryPeopleOpportunityPort } from '@clowder-ai/plugin-memory-contract/people';
 import type { MemoryThreadOverviewPort, CueInvocationAdmission, MemoryCueInvocationPort, MemoryCueToolSourcePort, MemoryRecallPageSourcePort } from '@clowder-ai/plugin-memory-contract/cue';
 import type { QueryReplaySourcePort, RecallInvocationOwner } from '@clowder-ai/plugin-memory-contract/governance';
 import type { MemorySearchAnswerPublicationPort, MemorySearchAnswerReadPort, MemoryMessageNavigationPort, CanonicalSearchCandidate, MessageNavigationAdmission, MessageNavigationRead, MessagePassageCandidate, MessageSearchAdmission, MessageSearchResult } from '@clowder-ai/plugin-memory-contract/search';
+import type { MemoryRecallLifecycleSourcePort, MemoryRecallTrajectorySourcePort } from '@clowder-ai/plugin-memory-contract/recall';
 import type { MemoryThreadKvPort } from '@clowder-ai/plugin-memory-contract/thread-kv';
 import type { MatterSourceReaders } from './matters/matter-source.js';
 import type { MatterCallAuthority } from './operations/matter.js';
@@ -29,6 +30,7 @@ export interface MemoryHostPorts {
   readonly memoryPeoplePersonForget?: MemoryPeoplePersonForgetStore;
   readonly memoryDeferredPersonDaily?: MemoryDeferredPersonDailyPort;
   readonly memoryPeopleOpportunity?: MemoryPeopleOpportunityPort;
+  readonly memoryAsrPersonMemoryPresentation?: MemoryAsrPersonMemoryPresentationPort;
   readonly memoryLibraryRead?: LibraryReadSourcePort;
   readonly memoryPageDocuments?: MemoryPageDocumentSourcePort;
   readonly memoryRecallPage?: MemoryRecallPageSourcePort;
@@ -84,6 +86,10 @@ export interface MemoryHostPorts {
     admitCueInvocation?(input: { threadId: string; invocationId: string }): Promise<CueInvocationAdmission>;
     resolveRecallInvocation?(input: { invocationId: string }): Promise<RecallInvocationOwner>;
     isRecallThreadOwned?(input: { threadId: string }): Promise<boolean>;
+    admitRecallLifecycle?: MemoryRecallLifecycleSourcePort['admitRecallLifecycle'];
+    admitRecallTrajectory?: MemoryRecallTrajectorySourcePort['admitRecallTrajectory'];
+    isOwnedRecallTrajectoryInvocation?: MemoryRecallTrajectorySourcePort['isOwnedRecallTrajectoryInvocation'];
+    readRecallTrajectoryDecisionFacts?: MemoryRecallTrajectorySourcePort['readRecallTrajectoryDecisionFacts'];
     admitMessageSearch?(input: { threadId?: string }): Promise<MessageSearchAdmission>;
     projectMessageSearchCandidates?(input: { query: string; candidates: MessagePassageCandidate[] }): Promise<Array<CanonicalSearchCandidate | null>>;
     lookupMessageSearchDecisions?(input: { coordinates: Array<{ threadId: string; messageId: string }> }): Promise<{

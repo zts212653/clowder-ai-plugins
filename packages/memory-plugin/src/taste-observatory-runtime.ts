@@ -59,7 +59,10 @@ export function createTasteObservatory(db: Database.Database, repository: TasteR
 }
 
 async function readInWorker(dbPath: string, signal: AbortSignal): Promise<readonly TastePullRecallRow[]> {
-  const worker = new Worker(new URL('./taste-observatory-scan.js', import.meta.url), { workerData: { path: dbPath } });
+  const worker = new Worker(new URL('./taste-observatory-scan.js', import.meta.url), {
+    execArgv: [],
+    workerData: { path: dbPath },
+  });
   let abort: (() => void) | undefined;
   try {
     return await new Promise<readonly TastePullRecallRow[]>((resolve, reject) => {

@@ -181,3 +181,7 @@ export const memoryRecallAnchorResult = z.array(z.object({
   dormancyDays: z.number().int().nullable(),
 }).strict());
 export type MemoryRecallAnchorRow = z.infer<typeof memoryRecallAnchorResult>[number];
+
+export * from './recall-diagnostics.js';
+export * from './recall-lifecycle.js';
+export * from './recall-trajectories.js';

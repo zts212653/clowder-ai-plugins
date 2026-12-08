@@ -1370,10 +1370,14 @@
         "hook": { "$ref": "#/$defs/HostLifecycleHookPoint" },
         "method": { "type": "string", "minLength": 1 },
         "timeoutMs": { "type": "integer", "minimum": 1 },
-        "priority": { "type": "integer" }
+        "priority": { "type": "integer" },
+        "providerPresentation": { "const": true }
       },
       "required": ["type", "id", "hook", "method"],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "dependentSchemas": {
+        "providerPresentation": { "properties": { "hook": { "const": "turn.init" } } }
+      }
     },
     "CloudConversationHostMethod": {
       "type": "object",

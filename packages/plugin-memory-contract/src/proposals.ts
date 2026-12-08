@@ -5,4 +5,5 @@ export * from './proposals-entity.js';
 export * from './proposals-profile.js';
 export * from './proposals-approval-read.js';
 export * from './event-page.js';
+export * from './event-owner-action.js';
 export * from './proposals-profile-capture.js';

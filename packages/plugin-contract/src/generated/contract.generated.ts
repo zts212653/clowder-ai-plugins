@@ -375,6 +375,7 @@ export type LifecycleHookContribution = {
   readonly method: string;
   readonly timeoutMs?: number;
   readonly priority?: number;
+  readonly providerPresentation?: true;
 };
 export type CloudConversationHostMethod = {
   readonly method: string;
