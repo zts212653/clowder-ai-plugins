@@ -84,6 +84,7 @@ import {
   dispatchRecallTimeline,
 } from './operations/recall-read.js';
 import { dispatchRecallPersist } from './operations/recall-write.js';
+import { dispatchSearchAnswerRead } from './operations/search-answer-read.js';
 import { dispatchSearchAnswerWrite } from './operations/search-answer-write.js';
 import { SearchOperations } from './operations/search.js';
 import { createTasteProposalCaptureDispatcher } from './operations/taste-proposal-capture.js';
@@ -105,7 +106,7 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
 function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady,
-  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady }: {
+  cueBatchReady, cueToolsReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, eventCorrectionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, profileProposalReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady }: {
   tasteReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
@@ -135,6 +136,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   publishedSourceReady: boolean;
   approvalReadReady: boolean;
   navigationSourceReady: boolean;
+  searchAnswerReadReady: boolean;
 }): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
@@ -187,6 +189,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       ...(publishedSourceReady ? ['evidence.published_source'] : []),
       ...(approvalReadReady ? ['approvals.read'] : []),
       ...(navigationSourceReady ? ['search.navigation_source'] : []),
+      ...(searchAnswerReadReady ? ['search.answer.read'] : []),
       ...Object.keys(profileOutputSchemas),
       CAPSULE_APPROVAL_OPERATION,
       CORPUS_APPROVAL_OPERATION,
@@ -332,6 +335,7 @@ async function activate(ports: MemoryHostPorts) {
     publishedSourceReady: Boolean(documents && memoryData.projectIndex?.publishedRoot),
     approvalReadReady: Boolean(approvalRead),
     navigationSourceReady: Boolean(ports.memoryMessageNavigation),
+    searchAnswerReadReady: Boolean(ports.memorySearchAnswerRead),
     messageSearchReady: Boolean(messageSearch), distillationReady: Boolean(distillation), observatoryReady: Boolean(observatory),
     cueBatchReady: Boolean(admitCueInvocation), cueToolsReady: Boolean(cueTools), peopleReadReady: Boolean(peopleReads),
     recallPageReady: Boolean(admitCueInvocation && memoryData.projectIndex && ports.memoryRecallPage),
@@ -394,6 +398,8 @@ async function activate(ports: MemoryHostPorts) {
           if ((operation === 'profile.proposal.get' || operation === 'profile.proposal.decide') && profileProposals)
             return profileProposals(input);
           if (operation === 'approvals.read' && approvalRead) return approvalRead(input);
+          if (operation === 'search.answer.read' && ports.memorySearchAnswerRead)
+            return dispatchSearchAnswerRead(storage.db, memorySource, ports.memorySearchAnswerRead, input, caller?.signal);
           if (operation === 'search.navigation_source' && ports.memoryMessageNavigation)
             return dispatchMessageNavigationSource(storage.db, ports.memoryMessageNavigation, memorySource.assertCurrent, input, caller?.signal);
           if (operation === 'evidence.published_source' && memoryData.projectIndex)

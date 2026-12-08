@@ -4,7 +4,7 @@ import type { CurationSourcePort } from '@clowder-ai/plugin-memory-contract/cura
 import type { MemoryPeopleDeferredActionsPort, MemoryPeopleDeferredCapturePort, MemoryPeopleDeferredReadPort, MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort, MemoryPeopleSubjectPort, MemoryPeopleOwnerMutationStore, MemoryPeopleRedactionStore, MemoryPeopleProposalForgetReadStore, MemoryPeopleProposalForgetWriteStore } from '@clowder-ai/plugin-memory-contract/people';
 import type { CueInvocationAdmission, MemoryRecallPageSourcePort } from '@clowder-ai/plugin-memory-contract/cue';
 import type { QueryReplaySourcePort, RecallInvocationOwner } from '@clowder-ai/plugin-memory-contract/governance';
-import type { MemoryMessageNavigationPort, CanonicalSearchCandidate, MessageNavigationAdmission, MessageNavigationRead, MessagePassageCandidate, MessageSearchAdmission, MessageSearchResult } from '@clowder-ai/plugin-memory-contract/search';
+import type { MemorySearchAnswerReadPort, MemoryMessageNavigationPort, CanonicalSearchCandidate, MessageNavigationAdmission, MessageNavigationRead, MessagePassageCandidate, MessageSearchAdmission, MessageSearchResult } from '@clowder-ai/plugin-memory-contract/search';
 import type { MemoryThreadKvPort } from '@clowder-ai/plugin-memory-contract/thread-kv';
 import type { MatterSourceReaders } from './matters/matter-source.js';
 import type { MatterCallAuthority } from './operations/matter.js';
@@ -30,6 +30,7 @@ export interface MemoryHostPorts {
   readonly memoryEventCorrection?: MemoryEventCorrectionProposalPort;
   readonly memoryApprovalSource?: MemoryApprovalSourcePort;
   readonly memoryMessageNavigation?: MemoryMessageNavigationPort;
+  readonly memorySearchAnswerRead?: MemorySearchAnswerReadPort;
   readonly memoryTasteProposals?: MemoryTasteProposalPort;
   readonly memoryTasteProposalCapture?: MemoryTasteProposalCapturePort;
   readonly memoryEntityProposals?: MemoryEntityProposalPort;
