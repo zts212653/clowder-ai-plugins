@@ -259,6 +259,13 @@
     },
     {
       "id": "codex-app-server",
+      "legacyHistoryLayout": {
+        "partition": "uuid7-local-day",
+        "directory": "sessions",
+        "fileName": "rollout-{timestamp}-{session}.jsonl",
+        "coordinator": "thread-writer-locks/.coordination.lock",
+        "writer": "thread-writer-locks/{session}.lock"
+      },
       "clientId": "openai",
       "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
       "profileScope": "session",
