@@ -12,6 +12,7 @@ import { kimiApiEnvironment, kimiNativeConfiguration, readManagedKimiOAuth } fro
 import { computeKimiL0Fingerprint, lookupKimiL0Fingerprint, recordKimiL0Fingerprint } from './kimi-native-fingerprints.ts';
 import { ensureKimiSecretHooks } from './kimi-native-secret-hooks.ts';
 import { captureKimiLedgerBoundary, readKimiTurnOutcome } from './kimi-native-turn-ledger.ts';
+import { prepareScopedKimiAcp } from './kimi-scoped-acp.mjs';
 import {
   inspectKimiWorkspace, openKimiWorkspaceCarrier, selectKimiLegacyAcpHome, shouldUseKimiWorkspace,
 } from './kimi-workspace-carrier.mjs';
@@ -179,6 +180,15 @@ async function main() {
   if (!path) throw new Error('Kimi helper input unavailable');
   const input = JSON.parse(readFileSync(path, 'utf8'));
   const mode = process.argv[2];
+  if (mode === 'scope-acp-inspect' || mode === 'scope-acp-turn') {
+    const workspace = prepareScopedKimiAcp(input, mode === 'scope-acp-turn');
+    if (mode === 'scope-acp-inspect') {
+      await writeRecord({ event: 'acp_session', scopedMember: true });
+      return;
+    }
+    await runKimiNativeAcp(input, { model: workspace.modelAlias, observedModel: workspace.model }, 'turn', writeRecord, workspace);
+    return;
+  }
   if (mode === 'scope-inspect' || mode === 'scope-turn') {
     if (input.accountMode !== 'api_key' || input.nativeSessionId ||
         !/^[a-z0-9_.-]{1,120}$/i.test(input.scopedMemberMcp?.name ?? ''))

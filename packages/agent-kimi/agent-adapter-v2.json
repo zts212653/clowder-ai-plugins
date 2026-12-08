@@ -532,6 +532,78 @@
             "KIMI_MODEL_API_KEY",
             "KIMI_MODEL_BASE_URL"
           ]
+        },
+        {
+          "id": "kimi-acp-scoped-open",
+          "carrier": "acp",
+          "action": "openSession",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "kimi",
+              "scopedMemberMcp": "oauth",
+              "registeredAcp": {
+                "homeEnvironment": "KIMI_CODE_HOME"
+              },
+              "nativeConfiguration": {
+                "defaultDirectory": ".kimi-code",
+                "overrideEnvironment": "KIMI_CODE_HOME",
+                "identityFile": "config.toml"
+              }
+            }
+          },
+          "args": [
+            "scope-acp-inspect"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio",
+          "privateCwd": "scoped",
+          "credentialEnv": [
+            "KIMI_CODE_BASE_URL",
+            "KIMI_CODE_OAUTH_HOST",
+            "KIMI_OAUTH_HOST"
+          ]
+        },
+        {
+          "id": "kimi-acp-scoped-turn",
+          "carrier": "acp",
+          "action": "startTurn",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "kimi",
+              "nativeSettings": true,
+              "recordPreparedInput": true,
+              "scopedMemberMcp": "oauth",
+              "registeredAcp": {
+                "homeEnvironment": "KIMI_CODE_HOME"
+              },
+              "nativeConfiguration": {
+                "defaultDirectory": ".kimi-code",
+                "overrideEnvironment": "KIMI_CODE_HOME",
+                "identityFile": "config.toml"
+              }
+            }
+          },
+          "args": [
+            "scope-acp-turn"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio",
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"prompt\":{{input}}}"
+          },
+          "privateCwd": "scoped",
+          "credentialEnv": [
+            "KIMI_CODE_BASE_URL",
+            "KIMI_CODE_OAUTH_HOST",
+            "KIMI_OAUTH_HOST"
+          ]
         }
       ],
       "carriers": [
@@ -554,8 +626,7 @@
       "capabilities": {
         "mcp": {
           "schemaDelivery": "native-deferred"
-        },
-        "scopedMemberAcp": true
+        }
       },
       "nativeControls": {
         "source": "kimi_acp"

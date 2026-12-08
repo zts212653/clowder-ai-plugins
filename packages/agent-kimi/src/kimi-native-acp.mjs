@@ -62,13 +62,14 @@ async function approval(input, request, signal) {
 export async function runKimiNativeAcp(input, setup, mode, send, workspaceCarrier) {
   const cwd = workspaceCarrier?.cwd ?? input.workspace;
   const shareDir = workspaceCarrier?.shareDir ?? setup.defaultHome;
-  const timeout = AbortSignal.timeout(10 * 60_000);
+  const deadline = AbortSignal.timeout(10 * 60_000);
+  const timeout = workspaceCarrier?.signal ? AbortSignal.any([workspaceCarrier.signal, deadline]) : deadline;
   const api = input.accountMode === 'api_key'
     ? kimiApiEnvironment(process.env.KIMI_MODEL_API_KEY, process.env.KIMI_MODEL_BASE_URL, setup.model) : undefined;
   const env = { ...process.env };
   delete env.AGENT_ADAPTER_INPUT_FILE;
   const isolatedHome = workspaceCarrier?.cwd ?? (input.accountMode === 'native' ? undefined : input.profileHome);
-  const child = spawn(input.command, [...input.args, 'acp'], {
+  const child = spawn(input.command, input.registeredAcp ? input.args : [...input.args, 'acp'], {
     cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'],
     env: {
       ...env,
@@ -80,6 +81,7 @@ export async function runKimiNativeAcp(input, setup, mode, send, workspaceCarrie
       KIMI_CODE_BACKGROUND_KEEP_ALIVE_ON_EXIT: '0',
       KIMI_DISABLE_TELEMETRY: '1',
       NO_PROXY: '127.0.0.1,localhost',
+      ...(workspaceCarrier?.scopedServerName ? { KIMI_CODE_TRUST_WORKSPACE: '1' } : {}),
       ...(setup.effort ? { KIMI_MODEL_THINKING_EFFORT: setup.effort } : {}),
       ...(input.contextWindowTokens > 0 ? { KIMI_MODEL_MAX_CONTEXT_SIZE: String(input.contextWindowTokens) } : {}),
     },
@@ -109,9 +111,9 @@ export async function runKimiNativeAcp(input, setup, mode, send, workspaceCarrie
   });
   try {
     const { agentCapabilities } = await rpc.request('initialize', { protocolVersion: 1 }, timeout);
-    if (workspaceCarrier && agentCapabilities?.mcpCapabilities?.http !== true)
+    if (workspaceCarrier?.server && agentCapabilities?.mcpCapabilities?.http !== true)
       throw new Error('Kimi workspace MCP transport unavailable');
-    const mcpServers = workspaceCarrier ? [workspaceCarrier.server] : (input.acpMcpServers ?? []);
+    const mcpServers = workspaceCarrier ? (workspaceCarrier.server ? [workspaceCarrier.server] : []) : (input.acpMcpServers ?? []);
     const exact = id;
     const forkable = input.accountMode === 'native' && !workspaceCarrier &&
       input.profileSettings?.mcpSupport === false && mcpServers.length === 0 &&
@@ -127,7 +129,9 @@ export async function runKimiNativeAcp(input, setup, mode, send, workspaceCarrie
     id = opened?.sessionId ?? (opened && exact);
     if (!nativeIdPattern.test(id ?? '') || (exact && id !== exact))
       throw new Error('Kimi ACP exact native session unavailable');
-    if (workspaceCarrier && opened.configOptions?.find(({ id }) => id === 'model')?.currentValue !== setup.model)
+    if (workspaceCarrier?.scopedServerName) {
+      await rpc.request('session/set_model', { sessionId: id, modelId: workspaceCarrier.modelAlias }, timeout);
+    } else if (workspaceCarrier && opened.configOptions?.find(({ id }) => id === 'model')?.currentValue !== setup.model)
       throw new Error('Kimi workspace model changed');
     if (mode === 'check') {
       await send({ event: 'acp_session', nativeSessionId: id });
@@ -154,14 +158,15 @@ export async function runKimiNativeAcp(input, setup, mode, send, workspaceCarrie
     const appendInstructions = workspaceCarrier ? undefined : input.systemPrompt?.trim() || undefined;
     await send({
       event: 'acp_bound', nativeSessionId: id, nativeInstructions: instructions, appendInstructions,
-      nativeModel: setup.observedModel, nativeEffort: setup.effort, declaredServerNames: mcpServers.map(({ name }) => name),
+      nativeModel: setup.observedModel, nativeEffort: setup.effort,
+      declaredServerNames: workspaceCarrier?.scopedServerName ? [workspaceCarrier.scopedServerName] : mcpServers.map(({ name }) => name),
       forkable: !exact && forkable,
     });
     const frozen = readNdjson(process.stdin);
     const packet = await frozen.next();
     await frozen.return();
     if (packet.done || packet.value?.prompt !== input.prompt) throw new Error('Kimi frozen ACP input unavailable');
-    if (!exact) await workspaceCarrier?.bind(id);
+    if (!exact) await workspaceCarrier?.bind?.(id);
     if (!exact && forkable) {
       await mkdir(dirname(marker(id)), { recursive: true, mode: 0o700 });
       await writeFile(marker(id), owner, { flag: 'wx', mode: 0o600 });

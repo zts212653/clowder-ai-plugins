@@ -113,7 +113,8 @@ function create() {
             if (!prepared) return { ok: false, code: input.resume ? 'resume_unavailable' : 'failed', reason: 'Kimi session unavailable' };
             if (((carrier === 'acp' && !prepared.print) || prepared.workspaceCarrier) && prepared.nativeSessionId === resume) {
               sessions.set(input.sessionId, {
-                nativeSessionId: resume, plannedAcp: true, workspace: prepared.workspaceCarrier, readOnly: plan?.readOnly,
+                nativeSessionId: resume, plannedAcp: true, workspace: prepared.workspaceCarrier,
+                scopedMember: prepared.scopedMember, readOnly: plan?.readOnly,
               });
               return { ok: true, binding: resume ? { state: 'bound', nativeSessionId: resume } : { state: 'pending_first_input' } };
             }

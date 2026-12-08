@@ -16,7 +16,7 @@ const forkId = 'session_442b462a-53e2-450b-988a-6aa45f8756d3';
 const instructions = 'fixture Kimi role';
 const prompt = 'fixture ACP prompt';
 const shim = [
-  "import { appendFile, mkdir } from 'node:fs/promises';",
+  "import { appendFile, mkdir, readFile } from 'node:fs/promises';",
   "import { createHash } from 'node:crypto';",
   "import { basename, dirname, join } from 'node:path';",
   "import { createInterface } from 'node:readline';",
@@ -34,9 +34,16 @@ const shim = [
   "    send({id,result:{sessionId:params.sessionId ?? nativeId,configOptions:[{id:'model',currentValue:'fixture-model'}]}});",
   '  }',
   "  if (method === 'session/fork') send({id,result:{sessionId:forkId}});",
+  "  if (method === 'session/set_model') send({id,result:{}});",
   "  if (method === 'session/close') send({id,result:{}});",
   "  if (method !== 'session/prompt') continue;",
   '  let text = params.prompt[0].text;',
+  "  if (process.env.KIMI_CODE_TRUST_WORKSPACE === '1' && !mcp) {",
+  "    const {mcpServers} = JSON.parse(await readFile(join(workspace,'.kimi-code','mcp.json'),'utf8'));",
+  "    const enabled = Object.keys(mcpServers).filter((name) => mcpServers[name].enabled !== false);",
+  "    if (enabled.length !== 1 || !enabled[0].startsWith('member_') || mcpServers.foreign.enabled !== false) throw Error('unexpected scoped MCP');",
+  "    text = 'fixture Kimi role via one scoped MCP';",
+  "  }",
   '  if (mcp) {',
   "    const response = await fetch(mcp.url,{method:'POST',headers:{...Object.fromEntries(mcp.headers.map(({name,value})=>[name,value])),accept:'application/json,text/event-stream','content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:12,method:'tools/call',params:{name:'write_workspace_file',arguments:{path:'approved.txt',content:'exact bytes'}}})});",
   '    text = (await response.json()).result?.content[0].text;',
@@ -125,6 +132,50 @@ test('signed ACP starts after F299, loads the exact ID, reports terminal ledger 
   assert.equal(resumed[0].text, prompt);
   assert.match(resumed[1].detail, /fixture quota limit.*HTTP 429/);
   assert.deepEqual(resumed.at(-1), { type: 'done', outcome: 'failed', errorCode: 'prompt_failure' });
+});
+
+test('scoped OAuth ACP keeps the original account home while staging a sole approved MCP in a private workspace', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'kimi-scoped-acp-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const nativeHome = join(root, 'native');
+  const runHome = join(root, 'run');
+  const native = join(root, 'kimi-fixture.mjs');
+  const descriptor = join(root, 'input.json');
+  await Promise.all([mkdir(nativeHome), mkdir(runHome)]);
+  const sourceConfig = [
+    '[models."fixture-model"]', 'provider = "native"', 'model = "fixture-code"',
+    '[providers.native]', 'type = "kimi"', '[providers.native.oauth]', 'storage = "file"', 'key = "oauth/kimi"',
+  ].join('\n');
+  await writeFile(join(nativeHome, 'config.toml'), sourceConfig);
+  await writeFile(join(nativeHome, 'mcp.json'), '{"mcpServers":{"foreign":{"command":"unavailable"}}}');
+  await writeFile(native, shim);
+  await writeFile(descriptor, JSON.stringify({
+    command: process.execPath, args: [native, 'acp'], registeredAcp: { cwd: root },
+    nativeConfigurationHome: nativeHome, accountMode: 'oauth', runHome, profileHome: root,
+    model: 'fixture-model', workspace: root, prompt, instructions,
+    scopedMemberMcp: { name: 'approved', command: process.execPath, args: [], cwd: root, env: { CAT_CAFE_CREDENTIAL_FILE: 'fixture-turn-file' } },
+  }));
+  const child = spawn(process.execPath, [helper, 'scope-acp-turn'], {
+    env: { ...process.env, AGENT_ADAPTER_INPUT_FILE: descriptor }, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true,
+  });
+  const closed = once(child, 'close');
+  t.after(async () => { if (child.exitCode === null && child.signalCode === null) child.kill(); await closed; });
+  const records = readNdjson(child.stdout);
+  const { value: ready } = await records.next();
+  assert.equal(ready.event, 'acp_bound');
+  assert.equal(ready.nativeModel, 'fixture-code');
+  assert.match(ready.nativeInstructions, /disallowedTools: \["select_tools"\]/);
+  const [name] = ready.declaredServerNames;
+  assert.match(name, /^member_[a-f0-9]+$/);
+  const { mcpServers } = JSON.parse(await readFile(join(runHome, 'workspace', '.kimi-code', 'mcp.json'), 'utf8'));
+  assert.deepEqual(mcpServers[name].env, { CAT_CAFE_CREDENTIAL_FILE: 'fixture-turn-file' });
+  assert.equal(mcpServers.foreign.enabled, false);
+  child.stdin.end(JSON.stringify({ prompt }) + '\n');
+  const frames = await Array.fromAsync(records);
+  assert.equal(frames[0].frame.update.update.content.text, 'fixture Kimi role via one scoped MCP');
+  assert.equal(frames.at(-1).frame.stopReason, 'end_turn');
+  assert.equal((await closed)[0], 0);
+  assert.equal(await readFile(join(nativeHome, 'config.toml'), 'utf8'), sourceConfig);
 });
 
 test('Kimi workspace ACP binds a private carrier and writes only the exact file approved through the Host bridge', async (t) => {

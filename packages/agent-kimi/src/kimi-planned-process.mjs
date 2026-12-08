@@ -10,7 +10,7 @@ function observeProcess(child) {
 
 export async function inspectKimiProcess(runtime, hostSessionId, carrier, plan, signal) {
   const planId = plan?.scopedMember
-    ? 'kimi-print-scoped-open'
+    ? 'kimi-' + carrier + '-scoped-open'
     : 'kimi-' + carrier + '-open' + (plan?.readOnly ? '-read-only' : '');
   const child = await runtime.openProcess({ hostSessionId, planId }, signal);
   const { records, exit } = observeProcess(child);
@@ -24,7 +24,8 @@ export async function inspectKimiProcess(runtime, hostSessionId, carrier, plan, 
 }
 
 export async function* runKimiAcp(runtime, input, session, signal) {
-  const planId = session.workspace ? 'kimi-workspace-turn' : 'kimi-acp-turn' + (session.readOnly ? '-read-only' : '');
+  const planId = session.scopedMember ? 'kimi-acp-scoped-turn'
+    : session.workspace ? 'kimi-workspace-turn' : 'kimi-acp-turn' + (session.readOnly ? '-read-only' : '');
   const child = await runtime.openProcess({ hostSessionId: input.sessionId, planId }, signal);
   const { records, exit } = observeProcess(child);
   try {
