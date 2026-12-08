@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import Database from 'better-sqlite3';
-import { cueRecallPageResponseSchema, type CueInvocationAdmission, type MemoryRecallPageSourcePort } from '@clowder-ai/plugin-memory-contract/cue';
+import { cueRecallPageResponseSchema, cueRecallPageStatsResponseSchema, type CueInvocationAdmission, type MemoryRecallPageSourcePort } from '@clowder-ai/plugin-memory-contract/cue';
 import type { MemoryHostPorts } from '../src/host-port.js';
-import { dispatchCueRecallPage } from '../src/operations/cue-recall-page.js';
+import { dispatchCueRecallPage, dispatchCueRecallPageStats } from '../src/operations/cue-recall-page.js';
 import { MemoryCueEpisodeStore } from '../src/cue/MemoryCueEpisodeStore.js';
 
 test('owner cue recall page joins legacy ledgers, preserves cursor ties and keeps reply text outside the contract', async (t) => {
@@ -94,4 +94,13 @@ test('owner cue recall page joins legacy ledgers, preserves cursor ties and keep
   userId = 'other';
   assert.deepEqual(await run(), { status: 403, error: 'Owner required' });
   assert.equal(threadReads, 4);
+  const stats = () => dispatchCueRecallPageStats(db, source, 'owner', host, {
+    operation: 'cue.recall_page_stats', input: { days: '7' },
+  }, () => 604_800_500).then(cueRecallPageStatsResponseSchema.parse);
+  assert.deepEqual(await stats(), { status: 403, error: 'Owner required' });
+  userId = 'owner';
+  assert.deepEqual(await stats(), {
+    days: 7, from: 500, to: 604_800_500,
+    rows: [{ source: 'pull', surface: 'search_evidence', presented: 1, inspected: 1, used: 0 }],
+  });
 });

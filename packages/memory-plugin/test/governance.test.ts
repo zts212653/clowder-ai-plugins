@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, rmdirSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { healthReportSchema } from '@clowder-ai/plugin-memory-contract/governance';
+import { healthReportSchema, memoryMaintenanceResultSchema } from '@clowder-ai/plugin-memory-contract/governance';
 import Database from 'better-sqlite3';
 
 import { dispatchGovernance } from '../src/operations/governance.js';
@@ -61,4 +61,12 @@ test('F163 uses old evidence state, rejects a foreign owner, and records the aut
   assert.deepEqual(report.byAuthority, { candidate: 1 });
   assert.deepEqual(report.knowledgeFeed, { pendingCount: 1, needsReviewCount: 1 });
   assert.deepEqual(report.staleAnchors, { count: 1, items: [{ anchor: 'F188', sourcePath: 'features/F188.md' }] });
+  db.exec("INSERT INTO edges VALUES ('F188','absent')");
+  const maintenance = memoryMaintenanceResultSchema.parse(await dispatch({ operation: 'f163.maintenance', input: {} }));
+  assert.ok('checks' in maintenance);
+  assert.deepEqual(maintenance.checks.map(({ key, count }) => [key, count]), [
+    ['constitutional', 1], ['contradictions', 0], ['overdue', 0], ['unverified', 0], ['stale', 1], ['orphan', 1],
+  ]);
+  assert.equal(maintenance.pendingChecks, 3);
+  assert.equal(maintenance.passedChecks, 3);
 });

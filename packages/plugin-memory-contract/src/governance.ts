@@ -39,6 +39,7 @@ export const governanceDispatchSchema = z.discriminatedUnion('operation', [
   }).strict(),
   z.object({ operation: z.literal('f163.review_queue'), input: empty }).strict(),
   z.object({ operation: z.literal('f163.health_report'), input: empty }).strict(),
+  z.object({ operation: z.literal('f163.maintenance'), input: empty }).strict(),
   z.object({ operation: z.literal('f163.orphan_edges.dry_run'), input: empty }).strict(),
   z.object({
     operation: z.literal('f163.orphan_edges.apply'),
@@ -75,6 +76,17 @@ export const healthReportSchema = z.object({
   generatedAt: z.string(),
 }).passthrough();
 export type HealthReport = z.infer<typeof healthReportSchema>;
+
+export const memoryMaintenanceResultSchema = z.union([
+  z.object({
+    checks: z.object({
+      key: z.enum(['constitutional', 'contradictions', 'overdue', 'unverified', 'stale', 'orphan']),
+      label: z.string(), count,
+    }).strict().array().length(6),
+    pendingChecks: count.max(6), passedChecks: count.max(6), generatedAt: z.string(),
+  }).strict(),
+  governanceErrorSchema,
+]);
 
 export const distillationDispatchSchema = z.discriminatedUnion('operation', [
   z.object({

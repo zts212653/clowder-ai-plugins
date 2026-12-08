@@ -24,7 +24,7 @@ export async function dispatchGovernance(
   source: Pick<MemoryHostPorts['memorySource'], 'caller' | 'assertCurrent'>,
   ownerUserId: string,
   value: unknown,
-  project: { docsRoot: string; roadmapPath?: string },
+  project: { docsRoot: string; roadmapPath?: string; homeProjectPath?: string },
   search: SearchOperations,
 ) {
   const request = governanceDispatchSchema.parse(value);
@@ -46,6 +46,24 @@ export async function dispatchGovernance(
         ...generateHealthReport(db),
         ...computeLibraryHealth(db, { docsRoot: project.docsRoot, repoRoot: dirname(project.docsRoot), markers: readMarkerStatus(project.docsRoot) }),
       };
+    case 'f163.maintenance': {
+      const report = generateHealthReport(db);
+      const health = computeLibraryHealth(db, {
+        docsRoot: project.docsRoot, repoRoot: project.homeProjectPath ?? dirname(project.docsRoot), markers: [],
+      });
+      const checks = [
+        { key: 'constitutional', label: '核心规则播种', count: report.totalDocs > 0 && !report.byAuthority.constitutional ? 1 : 0 },
+        { key: 'contradictions', label: '待核对的矛盾', count: report.contradictions.unresolved },
+        { key: 'overdue', label: '审核已逾期的文档', count: report.staleReview.overdue },
+        { key: 'unverified', label: '没有验证记录的文档', count: report.unverified },
+        { key: 'stale', label: '源文件已不在的文档', count: health.staleAnchors.count },
+        { key: 'orphan', label: '指向不存在文档的关系', count: health.orphanEdges.count },
+      ];
+      return {
+        checks, pendingChecks: checks.filter(({ count }) => count > 0).length,
+        passedChecks: checks.filter(({ count }) => count === 0).length, generatedAt: report.generatedAt,
+      };
+    }
     case 'f163.contradictions.check': {
       if (flags.contradictionDetection === 'off') {
         return { status: 403, error: 'contradiction detection is disabled (F163_CONTRADICTION_DETECTION=off)' };

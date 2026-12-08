@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { memoryCueResolverFamilies, memoryCueInvocationResult } from './recall.js';
+import { memoryCueResolverFamilies, memoryCueInvocationResult, memoryRecallStatsResult } from './recall.js';
 
 const count = z.number().int().nonnegative();
 const id = z.string().min(1).max(4000);
@@ -87,3 +87,14 @@ export const cueRecallPageResponseSchema = z.union([
   z.object({ status: z.union([z.literal(403), z.literal(503)]), error: z.string() }).strict(),
 ]);
 export type CueRecallPageResult = z.infer<typeof cueRecallPageResultSchema>;
+
+export const cueRecallPageStatsDispatchSchema = z.object({
+  operation: z.literal('cue.recall_page_stats'),
+  input: z.object({ days: z.enum(['7', '14', '30']) }).strict(),
+}).strict();
+export const cueRecallPageStatsResponseSchema = z.union([
+  z.object({
+    days: z.union([z.literal(7), z.literal(14), z.literal(30)]), from: count, to: count, rows: memoryRecallStatsResult,
+  }).strict(),
+  z.object({ status: z.union([z.literal(403), z.literal(503)]), error: z.string() }).strict(),
+]);

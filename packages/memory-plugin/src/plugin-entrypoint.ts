@@ -59,7 +59,7 @@ import { createMatterService, dispatchMatter } from './operations/matter.js';
 import { createCueTools } from './operations/cue-tools.js';
 import { dispatchCueBatchRead, dispatchCueMatterRead } from './operations/cue-read.js';
 import { dispatchThreadOverview } from './operations/thread-overview.js';
-import { dispatchCueRecallPage } from './operations/cue-recall-page.js';
+import { dispatchCueRecallPage, dispatchCueRecallPageStats } from './operations/cue-recall-page.js';
 import { runDeferredPersonDaily } from './operations/people-deferred-daily.js';
 import { dispatchPeopleOwnerDeferredAction } from './operations/people-deferred-actions.js';
 import { dispatchPeopleAbstain, dispatchPeopleDefer } from './operations/people-deferred-capture.js';
@@ -184,7 +184,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       'recall.anchors',
       'recall.anchors.refresh',
       'cue.invocation',
-      ...(recallPageReady ? ['cue.recall_page'] : []),
+      ...(recallPageReady ? ['cue.recall_page', 'cue.recall_page_stats'] : []),
       ...(cueBatchReady ? ['cue.batch_read', 'cue.matter_read'] : []),
       ...(cueToolsReady ? ['cue.prepare', 'cue.drill', 'cue.outcome'] : []),
       SEARCH_ANSWER_WRITE,
@@ -507,6 +507,8 @@ async function activate(ports: MemoryHostPorts) {
           }
           if (operation === 'index.status') return dispatchIndexStatus(storage.db, input);
           if (operation === 'recall.stats') return dispatchRecallStats(storage.db, input);
+          if (operation === 'cue.recall_page_stats' && ports.memoryRecallPage && memoryData.projectIndex)
+            return dispatchCueRecallPageStats(storage.db, memorySource, memoryData.projectIndex.ownerUserId, ports.memoryRecallPage, input);
           if (operation === 'cue.recall_page' && memoryData.projectIndex && ports.memoryRecallPage)
             return dispatchCueRecallPage(storage.db, memorySource, memoryData.projectIndex.ownerUserId, ports.memoryRecallPage, ports.memoryPeopleRead, input);
           if (operation === 'recall.timeline') return dispatchRecallTimeline(storage.db, memorySource, input);

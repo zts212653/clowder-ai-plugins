@@ -1,5 +1,6 @@
 import {
   cueRecallPageDispatchSchema,
+  cueRecallPageStatsDispatchSchema,
   cueRecallPageResultSchema,
   type CueRecallPageResult,
   type CueRecallSourceView,
@@ -12,7 +13,7 @@ import { z } from 'zod';
 import { MemoryCueEpisodeStore } from '../cue/MemoryCueEpisodeStore.js';
 import { projectInvocationCues } from '../cue/project-invocation-cues.js';
 import type { MemoryHostPorts } from '../host-port.js';
-import { dispatchRecallCandidate, dispatchRecallEvent, dispatchRecallTimeline } from './recall-read.js';
+import { dispatchRecallCandidate, dispatchRecallEvent, dispatchRecallStats, dispatchRecallTimeline } from './recall-read.js';
 
 const day = 86_400_000;
 const evidenceKinds = ['feature', 'decision', 'architecture', 'lesson', 'plan', 'phase', 'research', 'spec', 'adr', 'discussion'];
@@ -195,4 +196,27 @@ export async function dispatchCueRecallPage(
   } catch {
     return unavailable;
   }
+}
+
+export async function dispatchCueRecallPageStats(
+  db: Database.Database,
+  source: Pick<MemoryHostPorts['memorySource'], 'caller' | 'assertCurrent'>,
+  owner: string,
+  host: Pick<MemoryRecallPageSourcePort, 'listRecallThreads'>,
+  value: unknown,
+  now = Date.now,
+) {
+  const { input } = cueRecallPageStatsDispatchSchema.parse(value);
+  const caller = await source.caller();
+  if (caller.userId !== owner || caller.viewer.type !== 'user') return { status: 403, error: 'Owner required' } as const;
+  await source.assertCurrent();
+  const threads = await host.listRecallThreads();
+  await source.assertCurrent();
+  const days = Number(input.days);
+  const to = now();
+  const from = to - days * day;
+  const rows = dispatchRecallStats(db, {
+    operation: 'recall.stats', input: { threadIds: [...new Set(threads.map(({ id }) => id))], from, to },
+  });
+  return { days, from, to, rows };
 }
