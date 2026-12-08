@@ -1,7 +1,7 @@
 import type { MemoryApprovalSourcePort, MemoryEntityProposalPort, MemoryEventCorrectionProposalPort, MemoryProfileProposalPort, MemoryTasteProposalCapturePort, MemoryTasteProposalPort } from '@clowder-ai/plugin-memory-contract/proposals';
 import type { KnowledgeCollectionPort, LibraryReadSourcePort, PerspectiveFederatedSourcePort } from '@clowder-ai/plugin-memory-contract/library';
 import type { CurationSourcePort } from '@clowder-ai/plugin-memory-contract/curation';
-import type { MemoryPeopleDeferredActionsPort, MemoryPeopleDeferredCapturePort, MemoryPeopleDeferredReadPort, MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort, MemoryPeopleSubjectPort, MemoryPeopleOwnerMutationStore, MemoryPeopleRedactionStore, MemoryPeopleProposalForgetReadStore } from '@clowder-ai/plugin-memory-contract/people';
+import type { MemoryPeopleDeferredActionsPort, MemoryPeopleDeferredCapturePort, MemoryPeopleDeferredReadPort, MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort, MemoryPeopleSubjectPort, MemoryPeopleOwnerMutationStore, MemoryPeopleRedactionStore, MemoryPeopleProposalForgetReadStore, MemoryPeopleProposalForgetWriteStore } from '@clowder-ai/plugin-memory-contract/people';
 import type { CueInvocationAdmission, MemoryRecallPageSourcePort } from '@clowder-ai/plugin-memory-contract/cue';
 import type { QueryReplaySourcePort, RecallInvocationOwner } from '@clowder-ai/plugin-memory-contract/governance';
 import type { MemoryMessageNavigationPort, CanonicalSearchCandidate, MessageNavigationAdmission, MessageNavigationRead, MessagePassageCandidate, MessageSearchAdmission, MessageSearchResult } from '@clowder-ai/plugin-memory-contract/search';
@@ -24,6 +24,7 @@ export interface MemoryHostPorts {
   readonly memoryPeopleDeferredCapture?: MemoryPeopleDeferredCapturePort;
   readonly memoryPeopleDeferredActions?: MemoryPeopleDeferredActionsPort;
   readonly memoryPeopleProposalForgetRead?: MemoryPeopleProposalForgetReadStore;
+  readonly memoryPeopleProposalForgetWrite?: MemoryPeopleProposalForgetWriteStore;
   readonly memoryLibraryRead?: LibraryReadSourcePort;
   readonly memoryRecallPage?: MemoryRecallPageSourcePort;
   readonly memoryEventCorrection?: MemoryEventCorrectionProposalPort;

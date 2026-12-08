@@ -62,7 +62,7 @@ import { dispatchCueRecallPage } from './operations/cue-recall-page.js';
 import { dispatchPeopleOwnerDeferredAction } from './operations/people-deferred-actions.js';
 import { dispatchPeopleAbstain, dispatchPeopleDefer } from './operations/people-deferred-capture.js';
 import { dispatchPeopleDeferredList } from './operations/people-deferred-read.js';
-import { dispatchPeopleProposalForgetInspect } from './operations/people-proposal-forget.js';
+import { dispatchPeopleProposalForget, dispatchPeopleProposalForgetInspect } from './operations/people-proposal-forget.js';
 import { dispatchPeopleProposal } from './operations/people-propose.js';
 import { createPeopleSubjectResolver } from './operations/people-subject.js';
 import { dispatchPeopleRedaction } from './operations/people-owner-action.js';
@@ -409,6 +409,11 @@ async function activate(ports: MemoryHostPorts) {
           if (operation === 'people.forget' && ports.memoryPeopleProposalForgetRead &&
             (input as { input?: { inspect?: unknown } }).input?.inspect === true)
             return dispatchPeopleProposalForgetInspect(memorySource, ports.memoryPeopleProposalForgetRead, input);
+          if (operation === 'people.forget' && ports.memoryPeopleProposalForgetRead && ports.memoryPeopleProposalForgetWrite) {
+            const kind = (input as { input?: { kind?: unknown } }).input?.kind;
+            if (kind === 'browser_proposal' || kind === 'callback_proposal')
+              return dispatchPeopleProposalForget(memorySource, ports.memoryPeopleProposalForgetRead, ports.memoryPeopleProposalForgetWrite, input);
+          }
           if (operation === 'people.subject_proof' && peopleSubject)
             return peopleSubject((input as { input?: unknown }).input);
           if (operation === 'people.propose' && ports.memoryPeopleRead && ports.memoryPeopleWrite?.changePublication && ports.memoryPeoplePublication) {
