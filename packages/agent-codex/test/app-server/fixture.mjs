@@ -17,6 +17,7 @@ export function fixture({
   interrupted = false,
   holdTurn = false,
   onTurnStart,
+  onSteer,
   steerAcknowledgement = { turnId: nativeTurn },
   disconnect = false,
   configResponse = { config: { mcp_servers: {} }, origins: {} },
@@ -87,6 +88,7 @@ export function fixture({
               if (disconnect) finish();
             }
             if (message.method === 'turn/steer') {
+              if (onSteer) return onSteer({ message, reply, send });
               if (steerAcknowledgement) reply(steerAcknowledgement);
               else send({ id: message.id, error: { code: -32603, message: 'Steer rejected' } });
             }

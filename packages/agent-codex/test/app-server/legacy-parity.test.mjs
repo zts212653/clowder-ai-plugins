@@ -14,21 +14,60 @@ test('F322 imported history can replace a failed pre-turn carrier while still re
     assert.ok(f.processes.every(({ writes }) => !writes.some(({ method }) => method === 'thread/start' || method === 'turn/start')));
   });
 
-test('F296 automatic compaction steers the same accepted turn with the exact recorded source context',
-  { todo: 'the Worker has the compaction observation, but needs the Host active-work context port' }, async (t) => {
+test('F296 automatic compaction steers the same accepted turn with the exact recorded source context', async (t) => {
+    const f = fixture({ onTurnStart({ reply, send }) {
+      reply({ turn: { id: nativeTurn, status: 'inProgress', items: [] } });
+      const item = { id: 'compaction', type: 'contextCompaction' };
+      send({ method: 'item/completed', params: { threadId: nativeThread, turnId: 'foreign', item } });
+      for (let i = 0; i < 2; i++)
+        send({ method: 'item/completed', params: { threadId: nativeThread, turnId: nativeTurn, item } });
+    }, onSteer({ reply, send }) {
+      reply({ turnId: nativeTurn });
+      send({ method: 'turn/completed', params: { threadId: nativeThread, turn: { id: nativeTurn, status: 'completed' } } });
+    } });
+    t.after(() => f.stop());
+    const receipts = [];
+    const source = { message: 'Same request.', applicationContext: 'Recorded Host source context.' };
+    f.context.nativeRuntime.prepareActiveWorkContinuation = async (receipt) => {
+      assert.equal(f.processes[0].writes.filter(({ method }) => method === 'turn/steer').length, 0);
+      receipts.push(receipt);
+      return source;
+    };
+    assert.equal((await f.actions.openSession(member, f.context)).ok, true);
+    const events = await Array.fromAsync(f.actions.startTurn(turn, f.context));
+    const observations = events.filter(({ type }) => type === 'compaction_observed');
+    assert.equal(observations.length, 1);
+    assert.deepEqual(receipts, [{ runtimeSessionId: nativeThread, eventId: observations[0].observation.eventId }]);
+    const steers = f.processes[0].writes.filter(({ method }) => method === 'turn/steer');
+    assert.equal(steers.length, 1);
+    assert.deepEqual(steers[0].params, {
+      threadId: nativeThread, expectedTurnId: nativeTurn, input: [{ type: 'text', text: source.message }],
+      additionalContext: { 'cat-cafe.active-work': { kind: 'application', value: source.applicationContext } },
+    });
+    assert.equal(events.at(-1).outcome, 'completed');
+  });
+
+test('F296 suppresses the recorded steer when the same turn ends while the ledger is pending', async (t) => {
+    const recording = Promise.withResolvers();
     const f = fixture({ onTurnStart({ reply, send }) {
       reply({ turn: { id: nativeTurn, status: 'inProgress', items: [] } });
       send({ method: 'item/completed', params: { threadId: nativeThread, turnId: nativeTurn,
         item: { id: 'compaction', type: 'contextCompaction' } } });
-      send({ method: 'turn/completed', params: { threadId: nativeThread, turn: { id: nativeTurn, status: 'completed' } } });
     } });
     t.after(() => f.stop());
+    const settled = Promise.withResolvers();
+    f.context.nativeRuntime.prepareActiveWorkContinuation = async () => {
+      recording.resolve();
+      return settled.promise;
+    };
     assert.equal((await f.actions.openSession(member, f.context)).ok, true);
-    await Array.fromAsync(f.actions.startTurn(turn, f.context));
-    const steers = f.processes[0].writes.filter(({ method }) => method === 'turn/steer');
-    assert.equal(steers.length, 1);
-    assert.equal(steers[0].params.expectedTurnId, nativeTurn);
-    assert.equal(typeof steers[0].params.additionalContext?.['cat-cafe.active-work']?.value, 'string');
+    const events = Array.fromAsync(f.actions.startTurn(turn, f.context));
+    await recording.promise;
+    f.processes[0].terminal(nativeThread, nativeTurn, 'completed');
+    await new Promise((resolve) => setImmediate(resolve));
+    settled.resolve({ message: 'Same request.', applicationContext: 'Recorded Host source context.' });
+    assert.equal((await events).at(-1).outcome, 'completed');
+    assert.ok(f.processes[0].writes.every(({ method }) => method !== 'turn/steer'));
   });
 
 test('F306 approved Computer Use consent is handled by the exact active provider item',

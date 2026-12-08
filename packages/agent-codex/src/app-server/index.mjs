@@ -329,6 +329,7 @@ function create() {
             let wake;
             let connectionClosed = false;
             const recordContinuation = !watcher && context.nativeRuntime?.recordContinuation;
+            const prepareActiveWork = !watcher && context.nativeRuntime?.prepareActiveWorkContinuation;
             const checkpoint = recordContinuation ? createCapacityCheckpoint(session.nativeId) : undefined;
             let checkpointTurnId;
             let earlyCheckpointFrames;
@@ -594,11 +595,31 @@ function create() {
                   const key = `${session.nativeId}:${turn.id}:${item.id}`;
                   if (key.length <= 470 && !compacted.has(key)) {
                     compacted.add(key);
+                    const eventId = `context-compaction:codex:app_server:${key}`;
                     yield { type: 'compaction_observed', observation: {
-                      eventId: `context-compaction:codex:app_server:${key}`,
+                      eventId,
                       runtimeSessionId: session.nativeId,
                       evidenceRef: `codex_app_server_context_compaction:${key}`,
                     } };
+                    if (!prepareActiveWork || turn.ended || turn.cancelRequested || context.signal.aborted) continue;
+                    const expectedTurnId = turn.id;
+                    try {
+                      const prepared = await prepareActiveWork({ runtimeSessionId: session.nativeId, eventId }, context.signal);
+                      if (!prepared || turn.ended || turn.cancelRequested || context.signal.aborted) continue;
+                      const reply = await session.rpc.request('turn/steer', {
+                        threadId: session.nativeId,
+                        expectedTurnId,
+                        input: [{ type: 'text', text: prepared.message }],
+                        additionalContext: {
+                          'cat-cafe.active-work': { kind: 'application', value: prepared.applicationContext },
+                        },
+                      }, context.signal);
+                      if (reply?.turnId !== expectedTurnId) throw new Error('Codex compaction continuation turn mismatch');
+                    } catch (error) {
+                      if (turn.cancelRequested || context.signal.aborted) continue;
+                      await session.rpc.close(true).catch(() => undefined);
+                      throw error;
+                    }
                   }
                   continue;
                 }
