@@ -6,6 +6,9 @@ import {
 } from '@clowder-ai/plugin-memory-contract/people';
 import { z } from 'zod';
 import type { MemoryHostPorts } from '../host-port.js';
+import { createPeopleDecisionStorage } from '../people/people-decision-storage.js';
+import { approvePersonMemoryDrafts } from '../people/person-memory-approval.js';
+import { undoPersonMemoryDecision } from '../people/person-memory-undo.js';
 import { storedPersonCandidateSchema } from '../people/stored-person-candidate.js';
 
 const pendingStates = ['pending_approval', 'not_now'];
@@ -18,13 +21,30 @@ export async function dispatchPeopleProposalTransition(
   now = Date.now(),
 ) {
   const input = peopleProposalDecideInputSchema.parse(request);
-  if (input.action !== 'not_now' && input.action !== 'withdraw') return { error: 'unsupported_decision_action' as const };
+
   const { viewer, userId } = await host.caller();
   const missing = { error: 'not_available' as const };
   if (viewer.type !== 'user') return missing;
   await host.assertCurrent();
 
   const { proposalId, decisionId, action } = input;
+  if (action === 'approve' || action === 'undo') {
+    const { getDecisionValue, listDecisionValues, commitDecision } = write;
+    if (!getDecisionValue || !listDecisionValues || !commitDecision) return { error: 'unsupported_decision_action' as const };
+    const storage = createPeopleDecisionStorage(userId, { getDecisionValue, listDecisionValues, commitDecision });
+    const context = { ownerUserId: userId, candidateId: proposalId, decisionId };
+    const result = action === 'approve'
+      ? await approvePersonMemoryDrafts(storage, { ...context, selectedDraftIds: input.selectedDraftIds, authorizedAt: now })
+      : await undoPersonMemoryDecision(storage, { ...context, requestId: input.requestId, undoneAt: now });
+    await host.assertCurrent();
+    if (!('receipt' in result)) return result.outcome === 'conflict' ? { error: 'decision_conflict' as const } : missing;
+    const { receipt } = result;
+    return {
+      proposalId, ...receipt, status: 'state' in receipt ? receipt.state : receipt.candidateState,
+      ...(result.outcome === 'replayed' ? { deduped: true as const } : {}),
+    };
+  }
+  if (action === 'reject') return { error: 'unsupported_decision_action' as const };
   const getRaw = () => read.get({ family: 'candidate', id: proposalId });
   const expectedRaw = await getRaw();
   if (!expectedRaw) return missing;
