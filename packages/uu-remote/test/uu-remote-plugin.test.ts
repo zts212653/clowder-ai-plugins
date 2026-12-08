@@ -504,6 +504,7 @@ test('official.uu-remote 0.1.9 is a local-archive package with valid PDL console
   const pdl = readFileSync(new URL(root + '/console/pdl.yaml', import.meta.url), 'utf8');
   assert.match(pdl, /ns: uuRemote/);
   assert.match(pdl, /node: uuRemote\.rotate/);
+  assert.match(pdl, /title: 旋转 UU 竖屏/);
   assert.doesNotMatch(pdl, /uuRemote\.panel/);
   const css = readFileSync(new URL(root + '/console/components/uu-remote.css', import.meta.url), 'utf8');
   assert.match(css, /--uu-bg-raised:\s*var\(--bg-raised/);

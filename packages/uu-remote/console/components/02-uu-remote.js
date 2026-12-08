@@ -1436,7 +1436,7 @@
       const target = event.target;
       const entry =
         target && target.closest
-          ? target.closest('button.rail-btn[aria-label="uuRemote.plugin.entry"]')
+          ? target.closest('button.rail-btn[data-entry="plugin:official.uu-remote/uu-remote"]')
           : null;
       if (!entry) return;
       event.preventDefault();
