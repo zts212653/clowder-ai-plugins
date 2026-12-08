@@ -1289,6 +1289,15 @@
   }
 
   function resetMobileView() {
+    const viewport = window.visualViewport;
+    if (viewport && Math.abs(Number(viewport.scale) - 1) > 0.02) {
+      try {
+        location.reload();
+        return;
+      } catch {
+        /* fall through to the soft reset */
+      }
+    }
     state.navOpen = false;
     state.panelOpen = false;
     state.phrasesOpen = false;
