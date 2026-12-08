@@ -26,3 +26,34 @@ export const diaryProjectionSchema = z.object({
 
 export type DiaryProjection = z.infer<typeof diaryProjectionSchema>;
 export const diaryProjectionResultSchema = z.object({ outcome: z.literal('applied') }).strict();
+
+export const KNOWLEDGE_MARKER_STATUSES = ['captured', 'normalized', 'approved', 'rejected', 'needs_review', 'materialized', 'indexed'] as const;
+export interface KnowledgeMarker {
+  id: string;
+  content: string;
+  source: string;
+  status: (typeof KNOWLEDGE_MARKER_STATUSES)[number];
+  targetKind?: string;
+  createdAt: string;
+  sourceCollectionId?: string;
+  sourceSensitivity?: string;
+  targetCollectionId?: string;
+  promoteReviewStatus?: string;
+  secretScanFingerprint?: string;
+}
+
+const markerId = z.string().regex(/^[a-z0-9-]+$/iu);
+const empty = z.object({}).strict();
+export const knowledgeDispatchSchema = z.discriminatedUnion('operation', [
+  z.object({ operation: z.literal('knowledge.feed'), input: empty }).strict(),
+  z.object({ operation: z.literal('knowledge.stats'), input: empty }).strict(),
+  z.object({ operation: z.literal('knowledge.reject'), input: z.object({ markerId }).strict() }).strict(),
+  z.object({ operation: z.literal('knowledge.undo'), input: z.object({ markerId }).strict() }).strict(),
+  z.object({ operation: z.literal('knowledge.approve'), input: z.object({
+    markerId,
+    targetPath: z.string().optional(),
+    targetCollectionId: z.string().min(1).optional(),
+    confirmVisibilityWidening: z.boolean().optional(),
+  }).strict() }).strict(),
+]);
+export const knowledgeOperations = knowledgeDispatchSchema.options.map((schema) => schema.shape.operation.value);

@@ -1,5 +1,6 @@
 import type { SessionInitPayload, SessionInitResult } from '@clowder-ai/plugin-contract';
 import { validateManifest } from '@clowder-ai/plugin-contract/manifest-validation';
+import { knowledgeOperations } from '@clowder-ai/plugin-memory-contract/library';
 import { distillationOperations, governanceOperations, reflectDispatchSchema } from '@clowder-ai/plugin-memory-contract/governance';
 import { isAbsolute } from 'node:path';
 import {
@@ -44,6 +45,7 @@ import { dispatchThreadIndexWrite, dispatchThreadRecall } from './operations/ind
 import { dispatchSummaryCommit, dispatchSummaryMaintenance } from './operations/index-summary.js';
 import { dispatchIndexVectorsCommit } from './operations/index-vectors.js';
 import { dispatchIndexStatus } from './operations/index-status.js';
+import { createKnowledgeFeed } from './operations/knowledge-feed.js';
 import { ThreadKvOperations } from './operations/kv.js';
 import { createMatterDispatch } from './operations/matter.js';
 import { dispatchProfileApproval } from './operations/profile-approval.js';
@@ -79,7 +81,7 @@ function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady
       ...MEMORY_REQUIRED_OPERATIONS,
       ...MEMORY_SEARCH_OPERATIONS,
       ...(messageSearchReady ? ['search.messages'] : []),
-      ...(projectReady ? governanceOperations : []),
+      ...(projectReady ? [...governanceOperations, ...knowledgeOperations] : []),
       ...(distillationReady ? distillationOperations : []),
       'memory.reflect',
       ...(diaryReady ? ['library.diary.project'] : []),
@@ -182,6 +184,9 @@ async function activate(ports: MemoryHostPorts) {
   const search = new SearchOperations(storage.db, ports.memoryEmbedding, () => memorySource.assertCurrent());
   const projectIndexClaims = new Set<string>();
   const documents = memoryData.projectIndex && new ProjectDocumentIndex(storage, memoryData.projectIndex);
+  const knowledge = documents && memoryData.projectIndex && createKnowledgeFeed(storage.db, memorySource,
+    { dataDir: memoryData.dataDir, docsRoot: memoryData.projectIndex.docsRoot, ownerUserId: memoryData.projectIndex.ownerUserId },
+    (paths, assertCurrent) => documents.update(paths, assertCurrent));
   const tasteWriter = memoryData.tasteProjectRoot && createTasteWriteDispatch(
     storage, memoryData.tasteProjectRoot, memorySource, {
       publisherName: memoryData.tastePublisherName,
@@ -199,6 +204,7 @@ async function activate(ports: MemoryHostPorts) {
   return {
     dispose: async () => {
       await Promise.allSettled(pendingTasteWrites);
+      if (knowledge) await knowledge.close();
       await documents?.close();
       await storage.close();
       entityNudgeHooks.close();
@@ -227,6 +233,7 @@ async function activate(ports: MemoryHostPorts) {
             return { reflection: '[reflect not configured — use search_evidence to find project knowledge]',
               degraded: false, dispositionMode: 'off' as const };
           }
+          if (operation.startsWith('knowledge.') && knowledge) return knowledge.dispatch(input);
           if (operation.startsWith('distillation.') && distillation) return distillation.dispatch(input);
           if (operation === 'search.messages' && messageSearch) {
             return dispatchMessageSearch(storage.db, messageSearch, ports.memoryEmbedding, input, caller?.signal);
