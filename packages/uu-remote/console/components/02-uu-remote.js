@@ -10,6 +10,8 @@
 
   const SESSION_ROT_KEY = 'clowder.uuRemote.rot.v2';
   const PREFS_KEY = 'clowder.uuRemote.prefs';
+  const AUTO_ROT_KEY = 'clowder.uuRemote.autoRot.v1';
+  const AUTO_PROBE_MS = 2500;
   const WIDTH_PRESETS = [412, 375, 460];
   const QUICK_PHRASES = ['继续推进', '按推荐方案执行', '跑测试并汇报', '汇总当前进度', '先暂停等我回电脑'];
 
@@ -70,7 +72,6 @@
     } catch {
       /* ignore */
     }
-    if (window.innerHeight > window.innerWidth * 1.2 && window.innerWidth >= 320) return 'upright';
     return 'off';
   }
 
@@ -95,6 +96,65 @@
     imeCandidates: [],
   };
   if (state.rot !== 'off') state.lastRot = state.rot;
+
+  const autoState = {
+    phase: 'idle',
+    previousRot: 'off',
+    sessionKey: '',
+    suppressedSessionKey: '',
+    lastLandscapeRot: 'ccw',
+    loadedActive: false,
+    loadedSuppressed: false,
+    pendingRestore: false,
+    pendingRestoreAt: 0,
+    missCount: 0,
+    timer: null,
+    startTimer: null,
+    probing: false,
+    focusRequested: false,
+  };
+
+  function loadAutoState() {
+    try {
+      const raw = JSON.parse(sessionStorage.getItem(AUTO_ROT_KEY) || 'null');
+      if (!raw || typeof raw !== 'object') return;
+      if (['off', 'cw', 'ccw', 'upright'].includes(raw.previousRot)) autoState.previousRot = raw.previousRot;
+      if (typeof raw.sessionKey === 'string') autoState.sessionKey = raw.sessionKey;
+      if (typeof raw.suppressedSessionKey === 'string') autoState.suppressedSessionKey = raw.suppressedSessionKey;
+      if (raw.lastLandscapeRot === 'cw' || raw.lastLandscapeRot === 'ccw') {
+        autoState.lastLandscapeRot = raw.lastLandscapeRot;
+      }
+      autoState.loadedActive = raw.active === true;
+      autoState.loadedSuppressed = raw.suppressed === true;
+      autoState.phase = autoState.loadedSuppressed ? 'suppressed' : autoState.loadedActive ? 'active' : 'idle';
+    } catch {
+      /* ignore malformed persistence */
+    }
+  }
+
+  function saveAutoState() {
+    try {
+      if (autoState.phase === 'idle') {
+        sessionStorage.removeItem(AUTO_ROT_KEY);
+        return;
+      }
+      sessionStorage.setItem(
+        AUTO_ROT_KEY,
+        JSON.stringify({
+          active: autoState.phase === 'active',
+          suppressed: autoState.phase === 'suppressed',
+          previousRot: autoState.previousRot,
+          sessionKey: autoState.sessionKey,
+          suppressedSessionKey: autoState.suppressedSessionKey,
+          lastLandscapeRot: autoState.lastLandscapeRot,
+        }),
+      );
+    } catch {
+      /* ignore quota */
+    }
+  }
+
+  loadAutoState();
 
   let barEl = null;
   let scrimEl = null;
@@ -135,34 +195,43 @@
     let lastErr = null;
     for (let i = 0; i < bases.length; i++) {
       const base = bases[i];
-      try {
-        const csrfToken = await smartImeCsrf(base);
-        const response = await fetch(`${base}/api/plugins/official.uu-remote/panel/rpc`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'content-type': 'application/json',
-            ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}),
-          },
-          body: JSON.stringify({ op, payload }),
-        });
-        if ((response.status === 404 || response.status === 502) && bases.length > 1 && i === 0) {
-          smartImeCsrfPromise = null;
-          continue;
-        }
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok || body.error) throw new Error(body.error || `输入法请求失败 (${response.status})`);
-        smartImeResolvedBase = base;
-        return body.result;
-      } catch (err) {
-        lastErr = err;
-        if (bases.length > 1 && i === 0) {
-          smartImeCsrfPromise = null;
-          continue;
+      let retriedCsrf = false;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const csrfToken = await smartImeCsrf(base);
+          const response = await fetch(`${base}/api/plugins/official.uu-remote/panel/rpc`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'content-type': 'application/json',
+              ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}),
+            },
+            body: JSON.stringify({ op, payload }),
+          });
+          if (response.status === 403 && !retriedCsrf) {
+            retriedCsrf = true;
+            smartImeCsrfPromise = null;
+            continue;
+          }
+          if ((response.status === 404 || response.status === 502) && bases.length > 1 && i === 0) {
+            smartImeCsrfPromise = null;
+            break;
+          }
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok || body.error) throw new Error(body.error || `input method request failed (${response.status})`);
+          smartImeResolvedBase = base;
+          return body.result;
+        } catch (err) {
+          lastErr = err;
+          if (bases.length > 1 && i === 0) {
+            smartImeCsrfPromise = null;
+            break;
+          }
+          break;
         }
       }
     }
-    throw lastErr || new Error('输入法请求失败');
+    throw lastErr || new Error('input method request failed');
   }
 
   async function probeDisplay(options = {}) {
@@ -485,13 +554,194 @@
     }
   }
 
-  function setRot(nextRot) {
-    const valid = ['off', 'cw', 'ccw', 'upright'].includes(nextRot) ? nextRot : 'off';
+  function isValidRot(value) {
+    return ['off', 'cw', 'ccw', 'upright'].includes(value);
+  }
+
+  function requestAutoFocus() {
+    if (autoState.focusRequested) return;
+    autoState.focusRequested = true;
+    try {
+      window.focus();
+    } catch {
+      /* browser may reject scripted focus */
+    }
+    void smartImeRpc('focus-window', {}).catch(() => {
+      /* focus is best effort; rotation must not fail with it */
+    });
+  }
+
+  function applyAutoTarget(target) {
+    if (!target || target.active !== true || !isValidRot(target.targetRot)) return;
+    if (state.rot !== target.targetRot) setRot(target.targetRot, { source: 'auto' });
+  }
+
+  function resetAutoState() {
+    autoState.phase = 'idle';
+    autoState.sessionKey = '';
+    autoState.suppressedSessionKey = '';
+    autoState.pendingRestore = false;
+    autoState.pendingRestoreAt = 0;
+    autoState.focusRequested = false;
+    autoState.loadedActive = false;
+    autoState.loadedSuppressed = false;
+    autoState.missCount = 0;
+    saveAutoState();
+  }
+
+  function finishAutoRestore() {
+    const previous = autoState.previousRot || 'off';
+    resetAutoState();
+    setRot(previous, { source: 'restore' });
+  }
+
+  function requestAutoRestore() {
+    if (autoState.phase !== 'active') {
+      resetAutoState();
+      return;
+    }
+    if (state.imeOpen && state.imeBuffer.length > 0) {
+      autoState.pendingRestore = true;
+      autoState.pendingRestoreAt = Date.now();
+      return;
+    }
+    finishAutoRestore();
+  }
+
+  function tryPendingRestore() {
+    if (!autoState.pendingRestore) return false;
+    if (state.imeOpen && state.imeBuffer.length > 0 && Date.now() - autoState.pendingRestoreAt < 10000) {
+      return true;
+    }
+    finishAutoRestore();
+    return true;
+  }
+
+  function handleAutoSnapshot(snapshot) {
+    if (!snapshot || snapshot.autoRotateMode === 'off') {
+      if (autoState.phase === 'active') requestAutoRestore();
+      else if (autoState.phase === 'suppressed') resetAutoState();
+      return false;
+    }
+    if (tryPendingRestore()) return true;
+
+    const helper = globalThis && globalThis.__CLOWDER_UU_DISPLAY_MATCH__;
+    const target =
+      helper && typeof helper.evaluateUuAutoTarget === 'function'
+        ? helper.evaluateUuAutoTarget(snapshot, { lastLandscapeRot: autoState.lastLandscapeRot })
+        : { active: false };
+
+    if (autoState.phase === 'active') {
+      if (target.active) {
+        const focusOnFirstProbe = autoState.loadedActive === true;
+        autoState.loadedActive = false;
+        autoState.loadedSuppressed = false;
+        autoState.missCount = 0;
+        if (target.sessionKey && target.sessionKey !== autoState.sessionKey) autoState.sessionKey = target.sessionKey;
+        applyAutoTarget(target);
+        if (focusOnFirstProbe) requestAutoFocus();
+        saveAutoState();
+        return true;
+      }
+      autoState.missCount += 1;
+      if (autoState.loadedActive || autoState.missCount >= 2) {
+        autoState.loadedActive = false;
+        requestAutoRestore();
+      }
+      return true;
+    }
+
+    if (autoState.phase === 'suppressed') {
+      if (target.active) {
+        autoState.missCount = 0;
+        if (target.sessionKey && target.sessionKey !== autoState.suppressedSessionKey) {
+          autoState.phase = 'active';
+          autoState.previousRot = state.rot;
+          autoState.sessionKey = target.sessionKey;
+          autoState.suppressedSessionKey = '';
+          autoState.loadedSuppressed = false;
+          autoState.focusRequested = false;
+          saveAutoState();
+          applyAutoTarget(target);
+          requestAutoFocus();
+        }
+        return true;
+      }
+      autoState.missCount += 1;
+      if (autoState.missCount >= 2) resetAutoState();
+      return true;
+    }
+
+    if (!target.active) {
+      autoState.loadedActive = false;
+      autoState.loadedSuppressed = false;
+      return true;
+    }
+    autoState.previousRot = state.rot;
+    autoState.phase = 'active';
+    autoState.sessionKey = target.sessionKey || '';
+    autoState.missCount = 0;
+    autoState.loadedActive = false;
+    autoState.loadedSuppressed = false;
+    autoState.focusRequested = false;
+    saveAutoState();
+    applyAutoTarget(target);
+    requestAutoFocus();
+    return true;
+  }
+
+  async function autoProbeCycle() {
+    if (!isPluginEnabled()) return false;
+    if (autoState.probing) return true;
+    if (document.visibilityState && document.visibilityState !== 'visible') return true;
+    autoState.probing = true;
+    try {
+      const snapshot = await probeDisplay();
+      return handleAutoSnapshot(snapshot);
+    } catch {
+      return true;
+    } finally {
+      autoState.probing = false;
+    }
+  }
+
+  function startAutoProbe() {
+    if (autoState.timer || autoState.startTimer) return;
+    autoState.startTimer = setTimeout(async () => {
+      autoState.startTimer = null;
+      const enabled = await autoProbeCycle();
+      if (enabled && !autoState.timer) {
+        autoState.timer = setInterval(async () => {
+          const stillEnabled = await autoProbeCycle();
+          if (!stillEnabled && autoState.timer) {
+            clearInterval(autoState.timer);
+            autoState.timer = null;
+          }
+        }, AUTO_PROBE_MS);
+      }
+    }, 1500);
+  }
+
+  function setRot(nextRot, options = {}) {
+    const valid = isValidRot(nextRot) ? nextRot : 'off';
+    const source = options.source === 'auto' || options.source === 'restore' ? options.source : 'manual';
+    if (source === 'manual' && autoState.phase === 'active') {
+      if (valid === 'off' || valid === 'upright') {
+        autoState.phase = 'suppressed';
+        autoState.suppressedSessionKey = autoState.sessionKey;
+        saveAutoState();
+      } else if (valid === 'cw' || valid === 'ccw') {
+        autoState.lastLandscapeRot = valid;
+        saveAutoState();
+      }
+    }
     state.rot = valid;
     if (valid !== 'off') {
-      state.lastRot = valid;
+      if (source !== 'auto') {
+        state.lastRot = valid;
+        savePrefs();
+      }
       state.manualOffOnPortrait = false;
-      savePrefs();
     } else {
       if (window.innerHeight > window.innerWidth * 1.2) {
         state.manualOffOnPortrait = true;
@@ -504,7 +754,7 @@
       setAppNavOpen(false);
     }
     try {
-      sessionStorage.setItem(SESSION_ROT_KEY, valid);
+      if (source !== 'auto') sessionStorage.setItem(SESSION_ROT_KEY, valid);
     } catch {
       /* ignore */
     }
@@ -1470,14 +1720,6 @@
   });
 
   window.addEventListener('resize', function () {
-    const isPortraitDisplay = window.innerHeight > window.innerWidth * 1.2 && window.innerWidth >= 320;
-    if (!isPortraitDisplay) {
-      state.manualOffOnPortrait = false;
-    }
-    if (state.rot === 'off' && isPortraitDisplay && !state.manualOffOnPortrait) {
-      setRot('upright');
-      return;
-    }
     if (state.rot !== 'off') syncAll();
   });
 
@@ -1533,12 +1775,31 @@
     getState: function () {
       return Object.assign({}, state);
     },
+    getAutoState: function () {
+      return {
+        phase: autoState.phase,
+        previousRot: autoState.previousRot,
+        sessionKey: autoState.sessionKey,
+        suppressedSessionKey: autoState.suppressedSessionKey,
+        lastLandscapeRot: autoState.lastLandscapeRot,
+        pendingRestore: autoState.pendingRestore,
+        missCount: autoState.missCount,
+      };
+    },
     refresh: syncAll,
   };
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', syncAll, { once: true });
+    document.addEventListener(
+      'DOMContentLoaded',
+      function () {
+        syncAll();
+        startAutoProbe();
+      },
+      { once: true },
+    );
   } else {
     syncAll();
+    startAutoProbe();
   }
 })();

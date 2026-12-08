@@ -1,0 +1,85 @@
+{
+  "timestamp": 1796711666743,
+  "screen": {
+    "width": 1440,
+    "height": 900,
+    "availWidth": 1440,
+    "availHeight": 900,
+    "availLeft": 0,
+    "availTop": 0,
+    "isExtended": false,
+    "orientation": "landscape-primary"
+  },
+  "window": {
+    "innerWidth": 1440,
+    "innerHeight": 900,
+    "outerWidth": 1440,
+    "outerHeight": 900,
+    "screenX": 10,
+    "screenY": 10,
+    "devicePixelRatio": 1
+  },
+  "screenDetails": {
+    "permission": "prompt",
+    "current": null,
+    "screens": []
+  },
+  "displays": [
+    {
+      "deviceName": "\\\\.\\DISPLAY8",
+      "adapterName": "GameViewer Virtual Display Adapter",
+      "isGameViewer": true,
+      "attachedToDesktop": true,
+      "isPrimary": true,
+      "physicalBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 2560,
+        "height": 1440
+      },
+      "dpiScale": 1,
+      "logicalBounds": {
+        "left": 0,
+        "top": 0,
+        "width": 2560,
+        "height": 1440
+      },
+      "orientation": "landscape"
+    }
+  ],
+  "uuRuntime": {
+    "daemonRunning": true,
+    "muxProcessActive": false,
+    "visibleUuWindows": [
+      {
+        "processName": "GameViewerServer",
+        "className": "GameViewerPrivacyMonitorWindowClass",
+        "width": 1,
+        "height": 1,
+        "topMost": true
+      }
+    ]
+  },
+  "matchedDisplay": {
+    "deviceName": "\\\\.\\DISPLAY8",
+    "adapterName": "GameViewer Virtual Display Adapter",
+    "isGameViewer": true,
+    "attachedToDesktop": true,
+    "isPrimary": true,
+    "physicalBounds": {
+      "left": 0,
+      "top": 0,
+      "width": 2560,
+      "height": 1440
+    },
+    "dpiScale": 1,
+    "logicalBounds": {
+      "left": 0,
+      "top": 0,
+      "width": 2560,
+      "height": 1440
+    },
+    "orientation": "landscape",
+    "matchedBy": "logical"
+  }
+}

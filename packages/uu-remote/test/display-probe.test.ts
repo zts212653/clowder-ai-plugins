@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import { createDisplayProbe } from '../runtime/display-probe.js';
+import { focusClowderWindow, isClowderBrowserWindow } from '../runtime/window-focus.js';
 import { RemoteWorkspaceService } from '../runtime/service.js';
 
 const display = {
@@ -33,6 +34,45 @@ test('display-probe RPC delegates to the injected read-only probe', async () => 
   });
 
   assert.deepEqual(await service.dispatchRpc('display-probe'), expected);
+});
+
+test('focus-window RPC delegates only the narrow focus action', async () => {
+  const expected = { supported: true, focused: true, foreground: true };
+  const service = new RemoteWorkspaceService({
+    host: {},
+    upstream: {},
+    serverStatus: () => ({ state: 'idle' }),
+    focusWindow: async () => expected,
+  });
+  assert.deepEqual(await service.dispatchRpc('focus-window'), expected);
+});
+
+test('focus helper scopes window matching to browser processes and Clowder title', async () => {
+  assert.equal(isClowderBrowserWindow('msedge', 'Clowder AI - 用户配置 1 - Microsoft Edge'), true);
+  assert.equal(isClowderBrowserWindow('chrome', 'Clowder AI'), true);
+  assert.equal(isClowderBrowserWindow('Clowder AI', 'Clowder AI'), true);
+  assert.equal(isClowderBrowserWindow('Clowder AI', 'Other site'), false);
+  assert.equal(isClowderBrowserWindow('notepad', 'Clowder AI'), false);
+  assert.equal(isClowderBrowserWindow('msedge', 'GitHub - Clowder issue'), false);
+  assert.equal(isClowderBrowserWindow('msedge', 'Other site'), false);
+  assert.deepEqual(await focusClowderWindow({ platform: 'linux' }), {
+    supported: false,
+    focused: false,
+    reason: 'unsupported_platform',
+  });
+});
+
+test('display-probe RPC honors autoRotateMode=off without changing probe data', async () => {
+  const service = new RemoteWorkspaceService({
+    host: { config: { get: async () => 'off' } },
+    upstream: {},
+    serverStatus: () => ({ state: 'idle' }),
+    displayProbe: async () => ({ ...rawProbe, timestamp: 4321 }),
+  });
+  const result = await service.dispatchRpc('display-probe');
+  assert.equal(result.autoRotateMode, 'off');
+  assert.equal(result.timestamp, 4321);
+  assert.deepEqual(result.displays, [display]);
 });
 
 test('display probe degrades gracefully on non-Windows platforms', async () => {
@@ -187,6 +227,51 @@ test('client probe never requests getScreenDetails unless permission is granted 
 
   await probe({ requestPermission: true });
   assert.equal(screenDetailRequests, 1);
+});
+
+test('client auto target uses real A/B/C display fixtures', () => {
+  const source = readFileSync(new URL('../console/components/00-display-match.js', import.meta.url), 'utf8');
+  const context = vm.createContext({});
+  vm.runInContext(source, context);
+  const evaluate = context.__CLOWDER_UU_DISPLAY_MATCH__.evaluateUuAutoTarget;
+  const fixture = (name: string) =>
+    JSON.parse(readFileSync(new URL(`./fixtures/uu-display-${name}.json`, import.meta.url), 'utf8'));
+
+  assert.deepEqual(JSON.parse(JSON.stringify(evaluate(fixture('A'), { lastLandscapeRot: 'cw' }))), {
+    active: false,
+    targetRot: null,
+    sessionKey: null,
+    isGameViewer: false,
+    direct: false,
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(evaluate(fixture('C'), { lastLandscapeRot: 'cw' }))), {
+    active: false,
+    targetRot: null,
+    sessionKey: null,
+    isGameViewer: false,
+    direct: false,
+  });
+
+  const b = evaluate(fixture('B'), { lastLandscapeRot: 'ccw' });
+  assert.equal(b.active, true);
+  assert.equal(b.isGameViewer, true);
+  assert.equal(b.targetRot, 'ccw');
+  assert.equal(b.sessionKey, '\\\\.\\DISPLAY8:landscape:vdisp');
+
+  const portrait = fixture('B');
+  portrait.matchedDisplay.orientation = 'portrait';
+  portrait.screen.width = 960;
+  portrait.screen.height = 1707;
+  assert.equal(evaluate(portrait, { lastLandscapeRot: 'ccw' }).targetRot, 'upright');
+
+  const direct = fixture('B');
+  direct.matchedDisplay.isGameViewer = false;
+  direct.uuRuntime.muxProcessActive = true;
+  const directTarget = evaluate(direct, { lastLandscapeRot: 'ccw' });
+  assert.equal(directTarget.active, true);
+  assert.equal(directTarget.isGameViewer, false);
+  assert.equal(directTarget.targetRot, 'ccw');
+  assert.equal(directTarget.sessionKey, '\\\\.\\DISPLAY8:landscape:direct');
 });
 
 test('client display matcher falls back to physical pixels when logical bounds are absent', () => {

@@ -1,0 +1,245 @@
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const FOCUS_MARKER = '@@UU_FOCUS@@';
+const FOCUS_TIMEOUT_MS = 4000;
+
+const BROWSER_PROCESS_NAMES = new Set([
+  'msedge',
+  'chrome',
+  'brave',
+  'firefox',
+  'vivaldi',
+  'opera',
+  'clowder ai',
+  'clowder-ai',
+  'clowder',
+  'cat-cafe',
+  'catcafe',
+]);
+
+/*
+ * Narrow Windows-only helper: find a visible browser window whose title
+ * contains the Clowder brand, restore it if minimized, and bring it forward.
+ *
+ * Window titles are inspected only for browser processes and are never
+ * returned to the page, logged, or included in the RPC result.
+ */
+const WINDOWS_FOCUS_SCRIPT = String.raw`
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class ClowderWindowFocus
+{
+    private const int SwRestore = 9;
+    private const int GwlExStyle = -20;
+    private const long WsExTopmost = 0x00000008;
+    private static readonly IntPtr HwndTopmost = new IntPtr(-1);
+    private static readonly IntPtr HwndNotTopmost = new IntPtr(-2);
+    private const uint SwpNomove = 0x0002;
+    private const uint SwpNosize = 0x0001;
+    private const uint SwpShowwindow = 0x0040;
+
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextLengthW(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextW(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    private static readonly HashSet<string> BrowserNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "msedge", "chrome", "brave", "firefox", "vivaldi", "opera",
+        "clowder ai", "clowder-ai", "clowder", "cat-cafe", "catcafe"
+    };
+
+    public static object Focus()
+    {
+        var candidates = new List<IntPtr>();
+        try
+        {
+            EnumWindows((hWnd, lParam) =>
+            {
+                if (!IsWindowVisible(hWnd)) return true;
+                uint pid;
+                GetWindowThreadProcessId(hWnd, out pid);
+                if (pid == 0) return true;
+                string processName;
+                try
+                {
+                    processName = Process.GetProcessById((int)pid).ProcessName ?? "";
+                }
+                catch
+                {
+                    return true;
+                }
+                if (!BrowserNames.Contains(processName)) return true;
+                int length = GetWindowTextLengthW(hWnd);
+                if (length <= 0) return true;
+                var title = new StringBuilder(length + 1);
+                GetWindowTextW(hWnd, title, title.Capacity);
+                if (title.ToString().IndexOf("Clowder AI", StringComparison.OrdinalIgnoreCase) < 0) return true;
+                candidates.Add(hWnd);
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch
+        {
+            return new { supported = true, focused = false, reason = "enum_failed" };
+        }
+
+        if (candidates.Count == 0) {
+            return new { supported = true, focused = false, reason = "not_found" };
+        }
+
+        var target = candidates[0];
+        try
+        {
+            if (IsIconic(target)) ShowWindowAsync(target, SwRestore);
+            SetWindowPos(target, HwndTopmost, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpShowwindow);
+            bool foreground = SetForegroundWindow(target);
+            BringWindowToTop(target);
+            SetWindowPos(target, HwndNotTopmost, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpShowwindow);
+            return new
+            {
+                supported = true,
+                focused = true,
+                foreground,
+                alreadyForeground = GetForegroundWindow() == target
+            };
+        }
+        catch
+        {
+            return new { supported = true, focused = false, reason = "focus_failed" };
+        }
+    }
+}
+'@
+
+try {
+    $result = [ClowderWindowFocus]::Focus()
+    Write-Output ('@@UU_FOCUS@@' + ($result | ConvertTo-Json -Compress -Depth 4))
+} catch {
+    Write-Output ('@@UU_FOCUS@@' + (@{ supported = $true; focused = $false; reason = 'focus_failed' } | ConvertTo-Json -Compress))
+}
+`;
+
+function parseFocusOutput(stdout) {
+  const line = String(stdout ?? '')
+    .split(/\r?\n/)
+    .filter((entry) => entry.startsWith(FOCUS_MARKER))
+    .at(-1);
+  if (!line) return { supported: false, focused: false, reason: 'focus_no_output' };
+  try {
+    return JSON.parse(line.slice(FOCUS_MARKER.length));
+  } catch {
+    return { supported: false, focused: false, reason: 'focus_invalid_json' };
+  }
+}
+
+export function isClowderBrowserWindow(processName, title) {
+  const process = String(processName ?? '').toLowerCase();
+  const windowTitle = String(title ?? '');
+  return BROWSER_PROCESS_NAMES.has(process) && /clowder ai/i.test(windowTitle);
+}
+
+export async function focusClowderWindow(options = {}) {
+  const platform = options.platform ?? process.platform;
+  if (platform !== 'win32') return { supported: false, focused: false, reason: 'unsupported_platform' };
+
+  const powershell = join(
+    process.env.SystemRoot || 'C:\\Windows',
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe',
+  );
+  let tempDir = null;
+  try {
+    tempDir = await mkdtemp(join(tmpdir(), 'uu-window-focus-'));
+    const scriptPath = join(tempDir, 'focus.ps1');
+    await writeFile(scriptPath, WINDOWS_FOCUS_SCRIPT, { mode: 0o600, encoding: 'utf8' });
+    return await new Promise((resolve) => {
+      let settled = false;
+      let stdout = '';
+      let timer = null;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(result);
+      };
+      let child;
+      try {
+        child = spawn(
+          powershell,
+          ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
+          { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+        );
+      } catch {
+        resolve({ supported: false, focused: false, reason: 'focus_spawn_failed' });
+        return;
+      }
+      timer = setTimeout(() => {
+        try {
+          child.kill();
+        } catch {
+          /* best effort */
+        }
+        finish({ supported: false, focused: false, reason: 'focus_timeout' });
+      }, FOCUS_TIMEOUT_MS);
+      timer.unref?.();
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk;
+      });
+      child.on('error', () => finish({ supported: false, focused: false, reason: 'focus_process_failed' }));
+      child.on('close', () => finish(parseFocusOutput(stdout)));
+    });
+  } catch {
+    return { supported: false, focused: false, reason: 'focus_failed' };
+  } finally {
+    if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+export { FOCUS_MARKER, WINDOWS_FOCUS_SCRIPT };

@@ -121,6 +121,7 @@ export function createUuRemotePlugin(options = {}) {
             touchKeyboard,
             smartIme,
             displayProbe: options.displayProbe,
+            focusWindow: options.focusWindow,
             listenPortOverride: options.listenPort,
             serverStatus: () => server.status(),
             openWindow: () =>
