@@ -85,7 +85,7 @@ export function createKnowledgeFeed(
 
         const sourceSensitivity = marker.sourceSensitivity ??
           (collections ? current?.sourceSensitivity : collectionSensitivity(config.dataDir, sourceCollectionId));
-        if (!collections && sourceCollectionId && !sourceSensitivity) {
+        if (sourceCollectionId && !sourceSensitivity) {
           return { status: 400, error: 'Source collection sensitivity is unavailable' };
         }
         if (!targetCollectionId && (sourceSensitivity === 'private' || sourceSensitivity === 'restricted')) {

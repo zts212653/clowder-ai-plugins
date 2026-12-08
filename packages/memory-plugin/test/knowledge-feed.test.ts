@@ -88,6 +88,7 @@ test('knowledge approval preserves external target policy, exact file paths and 
   let indexed: string[] = [];
   let catalogAvailable = true;
   let availableStore = true;
+  let sourceKnown = true;
   let state = 'active';
   let targetSensitivity: 'private' | 'internal' = 'internal';
   const feed = createKnowledgeFeed(db, {
@@ -98,7 +99,7 @@ test('knowledge approval preserves external target policy, exact file paths and 
       assert.equal(input.sourceCollectionId, 'source:private');
       return {
         catalogAvailable,
-        sourceSensitivity: 'private',
+        ...(sourceKnown ? { sourceSensitivity: 'private' as const } : {}),
         ...(input.targetCollectionId === 'external:warehouse' ? {
           target: {
             id: input.targetCollectionId, sensitivity: targetSensitivity, status: state,
@@ -138,6 +139,9 @@ test('knowledge approval preserves external target policy, exact file paths and 
   availableStore = false;
   assert.deepEqual(await approve('external', true), { status: 400, error: 'Target collection store unavailable: external:warehouse' });
   availableStore = true;
+  sourceKnown = false;
+  assert.deepEqual(await approve('external', true), { status: 400, error: 'Source collection sensitivity is unavailable' });
+  sourceKnown = true;
   const denied = await approve('external');
   assert.ok('error' in denied && denied.error === 'visibility-widening requires confirmation');
   assert.deepEqual(indexed, []);
