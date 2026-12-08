@@ -5,13 +5,19 @@ class AppServerRejection extends Error {
   constructor(error) {
     super('Codex App Server rejected the request');
     if (error?.code === -32600 && typeof error.message === 'string') {
-      this.missingRolloutId = /^no rollout found for thread id ([a-f0-9-]+)$/iu.exec(error.message.trim())?.[1];
+      const message = error.message.trim();
+      this.missingRolloutId = /^no rollout found for thread id ([a-f0-9-]+)$/iu.exec(message)?.[1];
+      this.activeWriterId = /^thread ([^\s\x00-\x1f]+) already has an active writer$/u.exec(message)?.[1];
     }
   }
 }
 
 export function isMissingSavedThread(error, expected) {
   return error instanceof AppServerRejection && error.missingRolloutId !== undefined && error.missingRolloutId === expected;
+}
+
+export function isActiveWriterRejection(error, expected) {
+  return typeof expected === 'string' && error instanceof AppServerRejection && error.activeWriterId === expected;
 }
 
 export function createAppServerRpc(process) {
@@ -85,11 +91,14 @@ export function createAppServerRpc(process) {
     notify(method) {
       return write({ method });
     },
-    async request(method, params) {
+    async request(method, params, signal) {
+      signal?.throwIfAborted();
       if (closed) throw new Error('Codex App Server connection closed');
       const id = nextId++;
       const response = Promise.withResolvers();
       pending.set(id, response);
+      const onAbort = () => response.reject(signal.reason);
+      signal?.addEventListener('abort', onAbort, { once: true });
       let timer;
       const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('Codex App Server request timed out')), REQUEST_TIMEOUT_MS);
@@ -100,6 +109,7 @@ export function createAppServerRpc(process) {
         return (await Promise.race([exchange, timeout]))[1];
       } finally {
         clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
         pending.delete(id);
       }
     },

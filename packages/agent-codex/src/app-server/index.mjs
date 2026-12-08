@@ -2,7 +2,8 @@ import { appServerTurnUsage, prepareWatcherPlan, watcherHistoryCall, watcherTool
 import { matchesLiveMcpInventory, runLiveSession } from './live-session.mjs';
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
-import { createAppServerRpc, isMissingSavedThread } from './app-server-rpc.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createAppServerRpc, isActiveWriterRejection, isMissingSavedThread } from './app-server-rpc.mjs';
 import { parseMcpPolicy, matchesMcpConfiguration, matchesMcpInventory } from './mcp-inventory.mjs';
 import { projectCodexSubexecution } from './subexecution-identity.mjs';
 import { createCodexSubexecutionTracker } from './subexecution-tracker.mjs';
@@ -12,6 +13,9 @@ import { nativeCapabilitySource } from './capability-source.mjs';
 import { nativeFork, nativeStatus } from './native-status.mjs';
 
 const STOP_GRACE_MS = 5_000;
+const ACTIVE_WRITER_WAIT_MS = 60_000;
+const ACTIVE_WRITER_MAX_DELAY_MS = 5_000;
+const ACTIVE_WRITER_FIRST_DELAY_MS = 250;
 const nativeId = (value) => typeof value === 'string' && /^[^\s\x00-\x1f]{1,512}$/.test(value);
 const unavailable = { status: 'unavailable' };
 const failed = { type: 'done', outcome: 'failed', errorCode: 'codex_app_server_unavailable' };
@@ -127,6 +131,7 @@ function create() {
             const roleInstructions = expected && input.instructions?.trim() ? input.instructions : undefined;
             let rpc;
             let checkingSavedThread = false;
+            let waitingForWriter = false;
             let failureReason = 'Codex App Server transport unavailable';
             try {
               context.signal.throwIfAborted();
@@ -190,7 +195,7 @@ function create() {
                 }
               }
               checkingSavedThread = Boolean(expected);
-              const result = await rpc.request(expected ? 'thread/resume' : 'thread/start', {
+              const threadParams = {
                 ...(expected ? { threadId: expected, excludeTurns: true } : {}),
                 ...(input.cwd ? { cwd: input.cwd } : {}),
                 ...(watcherPlan ? {
@@ -202,14 +207,33 @@ function create() {
                 sandbox: nativePolicy?.sandbox ?? 'read-only',
                 approvalPolicy: nativePolicy?.approvalPolicy ?? 'never',
                 ...(nativePolicy ? { approvalsReviewer: 'auto_review' } : {}),
-              });
+              };
+              let result;
+              let resumeSignal = context.signal;
+              let retryDelay = ACTIVE_WRITER_FIRST_DELAY_MS;
+              for (;;) {
+                try {
+                  result = await rpc.request(expected ? 'thread/resume' : 'thread/start', threadParams, resumeSignal);
+                  break;
+                } catch (error) {
+                  if (input.waitForActiveWriter !== true || watcher || liveMcpServers !== undefined ||
+                      !isActiveWriterRejection(error, expected)) throw error;
+                  if (!waitingForWriter) {
+                    waitingForWriter = true;
+                    resumeSignal = AbortSignal.any([context.signal, AbortSignal.timeout(ACTIVE_WRITER_WAIT_MS)]);
+                  }
+                  await delay(retryDelay, undefined, { signal: resumeSignal });
+                  retryDelay = Math.min(retryDelay * 2, ACTIVE_WRITER_MAX_DELAY_MS);
+                }
+              }
               const id = result?.thread?.id;
               context.signal.throwIfAborted();
               if (oauth && (!savedOAuthId.test(id ?? '') || (expected && id !== expected) ||
                 !matchesOAuthThread(result?.thread, input.cwd, modelProvider))) throw new Error(failureReason);
               if (!nativeId(id) || (expected && id !== expected)) {
                 await rpc.close().catch(() => undefined);
-                return expected ? resumeUnavailable : { ok: false, code: 'failed', reason: failureReason };
+                return expected && !waitingForWriter ? resumeUnavailable
+                  : { ok: false, code: 'failed', reason: failureReason };
               }
               sessions.set(input.sessionId, {
                 rpc, nativeId: id, model: input.model, effort: input.effort, mcpPolicy, nativePolicy,
@@ -223,6 +247,8 @@ function create() {
               return { ok: true, binding: { state: 'bound', nativeSessionId: id } };
             } catch (error) {
               await rpc?.close().catch(() => undefined);
+              if (waitingForWriter || isActiveWriterRejection(error, expected))
+                return { ok: false, code: 'failed', reason: 'Codex native thread resume stopped after writer contention' };
               if (!context.signal.aborted && checkingSavedThread && isMissingSavedThread(error, expected)) return resumeUnavailable;
               return { ok: false, code: 'failed', reason: failureReason };
             }

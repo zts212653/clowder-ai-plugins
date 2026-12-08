@@ -9,6 +9,8 @@ export const nativeTurn = 'native-turn';
 
 export function fixture({
   resumeThread = nativeThread,
+  resumeFrames = [],
+  onResume,
   resumePreferences = { model: 'gpt-5.2', reasoningEffort: 'medium' },
   initializeUserAgent = 'clowder-ai/0.173.0 (Windows; x86_64)',
   interrupted = false,
@@ -20,6 +22,7 @@ export function fixture({
 } = {}) {
   const processes = [];
   const starts = [];
+  const nextResumeFrames = [...resumeFrames];
   const turnRequested = Promise.withResolvers();
   const interruptRequested = Promise.withResolvers();
   const context = {
@@ -58,7 +61,12 @@ export function fixture({
               else reply(configResponse);
             }
             if (message.method === 'thread/start') reply({ thread: { id: nativeThread } });
-            if (message.method === 'thread/resume') reply({ thread: { id: resumeThread }, ...resumePreferences });
+            if (message.method === 'thread/resume') {
+              const frame = nextResumeFrames.shift();
+              if (frame === undefined) reply({ thread: { id: resumeThread }, ...resumePreferences });
+              else if (frame !== null) send({ id: message.id, ...frame });
+              onResume?.();
+            }
             if (message.method === 'turn/start') {
               turnRequested.resolve();
               if (!interrupted && !holdTurn) {
