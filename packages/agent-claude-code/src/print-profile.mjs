@@ -13,6 +13,20 @@ const protectedAuth = [
   'CLAUDE_CODE_HOST_AUTH_ENV_VAR', 'CLAUDE_CODE_OAUTH_TOKEN_REFRESH_URL',
 ];
 
+export function isolateMcpEnvironment(servers) {
+  const inheritedHostIdentity = Object.fromEntries([
+    'CAT_CAFE_CREDENTIAL_FILE', 'CAT_CAFE_NATIVE_TURN_CREDENTIAL_FILE', 'CAT_CAFE_NATIVE_CONNECTION_ID',
+    'CAT_CAFE_INVOCATION_ID', 'CAT_CAFE_CALLBACK_TOKEN', 'CAT_CAFE_API_URL', 'CAT_CAFE_DATA_DIR',
+    'ALLOWED_WORKSPACE_DIRS',
+  ].map((key) => [key, '']));
+  return Object.fromEntries(Object.entries(servers).map(([name, server]) => [
+    name,
+    typeof server.command === 'string'
+      ? { ...server, env: { ...inheritedHostIdentity, ...server.env } }
+      : server,
+  ]));
+}
+
 async function readLocalFile(path) {
   const stat = await lstat(path).catch((error) => {
     if (error.code !== 'ENOENT') throw error;

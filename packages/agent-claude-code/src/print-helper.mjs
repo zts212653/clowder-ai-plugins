@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
-import { printEnvironment, printSettings, readPrintIdentity } from './print-profile.mjs';
+import { isolateMcpEnvironment, printEnvironment, printSettings, readPrintIdentity } from './print-profile.mjs';
 
 const launch = JSON.parse(await readFile(process.env.AGENT_ADAPTER_INPUT_FILE, 'utf8'));
 const write = (value) => new Promise((resolve, reject) => {
@@ -48,14 +48,7 @@ async function run() {
     args.push('--settings', settingsPath);
   }
   if (!readOnly && Object.keys(launch.mcpConfiguration?.mcpServers ?? {}).length) {
-    const inherited = Object.fromEntries([
-      'CAT_CAFE_CREDENTIAL_FILE', 'CAT_CAFE_NATIVE_TURN_CREDENTIAL_FILE', 'CAT_CAFE_NATIVE_CONNECTION_ID',
-      'CAT_CAFE_INVOCATION_ID', 'CAT_CAFE_CALLBACK_TOKEN', 'CAT_CAFE_API_URL', 'CAT_CAFE_DATA_DIR',
-      'ALLOWED_WORKSPACE_DIRS',
-    ].map((key) => [key, '']));
-    const mcpServers = Object.fromEntries(Object.entries(launch.mcpConfiguration.mcpServers).map(([name, server]) => [
-      name, typeof server.command === 'string' ? { ...server, env: { ...inherited, ...server.env } } : server,
-    ]));
+    const mcpServers = isolateMcpEnvironment(launch.mcpConfiguration.mcpServers);
     const mcpPath = join(runHome, 'mcp.json');
     await writeFile(mcpPath, JSON.stringify({ mcpServers }), { mode: 0o600, flag: 'wx' });
     args.push('--mcp-config', mcpPath, '--strict-mcp-config');

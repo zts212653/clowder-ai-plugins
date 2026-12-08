@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { lstat, opendir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { nativeId } from '../print-profile.mjs';
+import { isolateMcpEnvironment, nativeId } from '../print-profile.mjs';
 
 const execute = promisify(execFile);
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -175,7 +175,9 @@ export async function stageNativeSdkOptions(launch) {
   let mcpConfigPath;
   if (names.length) {
     mcpConfigPath = join(launch.runHome, 'mcp.json');
-    await writeFile(mcpConfigPath, JSON.stringify({ mcpServers }), { flag: 'wx', mode: 0o600 });
+    await writeFile(mcpConfigPath, JSON.stringify({ mcpServers: isolateMcpEnvironment(mcpServers) }), {
+      flag: 'wx', mode: 0o600,
+    });
   }
   const settingsPath = join(launch.runHome, 'settings.json');
   const settings = launch.readOnly ? { disableAllHooks: true } : JSON.parse(launch.settingsDocument ?? '{}');

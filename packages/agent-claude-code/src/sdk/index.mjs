@@ -384,7 +384,7 @@ export function createClaudeSdkAdapter(query) {
         yield { type: 'done', outcome: 'completed', messageUsage };
       },
       input({ sessionId, invocationId, deliveryId, text, images, force }, context) {
-        if (images?.length) return { status: 'unsupported' };
+        if (images?.length) return { status: 'rejected', reason: 'invalid_input' };
         const turn = activeTurns.get(sessionId);
         if (!turn?.initialized || turn.invocationId !== invocationId ||
             turn.controller.signal.aborted || context?.signal.aborted || !turn.inputs.isAccepting)
