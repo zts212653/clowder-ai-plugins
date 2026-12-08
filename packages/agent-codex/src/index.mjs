@@ -1,7 +1,7 @@
 import primary from './adapter.mjs';
 import carrier from './app-server/index.mjs';
 import { projectControlProcess } from './app-server/control-process.mjs';
-import { inspectCodexImportSession, listCodexImportSessions } from './local-history.mjs';
+import { inspectCodexImportSession, inspectCodexRolloutSnapshot, listCodexImportSessions } from './local-history.mjs';
 
 export default {
   create(manifest) {
@@ -15,9 +15,10 @@ export default {
             const { nativeRuntime, signal } = projectControlProcess(context);
             return nativeRuntime.withControlConnection(signal, (client) => listCodexImportSessions(client, limit));
           },
-          inspectLocalSession: ({ sessionId }, context) => {
+          inspectLocalSession: ({ sessionId, historySnapshot }, context) => {
             if (typeof sessionId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sessionId))
               throw new Error('Invalid Codex session ID');
+            if (historySnapshot) return inspectCodexRolloutSnapshot(sessionId, historySnapshot);
             const { nativeRuntime, signal } = projectControlProcess(context);
             return nativeRuntime.withControlConnection(signal, (client) => inspectCodexImportSession(client, sessionId));
           },

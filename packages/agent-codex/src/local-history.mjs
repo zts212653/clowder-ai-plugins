@@ -97,6 +97,30 @@ export async function inspectCodexImportSession(client, sessionId) {
   return metadata;
 }
 
+export function inspectCodexRolloutSnapshot(sessionId, { prefix, lastActivityAt }) {
+  const first = prefix.indexOf('\n');
+  if (first < 0) throw new Error('Codex rollout metadata is incomplete');
+  const header = JSON.parse(prefix.slice(0, first));
+  const metadata = header?.payload;
+  if (header?.type !== 'session_meta' || metadata?.id !== sessionId ||
+      metadata.model_provider !== 'custom' || typeof metadata.cwd !== 'string' || !isAbsolute(metadata.cwd))
+    throw new Error('Codex rollout has a different session, provider or workspace');
+  let preview = '';
+  for (const line of prefix.slice(first + 1, prefix.lastIndexOf('\n')).split('\n')) {
+    if (!line.includes('"user_message"') && !line.includes('"UserMessage"')) continue;
+    const event = JSON.parse(line);
+    if (event?.type !== 'event_msg') continue;
+    const payload = event.payload;
+    const text = payload?.type === 'user_message' ? payload.message
+      : payload?.type === 'item_completed' && payload.item?.type === 'UserMessage' && Array.isArray(payload.item.content)
+        ? payload.item.content.find(item => item?.type === 'text')?.text : undefined;
+    if (typeof text !== 'string' || !text) continue;
+    preview = text;
+    break;
+  }
+  return { ...projectCodexLocalSession({ id: sessionId, cwd: metadata.cwd, preview }), lastActivityAt };
+}
+
 function isCatCafeSessionInput(value) {
   let text = value.slice(0, 2000).trim();
   // These plugin envelopes precede the original input. Only skip complete known
