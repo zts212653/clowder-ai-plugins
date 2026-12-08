@@ -320,7 +320,7 @@ export class PushMonitor {
   }
 
   #emptyBusyMeta() {
-    return { catNames: new Set(), threadId: null, threadTitle: null, threadKey: null };
+    return { catNames: new Set(), threadId: null, threadTitle: null, threadKey: null, threadKeys: new Set() };
   }
 
   async start() {
@@ -435,9 +435,11 @@ export class PushMonitor {
 
       const shouldNotifyDone = this.config?.pushEvents === 'decisions_and_done';
       const busyMs = now - this.busyRunStartedAt;
-      const threadKey = this.busyMeta.threadKey || 'unknown';
-      const lastDoneAt = this.lastDonePushAt.get(threadKey);
-      const coolingDown = typeof lastDoneAt === 'number' && now - lastDoneAt < DONE_COOLDOWN_MS;
+      const threadKeys = this.busyMeta.threadKeys.size > 0 ? [...this.busyMeta.threadKeys] : ['unknown'];
+      const coolingDown = threadKeys.some((key) => {
+        const lastDoneAt = this.lastDonePushAt.get(key);
+        return typeof lastDoneAt === 'number' && now - lastDoneAt < DONE_COOLDOWN_MS;
+      });
 
       if (shouldNotifyDone && busyMs >= MIN_DONE_BUSY_MS && !coolingDown) {
         const suppressed = await this.#autoPushSuppressed();
@@ -448,7 +450,9 @@ export class PushMonitor {
               threadTitle: this.busyMeta.threadTitle,
             }),
           );
-          if (delivered) this.lastDonePushAt.set(threadKey, now);
+          if (delivered) {
+            for (const key of threadKeys) this.lastDonePushAt.set(key, now);
+          }
         }
       }
       this.#resetBusy();
@@ -471,11 +475,14 @@ export class PushMonitor {
       if (!this.busyMeta.threadTitle && execution?.threadTitle) {
         this.busyMeta.threadTitle = oneLine(execution.threadTitle, 80);
       }
+      const threadKey =
+        (execution?.threadId && `id:${oneLine(execution.threadId, 100)}`) ||
+        (execution?.threadTitle && `title:${oneLine(execution.threadTitle, 80)}`) ||
+        null;
+      if (threadKey) this.busyMeta.threadKeys.add(threadKey);
     }
     this.busyMeta.threadKey =
-      (this.busyMeta.threadId && `id:${this.busyMeta.threadId}`) ||
-      (this.busyMeta.threadTitle && `title:${this.busyMeta.threadTitle}`) ||
-      null;
+      this.busyMeta.threadKeys.size > 0 ? this.busyMeta.threadKeys.values().next().value : null;
   }
 }
 

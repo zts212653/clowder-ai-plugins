@@ -593,7 +593,10 @@ test('official.uu-remote done debounce keeps short gaps and cooldown from floodi
   let now = 1_700_300_000_000;
   let snapshot = {
     decisions: [],
-    activeExecutions: [{ catName: '布偶猫', threadId: 't-debounce', threadTitle: '分段任务' }],
+    activeExecutions: [
+      { catName: '布偶猫', threadId: 't-debounce', threadTitle: '分段任务' },
+      { catName: '缅因猫', threadId: 't-other', threadTitle: '并行任务' },
+    ],
   };
   const host = pushHost({
     pushChannel: 'ntfy',
@@ -621,7 +624,10 @@ test('official.uu-remote done debounce keeps short gaps and cooldown from floodi
     now += 2_000;
     snapshot = {
       decisions: [],
-      activeExecutions: [{ catName: '布偶猫', threadId: 't-debounce', threadTitle: '分段任务' }],
+      activeExecutions: [
+        { catName: '布偶猫', threadId: 't-debounce', threadTitle: '分段任务' },
+        { catName: '缅因猫', threadId: 't-other', threadTitle: '并行任务' },
+      ],
     };
     await monitor.tick();
     snapshot = { decisions: [], activeExecutions: [] };
@@ -632,14 +638,14 @@ test('official.uu-remote done debounce keeps short gaps and cooldown from floodi
 
     snapshot = {
       decisions: [],
-      activeExecutions: [{ catName: '布偶猫', threadId: 't-debounce', threadTitle: '分段任务' }],
+      activeExecutions: [{ catName: '缅因猫', threadId: 't-other', threadTitle: '并行任务' }],
     };
     await monitor.tick();
     snapshot = { decisions: [], activeExecutions: [] };
     await monitor.tick();
     now += 16_000;
     await monitor.tick();
-    assert.equal(spy.calls.length, 1, 'the same thread is inside the five-minute cooldown');
+    assert.equal(spy.calls.length, 1, 'every thread in the completed batch enters the cooldown');
   } finally {
     monitor.stop();
   }

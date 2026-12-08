@@ -188,7 +188,7 @@ public static class UuDisplayProbe
     [DllImport("user32.dll")]
     private static extern bool CloseDesktop(IntPtr hDesktop);
 
-    [DllImport("user32.dll", SetLastError = true)]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr CreateWindowExW(uint dwExStyle, string lpClassName, string lpWindowName, uint dwStyle, int x, int y, int nWidth, int nHeight, IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -217,6 +217,7 @@ public static class UuDisplayProbe
     private static IntPtr _powerWindow = IntPtr.Zero;
     private static IntPtr _powerNotification = IntPtr.Zero;
     private static int _consoleDisplayState = 1;
+    private static int _powerStateReliable = 0;
     private static readonly WndProcDelegate _powerWndProc = PowerWndProc;
 
     private static IntPtr PowerWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
@@ -229,6 +230,7 @@ public static class UuDisplayProbe
                 if (setting.PowerSetting == ConsoleDisplayStateGuid && setting.DataLength >= 1)
                 {
                     _consoleDisplayState = setting.Data;
+                    _powerStateReliable = 1;
                 }
             }
             catch { }
@@ -400,7 +402,9 @@ public static class UuDisplayProbe
                 || haystack.IndexOf("uuyc", StringComparison.OrdinalIgnoreCase) >= 0;
             bool isPrimary = (device.StateFlags & DisplayDevicePrimaryDevice) != 0;
             if (isGameViewer) hasGameViewerDisplay = true;
-            else hasPhysicalDisplay = true;
+            // A non-primary/third-party virtual monitor is not a physical
+            // console screen; only the primary display is a safe signal here.
+            else if (isPrimary) hasPhysicalDisplay = true;
             string orientation = width > height ? "landscape" : (width < height ? "portrait" : "square");
 
             displays.Add(new
@@ -484,8 +488,9 @@ public static class UuDisplayProbe
         PumpPowerMessages();
         bool workstationLocked = IsWorkstationLocked();
         bool uuSessionActive = hasGameViewerDisplay || muxProcessActive || visibleWindows.Count > 0;
-        bool anyScreenUnlockedAndOpen = !workstationLocked
-            && ((hasPhysicalDisplay && _consoleDisplayState != 0) || uuSessionActive);
+        bool consoleDisplayKnown = _powerStateReliable == 1;
+        bool localScreenOpen = hasPhysicalDisplay && consoleDisplayKnown && _consoleDisplayState != 0;
+        bool anyScreenUnlockedAndOpen = !workstationLocked && (localScreenOpen || uuSessionActive);
 
         return new
         {
@@ -501,7 +506,7 @@ public static class UuDisplayProbe
             {
                 supported = true,
                 workstationLocked,
-                consoleDisplayState = _consoleDisplayState,
+                consoleDisplayState = consoleDisplayKnown ? _consoleDisplayState : (int?)null,
                 uuSessionActive,
                 hasPhysicalDisplay,
                 anyScreenUnlockedAndOpen
