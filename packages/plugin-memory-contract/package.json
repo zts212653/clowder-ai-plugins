@@ -18,6 +18,10 @@
       "types": "./dist/library.d.ts",
       "import": "./dist/library.js"
     },
+    "./search": {
+      "types": "./dist/search.d.ts",
+      "import": "./dist/search.js"
+    },
     "./thread-kv": {
       "types": "./dist/thread-kv.d.ts",
       "import": "./dist/thread-kv.js"

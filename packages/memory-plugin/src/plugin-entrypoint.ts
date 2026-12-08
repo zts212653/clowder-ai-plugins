@@ -29,6 +29,7 @@ import {
 } from '@clowder-ai/plugin-sdk';
 
 import type { MemoryHostPorts } from './host-port.js';
+import { dispatchMessageSearch } from './message-search/dispatch.js';
 import { openMemoryStorage } from './open-memory-storage.js';
 import { dispatchMemory } from './operations/dispatch.js';
 import { createEntityDispatch } from './operations/entity.js';
@@ -69,12 +70,13 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 /** The single typed business entry point. */
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
-function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady: boolean): MemoryDescriptor {
+function memoryDescriptor(tasteReady: boolean, projectReady: boolean, diaryReady: boolean, messageSearchReady: boolean): MemoryDescriptor {
   return {
     protocolMajor: MEMORY_PROTOCOL_MAJOR,
     operations: [
       ...MEMORY_REQUIRED_OPERATIONS,
       ...MEMORY_SEARCH_OPERATIONS,
+      ...(messageSearchReady ? ['search.messages'] : []),
       ...(projectReady ? governanceOperations : []),
       ...(diaryReady ? ['library.diary.project'] : []),
       'index.status',
@@ -141,6 +143,10 @@ function requireMemoryPorts(host: ModulePluginHostShape): MemoryHostPorts {
 async function activate(ports: MemoryHostPorts) {
   const storage = await openMemoryStorage(ports);
   const { memorySource, memoryData } = ports;
+  const { admitMessageSearch, projectMessageSearchCandidates, lookupMessageSearchDecisions, assertCurrent } = memorySource;
+  const messageSearch = admitMessageSearch && projectMessageSearchCandidates
+    ? { admitMessageSearch, projectMessageSearchCandidates, lookupMessageSearchDecisions, assertCurrent }
+    : undefined;
   const kv = new ThreadKvOperations(ports.memoryThreadKv);
   const matter = createMatterDispatch(storage, memorySource);
   const entity = createEntityDispatch(storage, memorySource);
@@ -199,10 +205,13 @@ async function activate(ports: MemoryHostPorts) {
       },
       // Admission probe. Business-parameter free: a Host must be able to ask
       // "what do you speak?" before it trusts any business call.
-      [MEMORY_DESCRIBE_METHOD]: () => ({ ...memoryDescriptor(Boolean(taste), Boolean(documents), Boolean(diary)), matterDescriptionRoles: true }),
-      [MEMORY_DISPATCH_METHOD]: (input: unknown) => {
+      [MEMORY_DESCRIBE_METHOD]: () => ({ ...memoryDescriptor(Boolean(taste), Boolean(documents), Boolean(diary), Boolean(messageSearch)), matterDescriptionRoles: true }),
+      [MEMORY_DISPATCH_METHOD]: (input: unknown, caller?: import('@clowder-ai/plugin-sdk').PluginActionContext & { signal?: AbortSignal }) => {
         const operation = (input as { operation?: unknown } | null)?.operation;
         if (typeof operation === 'string') {
+          if (operation === 'search.messages' && messageSearch) {
+            return dispatchMessageSearch(storage.db, messageSearch, ports.memoryEmbedding, input, caller?.signal);
+          }
           if (operation === 'library.diary.project' && diary) return diary.dispatch(input);
           if (operation.startsWith('f163.') && memoryData.projectIndex) {
             return dispatchGovernance(storage, memorySource, memoryData.projectIndex.ownerUserId, input, memoryData.projectIndex);
