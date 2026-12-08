@@ -743,6 +743,7 @@
       }
       state.manualOffOnPortrait = false;
     } else {
+      exitFullscreen();
       if (window.innerHeight > window.innerWidth * 1.2) {
         state.manualOffOnPortrait = true;
       }
@@ -1288,7 +1289,33 @@
     setTimeout(syncAll, 250);
   }
 
+  function enterFullscreen() {
+    if (document.fullscreenElement) return;
+    const root = document.documentElement;
+    const request = root.requestFullscreen || root.webkitRequestFullscreen || root.msRequestFullscreen;
+    if (typeof request !== 'function') return;
+    try {
+      const result = request.call(root);
+      if (result && typeof result.catch === 'function') result.catch(function () {});
+    } catch {
+      /* the browser may reject fullscreen outside a user gesture */
+    }
+  }
+
+  function exitFullscreen() {
+    if (!document.fullscreenElement) return;
+    const exit = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+    if (typeof exit !== 'function') return;
+    try {
+      const result = exit.call(document);
+      if (result && typeof result.catch === 'function') result.catch(function () {});
+    } catch {
+      /* ignore */
+    }
+  }
+
   function resetMobileView() {
+    enterFullscreen();
     const viewport = window.visualViewport;
     if (viewport && Math.abs(Number(viewport.scale) - 1) > 0.02) {
       try {
@@ -1785,6 +1812,9 @@
     if (state.rot !== 'off') syncAll();
   });
   window.addEventListener('popstate', function () {
+    if (state.rot !== 'off') syncAll();
+  });
+  document.addEventListener('fullscreenchange', function () {
     if (state.rot !== 'off') syncAll();
   });
 
