@@ -138,7 +138,11 @@
           ],
           "cwd": "workspace",
           "transport": "stdio",
-          "mode": "normal"
+          "mode": "normal",
+          "credentialEnv": [
+            "KIMI_MODEL_API_KEY",
+            "KIMI_MODEL_BASE_URL"
+          ]
         },
         {
           "id": "kimi-acp-turn",
@@ -190,7 +194,11 @@
             "input": "prompt",
             "jsonLine": "{\"prompt\":{{input}}}"
           },
-          "mode": "normal"
+          "mode": "normal",
+          "credentialEnv": [
+            "KIMI_MODEL_API_KEY",
+            "KIMI_MODEL_BASE_URL"
+          ]
         },
         {
           "id": "kimi-acp-open-read-only",
@@ -228,7 +236,11 @@
           ],
           "cwd": "workspace",
           "transport": "stdio",
-          "mode": "read_only"
+          "mode": "read_only",
+          "credentialEnv": [
+            "KIMI_MODEL_API_KEY",
+            "KIMI_MODEL_BASE_URL"
+          ]
         },
         {
           "id": "kimi-acp-turn-read-only",
@@ -274,7 +286,11 @@
             "input": "prompt",
             "jsonLine": "{\"prompt\":{{input}}}"
           },
-          "mode": "read_only"
+          "mode": "read_only",
+          "credentialEnv": [
+            "KIMI_MODEL_API_KEY",
+            "KIMI_MODEL_BASE_URL"
+          ]
         },
         {
           "id": "kimi-acp-fork",
@@ -311,7 +327,11 @@
             "acp-fork"
           ],
           "cwd": "workspace",
-          "transport": "stdio"
+          "transport": "stdio",
+          "credentialEnv": [
+            "KIMI_MODEL_API_KEY",
+            "KIMI_MODEL_BASE_URL"
+          ]
         },
         {
           "id": "kimi-print-open",
@@ -384,7 +404,11 @@
           "frozenStdin": {
             "input": "prompt",
             "jsonLine": "{\"prompt\":{{input}}}"
-          }
+          },
+          "credentialEnv": [
+            "KIMI_MODEL_API_KEY",
+            "KIMI_MODEL_BASE_URL"
+          ]
         },
         {
           "id": "kimi-workspace-turn",
@@ -432,7 +456,11 @@
           "frozenStdin": {
             "input": "prompt",
             "jsonLine": "{\"prompt\":{{input}}}"
-          }
+          },
+          "credentialEnv": [
+            "KIMI_MODEL_API_KEY",
+            "KIMI_MODEL_BASE_URL"
+          ]
         }
       ],
       "carriers": [
