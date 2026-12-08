@@ -95,7 +95,7 @@ function create() {
             }, context.signal);
             const carrier = !runtime.acp && plan?.carrier === 'acp' ? 'acp' : 'print';
             const prepared = planned
-              ? await inspectKimiProcess(runtime, input.sessionId, carrier, plan?.readOnly, context.signal)
+              ? await inspectKimiProcess(runtime, input.sessionId, carrier, plan, context.signal)
               : plan;
             if (!prepared) return { ok: false, code: input.resume ? 'resume_unavailable' : 'failed', reason: 'Kimi session unavailable' };
             if (((carrier === 'acp' && !prepared.print) || prepared.workspaceCarrier) && prepared.nativeSessionId === resume) {
@@ -117,7 +117,7 @@ function create() {
               nativeSessionId: resume,
               fingerprint,
               planned,
-              ...(planned ? { credentialVersion: prepared.credentialVersion } : {}),
+              ...(planned ? { credentialVersion: prepared.credentialVersion, scopedMember: prepared.scopedMember } : {}),
             });
             const binding = resume
               ? { state: 'bound', nativeSessionId: resume }

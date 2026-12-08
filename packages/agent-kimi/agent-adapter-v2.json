@@ -461,6 +461,60 @@
             "KIMI_MODEL_API_KEY",
             "KIMI_MODEL_BASE_URL"
           ]
+        },
+        {
+          "id": "kimi-print-scoped-open",
+          "carrier": "cli",
+          "action": "openSession",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "kimi",
+              "scopedMemberMcp": true
+            }
+          },
+          "args": [
+            "scope-inspect"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio",
+          "privateCwd": "scoped"
+        },
+        {
+          "id": "kimi-print-scoped-turn",
+          "carrier": "cli",
+          "action": "startTurn",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "kimi",
+              "accountSlots": {
+                "apiKey": "KIMI_MODEL_API_KEY",
+                "endpoint": "KIMI_MODEL_BASE_URL"
+              },
+              "nativeSettings": true,
+              "recordPreparedInput": true,
+              "scopedMemberMcp": true
+            }
+          },
+          "args": [
+            "scope-turn"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio",
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"prompt\":{{input}}}"
+          },
+          "privateCwd": "scoped",
+          "credentialEnv": [
+            "KIMI_MODEL_API_KEY",
+            "KIMI_MODEL_BASE_URL"
+          ]
         }
       ],
       "carriers": [

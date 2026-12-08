@@ -8,8 +8,10 @@ function observeProcess(child) {
   return { records: readNdjson(child.stdout), exit };
 }
 
-export async function inspectKimiProcess(runtime, hostSessionId, carrier, readOnly, signal) {
-  const planId = 'kimi-' + carrier + '-open' + (readOnly ? '-read-only' : '');
+export async function inspectKimiProcess(runtime, hostSessionId, carrier, plan, signal) {
+  const planId = plan?.scopedMember
+    ? 'kimi-print-scoped-open'
+    : 'kimi-' + carrier + '-open' + (plan?.readOnly ? '-read-only' : '');
   const child = await runtime.openProcess({ hostSessionId, planId }, signal);
   const { records, exit } = observeProcess(child);
   try {
@@ -66,7 +68,8 @@ export async function forkKimiAcp(runtime, hostSessionId, source, signal) {
 }
 
 export async function* runKimiPrint(runtime, input, session, signal) {
-  const child = await runtime.openProcess({ hostSessionId: input.sessionId, planId: 'kimi-print-turn' }, signal);
+  const planId = session.scopedMember ? 'kimi-print-scoped-turn' : 'kimi-print-turn';
+  const child = await runtime.openProcess({ hostSessionId: input.sessionId, planId }, signal);
   const { records, exit } = observeProcess(child);
   let failure;
   try {
@@ -78,6 +81,7 @@ export async function* runKimiPrint(runtime, input, session, signal) {
       ...(value.promptSuffix ? { promptSuffix: value.promptSuffix } : {}),
       ...(value.nativeModel ? { nativeModel: value.nativeModel } : {}),
       ...(value.nativeEffort ? { nativeEffort: value.nativeEffort } : {}),
+      ...(value.declaredServerNames ? { declaredServerNames: value.declaredServerNames } : {}),
     }, signal);
     await child.writeFrozenInput();
     await child.endInput();

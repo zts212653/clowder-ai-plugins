@@ -29,6 +29,11 @@ test('planned Kimi Print records F299, restores its fingerprint and respects the
     'if (!resume && !readFileSync(args[args.indexOf("--agent-file") + 1], "utf8").includes("# Kimi fixture identity")) process.exit(4);',
     'if (!args[args.indexOf("-p") + 1].startsWith("fixture message")) process.exit(5);',
     'if (process.env.KIMI_MODEL_API_KEY !== "fixture-token-not-a-real-key") process.exit(6);',
+    'if (process.env.KIMI_FIXTURE_SCOPE === "true") {',
+    '  const agent = readFileSync(args[args.indexOf("--agent-file") + 1], "utf8");',
+    '  const servers = JSON.parse(readFileSync(join(process.env.KIMI_CODE_HOME, "mcp.json"), "utf8")).mcpServers;',
+    '  if (Object.keys(servers).join(",") !== "approved-only" || !agent.includes("mcp__approved-only__*") || agent.includes("\u0024{base_prompt}")) process.exit(7);',
+    '}',
     'const id = ' + JSON.stringify(id) + ';',
     'const cwd = process.cwd();',
     'const key = basename(cwd) + "_" + createHash("sha256").update(cwd).digest("hex").slice(0, 12);',
@@ -41,11 +46,16 @@ test('planned Kimi Print records F299, restores its fingerprint and respects the
   let index = 0;
   let resumed;
   let recorded;
+  let scopedMember = false;
   const runtime = {
-    async prepare() { return { carrier: 'cli' }; },
+    async prepare() { return { carrier: 'cli', scopedMember }; },
     async recordPreparedInput(input) { recorded = input; },
     async openProcess({ planId }) {
-      const mode = planId === 'kimi-print-open' ? 'inspect' : 'turn';
+      const mode = {
+        'kimi-print-open': 'inspect', 'kimi-print-turn': 'turn',
+        'kimi-print-scoped-open': 'scope-inspect', 'kimi-print-scoped-turn': 'scope-turn',
+      }[planId];
+      assert.ok(mode, planId);
       const runHome = join(profileHome, 'run-' + index++);
       await mkdir(runHome);
       const pipeInput = join(runHome, 'input.json');
@@ -54,10 +64,13 @@ test('planned Kimi Print records F299, restores its fingerprint and respects the
         mode, accountMode: 'api_key', workspace, profileHome, runHome, command: process.execPath,
         args: [fixture], model: 'fixture-model', instructions, prompt,
         role: 'fixture-role', brand: { displayName: 'Fixture Brand' }, nativeSessionId: resumed, messageImagePaths,
+        ...(scopedMember && {
+          scopedMemberMcp: { name: 'approved-only', command: process.execPath, args: [], cwd: workspace },
+        }),
       }), { mode: 0o600 });
       const child = spawn(process.execPath, [helper, mode], {
         cwd: workspace, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, AGENT_ADAPTER_INPUT_FILE: pipeInput, KIMI_MODEL_API_KEY: 'fixture-token-not-a-real-key', KIMI_MODEL_BASE_URL: 'https://example.invalid/v1' },
+        env: { ...process.env, AGENT_ADAPTER_INPUT_FILE: pipeInput, KIMI_MODEL_API_KEY: 'fixture-token-not-a-real-key', KIMI_MODEL_BASE_URL: 'https://example.invalid/v1', KIMI_FIXTURE_SCOPE: String(scopedMember) },
       });
       const closed = once(child, 'close');
       t.after(async () => { if (child.exitCode === null && child.signalCode === null) child.kill(); await closed; });
@@ -65,7 +78,8 @@ test('planned Kimi Print records F299, restores its fingerprint and respects the
         stdout: child.stdout, stderr: child.stderr,
         exit: (async function* () { const [code, signal] = await closed; yield { code, signal }; })(),
         async writeFrozenInput() {
-          if (resumed) assert.equal(recorded.nativeInstructions, undefined);
+          if (scopedMember) assert.deepEqual(recorded.declaredServerNames, ['approved-only']);
+          else if (resumed) assert.equal(recorded.nativeInstructions, undefined);
           else {
             assert.match(recorded.nativeInstructions, /Fixture Brand.*fixture-role/);
             assert.match(recorded.promptSuffix, /picture\.png/);
@@ -99,5 +113,16 @@ test('planned Kimi Print records F299, restores its fingerprint and respects the
     { type: 'output', text: 'fixture answer' },
     { type: 'status', detail: 'upstream rate limit（HTTP 429）' },
     { type: 'done', outcome: 'failed' },
+  ]);
+  scopedMember = true;
+  resumed = undefined;
+  delete runtime.acp;
+  assert.deepEqual(await worker.openSession({ sessionId: 'scoped', instructions }, context), {
+    ok: true, binding: { state: 'pending_first_input' },
+  });
+  assert.deepEqual(await Array.fromAsync(worker.startTurn({ sessionId: 'scoped', invocationId: 'turn-3', prompt }, context)), [
+    { type: 'native_bound', nativeSessionId: id },
+    { type: 'output', text: 'fixture answer' },
+    { type: 'done', outcome: 'completed' },
   ]);
 });

@@ -50,7 +50,7 @@ async function writeRecord(value) {
 }
 
 function prepareMailbox(input, setup, materializeAgent = true) {
-  const { profileHome, accountMode, runHome, nativeSessionId } = input;
+  const { profileHome, accountMode, runHome, nativeSessionId, scopedMemberMcp } = input;
   const skillsDirectory = join(profileHome, 'skills');
   privateDirectory(skillsDirectory);
   if (accountMode !== 'native') {
@@ -67,12 +67,24 @@ function prepareMailbox(input, setup, materializeAgent = true) {
     const config = [
       ...(setup.oauth ? ['default_model = ' + JSON.stringify(setup.model)] : []),
       'auto_session_title = false', 'merge_all_available_skills = false',
-      'builtin_product_skills = false', 'telemetry = false', '[mcp]', 'default_deferred = true',
+      'builtin_product_skills = false', 'telemetry = false',
+      ...(scopedMemberMcp ? ['[tools]', 'enabled = ' + JSON.stringify(['mcp__' + scopedMemberMcp.name + '__*'])] : []),
+      '[mcp]', 'default_deferred = true',
       '[experimental]', 'tool-select = true', '', setup.oauth?.launchConfig ?? '',
     ].join('\n');
     writeFileSync(configPath, config, { mode: 0o600 });
   }
-  const instructions = buildKimiL0AgentFileContent({
+  if (scopedMemberMcp) {
+    const { name, ...server } = scopedMemberMcp;
+    writeFileSync(join(profileHome, 'mcp.json'), JSON.stringify({ mcpServers: { [name]: server } }), { mode: 0o600 });
+    writeFileSync(join(profileHome, 'tui.toml'), '[upgrade]\nauto_install = false\n', { mode: 0o600 });
+  }
+  const instructions = scopedMemberMcp
+    ? [
+        '---', 'name: ' + JSON.stringify('member-' + input.role), 'description: Host-approved member identity and tools',
+        'tools: ' + JSON.stringify(['mcp__' + scopedMemberMcp.name + '__*']), 'subagents: []', '---', '', input.instructions, '',
+      ].join('\n')
+    : buildKimiL0AgentFileContent({
     catId: input.role, displayName: input.brand.displayName,
     l0: input.instructions, additionalSystemPrompt: input.systemPrompt,
   });
@@ -82,7 +94,8 @@ function prepareMailbox(input, setup, materializeAgent = true) {
 }
 
 async function startPrint(input, setup) {
-  const { profileHome, accountMode, workspace, role, nativeSessionId, messageImagePaths = [] } = input;
+  const { profileHome, accountMode, workspace, role, nativeSessionId, messageImagePaths = [], scopedMemberMcp } = input;
+  const cwd = scopedMemberMcp ? process.cwd() : workspace;
   const fingerprint = computeKimiL0Fingerprint(input.instructions);
   if (nativeSessionId && (setup.nativeSessionId !== nativeSessionId || setup.sessionFingerprint !== fingerprint))
     throw new Error('Kimi saved identity is unavailable');
@@ -97,6 +110,7 @@ async function startPrint(input, setup) {
     promptSuffix,
     nativeModel: setup.observedModel || undefined,
     nativeEffort: setup.effort,
+    ...(scopedMemberMcp && { declaredServerNames: [scopedMemberMcp.name] }),
     credentialVersion: setup.oauth?.credentialVersion,
   });
   const stdin = readNdjson(process.stdin);
@@ -115,13 +129,13 @@ async function startPrint(input, setup) {
     cliConfigArgs: input.cliConfigArgs,
   });
   const boundary = nativeSessionId
-    ? await captureKimiLedgerBoundary({ shareDir: setup.defaultHome, cwd: workspace, sessionId: nativeSessionId })
+    ? await captureKimiLedgerBoundary({ shareDir: setup.defaultHome, cwd, sessionId: nativeSessionId })
     : { size: 0 };
   const child = spawn(input.command, [...input.args, ...args], {
-    cwd: workspace, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'],
+    cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'],
     env: {
       ...env, ...apiEnv, KIMI_CODE_HOME: setup.defaultHome, KIMI_CODE_EXPERIMENTAL_FLAG: '1',
-      ...(input.workspaceMcpStaged ? { KIMI_CODE_TRUST_WORKSPACE: '1' } : {}),
+      ...(input.workspaceMcpStaged || scopedMemberMcp ? { KIMI_CODE_TRUST_WORKSPACE: '1' } : {}),
       KIMI_CODE_BUILTIN_PRODUCT_SKILLS: '0', KIMI_CODE_BACKGROUND_KEEP_ALIVE_ON_EXIT: '0', KIMI_DISABLE_TELEMETRY: '1',
       ...(setup.effort === undefined ? {} : { KIMI_MODEL_THINKING_EFFORT: setup.effort }),
     },
@@ -137,8 +151,10 @@ async function startPrint(input, setup) {
     if (id && (!nativeId.test(id) || (observed && observed !== id))) throw new Error('Kimi returned a different conversation');
     if (id && !observed) {
       observed = id;
-      recordKimiL0Fingerprint(profileHome, role, id, fingerprint);
-      if (setup.defaultHome !== profileHome) recordKimiL0Fingerprint(setup.defaultHome, role, id, fingerprint);
+      if (!scopedMemberMcp) {
+        recordKimiL0Fingerprint(profileHome, role, id, fingerprint);
+        if (setup.defaultHome !== profileHome) recordKimiL0Fingerprint(setup.defaultHome, role, id, fingerprint);
+      }
     }
     await writeRecord({ event: 'print_frame', value });
   }
@@ -152,7 +168,7 @@ async function startPrint(input, setup) {
     writeFileSync(pointer, readManagedKimiOAuth(input.accountHome, setup.model).credentialVersion, { mode: 0o600 });
   }
   const outcome = observed && boundary
-    ? await readKimiTurnOutcome({ shareDir: setup.defaultHome, cwd: workspace, sessionId: observed, boundary })
+    ? await readKimiTurnOutcome({ shareDir: setup.defaultHome, cwd, sessionId: observed, boundary })
     : undefined;
   if (outcome?.kind === 'failed') await writeRecord({ event: 'print_failure', failure: outcome.failure });
   process.exitCode = code ?? 1;
@@ -163,6 +179,18 @@ async function main() {
   if (!path) throw new Error('Kimi helper input unavailable');
   const input = JSON.parse(readFileSync(path, 'utf8'));
   const mode = process.argv[2];
+  if (mode === 'scope-inspect' || mode === 'scope-turn') {
+    if (input.accountMode !== 'api_key' || input.nativeSessionId ||
+        !/^[a-z0-9_.-]{1,120}$/i.test(input.scopedMemberMcp?.name ?? ''))
+      throw new Error('Kimi scoped member launch unavailable');
+    if (mode === 'scope-inspect') {
+      await writeRecord({ event: 'print_session', scopedMember: true });
+      return;
+    }
+    const privateInput = { ...input, profileHome: input.runHome };
+    await startPrint(privateInput, inspect(privateInput));
+    return;
+  }
   if (mode === 'inspect') {
     const setup = inspect(input);
     if (shouldUseKimiWorkspace(input) && (!input.nativeSessionId || !setup.sessionFingerprint) &&
