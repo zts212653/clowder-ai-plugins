@@ -1,6 +1,6 @@
 import type { CollectiveConnector } from './business/connector/connector.js';
 import { v1RedisConfigurationStatus, type V1Cat, type V1Delivery } from './business/service/v1-model.js';
-import { readV1RedisStatus, type V1Host } from './v1-host.js';
+import type { V1Host } from './v1-host.js';
 import { endpointDeliveries } from './v1-owner.js';
 import type { createV1ResourceGrants } from './v1-resource-grant.js';
 
@@ -22,17 +22,21 @@ export function createV1DeliveryRunner(
   const pending = new Map<string, {
     eventId: string; bindingId: string; sessionId: string; result: 'done' | 'unavailable'; text?: string;
   }>();
+  function warnFailure(stage: 'isolated_text' | 'delivery' | 'register' | 'watch', failure?: { cause: unknown }) {
+    const reason = signal.aborted ? signal.reason : failure?.cause;
+    const name = reason instanceof Error ? reason.name : undefined;
+    const type = name === 'TimeoutError' ? 'timeout'
+      : signal.aborted || name === 'AbortError' ? 'cancelled'
+      : failure ? 'failed' : 'unavailable';
+    console.warn('Collective v1 delivery diagnostic', { stage, type });
+  }
   async function answer(connectionId: string, delivery: V1Delivery) {
     signal.throwIfAborted();
     if (!host?.isolatedText) return '';
     const { catId, context, text, requestedAction } = delivery;
-    const statusRequested = requestedAction?.targetResource === v1RedisConfigurationStatus;
-    const statusApproved = statusRequested && delivery.approvedOnce && delivery.authTier !== 'chat_only';
-    const grant = requestedAction && !statusRequested ? await resourceGrants.read(connectionId, delivery) : undefined;
-    const currentOwner = (grant || statusApproved) && connector.getV1Owner(connectionId);
-    const summary = currentOwner && statusApproved
-      ? await readV1RedisStatus(host.external?.endpoint, signal)
-      : grant?.ownerUserId === currentOwner ? grant?.snapshot.text : undefined;
+    if (requestedAction?.targetResource === v1RedisConfigurationStatus) return '';
+    const grant = requestedAction ? await resourceGrants.read(connectionId, delivery) : undefined;
+    const summary = grant && grant.ownerUserId === connector.getV1Owner(connectionId) ? grant.snapshot.text : undefined;
     signal.throwIfAborted();
     if (requestedAction && !summary) return '';
     const question = withinJsonBudget(text, 15_900);
@@ -45,8 +49,13 @@ export function createV1DeliveryRunner(
         conversation, question,
         ...(summary ? { ownerApprovedSummary: withinJsonBudget(summary, 12_000) } : {}),
       }),
-    }, signal).catch(() => undefined);
+    }, signal).catch(cause => {
+      signal.throwIfAborted();
+      warnFailure('isolated_text', { cause });
+      return undefined;
+    });
     signal.throwIfAborted();
+    if (action?.status === 'unavailable') warnFailure('isolated_text');
     return action?.status === 'completed' ? withinJsonBudget(action.text.trim(), 16_000) : '';
   }
   async function execute(connectionId: string, delivery: V1Delivery) {
@@ -77,16 +86,17 @@ export function createV1DeliveryRunner(
             await refreshing.get(connectionId);
             inFlight.delete(connectionId);
             void refresh(connectionId);
-          }, () => {
+          }, cause => {
+            warnFailure('delivery', { cause });
             inFlight.delete(connectionId);
           }));
         }
         if (!signal.aborted && !watches.has(connectionId)) {
           const watch = connector.watchV1(connectionId, signal, () => { void refresh(connectionId); })
-            .catch(() => undefined).finally(() => { watches.delete(connectionId); });
+            .catch(cause => { warnFailure('watch', { cause }); }).finally(() => { watches.delete(connectionId); });
           watches.set(connectionId, watch);
         }
-      }).catch(() => undefined).finally(() => { refreshing.delete(connectionId); });
+      }).catch(cause => { warnFailure('register', { cause }); }).finally(() => { refreshing.delete(connectionId); });
     refreshing.set(connectionId, task);
     await task;
   }

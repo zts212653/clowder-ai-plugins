@@ -82,7 +82,14 @@ test('only authenticated owner requests admit Host origins; stop closes listener
     const request={request:{method:'POST',path:'service/provision',headers:{origin},principal:{kind:'owner',id:'owner'}}};
     await assert.rejects(Promise.resolve(active.actions['collective.control.http']!(request)),/owner/i);
     const launched=await active.actions['collective.control.http']!(request,undefined,owner()) as {status:number;body:{launchUrl:string}};
-    assert.equal(launched.status,200);assert.match(launched.body.launchUrl,/^http:\/\/127.0.0.1:\d+#bootstrap=/);
+    assert.equal(launched.status,200);
+    const launchUrl=new URL(launched.body.launchUrl);
+    assert.equal(launchUrl.origin,current.url);
+    assert.equal(launchUrl.search,'?view=v1');
+    assert.ok(launchUrl.hash.startsWith('#bootstrap='));
+    const fileUrl=new URL((await readFile(join(directory,'service/owner-bootstrap.url'),'utf8')).trim());
+    assert.equal(fileUrl.search,'?view=v1');
+    assert.ok(fileUrl.href===launchUrl.href);
     const cors=await fetch(current.url+'/api/meta',{method:'OPTIONS',headers:{origin}});assert.equal(cors.status,204);assert.equal(cors.headers.get('access-control-allow-origin'),origin);
     await active.stop({reason:'test'});stopped=true;
     await assert.rejects(fetch(current.url));await assert.rejects(Promise.resolve(active.actions['collective.service.status']!({})),/revoked|stopped/);

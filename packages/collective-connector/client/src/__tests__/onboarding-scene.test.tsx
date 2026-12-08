@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
@@ -47,6 +49,43 @@ describe('Collective onboarding scene', () => {
     expect(html).toContain('使用 GitHub 验证并加入');
     expect(html).not.toContain('<input');
     expect(html).not.toContain('你的名字');
+  });
+
+  it('validates the account as the browser will and shows the account and passcode requirements', () => {
+    const view = document.createElement('div');
+    view.innerHTML = renderToStaticMarkup(
+      <OnboardingScene
+        phase="entry"
+        mode="bootstrap"
+        providers={[{ id: 'passcode', ready: true }]}
+        onBootstrap={noop}
+        onAuthenticate={noop}
+        onPasscode={noop}
+        onConfigureProvider={noop}
+        onCreateCollective={noop}
+      />,
+    );
+    const handle = view.querySelector<HTMLInputElement>('input[name="handle"]');
+    if (!handle) throw new Error('The account input should be available');
+    const accepts = (value: string) => {
+      handle.value = value;
+      return handle.checkValidity();
+    };
+    expect(accepts('Owner_12-name')).toBe(true);
+    expect(accepts('0-a')).toBe(true);
+    expect(accepts('-owner')).toBe(false);
+    expect(accepts('_owner')).toBe(false);
+    expect(accepts('owner\\name')).toBe(false);
+    expect(accepts('ab')).toBe(false);
+    expect(accepts('a'.repeat(48))).toBe(true);
+    expect(accepts('a'.repeat(49))).toBe(false);
+    const description = (name: string) => {
+      const id = view.querySelector(`input[name="${name}"]`)?.getAttribute('aria-describedby');
+      return id ? view.querySelector(`#${id}`)?.textContent : undefined;
+    };
+    expect(description('handle')).toContain('首位');
+    expect(description('passcode')).toContain('12');
+    expect(view.querySelector('input[name="passcode"]')?.getAttribute('placeholder')).toBe('至少 12 位字符');
   });
 
   it('requires Human binding after the bootstrap Collective exists', () => {

@@ -4,7 +4,12 @@ import type { FeatureContext } from '@clowder-ai/plugin-sdk';
 import type { ConnectorProjection } from './business/connector/projection.js';
 import type { CollectiveLocalTransport } from './business/connector/service-client.js';
 import type { CollectiveMessageAttachmentOwnerPort } from './business/contracts/message-attachment-owner.js';
-import { escrowBootstrapSecret, readBootstrapSecret, writeBootstrapLink } from './business/service/bootstrap-files.js';
+import {
+  collectiveBootstrapUrl,
+  escrowBootstrapSecret,
+  readBootstrapSecret,
+  writeBootstrapLink,
+} from './business/service/bootstrap-files.js';
 import { GitHubAppManifestSetup } from './business/service/github-app-manifest-setup.js';
 import { ConfigurableGitHubHumanAuthProvider } from './business/service/github-human-auth-provider.js';
 import { parseHumanAuthProviders } from './business/service/human-auth-provider.js';
@@ -101,7 +106,7 @@ export async function createPluginService(
   if (!bootstrapSecret) await rm(bootstrapSecretPath, { force: true });
   const bootstrapLinkPath = join(dataDirectory, 'owner-bootstrap.url');
   if (bootstrapSecret)
-    await writeBootstrapLink(bootstrapLinkPath, origin + '#bootstrap=' + encodeURIComponent(bootstrapSecret));
+    await writeBootstrapLink(bootstrapLinkPath, collectiveBootstrapUrl(origin, bootstrapSecret));
   let server: RunningCollectiveServer | undefined;
   const localStatus = (): CollectiveLocalServiceStatus => {
     const metadata = opened.store.getMetadata();
@@ -139,7 +144,7 @@ export async function createPluginService(
       return {
         service,
         launchUrl: service.bootstrapNeeded
-          ? origin + '#bootstrap=' + encodeURIComponent(await readBootstrapSecret(bootstrapSecretPath))
+          ? collectiveBootstrapUrl(origin, await readBootstrapSecret(bootstrapSecretPath))
           : origin,
       };
     },

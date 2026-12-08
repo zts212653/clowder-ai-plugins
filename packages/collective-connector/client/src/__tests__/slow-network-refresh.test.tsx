@@ -41,6 +41,7 @@ const responses: Record<string, unknown> = {
   '/api/collaboration': projection,
   '/api/channels': { ...coordinates, channels: [] },
   '/api/artifacts/list': { artifacts: [] },
+  '/api/invites': { inviteToken: 'fixture-invite' },
   '/api/pairing-intents': { ...coordinates, intentId: 'intent_12345678', nonce: 'fixture-nonce' },
   '/api/v1/sessions': { sessions: [v1Session], members: [], humanId: me.human.humanId },
   '/api/v1/sessions/session_fixture': {
@@ -82,6 +83,7 @@ beforeEach(() => {
   localStorage.clear();
   history.replaceState(null, '', `/?collectiveId=${collective.collectiveId}`);
   sessionStorage.setItem(`${SESSION_KEY}:${location.origin}`, 'fixture-human-session');
+  responses['/api/meta'] = { ...meta, capabilities: { channels: 1, sessionsV1: 1 } };
   delay = () => 0;
   aborted = [];
   vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
@@ -126,6 +128,26 @@ async function advance(milliseconds: number) {
     await act(async () => vi.advanceTimersByTimeAsync(Math.min(100, milliseconds - elapsed)));
   }
 }
+
+it.each([
+  ['', true, '?view=v1'],
+  ['&view=v1', true, '?view=v1'],
+  ['&view=legacy', true, ''],
+  ['', false, ''],
+  ['&view=v1', false, ''],
+])('creates the canonical invitation from query %j with v1 capability %s', async (query, sessionsV1, view) => {
+  history.replaceState(null, '', `/?collectiveId=${collective.collectiveId}${query}`);
+  if (!sessionsV1) responses['/api/meta'] = { ...meta, capabilities: { channels: 1 } };
+  await act(async () => root.render(<Harness />));
+  await advance(1_000);
+
+  await act(async () => {
+    const creating = client.createInvite();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await creating;
+  });
+  expect(client.snapshot.notice).toBe(`${location.origin}/${view}#invite=fixture-invite`);
+});
 
 it('finishes the first projection over a 700ms serial transport instead of cancelling it every poll', async () => {
   delay = () => 700;

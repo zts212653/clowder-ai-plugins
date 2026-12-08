@@ -1,5 +1,5 @@
 pluginId: official.collective-connector
-version: 0.1.0-alpha.33
+version: 0.1.0-alpha.34
 contractVersion: 0.3.2-candidate.0
 name: Collective
 description:
@@ -157,9 +157,9 @@ configurationVariants:
 steps:
   - text: Open Collective and follow the initial account setup.
     mode: embedded
-  - text: Install the independent Service on the remote computer, listening only on 127.0.0.1:5201.
+  - text: Run the independent Service on a remote loopback address and expose it through an HTTPS reverse proxy. Enter that HTTPS address here.
     mode: remote
-  - text: "Keep the local SSH tunnel running: ssh -N -T -L 127.0.0.1:15201:127.0.0.1:5201 <SSH destination>"
+  - text: "If you do not have a domain, keep an SSH tunnel running and enter http://127.0.0.1:15201 instead: ssh -N -T -L 127.0.0.1:15201:127.0.0.1:5201 <SSH destination>"
     mode: remote
   - text: Save, disable and enable the plugin, then open Collective to sign in and pair this Café.
     mode: remote

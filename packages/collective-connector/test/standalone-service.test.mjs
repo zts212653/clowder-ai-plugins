@@ -221,7 +221,11 @@ test('standalone entry serves the same Client and recovers the unclaimed bootstr
     assert.equal(page.status, 200, 'the supported standalone entry must serve the packaged Client');
     assert.match(await page.text(), /collective-client\/app\.js/);
     const bootstrap = await readFile(first.bootstrapLinkPath, 'utf8');
-    assert.match(bootstrap, /^http:\/\/127\.0\.0\.1:15201\/#bootstrap=/);
+    const bootstrapUrl = new URL(bootstrap.trim());
+    assert.equal(bootstrapUrl.origin, 'http://127.0.0.1:15201');
+    assert.equal(bootstrapUrl.pathname, '/');
+    assert.equal(bootstrapUrl.search, '?view=v1');
+    assert.ok(bootstrapUrl.hash.startsWith('#bootstrap='));
     if (process.platform !== 'win32') assert.equal((await stat(first.bootstrapLinkPath)).mode & 0o777, 0o600);
     await running.stop();
     running = await launch(data);
@@ -231,7 +235,7 @@ test('standalone entry serves the same Client and recovers the unclaimed bootstr
       method: 'POST',
       headers: { origin: 'http://127.0.0.1:15201', 'content-type': 'application/json' },
       body: JSON.stringify({
-        secret: new URLSearchParams(new URL(bootstrap.trim()).hash.slice(1)).get('bootstrap'),
+        secret: new URLSearchParams(bootstrapUrl.hash.slice(1)).get('bootstrap'),
         displayName: 'Owner',
       }),
     });

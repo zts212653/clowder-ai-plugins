@@ -144,6 +144,7 @@ export function useCollectiveClient() {
     [activeCollectiveId, activeNamespace, activeServiceInstanceId, channelCapability, request],
   );
 
+  const supportsSessionsV1 = snapshot.meta?.capabilities?.sessionsV1 === 1;
   const createInvite = useCallback(async () => {
     if (!snapshot.collective) return;
     const result = await request<InviteResult>('/api/invites', {
@@ -151,10 +152,11 @@ export function useCollectiveClient() {
       body: JSON.stringify({ collectiveId: snapshot.collective.collectiveId }),
     });
     const inviteUrl = new URL('/', location.origin);
-    if (new URLSearchParams(location.search).get('view') === 'v1') inviteUrl.searchParams.set('view', 'v1');
+    if (supportsSessionsV1 && new URLSearchParams(location.search).get('view') !== 'legacy')
+      inviteUrl.searchParams.set('view', 'v1');
     inviteUrl.hash = `invite=${encodeURIComponent(result.inviteToken)}`;
     setSnapshot((current) => ({ ...current, notice: inviteUrl.href }));
-  }, [request, snapshot.collective]);
+  }, [request, snapshot.collective, supportsSessionsV1]);
 
   const readLeaveReadiness = useCallback(async () => {
     if (!activeCollectiveId) throw new Error('当前没有可检查的共同体');

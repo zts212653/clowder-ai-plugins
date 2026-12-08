@@ -148,8 +148,31 @@ export function OnboardingScene({
             {t('在新窗口继续')}
           </button> : <form onSubmit={submit}>
             {register && <label>{t('显示名称')}<input name="displayName" autoComplete="name" required /></label>}
-            <label>{t('账号')}<input name="handle" autoComplete="username" pattern="[a-zA-Z0-9_\\-]{3,48}" required /></label>
-            <label>{t('口令')}<input name="passcode" type="password" autoComplete={register ? 'new-password' : 'current-password'} required /></label>
+            <label>
+              {t('账号')}
+              <input
+                name="handle"
+                autoComplete="username"
+                pattern="[a-zA-Z0-9][a-zA-Z0-9_\-]{2,47}"
+                aria-describedby="collective-passcode-handle-hint"
+                required
+              />
+            </label>
+            <small id="collective-passcode-handle-hint">
+              {t('账号须为 3–48 个字符，首位为英文字母或数字，其余可用英文字母、数字、下划线和连字符。')}
+            </small>
+            <label>
+              {t('口令')}
+              <input
+                name="passcode"
+                type="password"
+                autoComplete={register ? 'new-password' : 'current-password'}
+                placeholder={t('至少 12 位字符')}
+                aria-describedby="collective-passcode-length-hint"
+                required
+              />
+            </label>
+            <small id="collective-passcode-length-hint">{t('口令须为 12–256 个 UTF-8 字节。')}</small>
             <button type="submit" disabled={busy}>{t(busy ? '正在继续…' : label)}</button>
           </form>}
           {github?.ready && (

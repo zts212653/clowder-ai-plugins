@@ -10,7 +10,7 @@ import { startCollectiveServer } from './http-server.js';
 import { parseHumanAuthProviders } from './human-auth-provider.js';
 import { CollectiveServiceStore } from './store.js';
 import { loadCollectiveClient } from '../../client-assets.js';
-import { escrowBootstrapSecret, recoverBootstrapSecret, writeBootstrapLink } from './bootstrap-files.js';
+import { collectiveBootstrapUrl, escrowBootstrapSecret, recoverBootstrapSecret, writeBootstrapLink } from './bootstrap-files.js';
 import { createFileAttachmentOwner } from '../../attachment-owner/file-owner.js';
 import { createConfiguredTranscriber } from '../../attachment-owner/local-transcriber.js';
 
@@ -73,7 +73,7 @@ Stop with SIGTERM or SIGINT. Keep the same data directory on upgrade and restart
   const bootstrapLinkPath = bootstrapNeeded ? bootstrapUrlPath : undefined;
   if (bootstrapNeeded) {
     const secret = await recoverBootstrapSecret(bootstrapSecretPath, bootstrapUrlPath);
-    await writeBootstrapLink(bootstrapUrlPath, `${publicUrl}#bootstrap=${encodeURIComponent(secret)}`);
+    await writeBootstrapLink(bootstrapUrlPath, collectiveBootstrapUrl(publicUrl, secret));
   } else {
     await rm(bootstrapSecretPath, { force: true });
     await rm(bootstrapUrlPath, { force: true });

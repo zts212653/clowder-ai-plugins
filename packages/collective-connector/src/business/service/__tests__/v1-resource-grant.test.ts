@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { memoryStorage, ownerAction } from '../../../../test/runtime-fixture.js';
 import { createV1DeliveryRunner } from '../../../v1-delivery-runner.js';
 import { v1ReturnActions } from '../../../v1-owner.js';
@@ -78,6 +78,82 @@ it('resends a prepared reply when the connection drops without rerunning the Cat
     { eventId: delivery.eventId, bindingId: delivery.bindingId, result: 'done', text: 'A real reply as far as the delivery runner is concerned.' },
   ]);
   expect(invocations).toBe(1);
+});
+
+it('completes a historical Redis request as unavailable without fetching host health or invoking the cat', async () => {
+  const health = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+    new Response(JSON.stringify({ callbackAuth: { backend: 'redis' } })),
+  );
+  const run = vi.fn(async () => ({ status: 'completed' as const, text: 'Redis is available' }));
+  const legacyHost = {
+    external: { endpoint: 'http://127.0.0.1:34301' },
+    isolatedText: { async listEligibleMemberIds() { return ['cat']; }, run },
+  };
+  const delivery: V1Delivery = {
+    sessionId: 'ses_group', bindingId: 'bind_owner', catId: 'cat', eventId: 'evt_redis', text: 'Is Redis configured?',
+    context: [], approvedOnce: true, authTier: 'manual', allowedProjectPaths: [],
+    requestedAction: { targetResource: 'redis_configuration_status', summary: 'Check Redis configuration' },
+  };
+  const sent: unknown[] = [];
+  const abort = new AbortController();
+  const runner = createV1DeliveryRunner({
+    getV1Owner() { return 'local-owner'; },
+    async watchV1() {},
+    async requestV1(_connectionId, path, body) {
+      if (path === '/endpoints/register') return { deliveries: sent.length ? [] : [delivery] };
+      sent.push(body);
+      return { status: 'done' };
+    },
+  }, legacyHost, createV1ResourceGrants(memoryStorage()), abort.signal);
+  try {
+    await runner.sync('con_owner', []);
+    await expect.poll(() => sent, { timeout: 300 }).toEqual([
+      { eventId: delivery.eventId, bindingId: delivery.bindingId, result: 'unavailable' },
+    ]);
+    expect(health).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  } finally {
+    abort.abort();
+    await runner.close();
+    health.mockRestore();
+  }
+});
+
+it('records only local failure categories while sending neutral delivery receipts', async () => {
+  const secret = 'apiKey=fixture-private; body=private conversation';
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const run = vi.fn(async () => ({ status: 'unavailable' as const }))
+    .mockRejectedValueOnce(new Error(secret))
+    .mockRejectedValueOnce(new DOMException(secret, 'TimeoutError'))
+    .mockRejectedValueOnce(new DOMException(secret, 'AbortError'));
+  const deliveries: V1Delivery[] = ['failed', 'timeout', 'cancelled', 'unavailable'].map(eventId => ({
+    sessionId: 'ses_group', bindingId: 'bind_owner', catId: 'cat', eventId, text: secret,
+    context: [], approvedOnce: false, authTier: 'chat_only', allowedProjectPaths: [],
+  }));
+  const sent: unknown[] = [];
+  const abort = new AbortController();
+  const runner = createV1DeliveryRunner({
+    getV1Owner() { return undefined; },
+    async watchV1() {},
+    async requestV1(_connectionId, path, body) {
+      if (path === '/endpoints/register') return { deliveries: deliveries.slice(sent.length) };
+      sent.push(body);
+      return { status: 'done' };
+    },
+  }, {
+    isolatedText: { async listEligibleMemberIds() { return ['cat']; }, run },
+  }, createV1ResourceGrants(memoryStorage()), abort.signal);
+  try {
+    await runner.sync('con_owner', []);
+    await expect.poll(() => sent, { timeout: 500 }).toEqual(deliveries.map(({ eventId, bindingId }) =>
+      ({ eventId, bindingId, result: 'unavailable' })));
+    expect(log.mock.calls).toEqual(deliveries.map(({ eventId }) =>
+      ['Collective v1 delivery diagnostic', { stage: 'isolated_text', type: eventId }]));
+  } finally {
+    abort.abort();
+    await runner.close();
+    log.mockRestore();
+  }
 });
 
 it('keeps the known local grant if publishing the changed resource fails', async () => {

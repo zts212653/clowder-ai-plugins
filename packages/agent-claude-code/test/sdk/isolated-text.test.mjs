@@ -7,12 +7,34 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runIsolatedText } from '../../src/sdk/isolated-text.mjs';
 import { startBundledClaudeSdk } from './bundled-adapter.mjs';
 
 const model = 'claude-sonnet-fixture';
 const apiKey = 'fixture-secret-never-persist';
 const input = { text: 'Reply with the approved summary only.', toolExecutionPolicy: 'none' };
 const unavailable = { status: 'unavailable' };
+
+test('logs only coarse local failure diagnostics and keeps the unavailable result public', async (t) => {
+  const log = t.mock.method(console, 'warn', () => {});
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response(apiKey, { status: 429 }));
+  const context = { account: { apiKey, baseUrl: 'https://fixture.example.test', model }, signal: new AbortController().signal };
+  assert.deepEqual(await runIsolatedText(input, context), unavailable);
+  request.mock.mockImplementation(async () => { throw new Error(apiKey); });
+  assert.deepEqual(await runIsolatedText(input, context), unavailable);
+  request.mock.mockImplementation(async () => new Response(apiKey));
+  assert.deepEqual(await runIsolatedText(input, context), unavailable);
+  assert.deepEqual(await runIsolatedText(input, { ...context, signal: AbortSignal.abort(new Error(apiKey)) }), unavailable);
+  t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort(new DOMException(apiKey, 'TimeoutError')));
+  assert.deepEqual(await runIsolatedText(input, context), unavailable);
+  assert.deepEqual(log.mock.calls.map(call => call.arguments), [
+    ['Claude isolated text unavailable', { type: 'http_error', status: 429 }],
+    ['Claude isolated text unavailable', { type: 'request_failed' }],
+    ['Claude isolated text unavailable', { type: 'invalid_response' }],
+    ['Claude isolated text unavailable', { type: 'cancelled' }],
+    ['Claude isolated text unavailable', { type: 'timeout' }],
+  ]);
+});
 
 test('the declared SDK action issues one text-only Messages request in a permission-restricted process', { timeout: 10_000 }, async (t) => {
   const declaration = JSON.parse(await readFile(new URL('../../agent-adapter-v2.json', import.meta.url), 'utf8'));

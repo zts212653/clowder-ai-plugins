@@ -225,6 +225,10 @@ const en: Readonly<Record<string, string>> = {
   创建这里的第一位管理者: 'Create the first steward',
   你希望显示的名字: 'Your display name',
   创建管理入口: 'Create steward access',
+  '账号须为 3–48 个字符，首位为英文字母或数字，其余可用英文字母、数字、下划线和连字符。':
+    'Use 3–48 characters. Start with a Latin letter or digit, then use only letters, digits, underscores, or hyphens.',
+  '口令须为 12–256 个 UTF-8 字节。': 'Use a passcode of 12–256 UTF-8 bytes.',
+  '至少 12 位字符': 'At least 12 characters',
   选择下一步: 'Choose your next step',
   '第一次建立 Collective': 'Create your first collective',
   建立新的共同家园: 'Create a collective',
