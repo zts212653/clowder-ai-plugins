@@ -24,7 +24,35 @@ import { readMemoryUsage } from '../people/MemoryReadUsageReader.js';
 import { personAggregateOwnerRevision } from '../people/person-memory-owner-revision.js';
 import { personDeliveryRevision } from '../people/person-memory-owner-delivery.js';
 import { PersonMemoryRecallService } from '../people/PersonMemoryRecallService.js';
+import { storedPersonCandidateSchema, type StoredPersonMemoryCandidate } from '../people/stored-person-candidate.js';
 import { createWorkspacePersonResolver } from '../people/WorkspacePersonResolver.js';
+
+function projectProposalStatus(candidate: StoredPersonMemoryCandidate) {
+  const { candidateId: proposalId, latestDecisionReceipt: decision, latestUndoReceipt: undo } = candidate;
+  const retained = (candidate.approval?.approvedDraftIds.length ?? 0) > 0;
+  const receiptCoversRetained = decision?.candidateId === proposalId &&
+    candidate.approval?.approvedDraftIds.every((id) => decision.selectedDraftIds.some((selected) => selected === id));
+  return {
+    proposalId,
+    status: candidate.state,
+    remainingDraftIds: candidate.remainingDraftIds,
+    publicationState: candidate.publication.state,
+    ...(retained ? { hasRetainedWrites: true as const } : {}),
+    ...(retained && receiptCoversRetained ? { materialized: {
+      claims: decision.materializedClaimIds.length,
+      relationships: decision.materializedRelationshipIds.length,
+      events: decision.materializedEventIds.length,
+    } } : {}),
+    ...(candidate.state === 'withdrawn' && !candidate.replacedByProposalId && undo?.candidateId === proposalId &&
+      undo.candidateState === 'withdrawn' && undo.verdict === 'undone' ? { undoApplied: true as const } : {}),
+    ...(candidate.replacesProposalId ? { replacesProposalId: candidate.replacesProposalId } : {}),
+    ...(candidate.replacedByProposalId ? { replacedByProposalId: candidate.replacedByProposalId } : {}),
+    ...(candidate.publication.state === 'anchored'
+      ? { approvalCardMessageId: candidate.publication.envelope.approvalCardRef.messageId } : {}),
+    ...(decision ? { decisionReceipt: decision } : {}),
+    ...(undo ? { undoReceipt: undo } : {}),
+  };
+}
 
 export async function createPeopleReads(
   storage: Pick<Awaited<ReturnType<typeof openMemoryStorage>>, 'db' | 'runWrite'>,
@@ -79,38 +107,28 @@ export async function createPeopleReads(
       return readMemoryUsage(storage.db, { owner, family: 'person_entity', anchor: `person-memory:${personId}`, revision,
         cueRevision: personDeliveryRevision(loaded) });
     }
+    const statusInput = operation === 'people.proposal.status' ? peopleProposalStatusInputSchema.parse(value) : null;
+    if (statusInput?.audience === 'browser_owner') {
+      const caller = await source.caller?.();
+      if (!caller || caller.viewer.type !== 'user') return { error: 'not_available' as const };
+      await source.assertCurrent();
+      if (!port.readOwnerProposalStatus) return { error: 'person_memory_unavailable' as const };
+      const { proposalId } = statusInput;
+      const raw = await port.readOwnerProposalStatus({ proposalId });
+      await source.assertCurrent();
+      const candidate = raw ? storedPersonCandidateSchema.parse(JSON.parse(raw)) : null;
+      if (!candidate || candidate.ownerUserId !== caller.userId || candidate.candidateId !== proposalId)
+        return { error: 'not_available' as const };
+      return { view: projectProposalStatus(candidate), sourceThreadId: candidate.sourceMessageRef?.threadId ?? null };
+    }
+
     const principal = peopleCallbackAuthoritySchema.parse(await port.caller());
     await source.assertCurrent();
 
-    if (operation === 'people.proposal.status') {
-      const { proposalId } = peopleProposalStatusInputSchema.parse(value);
-      const candidate = await store.getCandidateForOwner(principal.userId, proposalId);
+    if (statusInput) {
+      const candidate = await store.getCandidateForOwner(principal.userId, statusInput.proposalId);
       await source.assertCurrent();
-      if (!candidate) return { error: 'not_available' as const };
-      const { latestDecisionReceipt: decision, latestUndoReceipt: undo } = candidate;
-      const retained = (candidate.approval?.approvedDraftIds.length ?? 0) > 0;
-      const receiptCoversRetained = decision?.candidateId === candidate.candidateId &&
-        candidate.approval?.approvedDraftIds.every((id) => decision.selectedDraftIds.some((selected) => selected === id));
-      return {
-        proposalId,
-        status: candidate.state,
-        remainingDraftIds: candidate.remainingDraftIds,
-        publicationState: candidate.publication.state,
-        ...(retained ? { hasRetainedWrites: true as const } : {}),
-        ...(retained && receiptCoversRetained ? { materialized: {
-          claims: decision.materializedClaimIds.length,
-          relationships: decision.materializedRelationshipIds.length,
-          events: decision.materializedEventIds.length,
-        } } : {}),
-        ...(candidate.state === 'withdrawn' && !candidate.replacedByProposalId && undo?.candidateId === proposalId &&
-          undo.candidateState === 'withdrawn' && undo.verdict === 'undone' ? { undoApplied: true as const } : {}),
-        ...(candidate.replacesProposalId ? { replacesProposalId: candidate.replacesProposalId } : {}),
-        ...(candidate.replacedByProposalId ? { replacedByProposalId: candidate.replacedByProposalId } : {}),
-        ...(candidate.publication.state === 'anchored'
-          ? { approvalCardMessageId: candidate.publication.envelope.approvalCardRef.messageId } : {}),
-        ...(decision ? { decisionReceipt: decision } : {}),
-        ...(undo ? { undoReceipt: undo } : {}),
-      };
+      return candidate ? projectProposalStatus(candidate) : { error: 'not_available' as const };
     }
 
     const input = operation === 'people.recall'

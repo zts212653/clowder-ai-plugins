@@ -122,7 +122,7 @@ export const peopleDeferInputSchema = deferredPersonMemoryInputSchema;
 export const peopleAbstainInputSchema = proactiveMemoryAbstentionInputSchema;
 export const peopleRecallInputSchema = z.object({ alias: boundedString(160), readRequestId }).strict();
 export const peopleSubjectProofInputSchema = z.object({ phrase: boundedString(160) }).strict();
-export const peopleProposalStatusInputSchema = z.object(proposal).strict();
+export const peopleProposalStatusInputSchema = z.object({ ...proposal, audience: z.literal('browser_owner').optional() }).strict();
 export const peopleDrillInputSchema = z.object({
   ...person,
   readRequestId,
@@ -310,23 +310,27 @@ export const peopleUndoReceiptSchema = z.object({
   removed: z.object({ claims: count, relationships: count, events: count, person: count }).strict(),
   verdict: z.literal('undone'), undoneAt: timestampSchema,
 }).strict();
-export const peopleProposalStatusResultSchema = z.union([
-  z.object({
-    ...proposal,
-    status: z.enum(['staged', ...PERSON_MEMORY_CANDIDATE_STATES]),
-    remainingDraftIds: z.array(candidateClaimDraftIdSchema),
-    publicationState: z.enum(['staged', 'anchored', 'tombstoned', 'legacy_unanchored']),
-    hasRetainedWrites: z.literal(true).optional(),
-    materialized: z.object({ claims: count, relationships: count, events: count }).strict().optional(),
-    undoApplied: z.literal(true).optional(),
-    replacesProposalId: captureCandidateIdSchema.optional(),
-    replacedByProposalId: captureCandidateIdSchema.optional(),
-    approvalCardMessageId: z.string().optional(),
-    decisionReceipt: peopleDecisionReceiptSchema.optional(),
-    undoReceipt: peopleUndoReceiptSchema.optional(),
-  }).strict(),
-  error,
-]);
+const peopleProposalStatusViewSchema = z.object({
+  ...proposal,
+  status: z.enum(['staged', ...PERSON_MEMORY_CANDIDATE_STATES]),
+  remainingDraftIds: z.array(candidateClaimDraftIdSchema),
+  publicationState: z.enum(['staged', 'anchored', 'tombstoned', 'legacy_unanchored']),
+  hasRetainedWrites: z.literal(true).optional(),
+  materialized: z.object({ claims: count, relationships: count, events: count }).strict().optional(),
+  undoApplied: z.literal(true).optional(),
+  replacesProposalId: captureCandidateIdSchema.optional(),
+  replacedByProposalId: captureCandidateIdSchema.optional(),
+  approvalCardMessageId: z.string().optional(),
+  decisionReceipt: peopleDecisionReceiptSchema.optional(),
+  undoReceipt: peopleUndoReceiptSchema.optional(),
+}).strict();
+
+export const peopleProposalStatusResultSchema = z.union([peopleProposalStatusViewSchema, error]);
+const ownerProposalStatusView = z.object({
+  view: peopleProposalStatusViewSchema,
+  sourceThreadId: z.string().min(1).nullable(),
+}).strict();
+export const peopleOwnerProposalStatusResultSchema = z.union([ownerProposalStatusView, error]);
 export const peopleProposalDecideResultSchema = z.union([
   peopleDecisionReceiptSchema.extend({ ...proposal, status: z.enum(['partially_materialized', 'materialized']), deduped: z.literal(true).optional() }),
   peopleUndoReceiptSchema.extend({ ...proposal, status: z.enum(['pending_approval', 'partially_materialized', 'withdrawn']), deduped: z.literal(true).optional() }),
@@ -474,7 +478,7 @@ export const peopleOutputSchemas = {
   'people.recall': peopleRecallResultSchema,
   'people.drill': peopleDrillResultSchema,
   'people.subject_proof': peopleSubjectProofResultSchema,
-  'people.proposal.status': peopleProposalStatusResultSchema,
+  'people.proposal.status': z.union([peopleProposalStatusResultSchema, ownerProposalStatusView]),
   'people.proposal.decide': peopleProposalDecideResultSchema,
   'people.claim.correct': peopleClaimChangeResultSchema,
   'people.claim.retire': peopleClaimChangeResultSchema,

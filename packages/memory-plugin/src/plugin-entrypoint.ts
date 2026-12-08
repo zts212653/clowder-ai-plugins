@@ -22,7 +22,7 @@ import {
   profileOutputSchemas,
 } from '@clowder-ai/plugin-memory-contract/profile';
 import { SEARCH_ANSWER_WRITE } from '@clowder-ai/plugin-memory-contract/search-answer';
-import { tasteBrowseOutputSchemas, tasteWriteOutputSchemas } from '@clowder-ai/plugin-memory-contract/taste';
+import { tasteBrowseOutputSchemas, tasteViewOperations, tasteWriteOutputSchemas } from '@clowder-ai/plugin-memory-contract/taste';
 import {
   type DefinedPlugin,
   definePluginModule,
@@ -44,6 +44,7 @@ import { dispatchEntityProposalCapture } from './operations/entity-proposal-capt
 import { createEntityDispatch } from './operations/entity.js';
 import { createCurationRuntime } from './operations/curation.js';
 import { createDistillation } from './operations/distillation.js';
+import { dispatchCallbackEvidence } from './operations/callback-evidence.js';
 import { createDiaryProjection } from './operations/diary.js';
 import { dispatchEventCorrectionCapture } from './operations/event-correction-capture.js';
 import { createEventCorrectionDispatcher } from './operations/event-correction-proposals.js';
@@ -79,6 +80,7 @@ import { dispatchPeopleProposal } from './operations/people-propose.js';
 import { createPeopleSubjectResolver } from './operations/people-subject.js';
 import { dispatchPeopleRedaction } from './operations/people-owner-action.js';
 import { dispatchPeopleOwnerMutation } from './operations/people-owner-mutations.js';
+import { createPeopleBrowserOwnerAction } from './operations/people-browser-owner-actions.js';
 import { dispatchPeopleProposalTransition } from './operations/people-write.js';
 import { createPeopleReads } from './operations/people-read.js';
 import { dispatchProfileProposalCapture } from './operations/profile-proposal-capture.js';
@@ -107,6 +109,7 @@ import { SearchOperations } from './operations/search.js';
 import { createTasteProposalCaptureDispatcher } from './operations/taste-proposal-capture.js';
 import { createTasteProposalDispatch } from './operations/taste-proposal-decisions.js';
 import { createTasteWriteDispatch } from './operations/taste-write.js';
+import { createTasteViewDispatch } from './operations/taste-view.js';
 import { createTasteDispatch } from './operations/taste.js';
 import { createTasteObservatory } from './taste-observatory-runtime.js';
 import { TasteMemoryReader } from './taste/TasteMemoryReader.js';
@@ -122,9 +125,10 @@ export const MEMORY_DESCRIBE_METHOD = 'memory.describe';
 /** The single typed business entry point. */
 export const MEMORY_DISPATCH_METHOD = 'memory.dispatch';
 
-function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady, recallLifecycleReady, recallTrajectoryReady,
-  cueBatchReady, cueToolsReady, cueInvocationReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, pageDocumentReady, peopleOwnerMutationsReady, peopleRedactionReady, peopleDeferredReadReady, peopleDeferredActionReady, eventCorrectionReady, eventCorrectionCaptureReady, eventOwnerActionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, entityProposalCaptureReady, profileProposalReady, profileProposalCaptureReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, searchAnswerPublicationReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
+function memoryDescriptor({ tasteReady, tasteViewReady, projectReady, diaryReady, messageSearchReady, distillationReady, observatoryReady, recallPageReady, recallLifecycleReady, recallTrajectoryReady,
+  cueBatchReady, cueToolsReady, cueInvocationReady, peopleReadReady, peopleOwnerReady, peopleListReady, peopleSourceReady, peopleSubjectReady, curationReady, queryReplayReady, libraryReadReady, pageDocumentReady, peopleOwnerMutationsReady, peopleBrowserOwnerActionsReady, peopleRedactionReady, peopleDeferredReadReady, peopleDeferredActionReady, eventCorrectionReady, eventCorrectionCaptureReady, eventOwnerActionReady, tasteProposalReady, tasteProposalWriteReady, tasteProposalCaptureReady, entityProposalReady, entityProposalCaptureReady, profileProposalReady, profileProposalCaptureReady, publishedSourceReady, approvalReadReady, navigationSourceReady, searchAnswerReadReady, searchAnswerPublicationReady, threadOverviewReady, peopleForgetReady, peopleProposalWriteReady, peopleDeferWriteReady, peopleAbstainReady }: {
   tasteReady: boolean;
+  tasteViewReady: boolean;
   projectReady: boolean;
   diaryReady: boolean;
   messageSearchReady: boolean;
@@ -146,6 +150,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
   libraryReadReady: boolean;
   pageDocumentReady: boolean;
   peopleOwnerMutationsReady: boolean;
+  peopleBrowserOwnerActionsReady: boolean;
   peopleRedactionReady: boolean;
   peopleDeferredReadReady: boolean;
   peopleDeferredActionReady: boolean;
@@ -175,12 +180,14 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
     operations: [
       ...MEMORY_REQUIRED_OPERATIONS,
       ...MEMORY_SEARCH_OPERATIONS,
+      'search.callback_evidence',
       ...(messageSearchReady ? ['search.messages'] : []),
       ...(projectReady ? [...governanceOperations, ...knowledgeOperations, 'perspectives.run'] : []),
       ...(queryReplayReady ? ['f163.query_replay'] : []),
       ...(libraryReadReady ? libraryReadOperations : []),
       ...(pageDocumentReady ? libraryPageDocumentOperations : []),
       ...(peopleOwnerMutationsReady ? ['people.claim.correct', 'people.claim.retire', 'people.event.amend'] : []),
+      ...(peopleBrowserOwnerActionsReady ? ['people.owner.action'] : []),
       ...(peopleRedactionReady ? ['people.redact'] : []),
       ...(peopleForgetReady ? ['people.forget'] : []),
       ...(peopleProposalWriteReady ? ['people.propose'] : []),
@@ -247,6 +254,7 @@ function memoryDescriptor({ tasteReady, projectReady, diaryReady, messageSearchR
       PRIMER_APPROVAL_OPERATION,
       ...Object.keys(entityOutputSchemas),
       ...(tasteReady ? [...Object.keys(tasteBrowseOutputSchemas), ...Object.keys(tasteWriteOutputSchemas)] : []),
+      ...(tasteViewReady ? tasteViewOperations : []),
     ],
     storageFormat: MEMORY_STORAGE_FORMAT,
   };
@@ -313,6 +321,8 @@ async function activate(ports: MemoryHostPorts) {
     storage, source: ports.memoryCuration, owner: peopleOwnerId, assertCurrent,
   });
   const peopleReads = ports.memoryPeopleRead && await createPeopleReads(storage, memorySource, ports.memoryPeopleRead, peopleOwnerId);
+  const peopleBrowserOwnerAction = ports.memoryPeopleBrowserOwnerActions && peopleOwnerId &&
+    createPeopleBrowserOwnerAction(memorySource, ports.memoryPeopleBrowserOwnerActions, peopleOwnerId, ports.memoryPeopleRead);
   const peopleRegistry = ports.memoryPeopleRead && (ports.memoryPeopleSubject || ports.memoryPeopleDeferredCapture)
     ? new EntityRegistryStore(storage.db) : undefined;
   const peopleSubject = peopleRegistry && ports.memoryPeopleRead && ports.memoryPeopleSubject &&
@@ -321,6 +331,20 @@ async function activate(ports: MemoryHostPorts) {
   const approvalRead = ports.memoryApprovalSource && createMemoryApprovalRead(storage, memorySource, ports.memoryApprovalSource);
   const entityProposals = ports.memoryEntityProposals && createEntityProposalDispatch(storage, memorySource, ports.memoryEntityProposals);
   const taste = memoryData.tasteProjectRoot && createTasteDispatch(storage.db, memoryData.tasteProjectRoot, memorySource);
+  const tasteView = ports.memoryTasteBrowse && memoryData.tasteProjectRoot && memoryData.tasteOwnerUserId &&
+    createTasteViewDispatch({
+      owner: memoryData.tasteOwnerUserId,
+      repository: new FileTasteRepository(memoryData.tasteProjectRoot),
+      lifecycle: new TasteMemoryLifecycleStore(storage.db),
+      source: memorySource,
+      native: ports.memoryTasteBrowse,
+      ...(observatory ? { readObservatory: async (includePrivate: boolean) => {
+        const snapshot = await observatory.dispatch({ operation: 'taste.observatory', input: {
+          includePrivate, includeDimensionHints: true,
+        } });
+        return 'entries' in snapshot ? snapshot : null;
+      } } : {}),
+    });
   const profileRepository = new FileProfileRepository({ dataDir: memoryData.dataDir });
   const capsules = new Map<string, SessionInitResult['fragments'][number]>();
   const refreshCapsule = (userId: string) => {
@@ -396,7 +420,7 @@ async function activate(ports: MemoryHostPorts) {
   );
   const pendingTasteWrites = new Set<Promise<unknown>>();
   const descriptor = memoryDescriptor({
-    tasteReady: Boolean(taste), projectReady: Boolean(documents), diaryReady: Boolean(diary),
+    tasteReady: Boolean(taste), tasteViewReady: Boolean(tasteView), projectReady: Boolean(documents), diaryReady: Boolean(diary),
     eventCorrectionReady: Boolean(ports.memoryEventCorrection),
     eventCorrectionCaptureReady: Boolean(ports.memoryEventCorrectionCapture),
     eventOwnerActionReady: Boolean(ports.memoryEventPage), tasteProposalReady: Boolean(tasteProposals),
@@ -428,6 +452,7 @@ async function activate(ports: MemoryHostPorts) {
     libraryReadReady: Boolean(libraryRead),
     pageDocumentReady: Boolean(pageDocuments),
     peopleOwnerMutationsReady: Boolean(ports.memoryPeopleOwnerMutations),
+    peopleBrowserOwnerActionsReady: Boolean(peopleBrowserOwnerAction),
     peopleRedactionReady: Boolean(ports.memoryPeopleRedaction),
     peopleDeferredReadReady: Boolean(ports.memoryPeopleDeferredRead && ports.memoryPeopleRead),
     peopleDeferredActionReady: Boolean(ports.memoryPeopleDeferredActions ||
@@ -479,6 +504,11 @@ async function activate(ports: MemoryHostPorts) {
           if (ports.memoryPeopleOwnerMutations &&
             (operation === 'people.claim.correct' || operation === 'people.claim.retire' || operation === 'people.event.amend'))
             return dispatchPeopleOwnerMutation(memorySource, ports.memoryPeopleOwnerMutations, input);
+          if (peopleBrowserOwnerAction && operation === 'people.owner.action') {
+            const action = (input as { input?: { action?: unknown } }).input?.action;
+            if (action === 'correct_claim' || action === 'retire_claim' || action === 'amend_event')
+              return peopleBrowserOwnerAction(input);
+          }
           if (operation.startsWith('event.view.')) return eventPage(input);
           if ((operation === 'event.owner_action' || operation === 'event.owner_action_recover') && ports.memoryEventPage) {
             return dispatchEventOwnerAction(storage.events, memorySource, ports.memoryEventPage, input);
@@ -561,11 +591,14 @@ async function activate(ports: MemoryHostPorts) {
               degraded: false, dispositionMode: 'off' as const };
           }
           if (operation === 'taste.observatory' && observatory) return observatory.dispatch(input);
+          if (tasteView && operation.startsWith('taste.view.')) return tasteView(input);
           if (operation === 'perspectives.run' && memoryData.projectIndex) {
             return dispatchPerspective(storage.db, memorySource, search, memoryData.projectIndex, input, ports.memoryPerspectiveSource);
           }
           if (operation.startsWith('knowledge.') && knowledge) return knowledge.dispatch(input);
           if (operation.startsWith('distillation.') && distillation) return distillation.dispatch(input);
+          if (operation === 'search.callback_evidence')
+            return dispatchCallbackEvidence(storage.db, new EntityRegistryStore(storage.db), memorySource, input);
           if (operation === 'search.messages' && messageSearch) {
             return dispatchMessageSearch(storage.db, messageSearch, ports.memoryEmbedding, input, caller?.signal);
           }

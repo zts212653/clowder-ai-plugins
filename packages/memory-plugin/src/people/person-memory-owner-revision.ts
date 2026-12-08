@@ -11,7 +11,7 @@ function canonicalize(value: unknown): unknown {
   );
 }
 
-function revision(kind: string, value: unknown): string {
+export function ownerMemoryDigest(kind: string, value: unknown): string {
   return `sha256:${createHash('sha256')
     .update(kind)
     .update('\0')
@@ -20,11 +20,11 @@ function revision(kind: string, value: unknown): string {
 }
 
 export function personClaimOwnerRevision(claim: PersonClaimVersion): string {
-  return revision('f276-owner-claim-v1', claim);
+  return ownerMemoryDigest('f276-owner-claim-v1', claim);
 }
 
 export function personInteractionOwnerRevision(event: InteractionEvent): string {
-  return revision('f276-owner-event-v1', event);
+  return ownerMemoryDigest('f276-owner-event-v1', event);
 }
 
 export function personAggregateOwnerRevision(input: {
@@ -33,7 +33,7 @@ export function personAggregateOwnerRevision(input: {
   relationships: readonly PersonRelationship[];
   events: readonly InteractionEvent[];
 }): string {
-  return revision('f276-owner-person-v1', {
+  return ownerMemoryDigest('f276-owner-person-v1', {
     person: input.person,
     claims: [...input.claims].sort((left, right) => left.claimId.localeCompare(right.claimId)),
     relationships: [...input.relationships].sort((left, right) =>

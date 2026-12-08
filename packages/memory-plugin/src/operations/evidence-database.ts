@@ -10,6 +10,7 @@ export interface SearchFilters {
   readonly dateTo: string | undefined;
   /** Whether rows reserved for pull surfaces are admitted. */
   readonly includePullOnly: boolean;
+  readonly includeBackstop?: boolean;
 }
 
 export interface DocRow {
@@ -24,6 +25,7 @@ export interface DocRow {
   source_hash: string | null;
   updated_at: string;
   authority: string | null;
+  activation: string | null;
   superseded_by: string | null;
   bm25: number | null;
 }
@@ -40,7 +42,7 @@ export interface PassageRow {
 
 /** Columns the retrieval shape needs; storage bookkeeping stays in the database. */
 const COLUMNS = `d.anchor, d.kind, d.status, d.title, d.summary, d.source_path,
-  d.source_hash, d.updated_at, d.authority, d.superseded_by, d.keywords, d.provenance_tier`;
+  d.source_hash, d.updated_at, d.authority, d.superseded_by, d.keywords, d.provenance_tier, d.activation`;
 
 const PASSAGE_COLUMNS = `p.doc_anchor, p.passage_id, p.content, p.speaker, p.position, p.created_at`;
 
@@ -69,7 +71,8 @@ function whereClause(filters: SearchFilters, params: SqlValue[]): string {
   // recall, and they are admitted only when the caller established that it is
   // pulling.
   if (!filters.includePullOnly) sql += " AND COALESCE(d.activation, 'query') != 'pull_only'";
-  return sql + " AND COALESCE(d.activation, 'query') != 'backstop'";
+  if (!filters.includeBackstop) sql += " AND COALESCE(d.activation, 'query') != 'backstop'";
+  return sql;
 }
 
 /**
@@ -117,7 +120,7 @@ function passageClause(filters: SearchFilters, params: SqlValue[], alias: string
  */
 export interface EvidenceDatabase {
   exactAnchor(query: string, filters: SearchFilters): DocRow[];
-  fts(ftsQuery: string, filters: SearchFilters, limit: number): DocRow[];
+  fts(ftsQuery: string, filters: SearchFilters, limit: number, options?: { callbackOrder: true }): DocRow[];
   lexicalBackfill(
     literalWords: readonly string[],
     filters: SearchFilters,
@@ -165,12 +168,20 @@ export function createEvidenceReader(db: EvidenceConnection): EvidenceDatabase {
         WHERE d.anchor = ? COLLATE NOCASE${whereClause(filters, params)} LIMIT 1`;
       return rows(sql, params);
     },
-    fts(ftsQuery, filters, limit) {
+    fts(ftsQuery, filters, limit, options) {
       const params: SqlValue[] = [ftsQuery];
+      const ordering = options?.callbackOrder
+        ? `CASE WHEN d.authority = 'constitutional' THEN 0
+             WHEN d.superseded_by IS NOT NULL OR d.status IN ('superseded', 'drifted', 'stale', 'historical', 'retired', 'invalidated') THEN 1
+             ELSE 0 END,
+           (d.source_path LIKE 'archive/%'),
+           CASE WHEN d.provenance_tier = 'authoritative' THEN 0 WHEN d.provenance_tier IS NOT NULL THEN 1 ELSE 2 END,
+           bm25`
+        : 'bm25';
       const sql = `SELECT ${COLUMNS}, bm25(evidence_fts, 5.0, 1.0, 2.0) AS bm25
         FROM evidence_fts f JOIN evidence_docs d ON d.rowid = f.rowid
         WHERE evidence_fts MATCH ?${whereClause(filters, params)}
-        ORDER BY bm25 LIMIT ?`;
+        ORDER BY ${ordering} LIMIT ?`;
       params.push(limit);
       return rows(sql, params);
     },

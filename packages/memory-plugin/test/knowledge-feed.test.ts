@@ -162,3 +162,53 @@ test('knowledge approval preserves external target policy, exact file paths and 
   assert.match(declined.materialized.reindexError ?? '', /Scanner declined/);
   assert.deepEqual(indexed, ['lesson-external', 'lesson-same', 'lesson-declined']);
 });
+
+test('registered browser writes deny hidden sources and targets before any marker transition', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'clowder-knowledge-acl-'));
+  const docsRoot = join(root, 'docs');
+  const markers = join(docsRoot, 'markers');
+  mkdirSync(markers, { recursive: true });
+  const file = (id: string) => join(markers, id + '.yaml');
+  const content = (id: string, source = '') =>
+    'id: ' + id + '\nstatus: needs_review\nsource: local\ncreated_at: 2026-12-08\n' + source + 'content: |\n  Synthetic\n';
+  const hidden = content('hidden', 'source_collection_id: world:private\nsource_sensitivity: private\n');
+  const publicMarker = content('public');
+  writeFileSync(file('hidden'), hidden);
+  writeFileSync(file('public'), publicMarker);
+  const db = new Database(':memory:');
+  let direct = false;
+  const feed = createKnowledgeFeed(db, {
+    async caller() {
+      return { userId: 'owner', viewer: { type: 'user' }, privateOwnerAccess: direct, threadId: 't', invocationId: 'i' };
+    },
+    async assertCurrent() {},
+  }, { docsRoot, dataDir: root, ownerUserId: 'owner' }, async () => assert.fail('hidden write invokes indexer'), {
+    async visibleSourceCollectionIds() {
+      return direct ? ['world:private', 'project:cat-cafe'] : ['project:cat-cafe'];
+    },
+    async describeApprovalCollections() { return assert.fail('hidden approval looks up target'); },
+    async indexApprovedDocument() { return assert.fail('hidden approval writes target'); },
+  });
+  t.after(async () => {
+    await feed.close();
+    db.close();
+    rmSync(file('hidden'));
+    rmSync(file('public'));
+    rmdirSync(markers);
+    rmdirSync(docsRoot);
+    rmdirSync(root);
+  });
+  const denied = { status: 404, error: 'Candidate or target unavailable' };
+  for (const operation of ['knowledge.approve', 'knowledge.reject', 'knowledge.undo']) {
+    assert.deepEqual(await feed.dispatch({ operation, input: { markerId: 'hidden' } }), denied);
+  }
+  assert.deepEqual(await feed.dispatch({
+    operation: 'knowledge.approve', input: { markerId: 'public', targetCollectionId: 'world:private' },
+  }), denied);
+  assert.equal(readFileSync(file('hidden'), 'utf8'), hidden);
+  assert.equal(readFileSync(file('public'), 'utf8'), publicMarker);
+  direct = true;
+  assert.deepEqual(await feed.dispatch({ operation: 'knowledge.reject', input: { markerId: 'hidden' } }),
+    { status: 'rejected', markerId: 'hidden' });
+  assert.match(readFileSync(file('hidden'), 'utf8'), /status: rejected/);
+});

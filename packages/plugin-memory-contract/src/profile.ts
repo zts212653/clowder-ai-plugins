@@ -33,6 +33,16 @@ const profileIdentity = z.object({ memoryId: z.string().min(1).max(200) }).stric
 const profileRevisionIdentity = profileIdentity.extend({ revision: memoryOwnerRevisionSchema });
 const profileCommand = profileIdentity.extend({ command: profileMemoryOwnerActionSchema });
 
+const readUsageRequestId = z.string().trim().min(1).max(200);
+const profileReadUsageInput = z.discriminatedUnion('principalKind', [
+  profileRevisionIdentity.extend({
+    requestId: readUsageRequestId,
+    principalKind: z.literal('invocation'),
+    parentInvocationId: z.string().min(1).optional(),
+  }),
+  profileRevisionIdentity.extend({ requestId: readUsageRequestId, principalKind: z.literal('agent_key') }),
+]);
+
 const profileProvenanceCoordinate = z.object({
   label: z.string().optional(),
   threadId: z.string().optional(),
@@ -46,11 +56,14 @@ export const profileDispatchSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('profile.get'), input: profileIdentity }).strict(),
   z.object({ operation: z.literal('profile.provenance'), input: profileRevisionIdentity }).strict(),
   z.object({ operation: z.literal('profile.usage'), input: profileRevisionIdentity }).strict(),
+  z.object({ operation: z.literal('profile.read_usage'), input: profileReadUsageInput }).strict(),
   z.object({ operation: z.literal('profile.mutate'), input: profileCommand }).strict(),
   z.object({ operation: z.literal('profile.recover'), input: profileCommand }).strict(),
 ]);
 
 export type ProfileDispatchInput = z.infer<typeof profileDispatchSchema>;
+export type ProfileReadUsageRequest = Extract<ProfileDispatchInput, { operation: 'profile.read_usage' }>;
+export const profileReadUsageResult = z.enum(['recorded', 'conflict']);
 const profileReadFailure = z.object({ outcome: z.enum(['not_available', 'stale_revision']) });
 
 export const profileOutputSchemas = {
@@ -64,6 +77,7 @@ export const profileOutputSchemas = {
     z.object({ outcome: z.literal('found'), usage: profileUsageSummarySchema }),
     profileReadFailure,
   ]),
+  'profile.read_usage': profileReadUsageResult,
   'profile.mutate': z.union([
     z.object({ outcome: z.literal('applied'), entry: profileEntrySchema }),
     z.object({ outcome: z.enum(['forgotten', 'not_available', 'stale_revision', 'idempotency_conflict', 'invalid_content']) }),

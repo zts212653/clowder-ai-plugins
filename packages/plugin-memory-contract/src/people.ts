@@ -22,3 +22,4 @@ export * from './people-person-forget.js';
 export * from './people-deferred-daily.js';
 export * from './people-opportunity.js';
 export * from './people-asr-presentation.js';
+export * from './people-browser-owner-actions.js';

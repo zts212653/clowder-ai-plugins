@@ -1,5 +1,6 @@
 import type { OwnerMessageSourceCoordinate, OwnerMessageSourceResult, PeopleProposalMessageCoordinate } from './people-owner-source.js';
 import { z } from 'zod';
+import { captureCandidateIdSchema } from './person-memory-base.js';
 
 const id = z.string().min(1).max(500);
 export const memoryPeopleLegacyGetRequestSchema = z.object({
@@ -30,6 +31,8 @@ export const peopleReadObservationSchema = z.object({
 }).strict();
 export type PeopleReadObservation = z.infer<typeof peopleReadObservationSchema>;
 
+export const memoryPeopleOwnerProposalStatusRequestSchema = z.object({ proposalId: captureCandidateIdSchema }).strict();
+
 export interface MemoryPeopleLegacyReadPort {
   get(input: z.infer<typeof memoryPeopleLegacyGetRequestSchema>): Promise<string | null>;
   members(input: z.infer<typeof memoryPeopleLegacyMembersRequestSchema>): Promise<readonly string[]>;
@@ -37,6 +40,8 @@ export interface MemoryPeopleLegacyReadPort {
   readProposalMessage?(input: PeopleProposalMessageCoordinate): Promise<OwnerMessageSourceResult>;
   readOwnerMessage?(input: OwnerMessageSourceCoordinate): Promise<OwnerMessageSourceResult>;
   readOwnerArtifact?(input: { artifactLocator: string }): Promise<{ digest: string; boundedText: string } | null>;
+  /** Read the exact browser-granted proposal in the authenticated owner's namespace. */
+  readOwnerProposalStatus?(input: z.infer<typeof memoryPeopleOwnerProposalStatusRequestSchema>): Promise<string | null>;
   caller(): Promise<PeopleCallbackAuthority>;
   readRequestDigest(items: readonly PeopleReadObservation[]): Promise<string | null>;
 }

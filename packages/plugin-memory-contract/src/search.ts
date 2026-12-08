@@ -117,6 +117,34 @@ export interface MessageSearchAdmission {
   excludedSource?: { threadId: string; messageId: string };
 }
 
+const callbackDocumentQuery = z.object({
+  query: z.string().trim().min(1).max(2000),
+  limit: z.number().int().min(1).max(20),
+}).strict();
+
+export const callbackEvidenceDispatchSchema = z.object({
+  operation: z.literal('search.callback_evidence'),
+  input: callbackDocumentQuery,
+}).strict();
+
+const callbackEvidenceHit = z.object({
+  title: z.string(),
+  anchor: z.string(),
+  snippet: z.string(),
+  matchRank: z.enum(['high', 'mid', 'low']),
+  rank: z.number().int().positive(),
+  relevance: z.object({ state: z.enum(['exact_anchor', 'exact_title', 'phrase', 'unknown']) }).strict(),
+  sourceType: z.enum(['decision', 'phase', 'feature', 'architecture', 'lesson', 'research', 'diary', 'knowledge', 'discussion', 'commit']),
+  authority: z.string().optional(),
+  updatedAt: z.string().optional(),
+}).strict();
+
+export const callbackEvidenceResultSchema = z.object({
+  results: callbackEvidenceHit.array(),
+  degraded: z.literal(false),
+}).strict();
+export type CallbackEvidenceDispatch = z.infer<typeof callbackEvidenceDispatchSchema>;
+
 export * from './search-navigation.js';
 export * from './search-answer-read.js';
 export * from './search-answer-publication.js';

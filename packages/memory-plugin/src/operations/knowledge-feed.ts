@@ -67,13 +67,25 @@ export function createKnowledgeFeed(
       const { markerId } = request.input;
       return serialize(async () => {
         await source.assertCurrent();
+        const marker = (await markers.list()).find((row) => row.id === markerId);
+        if (collections?.visibleSourceCollectionIds) {
+          const visible = new Set(await collections.visibleSourceCollectionIds());
+          const sourceAllowed =
+            marker && (marker.sourceCollectionId
+              ? visible.has(marker.sourceCollectionId)
+              : !marker.sourceSensitivity || marker.sourceSensitivity === 'public' || marker.sourceSensitivity === 'internal');
+          const target = request.operation === 'knowledge.approve' ? request.input.targetCollectionId : undefined;
+          if (!sourceAllowed || (target && !visible.has(target))) {
+            return { status: 404, error: 'Candidate or target unavailable' };
+          }
+          await source.assertCurrent();
+        }
         if (request.operation === 'knowledge.reject' || request.operation === 'knowledge.undo') {
           const status = request.operation === 'knowledge.reject' ? 'rejected' : 'needs_review';
           await markers.transition(markerId, status);
           return { status, markerId };
         }
         const { targetCollectionId, confirmVisibilityWidening } = request.input;
-        const marker = (await markers.list()).find((row) => row.id === markerId);
         if (!marker) return { status: 500, error: 'Failed to approve candidate' };
         const sourceCollectionId = marker.sourceCollectionId;
         const requestCollections = {
