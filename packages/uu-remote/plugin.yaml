@@ -1,25 +1,26 @@
 pluginId: official.uu-remote
-version: 0.1.9
+version: 0.1.10
 contractVersion: 0.4.0-candidate.0
 name: UU 远程竖屏工作台
 description:
-  default: 复用 Clowder 原生猫猫会话的手机竖屏工作台：支持 90° 满屏旋转、随画面正立的内置雾凇拼音整句键盘、手指按住滑动与单向手机推送。
+  default: 面向网易 UU 远程的原生竖屏工作台：自动识别 UU 虚拟屏并旋转为竖屏，复用 Clowder 猫猫会话；内置随画面正立的雾凇拼音竖屏键盘，支持手指滑动、选猫发送与单向手机通知。
   translations:
-    en: "Native Clowder portrait workspace for NetEase UU Remote: 90° rotation, a built-in upright Rime Ice sentence keyboard, finger scrolling, and outbound mobile notifications."
+    en: "Native portrait workspace for NetEase UU Remote: detects the UU virtual display and rotates it upright, keeps the Clowder cat conversation, and adds an upright Rime Ice keyboard, finger scrolling, cat routing, one-tap send, and outbound mobile notifications."
 icon:
   type: svg
   src: assets/icon.svg
 steps:
-  - text: 启用插件后，点左下角「UU 竖屏旋转 → ↻90°（或 ↺90°）」，再在手机网易 UU 远程点「旋转屏幕」，原生猫猫会话即正立铺满全屏。
-  - text: 手指点输入框会自动在画面底部弹出随页面同步旋转的「内嵌竖屏中文拼音键盘」（支持全拼/简拼连打、中英数切换、@选猫与一键发送），彻底告别横屏键盘。
-  - text: 手指直接按住聊天流或输入框上下滑动即可顺畅滚动；回到电脑点右上角「✕桌面」立即还原。
+  - text: 启用插件后进入 UU 虚拟屏，插件会自动旋转为竖屏；也可点左侧「旋转 UU 竖屏」手动切换。手机端 UU 点「旋转屏幕」后，原生猫猫会话即正立铺满。
+  - text: 点击输入框会弹出随画面正立的「内嵌竖屏中文拼音键盘」，支持全拼/简拼连打、中英数切换、@选猫与一键发送。
+  - text: 手指按住聊天流或输入框上下滑动即可滚动；回到电脑点右上角「✕桌面」立即还原。
+  - text: 在插件配置里选择 ntfy / WxPusher 等推送通道后，审批、提问、@你或任务完成时会单向通知手机；锁屏、熄屏或物理屏不在线时不会误发。
 test:
   action:
     method: uu-remote.check
 configuration:
   - key: port
     label: 本机回环端口
-    description: 仅监听 127.0.0.1，供本机竖屏伴侣窗访问 /remote（默认 48125，避开 Clowder 与 Redis 保留端口）。
+    description: 仅监听 127.0.0.1，供插件面板和 /remote 兜底页访问（默认 48125，避开 Clowder 与 Redis 保留端口）。
     kind: number
     required: false
     default: 48125
@@ -105,24 +106,6 @@ configuration:
         resultRender: text
         action:
           method: uu-remote.test-push
-  - key: companionWindow
-    label: 独立竖屏伴侣窗
-    description: 在本机弹出无地址栏的 430×932 竖屏窗口（Edge/Chrome App 模式），供网易 UU 远程直接锁定捕获。
-    kind: operation
-    required: false
-    actions:
-      - id: open-window
-        label: 弹出独立竖屏伴侣窗 (430×932)
-        render: button
-        resultRender: text
-        action:
-          method: uu-remote.open-window
-      - id: status
-        label: 查看 /remote 运行状态
-        render: button
-        resultRender: text
-        action:
-          method: uu-remote.status
 contributions:
   - type: webhook
     id: uu-remote.page

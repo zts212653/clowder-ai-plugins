@@ -6,7 +6,6 @@ import { DEFAULT_REMOTE_PORT, RemoteWorkspaceService, readValidatedConfig } from
 import { SmartPinyinIme } from './smart-ime.js';
 import { WindowsTouchKeyboardController } from './touch-keyboard.js';
 import { UpstreamClient } from './upstream.js';
-import { openPortraitCompanionWindow } from './window-launcher.js';
 
 function jsonResponse(status, payload) {
   return {
@@ -52,7 +51,7 @@ export function createUuRemotePlugin(options = {}) {
           return {
             render: 'text',
             data: {
-              text: `运行中：${current.url}\n手机打开「网易 UU 远程」连上本机后，切换至 430×932 竖屏伴侣窗并开启「触控模式」即可使用。`,
+              text: `运行中：${current.url}\n手机打开「网易 UU 远程」连上本机后，点「旋转屏幕」进入竖屏，并开启「触控模式」即可使用。`,
             },
           };
         }
@@ -68,26 +67,12 @@ export function createUuRemotePlugin(options = {}) {
         };
       };
 
-      const launchWindowAction = async (host) => {
-        const current = activeServer?.status();
-        if (current?.state !== 'running' || !current.url) {
-          throw new Error('请先打开插件启用开关，待本机 /remote 监听就绪后再弹出竖屏伴侣窗');
-        }
-        host.log('info', 'opening uu-remote portrait companion window', { url: current.url });
-        const receipt = await openPortraitCompanionWindow(current.url, {
-          spawnWindow: options.spawnWindow,
-          platform: options.platform,
-        });
-        return { render: 'text', data: { text: receipt.message } };
-      };
-
       return {
         settings(host) {
           return {
             actions: {
               'uu-remote.check': () => checkConfig(host),
               'uu-remote.status': () => statusText(host),
-              'uu-remote.open-window': () => launchWindowAction(host),
               'uu-remote.test-push': () => testPushAction(host),
             },
           };
@@ -125,11 +110,6 @@ export function createUuRemotePlugin(options = {}) {
             maximizeWindow: options.maximizeWindow,
             listenPortOverride: options.listenPort,
             serverStatus: () => server.status(),
-            openWindow: () =>
-              openPortraitCompanionWindow(server.status().url, {
-                spawnWindow: options.spawnWindow,
-                platform: options.platform,
-              }),
           });
 
           if (typeof smartIme.ready === 'function') {
@@ -174,7 +154,6 @@ export function createUuRemotePlugin(options = {}) {
             actions: {
               'uu-remote.check': () => checkConfig(host),
               'uu-remote.status': () => statusText(host),
-              'uu-remote.open-window': () => launchWindowAction(host),
               'uu-remote.test-push': () => testPushAction(host),
               'uu-remote.panel': async (input, _native, context) => {
                 if (context?.kind !== 'owner-http-request' || context.pluginInstanceId !== host.pluginInstanceId) {
