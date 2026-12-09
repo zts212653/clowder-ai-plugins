@@ -182,11 +182,11 @@ test('Kimi workspace ACP binds a private carrier and writes only the exact file 
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kimi-workspace-acp-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const workspace = join(root, 'workspace');
-  const profileHome = join(root, 'profile');
+  const profileHome = join(root, 'kimi-native-execution', 'a'.repeat(64));
   const nativeHome = join(root, 'native');
   const native = join(root, 'kimi-fixture.mjs');
   const effectGuard = join(root, 'effect-guard.mjs');
-  await Promise.all([workspace, profileHome, nativeHome].map((directory) => mkdir(directory)));
+  await Promise.all([workspace, profileHome, nativeHome].map((directory) => mkdir(directory, { recursive: true })));
   await writeFile(native, shim);
   await writeFile(effectGuard, "export function decideNativeHookPayload(){ return { decision: 'allow' }; }");
   await writeFile(join(nativeHome, 'config.toml'), 'default_model = "fixture-model"\n');

@@ -125,7 +125,9 @@ export async function openKimiWorkspaceCarrier(input, setup) {
     mkdirSync(saved.area, { recursive: true, mode: 0o700 });
     if (!physicalDirectory(saved.area)) throw new Error('Kimi workspace profile changed');
     cwd = mkdtempSync(join(saved.area, 'carrier-'));
-    execFileSync('git', ['init', '--quiet', cwd], { cwd, windowsHide: true, stdio: 'ignore' });
+    execFileSync('git', ['-c', 'core.longpaths=true', 'init', '--quiet', '--template=', cwd], {
+      cwd, windowsHide: true, stdio: 'ignore',
+    });
     const agents = join(cwd, '.kimi-code', 'agents');
     mkdirSync(agents, { recursive: true, mode: 0o700 });
     writeFileSync(join(agents, 'agent.md'), saved.instructions, { flag: 'wx', mode: 0o600 });

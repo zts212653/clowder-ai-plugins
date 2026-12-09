@@ -793,7 +793,7 @@
     {
       "pluginId": "official.agent-kimi",
       "version": "0.2.0-alpha.11",
-      "integrity": "sha512-3zLmx39EZE3x0u6m/3ugTXUTDCi6Jq/s+FJztg65LHTMEFRk7uDrevaPMGARKIbsJIof7h8J9EiSYvlYuDs1Ew==",
+      "integrity": "sha512-pQxR9UBaRkW4h05c+ez5NKeP3BwaMHih8uIGC81pxoxmDGTgwOlZuR+vyqg/ueZw/20M1yZOB/chAzK61iJ6Sg==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-16T08:00:00Z",
