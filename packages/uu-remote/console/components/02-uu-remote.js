@@ -728,6 +728,10 @@
       if (target.active) {
         autoState.missCount = 0;
         if (target.sessionKey && target.sessionKey !== autoState.suppressedSessionKey) {
+          const sameDevice =
+            String(target.sessionKey).split(':')[0] ===
+            String(autoState.suppressedSessionKey || '').split(':')[0];
+          if (sameDevice) return true;
           autoState.phase = 'active';
           autoState.previousRot = state.rot;
           autoState.sessionKey = target.sessionKey;
@@ -1442,15 +1446,22 @@
       });
     };
     maximizeWindow();
-    if (source === 'auto') setTimeout(maximizeWindow, 1500);
+    if (source === 'auto') {
+      setTimeout(function () {
+        if (autoState.phase !== 'active' || state.rot === 'off') return;
+        maximizeWindow();
+      }, 1500);
+    }
     state.navOpen = false;
     state.panelOpen = false;
     state.phrasesOpen = false;
     state.manualKbdLift = false;
-    state.imeOpen = false;
-    state.imeBuffer = '';
-    state.imeDisplayPy = '';
-    state.imeCandidates = [];
+    if (source !== 'auto') {
+      state.imeOpen = false;
+      state.imeBuffer = '';
+      state.imeDisplayPy = '';
+      state.imeCandidates = [];
+    }
     setRot(rot, { source: source === 'auto' ? 'auto' : 'manual' });
     try {
       window.scrollTo(0, 0);

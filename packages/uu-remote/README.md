@@ -16,7 +16,7 @@
 ## 配置
 
 - **本机回环端口（`port`）**：默认 `48125`，仅绑定 `127.0.0.1`。
-- **UU 连接时自动旋转（`autoRotateMode`）**：`auto`（默认）/ `phone-aspect`（仅手机长宽比虚拟屏）/ `off`。
+- **UU 连接时自动旋转（`autoRotateMode`）**：`phone-aspect`（默认，仅手机长宽比虚拟屏）/ `auto`（兼容模式，所有 UU 虚拟屏，可能误判）/ `off`。
 - **审批长按防误触时长（`holdToApproveMs`）**：默认 `600` 毫秒；填 `0` 改为二次确认条。
 - **免打字快捷推进胶囊（`quickPhrases`）**：逗号分隔的底部快捷短语。
 - **手机推送**：选择通道后填写 `pushTarget` 与 `pushSecret`；`ntfy` 公开频道密钥可留空，支持 `uuremote://` 一键拉起 UU。

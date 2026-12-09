@@ -16,7 +16,7 @@ A standard Clowder AI plugin (`official.uu-remote`) for streaming Clowder to you
 ## Configuration
 
 - **`port`**: loopback port, default `48125`, bound to `127.0.0.1` only.
-- **`autoRotateMode`**: `auto` (default), `phone-aspect`, or `off`.
+- **`autoRotateMode`**: `phone-aspect` (default: only phone-aspect virtual displays), `auto` (compatibility: every UU virtual display, may misfire), or `off`.
 - **`holdToApproveMs`**: hold duration for approval safety, default `600`; `0` enables a two-step confirmation bar.
 - **`quickPhrases`**: comma-separated one-tap progression chips.
 - **Push**: choose `pushChannel`, then set `pushTarget` and `pushSecret`; ntfy public topics need no secret and support `uuremote://` deep links.

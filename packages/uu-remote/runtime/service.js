@@ -128,6 +128,7 @@ export function isPushableExecution(execution) {
 
 export class RemoteWorkspaceService {
   #catsCache = { at: 0, list: [], names: new Map(), avatars: new Map(), avatarDataUrls: new Map() };
+  #windowOp = Promise.resolve();
 
   constructor(options) {
     this.host = options.host;
@@ -141,8 +142,13 @@ export class RemoteWorkspaceService {
     this.listenPortOverride = options.listenPortOverride;
   }
 
-  async #loadCats(force = false) {
-    if (!force && Date.now() - this.#catsCache.at < 15_000 && this.#catsCache.list.length > 0) {
+  #enqueueWindowOp(task) {
+    const next = this.#windowOp.catch(() => {}).then(task);
+    this.#windowOp = next.catch(() => {});
+    return next;
+  }
+
+  async #loadCats(force = false) {    if (!force && Date.now() - this.#catsCache.at < 15_000 && this.#catsCache.list.length > 0) {
       return this.#catsCache;
     }
     const res = await this.upstream.json('GET', '/api/cats').catch(() => ({ cats: [] }));
@@ -484,9 +490,9 @@ export class RemoteWorkspaceService {
       case 'stop-execution':
         return this.stopExecution(payload);
       case 'focus-window':
-        return this.focusWindow(focusTitlePayload(payload));
+        return this.#enqueueWindowOp(() => this.focusWindow(focusTitlePayload(payload)));
       case 'maximize-window':
-        return this.maximizeWindow(focusTitlePayload(payload));
+        return this.#enqueueWindowOp(() => this.maximizeWindow(focusTitlePayload(payload)));
       case 'display-probe': {
         const result = await this.displayProbe();
         let autoRotateMode = 'phone-aspect';

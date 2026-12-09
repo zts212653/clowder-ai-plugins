@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import vm from 'node:vm';
 import { createDisplayProbe, WindowsDisplayProbeWorker } from '../runtime/display-probe.js';
-import { focusClowderWindow, isClowderBrowserWindow } from '../runtime/window-focus.js';
+import { focusClowderWindow, isClowderBrowserWindow, WINDOWS_FOCUS_SCRIPT } from '../runtime/window-focus.js';
 import { RemoteWorkspaceService } from '../runtime/service.js';
 
 const display = {
@@ -98,6 +98,60 @@ test('display-probe RPC preserves phone-aspect mode', async () => {
   const result = await service.dispatchRpc('display-probe');
   assert.equal(result.autoRotateMode, 'phone-aspect');
   assert.equal(result.timestamp, 9876);
+});
+
+test('window RPC forwards a bounded page title hint', async () => {
+  const seen: Array<Record<string, unknown>> = [];
+  const service = new RemoteWorkspaceService({
+    host: {},
+    upstream: {},
+    serverStatus: () => ({ state: 'idle' }),
+    focusWindow: async (options: Record<string, unknown>) => {
+      seen.push(options);
+      return { supported: true };
+    },
+    maximizeWindow: async (options: Record<string, unknown>) => {
+      seen.push(options);
+      return { supported: true };
+    },
+  });
+  await service.dispatchRpc('maximize-window', { title: 'x'.repeat(400) });
+  assert.equal((seen[0].title as string).length, 300);
+  await service.dispatchRpc('focus-window', {});
+  assert.deepEqual(seen[1], {});
+});
+
+test('window RPC serializes focus and maximize calls', async () => {
+  let active = 0;
+  let maxActive = 0;
+  const work = async () => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    active -= 1;
+    return { supported: true };
+  };
+  const service = new RemoteWorkspaceService({
+    host: {},
+    upstream: {},
+    serverStatus: () => ({ state: 'idle' }),
+    focusWindow: work,
+    maximizeWindow: work,
+  });
+  await Promise.all([
+    service.dispatchRpc('focus-window'),
+    service.dispatchRpc('maximize-window'),
+    service.dispatchRpc('maximize-window'),
+  ]);
+  assert.equal(maxActive, 1);
+});
+
+test('window focus script passes the title via env and never toggles topmost', () => {
+  assert.match(WINDOWS_FOCUS_SCRIPT, /UU_FOCUS_TITLE/);
+  assert.doesNotMatch(WINDOWS_FOCUS_SCRIPT, /-TitleHint/);
+  assert.doesNotMatch(WINDOWS_FOCUS_SCRIPT, /HwndTopmost/);
+  assert.match(WINDOWS_FOCUS_SCRIPT, /AttachThreadInput/);
+  assert.match(WINDOWS_FOCUS_SCRIPT, /titleHint\.Length >= 8/);
 });
 
 test('display probe degrades gracefully on non-Windows platforms', async () => {
@@ -353,14 +407,21 @@ test('auto snapshot off/probeError transitions stay idempotent', () => {
   assert.ok(start > 0 && end > start);
   const fnSource = source.slice(start, end);
 
-  const build = ({ phase = 'active', previousRot = 'off', rot = 'ccw', missCount = 0, target = null }) => {
+  const build = ({
+    phase = 'active',
+    previousRot = 'off',
+    rot = 'ccw',
+    missCount = 0,
+    target = null,
+    suppressedSessionKey = '',
+  }) => {
     const calls: string[] = [];
     const settleFlags: string[] = [];
     const autoState = {
       phase,
       previousRot,
       sessionKey: 'session-a',
-      suppressedSessionKey: '',
+      suppressedSessionKey,
       lastLandscapeRot: 'ccw',
       loadedActive: false,
       loadedSuppressed: false,
@@ -468,6 +529,27 @@ test('auto snapshot off/probeError transitions stay idempotent', () => {
   assert.equal(ongoing.handle({ autoRotateMode: 'auto', displays: [] }), true);
   assert.deepEqual(ongoing.calls, ['cw']);
   assert.deepEqual(ongoing.settleFlags, []);
+
+  const suppressedSameDevice = build({
+    phase: 'suppressed',
+    suppressedSessionKey: 'GameViewer:landscape:vdisp',
+    rot: 'off',
+    target: { active: true, targetRot: 'upright', sessionKey: 'GameViewer:portrait:vdisp' },
+  });
+  assert.equal(suppressedSameDevice.handle({ autoRotateMode: 'phone-aspect', displays: [] }), true);
+  assert.equal(suppressedSameDevice.autoState.phase, 'suppressed');
+  assert.deepEqual(suppressedSameDevice.calls, []);
+  assert.deepEqual(suppressedSameDevice.settleFlags, []);
+
+  const suppressedNewDevice = build({
+    phase: 'suppressed',
+    suppressedSessionKey: 'GameViewer:landscape:vdisp',
+    rot: 'off',
+    target: { active: true, targetRot: 'ccw', sessionKey: 'SecondPhone:landscape:vdisp' },
+  });
+  assert.equal(suppressedNewDevice.handle({ autoRotateMode: 'phone-aspect', displays: [] }), true);
+  assert.equal(suppressedNewDevice.autoState.phase, 'active');
+  assert.deepEqual(suppressedNewDevice.settleFlags, ['settle']);
 });
 
 test('reset reload persists ccw before maximizing and skips fullscreen', async () => {
@@ -534,7 +616,7 @@ test('reset reload persists ccw before maximizing and skips fullscreen', async (
   assert.equal(reloaded, 1);
 });
 
-test('auto activation settles the stage exactly like the reset button', () => {
+test('auto activation settles the stage like reset without dropping input', () => {
   const source = readFileSync(new URL('../console/components/02-uu-remote.js', import.meta.url), 'utf8');
   const start = source.indexOf('  function settleMobileView(');
   const end = source.indexOf('\n  async function resetMobileView(', start);
@@ -545,8 +627,11 @@ test('auto activation settles the stage exactly like the reset button', () => {
   let scrolls = 0;
   let syncs = 0;
   let rotation: { rot: string; source?: string } | null = null;
+  const rpcCalls: Array<{ op: string; payload?: { title?: string } }> = [];
   const timers: Array<() => void> = [];
+  const autoState = { phase: 'active' };
   const state = {
+    rot: 'off',
     navOpen: true,
     panelOpen: true,
     phrasesOpen: true,
@@ -564,6 +649,7 @@ test('auto activation settles the stage exactly like the reset button', () => {
   const documentMock = { documentElement: { scrollTop: 12 }, body: { scrollTop: 12 } };
   const settle = new Function(
     'state',
+    'autoState',
     'smartImeRpc',
     'enterFullscreen',
     'setRot',
@@ -575,7 +661,9 @@ test('auto activation settles the stage exactly like the reset button', () => {
     `${source.slice(start, end)}\nreturn settleMobileView;`,
   )(
     state,
-    async () => {
+    autoState,
+    async (op: string, payload?: { title?: string }) => {
+      rpcCalls.push({ op, payload });
       maximized += 1;
     },
     () => {
@@ -583,6 +671,7 @@ test('auto activation settles the stage exactly like the reset button', () => {
     },
     (rot: string, options?: { source?: string }) => {
       rotation = { rot, source: options?.source };
+      state.rot = rot;
     },
     () => {
       syncs += 1;
@@ -592,17 +681,19 @@ test('auto activation settles the stage exactly like the reset button', () => {
     (fn: () => void) => {
       timers.push(fn);
     },
-    () => '',
+    () => 'thread-title',
   );
 
   settle('ccw', 'auto');
   assert.equal(maximized, 1);
   assert.equal(fullscreened, 1);
   assert.deepEqual(rotation, { rot: 'ccw', source: 'auto' });
+  assert.equal(rpcCalls[0].op, 'maximize-window');
+  assert.equal(rpcCalls[0].payload?.title, 'thread-title');
   assert.equal(state.navOpen, false);
-  assert.equal(state.imeOpen, false);
-  assert.equal(state.imeBuffer, '');
-  assert.equal(state.imeCandidates.length, 0);
+  assert.equal(state.imeOpen, true);
+  assert.equal(state.imeBuffer, 'ni');
+  assert.equal(state.imeCandidates.length, 1);
   assert.equal(documentMock.documentElement.scrollTop, 0);
   assert.equal(documentMock.body.scrollTop, 0);
   assert.equal(scrolls, 1);
@@ -612,6 +703,18 @@ test('auto activation settles the stage exactly like the reset button', () => {
   assert.equal(syncs, 3);
   assert.equal(scrolls, 2);
   assert.equal(maximized, 2);
+
+  autoState.phase = 'idle';
+  const beforeIdle = maximized;
+  settle('ccw', 'auto');
+  while (timers.length) timers.shift()!();
+  assert.equal(maximized, beforeIdle + 1);
+
+  settle('ccw', 'manual');
+  assert.equal(state.imeOpen, false);
+  assert.equal(state.imeBuffer, '');
+  assert.equal(state.imeCandidates.length, 0);
+  while (timers.length) timers.shift()!();
 });
 
 test('client refreshes auto rotation when the page becomes visible', () => {
