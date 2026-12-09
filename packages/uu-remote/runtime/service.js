@@ -484,19 +484,21 @@ export class RemoteWorkspaceService {
       case 'stop-execution':
         return this.stopExecution(payload);
       case 'focus-window':
-        return this.focusWindow();
+        return this.focusWindow(focusTitlePayload(payload));
       case 'maximize-window':
-        return this.maximizeWindow();
+        return this.maximizeWindow(focusTitlePayload(payload));
       case 'display-probe': {
         const result = await this.displayProbe();
-        let autoRotateMode = 'auto';
+        let autoRotateMode = 'phone-aspect';
         try {
           const configured = await this.host?.config?.get?.('autoRotateMode');
-          if (configured === 'off' || configured === 'phone-aspect') autoRotateMode = configured;
+          if (configured === 'off' || configured === 'auto' || configured === 'phone-aspect') {
+            autoRotateMode = configured;
+          }
         } catch {
-          /* configuration is optional; default to auto */
+          /* configuration is optional; default to phone-aspect */
         }
-        return autoRotateMode === 'auto' ? result : { ...result, autoRotateMode };
+        return { ...result, autoRotateMode };
       }
       case 'touch-keyboard': {
         if (!this.touchKeyboard) {
@@ -519,4 +521,9 @@ export class RemoteWorkspaceService {
         throw new Error(`未知的远程操作: ${String(op)}`);
     }
   }
+}
+
+function focusTitlePayload(payload) {
+  const title = typeof payload?.title === 'string' ? payload.title.slice(0, 300) : '';
+  return title ? { title } : {};
 }

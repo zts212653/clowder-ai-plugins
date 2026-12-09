@@ -1,5 +1,5 @@
 pluginId: official.uu-remote
-version: 0.1.11
+version: 0.1.12
 contractVersion: 0.4.0-candidate.0
 name: UU 远程竖屏工作台
 description:
@@ -26,15 +26,15 @@ configuration:
     default: 48125
   - key: autoRotateMode
     label: UU 连接时自动旋转
-    description: 进入 UU 虚拟屏时自动旋转；可选择仅手机长宽比虚拟屏或关闭自动旋转。
+    description: 默认仅手机长宽比虚拟屏自动旋转，避免电脑端自控时误判；兼容模式会对所有 UU 虚拟屏自动旋转。
     kind: select
     required: false
-    default: auto
+    default: phone-aspect
     options:
-      - value: auto
-        label: 进入 UU 虚拟屏自动旋转（默认）
       - value: phone-aspect
-        label: 仅手机长宽比虚拟屏自动旋转（长边/短边 ≥ 1.9）
+        label: 仅手机长宽比虚拟屏自动旋转（默认，长边/短边 ≥ 1.9）
+      - value: auto
+        label: 所有 UU 虚拟屏自动旋转（兼容模式，可能误判）
       - value: off
         label: 关闭自动旋转
   - key: holdToApproveMs

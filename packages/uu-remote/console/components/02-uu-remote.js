@@ -313,9 +313,9 @@
       matchedDisplay,
       hostSupported: Boolean(host && host.supported),
       autoRotateMode:
-        host && (host.autoRotateMode === 'off' || host.autoRotateMode === 'phone-aspect')
+        host && (host.autoRotateMode === 'off' || host.autoRotateMode === 'auto' || host.autoRotateMode === 'phone-aspect')
           ? host.autoRotateMode
-          : 'auto',
+          : 'phone-aspect',
       ...(probeError ? { probeError } : {}),
     };
   }
@@ -614,6 +614,14 @@
     return ['off', 'cw', 'ccw', 'upright'].includes(value);
   }
 
+  function currentPageTitle() {
+    try {
+      return String(document.title || '').slice(0, 300);
+    } catch {
+      return '';
+    }
+  }
+
   function requestAutoFocus() {
     if (autoState.focusRequested) return;
     autoState.focusRequested = true;
@@ -622,7 +630,7 @@
     } catch {
       /* browser may reject scripted focus */
     }
-    void smartImeRpc('focus-window', {}).catch(() => {
+    void smartImeRpc('focus-window', { title: currentPageTitle() }).catch(() => {
       /* focus is best effort; rotation must not fail with it */
     });
   }
@@ -1428,9 +1436,13 @@
 
   function settleMobileView(rot, source) {
     enterFullscreen();
-    void smartImeRpc('maximize-window', {}).catch(function () {
-      /* host may be unavailable; fullscreen is still attempted */
-    });
+    const maximizeWindow = function () {
+      void smartImeRpc('maximize-window', { title: currentPageTitle() }).catch(function () {
+        /* host may be unavailable; fullscreen is still attempted */
+      });
+    };
+    maximizeWindow();
+    if (source === 'auto') setTimeout(maximizeWindow, 1500);
     state.navOpen = false;
     state.panelOpen = false;
     state.phrasesOpen = false;
@@ -1469,7 +1481,7 @@
       } catch {
         /* ignore quota */
       }
-      const maximize = smartImeRpc('maximize-window', {}).catch(function () {});
+      const maximize = smartImeRpc('maximize-window', { title: currentPageTitle() }).catch(function () {});
       await Promise.race([maximize, new Promise(function (resolve) { setTimeout(resolve, 500); })]);
       try {
         location.reload();

@@ -35,7 +35,7 @@ test('display-probe RPC delegates to the injected read-only probe', async () => 
     displayProbe: async () => expected,
   });
 
-  assert.deepEqual(await service.dispatchRpc('display-probe'), expected);
+  assert.deepEqual(await service.dispatchRpc('display-probe'), { ...expected, autoRotateMode: 'phone-aspect' });
 });
 
 test('focus-window RPC delegates only the narrow focus action', async () => {
@@ -277,7 +277,7 @@ test('client probe never requests getScreenDetails unless permission is granted 
   assert.equal(result.matchedDisplay?.deviceName, '\\\\.\\DISPLAY1');
   assert.equal(result.uuRuntime?.daemonRunning, true);
   assert.equal(result.hostSupported, true);
-  assert.equal(result.autoRotateMode, 'auto');
+  assert.equal(result.autoRotateMode, 'phone-aspect');
 
   await probe({ requestPermission: true });
   assert.equal(screenDetailRequests, 1);
@@ -341,7 +341,7 @@ test('client probe preserves host off/error metadata', async () => {
   const failed = await build(async () => {
     throw new Error('rpc down');
   })();
-  assert.equal(failed.autoRotateMode, 'auto');
+  assert.equal(failed.autoRotateMode, 'phone-aspect');
   assert.equal(failed.hostSupported, false);
   assert.equal(failed.probeError, 'rpc down');
 });
@@ -508,6 +508,7 @@ test('reset reload persists ccw before maximizing and skips fullscreen', async (
     'window',
     'document',
     'location',
+    'currentPageTitle',
     `${source.slice(start, end)}\nreturn resetMobileView;`,
   )(
     autoState,
@@ -521,6 +522,7 @@ test('reset reload persists ccw before maximizing and skips fullscreen', async (
     windowMock,
     documentMock,
     locationMock,
+    () => '',
   );
 
   await reset();
@@ -569,6 +571,7 @@ test('auto activation settles the stage exactly like the reset button', () => {
     'window',
     'document',
     'setTimeout',
+    'currentPageTitle',
     `${source.slice(start, end)}\nreturn settleMobileView;`,
   )(
     state,
@@ -589,6 +592,7 @@ test('auto activation settles the stage exactly like the reset button', () => {
     (fn: () => void) => {
       timers.push(fn);
     },
+    () => '',
   );
 
   settle('ccw', 'auto');
@@ -607,6 +611,7 @@ test('auto activation settles the stage exactly like the reset button', () => {
   while (timers.length) timers.shift()!();
   assert.equal(syncs, 3);
   assert.equal(scrolls, 2);
+  assert.equal(maximized, 2);
 });
 
 test('client refreshes auto rotation when the page becomes visible', () => {
@@ -690,9 +695,10 @@ test('service dispose releases the display probe worker', () => {
   assert.equal(disposed, 1);
 });
 
-test('auto rotate manifest exposes the phone-aspect option', () => {
+test('auto rotate manifest exposes the phone-aspect default', () => {
   const manifest = readFileSync(new URL('../plugin.yaml', import.meta.url), 'utf8');
-  assert.match(manifest, /- value: auto[\s\S]*?- value: phone-aspect[\s\S]*?- value: off/);
+  assert.match(manifest, /default: phone-aspect/);
+  assert.match(manifest, /- value: phone-aspect[\s\S]*?- value: auto[\s\S]*?- value: off/);
   assert.match(manifest, /长边\/短边 ≥ 1\.9/);
 });
 
