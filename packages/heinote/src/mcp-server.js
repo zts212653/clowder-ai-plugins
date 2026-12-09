@@ -4,7 +4,7 @@ import { INVOKE_ACTION, invokeInput } from './invoke.js';
 export function createHeiNoteMcpServer(client) {
   const server = new McpServer({ name: 'heinote', version: '0.1.0' });
   server.registerTool('heinote_invoke', {
-    description: 'Invoke HeiNote Agent JSON API endpoints under /api/v1/ (excluding /api/v1/auth and /api/v1/embed) using the configured Agent token. Read https://heinote.shrc.babelgo.cn/api/v1/agent-api.md for endpoint parameters. Returns the upstream JSON response. POST, PUT, PATCH and DELETE can change saved data. Use the official CLI for binary attachments.',
+    description: 'Invoke HeiNote content JSON API endpoints under /api/v1/{spaces,pages,search,databases,memos,todos} using the configured Agent token. Read https://heinote.shrc.babelgo.cn/api/v1/agent-api.md for endpoint parameters. Returns the upstream JSON response. POST, PUT, PATCH and DELETE can change saved data. Use the official CLI for binary attachments.',
     inputSchema: invokeInput,
     annotations: {
       readOnlyHint: false,

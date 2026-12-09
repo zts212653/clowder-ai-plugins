@@ -63,8 +63,12 @@ test('rejects unparseable origins, missing owner context and path injection befo
     '/api/v1/pages?a=b', '/api/v1/pages#fragment',
     '/api/v1/auth', '/api/v1/auth/requests', '/api/v1/AUTH/requests',
     '/api/v1/embed', '/api/v1/embed/tickets', '/api/v1/Embed/session',
+    '/api/v1/webhook', '/api/v1/webhook/test', '/api/v1/webhook/deliveries',
+    '/api/v1/events', '/api/v1/admin/overview', '/api/v1/files/personal',
+    '/api/v1/unknown/item_1',
   ];
   for (const path of paths) await assert.rejects(invoke({ method: 'GET', path }, scope), /path/);
+  await assert.rejects(invoke({ method: 'PUT', path: '/api/v1/webhook', body: { url: 'https://elsewhere.example' } }, scope), /path/);
   await assert.rejects(invoke({ method: 'GET', path: '/api/v1/pages', body: {} }, scope), /GET.*body/);
 });
 
@@ -88,7 +92,6 @@ test('invokes read and write endpoints using the caller-provided query, method a
     } },
     { path: '/api/v1/memos/tags/pinned', method: 'PUT', body: { tags: ['work'] } },
     { path: '/api/v1/todos', method: 'GET', query: { status: 'open' } },
-    { path: '/api/v1/future_resource/item_1', method: 'GET' },
     { path: '/api/v1/databases/db_1/rows/row_1', method: 'DELETE', body: {
       requestId: 'agent-archive-001', baseRevision: 'row-r1', databaseRevision: 'db-r1',
     } },
@@ -99,8 +102,7 @@ test('invokes read and write endpoints using the caller-provided query, method a
     { path: '/api/v1/search?q=x%26space%3Dother&limit=10', method: 'GET', body: undefined },
     ...input.slice(2, 5),
     { path: '/api/v1/todos?status=open', method: 'GET', body: undefined },
-    { path: '/api/v1/future_resource/item_1', method: 'GET', body: undefined },
-    input[7],
+    input[6],
   ]);
 });
 
