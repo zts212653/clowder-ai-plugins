@@ -103,7 +103,7 @@ function create() {
               }
               for await (const frame of stream) {
                 if (frame.kind === 'exit') {
-                  const outcome = signal.aborted ? 'cancelled' : frame.code === 0 && completed && !failed ? 'completed' : 'failed';
+                  const outcome = signal.aborted ? 'cancelled' : completed && !failed ? 'completed' : 'failed';
                   if (outcome === 'completed' && contextUsage) usage = { ...usage, ...contextUsage };
                   const signature = outcome === 'completed' ? signatures?.finish() : undefined;
                   yield { type: 'done', outcome, ...(usage ? { messageUsage: usage } : {}), ...(signature ? { signature } : {}) };

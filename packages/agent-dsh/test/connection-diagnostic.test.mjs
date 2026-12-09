@@ -36,13 +36,15 @@ const send = (frame) => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame })
 const cause = ${JSON.stringify(cause)};
 const patch = JSON.parse(readFileSync(process.argv.at(-1), 'utf8'));
 const trace = { patch, permission: null, methods: [], servers: null, credential: process.env.FIXTURE_API_KEY };
+let promptId;
 const values = [{ id: 'model', currentValue: ${JSON.stringify(model)}, options: [{ value: ${JSON.stringify(model)} }] },
   { id: 'reasoning_effort', currentValue: 'low', options: [{ value: 'low' }, { value: 'high' }] }];
 input.on('line', (line) => {
   const frame = JSON.parse(line);
-  if (!frame.method) {
+  if (frame.id === 'permission' && !frame.method) {
     trace.permission = frame.result.outcome;
     writeFileSync(${JSON.stringify(transcript)}, JSON.stringify(trace));
+    send({ id: promptId, result: { stopReason: 'end_turn' } });
     return;
   }
   trace.methods.push(frame.method);
@@ -65,13 +67,13 @@ input.on('line', (line) => {
     send({ id: frame.id, error: { code: -32603, ...issue } });
     return;
   }
+  promptId = frame.id;
   send({ id: 'permission', method: 'session/request_permission',
     params: { sessionId: 'native-fixture', options: [{ optionId: 'yes', kind: 'allow_once' }] } });
   const reply = 'DSH_CONNECTION_OK';
   send({ method: 'session/update', params: { sessionId: 'native-fixture', update: {
     sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply },
   } } });
-  setTimeout(() => send({ id: frame.id, result: { stopReason: 'end_turn' } }), 30);
 });
 `);
     const servers = check === 'member' ? [{ name: 'definitions-only', command: process.execPath, args: [], env: [] }] : [];
@@ -83,7 +85,8 @@ input.on('line', (line) => {
       },
     }));
     const result = await run(process.execPath, [helper, 'diagnostic'], {
-      env: { ...process.env, AGENT_ADAPTER_INPUT_FILE: input, AGENT_ADAPTER_SLOT_0: 'synthetic-slot-value' }, timeout: 10_000,
+      env: { ...process.env, AGENT_ADAPTER_INPUT_FILE: input, AGENT_ADAPTER_SLOT_0: 'synthetic-slot-value' },
+      timeout: 10_000, windowsHide: true,
     });
     assert.deepEqual(JSON.parse(result.stdout), expected);
     assert.doesNotMatch(result.stdout + result.stderr, /synthetic-slot-value/);

@@ -206,7 +206,7 @@
                 "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
                 "userFiles": [".claude.json"], "workspaceConfigDirectory": ".claude",
                 "workspaceFiles": ["settings.json", "settings.local.json"],
-                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true
+                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true, "localReadOnlyGroup": "CodexSandboxUsers"
               }
             }
           },
@@ -229,7 +229,7 @@
                 "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
                 "userFiles": [".claude.json"], "workspaceConfigDirectory": ".claude",
                 "workspaceFiles": ["settings.json", "settings.local.json"],
-                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true
+                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true, "localReadOnlyGroup": "CodexSandboxUsers"
               }
             }
           },
@@ -257,7 +257,7 @@
                 "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
                 "userFiles": [".claude.json"], "workspaceConfigDirectory": ".claude",
                 "workspaceFiles": ["settings.json", "settings.local.json"],
-                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true
+                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true, "localReadOnlyGroup": "CodexSandboxUsers"
               }
             }
           },
@@ -283,7 +283,7 @@
                 "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
                 "userFiles": [".claude.json"], "workspaceConfigDirectory": ".claude",
                 "workspaceFiles": ["settings.json", "settings.local.json"],
-                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true
+                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true, "localReadOnlyGroup": "CodexSandboxUsers"
               }
             }
           },
@@ -305,7 +305,7 @@
                 "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
                 "userFiles": [".claude.json"], "workspaceConfigDirectory": ".claude",
                 "workspaceFiles": ["settings.json", "settings.local.json"],
-                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true
+                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true, "localReadOnlyGroup": "CodexSandboxUsers"
               }
             }
           },
@@ -329,7 +329,7 @@
                 "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
                 "userFiles": [".claude.json"], "workspaceConfigDirectory": ".claude",
                 "workspaceFiles": ["settings.json", "settings.local.json"],
-                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true
+                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true, "localReadOnlyGroup": "CodexSandboxUsers"
               }
             }
           },

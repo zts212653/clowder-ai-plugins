@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const helper = fileURLToPath(new URL('../src/exec-helper.mjs', import.meta.url));
 
 async function launch(t, { readOnly, accountMode, scoped = false }) {
-  const root = await mkdtemp(join(tmpdir(), 'codex-declared-exec-'));
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'codex-declared-exec-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const profileHome = join(root, 'original-account', '.codex');
   const runHome = join(root, 'run');
