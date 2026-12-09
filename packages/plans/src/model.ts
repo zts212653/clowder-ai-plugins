@@ -1,0 +1,193 @@
+export const PLUGIN_ID = 'official.plans';
+export const PLUGIN_CONTRACT_VERSION = '0.4.0-candidate.0';
+export const DEFAULT_OWNER_ID = 'owner';
+export const IDENTITY_ID = 'plans-coordinator';
+
+export const PLAN_STATES = ['later', 'doing', 'done', 'dropped'] as const;
+export type PlanState = (typeof PLAN_STATES)[number];
+
+export const OPEN_STATES: readonly PlanState[] = ['later', 'doing'];
+
+export const STEP_KINDS = [
+  'noted',
+  'started',
+  'done',
+  'dropped',
+  'reopened',
+  'retitled',
+  'moved',
+  'suspended',
+  'resumed',
+  'waiting',
+  'continued',
+  'reminded',
+  'checked',
+  'imported',
+  'sourceCorrected',
+] as const;
+export type StepKind = (typeof STEP_KINDS)[number];
+
+export const ACCEPTANCE_BY = ['self', 'member', 'owner'] as const;
+export type AcceptanceBy = (typeof ACCEPTANCE_BY)[number];
+
+export const ACCEPTANCE_STATES = ['pending', 'passed', 'failed'] as const;
+export type AcceptanceState = (typeof ACCEPTANCE_STATES)[number];
+
+export interface AcceptanceCheck {
+  readonly by: string;
+  readonly at: number;
+  readonly note?: string;
+}
+
+export interface AcceptanceItem {
+  readonly id: string;
+  readonly entry: string;
+  readonly action: string;
+  readonly result: string;
+  readonly by: AcceptanceBy;
+  readonly state: AcceptanceState;
+  readonly evidence?: readonly string[];
+  readonly checked?: AcceptanceCheck;
+}
+
+export interface Step {
+  readonly at: number;
+  readonly by: string;
+  readonly what: StepKind;
+  readonly assignee?: string;
+  readonly waitingOn?: string;
+  readonly where?: string;
+  readonly why?: string;
+}
+
+export interface DispatchArrangement {
+  readonly mode: 'new' | 'existing';
+  readonly threadId?: string;
+  readonly projectPath?: string;
+  readonly member?: string;
+}
+
+export interface DocumentSource {
+  readonly resource: string;
+  readonly section?: string;
+}
+
+export interface PlanSource {
+  readonly threadId?: string;
+  readonly messageId?: string;
+  readonly doc?: DocumentSource;
+}
+
+export interface WaitingState {
+  readonly on: string;
+  readonly why: string;
+  readonly since: number;
+  readonly until?: number;
+}
+
+export interface LegacyImportMetadata {
+  readonly source: 'legacy-backlog';
+  readonly legacyItemId: string;
+  readonly projectId?: string;
+  readonly priority?: string;
+  readonly tags?: readonly string[];
+  readonly importedAt: number;
+}
+
+export interface Plan {
+  readonly id: string;
+  readonly title: string;
+  readonly state: PlanState;
+  /** Origin thread where this plan was noted. */
+  readonly homeThreadId?: string;
+  /** Working thread where this plan is executed or closed. */
+  readonly atThreadId?: string;
+  /** Optional workspace/project grouping path. */
+  readonly projectPath?: string;
+  readonly from: PlanSource;
+  readonly assignee?: string;
+  readonly dispatch?: DispatchArrangement;
+  readonly pinned?: boolean;
+  readonly description?: string;
+  readonly trigger?: string;
+  readonly when?: string;
+  readonly dependencies?: string;
+  readonly suspended?: boolean;
+  readonly resumeAt?: string;
+  readonly waiting?: WaitingState;
+  readonly lastRemindedAt?: number;
+  readonly acceptance?: readonly AcceptanceItem[];
+  readonly statement?: string;
+  readonly legacy?: LegacyImportMetadata;
+  readonly trail: readonly Step[];
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface PlansBook {
+  readonly schemaVersion: 1;
+  readonly updatedAt: number;
+  readonly plans: readonly Plan[];
+}
+
+export interface PlansConfig {
+  readonly stallMinutes: number;
+  readonly autoStart: boolean;
+  readonly autoStartPerMember: number;
+  /** 100 disables quota-based auto-start hold (default); <100 holds when Host reports quotaPercent >= threshold. */
+  readonly autoStartQuotaPercent: number;
+}
+
+export const DEFAULT_CONFIG: PlansConfig = {
+  stallMinutes: 30,
+  autoStart: true,
+  autoStartPerMember: 3,
+  autoStartQuotaPercent: 100,
+};
+
+export interface LegacyBacklogAuditEntry {
+  readonly id?: string;
+  readonly action?: string;
+  readonly timestamp?: number;
+  readonly detail?: string;
+  readonly actor?: {
+    readonly id?: string;
+    readonly name?: string;
+    readonly type?: string;
+  };
+}
+
+/** Shape compatible with Clowder AI legacy `BacklogItem` records (including historical `projectId`). */
+export interface LegacyBacklogItem {
+  readonly id: string;
+  readonly userId?: string;
+  readonly projectId?: string;
+  readonly title: string;
+  readonly summary?: string;
+  readonly priority?: string;
+  readonly tags?: readonly string[];
+  readonly status?: 'open' | 'suggested' | 'approved' | 'dispatched' | 'done' | string;
+  readonly claimedBy?: string;
+  readonly dispatchedThreadId?: string;
+  readonly createdAt?: number;
+  readonly updatedAt?: number;
+  readonly audit?: readonly LegacyBacklogAuditEntry[];
+}
+
+export class PlansError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'PlansError';
+    this.status = status;
+  }
+}
+
+export function parseIsoTime(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}

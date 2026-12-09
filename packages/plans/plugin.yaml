@@ -1,0 +1,90 @@
+pluginId: official.plans
+version: 0.1.0-alpha.0
+contractVersion: 0.4.0-candidate.0
+name: 规划
+description:
+  default: 跟踪对话中的规划、前置依赖、卡点与验收项，支持自动开工、停滞提醒与旧 Mission Hub Backlog 一次性导入。
+  translations:
+    zh-CN: 跟踪对话中的规划、前置依赖、卡点与验收项，支持自动开工、停滞提醒与旧 Mission Hub Backlog 一次性导入。
+    en: Track plans, prerequisites, blockers, and acceptance checks across threads, with auto-start, stall reminders, and one-time legacy Backlog import.
+icon: { type: svg, src: assets/icon.svg }
+steps:
+  - text: 启用后，可在左侧导航打开「规划」主看板，或在任意对话右侧工具栏查看当前对话关联的规划。
+  - text: 在对话中可直接让 Agent 调用 plan_note / plan_list / plan_set / plan_start 登记、交办、声明卡点与结项。
+  - text: 如需承接旧版 Mission Hub / Backlog 存量数据，可在规划面板或下方操作中粘贴旧 Backlog JSON 进行幂等导入。
+configuration:
+  - key: stallMinutes
+    kind: number
+    label: 停滞提醒等待时间（分钟）
+    description: 声明等待或持续没有相关进展的规划在超过该时长后发出一次停滞提醒。
+    required: false
+    default: 30
+  - key: autoStart
+    kind: boolean
+    label: 自动开工
+    description: 记着、未暂挂且预设了执行安排的规划，在前置规划全部完成且约定时间已到时自动交办。
+    required: false
+    default: true
+  - key: autoStartPerMember
+    kind: number
+    label: 每位成员同时在做上限
+    description: 承接成员手上未暂挂的在做规划达到上限时，自动开工先排队等待。
+    required: false
+    default: 3
+  - key: autoStartQuotaPercent
+    kind: number
+    label: 自动开工额度上限（%）
+    description: 仅在宿主提供成员真实高水位额度时生效；默认 100 表示不因额度自动拦截，调低后成员使用率达到该比例即排队。
+    required: false
+    default: 100
+  - key: legacyBacklogImport
+    kind: operation
+    label: 旧 Backlog 迁移状态
+    description: 查看已通过旧 Mission Hub / Backlog 导入桥迁入的条目数量，或在规划主看板执行 JSON 批量导入。
+    required: false
+    actions:
+      - id: status
+        label: 查看导入统计
+        render: status
+        action:
+          method: plans.legacy-import.status
+contributions:
+  - type: identity
+    id: plans-coordinator
+    displayName: 规划
+  - type: skill
+    id: plans-guide
+    path: skills/plans
+  - type: mcp
+    id: plans-mcp
+    runtime: { transport: stdio, entrypoint: dist/mcp-entrypoint.js }
+    sharedFactory: { module: dist/plans-mcp-server.js, export: createPlansMcpServer }
+  - type: schedule
+    id: plans-tick
+    schedule: { kind: interval, everyMs: 60000 }
+    action: { method: plans.tick }
+    policy: { overlap: skip, timeoutMs: 30000 }
+  - type: webhook
+    id: plans.api
+    path: api
+    methods: [GET, POST, DELETE]
+    action: { method: plans.api }
+features:
+  - id: plans
+    name: 规划工作台与任务追踪
+    resources: []
+    contributions:
+      - { type: identity, id: plans-coordinator }
+      - { type: skill, id: plans-guide }
+      - { type: mcp, id: plans-mcp }
+      - { type: schedule, id: plans-tick }
+      - { type: webhook, id: plans.api }
+runtime:
+  transport: builtin
+  entrypoint: dist/index.js
+  dataDirectory: plans
+data:
+  - name: plans-state
+    dataClass: derived-user-visible
+    strategy: retained
+    schemaVersion: "1"
