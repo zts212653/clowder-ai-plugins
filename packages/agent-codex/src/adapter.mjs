@@ -1,5 +1,6 @@
 import { detectAppServer } from './app-server/detect.mjs';
 import { parseCodexModelCatalog } from './model-catalog.mjs';
+import { codexNativeLaunch, codexNativeOptions, detectCodexNative } from './native-configuration.mjs';
 import { parseCodexQuota } from './quota.mjs';
 import { runDeclaredExec } from './declared-exec.mjs';
 import { createNativeOutputProjector } from './native-output.mjs';
@@ -41,7 +42,11 @@ function create() {
             if (result.status < 200 || result.status >= 300 || !result.payload) throw new Error('quota_unavailable');
             return parseCodexQuota(result.payload);
           },
-          detect: (input, context) => detectAppServer(input, context, 0),
+          async detect(input, context) {
+            const state = input.planId ? await detectAppServer(input, context, 0) : undefined;
+            return (await detectCodexNative(context, false, state)) ?? unavailable;
+          },
+          options: codexNativeOptions,
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
             if (!runtime?.prepare) return { ok: false, code: 'failed', reason: unavailable.reason };
@@ -59,6 +64,7 @@ function create() {
             sessions.set(input.sessionId, {
               nativeSessionId,
               model: input.model,
+              cwd: input.cwd,
               instructions: input.instructions,
               scopedMcpServer,
               allowTools,
@@ -99,7 +105,10 @@ function create() {
                 args.push('--json', '-c', `developer_instructions=${JSON.stringify(session.instructions)}`);
                 if (session.model) args.push('--model', session.model);
                 args.push('--', '-');
-                stream = await runtime.run({ hostSessionId: input.sessionId, args, stdin: input.prompt }, signal);
+                const nativeLaunch = await codexNativeLaunch(runtime.launchPreferences, session.model, session.cwd, signal);
+                stream = await runtime.run({
+                  hostSessionId: input.sessionId, args, stdin: input.prompt, ...(nativeLaunch && { nativeLaunch }),
+                }, signal);
               }
               for await (const frame of stream) {
                 if (frame.kind === 'exit') {

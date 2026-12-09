@@ -458,6 +458,23 @@
               "sourceDirectory": "packages/agent-a2a"
             }
           }
+        },
+        {
+          "version": "0.2.0-alpha.3",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-a2a",
+            "version": "0.2.0-alpha.3",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-a2a/-/agent-a2a-0.2.0-alpha.3.tgz",
+            "integrity": "sha512-SiawF0kMfEGoTEJHy1uE7U5wsNEwIHgug4eus+eMqG+TmLyQ4cBg2R4z5kX904PU+2N7oklDQz7aXy9+szC3Uw==",
+            "shasum": "a25dccffbbb1268af5b34d4a548f272ac5465bd1",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-a2a"
+            }
+          }
         }
       ]
     },
@@ -488,8 +505,42 @@
             "packageName": "@clowder-ai/agent-agy",
             "version": "0.2.0-alpha.13",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-agy/-/agent-agy-0.2.0-alpha.13.tgz",
-            "integrity": "sha512-OX1vxIbfEMkgNK9aTdi5pI7tc3155uTUUjrHQwsW4a8xPiIz1aVmNfGE3eZN+aWbkmZuN2kbEha0wttXrzC8tg==",
-            "shasum": "32ee5570b5127f9a6fa43044f4dcc99e40c2886f",
+            "integrity": "sha512-VOPrHezM6KecHTv0SNEX5AbYbJxdKqz3AMkdU1G3VGM6pUBba7cbk3Dpnai893ZGpeQn5whkCha7MzDNRbaxNg==",
+            "shasum": "d688467ac723bd6aff10cd2749011b2d01371305",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-agy"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.8",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-agy",
+            "version": "0.2.0-alpha.8",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-agy/-/agent-agy-0.2.0-alpha.8.tgz",
+            "integrity": "sha512-eZ2XkwqPBNO70FD9xKUEDiYQ7t53nV2hJVftuGqp9B0u6NsZyt0bvimIzjVFlsQt7+tgWtmDHnffaL0NuzY6jw==",
+            "shasum": "740222e1d6b7c818738fc0987df547c5235ab351",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-agy"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.7",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-agy",
+            "version": "0.2.0-alpha.7",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-agy/-/agent-agy-0.2.0-alpha.7.tgz",
+            "integrity": "sha512-yaG/NlcUM2yp5+/y7gYUN9uGAzS6ZTXJgf+uiccbNG6gk9/VL0OI7uNGBnASFhTPks3e9Xzw5zI55bf3LCkq4g==",
+            "shasum": "332cf260ae6fd11edd0a10d162de29ca0c0f1998",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/agent-agy"
@@ -525,8 +576,42 @@
             "packageName": "@clowder-ai/agent-claude-code",
             "version": "0.2.0-alpha.11",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-claude-code/-/agent-claude-code-0.2.0-alpha.11.tgz",
-            "integrity": "sha512-6CTc2ws9nAvvsT+bzlwKFTEbgVbu5r9rRaIscrBlyt29TFtE6b+CG9gseMOOl9DvHeUFX8Q/vbVQp+A/kE0lNw==",
-            "shasum": "30648779ad3673b517b7da90ba6dcdb0c517a784",
+            "integrity": "sha512-gB+iePwbBSW/GntY61//X9Ascq1iohQ1asuQxafOlOj+L8sYprWx0RmTpUNAlYWwYDa/Bj+yQTSnk8mW+AulcQ==",
+            "shasum": "4afb66a7ac32c89528c7666054f1003dd4890886",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-claude-code"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.7",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-claude-code",
+            "version": "0.2.0-alpha.7",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-claude-code/-/agent-claude-code-0.2.0-alpha.7.tgz",
+            "integrity": "sha512-a/U8cRp+5L/S2wHXl90ZgdZbcGNPz9Gq3QQUQGJl09Rzor+1K/Z6cGi5/9v06jfZNgpUQLW+Xg2UQdR50Swu5Q==",
+            "shasum": "624aa36ccee82e79a2911ec7c1e6151fa869faff",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-claude-code"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.6",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-claude-code",
+            "version": "0.2.0-alpha.6",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-claude-code/-/agent-claude-code-0.2.0-alpha.6.tgz",
+            "integrity": "sha512-X0Eci1F6vmGuIq4koSCFzGx+15RvezaHNY4bxjwxsRL2mZZXN0pLey8NRJvdx6oyyu8I5PYoSY/XMdyZXmT1ew==",
+            "shasum": "5ad0e396d57cca66ecfb680cceb4a0ed8fa2fe63",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/agent-claude-code"
@@ -562,8 +647,42 @@
             "packageName": "@clowder-ai/agent-codex",
             "version": "0.2.0-alpha.14",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-codex/-/agent-codex-0.2.0-alpha.14.tgz",
-            "integrity": "sha512-GfA+Y3Ofm8a/0mD1dqps/ZE7LRR42oBo3ByLFQCD+8ZXS2Dd3cpj6gaUW5L7p4RrSGgKw8RhYzkOJjpA+cX4iQ==",
-            "shasum": "dc1f12f033739fc04193da24080c7fdbcd32734d",
+            "integrity": "sha512-Fz8LxCfjA7bsFyKR6rD1XKEWw50LJhE5BaCQRoaEn1sID1g+WdIN9bzTEZUXWwMXfDCRzuPZ92PZvCTjlDG6sA==",
+            "shasum": "b2643616527615b6fa9ecdbe31ee2b03a42a8687",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-codex"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.6",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-codex",
+            "version": "0.2.0-alpha.6",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-codex/-/agent-codex-0.2.0-alpha.6.tgz",
+            "integrity": "sha512-8V7POMDCqECVAOvYwpRrPiXk93S6Eyetyykf2xkJEtATVbbMsHRNriMaptb1s2J74QXdne0vXm8BMhi3LOi3SA==",
+            "shasum": "300533b8c9cafea2b2ed440a42bf2c00cf5965f8",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-codex"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.5",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-codex",
+            "version": "0.2.0-alpha.5",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-codex/-/agent-codex-0.2.0-alpha.5.tgz",
+            "integrity": "sha512-U4P/zLu7D1oL7vwODFUg1sYZL1a1cloHNOBBsjA8AAfaUXOH75zlGYNVfbqpsVRE8C4J19tdhiDTG14nXL3FQg==",
+            "shasum": "1c885d899afb96678cbea69a9eb285785544074b",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/agent-codex"
@@ -599,8 +718,42 @@
             "packageName": "@clowder-ai/agent-dsh",
             "version": "0.2.0-alpha.11",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-dsh/-/agent-dsh-0.2.0-alpha.11.tgz",
-            "integrity": "sha512-sJZvo1NC+5bduufH0b6qTn4F53uI9dUo54Lv2ovCMITjpGZYTxDt2p4xScAopAXju/XOBDmWaa0cY+niof+KfA==",
-            "shasum": "1adbafbb0e5c9e5587968403508901fd86321208",
+            "integrity": "sha512-qaHT1tASQkn7C5zebmFALTi0TROCTcIu3RAuLIhkzU/D9iQVxPWLML+cOmW52vlEgzrvxoVOJbK7K0S36YmkGg==",
+            "shasum": "1113d1a3e181466ad4e6d641f4945039e010f6ab",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-dsh"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.5",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-dsh",
+            "version": "0.2.0-alpha.5",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-dsh/-/agent-dsh-0.2.0-alpha.5.tgz",
+            "integrity": "sha512-T/TXUp5LWVBud2orOIAi7TEwA7YXKLxy4Kso/ypjAtfHSOKyk68wPBBInGdKmXqgm+8bP2tL3eFZjfny+CoV+A==",
+            "shasum": "fb38d6ff16542d423af8e69c83f0cbf9f4086cf0",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-dsh"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.4",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-dsh",
+            "version": "0.2.0-alpha.4",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-dsh/-/agent-dsh-0.2.0-alpha.4.tgz",
+            "integrity": "sha512-I06hAmYFmTZwgsKbVgFzv/sQcd38Wiosh9dbZtEQ+XO+tASXo2HRxvJ6zjjy2LdugWHA3s+0nvU7RXmh5g2RGg==",
+            "shasum": "ebef20a50ee5aebc4e1a6a8e46c9d67339e9c779",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/agent-dsh"
@@ -636,8 +789,42 @@
             "packageName": "@clowder-ai/agent-kimi",
             "version": "0.2.0-alpha.11",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-kimi/-/agent-kimi-0.2.0-alpha.11.tgz",
-            "integrity": "sha512-USUI8CmAbE2DOABbVg0k9qJRJyCbmvJKpGey5wud2+ioG9Ej6QFirs0xu5RzvxF8e4GuFyrv+i/Hij3K1bPw+w==",
-            "shasum": "bf12c4d7eba41aca09745e097ef7b8566de76cf4",
+            "integrity": "sha512-3zLmx39EZE3x0u6m/3ugTXUTDCi6Jq/s+FJztg65LHTMEFRk7uDrevaPMGARKIbsJIof7h8J9EiSYvlYuDs1Ew==",
+            "shasum": "bb00119e78d137adcb52f2adbd9414e7d694bbd6",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-kimi"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.6",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-kimi",
+            "version": "0.2.0-alpha.6",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-kimi/-/agent-kimi-0.2.0-alpha.6.tgz",
+            "integrity": "sha512-BrTteLTm7oUmThhi2HaM4F8bA5H4DVF6CuW/6wAIzmWRcXe0a8gOua9nfKR5Eg1MnhVCTm2Tv2uhD/xnq193ZA==",
+            "shasum": "137f300730ecf3e74726899d156f5a1d847b8d34",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-kimi"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.5",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-kimi",
+            "version": "0.2.0-alpha.5",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-kimi/-/agent-kimi-0.2.0-alpha.5.tgz",
+            "integrity": "sha512-HPUnhy8xwsZpsMiGVMBt5xF20f0k6oBQoNx17d8Gkt/aKnRp1E5szhrBXmcxTu5eO2zqjU3reTTdy7f2I1zRTQ==",
+            "shasum": "95bd438f2f3882d0a827cb54fe963a9d975e6ca9",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/agent-kimi"
@@ -672,6 +859,23 @@
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-opencode/-/agent-opencode-0.2.0-alpha.12.tgz",
             "integrity": "sha512-6mtWCXrJCS0pdrJdXE8be8MntbM6rKY8ef9/xoAroqdwThB9G6Ghb/Mo2eUGj3Pr+XZ1Tht9Fx0zSNVex9ZCNA==",
             "shasum": "fe9a56ef0fa419ebab11ba391d6d968f65e8a010",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-opencode"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.6",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-opencode",
+            "version": "0.2.0-alpha.6",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-opencode/-/agent-opencode-0.2.0-alpha.6.tgz",
+            "integrity": "sha512-kYDSXAueNAqjOi8IuzUdGUwQvRarkBtbxM3ucp2D0Nt1+sUPufTVLNLnN5LRqHtXVVAR01Cc13/+dBI0dnHPjA==",
+            "shasum": "cb3b0a6c82ac0cb75333ac6bfd4768e3929d0492",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/agent-opencode"

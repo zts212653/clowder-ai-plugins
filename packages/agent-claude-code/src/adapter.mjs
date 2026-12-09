@@ -1,5 +1,6 @@
 import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
 import { assistantTextEvent } from './assistant-text-event.mjs';
+import { claudeNativeOptions, detectClaudeNative } from './native-configuration.mjs';
 import { claudeCompaction, claudeInputTokens, claudeMcpStatus, claudeUsage } from './observations.mjs';
 
 import { parseClaudeQuotaSample } from './quota.mjs';
@@ -56,9 +57,9 @@ function create() {
         actions: {
           describe: () => ({ title: 'Claude Code' }),
           async detect(_input, context) {
-            const state = (await context?.nativeRuntime?.inspect?.(context.signal)) ?? unavailable;
-            return state;
+            return (await detectClaudeNative(context)) ?? unavailable;
           },
+          options: claudeNativeOptions,
           async quota(_input, context) {
             const terminal = context?.nativeRuntime?.terminal;
             if (!terminal) throw new Error(unavailable.reason);

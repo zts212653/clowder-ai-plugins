@@ -2,6 +2,7 @@ import { addAbortListener } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
 import { readNdjson } from '../../../acp-runtime-utils/src/ndjson.mjs';
 import { assistantTextEvent } from '../assistant-text-event.mjs';
+import { claudeNativeOptions, detectClaudeNative } from '../native-configuration.mjs';
 import { claudeCompaction, claudeInputTokens, claudeMcpStatus, claudeUsage } from '../observations.mjs';
 import { readClaudeSdkCatalog } from './catalog-probe.mjs';
 import { createSdkProcess } from './host-process.mjs';
@@ -54,16 +55,21 @@ export function createClaudeSdkAdapter(query) {
       }),
       async detect(input, context) {
         if (input.planId) {
-          try { return await readPlannedDiscovery(input, context); }
+          try {
+            const state = await readPlannedDiscovery(input, context);
+            return detectClaudeNative(context, { requiresExplicitModel: true }, state);
+          }
           catch {
             context.signal.throwIfAborted();
             return { status: 'unavailable', reason: 'claude_v2_native_executable_unavailable' };
           }
         }
-        const state = await context?.nativeRuntime?.inspect?.(context.signal);
+        const state = await detectClaudeNative(context, { requiresExplicitModel: true });
         if (!state) return { status: 'unavailable' };
-        return state.version ? { status: state.status, version: state.version } : { status: state.status };
+        const { reason, ...metadata } = state;
+        return metadata;
       },
+      options: claudeNativeOptions,
       catalog: (input, context) => input.planId
         ? readPlannedDiscovery(input, context)
         : readClaudeSdkCatalog(query, input, context),

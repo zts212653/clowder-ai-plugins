@@ -619,6 +619,7 @@
         "release",
         "quota",
         "catalog",
+        "options",
         "listLocalSessions",
         "inspectLocalSession",
         "fork"

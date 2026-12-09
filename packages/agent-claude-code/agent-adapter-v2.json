@@ -114,6 +114,7 @@
       "operations": [
         "describe",
         "detect",
+        "options",
         "openSession",
         "startTurn",
         "cancel",
@@ -398,6 +399,7 @@
       "operations": [
         "describe",
         "detect",
+        "options",
         "openSession",
         "startTurn",
         "cancel",

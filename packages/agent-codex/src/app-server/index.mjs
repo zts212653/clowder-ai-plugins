@@ -1,4 +1,5 @@
 import { createTurnEvidence } from './turn-evidence.mjs';
+import { codexNativeOptions, detectCodexNative } from '../native-configuration.mjs';
 import { appServerTurnUsage, prepareWatcherPlan, watcherHistoryCall, watcherToolHandler } from './watcher-session.mjs';
 import { matchesLiveMcpInventory, runLiveSession } from './live-session.mjs';
 import { detectAppServer } from './detect.mjs';
@@ -116,7 +117,11 @@ function create() {
             applies: { prompt: 'live', tools: 'restart', model: 'live', options: 'live' },
             input: { steer: true, readReceipt: true, inspect: true },
           }),
-          detect: detectAppServer,
+          async detect(input, context) {
+            const state = input.planId ? await detectAppServer(input, context) : undefined;
+            return (await detectCodexNative(context, true, state)) ?? (await detectAppServer(input, context));
+          },
+          options: (input, context) => codexNativeOptions(input, context, true),
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
             if (!runtime?.openProcess || sessions.has(input.sessionId)) {

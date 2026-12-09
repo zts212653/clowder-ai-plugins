@@ -12,6 +12,7 @@ const protectedAuth = [
   'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST',
   'CLAUDE_CODE_HOST_AUTH_ENV_VAR', 'CLAUDE_CODE_OAUTH_TOKEN_REFRESH_URL',
 ];
+const nativeCredentialSlots = new Set(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL']);
 
 export function isolateMcpEnvironment(servers) {
   const inheritedHostIdentity = Object.fromEntries([
@@ -32,7 +33,7 @@ async function readLocalFile(path) {
     if (error.code !== 'ENOENT') throw error;
   });
   if (!stat) return;
-  if (!stat.isFile() || stat.isSymbolicLink() || await realpath(path) !== path)
+  if (!stat.isFile() || stat.nlink !== 1 || await realpath(path) !== path)
     throw new Error('Claude profile file is not physical');
   return readFile(path, 'utf8');
 }
@@ -135,7 +136,9 @@ export function printEnvironment(launch, inherited) {
       env.APPDATA = join(launch.hostHome, 'AppData', 'Roaming');
       env.LOCALAPPDATA = join(launch.hostHome, 'AppData', 'Local');
     }
-    for (const key of protectedAuth) delete env[key];
+    for (const key of protectedAuth) {
+      if (launch.readOnly || !nativeCredentialSlots.has(key)) delete env[key];
+    }
     delete env.CLAUDE_CODE_OAUTH_TOKEN;
   } else {
     env.CLAUDE_CONFIG_DIR = launch.profileHome;

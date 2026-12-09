@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fixture, member, nativeThread, nativeTurn, signal, turn } from './fixture.mjs';
 
@@ -283,6 +286,14 @@ test('one delivery ID writes at most one native input within the active turn', a
 });
 
 test('the declared version probe accepts supported stable Codex banners and retires each process', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'codex-detect-'));
+  const previous = process.env;
+  process.env = { ...previous, CODEX_HOME: home, ProgramData: home, CODEX_API_KEY: '', OPENAI_API_KEY: '',
+    OPENAI_BASE_URL: '', OPENAI_API_BASE: '' };
+  t.after(async () => {
+    process.env = previous;
+    await rm(home, { recursive: true, force: true });
+  });
   const f = fixture();
   t.after(() => f.stop());
   const unavailable = { status: 'unavailable', reason: 'codex_v2_native_version_unavailable' };
@@ -315,7 +326,9 @@ test('the declared version probe accepts supported stable Codex banners and reti
         },
       },
     });
-    assert.deepEqual(result, version ? { status: 'ready', version } : unavailable, banner);
+    assert.deepEqual(result, version
+      ? { status: 'login-required', version, configurationMode: 'native', requiresSetup: true }
+      : unavailable, banner);
     assert.ok(closed);
   }
   assert.equal(f.starts.length, 0);

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempDisposable } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import declaration from '../agent-adapter-v2.json' with { type: 'json' };
 import plugin from '../src/adapter.mjs';
@@ -58,7 +61,12 @@ test('both Codex carriers consume one pre-authorized catalog read', async () => 
 });
 
 
-test('Codex exec binds its native identifier, streams once, forwards usage, and resumes over stdin', async () => {
+test('Codex exec binds its native identifier, streams once, forwards usage, and resumes over stdin', async (t) => {
+  await using home = await mkdtempDisposable(join(tmpdir(), 'codex-opts-'));
+  const previous = process.env;
+  process.env = { ...previous, CODEX_HOME: home.path, ProgramData: home.path, CODEX_API_KEY: '',
+    OPENAI_API_KEY: '', OPENAI_BASE_URL: '', OPENAI_API_BASE: '' };
+  t.after(() => { process.env = previous; });
   const { actions } = plugin.create().start();
   const records = [];
   const context = {
@@ -92,7 +100,7 @@ test('Codex exec binds its native identifier, streams once, forwards usage, and 
       },
     },
   });
-  assert.deepEqual(probe, { status: 'ready', version: '0.169.1' });
+  assert.deepEqual(probe, { status: 'login-required', version: '0.169.1', configurationMode: 'native' });
   const sessionId = 'host-session';
   const open = await actions.openSession({ sessionId, instructions: 'identity' }, context);
   assert.deepEqual(open, { ok: true, binding: { state: 'pending_first_input' } });

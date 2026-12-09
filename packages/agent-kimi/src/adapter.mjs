@@ -1,10 +1,86 @@
 import { createHash } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { readNativeProfileText } from '../../acp-runtime-utils/src/native-profile-text.mjs';
+import declaration from '../agent-adapter-v2.json' with { type: 'json' };
 import { streamKimiAcpTurn } from './kimi-acp-turn.mjs';
 import { normalizeKimiEvent } from './kimi-events.mjs';
 import { forkKimiAcp, inspectKimiProcess, runKimiAcp, runKimiPrint } from './kimi-planned-process.mjs';
 import { parseKimiCliUsageOutput } from './kimi-quota.mjs';
 
+const capabilities = { carriers: declaration.adapters[0].carriers };
 const portMissing = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
+
+async function kimiProfileRequirements(signal) {
+  const nativeHome = process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME;
+  const home = process.env.KIMI_CODE_HOME || join(nativeHome || homedir(), '.kimi-code');
+  try {
+    const config = await readNativeProfileText(join(home, 'config.toml'), signal);
+    if (!config) return { requiresSetup: true };
+    // Recognize the model sections written by Kimi Code without treating arbitrary TOML as a configured route.
+    if (config.includes('"""') || config.includes("'''")) return { requiresSetup: true };
+    const models = config.split(/(?=^[ \t]*\[)/mu).flatMap((section) => {
+      const header = /^[ \t]*\[models\.(?:"([^"\\\r\n]+)"|'([^'\r\n]+)'|([\w-]+))\][ \t]*(?:#.*)?\r?$/u
+        .exec(section.split('\n', 1)[0]);
+      if (!header || !/^[ \t]*provider[ \t]*=[ \t]*["'][^"'\r\n]+["']/mu.test(section) ||
+        !/^[ \t]*model[ \t]*=[ \t]*["'][^"'\r\n]+["']/mu.test(section)) return [];
+      const [, quoted, literal, bare] = header;
+      return [quoted ?? literal ?? bare];
+    });
+    if (!models.length) return { requiresSetup: true };
+
+    // A version probe and a model table do not establish a native login.
+    const raw = await readNativeProfileText(join(home, 'credentials', 'kimi-code.json'), signal);
+    const credential = raw && JSON.parse(raw);
+    if (![credential?.access_token, credential?.refresh_token].some((value) =>
+      typeof value === 'string' && Boolean(value.trim()),
+    )) return { requiresSetup: true };
+
+    const [preamble] = config.split(/^[ \t]*\[/mu, 1);
+    const [, quoted, literal] = /^[ \t]*default_model[ \t]*=[ \t]*(?:"([^"\\\r\n]+)"|'([^'\r\n]+)')[ \t]*(?:#.*)?$/mu
+      .exec(preamble) ?? [];
+    return {
+      requiresSetup: false,
+      ...(!models.includes(quoted ?? literal) && { requiresExplicitModel: true }),
+    };
+  } catch {
+    signal.throwIfAborted();
+    return { requiresSetup: true };
+  }
+}
+
+
+async function readKimiModelOptions({ model }, context) {
+  const readCatalog = context?.nativeRuntime?.readCatalog;
+  if (!readCatalog) throw new Error('catalog_unavailable');
+  const projection = await readCatalog(context.signal);
+  const { config } = projection;
+  const observed = config
+    ? {
+        defaultModel: typeof config.default_model === 'string' ? config.default_model : undefined,
+        thinkingEnabled: [config['thinking.enabled'], config.default_thinking].find((value) => typeof value === 'boolean'),
+        models: projection.rows.map(({ key, fields }) => {
+          const efforts = Array.isArray(fields.support_efforts) ? fields.support_efforts : undefined;
+          const preferred = [config['thinking.effort'], fields['overrides.default_effort'] ?? fields.default_effort];
+          return { alias: key, efforts, defaultEffort: preferred.find((value) => efforts?.includes(value)) };
+        }),
+      }
+    : projection;
+  const { defaultModel, thinkingEnabled, models: rows } = observed;
+  const models = rows.map(({ alias, defaultEffort, efforts }) => ({
+    value: alias,
+    label: alias,
+    defaultEffort: thinkingEnabled === false ? undefined : defaultEffort,
+    efforts: (efforts ?? []).map((value) => ({ value, label: value })),
+  }));
+  const defaultEffort = models.find(({ value }) => value === defaultModel)?.defaultEffort;
+  if (defaultModel && !models.some(({ value }) => value === defaultModel)) {
+    models.unshift({ value: defaultModel, label: defaultModel, efforts: [] });
+  }
+  const selectedModel = model || defaultModel;
+  const selected = models.find(({ value }) => value === selectedModel);
+  return { defaultModel, defaultEffort, models, selectedModel, selected, thinkingEnabled };
+}
 
 // nativeRuntime is a Host grant for this call. No executable path, account
 // environment or other role's session comes from the worker's input DTO.
@@ -18,37 +94,21 @@ function create() {
           describe: () => ({ title: 'Kimi Code' }),
           async detect(_input, context) {
             const state = await context?.nativeRuntime?.inspect?.(context.signal) ?? portMissing;
-            return state;
+            if (state.status !== 'ready') return state;
+            return { ...state, capabilities, ...(await kimiProfileRequirements(context.signal)) };
           },
-          async catalog({ model }, context) {
-            const readCatalog = context?.nativeRuntime?.readCatalog;
-            if (!readCatalog) throw new Error('catalog_unavailable');
-            const projection = await readCatalog(context.signal);
-            const { config } = projection;
-            const observed = config
-              ? {
-                  defaultModel: typeof config.default_model === 'string' ? config.default_model : undefined,
-                  thinkingEnabled: [config['thinking.enabled'], config.default_thinking].find((value) => typeof value === 'boolean'),
-                  models: projection.rows.map(({ key, fields }) => {
-                    const efforts = Array.isArray(fields.support_efforts) ? fields.support_efforts : undefined;
-                    const preferred = [config['thinking.effort'], fields['overrides.default_effort'] ?? fields.default_effort];
-                    return { alias: key, efforts, defaultEffort: preferred.find((value) => efforts?.includes(value)) };
-                  }),
-                }
-              : projection;
-            const { defaultModel, thinkingEnabled, models: rows } = observed;
-            const models = rows.map(({ alias, defaultEffort, efforts }) => ({
-              value: alias,
-              label: alias,
-              defaultEffort: thinkingEnabled === false ? undefined : defaultEffort,
-              efforts: (efforts ?? []).map((value) => ({ value, label: value })),
-            }));
-            const defaultEffort = models.find(({ value }) => value === defaultModel)?.defaultEffort;
-            if (defaultModel && !models.some(({ value }) => value === defaultModel)) {
-              models.unshift({ value: defaultModel, label: defaultModel, efforts: [] });
-            }
-            const selectedModel = model || defaultModel;
-            const selected = models.find(({ value }) => value === selectedModel);
+          async options(input, context) {
+            const { defaultModel, defaultEffort, models, selected } = await readKimiModelOptions(input, context);
+            return {
+              models: models.map(({ value, label, efforts }) => ({ value, label, efforts })),
+              ...(defaultModel ? { configuredModel: defaultModel } : {}),
+              ...(defaultEffort ? { configuredEffort: defaultEffort } : {}),
+              ...(selected ? { effortOptions: selected.efforts } : {}),
+            };
+          },
+          async catalog(input, context) {
+            const { defaultModel, defaultEffort, models, selectedModel, selected, thinkingEnabled } =
+              await readKimiModelOptions(input, context);
             return {
               status: models.length ? 'configured' : 'unavailable',
               models,
