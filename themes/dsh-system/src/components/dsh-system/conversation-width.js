@@ -20,7 +20,7 @@
       const label = S.lang === 'en'
         ? `Resize conversation width (${side} edge)`
         : `调整会话正文宽度（${side === 'left' ? '左' : '右'}侧）`;
-      return `<div data-k="dsh-reading-${side}" data-dsh-width-handle="${side}" role="separator" aria-orientation="vertical" aria-label="${h(label)}" data-tip="${h(label)}" tabindex="0" hidden></div>`;
+      return `<div data-k="dsh-reading-${side}" data-dsh-width-handle="${side}" role="separator" aria-orientation="vertical" aria-valuemin="${minimum}" aria-label="${h(label)}" data-tip="${h(label)}" tabindex="0" hidden></div>`;
     }).join('');
     return html.slice(0, -6) + handles + '</div>';
   };
@@ -37,21 +37,22 @@
 
     const handles = [...surface.querySelectorAll(':scope > [data-dsh-width-handle]')];
     if (!handles.length) return;
-    const maxWidth = () => Math.max(minimum, surface.clientWidth - gutterBudget);
+    let surfaceWidth = surface.clientWidth;
+    const maxWidth = () => Math.max(minimum, surfaceWidth - gutterBudget);
     const clamp = width => Math.round(Math.min(maxWidth(), Math.max(minimum, width)));
     let drag;
 
     function paint(width) {
-      const resolved = clamp(width ?? Math.max(680, Math.min(surface.clientWidth * 0.64, 920)));
+      const resolved = clamp(width ?? Math.max(680, Math.min(surfaceWidth * 0.64, 920)));
       const readingWidth = resolved + 'px';
       if (surface.style.getPropertyValue('--dsh-reading-width') !== readingWidth)
         surface.style.setProperty('--dsh-reading-width', readingWidth);
       const maximum = maxWidth();
+      const hidden = maximum <= minimum;
       handles.forEach(handle => {
-        handle.hidden = maximum <= minimum;
-        handle.setAttribute('aria-valuemin', minimum);
-        handle.setAttribute('aria-valuemax', maximum);
-        handle.setAttribute('aria-valuenow', resolved);
+        if (handle.hidden !== hidden) handle.hidden = hidden;
+        if (handle.getAttribute('aria-valuemax') !== String(maximum)) handle.setAttribute('aria-valuemax', maximum);
+        if (handle.getAttribute('aria-valuenow') !== String(resolved)) handle.setAttribute('aria-valuenow', resolved);
       });
       if (drag) {
         drag.handle.setAttribute('data-dragging', '');
@@ -119,7 +120,10 @@
       if (width == null || (observedWidth != null && Math.abs(width - observedWidth) < 1)) return;
       observedWidth = width;
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(sync);
+      frame = requestAnimationFrame(() => {
+        surfaceWidth = surface.clientWidth;
+        sync();
+      });
     });
     observer.observe(surface);
     mounted = { handles, sync, dispose() {
