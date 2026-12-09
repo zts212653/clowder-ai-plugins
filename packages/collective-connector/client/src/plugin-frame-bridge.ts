@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { resolveHostOrigin } from './host-appearance.js';
+import { applyHostTokens, resolveHostOrigin } from './host-appearance.js';
 
 const channel = 'clowder-plugin-ui/v1';
 const reply = z.object({ status: z.number(), body: z.unknown() });
@@ -13,6 +13,18 @@ export function pluginHostFrame() {
     event.data?.channel === channel && event.data.nonce === nonce;
   const send = (value: object) => host.postMessage({ channel, nonce, ...value }, origin);
   return {
+    tokens(root: HTMLElement) {
+      const receive = (event: MessageEvent) => {
+        if (!accept(event) || event.data.type !== 'host-tokens') return;
+        const { mode, tokens } = event.data;
+        if ((mode === 'light' || mode === 'dark') && tokens && typeof tokens === 'object' && !Array.isArray(tokens)) {
+          applyHostTokens(root, mode, tokens);
+        }
+      };
+      window.addEventListener('message', receive);
+      send({ type: 'ready' });
+      return () => window.removeEventListener('message', receive);
+    },
     theme(callback: (theme: 'light' | 'dark') => void) {
       const receive = (event: MessageEvent) => {
         if (!accept(event) || event.data.type !== 'theme') return;

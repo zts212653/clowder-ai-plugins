@@ -101,6 +101,9 @@ export interface PasscodeCredentials {
   readonly handle: string;
   readonly passcode: string;
   readonly displayName?: string;
+  readonly secret?: string;
+  readonly inviteToken?: string;
+  readonly collectiveName?: string;
 }
 
 export type PairingIntentResult = CollectivePairingIntent;

@@ -301,36 +301,16 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
     }
   }, [request, snapshot.phase, snapshot.providers]);
 
-  const authenticatePasscode = useCallback(async ({ handle, passcode, displayName }: PasscodeCredentials) => {
-    const query = new URLSearchParams(location.hash.slice(1));
-    const mode = entryModeFromHash(location.hash);
-    const credentials = { handle, passcode };
-    let action = 'login';
-    let body: object = credentials;
-    if (mode === 'bootstrap' && snapshot.meta?.bootstrapNeeded) {
-      const secret = query.get('bootstrap');
-      if (!secret) throw new Error('这个一次性初始化链接不完整');
-      action = 'setup';
-      body = { ...credentials, displayName, secret };
-    } else if (mode === 'invite') {
-      const inviteToken = query.get('invite');
-      if (!inviteToken) throw new Error('这个邀请链接不完整');
-      action = 'redeem';
-      body = { ...credentials, displayName, inviteToken };
-    }
-    const result = await request<{ completed: true }>('/api/auth/passcode/' + action, { method: 'POST', body: JSON.stringify(body) });
-    if (result.completed !== true) throw new Error('口令验证没有完成');
-    await finishAuthCompletion({ request, enterSession, setSnapshot, isCancelled: () => false });
-  }, [enterSession, request, setSnapshot, snapshot.meta?.bootstrapNeeded]);
-
-  const openPasscode = useCallback(async () => {
-    const target = new URL(location.href);
-    target.searchParams.delete('hostOrigin');
-    authWindow.current?.close();
-    const popup = window.open(target.href, HUMAN_AUTH_WINDOW_NAME, 'popup,width=720,height=760');
-    if (!popup) throw new Error('浏览器阻止了登录窗口，请允许此页面打开窗口后重试');
-    authWindow.current = popup;
-  }, []);
+  const authenticatePasscode = useCallback(async ({ handle, passcode, displayName, secret, inviteToken }: PasscodeCredentials) => {
+    const action = secret ? 'setup' : inviteToken ? 'redeem' : 'login';
+    const result = await request<{ completed: true; sessionToken?: string; collectiveId?: string | null }>(
+      '/api/auth/passcode/' + action,
+      { method: 'POST', body: JSON.stringify({ handle, passcode, displayName, secret, inviteToken, directSession: true }) },
+    );
+    if (result.completed !== true) throw new Error('登录没有完成，请重试。');
+    if (result.sessionToken) await enterSession(result.sessionToken, result.collectiveId ?? undefined);
+    else await finishAuthCompletion({ request, enterSession, setSnapshot, isCancelled: () => false });
+  }, [enterSession, request, setSnapshot]);
 
   const switchAccount = useCallback(() => {
     ++sessionGeneration.current;
@@ -364,7 +344,6 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
     bootstrap,
     authenticate,
     authenticatePasscode,
-    openPasscode,
     configureProvider,
     switchAccount,
   };

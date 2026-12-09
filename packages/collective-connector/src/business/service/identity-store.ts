@@ -258,7 +258,12 @@ export class CollectiveIdentityStore {
     });
   }
 
-  async completePasscodeAuth(input: PasscodeAuthRequest, source: string) {
+  async completePasscodeAuth(input: PasscodeAuthRequest, source: string, legacyCookie: boolean) {
+    const issue = (state: MutableServiceState, result: { human: HumanRecord; collectiveId?: string }, now: number) => {
+      const { sessionToken } = createHumanSession(state, result.human, now);
+      const completionToken = legacyCookie ? issueCompletion(state, result, now).completionToken : undefined;
+      return { sessionToken, collectiveId: result.collectiveId ?? null, completionToken };
+    };
     const provider = this.passcode;
     if (!provider) throw new CollectiveServiceError('AUTH_PROVIDER_NOT_READY', 'Passcode authentication is disabled', 503);
     const handle = provider.handle(input.handle);
@@ -275,7 +280,7 @@ export class CollectiveIdentityStore {
         if (!human || current?.provider !== provider.id || current.passcode.digest !== binding.passcode.digest) invalidPasscode();
         const at = this.now();
         const result = applyAuthenticatedIdentity(state, { kind: 'login' }, provider.id, provider.identity(handle, human.displayName), at);
-        return issueCompletion(state, result, at);
+        return issue(state, result, at);
       });
     }
 
@@ -293,7 +298,7 @@ export class CollectiveIdentityStore {
         ? { kind: 'bind' as const, humanId: registerBootstrapOwner(state, input.secret, displayName, at).humanId }
         : intent!;
       const result = applyAuthenticatedIdentity(state, ownerIntent, provider.id, provider.identity(handle, displayName), at, verifier);
-      return issueCompletion(state, result, at);
+      return issue(state, result, at);
     });
   }
 

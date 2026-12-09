@@ -60,7 +60,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it.each(['setup', 'redeem', 'login'] as const)('exchanges the HttpOnly completion after passcode %s', async (action) => {
+it.each(['setup', 'redeem', 'login'] as const)('uses the returned session directly after passcode %s', async (action) => {
   const handoff = crypto.randomUUID();
   const hash = action === 'setup' ? '#bootstrap=' + handoff : action === 'redeem' ? '#invite=' + handoff : '';
   const extra = action === 'setup' ? { secret: handoff } : action === 'redeem' ? { inviteToken: handoff } : {};
@@ -74,14 +74,12 @@ it.each(['setup', 'redeem', 'login'] as const)('exchanges the HttpOnly completio
     if (path === '/api/auth/providers') return Response.json({ providers: [{ id: 'passcode', ready: true }] });
     if (path === '/api/auth/passcode/' + action) {
       expect(JSON.parse(String(init.body))).toEqual({
-        handle: 'fixture-user', passcode,
+        handle: 'fixture-user', passcode, directSession: true,
         ...(action === 'login' ? {} : { displayName: human.displayName }), ...extra,
       });
-      return Response.json({ completed: true }, { status: action === 'login' ? 200 : 201 });
-    }
-    if (path === '/api/auth/completions/exchange') {
-      expect(init.credentials).toBe('same-origin');
-      return Response.json({ human, sessionToken, ...(action === 'redeem' ? { collectiveId: membership.collectiveId } : {}) });
+      return Response.json({
+        completed: true, sessionToken, collectiveId: action === 'redeem' ? membership.collectiveId : null,
+      }, { status: action === 'login' ? 200 : 201 });
     }
     if (path === '/api/me') {
       expect(new Headers(init.headers).get('authorization')).toBe(`Bearer ${sessionToken}`);
@@ -91,9 +89,14 @@ it.each(['setup', 'redeem', 'login'] as const)('exchanges the HttpOnly completio
   });
   vi.stubGlobal('fetch', fetcher);
   await act(async () => root.render(<Harness />));
-  await act(async () => session.authenticatePasscode({ handle: 'fixture-user', passcode, displayName: human.displayName }));
+  const popup = vi.spyOn(window, 'open');
+  await act(async () => session.authenticatePasscode({
+    handle: 'fixture-user', passcode, ...extra, ...(action === 'login' ? {} : { displayName: human.displayName }),
+  }));
+  expect(popup).not.toHaveBeenCalled();
+  popup.mockRestore();
   expect(fetcher.mock.calls.map(([path]) => path)).toEqual([
-    '/api/meta', '/api/auth/providers', '/api/auth/passcode/' + action, '/api/auth/completions/exchange', '/api/me',
+    '/api/meta', '/api/auth/providers', '/api/auth/passcode/' + action, '/api/me',
   ]);
   expect(current.phase).toBe(action === 'setup' ? 'create-collective' : 'ready');
   expect(location.hash).toBe('');

@@ -491,8 +491,8 @@ export class CollectiveServiceStore {
     return this.#identity.completeHumanAuth(input);
   }
 
-  completePasscodeAuth(input: PasscodeAuthRequest, source: string) {
-    return this.#identity.completePasscodeAuth(input, source);
+  completePasscodeAuth(input: PasscodeAuthRequest, source: string, legacyCookie: boolean) {
+    return this.#identity.completePasscodeAuth(input, source, legacyCookie);
   }
 
   exchangeHumanAuthCompletion(completionToken: string) {

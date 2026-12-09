@@ -21,7 +21,12 @@ it('enrolls bootstrap and invited Humans with the shared session and pairing exc
   });
   async function exchange(completion: Response, status: number) {
     expect(completion.status).toBe(status);
-    expect(await completion.json()).toEqual({ completed: true });
+    const direct = await completion.json();
+    expect(direct).toEqual(expect.objectContaining({ completed: true, sessionToken: expect.any(String) }));
+    expect(completion.headers.get('cache-control')).toBe('no-store');
+    expect((await fetch(server.url + '/api/me', {
+      headers: { authorization: `Bearer ${direct.sessionToken}` },
+    })).status).toBe(200);
     const cookie = completion.headers.getSetCookie()[0];
     expect(cookie).toContain('HttpOnly');
     expect(cookie).toContain('SameSite=Strict');
@@ -30,7 +35,9 @@ it('enrolls bootstrap and invited Humans with the shared session and pairing exc
     const result = await post('/api/auth/completions/exchange', {}, transport);
     expect(result.status).toBe(200);
     expect((await post('/api/auth/completions/exchange', {}, transport)).status).toBe(409);
-    return await result.json();
+    const legacy = await result.json();
+    expect(legacy.collectiveId).toBe(direct.collectiveId ?? undefined);
+    return { ...legacy, sessionToken: direct.sessionToken };
   }
   try {
     const discovery = await fetch(server.url + '/api/auth/providers').then(response => response.json());

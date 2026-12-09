@@ -18,7 +18,7 @@ const currentConnections = z.object({ connections: z.array(z.object({
 const currentRoster = z.object({ fingerprint: z.string() });
 
 export async function pairThroughPluginFrame(options: {
-  host: NonNullable<ReturnType<typeof pluginHostFrame>>;
+  host: Pick<NonNullable<ReturnType<typeof pluginHostFrame>>, 'request'>;
   collectiveId: string;
   humanId: string;
   requestIntent: FreshPairingIntentOptions['requestIntent'];
