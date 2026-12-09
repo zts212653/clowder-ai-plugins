@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -15,7 +15,7 @@ const entry = (sessionId, timestamp, display) => ({
 });
 
 test('a Cafe-origin first entry excludes that Claude session even when later human entries exist', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'f322-claude-human-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'f322-claude-human-')));
   try {
     await writeFile(
       join(root, 'history.jsonl'),
@@ -33,7 +33,7 @@ test('a Cafe-origin first entry excludes that Claude session even when later hum
   }
 });
 test('Claude listing reads the CLI prompt index, retaining the first indexed prompt and recent ordering', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'f322-claude-index-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'f322-claude-index-')));
   try {
     await mkdir(join(root, 'projects'));
     await writeFile(join(root, 'projects', 'unreadable-transcript.jsonl'), 'not metadata');
@@ -59,7 +59,7 @@ test('Claude listing reads the CLI prompt index, retaining the first indexed pro
 });
 
 test('large indexes use a bounded tail and do not pass its first visible command off as the session’s first prompt', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'f322-claude-budget-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'f322-claude-budget-')));
   try {
     const prefix = JSON.stringify(entry(id1, 1, 'Original beyond read budget')) + '\n';
     const padding = JSON.stringify({ ignored: 'x'.repeat(64000) }) + '\n';
@@ -97,7 +97,7 @@ test(
     skip: process.platform !== 'win32',
   },
   async () => {
-    const root = await mkdtemp(join(tmpdir(), 'f322-claude-win-index-'));
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'f322-claude-win-index-')));
     try {
       const project = join(root, 'working tree');
       await writeFile(

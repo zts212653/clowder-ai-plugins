@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { appendFile, mkdir, mkdtemp, rm, truncate, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, realpath, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -33,7 +33,7 @@ const QUOTA = {
 };
 
 async function withLedger({ pre = [] } = {}, run) {
-  const shareDir = await mkdtemp(join(tmpdir(), 'kimi-turn-outcome-'));
+  const shareDir = await realpath(await mkdtemp(join(tmpdir(), 'kimi-turn-outcome-')));
   const path = kimiSessionTurnLedgerPath({ shareDir, cwd: CWD, sessionId: 'session-1' });
   await mkdir(dirname(path), { recursive: true });
   if (pre.length > 0) await writeFile(path, pre.map(ledgerLine).join(''), 'utf8');
