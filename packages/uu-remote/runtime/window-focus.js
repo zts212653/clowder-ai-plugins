@@ -140,7 +140,7 @@ public static class ClowderWindowFocus
             device.cb = Marshal.SizeOf(typeof(DisplayDevice));
             if (!EnumDisplayDevicesW(null, index, ref device, 0)) break;
             if ((device.StateFlags & 0x00000001) == 0) continue;
-            string haystack = (device.DeviceName ?? "") + " " + (device.DeviceString ?? "");
+            string haystack = (device.DeviceName ?? "") + " " + (device.DeviceString ?? "") + " " + (device.DeviceID ?? "");
             if (haystack.IndexOf("GameViewer", StringComparison.OrdinalIgnoreCase) >= 0
                 || haystack.IndexOf("uuyc", StringComparison.OrdinalIgnoreCase) >= 0)
             {
@@ -243,7 +243,7 @@ public static class ClowderWindowFocus
         }
 
         var gameViewerDevices = GameViewerMonitorDevices();
-        Func<IntPtr, int, bool, bool, int> priorityOf = (candidate, monitorPriority, hinted, branded) =>
+        Func<int, bool, bool, int> priorityOf = (monitorPriority, hinted, branded) =>
             monitorPriority * 100 + (hinted ? 10 : 0) + (branded ? 1 : 0);
         IntPtr target = IntPtr.Zero;
         bool canMaximize = maximize;
@@ -258,7 +258,7 @@ public static class ClowderWindowFocus
             // A maximize is only meaningful on the UU virtual display; resizing a
             // desktop window the phone cannot see would just disturb the desktop.
             if (maximize && monitorPriority < 3) continue;
-            int priority = priorityOf(candidate, monitorPriority, hinted, branded);
+            int priority = priorityOf(monitorPriority, hinted, branded);
             if (priority > bestPriority)
             {
                 bestPriority = priority;
@@ -274,7 +274,7 @@ public static class ClowderWindowFocus
                 hintMatches.TryGetValue(candidate, out hinted);
                 bool branded = false;
                 brandMatches.TryGetValue(candidate, out branded);
-                int priority = priorityOf(candidate, MonitorPriority(candidate, gameViewerDevices), hinted, branded);
+                int priority = priorityOf(MonitorPriority(candidate, gameViewerDevices), hinted, branded);
                 if (priority > bestPriority)
                 {
                     bestPriority = priority;
