@@ -890,6 +890,18 @@ test('client auto target uses real A/B/C display fixtures', () => {
   assert.equal(notPhoneAspect.active, false);
   assert.equal(notPhoneAspect.isGameViewer, true);
 
+  // Physical display gone: the UU virtual display is the only screen, so the phone
+  // is the operator even when the virtual display is 16:9 rather than phone-aspect.
+  const virtualOnly = fixture('B');
+  virtualOnly.presence = { hasPhysicalDisplay: false, uuSessionActive: true };
+  const virtualOnlyTarget = evaluate(virtualOnly, {
+    lastLandscapeRot: 'ccw',
+    autoRotateMode: 'phone-aspect',
+  });
+  assert.equal(virtualOnlyTarget.active, true);
+  assert.equal(virtualOnlyTarget.targetRot, 'ccw');
+  assert.equal(virtualOnlyTarget.aspectRatio, 1.778);
+
   const phoneAspect = fixture('B');
   phoneAspect.matchedDisplay.physicalBounds = { left: 0, top: 0, width: 1080, height: 2400 };
   phoneAspect.matchedDisplay.logicalBounds = { left: 0, top: 0, width: 1080, height: 2400 };
