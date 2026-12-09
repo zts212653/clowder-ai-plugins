@@ -542,8 +542,8 @@
             "packageName": "@clowder-ai/agent-claude-code",
             "version": "0.2.0-alpha.8",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-claude-code/-/agent-claude-code-0.2.0-alpha.8.tgz",
-            "integrity": "sha512-eGujVMnVDEtGAIDqxVypUpAMJPlv8NIijMvA2NyPEfniVpoiNeTwoLKmnmowDel8F2CKJ1/FABLLUuXaq3P11A==",
-            "shasum": "073fcdacd30d7ea51afd3697630d84d5bc537571",
+            "integrity": "sha512-EmsuOpIaWYQ8OPMqP0+oUBasnWx9eboAOsE0T2zG5UPBrma8FYPLOZDE9MGYqNRe20jYyyu99k3ufHON8QYcpg==",
+            "shasum": "ca78a5a85657e9a99daae104af3621c69a2d2f0f",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/agent-claude-code"
@@ -810,8 +810,8 @@
             "packageName": "@clowder-ai/collective-connector",
             "version": "0.1.0-alpha.35",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/collective-connector/-/collective-connector-0.1.0-alpha.35.tgz",
-            "integrity": "sha512-m2SGcO3LJW76rFp57K0zcUV2p4LE7aFmH4WGNtu3SlT/VMp//Kn60IQ8Uit7jFT1uYMOyJfielr6A9VSUtJ7qA==",
-            "shasum": "e58f232aec3565a56d42d193dd2a0ec94997151e",
+            "integrity": "sha512-JKscqubLWwBGZpYTK4lakIcY9W74THWAGeKXYVd0ABpuyN/kHj017ozgwUr7OJfo/MS4UbW9H39JOHGFjMDlIQ==",
+            "shasum": "02304e116cff1c203151feceab13fe3a90e87cfc",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/collective-connector"

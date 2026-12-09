@@ -650,7 +650,7 @@
     {
       "pluginId": "official.collective-connector",
       "version": "0.1.0-alpha.35",
-      "integrity": "sha512-m2SGcO3LJW76rFp57K0zcUV2p4LE7aFmH4WGNtu3SlT/VMp//Kn60IQ8Uit7jFT1uYMOyJfielr6A9VSUtJ7qA==",
+      "integrity": "sha512-JKscqubLWwBGZpYTK4lakIcY9W74THWAGeKXYVd0ABpuyN/kHj017ozgwUr7OJfo/MS4UbW9H39JOHGFjMDlIQ==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-16T08:00:00Z",
@@ -771,7 +771,7 @@
     {
       "pluginId": "official.agent-claude-code",
       "version": "0.2.0-alpha.8",
-      "integrity": "sha512-eGujVMnVDEtGAIDqxVypUpAMJPlv8NIijMvA2NyPEfniVpoiNeTwoLKmnmowDel8F2CKJ1/FABLLUuXaq3P11A==",
+      "integrity": "sha512-EmsuOpIaWYQ8OPMqP0+oUBasnWx9eboAOsE0T2zG5UPBrma8FYPLOZDE9MGYqNRe20jYyyu99k3ufHON8QYcpg==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-16T08:00:00Z",
