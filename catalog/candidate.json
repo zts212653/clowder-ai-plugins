@@ -647,8 +647,8 @@
             "packageName": "@clowder-ai/agent-codex",
             "version": "0.2.0-alpha.14",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-codex/-/agent-codex-0.2.0-alpha.14.tgz",
-            "integrity": "sha512-Fz8LxCfjA7bsFyKR6rD1XKEWw50LJhE5BaCQRoaEn1sID1g+WdIN9bzTEZUXWwMXfDCRzuPZ92PZvCTjlDG6sA==",
-            "shasum": "b2643616527615b6fa9ecdbe31ee2b03a42a8687",
+            "integrity": "sha512-ASdX+FHEyMqkrzqf5x14uYLBQphyEYmFF3Z4wcvyRJqL8bgke0Q1i+OYFflPg0xrx7GqD2NoXvun2VBAZFAmKA==",
+            "shasum": "eec57d1d7b3ab9b8b5a7ad0520f627b7c68d99b5",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/agent-codex"

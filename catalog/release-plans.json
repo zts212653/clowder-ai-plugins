@@ -771,7 +771,7 @@
     {
       "pluginId": "official.agent-codex",
       "version": "0.2.0-alpha.14",
-      "integrity": "sha512-Fz8LxCfjA7bsFyKR6rD1XKEWw50LJhE5BaCQRoaEn1sID1g+WdIN9bzTEZUXWwMXfDCRzuPZ92PZvCTjlDG6sA==",
+      "integrity": "sha512-ASdX+FHEyMqkrzqf5x14uYLBQphyEYmFF3Z4wcvyRJqL8bgke0Q1i+OYFflPg0xrx7GqD2NoXvun2VBAZFAmKA==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-16T08:00:00Z",
