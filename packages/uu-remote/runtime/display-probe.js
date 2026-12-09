@@ -377,6 +377,7 @@ public static class UuDisplayProbe
 
         var displays = new List<object>();
         bool hasPhysicalDisplay = false;
+        bool hasAttachedDesktopDisplay = false;
         bool hasGameViewerDisplay = false;
         for (uint index = 0; ; index++)
         {
@@ -384,6 +385,20 @@ public static class UuDisplayProbe
             device.cb = Marshal.SizeOf(typeof(DisplayDevice));
             if (!EnumDisplayDevicesW(null, index, ref device, 0)) break;
             if ((device.StateFlags & DisplayDeviceAttachedToDesktop) == 0) continue;
+
+            string adapterName = device.DeviceString ?? "";
+            string deviceId = device.DeviceID ?? "";
+            string deviceName = device.DeviceName ?? "";
+            string haystack = adapterName + ' ' + deviceId + ' ' + deviceName;
+            bool isGameViewer = haystack.IndexOf("GameViewer", StringComparison.OrdinalIgnoreCase) >= 0
+                || haystack.IndexOf("uuyc", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool isPrimary = (device.StateFlags & DisplayDevicePrimaryDevice) != 0;
+            if (isGameViewer) hasGameViewerDisplay = true;
+            // Any attached non-GameViewer screen keeps the PC desktop in play, even
+            // when EnumDisplaySettingsExW later fails to enumerate its current mode.
+            // hasPhysicalDisplay stays primary-only for the existing presence signal.
+            else hasAttachedDesktopDisplay = true;
+            if (!isGameViewer && isPrimary) hasPhysicalDisplay = true;
 
             var mode = new DevMode();
             mode.dmSize = (short)Marshal.SizeOf(typeof(DevMode));
@@ -394,17 +409,6 @@ public static class UuDisplayProbe
             int left = mode.dmPositionX;
             int top = mode.dmPositionY;
             double scale = DpiScale(left, top, width, height);
-            string adapterName = device.DeviceString ?? "";
-            string deviceId = device.DeviceID ?? "";
-            string deviceName = device.DeviceName ?? "";
-            string haystack = adapterName + ' ' + deviceId + ' ' + deviceName;
-            bool isGameViewer = haystack.IndexOf("GameViewer", StringComparison.OrdinalIgnoreCase) >= 0
-                || haystack.IndexOf("uuyc", StringComparison.OrdinalIgnoreCase) >= 0;
-            bool isPrimary = (device.StateFlags & DisplayDevicePrimaryDevice) != 0;
-            if (isGameViewer) hasGameViewerDisplay = true;
-            // A non-primary/third-party virtual monitor is not a physical
-            // console screen; only the primary display is a safe signal here.
-            else if (isPrimary) hasPhysicalDisplay = true;
             string orientation = width > height ? "landscape" : (width < height ? "portrait" : "square");
 
             displays.Add(new
@@ -496,6 +500,7 @@ public static class UuDisplayProbe
         {
             supported = true,
             displays,
+            hasAttachedDesktopDisplay,
             uuRuntime = new
             {
                 daemonRunning = allowedProcesses.Count > 0,
@@ -596,6 +601,7 @@ function normalizeProbe(raw, timestamp) {
     supported: true,
     timestamp,
     displays,
+    hasAttachedDesktopDisplay: raw.hasAttachedDesktopDisplay === true,
     uuRuntime: {
       daemonRunning: runtime.daemonRunning === true,
       muxProcessActive: runtime.muxProcessActive === true,

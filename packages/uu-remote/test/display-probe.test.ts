@@ -919,6 +919,41 @@ test('client auto target uses real A/B/C display fixtures', () => {
     false,
   );
 
+  // The probe records an attached non-GameViewer screen before mode enumeration, so a
+  // physical screen whose mode lookup fails cannot vanish from the exemption decision.
+  const flaggedDesktop = fixture('B');
+  flaggedDesktop.hasAttachedDesktopDisplay = true;
+  assert.equal(
+    evaluate(flaggedDesktop, { lastLandscapeRot: 'ccw', autoRotateMode: 'phone-aspect' }).active,
+    false,
+  );
+
+  // Missing displays is treated as no screen evidence, not as a mobile session.
+  const missingDisplays = fixture('B');
+  delete missingDisplays.displays;
+  assert.equal(
+    evaluate(missingDisplays, { lastLandscapeRot: 'ccw', autoRotateMode: 'phone-aspect' }).active,
+    false,
+  );
+  const nullDisplays = fixture('B');
+  nullDisplays.displays = null;
+  assert.equal(
+    evaluate(nullDisplays, { lastLandscapeRot: 'ccw', autoRotateMode: 'phone-aspect' }).active,
+    false,
+  );
+
+  // A display without an explicit isGameViewer flag is treated conservatively as desktop.
+  const unknownDisplay = fixture('B');
+  unknownDisplay.displays.push({
+    deviceName: '\\\\.\\DISPLAY9',
+    attachedToDesktop: true,
+    physicalBounds: { left: -1920, top: 0, width: 1920, height: 1080 },
+  });
+  assert.equal(
+    evaluate(unknownDisplay, { lastLandscapeRot: 'ccw', autoRotateMode: 'phone-aspect' }).active,
+    false,
+  );
+
   const phoneAspect = fixture('B');
   phoneAspect.matchedDisplay.physicalBounds = { left: 0, top: 0, width: 1080, height: 2400 };
   phoneAspect.matchedDisplay.logicalBounds = { left: 0, top: 0, width: 1080, height: 2400 };
@@ -940,9 +975,12 @@ test('console probe snapshot keeps the displays the auto target reads', () => {
   const start = consoleSource.indexOf('async function probeDisplay');
   const end = consoleSource.indexOf('function isPluginEnabled', start);
   assert.ok(start > 0 && end > start, 'probeDisplay body should be locatable');
-  assert.match(consoleSource.slice(start, end), /displays,\s*\n\s*uuRuntime:/);
+  const body = consoleSource.slice(start, end);
+  assert.match(body, /displays,/);
+  assert.match(body, /hasAttachedDesktopDisplay:/);
   const matcher = readFileSync(new URL('../console/components/00-display-match.js', import.meta.url), 'utf8');
   assert.match(matcher, /snapshot\.displays/);
+  assert.match(matcher, /snapshot\.hasAttachedDesktopDisplay/);
 });
 
 test('client display matcher falls back to physical pixels when logical bounds are absent', () => {
