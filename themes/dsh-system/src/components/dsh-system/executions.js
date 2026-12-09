@@ -16,6 +16,7 @@
 
   const drawHome = PANELS.home;
   PANELS.home = function () {
+    if (!projectData('home')) return drawHome();
     const activity = homeModels().live;
     if (!activity.runs.length) return drawHome();
     const section = PDL_BLOCKS.section({

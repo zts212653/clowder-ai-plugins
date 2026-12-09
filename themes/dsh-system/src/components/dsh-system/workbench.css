@@ -23,9 +23,9 @@
   border-block-end: 1px solid var(--line);
   padding-inline: var(--sp-xs);
 }
-.app-integrated .panel.ws > .ws-head { block-size: 44px; min-block-size: 44px; }
+.app-integrated aside.panel.ws > .panel-head.ws-head { block-size: 44px; min-block-size: 44px; }
 .app-integrated .panel.ws > .ws-head > [data-panel-toggle="workbench"] { flex: none; }
-.app-integrated main > .panel-toggle-head { block-size: 44px; }
+.app-integrated :is(.main, .main-col) > .panel-toggle-head { block-size: 44px; }
 .panel.ws [data-view="ws.works"] .toolbar:has(#wk-q),
 .panel.ws [data-view="ws.works"] .toolbar:has(#wk-group) {
   flex-wrap: nowrap;
