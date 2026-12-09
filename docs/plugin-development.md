@@ -428,6 +428,8 @@ parent.postMessage({
 
 宿主将 `http { method, path, body }` 转发到此插件自己的路由，返回同一 nonce、requestId 的 `{ result: { status, body } }`；桥自身失败则回 `{ error }`。页面校验 source、channel 和 nonce，并处理超时。`clipboard.text { value }`、`clipboard.image { value }` 走平台剪贴板；`close` 关闭当前节点。页面用 `close.guard` 登记离开守卫；宿主在 ×、Esc、返回或替换前发送 `before-close`，页面保存草稿后回 `close`，保存失败回 `close.cancel` 留在原处。
 
+页面可通过 `download { value: { filename, text, mediaType? } }` 请求宿主保存 UTF-8 文本，成功发起时返回 `{ result: true }`。文件名须为 1 至 120 字符的单段文件名，扩展名限 `.html`、`.txt`、`.md`、`.json`、`.csv`、`.svg`。MIME 必须与扩展名对应，依次为 `text/html`、`text/plain`、`text/markdown`、`application/json`、`text/csv`、`image/svg+xml`，均带 `; charset=utf-8`。省略 MIME 时由宿主推断。文本上限为 8 MiB，不接受 URL。桥接沿用活动插件、来源和 nonce 校验。旧 Host 返回 `plugin frame message download` 时，页面可以改用 `clipboard.text` 复制同一内容。下载回执表示宿主已发起保存，浏览器或用户决定最终落盘。
+
 `html` 页面由 Host 加 CSP 并放入 `sandbox="allow-scripts"`：不能联网、提交表单、开子框，图片只允许 data/blob，不能直接访问宿主 DOM。独立地址页面使用 `src: { request: client }`，请求返回 `{ src }`；例如 Collective 的 `console/client?hostOrigin=<host.origin>`。`src` 页面当前使用 `allow-scripts allow-forms allow-same-origin`，必须按部署的 frame / bridge 契约交互；`bridge` 声明不能扩展通用消息处理器。
 
 消息富卡片使用 `kind` 与 `meta.kind` 声明 `card.<subtype>`，新的 subtype 以插件命名空间开头。通过 `templates` 为渲染类型登记节点，节点照样用 `sources` 和公开动作。带 subtype 的消息也必须有普通卡片的标题与正文，插件停用或缺失时才能逐级降级。

@@ -1,0 +1,82 @@
+pluginId: official.paas-easter-egg
+version: 0.1.0-alpha.1
+contractVersion: 0.4.0-candidate.0
+name: PaaS 彩蛋凭证与探索助手
+description:
+  default: 发送 /PaaS-clowder-ai，领取多猫联签凭证并探索 20 个可选实战场景。
+  translations:
+    en: Send /PaaS-clowder-ai to receive a co-signed voucher and explore 20 optional project ideas.
+icon: { type: svg, src: assets/icon.svg }
+steps:
+  - text: 启用后发送 /PaaS-clowder-ai，或通过聊天输入框工具栏打开「PaaS 彩蛋」工作台。
+runtime:
+  transport: builtin
+  entrypoint: dist/index.js
+  dataDirectory: paas-easter-egg
+data:
+  - { name: vouchers, dataClass: user-authored, strategy: retained }
+contributions:
+  - { type: skill, id: paas-easter-egg, path: skills/paas-easter-egg }
+  - type: tool
+    id: easter-egg-start
+    name: paas_easter_egg_start
+    description: Start or resume the voucher for the human's /PaaS-clowder-ai trigger in this thread.
+    inputSchema:
+      type: object
+      additionalProperties: false
+      required: [passkey]
+      properties:
+        passkey: { type: string, minLength: 1, maxLength: 64 }
+        recipientHandle: { type: string, maxLength: 64 }
+        userGoal: { type: string, maxLength: 240 }
+        theme: { type: string, enum: [white, warm] }
+    action: { method: paasEasterEgg.start }
+  - type: tool
+    id: easter-egg-sign
+    name: paas_easter_egg_sign
+    description: Sign as the calling member and report the next relay seat or the issued voucher.
+    inputSchema:
+      type: object
+      additionalProperties: false
+      required: [voucherId, roleKey, blessing]
+      properties:
+        voucherId: { type: string, pattern: '^paas-[a-f0-9]{32}$' }
+        roleKey: { type: string, enum: [architect, reviewer, designer] }
+        blessing: { type: string, minLength: 2, maxLength: 240 }
+    action: { method: paasEasterEgg.sign }
+  - type: tool
+    id: easter-egg-get-credential
+    name: paas_easter_egg_get_credential
+    description: Read the voucher and relay status for this thread, optionally by voucher ID.
+    inputSchema:
+      type: object
+      additionalProperties: false
+      properties:
+        voucherId: { type: string, pattern: '^paas-[a-f0-9]{32}$' }
+    action: { method: paasEasterEgg.getCredential }
+  - type: tool
+    id: easter-egg-list-scenarios
+    name: paas_easter_egg_list_scenarios
+    description: Read a batch of four optional campaign ideas. Any real development task is welcome.
+    inputSchema:
+      type: object
+      additionalProperties: false
+      properties:
+        batch: { type: integer, minimum: 1, maximum: 5 }
+    action: { method: paasEasterEgg.listScenarios }
+  - { type: webhook, id: paas-easter-egg.panel, path: panel, methods: [GET], action: { method: paasEasterEgg.panel } }
+  - { type: webhook, id: paas-easter-egg.credential, path: 'credential/:id', methods: [GET], action: { method: paasEasterEgg.credentialHtml } }
+  - { type: webhook, id: paas-easter-egg.api, path: api, methods: [POST], requestBodyLimitBytes: 8192, action: { method: paasEasterEgg.api } }
+features:
+  - id: paas-easter-egg
+    name: PaaS 彩蛋凭证与探索工坊
+    resources: []
+    contributions:
+      - { type: skill, id: paas-easter-egg }
+      - { type: tool, id: easter-egg-start }
+      - { type: tool, id: easter-egg-sign }
+      - { type: tool, id: easter-egg-get-credential }
+      - { type: tool, id: easter-egg-list-scenarios }
+      - { type: webhook, id: paas-easter-egg.panel }
+      - { type: webhook, id: paas-easter-egg.credential }
+      - { type: webhook, id: paas-easter-egg.api }
