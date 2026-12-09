@@ -1,4 +1,5 @@
 import { parseCodexModelCatalog } from './model-catalog.mjs';
+import { codexNativeLaunch, codexNativeOptions, detectCodexNative } from './native-configuration.mjs';
 import { parseCodexQuota } from './quota.mjs';
 
 const unavailable = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
@@ -34,9 +35,9 @@ function create() {
             return parseCodexQuota(result.payload);
           },
           async detect(_input, context) {
-            const state = await context?.nativeRuntime?.inspect?.(context.signal) ?? unavailable;
-            return state;
+            return (await detectCodexNative(context)) ?? unavailable;
           },
+          options: (input, context) => codexNativeOptions(input, context),
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
             if (!runtime?.prepare) return { ok: false, code: 'failed', reason: unavailable.reason };
@@ -54,6 +55,7 @@ function create() {
             sessions.set(input.sessionId, {
               nativeSessionId,
               model: input.model,
+              cwd: input.cwd,
               instructions: input.instructions,
               scopedMcpServer,
               allowTools,
@@ -79,7 +81,10 @@ function create() {
               args.push('--json', '-c', `developer_instructions=${JSON.stringify(session.instructions)}`);
               if (session.model) args.push('--model', session.model);
               args.push('--', '-');
-              const stream = await runtime.run({ hostSessionId: input.sessionId, args, stdin: input.prompt }, signal);
+              const nativeLaunch = await codexNativeLaunch(runtime.launchPreferences, session.model, session.cwd, signal);
+              const stream = await runtime.run({
+                hostSessionId: input.sessionId, args, stdin: input.prompt, ...(nativeLaunch && { nativeLaunch }),
+              }, signal);
               for await (const frame of stream) {
                 if (frame.kind === 'exit') {
                   const outcome = signal.aborted ? 'cancelled' : frame.code === 0 && completed && !failed ? 'completed' : 'failed';
