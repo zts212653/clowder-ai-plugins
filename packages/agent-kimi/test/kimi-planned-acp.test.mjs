@@ -60,6 +60,12 @@ const shim = [
   "      : {type:'turn.ended',reason:'failed',error:{message:'fixture quota limit',details:{statusCode:429}}};",
   '  }',
   "  send({id,result:{stopReason:'end_turn'}});",
+  "  if (pendingLedger?.type === 'context.append_message' && process.argv.includes('--late-usage')) {",
+  '    await new Promise((resolve) => setTimeout(resolve, 40));',
+  "    send({method:'session/update',params:{sessionId:forkId,update:{sessionUpdate:'usage_update',used:8000,size:16000}}});",
+  "    send({method:'session/update',params:{sessionId:nativeId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'ignored late output'}}}});",
+  "    send({method:'session/update',params:{sessionId:nativeId,update:{sessionUpdate:'usage_update',used:42,size:8192}}});",
+  '  }',
   '}',
   'if (sessionClosed && pendingLedger) {',
   "  const key = basename(workspace) + '_' + createHash('sha256').update(workspace).digest('hex').slice(0,12);",
@@ -92,9 +98,10 @@ test('signed ACP starts after F299, loads the exact ID, reports terminal ledger 
       await mkdir(runHome);
       const descriptor = join(runHome, 'input.json');
       await writeFile(descriptor, JSON.stringify({
-        command: process.execPath, args: rejectClose ? [native, '--reject-close'] : [native],
+        command: process.execPath, args: rejectClose ? [native, '--reject-close'] : [native, '--late-usage'],
         nativeConfigurationHome: nativeHome, accountMode: 'native',
-        accountRevision: 'native-revision', workspace, runHome, profileHome, prompt, instructions,
+        accountRevision: 'native-revision', workspace, runHome, profileHome, prompt,
+        instructions: planId === 'kimi-acp-fork' ? undefined : instructions,
         nativeSessionId: exact, model: 'fixture-model', brand: { displayName: 'Fixture' }, role: 'kimi',
         profileSettings: { mcpSupport: false }, profileOwner: { userId: 'owner', threadId: 'thread' },
         executionPreferences: { configurationSource: 'native_tool' },
@@ -130,7 +137,7 @@ test('signed ACP starts after F299, loads the exact ID, reports terminal ledger 
   assert.deepEqual(first, [
     { type: 'native_bound', nativeSessionId: nativeId },
     { type: 'output', text: instructions + '\n\n' + prompt },
-    { type: 'done', outcome: 'completed' },
+    { type: 'done', outcome: 'completed', messageUsage: { contextUsedTokens: 42, contextWindowSize: 8192 } },
   ]);
   const workspaceKey = 'wd_workspace_' + createHash('sha256').update(workspace).digest('hex').slice(0, 12);
   const firstLedger = await readFile(join(nativeHome, 'sessions', workspaceKey, nativeId, 'agents', 'main', 'wire.jsonl'), 'utf8');

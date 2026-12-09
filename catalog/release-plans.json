@@ -825,8 +825,8 @@
     },
     {
       "pluginId": "official.agent-kimi",
-      "version": "0.2.0-alpha.13",
-      "integrity": "sha512-n+yjx/vFATGcjKQOrvrMAyBUJdbe+YLWMRQ2RcthMFjEwSeaRNI2DBf0nmxawIyRG8q1sy85nmu0DgqiV320VQ==",
+      "version": "0.2.0-alpha.14",
+      "integrity": "sha512-JVhMVXuNsBVtP5cQVA9LbUQeTcRLLGozm4oFVixCaeiPh3N1umrO6MnTRFF+Y8ImX7NzTKMafmHPxincr10eBw==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-16T08:00:00Z",

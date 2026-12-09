@@ -20,11 +20,11 @@ import { kimiWorkspaceMcpName, kimiWorkspaceReaderId, serveKimiWorkspaceRead } f
 
 const nativeId = /^(?:session_)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
-function inspect(input) {
+function inspect(input, usesInstructions = true) {
   const { profileHome, role, nativeConfigurationHome, nativeSessionId, accountMode } = input;
   const { model, observedModel, effort } = kimiNativeConfiguration(input);
   const oauth = accountMode === 'oauth' ? readManagedKimiOAuth(input.accountHome, model) : undefined;
-  const l0 = computeKimiL0Fingerprint(input.instructions);
+  const l0 = usesInstructions ? computeKimiL0Fingerprint(input.instructions) : undefined;
   const defaultHome = accountMode === 'native' ? nativeConfigurationHome : profileHome;
   if (nativeSessionId) {
     if (!nativeId.test(nativeSessionId)) throw new Error('Kimi resume identity unavailable');
@@ -233,14 +233,15 @@ async function main() {
     return;
   }
   if (mode === 'acp-check' || mode === 'acp-turn' || mode === 'acp-fork') {
-    const setup = inspect({ ...input, nativeSessionId: undefined });
+    const usesInstructions = mode !== 'acp-fork';
+    const setup = inspect({ ...input, nativeSessionId: undefined }, usesInstructions);
     if (mode === 'acp-check' && !input.nativeSessionId) {
       await writeRecord({ event: 'acp_session' });
       return;
     }
     if (input.nativeSessionId && !nativeId.test(input.nativeSessionId)) throw new Error('Kimi ACP ID unavailable');
     if (input.nativeSessionId) {
-      const print = inspect(input);
+      const print = inspect(input, usesInstructions);
       if (print.sessionFingerprint) {
         if (mode !== 'acp-check') throw new Error('Kimi conversation belongs to Print');
         await writeRecord({
@@ -253,7 +254,7 @@ async function main() {
     const profileHome = selectKimiLegacyAcpHome(input);
     const privateInput = { ...input, profileHome };
     if (input.accountMode !== 'native') setup.defaultHome = profileHome;
-    if (profileHome !== input.accountHome) prepareMailbox(privateInput, setup, false);
+    if (usesInstructions && profileHome !== input.accountHome) prepareMailbox(privateInput, setup, false);
     await runKimiNativeAcp(privateInput, setup, mode.slice(4), writeRecord);
     return;
   }

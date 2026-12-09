@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
 import { createAcpStdioRpc } from '../../acp-runtime-utils/src/stdio-rpc.mjs';
 import { kimiApiEnvironment } from './kimi-native-config.mjs';
@@ -90,6 +91,7 @@ export async function runKimiNativeAcp(input, setup, mode, send, workspaceCarrie
   void closed.catch(() => undefined);
   let id = input.nativeSessionId;
   let prompting = false;
+  let finishUsage;
   let updates = Promise.resolve();
   const rpc = createAcpStdioRpc({
     stdout: child.stdout, stderr: [],
@@ -104,8 +106,10 @@ export async function runKimiNativeAcp(input, setup, mode, send, workspaceCarrie
       void Promise.resolve(decision).then(respond, () => respond(denied)).catch(close);
     },
     onNotification(method, params) {
-      if (prompting && method === 'session/update' && params.sessionId === id) {
+      if (method === 'session/update' && params?.sessionId === id &&
+          (prompting || (finishUsage && params.update?.sessionUpdate === 'usage_update'))) {
         updates = updates.then(() => send({ event: 'acp_frame', frame: { kind: 'update', update: params } }));
+        finishUsage?.();
       }
     },
   });
@@ -179,6 +183,13 @@ export async function runKimiNativeAcp(input, setup, mode, send, workspaceCarrie
       sessionId: id, prompt: [{ type: 'text', text: prompt }, ...images],
     }, timeout);
     prompting = false;
+    if (result?.stopReason === 'end_turn') {
+      // Kimi emits final context usage asynchronously after replying to session/prompt.
+      const usage = Promise.withResolvers();
+      finishUsage = usage.resolve;
+      await Promise.race([usage.promise, closed, delay(500, undefined, { signal: timeout, ref: false })]);
+      finishUsage = undefined;
+    }
     await updates;
     if (result?.stopReason === 'end_turn' && agentCapabilities?.sessionCapabilities?.close) {
       // Kimi can deliver end_turn before its conversation ledger is durable.
