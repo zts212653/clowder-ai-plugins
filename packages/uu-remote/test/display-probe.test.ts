@@ -268,11 +268,17 @@ test('display probe carries the attached desktop flag through normalization', as
 
 test('attached desktop flag is recorded before mode enumeration', () => {
   const source = readFileSync(new URL('../runtime/display-probe.js', import.meta.url), 'utf8');
-  const flagAt = source.indexOf('hasAttachedDesktopDisplay = true;');
-  const callAt = source.indexOf('EnumDisplaySettingsExW(device.DeviceName');
-  const physicalAt = source.indexOf('else if (isPrimary) hasPhysicalDisplay = true;');
-  assert.ok(flagAt > 0 && callAt > 0 && physicalAt > 0);
+  const methodStart = source.indexOf('public static object Probe()');
+  const methodEnd = source.indexOf("\n'@", methodStart);
+  assert.ok(methodStart > 0 && methodEnd > methodStart, 'Probe() body should be locatable');
+  const body = source.slice(methodStart, methodEnd);
+  const flagAt = body.indexOf('hasAttachedDesktopDisplay = true;');
+  const callAt = body.indexOf('EnumDisplaySettingsExW(device.DeviceName');
+  const gvAt = body.indexOf('if (isGameViewer) hasGameViewerDisplay = true;');
+  const physicalAt = body.indexOf('else if (isPrimary) hasPhysicalDisplay = true;');
+  assert.ok(flagAt > 0 && callAt > 0 && gvAt > 0 && physicalAt > 0);
   assert.ok(flagAt < callAt, 'the desktop-screen flag must be recorded before the mode continue');
+  assert.ok(gvAt > callAt, 'hasGameViewerDisplay keeps its post-enumeration timing');
   assert.ok(physicalAt > callAt, 'existing presence flags keep their post-enumeration timing');
 });
 
