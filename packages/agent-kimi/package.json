@@ -20,7 +20,7 @@
   ],
   "scripts": {
     "build": "node ../../scripts/build-acp-agent.mjs --native-helper",
-    "test": "node --test test/*.test.mjs",
+    "test": "npm run build && node --test test/*.test.mjs",
     "prepack": "npm run build"
   },
   "devDependencies": {

@@ -16,7 +16,7 @@ const command = runJson.launchPlan.find(({ id }) => id === 'turn').executable.co
 const helper = fileURLToPath(new URL('../../' + command, import.meta.url));
 
 test('signed OpenCode helper waits for the recorded launch and passes the staged image to native CLI', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'opencode-native-helper-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'opencode-native-helper-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const isolatedHelper = join(root, 'run-json-helper.mjs');
   await copyFile(helper, isolatedHelper);

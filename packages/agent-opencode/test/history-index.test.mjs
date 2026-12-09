@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -30,7 +30,7 @@ async function readOpenCodeImport({ path, ...localSession }) {
 }
 
 test('the OpenCode v2 index lists external parent sessions and reads exact metadata without changing the database', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'f322-opencode-modern-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'f322-opencode-modern-')));
   const path = join(root, 'opencode.db');
   const db = new Database(path);
   db.exec(`
@@ -107,7 +107,7 @@ test('OpenCode v2 native busy and idle timestamps distinguish active writers fro
 });
 
 test('OpenCode reads only capped session index metadata, accepts native ses IDs and refuses unknown IDs', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'f322-opencode-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'f322-opencode-')));
   const path = join(root, 'opencode.db');
   const db = new Database(path);
   db.exec(
@@ -261,7 +261,7 @@ test('recent OpenCode rows use only the first user message first non-synthetic t
 });
 
 test('recent OpenCode subagent sessions never displace parents and cannot be imported by pasted ID', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'f322-opencode-children-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'f322-opencode-children-')));
   const path = join(root, 'native.db');
   const db = new Database(path);
   db.exec(
@@ -302,7 +302,7 @@ test('recent OpenCode subagent sessions never displace parents and cannot be imp
 });
 
 test('the bounded native candidate window excludes Cafe plugin envelopes before public selection, without filtering by ID', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'f322-opencode-origin-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'f322-opencode-origin-')));
   const path = join(root, 'native.db');
   const db = new Database(path);
   db.exec(
