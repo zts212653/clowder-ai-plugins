@@ -119,12 +119,19 @@ export function createPlansMcpServer(client: PlansMcpClient): McpServer {
   const wrap =
     (method: string) =>
     async (input: unknown, extra?: unknown) => {
-      const signal =
-        extra && typeof extra === 'object' && 'signal' in extra && extra.signal instanceof AbortSignal
-          ? extra.signal
+      const extraRecord =
+        extra && typeof extra === 'object'
+          ? (extra as { readonly _meta?: unknown; readonly signal?: unknown })
           : undefined;
+      const signal = extraRecord?.signal instanceof AbortSignal ? extraRecord.signal : undefined;
+      const callOptions: ModuleActionCallOptions = {
+        ...(extraRecord && '_meta' in extraRecord && extraRecord._meta !== undefined
+          ? { _meta: extraRecord._meta }
+          : {}),
+        ...(signal ? { signal } : {}),
+      };
       try {
-        const result = await client.invoke(method, input, signal ? { signal } : {});
+        const result = await client.invoke(method, input, callOptions);
         const isError =
           result !== null &&
           typeof result === 'object' &&

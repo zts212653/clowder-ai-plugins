@@ -8,7 +8,13 @@ import {
   type AcceptanceItemInput,
 } from './acceptance.js';
 import { planRefs, prerequisitePath, unmetPrerequisites, withPrerequisites } from './dependencies.js';
-import type { MemberSummary, ModuleHost, ThreadSummary } from './host.js';
+import {
+  memberRecordId,
+  type MemberSummary,
+  type MessageDraftPayload,
+  type ModuleHost,
+  type ThreadSummary,
+} from './host.js';
 import {
   DEFAULT_CONFIG,
   DEFAULT_OWNER_ID,
@@ -145,6 +151,27 @@ function toTimestamp(value: number | string | undefined): number | undefined {
   return undefined;
 }
 
+function threadProjectRef(thread: ThreadSummary | null | undefined): string | undefined {
+  return normalizeText(thread?.projectRef ?? thread?.projectPath ?? undefined);
+}
+
+function buildTextDraft(text: string, elementId: string): MessageDraftPayload {
+  return {
+    provenance: { epistemicStatus: 'observation' },
+    elements: [
+      {
+        elementId,
+        kind: 'text',
+        payload: { text },
+      },
+    ],
+  };
+}
+
+function effectiveAutoStartAssignee(plan: Plan): string | undefined {
+  return normalizeMemberId(plan.dispatch?.member) ?? normalizeMemberId(plan.assignee);
+}
+
 function mapLegacyStatus(status: string | undefined): PlanState {
   switch ((status ?? '').toLowerCase()) {
     case 'done':
@@ -223,8 +250,9 @@ export class PlansService {
       return (
         all.find(
           (m) =>
-            m.id === normalized ||
+            memberRecordId(m) === normalized ||
             m.handle?.replace(/^@/, '') === normalized ||
+            m.nickname === normalized ||
             m.name === normalized ||
             m.displayName === normalized,
         ) ?? null
@@ -281,7 +309,7 @@ export class PlansService {
     const homeThreadId = normalizeText(input.threadId) ?? normalizeText(actor.threadId);
     const atThreadId = normalizeText(input.at) ?? (state === 'doing' ? homeThreadId : undefined);
     const threadMeta = await this.#resolveThread(atThreadId ?? homeThreadId);
-    const projectPath = normalizeText(threadMeta?.projectPath ?? undefined);
+    const projectPath = threadProjectRef(threadMeta);
     const messageId = normalizeText(input.message) ?? normalizeText(actor.messageId);
     const when = this.#normalizeWhen(input.when);
     const suspended = Boolean(input.suspended);
@@ -521,8 +549,9 @@ export class PlansService {
       let projectPath = current.projectPath;
       if (input.at !== undefined) {
         atThreadId = normalizeText(input.at);
-        if (resolvedAtThread?.projectPath) {
-          projectPath = normalizeText(resolvedAtThread.projectPath) ?? projectPath;
+        const resolvedProject = threadProjectRef(resolvedAtThread);
+        if (resolvedProject) {
+          projectPath = resolvedProject;
         }
       }
 
@@ -704,102 +733,170 @@ export class PlansService {
     readonly threadId?: string;
     readonly handoffMessageId?: string;
   }> {
-    const existing = await this.get(actor.ownerId, input.id);
-    if (existing.state !== 'later') {
-      throw new PlansError(400, `只有「记着」状态的规划可以开工，当前状态为 ${existing.state}`);
-    }
-    if (existing.suspended) {
-      throw new PlansError(400, '当前规划处于暂挂状态，请先解除暂挂再开工');
-    }
-
+    const preview = await this.get(actor.ownerId, input.id);
     const chosenMember =
       normalizeMemberId(input.member) ??
-      normalizeMemberId(existing.dispatch?.member) ??
-      existing.assignee;
+      normalizeMemberId(preview.dispatch?.member) ??
+      preview.assignee;
     const memberInfo = await this.#resolveMember(chosenMember);
-    const assignee = memberInfo?.id ?? chosenMember;
+    const assignee = (memberInfo ? memberRecordId(memberInfo) : undefined) ?? chosenMember;
 
-    let targetThreadId =
-      normalizeText(input.threadId) ??
-      (existing.dispatch?.mode === 'existing' ? normalizeText(existing.dispatch.threadId) : undefined);
-    let projectPath =
-      normalizeText(input.projectPath) ??
-      normalizeText(existing.dispatch?.projectPath) ??
-      existing.projectPath;
-
-    if (!targetThreadId && existing.dispatch?.mode === 'new' && this.#host.threads?.create) {
-      const created = await this.#host.threads.create({
-        title: normalizeText(input.title) ?? existing.title,
-        ...(projectPath ? { projectRef: projectPath } : {}),
-        ...(assignee ? { participantIds: [assignee] } : {}),
-      });
-      targetThreadId = created.id;
-      projectPath = normalizeText(created.projectPath ?? undefined) ?? projectPath;
-    } else if (!targetThreadId) {
-      targetThreadId = existing.atThreadId ?? existing.homeThreadId ?? actor.threadId;
-    }
-
-    if (targetThreadId && assignee && this.#host.threads?.addParticipants) {
-      try {
-        await this.#host.threads.addParticipants({
-          threadId: targetThreadId,
-          participantIds: [assignee],
-        });
-      } catch {
-        // Ignore if participant is already present or unsupported by test host.
-      }
-    }
-
-    let handoffMessageId: string | undefined;
-    if (targetThreadId && this.#host.messaging) {
-      const mentionPrefix = assignee ? `@${memberInfo?.handle?.replace(/^@/, '') ?? assignee} ` : '';
-      const lines = [
-        `${mentionPrefix}开始执行规划「${existing.title}」（\`${existing.id}\`）`,
-        ...(existing.description ? [`目标：${existing.description}`] : []),
-        ...(input.note ? [`说明：${input.note}`] : []),
-        '完成后请沿用同一规划编号附结项回执收口。',
-      ];
-      try {
-        const receipt = await this.#host.messaging.send({
-          threadId: targetThreadId,
-          content: lines.join('\n'),
-          identityId: IDENTITY_ID,
-          ...(assignee ? { mentionIds: [assignee] } : {}),
-        });
-        handoffMessageId = receipt.messageId ?? receipt.id;
-      } catch (error) {
-        this.#host.log('warn', 'plans.start.handoff_send_failed', {
-          planId: existing.id,
-          threadId: targetThreadId,
-          error: error instanceof Error ? error.message : 'unknown',
-        });
-      }
-    }
-
+    // Atomically reserve/claim the plan via CAS before performing any external side effects
+    // (thread creation, participant admission, or handoff messaging).
+    const claimId = randomBytes(6).toString('hex');
     const now = this.#now();
-    const updated = await this.#store.mutate(actor.ownerId, (book) => {
-      const idx = book.plans.findIndex((p) => p.id === existing.id);
-      if (idx < 0) throw new PlansError(404, `找不到规划：${existing.id}`);
+    const reservation = await this.#store.mutate(actor.ownerId, (book) => {
+      const idx = book.plans.findIndex((p) => p.id === input.id);
+      if (idx < 0) throw new PlansError(404, `找不到规划：${input.id}`);
       const current = book.plans[idx]!;
-      if (current.state !== 'later') {
+      if (current.state === 'doing') {
         throw new PlansError(409, `规划状态已变更（${current.state}），无法重复开工`);
       }
+      if (current.state !== 'later') {
+        throw new PlansError(400, `只有「记着」状态的规划可以开工，当前状态为 ${current.state}`);
+      }
+      if (current.suspended) {
+        throw new PlansError(400, '当前规划处于暂挂状态，请先解除暂挂再开工');
+      }
+
+      const existingThreadId =
+        normalizeText(input.threadId) ??
+        (current.dispatch?.mode === 'existing' ? normalizeText(current.dispatch.threadId) : undefined) ??
+        (current.dispatch?.mode === 'new'
+          ? normalizeText(current.atThreadId)
+          : normalizeText(current.atThreadId) ?? normalizeText(current.homeThreadId) ?? normalizeText(actor.threadId));
+      const initialProjectPath =
+        normalizeText(input.projectPath) ??
+        normalizeText(current.dispatch?.projectPath) ??
+        current.projectPath;
       const step: Step = {
         at: now,
         by: actor.actorId,
         what: 'started',
         ...(assignee ? { assignee } : {}),
-        ...(handoffMessageId ?? targetThreadId ? { where: handoffMessageId ?? targetThreadId } : {}),
+        ...(existingThreadId ? { where: existingThreadId } : {}),
         ...(input.note ? { why: input.note } : {}),
       };
-      const next: Plan = {
+      const claimed: Plan = {
         ...current,
         state: 'doing',
-        ...(targetThreadId ? { atThreadId: targetThreadId } : {}),
-        ...(projectPath ? { projectPath } : {}),
+        ...(existingThreadId ? { atThreadId: existingThreadId } : {}),
+        ...(initialProjectPath ? { projectPath: initialProjectPath } : {}),
         ...(assignee ? { assignee } : {}),
         trail: [...current.trail, step],
         updatedAt: now,
+      };
+      return {
+        book: { ...book, plans: book.plans.map((p, i) => (i === idx ? claimed : p)) },
+        result: {
+          snapshot: current,
+          claimed,
+          claimStepIndex: current.trail.length,
+          initialThreadId: existingThreadId,
+          initialProjectPath,
+        },
+      };
+    });
+
+    let targetThreadId = reservation.initialThreadId;
+    let projectPath = reservation.initialProjectPath;
+    let handoffMessageId: string | undefined;
+    let createdNewThread = false;
+
+    try {
+      if (!targetThreadId && reservation.claimed.dispatch?.mode === 'new' && this.#host.threads?.create) {
+        const created = await this.#host.threads.create({
+          title: normalizeText(input.title) ?? reservation.claimed.title,
+          ...(projectPath ? { projectRef: projectPath } : {}),
+          ...(assignee ? { participants: [assignee] } : {}),
+        });
+        targetThreadId = created.id;
+        projectPath = threadProjectRef(created) ?? projectPath;
+        createdNewThread = true;
+      } else if (!targetThreadId) {
+        targetThreadId =
+          reservation.claimed.atThreadId ?? reservation.claimed.homeThreadId ?? normalizeText(actor.threadId);
+      }
+
+      if (targetThreadId && assignee && !createdNewThread && this.#host.threads?.addParticipants) {
+        await this.#host.threads.addParticipants({
+          threadId: targetThreadId,
+          catIds: [assignee],
+        });
+      }
+
+      if (targetThreadId && this.#host.messaging) {
+        const mentionHandle =
+          memberInfo?.handle?.replace(/^@/, '') ?? memberInfo?.nickname ?? assignee;
+        const mentionPrefix = mentionHandle ? `@${mentionHandle} ` : '';
+        const lines = [
+          `${mentionPrefix}开始执行规划「${reservation.claimed.title}」（\`${reservation.claimed.id}\`）`,
+          ...(reservation.claimed.description ? [`目标：${reservation.claimed.description}`] : []),
+          ...(input.note ? [`说明：${input.note}`] : []),
+          '完成后请沿用同一规划编号附结项回执收口。',
+        ];
+        const receipt = await this.#host.messaging.send({
+          threadId: targetThreadId,
+          idempotencyKey: `plans:start:${reservation.claimed.id}:${reservation.claimStepIndex}:${claimId}`,
+          identity: IDENTITY_ID,
+          ...(assignee && assignee !== 'owner' ? { wake: { catId: assignee, exact: true as const } } : {}),
+          payload: buildTextDraft(lines.join('\n'), `handoff-${reservation.claimed.id}-${claimId}`),
+        });
+        handoffMessageId = receipt.messageId ?? receipt.id;
+      }
+    } catch (error) {
+      this.#host.log('warn', 'plans.start.dispatch_failed_rolling_back', {
+        planId: reservation.claimed.id,
+        threadId: targetThreadId,
+        error: error instanceof Error ? error.message : 'unknown',
+      });
+      await this.#store.mutate(actor.ownerId, (book) => {
+        const idx = book.plans.findIndex((p) => p.id === reservation.claimed.id);
+        if (idx < 0) return { book, result: undefined };
+        const current = book.plans[idx]!;
+        if (current.state !== 'doing' || current.updatedAt !== now) {
+          return { book, result: undefined };
+        }
+        const restored: Plan = {
+          ...reservation.snapshot,
+          // Preserve a newly created thread so a retry reuses it instead of creating duplicates.
+          ...(createdNewThread && targetThreadId ? { atThreadId: targetThreadId } : {}),
+          ...(projectPath ? { projectPath } : {}),
+        };
+        return {
+          book: { ...book, plans: book.plans.map((p, i) => (i === idx ? restored : p)) },
+          result: undefined,
+        };
+      });
+      if (error instanceof PlansError) throw error;
+      throw new PlansError(
+        502,
+        `开工派发失败，规划已回滚为「记着」：${error instanceof Error ? error.message : 'unknown'}`,
+      );
+    }
+
+    const needsFinalize =
+      targetThreadId !== reservation.claimed.atThreadId ||
+      projectPath !== reservation.claimed.projectPath ||
+      handoffMessageId !== undefined;
+    if (!needsFinalize) {
+      return { plan: reservation.claimed, threadId: targetThreadId, handoffMessageId };
+    }
+
+    const finalized = await this.#store.mutate(actor.ownerId, (book) => {
+      const idx = book.plans.findIndex((p) => p.id === reservation.claimed.id);
+      if (idx < 0) throw new PlansError(404, `找不到规划：${reservation.claimed.id}`);
+      const current = book.plans[idx]!;
+      const nextTrail = current.trail.map((step, stepIdx) =>
+        stepIdx === reservation.claimStepIndex && (handoffMessageId ?? targetThreadId)
+          ? { ...step, where: handoffMessageId ?? targetThreadId }
+          : step,
+      );
+      const next: Plan = {
+        ...current,
+        ...(targetThreadId ? { atThreadId: targetThreadId } : {}),
+        ...(projectPath ? { projectPath } : {}),
+        trail: nextTrail,
       };
       return {
         book: { ...book, plans: book.plans.map((p, i) => (i === idx ? next : p)) },
@@ -807,7 +904,7 @@ export class PlansService {
       };
     });
 
-    return { plan: updated, threadId: targetThreadId, handoffMessageId };
+    return { plan: finalized, threadId: targetThreadId, handoffMessageId };
   }
 
   /**
@@ -946,7 +1043,11 @@ export class PlansService {
     const stallMs = config.stallMinutes * 60_000;
 
     const members = this.#host.members ? await this.#host.members.list().catch(() => []) : [];
-    const memberMap = new Map(members.map((m) => [m.id, m]));
+    const memberMap = new Map<string, MemberSummary>();
+    for (const m of members) {
+      const key = memberRecordId(m);
+      if (key) memberMap.set(key, m);
+    }
 
     const loadThreadsForPlans = async (plans: readonly Plan[]): Promise<Map<string, ThreadSummary>> => {
       const ids = new Set<string>();
@@ -1005,7 +1106,7 @@ export class PlansService {
           });
           if (hold !== undefined) continue;
 
-          const assignee = normalizeMemberId(plan.dispatch.member);
+          const assignee = effectiveAutoStartAssignee(plan);
           try {
             await this.start(
               { ownerId, actorId: IDENTITY_ID, isOwner: true },
@@ -1047,7 +1148,7 @@ export class PlansService {
           if (workThread && this.#host.threads?.readMessages) {
             try {
               const recent = await this.#host.threads.readMessages(workThread, { limit: 1 });
-              const msgTime = toTimestamp(recent[0]?.createdAt);
+              const msgTime = toTimestamp(recent[0]?.timestamp ?? recent[0]?.createdAt);
               if (msgTime !== undefined && msgTime > lastActivityAt) {
                 lastActivityAt = msgTime;
               }
@@ -1063,12 +1164,22 @@ export class PlansService {
         if (!reason) continue;
         const targetThread = plan.atThreadId ?? plan.homeThreadId;
         if (targetThread && this.#host.messaging) {
+          const reminderTarget = normalizeMemberId(plan.waiting?.on) ?? normalizeMemberId(plan.assignee);
+          const wakeCatId =
+            reminderTarget && reminderTarget !== 'owner' && (memberMap.size === 0 || memberMap.has(reminderTarget))
+              ? reminderTarget
+              : undefined;
+          const remindBucket = Math.floor(now / stallMs);
           try {
             await this.#host.messaging.send({
               threadId: targetThread,
-              identityId: IDENTITY_ID,
-              content: `停滞提醒（\`${plan.id}\`）：${reason}`,
-              ...(plan.waiting?.on ? { mentionIds: [plan.waiting.on] } : plan.assignee ? { mentionIds: [plan.assignee] } : {}),
+              idempotencyKey: `plans:remind:${plan.id}:${plan.lastRemindedAt ?? 0}:${remindBucket}`,
+              identity: IDENTITY_ID,
+              ...(wakeCatId ? { wake: { catId: wakeCatId, exact: true as const } } : {}),
+              payload: buildTextDraft(
+                `停滞提醒（\`${plan.id}\`）：${reason}`,
+                `remind-${plan.id}-${remindBucket}`,
+              ),
             });
           } catch (error) {
             this.#host.log('warn', 'plans.tick.remind_failed', {
@@ -1182,10 +1293,10 @@ export function evaluateAutoStartHold(input: {
   if (dueAt !== undefined && dueAt > now) {
     return { code: 'waiting-time', reason: `计划于 ${plan.when} 自动开工` };
   }
-  const assignee = normalizeMemberId(plan.dispatch?.member);
+  const assignee = effectiveAutoStartAssignee(plan);
   if (assignee) {
     const member = memberMap.get(assignee);
-    const label = member?.displayName || member?.name || `@${assignee}`;
+    const label = member?.displayName || member?.nickname || member?.name || `@${assignee}`;
     if (member && member.available === false) {
       return { code: 'member-unavailable', reason: `排队：${label} 当前不可用` };
     }

@@ -56,12 +56,18 @@ function resolveActionActor(native: unknown, hostContext: unknown): ServiceActor
     ctx.isOwner === true ||
     ctx.kind === 'owner-http-request' ||
     (!memberActor || memberActor === ownerId);
+  const sourceObj = asRecord(ctx.source);
+  const sourceMessageId =
+    (typeof ctx.originTriggerMessageId === 'string' && ctx.originTriggerMessageId.trim()) ||
+    (typeof sourceObj.sourceMessageId === 'string' && sourceObj.sourceMessageId.trim()) ||
+    (typeof ctx.messageId === 'string' && ctx.messageId.trim()) ||
+    undefined;
   return {
     ownerId,
     actorId: memberActor ?? ownerId,
     isOwner,
     ...(typeof ctx.threadId === 'string' && ctx.threadId ? { threadId: ctx.threadId } : {}),
-    ...(typeof ctx.messageId === 'string' && ctx.messageId ? { messageId: ctx.messageId } : {}),
+    ...(sourceMessageId ? { messageId: sourceMessageId } : {}),
   };
 }
 

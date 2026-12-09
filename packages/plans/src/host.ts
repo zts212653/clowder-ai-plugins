@@ -30,6 +30,9 @@ export interface StorageHost {
 export interface ThreadSummary {
   readonly id: string;
   readonly title: string | null;
+  /** Canonical Host project reference (`PluginThreadSummary.projectRef`). */
+  readonly projectRef?: string | null;
+  /** Optional legacy/fixture alias; Host contract supplies `projectRef`. */
   readonly projectPath?: string | null;
   readonly archived?: boolean;
   readonly updatedAt?: number | string;
@@ -42,6 +45,9 @@ export interface ThreadMessage {
   readonly senderType?: string;
   readonly senderName?: string;
   readonly content?: string;
+  /** Canonical Host message timestamp (`PluginThreadMessage.timestamp`). */
+  readonly timestamp?: number;
+  /** Optional legacy/fixture alias; Host contract supplies `timestamp`. */
   readonly createdAt?: number | string;
 }
 
@@ -56,40 +62,67 @@ export interface ThreadsHost {
     options?: { readonly limit?: number },
   ): Promise<readonly ThreadMessage[]>;
   create?(input: {
-    readonly title?: string;
+    readonly title: string;
+    readonly parentThreadId?: string;
     readonly projectRef?: string;
-    readonly participantIds?: readonly string[];
+    readonly participants?: readonly string[];
   }): Promise<ThreadSummary>;
   addParticipants?(input: {
     readonly threadId: string;
-    readonly participantIds: readonly string[];
+    readonly catIds: readonly string[];
   }): Promise<unknown>;
+}
+
+export interface MessageDraftPayload {
+  readonly provenance: {
+    readonly epistemicStatus: 'observation' | 'inference' | 'proposal' | 'decision';
+  };
+  readonly elements: readonly {
+    readonly elementId: string;
+    readonly kind: 'text';
+    readonly payload: { readonly text: string };
+  }[];
+}
+
+export interface MessagingSendInput {
+  readonly threadId: string;
+  readonly idempotencyKey: string;
+  readonly identity?: string;
+  readonly wake?: 'auto' | { readonly catId: string; readonly exact?: true };
+  readonly replyTo?: string;
+  readonly payload: MessageDraftPayload;
 }
 
 export interface MessagingHost {
   get?(messageId: string): Promise<ThreadMessage | null>;
-  send(input: {
-    readonly threadId: string;
-    readonly content: string;
-    readonly identityId?: string;
-    readonly replyToMessageId?: string;
-    readonly mentionIds?: readonly string[];
-  }): Promise<{ readonly messageId?: string; readonly id?: string }>;
+  send(input: MessagingSendInput): Promise<{ readonly messageId?: string; readonly id?: string }>;
 }
 
 export interface MemberSummary {
-  readonly id: string;
+  /** Canonical Host member identifier (`PluginMember.catId`). */
+  readonly catId?: string;
+  /** Optional legacy/fixture alias; Host contract supplies `catId`. */
+  readonly id?: string;
   readonly name?: string;
   readonly displayName?: string;
+  readonly nickname?: string;
   readonly handle?: string;
+  readonly defaultModel?: string;
   readonly available?: boolean;
   /** Optional highest window usage percentage (0-100) if exposed by Host. */
   readonly quotaPercent?: number;
 }
 
+export function memberRecordId(member: MemberSummary): string | undefined {
+  const raw = member.catId ?? member.id;
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return trimmed || undefined;
+}
+
 export interface MembersHost {
   list(): Promise<readonly MemberSummary[]>;
-  get(id: string): Promise<MemberSummary | null>;
+  get(catId: string): Promise<MemberSummary | null>;
 }
 
 export interface ConfigHost {
@@ -125,6 +158,12 @@ export interface ActionCallerContext {
   readonly memberId?: string;
   readonly actorId?: string;
   readonly threadId?: string;
+  readonly originTriggerMessageId?: string;
+  readonly source?: {
+    readonly kind?: 'primary' | 'adopted_hold' | string;
+    readonly sourceMessageId?: string;
+    readonly holdTaskId?: string;
+  };
   readonly messageId?: string;
   readonly isOwner?: boolean;
   readonly kind?: string;

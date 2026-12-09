@@ -30,7 +30,7 @@ test('sharedFactory creates isolated MCP servers and exposes plan_note / plan_li
     storage: createMemoryStorage(),
     threads: {
       async get(id) {
-        return { id, title: `Thread ${id}`, projectPath: '/repo' };
+        return { id, title: `Thread ${id}`, projectRef: '/repo' };
       },
       async list() {
         return [];
@@ -43,10 +43,10 @@ test('sharedFactory creates isolated MCP servers and exposes plan_note / plan_li
     },
     members: {
       async list() {
-        return [{ id: 'cat_codex', handle: 'codex', available: true }];
+        return [{ catId: 'cat_codex', displayName: 'Codex', handle: 'codex', available: true }];
       },
       async get() {
-        return { id: 'cat_codex', handle: 'codex', available: true };
+        return { catId: 'cat_codex', displayName: 'Codex', handle: 'codex', available: true };
       },
     },
     log() {},
@@ -54,10 +54,22 @@ test('sharedFactory creates isolated MCP servers and exposes plan_note / plan_li
 
   const activation = await createPlansModule().create({}).start(host);
 
+  const capturedCalls: Array<{ method: string; meta: unknown }> = [];
   const openClient = async (ownerUserId: string, catId: string) => {
     const server = createPlansMcpServer({
-      invoke: (method, input) =>
-        activation.actions[method]!(input, {}, { ownerUserId, catId, threadId: 'thr_alpha' }),
+      invoke: (method, input, call) => {
+        capturedCalls.push({ method, meta: call?._meta });
+        return activation.actions[method]!(
+          input,
+          {},
+          {
+            ownerUserId,
+            catId,
+            threadId: 'thr_alpha',
+            originTriggerMessageId: 'msg_trigger_99',
+          },
+        );
+      },
     });
     const client = new Client({ name: `${ownerUserId}:${catId}`, version: '1.0.0' });
     const [a, b] = InMemoryTransport.createLinkedPair();
@@ -75,16 +87,26 @@ test('sharedFactory creates isolated MCP servers and exposes plan_note / plan_li
     assert.deepEqual(toolsA, ['plan_list', 'plan_note', 'plan_set', 'plan_start']);
     assert.deepEqual(toolsA, toolsB);
 
-    // Owner A notes a plan
+    // Owner A notes a plan with native turn _meta and omitted message argument
+    const turnMeta = {
+      threadId: 'native-thread-1',
+      'x-codex-turn-metadata': { thread_id: 'native-thread-1', turn_id: 'turn-42' },
+    };
     const notedRes = await a.client.callTool({
       name: 'plan_note',
       arguments: { title: '迁移规划插件并验收', description: 'MCP + PDL 端到端闭环' },
+      _meta: turnMeta,
     });
     assert.equal(notedRes.isError, undefined);
+    assert.deepEqual(capturedCalls[0], { method: 'plans.mcp.note', meta: turnMeta });
     const notedText = (notedRes.content as Array<{ text: string }>)[0]!.text;
-    const noted = JSON.parse(notedText) as { ok: boolean; plan: { id: string; state: string } };
+    const noted = JSON.parse(notedText) as {
+      ok: boolean;
+      plan: { id: string; state: string; from: { messageId?: string } };
+    };
     assert.equal(noted.ok, true);
     assert.equal(noted.plan.state, 'later');
+    assert.equal(noted.plan.from.messageId, 'msg_trigger_99');
 
     // Owner B is isolated and sees 0 plans
     const listBRes = await b.client.callTool({ name: 'plan_list', arguments: {} });

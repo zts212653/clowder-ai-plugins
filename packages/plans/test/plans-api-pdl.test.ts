@@ -29,15 +29,15 @@ function createHost(): ModuleHost {
     storage: createMemoryStorage(),
     threads: {
       async get(id) {
-        return id === 'thr_1' ? { id: 'thr_1', title: '主开发线程', projectPath: '/repo' } : null;
+        return id === 'thr_1' ? { id: 'thr_1', title: '主开发线程', projectRef: '/repo' } : null;
       },
       async list() {
-        return [{ id: 'thr_1', title: '主开发线程', projectPath: '/repo' }];
+        return [{ id: 'thr_1', title: '主开发线程', projectRef: '/repo' }];
       },
     },
     members: {
       async list() {
-        return [{ id: 'cat_codex', displayName: 'Codex', handle: 'codex', available: true }];
+        return [{ catId: 'cat_codex', displayName: 'Codex', handle: 'codex', available: true }];
       },
       async get() {
         return null;

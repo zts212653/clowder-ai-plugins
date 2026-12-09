@@ -129,7 +129,8 @@ function toRow(
   const thread = threadId ? threads.get(threadId) : undefined;
   const threadLabel = thread?.title?.trim() || threadId || '未关联对话';
   const member = plan.assignee ? members.get(plan.assignee) : undefined;
-  const assigneeLabel = member?.displayName || member?.name || (plan.assignee ? `@${plan.assignee}` : '未指派');
+  const assigneeLabel =
+    member?.displayName || member?.nickname || member?.name || (plan.assignee ? `@${plan.assignee}` : '未指派');
 
   let autoStartHoldReason: string | undefined;
   if (plan.state === 'later' && !plan.suspended && plan.dispatch) {

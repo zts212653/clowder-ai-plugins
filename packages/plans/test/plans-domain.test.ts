@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { ModuleHost, StorageEntry, StorageHost, ThreadSummary } from '../src/host.js';
+import {
+  memberRecordId,
+  type MessagingSendInput,
+  type ModuleHost,
+  type StorageEntry,
+  type StorageHost,
+  type ThreadSummary,
+} from '../src/host.js';
 import { PlansError, type LegacyBacklogItem } from '../src/model.js';
 import { PlansService } from '../src/service.js';
 
@@ -23,11 +30,13 @@ function createMemoryStorage(): StorageHost {
 
 function createHarness(initialNow = Date.parse('2026-12-08T08:00:00.000Z')) {
   let currentNow = initialNow;
-  const sentMessages: Array<{ threadId: string; content: string; identityId?: string; mentionIds?: readonly string[] }> = [];
+  const sentMessages: MessagingSendInput[] = [];
   const createdThreads: ThreadSummary[] = [];
+  const createdInputs: Array<{ title: string; projectRef?: string; participants?: readonly string[] }> = [];
+  const addedParticipants: Array<{ threadId: string; catIds: readonly string[] }> = [];
   const threads = new Map<string, ThreadSummary>([
-    ['thr_home', { id: 'thr_home', title: 'S0-3 专题', projectPath: '/repo/clowder-ai' }],
-    ['thr_work', { id: 'thr_work', title: '执行线程', projectPath: '/repo/clowder-ai' }],
+    ['thr_home', { id: 'thr_home', title: 'S0-3 专题', projectRef: '/repo/clowder-ai' }],
+    ['thr_work', { id: 'thr_work', title: '执行线程', projectRef: '/repo/clowder-ai' }],
   ]);
   const configValues = new Map<string, unknown>([
     ['stallMinutes', 30],
@@ -57,17 +66,19 @@ function createHarness(initialNow = Date.parse('2026-12-08T08:00:00.000Z')) {
         return list;
       },
       async create(input) {
+        createdInputs.push(input);
         const id = `thr_new_${createdThreads.length + 1}`;
         const summary: ThreadSummary = {
           id,
-          title: input.title ?? id,
-          projectPath: input.projectRef ?? null,
+          title: input.title,
+          projectRef: input.projectRef ?? null,
         };
         threads.set(id, summary);
         createdThreads.push(summary);
         return summary;
       },
-      async addParticipants() {
+      async addParticipants(input) {
+        addedParticipants.push(input);
         return { ok: true };
       },
       async readMessages() {
@@ -83,13 +94,13 @@ function createHarness(initialNow = Date.parse('2026-12-08T08:00:00.000Z')) {
     members: {
       async list() {
         return [
-          { id: 'cat_codex', name: 'Codex', handle: 'codex', available: true },
-          { id: 'cat_offline', name: 'OfflineCat', handle: 'offline', available: false },
+          { catId: 'cat_codex', displayName: 'Codex', handle: 'codex', available: true },
+          { catId: 'cat_offline', displayName: 'OfflineCat', handle: 'offline', available: false },
         ];
       },
-      async get(id) {
-        if (id === 'cat_codex') return { id: 'cat_codex', name: 'Codex', handle: 'codex', available: true };
-        if (id === 'cat_offline') return { id: 'cat_offline', name: 'OfflineCat', handle: 'offline', available: false };
+      async get(catId) {
+        if (catId === 'cat_codex') return { catId: 'cat_codex', displayName: 'Codex', handle: 'codex', available: true };
+        if (catId === 'cat_offline') return { catId: 'cat_offline', displayName: 'OfflineCat', handle: 'offline', available: false };
         return null;
       },
     },
@@ -102,6 +113,8 @@ function createHarness(initialNow = Date.parse('2026-12-08T08:00:00.000Z')) {
     host,
     sentMessages,
     createdThreads,
+    createdInputs,
+    addedParticipants,
     advanceMinutes(min: number) {
       currentNow += min * 60_000;
     },
@@ -291,8 +304,8 @@ test('autoStartQuotaPercent defaults to 100 (no quota hold), respects lower thre
   const now = Date.parse('2026-12-08T10:00:00.000Z');
   let currentNow = now;
   const threads = new Map<string, ThreadSummary>([
-    ['thr_active', { id: 'thr_active', title: '活跃线程', projectPath: '/repo', archived: false }],
-    ['thr_archived', { id: 'thr_archived', title: '已归档线程', projectPath: '/repo', archived: true }],
+    ['thr_active', { id: 'thr_active', title: '活跃线程', projectRef: '/repo', archived: false }],
+    ['thr_archived', { id: 'thr_archived', title: '已归档线程', projectRef: '/repo', archived: true }],
   ]);
   const configValues = new Map<string, unknown>([
     ['stallMinutes', 30],
@@ -300,7 +313,7 @@ test('autoStartQuotaPercent defaults to 100 (no quota hold), respects lower thre
     ['autoStartPerMember', 1],
     // omit autoStartQuotaPercent to verify default 100
   ]);
-  const sent: Array<{ threadId: string; content: string }> = [];
+  const sent: MessagingSendInput[] = [];
   const host: ModuleHost = {
     pluginInstanceId: 'inst_hold_test',
     dataPath: '/tmp/plans-hold-test',
@@ -315,17 +328,17 @@ test('autoStartQuotaPercent defaults to 100 (no quota hold), respects lower thre
     },
     messaging: {
       async send(input) {
-        sent.push({ threadId: input.threadId, content: input.content });
+        sent.push(input);
         return { messageId: `msg_${sent.length}` };
       },
     },
     members: {
       async list() {
-        return [{ id: 'cat_busy', displayName: 'BusyCat', handle: 'busy', available: true, quotaPercent: 95 }];
+        return [{ catId: 'cat_busy', displayName: 'BusyCat', handle: 'busy', available: true, quotaPercent: 95 }];
       },
-      async get(id) {
-        return id === 'cat_busy'
-          ? { id: 'cat_busy', displayName: 'BusyCat', handle: 'busy', available: true, quotaPercent: 95 }
+      async get(catId) {
+        return catId === 'cat_busy'
+          ? { catId: 'cat_busy', displayName: 'BusyCat', handle: 'busy', available: true, quotaPercent: 95 }
           : null;
       },
     },
@@ -373,7 +386,12 @@ test('autoStartQuotaPercent defaults to 100 (no quota hold), respects lower thre
 
   // Board ViewModel must surface concurrency hold reason on queuedByConcurrency
   const allPlans = await service.list('owner_q', { closed: true });
-  const membersMap = new Map((await host.members!.list()).map((m) => [m.id, m]));
+  const membersMap = new Map(
+    (await host.members!.list()).flatMap((m) => {
+      const k = memberRecordId(m);
+      return k ? [[k, m] as const] : [];
+    }),
+  );
   const board1 = buildBoardViewModel({
     allPlans,
     tab: 'open',
@@ -403,4 +421,172 @@ test('autoStartQuotaPercent defaults to 100 (no quota hold), respects lower thre
   });
   const quotaHeldRow = board2.items.find((r) => r.id === queuedByConcurrency.id);
   assert.match(quotaHeldRow?.autoStartHoldReason ?? '', /95% ≥ 90%/);
+});
+
+test('Host SDK contract: draft messaging, participant fields, projectRef, catId availability, timestamp stall check, effective assignee, and atomic start reservation', async () => {
+  const baseNow = Date.parse('2026-12-08T12:00:00.000Z');
+  let currentNow = baseNow;
+  const sentMessages: MessagingSendInput[] = [];
+  const createCalls: Array<{ title: string; projectRef?: string; participants?: readonly string[] }> = [];
+  const addParticipantCalls: Array<{ threadId: string; catIds: readonly string[] }> = [];
+  let failNextSend = false;
+  let recentMessages: Array<{ id: string; timestamp: number }> = [];
+
+  const threads = new Map<string, ThreadSummary>([
+    ['thr_proj', { id: 'thr_proj', title: '子项目讨论', projectRef: '/repos/custom-app' }],
+    ['thr_existing', { id: 'thr_existing', title: '已有执行对话', projectRef: '/repos/custom-app' }],
+  ]);
+  const host: ModuleHost = {
+    pluginInstanceId: 'inst_sdk_contract',
+    dataPath: '/tmp/plans-sdk-contract',
+    config: {
+      async get(key) {
+        if (key === 'autoStart') return true;
+        if (key === 'autoStartPerMember') return 1;
+        if (key === 'stallMinutes') return 30;
+        return undefined;
+      },
+    },
+    storage: createMemoryStorage(),
+    threads: {
+      async get(id) {
+        return threads.get(id) ?? null;
+      },
+      async list(opts) {
+        const all = [...threads.values()];
+        return opts?.threadIds ? all.filter((t) => opts.threadIds!.includes(t.id)) : all;
+      },
+      async create(input) {
+        // Yield microtask to verify concurrent start() calls cannot race into create()
+        await new Promise((r) => setTimeout(r, 15));
+        createCalls.push(input);
+        const created: ThreadSummary = {
+          id: `thr_created_${createCalls.length}`,
+          title: input.title,
+          projectRef: input.projectRef ?? null,
+        };
+        threads.set(created.id, created);
+        return created;
+      },
+      async addParticipants(input) {
+        addParticipantCalls.push(input);
+        return threads.get(input.threadId) ?? { id: input.threadId, title: input.threadId };
+      },
+      async readMessages() {
+        return recentMessages;
+      },
+    },
+    messaging: {
+      async send(input) {
+        if (failNextSend) {
+          failNextSend = false;
+          throw new Error('simulated host send rejection');
+        }
+        sentMessages.push(input);
+        return { messageId: `msg_sent_${sentMessages.length}` };
+      },
+    },
+    members: {
+      async list() {
+        return [
+          { catId: 'cat_alpha', displayName: 'Alpha', available: true },
+          { catId: 'cat_down', displayName: 'DownCat', available: false },
+        ];
+      },
+      async get(catId) {
+        if (catId === 'cat_alpha') return { catId: 'cat_alpha', displayName: 'Alpha', available: true };
+        if (catId === 'cat_down') return { catId: 'cat_down', displayName: 'DownCat', available: false };
+        return null;
+      },
+    },
+    log() {},
+  };
+
+  const service = new PlansService(host, () => currentNow);
+  const owner = { ownerId: 'owner_sdk', actorId: 'owner_sdk', isOwner: true, threadId: 'thr_proj' };
+
+  // 1. Preserves source project from Host `projectRef`
+  const racePlan = await service.note(owner, {
+    title: '并发防重与项目继承验证',
+    dispatch: { mode: 'new', member: 'cat_alpha' },
+  });
+  assert.equal(racePlan.projectPath, '/repos/custom-app');
+  const byProject = await service.list('owner_sdk', { projectPath: '/repos/custom-app' });
+  assert.equal(byProject.some((p) => p.id === racePlan.id), true);
+
+  // 2. Concurrent start() reserves atomically before creating threads or sending handoffs
+  const [r1, r2] = await Promise.allSettled([
+    service.start(owner, { id: racePlan.id }),
+    service.start(owner, { id: racePlan.id }),
+  ]);
+  const fulfilled = [r1, r2].filter((r) => r.status === 'fulfilled');
+  const rejected = [r1, r2].filter((r) => r.status === 'rejected');
+  assert.equal(fulfilled.length, 1);
+  assert.equal(rejected.length, 1);
+  assert.equal(createCalls.length, 1);
+  assert.deepEqual(createCalls[0]?.participants, ['cat_alpha']);
+  assert.equal(createCalls[0]?.projectRef, '/repos/custom-app');
+  assert.equal(sentMessages.length, 1);
+  assert.equal(sentMessages[0]?.identity, 'plans-coordinator');
+  assert.deepEqual(sentMessages[0]?.wake, { catId: 'cat_alpha', exact: true });
+  assert.ok(sentMessages[0]?.idempotencyKey.startsWith(`plans:start:${racePlan.id}:`));
+  assert.equal(sentMessages[0]?.payload.provenance.epistemicStatus, 'observation');
+  assert.equal(sentMessages[0]?.payload.elements[0]?.kind, 'text');
+  assert.match(sentMessages[0]?.payload.elements[0]?.payload.text ?? '', /并发防重与项目继承验证/);
+
+  // 3. Failed messaging.send rolls plan back to `later` instead of falsely reporting `doing`
+  const failSendPlan = await service.note(owner, {
+    title: '发送失败回滚验证',
+    dispatch: { mode: 'existing', threadId: 'thr_existing', member: 'cat_alpha' },
+  });
+  failNextSend = true;
+  await assert.rejects(
+    () => service.start(owner, { id: failSendPlan.id }),
+    (err: unknown) => err instanceof PlansError && err.status === 502,
+  );
+  assert.equal((await service.get('owner_sdk', failSendPlan.id)).state, 'later');
+  // Existing-thread start uses `catIds` on addParticipants
+  assert.deepEqual(addParticipantCalls[0], { threadId: 'thr_existing', catIds: ['cat_alpha'] });
+
+  // 4. Recent thread message using Host `timestamp` suppresses stall reminder even after 40m
+  currentNow += 40 * 60_000;
+  recentMessages = [{ id: 'msg_recent', timestamp: currentNow - 1_000 }];
+  const tickFresh = await service.tick();
+  assert.deepEqual(tickFresh.reminded, []);
+
+  // Without recent messages, stall reminder fires with Host draft contract
+  recentMessages = [];
+  const tickStale = await service.tick();
+  assert.deepEqual(tickStale.reminded, [racePlan.id]);
+  const remindMsg = sentMessages.at(-1)!;
+  assert.equal(remindMsg.identity, 'plans-coordinator');
+  assert.deepEqual(remindMsg.wake, { catId: 'cat_alpha', exact: true });
+  assert.ok(remindMsg.idempotencyKey.startsWith(`plans:remind:${racePlan.id}:`));
+  assert.equal(remindMsg.payload.elements[0]?.kind, 'text');
+
+  // 5. Close racePlan so cat_alpha has 0 active plans, then test:
+  //    (a) unavailable member keyed by `catId` blocks auto-start
+  //    (b) effective assignee from `plan.assignee` (with dispatch.member omitted) enforces autoStartPerMember=1
+  await service.set(owner, { id: racePlan.id, state: 'done' });
+  const unavailablePlan = await service.note(owner, {
+    title: '不可用成员拦截',
+    when: '2026-12-08T12:00:00.000Z',
+    dispatch: { mode: 'existing', threadId: 'thr_existing', member: 'cat_down' },
+  });
+  const eff1 = await service.note(owner, {
+    title: '默认指派并发 1',
+    assignee: 'cat_alpha',
+    when: '2026-12-08T12:00:00.000Z',
+    dispatch: { mode: 'existing', threadId: 'thr_existing' },
+  });
+  const eff2 = await service.note(owner, {
+    title: '默认指派并发 2',
+    assignee: 'cat_alpha',
+    when: '2026-12-08T12:00:00.000Z',
+    dispatch: { mode: 'existing', threadId: 'thr_existing' },
+  });
+  const tickEff = await service.tick();
+  assert.deepEqual(tickEff.autoStarted, [eff1.id]);
+  assert.equal((await service.get('owner_sdk', unavailablePlan.id)).state, 'later');
+  assert.equal((await service.get('owner_sdk', eff2.id)).state, 'later');
 });

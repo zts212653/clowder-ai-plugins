@@ -1,10 +1,11 @@
-import type {
-  HttpWebhookRequest,
-  HttpWebhookResponse,
-  MemberSummary,
-  ModuleHost,
-  OwnerHttpContext,
-  ThreadSummary,
+import {
+  memberRecordId,
+  type HttpWebhookRequest,
+  type HttpWebhookResponse,
+  type MemberSummary,
+  type ModuleHost,
+  type OwnerHttpContext,
+  type ThreadSummary,
 } from './host.js';
 import {
   DEFAULT_OWNER_ID,
@@ -88,7 +89,10 @@ async function resolveMetadataMaps(
   if (host.members) {
     try {
       const list = await host.members.list();
-      for (const m of list) members.set(m.id, m);
+      for (const m of list) {
+        const key = memberRecordId(m);
+        if (key) members.set(key, m);
+      }
     } catch {
       // Ignore host member lookup failures.
     }
