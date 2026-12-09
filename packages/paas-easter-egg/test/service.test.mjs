@@ -7,25 +7,28 @@ import { scenarioBatch } from '../dist/scenarios.js';
 const passkey = '/PaaS-clowder-ai';
 const roles = ['architect', 'reviewer', 'designer'];
 
-test('accepts exactly the passphrase, requires the true human origin, and replays the same minute', async () => {
+test('accepts exactly the passphrase, requires the true human origin, and is idempotent by the original message ID', async () => {
   const f = fixture();
   const service = createService(f.host);
   for (const invalid of ['/paas-clowder-ai', passkey + ' now', '', 1]) {
     await assert.rejects(service.start({ passkey: invalid }, f.caller()), { status: 400 });
   }
-  f.message.content = 'repeat ' + passkey;
+  f.message.content = passkey + '-suffix';
   await assert.rejects(service.start({ passkey }, f.caller()), { status: 403 });
   f.message.content = passkey;
   f.message.from = { kind: 'agent' };
   await assert.rejects(service.start({ passkey }, f.caller()), { status: 403 });
   f.message.from = { kind: 'user', userId: f.userId };
   const first = await service.start({ passkey: ' ' + passkey + ' ' }, f.caller());
-  const duplicate = await service.start({ passkey }, f.caller(undefined, 'same-minute'));
-  assert.equal(first.id, duplicate.id);
   f.message.timestamp += 60_000;
-  const later = await service.start({ passkey }, f.caller(undefined, 'next-minute'));
-  assert.notEqual(first.id, later.id);
-  assert.equal(f.storage.size, 2);
+  const duplicate = await service.start({ passkey }, f.caller());
+  assert.equal(first.id, duplicate.id);
+  for (const [index, content] of ['@布偶猫 ' + passkey, '@all ' + passkey, passkey + ' 我想做算子调优'].entries()) {
+    f.message.content = content;
+    const next = await service.start({ passkey }, f.caller(undefined, 'trigger-' + index));
+    assert.notEqual(first.id, next.id);
+  }
+  assert.equal(f.storage.size, 4);
 });
 
 for (const available of [1, 2, 3, 4]) {
@@ -41,7 +44,7 @@ for (const available of [1, 2, 3, 4]) {
     for (const [index, cat] of ids.slice(0, count).entries()) {
       assert.equal(result.next.catId, cat);
       result = await service.sign({
-        voucherId: start.id, roleKey: roles[index], blessing: '寄语 ' + index, finalize: index === count - 1,
+        voucherId: start.id, roleKey: roles[index], blessing: '寄语 ' + index,
       }, f.caller(cat));
       assert.equal(result.status, index === count - 1 ? 'issued' : 'pending');
     }
@@ -59,7 +62,7 @@ test('parallel signers retry an unapplied CAS and preserve all signatures', asyn
   const start = await service.start({ passkey }, f.caller());
   f.forceConflict();
   await Promise.all(ids.map((cat, index) => service.sign({
-    voucherId: start.id, roleKey: roles[index], blessing: '并发寄语 ' + index, finalize: true,
+    voucherId: start.id, roleKey: roles[index], blessing: '并发寄语 ' + index,
   }, f.caller(cat))));
   const result = await service.read({ voucherId: start.id }, f.caller());
   assert(f.conflicts > 0);
@@ -71,7 +74,7 @@ test('disabled pending members do not hold up a previously signed member or auth
   const f = fixture(['first', 'second', 'third']);
   const service = createService(f.host);
   const start = await service.start({ passkey }, f.caller());
-  const sign = { voucherId: start.id, roleKey: 'architect', blessing: '原始寄语', finalize: true };
+  const sign = { voucherId: start.id, roleKey: 'architect', blessing: '原始寄语' };
   await assert.rejects(service.sign(sign, f.caller('other')), { status: 403 });
   assert.equal((await service.sign(sign, f.caller())).status, 'pending');
   f.members.slice(1).forEach(member => { member.available = false; });

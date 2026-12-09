@@ -5,27 +5,37 @@ export function keyPrefix(userId: string, threadId: string) {
   return 'vouchers:' + createHash('sha256').update(JSON.stringify([userId, threadId])).digest('hex') + ':';
 }
 
-export function idFor(prefix: string, triggerTimestamp: number) {
-  return 'paas-' + createHash('sha256').update(prefix + Math.floor(triggerTimestamp / 60_000)).digest('hex').slice(0, 32);
+export function idFor(prefix: string, originTriggerMessageId: string) {
+  return 'paas-' + createHash('sha256').update(prefix + originTriggerMessageId).digest('hex').slice(0, 32);
 }
 
-function readVoucher(value: unknown): Voucher {
+function validTimestamp(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 8.64e15;
+}
+
+function parseVoucher(value: unknown): Voucher | undefined {
   // This namespace contains only records written by this plugin. Reject invalid persisted rows before use.
   const item = value as Partial<Voucher> | null;
   if (!item || typeof item.id !== 'string' || !/^paas-[a-f0-9]{32}$/.test(item.id) ||
-      !Number.isFinite(item.createdAt) || (item.issuedAt !== undefined && !Number.isFinite(item.issuedAt)) ||
+      !validTimestamp(item.createdAt) || (item.issuedAt !== undefined && !validTimestamp(item.issuedAt)) ||
       typeof item.recipientHandle !== 'string' || typeof item.userGoal !== 'string' ||
       (item.theme !== 'white' && item.theme !== 'warm') ||
       !Array.isArray(item.seats) || item.seats.length < 1 || item.seats.length > roles.length ||
       !item.seats.every(seat => seat && typeof seat.catId === 'string' && roles.includes(seat.role) &&
         (seat.breed === undefined || breeds.includes(seat.breed)) &&
         (seat.blessing === undefined || typeof seat.blessing === 'string'))) {
-    throw new CampaignError(500, '存储中的凭证格式无效。');
+    return undefined;
   }
   return item as Voucher;
 }
 
-export function voucherStorage(storage: Storage) {
+function readVoucher(value: unknown) {
+  const voucher = parseVoucher(value);
+  if (!voucher) throw new CampaignError(500, '存储中的凭证格式无效。');
+  return voucher;
+}
+
+export function voucherStorage(storage: Storage, warn: (message: string) => void) {
   return {
     async read(prefix: string, id: string) {
       const entry = await storage.get(prefix + id);
@@ -37,8 +47,9 @@ export function voucherStorage(storage: Storage) {
       do {
         const page = await storage.scan({ prefix, cursor, count: 100 });
         for (const { value } of Object.values(page.entries)) {
-          const item = readVoucher(value);
-          items.set(item.id, item);
+          const item = parseVoucher(value);
+          if (item) items.set(item.id, item);
+          else warn('跳过一条格式无效的历史凭证。');
         }
         cursor = page.cursor;
       } while (cursor !== '0');

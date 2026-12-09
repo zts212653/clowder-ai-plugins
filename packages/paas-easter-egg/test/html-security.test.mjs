@@ -17,10 +17,18 @@ test('credential escapes every user field and strips recognizable private locato
   assert.equal(result.match(/&lt;img onerror=&quot;boom&quot;&gt; &amp; &#39;/g).length, 3);
   assert.doesNotMatch(result, /<script|internal-member|<img onerror/);
   for (const sensitive of ['C:\\private\\data', '/home/name/repo', 'git@example.internal:team/repo.git',
-    'https://repo.internal/team/repo', 'api_key=secret-value', 'Bearer a-credential', '密钥：abc']) {
+    'https://repo.internal/team/repo', '/Users/example/project', 'file:///tmp/example',
+    'api_key=secret-value', 'password: example', 'secret = another', 'token=private', 'Bearer a-credential', '密钥：abc',
+    '-----BEGIN OPENSSH PRIVATE KEY-----', 'sk-example12345', 'ghp_example12345',
+    'github_pat_example12345', 'AIzaExample12345', 'AKIAEXAMPLE12345']) {
     assert.equal(publicText(sensitive), '〔内容已隐藏〕', sensitive);
   }
   assert.equal(publicText('欢迎内部称呼', ['内部称呼']), '欢迎成员');
+});
+
+test('ordinary technical references and Chinese wording remain intact', () => {
+  const text = '在家里用 Node.js 查看 https://github.com/nodejs/node 的提交 ' + 'a12b'.repeat(10);
+  assert.equal(publicText(text), text);
 });
 
 test('assets and styles are inline, with campaign fonts and red lines enforced', async () => {

@@ -18,7 +18,7 @@ export function personalization(input: Record<string, unknown>, nicknames: reado
 }
 
 export function createService(host: Host) {
-  const store = voucherStorage(host.storage);
+  const store = voucherStorage(host.storage, message => host.log('warn', message));
 
   async function roster(threadId: string) {
     const [thread, members] = await Promise.all([host.threads.getCats(threadId), host.members.list()]);
@@ -70,14 +70,15 @@ export function createService(host: Host) {
         throw new CampaignError(400, '请发送固定口令 ' + passkey);
       }
       await caller.assertCurrent();
-      const source = caller.originTriggerMessageId && await host.messaging.get(caller.originTriggerMessageId);
-      if (!source || source.threadId !== caller.threadId || source.userId !== caller.userId ||
-          source.from?.kind !== 'user' || source.from.userId !== caller.userId || source.content.trim() !== passkey) {
-        throw new CampaignError(403, '请在当前会话发送独立一行固定口令。');
+      const triggerId = caller.originTriggerMessageId;
+      const source = triggerId && await host.messaging.get(triggerId);
+      if (!triggerId || !source || source.threadId !== caller.threadId || source.userId !== caller.userId ||
+          source.from?.kind !== 'user' || source.from.userId !== caller.userId || !source.content.split(/\s+/u).includes(passkey)) {
+        throw new CampaignError(403, '请在当前会话发送包含独立口令词元的消息。');
       }
       const { routes, nicknames } = await roster(caller.threadId);
       const prefix = keyPrefix(caller.userId, caller.threadId);
-      const id = idFor(prefix, source.timestamp);
+      const id = idFor(prefix, triggerId);
       const draft = personalization(args, nicknames);
       const voucher = await store.change(prefix, id, caller, previous => {
         if (previous) return previous;
@@ -89,8 +90,8 @@ export function createService(host: Host) {
     async sign(input: unknown, caller: Caller) {
       const args = record(input);
       const id = voucherId(args.voucherId);
-      if (!roles.some(role => role === args.roleKey) || (args.finalize !== undefined && typeof args.finalize !== 'boolean')) {
-        throw new CampaignError(400, '联签角色或签发选项无效。');
+      if (!roles.some(role => role === args.roleKey)) {
+        throw new CampaignError(400, '联签角色无效。');
       }
       await caller.assertCurrent();
       const { routes, nicknames } = await roster(caller.threadId);

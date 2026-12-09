@@ -43,7 +43,7 @@ test('owner-only GET panel, GET credential and POST api route through the activa
 
   const { id } = await active.actions[start]({ passkey: '/PaaS-clowder-ai' }, f.caller());
   assert.equal((await get(credential, 'credential/' + id)).status, 404);
-  const issued = await active.actions[sign]({ voucherId: id, roleKey: 'architect', blessing: '测试私有称呼带来的真诚寄语', finalize: true }, f.caller());
+  const issued = await active.actions[sign]({ voucherId: id, roleKey: 'architect', blessing: '测试私有称呼带来的真诚寄语' }, f.caller());
   assert.equal(issued.status, 'issued');
   const saved = await post({ op: 'save', voucherId: id, recipientHandle: '参与者', userGoal: '<愿景>', theme: 'warm' });
   assert.equal(saved.status, 200);
@@ -53,8 +53,13 @@ test('owner-only GET panel, GET credential and POST api route through the activa
   assert.match(download.body, /&lt;愿景&gt;/);
   assert.match(download.body, /缅因猫 · Maine Coon/);
   assert.doesNotMatch(download.body, /测试私有称呼|实际成员的模型变体/);
-  const projected = JSON.parse((await get(panel, 'panel', { view: 'export' })).body);
-  assert.equal(Buffer.from(projected.base64, 'base64').toString('utf8'), download.body);
+  assert.match(download.body, /PW-\d{4}-[A-F0-9]{8}/);
+  const [key] = f.storage.keys();
+  f.storage.set(key + '-corrupt', { revision: 1, value: { ...f.storage.get(key).value, createdAt: 1e20 } });
+  const snapshot = await post({ op: 'snapshot' });
+  assert.equal(snapshot.status, 200);
+  assert.equal(JSON.parse(snapshot.body).result.items.length, 1);
+  assert.deepEqual(f.warnings, [{ level: 'warn', message: '跳过一条格式无效的历史凭证。' }]);
   assert.equal((await get(credential, 'credential/' + id, {}, { ...f.owner('read'), userId: 'other' })).status, 404);
 
   active.stop();

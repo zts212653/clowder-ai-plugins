@@ -15,25 +15,12 @@ popups:
     exit: [x, esc]
 views:
   paasEasterEgg.panel:
+    type: frame
     popup: paasEasterEgg
-    bare: true
-    sources:
-      export: export
-      current: host:currentThread
-    blocks:
-      - type: component
-        use: plugin:official.paas-easter-egg/workbench
-        props:
-          title: t:paasEasterEgg.title
-          download: t:paasEasterEgg.download
-          export: $.export
-          threadId: $.current.id
-          html: { request: panel }
+    title: t:paasEasterEgg.title
+    html:
+      request: panel
 requests:
   panel:
     path: panel
     query: { threadId: 'host:currentThread.id' }
-  export:
-    path: panel
-    query: { view: export, threadId: 'host:currentThread.id' }
-    refreshMs: 5000

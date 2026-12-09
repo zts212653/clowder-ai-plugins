@@ -43,7 +43,6 @@ contributions:
         voucherId: { type: string, pattern: '^paas-[a-f0-9]{32}$' }
         roleKey: { type: string, enum: [architect, reviewer, designer] }
         blessing: { type: string, minLength: 2, maxLength: 240 }
-        finalize: { type: boolean }
     action: { method: paasEasterEgg.sign }
   - type: tool
     id: easter-egg-get-credential

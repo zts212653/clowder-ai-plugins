@@ -30,6 +30,7 @@ export interface Storage {
 interface Route { catId: string; aliases: readonly string[] }
 export interface Host {
   pluginInstanceId: string;
+  log(level: 'warn', message: string): void;
   storage: Storage;
   threads: {
     get(threadId: string): Promise<{ id: string } | null>;

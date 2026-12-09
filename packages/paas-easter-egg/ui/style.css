@@ -1,5 +1,5 @@
 * { box-sizing: border-box; }
-body { margin: 0; background: #f9f7f3; color: #272320; line-height: 1.5; }
+body { margin: 0; background: #ffffff; color: #272320; line-height: 1.5; }
 body[data-theme="warm"] { background: #faebdb; color: #45291e; }
 main { max-width: 57rem; margin: 0 auto; padding: clamp(14px, 3vw, 28px); }
 .masthead, .section-head, .brand, .actions, .illustrations { display: flex; align-items: center; gap: .65rem; }

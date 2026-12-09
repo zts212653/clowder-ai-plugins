@@ -3,6 +3,7 @@ const userId = 'local-owner';
 
 export function fixture(ids = ['codeagent']) {
   const storage = new Map();
+  const warnings = [];
   const participants = ids.map(catId => ({ catId, aliases: [catId] }));
   const members = ids.map(catId => ({ catId, displayName: catId, available: true }));
   let conflictCount = 0;
@@ -15,7 +16,9 @@ export function fixture(ids = ['codeagent']) {
     caller: (catId = ids[0], originTriggerMessageId = 'trigger') =>
       ({ catId, threadId, userId, originTriggerMessageId, async assertCurrent() {} }),
     owner: operation => ({ kind: 'owner-http-request', pluginInstanceId: 'fixture', userId, operation, async assertCurrent() {} }),
+    warnings,
     host: {
+      log(level, message) { warnings.push({ level, message }); },
       pluginInstanceId: 'fixture',
       threads: {
         async get(id) { return id === threadId ? { id } : null; },
