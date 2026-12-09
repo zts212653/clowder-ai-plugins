@@ -2,6 +2,61 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "pluginId": "official.agent-agy",
+      "version": "0.2.0-alpha.8",
+      "integrity": "sha512-eZ2XkwqPBNO70FD9xKUEDiYQ7t53nV2hJVftuGqp9B0u6NsZyt0bvimIzjVFlsQt7+tgWtmDHnffaL0NuzY6jw==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-16T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/310",
+      "reason": "Coordinate discovery activation with the paired Host first-use and collaboration changes.",
+      "condition": "Before a separate catalog activation PR, verify the published npm archive against this integrity and record the paired Host review and isolated acceptance."
+    },
+    {
+      "pluginId": "official.agent-claude-code",
+      "version": "0.2.0-alpha.7",
+      "integrity": "sha512-a/U8cRp+5L/S2wHXl90ZgdZbcGNPz9Gq3QQUQGJl09Rzor+1K/Z6cGi5/9v06jfZNgpUQLW+Xg2UQdR50Swu5Q==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-16T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/310",
+      "reason": "Coordinate discovery activation with the paired Host first-use and collaboration changes.",
+      "condition": "Before a separate catalog activation PR, verify the published npm archive against this integrity and record the paired Host review and isolated acceptance."
+    },
+    {
+      "pluginId": "official.agent-codex",
+      "version": "0.2.0-alpha.6",
+      "integrity": "sha512-wM7tyQLzll3R9maL/CPsjiNHnCRaNFsAUYecGE4pypdLW/Ott1pnRr4TToQ7MVnRBMUNIM7JYPDh75EIxY2pxA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-16T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/310",
+      "reason": "Coordinate discovery activation with the paired Host first-use and collaboration changes.",
+      "condition": "Before a separate catalog activation PR, verify the published npm archive against this integrity and record the paired Host review and isolated acceptance."
+    },
+    {
+      "pluginId": "official.agent-dsh",
+      "version": "0.2.0-alpha.5",
+      "integrity": "sha512-T/TXUp5LWVBud2orOIAi7TEwA7YXKLxy4Kso/ypjAtfHSOKyk68wPBBInGdKmXqgm+8bP2tL3eFZjfny+CoV+A==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-16T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/310",
+      "reason": "Coordinate discovery activation with the paired Host first-use and collaboration changes.",
+      "condition": "Before a separate catalog activation PR, verify the published npm archive against this integrity and record the paired Host review and isolated acceptance."
+    },
+    {
+      "pluginId": "official.agent-kimi",
+      "version": "0.2.0-alpha.6",
+      "integrity": "sha512-BrTteLTm7oUmThhi2HaM4F8bA5H4DVF6CuW/6wAIzmWRcXe0a8gOua9nfKR5Eg1MnhVCTm2Tv2uhD/xnq193ZA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-16T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/310",
+      "reason": "Coordinate discovery activation with the paired Host first-use and collaboration changes.",
+      "condition": "Before a separate catalog activation PR, verify the published npm archive against this integrity and record the paired Host review and isolated acceptance."
+    },
+    {
       "pluginId": "official.storage-governance",
       "version": "0.1.0-alpha.24",
       "integrity": "sha512-/mjVesSiiI/C58GzFXnX8H0EjG81bE/V9NICbhuZMPyq5ErsQmKgiFkX8i2tqmg/tPvX0QcWR7ZBhM8WOKzBTQ==",
