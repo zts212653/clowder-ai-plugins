@@ -627,8 +627,12 @@
     });
   }
 
-  function applyAutoTarget(target) {
+  function applyAutoTarget(target, options) {
     if (!target || target.active !== true || !isValidRot(target.targetRot)) return;
+    if (options && options.settle === true) {
+      settleMobileView(target.targetRot, 'auto');
+      return;
+    }
     if (state.rot !== target.targetRot) setRot(target.targetRot, { source: 'auto' });
   }
 
@@ -723,7 +727,7 @@
           autoState.loadedSuppressed = false;
           autoState.focusRequested = false;
           saveAutoState();
-          applyAutoTarget(target);
+          applyAutoTarget(target, { settle: true });
           requestAutoFocus();
         }
         return true;
@@ -746,7 +750,7 @@
     autoState.loadedSuppressed = false;
     autoState.focusRequested = false;
     saveAutoState();
-    applyAutoTarget(target);
+    applyAutoTarget(target, { settle: true });
     requestAutoFocus();
     return true;
   }
@@ -1422,6 +1426,39 @@
     }
   }
 
+  function settleMobileView(rot, source) {
+    enterFullscreen();
+    void smartImeRpc('maximize-window', {}).catch(function () {
+      /* host may be unavailable; fullscreen is still attempted */
+    });
+    state.navOpen = false;
+    state.panelOpen = false;
+    state.phrasesOpen = false;
+    state.manualKbdLift = false;
+    state.imeOpen = false;
+    state.imeBuffer = '';
+    state.imeDisplayPy = '';
+    state.imeCandidates = [];
+    setRot(rot, { source: source === 'auto' ? 'auto' : 'manual' });
+    try {
+      window.scrollTo(0, 0);
+    } catch {
+      /* ignore */
+    }
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+    setTimeout(function () {
+      try {
+        window.scrollTo(0, 0);
+      } catch {
+        /* ignore */
+      }
+      syncAll();
+    }, 50);
+    setTimeout(syncAll, 350);
+    setTimeout(syncAll, 1200);
+  }
+
   async function resetMobileView() {
     const viewport = window.visualViewport;
     if (viewport && Math.abs(Number(viewport.scale) - 1) > 0.02) {
@@ -1441,38 +1478,9 @@
         /* fall through to the soft reset */
       }
     }
-    enterFullscreen();
-    void smartImeRpc('maximize-window', {}).catch(function () {
-      /* host may be unavailable; fullscreen is still attempted */
-    });
-    state.navOpen = false;
-    state.panelOpen = false;
-    state.phrasesOpen = false;
-    state.manualKbdLift = false;
-    state.imeOpen = false;
-    state.imeBuffer = '';
-    state.imeDisplayPy = '';
-    state.imeCandidates = [];
     autoState.lastLandscapeRot = 'ccw';
     if (autoState.phase === 'active') saveAutoState();
-    setRot('ccw');
-    try {
-      window.scrollTo(0, 0);
-    } catch {
-      /* ignore */
-    }
-    document.documentElement.scrollTop = 0;
-    document.body.scrollTop = 0;
-    setTimeout(function () {
-      try {
-        window.scrollTo(0, 0);
-      } catch {
-        /* ignore */
-      }
-      syncAll();
-    }, 50);
-    setTimeout(syncAll, 350);
-    setTimeout(syncAll, 1200);
+    settleMobileView('ccw', 'manual');
   }
 
   function renderBar() {
