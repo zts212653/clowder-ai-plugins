@@ -1,10 +1,14 @@
 import { z } from 'zod';
 
-export const humanAuthBindingSchema = z
+const passcodeVerifierSchema = z.object({
+  salt: z.string().regex(/^[0-9a-f]{32}$/u),
+  digest: z.string().regex(/^[0-9a-f]{64}$/u),
+}).strict();
+
+const authBinding = z
   .object({
     bindingId: z.string(),
     humanId: z.string(),
-    provider: z.literal('github'),
     providerSubject: z.string(),
     handle: z.string(),
     avatarUrl: z.string().url().optional(),
@@ -12,6 +16,12 @@ export const humanAuthBindingSchema = z
     lastAuthenticatedAt: z.string().datetime(),
   })
   .strict();
+
+export const humanAuthBindingSchema = z.discriminatedUnion('provider', [
+  authBinding.extend({ provider: z.literal('github') }),
+  authBinding.extend({ provider: z.literal('passcode'), passcode: passcodeVerifierSchema }),
+]);
+export type PasscodeVerifier = z.infer<typeof passcodeVerifierSchema>;
 
 export const humanAuthIntentSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('bind'), humanId: z.string() }).strict(),
@@ -44,16 +54,7 @@ export const humanAuthCompletionSchema = z
   })
   .strict();
 
-export interface HumanAuthBindingRecord {
-  readonly bindingId: string;
-  readonly humanId: string;
-  readonly provider: 'github';
-  readonly providerSubject: string;
-  readonly handle: string;
-  readonly avatarUrl?: string;
-  readonly createdAt: string;
-  readonly lastAuthenticatedAt: string;
-}
+export type HumanAuthBindingRecord = Readonly<z.infer<typeof humanAuthBindingSchema>>;
 
 export type HumanAuthIntent =
   | { readonly kind: 'bind'; readonly humanId: string }

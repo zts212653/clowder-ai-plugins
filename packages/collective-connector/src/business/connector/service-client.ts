@@ -52,7 +52,7 @@ const metadataResponseSchema = z
     serviceInstanceId: z.string(),
     clientBuildId: z.string().trim().min(1).max(120),
     capabilities: z
-      .object({ workResultFiles: z.literal(1).optional(), channels: z.literal(1).optional() })
+      .object({ workResultFiles: z.literal(1).optional(), channels: z.literal(1).optional(), sessionsV1: z.literal(1).optional() })
       .strict()
       .optional(),
   })
@@ -513,6 +513,38 @@ export class CollectiveServiceClient {
       method: 'POST',
       credential: endpointCredential,
       body: coordinates,
+    });
+  }
+
+  async watchV1(connection: ConnectorConnectionState, signal: AbortSignal, changed: () => void) {
+    const serviceUrl = connection.serviceUrl;
+    const query = new URLSearchParams({ connectionId: connection.connectionId });
+    const stream = await (this.usesLocalTransport(serviceUrl) ? this.localTransport!.fetch : this.fetchImpl)(
+      new URL('/api/v1/events/stream?' + query, serviceUrl),
+      { signal, headers: { authorization: 'Bearer ' + connection.endpointCredential, accept: 'text/event-stream' } },
+    );
+    if (!stream.ok || !stream.body || !stream.headers.get('content-type')?.startsWith('text/event-stream')) {
+      await stream.body?.cancel();
+      return;
+    }
+    const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = '';
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const frames = (pending + value).split('\n\n');
+        pending = (frames.pop() ?? '').slice(-512);
+        if (frames.some(frame => frame.startsWith('event: changed'))) changed();
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
+  }
+
+  requestV1(connection: ConnectorConnectionState, path: string, body: Record<string, unknown>) {
+    return this.request(connection.serviceUrl, '/api/v1' + path, {
+      credential: connection.endpointCredential, method: 'POST', body: { ...body, connectionId: connection.connectionId },
     });
   }
 

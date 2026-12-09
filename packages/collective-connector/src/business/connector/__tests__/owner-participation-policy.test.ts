@@ -6,6 +6,7 @@ import { parse } from 'yaml';
 import type { PluginMemberHost, ModulePluginHostShape } from '@clowder-ai/plugin-sdk';
 import entrypoint from '../../../plugin-entrypoint.js';
 import { fixture } from './communication-work-custody.fixture.js';
+import type { V1Host } from '../../../v1-host.js';
 
 const manifest = parse(await readFile(new URL('../../../../plugin.yaml', import.meta.url), 'utf8'));
 const request = (connectionId: string, body: unknown, owner = 'local-owner', method = 'PUT') => ({ request: {
@@ -26,15 +27,18 @@ async function setup(clearAgentRoutes = false, actualRoster?: PluginMemberHost, 
   const roster = [{ catId: 'codex-sol', displayName: 'Sol', defaultModel: 'fixture', available: true }];
   const summary = (row: {id:string}) => ({id:row.id,title:null,deepLinkUrl:'/thread/'+row.id,createdAt:1,lastActiveAt:1,preferredCats:[],featureRefs:[]});
   const members: PluginMemberHost = actualRoster ?? {async list(){return roster.map(row=>({...row,available:quota.get(row.catId)??false}));},async get(id){return (await this.list()).find(row=>row.catId===id)??null;}};
-  const host: ModulePluginHostShape = {members, pluginInstanceId: 'installed-instance', dataPath: f.root,
+  const host: ModulePluginHostShape & Pick<V1Host, 'workspaceRead'> = {members, pluginInstanceId: 'installed-instance', dataPath: f.root,
     external: { endpoint: 'https://host.invalid/api/plugins/external', token: 'fixture-external-token' },
     config: serviceHostConfig(), secrets: { async get() { return undefined; } },
+    workspaceRead: { async readText() { return { status: 'available', revision: 'fixture-revision', text: '# Approved release' }; } },
     storage: memoryStorage(), tasks: {list: async () => []} as never, threads: {async get(id){const row=threads.get(id);return row?.createdBy==='local-owner'?summary(row):null;},async getCats(id){return {participants:(threads.get(id)?.participants??[]).map(catId=>({catId,displayName:catId,aliases:[],lastMessageAt:0,messageCount:0})),routableNow:[],routableNotJoined:[],notRoutable:[]};},async create(input){const row={id:'owner-thread-'+(++creates),createdBy:'local-owner',participants:[...(input.participants??[])]};threads.set(row.id,row);return summary(row);},async addParticipants(input){const row=threads.get(input.threadId)!;row.participants.push(...input.catIds);return summary(row);},async list(){return [];},async update(){throw new Error('Unused');},async readMessages(){throw new Error('Unused');}}, streams:{read:async function*(){throw new Error('Unused stream port');}}, messaging: {} as never, log() {},
 
   };
   const active = await module.create(manifest).start(host);
+  let stopping: Promise<void> | undefined;
+  const stop = () => (stopping ??= Promise.resolve(active.stop({ reason: 'test' })));
   const route = async () => JSON.parse(await readFile(join(f.root, 'connector/collective-connector.json'), 'utf8')).hostRoutes[f.connection.connectionId];
-  return { ...f, active, threads, route, roster, quota, async current(){if(stale)throw new Error('Owner request expired');}, expire() { stale = true; }, get creates() { return creates; }, async close() { await active.stop({reason:'test'}); await f.close(); } };
+  return { ...f, active, stop, threads, route, roster, quota, async current(){if(stale)throw new Error('Owner request expired');}, expire() { stale = true; }, get creates() { return creates; }, async close() { await stop(); await f.close(); } };
 }
 const policy = (excluded: string[] = []) => ({ defaultMode: 'include', excludedCatIds: excluded,
   channelOverrides: { general: { excludedCatIds: [] } } });
@@ -195,6 +199,42 @@ test('actual owner pairing cannot create a connection after its authenticated ow
 test('raw owner route PUT is retained in the existing authenticated webhook declaration', () => {
   const row = manifest.contributions.find((c: { path?: string }) => c.path === 'connections/:connectionId/route');
   expect(row).toMatchObject({ type: 'webhook', methods: ['GET', 'PUT'], action: { method: 'collective.control.http' } });
+});
+test('authenticated pairing gives only its Host owner access to v1 grants and return targets without a route', async () => {
+  const f = await setup();
+  const hostOrigin = 'http://localhost:5172';
+  const invoke = (path: string, method: string, owner: string, body?: unknown) => {
+    const action = path.startsWith('v1/') ? 'collective.v1.owner.http' : 'collective.control.http';
+    return ownerAction(f.active.actions[action]!, owner)({ request: {
+      path, method, body, headers: { origin: hostOrigin }, principal: { kind: 'owner', id: owner },
+    } });
+  };
+  try {
+    const sessionToken = f.owner.sessionToken;
+    const { collectiveId } = await f.store.createCollective({ sessionToken, name: 'V1 owner' });
+    const intent = await f.store.createPairingIntent({ sessionToken, collectiveId, hostOrigin,
+      nonce: 'v1-local-owner-pairing-1234' });
+    const roster = await invoke('entry-roster', 'GET', 'local-owner') as { body: { fingerprint: string } };
+    const pair = await invoke('pair', 'POST', 'local-owner', { serviceUrl: f.connection.serviceUrl,
+      endpointLabel: 'V1 paired Café', intent, rosterFingerprint: roster.body.fingerprint, excludedCatIds: [],
+    }) as { status: number; body: { connectionId: string } };
+    expect(pair.status).toBe(200);
+    const { connectionId } = pair.body;
+    const { session } = await f.store.v1.create(sessionToken, { collectiveId, title: 'Release notes', memberHumanIds: [] });
+    const grant = { connectionId, sessionId: session.sessionId, bindingId: 'binding-release', catId: 'codex-sol',
+      worktreeId: 'worktree-test', scopeId: 'release-note', path: 'approved-release.md' };
+    expect(await invoke('v1/resource-grant', 'POST', 'local-owner', grant)).toMatchObject({ status: 200 });
+    expect(await invoke('v1/resource-grant', 'POST', 'foreign-owner', grant)).toMatchObject({ status: 403 });
+    expect(await invoke('v1/return-targets', 'GET', 'local-owner')).toMatchObject({ status: 200, body: {
+      targets: [{ connectionId, sessionId: session.sessionId, title: session.title }],
+    } });
+    expect(await invoke('v1/return-targets', 'GET', 'foreign-owner')).toMatchObject({ status: 200, body: { targets: [] } });
+    await f.stop();
+    const reopened = await f.open();
+    expect(reopened.getV1Owner(connectionId)).toBe('local-owner');
+    expect(await reopened.getHostRoute(connectionId)).toBeUndefined();
+    expect(reopened.getV1Owner(f.connection.connectionId)).toBe('local-owner');
+  } finally { await f.close(); }
 });
 test('raw owner route PUT uses the actual module and original Connector route CAS before publication', async () => {
   const f = await setup(); try {

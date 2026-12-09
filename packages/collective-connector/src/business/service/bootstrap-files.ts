@@ -4,6 +4,12 @@ import { dirname } from 'node:path';
 import { syncDirectory } from '../../directory-durability.js';
 import { createSecret } from './persistence.js';
 
+export function collectiveBootstrapUrl(origin: string, secret: string): string {
+  const url = new URL('/?view=v1', origin);
+  url.hash = `bootstrap=${encodeURIComponent(secret)}`;
+  return url.href;
+}
+
 export async function readBootstrapSecret(path: string): Promise<string> {
   const secret = (await readFile(path, 'utf8')).trim();
   if (!/^[A-Za-z0-9_-]{43}$/.test(secret)) throw new Error('Private owner bootstrap credential is invalid');

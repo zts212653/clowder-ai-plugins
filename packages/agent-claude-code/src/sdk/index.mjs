@@ -5,6 +5,7 @@ import { claudeNativeOptions, detectClaudeNative } from '../native-configuration
 import { claudeCompaction, claudeInputTokens, claudeMcpStatus, claudeUsage } from '../observations.mjs';
 import { readClaudeSdkCatalog } from './catalog-probe.mjs';
 import { createSdkProcess } from './host-process.mjs';
+import { runIsolatedText } from './isolated-text.mjs';
 import { nativeProfileInitError, nativeProfileSdkOptions, readNativeProfileLaunch, readNativeProfileToolEvents } from './native-profile-launch.mjs';
 import { ClaudeSdkTurnInputState, consumedClientInputIds, createSdkUserMessage } from './turn-input-state.ts';
 
@@ -28,6 +29,7 @@ export function createClaudeSdkAdapter(query) {
       },
       options: claudeNativeOptions,
       catalog: (input, context) => readClaudeSdkCatalog(query, input, context),
+      runIsolatedText,
       openSession(input, context) {
         if (!input.instructions.trim() || activeTurns.has(input.sessionId)) {
           return { ok: false, code: 'failed', reason: 'Claude SDK session is unavailable' };

@@ -15,7 +15,7 @@ export async function routeGitHubAppSetupGet(
     writeJson(response, 200, {
       providers: store
         .getHumanAuthProviders()
-        .map((provider) => ({ ...provider, ...(setup ? { setupSupported: true } : {}) })),
+        .map((provider) => ({ ...provider, ...(setup && provider.id === 'github' ? { setupSupported: true } : {}) })),
     });
     return true;
   }

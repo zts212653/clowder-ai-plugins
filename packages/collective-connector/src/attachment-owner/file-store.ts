@@ -33,13 +33,17 @@ export class AttachmentFileStore {
       await durableWrite(join(temporary, 'receipt.json'), Buffer.from(JSON.stringify(record)));
       await syncDirectory(temporary);
       await authorize();
+      const destination = this.path(record);
       try {
         // The nonempty destination makes publication exclusive across concurrent retries and processes.
-        await rename(temporary, this.path(record));
+        await rename(temporary, destination);
         await syncDirectory(this.directory);
       } catch (error) {
-        if (!(error instanceof Error && 'code' in error && ['EEXIST', 'ENOTEMPTY'].includes(String(error.code))))
-          throw error;
+        const code = error instanceof Error && 'code' in error ? error.code : undefined;
+        // Windows reports EPERM when the nonempty destination already won publication.
+        const existingOnWindows = process.platform === 'win32' && code === 'EPERM' &&
+          await lstat(destination).then(stat => stat.isDirectory(), () => false);
+        if (code !== 'EEXIST' && code !== 'ENOTEMPTY' && !existingOnWindows) throw error;
       }
       const file = await this.open(record);
       await file.close();

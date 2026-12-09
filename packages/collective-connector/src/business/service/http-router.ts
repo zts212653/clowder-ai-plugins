@@ -30,31 +30,39 @@ import {
   writeJson,
 } from './http-transport.js';
 import type { CollectiveServiceStore } from './store.js';
+import { routePasscodePost } from './passcode-auth-http.js';
 import { routeWorkResultFileGet } from './work-result-file-http.js';
+import { routeV1 } from './v1-http.js';
 
 interface CollectiveHttpHandlerOptions {
   readonly store: CollectiveServiceStore;
   readonly serviceOrigin?: string;
   readonly allowedHostOrigins: readonly string[] | ReadonlySet<string>;
+  readonly serviceOwnedOrigins?: ReadonlySet<string>;
   readonly clientAssets?: CollectiveClientAssets;
   readonly bootstrapLinkPath?: string;
   readonly githubAppSetup?: GitHubAppManifestSetup;
+  readonly v1Streams?: Set<ServerResponse>;
 }
 
 export function createCollectiveHttpHandler(options: CollectiveHttpHandlerOptions) {
-  const allowedOrigins = options.allowedHostOrigins instanceof Set ? options.allowedHostOrigins
+  const hostOrigins = options.allowedHostOrigins instanceof Set ? options.allowedHostOrigins
     : new Set([...options.allowedHostOrigins].map(origin => new URL(origin).origin));
+  const v1Streams = options.v1Streams ?? new Set<ServerResponse>();
   const serveAsset = createCollectiveAssetResponder(options.clientAssets);
   return async (request: IncomingMessage, response: ServerResponse) => {
     try {
+      const allowedOrigins = options.serviceOwnedOrigins
+        ? new Set([...hostOrigins, ...options.serviceOwnedOrigins]) : hostOrigins;
       const documentNonce = randomBytes(18).toString('base64url');
       applySecurityHeaders(response, allowedOrigins, documentNonce);
       const origin = normalizedOrigin(request.headers.origin);
-      if (origin && !allowedOrigins.has(origin)) forbiddenOrigin();
+      if (request.headers.origin !== undefined && (!origin || origin !== request.headers.origin || !allowedOrigins.has(origin)))
+        forbiddenOrigin();
       if (request.method === 'POST' && !origin && !request.headers.authorization) forbiddenOrigin();
       if (origin && allowedOrigins.has(origin)) response.setHeader('access-control-allow-origin', origin);
       if (request.method === 'OPTIONS') {
-        response.setHeader('access-control-allow-methods', 'GET,POST,OPTIONS');
+        response.setHeader('access-control-allow-methods', 'GET,POST,PATCH,DELETE,OPTIONS');
         response.setHeader('access-control-allow-headers', 'authorization,content-type,range,x-collective-message-content,x-collective-human-id');
         response.writeHead(origin && allowedOrigins.has(origin) ? 204 : 403).end();
         return;
@@ -65,8 +73,12 @@ export function createCollectiveHttpHandler(options: CollectiveHttpHandlerOption
         if (typeof intendedHuman !== 'string' || current.human.humanId !== intendedHuman)
           throw new CollectiveServiceError('HUMAN_CONTEXT_CHANGED', 'This private expression belongs to a different signed-in person', 409);
       }
-      const assetPath = new URL(request.url ?? '/', 'http://collective.local').pathname;
-      if (serveAsset(request, response, assetPath, documentNonce)) return;
+      const url = new URL(request.url ?? '/', 'http://collective.local');
+      if (url.pathname.startsWith('/api/v1/')) {
+        await routeV1(options.store.v1, v1Streams, url, request, response);
+        return;
+      }
+      if (serveAsset(request, response, url.pathname, documentNonce, allowedOrigins)) return;
       await routeRequest(
         options.store,
         options.serviceOrigin,
@@ -149,19 +161,19 @@ async function routeGet(
 type HumanAuthRedirectError =
   | 'authorization_denied'
   | 'authorization_expired'
+  | 'invitation_invalid'
+  | 'invitation_expired'
   | 'identity_conflict'
   | 'provider_unavailable'
   | 'authorization_failed';
 
 function humanAuthErrorCode(error: unknown): HumanAuthRedirectError {
   if (!(error instanceof CollectiveServiceError)) return 'provider_unavailable';
-  if (
-    error.code === 'AUTH_ATTEMPT_CONSUMED' ||
-    error.code === 'AUTH_ATTEMPT_EXPIRED' ||
-    error.code === 'INVITE_EXPIRED'
-  ) {
+  if (error.code === 'AUTH_ATTEMPT_CONSUMED' || error.code === 'AUTH_ATTEMPT_EXPIRED') {
     return 'authorization_expired';
   }
+  if (error.code === 'INVITE_INVALID') return 'invitation_invalid';
+  if (error.code === 'INVITE_EXPIRED') return 'invitation_expired';
   if (error.code === 'AUTH_IDENTITY_CONFLICT') return 'identity_conflict';
   if (error.code === 'AUTH_PROVIDER_NOT_READY' || error.code === 'AUTH_IDENTITY_INVALID') {
     return 'provider_unavailable';
@@ -191,6 +203,8 @@ async function routePost(
   );
   if (await routeArtifactPost(store, url.pathname, request, response, body)) return;
   if (await routeGitHubAppSetupPost(store, githubAppSetup, url.pathname, request, response, body)) return;
+  if (await routePasscodePost(store, serviceOrigin ?? new URL(store.getHumanAuthRedirectUri()).origin,
+    bootstrapLinkPath, url.pathname, request, response, body)) return;
   if (await routeIdentityPost(store, bootstrapLinkPath, url.pathname, request, response, body)) return;
   if (await routeConnectionPost(store, allowedOrigins, url.pathname, request, response, body)) return;
   if (await routeCollaborationPost(store, url.pathname, request, response, body)) return;
