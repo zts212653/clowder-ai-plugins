@@ -1,4 +1,5 @@
 import { basename, dirname } from 'node:path';
+import declaration from '../agent-adapter-v2.json' with { type: 'json' };
 import { createAgyStdioAcp } from './acp-stdio.mjs';
 import { streamAgyAcpTurn } from './acp-turn.mjs';
 import {
@@ -7,6 +8,8 @@ import {
   summarizeAgyStreamJsonTurn,
 } from './agy-stream-json-parser.mjs';
 import { parseAgyCliUsageWindows } from './quota.mjs';
+
+const capabilities = { carriers: declaration.adapters[0].carriers };
 
 const unavailable = {
   status: 'unavailable',
@@ -49,7 +52,9 @@ function create() {
             const state =
               (await context?.nativeRuntime?.inspect?.(context.signal)) ??
               unavailable;
-            return state;
+            return state.status === 'ready'
+              ? { ...state, requiresSetup: true, requiresExplicitModel: true, capabilities }
+              : state;
           },
 
           async quota(_input, context) {

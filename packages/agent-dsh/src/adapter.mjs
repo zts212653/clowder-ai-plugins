@@ -1,7 +1,10 @@
+import declaration from '../agent-adapter-v2.json' with { type: 'json' };
 import { projectAcpTools } from './acp-tool-events.mjs';
 import { createDshStdioAcp, dshOpenFailure } from './stdio-acp.mjs';
 import { configureNativePreferences } from './native-preferences.mjs';
 import { dshTurnInput } from './turn-input.mjs';
+
+const capabilities = { carriers: declaration.adapters[0].carriers };
 
 const unavailable = {
   status: 'unavailable',
@@ -104,7 +107,7 @@ function create() {
             const state =
               (await context?.nativeRuntime?.inspect?.(context.signal)) ??
               unavailable;
-            return state;
+            return state.status === 'ready' ? { ...state, requiresSetup: true, capabilities } : state;
           },
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
