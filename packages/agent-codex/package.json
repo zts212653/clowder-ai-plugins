@@ -22,10 +22,6 @@
     "README.en.md",
     "npm-shrinkwrap.json"
   ],
-  "dependencies": {
-    "smol-toml": "1.6.0"
-  },
-  "bundledDependencies": ["smol-toml"],
   "scripts": {
     "build": "node --check src/index.mjs",
     "test": "node --test test/*.test.mjs test/app-server/*.test.mjs",

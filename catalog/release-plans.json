@@ -26,7 +26,7 @@
     {
       "pluginId": "official.agent-codex",
       "version": "0.2.0-alpha.6",
-      "integrity": "sha512-wM7tyQLzll3R9maL/CPsjiNHnCRaNFsAUYecGE4pypdLW/Ott1pnRr4TToQ7MVnRBMUNIM7JYPDh75EIxY2pxA==",
+      "integrity": "sha512-8V7POMDCqECVAOvYwpRrPiXk93S6Eyetyykf2xkJEtATVbbMsHRNriMaptb1s2J74QXdne0vXm8BMhi3LOi3SA==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-16T08:00:00Z",

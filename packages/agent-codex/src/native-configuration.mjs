@@ -2,7 +2,9 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { parse } from 'smol-toml';
+import smolToml from './vendor/smol-toml/index.cjs';
+
+const { parse } = smolToml;
 
 const reserved = new Set([
   'APPDATA', 'CODEX_HOME', 'COMSPEC', 'HOME', 'INIT_CWD', 'LOCALAPPDATA', 'PATH', 'PATHEXT',

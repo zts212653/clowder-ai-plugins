@@ -27,11 +27,7 @@ importers:
         specifier: 0.27.2
         version: 0.27.2
 
-  packages/agent-codex:
-    dependencies:
-      smol-toml:
-        specifier: 1.6.0
-        version: 1.6.0
+  packages/agent-codex: {}
 
   packages/agent-dsh: {}
 
@@ -2967,10 +2963,6 @@ packages:
   sisteransi@1.0.5:
     resolution: {integrity: sha512-bLGGlR1QxBcynn2d5YmDX4MGjlZvy2MRBDRNHLJ8VI6l6+9FUiyTFNJ0IveOSP0bcXgVDPRcfGqA0pjaqUpfVg==}
 
-  smol-toml@1.6.0:
-    resolution: {integrity: sha512-4zemZi0HvTnYwLfrpk/CF9LOd9Lt87kAt50GnqhMpyF9U3poDAP2+iukq2bZsO/ufegbYehBkqINbsWxj4l4cw==}
-    engines: {node: '>= 18'}
-
   socket.io-adapter@2.5.8:
     resolution: {integrity: sha512-6Oy52pbg+kvdCVvjcN+FnY7BvxZ7cIHNScbvztT/It5d0vbwoJoVZmF2gjJmnV0/4WlXRfG15zc45ySk9Ah8bw==}
 
@@ -5391,8 +5383,6 @@ snapshots:
       simple-concat: 1.0.1
 
   sisteransi@1.0.5: {}
-
-  smol-toml@1.6.0: {}
 
   socket.io-adapter@2.5.8:
     dependencies:
