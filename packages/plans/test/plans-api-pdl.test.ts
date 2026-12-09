@@ -55,53 +55,41 @@ function createHost(): ModuleHost {
 test('webhook API drives full PDL board, beside panel, quickNote, and legacy JSON import flows', async () => {
   const host = createHost();
   const activation = await createPlansModule().create({}).start(host);
+  assert.equal(activation.webhook, undefined, 'action-routed webhook plugins must not expose fixed webhook.handle');
   const ctx = { kind: 'owner-http-request', userId: 'u_owner' } as const;
+  const callApi = async (request: Record<string, unknown>) =>
+    (await activation.actions['plans.api']!({ request }, {}, ctx)) as { status: number; body: string };
 
   // Create via quickNote from message action
-  const quickRes = await activation.webhook!.handle(
-    {
-      contributionId: 'plans.api',
-      request: {
-        method: 'POST',
-        body: { action: 'quickNote', mid: 'msg_42', text: '把旧 Backlog 导入桥补齐单测', threadId: 'thr_1' },
-      },
-    },
-    ctx,
-  );
+  const quickRes = await callApi({
+    method: 'POST',
+    body: { action: 'quickNote', mid: 'msg_42', text: '把旧 Backlog 导入桥补齐单测', threadId: 'thr_1' },
+  });
   assert.equal(quickRes.status, 200);
   const quickPayload = JSON.parse(quickRes.body) as { ok: boolean; plan: { id: string; title: string } };
   assert.equal(quickPayload.ok, true);
   assert.equal(quickPayload.plan.title, '把旧 Backlog 导入桥补齐单测');
 
   // Import legacy JSON via dialog action
-  const importRes = await activation.webhook!.handle(
-    {
-      contributionId: 'plans.api',
-      request: {
-        method: 'POST',
-        body: {
-          action: 'importLegacy',
-          json: JSON.stringify([
-            { id: 'bl_legacy_1', projectId: 'proj_old', title: '历史项目需求', status: 'open' },
-          ]),
-        },
-      },
+  const importRes = await callApi({
+    method: 'POST',
+    body: {
+      action: 'importLegacy',
+      json: JSON.stringify([
+        { id: 'bl_legacy_1', projectId: 'proj_old', title: '历史项目需求', status: 'open' },
+      ]),
     },
-    ctx,
-  );
+  });
   assert.equal(importRes.status, 200);
   const importPayload = JSON.parse(importRes.body) as { imported: number; withLegacyProjectId: number };
   assert.equal(importPayload.imported, 1);
   assert.equal(importPayload.withLegacyProjectId, 1);
 
   // Read board view
-  const boardRes = await activation.webhook!.handle(
-    {
-      contributionId: 'plans.api',
-      request: { method: 'GET', query: { view: 'board', tab: 'open', q: 'proj_old' } },
-    },
-    ctx,
-  );
+  const boardRes = await callApi({
+    method: 'GET',
+    query: { view: 'board', tab: 'open', q: 'proj_old' },
+  });
   assert.equal(boardRes.status, 200);
   const board = JSON.parse(boardRes.body) as {
     counts: { open: number; legacyImported: number };
@@ -114,35 +102,26 @@ test('webhook API drives full PDL board, beside panel, quickNote, and legacy JSO
   assert.equal(board.items[0]!.canStart, true);
 
   // Read beside view scoped to thr_1
-  const besideRes = await activation.webhook!.handle(
-    {
-      contributionId: 'plans.api',
-      request: { method: 'GET', query: { view: 'beside', threadId: 'thr_1' } },
-    },
-    ctx,
-  );
+  const besideRes = await callApi({
+    method: 'GET',
+    query: { view: 'beside', threadId: 'thr_1' },
+  });
   const beside = JSON.parse(besideRes.body) as { hasThread: boolean; openCount: number; items: Array<{ id: string }> };
   assert.equal(beside.hasThread, true);
   assert.equal(beside.openCount, 1);
   assert.equal(beside.items[0]!.id, quickPayload.plan.id);
 
   // Start & Done through webhook
-  const startRes = await activation.webhook!.handle(
-    {
-      contributionId: 'plans.api',
-      request: { method: 'POST', body: { action: 'start', id: quickPayload.plan.id } },
-    },
-    ctx,
-  );
+  const startRes = await callApi({
+    method: 'POST',
+    body: { action: 'start', id: quickPayload.plan.id },
+  });
   assert.equal(startRes.status, 200);
 
-  const doneRes = await activation.webhook!.handle(
-    {
-      contributionId: 'plans.api',
-      request: { method: 'POST', body: { action: 'done', id: quickPayload.plan.id } },
-    },
-    ctx,
-  );
+  const doneRes = await callApi({
+    method: 'POST',
+    body: { action: 'done', id: quickPayload.plan.id },
+  });
   assert.equal(doneRes.status, 200);
 
   // Operation status action

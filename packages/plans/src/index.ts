@@ -164,10 +164,6 @@ export function createPlansModule(options: { readonly now?: () => number } = {})
 
           return {
             actions,
-            webhook: {
-              handle: async ({ request }, context) =>
-                runWebhook(unwrapWebhookRequest(request), context),
-            },
             stop() {
               stopped = true;
               host.log('info', 'plans.stopped', { pluginId: PLUGIN_ID });
