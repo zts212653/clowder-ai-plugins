@@ -92,7 +92,13 @@
     const longEdge = bounds ? Math.max(bounds.width, bounds.height) : 0;
     const shortEdge = bounds ? Math.min(bounds.width, bounds.height) : 0;
     const aspectRatio = shortEdge > 0 ? longEdge / shortEdge : 0;
-    if (mode === 'phone-aspect' && aspectRatio < 1.9) {
+    // phone-aspect guards against rotating a UU virtual display that the PC user is
+    // still driving. When the physical display is gone, the UU virtual display is the
+    // only screen anyone can see, so the phone is the operator and aspect no longer
+    // decides whether the session is mobile.
+    const presence = snapshot && snapshot.presence && typeof snapshot.presence === 'object' ? snapshot.presence : {};
+    const virtualOnly = presence.hasPhysicalDisplay === false;
+    if (mode === 'phone-aspect' && aspectRatio < 1.9 && !virtualOnly) {
       return { active: false, targetRot: null, sessionKey: null, isGameViewer: true, direct: false };
     }
 
