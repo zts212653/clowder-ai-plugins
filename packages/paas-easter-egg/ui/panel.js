@@ -9,6 +9,7 @@
   const save = byId('save');
   const copy = byId('copy');
   const exportHtml = byId('export');
+  const download = byId('download');
   const vision = document.body.dataset.vision;
   const refresh = byId('refresh');
   const next = byId('next');
@@ -31,7 +32,7 @@
   }
 
   async function view(op, fields = {}) {
-    refresh.disabled = history.disabled = save.disabled = copy.disabled = exportHtml.disabled = true;
+    refresh.disabled = history.disabled = save.disabled = copy.disabled = exportHtml.disabled = download.disabled = true;
     try {
       const result = await campaignBridge.call({ op, threadId, ...fields });
       current = result.item;
@@ -53,7 +54,7 @@
       refresh.disabled = false;
       history.disabled = !history.options.length;
       save.disabled = !current?.issuedAt;
-      copy.disabled = exportHtml.disabled = !current?.issuedAt;
+      copy.disabled = exportHtml.disabled = download.disabled = !current?.issuedAt;
     }
   }
 
@@ -64,7 +65,7 @@
     article.querySelector('.recipient').textContent = recipient.value.trim() || 'PaaS 活动参与者';
     article.querySelector('.vision p').textContent = goal.value.trim() || vision;
     say('预览已更新。保存后可复制更新版。');
-    copy.disabled = exportHtml.disabled = true;
+    copy.disabled = exportHtml.disabled = download.disabled = true;
   }
 
   [recipient, goal, theme].forEach(field => field.addEventListener('input', livePreview));
@@ -86,19 +87,26 @@
       say(error.message);
     }
   });
-  exportHtml.addEventListener('click', async () => {
-    if (!current?.issuedAt) return;
+  async function exportCredential(shouldDownload) {
+    const item = current;
+    if (!item?.issuedAt) return;
     try {
       const result = await campaignBridge.send('http', {
-        method: 'GET', path: 'credential/' + encodeURIComponent(current.id) + '?threadId=' + encodeURIComponent(threadId),
+        method: 'GET', path: 'credential/' + encodeURIComponent(item.id) + '?threadId=' + encodeURIComponent(threadId),
       });
       if (!result || result.status !== 200 || typeof result.body !== 'string') throw new Error('凭证导出失败。');
-      await campaignBridge.send('clipboard.text', result.body);
+      if (shouldDownload && await campaignBridge.downloadHtml(item.number + '.html', result.body)) {
+        say('已请求下载 HTML 凭证。');
+        return;
+      }
+      if (!shouldDownload) await campaignBridge.send('clipboard.text', result.body);
       say('已复制完整 HTML，可粘贴到 .html 文件后离线打开。');
     } catch (error) {
       say(error.message);
     }
-  });
+  }
+  download.addEventListener('click', () => { void exportCredential(true); });
+  exportHtml.addEventListener('click', () => { void exportCredential(false); });
   next.addEventListener('click', async () => {
     next.disabled = true;
     try {

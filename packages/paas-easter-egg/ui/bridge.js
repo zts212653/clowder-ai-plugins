@@ -34,5 +34,16 @@ const campaignBridge = (() => {
     return response.body.result;
   }
 
-  return { send, call };
+  async function downloadHtml(filename, text) {
+    try {
+      await send('download', { filename, text, mediaType: 'text/html; charset=utf-8' });
+      return true;
+    } catch (error) {
+      if (error.message !== 'plugin frame message download') throw error;
+      await send('clipboard.text', text);
+      return false;
+    }
+  }
+
+  return { send, call, downloadHtml };
 })();
