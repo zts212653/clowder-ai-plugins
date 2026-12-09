@@ -28,7 +28,7 @@ const BROWSER_PROCESS_NAMES = new Set([
  * returned to the page, logged, or included in the RPC result.
  */
 const WINDOWS_FOCUS_SCRIPT = String.raw`
-param([switch]$Maximize)
+param([switch]$Maximize, [string]$TitleHint = '')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -169,9 +169,11 @@ public static class ClowderWindowFocus
         }
     }
 
-    public static object Focus(bool maximize)
+    public static object Focus(bool maximize, string titleHint)
     {
+        if (titleHint == null) titleHint = "";
         var candidates = new List<IntPtr>();
+        var hintMatches = new Dictionary<IntPtr, bool>();
         try
         {
             EnumWindows((hWnd, lParam) =>
@@ -194,8 +196,12 @@ public static class ClowderWindowFocus
                 if (length <= 0) return true;
                 var title = new StringBuilder(length + 1);
                 GetWindowTextW(hWnd, title, title.Capacity);
-                if (title.ToString().IndexOf("Clowder AI", StringComparison.OrdinalIgnoreCase) < 0) return true;
+                string titleText = title.ToString();
+                bool matchesBrand = titleText.IndexOf("Clowder AI", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool matchesHint = titleHint.Length > 0 && titleText.IndexOf(titleHint, StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!matchesBrand && !matchesHint) return true;
                 candidates.Add(hWnd);
+                hintMatches[hWnd] = matchesHint;
                 return true;
             }, IntPtr.Zero);
         }
@@ -213,7 +219,9 @@ public static class ClowderWindowFocus
         int bestPriority = -1;
         foreach (IntPtr candidate in candidates)
         {
-            int priority = MonitorPriority(candidate, gameViewerDevices);
+            bool hinted = false;
+            hintMatches.TryGetValue(candidate, out hinted);
+            int priority = (hinted ? 100 : 0) + MonitorPriority(candidate, gameViewerDevices);
             if (priority > bestPriority)
             {
                 bestPriority = priority;
@@ -246,7 +254,7 @@ public static class ClowderWindowFocus
 '@
 
 try {
-    $result = [ClowderWindowFocus]::Focus($Maximize.IsPresent)
+    $result = [ClowderWindowFocus]::Focus($Maximize.IsPresent, $TitleHint)
     Write-Output ('@@UU_FOCUS@@' + ($result | ConvertTo-Json -Compress -Depth 4))
 } catch {
     Write-Output ('@@UU_FOCUS@@' + (@{ supported = $true; focused = $false; reason = 'focus_failed' } | ConvertTo-Json -Compress))
@@ -304,6 +312,7 @@ export async function focusClowderWindow(options = {}) {
           powershell,
           ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath].concat(
             options.maximize ? ['-Maximize'] : [],
+            options.title ? ['-TitleHint', String(options.title)] : [],
           ),
           { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
         );
