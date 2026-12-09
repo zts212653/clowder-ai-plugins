@@ -148,7 +148,8 @@ export class RemoteWorkspaceService {
     return next;
   }
 
-  async #loadCats(force = false) {    if (!force && Date.now() - this.#catsCache.at < 15_000 && this.#catsCache.list.length > 0) {
+  async #loadCats(force = false) {
+    if (!force && Date.now() - this.#catsCache.at < 15_000 && this.#catsCache.list.length > 0) {
       return this.#catsCache;
     }
     const res = await this.upstream.json('GET', '/api/cats').catch(() => ({ cats: [] }));

@@ -243,7 +243,8 @@ public static class ClowderWindowFocus
         }
 
         var gameViewerDevices = GameViewerMonitorDevices();
-        IntPtr target = candidates[0];
+        IntPtr target = IntPtr.Zero;
+        bool canMaximize = maximize;
         int bestPriority = -1;
         foreach (IntPtr candidate in candidates)
         {
@@ -251,23 +252,48 @@ public static class ClowderWindowFocus
             hintMatches.TryGetValue(candidate, out hinted);
             bool branded = false;
             brandMatches.TryGetValue(candidate, out branded);
-            int priority = MonitorPriority(candidate, gameViewerDevices) * 100 + (hinted ? 10 : 0) + (branded ? 1 : 0);
+            int monitorPriority = MonitorPriority(candidate, gameViewerDevices);
+            // N4: a hint-only window may be maximized only on the UU display;
+            // elsewhere the title hint may focus it but must not resize it.
+            if (maximize && !branded && monitorPriority < 3) continue;
+            int priority = monitorPriority * 100 + (hinted ? 10 : 0) + (branded ? 1 : 0);
             if (priority > bestPriority)
             {
                 bestPriority = priority;
                 target = candidate;
             }
         }
+        if (target == IntPtr.Zero && maximize)
+        {
+            canMaximize = false;
+            foreach (IntPtr candidate in candidates)
+            {
+                bool hinted = false;
+                hintMatches.TryGetValue(candidate, out hinted);
+                bool branded = false;
+                brandMatches.TryGetValue(candidate, out branded);
+                int priority = MonitorPriority(candidate, gameViewerDevices) * 100 + (hinted ? 10 : 0) + (branded ? 1 : 0);
+                if (priority > bestPriority)
+                {
+                    bestPriority = priority;
+                    target = candidate;
+                }
+            }
+        }
+        if (target == IntPtr.Zero)
+        {
+            return new { supported = true, focused = false, reason = "not_found" };
+        }
         try
         {
             if (IsIconic(target)) ShowWindowAsync(target, SwRestore);
-            if (maximize) ShowWindowAsync(target, SwMaximize);
+            if (canMaximize) ShowWindowAsync(target, SwMaximize);
             bool foreground = ForceForeground(target);
             return new
             {
                 supported = true,
                 focused = true,
-                maximized = maximize,
+                maximized = canMaximize,
                 foreground,
                 alreadyForeground = GetForegroundWindow() == target
             };
