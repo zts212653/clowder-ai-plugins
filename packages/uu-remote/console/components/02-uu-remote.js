@@ -309,6 +309,7 @@
       screenDetails,
       ...(screenDetailsError ? { screenDetailsError } : {}),
       displays,
+      hasAttachedDesktopDisplay: host && host.hasAttachedDesktopDisplay === true,
       uuRuntime: host && host.uuRuntime ? host.uuRuntime : null,
       matchedDisplay,
       hostSupported: Boolean(host && host.supported),

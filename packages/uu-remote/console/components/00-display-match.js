@@ -98,7 +98,9 @@
     // phone is the operator and aspect no longer decides whether the session is mobile.
     const displays = Array.isArray(snapshot && snapshot.displays) ? snapshot.displays : [];
     const attached = displays.filter((item) => item && item.attachedToDesktop === true);
-    const hasDesktopScreen = attached.some((item) => item.isGameViewer !== true);
+    const hasDesktopScreen =
+      (snapshot && snapshot.hasAttachedDesktopDisplay === true) ||
+      attached.some((item) => item.isGameViewer !== true);
     const virtualOnly = attached.length > 0 && !hasDesktopScreen;
     if (mode === 'phone-aspect' && aspectRatio < 1.9 && !virtualOnly) {
       return { active: false, targetRot: null, sessionKey: null, isGameViewer: true, direct: false };
