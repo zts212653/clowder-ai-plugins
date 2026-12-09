@@ -4,9 +4,15 @@ import type { FeatureContext } from '@clowder-ai/plugin-sdk';
 import type { ConnectorProjection } from './business/connector/projection.js';
 import type { CollectiveLocalTransport } from './business/connector/service-client.js';
 import type { CollectiveMessageAttachmentOwnerPort } from './business/contracts/message-attachment-owner.js';
-import { escrowBootstrapSecret, readBootstrapSecret, writeBootstrapLink } from './business/service/bootstrap-files.js';
+import {
+  collectiveBootstrapUrl,
+  escrowBootstrapSecret,
+  readBootstrapSecret,
+  writeBootstrapLink,
+} from './business/service/bootstrap-files.js';
 import { GitHubAppManifestSetup } from './business/service/github-app-manifest-setup.js';
 import { ConfigurableGitHubHumanAuthProvider } from './business/service/github-human-auth-provider.js';
+import { parseHumanAuthProviders } from './business/service/human-auth-provider.js';
 import { type RunningCollectiveServer, startCollectiveServer } from './business/service/http-server.js';
 import { CollectiveServiceStore } from './business/service/store.js';
 import { loadCollectiveClient } from './client-assets.js';
@@ -14,15 +20,16 @@ import { createLocalServiceTransport } from './local-service-transport.js';
 import type { CollectiveLocalServiceStatus } from './owner-control-http.js';
 import {
   createRemoteServiceStatusReader,
+  parseRemoteServiceTarget,
   type CollectiveRemoteServiceStatus,
   remoteServiceLabel,
-  remoteServiceUrl,
 } from './remote-service-status.js';
 
 interface PluginService {
   readonly localTransport?: CollectiveLocalTransport;
   localStatus(): CollectiveLocalServiceStatus | undefined;
   remoteStatus?(connections: readonly ConnectorProjection[]): Promise<CollectiveRemoteServiceStatus>;
+  remoteEntryHash?(): string | undefined;
   statusAction(
     connections: readonly ConnectorProjection[],
   ): Promise<{ render: 'status'; label: string; data: Record<string, unknown> }>;
@@ -40,7 +47,8 @@ export async function createPluginService(
 ): Promise<PluginService> {
   const mode = (await context.config.get('serviceMode')) || 'embedded';
   if (mode === 'remote') {
-    const origin = remoteServiceUrl((await context.config.get('remoteServiceUrl')) ?? 'http://127.0.0.1:15201');
+    const target = parseRemoteServiceTarget((await context.config.get('remoteServiceUrl')) ?? 'http://127.0.0.1:15201');
+    const origin = target.origin;
     const lifetime = new AbortController();
     const readStatus = createRemoteServiceStatusReader(origin, lifetime.signal);
     const remoteStatus = async (connections: readonly ConnectorProjection[]) => {
@@ -52,6 +60,7 @@ export async function createPluginService(
     return {
       localStatus: () => undefined,
       remoteStatus,
+      remoteEntryHash: () => target.entryHash,
       async statusAction(connections) {
         const remoteService = await remoteStatus(connections);
         return {
@@ -81,12 +90,14 @@ export async function createPluginService(
   const client = await loadCollectiveClient(new URL('../assets/client/', import.meta.url));
   const dataDirectory = join(context.dataPath, 'service');
   await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
-  const provider = new ConfigurableGitHubHumanAuthProvider({});
-  const githubAppSetup = await GitHubAppManifestSetup.open({ dataDirectory, provider });
+  const humanAuthProviderIds = parseHumanAuthProviders(process.env.COLLECTIVE_AUTH_PROVIDERS);
+  const provider = humanAuthProviderIds.includes('github') ? new ConfigurableGitHubHumanAuthProvider({}) : undefined;
+  const githubAppSetup = provider ? await GitHubAppManifestSetup.open({ dataDirectory, provider }) : undefined;
   const bootstrapSecretPath = join(dataDirectory, 'owner-bootstrap.secret');
   const opened = await CollectiveServiceStore.open({
     dataDirectory,
     humanAuthProvider: provider,
+    humanAuthProviderIds,
     messageAttachmentOwner,
     clientBuildId: client.clientBuildId,
     humanAuthRedirectUri: origin + '/api/auth/github/callback',
@@ -98,7 +109,7 @@ export async function createPluginService(
   if (!bootstrapSecret) await rm(bootstrapSecretPath, { force: true });
   const bootstrapLinkPath = join(dataDirectory, 'owner-bootstrap.url');
   if (bootstrapSecret)
-    await writeBootstrapLink(bootstrapLinkPath, origin + '#bootstrap=' + encodeURIComponent(bootstrapSecret));
+    await writeBootstrapLink(bootstrapLinkPath, collectiveBootstrapUrl(origin, bootstrapSecret));
   let server: RunningCollectiveServer | undefined;
   const localStatus = (): CollectiveLocalServiceStatus => {
     const metadata = opened.store.getMetadata();
@@ -109,7 +120,7 @@ export async function createPluginService(
       serviceInstanceId: metadata.serviceInstanceId,
       bootstrapNeeded: metadata.bootstrapNeeded,
       ...(!metadata.onboardingComplete
-        ? ({ setupStep: provider.readiness.ready ? 'owner_setup' : 'github_app' } as const)
+        ? ({ setupStep: humanAuthProviderIds.includes('passcode') || provider?.readiness.ready ? 'owner_setup' : 'github_app' } as const)
         : {}),
     };
   };
@@ -136,7 +147,7 @@ export async function createPluginService(
       return {
         service,
         launchUrl: service.bootstrapNeeded
-          ? origin + '#bootstrap=' + encodeURIComponent(await readBootstrapSecret(bootstrapSecretPath))
+          ? collectiveBootstrapUrl(origin, await readBootstrapSecret(bootstrapSecretPath))
           : origin,
       };
     },

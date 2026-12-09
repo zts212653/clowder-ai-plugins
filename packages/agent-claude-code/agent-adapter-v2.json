@@ -40,6 +40,7 @@
         "cancel",
         "release",
         "catalog",
+        "runIsolatedText",
         "input",
         "inspectInput",
         "fork",
@@ -53,6 +54,8 @@
       ],
       "capabilities": {
         "providerSummary": true,
+        "isolatedText": true,
+        "isolatedTextAuth": { "protocol": "anthropic" },
         "mcp": { "schemaDelivery": "native-deferred" }
       }
     }

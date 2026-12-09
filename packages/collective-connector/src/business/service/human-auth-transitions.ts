@@ -1,5 +1,6 @@
 import { CollectiveServiceError } from './errors.js';
 import type { ExternalHumanIdentity, HumanAuthProviderId } from './human-auth-provider.js';
+import type { PasscodeVerifier } from './human-auth-state.js';
 import { createSecret, createStableId, digestSecret, secretMatches } from './persistence.js';
 import {
   type HumanAuthIntent,
@@ -58,15 +59,16 @@ export function applyAuthenticatedIdentity(
   provider: HumanAuthProviderId,
   identity: ExternalHumanIdentity,
   now: number,
+  passcode?: PasscodeVerifier,
 ): { human: HumanRecord; collectiveId?: string } {
   const existingBinding = Object.values(state.humanAuthBindings).find(
     (binding) => binding.provider === provider && binding.providerSubject === identity.providerSubject,
   );
   if (intent.kind === 'bind') {
-    return bindAuthenticatedIdentity(state, intent.humanId, provider, identity, existingBinding, now);
+    return bindAuthenticatedIdentity(state, intent.humanId, provider, identity, existingBinding, now, passcode);
   }
   if (intent.kind === 'login') return loginAuthenticatedIdentity(state, provider, identity, existingBinding, now);
-  return acceptInviteIdentity(state, intent.inviteId, provider, identity, existingBinding, now);
+  return acceptInviteIdentity(state, intent.inviteId, provider, identity, existingBinding, now, passcode);
 }
 
 type ExistingBinding = MutableServiceState['humanAuthBindings'][string] | undefined;
@@ -78,6 +80,7 @@ function bindAuthenticatedIdentity(
   identity: ExternalHumanIdentity,
   existingBinding: ExistingBinding,
   now: number,
+  passcode?: PasscodeVerifier,
 ): { human: HumanRecord } {
   const human = state.humans[humanId];
   if (!human) throw new CollectiveServiceError('AUTH_IDENTITY_CONFLICT', 'Human identity no longer exists', 409);
@@ -90,7 +93,7 @@ function bindAuthenticatedIdentity(
   if (otherBinding && otherBinding.providerSubject !== identity.providerSubject) {
     throw new CollectiveServiceError('AUTH_IDENTITY_CONFLICT', 'Human already has a different provider binding', 409);
   }
-  upsertBinding(state, human, provider, identity, existingBinding?.bindingId, now);
+  upsertBinding(state, human, provider, identity, existingBinding?.bindingId, now, passcode);
   refreshHumanProfile(human, identity);
   return { human };
 }
@@ -119,6 +122,7 @@ function acceptInviteIdentity(
   identity: ExternalHumanIdentity,
   existingBinding: ExistingBinding,
   now: number,
+  passcode?: PasscodeVerifier,
 ): { human: HumanRecord; collectiveId: string } {
   const invite = state.invites[inviteId];
   validateInvite(invite, now);
@@ -129,11 +133,11 @@ function acceptInviteIdentity(
   const existingMembership = state.memberships[membershipKey(invite.collectiveId, human.humanId)];
   if (existingMembership?.status === 'active') {
     // An existing member may follow the same link without consuming another person's invitation.
-    upsertBinding(state, human, provider, identity, existingBinding?.bindingId, now);
+    upsertBinding(state, human, provider, identity, existingBinding?.bindingId, now, passcode);
     refreshHumanProfile(human, identity);
     return { human, collectiveId: invite.collectiveId };
   }
-  upsertBinding(state, human, provider, identity, existingBinding?.bindingId, now);
+  upsertBinding(state, human, provider, identity, existingBinding?.bindingId, now, passcode);
   refreshHumanProfile(human, identity);
   invite.consumedAt = new Date(now).toISOString();
   const joinedAt = new Date(now).toISOString();
@@ -176,14 +180,13 @@ export function validateInvite(
   }
 }
 
-export function createHumanSession(state: MutableServiceState, displayName: string, now: number) {
-  const human = createHumanRecord(state, displayName, now);
+export function createHumanSession(state: MutableServiceState, human: HumanRecord, now: number, sessionId = createStableId('session_')) {
   const sessionToken = createSecret();
   const session: SessionRecord = {
-    sessionId: createStableId('session_'),
+    sessionId,
     humanId: human.humanId,
     tokenDigest: digestSecret(sessionToken),
-    createdAt: human.createdAt,
+    createdAt: new Date(now).toISOString(),
   };
   state.sessions[session.sessionId] = session;
   return { human, sessionToken };
@@ -204,19 +207,26 @@ function upsertBinding(
   identity: ExternalHumanIdentity,
   existingBindingId: string | undefined,
   now: number,
+  passcode?: PasscodeVerifier,
 ): void {
   const bindingId = existingBindingId ?? createStableId('binding_');
   const previous = state.humanAuthBindings[bindingId];
-  state.humanAuthBindings[bindingId] = {
+  const binding = {
     bindingId,
     humanId: human.humanId,
-    provider,
     providerSubject: identity.providerSubject,
     handle: identity.handle,
     ...(identity.avatarUrl ? { avatarUrl: identity.avatarUrl } : {}),
     createdAt: previous?.createdAt ?? new Date(now).toISOString(),
     lastAuthenticatedAt: new Date(now).toISOString(),
   };
+  if (provider === 'passcode') {
+    const verifier = passcode ?? (previous?.provider === 'passcode' ? previous.passcode : undefined);
+    if (!verifier) throw new CollectiveServiceError('AUTH_IDENTITY_CONFLICT', 'Passcode identity is incomplete', 409);
+    state.humanAuthBindings[bindingId] = { ...binding, provider, passcode: verifier };
+  } else {
+    state.humanAuthBindings[bindingId] = { ...binding, provider };
+  }
 }
 
 type DeepMutableHuman = MutableServiceState['humans'][string];
@@ -227,7 +237,7 @@ function refreshHumanProfile(human: DeepMutableHuman, identity: ExternalHumanIde
   else delete human.avatarUrl;
 }
 
-function createHumanRecord(
+export function createHumanRecord(
   state: MutableServiceState,
   displayName: string,
   now: number,

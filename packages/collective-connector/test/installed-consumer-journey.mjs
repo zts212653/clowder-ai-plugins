@@ -246,7 +246,10 @@ try {
       path: 'service/provision', method: 'POST'}});
   assert.equal(launch.status, 200);
   assert.equal(launch.body.service.bootstrapNeeded, true);
-  assert.ok(launch.body.launchUrl.startsWith(base + '#bootstrap='), 'fresh owner receives the actionable setup URL');
+  const launchUrl = URL.parse(launch.body.launchUrl);
+  assert.ok(launchUrl?.origin === base && launchUrl.pathname === '/', 'setup opens the installed Service');
+  assert.ok(launchUrl.search === '?view=v1', 'setup opens v1');
+  assert.ok(/^#bootstrap=[A-Za-z0-9_-]{43}$/.test(launchUrl.hash), 'setup carries the private bootstrap fragment');
   assert.equal(JSON.stringify(status).includes('#bootstrap='), false, 'private bootstrap is never public status data');
   assert.equal(active.actions['collective.http.dispatch'], undefined);
   assert.equal((await request('/api/health')).status, 200);

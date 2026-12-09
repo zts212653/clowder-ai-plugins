@@ -1,7 +1,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
 import { link, mkdir, open, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createSecret } from './business/service/persistence.js';
 import { syncDirectory } from './directory-durability.js';
 import { establishPrivateDirectoryAccess, type PrivatePathBoundary } from './private-path-access.js';
@@ -55,14 +55,11 @@ async function readKey(path: string, privatePath: PrivatePathBoundary): Promise<
   } finally { await file.close(); }
 }
 
-/** Fixed file under the existing Host-provisioned instance-private data directory.
- * Complete private bytes are linked atomically without replacing another initializer's winner.
- * Invalid existing state is refused, never regenerated. No Host callback secret is read or exposed. */
-export async function openCollectiveContextReferences(
-  dataDirectory: string,
-  assertActive: () => void,
-): Promise<CollectiveContextReferences> {
-  assertActive();
+const keyOpens = new Map<string, Promise<string>>();
+
+// On Windows the private ACL establishment scans this directory. Keep the full
+// key-opening operation single-flight so it never inspects a sibling temporary key.
+async function initializeKey(dataDirectory: string, assertActive: () => void) {
   await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
   const privatePath = await establishPrivateDirectoryAccess(dataDirectory);
   assertActive();
@@ -87,6 +84,25 @@ export async function openCollectiveContextReferences(
       key = await readKey(path, privatePath);
     } finally { await rm(temporary, { force: true }); }
   }
+  assertActive();
+  return key;
+}
+
+/** Fixed file under the existing Host-provisioned instance-private data directory.
+ * Complete private bytes are linked atomically without replacing another initializer's winner.
+ * Invalid existing state is refused, never regenerated. No Host callback secret is read or exposed. */
+export async function openCollectiveContextReferences(
+  dataDirectory: string,
+  assertActive: () => void,
+): Promise<CollectiveContextReferences> {
+  assertActive();
+  const directory = resolve(dataDirectory);
+  let pending = keyOpens.get(directory);
+  if (!pending) {
+    pending = initializeKey(directory, assertActive).finally(() => { keyOpens.delete(directory); });
+    keyOpens.set(directory, pending);
+  }
+  const key = await pending;
   assertActive();
   // Keep key inside the package closure. Only opaque MACs and original refusal errors cross callers.
   return Object.freeze({

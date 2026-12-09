@@ -21,7 +21,7 @@ test('business reference uses the persistent private key with instance/invocatio
   const key = (await readFile(join(directory, 'native-reference.secret'), 'utf8')).trim();
   const expected = createHmac('sha256', key).update(JSON.stringify(['instance', 'invocation', 'context', 'message:origin'])).digest('base64url');
   const actual = refs.opaqueRef(auth, 'context', 'message:origin'); assert.equal(actual, expected); refs.verifyRef(auth, actual, 'context', 'message:origin');
-  assert.equal((await stat(join(directory, 'native-reference.secret'))).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal((await stat(join(directory, 'native-reference.secret'))).mode & 0o777, 0o600);
   assert.equal(JSON.stringify(refs), '{}'); assert.deepEqual(Object.keys(refs).sort(), ['opaqueRef', 'verifyRef']);
 });
 test('reference rejects another instance/invocation/operation/scope and tampered or wrong-length values', async t => {
@@ -59,7 +59,7 @@ test('revoked feature rejects key opening and references without exposing or ini
   const missing = join(directory, 'never-created'); await assert.rejects(open!(missing, () => { throw new Error('feature stopped'); }), /feature stopped/);
   await assert.rejects(stat(missing), { code: 'ENOENT' });
 });
-test('preexisting FIFO key refuses promptly without a writer, replacement or hung process', async t => {
+test('preexisting FIFO key refuses promptly without a writer, replacement or hung process', { skip: process.platform === 'win32' }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'collective-refs-fifo-')); t.after(() => rm(directory, { recursive: true, force: true }));
   const path = join(directory, 'native-reference.secret');
   const fifo = spawnSync('mkfifo', ['-m', '600', path], { encoding: 'utf8' }); assert.equal(fifo.status, 0, fifo.stderr);

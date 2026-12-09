@@ -32,6 +32,7 @@ export * from './types/collective-participation.js';
 export * from './types/collective-project-authoring.js';
 export * from './types/collective-reaction.js';
 export * from './types/collective-ui-placement.js';
+export type * from './types/collective-v1.js';
 export * from './types/collective-vote.js';
 export * from './types/collective-work.js';
 export * from './types/collective-work-acceptance.js';
@@ -54,3 +55,5 @@ export * from './types/collective-document-view.js';
 export * from './types/collective-document-surface.js';
 
 export * from './types/collective-project-artifact-return.js';
+export * from './types/collective-project-focus.js';
+export { contentTextEditSchema } from './types/content-modification.js';

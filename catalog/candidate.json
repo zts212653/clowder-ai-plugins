@@ -534,6 +534,23 @@
       },
       "versions": [
         {
+          "version": "0.2.0-alpha.8",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-claude-code",
+            "version": "0.2.0-alpha.8",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-claude-code/-/agent-claude-code-0.2.0-alpha.8.tgz",
+            "integrity": "sha512-EmsuOpIaWYQ8OPMqP0+oUBasnWx9eboAOsE0T2zG5UPBrma8FYPLOZDE9MGYqNRe20jYyyu99k3ufHON8QYcpg==",
+            "shasum": "ca78a5a85657e9a99daae104af3621c69a2d2f0f",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-claude-code"
+            }
+          }
+        },
+        {
           "version": "0.2.0-alpha.7",
           "contractVersion": "0.4.0-candidate.2",
           "manifestPath": "plugin.yaml",
@@ -784,6 +801,40 @@
         "work"
       ],
       "versions": [
+        {
+          "version": "0.1.0-alpha.35",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/collective-connector",
+            "version": "0.1.0-alpha.35",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/collective-connector/-/collective-connector-0.1.0-alpha.35.tgz",
+            "integrity": "sha512-JKscqubLWwBGZpYTK4lakIcY9W74THWAGeKXYVd0ABpuyN/kHj017ozgwUr7OJfo/MS4UbW9H39JOHGFjMDlIQ==",
+            "shasum": "02304e116cff1c203151feceab13fe3a90e87cfc",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/collective-connector"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-alpha.34",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/collective-connector",
+            "version": "0.1.0-alpha.34",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/collective-connector/-/collective-connector-0.1.0-alpha.34.tgz",
+            "integrity": "sha512-NzmbAsOWNYnnFuSqGZwtJJOuUNDKsXRPMpOo2SKtIsKKEXwNr3KkJbLR3nID9owEeDsowEOgHx2ZcHXs7pREgg==",
+            "shasum": "d072e1ade152b4c5dd143f253ef72817f87d77ae",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/collective-connector"
+            }
+          }
+        },
         {
           "version": "0.1.0-alpha.27",
           "contractVersion": "0.3.2-candidate.0",
@@ -3896,7 +3947,13 @@
         "id": "clowder-ai",
         "name": "Clowder AI"
       },
-      "keywords": ["disk usage", "storage", "worktree", "存储", "工作树"],
+      "keywords": [
+        "disk usage",
+        "storage",
+        "worktree",
+        "存储",
+        "工作树"
+      ],
       "versions": [
         {
           "version": "0.1.0-alpha.24",

@@ -18,6 +18,7 @@ beforeEach(async () => {
     clientAssets: new Map([
       ['/index.html', { bytes: Buffer.from('<html><head></head><body>Collective</body></html>'), contentType: 'text/html; charset=utf-8' }],
       ['/collective-client/app.js', { bytes: Buffer.from(script), contentType: 'text/javascript; charset=utf-8' }],
+      ['/collective-client/html-preview.html', { bytes: Buffer.from('<!doctype html><head></head>preview'), contentType: 'text/html; charset=utf-8' }],
     ]),
   });
 });
@@ -87,4 +88,22 @@ it('keeps nonce-bearing HTML and Service JSON outside the public cache', async (
   const denied = await fetch(`${server.url}/collective-client/app.js`, { headers: { origin: 'https://untrusted.example' } });
   expect(denied.status).toBe(403);
   expect(denied.headers.get('cache-control')).toBe('no-store');
+});
+
+it('gives only the static HTML preview an opaque, restricted script document', async () => {
+  const preview = await fetch(`${server.url}/collective-client/html-preview.html`);
+  expect(preview.status).toBe(200);
+  expect(await preview.text()).toBe('<!doctype html><head></head>preview');
+  expect(preview.headers.get('cache-control')).toBe('no-store');
+  expect(preview.headers.get('connection-allowlist')).toBe('()');
+  const policy = preview.headers.get('content-security-policy');
+  expect(policy).toContain("default-src 'none'; script-src 'unsafe-inline'");
+  expect(policy).toContain("connect-src 'none'");
+  expect(policy).toContain("form-action 'none'; frame-src 'none'; sandbox allow-scripts");
+  expect(policy).toContain("frame-ancestors 'self' https://first.cafe.test https://second.cafe.test");
+
+  const client = await fetch(server.url);
+  expect(client.headers.get('content-security-policy')).toContain("script-src 'self' 'nonce-");
+  expect(client.headers.get('content-security-policy')).not.toContain('unsafe-inline');
+  expect(client.headers.get('connection-allowlist')).toBeNull();
 });

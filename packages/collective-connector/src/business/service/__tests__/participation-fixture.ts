@@ -5,7 +5,7 @@ export async function participationFixture(
   dataDirectory: string,
   options: Pick<
     import('../store.js').OpenCollectiveServiceStoreOptions,
-    'messageAttachmentOwner' | 'materialSource'
+    'messageAttachmentOwner' | 'materialSource' | 'now'
   > = {},
 ) {
   const humanAuthProvider: HumanAuthProvider = {

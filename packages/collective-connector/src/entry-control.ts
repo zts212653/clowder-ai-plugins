@@ -77,7 +77,7 @@ export function createCollectiveEntryCaller(options: {
   };
   return Object.freeze({
     entryRoster: read,
-    async pair(body: unknown, origin: string | undefined, requestCurrent: () => Promise<void>) {
+    async pair(body: unknown, origin: string | undefined, pairedOwnerUserId: string, requestCurrent: () => Promise<void>) {
       const parsed = pairBodySchema.safeParse(body);
       if (!parsed.success) return { status: 400, body: { code: 'PAIRING_INVALID', error: 'Invalid pairing request' } };
       const { rosterFingerprint, excludedCatIds, ...pair } = parsed.data;
@@ -91,7 +91,7 @@ export function createCollectiveEntryCaller(options: {
       await requestCurrent(); await options.assertCurrent();
       let connection: Awaited<ReturnType<typeof connector.pair>>;
       try {
-        connection = await connector.pair({ ...pair, initialExcludedCatIds: excludedCatIds });
+        connection = await connector.pair({ ...pair, initialExcludedCatIds: excludedCatIds, pairedOwnerUserId });
       } catch (error) {
         await requestCurrent(); await options.assertCurrent();
         if (error instanceof Error && error.message === 'This Café is already connected to this Collective')
