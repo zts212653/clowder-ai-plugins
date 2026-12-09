@@ -180,6 +180,17 @@ export async function runKimiNativeAcp(input, setup, mode, send, workspaceCarrie
     }, timeout);
     prompting = false;
     await updates;
+    if (result?.stopReason === 'end_turn' && agentCapabilities?.sessionCapabilities?.close) {
+      // Kimi can deliver end_turn before its conversation ledger is durable.
+      timeout.throwIfAborted();
+      const grace = AbortSignal.any([timeout, AbortSignal.timeout(2_000)]);
+      const flushed = once(child, 'close', { signal: grace });
+      void flushed.catch(() => undefined);
+      await rpc.request('session/close', { sessionId: id }, grace);
+      child.stdin.end();
+      const [code, signal] = await flushed;
+      if (code !== 0 || signal !== null) throw new Error('Kimi ACP native process did not close cleanly');
+    }
     const outcome = result?.stopReason === 'end_turn' && boundary
       ? await readKimiTurnOutcome({ ...ledger, boundary }) : undefined;
     const failure = outcome?.kind === 'failed' ? outcome.failure : undefined;

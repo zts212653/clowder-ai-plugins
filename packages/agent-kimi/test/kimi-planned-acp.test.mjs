@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -25,6 +26,8 @@ const shim = [
   'const forkId = ' + JSON.stringify(forkId) + ';',
   'let workspace;',
   'let mcp;',
+  'let pendingLedger;',
+  'let sessionClosed = false;',
   'for await (const line of createInterface({input:process.stdin})) {',
   '  const {id,method,params} = JSON.parse(line);',
   "  if (method === 'initialize') send({id,result:{agentCapabilities:{mcpCapabilities:{http:true},sessionCapabilities:{fork:{},close:{}}}}});",
@@ -35,7 +38,10 @@ const shim = [
   '  }',
   "  if (method === 'session/fork') send({id,result:{sessionId:forkId}});",
   "  if (method === 'session/set_model') send({id,result:{}});",
-  "  if (method === 'session/close') send({id,result:{}});",
+  "  if (method === 'session/close') {",
+  "    if (process.argv.includes('--reject-close')) send({id,error:{code:-32603,message:'fixture close failed'}});",
+  '    else { sessionClosed = true; send({id,result:{}}); }',
+  '  }',
   "  if (method !== 'session/prompt') continue;",
   '  let text = params.prompt[0].text;',
   "  if (process.env.KIMI_CODE_TRUST_WORKSPACE === '1' && !mcp) {",
@@ -49,13 +55,17 @@ const shim = [
   '    text = (await response.json()).result?.content[0].text;',
   '  }',
   "  send({method:'session/update',params:{sessionId:nativeId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}}});",
-  "  if (!mcp && !text.startsWith('fixture Kimi role')) {",
-  "     const key = basename(workspace) + '_' + createHash('sha256').update(workspace).digest('hex').slice(0,12);",
-  "     const path = join(process.env.KIMI_CODE_HOME,'sessions','wd_'+key,nativeId,'agents','main','wire.jsonl');",
-  '     await mkdir(dirname(path),{recursive:true});',
-  "     await appendFile(path, JSON.stringify({type:'turn.ended',reason:'failed',error:{message:'fixture quota limit',details:{statusCode:429}}})+'\\n');",
+  "  if (!mcp && process.env.KIMI_CODE_TRUST_WORKSPACE !== '1') {",
+  "    pendingLedger = text.startsWith('fixture Kimi role') ? {type:'context.append_message',role:'assistant',text}",
+  "      : {type:'turn.ended',reason:'failed',error:{message:'fixture quota limit',details:{statusCode:429}}};",
   '  }',
   "  send({id,result:{stopReason:'end_turn'}});",
+  '}',
+  'if (sessionClosed && pendingLedger) {',
+  "  const key = basename(workspace) + '_' + createHash('sha256').update(workspace).digest('hex').slice(0,12);",
+  "  const path = join(process.env.KIMI_CODE_HOME,'sessions','wd_'+key,nativeId,'agents','main','wire.jsonl');",
+  '  await mkdir(dirname(path),{recursive:true});',
+  "  await appendFile(path, JSON.stringify(pendingLedger)+'\\n');",
   '}',
 ].join('\n');
 
@@ -71,6 +81,7 @@ test('signed ACP starts after F299, loads the exact ID, reports terminal ledger 
   await writeFile(join(nativeHome, 'config.toml'), 'default_model = "fixture-model"\n');
   let exact;
   let prepared;
+  let rejectClose = false;
   let launches = 0;
   const runtime = {
     async prepare() { return { carrier: 'acp' }; },
@@ -81,7 +92,8 @@ test('signed ACP starts after F299, loads the exact ID, reports terminal ledger 
       await mkdir(runHome);
       const descriptor = join(runHome, 'input.json');
       await writeFile(descriptor, JSON.stringify({
-        command: process.execPath, args: [native], nativeConfigurationHome: nativeHome, accountMode: 'native',
+        command: process.execPath, args: rejectClose ? [native, '--reject-close'] : [native],
+        nativeConfigurationHome: nativeHome, accountMode: 'native',
         accountRevision: 'native-revision', workspace, runHome, profileHome, prompt, instructions,
         nativeSessionId: exact, model: 'fixture-model', brand: { displayName: 'Fixture' }, role: 'kimi',
         profileSettings: { mcpSupport: false }, profileOwner: { userId: 'owner', threadId: 'thread' },
@@ -120,6 +132,9 @@ test('signed ACP starts after F299, loads the exact ID, reports terminal ledger 
     { type: 'output', text: instructions + '\n\n' + prompt },
     { type: 'done', outcome: 'completed' },
   ]);
+  const workspaceKey = 'wd_workspace_' + createHash('sha256').update(workspace).digest('hex').slice(0, 12);
+  const firstLedger = await readFile(join(nativeHome, 'sessions', workspaceKey, nativeId, 'agents', 'main', 'wire.jsonl'), 'utf8');
+  assert.deepEqual(JSON.parse(firstLedger), { type: 'context.append_message', role: 'assistant', text: instructions + '\n\n' + prompt });
   exact = nativeId;
   const stored = await readFile(join(profileHome, 'fork-sources', nativeId), 'utf8');
   assert.match(stored, /native-revision/);
@@ -132,6 +147,16 @@ test('signed ACP starts after F299, loads the exact ID, reports terminal ledger 
   assert.equal(resumed[0].text, prompt);
   assert.match(resumed[1].detail, /fixture quota limit.*HTTP 429/);
   assert.deepEqual(resumed.at(-1), { type: 'done', outcome: 'failed', errorCode: 'prompt_failure' });
+  await t.test('an advertised close rejection fails the turn after partial output', async () => {
+    rejectClose = true;
+    const events = [];
+    await assert.rejects(async () => {
+      for await (const event of worker.startTurn({ sessionId: 'resume', invocationId: 'invoke-3', prompt }, context)) {
+        events.push(event);
+      }
+    }, /Kimi ACP returned an unexpected frame/);
+    assert.deepEqual(events, [{ type: 'output', text: prompt }]);
+  });
 });
 
 async function startAcpWithOwnedExit(t, frames = [], resume = undefined) {
