@@ -6,6 +6,7 @@ import { claudeNativeOptions, detectClaudeNative } from '../native-configuration
 import { claudeCompaction, claudeInputTokens, claudeMcpStatus, claudeUsage } from '../observations.mjs';
 import { readClaudeSdkCatalog } from './catalog-probe.mjs';
 import { createSdkProcess } from './host-process.mjs';
+import { runIsolatedText } from './isolated-text.mjs';
 import { nativeProfileInitError, nativeProfileSdkOptions, readNativeProfileLaunch, readNativeProfileToolEvents } from './native-profile-launch.mjs';
 import { ClaudeSdkTurnInputState, consumedClientInputIds, createSdkUserMessage } from './turn-input-state.ts';
 
@@ -73,6 +74,7 @@ export function createClaudeSdkAdapter(query) {
       catalog: (input, context) => input.planId
         ? readPlannedDiscovery(input, context)
         : readClaudeSdkCatalog(query, input, context),
+      runIsolatedText,
       async fork({ sessionId }, { nativeRuntime, signal }) {
         const child = await nativeRuntime.openProcess({ hostSessionId: sessionId, planId: 'sdk-native-fork' }, signal);
         try {

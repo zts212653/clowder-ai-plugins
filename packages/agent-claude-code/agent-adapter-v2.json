@@ -405,6 +405,7 @@
         "cancel",
         "release",
         "catalog",
+        "runIsolatedText",
         "input",
         "inspectInput",
         "fork",
@@ -425,6 +426,8 @@
       "capabilities": {
         "initialReadReceipt": true,
         "providerSummary": true,
+        "isolatedText": true,
+        "isolatedTextAuth": { "protocol": "anthropic" },
         "mcp": { "schemaDelivery": "native-deferred" }
       }
     }

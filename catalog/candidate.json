@@ -568,16 +568,33 @@
       },
       "versions": [
         {
-          "version": "0.2.0-alpha.11",
+          "version": "0.2.0-alpha.12",
           "contractVersion": "0.4.0-candidate.2",
           "manifestPath": "plugin.yaml",
           "artifact": {
             "kind": "npm",
             "packageName": "@clowder-ai/agent-claude-code",
-            "version": "0.2.0-alpha.11",
-            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-claude-code/-/agent-claude-code-0.2.0-alpha.11.tgz",
-            "integrity": "sha512-gB+iePwbBSW/GntY61//X9Ascq1iohQ1asuQxafOlOj+L8sYprWx0RmTpUNAlYWwYDa/Bj+yQTSnk8mW+AulcQ==",
-            "shasum": "4afb66a7ac32c89528c7666054f1003dd4890886",
+            "version": "0.2.0-alpha.12",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-claude-code/-/agent-claude-code-0.2.0-alpha.12.tgz",
+            "integrity": "sha512-ooplHVSLmL0u23wkYX7E8P3zyflcp7sgMHk1ggyqc5xE/vmg+AiMkEMyBNgR0Pp0mdh7qNKfTxcdIatuqQ12vg==",
+            "shasum": "3fe4f756c6f79ec01773d0be454a00dba8fa86e9",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-claude-code"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.8",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-claude-code",
+            "version": "0.2.0-alpha.8",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-claude-code/-/agent-claude-code-0.2.0-alpha.8.tgz",
+            "integrity": "sha512-EmsuOpIaWYQ8OPMqP0+oUBasnWx9eboAOsE0T2zG5UPBrma8FYPLOZDE9MGYqNRe20jYyyu99k3ufHON8QYcpg==",
+            "shasum": "ca78a5a85657e9a99daae104af3621c69a2d2f0f",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/agent-claude-code"
@@ -903,6 +920,40 @@
         "work"
       ],
       "versions": [
+        {
+          "version": "0.1.0-alpha.35",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/collective-connector",
+            "version": "0.1.0-alpha.35",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/collective-connector/-/collective-connector-0.1.0-alpha.35.tgz",
+            "integrity": "sha512-JKscqubLWwBGZpYTK4lakIcY9W74THWAGeKXYVd0ABpuyN/kHj017ozgwUr7OJfo/MS4UbW9H39JOHGFjMDlIQ==",
+            "shasum": "02304e116cff1c203151feceab13fe3a90e87cfc",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/collective-connector"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-alpha.34",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/collective-connector",
+            "version": "0.1.0-alpha.34",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/collective-connector/-/collective-connector-0.1.0-alpha.34.tgz",
+            "integrity": "sha512-NzmbAsOWNYnnFuSqGZwtJJOuUNDKsXRPMpOo2SKtIsKKEXwNr3KkJbLR3nID9owEeDsowEOgHx2ZcHXs7pREgg==",
+            "shasum": "d072e1ade152b4c5dd143f253ef72817f87d77ae",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/collective-connector"
+            }
+          }
+        },
         {
           "version": "0.1.0-alpha.27",
           "contractVersion": "0.3.2-candidate.0",

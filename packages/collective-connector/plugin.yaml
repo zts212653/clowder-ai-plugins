@@ -1,5 +1,5 @@
 pluginId: official.collective-connector
-version: 0.1.0-alpha.27
+version: 0.1.0-alpha.35
 contractVersion: 0.3.2-candidate.0
 name: Collective
 description:
@@ -15,14 +15,14 @@ configuration:
     kind: select
     required: true
     default: embedded
-    description: Choose where the Service runs. Save, then disable and enable this plugin to apply changes. Existing connections and local Service data are retained.
+    description: Choose where the Service runs. Changes apply automatically after saving. Existing connections and local Service data are retained.
     options:
       - value: embedded
         label: Run on this computer
         hint: This computer runs and stores the Collective Service.
       - value: remote
         label: Connect to remote
-        hint: The Service runs elsewhere. This computer connects through SSH.
+        hint: The Service runs elsewhere. Connect through its HTTPS domain or a local SSH tunnel.
   - key: servicePort
     hidden: true
     label: Local Service port
@@ -31,11 +31,11 @@ configuration:
     default: "5201"
     description: Loopback listener owned by this plugin. Ports 3001 and 3002 are reserved for Café.
   - key: remoteServiceUrl
-    label: Remote Service address
+    label: 远端服务地址或邀请链接
     kind: url
     required: true
     default: http://127.0.0.1:15201
-    description: The local end of your SSH tunnel. Use the same address for the browser, pairing and login callbacks.
+    description: 可填写 HTTPS 根地址或 SSH 隧道回环地址，也可直接粘贴管理员发来的完整邀请链接。保存后打开 Collective 即可完成注册并自动配对，无需停用再启用。
   - key: calendar
     label: Current public Work dates
     kind: operation
@@ -157,19 +157,29 @@ configurationVariants:
 steps:
   - text: Open Collective and follow the initial account setup.
     mode: embedded
-  - text: Install the independent Service on the remote computer, listening only on 127.0.0.1:5201.
+  - text: Run the independent Service on a remote loopback address and expose it through an HTTPS reverse proxy. You can enter the HTTPS root address or paste the complete invitation link shared by the administrator.
     mode: remote
-  - text: "Keep the local SSH tunnel running: ssh -N -T -L 127.0.0.1:15201:127.0.0.1:5201 <SSH destination>"
+  - text: "If you do not have a domain, keep an SSH tunnel running and enter http://127.0.0.1:15201 instead: ssh -N -T -L 127.0.0.1:15201:127.0.0.1:5201 <SSH destination>"
     mode: remote
-  - text: Save, disable and enable the plugin, then open Collective to sign in and pair this Café.
+  - text: Save to apply the configuration automatically, then open Collective to register from the invitation and pair this Café.
     mode: remote
 features:
   - id: collective-backend
     name: Collective backend
-    resources: []
+    resources:
+      - type: host-capability
+        id: isolated-text
+      - type: host-capability
+        id: workspace-text
     contributions:
       - type: webhook
         id: collective-console-client
+      - type: webhook
+        id: collective-v1-return-artifact
+      - type: webhook
+        id: collective-v1-return-targets
+      - type: webhook
+        id: collective-v1-resource-grant
       - type: webhook
         id: collective-owner-10
       - type: webhook
@@ -232,6 +242,21 @@ runtime:
   entrypoint: dist/plugin-entrypoint.js
   dataDirectory: collective
 contributions:
+  - type: webhook
+    id: collective-v1-return-artifact
+    path: v1/return-artifact
+    methods: [ POST ]
+    action: { method: collective.v1.owner.http }
+  - type: webhook
+    id: collective-v1-resource-grant
+    path: v1/resource-grant
+    methods: [ POST ]
+    action: { method: collective.v1.owner.http }
+  - type: webhook
+    id: collective-v1-return-targets
+    path: v1/return-targets
+    methods: [ GET ]
+    action: { method: collective.v1.owner.http }
   - type: webhook
     id: collective-console-client
     path: console/client

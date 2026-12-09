@@ -119,15 +119,17 @@ function Get-TrustedPrivateAcl([System.IO.FileSystemInfo] $item) {
 }
 
 function Set-PrivateAcl([System.IO.FileSystemInfo] $item) {
-  $acl = Get-TrustedPrivateAcl $item
+  $prior = Get-TrustedPrivateAcl $item
+  $isDirectory = $item -is [System.IO.DirectoryInfo]
+  # A non-canonical inherited DACL cannot have its inherited rules removed in place.
+  # Replace only the access rules, using a fresh private DACL and the verified owner.
+  $acl = if ($isDirectory) { [System.Security.AccessControl.DirectorySecurity]::new() }
+    else { [System.Security.AccessControl.FileSecurity]::new() }
   $acl.SetAccessRuleProtection($true, $false)
-  foreach ($rule in @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))) {
-    [void] $acl.RemoveAccessRuleSpecific([System.Security.AccessControl.FileSystemAccessRule] $rule)
-  }
-  if (-not $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Equals($currentSid)) {
+  if (-not $prior.GetOwner([System.Security.Principal.SecurityIdentifier]).Equals($currentSid)) {
     $acl.SetOwner($currentSid)
   }
-  [void] $acl.AddAccessRule((New-PrivateRule ($item -is [System.IO.DirectoryInfo])))
+  [void] $acl.AddAccessRule((New-PrivateRule $isDirectory))
   Write-PrivateAcl $item $acl
 }
 

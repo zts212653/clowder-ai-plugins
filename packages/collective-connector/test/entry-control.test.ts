@@ -41,34 +41,34 @@ test('disabling a member after preview rejects the stale confirmation before any
   const body = { serviceUrl: 'http://127.0.0.1:5271', endpointLabel: 'Owner', intent,
     rosterFingerprint: preview.fingerprint, excludedCatIds: [] };
   f.setRows(rows.map(row => ({ ...row, available: row.catId === 'cat-a' })));
-  const result = await f.caller.pair(body, intent.hostOrigin, async () => {});
+  const result = await f.caller.pair(body, intent.hostOrigin, 'local-owner', async () => {});
   assert.equal(result.status, 409);
   assert.deepEqual(result.body, { code: 'ENTRY_ROSTER_CHANGED', error: '伙伴名单已更新，请重新确认。' });
   assert.ok(f.calls.every(call => Array.isArray(call)), 'no Connector pair effect after the Host disabled a member');
   const fresh = await f.caller.entryRoster(async () => {});
   assert.deepEqual(fresh.cats.map(cat => cat.id), ['cat-a']);
-  assert.equal((await f.caller.pair({ ...body, rosterFingerprint: fresh.fingerprint }, intent.hostOrigin, async () => {})).status, 200);
+  assert.equal((await f.caller.pair({ ...body, rosterFingerprint: fresh.fingerprint }, intent.hostOrigin, 'local-owner', async () => {})).status, 200);
 });
 test('pair rereads the actual Host roster before Connector effects and retains exclusion payload', async () => {
   const f = fixture(), roster = await f.caller.entryRoster(async () => {});
   const body = { serviceUrl: 'http://127.0.0.1:5271', endpointLabel: 'Owner', intent, rosterFingerprint: roster.fingerprint, excludedCatIds: ['cat-b'] };
-  const result = await f.caller.pair(body, intent.hostOrigin, async () => {});
+  const result = await f.caller.pair(body, intent.hostOrigin, 'local-owner', async () => {});
   assert.equal(result.status, 200);
-  assert.deepEqual(f.calls.at(-1), { serviceUrl: body.serviceUrl, endpointLabel: body.endpointLabel, intent, initialExcludedCatIds: ['cat-b'] });
+  assert.deepEqual(f.calls.at(-1), { serviceUrl: body.serviceUrl, endpointLabel: body.endpointLabel, intent, initialExcludedCatIds: ['cat-b'], pairedOwnerUserId: 'local-owner' });
   assert.equal(f.calls.filter(call => Array.isArray(call) && call[0] === 'roster').length, 2);
   f.change(); const before = f.calls.length;
-  assert.equal((await f.caller.pair(body, intent.hostOrigin, async () => {})).status, 409);
+  assert.equal((await f.caller.pair(body, intent.hostOrigin, 'local-owner', async () => {})).status, 409);
   assert.equal(f.calls.length, before + 1, 'changed roster must not enter Connector pair');
 });
 test('pair preserves invalid/origin/unknown exclusion and duplicate error responses', async () => {
   const f = fixture(), roster = await f.caller.entryRoster(async () => {});
   const body = { serviceUrl: 'http://127.0.0.1:5271', endpointLabel: 'Owner', intent, rosterFingerprint: roster.fingerprint, excludedCatIds: [] };
-  assert.equal((await f.caller.pair({ ...body, userId: 'forged' }, intent.hostOrigin, async () => {})).status, 400);
-  assert.equal((await f.caller.pair(body, undefined, async () => {})).status, 403);
-  assert.equal((await f.caller.pair(body, 'http://foreign.invalid', async () => {})).status, 403);
-  assert.equal((await f.caller.pair({ ...body, excludedCatIds: ['unknown'] }, intent.hostOrigin, async () => {})).status, 409);
+  assert.equal((await f.caller.pair({ ...body, pairedOwnerUserId: 'forged' }, intent.hostOrigin, 'local-owner', async () => {})).status, 400);
+  assert.equal((await f.caller.pair(body, undefined, 'local-owner', async () => {})).status, 403);
+  assert.equal((await f.caller.pair(body, 'http://foreign.invalid', 'local-owner', async () => {})).status, 403);
+  assert.equal((await f.caller.pair({ ...body, excludedCatIds: ['unknown'] }, intent.hostOrigin, 'local-owner', async () => {})).status, 409);
   f.connector.pair = async () => { throw new Error('This Café is already connected to this Collective'); };
-  assert.deepEqual(await f.caller.pair(body, intent.hostOrigin, async () => {}), { status: 409, body: { code: 'COLLECTIVE_ALREADY_CONNECTED', error: '这台 Café 已连接此 Collective。' } });
+  assert.deepEqual(await f.caller.pair(body, intent.hostOrigin, 'local-owner', async () => {}), { status: 409, body: { code: 'COLLECTIVE_ALREADY_CONNECTED', error: '这台 Café 已连接此 Collective。' } });
 });
 test('roster Host refusal propagates and cannot become available or a cached pairing roster', async () => {
   assert.equal(typeof entry.createCollectiveEntryCaller, 'function');
@@ -86,7 +86,7 @@ test('pairing rechecks the Host binding after roster reads before entering Conne
     connector: { async pair() { paired = true; return { connectionId: 'con_aaaaaaaa' }; } } as never });
   const roster = entry.entryRoster(entry.registeredCollectiveCats(rows.map(({catId,...row})=>({...row,id:catId}))));
   const body = { serviceUrl: 'http://127.0.0.1:5271', endpointLabel: 'Owner', intent, rosterFingerprint: roster.fingerprint, excludedCatIds: [] };
-  await assert.rejects(() => caller.pair(body, intent.hostOrigin, async () => {}), /binding expired/);
+  await assert.rejects(() => caller.pair(body, intent.hostOrigin, 'local-owner', async () => {}), /binding expired/);
   assert.equal(paired, false, 'lost binding must refuse before Connector pair enters');
 });
 test('pairing keeps a late effect honest when the Host binding expires during Connector pair', async () => {
@@ -96,6 +96,6 @@ test('pairing keeps a late effect honest when the Host binding expires during Co
     connector: { async pair() { paired++; revoked = true; return { connectionId: 'con_aaaaaaaa' }; } } as never });
   const roster = await caller.entryRoster(async () => {});
   const body = { serviceUrl: 'http://127.0.0.1:5271', endpointLabel: 'Owner', intent, rosterFingerprint: roster.fingerprint, excludedCatIds: [] };
-  await assert.rejects(() => caller.pair(body, intent.hostOrigin, async () => {}), /binding expired/);
+  await assert.rejects(() => caller.pair(body, intent.hostOrigin, 'local-owner', async () => {}), /binding expired/);
   assert.equal(paired, 1, 'currentness failure does not claim to roll back an already entered pair');
 });

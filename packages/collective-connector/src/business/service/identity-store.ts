@@ -1,10 +1,12 @@
 import { CollectiveServiceError } from './errors.js';
 import { channelRecordKey, initialChannelRecord } from './channel-authority.js';
 import type { HumanAuthProvider, HumanAuthProviderId } from './human-auth-provider.js';
+import type { HumanAuthBindingRecord } from './human-auth-state.js';
 import { type AuthenticatedHuman, findHumanAuthBinding, requireHumanAuthBinding, resolveSession } from './identity-session.js';
 import { listInvites, previewInvite, revokeInvite } from './invite-lifecycle.js';
 import {
   applyAuthenticatedIdentity,
+  createHumanRecord,
   createHumanSession,
   findAuthAttempt,
   requiredIdentityLabel,
@@ -13,6 +15,7 @@ import {
   validatePendingAttempt,
 } from './human-auth-transitions.js';
 import { requireMembership, requireSteward } from './membership-authority.js';
+import { PasscodeHumanAuthProvider } from './passcode-human-auth-provider.js';
 import {
   createSecret,
   createStableId,
@@ -26,6 +29,7 @@ import {
   type HumanAuthIntent,
   type HumanRecord,
   membershipKey,
+  type MutableServiceState,
   type ServiceState,
 } from './state.js';
 
@@ -38,13 +42,24 @@ export type BeginHumanAuthIntent =
   | { readonly kind: 'accept_invite'; readonly inviteToken: string }
   | { readonly kind: 'login' };
 
+export type PasscodeAuthRequest = { handle: string; passcode: string } & (
+  | { kind: 'setup'; secret: string; displayName: string }
+  | { kind: 'redeem'; inviteToken: string; displayName: string }
+  | { kind: 'login' }
+);
+
 export class CollectiveIdentityStore {
+  private readonly passcode?: PasscodeHumanAuthProvider;
+
   constructor(
     private readonly persistence: PersistentServiceState,
     private readonly now: () => number,
     private readonly humanAuthProvider?: HumanAuthProvider,
     private humanAuthRedirectUri = 'http://127.0.0.1/api/auth/github/callback',
-  ) {}
+    private readonly humanAuthProviderIds: readonly HumanAuthProviderId[] = ['github'],
+  ) {
+    if (humanAuthProviderIds.includes('passcode')) this.passcode = new PasscodeHumanAuthProvider();
+  }
 
   configureHumanAuthRedirectUri(value: string): void {
     this.humanAuthRedirectUri = value;
@@ -57,20 +72,10 @@ export class CollectiveIdentityStore {
   async consumeBootstrap(input: { secret: string; displayName: string }) {
     const displayName = requiredIdentityLabel(input.displayName, 'displayName');
     return this.persistence.transaction((state) => {
-      if (state.bootstrap.consumedAt) {
-        throw new CollectiveServiceError('BOOTSTRAP_ALREADY_CONSUMED', 'Owner bootstrap was already consumed', 409);
-      }
       const now = this.now();
-      if (Date.parse(state.bootstrap.expiresAt) < now) {
-        throw new CollectiveServiceError('BOOTSTRAP_EXPIRED', 'Owner bootstrap expired', 410);
-      }
-      if (!secretMatches(input.secret, state.bootstrap.tokenDigest)) {
-        throw new CollectiveServiceError('INVALID_BOOTSTRAP', 'Owner bootstrap is invalid', 401);
-      }
-      state.bootstrap.consumedAt = new Date(now).toISOString();
-      const owner = createHumanSession(state, displayName, now);
-      state.bootstrap.ownerHumanId = owner.human.humanId;
-      return owner;
+      if (!this.humanAuthProviderIds.includes('github'))
+        throw new CollectiveServiceError('AUTH_PROVIDER_NOT_READY', 'Use an enabled provider for owner setup', 503);
+      return createHumanSession(state, registerBootstrapOwner(state, input.secret, displayName, now), now);
     });
   }
 
@@ -192,19 +197,19 @@ export class CollectiveIdentityStore {
 
   getHumanAuthProviders() {
     const provider = this.humanAuthProvider;
-    return [
-      {
-        id: 'github' as const,
+    return this.humanAuthProviderIds.map((id) => id === 'passcode'
+      ? { id, ready: true as const, setupSupported: false as const }
+      : {
+        id,
         ready: provider?.id === 'github' && provider.readiness.ready,
         ...(!(provider?.id === 'github' && provider.readiness.ready)
           ? { reason: provider?.readiness.ready === false ? provider.readiness.reason : ('not_configured' as const) }
           : {}),
-      },
-    ];
+      });
   }
 
   async beginHumanAuth(input: {
-    provider: HumanAuthProviderId;
+    provider: 'github';
     intent: BeginHumanAuthIntent;
     sessionToken?: string;
     ttlMs?: number;
@@ -236,35 +241,59 @@ export class CollectiveIdentityStore {
     };
   }
 
-  async completeHumanAuth(input: { provider: HumanAuthProviderId; state: string; code: string; ttlMs?: number }) {
+  async completeHumanAuth(input: { provider: 'github'; state: string; code: string; ttlMs?: number }) {
     const provider = this.requireReadyProvider(input.provider);
     const before = this.persistence.snapshot();
     const attempt = findAuthAttempt(before, input.provider, input.state);
     validatePendingAttempt(attempt, this.now());
     const identity = await provider.authenticate({ code: input.code, redirectUri: attempt.redirectUri });
     validateExternalIdentity(identity);
-    const completionToken = createSecret();
     return this.persistence.transaction((state) => {
       const currentAttempt = findAuthAttempt(state, input.provider, input.state);
       const now = this.now();
       validatePendingAttempt(currentAttempt, now);
       const result = applyAuthenticatedIdentity(state, currentAttempt.intent, input.provider, identity, now);
       currentAttempt.consumedAt = new Date(now).toISOString();
-      const completionId = createStableId('auth_completion_');
-      state.humanAuthCompletions[completionId] = {
-        completionId,
-        tokenDigest: digestSecret(completionToken),
-        sessionId: createStableId('session_'),
-        humanId: result.human.humanId,
-        ...(result.collectiveId ? { collectiveId: result.collectiveId } : {}),
-        expiresAt: new Date(now + (input.ttlMs ?? 5 * 60 * 1_000)).toISOString(),
-      };
-      return {
-        completionId,
-        completionToken,
-        human: result.human,
-        ...(result.collectiveId ? { collectiveId: result.collectiveId } : {}),
-      };
+      return issueCompletion(state, result, now, input.ttlMs);
+    });
+  }
+
+  async completePasscodeAuth(input: PasscodeAuthRequest, source: string) {
+    const provider = this.passcode;
+    if (!provider) throw new CollectiveServiceError('AUTH_PROVIDER_NOT_READY', 'Passcode authentication is disabled', 503);
+    const handle = provider.handle(input.handle);
+    const now = this.now();
+    provider.admit(input.kind, source, input.kind === 'redeem' ? digestSecret(input.inviteToken) : handle, now);
+    const before = this.persistence.snapshot();
+    if (input.kind === 'login') {
+      const binding = findPasscodeBinding(before, handle);
+      const verified = await provider.matches(input.passcode, binding?.passcode);
+      if (!verified || !binding) invalidPasscode();
+      return this.persistence.transaction((state) => {
+        const current = state.humanAuthBindings[binding.bindingId];
+        const human = current ? state.humans[current.humanId] : undefined;
+        if (!human || current?.provider !== provider.id || current.passcode.digest !== binding.passcode.digest) invalidPasscode();
+        const at = this.now();
+        const result = applyAuthenticatedIdentity(state, { kind: 'login' }, provider.id, provider.identity(handle, human.displayName), at);
+        return issueCompletion(state, result, at);
+      });
+    }
+
+    const displayName = requiredIdentityLabel(input.displayName, 'displayName');
+    const intent = input.kind === 'redeem'
+      ? resolveAuthIntent(before, { kind: 'accept_invite', inviteToken: input.inviteToken }, undefined, now)
+      : undefined;
+    if (input.kind === 'setup') requireBootstrap(before, input.secret, now);
+    const verifier = await provider.enroll(input.passcode);
+    return this.persistence.transaction((state) => {
+      const at = this.now();
+      if (findPasscodeBinding(state, handle))
+        throw new CollectiveServiceError('AUTH_IDENTITY_CONFLICT', 'This sign-in handle is already registered', 409);
+      const ownerIntent = input.kind === 'setup'
+        ? { kind: 'bind' as const, humanId: registerBootstrapOwner(state, input.secret, displayName, at).humanId }
+        : intent!;
+      const result = applyAuthenticatedIdentity(state, ownerIntent, provider.id, provider.identity(handle, displayName), at, verifier);
+      return issueCompletion(state, result, at);
     });
   }
 
@@ -287,17 +316,10 @@ export class CollectiveIdentityStore {
       if (!human) {
         throw new CollectiveServiceError('AUTH_COMPLETION_INVALID', 'Human auth completion is invalid', 401);
       }
-      const sessionToken = createSecret();
-      state.sessions[completion.sessionId] = {
-        sessionId: completion.sessionId,
-        humanId: human.humanId,
-        tokenDigest: digestSecret(sessionToken),
-        createdAt: new Date(now).toISOString(),
-      };
+      const session = createHumanSession(state, human, now, completion.sessionId);
       completion.consumedAt = new Date(now).toISOString();
       return {
-        human,
-        sessionToken,
+        ...session,
         ...(completion.collectiveId ? { collectiveId: completion.collectiveId } : {}),
       };
     });
@@ -314,11 +336,52 @@ export class CollectiveIdentityStore {
 
   private requireReadyProvider(providerId: HumanAuthProviderId): HumanAuthProvider {
     const provider = this.humanAuthProvider;
-    if (!provider || provider.id !== providerId || !provider.readiness.ready) {
+    if (!this.humanAuthProviderIds.includes(providerId) || !provider || provider.id !== providerId || !provider.readiness.ready) {
       throw new CollectiveServiceError('AUTH_PROVIDER_NOT_READY', 'Human auth provider is not configured', 503);
     }
     return provider;
   }
+}
+
+function findPasscodeBinding(state: ServiceState, handle: string) {
+  return Object.values(state.humanAuthBindings).find((binding): binding is Extract<HumanAuthBindingRecord, { provider: 'passcode' }> =>
+    binding.provider === 'passcode' && binding.providerSubject === handle,
+  );
+}
+
+function invalidPasscode(): never {
+  throw new CollectiveServiceError('AUTH_PASSCODE_INVALID', 'The handle or passcode is incorrect', 401);
+}
+
+function requireBootstrap(state: ServiceState, secret: string, now: number): void {
+  if (state.bootstrap.consumedAt)
+    throw new CollectiveServiceError('BOOTSTRAP_ALREADY_CONSUMED', 'Owner bootstrap was already consumed', 409);
+  if (Date.parse(state.bootstrap.expiresAt) < now)
+    throw new CollectiveServiceError('BOOTSTRAP_EXPIRED', 'Owner bootstrap expired', 410);
+  if (!secretMatches(secret, state.bootstrap.tokenDigest))
+    throw new CollectiveServiceError('INVALID_BOOTSTRAP', 'Owner bootstrap is invalid', 401);
+}
+
+function registerBootstrapOwner(state: MutableServiceState, secret: string, displayName: string, now: number) {
+  requireBootstrap(state, secret, now);
+  const owner = createHumanRecord(state, displayName, now);
+  state.bootstrap.consumedAt = new Date(now).toISOString();
+  state.bootstrap.ownerHumanId = owner.humanId;
+  return owner;
+}
+
+function issueCompletion(state: MutableServiceState, result: { human: HumanRecord; collectiveId?: string }, now: number, ttlMs = 300_000) {
+  const completionToken = createSecret();
+  const completionId = createStableId('auth_completion_');
+  state.humanAuthCompletions[completionId] = {
+    completionId,
+    tokenDigest: digestSecret(completionToken),
+    sessionId: createStableId('session_'),
+    humanId: result.human.humanId,
+    ...(result.collectiveId ? { collectiveId: result.collectiveId } : {}),
+    expiresAt: new Date(now + ttlMs).toISOString(),
+  };
+  return { completionId, completionToken, ...result };
 }
 
 function resolveAuthIntent(

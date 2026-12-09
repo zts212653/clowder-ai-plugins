@@ -1,0 +1,346 @@
+import type {
+  CollectiveV1SessionDetail,
+  CollectiveV1SessionIndex,
+  CollectiveV1SharedAttachment,
+} from '@collective/contracts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CollectiveV1Composer } from './CollectiveV1Composer.js';
+import { CollectiveV1Lifecycle } from './CollectiveV1Lifecycle.js';
+import { CollectiveV1Members } from './CollectiveV1Members.js';
+import { CollectiveV1Messages } from './CollectiveV1Messages.js';
+import { CollectiveV1CreateSession, CollectiveV1Sessions } from './CollectiveV1Sessions.js';
+import { CollectiveV1Work } from './CollectiveV1Work.js';
+import { type ClientRequest, collectiveClientErrorMessage } from './client-request.js';
+import { collectiveV1Api, receiveCollectiveChanges, type V1Subscribe } from './collective-v1-client.js';
+import { CollectiveResourceGrant } from './CollectiveResourceGrant.js';
+import type { PluginPairingStatus } from './pairing-bridge.js';
+import { pluginHostFrame } from './plugin-frame-bridge.js';
+
+export function CollectiveV1Workspace({
+  collectiveId,
+  collectiveName,
+  canInvite,
+  notice,
+  request,
+  subscribe,
+  onInvite,
+  onPair,
+  onPaired,
+  pairingStatus,
+}: {
+  readonly collectiveId: string;
+  readonly collectiveName: string;
+  readonly canInvite: boolean;
+  readonly notice?: string;
+  readonly request: ClientRequest;
+  readonly subscribe: V1Subscribe;
+  readonly onInvite: () => Promise<void>;
+  readonly onPair: () => Promise<void>;
+  readonly onPaired: () => void;
+  readonly pairingStatus?: PluginPairingStatus;
+}) {
+  const api = useMemo(() => collectiveV1Api(request), [request]);
+  const hostOrigin = window.parent === window ? null : new URLSearchParams(location.search).get('hostOrigin');
+  const [index, setIndex] = useState<CollectiveV1SessionIndex>();
+  const [detail, setDetail] = useState<CollectiveV1SessionDetail>();
+  const [selected, setSelected] = useState<string>();
+  const [revision, setRevision] = useState(0);
+  const [navOpen, setNavOpen] = useState(false);
+  const [showHostNav, setShowHostNav] = useState(false);
+  const [hostScheme, setHostScheme] = useState<'light' | 'dark'>();
+  const [creating, setCreating] = useState(false);
+  const [work, setWork] = useState<CollectiveV1SharedAttachment>();
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [grant, setGrant] = useState<CollectiveV1SessionDetail['bindings'][number]>();
+  const [paired, setPaired] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const input = useRef(selected);
+  input.current = selected;
+  const refresh = useCallback(() => setRevision((current) => current + 1), []);
+  const active = detail?.session.sessionId === selected ? detail : undefined;
+  useEffect(() => {
+    if (pairingStatus === 'paired') refresh();
+  }, [pairingStatus, refresh]);
+  useEffect(() => {
+    const abort = new AbortController();
+    void receiveCollectiveChanges(subscribe, collectiveId, abort.signal, refresh);
+    return () => abort.abort();
+  }, [collectiveId, subscribe, refresh]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh the index after Service changes
+  useEffect(() => {
+    const abort = new AbortController();
+    void api
+      .list(collectiveId, abort.signal)
+      .then((result) => {
+        if (abort.signal.aborted) return;
+        setIndex(result);
+        setSelected((previous) =>
+          result.sessions.some((session) => session.sessionId === previous)
+            ? previous
+            : (result.sessions.find((session) => session.status === 'active')?.sessionId ??
+              result.sessions[0]?.sessionId),
+        );
+      })
+      .catch((cause) => {
+        if (!abort.signal.aborted) setError(collectiveClientErrorMessage(cause));
+      });
+    return () => abort.abort();
+  }, [api, collectiveId, revision]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh the detail after Service changes
+  useEffect(() => {
+    if (!selected) return;
+    const abort = new AbortController();
+    void api
+      .detail(selected, abort.signal)
+      .then((result) => {
+        if (!abort.signal.aborted) setDetail(result);
+      })
+      .catch((cause) => {
+        if (!abort.signal.aborted) setError(collectiveClientErrorMessage(cause));
+      });
+    return () => abort.abort();
+  }, [api, revision, selected]);
+  useEffect(() => {
+    if (!hostOrigin) return;
+    const frame = pluginHostFrame();
+    if (frame) return frame.theme(setHostScheme);
+    const receive = (event: MessageEvent) => {
+      if (event.source !== window.parent || event.origin !== hostOrigin) return;
+      if (event.data?.type === 'collective:v1-slot-ready') {
+        setShowHostNav(true);
+        const scheme = event.data.scheme;
+        if (scheme === 'light' || scheme === 'dark') setHostScheme(scheme);
+      }
+      if (event.data?.type === 'collective:v1-create') setCreating(true);
+      if (event.data?.type === 'collective:v1-select' && typeof event.data.sessionId === 'string') {
+        if (input.current !== event.data.sessionId) {
+          setSelected(event.data.sessionId);
+          setMembersOpen(false);
+          setWork(undefined);
+          setError('');
+        }
+      }
+      if (event.data?.type === 'collective:v1-paired') {
+        setPaired(true);
+        onPaired();
+        refresh();
+      }
+    };
+    window.addEventListener('message', receive);
+    window.parent.postMessage({ type: 'collective:context-ready' }, hostOrigin);
+    return () => window.removeEventListener('message', receive);
+  }, [hostOrigin, onPaired, refresh]);
+  useEffect(() => {
+    if (!hostOrigin || !index || pluginHostFrame()) return;
+    window.parent.postMessage(
+      {
+        type: 'collective:v1-sessions',
+        humanId: index.humanId,
+        collectiveId,
+        selected,
+        sessions: index.sessions.map((session) => ({
+          id: session.sessionId,
+          title: session.title,
+          status: session.status,
+          collapsed: session.collapsedByHumanIds.includes(index.humanId),
+          count: session.memberHumanIds.length,
+        })),
+      },
+      hostOrigin,
+    );
+  }, [hostOrigin, index, collectiveId, selected]);
+  const execute = async (action: () => Promise<unknown>) => {
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+      refresh();
+      return true;
+    } catch (cause) {
+      setError(collectiveClientErrorMessage(cause));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const select = (id: string) => {
+    setSelected(id);
+    setMembersOpen(false);
+    setNavOpen(false);
+    setWork(undefined);
+    setError('');
+  };
+  const openWork = (attachment: CollectiveV1SharedAttachment) => {
+    if (hostOrigin && showHostNav)
+      window.parent.postMessage({ type: 'collective:v1-work-open', attachment }, hostOrigin);
+    else setWork(attachment);
+  };
+  const archived = active?.session.status === 'archived';
+  const creator = active?.session.createdByHumanId === index?.humanId;
+  const members = index?.members.filter((member) => active?.session.memberHumanIds.includes(member.humanId)) ?? [];
+  return (
+    <div
+      className={`collective-v1-shell${hostOrigin ? ' is-embedded' : ''}${showHostNav ? ' has-host-nav' : ''}`}
+      data-host-scheme={hostScheme}
+    >
+      {!hostOrigin && (
+        <nav className="collective-v1-rail" aria-label="Collective">
+          <strong>C</strong>
+        </nav>
+      )}
+      {!showHostNav && (
+        <nav
+          className={`collective-v1-nav${navOpen ? ' is-open' : ''}`}
+          aria-label="协作会话"
+          data-slot-page="nav.cafe"
+        >
+          <CollectiveV1Sessions
+            index={index}
+            selected={selected}
+            onSelect={select}
+            onCreate={() => {
+              setNavOpen(false);
+              setCreating(true);
+            }}
+          />
+        </nav>
+      )}
+      <main className="collective-v1-chat">
+        <header className="collective-v1-header">
+          <button
+            className="collective-v1-nav-toggle"
+            type="button"
+            onClick={() => {
+              if (showHostNav && hostOrigin) window.parent.postMessage({ type: 'collective:v1-open-nav' }, hostOrigin);
+              else setNavOpen(!navOpen);
+            }}
+          >
+            会话
+          </button>
+          <h1>{active?.session.title ?? collectiveName}</h1>
+          {canInvite && (
+            <button type="button" onClick={() => void execute(onInvite)} disabled={busy}>
+              邀请成员
+            </button>
+          )}
+          {hostOrigin && !paired && pairingStatus !== 'paired' && (
+            <button type="button" onClick={() => void execute(onPair)} disabled={busy || pairingStatus === 'pending'}>
+              {pairingStatus === 'pending' ? '正在连接本地 Café…' : '连接本地 Café'}
+            </button>
+          )}
+          {active && (
+            <button type="button" onClick={() => setMembersOpen(!membersOpen)} aria-expanded={membersOpen}>
+              成员与猫 · {active.session.memberHumanIds.length + active.bindings.length}
+            </button>
+          )}
+          {active && (
+            <CollectiveV1Lifecycle
+              key={active.session.sessionId}
+              session={active.session}
+              humanId={active.humanId}
+              creator={creator}
+              busy={busy}
+              onApply={(sessionId, action) =>
+                void execute(() => api.change(sessionId, 'lifecycle', 'PATCH', { action }))
+              }
+            />
+          )}
+        </header>
+        {notice && (
+          <output className="collective-v1-status">
+            {notice.startsWith(`${location.origin}/?view=v1#invite=`) ? <a href={notice}>{notice}</a> : notice}
+          </output>
+        )}
+        {error && (
+          <p className="collective-v1-status" role="alert">
+            {error}{' '}
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                refresh();
+              }}
+            >
+              重试
+            </button>
+          </p>
+        )}
+        {active ? (
+          <>
+            {!active.bindings.length && (
+              <p className="collective-v1-status">尚未加入猫猫 · 各成员可以添加自己的猫协助</p>
+            )}
+            <CollectiveV1Messages
+              detail={active}
+              members={members}
+              busy={busy}
+              openWork={openWork}
+              decide={(id, decision) => void execute(() => api.decide(id, decision))}
+            />
+            {archived ? (
+              <p className="collective-v1-status">此会话已归档，历史消息与作品仍可预览。</p>
+            ) : (
+              <CollectiveV1Composer
+                key={active.session.sessionId}
+                bindings={active.bindings}
+                members={members.filter((member) => member.humanId !== active.humanId)}
+                busy={busy}
+                onOpenLocalWorks={
+                  showHostNav && hostOrigin
+                    ? () => window.parent.postMessage({ type: 'collective:v1-open-local-works' }, hostOrigin)
+                    : undefined
+                }
+                send={(value) => execute(() => api.change(active.session.sessionId, 'messages', 'POST', value))}
+              />
+            )}
+            {membersOpen && index && (
+              <CollectiveV1Members
+                detail={active}
+                members={index.members}
+                busy={busy}
+                onSave={(value) => void execute(() => api.change(active.session.sessionId, 'cats', 'POST', value))}
+                onAddMembers={
+                  creator && !archived
+                    ? (memberHumanIds) =>
+                        execute(() => api.change(active.session.sessionId, 'members', 'POST', { memberHumanIds }))
+                    : undefined
+                }
+                onGrant={pluginHostFrame() ? setGrant : undefined}
+                onRemove={(id) =>
+                  void execute(() => api.change(active.session.sessionId, `cats/${encodeURIComponent(id)}`, 'DELETE'))
+                }
+              />
+            )}
+          </>
+        ) : (
+          <p className="collective-v1-empty">
+            {!index || selected ? '正在载入协作会话…' : '选择一个协作会话，或新建一条对话。'}
+          </p>
+        )}
+        {creating && index && (
+          <CollectiveV1CreateSession
+            index={index}
+            busy={busy}
+            close={() => setCreating(false)}
+            onSubmit={(title, memberHumanIds) =>
+              void execute(async () => {
+                const result = await api.create({ collectiveId, title, memberHumanIds });
+                setCreating(false);
+                select(result.session.sessionId);
+              })
+            }
+          />
+        )}
+      </main>
+      {work && <CollectiveV1Work work={work} onClose={() => setWork(undefined)} />}
+      {grant && grant.sessionId === selected && (
+        <CollectiveResourceGrant binding={grant} onClose={() => setGrant(undefined)} onSaved={() => {
+          setGrant(undefined);
+          refresh();
+        }} />
+      )}
+    </div>
+  );
+}

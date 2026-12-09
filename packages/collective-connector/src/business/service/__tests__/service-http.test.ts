@@ -239,6 +239,61 @@ describe('Collective Service HTTP process boundary', () => {
     });
   });
 
+  it('distinguishes invalid and expired invitations from expired GitHub auth attempts', async () => {
+    let now = Date.now();
+    const dataDirectory = await mkdtemp(join(tmpdir(), 'collective-invite-auth-errors-'));
+    directories.push(dataDirectory);
+    const opened = await CollectiveServiceStore.open({
+      dataDirectory,
+      now: () => now,
+      humanAuthProvider: fakeAuthProvider(),
+      humanAuthRedirectUri: 'http://127.0.0.1/api/auth/github/callback',
+    });
+    const server = await startCollectiveServer({ store: opened.store, host: '127.0.0.1', port: 0 });
+    servers.push(server);
+    const owner = await post(server.url, '/api/bootstrap', { secret: opened.bootstrapSecret, displayName: 'Owner' });
+    const collective = await post(server.url, '/api/collectives', { name: 'Test' }, owner.sessionToken);
+    const bind = await post(server.url, '/api/auth/github/begin', { intent: 'bind' }, owner.sessionToken);
+    const boundOwner = await completeAuth(server.url, bind.state, 'owner-code');
+    const invite = await post(server.url, '/api/invites', { collectiveId: collective.collectiveId }, boundOwner.sessionToken);
+
+    now += 23 * 60 * 60 * 1_000 + 59 * 60 * 1_000;
+    const expiringAttempt = await post(server.url, '/api/auth/github/begin', {
+      intent: 'accept_invite', inviteToken: invite.inviteToken,
+    });
+    now += 2 * 60 * 1_000;
+    const expiredInvite = await fetch(
+      `${server.url}/api/auth/github/callback?state=${encodeURIComponent(expiringAttempt.state)}&code=member-code`,
+      { redirect: 'manual' },
+    );
+    expect(expiredInvite.headers.get('location')).toBe('/?authError=invitation_expired');
+
+    const consumed = await post(server.url, '/api/invites', { collectiveId: collective.collectiveId }, boundOwner.sessionToken);
+    const firstAttempt = await post(server.url, '/api/auth/github/begin', {
+      intent: 'accept_invite', inviteToken: consumed.inviteToken,
+    });
+    const secondAttempt = await post(server.url, '/api/auth/github/begin', {
+      intent: 'accept_invite', inviteToken: consumed.inviteToken,
+    });
+    await completeAuth(server.url, firstAttempt.state, 'member-code');
+    const usedInvite = await fetch(
+      `${server.url}/api/auth/github/callback?state=${encodeURIComponent(secondAttempt.state)}&code=member-code`,
+      { redirect: 'manual' },
+    );
+    expect(usedInvite.headers.get('location')).toBe('/?authError=invitation_invalid');
+
+    const currentInvite = await post(server.url, '/api/invites', { collectiveId: collective.collectiveId }, boundOwner.sessionToken);
+    const oldAttempt = await post(server.url, '/api/auth/github/begin', {
+      intent: 'accept_invite', inviteToken: currentInvite.inviteToken,
+    });
+    now += 11 * 60 * 1_000;
+    const expiredAttempt = await fetch(
+      `${server.url}/api/auth/github/callback?state=${encodeURIComponent(oldAttempt.state)}&code=member-code`,
+      { redirect: 'manual' },
+    );
+    expect(expiredAttempt.headers.get('location')).toBe('/?authError=authorization_expired');
+  });
+
   it('rejects runtime ports and disallowed Host origins', async () => {
     const dataDirectory = await mkdtemp(join(tmpdir(), 'collective-http-guard-'));
     directories.push(dataDirectory);

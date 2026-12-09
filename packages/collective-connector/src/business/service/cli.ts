@@ -7,9 +7,10 @@ import { resolveCollectivePublicUrl } from './cli-config.js';
 import { GitHubAppManifestSetup } from './github-app-manifest-setup.js';
 import { ConfigurableGitHubHumanAuthProvider } from './github-human-auth-provider.js';
 import { startCollectiveServer } from './http-server.js';
+import { parseHumanAuthProviders } from './human-auth-provider.js';
 import { CollectiveServiceStore } from './store.js';
 import { loadCollectiveClient } from '../../client-assets.js';
-import { escrowBootstrapSecret, recoverBootstrapSecret, writeBootstrapLink } from './bootstrap-files.js';
+import { collectiveBootstrapUrl, escrowBootstrapSecret, recoverBootstrapSecret, writeBootstrapLink } from './bootstrap-files.js';
 import { createFileAttachmentOwner } from '../../attachment-owner/file-owner.js';
 import { createConfiguredTranscriber } from '../../attachment-owner/local-transcriber.js';
 
@@ -25,6 +26,7 @@ Configuration (environment or a Node --env-file supplied by your service manager
   COLLECTIVE_SERVICE_PUBLIC_URL            canonical browser/tunnel address
   COLLECTIVE_SERVICE_DATA_DIR              persistent Service and attachment data
   COLLECTIVE_SERVICE_ALLOWED_HOST_ORIGINS  comma-separated exact Café origins
+  COLLECTIVE_AUTH_PROVIDERS                github, passcode, or both (default github)
   COLLECTIVE_STICKER_DATA_DIR              provisioned catalogue (default DATA_DIR/stickers)
   COLLECTIVE_STT_URL / COLLECTIVE_STT_MODEL optional existing loopback speech service and pinned model
 
@@ -45,18 +47,20 @@ Stop with SIGTERM or SIGINT. Keep the same data directory on upgrade and restart
   const client = await loadCollectiveClient(new URL('../../../assets/client/', import.meta.url));
   // The standalone byte owner needs a matching decoder. Connector-only Host imports never load this native addon.
   await import('sharp');
-  const humanAuthProvider = new ConfigurableGitHubHumanAuthProvider({
+  const humanAuthProviderIds = parseHumanAuthProviders(process.env.COLLECTIVE_AUTH_PROVIDERS);
+  const humanAuthProvider = humanAuthProviderIds.includes('github') ? new ConfigurableGitHubHumanAuthProvider({
     clientId: process.env.COLLECTIVE_GITHUB_CLIENT_ID,
     clientSecret: process.env.COLLECTIVE_GITHUB_CLIENT_SECRET,
-  });
+  }) : undefined;
   await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
-  const githubAppSetup = await GitHubAppManifestSetup.open({ dataDirectory, provider: humanAuthProvider });
+  const githubAppSetup = humanAuthProvider ? await GitHubAppManifestSetup.open({ dataDirectory, provider: humanAuthProvider }) : undefined;
   const bootstrapSecretPath = resolve(dataDirectory, 'owner-bootstrap.secret');
   const bootstrapUrlPath = resolve(dataDirectory, 'owner-bootstrap.url');
   const stickerDirectory = resolve(process.env.COLLECTIVE_STICKER_DATA_DIR?.trim() || resolve(dataDirectory, 'stickers'));
   const opened = await CollectiveServiceStore.open({
     dataDirectory,
     humanAuthProvider,
+    humanAuthProviderIds,
     messageAttachmentOwner: createFileAttachmentOwner(resolve(dataDirectory, 'attachments'), {
       transcribeAudio,
       stickerDirectories: { memory: resolve(stickerDirectory, 'memory'), collaboration: resolve(stickerDirectory, 'collaboration') },
@@ -69,7 +73,7 @@ Stop with SIGTERM or SIGINT. Keep the same data directory on upgrade and restart
   const bootstrapLinkPath = bootstrapNeeded ? bootstrapUrlPath : undefined;
   if (bootstrapNeeded) {
     const secret = await recoverBootstrapSecret(bootstrapSecretPath, bootstrapUrlPath);
-    await writeBootstrapLink(bootstrapUrlPath, `${publicUrl}#bootstrap=${encodeURIComponent(secret)}`);
+    await writeBootstrapLink(bootstrapUrlPath, collectiveBootstrapUrl(publicUrl, secret));
   } else {
     await rm(bootstrapSecretPath, { force: true });
     await rm(bootstrapUrlPath, { force: true });

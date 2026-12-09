@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type ModulePluginHostShape } from '@clowder-ai/plugin-sdk';
@@ -12,6 +13,7 @@ import { fixture } from './communication-work-custody.fixture.js';
 const manifest = parse(await readFile(new URL('../../../../plugin.yaml', import.meta.url), 'utf8'));
 async function setup() {
   const f = await fixture();
+  const nativeInvocation = new AsyncLocalStorage<boolean>();
   let expired = false,
     nativeReads = 0,
     rosterReads = 0;
@@ -43,7 +45,7 @@ async function setup() {
         return null;
       },
       async list() {
-        rosterReads++;
+        if (nativeInvocation.getStore()) rosterReads++;
         return structuredClone(rows);
       },
     },
@@ -112,7 +114,7 @@ async function setup() {
     async invoke(body: unknown = input, caller: unknown = context()) {
       const action = active.actions['collective.connector.send'];
       expect(typeof action).toBe('function');
-      return action!(body, caller as never);
+      return nativeInvocation.run(true, () => action!(body, caller as never));
     },
     async close() {
       await active.stop({ reason: 'test' });
