@@ -1,0 +1,39 @@
+ns: paasEasterEgg
+inserts:
+  - id: paas-easter-egg
+    anchor: chat.composer.tools
+    at: inside
+    node:
+      title: t:paasEasterEgg.title
+      icon: sparkles
+      scope: page
+      open: { node: paasEasterEgg.panel, as: float }
+popups:
+  paasEasterEgg:
+    at: center
+    focus: true
+    exit: [x, esc]
+views:
+  paasEasterEgg.panel:
+    popup: paasEasterEgg
+    bare: true
+    sources:
+      export: export
+      current: host:currentThread
+    blocks:
+      - type: component
+        use: plugin:official.paas-easter-egg/workbench
+        props:
+          title: t:paasEasterEgg.title
+          download: t:paasEasterEgg.download
+          export: $.export
+          threadId: $.current.id
+          html: { request: panel }
+requests:
+  panel:
+    path: panel
+    query: { threadId: 'host:currentThread.id' }
+  export:
+    path: panel
+    query: { view: export, threadId: 'host:currentThread.id' }
+    refreshMs: 5000

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'">
+  <title>PaaS 彩蛋工作台</title>
+  <style>__STYLES__</style>
+</head>
+<body data-theme="white" data-thread="__THREAD__" data-scenarios="__SCENARIOS__">
+  <main>
+    <header class="masthead">
+      <div>
+        <div class="brand"><img src="__LOGO__" alt="" width="38" height="38"><span>Clowder AI × PaaS技术开发部</span></div>
+        <h1>彩蛋凭证与探索工作台</h1>
+        <p>在当前对话发送 <code>/PaaS-clowder-ai</code>，邀请在线成员为你联签。</p>
+      </div>
+      <div class="illustrations" aria-label="布偶猫 · Ragdoll、缅因猫 · Maine Coon、暹罗猫 · Siamese">
+        <img src="__RAGDOLL__" alt="布偶猫 · Ragdoll" width="72" height="72">
+        <img src="__MAINE__" alt="缅因猫 · Maine Coon" width="72" height="72">
+        <img src="__SIAMESE__" alt="暹罗猫 · Siamese" width="72" height="72">
+      </div>
+    </header>
+
+    <section class="section" aria-labelledby="credential-title">
+      <div class="section-head">
+        <h2 id="credential-title">入席凭证</h2>
+        <div class="actions">
+          <select id="history" aria-label="选择历史凭证" disabled></select>
+          <button id="refresh" type="button">更新凭证</button>
+        </div>
+      </div>
+      <p id="empty" class="empty">联签完成后，凭证会显示在这里。</p>
+      <div id="preview"></div>
+      <div id="personalize" hidden>
+        <div class="fields">
+          <label>称呼<input id="recipient" maxlength="64" autocomplete="off" placeholder="PaaS 活动参与者"></label>
+          <label>主题<select id="theme"><option value="white">极简白</option><option value="warm">暖杏</option></select></label>
+          <label class="goal">共同愿景<textarea id="goal" maxlength="240" rows="2" placeholder="留空沿用 Clowder 共同愿景"></textarea></label>
+        </div>
+        <div class="actions">
+          <button class="primary" type="button" id="save">保存凭证样式</button>
+          <button type="button" id="copy">复制凭证摘要</button>
+        </div>
+      </div>
+      <p id="status" class="status" role="status"></p>
+    </section>
+
+    <section class="section rewards" aria-label="活动奖品">
+      <article>
+        <h2>第一重 · 晒凭证抽好礼</h2>
+        <p>晒 HTML 凭证截图和一句真实体验。</p>
+        <ul><li>保温随行杯（15 份）</li><li>晴雨折叠伞（15 份）</li><li>磁吸手机支架（20 份）</li><li>1 位「桌面全套锦鲤」获得三件套</li></ul>
+      </article>
+      <article>
+        <h2>第二重 · 晒实战赢外设</h2>
+        <p>晒真实任务的协作过程与成果截图。评审参考实战落地价值、多模型协作完整度和玩法创意。</p>
+        <ul><li>无线人体工学鼠标（3 份）</li><li>主动降噪无线耳机（3 份）</li><li>100W／35W 快充移动电源（5 份）</li></ul>
+      </article>
+    </section>
+
+    <section class="section" aria-labelledby="scenarios-title">
+      <div class="section-head">
+        <h2 id="scenarios-title">实战探索</h2>
+        <div class="actions"><span id="batch" aria-live="polite"></span><button id="next" type="button">换一批</button></div>
+      </div>
+      <p class="explore-note"><strong>选做不限题</strong>，也欢迎解决你手头任意真实开发任务。</p>
+      <div id="scenarios" class="scenarios"></div>
+      <p id="scenario-status" class="status" role="status"></p>
+    </section>
+  </main>
+  <script>__BRIDGE__</script>
+  <script>__PANEL__</script>
+</body>
+</html>

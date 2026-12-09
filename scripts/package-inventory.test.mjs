@@ -48,6 +48,7 @@ test('public runtime sources declare a catalog destination or a reviewed noncata
   // Pending admission is not a permanent source-only decision.
   // Keep this list explicit: deriving it from missing catalog rows hides omissions.
   const noncatalog = new Set([
+    'official.paas-easter-egg', // Source-only campaign build for local Host acceptance.
     'official.feedback', // Admission pending: https://github.com/zts212653/clowder-ai-plugins/issues/212
     'official.superagent', // Admission pending: https://github.com/zts212653/clowder-ai-plugins/issues/214
     'official.tripo-studio', // Source-only installation.

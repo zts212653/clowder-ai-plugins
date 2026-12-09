@@ -1,0 +1,91 @@
+import { strict as assert } from 'node:assert';
+import test from 'node:test';
+import { fixture } from './fixture.mjs';
+import { createService } from '../dist/service.js';
+import { scenarioBatch } from '../dist/scenarios.js';
+
+const passkey = '/PaaS-clowder-ai';
+const roles = ['architect', 'reviewer', 'designer'];
+
+test('accepts exactly the passphrase, requires the true human origin, and replays the same minute', async () => {
+  const f = fixture();
+  const service = createService(f.host);
+  for (const invalid of ['/paas-clowder-ai', passkey + ' now', '', 1]) {
+    await assert.rejects(service.start({ passkey: invalid }, f.caller()), { status: 400 });
+  }
+  f.message.content = 'repeat ' + passkey;
+  await assert.rejects(service.start({ passkey }, f.caller()), { status: 403 });
+  f.message.content = passkey;
+  f.message.from = { kind: 'agent' };
+  await assert.rejects(service.start({ passkey }, f.caller()), { status: 403 });
+  f.message.from = { kind: 'user', userId: f.userId };
+  const first = await service.start({ passkey: ' ' + passkey + ' ' }, f.caller());
+  const duplicate = await service.start({ passkey }, f.caller(undefined, 'same-minute'));
+  assert.equal(first.id, duplicate.id);
+  f.message.timestamp += 60_000;
+  const later = await service.start({ passkey }, f.caller(undefined, 'next-minute'));
+  assert.notEqual(first.id, later.id);
+  assert.equal(f.storage.size, 2);
+});
+
+for (const available of [1, 2, 3, 4]) {
+  test(available + ' available members complete actual signatures with up to three seats', async () => {
+    const ids = ['codeagent', 'second', 'third', 'fourth'].slice(0, available);
+    const f = fixture(ids);
+    const service = createService(f.host);
+    const start = await service.start({ passkey }, f.caller());
+    const count = Math.min(available, 3);
+    assert.equal(start.seats.length, count);
+    assert.equal(start.myRole, 'architect');
+    let result = start;
+    for (const [index, cat] of ids.slice(0, count).entries()) {
+      assert.equal(result.next.catId, cat);
+      result = await service.sign({
+        voucherId: start.id, roleKey: roles[index], blessing: '寄语 ' + index, finalize: index === count - 1,
+      }, f.caller(cat));
+      assert.equal(result.status, index === count - 1 ? 'issued' : 'pending');
+    }
+    assert.match(result.fingerprint, /^[A-F0-9]{12}$/);
+    assert.equal(result.next, undefined);
+    assert.equal(result.seats.filter(seat => seat.blessing).length, count);
+    assert.doesNotMatch(JSON.stringify(result), /codeagent|second|third|fourth/i);
+  });
+}
+
+test('parallel signers retry an unapplied CAS and preserve all signatures', async () => {
+  const ids = ['first', 'second', 'third'];
+  const f = fixture(ids);
+  const service = createService(f.host);
+  const start = await service.start({ passkey }, f.caller());
+  f.forceConflict();
+  await Promise.all(ids.map((cat, index) => service.sign({
+    voucherId: start.id, roleKey: roles[index], blessing: '并发寄语 ' + index, finalize: true,
+  }, f.caller(cat))));
+  const result = await service.read({ voucherId: start.id }, f.caller());
+  assert(f.conflicts > 0);
+  assert.equal(result.status, 'issued');
+  assert.deepEqual(result.seats.map(seat => seat.blessing), ['并发寄语 0', '并发寄语 1', '并发寄语 2']);
+});
+
+test('disabled pending members do not hold up a previously signed member or authorize a foreign signer', async () => {
+  const f = fixture(['first', 'second', 'third']);
+  const service = createService(f.host);
+  const start = await service.start({ passkey }, f.caller());
+  const sign = { voucherId: start.id, roleKey: 'architect', blessing: '原始寄语', finalize: true };
+  await assert.rejects(service.sign(sign, f.caller('other')), { status: 403 });
+  assert.equal((await service.sign(sign, f.caller())).status, 'pending');
+  f.members.slice(1).forEach(member => { member.available = false; });
+  const result = await service.sign({ ...sign, blessing: '重复调用' }, f.caller());
+  assert.equal(result.status, 'issued');
+  assert.deepEqual(result.seats.map(seat => seat.blessing), ['原始寄语']);
+  await assert.rejects(service.read({ voucherId: start.id }, { ...f.caller(), threadId: 'elsewhere' }), { status: 404 });
+});
+
+test('20 optional scenarios appear once across five batches and cycle', () => {
+  const batches = Array.from({ length: 5 }, (_, index) => scenarioBatch(index + 1));
+  assert(batches.every(batch => batch.items.length === 4 && batch.totalBatches === 5 && batch.note.includes('选做不限题')));
+  assert.deepEqual(batches.map(batch => batch.nextBatch), [2, 3, 4, 5, 1]);
+  assert.equal(new Set(batches.flatMap(batch => batch.items.map(item => item.id))).size, 20);
+  assert.deepEqual(batches[0].items.map(item => item.feature), ['F311', 'F031', 'F309', 'F318']);
+  assert.throws(() => scenarioBatch(6), { status: 400 });
+});

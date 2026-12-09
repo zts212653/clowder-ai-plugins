@@ -1,0 +1,48 @@
+import { strict as assert } from 'node:assert';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { credentialHtml, publicText } from '../dist/credential-html.js';
+import { panelHtml } from '../dist/panel-html.js';
+
+const origin = 'data:image/svg+xml;base64,PHN2Zy8+';
+const html = await readFile(new URL('../dist/panel.html', import.meta.url), 'utf8');
+const css = await readFile(new URL('../dist/credential.css', import.meta.url), 'utf8');
+
+test('credential escapes every user field and strips recognizable private locators and credentials', () => {
+  const text = '<img onerror="boom"> & \' <script>alert(1)</script>';
+  const result = credentialHtml({
+    id: 'paas-' + '1'.repeat(32), createdAt: 100, issuedAt: 200, theme: 'warm', recipientHandle: text,
+    userGoal: text, seats: [{ catId: 'internal-member', role: 'architect', blessing: text }],
+  }, origin, css);
+  assert.equal(result.match(/&lt;img onerror=&quot;boom&quot;&gt; &amp; &#39;/g).length, 3);
+  assert.doesNotMatch(result, /<script|internal-member|<img onerror/);
+  for (const sensitive of ['C:\\private\\data', '/home/name/repo', 'git@example.internal:team/repo.git',
+    'https://repo.internal/team/repo', 'api_key=secret-value', 'Bearer a-credential', '密钥：abc']) {
+    assert.equal(publicText(sensitive), '〔内容已隐藏〕', sensitive);
+  }
+  assert.equal(publicText('欢迎内部称呼', ['内部称呼']), '欢迎成员');
+});
+
+test('assets and styles are inline, with campaign fonts and red lines enforced', async () => {
+  const panel = panelHtml(html, '"><img src="https://invalid.example">');
+  assert(!panel.includes('<img src="https:'));
+  assert.match(panel, /data-thread="&quot;&gt;&lt;img/);
+  for (const reference of panel.matchAll(/<(?:img|script|link)\b[^>]*?\b(?:src|href)="([^"]+)"/g)) {
+    assert.match(reference[1], /^data:image\/(svg\+xml|png);base64,/);
+  }
+  assert.match(panel, /default-src 'none'/);
+  assert.match(panel, /connect-src 'none'/);
+  assert.match(panel, /选做不限题/);
+  for (const prize of ['保温随行杯（15 份）', '晴雨折叠伞（15 份）', '磁吸手机支架（20 份）',
+    '桌面全套锦鲤', '无线人体工学鼠标（3 份）', '主动降噪无线耳机（3 份）', '快充移动电源（5 份）']) {
+    assert(panel.includes(prize));
+  }
+  const forbidden = [
+    '/' + 'clowder' + '-party', '#' + '猫群' + '集结', 'AI 工程实践' + '精华合集', '官方限定' + '纪念徽章',
+    'PaaS 限定' + '猫猫周边加码池', '团队活跃' + '彩蛋', 'Microsoft' + ' YaHei', '微' + '软雅黑',
+    'system' + '-ui', 'ui-sans' + '-serif', '宪' + '宪', '砚' + '砚', '烁' + '烁',
+  ];
+  for (const word of forbidden) assert(!panel.includes(word) && !css.includes(word), word);
+  const svg = await readFile(new URL('../assets/logo.svg', import.meta.url), 'utf8');
+  assert.doesNotMatch(svg, /<script|<foreignObject|(?:src|href)\s*=\s*["'](?!data:|#)/i);
+});
