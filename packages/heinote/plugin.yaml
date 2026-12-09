@@ -1,0 +1,40 @@
+pluginId: local.heinote
+version: 0.1.0-alpha.10
+contractVersion: 0.4.0-candidate.0
+name: 小黑笔记
+icon: { type: png, src: assets/heinote-icon.png }
+description:
+  default: 在工作台使用小黑笔记原版网页，并让 Agent 搜索、读取和编辑笔记。
+  translations:
+    en: Open the original HeiNote app in the workbench and let agents search, read, and edit notes.
+steps:
+  - text: 在小黑笔记的账号设置中创建 Agent 令牌，并勾选「允许嵌入」。
+  - text: 在下方保存令牌并启用插件，然后从工作台的工具列表打开「小黑笔记」。
+  - text: Agent 使用 heinote_invoke 调用官方 JSON API。接口契约见 https://heinote.shrc.babelgo.cn/api/v1/agent-api.md
+configuration:
+  - key: token
+    label: Agent 令牌
+    kind: secret
+    required: true
+    description: 填写小黑笔记为此插件创建的 notes_ 令牌。希望编辑时请选择读写令牌。
+contributions:
+  - type: webhook
+    id: heinote-workbench
+    path: console/client
+    methods: [POST]
+    action: { method: heinote.launch }
+  - type: mcp
+    id: heinote
+    runtime: { transport: stdio, entrypoint: src/mcp-entrypoint.js }
+    sharedFactory: { module: src/mcp-server.js, export: createHeiNoteMcpServer }
+features:
+  - id: heinote
+    name: 小黑笔记
+    resources: []
+    contributions:
+      - { type: webhook, id: heinote-workbench }
+      - { type: mcp, id: heinote }
+runtime:
+  transport: builtin
+  entrypoint: src/index.js
+  dataDirectory: heinote
