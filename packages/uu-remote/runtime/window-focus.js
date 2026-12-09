@@ -126,6 +126,15 @@ public static class ClowderWindowFocus
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+    [DllImport("user32.dll")]
+    private static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
     private static readonly HashSet<string> BrowserNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "msedge", "chrome", "brave", "firefox", "vivaldi", "opera",
@@ -166,6 +175,33 @@ public static class ClowderWindowFocus
         catch
         {
             return 0;
+        }
+    }
+
+    private static bool ForceForeground(IntPtr hWnd)
+    {
+        IntPtr foregroundWindow = GetForegroundWindow();
+        uint foregroundPid;
+        uint foregroundThread = GetWindowThreadProcessId(foregroundWindow, out foregroundPid);
+        uint currentThread = GetCurrentThreadId();
+        bool attached = false;
+        try
+        {
+            if (foregroundThread != 0 && foregroundThread != currentThread)
+            {
+                attached = AttachThreadInput(currentThread, foregroundThread, true);
+            }
+            SetForegroundWindow(hWnd);
+            BringWindowToTop(hWnd);
+            SwitchToThisWindow(hWnd, true);
+            return GetForegroundWindow() == hWnd;
+        }
+        finally
+        {
+            if (attached)
+            {
+                AttachThreadInput(currentThread, foregroundThread, false);
+            }
         }
     }
 
@@ -233,8 +269,7 @@ public static class ClowderWindowFocus
             if (IsIconic(target)) ShowWindowAsync(target, SwRestore);
             if (maximize) ShowWindowAsync(target, SwMaximize);
             SetWindowPos(target, HwndTopmost, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpShowwindow);
-            bool foreground = SetForegroundWindow(target);
-            BringWindowToTop(target);
+            bool foreground = ForceForeground(target);
             SetWindowPos(target, HwndNotTopmost, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpShowwindow);
             return new
             {

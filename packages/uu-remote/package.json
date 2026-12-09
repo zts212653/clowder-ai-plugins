@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/uu-remote",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "private": true,
   "type": "module",
   "description": "UU Remote portrait workbench plugin for Clowder AI.",
