@@ -28,7 +28,7 @@ const BROWSER_PROCESS_NAMES = new Set([
  * returned to the page, logged, or included in the RPC result.
  */
 const WINDOWS_FOCUS_SCRIPT = String.raw`
-param([switch]$Maximize, [string]$TitleHint = '')
+param([switch]$Maximize)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -44,13 +44,6 @@ public static class ClowderWindowFocus
 {
     private const int SwRestore = 9;
     private const int SwMaximize = 3;
-    private const int GwlExStyle = -20;
-    private const long WsExTopmost = 0x00000008;
-    private static readonly IntPtr HwndTopmost = new IntPtr(-1);
-    private static readonly IntPtr HwndNotTopmost = new IntPtr(-2);
-    private const uint SwpNomove = 0x0002;
-    private const uint SwpNosize = 0x0001;
-    private const uint SwpShowwindow = 0x0040;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect
@@ -119,9 +112,6 @@ public static class ClowderWindowFocus
 
     [DllImport("user32.dll")]
     private static extern bool BringWindowToTop(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
@@ -210,6 +200,7 @@ public static class ClowderWindowFocus
         if (titleHint == null) titleHint = "";
         var candidates = new List<IntPtr>();
         var hintMatches = new Dictionary<IntPtr, bool>();
+        var brandMatches = new Dictionary<IntPtr, bool>();
         try
         {
             EnumWindows((hWnd, lParam) =>
@@ -234,10 +225,11 @@ public static class ClowderWindowFocus
                 GetWindowTextW(hWnd, title, title.Capacity);
                 string titleText = title.ToString();
                 bool matchesBrand = titleText.IndexOf("Clowder AI", StringComparison.OrdinalIgnoreCase) >= 0;
-                bool matchesHint = titleHint.Length > 0 && titleText.IndexOf(titleHint, StringComparison.OrdinalIgnoreCase) >= 0;
+                bool matchesHint = titleHint.Length >= 8 && titleText.IndexOf(titleHint, StringComparison.OrdinalIgnoreCase) >= 0;
                 if (!matchesBrand && !matchesHint) return true;
                 candidates.Add(hWnd);
                 hintMatches[hWnd] = matchesHint;
+                brandMatches[hWnd] = matchesBrand;
                 return true;
             }, IntPtr.Zero);
         }
@@ -257,7 +249,9 @@ public static class ClowderWindowFocus
         {
             bool hinted = false;
             hintMatches.TryGetValue(candidate, out hinted);
-            int priority = (hinted ? 100 : 0) + MonitorPriority(candidate, gameViewerDevices);
+            bool branded = false;
+            brandMatches.TryGetValue(candidate, out branded);
+            int priority = MonitorPriority(candidate, gameViewerDevices) * 100 + (hinted ? 10 : 0) + (branded ? 1 : 0);
             if (priority > bestPriority)
             {
                 bestPriority = priority;
@@ -268,9 +262,7 @@ public static class ClowderWindowFocus
         {
             if (IsIconic(target)) ShowWindowAsync(target, SwRestore);
             if (maximize) ShowWindowAsync(target, SwMaximize);
-            SetWindowPos(target, HwndTopmost, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpShowwindow);
             bool foreground = ForceForeground(target);
-            SetWindowPos(target, HwndNotTopmost, 0, 0, 0, 0, SwpNomove | SwpNosize | SwpShowwindow);
             return new
             {
                 supported = true,
@@ -289,7 +281,7 @@ public static class ClowderWindowFocus
 '@
 
 try {
-    $result = [ClowderWindowFocus]::Focus($Maximize.IsPresent, $TitleHint)
+    $result = [ClowderWindowFocus]::Focus($Maximize.IsPresent, $env:UU_FOCUS_TITLE)
     Write-Output ('@@UU_FOCUS@@' + ($result | ConvertTo-Json -Compress -Depth 4))
 } catch {
     Write-Output ('@@UU_FOCUS@@' + (@{ supported = $true; focused = $false; reason = 'focus_failed' } | ConvertTo-Json -Compress))
@@ -347,9 +339,12 @@ export async function focusClowderWindow(options = {}) {
           powershell,
           ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath].concat(
             options.maximize ? ['-Maximize'] : [],
-            options.title ? ['-TitleHint', String(options.title)] : [],
           ),
-          { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+          {
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: { ...process.env, UU_FOCUS_TITLE: options.title ? String(options.title) : '' },
+          },
         );
       } catch {
         resolve({ supported: false, focused: false, reason: 'focus_spawn_failed' });
