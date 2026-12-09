@@ -1,8 +1,9 @@
 /* @layer: visual
  * @host-contract: VM.navThreads, PDL navShell, and native thread actions
  * @shim-until: Host exposes DSH row layout, priority and inline editing via extension points. */
-.nav:has(#cafe-nav-scroll) > .nav-head {
-  min-height: 54px;
+.app-integrated .nav:has(#cafe-nav-scroll) > .nav-head {
+  min-height: 44px;
+  height: 44px;
   font-weight: 650;
 }
 
@@ -42,7 +43,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 42px;
+  min-height: 36px;
   padding-inline: 8px 0;
   color: var(--fg-muted);
 }

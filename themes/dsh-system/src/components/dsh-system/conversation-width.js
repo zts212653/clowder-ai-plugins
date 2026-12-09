@@ -31,7 +31,7 @@
       mounted.sync();
       return;
     }
-    mounted?.observer.disconnect();
+    mounted?.dispose();
     mounted = null;
     if (!surface) return;
 
@@ -43,7 +43,9 @@
 
     function paint(width) {
       const resolved = clamp(width ?? Math.max(680, Math.min(surface.clientWidth * 0.64, 920)));
-      surface.style.setProperty('--dsh-reading-width', `${resolved}px`);
+      const readingWidth = resolved + 'px';
+      if (surface.style.getPropertyValue('--dsh-reading-width') !== readingWidth)
+        surface.style.setProperty('--dsh-reading-width', readingWidth);
       const maximum = maxWidth();
       handles.forEach(handle => {
         handle.hidden = maximum <= minimum;
@@ -108,10 +110,21 @@
       });
     });
 
+    let observedWidth;
+    let frame = 0;
     const sync = () => paint(drag?.width ?? preferred);
     sync();
-    const observer = new ResizeObserver(sync);
+    const observer = new ResizeObserver(entries => {
+      const width = entries[0]?.contentRect.width;
+      if (width == null || (observedWidth != null && Math.abs(width - observedWidth) < 1)) return;
+      observedWidth = width;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(sync);
+    });
     observer.observe(surface);
-    mounted = { handles, observer, sync };
+    mounted = { handles, sync, dispose() {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    } };
   });
 })();
