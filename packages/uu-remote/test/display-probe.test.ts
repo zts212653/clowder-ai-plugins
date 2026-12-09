@@ -355,6 +355,7 @@ test('auto snapshot off/probeError transitions stay idempotent', () => {
 
   const build = ({ phase = 'active', previousRot = 'off', rot = 'ccw', missCount = 0, target = null }) => {
     const calls: string[] = [];
+    const settleFlags: string[] = [];
     const autoState = {
       phase,
       previousRot,
@@ -394,7 +395,8 @@ test('auto snapshot off/probeError transitions stay idempotent', () => {
       setRot(previous);
     };
     const tryPendingRestore = () => false;
-    const applyAutoTarget = (next: { active?: boolean; targetRot?: string } | null) => {
+    const applyAutoTarget = (next: { active?: boolean; targetRot?: string } | null, options?: { settle?: boolean }) => {
+      if (options?.settle) settleFlags.push('settle');
       if (next?.active && next.targetRot && state.rot !== next.targetRot) setRot(next.targetRot);
     };
     const globalMock = {
@@ -426,7 +428,7 @@ test('auto snapshot off/probeError transitions stay idempotent', () => {
       () => {},
       globalMock,
     );
-    return { handle, autoState, state, calls };
+    return { handle, autoState, state, calls, settleFlags };
   };
 
   const offActive = build({ phase: 'active', rot: 'ccw' });
@@ -456,6 +458,16 @@ test('auto snapshot off/probeError transitions stay idempotent', () => {
   assert.equal(recovered.autoState.phase, 'active');
   assert.equal(recovered.state.rot, 'ccw');
   assert.deepEqual(recovered.calls, ['off', 'ccw']);
+  assert.deepEqual(recovered.settleFlags, ['settle']);
+
+  const ongoing = build({
+    phase: 'active',
+    rot: 'ccw',
+    target: { active: true, targetRot: 'cw', sessionKey: 'session-a' },
+  });
+  assert.equal(ongoing.handle({ autoRotateMode: 'auto', displays: [] }), true);
+  assert.deepEqual(ongoing.calls, ['cw']);
+  assert.deepEqual(ongoing.settleFlags, []);
 });
 
 test('reset reload persists ccw before maximizing and skips fullscreen', async () => {
@@ -518,6 +530,83 @@ test('reset reload persists ccw before maximizing and skips fullscreen', async (
   assert.equal(maximized, 1);
   assert.equal(fullscreened, 0);
   assert.equal(reloaded, 1);
+});
+
+test('auto activation settles the stage exactly like the reset button', () => {
+  const source = readFileSync(new URL('../console/components/02-uu-remote.js', import.meta.url), 'utf8');
+  const start = source.indexOf('  function settleMobileView(');
+  const end = source.indexOf('\n  async function resetMobileView(', start);
+  assert.ok(start > 0 && end > start);
+
+  let maximized = 0;
+  let fullscreened = 0;
+  let scrolls = 0;
+  let syncs = 0;
+  let rotation: { rot: string; source?: string } | null = null;
+  const timers: Array<() => void> = [];
+  const state = {
+    navOpen: true,
+    panelOpen: true,
+    phrasesOpen: true,
+    manualKbdLift: true,
+    imeOpen: true,
+    imeBuffer: 'ni',
+    imeDisplayPy: 'ni',
+    imeCandidates: ['你'],
+  };
+  const windowMock = {
+    scrollTo() {
+      scrolls += 1;
+    },
+  };
+  const documentMock = { documentElement: { scrollTop: 12 }, body: { scrollTop: 12 } };
+  const settle = new Function(
+    'state',
+    'smartImeRpc',
+    'enterFullscreen',
+    'setRot',
+    'syncAll',
+    'window',
+    'document',
+    'setTimeout',
+    `${source.slice(start, end)}\nreturn settleMobileView;`,
+  )(
+    state,
+    async () => {
+      maximized += 1;
+    },
+    () => {
+      fullscreened += 1;
+    },
+    (rot: string, options?: { source?: string }) => {
+      rotation = { rot, source: options?.source };
+    },
+    () => {
+      syncs += 1;
+    },
+    windowMock,
+    documentMock,
+    (fn: () => void) => {
+      timers.push(fn);
+    },
+  );
+
+  settle('ccw', 'auto');
+  assert.equal(maximized, 1);
+  assert.equal(fullscreened, 1);
+  assert.deepEqual(rotation, { rot: 'ccw', source: 'auto' });
+  assert.equal(state.navOpen, false);
+  assert.equal(state.imeOpen, false);
+  assert.equal(state.imeBuffer, '');
+  assert.equal(state.imeCandidates.length, 0);
+  assert.equal(documentMock.documentElement.scrollTop, 0);
+  assert.equal(documentMock.body.scrollTop, 0);
+  assert.equal(scrolls, 1);
+  assert.equal(syncs, 0);
+
+  while (timers.length) timers.shift()!();
+  assert.equal(syncs, 3);
+  assert.equal(scrolls, 2);
 });
 
 test('client refreshes auto rotation when the page becomes visible', () => {
