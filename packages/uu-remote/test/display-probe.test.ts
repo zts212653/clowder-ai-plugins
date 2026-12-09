@@ -152,6 +152,13 @@ test('window focus script passes the title via env and never toggles topmost', (
   assert.doesNotMatch(WINDOWS_FOCUS_SCRIPT, /HwndTopmost/);
   assert.match(WINDOWS_FOCUS_SCRIPT, /AttachThreadInput/);
   assert.match(WINDOWS_FOCUS_SCRIPT, /titleHint\.Length >= 8/);
+  assert.match(WINDOWS_FOCUS_SCRIPT, /monitorPriority < 3/);
+});
+
+test('window focus spawn passes the title through env, not argv', () => {
+  const source = readFileSync(new URL('../runtime/window-focus.js', import.meta.url), 'utf8');
+  assert.match(source, /env: \{ \.\.\.process\.env, UU_FOCUS_TITLE:/);
+  assert.doesNotMatch(source, /'-TitleHint'/);
 });
 
 test('display probe degrades gracefully on non-Windows platforms', async () => {
