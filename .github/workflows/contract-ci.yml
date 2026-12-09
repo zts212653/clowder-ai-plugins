@@ -22,6 +22,9 @@ on:
     paths:
       - 'packages/plugin-contract/**'
       - 'packages/plugin-sdk/**'
+      - 'packages/agent-*/**'
+      - 'packages/plugin-memory-contract/**'
+      - 'packages/memory-plugin/**'
       - 'packages/companion/**'
       - 'packages/collective-connector/**'
       - 'packages/connector-dingtalk/**'
@@ -278,7 +281,14 @@ jobs:
       - name: Build quick phrases package
         id: build_quick_phrases
         if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
-        run: pnpm --filter @clowder-ai/quick-phrases build
+        run: pnpm --filter @clowder-ai/quick-phrases build && node -e "const {version} = require('./packages/quick-phrases/package.json'); require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT, 'prerelease=' + version.includes('-') + '\n')"
+
+      - name: Build the memory registry archive
+        id: build_memory
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: |
+          pnpm --filter @clowder-ai/plugin-memory-contract build
+          pnpm --filter @clowder-ai/memory-plugin run build:release
 
       - name: Verify Storage Governance package
         id: build_storage
@@ -381,6 +391,41 @@ jobs:
         run: |
           pnpm --filter @clowder-ai/genoffice-docx build:renderer
           pnpm --filter @clowder-ai/genoffice-docx prepack
+
+      - name: Build agent-a2a package
+        id: build_agent_a2a
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/agent-a2a build
+
+      - name: Build agent-agy package
+        id: build_agent_agy
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/agent-agy build
+
+      - name: Build agent-claude-code package
+        id: build_agent_claude_code
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/agent-claude-code build
+
+      - name: Build agent-codex package
+        id: build_agent_codex
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/agent-codex build
+
+      - name: Build agent-dsh package
+        id: build_agent_dsh
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/agent-dsh build
+
+      - name: Build agent-kimi package
+        id: build_agent_kimi
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/agent-kimi build
+
+      - name: Build agent-opencode package
+        id: build_agent_opencode
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        run: pnpm --filter @clowder-ai/agent-opencode build
 
       - name: Publish contract prerelease
         if: ${{ !cancelled() && steps.build_contract.outcome == 'success' }}
@@ -531,6 +576,13 @@ jobs:
           package-directory: packages/genoffice-docx
           npm-token: ${{ secrets.NPM_TOKEN }}
 
+      - name: Publish memory prerelease
+        if: ${{ !cancelled() && steps.build_memory.outcome == 'success' }}
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/memory-plugin
+          npm-token: ${{ secrets.NPM_TOKEN }}
+
       - name: Publish Xiangqi prerelease
         if: ${{ !cancelled() && steps.build_xiangqi.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
@@ -545,8 +597,57 @@ jobs:
           package-directory: packages/github-operations
           npm-token: ${{ secrets.NPM_TOKEN }}
 
+      - name: Publish agent-a2a prerelease
+        if: ${{ !cancelled() && steps.build_agent_a2a.outcome == 'success' }}
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/agent-a2a
+          npm-token: ''
+
+      - name: Publish agent-agy prerelease
+        if: ${{ !cancelled() && steps.build_agent_agy.outcome == 'success' }}
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/agent-agy
+          npm-token: ''
+
+      - name: Publish agent-claude-code prerelease
+        if: ${{ !cancelled() && steps.build_agent_claude_code.outcome == 'success' }}
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/agent-claude-code
+          npm-token: ''
+
+      - name: Publish agent-codex prerelease
+        if: ${{ !cancelled() && steps.build_agent_codex.outcome == 'success' }}
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/agent-codex
+          npm-token: ''
+
+      - name: Publish agent-dsh prerelease
+        if: ${{ !cancelled() && steps.build_agent_dsh.outcome == 'success' }}
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/agent-dsh
+          npm-token: ''
+
+      - name: Publish agent-kimi prerelease
+        if: ${{ !cancelled() && steps.build_agent_kimi.outcome == 'success' }}
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/agent-kimi
+          npm-token: ''
+
+      - name: Publish agent-opencode prerelease
+        if: ${{ !cancelled() && steps.build_agent_opencode.outcome == 'success' }}
+        uses: ./.github/actions/publish-prerelease
+        with:
+          package-directory: packages/agent-opencode
+          npm-token: ''
+
       - name: Publish quick phrases prerelease
-        if: ${{ !cancelled() && steps.build_quick_phrases.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build_quick_phrases.outcome == 'success' && steps.build_quick_phrases.outputs.prerelease == 'true' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/quick-phrases

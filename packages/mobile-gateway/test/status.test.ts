@@ -5,8 +5,10 @@ import {
   composeStatus,
   conversationStatus,
   KeyedThrottle,
+  sameStatus,
   STATUS_TEXT,
-  toolText,
+  TOOL_TEXT,
+  toolPhrase,
   type CatActivity,
   type Clock,
 } from '../src/model/status.ts';
@@ -20,7 +22,7 @@ function run(events: Parameters<typeof applyActivity>[1][]): CatActivity {
 }
 
 test('spawn shows 在想… with the run ids the phone needs for stop', () => {
-  assert.deepEqual(composeStatus(run([{ type: 'spawn', at: 10, ...ids }]), 0), { kind: 'thinking', text: '在想…', at: 10, ...ids });
+  assert.deepEqual(composeStatus(run([{ type: 'spawn', at: 10, ...ids }]), 0), { kind: 'thinking', key: 'thinking', text: '在想…', at: 10, ...ids });
 });
 
 test('upstream status text beats the tool name; a later tool name wins once the status text is stale', () => {
@@ -29,26 +31,43 @@ test('upstream status text beats the tool name; a later tool name wins once the 
     { type: 'status', at: 1000, text: '在跑示例对照' },
     { type: 'tool_use', at: 1500, toolName: 'Bash' },
   ]);
-  assert.equal(composeStatus(a, 0).text, '在跑示例对照');
+  assert.deepEqual(composeStatus(a, 0), { kind: 'working', text: '在跑示例对照', at: 1500, ...ids }); // the cat's own words: no key
   const later = applyActivity(a, { type: 'tool_use', at: 5000, toolName: 'Edit' });
-  assert.deepEqual(composeStatus(later, 0), { kind: 'working', text: '在改代码', at: 5000, ...ids });
+  assert.deepEqual(composeStatus(later, 0), { kind: 'working', key: 'tool.editCode', text: '在改代码', at: 5000, ...ids });
 });
 
-test('tool names read as plain Chinese from the one table', () => {
-  assert.equal(toolText('Read'), '在读文件');
-  assert.equal(toolText('Edit'), '在改代码');
-  assert.equal(toolText('Bash'), '在跑命令');
-  assert.equal(toolText('mcp__cat-cafe-memory__cat_cafe_search_evidence'), '在搜记忆');
-  assert.equal(toolText('SomethingNew'), STATUS_TEXT.working);
+test('tool names read as plain Chinese from the one table, each row with its own stable key', () => {
+  assert.deepEqual(toolPhrase('Read'), { key: 'tool.readFile', text: '在读文件' });
+  assert.deepEqual(toolPhrase('Edit'), { key: 'tool.editCode', text: '在改代码' });
+  assert.deepEqual(toolPhrase('Bash'), { key: 'tool.runCommand', text: '在跑命令' });
+  assert.deepEqual(toolPhrase('mcp__cat-cafe-memory__cat_cafe_search_evidence'), { key: 'tool.memory', text: '在搜记忆' });
+  assert.deepEqual(toolPhrase('SomethingNew'), { key: 'working', text: STATUS_TEXT.working });
+  assert.deepEqual(
+    TOOL_TEXT.map(([, key]) => key),
+    ['tool.memory', 'tool.readFile', 'tool.searchCode', 'tool.editCode', 'tool.runCommand', 'tool.web', 'tool.delegate', 'tool.message', 'tool.plan', 'tool.waitExternal', 'tool.image'],
+  );
 });
 
 test('text streaming shows 在回你, done shows 刚回 without run ids, error shows 出错了', () => {
   const streaming = run([{ type: 'spawn', at: 0, ...ids }, { type: 'tool_use', at: 1, toolName: 'Read' }, { type: 'text', at: 2 }]);
-  assert.deepEqual(composeStatus(streaming, 0), { kind: 'replying', text: '在回你', at: 2, ...ids });
-  assert.deepEqual(composeStatus(applyActivity(streaming, { type: 'done', at: 3 }), 0), { kind: 'replied', text: '刚回', at: 3 });
-  assert.deepEqual(composeStatus(applyActivity(streaming, { type: 'error', at: 4 }), 0), { kind: 'error', text: '出错了', at: 4 });
+  assert.deepEqual(composeStatus(streaming, 0), { kind: 'replying', key: 'replying', text: '在回你', at: 2, ...ids });
+  assert.deepEqual(composeStatus(applyActivity(streaming, { type: 'done', at: 3 }), 0), { kind: 'replied', key: 'replied', text: '刚回', at: 3 });
+  assert.deepEqual(composeStatus(applyActivity(streaming, { type: 'error', at: 4 }), 0), { kind: 'error', key: 'error', text: '出错了', at: 4 });
   assert.equal(composeStatus(applyActivity(streaming, { type: 'done', at: 5, failed: true }), 0).kind, 'error');
-  assert.deepEqual(composeStatus(undefined, 9), { kind: 'idle', text: '安静', at: 9 });
+  assert.deepEqual(composeStatus(undefined, 9), { kind: 'idle', key: 'idle', text: '安静', at: 9 });
+});
+
+test('a tool step and a handoff carry a stable key next to the same Chinese line; the cat\'s own words carry none', () => {
+  const bash = composeStatus(run([{ type: 'spawn', at: 0, ...ids }, { type: 'tool_use', at: 1, toolName: 'Bash' }]), 0);
+  assert.deepEqual(bash, { kind: 'working', key: 'tool.runCommand', text: '在跑命令', at: 1, ...ids });
+  const unknown = composeStatus(run([{ type: 'spawn', at: 0 }, { type: 'tool_use', at: 1, toolName: 'SomethingNew' }]), 0);
+  assert.deepEqual([unknown.key, unknown.text], ['working', STATUS_TEXT.working]);
+  const own = composeStatus(run([{ type: 'spawn', at: 0 }, { type: 'status', at: 1, text: '示例：在对照两组结果' }]), 0);
+  const handoff = composeStatus(run([{ type: 'spawn', at: 0 }, { type: 'handoff', at: 1, catName: '示例猫' }]), 0);
+  assert.equal(Object.hasOwn(own, 'key'), false);
+  assert.deepEqual([handoff.key, handoff.arg, handoff.text], ['handoff', '示例猫', '在交给示例猫']);
+  // The same words with and without a key are different statuses (the phone shows them differently).
+  assert.equal(sameStatus({ kind: 'working', text: STATUS_TEXT.working, at: 1 }, { kind: 'working', key: 'working', text: STATUS_TEXT.working, at: 1 }), false);
 });
 
 test('the leading cat wins while active; otherwise the most recent active cat; otherwise the latest finish', () => {
@@ -105,7 +124,7 @@ test('agent_message maps to activity: invocationId is the execution, turnInvocat
   assert.deepEqual(text.text, { content: '好', mode: 'replace', streamKey: 'inv_1' });
   assert.equal(agentEffect({ type: 'handoff' as string, catId: 'x' }, 1, name), null);
   assert.equal(agentEffect({ type: 'a2a_handoff', catId: 'opus55', targetCatId: 'sonnet' }, 1, name)!.activity?.type, 'handoff');
-  assert.equal((agentEffect({ type: 'a2a_handoff', catId: 'opus55', targetCatId: 'sonnet' }, 1, name)!.activity as { text: string }).text, '在交给宪宪');
+  assert.equal((agentEffect({ type: 'a2a_handoff', catId: 'opus55', targetCatId: 'sonnet' }, 1, name)!.activity as { catName: string }).catName, '宪宪');
   assert.equal(agentEffect({ type: 'status', catId: 'opus55', content: '停止尚未确认', providerTeardown: 'unconfirmed' }, 1, name), null);
   assert.equal(agentEffect({ type: 'error', catId: 'opus55', errorDisposition: 'transient' }, 1, name), null);
   assert.equal(agentEffect({ type: 'error', catId: 'opus55' }, 1, name)!.settle, true);

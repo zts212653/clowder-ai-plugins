@@ -34,6 +34,13 @@ assert.deepEqual(
     'dev.clowder.video-analysis',
     'dev.clowder.video-generation',
     'dev.clowder.xiangqi',
+    'official.agent-a2a',
+    'official.agent-agy',
+    'official.agent-claude-code',
+    'official.agent-codex',
+    'official.agent-dsh',
+    'official.agent-kimi',
+    'official.agent-opencode',
     'official.collective-connector',
     'official.companion',
     'official.companion.personal-chrome',
@@ -48,6 +55,7 @@ assert.deepEqual(
     'official.feedback',
     'official.feishu-meeting-intake',
     'official.github-operations',
+    'official.memory',
     'official.quick-phrases',
     'official.storage-governance',
     'official.wechat-visible-reader',
@@ -124,7 +132,8 @@ async function verifyCatalogEntry(catalogEntry) {
     assert.equal(manifestValidation.manifest.contractVersion, version.contractVersion);
     assert.equal(manifestValidation.manifest.name, catalogEntry.name);
     assert.deepEqual(manifestValidation.manifest.description, catalogEntry.description);
-    assert.deepEqual(manifestValidation.manifest.icon, catalogEntry.icon);
+    // GitHub is the catalog icon for packages without a manifest icon.
+    assert.deepEqual(manifestValidation.manifest.icon ?? 'github', catalogEntry.icon);
 
     assertPackedRuntimeEntrypoints(manifestValidation.manifest, artifact.files);
     assertCatalogBuiltinDependencyLayout(manifestValidation.manifest, artifact.files);

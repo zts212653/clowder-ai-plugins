@@ -72,7 +72,12 @@ export function buildGateSteps() {
     { name: 'SDK typecheck', command: 'pnpm --filter @clowder-ai/plugin-sdk typecheck' },
     { name: 'SDK unit tests', command: 'pnpm --filter @clowder-ai/plugin-sdk test' },
     { name: 'SDK build', command: 'pnpm --filter @clowder-ai/plugin-sdk build' },
+    { name: 'Memory plugin gates', command: chain('@clowder-ai/memory-plugin', ['test', 'typecheck']) },
     { name: 'Superagent package gates', command: chain('@clowder-ai/superagent', ['typecheck', 'test', 'build']) },
+    {
+      name: 'Agent adapter packages',
+      command: "pnpm --filter './packages/agent-*' test && node --test scripts/agent-adapter-packages.test.mjs",
+    },
     { name: 'Feedback package', command: chain('@clowder-ai/feedback', ['typecheck', 'build', 'test', 'lint']) },
     { name: 'Quick phrases package', command: chain('@clowder-ai/quick-phrases', ['typecheck', 'build', 'test']) },
     { name: 'Storage Governance package', command: chain('@clowder-ai/storage-governance', ['typecheck', 'build', 'test']) },

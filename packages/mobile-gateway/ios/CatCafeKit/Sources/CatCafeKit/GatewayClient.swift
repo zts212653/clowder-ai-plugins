@@ -53,7 +53,12 @@ public final class GatewayClient: @unchecked Sendable {
         case notStopped(code: String)
     }
 
-    public init(endpoint: GatewayEndpoint, deviceKey: String?) {
+    public convenience init(endpoint: GatewayEndpoint, deviceKey: String?) {
+        self.init(endpoint: endpoint, deviceKey: deviceKey, protocolClasses: nil)
+    }
+
+    /// `protocolClasses` lets tests answer the REST calls without a network.
+    init(endpoint: GatewayEndpoint, deviceKey: String?, protocolClasses: [AnyClass]?) {
         self.endpoint = endpoint
         self.deviceKey = deviceKey
         trust = PinnedTrustDelegate(expectedFingerprint: endpoint.fingerprint)
@@ -63,6 +68,7 @@ public final class GatewayClient: @unchecked Sendable {
         config.waitsForConnectivity = false
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.httpAdditionalHeaders = ["Accept": "application/json"]
+        if let protocolClasses { config.protocolClasses = protocolClasses }
         session = URLSession(configuration: config, delegate: trust, delegateQueue: nil)
 
         let streamConfig = URLSessionConfiguration.ephemeral
@@ -105,10 +111,24 @@ public final class GatewayClient: @unchecked Sendable {
         return try decode(MessagesPage.self, data)
     }
 
-    public func send(_ id: String, clientId: String, text: String) async throws -> SendMessageResponse {
-        let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text))
+    /// `draftRevision` is the host draft revision the composer showed; the gateway clears that draft.
+    /// The host decides whom it goes to from the text; an @ it cannot route answers 409 `target_unavailable`.
+    /// `expectTo`: the cats the composer showed; sent to exactly them, or 409 `recipients_changed` and nothing sent.
+    /// `retry`: this clientId was sent before and its outcome is unknown; the gateway finishes that send, and
+    /// answers 409 `send_unsettled` (not "not sent") while the host cannot say.
+    public func send(_ id: String, clientId: String, text: String, draftRevision: Int? = nil,
+                     expectTo: [String]? = nil, retry: Bool = false) async throws -> SendMessageResponse {
+        let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision, expectTo: expectTo,
+                                                         retry: retry ? true : nil))
         let (data, _) = try await perform("POST", path: ["v1", "conversations", id, "messages"], body: body)
         return try decode(SendMessageResponse.self, data)
+    }
+
+    /// Whom the host would send `text` to in this conversation now (read-only).
+    public func routingPreview(_ id: String, text: String) async throws -> RoutingPreview {
+        let body = try encoder.encode(RoutingPreviewRequest(text: text))
+        let (data, _) = try await perform("POST", path: ["v1", "conversations", id, "routing-preview"], body: body)
+        return try decode(RoutingPreview.self, data)
     }
 
     public func stop(_ id: String, executionId: String, invocationId: String) async throws -> StopResult {
@@ -119,6 +139,68 @@ public final class GatewayClient: @unchecked Sendable {
         } catch GatewayError.http(409, let code, _) {
             return .notStopped(code: code ?? "execution_not_active")
         }
+    }
+
+    /// Not now: the host hides these waiting items for three days (the desktop too). A `home` event follows.
+    @discardableResult
+    public func snooze(_ waitingIds: [String]) async throws -> SnoozeResponse {
+        let body = try encoder.encode(SnoozeRequest(ids: waitingIds))
+        let (data, _) = try await perform("POST", path: ["v1", "waiting", "snooze"], body: body)
+        return try decode(SnoozeResponse.self, data)
+    }
+
+    /// 忽略: the host closes these stale items (the inbox's ignore) and wakes no cat. A `home` event follows.
+    /// An empty or blank reason is left out.
+    @discardableResult
+    public func dismissStale(_ staleIds: [String], reason: String? = nil) async throws -> DismissResponse {
+        let trimmed = reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = try encoder.encode(DismissRequest(ids: staleIds, reason: trimmed?.isEmpty == false ? trimmed : nil))
+        let (data, _) = try await perform("POST", path: ["v1", "stale", "dismiss"], body: body)
+        return try decode(DismissResponse.self, data)
+    }
+
+    /// His correction of the status cat's reading of one @: 不用我做 (`needsOwner: false`) or 要我做 (`true`).
+    /// The host keeps it and wakes no cat; a `home` event follows with the item moved.
+    @discardableResult
+    public func correctAsk(_ id: String, needsOwner: Bool) async throws -> VerdictResponse {
+        let body = try encoder.encode(VerdictRequest(id: id, needsOwner: needsOwner))
+        let (data, _) = try await perform("POST", path: ["v1", "ask", "verdict"], body: body)
+        return try decode(VerdictResponse.self, data)
+    }
+
+    /// Pins a conversation to home (`onHome: true`, the 「首页」 label) or unpins it. A `home` event follows.
+    @discardableResult
+    public func setHome(_ conversationId: String, onHome: Bool) async throws -> SetHomeResponse {
+        let body = try encoder.encode(SetHomeRequest(onHome: onHome))
+        let (data, _) = try await perform("PUT", path: ["v1", "conversations", conversationId, "home"], body: body)
+        return try decode(SetHomeResponse.self, data)
+    }
+
+    /// The detail of one reply's process card (its tool calls), fetched when the card shows detail.
+    public func processDetail(conversationId: String, messageId: String) async throws -> ProcessDetail {
+        let (data, _) = try await perform("GET", path: ["v1", "conversations", conversationId, "messages", messageId, "process"])
+        return try decode(ProcessDetail.self, data)
+    }
+
+    /// Remembers the process card view for a conversation on the host.
+    @discardableResult
+    public func setProcessView(_ conversationId: String, view: ProcessView) async throws -> SetProcessViewResponse {
+        let body = try encoder.encode(SetProcessViewRequest(view: view))
+        let (data, _) = try await perform("PUT", path: ["v1", "conversations", conversationId, "process-view"], body: body)
+        return try decode(SetProcessViewResponse.self, data)
+    }
+
+    /// Replaces the text of the host draft if it is still at `expectedRevision`; otherwise
+    /// returns the host draft as it is now (`409 draft_changed`).
+    public func saveDraft(_ conversationId: String, text: String, expectedRevision: Int) async throws -> DraftSaveResult {
+        let body = try encoder.encode(SaveDraftRequest(text: text, expectedRevision: expectedRevision))
+        let (data, response) = try await perform("PUT", path: ["v1", "conversations", conversationId, "draft"], body: body, passing: [409])
+        guard response.statusCode == 409 else { return .saved(try decode(Draft.self, data)) }
+        guard let changed = try? decoder.decode(DraftChangedBody.self, from: data), changed.code == "draft_changed",
+              let draft = changed.draft else {
+            throw httpError(status: 409, body: data)
+        }
+        return .draftChanged(draft)
     }
 
     public func children(_ id: String) async throws -> ConversationList {
@@ -136,6 +218,14 @@ public final class GatewayClient: @unchecked Sendable {
         if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
         let (data, _) = try await perform("GET", path: ["v1", "conversations"], query: query)
         return try decode(ConversationList.self, data)
+    }
+
+    /// The owner was shown these delivered messages at this conversation's end, the app in front (1 to 50
+    /// ids): the Mac moves his read position to the latest of them in its own order, so home on every device
+    /// knows he has seen them. A message the phone did not show is never read.
+    public func markRead(_ conversationId: String, seen messageIds: [String]) async throws {
+        let body = try encoder.encode(["seen": messageIds])
+        _ = try await perform("POST", path: ["v1", "conversations", conversationId, "read"], body: body, timeout: 5)
     }
 
     public func focus(_ conversationId: String?) async throws {
@@ -230,8 +320,9 @@ public final class GatewayClient: @unchecked Sendable {
         return request
     }
 
+    /// `passing`: non-2xx statuses returned to the caller instead of thrown (it reads their body).
     private func perform(_ method: String, path: [String], query: [URLQueryItem] = [], body: Data? = nil,
-                         authorized: Bool = true, timeout: TimeInterval = 10) async throws -> (Data, HTTPURLResponse) {
+                         authorized: Bool = true, timeout: TimeInterval = 10, passing: Set<Int> = []) async throws -> (Data, HTTPURLResponse) {
         if authorized, deviceKey == nil { throw GatewayError.notPaired }
         var lastError: Error = GatewayError.unreachable("no address")
         for base in orderedBases() {
@@ -240,7 +331,9 @@ public final class GatewayClient: @unchecked Sendable {
                 let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse else { throw GatewayError.unreachable("not HTTP") }
                 preferredBase.withLock { $0 = base }
-                guard (200..<300).contains(http.statusCode) else { throw httpError(status: http.statusCode, body: data) }
+                guard (200..<300).contains(http.statusCode) || passing.contains(http.statusCode) else {
+                    throw httpError(status: http.statusCode, body: data)
+                }
                 return (data, http)
             } catch let error as GatewayError {
                 throw error

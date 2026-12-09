@@ -1,0 +1,60 @@
+{
+  "protocolVersion": 2,
+  "adapters": [
+    {
+      "id": "claude-code",
+      "clientId": "anthropic",
+      "carriers": [
+        "cli"
+      ],
+      "operations": [
+        "describe",
+        "detect",
+        "options",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release",
+        "quota",
+        "catalog",
+        "listLocalSessions",
+        "inspectLocalSession"
+      ],
+      "capabilities": {
+        "providerSummary": true,
+        "mcp": { "schemaDelivery": "native-deferred" }
+      }
+    },
+    {
+      "id": "claude-sdk",
+      "clientId": "anthropic",
+      "carriers": [
+        "sdk"
+      ],
+      "operations": [
+        "describe",
+        "detect",
+        "options",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release",
+        "catalog",
+        "input",
+        "inspectInput",
+        "fork",
+        "compact",
+        "quota",
+        "listLocalSessions",
+        "inspectLocalSession"
+      ],
+      "legacyRefs": [
+        "plugin:local.agent-claude-code-sdk-candidate/claude-sdk"
+      ],
+      "capabilities": {
+        "providerSummary": true,
+        "mcp": { "schemaDelivery": "native-deferred" }
+      }
+    }
+  ]
+}

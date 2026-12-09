@@ -46,6 +46,16 @@ const pluginCatalog = JSON.parse(
   readFileSync(new URL('../../../../catalog/candidate.json', import.meta.url), 'utf8'),
 ) as PluginCatalog;
 
+const agentPackageDirectories = [
+  'packages/agent-a2a',
+  'packages/agent-agy',
+  'packages/agent-claude-code',
+  'packages/agent-codex',
+  'packages/agent-dsh',
+  'packages/agent-kimi',
+  'packages/agent-opencode',
+];
+
 function publishedPackageDirectories(workflow: string): string[] {
   return [...workflow.matchAll(/^\s+package-directory:\s+(packages\/[a-z0-9-]+)$/gmu)]
     .map((match) => match[1]);
@@ -226,8 +236,8 @@ function assertAuthorizedTokenPublicationBaseline(workflow: string, action = pre
   assert.match(namedWorkflowStep(workflow, 'Publish feedback'), /^          allowed-stable-version: '0\.1\.0'$/m);
   assert.equal(
     workflow.match(/npm-token: \$\{\{ secrets\.NPM_TOKEN \}\}/g)?.length,
-    publishedPackageDirectories(workflow).length - 2,
-    'public packages except feedback and quick-phrases retain their existing npm token inputs',
+    publishedPackageDirectories(workflow).length - agentPackageDirectories.length - 2,
+    'publishers outside feedback, quick-phrases and agent adapters retain their existing npm token inputs',
   );
   assert.equal(
     action.match(/NODE_AUTH_TOKEN: \$\{\{ inputs\.npm-token \}\}/g)?.length,
@@ -470,8 +480,10 @@ test('main publishes the public dependency chain through one hardened action', (
     'packages/weixin-mp',
     'packages/wechat-visible-reader',
     'packages/genoffice-docx',
+    'packages/memory-plugin',
     'packages/xiangqi',
     'packages/github-operations',
+    ...agentPackageDirectories,
     'packages/quick-phrases',
   ];
   const publishedPackages = publishedPackageDirectories(releaseWorkflow);
@@ -494,6 +506,29 @@ test('main publishes the public dependency chain through one hardened action', (
     orderedPackages,
     'the dependency-order declaration must cover the exact publication list',
   );
+  for (const directory of agentPackageDirectories) {
+    const manifest = JSON.parse(
+      readFileSync(new URL('../../../../' + directory + '/package.json', import.meta.url), 'utf8'),
+    ) as ContractPackage;
+    assert.notEqual(manifest.private, true, `${directory}: publisher requires a public package`);
+    assert.ok(catalogPackages.includes(directory), `${directory}: declare a candidate before publication`);
+
+    const slug = directory.slice('packages/'.length);
+    const buildId = 'build_' + slug.replaceAll('-', '_');
+    const build = namedWorkflowStep(releaseWorkflow, `Build ${slug} package`);
+    assert.ok(build.split('\n').includes(`        id: ${buildId}`), `${directory}: missing own build ID`);
+    assert.match(build, /^        if: \$\{\{ !cancelled\(\) && steps\.prepare_publication\.outcome == 'success' \}\}$/m);
+    assert.ok(build.split('\n').includes(`        run: pnpm --filter @clowder-ai/${slug} build`),
+      `${directory}: incorrect build target`);
+
+    const publish = namedWorkflowStep(releaseWorkflow, `Publish ${slug} prerelease`);
+    assert.ok(publish.split('\n').includes(`        if: \${{ !cancelled() && steps.${buildId}.outcome == 'success' }}`),
+      `${directory}: publication must gate only on its own build`);
+    assert.match(publish, /^        uses: \.\/\.github\/actions\/publish-prerelease$/m);
+    assert.ok(publish.split('\n').includes(`          package-directory: ${directory}`),
+      `${directory}: incorrect publication target`);
+    assert.match(publish, /^          npm-token: ''$/m, `${directory}: publication must use OIDC`);
+  }
   for (const packageDirectory of catalogPackages) {
     assert.ok(
       publishedPackages.includes(packageDirectory),
@@ -506,6 +541,12 @@ test('main publishes the public dependency chain through one hardened action', (
   assert.ok(quickPhrasesStep, 'quick-phrases must retain its publication step after existing packages');
   assert.match(quickPhrasesStep, /npm-token: ''/, 'quick-phrases first publication must be OIDC-only');
   assert.doesNotMatch(quickPhrasesStep, /secrets\.NPM_TOKEN/);
+  assert.match(quickPhrasesStep, /steps\.build_quick_phrases\.outputs\.prerelease == 'true'/);
+  assert.doesNotMatch(quickPhrasesStep, /(?:allowed|latest)-stable-version:/);
+  const quickPlan = JSON.parse(readFileSync(new URL('../../../../catalog/release-plans.json', import.meta.url), 'utf8')).releases.find((row: { pluginId: string; version: string }) =>
+    row.pluginId === 'official.quick-phrases' && row.version === '0.1.0');
+  assert.equal(quickPlan?.disposition, 'defer');
+
   assert.match(
     releaseWorkflow,
     /^      - '\.github\/actions\/publish-prerelease\/\*\*'$/m,

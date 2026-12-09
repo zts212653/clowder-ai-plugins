@@ -1,3 +1,6 @@
+/* @layer: transitional-shim
+ * @host-contract: #stream, .composer-wrap and PDL pointer events
+ * @shim-until: Host exposes shared reading width and native resize handles. */
 'use strict';
 
 (function () {

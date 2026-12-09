@@ -1,39 +1,61 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const chromePath = process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const preview = join(root, 'test-output', 'preview.html');
-const profile = join(root, 'test-output', 'chrome-cdp-profile');
-const port = 9333;
+const preview = await readFile(join(root, 'test-output', 'preview.html'));
+const profile = await mkdtemp(join(root, 'test-output', 'chrome-cdp-'));
 const errors = [];
+const previewServer = createServer((_request, response) => {
+  response.writeHead(200, {
+    'content-type': 'text/html; charset=utf-8',
+    'content-security-policy': 'sandbox allow-scripts',
+  }).end(preview);
+});
+previewServer.listen(0, '127.0.0.1').unref();
+await once(previewServer, 'listening');
+const previewUrl = 'http://127.0.0.1:' + previewServer.address().port + '/preview.html';
 
 const chrome = spawn(
   chromePath,
   [
     '--headless=new',
     '--disable-gpu',
+    '--disable-background-networking',
     '--no-first-run',
     '--no-default-browser-check',
-    `--remote-debugging-port=${port}`,
+    '--remote-debugging-port=0',
     `--user-data-dir=${profile}`,
-    '--window-size=1440,2200',
-    `file:///${preview.replaceAll('\\', '/')}`,
+    '--window-size=1440,1000',
+    'about:blank',
   ],
   { stdio: 'ignore' },
 );
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let chromeError;
+const chromeExited = new Promise((resolve) => {
+  chrome.once('exit', resolve);
+  chrome.once('error', (error) => {
+    chromeError = error;
+    resolve();
+  });
+});
 
 async function target() {
   for (let attempt = 0; attempt < 60; attempt += 1) {
+    if (chromeError) throw chromeError;
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+      const port = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0].trim();
+      if (!/^\d+$/u.test(port)) continue;
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1000) });
       const list = await response.json();
-      const page = list.find((item) => item.type === 'page' && String(item.url).includes('preview.html'));
+      const page = list.find((item) => item.type === 'page' && item.url === 'about:blank');
       if (page) return page;
     } catch {
       // Chrome is still starting.
@@ -43,16 +65,11 @@ async function target() {
   throw new Error('Chrome DevTools target did not appear');
 }
 
-const page = await target();
-const socket = new WebSocket(page.webSocketDebuggerUrl);
-await new Promise((resolve, reject) => {
-  socket.addEventListener('open', resolve, { once: true });
-  socket.addEventListener('error', reject, { once: true });
-});
-
+let socket;
 let sequence = 0;
 const pending = new Map();
-socket.addEventListener('message', (event) => {
+
+function handleMessage(event) {
   const message = JSON.parse(event.data);
   if (message.method === 'Runtime.exceptionThrown') {
     errors.push(message.params.exceptionDetails.text || 'runtime exception');
@@ -61,14 +78,19 @@ socket.addEventListener('message', (event) => {
   const waiter = pending.get(message.id);
   if (!waiter) return;
   pending.delete(message.id);
+  clearTimeout(waiter.timer);
   if (message.error) waiter.reject(new Error(message.error.message));
   else waiter.resolve(message.result);
-});
+}
 
 function send(method, params = {}) {
   const id = ++sequence;
   return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error('Chrome DevTools timed out on ' + method));
+    }, 12000);
+    pending.set(id, { resolve, reject, timer });
     socket.send(JSON.stringify({ id, method, params }));
   });
 }
@@ -98,22 +120,94 @@ async function screenshot(name) {
   await writeFile(join(root, 'test-output', name), Buffer.from(capture.data, 'base64'));
 }
 
+const esc = "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))";
+const scrollPosition = "(document.querySelector('.page-scroll') || document.scrollingElement).scrollTop";
+const noHorizontalOverflow = "document.documentElement.scrollWidth <= innerWidth && document.querySelector('.page-scroll').scrollWidth <= innerWidth";
+
+async function openGovernance(tab) {
+  const trigger = `[data-governance-tab="${tab}"]`;
+  await evaluate(`document.querySelector('${trigger}').click()`);
+  await waitFor(`!document.querySelector('#governance-drawer').hidden && !document.querySelector('#governance-panel-${tab}').hidden`, `governance panel ${tab}`);
+  assert.equal(await evaluate("document.querySelectorAll('#governance-drawer [role=tabpanel]:not([hidden])').length"), 1);
+}
+
+async function sendTrashSearch(value) {
+  await evaluate(`document.querySelector('#conversation-trash-search').value=${JSON.stringify(value)};
+    document.querySelector('#conversation-trash-search').dispatchEvent(new Event('input'))`);
+}
+
 try {
+  const page = await target();
+  socket = new WebSocket(page.webSocketDebuggerUrl);
+  socket.addEventListener('message', handleMessage);
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Chrome DevTools socket did not open')), 8000);
+    socket.addEventListener('open', () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+    socket.addEventListener('error', () => {
+      clearTimeout(timer);
+      reject(new Error('Chrome DevTools socket could not connect'));
+    }, { once: true });
+  });
   await send('Runtime.enable');
   await send('Page.enable');
-  const previewUrl = 'file:///' + preview.replaceAll('\\', '/');
   await send('Page.navigate', { url: previewUrl + '?state=empty' });
   await waitFor("document.querySelector('#empty .empty-title')?.textContent === '还没有扫描结果'", 'empty page');
   assert.equal(await evaluate("[...document.querySelectorAll('button')].filter(button => !button.closest('[hidden]') && button.textContent === '开始扫描').length"), 1);
+  assert.equal(await evaluate("document.querySelectorAll('#governance-cards button').length"), 3);
+  assert.equal(await evaluate("document.querySelector('#governance-cards').closest('[hidden]') === null"), true);
+  assert.equal(await evaluate("document.querySelector('#data').hidden"), true);
+  await screenshot('empty-dsh-light.png');
   pass('first scan has a single visible entry point');
   await send('Page.navigate', { url: previewUrl });
   await waitFor("document.querySelector('#totals .stat-value') !== null", 'initial screen');
+  await waitFor("document.querySelectorAll('#files-table tbody tr').length === 50", 'first file page');
   const initialRequests = await evaluate("window.__sgRequests || []");
-  assert.ok(initialRequests.some((request) => request.method === 'GET' && request.path === 'scan'));
-  assert.equal(initialRequests.filter((request) => request.method === 'POST').length, 0, 'opening must use the GET scan first page');
+  assert.ok(initialRequests.some((request) => request.method === 'GET' && request.path === 'overview'));
+  assert.ok(initialRequests.every((request) => request.method !== 'POST' || (request.path === 'scan' && request.body?.query)),
+    'opening must never start a scan or governance action implicitly');
+  await waitFor("document.documentElement.dataset.theme === 'light'", 'DSH light theme');
+  assert.equal(await evaluate("document.querySelector('.page-head').getBoundingClientRect().height"), 52);
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.hero-card')).backgroundColor"), 'rgb(255, 255, 255)');
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('#governance-cards')).backgroundColor"), 'rgb(249, 250, 251)');
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('#scan-btn')).backgroundColor"), 'rgb(15, 17, 21)');
+  assert.equal(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--focus').trim()"), '#4176e6');
+  assert.equal(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--switch-on').trim()"), '#4176e6');
+  assert.equal(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--info').trim()"), '#4176e6');
+  assert.ok(await evaluate(noHorizontalOverflow));
+  await screenshot('panorama-dsh-light.png');
+  pass('DSH light uses resolved white cards, subtle surfaces, near-black scan and blue focus');
 
-  await evaluate("document.querySelector('#retention summary').click()");
-  await waitFor("document.querySelectorAll('.retention-row').length===2",'account quarantine');
+  await evaluate("document.querySelector('#files-section').scrollIntoView({block:'start',behavior:'instant'})");
+  const beforeGovernance = await evaluate(scrollPosition);
+  assert.ok(beforeGovernance > 0, 'start below the dashboard cards');
+  await openGovernance('policy');
+  assert.equal(await evaluate("document.querySelector('#governance-drawer').getBoundingClientRect().width"), 580);
+  assert.equal(await evaluate(scrollPosition), beforeGovernance);
+  await evaluate("document.querySelector('[data-governance-panel=isolation]').click()");
+  await waitFor("!document.querySelector('#governance-panel-isolation').hidden", 'switch to isolation');
+  assert.equal(await evaluate(scrollPosition), beforeGovernance);
+  await evaluate(esc);
+  await waitFor("document.querySelector('#governance-drawer').hidden", 'Esc closes governance drawer');
+  assert.equal(await evaluate(scrollPosition), beforeGovernance);
+  assert.equal(await evaluate("document.activeElement.dataset.governanceTab"), 'policy');
+  await evaluate("(document.querySelector('.page-scroll') || document.scrollingElement).scrollTo(0, 0)");
+  pass('opening, switching and closing governance preserves scroll and restores card focus');
+
+  await openGovernance('policy');
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 32, y: 80, button: 'left', clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 32, y: 80, button: 'left', clickCount: 1 });
+  assert.deepEqual(await evaluate(`[document.querySelector('#governance-drawer').hidden,
+    document.activeElement.dataset.governanceTab, ${scrollPosition}]`), [true, 'policy', 0]);
+  pass('clicking the governance scrim closes it and restores card focus');
+
+  await openGovernance('isolation');
+  await waitFor("document.querySelectorAll('#retention-items .retention-row').length===2",'account quarantine');
+  assert.match(await evaluate("document.querySelector('#governance-isolation-summary').textContent"), /2/u);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#retention-items progress')].map(p=>p.max)"), [14, 14]);
+  await screenshot('governance-isolation.png');
   await evaluate("document.querySelector('.retention-row .danger-text').click()");
   await waitFor("document.querySelector('#retention-confirm').open",'single item confirmation');
   assert.match(await evaluate("document.querySelector('#retention-target').textContent"),/第一工位/u);
@@ -128,8 +222,97 @@ try {
   assert.equal(changes.length,2);
   assert.notEqual(changes[0].id,changes[1].id);
   assert.deepEqual(changes[1],{action:'purge',id:changes[1].id,confirmItemId:changes[1].id});
-  await evaluate("document.querySelector('#retention summary').click()");
+  await evaluate("document.querySelector('#governance-close').click()");
   pass('quarantine dialog cancellation, exact original-path restoration and confirmed single-item purge');
+  await openGovernance('policy');
+  await waitFor("document.querySelector('#worktree-policy-settings').hidden === false", 'policy settings');
+  assert.equal(await evaluate("document.querySelector('#worktree-policy-auto').checked"), false);
+  assert.equal(await evaluate("document.querySelector('#worktree-policy-prompt').checked"), true);
+  await evaluate("document.querySelector('#worktree-retain').value='0'; document.querySelector('#worktree-policy-auto').click(); document.querySelector('#worktree-policy-save').click()");
+  await waitFor("document.querySelector('#worktree-policy-status').textContent.includes('先预演')", 'automatic isolation blocked before preview');
+  assert.ok(await evaluate("!window.__sgRequests.some(r=>r.body?.action==='save-policy')"));
+  await evaluate("document.querySelector('#worktree-policy-preview button').click()");
+  await waitFor("document.querySelector('#worktree-policy-status').textContent === '预演完成。'", 'policy preview');
+  assert.match(await evaluate("document.querySelector('#worktree-policy-results').textContent"), /保留 · 活跃工位/u);
+  assert.match(await evaluate("document.querySelector('#worktree-policy-results').textContent"), /工位文件写入/u);
+  assert.match(await evaluate("document.querySelector('#worktree-policy-results').textContent"), /建议隔离 · 已合入工位/u);
+  assert.deepEqual(await evaluate("window.__sgRequests.find(r=>r.body?.action==='preview').body"), { action: 'preview', retain: 0 });
+  await screenshot('governance-policy.png');
+  await evaluate("document.querySelector('#worktree-policy-save').click()");
+  await waitFor("document.querySelector('#worktree-policy-status').textContent === '自动隔离已启用。'", 'policy save receipt');
+  assert.match(await evaluate("document.querySelector('#governance-policy-summary').textContent"), /0/u);
+  assert.deepEqual(await evaluate("window.__sgRequests.filter(r=>r.body?.action==='save-policy').at(-1).body.value"),
+    { retain: 0, automatic: true, promptManual: true });
+  await evaluate("document.querySelector('#worktree-policy-results button').click()");
+  await waitFor("document.querySelector('#storage-confirm').open", 'single worktree isolation');
+  await evaluate(`new Promise(resolve => {
+    const dialog = document.querySelector('#storage-confirm');
+    dialog.addEventListener('close', () => resolve(), { once: true });
+    dialog.querySelector('[value=cancel]').click();
+  })`);
+  assert.ok(await evaluate("!window.__sgRequests.some(r=>r.body?.action==='isolate')"));
+  await evaluate("document.querySelector('#worktree-policy-results button').click()");
+  await waitFor("document.querySelector('#storage-confirm').open", 'manual isolation confirmation reopened');
+  await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
+  await waitFor("document.querySelector('#worktree-policy-status').textContent.includes('已隔离')", 'isolation receipt');
+  assert.equal(await evaluate("window.__sgRequests.find(r=>r.body?.action==='isolate').body.confirmItemId"), 'fixture-isolate');
+  await evaluate("document.querySelector('#governance-close').click()");
+  pass('policy previews protected worktrees, guards automatic isolation and saves confirmed settings');
+  await openGovernance('conversations');
+  await waitFor("document.querySelector('#conversation-archive-items button')", 'archived conversations');
+  await waitFor("document.querySelector('#conversation-trash-items button')", 'conversation trash shown alongside archive');
+  assert.match(await evaluate("document.querySelector('#conversation-trash-items').textContent"), /项目\/回收站/u);
+  assert.match(await evaluate("document.querySelector('#conversation-trash-items').textContent"), /删除时间.*12/u);
+  assert.match(await evaluate("document.querySelector('#conversation-trash-count').textContent"), /1/u);
+  await screenshot('governance-conversations.png');
+  await evaluate("document.querySelector('#conversation-archive-items button').click()");
+  await waitFor("document.querySelector('#storage-confirm').open", 'unarchive confirmation');
+  await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
+  await waitFor("document.querySelector('#conversation-archive-status').textContent.includes('没有已归档会话')", 'unarchive receipt');
+  pass('an archived conversation requires explicit confirmation before returning to the list');
+  await evaluate(`window.__sgArchived=Array.from({length:51}, (_,i)=>({
+    threadId:'fixture-'+i,title:'存量归档 '+i,projectPath:i===50?'项目/复核':'项目/近期'
+  })); document.querySelector('#conversation-archive-search button').click()`);
+  await waitFor("document.querySelector('#conversation-archive-items').children.length===50", 'first archive page');
+  await evaluate("document.querySelector('#conversation-archive-more').click()");
+  await waitFor("document.querySelector('#conversation-archive-items').children.length===51", 'load older archives');
+  await evaluate(`const archiveFilter=document.querySelector('#conversation-archive-search');
+    archiveFilter.elements.query.value='存量归档'; archiveFilter.elements.project.value='复核';
+    archiveFilter.elements.project.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`);
+  await waitFor("document.querySelector('#conversation-archive-items').children.length===1 && document.querySelector('#conversation-archive-items').textContent.includes('项目/复核')", 'search beyond the first archive page');
+  pass('archive filtering searches older owned rows and preserves paging');
+  await evaluate("window.__sgRestoreConflict=true");
+  await waitFor("document.querySelector('#conversation-trash-items button')", 'conversation trash');
+  await evaluate("document.querySelector('#conversation-trash-items button').click()");
+  await waitFor("document.querySelector('#storage-confirm').open", 'restore plan');
+  await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
+  await waitFor("document.querySelector('#notice').textContent.includes('原执行记录路径已被占用')", 'restore conflict');
+  await evaluate("window.__sgRestoreConflict=false; document.querySelector('#conversation-trash-items button').click()");
+  await waitFor("document.querySelector('#storage-confirm').open", 'new restore plan');
+  await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
+  await waitFor("document.querySelector('#conversation-trash-status').textContent.includes('回收站为空')", 'restore receipt');
+  pass('conversation restore exposes an occupied path and can retry');
+
+  await evaluate(`window.__sgTrash = Array.from({length:51}, (_, index) => ({
+    threadId:'trash-'+index, title:index === 50 ? '较早的第 51 条回收会话' : '近期回收会话 '+index
+  })); document.querySelector('#governance-close').click();`);
+  await openGovernance('conversations');
+  await waitFor("document.querySelector('#conversation-trash-items').children.length===50", 'first trash page');
+  assert.match(await evaluate("document.querySelector('#conversation-trash-items li').textContent"), /项目归属未提供/u);
+  await evaluate("document.querySelector('#conversation-trash-more').click()");
+  await waitFor("document.querySelector('#conversation-trash-items').children.length===51", 'older trash records');
+  await sendTrashSearch('第 51 条');
+  await waitFor("document.querySelector('#conversation-trash-items').children.length===1 && document.querySelector('#conversation-trash-items').textContent.includes('第 51 条')", 'live trash search');
+  assert.match(await evaluate("document.querySelector('#conversation-trash-count').textContent"), /1/u);
+  await evaluate("document.querySelector('#conversation-trash-items li:last-child button').click()");
+  await waitFor("document.querySelector('#storage-confirm').open && document.querySelector('#storage-confirm').textContent.includes('第 51 条')", 'older restore plan');
+  await evaluate("document.querySelector('#storage-confirm [value=confirm]').click()");
+  await waitFor("window.__sgTrash.length === 50", 'older item restored');
+  await sendTrashSearch('');
+  await waitFor("document.querySelector('#conversation-trash-items').children.length===50 && document.querySelector('#conversation-trash-more').hidden", 'trash restores the remaining rows after clearing search');
+  assert.ok(await evaluate("window.__sgRequests.some(r=>r.path==='conversation-lifecycle' && r.body.action==='plan' && r.body.threadId==='trash-50')"));
+  await evaluate("document.querySelector('#governance-close').click()");
+  pass('trash loads, finds and restores the older 51st item');
 
   const totals = await evaluate("Array.from(document.querySelectorAll('#totals .stat-value')).map(n=>n.textContent)");
   assert.ok(totals.some((value) => /TB|GB/.test(value)), `totals should show bytes: ${totals}`);
@@ -160,7 +343,6 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 440, deviceScaleFactor: 1, mobile: false });
   await waitFor("innerHeight === 440", "compact viewport");
   await evaluate("document.querySelectorAll('.file-row')[24].scrollIntoView({block:'center',behavior:'instant'})");
-  const scrollPosition = "(document.querySelector('.page-scroll') || document.scrollingElement).scrollTop";
   const beforeDetails = await evaluate(scrollPosition);
   assert.ok(beforeDetails > 500, 'start deep in the file list');
   const rowPath = (index) => evaluate("document.querySelectorAll('.file-row')[" + index + "].getAttribute('aria-label')");
@@ -175,28 +357,55 @@ try {
   await evaluate("document.querySelector('#drawer').scrollTop = 100");
   assert.ok(await evaluate("document.querySelector('#drawer').scrollTop > 0"), 'details can scroll independently');
   assert.equal(await evaluate(scrollPosition), beforeDetails);
-  await evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+  await evaluate("document.querySelector('#drawer .drawer-actions button').click()");
+  await waitFor("window.__sgCopied === document.querySelector('.drawer-path').textContent", 'copy path through Host bridge');
+  await evaluate(esc);
   await waitFor("document.querySelector('#drawer').hidden === true", 'drawer close');
   assert.equal(await evaluate(scrollPosition), beforeDetails, 'closing details preserves the list scroll');
   assert.equal(await evaluate("document.activeElement.getAttribute('aria-label')"), await rowPath(25));
   await send('Emulation.clearDeviceMetricsOverride');
-  pass('opening, switching, scrolling and closing details preserve the list position');
+  await evaluate("(document.querySelector('.page-scroll') || document.scrollingElement).scrollTo(0, 0); document.querySelector('.file-row').click()");
+  await waitFor("!document.querySelector('#drawer').hidden", 'file detail screenshot');
+  await screenshot('file-detail.png');
+  await evaluate(esc);
+  pass('opening, switching, scrolling, copying and closing details preserve the list position');
 
-  await evaluate(
-    "Array.from(document.querySelectorAll('.category-row')).find(row=>row.textContent.includes('临时文件')).click()",
-  );
-  await waitFor("document.querySelector('#filter-category').value === 'temp'", 'category filter');
+  const stack = '#categories .capacity-stack';
+  const tempSegment = `${stack} [data-category=temp]`;
+  assert.equal(await evaluate(`document.querySelector('${stack}').getBoundingClientRect().height`), 28);
+  assert.equal(await evaluate(`new Set([...document.querySelectorAll('${stack} button')].map(button=>getComputedStyle(button).backgroundColor)).size`), 6);
+  await evaluate(`
+    window.__sgStack = document.querySelector('${stack}');
+    window.__sgSegment = document.querySelector('${tempSegment}');
+    window.__sgSegment.dispatchEvent(new PointerEvent('pointerenter'));
+  `);
+  assert.match(await evaluate("document.querySelector('.capacity-readout').textContent"), /临时文件.*磁盘占用/u);
+  assert.ok(await evaluate(`document.querySelector('${stack}') === window.__sgStack
+    && document.querySelector('${tempSegment}') === window.__sgSegment`));
+  await evaluate(`document.querySelector('${tempSegment}').click()`);
+  await waitFor("document.querySelector('#category-filters [aria-pressed=true]').dataset.category === 'temp'", 'category filter');
   await waitFor("/筛选后/.test(document.querySelector('#result-count').textContent)", 'filtered count');
   assert.match(await evaluate("document.querySelector('#result-count').textContent"), /1,600 个文件/u);
-  pass('category filter narrows the table and count');
+  assert.equal(await evaluate("document.querySelector('.capacity-legend [data-category=temp]').getAttribute('aria-pressed')"), 'true');
+  assert.equal(await evaluate("document.querySelector('#category-filters [data-category=temp]').getAttribute('aria-pressed')"), 'true');
+  pass('capacity hover preserves the chart and selecting a segment syncs the legend, chips and results');
 
   await evaluate("document.querySelector('#clear-filters').click()");
-  await waitFor("document.querySelector('#filter-category').value === ''", 'clear filters');
+  await waitFor("document.querySelector('#category-filters [aria-pressed=true]').dataset.category === ''", 'clear filters');
   assert.match(await evaluate("document.querySelector('#result-count').textContent"), /13,970 个文件/u);
   pass('clear filters restores the full table');
+  const allVolumeTotals = await evaluate("document.querySelector('#totals').textContent");
+  await evaluate("document.querySelector('#volumes [data-volume=\"C:\"]').click()");
+  await waitFor("document.querySelector('#filter-volume').value === 'C:' && /筛选后/.test(document.querySelector('#result-count').textContent)", 'volume filter');
+  assert.notEqual(await evaluate("document.querySelector('#totals').textContent"), allVolumeTotals);
+  assert.equal(await evaluate("document.querySelector('#volumes [data-volume=\"C:\"]').getAttribute('aria-pressed')"), 'true');
+  await evaluate("document.querySelector('#volumes [data-volume=\"\"]').click()");
+  await waitFor("/13,970 个文件/.test(document.querySelector('#result-count').textContent)", 'all volumes');
+  assert.equal(await evaluate("document.querySelector('#totals').textContent"), allVolumeTotals);
+  pass('volume pills update totals and explorer results');
 
   await evaluate(
-    "window.__staticVolumes = document.querySelector('#volumes .volume-card'); window.__staticCategories = document.querySelector('#categories .category-row')",
+    "window.__staticVolumes = document.querySelector('#volumes .volume-pill'); window.__staticCategories = document.querySelector('#categories .capacity-chip')",
   );
   await evaluate("window.__sgDelay = 260");
   await evaluate(
@@ -220,14 +429,14 @@ try {
   assert.ok((await evaluate("document.querySelectorAll('#files-table tbody tr').length")) > 0);
   pass('filter keeps the last usable rows while loading');
   assert.equal(
-    await evaluate("document.querySelector('#volumes .volume-card') === window.__staticVolumes"),
+    await evaluate("document.querySelector('#volumes .volume-pill') === window.__staticVolumes"),
     true,
-    'thread filter must not rebuild volume cards',
+    'thread filter must not rebuild volume controls',
   );
   assert.equal(
-    await evaluate("document.querySelector('#categories .category-row') === window.__staticCategories"),
+    await evaluate("document.querySelector('#categories .capacity-chip') === window.__staticCategories"),
     true,
-    'thread filter must not rebuild the category table',
+    'thread filter must not rebuild the category legend',
   );
   pass('thread filter narrows the table without rebuilding static summary');
 
@@ -236,7 +445,7 @@ try {
   pass('clear filters resets the thread filter');
 
   const pageRequests = (await evaluate("window.__sgRequests || []"))
-    .filter((request) => request.method === 'POST' && request.body && request.body.query);
+    .filter((request) => request.path === 'scan' && request.method === 'POST' && request.body?.query);
   assert.ok(pageRequests.length > 0);
   assert.ok(pageRequests.every((request) => request.body.query.summary === 'false'));
 
@@ -246,14 +455,14 @@ try {
   pass('search filters the table');
 
   await evaluate("document.querySelector('#clear-filters').click()");
-  await waitFor("document.querySelector('#filter-category').value === ''", 'clear search');
+  await waitFor("document.querySelector('#category-filters [aria-pressed=true]').dataset.category === ''", 'clear search');
   await evaluate("document.querySelector('#pager button:last-child').click()");
   await waitFor("/第 51–100 条/.test(document.querySelector('#pager').textContent)", 'second page');
   pass('pagination advances by offset');
 
   await evaluate("window.__sgNoWorktrees = true");
   await evaluate(
-    "Array.from(document.querySelectorAll('.category-row')).find(row=>row.textContent.includes('工作树')).click()",
+    "document.querySelector('.capacity-legend [data-category=worktree]').click()",
   );
   await waitFor("/工作树汇总不可用/.test(document.querySelector('#result-count').textContent)", 'worktree unavailable');
   assert.equal(await evaluate("document.querySelectorAll('.worktree-row').length"), 0);
@@ -302,7 +511,7 @@ try {
   pass('worktree summary drills into a directory and labels .img as disk image');
 
   await evaluate("document.querySelector('#clear-filters').click()");
-  await waitFor("document.querySelector('#filter-category').value === ''", 'clear worktree view');
+  await waitFor("document.querySelector('#category-filters [aria-pressed=true]').dataset.category === ''", 'clear worktree view');
   await waitFor("document.querySelector('#files-title').textContent === '文件'", 'file view after worktrees');
 
   await evaluate("document.querySelector('#scan-btn').click()");
@@ -322,9 +531,81 @@ try {
   await waitFor("/扫描完成/.test(document.querySelector('#notice').textContent)", 'second scan completion');
   pass('second scan uses the remembered duration for ETA');
 
+  await evaluate("window.__sgSnapshotCommitFailed = true; document.querySelector('#scan-btn').click()");
+  await waitFor("/本次刷新未能保存/.test(document.querySelector('#notice').textContent)", 'snapshot commit failure');
+  assert.equal(await evaluate("document.querySelectorAll('#files-table tbody tr').length"), 50);
+  await evaluate("window.__sgSnapshotCommitFailed = false; document.querySelector('#notice button').click()");
+  await waitFor("/扫描完成/.test(document.querySelector('#notice').textContent)", 'retry after publication error');
+  pass('failed publication keeps the displayed snapshot and offers a working retry');
+
+  for (const theme of [
+    { key: 'dark', mode: 'dark', canvas: '#151517', info: '#7aaaff', card: 'rgb(35, 35, 36)', subtle: 'rgb(27, 27, 28)' },
+    { key: 'warm', mode: 'light', canvas: '#f5f1ea', info: '#a9624a', card: 'rgb(254, 250, 243)', subtle: 'rgb(242, 238, 231)' },
+  ]) {
+    await send('Page.navigate', { url: previewUrl + '?theme=' + theme.key });
+    await waitFor(`document.documentElement.dataset.theme === '${theme.mode}' && document.querySelectorAll('.file-row').length === 50`, theme.key + ' theme');
+    assert.equal(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim()"), theme.canvas);
+    assert.equal(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--info').trim()"), theme.info);
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.hero-card')).backgroundColor"), theme.card);
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#governance-cards')).backgroundColor"), theme.subtle);
+    assert.ok(await evaluate(noHorizontalOverflow));
+    await screenshot('panorama-' + theme.key + '.png');
+    if (theme.key === 'dark') {
+      await openGovernance('policy');
+      await waitFor("!document.querySelector('#worktree-policy-settings').hidden", 'dark policy');
+      await screenshot('governance-dark.png');
+    }
+    pass(theme.key + ' Host palette keeps canvas, card and subtle surfaces resolved');
+  }
+
+  await send('Page.navigate', { url: previewUrl });
+  await waitFor("document.querySelector('#data')?.hidden === false", 'responsive content');
+  await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 900, deviceScaleFactor: 1, mobile: false });
+  await waitFor("innerWidth === 375", 'narrow viewport');
+  assert.ok(await evaluate(noHorizontalOverflow));
+  await screenshot('panorama-narrow.png');
+  await openGovernance('conversations');
+  await waitFor("document.querySelector('#conversation-trash-items button')", 'narrow conversations');
+  assert.ok(await evaluate(noHorizontalOverflow));
+  assert.ok(await evaluate("document.querySelector('#governance-drawer').scrollWidth <= innerWidth"));
+  await screenshot('governance-narrow.png');
+  pass('375px dashboard and conversation drawer fit the viewport');
+
   assert.deepEqual(errors, []);
   pass('no runtime exceptions');
 } finally {
-  socket.close();
-  chrome.kill();
+  previewServer.close();
+  previewServer.closeAllConnections?.();
+  const waitForChrome = (ms) =>
+    Promise.race([chromeExited.then(() => true), sleep(ms, false, { ref: false })]);
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ id: ++sequence, method: 'Browser.close' }));
+    await waitForChrome(2000);
+  }
+  socket?.close();
+
+  if (chrome.pid && chrome.exitCode === null && chrome.signalCode === null) {
+    let killError;
+    if (process.platform === 'win32') {
+      killError = await new Promise((resolve) => {
+        execFile('taskkill.exe', ['/pid', String(chrome.pid), '/t', '/f'], { timeout: 4000, windowsHide: true }, resolve);
+      });
+    } else {
+      chrome.kill();
+    }
+    if (killError === null) {
+      // taskkill confirmed the tree ended even if Node has yet to report the child's exit.
+      chrome.unref();
+    } else if (!(await waitForChrome(2000))) {
+      chrome.unref();
+      let stillRunning = true;
+      try {
+        process.kill(chrome.pid, 0);
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw error;
+        stillRunning = false;
+      }
+      if (stillRunning) throw new Error('Chrome did not exit after shutdown', { cause: killError });
+    }
+  }
 }

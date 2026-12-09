@@ -73,4 +73,12 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(InAppLink(MessageBlock.Link(label: "A", conversationId: nil, messageId: nil, groupId: "group:g")), .group(id: "group:g"))
         XCTAssertNil(InAppLink(MessageBlock.Link(label: "A", conversationId: nil, messageId: nil, groupId: nil)))
     }
+
+    /// One-line previews of a cat's words (the waiting card, a row's 「待你处理」 line): no Markdown marks.
+    func testPlainLineTakesOutInlineMarksAndJoinsLines() {
+        XCTAssertEqual(MarkdownBlock.plainLine("**要不要让网页只给这台 Mac 自己访问？**"), "要不要让网页只给这台 Mac 自己访问？")
+        XCTAssertEqual(MarkdownBlock.plainLine("请拍板 `示例镜像_p` 的启动权重"), "请拍板 示例镜像_p 的启动权重")
+        XCTAssertEqual(MarkdownBlock.plainLine("看 [这条](/thread/thread_demo_main) 再说"), "看 这条 再说")
+        XCTAssertEqual(MarkdownBlock.plainLine("第一行\n\n  第二行  "), "第一行 第二行")
+    }
 }

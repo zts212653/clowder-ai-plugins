@@ -1,6 +1,6 @@
 {
   "pluginId": "official.companion",
-  "version": "0.1.0-alpha.42",
+  "version": "0.1.0-alpha.43",
   "contractVersion": "0.1.0",
   "name": "猫猫球",
   "icon": {
@@ -89,6 +89,10 @@
         {
           "value": "yarn-ball",
           "label": "毛线球"
+        },
+        {
+          "value": "xianxian-living",
+          "label": "宪宪（活猫）"
         }
       ]
     },

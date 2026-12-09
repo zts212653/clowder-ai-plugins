@@ -428,6 +428,344 @@
       ]
     },
     {
+      "pluginId": "official.agent-a2a",
+      "name": "HTTP A2A",
+      "description": {
+        "default": "接入使用 HTTP A2A 的远端 Agent。",
+        "translations": {
+          "en": "Connect remote agents over HTTP A2A."
+        }
+      },
+      "icon": "github",
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "versions": [
+        {
+          "version": "0.2.0-alpha.3",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-a2a",
+            "version": "0.2.0-alpha.3",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-a2a/-/agent-a2a-0.2.0-alpha.3.tgz",
+            "integrity": "sha512-SiawF0kMfEGoTEJHy1uE7U5wsNEwIHgug4eus+eMqG+TmLyQ4cBg2R4z5kX904PU+2N7oklDQz7aXy9+szC3Uw==",
+            "shasum": "a25dccffbbb1268af5b34d4a548f272ac5465bd1",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-a2a"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "pluginId": "official.agent-agy",
+      "name": "Antigravity",
+      "description": {
+        "default": "接入 Antigravity CLI 和 ACP 原生会话。",
+        "translations": {
+          "en": "Adapt native Antigravity CLI and ACP sessions."
+        }
+      },
+      "icon": {
+        "type": "png",
+        "src": "assets/icon.png"
+      },
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "versions": [
+        {
+          "version": "0.2.0-alpha.8",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-agy",
+            "version": "0.2.0-alpha.8",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-agy/-/agent-agy-0.2.0-alpha.8.tgz",
+            "integrity": "sha512-eZ2XkwqPBNO70FD9xKUEDiYQ7t53nV2hJVftuGqp9B0u6NsZyt0bvimIzjVFlsQt7+tgWtmDHnffaL0NuzY6jw==",
+            "shasum": "740222e1d6b7c818738fc0987df547c5235ab351",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-agy"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.7",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-agy",
+            "version": "0.2.0-alpha.7",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-agy/-/agent-agy-0.2.0-alpha.7.tgz",
+            "integrity": "sha512-yaG/NlcUM2yp5+/y7gYUN9uGAzS6ZTXJgf+uiccbNG6gk9/VL0OI7uNGBnASFhTPks3e9Xzw5zI55bf3LCkq4g==",
+            "shasum": "332cf260ae6fd11edd0a10d162de29ca0c0f1998",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-agy"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "pluginId": "official.agent-claude-code",
+      "name": "Claude Code",
+      "description": {
+        "default": "接入 Claude Code CLI 和 SDK 原生会话。",
+        "translations": {
+          "en": "Adapt native Claude Code CLI and SDK sessions."
+        }
+      },
+      "icon": {
+        "type": "png",
+        "src": "assets/icon.png"
+      },
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "versions": [
+        {
+          "version": "0.2.0-alpha.7",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-claude-code",
+            "version": "0.2.0-alpha.7",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-claude-code/-/agent-claude-code-0.2.0-alpha.7.tgz",
+            "integrity": "sha512-a/U8cRp+5L/S2wHXl90ZgdZbcGNPz9Gq3QQUQGJl09Rzor+1K/Z6cGi5/9v06jfZNgpUQLW+Xg2UQdR50Swu5Q==",
+            "shasum": "624aa36ccee82e79a2911ec7c1e6151fa869faff",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-claude-code"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.6",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-claude-code",
+            "version": "0.2.0-alpha.6",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-claude-code/-/agent-claude-code-0.2.0-alpha.6.tgz",
+            "integrity": "sha512-X0Eci1F6vmGuIq4koSCFzGx+15RvezaHNY4bxjwxsRL2mZZXN0pLey8NRJvdx6oyyu8I5PYoSY/XMdyZXmT1ew==",
+            "shasum": "5ad0e396d57cca66ecfb680cceb4a0ed8fa2fe63",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-claude-code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "pluginId": "official.agent-codex",
+      "name": "Codex",
+      "description": {
+        "default": "接入 Codex CLI 和 App Server 原生会话。",
+        "translations": {
+          "en": "Adapt native Codex CLI and App Server sessions."
+        }
+      },
+      "icon": {
+        "type": "png",
+        "src": "assets/icon.png"
+      },
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "versions": [
+        {
+          "version": "0.2.0-alpha.6",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-codex",
+            "version": "0.2.0-alpha.6",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-codex/-/agent-codex-0.2.0-alpha.6.tgz",
+            "integrity": "sha512-8V7POMDCqECVAOvYwpRrPiXk93S6Eyetyykf2xkJEtATVbbMsHRNriMaptb1s2J74QXdne0vXm8BMhi3LOi3SA==",
+            "shasum": "300533b8c9cafea2b2ed440a42bf2c00cf5965f8",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-codex"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.5",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-codex",
+            "version": "0.2.0-alpha.5",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-codex/-/agent-codex-0.2.0-alpha.5.tgz",
+            "integrity": "sha512-U4P/zLu7D1oL7vwODFUg1sYZL1a1cloHNOBBsjA8AAfaUXOH75zlGYNVfbqpsVRE8C4J19tdhiDTG14nXL3FQg==",
+            "shasum": "1c885d899afb96678cbea69a9eb285785544074b",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-codex"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "pluginId": "official.agent-dsh",
+      "name": "DeepSeek Harness",
+      "description": {
+        "default": "接入 DeepSeek Harness Desktop 和独立 ACP 原生会话。",
+        "translations": {
+          "en": "Adapt DeepSeek Harness Desktop and standalone ACP sessions."
+        }
+      },
+      "icon": {
+        "type": "png",
+        "src": "assets/icon.png"
+      },
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "versions": [
+        {
+          "version": "0.2.0-alpha.5",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-dsh",
+            "version": "0.2.0-alpha.5",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-dsh/-/agent-dsh-0.2.0-alpha.5.tgz",
+            "integrity": "sha512-T/TXUp5LWVBud2orOIAi7TEwA7YXKLxy4Kso/ypjAtfHSOKyk68wPBBInGdKmXqgm+8bP2tL3eFZjfny+CoV+A==",
+            "shasum": "fb38d6ff16542d423af8e69c83f0cbf9f4086cf0",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-dsh"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.4",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-dsh",
+            "version": "0.2.0-alpha.4",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-dsh/-/agent-dsh-0.2.0-alpha.4.tgz",
+            "integrity": "sha512-I06hAmYFmTZwgsKbVgFzv/sQcd38Wiosh9dbZtEQ+XO+tASXo2HRxvJ6zjjy2LdugWHA3s+0nvU7RXmh5g2RGg==",
+            "shasum": "ebef20a50ee5aebc4e1a6a8e46c9d67339e9c779",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-dsh"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "pluginId": "official.agent-kimi",
+      "name": "Kimi Code",
+      "description": {
+        "default": "接入 Kimi Code CLI 和 ACP 原生会话。",
+        "translations": {
+          "en": "Adapt native Kimi Code CLI and ACP sessions."
+        }
+      },
+      "icon": {
+        "type": "png",
+        "src": "assets/icon.png"
+      },
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "versions": [
+        {
+          "version": "0.2.0-alpha.6",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-kimi",
+            "version": "0.2.0-alpha.6",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-kimi/-/agent-kimi-0.2.0-alpha.6.tgz",
+            "integrity": "sha512-BrTteLTm7oUmThhi2HaM4F8bA5H4DVF6CuW/6wAIzmWRcXe0a8gOua9nfKR5Eg1MnhVCTm2Tv2uhD/xnq193ZA==",
+            "shasum": "137f300730ecf3e74726899d156f5a1d847b8d34",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-kimi"
+            }
+          }
+        },
+        {
+          "version": "0.2.0-alpha.5",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-kimi",
+            "version": "0.2.0-alpha.5",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-kimi/-/agent-kimi-0.2.0-alpha.5.tgz",
+            "integrity": "sha512-HPUnhy8xwsZpsMiGVMBt5xF20f0k6oBQoNx17d8Gkt/aKnRp1E5szhrBXmcxTu5eO2zqjU3reTTdy7f2I1zRTQ==",
+            "shasum": "95bd438f2f3882d0a827cb54fe963a9d975e6ca9",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-kimi"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "pluginId": "official.agent-opencode",
+      "name": "OpenCode",
+      "description": {
+        "default": "接入 OpenCode CLI 和 ACP 原生会话。",
+        "translations": {
+          "en": "Adapt native OpenCode CLI and ACP sessions."
+        }
+      },
+      "icon": "github",
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "versions": [
+        {
+          "version": "0.2.0-alpha.6",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-opencode",
+            "version": "0.2.0-alpha.6",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-opencode/-/agent-opencode-0.2.0-alpha.6.tgz",
+            "integrity": "sha512-kYDSXAueNAqjOi8IuzUdGUwQvRarkBtbxM3ucp2D0Nt1+sUPufTVLNLnN5LRqHtXVVAR01Cc13/+dBI0dnHPjA==",
+            "shasum": "cb3b0a6c82ac0cb75333ac6bfd4768e3929d0492",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-opencode"
+            }
+          }
+        }
+      ]
+    },
+    {
       "pluginId": "official.collective-connector",
       "name": "Collective",
       "description": {
@@ -799,6 +1137,23 @@
         "voice"
       ],
       "versions": [
+        {
+          "version": "0.1.0-alpha.43",
+          "contractVersion": "0.1.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/companion",
+            "version": "0.1.0-alpha.43",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/companion/-/companion-0.1.0-alpha.43.tgz",
+            "integrity": "sha512-Ie5FByKamOunPp+ZG21Ev9uNo8dmoXS8pZXyadkAUhYA3pG6CfXH2+O/ReVqcdGJJDkjggsT65OWdYBJUON5jg==",
+            "shasum": "d365215b544557af6721a0818b5503b606292ea6",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/companion"
+            }
+          }
+        },
         {
           "version": "0.1.0-alpha.42",
           "contractVersion": "0.1.0",
@@ -2723,6 +3078,40 @@
       ],
       "versions": [
         {
+          "version": "0.1.0-alpha.50",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/github-operations",
+            "version": "0.1.0-alpha.50",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/github-operations/-/github-operations-0.1.0-alpha.50.tgz",
+            "integrity": "sha512-v1JSng7CdTOjS9hM0Nw9gy3mJ8QShr6794giWSq2RlGh25h/HYAQ4jdFnFX2RJAId0fSHLiXD/EcI6M1bQ11/w==",
+            "shasum": "5e61803a0bfc07a1ff874b0233b49c64a0de4943",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/github-operations"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-alpha.49",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/github-operations",
+            "version": "0.1.0-alpha.49",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/github-operations/-/github-operations-0.1.0-alpha.49.tgz",
+            "integrity": "sha512-pHGD1DmEH/LeRa1LmdhiaTiBRUe05x0bXNw7EaSB80mcbAshHe9jBpadWO23Gk75DZHCcFCinW64Ex0yWDBFUA==",
+            "shasum": "828a30e1f8981fa5a8159700fc416d0ea1450abe",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/github-operations"
+            }
+          }
+        },
+        {
           "version": "0.1.0-alpha.47",
           "contractVersion": "0.3.2-candidate.0",
           "manifestPath": "plugin.yaml",
@@ -3099,6 +3488,321 @@
       ]
     },
     {
+      "pluginId": "official.memory",
+      "name": "Memory",
+      "description": {
+        "default": "保存和检索 Clowder 的线程记忆、证据检索与个人记忆，并在兼容的宿主上独立升级。",
+        "translations": {
+          "zh-CN": "保存和检索 Clowder 的线程记忆、证据检索与个人记忆，并在兼容的宿主上独立升级。",
+          "en": "Store and retrieve Clowder thread memory, evidence search and personal memory, with independent upgrades on a compatible Host."
+        }
+      },
+      "icon": {
+        "type": "svg",
+        "src": "assets/icon.svg"
+      },
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "keywords": [
+        "evidence",
+        "memory",
+        "recall"
+      ],
+      "versions": [
+        {
+          "version": "0.1.0-candidate.44",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.44",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.44.tgz",
+            "integrity": "sha512-4ON/b/xqJyvnXwoWvO8FxE8TW8JkzYJSyQNNhX0DQyFZQIoFD8Sc6CFM6P28Wd81MYS6q+Mf6dIDzysS30oyfA==",
+            "shasum": "9708df29aedad3929f5d241cf6c87f7ec1c33fe2",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.43",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.43",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.43.tgz",
+            "integrity": "sha512-PkXWNew1nef8hkOhQxq5Ycbuufbr/3cpjtXaAZS4LkGE8SawQvff+P8wcrphVIM+1Zvm82GRQhLE4nXNTs3D7A==",
+            "shasum": "eb2cc1e9bdd3790f4d478fb174b8ad2e20fc9103",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.42",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.42",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.42.tgz",
+            "integrity": "sha512-MawFvEe/DaQrPSYg6GCCs06n0/hZg4Qtg037zn1dOz+8fBC/5mB0SRfXY4i0uO6fOVSEl0kIWJ6rQ/Bf6hTuvw==",
+            "shasum": "b2622bb443eaee6f41c9f221a6455fc668d97cd7",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.41",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.41",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.41.tgz",
+            "integrity": "sha512-sgl0tDX3q5p5ovmR1Otm2VSLyvG/0xitnnD1WQrAFtSJUcNsL9GWw3YEaR3aBbdwylo0WJWMyNitiCZ4e31qGQ==",
+            "shasum": "7eeb5c6f28d3ad47dc1071fc0e46ee11f3c2cdce",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.37",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.37",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.37.tgz",
+            "integrity": "sha512-yuH9IVu/e3Qh0izT/F3A4rk79k+vIGhSL50UiUoG2U1N8kCPDw/EJnpYk9+w9+7CCBL0R8d+zSpZR2OD7/UZ6g==",
+            "shasum": "f0645da52fcada35d8e09ea52fc2b14b8e3c15d8",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.36",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.36",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.36.tgz",
+            "integrity": "sha512-0BfcqNZHaY5BhVLWqRcToILn4X5IkWgHgmmwlGMuKzevSNMyldk4EtUaSWrMZ1aLVhzisPolm7QPp/4ofmGsQA==",
+            "shasum": "d69f7976077958ce489a7a0e02946721e047e270",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.35",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.35",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.35.tgz",
+            "integrity": "sha512-mt8K93w0AXD/sH5R11A0WJjYMz0gC9+eHnpoyiDmAy6VgHmhrinbeGtpJjOvwKSHG2Ijai8VEHCV66HIFgcJNQ==",
+            "shasum": "6ffec9dfbbc16104681fa7652ca05d7bec3d289f",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.34",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.34",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.34.tgz",
+            "integrity": "sha512-PQ7ZdRbugK6D4jW53lftnxI152Hrj6wWxG/lcKoJFETIAsmB2V/p9h33Mrdj2cfkhfa/5ZzOYOP/+m+KdQSuHg==",
+            "shasum": "6e83d1c78c2e21de3f7cf73c38a9e1f8091484a7",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.33",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.33",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.33.tgz",
+            "integrity": "sha512-OrLQw0jXWHDcJkDveHHicSEsnohSDwRra7F7cQm9HGiU1l9xoy3FwMrv7HWPeyo1wAgCUml/ZmU4OBe3Lgx/7Q==",
+            "shasum": "6893d8280e813ea339a7f926ea4f83440a22b525",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.32",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.32",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.32.tgz",
+            "integrity": "sha512-GE8kM4rKJMx7Zuh+j+ZeLujqcmfiMy65q0fVafniWVY4i4f7JIVA+cwCnKOobkm3CdVt8wllnCi6A/gk9LuEPQ==",
+            "shasum": "5a6b7c98f91d3c75fc04d5229a4202d8f8d39842",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.31",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.31",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.31.tgz",
+            "integrity": "sha512-DP/24X4uNtUvA4tWZLzaib5pTIT2oF+wnXT34oEVAK05r7+qSD4/u6AVZ3p5CxJB+H3swdR20eBPZSjvSOxcgg==",
+            "shasum": "7cbc5bc93b29bcbf7d432d76d2741e06f656198c",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.30",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.30",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.30.tgz",
+            "integrity": "sha512-SsLHkpM4CiSZu1G3TefS4W1GinIujw0Mr9UtG64BXH9r3ezUaqWFijhw2PiLYgyKhZtR+P/GqzOTBX7Ti5ziLw==",
+            "shasum": "b070d1dc58c296f9cbdbf4b661b8aa411a1b6b19",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.29",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.29",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.29.tgz",
+            "integrity": "sha512-o1Lq649ViJntrrW6P3O1ck8vsu5fqUQUT0opb1pnaLawv0CGKNP9r/8gQ+PpZrtRZR5QLGZg02XXHBF5lQ7tzg==",
+            "shasum": "f945c970d55acb339168ed740774a78229cabd60",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.28",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.28",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.28.tgz",
+            "integrity": "sha512-Wlql9ZDyJpMW1ApN37bnhDlQCzx4M6stC+dSQQE5UfG9NyuiwO0xOTmLoj26nTcOv61QBEO719JKxeAxIZe57A==",
+            "shasum": "28dfdc2ed11d34414c93d69fd1630001289583c4",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.27",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.27",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.27.tgz",
+            "integrity": "sha512-rrd4G9kKUtJr7xKM3z4lcfB6uH4ongnG4Yfhz+K+BnliMys6sKwGzEhrfRHqFXAk9xKnihfXvmTv6KLcYSvEUw==",
+            "shasum": "6da2549c47049c8a76612eae4442baf12e77a0a4",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.25",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.25",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.25.tgz",
+            "integrity": "sha512-kpPSESPY9tKj8GBhvgpmjmK8P7/CDVMKLV/+1psasgXqDBxX6lXeBUJW5NiN5SrDIUCXOrQPG6vkW4A2UXTvQA==",
+            "shasum": "ca8a921b874f9447385f9439ce42db325652abbc",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-candidate.24",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.24",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.24.tgz",
+            "integrity": "sha512-Qg7rK1QLezZwSuT6xivB6sXz4IhyIXa2+A/1CTELIA7s6JTox/UMRDuRnJh19gqizPzcfNL+oD4EqwunCKhXrw==",
+            "shasum": "fc924a0372c82ff68d08102a4256bb35ca5844cb",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        }
+      ]
+    },
+    {
       "pluginId": "official.quick-phrases",
       "name": "快捷用语",
       "description": {
@@ -3122,6 +3826,23 @@
         "快捷用语"
       ],
       "versions": [
+        {
+          "version": "0.1.0",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/quick-phrases",
+            "version": "0.1.0",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/quick-phrases/-/quick-phrases-0.1.0.tgz",
+            "integrity": "sha512-4kyTRXa1VKwWDQ7gvhxXevtBSeC4/jP8lCX+LO0sZFQ1FeKyY3vDqTmNQDG1AcxDs3PI/IKISZztF0viheSEVg==",
+            "shasum": "d7d67777ac3601ae0dcfdc8827b3a7cfe03e26c4",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/quick-phrases"
+            }
+          }
+        },
         {
           "version": "0.1.0-alpha.4",
           "contractVersion": "0.4.0-candidate.0",
@@ -3177,6 +3898,40 @@
       },
       "keywords": ["disk usage", "storage", "worktree", "存储", "工作树"],
       "versions": [
+        {
+          "version": "0.1.0-alpha.24",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/storage-governance",
+            "version": "0.1.0-alpha.24",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/storage-governance/-/storage-governance-0.1.0-alpha.24.tgz",
+            "integrity": "sha512-/mjVesSiiI/C58GzFXnX8H0EjG81bE/V9NICbhuZMPyq5ErsQmKgiFkX8i2tqmg/tPvX0QcWR7ZBhM8WOKzBTQ==",
+            "shasum": "90e07b1c520e765defeb603f1f9978abf861e765",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/storage-governance"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-alpha.23",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/storage-governance",
+            "version": "0.1.0-alpha.23",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/storage-governance/-/storage-governance-0.1.0-alpha.23.tgz",
+            "integrity": "sha512-NDnM680UgbZAXeOFiySZbNQzyN6jesB02xffYLUrcE6BoNUeG6xkmDftXEx8620rHsWuS0QQSypEFpjB1jWjwQ==",
+            "shasum": "26e7b95dc161e780a24a87df530dc5a3901993e7",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/storage-governance"
+            }
+          }
+        },
         {
           "version": "0.1.0-alpha.10",
           "contractVersion": "0.4.0-candidate.0",

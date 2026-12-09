@@ -1,0 +1,19 @@
+pluginId: official.agent-opencode
+version: 0.2.0-alpha.6
+contractVersion: 0.4.0-candidate.2
+name: OpenCode
+description:
+  default: 接入 OpenCode CLI 和 ACP 原生会话。
+  translations:
+    en: Adapt native OpenCode CLI and ACP sessions.
+features:
+  - id: opencode
+    name: OpenCode
+    resources: []
+  - id: opencode-run-json
+    name: OpenCode Run JSON
+    resources: []
+runtime:
+  transport: builtin
+  entrypoint: src/index.mjs
+  dataDirectory: agent-opencode

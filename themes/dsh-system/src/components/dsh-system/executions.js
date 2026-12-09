@@ -1,3 +1,6 @@
+/* @layer: projection
+ * @host-contract: pvRow live.run and execution card slots
+ * @shim-until: n/a; retain until the Host presents the same execution actions in these slots. */
 'use strict';
 
 (function () {

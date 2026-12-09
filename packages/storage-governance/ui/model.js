@@ -1,6 +1,7 @@
 (function () {
   'use strict';
   var CATEGORY_LABELS = {
+    installation: '桌面应用本体',
     transcript: '会话记录',
     'native-session': '会话原生记录',
     attachment: '附件',
@@ -41,6 +42,8 @@
     measuring: '读取文件大小',
     classifying: '归属分类',
     finalizing: '汇总结果',
+    publishing: '发布快照',
+    cancelling: '正在停止扫描',
   };
   var SOURCE_LABELS = {
     session: '会话',
@@ -163,7 +166,7 @@
 
   function fileType(path) {
     if (/\.avd[\\/]snapshots[\\/][^\\/]+[\\/]ram\.img$/i.test(path))
-      return { id: 'disk-image', label: '模拟器内存快照' };
+      return { id: 'disk-image', label: '磁盘映像', note: '模拟器内存快照' };
     var ext = extensionOf(path);
     if (['img', 'iso', 'vhd', 'vhdx', 'qcow2', 'dmg', 'vmdk', 'wim', 'vdi'].indexOf(ext) >= 0)
       return { id: 'disk-image', label: '磁盘映像' };

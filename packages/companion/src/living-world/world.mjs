@@ -40,7 +40,19 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
   const hidden = () => doc.visibilityState === 'hidden';
   let shownKey;
   let frameId = 0;
+  let activePointerId = null;
+  let hasScene = false;
   const requested = new Set();
+
+  function releaseCapture(id) {
+    if (id !== null && canvas.hasPointerCapture?.(id)) canvas.releasePointerCapture(id);
+  }
+  function cancelPointer() {
+    const id = activePointerId;
+    activePointerId = null;
+    engine.pointerCancel();
+    releaseCapture(id);
+  }
 
   function loadAtlas(index) {
     if (requested.has(index)) return;
@@ -97,6 +109,7 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
   if (hidden()) clock.pause();   // a body window created hidden starts its clock when it is first shown
   doc.addEventListener('visibilitychange', () => {
     if (hidden()) {
+      cancelPointer();
       clock.pause();
       if (frameId) view.cancelAnimationFrame(frameId);
       frameId = 0;
@@ -107,19 +120,28 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
   });
 
   const at = event => [event.clientX, event.clientY];
-  canvas.addEventListener('pointermove', event => engine.pointerMove(...at(event)));
+  canvas.addEventListener('pointermove', event => {
+    if (activePointerId === null || event.pointerId === activePointerId) engine.pointerMove(...at(event));
+  });
   canvas.addEventListener('pointerdown', event => {
-    if (event.button !== 0) { engine.pointerMove(...at(event)); return; }
-    canvas.setPointerCapture?.(event.pointerId);
+    if (event.button !== 0) { if (activePointerId === null) engine.pointerMove(...at(event)); return; }
+    const previous = activePointerId;
+    activePointerId = event.pointerId; // any late capture loss belongs to the old hand, not this one
     engine.pointerDown(...at(event));
+    if (previous !== activePointerId) releaseCapture(previous);
+    canvas.setPointerCapture?.(activePointerId);
   });
   // a quick click on him is a call: the Host opens the ordinary menu, as a context click does
-  const release = event => {
-    if (event.button !== 0 && event.type !== 'pointercancel') return;
-    if (engine.pointerUp() === 'click' && event.type !== 'pointercancel') void host.openMenu();
-  };
-  canvas.addEventListener('pointerup', release);
-  canvas.addEventListener('pointercancel', release);
+  canvas.addEventListener('pointerup', event => {
+    if (event.button !== 0 || event.pointerId !== activePointerId) return;
+    activePointerId = null;
+    const action = engine.pointerUp();
+    releaseCapture(event.pointerId);
+    if (action === 'click') void host.openMenu();
+  });
+  const cancel = event => { if (event.pointerId === activePointerId) cancelPointer(); };
+  canvas.addEventListener('pointercancel', cancel);
+  canvas.addEventListener('lostpointercapture', cancel);
   canvas.addEventListener('contextmenu', event => {
     event.preventDefault();
     if (engine.menuHit(...at(event))) void host.openMenu();
@@ -129,13 +151,21 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
   const started = host.start({
     snapshot: () => engine.snapshot(),
     onScene(answer) {
-      engine.putBoxBack();   // a new scene (or none kept) starts from the box's kept place, never one half-way in the hand
-      if (answer.status === 'found') engine.restoreScene(answer.snapshot);
+      if (answer.status === 'found') {
+        cancelPointer();
+        engine.restoreScene(answer.snapshot);
+        hasScene = true;
+      } else if (answer.status === 'not_found') {
+        // A newly opened body is already its first scene: keep play accepted during the initial read (and retries).
+        // Once a scene was loaded, an empty read is a new scene and must not inherit the previous one.
+        if (hasScene) { cancelPointer(); engine.resetScene(); }
+        hasScene = true;
+      } else if (hasScene) cancelPointer();
       watch.reset();   // a restored scene is what the archive already holds
     },
     // the Host stopped counting this body's read: a box in the hand goes back at once, with no wait for the next pointer
     // event, so neither the next read's new scene nor its first report can carry the half-way place (Terra #267 round 2 P1)
-    onSceneLost() { engine.putBoxBack(); },
+    onSceneLost: cancelPointer,
     onArea: resize,
     onPreferences({ behaviorEnabled }) { engine.setBehaviorEnabled(behaviorEnabled); },
     onSceneFields(fields) { engine.setSceneFields(fields); },

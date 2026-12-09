@@ -11,6 +11,14 @@ export type StatusKind = 'idle' | 'thinking' | 'working' | 'replying' | 'replied
 
 export interface ConversationStatus {
   readonly kind: StatusKind;
+  /**
+   * Present when `text` is one of the gateway's own phrases (see status.ts): a stable key the app can
+   * show in its own language. Absent when `text` is the cat's own words.
+   */
+  readonly key?: string;
+  /** The one value a keyed phrase takes: the cat a run is handed to, for `handoff`. */
+  readonly arg?: string;
+  /** The line in Chinese: the fallback, and what the watch shows. */
   readonly text: string;
   readonly at: number;
   readonly executionId?: string;
@@ -29,8 +37,10 @@ export interface Conversation {
   readonly needsYou: number;
   readonly unread: number;
   readonly lastHumanAt: number | null;
-  /** `lead` for lead conversations (title carries 「指挥」), `plain` for all others. */
+  /** `lead` exactly when the conversation carries the 「指挥」 label (see labels.ts), `plain` otherwise. */
   readonly presentation: Presentation;
+  /** Carries the 「首页」 label: pinned to home, it never folds. */
+  readonly homePinned: boolean;
 }
 
 export type ConversationSlot = { readonly kind: 'conversation' } & Conversation;
@@ -58,35 +68,94 @@ export interface WorkingItem {
   readonly startedAt: number;
 }
 
-export interface Choice {
+/** Why a star is on home, for small chips; the app skips kinds it does not know. */
+export type StarWhy =
+  | { readonly kind: 'visits'; readonly days14: number; readonly days60: number }
+  | { readonly kind: 'rhythm'; readonly everyDays: number; readonly due: boolean }
+  | { readonly kind: 'galaxy'; readonly activeKids14d: number }
+  | { readonly kind: 'waiting' }
+  | { readonly kind: 'pinned' };
+
+/** A conversation opened from a star: one of the sky's moons. */
+export interface StarKid {
   readonly id: string;
-  readonly label: string;
+  readonly title: string;
+  readonly lastActiveAt: number;
+  readonly running: boolean;
+  readonly waiting: boolean;
 }
 
-export interface NeedsYouItem {
+/** One of the host's ranked stars: the conversation plus where it stands on home. */
+export interface Star extends Conversation {
+  readonly name: string;
+  readonly rank: number;
+  /** Past the first HOME_ROWS and not `homePinned`. */
+  readonly folded: boolean;
+  readonly note: { readonly text: string; readonly asOf: number } | null;
+  readonly waiting: { readonly count: number; readonly oldestAt: number } | null;
+  readonly lastActiveAt: number;
+  readonly why: readonly StarWhy[];
+  readonly kids: readonly StarKid[];
+}
+
+/** The cat that asked, with the @ that reaches it on the host now (null when it cannot be reached). */
+export interface WaitingCat extends CatRef {
+  readonly handle: string | null;
+}
+
+/** An @-mention or approval waiting for the owner, in the host's order. */
+export interface WaitingItem {
   readonly id: string;
-  readonly kind: 'mention' | 'decision' | 'error';
+  readonly kind: 'mention' | 'approval';
   readonly conversationId: string;
-  readonly conversationTitle: string;
-  readonly cat: CatRef | null;
-  readonly summary: string;
+  readonly conversationName: string;
+  readonly cat: WaitingCat | null;
+  readonly line: string;
+  readonly text: string;
   readonly messageId: string;
   readonly at: number;
-  readonly choices: readonly Choice[] | null;
+  /** How much the conversation moved since the @ (`lastAt` null when nothing came); left out when unknown. */
+  readonly after?: { readonly messages: number; readonly lastAt: number | null };
+  /** What he is asked to do, one line, shown before `line`; left out until judged and on approvals. */
+  readonly ask?: string;
+  /** Whether this @ asks anything of him, and who said so; left out until judged and on approvals. */
+  readonly judgement?: {
+    readonly needsOwner: boolean;
+    /** The status cat's reason; may be empty. */
+    readonly reason: string;
+    /** `owner` once he corrected it. */
+    readonly by: 'status-cat' | 'owner';
+    readonly at: number;
+  };
+}
+
+/** An item left waiting for seven days or more: shaped like a waiting item, plus when it reached seven days. */
+export interface StaleItem extends WaitingItem {
+  readonly staleSince: number;
 }
 
 export interface Home {
   readonly v: 1;
   readonly serverTime: number;
-  readonly needsYou: readonly NeedsYouItem[];
+  /** This gateway start, one more on every start; versions count within it (a new run starts again at 1). */
+  readonly run: number;
+  /** One more for every home built and every write answered in this run: the app keeps the highest. */
+  readonly version: number;
+  /** The host's ranking, best first. */
+  readonly stars: readonly Star[];
+  /** When the host computed the stars; null while the gateway has none. */
+  readonly starsAsOf: number | null;
+  readonly waiting: readonly WaitingItem[];
+  /** In the host's order; not repeated in `waiting`. */
+  readonly stale: readonly StaleItem[];
+  /** The @s that ask nothing of him (`judgement.needsOwner` false), oldest first; in neither list above. */
+  readonly quiet: readonly WaitingItem[];
+  /** How many conversations the full list has (the host's count). */
+  readonly allCount: number;
+  /** The star the owner spoke in last (its `name`; the app words the button in its own language); null when there is none. */
+  readonly composeTarget: { readonly conversationId: string; readonly name: string } | null;
   readonly talking: readonly TalkingSlot[];
   readonly working: readonly WorkingItem[];
-  /** The lead conversation the owner spoke in last; null when there is none. */
-  readonly composeTarget: { readonly conversationId: string; readonly label: string } | null;
-  /** Active lead conversations (owner spoke within 7 days, or something under it runs). */
-  readonly lines: readonly Conversation[];
-  /** The other lead conversations, same order. */
-  readonly olderLines: readonly Conversation[];
 }
 
 export type MessageAuthor =
@@ -124,6 +193,32 @@ export interface Message {
   readonly blocks: readonly MessageBlock[];
   /** Earlier parts of a cat reply (the web's 收进执行记录 split); empty for everything else. */
   readonly earlier: ReadonlyArray<{ readonly text: string }>;
+  /** The final text as bubbles for the lead presentation (cat replies); empty for everything else. */
+  readonly bubbles: readonly string[];
+  /** The folded process card (cat replies with earlier parts or tool calls); null otherwise. */
+  readonly process: MessageProcess | null;
+}
+
+export interface MessageProcess {
+  readonly toolCalls: number;
+  readonly durationMs: number | null;
+  readonly brief: readonly string[];
+}
+
+/** One tool call of a reply (`GET .../messages/:messageId/process`); never carries the call's arguments. */
+export interface ProcessStep {
+  readonly tool: string;
+  readonly summary: string;
+  readonly status: 'ok' | 'error' | 'running';
+  readonly at: number;
+}
+
+export type ProcessView = 'brief' | 'detail';
+
+/** The host composer draft as the phone sees it: its text and revision (attachments and reply target stay on the host). */
+export interface ConversationDraft {
+  readonly text: string;
+  readonly revision: number;
 }
 
 export interface ProtocolError {

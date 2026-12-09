@@ -1,0 +1,28 @@
+{
+  "protocolVersion": 2,
+  "adapters": [
+    {
+      "id": "kimi",
+      "clientId": "kimi",
+      "carriers": [
+        "cli",
+        "acp"
+      ],
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release",
+        "quota",
+        "catalog",
+        "options",
+        "listLocalSessions",
+        "inspectLocalSession",
+        "fork"
+      ],
+      "capabilities": { "mcp": { "schemaDelivery": "native-deferred" } }
+    }
+  ]
+}

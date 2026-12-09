@@ -15,6 +15,13 @@ struct PendingMessage: Codable, Hashable, Identifiable {
     var text: String
     var createdAt: EpochMs
     var state: State
+    /// The host draft revision the composer showed when this was sent (nil from the home composer).
+    var draftRevision: Int?
+    /// The cats the composer said it goes to when sent; the gateway sends to exactly them or refuses.
+    var expectTo: [String]? = nil
+    /// Whether it has gone out to the gateway at least once; nil in outboxes from older builds (taken as yes).
+    /// After that, every send of it is a retry: the gateway finishes that send and says "not sent" only when certain.
+    var transmitted: Bool? = nil
 
     var id: String { clientId }
 }
@@ -57,6 +64,13 @@ final class ConversationStore {
         case failed(String)
     }
 
+    /// One reply's process detail, fetched the first time its card shows detail.
+    enum ProcessDetailState: Equatable {
+        case loading
+        case loaded(ProcessDetail)
+        case failed(String)
+    }
+
     let id: String
     var conversation: Conversation?
     private(set) var children: ChildrenSummary?
@@ -72,11 +86,51 @@ final class ConversationStore {
     /// Bumped whenever rows change, so the view can follow the bottom.
     private(set) var version = 0
     var toast: String?
-    var draft: String {
-        didSet { app?.disk.write(Data(draft.utf8), key: "draft-\(id)") }
+    /// The process card view of every card here, remembered on the host (`processView`).
+    private(set) var processView: ProcessView = .brief
+    private(set) var processDetails: [String: ProcessDetailState] = [:]
+    /// The composer against the host draft: the host holds the draft, the phone only an edit
+    /// the host does not have yet (in the pending buffer on disk until it does).
+    private(set) var draftSync = DraftSync()
+    /// What the composer held before a choice replaced it, offered back by 「撤销」 for a moment.
+    var replacedDraft: String?
+    /// Whom the composer's text goes to, said above it; nil for an empty draft. The text alone decides
+    /// it (the host's routing preview), and a send carries the cats it shows, so what the owner saw is
+    /// what is sent (or nothing is, and he is told).
+    private(set) var routing: RoutingLine?
+    /// The text `routing` was answered for (`ready` / `unknown`).
+    @ObservationIgnored private var routedText: String?
+    @ObservationIgnored private var routingTask: Task<Void, Never>?
+
+    enum RoutingLine: Equatable {
+        /// The text changed and the host has not answered for it yet: nothing to show, nothing to send.
+        case checking
+        case ready(RoutingPreview)
+        /// The host could not say; a send then goes as the host routes it.
+        case unknown
     }
 
+    /// The composer may send: the line speaks for the current text.
+    var routingSettled: Bool {
+        switch routing {
+        case .checking?: false
+        default: true
+        }
+    }
+
+    /// The composer's text.
+    var draft: String { draftSync.text }
+
     @ObservationIgnored private weak var app: AppModel?
+    /// His read position (PROTOCOL `…/read`): what was shown at the end and is still to be said.
+    @ObservationIgnored private var reads = ReadReports()
+    @ObservationIgnored private var readSending = false
+    /// Process view switches on their way: a fetch landing meanwhile does not undo them.
+    @ObservationIgnored private var processViewWrites = 0
+    /// The pause after typing before the draft is saved.
+    @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
+    /// What the pending buffer on disk holds now.
+    @ObservationIgnored private var writtenPendingDraft: PendingDraft?
     /// The newest message held when the screen last reappeared, taken before focus is sent;
     /// the next latest-page fetch decides "does it reach the cache" from this, not from what
     /// live events merged since. `nil` when no reappearance is waiting for its fetch.
@@ -85,7 +139,15 @@ final class ConversationStore {
     init(id: String, app: AppModel) {
         self.id = id
         self.app = app
-        draft = app.disk.read(key: "draft-\(id)").map { String(decoding: $0, as: UTF8.self) } ?? ""
+        // Builds before the host draft kept a local draft under draft-<id>: move it into the
+        // pending buffer once (it is saved to the host from there) and drop the old key.
+        if let legacy = app.disk.read(key: "draft-\(id)") {
+            app.disk.remove(key: "draft-\(id)")
+            let text = String(decoding: legacy, as: UTF8.self)
+            if !text.isEmpty, app.disk.read(key: Self.pendingDraftKey(id)) == nil {
+                app.disk.write(PendingDraft(text: text, revision: 0), key: Self.pendingDraftKey(id))
+            }
+        }
         pending = app.disk.read([PendingMessage].self, key: "outbox-\(id)") ?? []
         // Anything still "sending" from a previous launch is unknown; offer 重试 (same clientId, no duplicate).
         for index in pending.indices {
@@ -96,11 +158,45 @@ final class ConversationStore {
         }
         if let data = app.disk.read(key: "conversation-\(id)"),
            let cached = try? JSONDecoder().decode(ConversationDetail.self, from: data) {
-            apply(detail: cached, replacing: true)
+            apply(detail: cached, replacing: true, live: false)
+        }
+        // The composer starts from the pending buffer only (else empty until the live read returns):
+        // the cached host draft may be one that was sent since.
+        if let buffer = app.disk.read(PendingDraft.self, key: Self.pendingDraftKey(id)) {
+            draftSync.restore(buffer)
+            writtenPendingDraft = buffer
+        }
+    }
+
+    /// Asks the host whom the composer's text would go to, `after` a pause (typing), replacing any ask
+    /// on its way. An empty draft clears it at once. The conversation screen calls it whenever the text
+    /// changes, however it changed (typing, a host draft read, a choice, a refused send coming back).
+    /// The line for an older text is dropped at once (`checking`) and the send waits for the new one.
+    func refreshRouting(after delay: Duration = .milliseconds(300)) {
+        routingTask?.cancel()
+        let text = draftSync.text
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let client else {
+            routing = nil
+            routedText = nil
+            return
+        }
+        if routedText != text {
+            routing = .checking
+            routedText = nil
+        }
+        routingTask = Task { [weak self, id] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            let preview = try? await client.routingPreview(id, text: text)
+            guard !Task.isCancelled, let self, self.draftSync.text == text else { return }
+            self.routing = preview.map { .ready($0) } ?? .unknown
+            self.routedText = text
         }
     }
 
     private var client: GatewayClient? { app?.client }
+
+    private static func pendingDraftKey(_ id: String) -> String { "draft-pending-\(id)" }
 
     // MARK: Rows
 
@@ -118,7 +214,7 @@ final class ConversationStore {
             pending.map { ($0.createdAt, .pending($0)) } + streams.map { ($0.startedAt, .stream($0)) }
         rows += local.sorted { $0.0 < $1.0 }.map(\.1)
         if streams.isEmpty, let status = conversation?.status, status.kind.isActive {
-            rows.append(.thinking(status.text))
+            rows.append(.thinking(status.displayText))
         }
         return rows
     }
@@ -140,6 +236,50 @@ final class ConversationStore {
         await refresh()
     }
 
+    /// The owner sees these delivered messages on screen at the end of this conversation, with the app in
+    /// front and this conversation on top (a visit to the end): the Mac moves his read position to the latest
+    /// of them in its own order, so home on every device knows he has seen them. Each is said at least once
+    /// per visit; one request at a time, what is shown meanwhile going next. A request that does not reach
+    /// the Mac goes back in front of the queue and is said again after 2, 5 and 10 s, then with the next
+    /// thing shown.
+    func showed(_ ids: [String]) {
+        reads.showed(ids)
+        sendReads()
+    }
+
+    /// He no longer sees the end (scrolled up, the app in the background, another screen on top): the visit
+    /// ends. The next one says what it shows again, so a read the Mac could not take then is taken now.
+    func leftEnd() {
+        reads.leftEnd()
+    }
+
+    private static let readRetry: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
+
+    private func sendReads() {
+        guard !readSending, !reads.waiting.isEmpty, let client else { return }
+        readSending = true
+        Task {
+            var failures = 0
+            while let batch = reads.next() {
+                do {
+                    try await client.markRead(id, seen: batch)
+                    failures = 0
+                } catch {
+                    reads.failed(batch)
+                    guard failures < Self.readRetry.count else { break }
+                    try? await Task.sleep(for: Self.readRetry[failures])
+                    failures += 1
+                }
+            }
+            readSending = false
+        }
+    }
+
+    /// The delivered messages among these rows (ids as in `rows`), in timeline order.
+    func messageIds(inRows rowIds: Set<String>) -> [String] {
+        messages.filter { rowIds.contains(ConversationRow.message($0).id) }.map(\.id)
+    }
+
     /// The screen is (re)appearing: remember the newest message held before focus is sent and
     /// live messages start to merge.
     func willAppear() {
@@ -153,18 +293,26 @@ final class ConversationStore {
         reappearSnapshot = nil
         do {
             let (detail, raw) = try await client.conversation(id)
-            apply(detail: detail, replacing: false, snapshot: snapshot)
+            apply(detail: detail, replacing: false, live: true, snapshot: snapshot)
             app?.disk.write(raw, key: "conversation-\(id)")
             loadState = .loaded
+            // Reaching the host again (appearing, reconnecting): save an edit it does not have yet.
+            if draftSync.isPending { startDraftSave() }
         } catch {
             app?.handle(error)
             loadState = messages.isEmpty ? .failed(AppModel.describe(error)) : .loaded
         }
     }
 
-    private func apply(detail: ConversationDetail, replacing: Bool, snapshot: Timeline.Anchor? = nil) {
+    /// `live`: read from the gateway just now (the cache's host draft is never shown).
+    private func apply(detail: ConversationDetail, replacing: Bool, live: Bool, snapshot: Timeline.Anchor? = nil) {
         conversation = detail.conversation
         children = detail.children
+        if processViewWrites == 0 { processView = detail.processView }
+        if live {
+            draftSync.hostLoaded(detail.draft)
+            persistPendingDraft()
+        }
         let olderThanPage = messages.first.map { first in detail.messages.first.map { first.at < $0.at } ?? false } ?? false
         if replacing || messages.isEmpty {
             messages = Timeline.sorted(detail.messages)
@@ -201,11 +349,30 @@ final class ConversationStore {
 
     // MARK: Sending
 
-    func send(_ raw: String) {
+    /// Sends what the composer holds and empties it; the send carries the host draft revision
+    /// so the gateway clears that draft.
+    /// Sends the composer's text to the cats its line shows (`expectTo`): the gateway sends to exactly
+    /// them, or sends nothing when the host would route it elsewhere now.
+    func sendComposer() {
+        let text = draftSync.text
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, routingSettled else { return }
+        var expectTo: [String]?
+        if case .ready(let preview)? = routing, routedText == text, !preview.targets.isEmpty {
+            expectTo = preview.targets.map(\.catId)
+        }
+        draftSaveTask?.cancel()
+        replacedDraft = nil
+        let revision = draftSync.sent()
+        persistPendingDraft()
+        send(text, draftRevision: revision, expectTo: expectTo)
+    }
+
+    func send(_ raw: String, draftRevision: Int? = nil, expectTo: [String]? = nil) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         // Lowercase, as the gateway returns client ids.
-        let message = PendingMessage(clientId: UUID().uuidString.lowercased(), text: text, createdAt: Date().epochMs, state: .sending)
+        let message = PendingMessage(clientId: UUID().uuidString.lowercased(), text: text, createdAt: Date().epochMs,
+                                     state: .sending, draftRevision: draftRevision, expectTo: expectTo, transmitted: false)
         pending.append(message)
         persistOutbox()
         version += 1
@@ -226,16 +393,69 @@ final class ConversationStore {
             setPending(clientId, .failed("没有配对"))
             return
         }
+        // Marked before it goes, so a launch after a crash mid-send retries it as one.
+        let retry = message.transmitted ?? true
+        if !retry, let index = pending.firstIndex(where: { $0.clientId == clientId }) {
+            pending[index].transmitted = true
+            persistOutbox()
+        }
         do {
-            _ = try await client.send(id, clientId: clientId, text: message.text)
+            let response = try await client.send(id, clientId: clientId, text: message.text, draftRevision: message.draftRevision,
+                                                 expectTo: message.expectTo, retry: retry)
+            // Where the host draft is now: the next save starts from it, after reading its text (a draft
+            // another device changed since is left alone and reported the same way). Nil: the host
+            // draft is unknown here; the next appear's conversation read brings it.
+            if message.draftRevision != nil, let cleared = response.draftRevision {
+                draftSync.sendAccepted(draftRevision: cleared)
+                persistPendingDraft()
+            }
+            switch response.status {
+            case .removed:
+                // The host had it, and it was withdrawn or deleted since (on another device): nothing to show.
+                // Whether a cat got it first the receipt does not say, so neither does the notice.
+                dropPending(clientId)
+                toast = String(localized: "这条在别处撤回或删掉了")
+                return
+            case .canceled:
+                // The host took it in, and its queue withdrew it before any cat got it: not sent, for good. The
+                // words go back to the owner, who may send them again (a new message).
+                dropPending(clientId)
+                giveBack(message.text)
+                toast = String(localized: "这条在别处取消了，猫没收到。原话放回输入框了")
+                return
+            case .accepted, .delivered:
+                break
+            }
             // Still waiting for the `message` event; if the stream is down, look it up after a while.
             if pending.contains(where: { $0.clientId == clientId }) { setPending(clientId, .accepted) }
             try? await Task.sleep(for: .seconds(12))
             if pending.contains(where: { $0.clientId == clientId && $0.state == .accepted }) { await refresh() }
+        } catch GatewayError.http(409, let code?, _) where code == "target_unavailable" || code == "recipients_changed" {
+            // Nothing was sent, for certain (the gateway says so only then): an @-ed cat cannot be reached now,
+            // or the host would now send this to other cats than the line showed. The words go back into the
+            // composer, whose line then says whom they would reach; nothing is rerouted on the owner's behalf.
+            // Sent again, they are a new message with a new clientId.
+            dropPending(clientId)
+            giveBack(message.text)
+            toast = code == "recipients_changed"
+                ? String(localized: "没发出去：收件的猫变了。原话放回输入框了，看一眼上面写的发给谁再发")
+                : String(localized: "没发出去：要发给的猫现在叫不到。原话放回输入框了，改一下 @ 再发")
         } catch {
             app?.handle(error)
             setPending(clientId, .failed(AppModel.describe(error)))
         }
+    }
+
+    private func dropPending(_ clientId: String) {
+        pending.removeAll { $0.clientId == clientId }
+        persistOutbox()
+        version += 1
+    }
+
+    /// Words that were not sent go back into the composer, ahead of whatever it holds now.
+    private func giveBack(_ text: String) {
+        let held = draftSync.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        editDraft(held.isEmpty ? text : text + "\n\n" + held)
     }
 
     private func setPending(_ clientId: String, _ state: PendingMessage.State) {
@@ -257,6 +477,164 @@ final class ConversationStore {
     private func persistOutbox() {
         guard let disk = app?.disk else { return }
         if pending.isEmpty { disk.remove(key: "outbox-\(id)") } else { disk.write(pending, key: "outbox-\(id)") }
+    }
+
+    // MARK: Draft (the host's)
+
+    /// The owner typed in the composer: shown at once, saved to the host after a pause.
+    func editDraft(_ text: String) {
+        guard text != draftSync.text else { return }
+        draftSync.edit(text)
+        replacedDraft = nil
+        persistPendingDraft()
+        draftSaveTask?.cancel()
+        draftSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled else { return }
+            self?.startDraftSave()
+        }
+    }
+
+    /// A choice in the lead presentation writes 「<card title>：选「<label>」」 into the composer
+    /// and the host draft. It never sends: the owner still presses send.
+    func choose(_ action: MessageBlock.Action, on card: MessageBlock.Card) {
+        let sentence = card.draftSentence(for: action)
+        let previous = draftSync.text
+        guard sentence != previous else { return }
+        draftSync.edit(sentence)
+        replacedDraft = previous.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : previous
+        persistPendingDraft()
+        draftSaveTask?.cancel()
+        startDraftSave()
+    }
+
+    /// 问问 on an item left waiting a week: the reply draft (`WaitingItem.replyDraft`: the cat's words
+    /// quoted, then its handle) goes into the composer ahead of what it holds, and into the host draft.
+    /// It never sends: the cat wakes when the owner sends.
+    func quote(_ item: WaitingItem) {
+        let reply = item.replyDraft
+        let previous = draftSync.text
+        guard !previous.hasPrefix(reply) else { return } // asked about twice
+        let rest = previous.trimmingCharacters(in: .whitespacesAndNewlines)
+        draftSync.edit(rest.isEmpty ? reply : reply + rest)
+        replacedDraft = nil
+        persistPendingDraft()
+        draftSaveTask?.cancel()
+        startDraftSave()
+    }
+
+    /// 「用电脑上的」: the composer takes the host draft another device wrote; this edit is dropped.
+    func useHostDraft() {
+        draftSync.useHost()
+        persistPendingDraft()
+    }
+
+    /// 「用这里的」: this composer's text is saved over the host draft another device wrote.
+    func useLocalDraft() {
+        draftSync.useLocal()
+        persistPendingDraft()
+        draftSaveTask?.cancel()
+        startDraftSave()
+    }
+
+    /// 「撤销」 after a choice replaced what the composer held.
+    func undoReplacedDraft() {
+        guard let previous = replacedDraft else { return }
+        replacedDraft = nil
+        draftSync.edit(previous)
+        persistPendingDraft()
+        draftSaveTask?.cancel()
+        startDraftSave()
+    }
+
+    /// Saves in a task of its own, so cancelling the typing pause never cuts a save off mid-way.
+    private func startDraftSave() {
+        Task { await saveDraft() }
+    }
+
+    private func saveDraft() async {
+        guard let client else { return }
+        guard let request = draftSync.beginSave() else {
+            // The host revision is known but not its text (after a send): read the conversation
+            // first; that read saves the edit or raises the conflict bar.
+            if draftSync.needsHostRead, draftSync.isPending { await refresh() }
+            return
+        }
+        var again = false
+        do {
+            switch try await client.saveDraft(id, text: request.text, expectedRevision: request.expectedRevision) {
+            case .saved(let saved):
+                draftSync.saved(saved)
+                again = draftSync.isPending // typed on while it was saving
+            case .draftChanged(let host):
+                // The host draft moved on. Saved over again only when that loses nothing (it is empty
+                // or what this phone last saved); other text came from another device, and the
+                // conflict bar asks the owner which one to keep.
+                again = draftSync.conflicted(host: host) == .retry
+            }
+        } catch {
+            // Offline or refused: the edit stays in the pending buffer until the next appear or reconnect.
+            draftSync.saveFailed()
+            app?.handle(error)
+        }
+        persistPendingDraft()
+        if again { startDraftSave() }
+    }
+
+    /// The pending buffer on disk follows the edit the host does not have, and goes once it does.
+    private func persistPendingDraft() {
+        let buffer = draftSync.pendingBuffer
+        guard buffer != writtenPendingDraft, let disk = app?.disk else { return }
+        writtenPendingDraft = buffer
+        if let buffer { disk.write(buffer, key: Self.pendingDraftKey(id)) } else { disk.remove(key: Self.pendingDraftKey(id)) }
+    }
+
+    /// Keeps the cached conversation's process view current, so a cold start offline shows the host's choice.
+    private func patchCache(_ change: (inout ConversationDetail) -> Void) {
+        guard let disk = app?.disk, let data = disk.read(key: "conversation-\(id)"),
+              var cached = try? JSONDecoder().decode(ConversationDetail.self, from: data) else { return }
+        change(&cached)
+        disk.write(cached, key: "conversation-\(id)")
+    }
+
+    // MARK: Process card
+
+    /// Switches every process card here; remembered on the host. Shown at once, and put back
+    /// with a notice when the host refuses.
+    func setProcessView(_ view: ProcessView) {
+        guard view != processView, let client else { return }
+        let previous = processView
+        processView = view
+        processViewWrites += 1
+        Task {
+            defer { processViewWrites -= 1 }
+            do {
+                try await client.setProcessView(id, view: view)
+                patchCache { $0.processView = view }
+            } catch {
+                app?.handle(error)
+                if processView == view { processView = previous }
+                toast = "没切过去：\(AppModel.describe(error))"
+            }
+        }
+    }
+
+    /// Fetches one reply's process detail when its card shows detail: once, or again after a failure.
+    func loadProcessDetail(_ messageId: String) {
+        switch processDetails[messageId] {
+        case .loading?, .loaded?: return
+        case .failed?, nil: break
+        }
+        guard let client else { return }
+        processDetails[messageId] = .loading
+        Task {
+            do {
+                processDetails[messageId] = .loaded(try await client.processDetail(conversationId: id, messageId: messageId))
+            } catch {
+                app?.handle(error)
+                processDetails[messageId] = .failed(AppModel.describe(error))
+            }
+        }
     }
 
     // MARK: Stop

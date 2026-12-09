@@ -112,7 +112,9 @@ test('current packages provide a Chinese default and a separately packaged Engli
     for (const [file, text, other] of [['README.md', chinese, 'README.en.md'], ['README.en.md', english, 'README.md']]) {
       assert.ok(!text.startsWith('---\n'), `${plugin.directory}/${file}: internal frontmatter`);
       assert.ok(text.includes(`](${other})`), `${plugin.directory}/${file}: missing parallel guide link`);
-      const prose = text.replace(/```[\s\S]*?```|`[^`]*`/gu, '');
+      const prose = text
+        .replace(/^\[[^\]\n]+\]\(README(?:\.en)?\.md\)\r?$/gmu, '')
+        .replace(/```[\s\S]*?```|`[^`]*`/gu, '');
       if (file === 'README.en.md') assert.doesNotMatch(prose, /\p{Script=Han}/u, plugin.directory);
       else assert.doesNotMatch(prose, /^[A-Za-z][A-Za-z ,/()-]{30,}[.!]?$/mu, plugin.directory);
     }

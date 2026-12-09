@@ -1,0 +1,25 @@
+{
+  "protocolVersion": 2,
+  "adapters": [
+    {
+      "id": "agy",
+      "clientId": "google",
+      "carriers": [
+        "cli",
+        "acp"
+      ],
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release",
+        "quota",
+        "listLocalSessions",
+        "inspectLocalSession"
+      ],
+      "capabilities": { "mcp": { "schemaDelivery": "host-core" } }
+    }
+  ]
+}

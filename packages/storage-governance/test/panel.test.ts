@@ -53,3 +53,15 @@ test('the built page stays a single self-contained document', async () => {
   assert.match(html, /id="scan-btn"/u);
   assert.match(html, /id="files-table"/u);
 });
+
+test('built Plan C page exposes three governance tabs in one drawer', async () => {
+  const html = await readFile(new URL('../dist/page.html', import.meta.url), 'utf8');
+  assert.match(html, /id="governance-drawer"/u);
+  for (const tab of ['policy', 'isolation', 'conversations']) {
+    assert.ok(html.includes(`data-governance-tab="${tab}"`));
+    assert.ok(html.includes(`data-governance-panel="${tab}"`));
+    assert.ok(html.includes(`id="governance-panel-${tab}"`));
+  }
+  assert.doesNotMatch(html, /<details[^>]+id="(?:retention|worktree-policy|conversation-archives|conversation-trash)"/u);
+  assert.doesNotMatch(html, /Microsoft YaHei|微软雅黑/iu);
+});

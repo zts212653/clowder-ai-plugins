@@ -72,7 +72,7 @@ struct StatusLine: View {
             Text(showModel ? $0.nameWithModel : $0.name).foregroundColor(Palette.body).fontWeight(.medium)
                 + Text(" · ").foregroundColor(Palette.muted)
         } ?? Text("")
-        (name + Text(status.text).foregroundColor(Palette.statusColor(status.kind)))
+        (name + Text(status.displayText).foregroundColor(Palette.statusColor(status.kind)))
             .font(Fonts.rowSub)
             .lineLimit(1)
     }
