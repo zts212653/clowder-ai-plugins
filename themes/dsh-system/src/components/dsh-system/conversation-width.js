@@ -9,7 +9,7 @@
   const gutterBudget = 176;
   const saved = store.get(widthKey, null);
   let preferred = Number.isFinite(saved) && saved >= minimum ? saved : null;
-  let mounted;
+  let mounted, readingWidth;
 
   const drawChat = PDL_BLOCKS.chatpage;
   PDL_BLOCKS.chatpage = function (block, scope, root) {
@@ -22,7 +22,18 @@
         : `调整会话正文宽度（${side === 'left' ? '左' : '右'}侧）`;
       return `<div data-k="dsh-reading-${side}" data-dsh-width-handle="${side}" role="separator" aria-orientation="vertical" aria-valuemin="${minimum}" aria-label="${h(label)}" data-tip="${h(label)}" tabindex="0" hidden></div>`;
     }).join('');
-    return html.slice(0, -6) + handles + '</div>';
+    // Keep the measured width in the host patch so its first layout uses the same reading column.
+    const view = readingWidth ? html.replace(/^<div class="chat"[^>]*>/, opening => {
+      const rule = '--dsh-reading-width: ' + readingWidth + ';';
+      const inlineStyle = / style="([^"]*)"/;
+      if (!inlineStyle.test(opening)) return opening.slice(0, -1) + ' style="' + rule + '">';
+      return opening.replace(inlineStyle, (_, styles) => {
+        const prior = styles.trimEnd();
+        const separator = prior ? (prior.endsWith(';') ? ' ' : '; ') : '';
+        return ' style="' + prior + separator + rule + '"';
+      });
+    }) : html;
+    return view.slice(0, -6) + handles + '</div>';
   };
 
   onRender(() => {
@@ -44,7 +55,7 @@
 
     function paint(width) {
       const resolved = clamp(width ?? Math.max(680, Math.min(surfaceWidth * 0.64, 920)));
-      const readingWidth = resolved + 'px';
+      readingWidth = resolved + 'px';
       if (surface.style.getPropertyValue('--dsh-reading-width') !== readingWidth)
         surface.style.setProperty('--dsh-reading-width', readingWidth);
       const maximum = maxWidth();
