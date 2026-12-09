@@ -393,16 +393,17 @@ public static class UuDisplayProbe
             bool isGameViewer = haystack.IndexOf("GameViewer", StringComparison.OrdinalIgnoreCase) >= 0
                 || haystack.IndexOf("uuyc", StringComparison.OrdinalIgnoreCase) >= 0;
             bool isPrimary = (device.StateFlags & DisplayDevicePrimaryDevice) != 0;
-            if (isGameViewer) hasGameViewerDisplay = true;
             // Any attached non-GameViewer screen keeps the PC desktop in play, even
             // when EnumDisplaySettingsExW later fails to enumerate its current mode.
-            // hasPhysicalDisplay stays primary-only for the existing presence signal.
-            else hasAttachedDesktopDisplay = true;
-            if (!isGameViewer && isPrimary) hasPhysicalDisplay = true;
+            // The other presence flags keep their original post-enumeration timing.
+            if (!isGameViewer) hasAttachedDesktopDisplay = true;
 
             var mode = new DevMode();
             mode.dmSize = (short)Marshal.SizeOf(typeof(DevMode));
             if (!EnumDisplaySettingsExW(device.DeviceName, EnumCurrentSettings, ref mode, 0)) continue;
+
+            if (isGameViewer) hasGameViewerDisplay = true;
+            else if (isPrimary) hasPhysicalDisplay = true;
 
             int width = Math.Max(0, mode.dmPelsWidth);
             int height = Math.Max(0, mode.dmPelsHeight);
