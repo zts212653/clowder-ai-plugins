@@ -121,3 +121,43 @@ test('bounds a stalled request and does not follow an upstream redirect', async 
   assert.equal(failure.code, 'unavailable');
   assert.equal(redirected, 0);
 });
+
+test('preserves an actionable JSON-RPC error while excluding credentials and bounding the message', async (t) => {
+  const reflected = ['lab', 'tok', 'another-fixture'].join('_');
+  const bearer = 'synthetic-bearer-fixture';
+  const diagnostic = 'Objective version changed.\r\nRetry after refreshing it. '
+    + fixtureToken + ' ' + reflected + ' Bearer ' + bearer + ' ' + '界'.repeat(300);
+  const mock = createServer(async (req, res) => {
+    if (req.method === 'GET') return void res.writeHead(405).end();
+    const body = JSON.parse(await new Response(req).text());
+    if (body.method === 'notifications/initialized') return void res.writeHead(202).end();
+    const payload = body.method === 'initialize'
+      ? { result: {
+        protocolVersion: body.params.protocolVersion,
+        capabilities: { tools: {} },
+        serverInfo: { name: 'fixture', version: '1' },
+      } }
+      : { error: { code: -32042, message: diagnostic, data: { privateDetail: 'private only' } } };
+    res.writeHead(200, { 'content-type': 'application/json' }).end(
+      JSON.stringify({ jsonrpc: '2.0', id: body.id, ...payload }),
+    );
+  });
+  t.after(() => { mock.close(); mock.closeAllConnections(); });
+  mock.listen(0, '127.0.0.1');
+  await once(mock, 'listening');
+  const bridge = createRsiMcpBridge({ portalUrl: 'http://127.0.0.1:' + mock.address().port, agentToken: fixtureToken });
+  t.after(() => bridge.close());
+
+  const result = await bridge.relay({ method: 'tools/call', params: { name: 'read_fixture' } });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'upstream');
+  assert.equal(result.upstreamCode, -32042);
+  assert.match(result.message, /^Objective version changed\. Retry after refreshing it\./);
+  assert.match(result.message, /\[redacted\]/);
+  assert.ok([...result.message].length <= 240);
+  assert.equal(/[\r\n]/.test(result.message), false);
+  const serialized = JSON.stringify(result);
+  for (const hidden of [fixtureToken, reflected, bearer, 'private only']) {
+    assert.equal(serialized.includes(hidden), false);
+  }
+});

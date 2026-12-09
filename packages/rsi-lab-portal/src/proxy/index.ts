@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { posix } from 'node:path';
 import { Readable } from 'node:stream';
@@ -31,9 +30,7 @@ const requestHeaders = [
   'accept',
   'accept-language',
   'content-type',
-  'origin',
   'range',
-  'referer',
   'x-csrf-token',
   'x-requested-with',
   'x-xsrf-token',
@@ -79,7 +76,7 @@ function configuredOrigin(value: string) {
   return url.origin;
 }
 
-function acceptsRequest(req: IncomingMessage, localOrigin: string, parentOrigin: string, relay = false) {
+function acceptsRequest(req: IncomingMessage, localOrigin: string, parentOrigin: string) {
   const { host, origin, referer } = req.headers;
   const fromParent = req.headers['sec-fetch-dest'] === 'iframe'
     && (referer === parentOrigin || referer?.startsWith(parentOrigin + '/'));
@@ -88,7 +85,7 @@ function acceptsRequest(req: IncomingMessage, localOrigin: string, parentOrigin:
   return host === new URL(localOrigin).host
     && !req.headers.forwarded && !req.headers['x-forwarded-host']
     && (!origin || origin === localOrigin)
-    && (safeMethod ? fromParent || sameOrigin : relay && sameOrigin && origin === localOrigin && browserMethods.has(req.method ?? ''))
+    && (safeMethod ? fromParent || sameOrigin : sameOrigin && origin === localOrigin && browserMethods.has(req.method ?? ''))
     && /^\/(?!\/)/.test(req.url ?? '') && !req.url?.includes('\\');
 }
 
@@ -101,20 +98,14 @@ function canRelayPath(pathname: string) {
   }
 }
 
-function permitsFraming(headers: Headers, ancestors: readonly string[]) {
-  // The relay and both ancestors are cross-origin. XFO has no compatible value here.
-  if (headers.has('x-frame-options')) return false;
+function deniesFraming(headers: Headers) {
+  if (headers.get('x-frame-options')?.split(',').some((value) => /^(?:deny|sameorigin)$/i.test(value.trim()))) return true;
   const policies = headers.get('content-security-policy')?.split(',') ?? [];
-  const frameDirectives = policies.flatMap((policy) => {
+  return policies.some((policy) => {
     const directive = policy.split(';').map((part) => part.trim().split(/\s+/))
       .find(([name]) => name?.toLowerCase() === 'frame-ancestors');
-    return directive ? [directive.slice(1)] : [];
+    return directive && directive.length > 1 && directive.slice(1).every((source) => /^'(?:none|self)'$/i.test(source));
   });
-  return frameDirectives.length > 0
-    && frameDirectives.every((directive) => !directive.includes("'none'") && ancestors.every((origin) => {
-      const url = new URL(origin);
-      return directive.includes(origin) || directive.includes(url.protocol + '//' + url.hostname + ':*');
-    }));
 }
 
 function sendPage(response: ServerResponse, page: { html: string; policy: string }, status = 200) {
@@ -139,14 +130,8 @@ export async function startPortalProxy(options: PortalProxyOptions) {
   const lifetime = new AbortController();
   const timeoutMs = options.timeoutMs ?? 10_000;
   let held: Session | undefined;
-  let guideOrigin = '';
-  let relayOrigin = '';
+  let localOrigin = '';
   let stopPromise: Promise<void> | undefined;
-  const guidePath = '/rsi-guide/' + randomBytes(24).toString('base64url');
-  const capabilityName = 'rsi_embed_' + randomBytes(8).toString('hex');
-  const capability = capabilityName + '=' + randomBytes(24).toString('base64url');
-  const capabilityCookie = capability + '; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=1800';
-
   function refresh() {
     held?.lifetime.abort();
     held = undefined;
@@ -202,31 +187,37 @@ export async function startPortalProxy(options: PortalProxyOptions) {
     return state.exchange;
   }
 
-  const guideServer = createServer((req, res) => {
-    if (!acceptsRequest(req, guideOrigin, options.hostOrigin) || req.url !== guidePath) {
-      res.writeHead(403).end();
+  async function relay(req: IncomingMessage, res: ServerResponse) {
+    const destination = req.headers['sec-fetch-dest'];
+    const navigation = destination === 'iframe' || destination === 'document';
+    const card = (state: Parameters<typeof fallback>[1]) => sendPage(res, fallback(options.hostOrigin, state));
+    const current = await session();
+    const local = new URL(req.url ?? '/', localOrigin);
+    if (!current || current.revoked) {
+      if (navigation) return sendPage(res, guide(options.hostOrigin, current?.revoked ? 'unauthorized' : 'unbound'));
+      res.writeHead(401, { 'cache-control': 'no-store' }).end();
       return;
     }
-    res.setHeader('set-cookie', capabilityCookie);
-    void session().then(
-      (state) => sendPage(res, guide(options.hostOrigin, relayOrigin, state?.revoked ? 'unauthorized' : state ? 'connected' : 'unbound')),
-      () => sendPage(res, fallback(options.hostOrigin, 'unavailable')),
-    );
-  });
-
-  async function relay(req: IncomingMessage, res: ServerResponse) {
-    const ancestors = [options.hostOrigin, guideOrigin];
-    const card = (state: Parameters<typeof fallback>[1]) => sendPage(res, fallback(ancestors.join(' '), state));
-    const current = await session();
-    if (!current) return card('unauthorized');
-    const target = new URL(req.url ?? '/', current.origin);
+    const target = new URL(local.pathname + local.search, current.origin);
     if (target.origin !== current.origin || !canRelayPath(target.pathname)) {
       res.writeHead(403).end();
       return;
     }
     const cookie = await exchangeCookie(current);
-    if (!cookie) return card(current.revoked ? 'unauthorized' : 'unavailable');
-    const headers = new Headers({ cookie });
+    if (!cookie) {
+      if (navigation && current.revoked) return sendPage(res, guide(options.hostOrigin, 'unauthorized'));
+      if (navigation) return card('unavailable');
+      res.writeHead(current.revoked ? 401 : 502, { 'cache-control': 'no-store' }).end();
+      return;
+    }
+    const headers = new Headers({ cookie, origin: current.origin });
+    const referer = req.headers.referer;
+    if (referer && URL.canParse(referer)) {
+      const source = new URL(referer);
+      const rewritten = new URL(current.origin);
+      rewritten.pathname = source.pathname;
+      headers.set('referer', rewritten.href);
+    }
     for (const name of requestHeaders) {
       const value = req.headers[name];
       if (typeof value === 'string') headers.set(name, value);
@@ -239,12 +230,10 @@ export async function startPortalProxy(options: PortalProxyOptions) {
       redirect: 'manual',
       signal: requestSignal(current),
     });
-    const destination = req.headers['sec-fetch-dest'];
-    const navigation = destination === 'iframe' || destination === 'document';
     if (upstream.status === 401) {
       closeBody(upstream);
       if (held === current) invalidateSession();
-      if (navigation) return card('unauthorized');
+      if (navigation) return sendPage(res, guide(options.hostOrigin, 'unauthorized'));
       res.writeHead(401, { 'cache-control': 'no-store' }).end();
       return;
     }
@@ -256,7 +245,7 @@ export async function startPortalProxy(options: PortalProxyOptions) {
         || !canRelayPath(next.pathname) || next.searchParams.has('token')) {
         return card('unavailable');
       }
-      res.setHeader('location', relayOrigin + next.pathname + next.search + next.hash);
+      res.setHeader('location', localOrigin + next.pathname + next.search + next.hash);
     } else if (!upstream.ok) {
       closeBody(upstream);
       if (navigation) return card('unavailable');
@@ -264,7 +253,7 @@ export async function startPortalProxy(options: PortalProxyOptions) {
       return;
     } else {
       const contentType = upstream.headers.get('content-type') ?? '';
-      if ((navigation || /html|xhtml|svg/i.test(contentType)) && !permitsFraming(upstream.headers, ancestors)) {
+      if ((navigation || /html|xhtml|svg/i.test(contentType)) && deniesFraming(upstream.headers)) {
         closeBody(upstream);
         return card('framing');
       }
@@ -280,41 +269,29 @@ export async function startPortalProxy(options: PortalProxyOptions) {
     else res.end();
   }
 
-  const relayServer = createServer((req, res) => {
-    if (!acceptsRequest(req, relayOrigin, guideOrigin, true)) {
+  const server = createServer((req, res) => {
+    if (!acceptsRequest(req, localOrigin, options.hostOrigin)) {
       res.writeHead(403).end();
       return;
     }
-    if (!req.headers.cookie?.split(';').some((part) => part.trim() === capability)) {
-      sendPage(res, fallback(options.hostOrigin + ' ' + guideOrigin, 'access'), 403);
-      return;
-    }
-    res.setHeader('set-cookie', capabilityCookie);
     void relay(req, res).catch(() => {
       if (res.destroyed) return;
       if (res.headersSent) res.destroy();
-      else sendPage(res, fallback(options.hostOrigin + ' ' + guideOrigin, 'unavailable'));
+      else sendPage(res, fallback(options.hostOrigin, 'unavailable'));
     });
   });
 
-  const [guideListen, relayListen] = await Promise.allSettled([listen(guideServer), listen(relayServer)]);
-  if (guideListen.status !== 'fulfilled' || relayListen.status !== 'fulfilled') {
-    await Promise.all([close(guideServer), close(relayServer)]);
-    throw new Error('Could not start the RSI Lab loopback listeners');
-  }
-  guideOrigin = guideListen.value;
-  relayOrigin = relayListen.value;
+  localOrigin = await listen(server);
 
   return {
-    origin: guideOrigin,
-    url: guideOrigin + guidePath,
-    relayOrigin,
+    origin: localOrigin,
+    url: localOrigin + '/',
     invalidateSession,
     refresh,
     stop() {
       lifetime.abort();
       refresh();
-      stopPromise ??= Promise.all([close(guideServer), close(relayServer)]).then(() => undefined);
+      stopPromise ??= close(server);
       return stopPromise;
     },
   };

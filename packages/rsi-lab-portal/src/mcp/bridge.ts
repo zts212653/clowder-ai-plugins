@@ -31,6 +31,23 @@ type RelayResult =
 
 const failure = (code: FailureCode): RelayResult => ({ ok: false, code, message: messages[code] });
 
+class UpstreamRpcError extends Error {
+  constructor(readonly code: number, message: string) {
+    super(message);
+  }
+}
+
+function safeUpstreamMessage(message: string, agentToken: string | undefined) {
+  const redacted = agentToken ? message.replaceAll(agentToken, '[redacted]') : message;
+  return [...redacted
+    .replace(/\blab_tok_[A-Za-z0-9_-]+(?![A-Za-z0-9_-])/g, '[redacted]')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()]
+    .slice(0, 240)
+    .join('');
+}
+
 const defaultInitialization = {
   protocolVersion: LATEST_PROTOCOL_VERSION,
   capabilities: {},
@@ -65,7 +82,10 @@ export function createRsiMcpBridge(options: {
     });
     try {
       const [, message] = await Promise.all([connection.send({ jsonrpc: '2.0', id, ...input }), response]);
-      if ('error' in message) throw new McpError(message.error.code, 'Upstream MCP request failed');
+      if ('error' in message) throw new UpstreamRpcError(
+        message.error.code,
+        safeUpstreamMessage(message.error.message, agentToken),
+      );
       return message.result;
     } finally {
       pending.delete(id);
@@ -147,6 +167,14 @@ export function createRsiMcpBridge(options: {
     } catch (error) {
       if (revoked) return failure('unauthorized');
       if (error instanceof Error && error.name === 'TimeoutError') return failure('timeout');
+      if (error instanceof UpstreamRpcError) {
+        return {
+          ok: false,
+          code: 'upstream',
+          message: error.message || messages.upstream,
+          upstreamCode: error.code,
+        };
+      }
       if (error instanceof McpError) return { ok: false, code: 'upstream', message: messages.upstream, upstreamCode: error.code };
       return failure('unavailable');
     }

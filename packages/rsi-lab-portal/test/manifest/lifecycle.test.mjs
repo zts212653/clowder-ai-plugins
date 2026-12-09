@@ -60,7 +60,7 @@ test('owner frame lookups reuse one loopback guide and stopping releases it', as
     const { src, portalUrl, mcpStatus } = JSON.parse(cover.body);
     assert.equal(JSON.parse(desk.body).src, src);
     assert.equal(new URL(src).hostname, '127.0.0.1');
-    assert.notEqual(new URL(src).pathname, '/');
+    assert.equal(new URL(src).pathname, '/');
     assert.equal(mcpStatus, 'MCP 未绑定');
     assert.equal(portalUrl, 'https://rsi-lab.59-110-94-180.sslip.io');
     assert.doesNotMatch(cover.body, /lab_tok_/);
