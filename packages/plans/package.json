@@ -21,7 +21,8 @@
     "console",
     "skills",
     "README.md",
-    "README.en.md"
+    "README.en.md",
+    "npm-shrinkwrap.json"
   ],
   "engines": {
     "node": ">=20.0.0"
