@@ -243,6 +243,8 @@ public static class ClowderWindowFocus
         }
 
         var gameViewerDevices = GameViewerMonitorDevices();
+        Func<IntPtr, int, bool, bool, int> priorityOf = (candidate, monitorPriority, hinted, branded) =>
+            monitorPriority * 100 + (hinted ? 10 : 0) + (branded ? 1 : 0);
         IntPtr target = IntPtr.Zero;
         bool canMaximize = maximize;
         int bestPriority = -1;
@@ -253,10 +255,10 @@ public static class ClowderWindowFocus
             bool branded = false;
             brandMatches.TryGetValue(candidate, out branded);
             int monitorPriority = MonitorPriority(candidate, gameViewerDevices);
-            // N4: a hint-only window may be maximized only on the UU display;
-            // elsewhere the title hint may focus it but must not resize it.
-            if (maximize && !branded && monitorPriority < 3) continue;
-            int priority = monitorPriority * 100 + (hinted ? 10 : 0) + (branded ? 1 : 0);
+            // A maximize is only meaningful on the UU virtual display; resizing a
+            // desktop window the phone cannot see would just disturb the desktop.
+            if (maximize && monitorPriority < 3) continue;
+            int priority = priorityOf(candidate, monitorPriority, hinted, branded);
             if (priority > bestPriority)
             {
                 bestPriority = priority;
@@ -272,7 +274,7 @@ public static class ClowderWindowFocus
                 hintMatches.TryGetValue(candidate, out hinted);
                 bool branded = false;
                 brandMatches.TryGetValue(candidate, out branded);
-                int priority = MonitorPriority(candidate, gameViewerDevices) * 100 + (hinted ? 10 : 0) + (branded ? 1 : 0);
+                int priority = priorityOf(candidate, MonitorPriority(candidate, gameViewerDevices), hinted, branded);
                 if (priority > bestPriority)
                 {
                     bestPriority = priority;
