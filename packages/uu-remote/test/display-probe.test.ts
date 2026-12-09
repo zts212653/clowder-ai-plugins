@@ -35,7 +35,11 @@ test('display-probe RPC delegates to the injected read-only probe', async () => 
     displayProbe: async () => expected,
   });
 
-  assert.deepEqual(await service.dispatchRpc('display-probe'), { ...expected, autoRotateMode: 'phone-aspect' });
+  assert.deepEqual(await service.dispatchRpc('display-probe'), {
+    ...expected,
+    autoRotateMode: 'phone-aspect',
+    lastWindowFocus: null,
+  });
 });
 
 test('focus-window RPC delegates only the narrow focus action', async () => {
@@ -144,6 +148,29 @@ test('window RPC serializes focus and maximize calls', async () => {
     service.dispatchRpc('maximize-window'),
   ]);
   assert.equal(maxActive, 1);
+});
+
+test('display-probe exposes the last window operation result', async () => {
+  const service = new RemoteWorkspaceService({
+    host: { config: { get: async () => 'phone-aspect' } },
+    upstream: {},
+    serverStatus: () => ({ state: 'idle' }),
+    displayProbe: async () => ({ ...rawProbe }),
+    maximizeWindow: async () => ({ supported: true, focused: true, maximized: false }),
+  });
+  await service.dispatchRpc('maximize-window', { title: 'x' });
+  const result = await service.dispatchRpc('display-probe');
+  assert.equal(result.lastWindowFocus.op, 'maximize-window');
+  assert.equal(result.lastWindowFocus.result.maximized, false);
+  assert.equal(typeof result.lastWindowFocus.at, 'number');
+});
+
+test('window-focus and display-probe share the virtual display haystack', () => {
+  const focus = readFileSync(new URL('../runtime/window-focus.js', import.meta.url), 'utf8');
+  const probe = readFileSync(new URL('../runtime/display-probe.js', import.meta.url), 'utf8');
+  assert.match(focus, /device\.DeviceID/);
+  assert.match(probe, /device\.DeviceID/);
+  assert.match(probe, /adapterName \+ ' ' \+ deviceId \+ ' ' \+ deviceName/);
 });
 
 test('window focus script passes the title via env and never toggles topmost', () => {

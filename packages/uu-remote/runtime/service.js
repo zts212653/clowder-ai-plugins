@@ -129,6 +129,7 @@ export function isPushableExecution(execution) {
 export class RemoteWorkspaceService {
   #catsCache = { at: 0, list: [], names: new Map(), avatars: new Map(), avatarDataUrls: new Map() };
   #windowOp = Promise.resolve();
+  lastWindowFocus = null;
 
   constructor(options) {
     this.host = options.host;
@@ -142,8 +143,14 @@ export class RemoteWorkspaceService {
     this.listenPortOverride = options.listenPortOverride;
   }
 
-  #enqueueWindowOp(task) {
-    const next = this.#windowOp.catch(() => {}).then(task);
+  #enqueueWindowOp(op, task) {
+    const next = this.#windowOp
+      .catch(() => {})
+      .then(task)
+      .then((result) => {
+        this.lastWindowFocus = { op, at: Date.now(), result: result ?? null };
+        return result;
+      });
     this.#windowOp = next.catch(() => {});
     return next;
   }
@@ -491,9 +498,9 @@ export class RemoteWorkspaceService {
       case 'stop-execution':
         return this.stopExecution(payload);
       case 'focus-window':
-        return this.#enqueueWindowOp(() => this.focusWindow(focusTitlePayload(payload)));
+        return this.#enqueueWindowOp('focus-window', () => this.focusWindow(focusTitlePayload(payload)));
       case 'maximize-window':
-        return this.#enqueueWindowOp(() => this.maximizeWindow(focusTitlePayload(payload)));
+        return this.#enqueueWindowOp('maximize-window', () => this.maximizeWindow(focusTitlePayload(payload)));
       case 'display-probe': {
         const result = await this.displayProbe();
         let autoRotateMode = 'phone-aspect';
@@ -505,7 +512,7 @@ export class RemoteWorkspaceService {
         } catch {
           /* configuration is optional; default to phone-aspect */
         }
-        return { ...result, autoRotateMode };
+        return { ...result, autoRotateMode, lastWindowFocus: this.lastWindowFocus };
       }
       case 'touch-keyboard': {
         if (!this.touchKeyboard) {
