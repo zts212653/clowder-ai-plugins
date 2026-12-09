@@ -882,18 +882,9 @@ test('client auto target uses real A/B/C display fixtures', () => {
   assert.equal(directTarget.isGameViewer, false);
   assert.equal(directTarget.targetRot, null);
 
-  const sixteenByNine = fixture('B');
-  const notPhoneAspect = evaluate(sixteenByNine, {
-    lastLandscapeRot: 'ccw',
-    autoRotateMode: 'phone-aspect',
-  });
-  assert.equal(notPhoneAspect.active, false);
-  assert.equal(notPhoneAspect.isGameViewer, true);
-
-  // Physical display gone: the UU virtual display is the only screen, so the phone
-  // is the operator even when the virtual display is 16:9 rather than phone-aspect.
+  // Fixture B is the user's real shape: only the 16:9 UU virtual display is attached.
+  // phone-aspect no longer blocks it because the PC desktop has no screen to protect.
   const virtualOnly = fixture('B');
-  virtualOnly.presence = { hasPhysicalDisplay: false, uuSessionActive: true };
   const virtualOnlyTarget = evaluate(virtualOnly, {
     lastLandscapeRot: 'ccw',
     autoRotateMode: 'phone-aspect',
@@ -901,6 +892,32 @@ test('client auto target uses real A/B/C display fixtures', () => {
   assert.equal(virtualOnlyTarget.active, true);
   assert.equal(virtualOnlyTarget.targetRot, 'ccw');
   assert.equal(virtualOnlyTarget.aspectRatio, 1.778);
+
+  // A physical display attached as a secondary screen still means the PC desktop is
+  // in play, so the 1.9 gate must hold and a 16:9 virtual display stays untouched.
+  const withSecondaryPhysical = fixture('B');
+  withSecondaryPhysical.displays.push({
+    deviceName: '\\\\.\\DISPLAY1',
+    adapterName: 'NVIDIA GeForce',
+    isGameViewer: false,
+    attachedToDesktop: true,
+    isPrimary: false,
+    physicalBounds: { left: -1920, top: 0, width: 1920, height: 1080 },
+    logicalBounds: { left: -1920, top: 0, width: 1920, height: 1080 },
+    orientation: 'landscape',
+  });
+  assert.equal(
+    evaluate(withSecondaryPhysical, { lastLandscapeRot: 'ccw', autoRotateMode: 'phone-aspect' }).active,
+    false,
+  );
+
+  // No attached displays at all is not a mobile session.
+  const noDisplays = fixture('B');
+  noDisplays.displays = [];
+  assert.equal(
+    evaluate(noDisplays, { lastLandscapeRot: 'ccw', autoRotateMode: 'phone-aspect' }).active,
+    false,
+  );
 
   const phoneAspect = fixture('B');
   phoneAspect.matchedDisplay.physicalBounds = { left: 0, top: 0, width: 1080, height: 2400 };
@@ -916,6 +933,16 @@ test('client auto target uses real A/B/C display fixtures', () => {
   assert.equal(phoneTarget.targetRot, 'upright');
   assert.equal(phoneTarget.aspectRatio, 2.222);
   assert.equal(phoneTarget.mode, 'phone-aspect');
+});
+
+test('console probe snapshot keeps the displays the auto target reads', () => {
+  const consoleSource = readFileSync(new URL('../console/components/02-uu-remote.js', import.meta.url), 'utf8');
+  const start = consoleSource.indexOf('async function probeDisplay');
+  const end = consoleSource.indexOf('function isPluginEnabled', start);
+  assert.ok(start > 0 && end > start, 'probeDisplay body should be locatable');
+  assert.match(consoleSource.slice(start, end), /displays,\s*\n\s*uuRuntime:/);
+  const matcher = readFileSync(new URL('../console/components/00-display-match.js', import.meta.url), 'utf8');
+  assert.match(matcher, /snapshot\.displays/);
 });
 
 test('client display matcher falls back to physical pixels when logical bounds are absent', () => {

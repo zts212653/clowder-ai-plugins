@@ -93,11 +93,13 @@
     const shortEdge = bounds ? Math.min(bounds.width, bounds.height) : 0;
     const aspectRatio = shortEdge > 0 ? longEdge / shortEdge : 0;
     // phone-aspect guards against rotating a UU virtual display that the PC user is
-    // still driving. When the physical display is gone, the UU virtual display is the
-    // only screen anyone can see, so the phone is the operator and aspect no longer
-    // decides whether the session is mobile.
-    const presence = snapshot && snapshot.presence && typeof snapshot.presence === 'object' ? snapshot.presence : {};
-    const virtualOnly = presence.hasPhysicalDisplay === false;
+    // still driving. If any non-GameViewer display is attached (primary or secondary),
+    // the PC desktop is still in play; only a UU-virtual-display-only session means the
+    // phone is the operator and aspect no longer decides whether the session is mobile.
+    const displays = Array.isArray(snapshot && snapshot.displays) ? snapshot.displays : [];
+    const attached = displays.filter((item) => item && item.attachedToDesktop === true);
+    const hasDesktopScreen = attached.some((item) => item.isGameViewer !== true);
+    const virtualOnly = attached.length > 0 && !hasDesktopScreen;
     if (mode === 'phone-aspect' && aspectRatio < 1.9 && !virtualOnly) {
       return { active: false, targetRot: null, sessionKey: null, isGameViewer: true, direct: false };
     }
