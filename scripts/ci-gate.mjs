@@ -80,6 +80,7 @@ export function buildGateSteps() {
     },
     { name: 'Feedback package', command: chain('@clowder-ai/feedback', ['typecheck', 'build', 'test', 'lint']) },
     { name: 'Quick phrases package', command: chain('@clowder-ai/quick-phrases', ['typecheck', 'build', 'test']) },
+    { name: 'RSI Lab Portal package', command: chain('@clowder-ai/rsi-lab-portal', ['typecheck', 'lint', 'build', 'test']) },
     { name: 'Storage Governance package', command: chain('@clowder-ai/storage-governance', ['typecheck', 'build', 'test']) },
     { name: 'Usage Lens package', command: chain('@clowder-ai/usage-lens', ['typecheck', 'build', 'test']) },
     { name: 'Mobile gateway package', command: chain('@clowder-ai/mobile-gateway', ['typecheck', 'build', 'test']) },

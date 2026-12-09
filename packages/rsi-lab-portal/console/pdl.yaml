@@ -1,0 +1,67 @@
+ns: rsiLab
+inserts:
+  - id: rsiLabPortal
+    anchor: rail.top
+    at: inside
+    node:
+      title: RSI Lab
+      icon: globe
+      open:
+        node: rsiLab.home
+        anchor: shell
+        as: cover
+        backLabel: true
+  - id: rsiLabDesk
+    anchor: panel.tools
+    at: inside
+    node:
+      title: RSI Lab
+      icon: globe
+      group: other
+      open:
+        node: rsiLab.desk
+views:
+  rsiLab.home:
+    route: plug-rsi-lab
+    bridge: [theme]
+    sources: { portal: client }
+    blocks:
+      - type: head
+        title: RSI Lab
+        actions:
+          - type: status
+            text: "$.portal.mcpStatus"
+            when: "$.portal.mcpStatus"
+          - type: button
+            label: 在外部浏览器打开
+            act: openUrl
+            args: { url: "$.portal.portalUrl" }
+            when: "$.portal.portalUrl"
+      - type: frame
+        title: RSI Lab
+        tall: true
+        src: { request: client }
+  rsiLab.desk:
+    bridge: [theme]
+    sources: { portal: client }
+    blocks:
+      - type: head
+        title: RSI Lab
+        actions:
+          - type: status
+            text: "$.portal.mcpStatus"
+            when: "$.portal.mcpStatus"
+          - type: button
+            label: 在外部浏览器打开
+            act: openUrl
+            args: { url: "$.portal.portalUrl" }
+            when: "$.portal.portalUrl"
+      - type: frame
+        title: RSI Lab
+        tall: true
+        src: { request: client }
+requests:
+  client:
+    path: console/client
+    query:
+      hostOrigin: host.origin
