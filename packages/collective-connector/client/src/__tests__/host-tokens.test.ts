@@ -52,7 +52,7 @@ it('accepts palette switches only from the matching Host, frame and nonce', () =
 });
 
 it('relays computed Host tokens only to the active frame at its exact origin', () => {
-  const script = readFileSync(new URL('../../../console/components/host-tokens.js', import.meta.url), 'utf8');
+  const script = readFileSync('console/components/host-tokens.js', 'utf8');
   const serviceOrigin = 'https://collective.example.test';
   const receiver = { postMessage: vi.fn() };
   const active = {

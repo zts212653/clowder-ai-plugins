@@ -649,6 +649,17 @@
     },
     {
       "pluginId": "official.collective-connector",
+      "version": "0.1.0-alpha.36",
+      "integrity": "sha512-w+yIKjyiRBz5y4kFp86J7+tLixtpOMQD/dywMWo1gHJKZNK3n+1ObVY5sNVt704N+4Miv2Emd4oYYskMtskycA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-16T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/316",
+      "reason": "Host palette continuity and in-frame passcode onboarding with existing automatic pairing.",
+      "condition": "Verify the exact Ubuntu CI archive against this candidate, complete the server and Host acceptance, and confirm the published registry bytes before activation."
+    },
+    {
+      "pluginId": "official.collective-connector",
       "version": "0.1.0-alpha.35",
       "integrity": "sha512-JKscqubLWwBGZpYTK4lakIcY9W74THWAGeKXYVd0ABpuyN/kHj017ozgwUr7OJfo/MS4UbW9H39JOHGFjMDlIQ==",
       "disposition": "defer",
