@@ -58,8 +58,11 @@ test('rejects unparseable origins, missing owner context and path injection befo
   const invoke = actions['heinote.invoke'];
   const paths = [
     'https://elsewhere.example/api/v1/pages', '//elsewhere.example/api/v1/pages',
+    '/api/v1/', '/api/v2/pages',
     '/api/v1/pages/../auth/requests', '/api/v1/pages/%2e%2e/auth/requests',
-    '/api/v1/pages?a=b', '/api/v1/pages#fragment', '/api/v1/auth/requests', '/api/v1/embed/tickets',
+    '/api/v1/pages?a=b', '/api/v1/pages#fragment',
+    '/api/v1/auth', '/api/v1/auth/requests', '/api/v1/AUTH/requests',
+    '/api/v1/embed', '/api/v1/embed/tickets', '/api/v1/Embed/session',
   ];
   for (const path of paths) await assert.rejects(invoke({ method: 'GET', path }, scope), /path/);
   await assert.rejects(invoke({ method: 'GET', path: '/api/v1/pages', body: {} }, scope), /GET.*body/);
@@ -76,20 +79,28 @@ test('invokes read and write endpoints using the caller-provided query, method a
   };
   const { actions } = activation();
   const input = [
+    { path: '/api/v1/spaces', method: 'GET' },
     { path: '/api/v1/search', method: 'GET', query: { q: 'x&space=other', limit: 10 } },
     { path: '/api/v1/pages/page_1', method: 'PATCH', body: { baseRevision: 'r1', title: '新标题' } },
     { path: '/api/v1/pages/page_1/operations', method: 'POST', body: {
       requestId: 'agent-append-001', generation: 'g1', baseRevision: 'r1', mode: 'suggest',
       operations: [{ type: 'insert_blocks', markdown: '# 追加' }],
     } },
+    { path: '/api/v1/memos/tags/pinned', method: 'PUT', body: { tags: ['work'] } },
+    { path: '/api/v1/todos', method: 'GET', query: { status: 'open' } },
+    { path: '/api/v1/future_resource/item_1', method: 'GET' },
     { path: '/api/v1/databases/db_1/rows/row_1', method: 'DELETE', body: {
       requestId: 'agent-archive-001', baseRevision: 'row-r1', databaseRevision: 'db-r1',
     } },
   ];
   for (const args of input) await actions['heinote.invoke'](args, scope);
   assert.deepEqual(requests, [
+    { path: '/api/v1/spaces', method: 'GET', body: undefined },
     { path: '/api/v1/search?q=x%26space%3Dother&limit=10', method: 'GET', body: undefined },
-    ...input.slice(1),
+    ...input.slice(2, 5),
+    { path: '/api/v1/todos?status=open', method: 'GET', body: undefined },
+    { path: '/api/v1/future_resource/item_1', method: 'GET', body: undefined },
+    input[7],
   ]);
 });
 

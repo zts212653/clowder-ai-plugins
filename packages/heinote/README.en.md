@@ -6,8 +6,8 @@ Open the HeiNote web app in the Clowder workbench and use `heinote_invoke` to se
 
 ## Setup
 
-1. Install this plugin on a Clowder Host that supports floating toolbars for full-page views. See [Host PR #298](https://github.com/mindfn/clowder-ai/pull/298).
+1. Install this plugin on a Clowder Host that supports floating toolbars for full-page views. See [Host PR #2221](https://github.com/zts212653/clowder-ai/pull/2221) (`next` branch).
 2. Create a HeiNote Agent token in account settings. Enable embedding to open HeiNote in the workbench and select read-write access to edit through MCP.
 3. Save the token in plugin settings, enable the plugin, and open HeiNote from the workbench tools list.
 
-`heinote_invoke` uses the configured token to send JSON requests to the page, search, and database APIs. Use the HeiNote CLI for binary attachments. [HeiNote Agent API](https://heinote.shrc.babelgo.cn/api/v1/agent-api.md)
+`heinote_invoke` uses the configured token to send JSON requests to `/api/v1/*` Agent API endpoints (excluding workbench embed and auth routes). Use the HeiNote CLI for binary attachments. [HeiNote Agent API](https://heinote.shrc.babelgo.cn/api/v1/agent-api.md)
