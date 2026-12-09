@@ -1,5 +1,8 @@
-import { z } from 'zod';
-import { recallScopeV1Schema } from '@clowder-ai/plugin-memory-contract/matter';
+import type { CueToolDrillCoordinate as MemoryCueDrillCoordinate } from '@clowder-ai/plugin-memory-contract/cue';
+export {
+  type CueToolDrillCoordinate as MemoryCueDrillCoordinate,
+  cueToolDrillCoordinateSchema as memoryCueDrillCoordinateSchema,
+} from '@clowder-ai/plugin-memory-contract/cue';
 import { memoryCueResolverFamilies as RECALL_RESOLVER_FAMILIES } from '@clowder-ai/plugin-memory-contract/recall';
 
 export const RECALL_OPPORTUNITY_CATALOG_VERSION = 9 as const;
@@ -27,32 +30,3 @@ export function memoryCueDrillFamilyForResolver(
 ): MemoryCueDrillCoordinate['family'] {
   return MEMORY_CUE_DRILL_FAMILY_BY_RESOLVER[resolverFamily];
 }
-
-const identifierSchema = z.string().trim().min(1).max(500);
-
-export const memoryCueDrillCoordinateSchema = z
-  .object({
-    cueId: identifierSchema,
-    opportunityId: identifierSchema,
-    catalogVersion: z.literal(RECALL_OPPORTUNITY_CATALOG_VERSION),
-    resolverFamily: z.enum(RECALL_RESOLVER_FAMILIES),
-    resolverVersion: z.number().int().positive(),
-    family: z.enum([
-      'person_memory',
-      'evidence',
-      'taste',
-      'profile',
-      'event',
-      'owned_seed',
-      'thread_overview',
-      'matter',
-    ]),
-    anchor: identifierSchema,
-    revision: identifierSchema,
-    scope: recallScopeV1Schema,
-    consumerCatId: z.string().trim().min(1).max(120).optional(),
-    expiresAt: z.number().int().nonnegative().finite(),
-  })
-  .strict();
-
-export type MemoryCueDrillCoordinate = z.infer<typeof memoryCueDrillCoordinateSchema>;

@@ -59,7 +59,7 @@ export {
 } from './handshake-client.js';
 
 export { classifyFrame } from '@clowder-ai/plugin-contract';
-export type { PluginMessage } from './message-read.js';
+export type { PluginMessage, PluginMessageReadOptions } from './message-read.js';
 export type {
   DispatchResult,
   InFlightEntry,
@@ -134,6 +134,10 @@ export type {
   PluginCapabilityHost,
   ModulePluginLogLevel,
   PluginMessageContent,
+  PluginPublishedMessage,
+  PluginPublishedMessageRef,
+  PluginRichAttachment,
+  PluginRichAttachmentInput,
   PluginMessagingDelivery,
   PluginMessagingDraft,
   PluginMessagingHost,
@@ -172,12 +176,24 @@ export type {
   PluginTaskStatus,
   PluginTaskUpdateInput,
   PluginThreadHost,
+  PluginThreadHistoryRequest,
+  PluginThreadHistoryResult,
+  PluginScannedMessage,
+  PluginThreadTimelineRequest,
+  PluginThreadTimelineResult,
+  PluginTimelineMessage,
   PluginThreadCreateInput,
   PluginThreadMessage,
   PluginThreadCat,
   PluginThreadCats,
   PluginThreadSummary,
 } from './module-host.js';
+export type {
+  PluginSessionArchive,
+  PluginSessionArchiveList,
+  PluginSessionArchivePage,
+  PluginSessionArchiveRead,
+} from './session-archive.js';
 export type {
   PluginTaskDataControllerBinding,
   PluginTaskDataControllerBindInput,
@@ -198,7 +214,7 @@ export {
 export { createConnectorCommandBridge } from './connector-command-bridge.js';
 
 export { createModuleActionClient, type ModuleActionCallOptions,
-  type ModuleActionClientOptions, type PluginActionContext } from './module-action-client.js';
+  type ModuleActionClientOptions, type PluginActionContext, type PluginScheduledActionContext } from './module-action-client.js';
 
 
 
@@ -208,6 +224,9 @@ export type { PluginRuntimeInfo, PluginRuntimeInfoHost, PluginUiPanel } from './
 
 export * from './members.js';
 export type * from './member-sessions.js';
+export type * from './member-runs.js';
+export type * from './managed-threads.js';
+export type * from './document-encoder.js';
 export type * from './owner-chat.js';
 export type * from './usage.js';
 
