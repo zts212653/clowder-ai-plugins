@@ -40,13 +40,23 @@ export async function* runKimiAcp(runtime, input, session, signal) {
       session.forkable = forkable === true;
       yield { kind: 'binding', nativeSessionId };
     }
+    if (signal.aborted) return;
     await child.writeFrozenInput();
     await child.endInput();
+    let terminal;
     for await (const record of records) {
       if (record.event !== 'acp_frame') throw new Error('Kimi ACP returned an unexpected frame');
-      yield record.frame;
+      if (terminal) continue;
+      if (record.frame.kind === 'terminal') terminal = record.frame;
+      else yield record.frame;
     }
-    if ((await exit)?.code !== 0) throw new Error('Kimi ACP did not settle its turn');
+    // The Host process port reports exit only after verifying retirement.
+    const status = await exit;
+    const signalExit = status?.code === null && (status.signal === 'SIGTERM' || status.signal === 'SIGKILL');
+    const supervisedExit = process.platform !== 'win32' && (status?.code === 143 || status?.code === 137);
+    const cancelled = signal.aborted && (signalExit || supervisedExit);
+    if (!status || (status.code !== 0 && !cancelled)) throw new Error('Kimi ACP did not settle its turn');
+    if (terminal) yield terminal;
   } finally {
     await child.terminate();
   }

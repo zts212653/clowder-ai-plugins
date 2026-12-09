@@ -229,7 +229,7 @@ function create() {
                   yield* frames;
                 } };
                 try {
-                  yield* streamKimiAcpTurn(acp, input, session.nativeSessionId, signal);
+                  yield* streamKimiAcpTurn(acp, input, session.nativeSessionId, signal, { propagateAbortErrors: true });
                 } finally {
                   await frames.return();
                 }

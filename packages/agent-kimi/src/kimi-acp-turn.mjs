@@ -2,7 +2,7 @@ import { projectAcpSplitToolUpdates } from '../../acp-runtime-utils/src/tool-eve
 import { projectAcpContextUsage } from '../../acp-runtime-utils/src/usage.mjs';
 import { formatKimiTurnFailure } from './kimi-native-turn-ledger.ts';
 
-export async function* streamKimiAcpTurn(acp, input, nativeId, signal) {
+export async function* streamKimiAcpTurn(acp, input, nativeId, signal, { propagateAbortErrors = false } = {}) {
   let seen = false;
   let messageUsage;
   const startedCalls = new Set();
@@ -49,7 +49,7 @@ export async function* streamKimiAcpTurn(acp, input, nativeId, signal) {
       }
     }
   } catch (error) {
-    if (!signal.aborted) throw error;
+    if (!signal.aborted || propagateAbortErrors) throw error;
   }
   yield { type: 'done', outcome: signal.aborted ? 'cancelled' : 'failed' };
 }

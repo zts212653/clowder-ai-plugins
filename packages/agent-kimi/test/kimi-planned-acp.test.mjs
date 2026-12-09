@@ -134,6 +134,158 @@ test('signed ACP starts after F299, loads the exact ID, reports terminal ledger 
   assert.deepEqual(resumed.at(-1), { type: 'done', outcome: 'failed', errorCode: 'prompt_failure' });
 });
 
+async function startAcpWithOwnedExit(t, frames = [], resume = undefined) {
+  const exit = Promise.withResolvers();
+  const offered = Promise.withResolvers();
+  const inputWritten = Promise.withResolvers();
+  const abort = new AbortController();
+  t.after(() => exit.resolve({ code: 0 }));
+  const record = (value) => Buffer.from(JSON.stringify(value) + '\n');
+  const worker = adapter.create().start().actions;
+  const context = {
+    signal: abort.signal,
+    nativeRuntime: {
+      async prepare() { return { carrier: 'acp' }; },
+      async recordPreparedInput() {},
+      async openProcess({ planId }) {
+        if (planId === 'kimi-acp-open') {
+          return {
+            stdout: [record({ event: 'acp_session', nativeSessionId: resume })],
+            stderr: [],
+            exit: [{ code: 0 }],
+            async terminate() {},
+          };
+        }
+        assert.equal(planId, 'kimi-acp-turn');
+        return {
+          stdout: (async function* () {
+            yield record({ event: 'acp_bound', nativeSessionId: nativeId });
+            for (const frame of frames) {
+              if (frame.kind === 'terminal') offered.resolve();
+              yield record({ event: 'acp_frame', frame });
+            }
+          })(),
+          stderr: [],
+          exit: (async function* () { yield await exit.promise; })(),
+          async writeFrozenInput() { inputWritten.resolve(); },
+          async endInput() {},
+          async terminate() { await exit.promise; },
+        };
+      },
+    },
+  };
+  await worker.openSession({
+    sessionId: 'fixture', instructions, ...(resume && { resume: { nativeSessionId: resume } }),
+  }, context);
+  const turn = worker.startTurn({ sessionId: 'fixture', invocationId: 'invoke-1', prompt }, context);
+  if (!resume) {
+    assert.deepEqual(await turn.next(), {
+      done: false, value: { type: 'native_bound', nativeSessionId: nativeId },
+    });
+  }
+  return { turn, exit, offered, inputWritten, abort };
+}
+
+const acpText = (text) => ({
+  kind: 'update',
+  update: { sessionId: nativeId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } },
+});
+
+test('planned Kimi ACP waits for the owned exit before publishing the first terminal', async (t) => {
+  const { turn, exit, offered } = await startAcpWithOwnedExit(t, [
+    acpText('answer'),
+    { kind: 'terminal', stopReason: 'end_turn', finalResponse: true },
+    acpText('late output'),
+  ]);
+  assert.deepEqual(await turn.next(), { done: false, value: { type: 'output', text: 'answer' } });
+  let published = false;
+  const terminal = turn.next().then((result) => { published = true; return result; });
+  await offered.promise;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(published, false, 'a live Job must keep the terminal pending');
+
+  exit.resolve({ code: 0 });
+  assert.deepEqual(await terminal, { done: false, value: { type: 'done', outcome: 'completed' } });
+  assert.equal((await turn.next()).done, true);
+});
+
+test('planned Kimi ACP Stop settles a nonzero exit only after verified retirement', async (t) => {
+  const { turn, exit, inputWritten, abort } = await startAcpWithOwnedExit(t, [], nativeId);
+  let published = false;
+  const terminal = turn.next().then((result) => { published = true; return result; });
+  await inputWritten.promise;
+  abort.abort();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(published, false, 'Stop must not publish while the owned Job is live');
+
+  exit.resolve({ code: null, signal: 'SIGTERM' });
+  assert.deepEqual(await terminal, { done: false, value: { type: 'done', outcome: 'cancelled' } });
+  assert.equal((await turn.next()).done, true);
+});
+
+test('planned Kimi ACP Stop before frozen input closes the fresh Job without delivering input', async (t) => {
+  const { turn, exit, inputWritten, abort } = await startAcpWithOwnedExit(t);
+  abort.abort();
+  let written = false;
+  void inputWritten.promise.then(() => { written = true; });
+  let published = false;
+  const terminal = turn.next().then((result) => { published = true; return result; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(written, false);
+  assert.equal(published, false);
+
+  exit.resolve({ code: null, signal: 'SIGTERM' });
+  assert.deepEqual(await terminal, { done: false, value: { type: 'done', outcome: 'cancelled' } });
+  assert.equal((await turn.next()).done, true);
+});
+
+test('planned Kimi ACP accepts TERM and KILL supervisor statuses only on Unix after Stop', async (t) => {
+  for (const code of [143, 137]) {
+    const { turn, exit, inputWritten, abort } = await startAcpWithOwnedExit(t, [], nativeId);
+    const next = turn.next();
+    await inputWritten.promise;
+    abort.abort();
+    if (process.platform === 'win32') {
+      const failure = assert.rejects(next, /Kimi ACP did not settle its turn/);
+      exit.resolve({ code, signal: null });
+      await failure;
+      continue;
+    }
+    exit.resolve({ code, signal: null });
+    assert.deepEqual(await next, { done: false, value: { type: 'done', outcome: 'cancelled' } });
+    assert.equal((await turn.next()).done, true);
+  }
+});
+
+test('planned Kimi ACP preserves unrelated nonzero and unconfirmed retirement failures', async (t) => {
+  await t.test('a nonzero process may not publish a completed terminal', async (t) => {
+    const { turn, exit } = await startAcpWithOwnedExit(t, [
+      acpText('answer'),
+      { kind: 'terminal', stopReason: 'end_turn', finalResponse: true },
+    ]);
+    assert.equal((await turn.next()).value.text, 'answer');
+    const failure = assert.rejects(turn.next(), /Kimi ACP did not settle its turn/);
+    exit.resolve({ code: 1 });
+    await failure;
+  });
+  await t.test('a concurrent Stop does not turn a numeric failure into cancelled', async (t) => {
+    const { turn, exit, inputWritten, abort } = await startAcpWithOwnedExit(t, [], nativeId);
+    const failure = assert.rejects(turn.next(), /Kimi ACP did not settle its turn/);
+    await inputWritten.promise;
+    abort.abort();
+    exit.resolve({ code: 1, signal: null });
+    await failure;
+  });
+  await t.test('Stop may not publish cancelled when retirement is unconfirmed', async (t) => {
+    const { turn, exit, inputWritten, abort } = await startAcpWithOwnedExit(t);
+    const failure = assert.rejects(turn.next(), /Kimi provider Job exit is unconfirmed/);
+    await inputWritten.promise;
+    abort.abort();
+    exit.reject(new Error('Kimi provider Job exit is unconfirmed'));
+    await failure;
+  });
+});
+
 test('scoped OAuth ACP keeps the original account home while staging a sole approved MCP in a private workspace', async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kimi-scoped-acp-')));
   t.after(() => rm(root, { recursive: true, force: true }));
