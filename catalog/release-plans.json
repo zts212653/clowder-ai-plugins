@@ -814,8 +814,8 @@
     },
     {
       "pluginId": "official.agent-dsh",
-      "version": "0.2.0-alpha.11",
-      "integrity": "sha512-qaHT1tASQkn7C5zebmFALTi0TROCTcIu3RAuLIhkzU/D9iQVxPWLML+cOmW52vlEgzrvxoVOJbK7K0S36YmkGg==",
+      "version": "0.2.0-alpha.12",
+      "integrity": "sha512-SYH4EeHS6KAyqtBWGHrFwu+r8qjcvH8P4VCTV36Yyw2A1uYqr6K5TdsAOopSufoanftnuXecgd2k0ZecoilWhA==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-16T08:00:00Z",

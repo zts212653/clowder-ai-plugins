@@ -2,6 +2,8 @@ import { addAbortListener } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
 
+const openProbeCloseGraceMs = 12_000;
+
 export async function openPlannedDsh(runtime, sessionId, planId, signal) {
   const child = await runtime.openProcess({ hostSessionId: sessionId, planId }, signal);
   const ready = Promise.withResolvers();
@@ -64,7 +66,19 @@ export async function openPlannedDsh(runtime, sessionId, planId, signal) {
       return status.result;
     }
     if (planId === 'saved-acp-open') {
-      await release();
+      // A ready-only probe hands a stalled cooperative close to the same Host Job.
+      let graceTimer;
+      try {
+        const gracefulExit = release().then(() => true);
+        const graceElapsed = new Promise((resolve) => {
+          graceTimer = setTimeout(resolve, openProbeCloseGraceMs, false).unref();
+        });
+        if (!(await Promise.race([gracefulExit, graceElapsed]))) await retire();
+        signal.throwIfAborted();
+      } finally {
+        clearTimeout(graceTimer);
+        cancel[Symbol.dispose]();
+      }
       return status;
     }
     async function call(method, params, requested = signal) {

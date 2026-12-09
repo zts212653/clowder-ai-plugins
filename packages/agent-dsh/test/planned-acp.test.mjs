@@ -4,9 +4,66 @@ import { once } from 'node:events';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import adapter from '../src/adapter.mjs';
+import { openPlannedDsh } from '../src/planned-acp.mjs';
+
+for (const outcome of ['confirmed', 'cancelled', 'job-still-live']) {
+  test('a DSH open probe that does not close cooperatively waits for Job retirement: ' + outcome, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const signal = new AbortController();
+    const stdout = new PassThrough();
+    const inputEnded = Promise.withResolvers();
+    const nativeExit = Promise.withResolvers();
+    const retirement = Promise.withResolvers();
+    const ready = { event: 'ready', nativeSessionId: 'saved-dsh' };
+    let terminations = 0;
+    const result = openPlannedDsh({
+      async openProcess() {
+        stdout.write(JSON.stringify(ready) + '\n');
+        return {
+          stdout,
+          stderr: [],
+          exit: (async function* () { yield await nativeExit.promise; })(),
+          async endInput() { inputEnded.resolve(); },
+          async terminate() {
+            terminations += 1;
+            await retirement.promise;
+            stdout.end();
+            nativeExit.resolve({ code: null, signal: 'SIGTERM' });
+          },
+        };
+      },
+    }, 'open-probe', 'saved-acp-open', signal.signal);
+    let settled = false;
+    const observed = result.then(
+      (value) => { settled = true; return { value }; },
+      (error) => { settled = true; return { error }; },
+    );
+    t.after(() => {
+      stdout.end();
+      nativeExit.resolve({ code: null, signal: 'SIGTERM' });
+      retirement.resolve();
+    });
+    await inputEnded.promise;
+    assert.equal(terminations, 0);
+    t.mock.timers.tick(12_000);
+    await setImmediate();
+    assert.equal(terminations, 1, 'a stalled probe must hand retirement to Host');
+    assert.equal(settled, false, 'the binding requires confirmed retirement');
+    if (outcome === 'cancelled') signal.abort();
+    if (outcome === 'job-still-live') retirement.reject(new Error('Native process tree is still active'));
+    else retirement.resolve();
+    const afterRetirement = await observed;
+    if (outcome === 'confirmed') assert.deepEqual(afterRetirement, { value: ready });
+    else if (outcome === 'cancelled') assert.equal(afterRetirement.error.name, 'AbortError');
+    else assert.match(afterRetirement.error.message, /Native process tree is still active/);
+    assert.equal(terminations, 1);
+  });
+}
 
 test('declared DSH ACP reopens the exact session and admits only recorded per-turn inputs', { timeout: 20_000 }, async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'planned-dsh-')));
