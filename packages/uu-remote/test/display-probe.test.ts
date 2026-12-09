@@ -251,6 +251,31 @@ test('display probe normalizes workstation presence fields', async () => {
   });
 });
 
+test('display probe carries the attached desktop flag through normalization', async () => {
+  const withFlag = createDisplayProbe({
+    platform: 'win32',
+    now: () => 2000,
+    run: async () => ({ ...rawProbe, hasAttachedDesktopDisplay: true }),
+  });
+  assert.equal((await withFlag()).hasAttachedDesktopDisplay, true);
+  const withoutFlag = createDisplayProbe({
+    platform: 'win32',
+    now: () => 2000,
+    run: async () => rawProbe,
+  });
+  assert.equal((await withoutFlag()).hasAttachedDesktopDisplay, false);
+});
+
+test('attached desktop flag is recorded before mode enumeration', () => {
+  const source = readFileSync(new URL('../runtime/display-probe.js', import.meta.url), 'utf8');
+  const flagAt = source.indexOf('hasAttachedDesktopDisplay = true;');
+  const callAt = source.indexOf('EnumDisplaySettingsExW(device.DeviceName');
+  const physicalAt = source.indexOf('else if (isPrimary) hasPhysicalDisplay = true;');
+  assert.ok(flagAt > 0 && callAt > 0 && physicalAt > 0);
+  assert.ok(flagAt < callAt, 'the desktop-screen flag must be recorded before the mode continue');
+  assert.ok(physicalAt > callAt, 'existing presence flags keep their post-enumeration timing');
+});
+
 test('client display matcher handles negative coordinates and 150% DPI logical bounds', () => {
   const source = readFileSync(new URL('../console/components/00-display-match.js', import.meta.url), 'utf8');
   const context = vm.createContext({});
