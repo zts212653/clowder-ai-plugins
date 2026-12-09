@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from 'react';
 
+import { CollectiveClientRequestError } from './client-request.js';
 import type { ClientPhase, HumanAuthProviderStatus, PasscodeCredentials } from './client-types.js';
 import { useCollectiveText } from './collective-copy.js';
 import type { EntryMode } from './human-auth-flow.js';
@@ -9,6 +10,7 @@ export function OnboardingScene({
   mode,
   providers,
   hasAuthenticatedHuman = false,
+  inviteUnavailable = false,
   error,
   onBootstrap,
   onAuthenticate,
@@ -21,6 +23,7 @@ export function OnboardingScene({
   readonly mode: EntryMode;
   readonly providers: readonly HumanAuthProviderStatus[];
   readonly hasAuthenticatedHuman?: boolean;
+  readonly inviteUnavailable?: boolean;
   readonly error?: string;
   readonly onBootstrap: (displayName: string) => Promise<void>;
   readonly onAuthenticate: () => Promise<void>;
@@ -33,6 +36,8 @@ export function OnboardingScene({
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string>();
   const [preferGithub, setPreferGithub] = useState(false);
+  const [inviteLogin, setInviteLogin] = useState(false);
+  const [localInviteUnavailable, setLocalInviteUnavailable] = useState(false);
   const github = providers.find((provider) => provider.id === 'github');
 
   if (phase === 'loading') {
@@ -59,6 +64,9 @@ export function OnboardingScene({
       await action();
     } catch (cause) {
       setLocalError(cause instanceof Error ? cause.message : String(cause));
+      if (cause instanceof CollectiveClientRequestError && ['INVITE_INVALID', 'INVITE_EXPIRED'].includes(cause.code ?? '')) {
+        setLocalInviteUnavailable(true);
+      }
     } finally {
       setBusy(false);
     }
@@ -72,6 +80,16 @@ export function OnboardingScene({
 
   const passcodeReady = providers.some((provider) => provider.id === 'passcode' && provider.ready);
   const canConfigureProvider = (!passcodeReady || preferGithub || phase === 'bind-identity') && shouldConfigureProvider(github, mode, phase);
+  const showInviteFallback = mode === 'invite' && !inviteLogin && passcodeReady && Boolean(onPasscode) &&
+    (inviteUnavailable || localInviteUnavailable);
+
+  const switchToPasscodeLogin = () => {
+    const cleanUrl = new URL(location.href);
+    cleanUrl.hash = '';
+    history.replaceState(null, '', cleanUrl.pathname + cleanUrl.search);
+    setInviteLogin(true);
+    setLocalError(undefined);
+  };
 
   if (canConfigureProvider) {
     return (
@@ -127,8 +145,8 @@ export function OnboardingScene({
   }
 
   if (passcodeReady && onPasscode && !preferGithub) {
-    const register = mode === 'bootstrap' || mode === 'invite';
-    const label = mode === 'bootstrap' ? '创建管理入口' : mode === 'invite' ? '验证并加入' : '登录共同体';
+    const register = mode === 'bootstrap' || (mode === 'invite' && !inviteLogin);
+    const label = mode === 'bootstrap' ? '创建管理入口' : mode === 'invite' && !inviteLogin ? '验证并加入' : '登录共同体';
     const submit = (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
@@ -180,7 +198,12 @@ export function OnboardingScene({
               {t('使用 GitHub 登录')}
             </button>
           )}
-          {(localError ?? error) && <p className="form-error" role="alert">{localError ?? error}</p>}
+          {(localError ?? (inviteLogin ? undefined : error)) && (
+            <p className="form-error" role="alert">{localError ?? error}</p>
+          )}
+          {showInviteFallback && <button type="button" disabled={busy} onClick={switchToPasscodeLogin}>
+            {t('已有账号？直接口令登录')}
+          </button>}
         </section>
       </div>
     );

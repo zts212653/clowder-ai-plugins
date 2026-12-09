@@ -244,7 +244,11 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
       const completedWindow = authWindow.current;
       authWindow.current = null;
       if (result.type === 'collective:human-auth-error') {
-        setSnapshot((current) => ({ ...current, error: humanAuthErrorMessage(result.errorCode) }));
+        setSnapshot((current) => ({
+          ...current,
+          error: humanAuthErrorMessage(result.errorCode),
+          inviteUnavailable: result.errorCode === 'invitation_invalid' || result.errorCode === 'invitation_expired',
+        }));
         completedWindow?.close();
         return;
       }
@@ -277,7 +281,7 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
   const authenticate = useCallback(async () => {
     const provider = snapshot.providers.find((candidate) => candidate.id === 'github');
     if (!provider?.ready) throw new Error('Human 登录尚未配置');
-    const intent = resolveHumanAuthIntent(snapshot.phase, invitationMode);
+    const intent = resolveHumanAuthIntent(snapshot.phase, entryModeFromHash(location.hash));
     authWindow.current?.close();
     const openedWindow = window.open('about:blank', HUMAN_AUTH_WINDOW_NAME, 'popup,width=720,height=760');
     if (!openedWindow) throw new Error('浏览器阻止了登录窗口，请允许此页面打开窗口后重试');
@@ -295,7 +299,7 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
       if (authWindow.current === openedWindow) authWindow.current = null;
       throw error;
     }
-  }, [invitationMode, request, snapshot.phase, snapshot.providers]);
+  }, [request, snapshot.phase, snapshot.providers]);
 
   const authenticatePasscode = useCallback(async ({ handle, passcode, displayName }: PasscodeCredentials) => {
     const query = new URLSearchParams(location.hash.slice(1));

@@ -42,6 +42,7 @@ interface OwnerControlOptions {
   readonly assertActive: () => void;
   readonly status: () => CollectiveLocalServiceStatus | undefined;
   readonly remoteStatus?: () => Promise<CollectiveRemoteServiceStatus>;
+  readonly remoteEntryHash?: () => string | undefined;
   readonly launch: () => Promise<{ readonly service: CollectiveLocalServiceStatus; readonly launchUrl: string }>;
 }
 const response = (status: number, body: unknown) => ({ status, headers: { 'content-type': 'application/json' }, body });
@@ -155,7 +156,7 @@ export function createOwnerControlHttp(options: OwnerControlOptions) {
         const id = z.string().min(1).max(240);
         const share = threadId || messageId || blockId ?
           z.object({ threadId: id, messageId: id, blockId: id.optional() }).parse({ threadId, messageId, blockId: blockId || undefined }) : undefined;
-        return finish(200, collectiveClient(connections, hostOrigin, remote, options.status(), share));
+        return finish(200, collectiveClient(connections, hostOrigin, remote, options.status(), share, options.remoteEntryHash?.()));
       } catch (error) {
         await current();
         return response(400, { error: error instanceof Error ? error.message : 'Collective client unavailable' });

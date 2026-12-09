@@ -136,6 +136,7 @@ export interface ClientSnapshot {
   readonly delivery: DeliveryState;
   readonly notice?: string;
   readonly error?: string;
+  readonly inviteUnavailable?: boolean;
   readonly restrictedScope?: RestrictedCollectiveScope;
 }
 

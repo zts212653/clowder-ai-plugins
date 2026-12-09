@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
+import { CollectiveClientRequestError } from '../client-request.js';
 import { OnboardingScene } from '../OnboardingScene.js';
 
 const githubReady = { id: 'github' as const, ready: true as const };
@@ -49,6 +52,75 @@ describe('Collective onboarding scene', () => {
     expect(html).toContain('使用 GitHub 验证并加入');
     expect(html).not.toContain('<input');
     expect(html).not.toContain('你的名字');
+  });
+
+  it('lets an invited member clear a stale invite and use the regular passcode login', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    history.replaceState(null, '', '/?view=v1#invite=used-token');
+    const view = document.createElement('div');
+    document.body.append(view);
+    const root = createRoot(view);
+    try {
+      await act(async () => root.render(
+        <OnboardingScene
+          phase="entry"
+          mode="invite"
+          inviteUnavailable
+          providers={[{ id: 'passcode', ready: true }]}
+          onBootstrap={noop}
+          onAuthenticate={noop}
+          onPasscode={noop}
+          onConfigureProvider={noop}
+          onCreateCollective={noop}
+        />,
+      ));
+      const fallback = [...view.querySelectorAll('button')].find((button) => button.textContent?.includes('已有账号？直接口令登录'));
+      expect(fallback).toBeDefined();
+      await act(async () => fallback?.click());
+      expect(location.hash).toBe('');
+      expect(view.querySelector('h2')?.textContent).toBe('登录共同体');
+      expect(view.querySelector('input[name="displayName"]')).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      view.remove();
+      history.replaceState(null, '', '/');
+    }
+  });
+
+  it('offers the invite fallback when passcode redemption reports an invalid invite', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const view = document.createElement('div');
+    document.body.append(view);
+    const root = createRoot(view);
+    try {
+      await act(async () => root.render(
+        <OnboardingScene
+          phase="entry"
+          mode="invite"
+          providers={[{ id: 'passcode', ready: true }]}
+          onBootstrap={noop}
+          onAuthenticate={noop}
+          onPasscode={async () => { throw new CollectiveClientRequestError(401, '邀请不可用', 'INVITE_INVALID'); }}
+          onConfigureProvider={noop}
+          onCreateCollective={noop}
+        />,
+      ));
+      const form = view.querySelector('form');
+      const fallbackWasVisible = () => [...view.querySelectorAll('button')].some((button) => button.textContent?.includes('已有账号？直接口令登录'));
+      const handle = view.querySelector<HTMLInputElement>('input[name="handle"]');
+      const passcode = view.querySelector<HTMLInputElement>('input[name="passcode"]');
+      const displayName = view.querySelector<HTMLInputElement>('input[name="displayName"]');
+      if (!form || !handle || !passcode || !displayName) throw new Error('Expected invitation registration form');
+      handle.value = 'member';
+      passcode.value = 'twelve-character-passcode';
+      displayName.value = 'Member';
+      await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+      expect(fallbackWasVisible()).toBe(true);
+    } finally {
+      await act(async () => root.unmount());
+      view.remove();
+      history.replaceState(null, '', '/');
+    }
   });
 
   it('validates the account as the browser will and shows the account and passcode requirements', () => {

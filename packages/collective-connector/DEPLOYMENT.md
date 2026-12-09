@@ -147,10 +147,10 @@ journalctl --user -u collective.service -n 30
 
 1. 管理员在服务器私下读取 `bootstrapLinkPath`，用浏览器以顶层页面打开该链接，设置自己的账号名和独立口令。
    私有初始化链接只交给负责首次设置的管理员。
-2. 管理员创建共同体后生成邀请。成员以顶层页面打开自己的邀请链接，使用各自的账号名与口令加入。
-3. 每位成员在 Café 插件设置中选择 **Run mode → Connect to remote**，把 **Remote Service address** 设为
-   `https://collective.example.com`。保存后停用再启用插件。
-4. 打开 Café 的 **Collective** 入口，点击“带猫进来”，在本机确认名单后配对。成员各自持有独立端点凭据，
+2. 管理员创建共同体后生成邀请，并将完整邀请链接私下发给成员。
+3. 每位成员在 Café 插件设置中选择 **Run mode → Connect to remote**，将完整邀请链接粘贴到
+   **远端服务地址或邀请链接**。保存后配置自动生效。
+4. 打开 Café 的 **Collective** 入口，按页面提示注册账号并完成自动配对。成员各自持有独立端点凭据，
    服务器、登录和邀请使用同一个 HTTPS origin。
 
 ### 无域名时的 SSH 回环入口

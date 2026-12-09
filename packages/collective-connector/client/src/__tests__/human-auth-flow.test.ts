@@ -143,6 +143,9 @@ describe('Collective Human auth flow', () => {
       ),
     ).toEqual(denied);
     expect(humanAuthErrorMessage(denied.errorCode)).toBe('登录已取消；你可以留在这里，准备好后再试');
+    expect(humanAuthErrorMessage('invitation_invalid')).toBe('这条邀请已使用或无效');
+    expect(humanAuthErrorMessage('invitation_expired')).toBe('这条邀请已过期');
+    expect(humanAuthErrorMessage('authorization_expired')).toBe('这次登录已失效，请重新开始');
     expect(
       trustedHumanAuthResult(
         {

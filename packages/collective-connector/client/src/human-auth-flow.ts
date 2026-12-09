@@ -18,6 +18,8 @@ export interface HumanAuthCompletionMessage {
 const HUMAN_AUTH_ERROR_CODES = [
   'authorization_denied',
   'authorization_expired',
+  'invitation_invalid',
+  'invitation_expired',
   'identity_conflict',
   'provider_unavailable',
   'authorization_failed',
@@ -117,6 +119,8 @@ export function humanAuthErrorMessage(code: HumanAuthErrorCode): string {
   const messages: Record<HumanAuthErrorCode, string> = {
     authorization_denied: '登录已取消；你可以留在这里，准备好后再试',
     authorization_expired: '这次登录已失效，请重新开始',
+    invitation_invalid: '这条邀请已使用或无效',
+    invitation_expired: '这条邀请已过期',
     identity_conflict: '这个 GitHub 身份已经属于另一位成员',
     provider_unavailable: 'GitHub 登录暂时不可用，请稍后重试',
     authorization_failed: '这次登录没有完成，请重新尝试',

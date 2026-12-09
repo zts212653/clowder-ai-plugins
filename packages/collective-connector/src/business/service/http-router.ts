@@ -161,19 +161,19 @@ async function routeGet(
 type HumanAuthRedirectError =
   | 'authorization_denied'
   | 'authorization_expired'
+  | 'invitation_invalid'
+  | 'invitation_expired'
   | 'identity_conflict'
   | 'provider_unavailable'
   | 'authorization_failed';
 
 function humanAuthErrorCode(error: unknown): HumanAuthRedirectError {
   if (!(error instanceof CollectiveServiceError)) return 'provider_unavailable';
-  if (
-    error.code === 'AUTH_ATTEMPT_CONSUMED' ||
-    error.code === 'AUTH_ATTEMPT_EXPIRED' ||
-    error.code === 'INVITE_EXPIRED'
-  ) {
+  if (error.code === 'AUTH_ATTEMPT_CONSUMED' || error.code === 'AUTH_ATTEMPT_EXPIRED') {
     return 'authorization_expired';
   }
+  if (error.code === 'INVITE_INVALID') return 'invitation_invalid';
+  if (error.code === 'INVITE_EXPIRED') return 'invitation_expired';
   if (error.code === 'AUTH_IDENTITY_CONFLICT') return 'identity_conflict';
   if (error.code === 'AUTH_PROVIDER_NOT_READY' || error.code === 'AUTH_IDENTITY_INVALID') {
     return 'provider_unavailable';

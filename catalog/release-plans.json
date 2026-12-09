@@ -583,6 +583,17 @@
     },
     {
       "pluginId": "official.collective-connector",
+      "version": "0.1.0-alpha.35",
+      "integrity": "sha512-m2SGcO3LJW76rFp57K0zcUV2p4LE7aFmH4WGNtu3SlT/VMp//Kn60IQ8Uit7jFT1uYMOyJfielr6A9VSUtJ7qA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-16T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/291",
+      "reason": "Complete-invite entry, automatic pairing handoff and expired-invite login recovery. Keep catalog activation gated on paired Host acceptance and the exact Linux CI archive.",
+      "condition": "After the original Plugin PR passes its platform and Contract CI, compare the Linux CI archive integrity with this candidate, update it if needed, then verify the published registry bytes before catalog activation."
+    },
+    {
+      "pluginId": "official.collective-connector",
       "version": "0.1.0-alpha.34",
       "integrity": "sha512-NzmbAsOWNYnnFuSqGZwtJJOuUNDKsXRPMpOo2SKtIsKKEXwNr3KkJbLR3nID9owEeDsowEOgHx2ZcHXs7pREgg==",
       "disposition": "defer",

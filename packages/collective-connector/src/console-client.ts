@@ -9,6 +9,7 @@ export function collectiveClient(
   remote?: CollectiveRemoteServiceStatus,
   local?: CollectiveLocalServiceStatus,
   share?: { threadId: string; messageId: string; blockId?: string },
+  entryHash?: string,
 ): { src: string } {
   const origin = new URL(hostOrigin);
   if (!['http:', 'https:'].includes(origin.protocol) || origin.origin !== hostOrigin)
@@ -30,6 +31,7 @@ export function collectiveClient(
     url.searchParams.set('messageId', share.messageId);
     if (share.blockId) url.searchParams.set('blockId', share.blockId);
   }
-  url.hash = service.hash;
+  const connected = connections.some(c => c.serviceUrl === service.origin && c.authorityStatus === 'connected');
+  url.hash = !share && !connected && entryHash ? entryHash : '';
   return { src: url.toString() };
 }

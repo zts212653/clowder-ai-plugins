@@ -192,6 +192,7 @@ async function activateService(
       },
       status: service.localStatus,
       ...(service.remoteStatus ? { remoteStatus: async () => service.remoteStatus!(await connector.listConnections()) } : {}),
+      ...(service.remoteEntryHash ? { remoteEntryHash: service.remoteEntryHash } : {}),
       launch: service.launch,
     });
     return {

@@ -77,6 +77,7 @@ function LiveCollectiveClient({ embedded }: { readonly embedded: boolean }) {
           mode={client.invitationMode}
           providers={snapshot.providers}
           hasAuthenticatedHuman={Boolean(snapshot.me?.auth)}
+          inviteUnavailable={snapshot.inviteUnavailable}
           error={snapshot.error}
           onBootstrap={client.bootstrap}
           onAuthenticate={client.authenticate}

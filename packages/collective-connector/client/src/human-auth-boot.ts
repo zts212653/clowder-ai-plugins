@@ -108,8 +108,9 @@ export async function initializeHumanSession(context: AuthBootContext): Promise<
   const authErrorCode = parseHumanAuthErrorCode(callbackSearch.get('authError'));
   if (finishAuthError(authErrorCode, context)) return;
   const authError = authErrorCode ? humanAuthErrorMessage(authErrorCode) : undefined;
+  const inviteUnavailable = authErrorCode === 'invitation_invalid' || authErrorCode === 'invitation_expired';
   if (context.invitationMode === 'invite' || (context.invitationMode === 'bootstrap' && meta.bootstrapNeeded)) {
-    if (!context.isCancelled()) context.setSnapshot((current) => ({ ...current, phase: 'entry', error: authError }));
+    if (!context.isCancelled()) context.setSnapshot((current) => ({ ...current, phase: 'entry', error: authError, inviteUnavailable }));
     return;
   }
   const me = await context.restoreSavedSession();
@@ -127,5 +128,6 @@ export async function initializeHumanSession(context: AuthBootContext): Promise<
     participants: undefined,
     members: undefined,
     error: authError,
+    inviteUnavailable: false,
   }));
 }

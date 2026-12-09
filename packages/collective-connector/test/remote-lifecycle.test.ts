@@ -30,13 +30,13 @@ function host(directory: string, config: ModulePluginHostShape['config']): Modul
     log() {},
   };
 }
-async function control(active: PluginModuleActivationShape, path: string, method = 'GET') {
+async function control(active: PluginModuleActivationShape, path: string, method = 'GET', query = {}) {
   return (await active.actions['collective.control.http']!(
     {
       request: {
         method,
         path,
-        query: {},
+        query,
         headers: { origin: 'http://localhost:5182' },
         principal: { kind: 'owner', id: 'owner' },
       },
@@ -49,6 +49,7 @@ async function control(active: PluginModuleActivationShape, path: string, method
       localService?: { serviceInstanceId: string };
       remoteService?: { state: string; serviceUrl: string; serviceInstanceId?: string; probe?: string };
       code?: string;
+      src?: string;
     };
   };
 }
@@ -75,6 +76,7 @@ test('a bounded remote probe timeout keeps the last confirmed lifecycle state in
   const address = remote.address();
   assert.ok(address && typeof address !== 'string');
   const remoteUrl = `http://127.0.0.1:${address.port}`;
+  const invite = 'fixture-remote-invite';
   const directory = await mkdtemp(join(tmpdir(), 'collective-remote-probe-'));
   let active: PluginModuleActivationShape | undefined;
   try {
@@ -82,11 +84,21 @@ test('a bounded remote probe timeout keeps the last confirmed lifecycle state in
       .create(manifest)
       .start(
         host(directory, {
-          get: async (key) => ({ serviceMode: 'remote', remoteServiceUrl: remoteUrl })[key],
+          get: async (key) => ({ serviceMode: 'remote', remoteServiceUrl: `${remoteUrl}/?view=v1#invite=${invite}` })[key],
         }),
       );
     const confirmed = await control(active, 'connections');
     assert.equal(confirmed.body.remoteService?.state, 'unpaired');
+    assert.equal(confirmed.body.remoteService.serviceUrl, remoteUrl);
+    assert.ok(!JSON.stringify(confirmed.body).includes(invite));
+    const hostOrigin = 'http://localhost:5182';
+    const client = await control(active, 'console/client', 'GET', { hostOrigin });
+    assert.equal(client.status, 200);
+    assert.ok(client.body.src);
+    const frame = new URL(client.body.src);
+    assert.equal(frame.origin, remoteUrl);
+    assert.equal(frame.searchParams.get('hostOrigin'), hostOrigin);
+    assert.equal(frame.hash, `#invite=${invite}`);
 
     responseDelayMs = 3_100;
     const timedOut = await control(active, 'connections');
