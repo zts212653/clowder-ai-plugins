@@ -1,6 +1,7 @@
 import { addAbortListener } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
 import { assistantTextEvent } from '../assistant-text-event.mjs';
+import { claudeNativeOptions, detectClaudeNative } from '../native-configuration.mjs';
 import { claudeCompaction, claudeInputTokens, claudeMcpStatus, claudeUsage } from '../observations.mjs';
 import { readClaudeSdkCatalog } from './catalog-probe.mjs';
 import { createSdkProcess } from './host-process.mjs';
@@ -20,10 +21,13 @@ export function createClaudeSdkAdapter(query) {
         input: { steer: true, readReceipt: true, inspect: true, ...(input?.initialReadReceipt === true ? { initialReadReceipt: true } : {}) },
       }),
       async detect(_input, context) {
-        const state = await context?.nativeRuntime?.inspect?.(context.signal);
+        if (!context?.nativeRuntime?.inspect) return { status: 'unavailable' };
+        const state = await detectClaudeNative(context, { requiresExplicitModel: true });
         if (!state) return { status: 'unavailable' };
-        return state.version ? { status: state.status, version: state.version } : { status: state.status };
+        const { reason, ...metadata } = state;
+        return metadata;
       },
+      options: claudeNativeOptions,
       catalog: (input, context) => readClaudeSdkCatalog(query, input, context),
       runIsolatedText,
       openSession(input, context) {

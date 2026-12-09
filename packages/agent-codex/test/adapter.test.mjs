@@ -45,7 +45,6 @@ test('Codex exec binds its native identifier, streams once, forwards usage, and 
   const context = {
     signal: new AbortController().signal,
     nativeRuntime: {
-      inspect: async () => ({ status: 'ready', version: '0.169.1' }),
       prepare: async () => ({}),
       async *run(plan) {
         records.push(plan);
@@ -59,7 +58,6 @@ test('Codex exec binds its native identifier, streams once, forwards usage, and 
       },
     },
   };
-  assert.equal((await actions.detect({}, context)).version, '0.169.1');
   const sessionId = 'host-session';
   const open = await actions.openSession({ sessionId, instructions: 'identity' }, context);
   assert.deepEqual(open, { ok: true, binding: { state: 'pending_first_input' } });

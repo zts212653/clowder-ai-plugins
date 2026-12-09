@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import { assistantTextEvent } from './assistant-text-event.mjs';
+import { claudeNativeLaunch, claudeNativeOptions, detectClaudeNative } from './native-configuration.mjs';
 import { claudeCompaction, claudeInputTokens, claudeMcpStatus, claudeUsage } from './observations.mjs';
 
 import { parseClaudeQuotaSample } from './quota.mjs';
@@ -17,9 +18,9 @@ function create() {
         actions: {
           describe: () => ({ title: 'Claude Code' }),
           async detect(_input, context) {
-            const state = (await context?.nativeRuntime?.inspect?.(context.signal)) ?? unavailable;
-            return state;
+            return (await detectClaudeNative(context)) ?? unavailable;
           },
+          options: claudeNativeOptions,
           async quota(_input, context) {
             const terminal = context?.nativeRuntime?.terminal;
             if (!terminal) throw new Error(unavailable.reason);
@@ -85,7 +86,10 @@ function create() {
             let primaryModel;
             let terminal;
             try {
-              const stream = await runtime.run({ hostSessionId: input.sessionId, args, stdin: input.prompt }, signal);
+              const nativeLaunch = await claudeNativeLaunch(runtime.launchPreferences, signal);
+              const stream = await runtime.run({
+                hostSessionId: input.sessionId, args, stdin: input.prompt, ...(nativeLaunch && { nativeLaunch }),
+              }, signal);
               for await (const frame of stream) {
                 if (frame.kind === 'exit') {
                   const success = frame.code === 0 && initialized && terminal?.subtype === 'success' && !terminal.is_error;

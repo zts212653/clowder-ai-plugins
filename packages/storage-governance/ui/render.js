@@ -80,120 +80,112 @@
     return '至少 ' + F.bytesText(usage.knownAllocatedBytes) + ' · ' + F.countText(usage.unmeasuredFiles) + ' 项未知';
   }
 
-  function renderTotals(summary) {
-    var totals = summary.totals;
+  function renderTotals(summary, selectedVolumeId) {
+    var volume = summary.volumes.find(function (entry) { return entry.id === selectedVolumeId; });
+    var usage = volume || summary.totals;
+    var allocated = volume ? volume.appAllocatedBytes : usage.allocatedBytes;
+    var logical = volume ? volume.appLogicalBytes : usage.logicalBytes;
+    var scope = volume ? volume.id + ' · 本应用' : F.countText(usage.volumeCount) + ' 个卷 · 已去重';
+    var disk = volume && volume.totalBytes !== null && volume.freeBytes !== null
+      ? '整卷可用 ' + F.bytesText(volume.freeBytes) + ' / ' + F.bytesText(volume.totalBytes)
+      : null;
     return el('div', { class: 'totals' }, [
-      stat('磁盘占用', allocatedText(totals.allocatedBytes, totals), '这次扫描测得的落盘空间，已去重', true),
-      stat('文件大小', F.bytesText(totals.logicalBytes), '文件显示大小的合计'),
-      stat('文件', F.countText(totals.fileCount), F.countText(totals.volumeCount) + ' 个卷'),
+      stat('磁盘占用', allocatedText(allocated, usage), scope, true),
+      stat('文件大小', F.bytesText(logical), F.countText(usage.fileCount) + ' 个文件'),
+      disk ? el('p', { class: 'section-note volume-capacity', text: disk }) : null,
     ]);
   }
 
-  function renderVolumes(summary) {
-    var volumes = summary.volumes || [];
-    if (volumes.length === 0) {
-      return el('p', { class: 'section-empty', text: '这次扫描没有读到卷信息。' });
-    }
-    var cards = volumes.map(function (volume) {
-      var known = volume.totalBytes !== null && volume.freeBytes !== null;
-      var used = known ? Math.max(0, volume.totalBytes - volume.freeBytes) : null;
-      var usedPercent = known ? F.percent(used, volume.totalBytes) : null;
-      var shareText =
-        volume.appAllocatedBytes !== null && volume.totalBytes > 0
-          ? '占本盘总容量 ' + F.percentText(volume.appAllocatedBytes, volume.totalBytes)
-          : '占本盘比例未知';
-      return el('article', { class: 'volume-card' }, [
-        el('div', { class: 'volume-head' }, [
-          el('span', { class: 'volume-id', text: volume.id }),
-          volume.fsType ? el('span', { class: 'volume-fs', text: volume.fsType }) : null,
-        ]),
-        known
-          ? progressBar(usedPercent, volume.id + ' 已用 ' + F.percentText(used, volume.totalBytes))
-          : el('p', { class: 'volume-unknown', text: '卷容量未读取' }),
-        el('div', { class: 'volume-meta' }, [
-          el('span', {
-            text: known
-              ? '已用 ' + F.bytesText(used) + ' / ' + F.bytesText(volume.totalBytes)
-              : '已用未知 / 共未知',
-          }),
-          el('span', { text: known ? '可用 ' + F.bytesText(volume.freeBytes) : '可用未知' }),
-        ]),
-        el('div', { class: 'volume-app' }, [
-          el('strong', { text: '本应用占用 ' + allocatedText(volume.appAllocatedBytes, volume) }),
-          el('span', {
-            text:
-              '文件大小 ' + F.bytesText(volume.appLogicalBytes) +
-              ' · ' +
-              F.countText(volume.fileCount) +
-              ' 个文件',
-          }),
-          el('span', { class: 'volume-share', text: shareText }),
-        ]),
-      ]);
-    });
-    return el('div', { class: 'volume-grid' }, cards);
+  function renderVolumes(summary, onVolume) {
+    var items = [{ id: '', label: '全部卷' }].concat(summary.volumes.map(function (volume) {
+      return { id: volume.id, label: volume.id + ' (' + allocatedText(volume.appAllocatedBytes, volume) + ')' };
+    }));
+    return el('div', { class: 'volume-pills', role: 'group', 'aria-label': '卷切换' }, items.map(function (item) {
+      return el('button', {
+        class: 'volume-pill',
+        type: 'button',
+        dataset: { volume: item.id },
+        'aria-pressed': String(!item.id),
+        text: item.label,
+        onClick: function () { onVolume(item.id); },
+      });
+    }));
+  }
+
+  function categoryColor(id) {
+    if (['worktree', 'git'].includes(id)) return 'var(--cat-worktree)';
+    if (['transcript', 'native-session', 'session'].includes(id)) return 'var(--cat-native)';
+    if (['work', 'archive', 'recovery', 'export'].includes(id)) return 'var(--cat-work)';
+    if (['database', 'plugin'].includes(id)) return 'var(--cat-database)';
+    if (id === 'attachment') return 'var(--cat-attachment)';
+    return 'var(--cat-cache)';
+  }
+
+  function categoryDot(id) {
+    var dot = el('span', { class: 'capacity-dot', 'aria-hidden': 'true' });
+    dot.style.setProperty('--category-color', categoryColor(id));
+    return dot;
   }
 
   function renderCategories(summary, handlers) {
-    var selected = handlers.category || '';
-    var rows = (summary.categories || []).map(function (category) {
-      var share = F.percent(category.allocatedBytes, summary.totals.allocatedBytes);
-      var reclaim =
-        category.reclaimableBytes === null
-          ? category.retention === 'protected'
-            ? '受保护'
-            : '未知'
-          : F.bytesText(category.reclaimableBytes);
-      var active = selected === category.id;
-      var row = el(
-        'tr',
-        {
-          class: 'category-row' + (active ? ' is-selected' : ''),
-          tabindex: '0',
-          'aria-selected': active ? 'true' : 'false',
-          'aria-label': '筛选类别：' + category.label,
-          onClick: function () {
-            handlers.onCategory(category.id);
-          },
-          onKeydown: function (event) {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              handlers.onCategory(category.id);
-            }
-          },
+    var categories = summary.categories;
+    var measured = function (category) { return category.allocatedBytes ?? category.knownAllocatedBytes ?? 0; };
+    var total = categories.reduce(function (sum, category) { return sum + measured(category); }, 0);
+    var caption = total ? '全部卷 · 已测磁盘占用分布' : '全部卷 · 暂无已测磁盘占用';
+    var readout = el('p', { class: 'capacity-readout', text: caption });
+    var segments = [];
+    var legend = categories.map(function (category) {
+      var bytes = measured(category);
+      var usage = allocatedText(category.allocatedBytes, category);
+      var share = F.percent(bytes, total);
+      var amount = usage + (share === null ? '' : ' · ' + F.percentText(bytes, total));
+      var reclaimable = category.reclaimableBytes === null && category.retention === 'protected'
+        ? '受保护' : F.bytesText(category.reclaimableBytes);
+      var reading = '全部卷 · ' + category.label + ' · 磁盘占用 ' + amount + ' · 可回收 ' + reclaimable;
+      var attrs = {
+        type: 'button',
+        dataset: { category: category.id },
+        'aria-pressed': 'false',
+        'aria-label': reading,
+        onPointerenter: function () { readout.textContent = reading; },
+        onPointerleave: function (event) {
+          if (document.activeElement !== event.currentTarget) readout.textContent = caption;
         },
-        [
-          el('td', {}, [
-            el('div', { class: 'category-name', text: category.label }),
-            el(
-              'div',
-              { class: 'share', 'aria-hidden': 'true' },
-              el('span', { style: { width: (share === null ? 0 : share) + '%' } }),
-            ),
-          ]),
-          el('td', { class: 'num usage', text: allocatedText(category.allocatedBytes, category) }),
-          el('td', { class: 'num', text: F.bytesText(category.logicalBytes) }),
-          el('td', { class: 'num', text: reclaim }),
-          el('td', { class: 'num', text: F.countText(category.fileCount) }),
-          el('td', {}, el('span', { class: 'retain retain-' + category.retention, text: M.retainLabel(category.retention) })),
-        ],
-      );
-      return row;
+        onFocus: function () { readout.textContent = reading; },
+        onBlur: function (event) {
+          if (!event.currentTarget.matches(':hover')) readout.textContent = caption;
+        },
+        onClick: function () { handlers.onCategory(category.id); },
+      };
+      if (share > 0) {
+        var segment = el('button', { ...attrs, class: 'capacity-segment', style: { width: share + '%' } });
+        segment.style.setProperty('--category-color', categoryColor(category.id));
+        segments.push(segment);
+      }
+      return el('button', { ...attrs, class: 'capacity-chip' }, [
+        categoryDot(category.id),
+        el('span', { class: 'capacity-label', text: category.label }),
+        el('span', { class: 'capacity-amount num', text: amount }),
+      ]);
     });
-    return el('div', { class: 'table-wrap' }, [
-      el('table', { class: 'data-table category-table' }, [
-        el('caption', { class: 'sr-only', text: '按类别汇总的占用' }),
-        el('thead', {}, el('tr', {}, [
-          el('th', { scope: 'col', text: '类别' }),
-          el('th', { scope: 'col', class: 'num usage', text: '磁盘占用' }),
-          el('th', { scope: 'col', class: 'num', text: '文件大小' }),
-          el('th', { scope: 'col', class: 'num', text: '可回收估算' }),
-          el('th', { scope: 'col', class: 'num', text: '文件' }),
-          el('th', { scope: 'col', text: '保留' }),
-        ])),
-        el('tbody', {}, rows),
-      ]),
+    return el('div', {}, [
+      readout,
+      el('div', { class: 'capacity-stack', role: 'group', 'aria-label': '全部卷类别占用分布' }, segments),
+      el('div', { class: 'capacity-legend', role: 'group', 'aria-label': '按类别筛选' }, legend),
     ]);
+  }
+
+  function renderCategoryFilters(categories, onCategory) {
+    return el('div', { class: 'category-pills', role: 'group', 'aria-label': '按类别筛选文件' },
+      [{ id: '', label: '全部类别' }, ...categories].map(function (category) {
+        return el('button', {
+          class: 'category-chip',
+          type: 'button',
+          dataset: { category: category.id },
+          'aria-pressed': String(!category.id),
+          onClick: function () { onCategory(category.id); },
+        }, [category.id ? categoryDot(category.id) : null, category.label]);
+      }));
   }
 
   function renderWorktrees(page, handlers) {
@@ -588,6 +580,7 @@
 
   function renderDrawer(row, handlers) {
     if (!row) return null;
+    var type = M.fileType(row.path);
     var flags = row.flags.map(function (flag) {
       return el('span', { class: 'tag', text: M.flagLabel(flag) });
     });
@@ -614,7 +607,7 @@
           }),
         ]),
         el('dl', { class: 'detail-list' }, [
-          detail('类型', M.fileType(row.path).label),
+          detail('类型', type.note ? type.label + ' · ' + type.note : type.label),
           detail('工作树', row.worktreePath || '不属于工作树'),
           detail('类别', M.categoryLabel(row.category)),
           detail('来源', M.sourceLabel(row.source)),
@@ -647,6 +640,7 @@
     allocatedText: allocatedText,
     renderVolumes: renderVolumes,
     renderCategories: renderCategories,
+    renderCategoryFilters: renderCategoryFilters,
     renderWorktrees: renderWorktrees,
     renderFiles: renderFiles,
     renderPager: renderPager,
