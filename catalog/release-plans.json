@@ -2,6 +2,18 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.66",
+      "integrity": "sha512-8jaf+V9NMfOjCWJHetp/sfB49lQo/6AOzWsEyfkFXEi68GV6dKQg0ep1PK65h1Tsy25Y85ZReCD1SnUs2WcbIA==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/324",
+      "hostContract": "0.4.0-candidate.3",
+      "reason": "Carry the recall reconciliation after readiness so historical snapshots expose their full message recall without manual repair.",
+      "condition": "Wait for the official npm workflow, verify the exact signed registry archive and the paired Host contract, and activate only the matching Host catalog overlay. Keep the compatible predecessor in shared discovery."
+    },
+    {
       "pluginId": "official.storage-governance",
       "version": "0.1.0-alpha.25",
       "integrity": "sha512-LbXtnbRzd6dFF77yoQQQ9j1fidpQ6ezbilCaDqRX3zlPyDYUwyFBJaD4HP44KekYQn/WwfWDnB6QqZJfShwLVA==",
