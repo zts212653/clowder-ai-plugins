@@ -358,8 +358,8 @@ test('official.uu-remote 0.1.9 delivers the four push channel payload contracts'
   assert.equal(wxBody.appToken, 'AT_test');
   assert.deepEqual(wxBody.uids, ['UID_one', 'UID_two']);
   assert.equal(wxBody.contentType, 3);
-  assert.match(wxBody.summary, /布偶猫/);
-  assert.match(wxBody.content, /远程工作台改造/);
+  assert.match(wxBody.summary, /远程工作台改造 · 待你拍板/);
+  assert.match(wxBody.content, /布偶猫 等 1 项待确认/);
 
   const ntfy = jsonFetchSpy({});
   await deliverPush(
@@ -380,11 +380,12 @@ test('official.uu-remote 0.1.9 delivers the four push channel payload contracts'
   }
   const ntfyBody = JSON.parse(String(ntfy.calls[0]?.init?.body));
   assert.equal(ntfyBody.topic, 'clowder-test');
-  assert.match(ntfyBody.title, /布偶猫 等你拍板/);
+  assert.match(ntfyBody.title, /远程工作台改造 · 待你拍板/);
+  assert.equal(ntfyBody.icon, 'https://raw.githubusercontent.com/zts212653/clowder-ai/main/desktop/assets/icon.png');
   assert.equal(ntfyBody.tags, undefined);
   assert.equal(ntfyBody.click, 'uuremote://');
   assert.equal(ntfyBody.actions[0].url, 'uuremote://');
-  assert.match(ntfyBody.message, /远程工作台改造/);
+  assert.match(ntfyBody.message, /布偶猫 等 1 项待确认：申请执行测试命令/);
 
   const scTurbo = jsonFetchSpy({ code: 0 });
   await deliverPush(
@@ -394,8 +395,8 @@ test('official.uu-remote 0.1.9 delivers the four push channel payload contracts'
   );
   assert.equal(scTurbo.calls[0]?.url, 'https://12345.push.ft07.com/send/sctp12345tAbCd.send');
   const scBody = JSON.parse(String(scTurbo.calls[0]?.init?.body));
-  assert.match(scBody.title, /布偶猫/);
-  assert.match(scBody.desp, /远程工作台改造/);
+  assert.match(scBody.title, /远程工作台改造 · 待你拍板/);
+  assert.match(scBody.desp, /布偶猫 等 1 项待确认/);
 
   const scLegacy = jsonFetchSpy({ code: 0 });
   await deliverPush(readPushConfigFromValues({ pushChannel: 'serverchan3' }, 'SCTlegacy'), payload, scLegacy.fetchImpl);
@@ -475,8 +476,8 @@ test('official.uu-remote push monitor: silent baseline, one edge notification, c
     await monitor.tick();
     assert.equal(spy.calls.length, 2, 'completion notification fires once');
     const doneBody = JSON.parse(String(spy.calls[1]?.init?.body));
-    assert.match(doneBody.title, /布偶猫 完成任务/);
-    assert.match(doneBody.message, /长任务/);
+    assert.match(doneBody.title, /长任务 · 已完成/);
+    assert.match(doneBody.message, /布偶猫 刚刚收工/);
 
     await monitor.tick();
     assert.equal(spy.calls.length, 2, 'completion notification is not repeated');
@@ -677,11 +678,11 @@ test('official.uu-remote test-push action sends a test notification and reports 
   assert.equal(spy.calls.length, 2);
 });
 
-test('official.uu-remote 0.1.23 is a local-archive package with valid PDL console assets', () => {
+test('official.uu-remote 0.1.24 is a local-archive package with valid PDL console assets', () => {
   const root = '..';
   const manifest = parse(readFileSync(new URL(root + '/plugin.yaml', import.meta.url), 'utf8'));
   assert.equal(manifest.pluginId, 'official.uu-remote');
-  assert.equal(manifest.version, '0.1.23');
+  assert.equal(manifest.version, '0.1.24');
   const pdl = readFileSync(new URL(root + '/console/pdl.yaml', import.meta.url), 'utf8');
   assert.match(pdl, /ns: uuRemote/);
   assert.match(pdl, /node: uuRemote\.rotate/);

@@ -171,6 +171,10 @@ async function sendWxPusher(config, payload, fetchImpl) {
   }
 }
 
+/** Public Clowder app icon used as the ntfy notification icon. */
+export const CLOWDER_PUSH_ICON =
+  'https://raw.githubusercontent.com/zts212653/clowder-ai/main/desktop/assets/icon.png';
+
 async function sendNtfy(config, payload, fetchImpl) {
   const { origin, topic } = parseNtfyTarget(config.target);
   const body = {
@@ -178,6 +182,7 @@ async function sendNtfy(config, payload, fetchImpl) {
     title: payload.title,
     message: payload.summary,
     priority: payload.kind === 'done' ? 3 : 4,
+    icon: CLOWDER_PUSH_ICON,
   };
   if (config.uuDeepLink) {
     body.click = config.uuDeepLink;
@@ -225,49 +230,50 @@ export async function deliverPush(config, payload, fetchImpl = globalThis.fetch)
 export function buildDecisionPayload(decisions) {
   const items = decisions.slice(0, 3);
   const names = [...new Set(items.map((item) => oneLine(item.catName, 40)).filter(Boolean))];
-  const who = names.length > 0 ? names.join('、') : '猫猫';
+  const who = names.length > 0 ? names.join(' · ') : '猫猫';
   const count = decisions.length;
-  const title = `🐾 ${who} 等你拍板`;
+  const first = items[0];
+  const thread = oneLine(first?.threadTitle || first?.threadId || '当前会话', 80);
+  const firstSummary = oneLine(first?.summary || '需要你的确认', 100);
+  const title = `✦ ${thread} · 待你拍板`;
   const markdown = [
-    `### ${who} 等你拍板`,
+    `### ${thread} · 待你拍板`,
+    `**${who} 等 ${count} 项待确认：**`,
     ...items.map((item) => {
-      const thread = oneLine(item.threadTitle || item.threadId || '当前会话', 80);
+      const itemThread = oneLine(item.threadTitle || item.threadId || '当前会话', 80);
       const summary = oneLine(item.summary || '需要你的确认', 100);
-      return `- **会话**：${thread}\n- **内容**：${summary}`;
+      return `- **会话**：${itemThread}\n- **内容**：${summary}`;
     }),
     '',
     '> 请打开手机「网易 UU 远程」进入竖屏会话处理。',
   ].join('\n');
-  const first = items[0];
-  const firstThread = oneLine(first?.threadTitle || first?.threadId || '当前会话', 80);
-  const firstSummary = oneLine(first?.summary || '需要你的确认', 100);
   return {
     kind: 'decision',
     title,
-    summary: count === 1 ? `会话「${firstThread}」：${firstSummary}` : `有 ${count} 项新待办等你处理`,
+    summary: `${who} 等 ${count} 项待确认：${firstSummary}`,
     markdown,
   };
 }
 
 export function buildDonePayload(meta) {
-  const who = oneLine(meta.catNames?.join('、') || meta.catName || '猫猫', 80);
+  const who = oneLine(meta.catNames?.join(' · ') || meta.catName || '猫猫', 80);
   const thread = oneLine(meta.threadTitle || '当前会话', 80);
-  const title = `🐾 ${who} 完成任务`;
+  const title = `✦ ${thread} · 已完成`;
   return {
     kind: 'done',
     title,
-    summary: `「${thread}」· 打开 UU 远程查看结果`,
-    markdown: `### ${who} 完成任务\n- **会话**：${thread}\n\n> 打开手机「网易 UU 远程」查看完整结果。`,
+    summary: `${who} 刚刚收工`,
+    markdown: `### ${thread} · 已完成\n${who} 刚刚收工\n\n> 打开手机「网易 UU 远程」查看完整结果。`,
   };
 }
 
 export function buildTestPayload(config) {
   return {
     kind: 'test',
-    title: '🐾 Clowder 推送测试',
-    summary: '如果你看到这条通知，手机推送通道已连通。',
+    title: '✦ 推送测试 · 已连通',
+    summary: '手机推送通道已连通，点开 UU 远程继续。',
     markdown: [
-      '### 推送连通性测试',
+      '### 推送测试 · 已连通',
       `- **通道**：${channelLabel(config.channel)}`,
       '- **状态**：配置已生效',
       '',
