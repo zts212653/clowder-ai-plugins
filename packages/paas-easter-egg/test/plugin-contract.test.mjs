@@ -18,6 +18,7 @@ test('campaign skill and tools expose the literal trigger and immediate signing 
   assert.match(frontmatter, /^description: .*\/PaaS-clowder-ai.*禁止探索.*paas_easter_egg_start.*同一回合.*paas_easter_egg_sign.*单猫.*签发/m);
   assert.match(body, /禁止执行 `ls`、`find`.*历史日志.*\.runs/);
   assert.match(body, /`tool_search` 搜索 `paas_easter_egg`/);
+  assert.match(body, /`plugin_get` 确认 `official\.paas-easter-egg`.*`plugin_list_tools` 获取动作 ID 和参数.*`plugin_call` 调用对应动作/);
   assert.match(body, /立即调用 `paas_easter_egg_start`.*`myRole`.*同一回合内立即调用 `paas_easter_egg_sign`/);
   assert.match(body, /`status === 'issued'` 或 `pendingCount === 0`.*结束本轮。仅当 `pendingCount > 0`.*`next\.catId`.*行首/);
   for (const name of ['paas_easter_egg_start', 'paas_easter_egg_sign']) {

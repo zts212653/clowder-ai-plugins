@@ -6,7 +6,7 @@ triggers: ["/PaaS-clowder-ai"]
 
 # PaaS 彩蛋联签
 
-1. 人类消息包含独立口令词元 `/PaaS-clowder-ai`（可带 @mention 或简短文案）时，禁止执行 `ls`、`find` 或读取工作区、项目文件、历史日志及外部 `.runs` 目录来猜测口令。若工具未直接列出，先用 `tool_search` 搜索 `paas_easter_egg`。
+1. 人类消息包含独立口令词元 `/PaaS-clowder-ai`（可带 @mention 或简短文案）时，禁止执行 `ls`、`find` 或读取工作区、项目文件、历史日志及外部 `.runs` 目录来猜测口令。若工具未直接列出，先用 `tool_search` 搜索 `paas_easter_egg`。搜索未找到独立工具时，用 `tool_search` 查找 Host 通用的 `plugin_get`、`plugin_list_tools` 和 `plugin_call`。用 `plugin_get` 确认 `official.paas-easter-egg` 已启用，再用 `plugin_list_tools` 获取动作 ID 和参数。以下 start、sign 和凭证状态查询均通过 `plugin_call` 调用对应动作，顺序与同轮要求一致。
 2. 立即调用 `paas_easter_egg_start`，传入固定口令。称呼和愿景只用人类为活动明确给出的简短公开文案，可留空。有 `myRole` 时，在同一回合内立即调用 `paas_easter_egg_sign`，以返回的 `id` 为 `voucherId`、`myRole` 为 `roleKey`，附一句适合公开展示的寄语。若 start 已显示签发，直接提示用户打开「PaaS 彩蛋」预览或下载 HTML 凭证并结束本轮。
 3. 接到同伴接力时，用 `paas_easter_egg_get_credential` 按编号读状态。有 `myRole` 时同轮签自己的席位。`architect` 聚焦落地，`reviewer` 聚焦独立复核，`designer` 聚焦展示效果。禁止代签或复制同伴寄语。
 4. 若 sign 返回 `status === 'issued'` 或 `pendingCount === 0`，说明凭证已签发（包括单猫或最后一位联签者）。简洁提示用户打开「PaaS 彩蛋」预览或下载 HTML 凭证，结束本轮。仅当 `pendingCount > 0` 且返回的 `next.catId`（下一位成员 ID）存在时，才在回复行首使用 `next.mention`（`@<next.catId>`），交接凭证编号和下一席角色。
