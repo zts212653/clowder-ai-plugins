@@ -7,6 +7,7 @@ import {
   installGenOfficeHostBridge,
   installNavigationDeny,
   installNetworkDeny,
+  isEditorThemeMessage,
   type HostBridgeTransport,
 } from './host-bridge.js';
 
@@ -219,4 +220,112 @@ test('shows a localized, actionable save hint for a Windows sharing violation', 
       return true;
     });
   }
+});
+
+test('editor host bridge receives live host themes, updates onThemeChanged, and preserves paper tokens', async () => {
+  const properties = new Map<string, string>();
+  const listeners = new Map<string, Array<(event: unknown) => void>>();
+  const parent = { postMessage: () => undefined };
+  const nonce = 'handshake_0123456789abcdef0123456789abcdef';
+  const root = {
+    dataset: {} as Record<string, string>,
+    style: {
+      colorScheme: '',
+      setProperty(name: string, value: string) {
+        properties.set(name, value);
+      },
+    },
+  };
+  const target: Record<string, unknown> = {
+    parent,
+    document: { documentElement: root },
+    location: {
+      origin: 'https://renderer.plugin.invalid',
+      hash: `#cat-cafe-parent-origin=https%3A%2F%2Fcafe.invalid&cat-cafe-handshake=${nonce}`,
+    },
+    crypto: { randomUUID: () => 'op-theme' },
+    fetch: async () => 'escaped',
+    XMLHttpRequest: class {},
+    WebSocket: class {},
+    EventSource: class {},
+    navigator: { sendBeacon: () => true },
+    navigation: { addEventListener: () => undefined },
+    addEventListener(type: string, handler: (event: unknown) => void) {
+      const list = listeners.get(type) ?? [];
+      list.push(handler);
+      listeners.set(type, list);
+    },
+    removeEventListener(type: string, handler: (event: unknown) => void) {
+      listeners.set(type, (listeners.get(type) ?? []).filter((candidate) => candidate !== handler));
+    },
+  };
+  installGenOfficeHostBridge(target as unknown as Window);
+  const desktop = target.desktop as {
+    getTheme(): Promise<string>;
+    onThemeChanged(handler: (theme: string) => void): () => void;
+  };
+  const observed: string[] = [];
+  const unsubscribe = desktop.onThemeChanged((theme) => observed.push(theme));
+  assert.equal(await desktop.getTheme(), 'system');
+
+  const dispatch = (data: unknown, origin = 'https://cafe.invalid', source: unknown = parent) => {
+    for (const handler of listeners.get('message') ?? []) handler({ origin, source, data, ports: [] });
+  };
+
+  dispatch({
+    v: 1,
+    kind: 'cat-cafe-content-editor-theme',
+    handshakeNonce: nonce,
+    mode: 'light',
+    tokens: {
+      '--bg-page': '#f5f1ea',
+      '--bg-group': '#fefaf3',
+      '--accent': '#a9624a',
+      '--accent-fg': '#924d35',
+      '--font-text': '"Inter", "Microsoft YaHei", sans-serif',
+    },
+  });
+  assert.equal(await desktop.getTheme(), 'light');
+  assert.equal(root.dataset.theme, 'light');
+  assert.equal(properties.get('--canvas'), '#f5f1ea');
+  assert.equal(properties.get('--surface'), '#fefaf3');
+  assert.equal(properties.get('--gs-font-sans'), '"Inter", sans-serif');
+  assert.equal(properties.has('--docs-paper'), false);
+
+  dispatch({
+    v: 1,
+    kind: 'cat-cafe-content-editor-theme',
+    handshakeNonce: nonce,
+    mode: 'light',
+    tokens: { '--bg-page': '#ffffff', '--bg-group': '#ffffff', '--accent': '#0f1115', '--accent-fg': '#4176e6' },
+  });
+  assert.equal(properties.get('--canvas'), '#ffffff');
+  assert.equal(properties.get('--color-btn-primary'), '#0f1115');
+  assert.equal(properties.get('--accent'), '#4176e6');
+
+  dispatch({
+    v: 1,
+    kind: 'cat-cafe-content-editor-theme',
+    handshakeNonce: nonce,
+    mode: 'dark',
+    tokens: { '--bg-page': '#151517', '--bg-group': '#232324' },
+  });
+  assert.equal(await desktop.getTheme(), 'dark');
+  assert.deepEqual(observed, ['light', 'dark']);
+
+  // Spoofed origin/source/unsafe CSS is rejected
+  dispatch({
+    v: 1,
+    kind: 'cat-cafe-content-editor-theme',
+    handshakeNonce: nonce,
+    mode: 'light',
+    tokens: { '--bg-page': 'red; evil: 1' },
+  });
+  dispatch(
+    { v: 1, kind: 'cat-cafe-content-editor-theme', handshakeNonce: nonce, mode: 'light', tokens: { '--bg-page': '#bad' } },
+    'https://evil.invalid',
+  );
+  assert.equal(await desktop.getTheme(), 'dark');
+  assert.equal(isEditorThemeMessage({ v: 1, kind: 'cat-cafe-content-editor-theme', handshakeNonce: nonce, mode: 'dark', tokens: { '--bg-page': 'url(x)' } }, nonce), false);
+  unsubscribe();
 });

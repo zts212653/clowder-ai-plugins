@@ -18,6 +18,11 @@ export interface PreviewSnapshot {
   readonly bytes: ArrayBuffer;
 }
 
+export interface PreviewTheme {
+  readonly mode: 'light' | 'dark';
+  readonly tokens: Readonly<Record<string, string>>;
+}
+
 export const PREVIEW_MEDIA_TYPES = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   pdf: 'application/pdf',
@@ -115,4 +120,36 @@ function isOrigin(value: string): boolean {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const SAFE_TOKEN_NAME = /^--[a-z0-9-]+$/;
+const UNSAFE_CSS_VALUE = /[;{}\r\n]|url\s*\(/i;
+
+export function isPreviewThemeMessage(
+  value: unknown,
+  handshakeNonce: string,
+): value is {
+  readonly v: 1;
+  readonly kind: 'cat-cafe-content-preview-theme';
+  readonly handshakeNonce: string;
+  readonly mode: 'light' | 'dark';
+  readonly tokens: Readonly<Record<string, string>>;
+} {
+  if (!isRecord(value)) return false;
+  if (
+    value.v !== 1 ||
+    value.kind !== 'cat-cafe-content-preview-theme' ||
+    value.handshakeNonce !== handshakeNonce ||
+    (value.mode !== 'light' && value.mode !== 'dark') ||
+    !isRecord(value.tokens)
+  ) {
+    return false;
+  }
+  const entries = Object.entries(value.tokens);
+  if (entries.length > 64) return false;
+  for (const [key, val] of entries) {
+    if (!SAFE_TOKEN_NAME.test(key)) return false;
+    if (typeof val !== 'string' || val.length > 256 || UNSAFE_CSS_VALUE.test(val)) return false;
+  }
+  return true;
 }
