@@ -590,3 +590,222 @@ test('Host SDK contract: draft messaging, participant fields, projectRef, catId 
   assert.equal((await service.get('owner_sdk', unavailablePlan.id)).state, 'later');
   assert.equal((await service.get('owner_sdk', eff2.id)).state, 'later');
 });
+
+test('review round 2: duplicate acceptance IDs, reservation-id rollback with concurrent edits, member alias eligibility, and thread requirement on start', async () => {
+  let currentNow = Date.parse('2026-12-10T08:00:00.000Z');
+  let sendGate: (() => void) | undefined;
+  let rejectNextSend = false;
+  const createdThreads: Array<{ title: string; projectRef?: string; participants?: readonly string[] }> = [];
+  const sentMessages: MessagingSendInput[] = [];
+  const threads = new Map<string, ThreadSummary>([
+    ['thr_main', { id: 'thr_main', title: '主线', projectRef: '/repo/app' }],
+  ]);
+
+  const host: ModuleHost = {
+    pluginInstanceId: 'inst_r2_test',
+    dataPath: '/tmp/plans-r2-test',
+    config: {
+      async get(key) {
+        if (key === 'autoStart') return true;
+        if (key === 'autoStartPerMember') return 1;
+        if (key === 'stallMinutes') return 30;
+        return undefined;
+      },
+    },
+    storage: createMemoryStorage(),
+    threads: {
+      async get(id) {
+        return threads.get(id) ?? null;
+      },
+      async list(opts) {
+        const all = [...threads.values()];
+        return opts?.threadIds ? all.filter((t) => opts.threadIds!.includes(t.id)) : all;
+      },
+      async create(input) {
+        createdThreads.push(input);
+        const created: ThreadSummary = {
+          id: `thr_auto_${createdThreads.length}`,
+          title: input.title,
+          projectRef: input.projectRef ?? null,
+        };
+        threads.set(created.id, created);
+        return created;
+      },
+      async addParticipants() {
+        return { ok: true };
+      },
+    },
+    messaging: {
+      async send(input) {
+        if (sendGate) {
+          const wait = new Promise<void>((resolve) => {
+            const release = sendGate!;
+            sendGate = () => {
+              release();
+              resolve();
+            };
+          });
+          await wait;
+        }
+        if (rejectNextSend) {
+          rejectNextSend = false;
+          throw new Error('delayed dispatch rejected');
+        }
+        sentMessages.push(input);
+        return { messageId: `msg_r2_${sentMessages.length}` };
+      },
+    },
+    members: {
+      async list() {
+        return [
+          { catId: 'cat_alpha', displayName: 'Alpha', nickname: 'alpha', handle: 'alpha_h', available: true },
+          { catId: 'cat_down', displayName: 'DownCat', nickname: 'downcat', available: false },
+        ];
+      },
+      async get(catId) {
+        if (catId === 'cat_alpha') {
+          return { catId: 'cat_alpha', displayName: 'Alpha', nickname: 'alpha', handle: 'alpha_h', available: true };
+        }
+        if (catId === 'cat_down') {
+          return { catId: 'cat_down', displayName: 'DownCat', nickname: 'downcat', available: false };
+        }
+        return null;
+      },
+    },
+    log() {},
+  };
+
+  const service = new PlansService(host, () => currentNow);
+  const owner = { ownerId: 'owner_r2', actorId: 'owner_r2', isOwner: true };
+  const memberActor = { ownerId: 'owner_r2', actorId: 'cat_alpha', isOwner: false };
+
+  // 1. Duplicate acceptance IDs must be rejected before owner protection / checkAcceptance
+  const accPlan = await service.note(
+    { ...owner, threadId: 'thr_main' },
+    {
+      title: '验收保护防重',
+      acceptance: [{ entry: 'UI', action: 'owner verify', result: 'approved', by: 'owner' }],
+    },
+  );
+  const ownerItem = accPlan.acceptance![0]!;
+  await service.set(owner, { id: accPlan.id, check: { id: ownerItem.id, state: 'passed', note: 'ok' } });
+  await assert.rejects(
+    () =>
+      service.set(memberActor, {
+        id: accPlan.id,
+        acceptance: [
+          { id: ownerItem.id, entry: 'UI', action: 'tampered', result: 'tampered', by: 'self' },
+          { id: ownerItem.id, entry: 'UI', action: 'owner verify', result: 'approved', by: 'owner' },
+        ],
+        check: { id: ownerItem.id, state: 'passed' },
+      }),
+    (err: unknown) => err instanceof PlansError && err.status === 400 && /重复/.test(err.message),
+  );
+  const afterAttempt = await service.get('owner_r2', accPlan.id);
+  assert.equal(afterAttempt.acceptance?.[0]?.action, 'owner verify');
+  assert.equal(afterAttempt.acceptance?.[0]?.state, 'passed');
+
+  // 2. Concurrent edit (both later-ms and same-ms) while dispatch is pending + rejected:
+  //    must still roll back to `later` AND preserve concurrent metadata edits
+  const rollbackPlan = await service.note(
+    { ...owner, threadId: 'thr_main' },
+    { title: '原标题', dispatch: { mode: 'existing', threadId: 'thr_main', member: 'cat_alpha' } },
+  );
+  rejectNextSend = true;
+  sendGate = () => {};
+  const startPromise = service.start(owner, { id: rollbackPlan.id });
+  // Wait for reservation to land in storage
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal((await service.get('owner_r2', rollbackPlan.id)).state, 'doing');
+  // Perform a concurrent edit at a later timestamp
+  currentNow += 5_000;
+  await service.set(owner, { id: rollbackPlan.id, title: '并发改后的标题', description: '不能丢' });
+  // Release delayed send so it rejects
+  const release1 = sendGate!;
+  sendGate = undefined;
+  release1();
+  await assert.rejects(() => startPromise, (err: unknown) => err instanceof PlansError && err.status === 502);
+  const rolled1 = await service.get('owner_r2', rollbackPlan.id);
+  assert.equal(rolled1.state, 'later');
+  assert.equal(rolled1.title, '并发改后的标题');
+  assert.equal(rolled1.description, '不能丢');
+  assert.equal(rolled1.pendingStartClaimId, undefined);
+
+  // Same-millisecond concurrent edit must ALSO be preserved on rollback
+  rejectNextSend = true;
+  sendGate = () => {};
+  const startPromise2 = service.start(owner, { id: rollbackPlan.id });
+  await new Promise((r) => setTimeout(r, 10));
+  await service.set(owner, { id: rollbackPlan.id, title: '同毫秒并发标题' });
+  const release2 = sendGate!;
+  sendGate = undefined;
+  release2();
+  await assert.rejects(() => startPromise2, (err: unknown) => err instanceof PlansError && err.status === 502);
+  const rolled2 = await service.get('owner_r2', rollbackPlan.id);
+  assert.equal(rolled2.state, 'later');
+  assert.equal(rolled2.title, '同毫秒并发标题');
+
+  // 3. Member nickname/handle alias resolution in auto-start eligibility & concurrency accounting
+  const aliasUnavailable = await service.note(
+    { ...owner, threadId: 'thr_main' },
+    {
+      title: '别名不可用拦截',
+      when: '2026-12-10T07:00:00.000Z',
+      dispatch: { mode: 'existing', threadId: 'thr_main', member: 'downcat' },
+    },
+  );
+  const alias1 = await service.note(
+    { ...owner, threadId: 'thr_main' },
+    {
+      title: '别名并发 1',
+      when: '2026-12-10T07:00:00.000Z',
+      dispatch: { mode: 'existing', threadId: 'thr_main', member: 'alpha' },
+    },
+  );
+  const alias2 = await service.note(
+    { ...owner, threadId: 'thr_main' },
+    {
+      title: '别名并发 2',
+      when: '2026-12-10T07:00:00.000Z',
+      dispatch: { mode: 'existing', threadId: 'thr_main', member: 'alpha_h' },
+    },
+  );
+  const tickAlias = await service.tick();
+  assert.deepEqual(tickAlias.autoStarted, [alias1.id]);
+  assert.equal((await service.get('owner_r2', aliasUnavailable.id)).state, 'later');
+  assert.equal((await service.get('owner_r2', alias2.id)).state, 'later');
+
+  // 4. Imported open Backlog item without dispatchedThreadId started from Console (no actor.threadId):
+  //    auto-creates an execution thread (without invalid legacy-project:* projectRef) and delivers handoff
+  const imported = await service.importLegacyBacklog(owner, [
+    { id: 'bl_console_start', projectId: 'proj_legacy', title: '无线程旧 Backlog', status: 'open' },
+  ]);
+  const importedId = imported.importedIds[0]!;
+  const startedImported = await service.start(owner, { id: importedId });
+  assert.ok(startedImported.threadId);
+  assert.ok(startedImported.handoffMessageId);
+  assert.equal(startedImported.plan.state, 'doing');
+  assert.equal(createdThreads.length, 1);
+  assert.equal(createdThreads[0]?.projectRef, undefined);
+
+  // Without host.threads.create and no threadId, start() must fail closed (400) and stay `later`
+  const noCreateHost: ModuleHost = {
+    pluginInstanceId: 'inst_no_create',
+    dataPath: '/tmp/plans-no-create',
+    storage: createMemoryStorage(),
+    threads: {
+      async get() { return null; },
+      async list() { return []; },
+    },
+    log() {},
+  };
+  const noCreateService = new PlansService(noCreateHost, () => currentNow);
+  const orphanImport = await noCreateService.importLegacyBacklog(owner, [
+    { id: 'bl_orphan', title: '无法建线程的旧条目', status: 'open' },
+  ]);
+  await assert.rejects(
+    () => noCreateService.start(owner, { id: orphanImport.importedIds[0]! }),
+    (err: unknown) => err instanceof PlansError && err.status === 400,
+  );
+  assert.equal((await noCreateService.get('owner_r2', orphanImport.importedIds[0]!)).state, 'later');
+});

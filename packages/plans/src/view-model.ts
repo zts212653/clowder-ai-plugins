@@ -1,7 +1,12 @@
 import { planRefs } from './dependencies.js';
 import type { MemberSummary, ThreadSummary } from './host.js';
 import { DEFAULT_CONFIG, OPEN_STATES, type Plan, type PlanState, type PlansConfig, type Step } from './model.js';
-import { countActivePlansByMember, evaluateAutoStartHold, isPlanArchived } from './service.js';
+import {
+  countActivePlansByMember,
+  evaluateAutoStartHold,
+  isPlanArchived,
+  resolveCanonicalMemberId,
+} from './service.js';
 
 export type BoardTab = 'open' | 'later' | 'doing' | 'blocked' | 'closed' | 'all';
 export type BesideTab = 'open' | 'doing' | 'closed';
@@ -128,7 +133,8 @@ function toRow(
   const threadId = plan.atThreadId ?? plan.homeThreadId ?? plan.from.threadId;
   const thread = threadId ? threads.get(threadId) : undefined;
   const threadLabel = thread?.title?.trim() || threadId || '未关联对话';
-  const member = plan.assignee ? members.get(plan.assignee) : undefined;
+  const canonicalAssignee = resolveCanonicalMemberId(plan.assignee, members);
+  const member = canonicalAssignee ? members.get(canonicalAssignee) : undefined;
   const assigneeLabel =
     member?.displayName || member?.nickname || member?.name || (plan.assignee ? `@${plan.assignee}` : '未指派');
 
@@ -275,7 +281,7 @@ export function buildBoardViewModel(input: {
 }): BoardViewModel {
   const rowContext = {
     planMap: new Map(input.allPlans.map((p) => [p.id, p])),
-    activeCountByMember: countActivePlansByMember(input.allPlans, input.threads),
+    activeCountByMember: countActivePlansByMember(input.allPlans, input.threads, input.members),
     config: input.config ?? DEFAULT_CONFIG,
     now: input.now ?? Date.now(),
   };
@@ -364,7 +370,7 @@ export function buildBesideViewModel(input: {
   const tab = input.tab ?? 'open';
   const rowContext = {
     planMap: new Map(input.allPlans.map((p) => [p.id, p])),
-    activeCountByMember: countActivePlansByMember(input.allPlans, input.threads),
+    activeCountByMember: countActivePlansByMember(input.allPlans, input.threads, input.members),
     config: input.config ?? DEFAULT_CONFIG,
     now: input.now ?? Date.now(),
   };

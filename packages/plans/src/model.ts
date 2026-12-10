@@ -58,6 +58,8 @@ export interface Step {
   readonly waitingOn?: string;
   readonly where?: string;
   readonly why?: string;
+  /** Internal reservation tag while an async start dispatch is in flight. */
+  readonly claimId?: string;
 }
 
 export interface DispatchArrangement {
@@ -119,6 +121,8 @@ export interface Plan {
   readonly acceptance?: readonly AcceptanceItem[];
   readonly statement?: string;
   readonly legacy?: LegacyImportMetadata;
+  /** Internal reservation token while `start()` external dispatch is in flight. */
+  readonly pendingStartClaimId?: string;
   readonly trail: readonly Step[];
   readonly createdAt: number;
   readonly updatedAt: number;

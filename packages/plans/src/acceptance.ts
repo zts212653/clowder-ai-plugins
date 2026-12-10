@@ -32,8 +32,14 @@ export function guardOwnerItems(
   next: readonly AcceptanceItem[] | undefined,
   isOwner: boolean,
 ): void {
+  const nextById = new Map<string, AcceptanceItem>();
+  for (const item of next ?? []) {
+    if (nextById.has(item.id)) {
+      throw new PlansError(400, `验收项编号重复：${item.id}`);
+    }
+    nextById.set(item.id, item);
+  }
   if (isOwner || !current?.length) return;
-  const nextById = new Map((next ?? []).map((item) => [item.id, item]));
   for (const prev of current) {
     if (!isOwnerPassed(prev)) continue;
     const after = nextById.get(prev.id);
@@ -59,6 +65,7 @@ export function withAcceptance(
   inputs: readonly AcceptanceItemInput[],
   createId: () => string,
 ): { readonly items: AcceptanceItem[]; readonly changed: AcceptanceItem[] } {
+  const seenIds = new Set<string>();
   const changed: AcceptanceItem[] = [];
   const items = inputs.map((input): AcceptanceItem => {
     const entry = input.entry.trim();
@@ -66,6 +73,12 @@ export function withAcceptance(
     const result = input.result.trim();
     if (!entry || !action || !result) {
       throw new PlansError(400, '每项验收都需要填写入口、动作与可观察结果');
+    }
+    if (input.id) {
+      if (seenIds.has(input.id)) {
+        throw new PlansError(400, `验收项编号重复：${input.id}`);
+      }
+      seenIds.add(input.id);
     }
     const before = input.id ? current.find((item) => item.id === input.id) : undefined;
     if (input.id && !before) {

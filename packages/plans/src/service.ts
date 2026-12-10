@@ -168,8 +168,36 @@ function buildTextDraft(text: string, elementId: string): MessageDraftPayload {
   };
 }
 
-function effectiveAutoStartAssignee(plan: Plan): string | undefined {
-  return normalizeMemberId(plan.dispatch?.member) ?? normalizeMemberId(plan.assignee);
+export function resolveCanonicalMemberId(
+  raw: string | undefined,
+  members?: ReadonlyMap<string, MemberSummary>,
+): string | undefined {
+  const normalized = normalizeMemberId(raw);
+  if (!normalized) return undefined;
+  if (!members || members.size === 0) return normalized;
+  if (members.has(normalized)) return normalized;
+  for (const member of members.values()) {
+    if (
+      memberRecordId(member) === normalized ||
+      member.handle?.replace(/^@/, '') === normalized ||
+      member.nickname === normalized ||
+      member.name === normalized ||
+      member.displayName === normalized
+    ) {
+      return memberRecordId(member) ?? normalized;
+    }
+  }
+  return normalized;
+}
+
+function effectiveAutoStartAssignee(
+  plan: Plan,
+  members?: ReadonlyMap<string, MemberSummary>,
+): string | undefined {
+  return (
+    resolveCanonicalMemberId(plan.dispatch?.member, members) ??
+    resolveCanonicalMemberId(plan.assignee, members)
+  );
 }
 
 function mapLegacyStatus(status: string | undefined): PlanState {
@@ -716,6 +744,9 @@ export class PlansService {
         ...(acceptance ? { acceptance } : {}),
         ...(statement ? { statement } : {}),
         ...(current.legacy ? { legacy: current.legacy } : {}),
+        ...(current.pendingStartClaimId && state === 'doing'
+          ? { pendingStartClaimId: current.pendingStartClaimId }
+          : {}),
         trail: nextTrail,
         createdAt: current.createdAt,
         updatedAt: now,
@@ -765,6 +796,9 @@ export class PlansService {
         (current.dispatch?.mode === 'new'
           ? normalizeText(current.atThreadId)
           : normalizeText(current.atThreadId) ?? normalizeText(current.homeThreadId) ?? normalizeText(actor.threadId));
+      if (!existingThreadId && !this.#host.threads?.create) {
+        throw new PlansError(400, '缺少承接对话，无法开工，请先指定承接对话或预设执行安排');
+      }
       const initialProjectPath =
         normalizeText(input.projectPath) ??
         normalizeText(current.dispatch?.projectPath) ??
@@ -773,6 +807,7 @@ export class PlansService {
         at: now,
         by: actor.actorId,
         what: 'started',
+        claimId,
         ...(assignee ? { assignee } : {}),
         ...(existingThreadId ? { where: existingThreadId } : {}),
         ...(input.note ? { why: input.note } : {}),
@@ -780,6 +815,7 @@ export class PlansService {
       const claimed: Plan = {
         ...current,
         state: 'doing',
+        pendingStartClaimId: claimId,
         ...(existingThreadId ? { atThreadId: existingThreadId } : {}),
         ...(initialProjectPath ? { projectPath: initialProjectPath } : {}),
         ...(assignee ? { assignee } : {}),
@@ -789,9 +825,10 @@ export class PlansService {
       return {
         book: { ...book, plans: book.plans.map((p, i) => (i === idx ? claimed : p)) },
         result: {
-          snapshot: current,
+          previousAssignee: current.assignee,
+          previousAtThreadId: current.atThreadId,
+          previousProjectPath: current.projectPath,
           claimed,
-          claimStepIndex: current.trail.length,
           initialThreadId: existingThreadId,
           initialProjectPath,
         },
@@ -804,28 +841,31 @@ export class PlansService {
     let createdNewThread = false;
 
     try {
-      if (!targetThreadId && reservation.claimed.dispatch?.mode === 'new' && this.#host.threads?.create) {
+      if (!targetThreadId && this.#host.threads?.create) {
+        const hostProjectRef =
+          projectPath && !projectPath.startsWith('legacy-project:') ? projectPath : undefined;
         const created = await this.#host.threads.create({
           title: normalizeText(input.title) ?? reservation.claimed.title,
-          ...(projectPath ? { projectRef: projectPath } : {}),
+          ...(hostProjectRef ? { projectRef: hostProjectRef } : {}),
           ...(assignee ? { participants: [assignee] } : {}),
         });
         targetThreadId = created.id;
         projectPath = threadProjectRef(created) ?? projectPath;
         createdNewThread = true;
-      } else if (!targetThreadId) {
-        targetThreadId =
-          reservation.claimed.atThreadId ?? reservation.claimed.homeThreadId ?? normalizeText(actor.threadId);
       }
 
-      if (targetThreadId && assignee && !createdNewThread && this.#host.threads?.addParticipants) {
+      if (!targetThreadId) {
+        throw new PlansError(400, '缺少承接对话，无法开工，请先指定承接对话或预设执行安排');
+      }
+
+      if (assignee && !createdNewThread && this.#host.threads?.addParticipants) {
         await this.#host.threads.addParticipants({
           threadId: targetThreadId,
           catIds: [assignee],
         });
       }
 
-      if (targetThreadId && this.#host.messaging) {
+      if (this.#host.messaging) {
         const mentionHandle =
           memberInfo?.handle?.replace(/^@/, '') ?? memberInfo?.nickname ?? assignee;
         const mentionPrefix = mentionHandle ? `@${mentionHandle} ` : '';
@@ -837,7 +877,7 @@ export class PlansService {
         ];
         const receipt = await this.#host.messaging.send({
           threadId: targetThreadId,
-          idempotencyKey: `plans:start:${reservation.claimed.id}:${reservation.claimStepIndex}:${claimId}`,
+          idempotencyKey: `plans:start:${reservation.claimed.id}:${claimId}`,
           identity: IDENTITY_ID,
           ...(assignee && assignee !== 'owner' ? { wake: { catId: assignee, exact: true as const } } : {}),
           payload: buildTextDraft(lines.join('\n'), `handoff-${reservation.claimed.id}-${claimId}`),
@@ -854,14 +894,42 @@ export class PlansService {
         const idx = book.plans.findIndex((p) => p.id === reservation.claimed.id);
         if (idx < 0) return { book, result: undefined };
         const current = book.plans[idx]!;
-        if (current.state !== 'doing' || current.updatedAt !== now) {
+        if (current.pendingStartClaimId !== claimId) {
           return { book, result: undefined };
         }
+        const {
+          pendingStartClaimId: _c,
+          assignee: currentAssignee,
+          atThreadId: currentAtThreadId,
+          projectPath: currentProjectPath,
+          ...rest
+        } = current;
+        const restoredAssignee =
+          currentAssignee === assignee && assignee !== reservation.previousAssignee
+            ? reservation.previousAssignee
+            : currentAssignee;
+        // Preserve a newly created thread so a retry reuses it instead of creating duplicates.
+        const restoredAtThreadId =
+          createdNewThread && targetThreadId
+            ? targetThreadId
+            : currentAtThreadId === reservation.initialThreadId &&
+                reservation.initialThreadId !== reservation.previousAtThreadId
+              ? reservation.previousAtThreadId
+              : currentAtThreadId;
+        const restoredProjectPath =
+          createdNewThread && projectPath
+            ? projectPath
+            : currentProjectPath === reservation.initialProjectPath &&
+                reservation.initialProjectPath !== reservation.previousProjectPath
+              ? reservation.previousProjectPath
+              : currentProjectPath;
         const restored: Plan = {
-          ...reservation.snapshot,
-          // Preserve a newly created thread so a retry reuses it instead of creating duplicates.
-          ...(createdNewThread && targetThreadId ? { atThreadId: targetThreadId } : {}),
-          ...(projectPath ? { projectPath } : {}),
+          ...rest,
+          state: 'later',
+          ...(restoredAssignee ? { assignee: restoredAssignee } : {}),
+          ...(restoredAtThreadId ? { atThreadId: restoredAtThreadId } : {}),
+          ...(restoredProjectPath ? { projectPath: restoredProjectPath } : {}),
+          trail: current.trail.filter((step) => step.claimId !== claimId),
         };
         return {
           book: { ...book, plans: book.plans.map((p, i) => (i === idx ? restored : p)) },
@@ -875,25 +943,23 @@ export class PlansService {
       );
     }
 
-    const needsFinalize =
-      targetThreadId !== reservation.claimed.atThreadId ||
-      projectPath !== reservation.claimed.projectPath ||
-      handoffMessageId !== undefined;
-    if (!needsFinalize) {
-      return { plan: reservation.claimed, threadId: targetThreadId, handoffMessageId };
-    }
-
     const finalized = await this.#store.mutate(actor.ownerId, (book) => {
       const idx = book.plans.findIndex((p) => p.id === reservation.claimed.id);
       if (idx < 0) throw new PlansError(404, `找不到规划：${reservation.claimed.id}`);
       const current = book.plans[idx]!;
-      const nextTrail = current.trail.map((step, stepIdx) =>
-        stepIdx === reservation.claimStepIndex && (handoffMessageId ?? targetThreadId)
-          ? { ...step, where: handoffMessageId ?? targetThreadId }
-          : step,
-      );
+      const { pendingStartClaimId: _cleared, ...rest } = current;
+      const nextTrail = current.trail.map((step) => {
+        if (step.claimId !== claimId) return step;
+        const { claimId: _stepClaim, ...cleanStep } = step;
+        return handoffMessageId ?? targetThreadId
+          ? { ...cleanStep, where: handoffMessageId ?? targetThreadId }
+          : cleanStep;
+      });
       const next: Plan = {
-        ...current,
+        ...rest,
+        ...(current.pendingStartClaimId && current.pendingStartClaimId !== claimId
+          ? { pendingStartClaimId: current.pendingStartClaimId }
+          : {}),
         ...(targetThreadId ? { atThreadId: targetThreadId } : {}),
         ...(projectPath ? { projectPath } : {}),
         trail: nextTrail,
@@ -1092,7 +1158,7 @@ export class PlansService {
       if (config.autoStart) {
         const book = await this.#store.read(ownerId);
         const planMap = new Map(book.plans.map((p) => [p.id, p]));
-        const activeCountByMember = countActivePlansByMember(book.plans, threadMap);
+        const activeCountByMember = countActivePlansByMember(book.plans, threadMap, memberMap);
         for (const plan of book.plans) {
           if (plan.state !== 'later' || plan.suspended || !plan.dispatch) continue;
           const hold = evaluateAutoStartHold({
@@ -1106,7 +1172,7 @@ export class PlansService {
           });
           if (hold !== undefined) continue;
 
-          const assignee = effectiveAutoStartAssignee(plan);
+          const assignee = effectiveAutoStartAssignee(plan, memberMap);
           try {
             await this.start(
               { ownerId, actorId: IDENTITY_ID, isOwner: true },
@@ -1164,7 +1230,9 @@ export class PlansService {
         if (!reason) continue;
         const targetThread = plan.atThreadId ?? plan.homeThreadId;
         if (targetThread && this.#host.messaging) {
-          const reminderTarget = normalizeMemberId(plan.waiting?.on) ?? normalizeMemberId(plan.assignee);
+          const reminderTarget =
+            resolveCanonicalMemberId(plan.waiting?.on, memberMap) ??
+            resolveCanonicalMemberId(plan.assignee, memberMap);
           const wakeCatId =
             reminderTarget && reminderTarget !== 'owner' && (memberMap.size === 0 || memberMap.has(reminderTarget))
               ? reminderTarget
@@ -1237,11 +1305,13 @@ export function isDispatchTargetArchived(
 export function countActivePlansByMember(
   plans: readonly Plan[],
   threads: ReadonlyMap<string, ThreadSummary>,
+  members?: ReadonlyMap<string, MemberSummary>,
 ): Map<string, number> {
   const counts = new Map<string, number>();
   for (const p of plans) {
     if (p.state === 'doing' && !p.suspended && p.assignee && !isPlanArchived(p, threads)) {
-      counts.set(p.assignee, (counts.get(p.assignee) ?? 0) + 1);
+      const canonical = resolveCanonicalMemberId(p.assignee, members) ?? p.assignee;
+      counts.set(canonical, (counts.get(canonical) ?? 0) + 1);
     }
   }
   return counts;
@@ -1293,7 +1363,7 @@ export function evaluateAutoStartHold(input: {
   if (dueAt !== undefined && dueAt > now) {
     return { code: 'waiting-time', reason: `计划于 ${plan.when} 自动开工` };
   }
-  const assignee = effectiveAutoStartAssignee(plan);
+  const assignee = effectiveAutoStartAssignee(plan, memberMap);
   if (assignee) {
     const member = memberMap.get(assignee);
     const label = member?.displayName || member?.nickname || member?.name || `@${assignee}`;
