@@ -595,6 +595,7 @@ export type PluginManifest = {
   readonly steps?: readonly SetupStep[];
   readonly signals?: SignalContribution;
   readonly sessionArchiveRead?: true;
+  readonly sessionIdentityWrite?: true;
   readonly invocationObservationRead?: true;
   readonly messageAdmissionRead?: true;
   readonly projectOutputs?: readonly ProjectOutputAction[];
