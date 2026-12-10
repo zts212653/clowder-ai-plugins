@@ -557,7 +557,7 @@ importers:
         specifier: 0.4.0-candidate.12
         version: link:../plugin-contract
       '@clowder-ai/plugin-memory-contract':
-        specifier: 0.1.0-candidate.65
+        specifier: 0.1.0-candidate.66
         version: link:../plugin-memory-contract
       '@types/better-sqlite3':
         specifier: 7.6.13
