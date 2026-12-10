@@ -380,7 +380,8 @@ test('official.uu-remote 0.1.9 delivers the four push channel payload contracts'
   }
   const ntfyBody = JSON.parse(String(ntfy.calls[0]?.init?.body));
   assert.equal(ntfyBody.topic, 'clowder-test');
-  assert.match(ntfyBody.title, /布偶猫/);
+  assert.match(ntfyBody.title, /布偶猫 等你拍板/);
+  assert.equal(ntfyBody.tags, undefined);
   assert.equal(ntfyBody.click, 'uuremote://');
   assert.equal(ntfyBody.actions[0].url, 'uuremote://');
   assert.match(ntfyBody.message, /远程工作台改造/);
@@ -474,7 +475,8 @@ test('official.uu-remote push monitor: silent baseline, one edge notification, c
     await monitor.tick();
     assert.equal(spy.calls.length, 2, 'completion notification fires once');
     const doneBody = JSON.parse(String(spy.calls[1]?.init?.body));
-    assert.match(doneBody.title, /猫猫已完成任务/);
+    assert.match(doneBody.title, /布偶猫 完成任务/);
+    assert.match(doneBody.message, /长任务/);
 
     await monitor.tick();
     assert.equal(spy.calls.length, 2, 'completion notification is not repeated');
@@ -675,11 +677,11 @@ test('official.uu-remote test-push action sends a test notification and reports 
   assert.equal(spy.calls.length, 2);
 });
 
-test('official.uu-remote 0.1.22 is a local-archive package with valid PDL console assets', () => {
+test('official.uu-remote 0.1.23 is a local-archive package with valid PDL console assets', () => {
   const root = '..';
   const manifest = parse(readFileSync(new URL(root + '/plugin.yaml', import.meta.url), 'utf8'));
   assert.equal(manifest.pluginId, 'official.uu-remote');
-  assert.equal(manifest.version, '0.1.22');
+  assert.equal(manifest.version, '0.1.23');
   const pdl = readFileSync(new URL(root + '/console/pdl.yaml', import.meta.url), 'utf8');
   assert.match(pdl, /ns: uuRemote/);
   assert.match(pdl, /node: uuRemote\.rotate/);
