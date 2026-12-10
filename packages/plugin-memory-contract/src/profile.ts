@@ -33,6 +33,50 @@ const profileIdentity = z.object({ memoryId: z.string().min(1).max(200) }).stric
 const profileRevisionIdentity = profileIdentity.extend({ revision: memoryOwnerRevisionSchema });
 const profileCommand = profileIdentity.extend({ command: profileMemoryOwnerActionSchema });
 
+export const PROFILE_OWNER_ACTION_OPERATION = 'profile.owner_action' as const;
+export const profileOwnerActionDispatchSchema = z.object({
+  operation: z.literal(PROFILE_OWNER_ACTION_OPERATION),
+  input: profileCommand,
+}).strict();
+export type ProfileOwnerActionDispatchInput = z.infer<typeof profileOwnerActionDispatchSchema>;
+
+const profileOwnerActionReceipt = {
+  ...profileIdentity.shape,
+  outcome: z.enum(['applied', 'replayed']),
+};
+export const profileOwnerActionResultSchema = z.union([
+  z.object({
+    ...profileOwnerActionReceipt,
+    action: z.literal('replace_content'),
+    revision: memoryOwnerRevisionSchema,
+    status: z.literal('active'),
+  }).strict(),
+  z.object({
+    ...profileOwnerActionReceipt,
+    action: z.literal('hard_forget'),
+    forgetScope: z.object({
+      canonicalMemory: z.literal('deleted'),
+      derivedProjections: z.literal('invalidated'),
+      originalSource: z.literal('preserved'),
+      immutableAudit: z.literal('retained'),
+    }).strict(),
+  }).strict(),
+  z.object({
+    error: z.enum(['not_available', 'stale_revision', 'idempotency_conflict', 'invalid_content', 'mutation_unavailable']),
+  }).strict(),
+]);
+export type ProfileOwnerActionResult = z.infer<typeof profileOwnerActionResultSchema>;
+
+const readUsageRequestId = z.string().trim().min(1).max(200);
+const profileReadUsageInput = z.discriminatedUnion('principalKind', [
+  profileRevisionIdentity.extend({
+    requestId: readUsageRequestId,
+    principalKind: z.literal('invocation'),
+    parentInvocationId: z.string().min(1).optional(),
+  }),
+  profileRevisionIdentity.extend({ requestId: readUsageRequestId, principalKind: z.literal('agent_key') }),
+]);
+
 const profileProvenanceCoordinate = z.object({
   label: z.string().optional(),
   threadId: z.string().optional(),
@@ -46,11 +90,14 @@ export const profileDispatchSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('profile.get'), input: profileIdentity }).strict(),
   z.object({ operation: z.literal('profile.provenance'), input: profileRevisionIdentity }).strict(),
   z.object({ operation: z.literal('profile.usage'), input: profileRevisionIdentity }).strict(),
+  z.object({ operation: z.literal('profile.read_usage'), input: profileReadUsageInput }).strict(),
   z.object({ operation: z.literal('profile.mutate'), input: profileCommand }).strict(),
   z.object({ operation: z.literal('profile.recover'), input: profileCommand }).strict(),
 ]);
 
 export type ProfileDispatchInput = z.infer<typeof profileDispatchSchema>;
+export type ProfileReadUsageRequest = Extract<ProfileDispatchInput, { operation: 'profile.read_usage' }>;
+export const profileReadUsageResult = z.enum(['recorded', 'conflict']);
 const profileReadFailure = z.object({ outcome: z.enum(['not_available', 'stale_revision']) });
 
 export const profileOutputSchemas = {
@@ -64,6 +111,7 @@ export const profileOutputSchemas = {
     z.object({ outcome: z.literal('found'), usage: profileUsageSummarySchema }),
     profileReadFailure,
   ]),
+  'profile.read_usage': profileReadUsageResult,
   'profile.mutate': z.union([
     z.object({ outcome: z.literal('applied'), entry: profileEntrySchema }),
     z.object({ outcome: z.enum(['forgotten', 'not_available', 'stale_revision', 'idempotency_conflict', 'invalid_content']) }),
@@ -90,7 +138,8 @@ const profileApprovalInput = z.object({
     rationale: z.string(),
     signalProvenance: z.object({
       kind: z.string().min(1),
-      sourceThreadId: z.string().min(1),
+      // Historical audit metadata may omit the signal thread. The action thread stays required.
+      sourceThreadId: z.string(),
       sourceMessageId: z.string().optional(),
     }).strict(),
     expectedRevision: memoryOwnerRevisionSchema,
@@ -124,3 +173,6 @@ export const profileApprovalResult = z.object({
 export type ProfileApprovalResult = z.infer<typeof profileApprovalResult>;
 export const capsuleApprovalResult = profileApprovalResult;
 export type CapsuleApprovalResult = ProfileApprovalResult;
+
+export const CURRENT_RELATIONSHIP_PROFILE_URI = 'cat-cafe-profile://relationship/current' as const;
+export const CURRENT_CORPUS_PROFILE_URI = 'cat-cafe-profile://corpus/current' as const;

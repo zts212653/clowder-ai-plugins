@@ -4,7 +4,7 @@ import {
   projectTaskRead,
   projectTaskReadList,
 } from './task-read.js';
-import { createMessageReader, type PluginMessage } from './message-read.js';
+import { createMessageReader, type PluginMessage, type PluginMessageReadOptions } from './message-read.js';
 import { createMemberClient, type PluginMemberHost } from './members.js';
 import type { PluginHostActionContext } from './host-action-context.js';
 import {
@@ -58,7 +58,7 @@ export type PluginLogLevel = ModulePluginLogLevel;
 export interface FeatureHostAdapter {
   readonly usage?: import('./usage.js').PluginUsageHost;
   readonly runtimeInfo?: import('./runtime-info.js').PluginRuntimeInfoHost;
-  getMessage(messageId: string): Promise<PluginMessage | null>;
+  getMessage(messageId: string, options?: PluginMessageReadOptions): Promise<PluginMessage | null>;
   readonly members?: PluginMemberHost;
   readConfig(binding: FeatureBinding, key: string): Promise<unknown>;
   readSecret(binding: FeatureBinding, key: string): Promise<string | undefined>;
@@ -117,7 +117,7 @@ export interface FeatureContext {
   readonly tasks: PluginTaskHost;
   readonly threads: PluginThreadHost;
   readonly messaging: {
-    readonly get: (messageId: string) => Promise<PluginMessage | null>;
+    readonly get: PluginMessagingHost['get'];
     readonly subscribe: (
       threadId: string,
       options?: PluginMessagingSubscribeOptions,
@@ -279,16 +279,25 @@ export function createFeatureContextSession(
       return result;
     }),
   };
+  const readHistory = adapter.threads.history?.bind(adapter.threads);
+  const listSessionArchives = adapter.threads.listSessionArchives?.bind(adapter.threads);
+  const readSessionArchive = adapter.threads.readSessionArchive?.bind(adapter.threads);
   const threads: PluginThreadHost = {
     get: (threadId) => runWhileActive(() => adapter.threads.get(threadId)),
     list: (options) => runWhileActive(() => adapter.threads.list(options)),
     readMessages: (threadId, options) => runWhileActive(() => adapter.threads.readMessages(threadId, options)),
+    ...(listSessionArchives ? { listSessionArchives: (options) => runWhileActive(() => listSessionArchives(options)) } : {}),
+    ...(readSessionArchive ? { readSessionArchive: (options) => runWhileActive(() => readSessionArchive(options)) } : {}),
+    ...(readHistory ? { history: (...args: Parameters<typeof readHistory>) => runWhileActive(() => readHistory(...args)) } : {}),
     getCats: (threadId) => runWhileActive(() => adapter.threads.getCats(threadId)),
     addParticipants: (input) => runWhileActive(() => adapter.threads.addParticipants(input)),
     create: (input) => runWhileActive(() => adapter.threads.create(input)),
     update: (threadId, patch) => runWhileActive(() => adapter.threads.update(threadId, patch)),
   };
-  const getMessage = createMessageReader(messageId => adapter.getMessage(messageId), assertActive);
+  const getMessage = createMessageReader(
+    (messageId, options) => options ? adapter.getMessage(messageId, options) : adapter.getMessage(messageId),
+    assertActive,
+  );
   const members = adapter.members === undefined ? undefined : createMemberClient(adapter.members, assertActive);
   const usage = adapter.usage;
   const runtimeInfo = adapter.runtimeInfo === undefined ? undefined : { async get() {

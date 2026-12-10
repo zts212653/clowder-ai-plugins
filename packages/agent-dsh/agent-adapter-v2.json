@@ -3,12 +3,64 @@
   "adapters": [
     {
       "id": "dsh",
+      "legacyAcpPreferenceDirectory": "dsh-native-overrides",
+      "legacyAcp": {
+        "label": "DeepSeek Harness",
+        "launchers": [
+          {
+            "executable": "dsh"
+          },
+          {
+            "executable": "node",
+            "args": [
+              {
+                "index": 0,
+                "pathSuffix": "node_modules/@deepseek-ai/dsh/lib/bin.js"
+              }
+            ]
+          },
+          {
+            "executable": "node",
+            "args": [
+              {
+                "index": 0,
+                "pathSuffix": "node_modules/@deepseek-ai/dsh/src/bin.ts"
+              }
+            ]
+          },
+          {
+            "executable": "deepseek harness",
+            "args": [
+              {
+                "index": 0,
+                "equals": "--expose-internals"
+              },
+              {
+                "index": 1,
+                "besideExecutable": "resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js"
+              },
+              {
+                "index": 2,
+                "equals": "--profile"
+              },
+              {
+                "index": 3,
+                "equals": "acp"
+              }
+            ]
+          }
+        ]
+      },
       "clientId": "acp",
+      "sessionIdPattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$",
       "carriers": [
         "acp"
       ],
       "capabilities": {
-        "mcp": { "schemaDelivery": "host-core" }
+        "mcp": {
+          "schemaDelivery": "host-core"
+        },
+        "initialReadReceipt": true
       },
       "operations": [
         "describe",
@@ -23,7 +75,180 @@
         "inspectLocalSession",
         "catalog"
       ],
-      "implicitBinding": false
+      "implicitBinding": false,
+      "profileScope": "member",
+      "sessionLifetime": "turn",
+      "nativeAssets": [
+        {
+          "id": "l0",
+          "path": "src/dsh-l0-series.mjs"
+        },
+        {
+          "id": "turn-bridge",
+          "path": "src/dsh-turn-bridge.mjs"
+        }
+      ],
+      "launchPlan": [
+        {
+          "id": "connection-diagnostic",
+          "action": "openSession",
+          "diagnosticOnly": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "secretHookAsset": "secret-dsh-plugin.mjs"
+            }
+          },
+          "args": [
+            "diagnostic"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio",
+          "credentialEnv": [
+            "DEEPSEEK_API_KEY",
+            "DSH_DEEPSEEK_API_KEY",
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_BASE_URL"
+          ]
+        },
+        {
+          "id": "saved-acp-open",
+          "action": "openSession",
+          "carrier": "acp",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "dsh",
+              "registeredAcp": {
+                "homeEnvironment": "DSH_HOME"
+              },
+              "acpMcpConfiguration": true,
+              "secretHookAsset": "secret-dsh-plugin.mjs",
+              "nativePathEnvironment": [
+                "DSH_HOME"
+              ]
+            }
+          },
+          "args": [
+            "open"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "credentialEnv": [
+            "DEEPSEEK_API_KEY",
+            "DSH_DEEPSEEK_API_KEY",
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_BASE_URL"
+          ]
+        },
+        {
+          "id": "saved-acp-turn",
+          "action": "startTurn",
+          "carrier": "acp",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "dsh",
+              "registeredAcp": {
+                "homeEnvironment": "DSH_HOME"
+              },
+              "acpMcpConfiguration": true,
+              "secretHookAsset": "secret-dsh-plugin.mjs",
+              "messageImages": true,
+              "approvalBridge": {
+                "providerId": "dsh",
+                "method": "session/request_permission",
+                "titlePrefix": "DeepSeek Harness 请求执行操作"
+              },
+              "recordPreparedInput": true,
+              "nativePathEnvironment": [
+                "DSH_HOME"
+              ]
+            }
+          },
+          "args": [
+            "turn"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "credentialEnv": [
+            "DEEPSEEK_API_KEY",
+            "DSH_DEEPSEEK_API_KEY",
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_BASE_URL"
+          ],
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"prompt\":{{input}}}",
+            "controlMethods": [
+              "input",
+              "inspectInput",
+              "readConfiguration",
+              "setConfiguration",
+              "cancel"
+            ]
+          }
+        },
+        {
+          "id": "saved-acp-list",
+          "action": "listLocalSessions",
+          "carrier": "acp",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "dsh",
+              "registeredAcp": {
+                "homeEnvironment": "DSH_HOME"
+              },
+              "acpMcpConfiguration": true,
+              "secretHookAsset": "secret-dsh-plugin.mjs",
+              "nativePathEnvironment": [
+                "DSH_HOME"
+              ]
+            }
+          },
+          "args": [
+            "history"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "saved-acp-inspect",
+          "action": "inspectLocalSession",
+          "carrier": "acp",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "dsh",
+              "registeredAcp": {
+                "homeEnvironment": "DSH_HOME"
+              },
+              "acpMcpConfiguration": true,
+              "secretHookAsset": "secret-dsh-plugin.mjs",
+              "nativePathEnvironment": [
+                "DSH_HOME"
+              ]
+            }
+          },
+          "args": [
+            "history"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
+        }
+      ]
     }
   ]
 }

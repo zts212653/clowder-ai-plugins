@@ -65,6 +65,8 @@
   var OMISSION_LABELS = {
     missing: '扫描时文件已不存在',
     unreadable: '权限不足或读取失败',
+    'permission-denied': '无权限读取文件或目录',
+    'file-busy': '文件或目录被其他程序占用，关闭后可重新扫描',
     'link-or-mount': '依赖链接/跨卷目录（按设计跳过）',
     'not-regular-file': '不是普通文件',
     'size-out-of-range': '大小超出可统计范围',

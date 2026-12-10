@@ -58,7 +58,7 @@ it('concurrent identical retains converge on one immutable receipt and changed p
   const full = await reopened.open({ scope, attachment }, authority, signal);
   expect(await consume(full.body)).toEqual(input().bytes);
   const content = join(directory, attachment.contentRef.split(':')[1]!, 'content');
-  expect((await stat(content)).mode & 0o777).toBe(0o600);
+  if (process.platform !== 'win32') expect((await stat(content)).mode & 0o777).toBe(0o600);
   expect(await readFile(content)).toEqual(input().bytes);
 });
 

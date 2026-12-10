@@ -13,15 +13,16 @@
   PDL_BLOCKS.chatpage = function (block, scope, root) {
     const html = drawChat(block, scope, root);
     if ((block.key || 'main.chat') !== 'main.chat') return html;
-    const step = (key, direction) => '<button type="button" id="dsh-pending-' + key + '"' +
+    const step = (key, direction, label) => '<button type="button" id="dsh-pending-' + key + '" aria-label="' + h(label) + '"' +
       actAttrs('dshDecisionJump', { step: direction }) + '>' + icon(key, 14) + '</button>';
-    const bar = '<div class="dsh-pending-bar" data-island="dsh-pending-bar" role="group" hidden>' +
-      '<div class="dsh-pending-steps" hidden>' + step('prev', '-1') +
+    const bar = '<div class="dsh-pending-bar" data-island="dsh-pending-bar" role="group" aria-label="' +
+      h(tr('消息导航', 'Message navigation')) + '" hidden>' +
+      '<div class="dsh-pending-steps" hidden>' + step('prev', '-1', tr('上一个待决策', 'Previous decision')) +
       '<button type="button" id="dsh-pending-jump" data-act="dshDecisionJump" aria-controls="stream">' +
       '<span aria-live="polite" aria-atomic="true"></span></button>' +
-      step('next', '1') + '</div>' +
+      step('next', '1', tr('下一个待决策', 'Next decision')) + '</div>' +
       '<button type="button" id="dsh-pending-latest" data-act="dshStreamLatest" aria-controls="stream" hidden>' +
-      icon('latest', 14) + '<span></span></button></div>';
+      icon('latest', 14) + '<span>' + h(tr('回到最新', 'Latest')) + '</span></button></div>';
     return html.replace('<div class="composer-wrap"', composer => bar + composer);
   };
 
@@ -61,12 +62,15 @@
   }
 
   function updateVisibility() {
-    const { bar, stream, steps, jump, latest, prev, next } = mounted;
+    const { bar, stream, steps, jump, latest, prev, next, atLatest } = mounted;
     const focus = document.activeElement;
-    latest.hidden = stream.scrollTop >= -1;
-    steps.hidden = cards.length === 0;
-    prev.hidden = next.hidden = cards.length < 2;
-    bar.hidden = steps.hidden && latest.hidden;
+    const noCards = cards.length === 0, fewerThanTwo = cards.length < 2;
+    if (latest.hidden !== atLatest) latest.hidden = atLatest;
+    if (steps.hidden !== noCards) steps.hidden = noCards;
+    if (prev.hidden !== fewerThanTwo) prev.hidden = fewerThanTwo;
+    if (next.hidden !== fewerThanTwo) next.hidden = fewerThanTwo;
+    const hidden = noCards && atLatest;
+    if (bar.hidden !== hidden) bar.hidden = hidden;
     if (bar.contains(focus) && focus.closest('[hidden]')) {
       const fallback = !steps.hidden ? jump : !latest.hidden ? latest : stream;
       if (fallback === stream && !stream.hasAttribute('tabindex')) stream.tabIndex = -1;
@@ -86,25 +90,25 @@
     if (mounted?.bar !== bar || !mounted.stream.isConnected) {
       const [steps, latest] = bar.children;
       const [prev, jump, next] = steps.children;
-      mounted = { bar, steps, latest, prev, jump, next, stream: bar.parentElement.querySelector(':scope > #stream') };
+      const stream = bar.parentElement.querySelector(':scope > #stream');
+      const atLatest = mounted?.stream === stream ? mounted.atLatest : stream.scrollTop >= -1;
+      mounted = { bar, steps, latest, prev, jump, next, stream, atLatest };
     }
     const chat = projectChatData();
     if (chat.threadId !== threadId) { threadId = chat.threadId; selected = null; }
     cards = pendingCards(chat);
     const index = Math.max(0, cards.findIndex(card => cardKey(card) === selected));
     selected = cards.length ? cardKey(cards[index]) : null;
-    bar.setAttribute('aria-label', tr('消息导航', 'Message navigation'));
-    mounted.prev.setAttribute('aria-label', tr('上一个待决策', 'Previous decision'));
-    mounted.next.setAttribute('aria-label', tr('下一个待决策', 'Next decision'));
-    mounted.latest.lastElementChild.textContent = tr('回到最新', 'Latest');
     if (cards.length) showIndex(index);
     updateVisibility();
   });
 
   document.addEventListener('scroll', event => {
-    if (event.target === mounted?.stream && mounted.latest.hidden !== (mounted.stream.scrollTop >= -1)) {
-      updateVisibility();
-    }
+    if (event.target !== mounted?.stream) return;
+    const atLatest = mounted.stream.scrollTop >= -1;
+    if (mounted.atLatest === atLatest) return;
+    mounted.atLatest = atLatest;
+    updateVisibility();
   }, { capture: true, passive: true });
 
   A.dshDecisionJump = function (d) {

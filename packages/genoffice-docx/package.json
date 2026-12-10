@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/genoffice-docx",
-  "version": "0.1.0-alpha.9",
+  "version": "0.1.0-alpha.10",
   "description": "GenOffice DOCX editing and read-only DOCX, PDF, PPTX and XLSX text preview for Clowder AI",
   "license": "Apache-2.0",
   "type": "module",
@@ -40,10 +40,9 @@
     "clean": "rm -rf dist",
     "prepack": "node scripts/assert-pack-ready.mjs"
   },
-  "dependencies": {
-    "@clowder-ai/plugin-contract": "0.3.0"
-  },
+  "dependencies": {},
   "devDependencies": {
+    "@clowder-ai/plugin-contract": "0.3.0",
     "@types/node": "^20.17.0",
     "fast-xml-parser": "5.10.1",
     "jszip": "3.10.1",

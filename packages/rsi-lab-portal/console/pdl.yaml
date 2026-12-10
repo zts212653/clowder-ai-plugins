@@ -1,0 +1,206 @@
+ns: rsiLab
+inserts:
+  - id: rsiLabPortal
+    anchor: rail.top
+    at: inside
+    node:
+      title: RSI Lab
+      icon: globe
+      open:
+        node: rsiLab.home
+        anchor: main
+        as: cover
+        backLabel: true
+  - id: rsiLabDesk
+    anchor: panel.tools
+    at: inside
+    node:
+      title: RSI Lab
+      icon: globe
+      group: other
+      open:
+        node: rsiLab.desk
+  - id: rsiLabTools
+    anchor: panel.tools
+    at: inside
+    node:
+      title: RSI 工具
+      icon: globe
+      group: other
+      open:
+        node: rsiLab.tools
+        anchor: panel
+        as: beside
+views:
+  rsiLab.home:
+    route: plug-rsi-lab
+    bridge: [theme]
+    sources: { status: status }
+    blocks: &portal
+      - type: head
+        title: RSI Lab
+        actions:
+          - type: status
+            text: $.status.mcpStatus
+            when: $.status.mcpStatus
+          - type: button
+            label: 工具侧栏
+            act: open
+            args: { node: rsiLab.tools, anchor: panel, as: beside }
+      - type: frame
+        title: RSI Lab
+        tall: true
+        src: { request: client }
+  rsiLab.desk:
+    bridge: [theme]
+    sources: { status: status }
+    blocks: *portal
+  rsiLab.tools:
+    bridge: [theme]
+    sources: { status: status }
+    blocks:
+      - type: head
+        title: RSI Lab 工具与连接
+        actions:
+          - type: button
+            label: 返回工具侧栏
+            when: $.state.showCredentials
+            act: plugSet
+            args: { k: showCredentials, v: false }
+      - type: box
+        variant: card
+        when: "!$.state.showCredentials"
+        blocks:
+          - type: text
+            variant: title
+            text: 外部打开与视图
+          - type: text
+            text: $.status.portalUrl
+          - type: box
+            variant: inline
+            blocks:
+              - type: button
+                label: 在外部浏览器打开 RSI Lab
+                primary: true
+                act: openUrl
+                args: { url: $.status.portalUrl }
+              - type: button
+                label: 复制网址
+                act: copy
+                args: { v: $.status.portalUrl }
+      - type: box
+        variant: card
+        when: "!$.state.showCredentials"
+        blocks:
+          - type: text
+            variant: title
+            text: 内置 MCP 检测
+          - type: text
+            text: $.status.mcpStatus
+          - type: text
+            variant: meta
+            text: "端点 /mcp"
+          - type: text
+            variant: meta
+            when: $.status.lastCheckedAt
+            text: 最近检测时间
+          - type: text
+            variant: meta
+            when: $.status.lastCheckedAt
+            text: { of: $.status.lastCheckedAt, fmt: stamp }
+          - type: box
+            variant: inline
+            when: $.status.lastCheckedAt
+            blocks:
+              - type: text
+                variant: meta
+                text: $.status.latencyMs
+              - type: text
+                variant: meta
+                text: ms
+          - type: text
+            variant: meta
+            when: $.status.connected
+            text: 已发现的工具
+          - type: list
+            when: $.status.toolCount
+            from: $.status.tools
+            row:
+              key: "@name"
+              title:
+                - text: "@name"
+              meta:
+                - text: 只读
+                  when: "@readOnly"
+          - type: text
+            variant: meta
+            text: 所有主会话（Codex app_server / Claude）自动继承，无需重复配置。
+          - type: box
+            variant: inline
+            blocks:
+              - type: button
+                label: 立即检测 MCP
+                act: plugin
+                args: { request: test }
+                disabled: $.pending
+      - type: box
+        variant: card
+        when: "!$.state.showCredentials"
+        blocks:
+          - type: text
+            variant: title
+            text: 凭据与连接管理
+          - type: text
+            text: $.status.tokenMasked
+            when: $.status.tokenMasked
+          - type: text
+            text: 尚未绑定 Agent Token
+            when: "!$.status.tokenMasked"
+          - type: box
+            variant: inline
+            blocks:
+              - type: button
+                label: 更换 / 更新 Token
+                act: plugSet
+                args: { k: showCredentials, v: true }
+              - type: button
+                label: GitHub 授权指引
+                when: "!$.state.showOAuth"
+                act: plugSet
+                args: { k: showOAuth, v: true }
+              - type: button
+                label: 收起授权指引
+                when: $.state.showOAuth
+                act: plugSet
+                args: { k: showOAuth, v: false }
+          - type: text
+            text: 断开连接可在「设置 → 插件扩展 → RSI Lab Portal」中清除 Agent Token。
+            variant: meta
+          - type: text
+            when: $.state.showOAuth
+            text: 1. 在外部浏览器打开 RSI Lab。
+          - type: text
+            when: $.state.showOAuth
+            text: 2. 使用 GitHub 登录，在「准入与 Token」中签发 Agent Token。
+          - type: text
+            when: $.state.showOAuth
+            text: 3. 复制 Token 或接入提示词，点击「更换 / 更新 Token」粘贴并保存。
+      - type: frame
+        title: RSI Lab 凭据
+        when: $.state.showCredentials
+        tall: true
+        src: { request: setup }
+requests:
+  client:
+    path: console/client
+    query: { hostOrigin: host.origin }
+  setup:
+    path: console/client
+    query: { hostOrigin: host.origin, setup: "1" }
+  status:
+    method: GET
+    path: console/status
+    refreshMs: 5000
+  test:
+    method: POST
+    path: test

@@ -1,13 +1,38 @@
 import { createHash } from 'node:crypto';
 import { addAbortListener } from 'node:events';
 import { PassThrough } from 'node:stream';
+import { createAcpStdioRpc } from '../../acp-runtime-utils/src/stdio-rpc.mjs';
+import { isAcpTokenCount } from '../../acp-runtime-utils/src/usage.mjs';
 
-const encoder = new TextEncoder();
 const bridgeSettleTimeoutMs = 2_000;
 
 function describePromptFailure({ code, data, message }) {
   const generic = { errorCode: 'dsh_prompt_rejected', errorMessage: 'DeepSeek Harness ACP request rejected' };
+  if (code === -32000)
+    return { errorCode: 'model_capacity', errorMessage: 'DeepSeek Harness provider capacity is temporarily unavailable' };
   if (code !== -32603) return generic;
+
+  const missing =
+    /llm-pi-ai:\s*no credential for provider route\s+"([^"\r\n]+)"[\s\S]*?resolves\s+([A-Za-z_][A-Za-z0-9_]*)\s*,\s*which is not set/i.exec(message) ??
+    /llm-deepseek:\s*no API key for provider route\s+"([^"\r\n]+)"[\s\S]*?store\s+([A-Za-z_][A-Za-z0-9_]*)\s+through the credentials service/i.exec(message);
+  if (missing) {
+    const [, route, reference] = missing;
+    const safeRoute =
+      /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(route) &&
+      !/^(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AIza|AKIA)/i.test(route);
+    const safeRef = /^[A-Za-z_][A-Za-z0-9_]{0,95}$/.test(reference) && !/^(?:gh[pousr]_|github_pat_|AIza|AKIA)/i.test(reference);
+    return {
+      errorCode: 'credential_missing',
+      errorMessage:
+        'credential_missing: DeepSeek Harness 当前路由' + (safeRoute ? '「' + route + '」' : '') +
+        '缺少凭据引用名称' + (safeRef ? '「' + reference + '」' : '') +
+        '。请检查当前 DSH profile 的 apiKeyEnv 和原生凭据服务。引用名称并非密钥正文。',
+    };
+  }
+  if (/\b(?:provider|model)\s+capacity\b/i.test(message))
+    return { errorCode: 'model_capacity', errorMessage: 'DeepSeek Harness provider capacity is temporarily unavailable' };
+  if (/\bMCP (?:server|client|request)\b/i.test(message))
+    return { errorCode: 'mcp_pollution', errorMessage: 'DeepSeek Harness 工具调用异常（MCP 服务端错误）。' };
   const detail = [data?.reason, data?.details, message].filter((value) => typeof value === 'string').join('\n');
   if (/\b(?:429|RESOURCE_EXHAUSTED|rate[ _-]?limit(?:ed|ing)?|too many requests)\b/i.test(detail))
     return { errorCode: 'dsh_prompt_rate_limited', errorMessage: 'DeepSeek Harness provider rate limit reached' };
@@ -47,111 +72,70 @@ export function dshOpenFailure(resume, error) {
     : { ok: false, code: 'failed', reason: reason ?? 'dsh_resume_unclassified: 原会话恢复失败，已保留原历史。' };
 }
 
-export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge }) {
-  const pending = new Map();
-  let requestId = 0;
+export function createDshStdioAcp(child, {
+  cwd, configurationScope, turnBridge, originalPreferences, mcpServers = [], onPermission, promptContent,
+}) {
   let nativeSessionId;
   let configOptions;
   let capabilities;
   let updates;
-  let closed;
   let dirty = false;
   let inputAvailable = false;
+  let admittedServers = [];
 
-  const write = (payload) => child.write(encoder.encode(JSON.stringify({ jsonrpc: '2.0', ...payload }) + '\n'));
-  function close(error) {
-    closed ??= error;
-    for (const request of pending.values()) request.reject(closed);
-    pending.clear();
-  }
-  function request(method, params, signal) {
-    if (closed) return Promise.reject(closed);
-    signal?.throwIfAborted();
-    const id = ++requestId;
-    const response = Promise.withResolvers();
-    pending.set(id, response);
-    const abort = signal && addAbortListener(signal, () => {
-      if (pending.delete(id)) response.reject(signal.reason);
-    });
-    void write({ id, method, params }).catch((error) => {
-      if (pending.delete(id)) response.reject(error);
-    });
-    return response.promise.finally(() => abort?.[Symbol.dispose]());
-  }
-  async function read() {
-    const decoder = new TextDecoder();
-    let buffer = '';
-    for await (const chunk of child.stdout) {
-      buffer += decoder.decode(chunk, { stream: true });
-      let end;
-      while ((end = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, end);
-        buffer = buffer.slice(end + 1);
-        if (!line.trim()) continue;
-        const frame = JSON.parse(line);
-        const { jsonrpc, id, method, params, result, error } = frame;
-        if (method && id !== undefined) {
-          if (method === 'session/request_permission') {
-            const options = params.options ?? [];
-            const rejected = options.find(({ kind }) => kind === 'reject_once') ??
-              options.find(({ kind }) => kind === 'reject_always') ??
-              options.find(({ optionId }) => optionId === 'reject');
-            await write({ id, result: { outcome: rejected
-              ? { outcome: 'selected', optionId: rejected.optionId }
-              : { outcome: 'cancelled' } } });
-          } else {
-            await write({ id, error: { code: -32601, message: 'Unsupported ACP method' } });
-          }
-        } else if (method === 'session/update') {
-          if (params.sessionId === nativeSessionId && updates?.stream.writable) {
-            updates.stream.write({ kind: 'update', update: params });
-          }
-        } else if (method === '_clowder/turn' && inputAvailable && updates?.stream.writable && params?.sessionId === nativeSessionId &&
-          Number.isSafeInteger(params.nativeTurnId) && params.nativeTurnId >= 0) {
-          if (params.type === 'usage') {
-            const fields = ['inputTokens', 'outputTokens', 'totalTokens', 'cacheReadTokens', 'cacheCreationTokens', 'lastTurnInputTokens', 'costUsd'];
-            const usage = Object.fromEntries(fields.flatMap((key) => {
-              const value = params.usage?.[key];
-              return (key === 'costUsd' ? Number.isFinite(value) : Number.isSafeInteger(value)) && value >= 0
-                ? [[key, value]]
-                : [];
-            }));
-            if (Object.keys(usage).length) updates.stream.write({ kind: 'dsh_turn', event: { ...params, usage } });
-          } else if (params.type === 'turn_started' ||
-            (params.type === 'input_read' && typeof params.deliveryId === 'string' && params.deliveryId) ||
-            (params.type === 'turn_ended' && typeof params.reason === 'string')) {
-            if (params.type === 'turn_started') updates.nativeTurnId ??= params.nativeTurnId;
-            updates.stream.write({ kind: 'dsh_turn', event: params });
-            if (params.type === 'turn_ended' && params.nativeTurnId === updates.nativeTurnId) updates.ended.resolve();
-          }
-        } else if (!method && pending.has(id)) {
-          const response = pending.get(id);
-          pending.delete(id);
-          if (error) {
-            const confirmed = jsonrpc === '2.0' &&
-              !Object.hasOwn(frame, 'method') && !Object.hasOwn(frame, 'params') && !Object.hasOwn(frame, 'result');
-            response.reject(new DshAcpError(error, confirmed));
-          } else response.resolve(result);
+  const rpc = createAcpStdioRpc(child, {
+    closedMessage: 'DeepSeek Harness ACP pipe closed',
+    requestError: (error, confirmed) => new DshAcpError(error, confirmed),
+    onPermission(_id, params, respond) {
+      if (onPermission && updates?.stream.writable && params.sessionId === nativeSessionId) {
+        void onPermission(params).then(respond, () => respond({ outcome: 'cancelled' })).catch(() => {});
+        return;
+      }
+      const options = params.options ?? [];
+      const rejected = options.find(({ kind }) => kind === 'reject_once') ??
+        options.find(({ kind }) => kind === 'reject_always') ??
+        options.find(({ optionId }) => optionId === 'reject');
+      return respond(rejected ? { outcome: 'selected', optionId: rejected.optionId } : { outcome: 'cancelled' });
+    },
+    onNotification(method, params) {
+      if (method === 'session/update' && params.sessionId === nativeSessionId && updates?.stream.writable) {
+        updates.stream.write({ kind: 'update', update: params });
+      } else if (method === '_clowder/turn' && inputAvailable && updates?.stream.writable &&
+        params?.sessionId === nativeSessionId && isAcpTokenCount(params.nativeTurnId)) {
+        if (params.type === 'usage') {
+          const fields = ['inputTokens', 'outputTokens', 'totalTokens', 'cacheReadTokens', 'cacheCreationTokens', 'lastTurnInputTokens', 'costUsd'];
+          const usage = Object.fromEntries(fields.flatMap((key) => {
+            const value = params.usage?.[key];
+            return (key === 'costUsd' ? Number.isFinite(value) && value >= 0 : isAcpTokenCount(value))
+              ? [[key, value]]
+              : [];
+          }));
+          if (Object.keys(usage).length) updates.stream.write({ kind: 'dsh_turn', event: { ...params, usage } });
+        } else if (params.type === 'turn_started' ||
+          (params.type === 'input_read' && typeof params.deliveryId === 'string' && params.deliveryId) ||
+          (params.type === 'turn_ended' && typeof params.reason === 'string')) {
+          if (params.type === 'turn_started') updates.nativeTurnId ??= params.nativeTurnId;
+          updates.stream.write({ kind: 'dsh_turn', event: params });
+          if (params.type === 'turn_ended' && params.nativeTurnId === updates.nativeTurnId) updates.ended.resolve();
         }
       }
-    }
-    close(new Error('DeepSeek Harness ACP pipe closed'));
-  }
-  async function drainStderr() {
-    for await (const _chunk of child.stderr) {
-      // Drain provider diagnostics without recording arbitrary native content.
-    }
-  }
-  void read().catch(close);
-  void drainStderr().catch(close);
+    },
+  });
+  const { write, request } = rpc;
 
   const configuration = () => ({
     nativeSessionId,
     preferenceScope: createHash('sha256').update(JSON.stringify([configurationScope, nativeSessionId])).digest('hex'),
     configOptions,
+    originalPreferences,
   });
   const cancel = () => write({ method: 'session/cancel', params: { sessionId: nativeSessionId } });
   return {
+    async listSessions(cursor, signal) {
+      capabilities ??= (await request('initialize', { protocolVersion: 1 }, signal)).agentCapabilities;
+      if (!capabilities?.sessionCapabilities?.list) throw new Error('DeepSeek Harness session inventory is unavailable');
+      return request('session/list', { cwd, ...(cursor && { cursor }) }, signal);
+    },
     async open(resumeNativeSessionId, signal) {
       capabilities = (await request('initialize', { protocolVersion: 1 }, signal)).agentCapabilities;
       if (turnBridge) {
@@ -161,9 +145,14 @@ export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge }
         inputAvailable = bridge?.protocol === 1 && bridge.bridge === 'cat-cafe-dsh-turn' &&
           bridge.steer === true && bridge.nativeTurns === true;
       }
-      const options = { cwd, mcpServers: [] };
+      const options = {
+        cwd,
+        mcpServers: mcpServers.filter(({ type }) =>
+          !type || type === 'stdio' || capabilities?.mcpCapabilities?.[type] === true),
+      };
+      admittedServers = options.mcpServers.map(({ name }) => name);
       const restored = await (resumeNativeSessionId
-        ? request('session/resume', { ...options, sessionId: resumeNativeSessionId }, signal)
+        ? request(capabilities?.loadSession && !capabilities?.sessionCapabilities?.resume ? 'session/load' : 'session/resume', { ...options, sessionId: resumeNativeSessionId }, signal)
         : request('session/new', options, signal));
       signal.throwIfAborted();
       const actual = restored?.sessionId ?? (restored && resumeNativeSessionId);
@@ -173,6 +162,8 @@ export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge }
       configOptions = restored.configOptions;
       return nativeSessionId;
     },
+    get declaredServerNames() { return admittedServers; },
+    get acceptsImages() { return capabilities?.promptCapabilities?.image === true; },
     get inputAvailable() {
       return inputAvailable;
     },
@@ -207,7 +198,7 @@ export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge }
         turn.ended.resolve();
       });
       void request('session/prompt', {
-        sessionId: nativeSessionId, prompt: [{ type: 'text', text: prompt }],
+        sessionId: nativeSessionId, prompt: promptContent ? promptContent(prompt) : [{ type: 'text', text: prompt }],
       }, signal).then(
         async (result) => {
           if (result?.stopReason === 'end_turn' && turn.nativeTurnId !== undefined && !signal.aborted) {
@@ -236,7 +227,7 @@ export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge }
       return stream;
     },
     get needsReopen() {
-      return dirty || Boolean(closed);
+      return dirty || Boolean(rpc.closed);
     },
     async cancel() {
       if (!updates || updates.stream.destroyed || updates.stream.writableEnded) return false;
@@ -246,7 +237,7 @@ export function createDshStdioAcp(child, { cwd, configurationScope, turnBridge }
     },
     async release() {
       try {
-        if (nativeSessionId && capabilities?.sessionCapabilities?.close && !closed)
+        if (nativeSessionId && capabilities?.sessionCapabilities?.close && !rpc.closed)
           await request('session/close', { sessionId: nativeSessionId }, AbortSignal.timeout(10_000));
       } finally {
         await child.terminate();

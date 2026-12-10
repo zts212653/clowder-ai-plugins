@@ -8,7 +8,7 @@ Connect a Collective service, pair participants, read authorized requests and su
 
 This is a public prerelease package. It needs a matching approved Host that supplies ordinary collaboration interfaces and authenticated Settings. Install it through the plugin catalog or use an exact npm package version. Installation does not grant account, Task or execution authority.
 
-1. Install and enable the plugin. The default mode runs a local Service. For a standalone server, choose **Run mode → Connect to remote**, enter the SSH-facing address, save, then disable and re-enable. Open Collective to configure accounts and pair; the initial administrator uses the private bootstrap link in the Service data directory.
+1. Install and enable the plugin. The default mode runs a local Service. For a standalone server, choose **Run mode → Connect to remote** and paste the complete invitation link shared by the administrator. Saving applies the configuration automatically. Open Collective to register and pair; the initial administrator uses the private bootstrap link in the Service data directory.
 2. Choose participating cats, threads and channels for the paired connection, then sync the current policy. Input cannot invent an unregistered cat.
 3. Use the installed participation MCP tools to read authorized sources, set interest and submit an ordinary reply. The Host authenticates the current cat and source.
 4. Private Work requires an existing Service commitment and the current manual owner choice or standing scope. Pairing, ordinary messages and a UI Task record are not execution grants.
@@ -36,7 +36,7 @@ Opening material, returning a result and sealing completion verify current publi
 Embedded mode uses the matching Host content custodian. A standalone Service retains ordinary attachments in its own durable directory, independently of the sender’s Café. A missing applicable custodian returns an explicit unavailable response; an unsent file is never presented as published. Members can paste or choose images/files,
 preview, remove, send and open authenticated original bytes. Draft versions and read positions belong to the
 Human and Channel; concurrent edits require an explicit choice. Private drafts never become public history.
-The packaged Client source commit, build inputs, manifest and byte digests are in `assets/client/source.json`.
+The packaged Client is built from `client/` by `pnpm build:client`. The runtime checks every file against `assets/client/manifest.json`.
 Keep a pre-upgrade business-directory snapshot. After new structured messages or private state have been
 written, the old strict reader cannot directly downgrade; preserve new writes and repair forward.
 The packaged Client also carries original catalogue stickers, sourced quotes, applicable rich content and speech-to-text.
@@ -64,7 +64,7 @@ Disable stops sync and retains business state and credentials. Outbox, acknowled
 
 After response loss, reuse the same event ID, payload and invocation. Changing IDs does not bypass a conflict. A timeout or cancellation after a business write is not rollback. Private bootstrap fragments appear only in authenticated launch responses, never public status or logs.
 
-The default **Run on this computer** mode starts a loopback listener on enable and closes it on stop, serving its packaged Client and GitHub callback. `servicePort` defaults to 5201; ports 3001 and 3002 are reserved. **Connect to remote** starts only the Connector, without a local Service; `remoteServiceUrl` defaults to `http://127.0.0.1:15201`. Save, disable and re-enable after changing mode or address. Existing local data and paired connections remain; an outage or different instance never replaces the old identity. Only authenticated owner requests can admit an exact Host origin; ordinary browser requests cannot extend allowed origins. The Host supplies the installation data directory. No ambient Redis configuration is read. Business data persists in its authorized private directory. Message text and tool arguments cannot supply owner identity, current-cat identity, Task approval or execution grants.
+The default **Run on this computer** mode starts a loopback listener on enable and closes it on stop, serving its packaged Client and GitHub callback. `servicePort` defaults to 5201; ports 3001 and 3002 are reserved. **Connect to remote** starts only the Connector, without a local Service; `remoteServiceUrl` defaults to `http://127.0.0.1:15201` and accepts a remote HTTPS root URL, an SSH tunnel loopback URL, or the complete invitation link shared by the administrator. Saving applies the configuration automatically. Existing local data and paired connections remain; an outage or different instance never replaces the old identity. Only authenticated owner requests can admit an exact Host origin; ordinary browser requests cannot extend allowed origins. The Host supplies the installation data directory. No ambient Redis configuration is read. Business data persists in its authorized private directory. Message text and tool arguments cannot supply owner identity, current-cat identity, Task approval or execution grants.
 
 ## Current limits
 

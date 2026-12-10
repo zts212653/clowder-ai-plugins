@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/agent-a2a",
-  "version": "0.2.0-alpha.3",
+  "version": "0.2.0-alpha.6",
   "description": "HTTP A2A adapter for remote Clowder AI members",
   "type": "module",
   "license": "MIT",

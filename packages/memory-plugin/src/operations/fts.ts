@@ -34,7 +34,7 @@ interface LexicalBackfillSignal {
   textHits: number;
 }
 
-function rankLexicalBackfillRows<T extends LexicalBackfillRow>(
+export function rankLexicalBackfillRows<T extends LexicalBackfillRow>(
   rows: T[],
   words: string[],
 ): { rows: T[]; signals: Map<string, LexicalBackfillSignal> } {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as sdk from './index.js';
+import { unusedThreadHost } from './test-fixtures/unused-thread-host.js';
 import { createFeatureContextSession, type FeatureBinding, type FeatureHostAdapter } from './feature-context.js';
 
 const binding = {pluginInstanceId:'instance', pluginId:'dev.boundary', featureId:'main', packageRevision:'1',
@@ -8,7 +9,10 @@ const binding = {pluginInstanceId:'instance', pluginId:'dev.boundary', featureId
   } as FeatureBinding;
 
 test('Host client does not expose plugin business policy or a Host-owned local server', async () => {
-  const adapter = Object.fromEntries(['custody','deployment','frustration','browserServices'].map(key => [key, {}]));
+  const adapter = {
+    threads: unusedThreadHost,
+    ...Object.fromEntries(['custody','deployment','frustration','browserServices'].map(key => [key, {}])),
+  };
   const session = createFeatureContextSession(binding, adapter as unknown as FeatureHostAdapter);
   try {
     for (const key of ['custody','deployment','frustration','browserServices']) {

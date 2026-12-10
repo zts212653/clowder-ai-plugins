@@ -13,7 +13,7 @@ const ready = { name: 'cat-cafe-collab', runtimeStatus: 'connected', tools: { ge
 const mcpStatus = { type: 'mcp_status', servers: [{ name: ready.name, status: 'connected' }] };
 
 function fixture(t, { config = configured, inventory = [ready], holdInventory = false, items = [], policyConfig, serverRequests = [],
-  requestInteraction, waitForResponse, accountReply, authorizeAccount,
+  requestInteraction, waitForResponse, accountReply, authorizeAccount, turnFrames = [],
   initializeUserAgent = 'clowder-ai/0.173.0 (Windows; x86_64)' } = {}) {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
@@ -49,6 +49,7 @@ function fixture(t, { config = configured, inventory = [ready], holdInventory = 
         reply({ turn: { id: 'synthetic-turn', status: 'inProgress' } });
         for (const [method, item] of items)
           sends({ method, params: { threadId, turnId: 'synthetic-turn', item } });
+        for (const frame of turnFrames) sends(frame);
         if (waitForResponse === undefined) complete();
       }
     },
@@ -61,11 +62,12 @@ function fixture(t, { config = configured, inventory = [ready], holdInventory = 
     authorizeAccount,
   } };
   t.after(() => worker.stop());
-  const open = (mcpPolicy = policy, nativePolicy, planMode) => worker.actions.openSession({
+  const open = (mcpPolicy = policy, nativePolicy, planMode, nativeMcp) => worker.actions.openSession({
     sessionId: 'host-invocation', cwd, instructions: 'keep the original role', resume: { nativeSessionId: threadId },
     ...(mcpPolicy ? { mcpPolicy } : {}),
     ...(nativePolicy ? { nativePolicy } : {}),
     ...(planMode ? { planMode } : {}),
+    ...(nativeMcp ? { nativeMcp } : {}),
   }, context);
   const turn = (options = {}) => Array.fromAsync(worker.actions.startTurn({
     sessionId: 'host-invocation', invocationId: 'host-invocation', prompt: 'synthetic prompt', ...options,
@@ -185,6 +187,278 @@ test('genuine current-turn question awaits the Host answer after the native ACK 
     answers: ['__codex_mcp_decline__'],
   } } });
   assert.deepEqual(f.requests.find(r => r.id === 153).result, { answers: { pick: { answers: ['One'] } } });
+});
+
+test('F306 exact provider-reviewed Computer Use stays on the admitted Worker wire', async t => {
+  const coords = { threadId, turnId: 'synthetic-turn' };
+  const callId = 'cua-item';
+  const reviewId = 'review-id';
+  const item = { id: callId, type: 'mcpToolCall', status: 'inProgress', server: 'cua_repl', tool: 'js',
+    pluginId: 'unified-computer-use@openai-bundled' };
+  const started = { method: 'item/started', params: { ...coords, item } };
+  const review = (kind, status, overrides = {}) => ({ method: 'item/autoApprovalReview/' + kind, params: {
+    ...coords, targetItemId: callId, reviewId, review: { status },
+    action: { type: 'mcpToolCall', server: 'cua_repl', toolName: 'js' }, ...overrides,
+  } });
+  const began = review('started', 'inProgress');
+  const approved = review('completed', 'approved');
+  const native = { sandbox: 'workspace-write', approvalPolicy: 'on-request' };
+  for (const { name, frames, accepted, call = callId, turn = coords.turnId, catalog = true } of [
+    { name: 'exact', frames: [started, began, approved], accepted: true },
+    { name: 'unadmitted', frames: [started, began, approved], catalog: false },
+    { name: 'foreign plugin', frames: [{ ...started, params: { ...coords, item: { ...item, pluginId: 'foreign' } } }, began, approved] },
+    { name: 'unreviewed', frames: [started] },
+    { name: 'denied', frames: [started, began, review('completed', 'denied')] },
+    { name: 'foreign review turn', frames: [started, began, review('completed', 'approved', { turnId: 'foreign-turn' })] },
+    { name: 'ordered pair', frames: [started, approved, began] },
+    { name: 'duplicate item', frames: [started, began, approved, started] },
+    { name: 'duplicate review', frames: [started, began, approved, approved] },
+    { name: 'rereview', frames: [started, began, approved, review('started', 'inProgress', { reviewId: 'other' })] },
+    { name: 'completed item', frames: [started, began, approved, { ...started, method: 'item/completed' }] },
+    { name: 'foreign request binding', frames: [started, began, approved], turn: 'foreign-turn' },
+    { name: 'altered item coordinate', frames: [started, began, approved], call: ' cua-item ' },
+  ]) await t.test(name, async sub => {
+    const inventory = catalog ? [{ name: 'cua_repl', runtimeStatus: 'connected', tools: { js: {} } }] : [];
+    const allowed = catalog ? [{ name: 'cua_repl', toolNames: ['js'] }] : [];
+    const request = { id: 809, method: 'mcpServer/elicitation/request', params: {
+      threadId, turnId: turn, serverName: 'cua_repl', mode: 'form', message: 'Fixture consent',
+      requestedSchema: { type: 'object', properties: {}, additionalProperties: false },
+      _meta: { callId: call, codex_approval_kind: 'mcp_tool_call', connector_id: 'computer-use',
+        tool_name: 'get_app_state', tool_params: { app: 'fixture.app' } },
+    } };
+    const f = fixture(sub, {
+      inventory, config: catalog ? { cua_repl: { enabled: true } } : {},
+      policyConfig: { sandbox_mode: native.sandbox, approval_policy: native.approvalPolicy },
+      turnFrames: [...frames, request],
+      waitForResponse: request.id,
+      requestInteraction: async () => assert.fail('Internal consent cannot become a human interaction'),
+    });
+    assert.equal((await f.open(allowed, native)).ok, true);
+    assert.equal((await f.turn()).at(-1).outcome, 'completed');
+    const response = f.requests.find(({ id }) => id === request.id)?.result;
+    if (accepted) assert.deepEqual(response, {
+      action: 'accept', content: { source: 'provider-auto-review', scope: 'session' },
+      _meta: { source: 'cat-cafe-capability-lifecycle', persist: 'session' },
+    });
+    else {
+      assert.equal(response?.action, 'decline');
+      assert.match(response._meta.reasonCode, /^capability_/);
+    }
+  });
+});
+
+test('F306 genuine forms and URLs use the admitted owner interaction without auto-approving', async t => {
+  const method = 'mcpServer/elicitation/request';
+  const base = { threadId, turnId: 'synthetic-turn', serverName: ready.name, message: 'Choose an option.' };
+  const form = { ...base, mode: 'form', requestedSchema: {
+    type: 'object', properties: { pick: { type: 'string', enum: ['One'], format: 'uri', description: null } },
+    required: ['pick'],
+  } };
+  const url = { ...base, mode: 'url', url: 'https://fixture.invalid/finish', elicitationId: 'owner-followup' };
+  const observed = [];
+  const f = fixture(t, {
+    policyConfig: { sandbox_mode: 'workspace-write', approval_policy: 'on-request' },
+    turnFrames: [
+      { id: 701, method, params: { ...form, serverName: 'unadmitted' } },
+      { id: 702, method, params: form },
+      { id: 703, method, params: url },
+    ],
+    waitForResponse: 703,
+    requestInteraction: async (request) => {
+      observed.push(request);
+      return request.elicitation.mode === 'form' ? { kind: 'decision', decisionId: 'accept', content: { pick: 'One' } }
+        : { kind: 'decision', decisionId: 'decline' };
+    },
+  });
+  assert.equal((await f.open(policy, { sandbox: 'workspace-write', approvalPolicy: 'on-request' })).ok, true);
+  assert.equal((await f.turn()).at(-1).outcome, 'completed');
+  assert.deepEqual(observed.map(({ provider }) => provider), [702, 703].map(requestId => ({
+    providerId: 'openai', method, requestId, threadId, turnId: 'synthetic-turn',
+  })));
+  assert.deepEqual(observed[0].elicitation.requestedSchema, {
+    type: 'object', properties: { pick: { type: 'string', enum: ['One'] } }, required: ['pick'], additionalProperties: false,
+  });
+  assert.equal(observed[1].elicitation.url, url.url);
+  assert.equal(f.requests.find(r => r.id === 701).error.code, -32602);
+  assert.deepEqual(f.requests.find(r => r.id === 702).result, { action: 'accept', content: { pick: 'One' } });
+  assert.deepEqual(f.requests.find(r => r.id === 703).result, { action: 'decline' });
+});
+
+test('F322 native commentary and revised final text keep distinct item provenance across a tool', async t => {
+  const coords = { threadId, turnId: 'synthetic-turn' };
+  const delta = (itemId, text) => ({ method: 'item/agentMessage/delta', params: { ...coords, itemId, delta: text } });
+  const settle = (id, text, phase) => ({ method: 'item/completed', params: {
+    ...coords, item: { id, type: 'agentMessage', text, phase },
+  } });
+  const shell = { id: 'shell', type: 'commandExecution', command: 'fixture', status: 'inProgress' };
+  const f = fixture(t, {
+    policyConfig: { sandbox_mode: 'workspace-write', approval_policy: 'on-request' },
+    turnFrames: [
+      delta('progress', 'Inspecting.'),
+      { method: 'item/started', params: { ...coords, item: shell } },
+      { method: 'item/completed', params: { ...coords, item: { ...shell, status: 'completed' } } },
+      settle('progress', 'Inspected.', 'commentary'),
+      delta('answer', 'Draft answer.'),
+      settle('answer', 'Final answer.', 'final_answer'),
+      delta('answer', 'ignored after completion'),
+    ],
+  });
+  assert.equal((await f.open(policy, { sandbox: 'workspace-write', approvalPolicy: 'on-request' })).ok, true);
+  const events = await f.turn();
+  assert.deepEqual(events.slice(2, -1).map(({ type, text, message }) => [type, text, message]), [
+    ['output', 'Inspecting.', { nativeId: 'progress', nativeTurnId: coords.turnId, channel: 'unknown', complete: false, textMode: 'append' }],
+    ['tool_call', undefined, undefined],
+    ['tool_result', undefined, undefined],
+    ['output', 'Inspected.', { nativeId: 'progress', nativeTurnId: coords.turnId, channel: 'commentary', complete: true, textMode: 'replace' }],
+    ['output', '\n\nDraft answer.', { nativeId: 'answer', nativeTurnId: coords.turnId, channel: 'unknown', complete: false,
+      textMode: 'append', displayPrefixLength: 2 }],
+    ['output', 'Final answer.', { nativeId: 'answer', nativeTurnId: coords.turnId, channel: 'final', complete: true, textMode: 'replace' }],
+  ]);
+});
+
+test('F322 Worker finalizes an exact own signature once without removing quoted or alternate signatures', async t => {
+  const coords = { threadId, turnId: 'synthetic-turn' };
+  const own = '[Fixture/GPT-X🐾]';
+  const canonical = { roleId: 'member-1', name: 'Fixture', aliases: ['Fixture Display'], model: 'GPT-X' };
+  for (const { name, texts, profile = canonical, outcome = 'completed', tail, removed } of [
+    { name: 'composed body', texts: [`Progress.\n\n${own}`, `Done.\n\n${own}`], tail: own, removed: [0, 1] },
+    { name: 'authorized alias', texts: ['Done.\n\n[Fixture Display/GPT-X🐾@member-1]'], tail: own, removed: [0] },
+    { name: 'different cat', texts: ['Done.\n\n[Fixture/GPT-X🐾@foreign]'], tail: own, removed: [] },
+    { name: 'different model', texts: ['Done.\n\n[Fixture/other🐾]'], tail: own, removed: [] },
+    { name: 'quote', texts: [`Example:\n> ${own}`], tail: own, removed: [] },
+    { name: 'fenced example', texts: [`Example:\n\`\`\`text\n${own}`], tail: own, removed: [] },
+    { name: 'indented example', texts: [`Example:\n    ${own}`], tail: own, removed: [] },
+    { name: 'bare list example', texts: [`Example:\n- ${own}`], tail: own, removed: [] },
+    { name: 'closed nested fence', texts: [`- Example:\n  ~~~\n  ${own}\n  ~~~\n\n${own}`], tail: own, removed: [0] },
+    { name: 'unsigned content', texts: ['Done.'], tail: own, removed: [] },
+    { name: 'only a signature', texts: [own], tail: own, removed: [0] },
+    { name: 'inherited bare signature', texts: [`Done.\n\n${own}`], profile: { ...canonical, model: '' }, tail: own, removed: [0] },
+    { name: 'inherited no proven model', texts: [`Example: ${own}`], profile: { ...canonical, model: '' }, removed: [] },
+    { name: 'failed terminal', texts: [`Draft.\n\n${own}`], outcome: 'failed', removed: [0] },
+  ]) await t.test(name, async sub => {
+    const turnFrames = texts.flatMap((text, index) => {
+      const item = { id: 'message-' + index, type: 'agentMessage', text, phase: index + 1 === texts.length ? 'final_answer' : 'commentary' };
+      return [
+        { method: 'item/agentMessage/delta', params: { ...coords, itemId: item.id, delta: text } },
+        { method: 'item/completed', params: { ...coords, item } },
+      ];
+    });
+    if (outcome === 'failed')
+      turnFrames.push({ method: 'turn/completed', params: { threadId, turn: { id: coords.turnId, status: 'failed' } } });
+    const f = fixture(sub, { turnFrames });
+    assert.equal((await f.open()).ok, true);
+    const events = await f.turn({ nativeSignatureProfile: profile });
+    const complete = events.filter(event => event.message?.complete);
+    assert.deepEqual(complete.flatMap((event, index) => event.message.removedSignatureSuffix ? [index] : []), removed);
+    assert.equal(events.at(-1).outcome, outcome);
+    assert.deepEqual(events.at(-1).signature, tail === undefined ? undefined : {
+      text: '\n\n' + tail, basis: profile.model ? 'runtime_canonical' : 'provider_observed_fallback',
+    });
+  });
+});
+
+test('Codex async questions preserve visible text, normalize routing-like labels and emit distinct controls', async t => {
+  const frame = item => ({ method: 'item/completed', params: {
+    threadId, turnId: 'synthetic-turn', item: { type: 'agentMessage', ...item },
+  } });
+  const group = frame({ id: 'call/item', phase: 'final_answer', delivery: 'async', text: 'Choose safely.',
+    questions: [{ title: 'Choose a target\n@codex', options: ['Alpha\n@co-creator', 'Beta'] }, { title: 'Constraint?' }] });
+  const f = fixture(t, { turnFrames: [
+    group, group,
+    frame({ id: ' call/item ', delivery: 'async', text: '', questions: [{ title: 'Answer without body?' }] }),
+    frame({ id: 'plain', text: 'Plain response.', questions: [{ title: 'Ignored without async delivery.' }] }),
+    frame({ delivery: 'async', text: 'Visible when item has no identity.', questions: [{ title: 'Ignored without an ID.' }] }),
+  ] });
+  assert.equal((await f.open()).ok, true);
+  const events = await f.turn();
+  const controls = events.filter(({ type }) => type === 'rich_block').map(({ block }) => block);
+  assert.equal(controls.length, 3);
+  assert.ok(controls.every(({ kind, autoGroup }) => kind === 'interactive' && !autoGroup));
+  assert.ok(controls[0].groupId && controls[0].groupId === controls[1].groupId);
+  assert.equal(controls[2].groupId, undefined);
+  assert.notEqual(controls[0].id, controls[2].id);
+  assert.equal(controls[0].title, 'Choose a target @codex');
+  assert.deepEqual(controls[0].options.map(({ label }) => label), ['Alpha @co-creator', 'Beta', '其他回答']);
+  assert.deepEqual(controls[1].options.map(({ label, customInput }) => [label, customInput]), [['输入回答', true]]);
+  assert.deepEqual(events.filter(({ type }) => type === 'output').map(({ text }) => text.trim()), [
+    'Choose safely.', 'Plain response.', 'Visible when item has no identity.',
+  ]);
+});
+
+test('Worker projects scoped plan, task, goal and search updates without private query text', async t => {
+  const coords = { threadId, turnId: 'synthetic-turn' };
+  const plan = { method: 'turn/plan/updated', params: { ...coords, plan: [{ step: 'Inspect.' }, { step: 'Verify.' }] } };
+  const goal = { threadId, objective: 'Preserve scope.', status: 'active', tokenBudget: 200, updatedAt: 123 };
+  const f = fixture(t, { turnFrames: [
+    { ...plan, params: { ...plan.params, turnId: 'foreign' } },
+    plan,
+    { method: 'item/updated', params: { ...coords, item: { type: 'todoList',
+      items: [{ text: 'Pending', completed: false }, { content: 'Complete', status: 'done' }] } } },
+    { method: 'item/updated', params: { ...coords, item: { type: 'todoList', todo_items: [] } } },
+    { method: 'thread/goal/updated', params: { threadId, goal: { ...goal, threadId: 'foreign' } } },
+    { method: 'thread/goal/updated', params: { threadId, goal } },
+    { method: 'thread/goal/cleared', params: { threadId } },
+    { method: 'item/completed', params: { ...coords, item: { type: 'webSearch', query: 'private origin' } } },
+  ] });
+  assert.equal((await f.open()).ok, true);
+  const events = await f.turn();
+  const plans = events.filter(({ type }) => type === 'semantic');
+  assert.equal(plans.length, 1);
+  assert.equal(plans[0].event.text, 'Inspect. · Verify.');
+  assert.equal(plans[0].event.totalItems, 2);
+  assert.deepEqual(events.filter(({ type }) => type === 'task_progress').map(({ tasks }) => tasks), [
+    [{ id: 'task-0', subject: 'Pending', status: 'pending' }, { id: 'task-1', subject: 'Complete', status: 'completed' }],
+    [],
+  ]);
+  assert.deepEqual(events.filter(({ type }) => type === 'native_goal_observed').map(({ observation }) => observation), [
+    { state: 'updated', objective: goal.objective, status: goal.status, tokenBudget: goal.tokenBudget,
+      runtimeSessionId: threadId, providerUpdatedAt: goal.updatedAt, source: 'codex_app_server' },
+    { state: 'cleared', runtimeSessionId: threadId, source: 'codex_app_server' },
+  ]);
+  assert.deepEqual(events.filter(({ type }) => type === 'web_search'), [{ type: 'web_search' }]);
+  assert.ok(!JSON.stringify(events).includes('private origin'));
+});
+
+test('MCP output keeps scoped image galleries and distinguishes interactive rejection from missing confirmation', async t => {
+  const native = { sandbox: 'workspace-write', approvalPolicy: 'on-request' };
+  const apps = { server: 'codex_apps', type: 'mcpToolCall', tool: 'github.update' };
+  const withImage = { ...apps, id: 'gallery', status: 'inProgress' };
+  const rejected = { ...apps, id: 'rejected', status: 'inProgress' };
+  const unrelated = { ...apps, id: 'unrelated', tool: 'other.update' };
+  const unknown = { ...apps, id: 'unknown' };
+  const failure = 'user rejected MCP tool call';
+  for (const interactive of [false, true]) await t.test(interactive ? 'interactive' : 'unavailable', async sub => {
+    const f = fixture(sub, {
+      config: { codex_apps: { enabled: true } },
+      inventory: [{ name: 'codex_apps', runtimeStatus: 'connected', tools: { 'github.update': {}, 'other.update': {} } }],
+      policyConfig: { sandbox_mode: native.sandbox, approval_policy: native.approvalPolicy },
+      ...(interactive ? { requestInteraction: async () => assert.fail('No native owner request') } : {}),
+      items: [
+        ['item/started', withImage],
+        ['item/completed', { ...withImage, status: 'completed', result: { content: [
+          { type: 'text', text: 'preview' }, { type: 'image', mimeType: 'image/png', data: 'ZmFrZQ==' },
+          { type: 'image', mimeType: 'application/octet-stream', data: 'discarded' }, { type: 'image', mimeType: 'image/png' },
+        ] } }],
+        ['item/started', rejected],
+        ['item/completed', { ...rejected, status: 'failed', result: { Err: failure } }],
+        ['item/started', unrelated],
+        ['item/completed', { ...unrelated, status: 'failed', result: { Err: failure } }],
+        ['item/started', unknown],
+        ['item/completed', { ...unknown, status: 'pending' }],
+      ],
+    });
+    assert.equal((await f.open([{ name: 'codex_apps', toolNames: ['github.update', 'other.update'] }], native)).ok, true);
+    const events = await f.turn();
+    const results = events.filter(({ type }) => type === 'tool_result');
+    assert.equal(results[0].output, 'preview');
+    assert.equal(results[1].errorCode, interactive ? 'user_rejected' : 'confirmation_unavailable');
+    assert.equal(results[2].errorCode, undefined);
+    assert.equal(results[2].output, failure);
+    assert.equal(results[3].status, 'unknown');
+    const gallery = events.find(({ type }) => type === 'rich_block').block;
+    assert.equal(gallery.kind, 'media_gallery');
+    assert.deepEqual(gallery.items.map(({ url }) => url), ['data:image/png;base64,ZmFrZQ==']);
+  });
 });
 
 test('an authorized ordinary thread preserves native shell, write and upstream approval policy', async t => {
@@ -358,4 +632,24 @@ test('ordinary empty MCP authority must be explicit and observed before any mode
   const missing = scoped([]);
   assert.equal((await missing.open(null,native)).ok,false);
   assert.deepEqual(missing.opened,[]);
+});
+
+test('ordinary Worker binds only the signed legacy Node REPL inventory before sending a turn', async t => {
+  const definition = { name: 'node_repl', commandAndArgsOnly: false, verifiedDesktopNodeRepl: true };
+  const nativeMcp = { legacy: true, definitions: [definition] };
+  const config = { ...configured, node_repl: { enabled: true } };
+  const tools = { js: {}, js_add_node_module_dir: {}, js_reset: {}, turn_ended: {} };
+  const repl = { name: 'node_repl', runtimeStatus: 'connected', tools };
+  const accepted = fixture(t, { config, inventory: [ready, repl] });
+  assert.equal((await accepted.open(policy, undefined, undefined, nativeMcp)).ok, true);
+  assert.equal((await accepted.turn()).at(-1).outcome, 'completed');
+  const extra = fixture(t, { config, inventory: [ready, { ...repl, tools: { ...tools, unknown: {} } }] });
+  assert.equal((await extra.open(policy, undefined, undefined, nativeMcp)).ok, true);
+  assert.equal((await extra.turn()).at(-1).outcome, 'failed');
+  assert.equal(extra.requests.some(({ method }) => method === 'turn/start'), false);
+  const spoof = fixture(t, { config });
+  assert.equal((await spoof.open(policy, undefined, undefined, {
+    legacy: true, definitions: [{ ...definition, verifiedDesktopNodeRepl: false }],
+  })).ok, false);
+  assert.deepEqual(spoof.opened, []);
 });

@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import plugin from '../src/adapter.mjs';
 
-const fixtureDir = process.env.CLOWDER_AGY_NATIVE_FIXTURES;
+const fixtureDir = process.env.CLOWDER_AGY_NATIVE_FIXTURES
+  ?? fileURLToPath(new URL('./fixtures/stream-json', import.meta.url));
 const nativeSessionId = 'fixture-native-1';
 const initial = {
   event: 'init',
@@ -140,6 +142,87 @@ test('Antigravity qualifies one conversation and resumes through the NDJSON port
   );
 });
 
+test('Antigravity reports each completed native checkpoint only once before terminal settlement', async () => {
+  const { actions } = plugin.create().start();
+  const session = { sessionId: 'compact', instructions: 'fixture L0', resume: { nativeSessionId } };
+  const checkpoint = (state, stepIndex) => ({
+    event: 'step_update',
+    step_update: { conversation_id: nativeSessionId, step_index: stepIndex, step_type: 'checkpoint', state },
+  });
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ agentFile: join('profile', 'cat-agent', 'agent.md'), nativeSessionId }),
+      async *run() {
+        for (const value of [
+          { ...initial, conversation_id: nativeSessionId },
+          checkpoint('ACTIVE', 4),
+          checkpoint('DONE', 4),
+          checkpoint('DONE', 4),
+          checkpoint('DONE', 4.5),
+          checkpoint('ERROR', 5),
+          result(nativeSessionId, 'fixture continuation'),
+          checkpoint('DONE', 6),
+        ]) yield { kind: 'record', value };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+
+  assert.equal((await actions.openSession(session, context)).ok, true);
+  const events = await Array.fromAsync(
+    actions.startTurn({ ...session, invocationId: 'compact-turn', prompt: 'continue' }, context),
+  );
+  assert.deepEqual(events.filter(({ type }) => type === 'compaction_observed'), [{
+    type: 'compaction_observed',
+    observation: {
+      eventId: `agy-native:${nativeSessionId}:checkpoint:4`,
+      runtimeSessionId: nativeSessionId,
+      evidenceRef: `agy_native_checkpoint:${nativeSessionId}:4`,
+    },
+  }]);
+});
+
+test('Antigravity binds a fresh init before its first checkpoint and requires init for saved checkpoints', async () => {
+  const { actions } = plugin.create().start();
+  const checkpoint = {
+    event: 'step_update',
+    step_update: { conversation_id: nativeSessionId, step_index: 0, step_type: 'checkpoint', state: 'DONE' },
+  };
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async ({ resumeNativeSessionId }) => ({
+        agentFile: join('profile', 'cat-agent', 'agent.md'),
+        nativeSessionId: resumeNativeSessionId,
+      }),
+      async *run({ hostSessionId }) {
+        if (hostSessionId === 'fresh')
+          yield { kind: 'record', value: { ...initial, conversation_id: nativeSessionId } };
+        yield { kind: 'record', value: checkpoint };
+        yield { kind: 'record', value: result(nativeSessionId, 'fixture reply') };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  for (const session of [
+    { sessionId: 'fresh', instructions: 'fixture L0' },
+    { sessionId: 'saved', instructions: 'fixture L0', resume: { nativeSessionId } },
+  ]) {
+    assert.equal((await actions.openSession(session, context)).ok, true);
+    const events = await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'compact-init', prompt: 'continue' }, context));
+    const receipts = events.filter(({ type }) => type === 'native_bound' || type === 'compaction_observed');
+    assert.deepEqual(receipts, session.resume ? [] : [
+      { type: 'native_bound', nativeSessionId },
+      { type: 'compaction_observed', observation: {
+        eventId: `agy-native:${nativeSessionId}:checkpoint:0`,
+        runtimeSessionId: nativeSessionId,
+        evidenceRef: `agy_native_checkpoint:${nativeSessionId}:0`,
+      } },
+    ]);
+  }
+});
+
 test('Antigravity rejects two terminal results from the same CLI process', async () => {
   const { actions } = plugin.create().start();
   let launches = 0;
@@ -236,7 +319,6 @@ for (const [fixture, outcome, errorCode] of [
 ]) {
   test(
     'replays captured native Antigravity output ' + fixture,
-    { skip: !fixtureDir },
     async () => {
       const events = readFileSync(join(fixtureDir, fixture + '.ndjson'), 'utf8')
         .trim()

@@ -1,22 +1,33 @@
 ns: collective
 inserts:
   - id: collective
-    anchor: rail.top
+    anchor: plugins.navigation
     at: inside
     node:
-      title: t:collective.plugin.entries.home
-      icon: globe
+      title: Collective
+      icon: users
       open:
         node: collective.home
-        anchor: shell
-        as: cover
-        backLabel: true
+  - id: collectiveShare
+    anchor: chat.message.actions
+    at: inside
+    node:
+      title: 发到 Collective
+      icon: users
+      open:
+        action: open
+        args:
+          node: collective.share
+          as: float
+          threadId: '@threadId'
+          messageId: '@messageId'
+          blockId: '@blockId'
   - id: collectiveDesk
     anchor: panel.tools
     at: inside
     node:
-      title: t:collective.plugin.entries.desk
-      icon: globe
+      title: Collective
+      icon: users
       group: other
       open:
         node: collective.desk
@@ -25,17 +36,32 @@ views:
     type: frame
     src:
       request: client
+    bridge:
+      loginPopup: true
   collective.home:
     type: frame
-    route: plug-collective
+    route: plug-official.collective-connector
     src:
       request: client
     bridge:
-      - theme
-      - members.read
-      - thread.share
+      loginPopup: true
+  collective.share:
+    type: frame
+    popup: collectiveShare
+    src:
+      request: share
+popups:
+  collectiveShare:
+    title: 发到 Collective
 requests:
   client:
     path: console/client
     query:
       hostOrigin: host.origin
+  share:
+    path: console/client
+    query:
+      hostOrigin: host.origin
+      threadId: '@threadId'
+      messageId: '@messageId'
+      blockId: '@blockId'

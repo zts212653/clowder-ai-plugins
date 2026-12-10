@@ -19,6 +19,27 @@ export const memoryRecallStatsResult = z.array(z.object({
 }).strict());
 export type MemoryRecallStatsResult = z.infer<typeof memoryRecallStatsResult>;
 
+export const memoryRecallToolUsageRequest = z.object({
+  operation: z.literal('recall.tool_usage'),
+  input: z.object({}).strict(),
+}).strict();
+export type MemoryRecallToolUsageRequest = z.infer<typeof memoryRecallToolUsageRequest>;
+
+export const memoryRecallToolUsageResult = z.object({
+  recallEventStats: z.object({
+    total: count,
+    consumed: count,
+    reformulated: count,
+    abandoned: count,
+    fellBackToGrep: count,
+  }).strict(),
+  expansionCounts: z.object({
+    presentedEvents: count,
+    followedEvents: count,
+  }).strict(),
+}).strict();
+export type MemoryRecallToolUsageResult = z.infer<typeof memoryRecallToolUsageResult>;
+
 export const memoryRecallTimelineRequest = z.object({
   operation: z.literal('recall.timeline'),
   input: window.extend({
@@ -181,3 +202,7 @@ export const memoryRecallAnchorResult = z.array(z.object({
   dormancyDays: z.number().int().nullable(),
 }).strict());
 export type MemoryRecallAnchorRow = z.infer<typeof memoryRecallAnchorResult>[number];
+
+export * from './recall-diagnostics.js';
+export * from './recall-lifecycle.js';
+export * from './recall-trajectories.js';

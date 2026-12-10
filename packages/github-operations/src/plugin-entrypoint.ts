@@ -66,24 +66,26 @@ async function activate(context: FeatureContext, options: GitHubPluginOptions) {
   const threads = context.threads;
   context = { ...context, threads: { ...threads, get: (id) => findThreadMetadata(threads, id) } };
   const connectionSettings = createGitHubSettings(context, options.settingsExecFileAsync);
+  const token = async () =>
+    await context.config.get('authentication') === 'gh-cli' ? undefined : context.secrets.get('token');
   const migration = new GitHubMigrationRuntime(context, options.now);
   const transport = new GitHubProvider({
-    token: () => context.secrets.get('token'),
+    token,
     log: { warn: (message, fields) => context.log('warn', message, fields) },
   });
   const provider = options.createProvider?.(context) ?? transport;
   const prTitles =
-    options.createPrTitleReader?.(context) ?? new GitHubPrTitleReader({ token: () => context.secrets.get('token'),
+    options.createPrTitleReader?.(context) ?? new GitHubPrTitleReader({ token,
       records: new SdkCommunityPrStore(context.storage) });
   const reviewTriggers =
     options.createReviewTriggerReader?.(context) ??
     new ReviewTriggerReader({
-      token: () => context.secrets.get('token'),
+      token,
     });
   const prIndex = new PrProviderIndex(
     context.storage,
     options.createPrIndexProvider?.(context) ??
-      new GitHubPrIndexProvider({ token: () => context.secrets.get('token') }),
+      new GitHubPrIndexProvider({ token }),
   );
   const publisher = options.createIssuePublisher?.(context) ?? transport;
   const drafts = new NativeIssueDraftRuntime(context, publisher);
@@ -139,7 +141,7 @@ async function activate(context: FeatureContext, options: GitHubPluginOptions) {
     members: context.members,
     messageThread: async mid => (await context.messaging.get(mid))?.threadId ?? null,
     projectionOperations: community.projectionOperations,
-    provider: { token: () => context.secrets.get('token') },
+    provider: { token },
     issues: { narrator },
     drafts: {
       publisher,
@@ -177,7 +179,7 @@ async function activate(context: FeatureContext, options: GitHubPluginOptions) {
       ...connectionSettings.actions,
       'github.sourceMaterial': createGitHubSourcePublication({
         storage: context.storage,
-        token: () => context.secrets.get('token'),
+        token,
         allowed: async (repo) => !!(await community.configs.getByRepo(repo)),
         ...(options.settingsExecFileAsync ? { execFileAsync: options.settingsExecFileAsync } : {}),
       }),

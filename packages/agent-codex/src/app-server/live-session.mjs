@@ -1,4 +1,6 @@
+import { AppServerRejection } from './app-server-rpc.mjs';
 import { createCodexSubexecutionTracker } from './subexecution-tracker.mjs';
+import { projectCodexSubexecution } from './subexecution-identity.mjs';
 
 const safeItemTypes = new Set(['commandExecution', 'fileChange', 'mcpToolCall', 'dynamicToolCall', 'collabAgentToolCall']);
 const realtimeControls = new Set(['thread/realtime/start', 'thread/realtime/stop', 'thread/realtime/appendSpeech']);
@@ -14,7 +16,7 @@ export function matchesLiveMcpInventory(inventory, names) {
 }
 
 /** Own the realtime wire and input ordering in the Codex Worker for one admitted call. */
-export async function* runLiveSession({ rpc, scope, live, signal, initialTurn }) {
+export async function* runLiveSession({ rpc, scope, live, signal, initialTurn, invocationId }) {
   let turnId;
   let completedTurnId;
   let children;
@@ -42,7 +44,10 @@ export async function* runLiveSession({ rpc, scope, live, signal, initialTurn })
     try {
       requestSignal.throwIfAborted();
       signal.throwIfAborted();
-      if (authorize && !(await authorize())) throw new Error('Live context authority changed');
+      if (authorize && !(await authorize())) {
+        outcome = 'cancelled';
+        throw new Error('Live context authority changed');
+      }
       const previous = turnId;
       if (input.contextKind === 'owner_voice_context' && !previous)
         throw new Error('Owner voice context requires an active native turn');
@@ -59,9 +64,10 @@ export async function* runLiveSession({ rpc, scope, live, signal, initialTurn })
         ...(input.clientUserMessageId ? { clientUserMessageId: input.clientUserMessageId } : {}),
         ...(!previous && input.kind === 'context' ? { turnTrigger: 'live_context' } : {}),
       });
-      accepted = previous ? reply?.turnId : reply?.turn?.id;
-      if (typeof accepted !== 'string' || !accepted || (previous && accepted !== previous))
+      const acknowledgedTurnId = previous ? reply?.turnId : reply?.turn?.id;
+      if (typeof acknowledgedTurnId !== 'string' || !acknowledgedTurnId || (previous && acknowledgedTurnId !== previous))
         throw new Error('Live input acceptance identity unavailable');
+      accepted = acknowledgedTurnId;
       outcome = 'accepted';
       if (!previous) {
         turnId = accepted;
@@ -70,6 +76,7 @@ export async function* runLiveSession({ rpc, scope, live, signal, initialTurn })
       }
     } catch (error) {
       if (requestSignal.aborted || signal.aborted) outcome = 'cancelled';
+      else if (error instanceof AppServerRejection) outcome = 'rejected';
       throw error;
     } finally {
       await live.settleInput({ requestId: prepared.requestId, outcome, ...(accepted ? { nativeTurnId: accepted } : {}) });
@@ -162,7 +169,8 @@ export async function* runLiveSession({ rpc, scope, live, signal, initialTurn })
         try {
           next.receipt.resolve(await send(next.input));
         } catch (error) {
-          next.receipt.reject(error);
+          if (!signal.aborted && error instanceof AppServerRejection) next.receipt.resolve({ outcome: 'rejected' });
+          else next.receipt.reject(error);
         } finally {
           pending.delete(next.receipt);
         }
@@ -178,7 +186,7 @@ export async function* runLiveSession({ rpc, scope, live, signal, initialTurn })
         children.advanceRootTurn(turnId);
       }
       const child = await children.observe(next.notice);
-      if (child.event) await live.observeSubexecution?.(child.event);
+      if (child.event) await live.observeSubexecution?.(projectCodexSubexecution(child.event, invocationId).event);
       if (params?.threadId !== threadId || child.scope !== 'root') continue;
       const completed = method === 'turn/completed' && params.turn?.id === turnId;
       if (completed) {

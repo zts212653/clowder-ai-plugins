@@ -23,6 +23,7 @@ export type PluginMember = {
   readonly displayName: string;
   readonly defaultModel: string;
   readonly nickname?: string;
+  readonly relationshipKey?: string;
   readonly variantLabel?: string;
   readonly roleDescription?: string;
   readonly avatar?: string;
@@ -67,7 +68,7 @@ export type ResourceReference = {
   readonly id: string;
 };
 export type ContributionReference = {
-  readonly type: 'identity' | 'schedule' | 'tool' | 'mcp' | 'external-request' | 'skill' | 'limb' | 'webhook' | 'message-subscription' | 'media-source' | 'service' | 'connector' | 'cloud-conversation-host' | 'content-editor-provider' | 'content-preview-provider' | 'desktop-window';
+  readonly type: 'identity' | 'schedule' | 'tool' | 'mcp' | 'external-request' | 'skill' | 'limb' | 'webhook' | 'message-subscription' | 'media-source' | 'service' | 'connector' | 'lifecycle-hook' | 'cloud-conversation-host' | 'content-editor-provider' | 'content-preview-provider' | 'desktop-window';
   readonly id: string;
 };
 export type PackageRelativePath = string;
@@ -297,6 +298,10 @@ export type ScheduleContribution = {
   readonly policy: {
     readonly overlap: 'skip';
     readonly timeoutMs: number;
+    readonly runtimeEffects?: readonly ('memberRuns' | 'managedThreads' | 'documentEncoder')[];
+    readonly managedMemberDelivery?: {
+      readonly channel: string;
+    };
   };
 };
 export type DirectToolContribution = {
@@ -366,6 +371,16 @@ export type ConnectorContribution = {
   readonly identityRef: string;
   readonly inboundMethod: string;
   readonly outboundMethod: string;
+};
+export type HostLifecycleHookPoint = 'session.init' | 'session.sealed' | 'turn.init' | 'turn.ended' | 'message.admitted' | 'invocation.observed';
+export type LifecycleHookContribution = {
+  readonly type: 'lifecycle-hook';
+  readonly id: string;
+  readonly hook: HostLifecycleHookPoint;
+  readonly method: string;
+  readonly timeoutMs?: number;
+  readonly priority?: number;
+  readonly providerPresentation?: true;
 };
 export type CloudConversationHostMethod = {
   readonly method: string;
@@ -509,7 +524,7 @@ export type ContentEditorProviderContribution = {
   readonly semanticMaterializer?: SemanticMaterializerDeclaration;
   readonly operations: readonly ['load' | 'settle' | 'comment' | 'tracked-change', 'load' | 'settle' | 'comment' | 'tracked-change', 'load' | 'settle' | 'comment' | 'tracked-change', 'load' | 'settle' | 'comment' | 'tracked-change'];
 };
-export type StaticContribution = IdentityContribution | ScheduleContribution | DirectToolContribution | McpContribution | ExternalRequestContribution | SkillContribution | LimbContribution | WebhookContribution | MessageSubscriptionContribution | MediaSourceContribution | ServiceContribution | ConnectorContribution | CloudConversationHostContribution | ContentEditorProviderContribution | ContentPreviewProviderContribution | DesktopWindowContribution;
+export type StaticContribution = IdentityContribution | ScheduleContribution | DirectToolContribution | McpContribution | ExternalRequestContribution | SkillContribution | LimbContribution | WebhookContribution | MessageSubscriptionContribution | MediaSourceContribution | ServiceContribution | ConnectorContribution | LifecycleHookContribution | CloudConversationHostContribution | ContentEditorProviderContribution | ContentPreviewProviderContribution | DesktopWindowContribution;
 export type PluginFeature = {
   readonly id: string;
   readonly name: string;
@@ -579,6 +594,10 @@ export type PluginManifest = {
   readonly permissions?: ConnectorPermissions;
   readonly steps?: readonly SetupStep[];
   readonly signals?: SignalContribution;
+  readonly sessionArchiveRead?: true;
+  readonly sessionIdentityWrite?: true;
+  readonly invocationObservationRead?: true;
+  readonly messageAdmissionRead?: true;
   readonly projectOutputs?: readonly ProjectOutputAction[];
   readonly call?: PluginCallDeclaration;
 };

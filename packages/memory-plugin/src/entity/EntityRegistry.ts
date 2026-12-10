@@ -1,3 +1,4 @@
+import { threadRecallDocumentGuard } from '../message-search/thread-recall-read-boundary.js';
 // F209 Phase B: deterministic entity registry / alias dictionary.
 
 import { createHash } from 'node:crypto';
@@ -554,7 +555,7 @@ export class EntityRegistryStore {
       FROM entity_mentions m
       JOIN evidence_passages p ON p.doc_anchor = m.doc_anchor AND p.passage_id = m.passage_id
       WHERE m.entity_id IN (SELECT value FROM json_each(?))
-        AND m.passage_id != ''
+        AND m.passage_id != ''${threadRecallDocumentGuard(this.db, 'm.doc_anchor')}
     `;
     if (options?.threadId) {
       sql += ' AND m.doc_anchor = ?';
@@ -602,7 +603,7 @@ export class EntityRegistryStore {
          JOIN entity_registry r ON r.entity_id = m.entity_id
          JOIN evidence_passages p ON p.doc_anchor = m.doc_anchor AND p.passage_id = m.passage_id
          WHERE m.entity_id IN (SELECT value FROM json_each(?))
-           AND (${passageClauses})
+           AND (${passageClauses})${threadRecallDocumentGuard(this.db, 'm.doc_anchor')}
          ORDER BY m.created_at DESC, m.doc_anchor, m.passage_id`,
       )
       .all(...params) as Array<
@@ -624,7 +625,7 @@ export class EntityRegistryStore {
                       MAX(m.created_at) AS latest_mention_at
                FROM entity_mentions m
                JOIN evidence_docs d ON d.anchor = m.doc_anchor
-               WHERE m.entity_id IN (SELECT value FROM json_each(?))`;
+               WHERE m.entity_id IN (SELECT value FROM json_each(?))${threadRecallDocumentGuard(this.db, 'm.doc_anchor')}`;
     if (filters?.kind) {
       sql += ' AND d.kind = ?';
       params.push(filters.kind);
@@ -698,7 +699,7 @@ export class EntityRegistryStore {
          JOIN entity_registry r ON r.entity_id = m.entity_id
          LEFT JOIN evidence_passages p ON p.doc_anchor = m.doc_anchor AND p.passage_id = m.passage_id
          WHERE m.entity_id IN (SELECT value FROM json_each(?))
-           AND m.doc_anchor IN (SELECT value FROM json_each(?))
+           AND m.doc_anchor IN (SELECT value FROM json_each(?))${threadRecallDocumentGuard(this.db, 'm.doc_anchor')}
          ORDER BY (m.source = 'passage') DESC, m.created_at DESC`,
       )
       .all(JSON.stringify(ids), JSON.stringify(anchors)) as Array<

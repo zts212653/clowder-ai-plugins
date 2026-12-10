@@ -16,8 +16,9 @@ import { fixture as publicSourceFixture } from '../src/business/connector/__test
 const root = fileURLToPath(new URL('..', import.meta.url));
 const runtimeRoot = process.env.F290_INSTALLED_PACKAGE_ROOT ?? root;
 assert.ok(isAbsolute(runtimeRoot));
-const launcher =
-  runtimeRoot === root ? ['--import', 'tsx', 'src/business/service/cli.ts'] : ['dist/business/service/cli.js'];
+// Windows CI has already built this entry. Reuse it across the cold starts.
+const useBuiltService = runtimeRoot !== root || (process.platform === 'win32' && process.env.CI === 'true');
+const launcher = useBuiltService ? ['dist/business/service/cli.js'] : ['--import', 'tsx', 'src/business/service/cli.ts'];
 
 test('help is side-effect free even when the saved listener configuration is unusable', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'collective-cli-help-'));
@@ -54,17 +55,31 @@ async function launch(dataDirectory, environment = {}) {
     stderr += text;
   });
   const exited = once(child, 'exit');
-  const timeout = setTimeout(() => child.kill('SIGKILL'), 15_000);
+  // Cold Windows CI startup includes the TypeScript loader and native ACL checks.
+  const startupLimit = process.platform === 'win32' ? 60_000 : 15_000;
+  let startupExpired = false;
+  const startupTimer = setTimeout(() => {
+    startupExpired = true;
+    child.kill('SIGKILL');
+  }, startupLimit);
   const stop = async () => {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-    await exited;
-    clearTimeout(timeout);
+    if (child.exitCode !== null || child.signalCode !== null) return exited;
+    child.kill('SIGTERM');
+    const stopTimer = setTimeout(() => child.kill('SIGKILL'), 10_000);
+    try {
+      await exited;
+    } finally {
+      clearTimeout(stopTimer);
+    }
   };
   try {
     let output = '';
     const ready = await new Promise((resolve, reject) => {
       child.once('error', reject);
-      child.once('exit', () => reject(new Error(`Service exited before ready: ${stderr}`)));
+      child.once('exit', (code, signal) => {
+        const reason = startupExpired ? `startup timed out after ${startupLimit} ms` : `code=${code}, signal=${signal}`;
+        reject(new Error(`Service exited before ready (${reason}): ${stderr}`));
+      });
       child.stdout.setEncoding('utf8').on('data', (text) => {
         output += text;
         if (output.includes('\n')) {
@@ -77,6 +92,8 @@ async function launch(dataDirectory, environment = {}) {
   } catch (error) {
     await stop();
     throw error;
+  } finally {
+    clearTimeout(startupTimer);
   }
 }
 
@@ -204,8 +221,12 @@ test('standalone entry serves the same Client and recovers the unclaimed bootstr
     assert.equal(page.status, 200, 'the supported standalone entry must serve the packaged Client');
     assert.match(await page.text(), /collective-client\/app\.js/);
     const bootstrap = await readFile(first.bootstrapLinkPath, 'utf8');
-    assert.match(bootstrap, /^http:\/\/127\.0\.0\.1:15201\/#bootstrap=/);
-    assert.equal((await stat(first.bootstrapLinkPath)).mode & 0o777, 0o600);
+    const bootstrapUrl = new URL(bootstrap.trim());
+    assert.equal(bootstrapUrl.origin, 'http://127.0.0.1:15201');
+    assert.equal(bootstrapUrl.pathname, '/');
+    assert.equal(bootstrapUrl.search, '?view=v1');
+    assert.ok(bootstrapUrl.hash.startsWith('#bootstrap='));
+    if (process.platform !== 'win32') assert.equal((await stat(first.bootstrapLinkPath)).mode & 0o777, 0o600);
     await running.stop();
     running = await launch(data);
     assert.equal(running.ready.serviceInstanceId, first.serviceInstanceId);
@@ -214,7 +235,7 @@ test('standalone entry serves the same Client and recovers the unclaimed bootstr
       method: 'POST',
       headers: { origin: 'http://127.0.0.1:15201', 'content-type': 'application/json' },
       body: JSON.stringify({
-        secret: new URLSearchParams(new URL(bootstrap.trim()).hash.slice(1)).get('bootstrap'),
+        secret: new URLSearchParams(bootstrapUrl.hash.slice(1)).get('bootstrap'),
         displayName: 'Owner',
       }),
     });
@@ -319,7 +340,7 @@ test('independent Service retains member attachments through restart, ranges, re
       true,
       'provider credentials restore from the copied private directory',
     );
-    assert.equal((await stat(join(restored, 'github-app-oauth.json'))).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal((await stat(join(restored, 'github-app-oauth.json'))).mode & 0o777, 0o600);
     assert.equal(
       await (await read(f.owner.sessionToken)).text(),
       bytes.toString(),

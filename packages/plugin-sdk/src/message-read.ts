@@ -1,5 +1,9 @@
 import type { PluginMessageContent } from "./module-host.js";
 
+export interface PluginMessageReadOptions {
+  readonly includeRoutingTargets?: true;
+}
+
 /** Public persistent facts, never invocation permission, custody, or a bearer.
  * Source/meta and file blocks remain untrusted business data. */
 export interface PluginMessage {
@@ -29,6 +33,8 @@ export interface PluginMessage {
   readonly replyTo?: string;
   readonly deliveryStatus?: "queued" | "delivered" | "canceled";
   readonly extra?: {
+    /** Ordered routing targets explicitly recorded with this message. */
+    readonly targetCats?: readonly string[];
     readonly rich?: { readonly v: 1; readonly blocks: readonly unknown[] };
     readonly stream?: {
       readonly invocationId?: string;
@@ -230,7 +236,10 @@ function fact(value: unknown, id: string): PluginMessage | null {
     invalid();
   if (row.replyTo !== undefined && !text(row.replyTo)) invalid();
   if (row.extra !== undefined) {
-    const extra = object(row.extra, [], ["rich", "stream", "causal"]);
+    const extra = object(row.extra, [], ["rich", "stream", "causal", "targetCats"]);
+    if (extra.targetCats !== undefined &&
+      (!Array.isArray(extra.targetCats) || !extra.targetCats.every((value) => text(value))))
+      invalid();
     if (extra.stream !== undefined) {
       const stream = object(extra.stream, [], ["invocationId", "turnInvocationId"]);
       if (Object.values(stream).some((value) => !text(value))) invalid();
@@ -256,15 +265,17 @@ function fact(value: unknown, id: string): PluginMessage | null {
 /** Host owns ordinary user/resource visibility; SDK enforces context
  * lifetime and the detached public shape. No message field supplies authority. */
 export function createMessageReader(
-  read: (id: string) => Promise<PluginMessage | null>,
+  read: (id: string, options?: PluginMessageReadOptions) => Promise<PluginMessage | null>,
   assertContentAccess: () => void,
 ) {
   if (typeof read !== "function") throw new TypeError("Host messaging.get must be callable");
-  return async (id: string): Promise<PluginMessage | null> => {
+  return async (id: string, options?: PluginMessageReadOptions): Promise<PluginMessage | null> => {
     assertContentAccess();
     if (typeof id !== "string" || id.length < 1 || id.length > 500 || id.trim() !== id)
       throw new TypeError("Invalid messageId");
-    const result = await read(id);
+    const result = options?.includeRoutingTargets === true
+      ? await read(id, { includeRoutingTargets: true })
+      : await read(id);
     assertContentAccess();
     return fact(result, id);
   };

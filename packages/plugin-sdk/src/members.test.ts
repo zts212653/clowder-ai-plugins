@@ -21,3 +21,15 @@ test('revoked member clients reject both new calls and late Host results', async
   const pending = client.list(); active = false; finish([member]); await assert.rejects(pending, /revoked/);
   await assert.rejects(client.get('sol'), /revoked/); assert.equal(reads, 1);
 });
+
+test('exact member lookup keeps the configured opaque relationship key', async () => {
+  const known = { ...member, relationshipKey: 'sol-stable-persona' };
+  const client = createMemberClient({ async list() { return [member]; }, async get() { return known; } }, () => {});
+  assert.deepEqual(await client.get('sol'), known);
+  assert.deepEqual(await client.list(), [member]);
+  const invalid = createMemberClient({
+    async list() { return []; },
+    async get() { return { ...known, relationshipKey: '../foreign' }; },
+  }, () => {});
+  await assert.rejects(invalid.get('sol'), /PluginMember/);
+});

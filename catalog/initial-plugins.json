@@ -6,51 +6,19 @@
       "enabled": true
     },
     {
-      "pluginId": "dev.clowder.video-analysis",
+      "pluginId": "official.quick-phrases",
       "enabled": true
     },
     {
-      "pluginId": "dev.clowder.video-generation",
+      "pluginId": "official.memory",
       "enabled": true
     },
     {
-      "pluginId": "official.collective-connector",
+      "pluginId": "official.feedback",
       "enabled": true
     },
     {
-      "pluginId": "official.companion.personal-chrome",
-      "enabled": true
-    },
-    {
-      "pluginId": "official.connector.dingtalk",
-      "enabled": true
-    },
-    {
-      "pluginId": "official.connector.feishu",
-      "enabled": true
-    },
-    {
-      "pluginId": "official.connector.telegram",
-      "enabled": true
-    },
-    {
-      "pluginId": "official.connector.wecom-agent",
-      "enabled": true
-    },
-    {
-      "pluginId": "official.connector.wecom-bot",
-      "enabled": true
-    },
-    {
-      "pluginId": "official.connector.weixin",
-      "enabled": true
-    },
-    {
-      "pluginId": "official.connector.xiaoyi",
-      "enabled": true
-    },
-    {
-      "pluginId": "official.enterprise-workflow",
+      "pluginId": "official.storage-governance",
       "enabled": true
     },
     {
@@ -59,11 +27,10 @@
     },
     {
       "pluginId": "official.wechat-visible-reader",
-      "enabled": true
-    },
-    {
-      "pluginId": "official.weixin-mp",
-      "enabled": true
+      "enabled": true,
+      "platforms": [
+        "darwin"
+      ]
     }
   ]
 }

@@ -5,9 +5,9 @@
       "pluginId": "dev.clowder.genoffice-docx",
       "name": "GenOffice",
       "description": {
-        "default": "Edit DOCX documents together in your Clowder workspace. Requires a compatible Host; other Office formats are not yet enabled.",
+        "default": "Edit DOCX together and preview DOCX, PDF, PPTX and XLSX cell text in your Clowder workspace. Requires a compatible Host.",
         "translations": {
-          "zh-CN": "在 Clowder 工作空间里共同编辑 DOCX 文档。需要兼容的宿主；其他 Office 格式尚未开放。"
+          "zh-CN": "在 Clowder 工作空间共同编辑 DOCX，只读预览 DOCX、PDF、PPTX 和 XLSX 单元格文本。需要兼容的宿主。"
         }
       },
       "icon": {
@@ -25,6 +25,23 @@
         "office"
       ],
       "versions": [
+        {
+          "version": "0.1.0-alpha.9",
+          "contractVersion": "0.1.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/genoffice-docx",
+            "version": "0.1.0-alpha.9",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/genoffice-docx/-/genoffice-docx-0.1.0-alpha.9.tgz",
+            "integrity": "sha512-CAmbNFJfpgNUjqM6JWfmte71/mCIMzxsmNgt+0C2c2YGVFa63cKevyRj/PFRss1use62q683yrLtCiQ0GrwZJQ==",
+            "shasum": "d167e03341b8228c9bc937e11cca92a6124b993e",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/genoffice-docx"
+            }
+          }
+        },
         {
           "version": "0.1.0-alpha.3",
           "contractVersion": "0.1.0",
@@ -408,6 +425,11 @@
             }
           }
         }
+      ],
+      "keywords": [
+        "a2a",
+        "agent",
+        "http"
       ]
     },
     {
@@ -445,6 +467,12 @@
             }
           }
         }
+      ],
+      "keywords": [
+        "acp",
+        "agent",
+        "antigravity",
+        "cli"
       ]
     },
     {
@@ -482,6 +510,12 @@
             }
           }
         }
+      ],
+      "keywords": [
+        "agent",
+        "claude",
+        "cli",
+        "sdk"
       ]
     },
     {
@@ -519,6 +553,12 @@
             }
           }
         }
+      ],
+      "keywords": [
+        "agent",
+        "app-server",
+        "cli",
+        "codex"
       ]
     },
     {
@@ -556,6 +596,12 @@
             }
           }
         }
+      ],
+      "keywords": [
+        "acp",
+        "agent",
+        "deepseek",
+        "dsh"
       ]
     },
     {
@@ -593,6 +639,12 @@
             }
           }
         }
+      ],
+      "keywords": [
+        "acp",
+        "agent",
+        "cli",
+        "kimi"
       ]
     },
     {
@@ -627,6 +679,12 @@
             }
           }
         }
+      ],
+      "keywords": [
+        "acp",
+        "agent",
+        "cli",
+        "opencode"
       ]
     },
     {
@@ -2649,9 +2707,9 @@
       "pluginId": "official.feedback",
       "name": "问题反馈",
       "description": {
-        "default": "通过已配置的本地 Agent Client 生成脱敏报告并提交 Issue，支持草稿恢复、粘贴截图及本地选图。需要支持声明式 HTTP 面板及关闭前保存的配套 next 宿主。",
+        "default": "通过已配置的本地 Agent Client 生成脱敏报告并提交 Issue，支持草稿恢复、粘贴截图及本地选图。在支持 PDL 控制台的 next 宿主中使用。",
         "translations": {
-          "en": "Sanitized feedback reports with draft recovery, pasted screenshots and local images. Requires a paired next Host with declared HTTP panels and save-before-close support."
+          "en": "Sanitized feedback reports with draft recovery, pasted screenshots and local images. Uses the PDL console in a next Host."
         }
       },
       "icon": {
@@ -2670,6 +2728,23 @@
         "问题反馈"
       ],
       "versions": [
+        {
+          "version": "0.1.0",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/feedback",
+            "version": "0.1.0",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/feedback/-/feedback-0.1.0.tgz",
+            "integrity": "sha512-MSO2LOsEXb/S2xAklrjnUSEKXfJ8xHNdieOd6vGw13+8z5c9lLEipiaaQDteG/ODjACi+NgsHkY/OZTtzfy4Zw==",
+            "shasum": "02b456bbb2453cea32c6382e7c84209b7f985e6c",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/feedback"
+            }
+          }
+        },
         {
           "version": "0.1.0-alpha.2",
           "contractVersion": "0.3.0",
@@ -3279,6 +3354,50 @@
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/quick-phrases"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "pluginId": "official.storage-governance",
+      "name": "存储空间治理",
+      "description": {
+        "default": "只读统计本机会话、作品、工作树、数据库与缓存占用的文件，按卷和类别展示容量、来源与漏扫原因。",
+        "translations": {
+          "en": "Read-only inventory of files produced by sessions, works, worktrees and caches, grouped by volume, category and source."
+        }
+      },
+      "icon": {
+        "type": "svg",
+        "src": "assets/icon.svg"
+      },
+      "publisher": {
+        "id": "clowder-ai",
+        "name": "Clowder AI"
+      },
+      "keywords": [
+        "disk usage",
+        "storage",
+        "worktree",
+        "存储",
+        "工作树"
+      ],
+      "versions": [
+        {
+          "version": "0.1.0-alpha.24",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/storage-governance",
+            "version": "0.1.0-alpha.24",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/storage-governance/-/storage-governance-0.1.0-alpha.24.tgz",
+            "integrity": "sha512-/mjVesSiiI/C58GzFXnX8H0EjG81bE/V9NICbhuZMPyq5ErsQmKgiFkX8i2tqmg/tPvX0QcWR7ZBhM8WOKzBTQ==",
+            "shasum": "90e07b1c520e765defeb603f1f9978abf861e765",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/storage-governance"
             }
           }
         }

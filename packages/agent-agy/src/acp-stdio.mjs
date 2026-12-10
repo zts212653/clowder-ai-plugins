@@ -1,87 +1,37 @@
 import { addAbortListener } from 'node:events';
 import { PassThrough } from 'node:stream';
-
-const encoder = new TextEncoder();
+import { createAcpStdioRpc } from '../../acp-runtime-utils/src/stdio-rpc.mjs';
 
 export function createAgyStdioAcp(child) {
-  const pending = new Map();
-  let requestId = 0;
   let nativeSessionId;
   let capabilities;
   let updates;
   let authorizePermission;
-  let closed;
   let dirty = false;
 
-  const write = (payload) => child.write(encoder.encode(JSON.stringify({ jsonrpc: '2.0', ...payload }) + '\n'));
-  function close(error) {
-    closed ??= error;
-    for (const request of pending.values()) request.reject(closed);
-    pending.clear();
-  }
-  function request(method, params, signal) {
-    if (closed) return Promise.reject(closed);
-    signal?.throwIfAborted();
-    const id = ++requestId;
-    const response = Promise.withResolvers();
-    pending.set(id, response);
-    const abort = signal && addAbortListener(signal, () => {
-      if (pending.delete(id)) response.reject(signal.reason);
-    });
-    void write({ id, method, params }).catch((error) => {
-      if (pending.delete(id)) response.reject(error);
-    });
-    return response.promise.finally(() => abort?.[Symbol.dispose]());
-  }
-  async function read() {
-    const decoder = new TextDecoder();
-    let buffer = '';
-    for await (const chunk of child.stdout) {
-      buffer += decoder.decode(chunk, { stream: true });
-      let end;
-      while ((end = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, end);
-        buffer = buffer.slice(end + 1);
-        if (!line.trim()) continue;
-        const { id, method, params, result, error } = JSON.parse(line);
-        if (method && id !== undefined) {
-          if (method === 'session/request_permission') {
-            const outcome = authorizePermission && params.sessionId === nativeSessionId
-              ? authorizePermission(String(id), params)
-              : Promise.resolve({ outcome: 'cancelled' });
-            void outcome.then(
-              (decision) => write({ id, result: { outcome: decision } }),
-              () => write({ id, result: { outcome: { outcome: 'cancelled' } } }),
-            ).catch(close);
-          } else {
-            await write({ id, error: { code: -32601, message: 'Unsupported ACP method' } });
-          }
-        } else if (method === 'session/update') {
-          if (params.sessionId === nativeSessionId) updates?.write({ kind: 'update', update: params });
-        } else if (!method && pending.has(id)) {
-          const response = pending.get(id);
-          pending.delete(id);
-          if (error) response.reject(new Error('Antigravity ACP rejected the request'));
-          else response.resolve(result);
-        }
+  const rpc = createAcpStdioRpc(child, {
+    closedMessage: 'Antigravity ACP pipe closed',
+    requestError: () => new Error('Antigravity ACP rejected the request'),
+    onPermission(id, params, respond, close) {
+      const outcome = authorizePermission && params.sessionId === nativeSessionId
+        ? authorizePermission(String(id), params)
+        : Promise.resolve({ outcome: 'cancelled' });
+      void outcome.then(respond, () => respond({ outcome: 'cancelled' })).catch(close);
+    },
+    onNotification(method, params) {
+      if (method === 'session/update' && params.sessionId === nativeSessionId) {
+        updates?.write({ kind: 'update', update: params });
       }
-    }
-    close(new Error('Antigravity ACP pipe closed'));
-  }
-  async function drainStderr() {
-    for await (const _chunk of child.stderr) {
-      // Drain provider diagnostics without recording arbitrary native content.
-    }
-  }
-  void read().catch(close);
-  void drainStderr().catch(close);
+    },
+  });
+  const { write, request } = rpc;
 
   const cancel = () => write({ method: 'session/cancel', params: { sessionId: nativeSessionId } });
   return {
     async open(resumeId, plan, signal) {
       capabilities = (await request('initialize', { protocolVersion: 1 }, signal)).agentCapabilities;
       const prepared = await plan(capabilities);
-      const params = { cwd: prepared.cwd, mcpServers: [], _meta: prepared.meta };
+      const params = { cwd: prepared.cwd, mcpServers: prepared.mcpServers ?? [], _meta: prepared.meta };
       const restored = await (resumeId
         ? request(prepared.resume ? 'session/resume' : 'session/load', { ...params, sessionId: resumeId }, signal)
         : request('session/new', params, signal));
@@ -96,6 +46,11 @@ export function createAgyStdioAcp(child) {
         await request('session/set_config_option', { sessionId: nativeSessionId, configId: model.id, value: prepared.model }, signal);
       }
       return nativeSessionId;
+    },
+    async list(cwd, cursor, signal) {
+      capabilities ??= (await request('initialize', { protocolVersion: 1 }, signal)).agentCapabilities;
+      if (!capabilities?.sessionCapabilities?.list) throw new Error('Antigravity ACP session listing unavailable');
+      return request('session/list', { cwd, ...(cursor && { cursor }) }, signal);
     },
     prompt({ prompt, images = [], permission }, signal) {
       signal.throwIfAborted();
@@ -125,7 +80,7 @@ export function createAgyStdioAcp(child) {
       return stream;
     },
     get needsReopen() {
-      return dirty || Boolean(closed);
+      return dirty || Boolean(rpc.closed);
     },
     async cancel() {
       if (!updates || updates.destroyed || updates.writableEnded) return false;
@@ -135,7 +90,7 @@ export function createAgyStdioAcp(child) {
     },
     async release() {
       try {
-        if (nativeSessionId && capabilities?.sessionCapabilities?.close && !closed)
+        if (nativeSessionId && capabilities?.sessionCapabilities?.close && !rpc.closed)
           await request('session/close', { sessionId: nativeSessionId }, AbortSignal.timeout(10_000));
       } finally {
         await child.terminate();

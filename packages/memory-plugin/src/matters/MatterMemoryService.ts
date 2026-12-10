@@ -42,7 +42,6 @@ export interface MatterMemoryDeps extends MatterSourceReaders {
   runWrite: <T>(operation: () => T | Promise<T>) => Promise<T>;
   assertCurrent: () => Promise<void>;
   appendMatterRead(input: { scope: RecallScopeV1; consumerCatId: string; details: MatterReadDetails }): void;
-  onChanged?: () => void | Promise<void>;
 }
 function publicMatter(
   { ownerUserId: _owner, accessGuards: _guards, descriptionEntryId: _seed, descriptionAuthor, ...matter }: StoredMatter,
@@ -308,7 +307,7 @@ export class MatterMemoryService {
       const accessGuard =
         writingEntry || input.operation === 'edit' ? await captureMatterAccessGuard(this.deps) : undefined;
       await this.deps.assertCurrent();
-      const result = this.store.write(
+      return this.store.write(
         actor.userId,
         actorKey(actor),
         input,
@@ -318,8 +317,6 @@ export class MatterMemoryService {
         accessGuard,
         before ?? undefined,
       );
-      await this.deps.onChanged?.();
-      return result;
     });
   }
 }

@@ -1,5 +1,6 @@
 import { PassThrough } from 'node:stream';
 import plugin from '../../src/app-server/index.mjs';
+import { codexServedModelPrefix } from '../../src/native-served-model.mjs';
 
 export const signal = new AbortController().signal;
 export const member = { sessionId: 'host-session', cwd: 'G:/isolated-project', instructions: 'Answer briefly.' };
@@ -9,10 +10,16 @@ export const nativeTurn = 'native-turn';
 
 export function fixture({
   resumeThread = nativeThread,
+  resumeFrames = [],
+  onResume,
+  onAccountRead,
+  onThreadRead,
   resumePreferences = { model: 'gpt-5.2', reasoningEffort: 'medium' },
   initializeUserAgent = 'clowder-ai/0.173.0 (Windows; x86_64)',
   interrupted = false,
   holdTurn = false,
+  onTurnStart,
+  onSteer,
   steerAcknowledgement = { turnId: nativeTurn },
   disconnect = false,
   configResponse = { config: { mcp_servers: {} }, origins: {} },
@@ -20,6 +27,7 @@ export function fixture({
 } = {}) {
   const processes = [];
   const starts = [];
+  const nextResumeFrames = [...resumeFrames];
   const turnRequested = Promise.withResolvers();
   const interruptRequested = Promise.withResolvers();
   const context = {
@@ -38,6 +46,7 @@ export function fixture({
           if (split > 0) stdout.write(bytes.subarray(0, split));
           stdout.write(bytes.subarray(split));
         };
+        const sendModel = (facts) => stdout.write(codexServedModelPrefix + JSON.stringify(facts) + '\n');
         const terminal = (threadId, turnId, status) =>
           send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status } } });
         const finish = () => {
@@ -53,14 +62,23 @@ export function fixture({
             writes.push(message);
             const reply = (result) => send({ id: message.id, result });
             if (message.method === 'initialize') reply({ userAgent: initializeUserAgent });
+            if (message.method === 'configRequirements/read') reply({ requirements: null });
+            if (message.method === 'account/read') onAccountRead?.({ message, reply, send });
+            if (message.method === 'thread/read') onThreadRead?.({ message, reply, send });
             if (message.method === 'config/read') {
               if (configResponse === null) send({ id: message.id, error: { code: -32601, message: 'Config unavailable' } });
               else reply(configResponse);
             }
             if (message.method === 'thread/start') reply({ thread: { id: nativeThread } });
-            if (message.method === 'thread/resume') reply({ thread: { id: resumeThread }, ...resumePreferences });
+            if (message.method === 'thread/resume') {
+              const frame = nextResumeFrames.shift();
+              if (frame === undefined) reply({ thread: { id: resumeThread }, ...resumePreferences });
+              else if (frame !== null) send({ id: message.id, ...frame });
+              onResume?.();
+            }
             if (message.method === 'turn/start') {
               turnRequested.resolve();
+              if (onTurnStart) return onTurnStart({ message, reply, send, sendModel });
               if (!interrupted && !holdTurn) {
                 send({ id: 'approval', method: 'item/commandExecution/requestApproval', params: { threadId: nativeThread, turnId: nativeTurn } });
                 send({ method: 'item/agentMessage/delta', params: { threadId: 'foreign', turnId: nativeTurn, delta: 'wrong' } });
@@ -75,6 +93,7 @@ export function fixture({
               if (disconnect) finish();
             }
             if (message.method === 'turn/steer') {
+              if (onSteer) return onSteer({ message, reply, send });
               if (steerAcknowledgement) reply(steerAcknowledgement);
               else send({ id: message.id, error: { code: -32603, message: 'Steer rejected' } });
             }
@@ -93,7 +112,7 @@ export function fixture({
             finish();
           },
         };
-        processes.push({ writes, lifecycle, terminal, send });
+        processes.push({ writes, lifecycle, terminal, send, disconnect: finish });
         return process;
       },
     },

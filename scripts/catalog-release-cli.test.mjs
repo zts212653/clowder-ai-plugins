@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { parse } from 'yaml';
 import { activateCatalog } from './catalog-activation.mjs';
+import { stageCatalogCandidates } from './catalog-stage-candidates.mjs';
 import { runReleaseCommand } from './catalog-release-cli.mjs';
 import { syncReleaseIssues } from './catalog-release-issues.mjs';
 
@@ -54,7 +55,16 @@ async function fixture(t) {
   const publish = row => published.set(`${row.artifact.packageName}@${row.version}`, row.artifact.integrity);
   publish(previous);
   const save = async () => {
-    for (const [name, value] of Object.entries({ candidate, catalog: live, 'release-plans': plans,
+    const taxonomy = {
+      schemaVersion: '1',
+      categories: ['core', 'workspace', 'connector', 'agent', 'media', 'other'],
+      plugins: Object.fromEntries(live.plugins.map(({ pluginId }) => [pluginId, {
+        category: 'core', setupLevel: 'zero-config', capabilityTags: ['panel'],
+        platforms: ['win32', 'darwin', 'linux'], summaryZh: '查看插件示例',
+      }])),
+    };
+
+    for (const [name, value] of Object.entries({ candidate, catalog: live, taxonomy, 'release-plans': plans,
       'initial-plugins': { schemaVersion: 1, plugins: [{ pluginId: 'official.example', enabled: true }] } })) {
       await writeFile(join(root, `catalog/${name}.json`), `${JSON.stringify(value, null, 2)}\n`);
     }
@@ -118,6 +128,73 @@ test('source PR → merge → npm publication → scoped catalog PR stays green,
   assert.match(f.issues[1].body, /Combined acceptance passes/);
 });
 
+test('exact Host contract activation keeps the predecessor shared and resolves only the scoped release', async t => {
+  const f = await fixture(t);
+  const hostContract = '0.4.0-candidate.3';
+  const selected = { ...f.options, pluginIds: ['official.example'], hostContract };
+  const next = await f.release('official.example', '0.1.0-alpha.2');
+  next.contractVersion = hostContract;
+  const later = await f.release('official.example', '0.1.0-alpha.3');
+  later.contractVersion = hostContract;
+  const plan = { ...f.plan('official.example', next, 'defer'), hostContract };
+  f.candidate.plugins[0].versions.unshift(next); f.plans.releases.push(plan);
+  await f.save();
+  await mkdir(join(f.root, 'catalog/host-contracts'));
+  const overlayPath = join(f.root, 'catalog/host-contracts/0.4.0-candidate.3.json');
+  const empty = { schemaVersion: '1', plugins: [] };
+  await writeFile(overlayPath, JSON.stringify(empty));
+  const sharedPath = join(f.root, 'catalog/catalog.json');
+  const sharedBefore = await readFile(sharedPath, 'utf8');
+  await runReleaseCommand(['--check-plan', '--base-sha', f.base], f.options);
+  await assert.rejects(activateCatalog({ ...f.options, pluginIds: ['official.example'] }), /use the release plan destination/);
+  await assert.rejects(activateCatalog({ ...selected, hostContract: '0.4.0-candidate.4' }), /use the release plan destination/);
+  await assert.rejects(activateCatalog(selected), /still deferred/);
+
+  plan.disposition = 'activate';
+  await f.save();
+  await assert.rejects(activateCatalog(selected), /published immutable identity/);
+  f.publish(next);
+  await assert.rejects(activateCatalog({ ...selected, readArchive: async () => Buffer.from('bad archive') }), /integrity mismatch/);
+  assert.deepEqual(JSON.parse(await readFile(overlayPath, 'utf8')), empty);
+  const pending = await runReleaseCommand(['--audit', '--notify'], f.options);
+  assert.equal(pending.rows[0].state, 'activation-pending');
+  assert.match(f.issues[0].body, /--host-contract 0\.4\.0-candidate\.3/);
+
+  const requests = [];
+  await assert.rejects(activateCatalog({ ...selected, readArchive: async url => {
+    await writeFile(overlayPath, JSON.stringify(empty) + '\n');
+    return f.options.readArchive(url);
+  } }), /Scoped catalog changed/);
+  assert.equal(await readFile(overlayPath, 'utf8'), JSON.stringify(empty) + '\n');
+  await activateCatalog({ ...selected, readArchive: async url => {
+    requests.push(url);
+    return f.options.readArchive(url);
+  } });
+  assert.deepEqual(requests, [next.artifact.tarballUrl]);
+  const overlay = JSON.parse(await readFile(overlayPath, 'utf8'));
+  assert.deepEqual(overlay.plugins[0].versions, [next], 'the overlay has no shared predecessor copy');
+  assert.equal(await readFile(sharedPath, 'utf8'), sharedBefore);
+  await runReleaseCommand(['--check-plan', '--base-sha', f.base], f.options);
+  const audited = await runReleaseCommand(['--audit', '--notify'], f.options);
+  assert.equal(audited.rows[0].state, 'active');
+  assert.match(audited.message, /0\.4\.0-candidate\.3 \| active \| yes/);
+  assert.equal(f.issues[0].state, 'closed');
+
+  const activeBase = f.commit('Activate exact Host catalog release');
+  f.candidate.plugins[0].versions.unshift(later);
+  f.plans.releases.push({ ...f.plan('official.example', later), hostContract });
+  f.publish(later);
+  await f.save();
+  await activateCatalog(selected);
+  const extended = JSON.parse(await readFile(overlayPath, 'utf8'));
+  assert.deepEqual(extended.plugins[0].versions, [later, next]);
+  await runReleaseCommand(['--check-plan', '--base-sha', activeBase], f.options);
+  extended.plugins[0].versions.pop();
+  await writeFile(overlayPath, JSON.stringify(extended));
+  await assert.rejects(runReleaseCommand(['--check-plan', '--base-sha', activeBase], f.options), /cannot remove or rewrite/);
+  assert.equal(await readFile(sharedPath, 'utf8'), sharedBefore);
+});
+
 test('manual publication without a plan creates an unowned reminder without failing the audit', async t => {
   const f = await fixture(t), next = await f.release('official.example', '0.1.0-alpha.2');
   f.candidate.plugins[0].versions.unshift(next); f.publish(next); await f.save();
@@ -136,6 +213,51 @@ test('audit still refuses corrupt published identity and does not swallow notifi
   await assert.rejects(runReleaseCommand(['--audit', '--notify'], { ...f.options,
     notify: () => { throw new Error('GitHub delivery unavailable'); } }), /GitHub delivery unavailable/);
 });
+
+test('stage candidate and defer from a verified pack without touching live discovery', async t => {
+  const f = await fixture(t);
+  const pluginId = 'official.example', version = '0.1.1-alpha.1';
+  await writeFile(join(f.root, 'package/plugin.yaml'), JSON.stringify({
+    pluginId, version, contractVersion: '0.1.0', name: 'Example updated',
+    description: 'New candidate description', features: [{ id: 'example', name: 'Example', resources: [] }],
+  }));
+  const { artifact } = await f.release(pluginId, version);
+  const filename = 'candidate.tgz';
+  const bytes = f.archives.get(artifact.tarballUrl);
+  const receiptPath = join(f.root, 'pack.json');
+  await writeFile(join(f.root, filename), bytes);
+  const receipt = { name: artifact.packageName, version, filename,
+    size: bytes.length, integrity: artifact.integrity, shasum: artifact.shasum };
+  const request = {
+    owner: 'codex', reviewBy: '2026-11-05T08:00:00Z',
+    sourceRef: 'https://github.com/example/plugins/issues/1',
+    reason: 'Wait for paired Host acceptance.',
+    condition: 'Verify the Windows installation and publish after approval.',
+    packReceipts: [receiptPath],
+  };
+  const read = name => readFile(join(f.root, `catalog/${name}.json`), 'utf8');
+  const before = await Promise.all(['catalog', 'candidate', 'release-plans'].map(read));
+  await writeFile(receiptPath, JSON.stringify([{ ...receipt, size: receipt.size + 1 }]));
+  await assert.rejects(stageCatalogCandidates({ root: f.root, request, now }), /archive size mismatch/);
+  assert.deepEqual(await Promise.all(['catalog', 'candidate', 'release-plans'].map(read)), before);
+  await writeFile(receiptPath, JSON.stringify([receipt]));
+  assert.deepEqual(await stageCatalogCandidates({ root: f.root, request, now }), [`${pluginId}@${version}`]);
+  assert.equal(await read('catalog'), before[0]);
+  const [candidate] = JSON.parse(await read('candidate')).plugins;
+  assert.equal(candidate.description, 'New candidate description');
+  assert.deepEqual(candidate.versions, [{ version, contractVersion: '0.1.0', manifestPath: 'plugin.yaml', artifact }, f.previous]);
+  assert.deepEqual(JSON.parse(await read('release-plans')).releases, [{
+    pluginId, version, integrity: artifact.integrity, disposition: 'defer',
+    owner: request.owner, reviewBy: request.reviewBy, sourceRef: request.sourceRef,
+    reason: request.reason, condition: request.condition,
+  }]);
+  const staged = await Promise.all(['candidate', 'release-plans'].map(read));
+  await writeFile(receiptPath, JSON.stringify({ ...receipt, published: false, headSha: f.base,
+    sha256: createHash('sha256').update(bytes).digest('hex') }));
+  await stageCatalogCandidates({ root: f.root, request, now });
+  assert.deepEqual(await Promise.all(['candidate', 'release-plans'].map(read)), staged);
+});
+
 
 test('PR base uses exact Git objects and rejects shell/option injection', async t => {
   const f = await fixture(t);

@@ -1,4 +1,5 @@
-// Protocol logic from agent-access-plugin/src/runtime/opencode-event-parser.ts.
+import { isAcpTokenCount } from '../../../acp-runtime-utils/src/usage.mjs';
+
 const IGNORED = {
     kind: 'ignored'
 };
@@ -10,27 +11,17 @@ function asEvent(value) {
 function readTimestamp(event) {
     return typeof event.timestamp === 'number' ? event.timestamp : Date.now();
 }
-function readError(event) {
-    const data = event.error?.data;
-    const message = data?.message ?? event.error?.message ?? event.error?.name ?? 'opencode error';
-    const statusCode = typeof data?.statusCode === 'number' && Number.isInteger(data.statusCode) ? data.statusCode : undefined;
-    return {
-        message,
-        ...statusCode !== undefined ? {
-            statusCode
-        } : {}
-    };
-}
 function readUsage(event) {
     const tokens = event.part?.tokens;
-    const freshInput = tokens?.input;
-    const cacheRead = tokens?.cache?.read;
-    const cacheWrite = tokens?.cache?.write;
-    const output = tokens?.output;
-    const total = tokens?.total;
-    const cost = typeof event.part?.cost === 'number' ? event.part.cost : undefined;
+    const freshInput = isAcpTokenCount(tokens?.input) ? tokens.input : undefined;
+    const cacheRead = isAcpTokenCount(tokens?.cache?.read) ? tokens.cache.read : undefined;
+    const cacheWrite = isAcpTokenCount(tokens?.cache?.write) ? tokens.cache.write : undefined;
+    const output = isAcpTokenCount(tokens?.output) ? tokens.output : undefined;
+    const total = isAcpTokenCount(tokens?.total) ? tokens.total : undefined;
+    const cost = Number.isFinite(event.part?.cost) && event.part.cost >= 0 ? event.part.cost : undefined;
     const hasInput = freshInput != null || cacheRead != null || cacheWrite != null;
-    const totalInput = hasInput ? (freshInput ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0) : undefined;
+    const sum = (freshInput ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0);
+    const totalInput = hasInput && isAcpTokenCount(sum) ? sum : undefined;
     if (totalInput == null && output == null && total == null) return null;
     return {
         ...totalInput != null ? {
@@ -102,17 +93,7 @@ export function normalizeOpenCodeEvent(value) {
                 };
             }
         case 'error':
-            {
-                const { message, statusCode } = readError(event);
-                return {
-                    kind: 'error',
-                    message,
-                    ...statusCode !== undefined ? {
-                        statusCode
-                    } : {},
-                    timestamp
-                };
-            }
+            return { kind: 'error', timestamp };
         case 'step_finish':
             {
                 const usage = readUsage(event);

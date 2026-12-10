@@ -1,19 +1,44 @@
 import { readFileSync, statSync } from 'node:fs';
 
+/** Host-authenticated dispatch supplied only while a declared schedule occurrence runs. */
+export interface PluginScheduledActionContext {
+  readonly schedule: {
+    readonly contributionId: string;
+    readonly occurrenceId: string;
+    readonly scheduledAt?: string;
+    readonly timeZone: string;
+  };
+  readonly signal: AbortSignal;
+}
+
 /** Host-authenticated context passed separately from a module action's input. */
 export interface PluginActionContext {
+  readonly signal?: AbortSignal;
   readonly catId: string;
   readonly threadId: string;
   readonly userId: string;
   readonly invocationId: string;
+  readonly producerKind?: 'invocation' | 'agent-key';
   /** Host-admitted output identity; absent for ordinary, settings and unsupported Host calls. */
   readonly outputOperation?: { readonly id: string };
   /** Authentication-grade Host fact; matching userId alone is never owner permission. */
   readonly ownerAuthProvenance?: 'strict' | 'compatibility_fallback' | 'unknown';
+  /** Authenticated browser session, with request confirmation when supplied by the Host. */
+  readonly browserAuthority?: 'session' | 'confirmed';
+  /** Digest coordinates captured after a browser mutation is authenticated. */
+  readonly browserActionBinding?: {
+    readonly sessionBindingDigest: string;
+    readonly csrfVerificationDigest: string;
+  };
+  /** Latest usage of an authenticated callback invocation, when the Host can determine it. */
+  readonly invocationLatest?: boolean;
+  readonly ownerDisplayName?: string;
   /** Detached Host policy facts. A consumer must not treat their presence as unrestricted authority. */
   readonly toolExecutionPolicy?: Readonly<Record<string, unknown>>;
   /** Exact invocation origin, separate from a primary/adopted-hold source projection. */
   readonly originTriggerMessageId?: string;
+  /** Exact source admitted by the Host transport during this authenticated request. */
+  readonly acceptedSource?: { readonly threadId: string; readonly messageId: string };
   readonly source?: {
     readonly kind: 'primary' | 'adopted_hold';
     readonly sourceMessageId: string;

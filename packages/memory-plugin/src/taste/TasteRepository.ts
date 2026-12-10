@@ -7,9 +7,16 @@ import { type PublishedTasteSnapshot, publishedTasteSnapshot } from './Published
 
 const execFileAsync = promisify(execFile);
 
+function isUnavailableGit(error: unknown): boolean {
+  const { code, stderr } = error as { code?: unknown; stderr?: string };
+  return code === 'ENOENT' ||
+    (code === 128 && /^fatal: (?:not a git repository\b|detected dubious ownership\b)/.test(stderr ?? ''));
+}
+
 export interface TasteRepository {
   canonicalRoot(): string;
   canonicalRootAsync?(): Promise<string>;
+  privateRoot?(): string | undefined;
   approvalLockKey(): string;
   publishedSnapshot?(): Promise<PublishedTasteSnapshot | null>;
 }
@@ -59,8 +66,12 @@ function parseWorktrees(raw: string): GitWorktree[] {
 export class FileTasteRepository implements PublishableTasteRepository {
   private readonly projectRoot: string;
 
-  constructor(projectRoot: string) {
+  constructor(projectRoot: string, private readonly privateDataRoot?: string) {
     this.projectRoot = resolve(projectRoot);
+  }
+
+  privateRoot() {
+    return this.privateDataRoot;
   }
 
   canonicalRoot(): string {
@@ -101,9 +112,28 @@ export class FileTasteRepository implements PublishableTasteRepository {
     return resolve(runGit(this.projectRoot, ['rev-parse', '--show-toplevel']));
   }
 
-  publishedSnapshot(): Promise<PublishedTasteSnapshot | null> {
-    // Git resolves the repository from cwd; published reads need no synchronous root probe.
-    return publishedTasteSnapshot(this.projectRoot);
+  async publishedSnapshot(): Promise<PublishedTasteSnapshot | null> {
+    try {
+      return await publishedTasteSnapshot(this.projectRoot);
+    } catch (error) {
+      if (isUnavailableGit(error)) return null;
+      throw error;
+    }
+  }
+
+  async publicationSource(): Promise<'no_git' | 'published' | 'not_published'> {
+    let inside: string;
+    try {
+      const result = await execFileAsync('git', ['rev-parse', '--is-inside-work-tree'], {
+        cwd: this.projectRoot, encoding: 'utf8', timeout: 5000, env: { ...process.env, LC_ALL: 'C' },
+      });
+      inside = result.stdout.trim();
+    } catch (error) {
+      if (isUnavailableGit(error)) return 'no_git';
+      throw error;
+    }
+    if (inside !== 'true') return 'no_git';
+    return await this.publishedSnapshot() ? 'published' : 'not_published';
   }
 
   approvalLockKey(): string {

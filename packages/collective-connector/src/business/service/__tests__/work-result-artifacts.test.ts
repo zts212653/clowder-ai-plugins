@@ -1,8 +1,19 @@
 import { createHash } from 'node:crypto';
 import { collectiveWorkResultFilePath } from '../../contracts/index.js';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { startCollectiveServer } from '../http-server.js';
 import { admittedWorkWithFileFixture } from './work-result-file.fixture.js';
+
+function waitForPublication(f: Awaited<ReturnType<typeof admittedWorkWithFileFixture>>) {
+  return vi.waitFor(async () => {
+    const [publication] = await f.store.pollArtifactPublications(f.connection.endpointCredential, {
+      ...f.coordinates,
+      connectionId: f.connection.connectionId,
+    });
+    if (!publication) throw new Error('Expected a Work result publication operation');
+    return publication;
+  }, { timeout: 5_000 });
+}
 
 it('promotes the exact current Markdown Work result through the authenticated HTTP route', async () => {
   const f = await admittedWorkWithFileFixture();
@@ -62,18 +73,7 @@ it('promotes the exact current Markdown Work result through the authenticated HT
       headers: { authorization: `Bearer ${f.owner.sessionToken}`, 'content-type': 'application/json' },
       body: JSON.stringify(promotionInput),
     });
-    let operation: Awaited<ReturnType<typeof f.store.pollArtifactPublications>>[number] | undefined;
-    for (let attemptIndex = 0; attemptIndex < 40 && !operation; attemptIndex += 1) {
-      operation = (
-        await f.store.pollArtifactPublications(f.connection.endpointCredential, {
-          ...f.coordinates,
-          connectionId: f.connection.connectionId,
-        })
-      )[0];
-      if (!operation) await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    expect(operation).toBeTruthy();
-    if (!operation) throw new Error('Expected a Work result publication operation');
+    const operation = await waitForPublication(f);
     expect(operation.bytesBase64).toBe(f.workResultFile.contentBase64);
     expect(operation.publication).toMatchObject({
       workId: f.work.workId,
@@ -214,17 +214,7 @@ it('revalidates a prepared Work result until the owner publication effect is adm
     (publication) => ({ status: 'published' as const, publication }),
     (error: unknown) => ({ status: 'rejected' as const, error }),
   );
-  let prepared: Awaited<ReturnType<typeof f.store.pollArtifactPublications>>[number] | undefined;
-  for (let attemptIndex = 0; attemptIndex < 40 && !prepared; attemptIndex += 1) {
-    prepared = (
-      await f.store.pollArtifactPublications(f.connection.endpointCredential, {
-        ...f.coordinates,
-        connectionId: f.connection.connectionId,
-      })
-    )[0];
-    if (!prepared) await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  expect(prepared).toBeTruthy();
+  await waitForPublication(f);
   const ready = f.store
     .listCollectiveCollaboration(f.owner.sessionToken, f.coordinates.collectiveId)
     .works.find((candidate) => candidate.workId === f.work.workId);

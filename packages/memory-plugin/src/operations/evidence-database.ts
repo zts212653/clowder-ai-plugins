@@ -1,3 +1,5 @@
+import { threadRecallDocumentGuard } from '../message-search/thread-recall-read-boundary.js';
+
 /** A value the shared connection accepts as a bound parameter. */
 type SqlValue = string | number | bigint | null | Uint8Array;
 
@@ -10,6 +12,7 @@ export interface SearchFilters {
   readonly dateTo: string | undefined;
   /** Whether rows reserved for pull surfaces are admitted. */
   readonly includePullOnly: boolean;
+  readonly includeBackstop?: boolean;
 }
 
 export interface DocRow {
@@ -24,6 +27,7 @@ export interface DocRow {
   source_hash: string | null;
   updated_at: string;
   authority: string | null;
+  activation: string | null;
   superseded_by: string | null;
   bm25: number | null;
 }
@@ -40,12 +44,12 @@ export interface PassageRow {
 
 /** Columns the retrieval shape needs; storage bookkeeping stays in the database. */
 const COLUMNS = `d.anchor, d.kind, d.status, d.title, d.summary, d.source_path,
-  d.source_hash, d.updated_at, d.authority, d.superseded_by, d.keywords, d.provenance_tier`;
+  d.source_hash, d.updated_at, d.authority, d.superseded_by, d.keywords, d.provenance_tier, d.activation`;
 
 const PASSAGE_COLUMNS = `p.doc_anchor, p.passage_id, p.content, p.speaker, p.position, p.created_at`;
 
 /** The shared document filters, applied identically to every pass. */
-function whereClause(filters: SearchFilters, params: SqlValue[]): string {
+function whereClause(filters: SearchFilters, params: SqlValue[], recallGuard: string): string {
   let sql = '';
   if (filters.kind !== undefined) {
     sql += ' AND d.kind = ?';
@@ -69,7 +73,8 @@ function whereClause(filters: SearchFilters, params: SqlValue[]): string {
   // recall, and they are admitted only when the caller established that it is
   // pulling.
   if (!filters.includePullOnly) sql += " AND COALESCE(d.activation, 'query') != 'pull_only'";
-  return sql + " AND COALESCE(d.activation, 'query') != 'backstop'";
+  if (!filters.includeBackstop) sql += " AND COALESCE(d.activation, 'query') != 'backstop'";
+  return sql + recallGuard;
 }
 
 /**
@@ -79,8 +84,8 @@ function whereClause(filters: SearchFilters, params: SqlValue[]): string {
  * time boundaries have to be expressed as a membership test: a passage whose
  * document the caller may not see is not a passage the caller may see.
  */
-function passageScopeClause(filters: SearchFilters, params: SqlValue[]): string {
-  return ` AND p.doc_anchor IN (SELECT d.anchor FROM evidence_docs d WHERE 1 = 1${whereClause(filters, params)})`;
+function passageScopeClause(filters: SearchFilters, params: SqlValue[], recallGuard: string): string {
+  return ` AND p.doc_anchor IN (SELECT d.anchor FROM evidence_docs d WHERE 1 = 1${whereClause(filters, params, recallGuard)})`;
 }
 
 /**
@@ -117,7 +122,7 @@ function passageClause(filters: SearchFilters, params: SqlValue[], alias: string
  */
 export interface EvidenceDatabase {
   exactAnchor(query: string, filters: SearchFilters): DocRow[];
-  fts(ftsQuery: string, filters: SearchFilters, limit: number): DocRow[];
+  fts(ftsQuery: string, filters: SearchFilters, limit: number, options?: { callbackOrder: true }): DocRow[];
   lexicalBackfill(
     literalWords: readonly string[],
     filters: SearchFilters,
@@ -154,6 +159,8 @@ export interface EvidenceConnection {
  * evidence writes would no longer cover every writer it is meant to.
  */
 export function createEvidenceReader(db: EvidenceConnection): EvidenceDatabase {
+  let recallGuard: string | undefined;
+  const guard = () => (recallGuard ??= threadRecallDocumentGuard(db, 'd.anchor'));
   // The driver types every row as a loose record; the projections above select
   // exactly these columns from the Host's own schema, so this is the one place
   // that conversion happens.
@@ -162,15 +169,23 @@ export function createEvidenceReader(db: EvidenceConnection): EvidenceDatabase {
     exactAnchor(query, filters) {
       const params: SqlValue[] = [query];
       const sql = `SELECT ${COLUMNS}, NULL AS bm25 FROM evidence_docs d
-        WHERE d.anchor = ? COLLATE NOCASE${whereClause(filters, params)} LIMIT 1`;
+        WHERE d.anchor = ? COLLATE NOCASE${whereClause(filters, params, guard())} LIMIT 1`;
       return rows(sql, params);
     },
-    fts(ftsQuery, filters, limit) {
+    fts(ftsQuery, filters, limit, options) {
       const params: SqlValue[] = [ftsQuery];
+      const ordering = options?.callbackOrder
+        ? `CASE WHEN d.authority = 'constitutional' THEN 0
+             WHEN d.superseded_by IS NOT NULL OR d.status IN ('superseded', 'drifted', 'stale', 'historical', 'retired', 'invalidated') THEN 1
+             ELSE 0 END,
+           (d.source_path LIKE 'archive/%'),
+           CASE WHEN d.provenance_tier = 'authoritative' THEN 0 WHEN d.provenance_tier IS NOT NULL THEN 1 ELSE 2 END,
+           bm25`
+        : 'bm25';
       const sql = `SELECT ${COLUMNS}, bm25(evidence_fts, 5.0, 1.0, 2.0) AS bm25
         FROM evidence_fts f JOIN evidence_docs d ON d.rowid = f.rowid
-        WHERE evidence_fts MATCH ?${whereClause(filters, params)}
-        ORDER BY bm25 LIMIT ?`;
+        WHERE evidence_fts MATCH ?${whereClause(filters, params, guard())}
+        ORDER BY ${ordering} LIMIT ?`;
       params.push(limit);
       return rows(sql, params);
     },
@@ -186,7 +201,7 @@ export function createEvidenceReader(db: EvidenceConnection): EvidenceDatabase {
         return [needle, needle, needle];
       }) as SqlValue[];
       const sql = `SELECT ${COLUMNS}, NULL AS bm25, ${projection} AS literal_backfill_match FROM evidence_docs d
-        WHERE (${conditions})${whereClause(filters, params)}${limit === undefined ? '' : ' LIMIT ?'}`;
+        WHERE (${conditions})${whereClause(filters, params, guard())}${limit === undefined ? '' : ' LIMIT ?'}`;
       if (limit !== undefined) params.push(limit);
       return rows(sql, params);
     },
@@ -196,7 +211,7 @@ export function createEvidenceReader(db: EvidenceConnection): EvidenceDatabase {
       // ranking, so the SQL must not reorder them.
       const params: SqlValue[] = [...anchors];
       const sql = `SELECT ${COLUMNS}, NULL AS bm25 FROM evidence_docs d
-        WHERE d.anchor IN (${anchors.map(() => '?').join(',')})${whereClause(filters, params)}`;
+        WHERE d.anchor IN (${anchors.map(() => '?').join(',')})${whereClause(filters, params, guard())}`;
       const byAnchor = new Map(rows(sql, params).map((row) => [row.anchor, row]));
       return anchors.flatMap((anchor) => {
         const row = byAnchor.get(anchor);
@@ -207,7 +222,7 @@ export function createEvidenceReader(db: EvidenceConnection): EvidenceDatabase {
       const params: SqlValue[] = [ftsQuery];
       const sql = `SELECT ${PASSAGE_COLUMNS} FROM passage_fts f
         JOIN evidence_passages p ON p.rowid = f.rowid
-        WHERE passage_fts MATCH ?${passageScopeClause(filters, params)}${passageClause(filters, params, 'p')}
+        WHERE passage_fts MATCH ?${passageScopeClause(filters, params, guard())}${passageClause(filters, params, 'p')}
         ORDER BY f.rank LIMIT ?`;
       return db.prepare(sql).all(...params, limit) as PassageRow[];
     },
@@ -218,7 +233,7 @@ export function createEvidenceReader(db: EvidenceConnection): EvidenceDatabase {
       const sql = `WITH passage_hits(doc_anchor, passage_id) AS (VALUES ${coordinates})
         SELECT ${PASSAGE_COLUMNS} FROM passage_hits h
         JOIN evidence_passages p ON p.doc_anchor = h.doc_anchor AND p.passage_id = h.passage_id
-        WHERE 1 = 1${passageScopeClause(filters, params)}${passageClause(filters, params, 'p')}`;
+        WHERE 1 = 1${passageScopeClause(filters, params, guard())}${passageClause(filters, params, 'p')}`;
       const found = new Map(
         (db.prepare(sql).all(...params) as PassageRow[]).map((row) => [
           `${row.doc_anchor}\u001f${row.passage_id}`,
@@ -236,7 +251,7 @@ export function createEvidenceReader(db: EvidenceConnection): EvidenceDatabase {
         .prepare(
           `SELECT ${PASSAGE_COLUMNS} FROM evidence_passages p
            WHERE p.doc_anchor = ? AND p.position BETWEEN ? AND ?
-           ${passageScopeClause(filters, params)}${passageClause(filters, params, 'p')} ORDER BY p.position, p.passage_id`,
+           ${passageScopeClause(filters, params, guard())}${passageClause(filters, params, 'p')} ORDER BY p.position, p.passage_id`,
         )
         .all(...params) as PassageRow[];
     },

@@ -4,6 +4,7 @@ import {
   isAgyAnonymousCompletion,
 } from './agy-step-evidence.mjs';
 import {
+  agyMcpToolName,
   joinAgySubagentOutputs,
   parseAgyResultFields,
   parseAgySubagentFields,
@@ -211,6 +212,28 @@ function absorbStep(state, observed) {
   }
   if (event.stepType !== 'tool' || !event.toolName) return;
   const previous = state.toolCalls.get(event.stepIndex);
+  if (previous?.identityConflict) return;
+  const priorParameters = previous?.parameters;
+  const reportedParameters = event.toolParameters;
+  const priorMcpName = agyMcpToolName(previous?.toolName, priorParameters);
+  const changedMcpName = priorMcpName && reportedParameters &&
+    ['ServerName', 'ToolName'].some((field) =>
+      Object.hasOwn(reportedParameters, field) && reportedParameters[field] !== priorParameters[field],
+    );
+  if (previous && (event.toolName !== previous.toolName || changedMcpName)) {
+    const detail = 'step ' + event.stepIndex + ': tool identity changed during an existing step';
+    state.anomalies.push({ kind: 'invalid_tool_identity', detail });
+    state.toolCalls.set(event.stepIndex, {
+      ...previous,
+      identityConflict: true,
+      ...(previous.state !== 'DONE' && {
+        state: 'ERROR',
+        errorMessage: [previous.errorMessage, 'Native tool result unconfirmed: ' + detail].filter(Boolean).join('\n\n'),
+      }),
+    });
+    return;
+  }
+  if (previous?.state === 'DONE' && event.anomalies.length) return;
   const hadPriorDone = previous
     ? previous.state === 'DONE'
       ? true
@@ -221,7 +244,9 @@ function absorbStep(state, observed) {
     state: event.state,
     rawState: event.rawState,
     toolName: event.toolName,
-    parameters: event.toolParameters ?? previous?.parameters ?? {},
+    parameters: priorMcpName
+      ? { ...reportedParameters, ...priorParameters }
+      : reportedParameters ?? priorParameters ?? {},
     output: event.toolOutput ?? previous?.output ?? '',
     errorMessage: event.anomalies.length
       ? (previous?.errorMessage ?? event.toolErrorMessage ?? null)

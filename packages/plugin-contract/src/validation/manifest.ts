@@ -1,45 +1,21 @@
-import { createRequire } from 'node:module';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import ajvFormats from 'ajv-formats';
 
 import type { PluginManifest, ProjectOutputRequest, ProjectOutputResult } from '../generated/contract.generated.js';
 import { projectOutputProblem } from './project-output.js';
 
-const require = createRequire(import.meta.url);
-const Ajv2020: new (options: {
-  readonly allErrors: boolean;
-  readonly strict: boolean;
-}) => AjvInstance = require('ajv/dist/2020');
-const addFormats: (ajv: AjvInstance) => void = require('ajv-formats');
-const pluginMetadataSchema = require(
-  '@clowder-ai/plugin-contract/schemas/plugin-metadata'
-) as Record<string, unknown>;
-const manifestSchema = require('@clowder-ai/plugin-contract/schemas/manifest') as Record<
-  string,
-  unknown
->;
-const messagingSchema = require('@clowder-ai/plugin-contract/schemas/messaging') as Record<
-  string,
-  unknown
->;
-const signalSchema = require('@clowder-ai/plugin-contract/schemas/signals') as Record<
-  string,
-  unknown
->;
+import manifestSchema from '@clowder-ai/plugin-contract/schemas/manifest' with { type: 'json' };
+import messagingSchema from '@clowder-ai/plugin-contract/schemas/messaging' with { type: 'json' };
+import pluginMetadataSchema from '@clowder-ai/plugin-contract/schemas/plugin-metadata' with { type: 'json' };
+import signalSchema from '@clowder-ai/plugin-contract/schemas/signals' with { type: 'json' };
+
+const addFormats = ajvFormats as unknown as (ajv: Ajv2020) => void;
 
 interface AjvErrorObject {
   readonly instancePath: string;
   readonly schemaPath: string;
   readonly keyword: string;
   readonly message?: string;
-}
-
-interface AjvValidateFunction {
-  (value: unknown): boolean;
-  readonly errors?: readonly AjvErrorObject[] | null;
-}
-
-interface AjvInstance {
-  addSchema(schema: Record<string, unknown>, id?: string): void;
-  compile(schema: Record<string, unknown>): AjvValidateFunction;
 }
 
 function boundedOutput(value: unknown): boolean {
@@ -73,9 +49,9 @@ export type ManifestValidationResult =
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats(ajv);
-ajv.addSchema(pluginMetadataSchema, pluginMetadataSchema['$id'] as string);
-ajv.addSchema(signalSchema, signalSchema['$id'] as string);
-ajv.addSchema(messagingSchema, messagingSchema['$id'] as string);
+ajv.addSchema(pluginMetadataSchema, pluginMetadataSchema['$id']);
+ajv.addSchema(signalSchema, signalSchema['$id']);
+ajv.addSchema(messagingSchema, messagingSchema['$id']);
 const validateSchema = ajv.compile(manifestSchema);
 const validateOutputRequest = ajv.compile({ $ref: `${manifestSchema['$id']}#/$defs/ProjectOutputRequest` });
 const validateOutputResult = ajv.compile({ $ref: `${manifestSchema['$id']}#/$defs/ProjectOutputResult` });
@@ -618,6 +594,7 @@ export function validateManifest(value: unknown): ManifestValidationResult {
           contribution.type === 'media-source' ||
           contribution.type === 'limb' ||
           contribution.type === 'connector' ||
+          contribution.type === 'lifecycle-hook' ||
           contribution.type === 'cloud-conversation-host',
       );
       if (runtimeContributionIndex !== -1) {

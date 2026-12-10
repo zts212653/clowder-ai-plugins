@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import plugin from '../src/adapter.mjs';
+import { fixturePrintPort } from './print-port-fixture.mjs';
 
 const executable = process.env.CLOWDER_CLAUDE_CANDIDATE_EXECUTABLE;
 const nativeId = 'd430167d-c10d-4364-9fce-1466017536e7';
@@ -18,15 +19,13 @@ test('Claude Code requires a scoped identity file, native binding and successful
   const session = { sessionId: 'fixture', instructions: 'fixture role' };
   const context = {
     signal: new AbortController().signal,
-    nativeRuntime: { prepare: async () => ({}) },
+    nativeRuntime: fixturePrintPort(undefined, 'unavailable'),
   };
   assert.equal((await actions.openSession(session, context)).code, 'failed');
-  context.nativeRuntime.prepare = async () => ({ agentFile: 'private-file' });
   assert.equal((await actions.openSession({ ...session, resume: { nativeSessionId: nativeId } }, context)).code, 'resume_unavailable');
+  context.nativeRuntime.identity = 'ready';
   assert.equal((await actions.openSession(session, context)).ok, true);
-  context.nativeRuntime.run = async function* ({ args, stdin }) {
-    assert.ok(args.includes('--system-prompt-file'));
-    assert.equal(stdin, 'fixture prompt');
+  context.nativeRuntime.run = async function* () {
     yield { kind: 'record', value: { type: 'system', subtype: 'init', session_id: nativeId } };
     yield { kind: 'exit', code: 0 };
   };
@@ -39,14 +38,13 @@ test('Claude Code requires a scoped identity file, native binding and successful
 test('Claude CLI only classifies a differing saved identity as stale', async () => {
   const { actions } = plugin.create().start();
   const input = { sessionId: 'resume', instructions: 'fixture role', resume: { nativeSessionId: nativeId } };
-  const context = { signal: new AbortController().signal, nativeRuntime: { prepare: async () => ({}) } };
-  const stale = 'f'.repeat(64);
+  const context = { signal: new AbortController().signal, nativeRuntime: fixturePrintPort(undefined, 'unavailable') };
   assert.equal((await actions.openSession(input, context)).identityStatus, undefined);
-  context.nativeRuntime.prepare = async () => ({ sessionFingerprint: stale });
+  context.nativeRuntime.identity = 'stale';
   assert.deepEqual(await actions.openSession(input, context), {
     ok: false, code: 'resume_unavailable', reason: 'Claude Code identity changed', identityStatus: 'stale',
   });
-  context.nativeRuntime.prepare = async () => ({ nativeSessionId: nativeId, agentFile: 'private-file' });
+  context.nativeRuntime.identity = 'ready';
   assert.deepEqual(await actions.openSession(input, context), {
     ok: true, binding: { state: 'bound', nativeSessionId: nativeId },
   });
@@ -58,7 +56,7 @@ test('Claude CLI reports total input, last primary message usage and the observe
   const model = 'claude-opus-4-6';
   const context = {
     signal: new AbortController().signal,
-    nativeRuntime: { prepare: async () => ({ agentFile: 'private-file' }) },
+    nativeRuntime: fixturePrintPort(),
   };
   const message = (id, usage, parent = null) => ({
     type: 'stream_event',
@@ -101,17 +99,14 @@ test('Claude CLI reports only an owned native compaction boundary', async () => 
   const eventId = '15465c48-3612-434c-8aa9-33d926bfb33f';
   const context = {
     signal: new AbortController().signal,
-    nativeRuntime: {
-      prepare: async () => ({ agentFile: 'private-file' }),
-      async *run() {
+    nativeRuntime: fixturePrintPort(async function* () {
         yield { kind: 'record', value: { type: 'system', subtype: 'init', session_id: nativeId } };
         yield { kind: 'record', value: { type: 'system', subtype: 'compact_boundary', uuid: eventId } };
         yield { kind: 'record', value: { type: 'system', subtype: 'compact_boundary', uuid: 'malformed', session_id: nativeId } };
         yield { kind: 'record', value: { type: 'system', subtype: 'compact_boundary', uuid: eventId, session_id: nativeId } };
         yield { kind: 'record', value: { type: 'result', subtype: 'success' } };
         yield { kind: 'exit', code: 0 };
-      },
-    },
+    }),
   };
   assert.equal((await actions.openSession(session, context)).ok, true);
   const events = await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'turn', prompt: 'compact fixture' }, context));
@@ -126,9 +121,7 @@ test('Claude CLI only publishes explicitly tagged assistant narration', async ()
   const session = { sessionId: 'narration', instructions: 'fixture role' };
   const context = {
     signal: new AbortController().signal,
-    nativeRuntime: {
-      prepare: async () => ({ agentFile: 'private-file' }),
-      run: async function* () {
+    nativeRuntime: fixturePrintPort(async function* () {
         yield { kind: 'record', value: { type: 'system', subtype: 'init', session_id: nativeId } };
         yield { kind: 'record', value: {
           type: 'assistant',
@@ -145,8 +138,7 @@ test('Claude CLI only publishes explicitly tagged assistant narration', async ()
         ] } } };
         yield { kind: 'record', value: { type: 'result', subtype: 'success' } };
         yield { kind: 'exit', code: 0 };
-      },
-    },
+    }),
   };
   assert.equal((await actions.openSession(session, context)).ok, true);
   assert.deepEqual(await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'turn', prompt: 'prompt' }, context)), [
@@ -181,15 +173,12 @@ test('Claude CLI fails only the terminal unmarked thinking-only turn with an emp
       const session = { sessionId: 'terminal-fixture', instructions: 'fixture role' };
       const context = {
         signal: new AbortController().signal,
-        nativeRuntime: {
-          prepare: async () => ({ agentFile: 'private-file' }),
-          run: async function* () {
+        nativeRuntime: fixturePrintPort(async function* () {
             yield { kind: 'record', value: { type: 'system', subtype: 'init', session_id: nativeId } };
             for (const value of frames) yield { kind: 'record', value };
             yield { kind: 'record', value: { type: 'result', subtype: 'success', result } };
             yield { kind: 'exit', code: 0 };
-          },
-        },
+        }),
       };
       assert.equal((await actions.openSession(session, context)).ok, true);
       const events = await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'turn', prompt: 'prompt' }, context));
@@ -209,7 +198,7 @@ test('actual Claude Code prints and resumes with its original ID, history and sy
   skip: !executable,
   timeout: 60_000,
 }, async (t) => {
-  const parent = resolve(tmpdir());
+  const parent = await realpath(tmpdir());
   const home = await mkdtemp(join(parent, 'claude-adapter-loopback-'));
   t.after(async () => {
     assert.equal(dirname(home), parent);
@@ -263,7 +252,6 @@ test('actual Claude Code prints and resumes with its original ID, history and sy
   server.listen({ host: '127.0.0.1', port: 0 });
   await once(server, 'listening');
   t.after(() => new Promise((done) => server.close(done)));
-  const agentFile = join(home, 'identity.txt');
   const env = {
     ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
     PATH: process.env.PATH ?? '',
@@ -280,32 +268,44 @@ test('actual Claude Code prints and resumes with its original ID, history and sy
     ANTHROPIC_BASE_URL: 'http://127.0.0.1:' + server.address().port,
     NO_PROXY: '127.0.0.1',
   };
+  const role = { instructions: 'CLAUDE_IDENTITY_FIXTURE', model: 'claude-sonnet-4-6' };
+  const launches = new Map([['fresh', { prompt: 'CLAUDE_FIRST_FIXTURE' }]]);
+  const helper = fileURLToPath(new URL('../src/print-helper.mjs', import.meta.url));
   const { actions } = plugin.create().start();
   const context = {
     signal: AbortSignal.timeout(50_000),
     nativeRuntime: {
-      async prepare(input) {
-        await writeFile(agentFile, input.instructions);
-        return { nativeSessionId: input.resumeNativeSessionId, agentFile };
-      },
-      async *run({ args, stdin }, signal) {
-        const child = spawn(executable, args, {
-          cwd: home, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], signal,
+      async prepare() { return { readOnly: false }; },
+      async recordPreparedInput({ nativeInstructions }) { assert.equal(nativeInstructions, role.instructions); },
+      async openProcess({ hostSessionId, planId }, signal) {
+        const runHome = await mkdtemp(join(home, 'run-'));
+        const inputFile = join(runHome, 'input.json');
+        const input = launches.get(hostSessionId);
+        await writeFile(inputFile, JSON.stringify({
+          ...role, ...input, accountMode: 'api_key', workspace: home, profileHome: home, runHome,
+          command: executable, args: [],
+        }));
+        const child = spawn(process.execPath, [helper, planId === 'print-open' ? 'open' : 'turn'], {
+          cwd: home, env: { ...env, AGENT_ADAPTER_INPUT_FILE: inputFile },
+          windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], signal,
         });
         const exited = once(child, 'close');
-        child.stdin.end(stdin);
-        let stderr = '';
-        child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
-        for await (const line of createInterface({ input: child.stdout })) {
-          yield { kind: 'record', value: JSON.parse(line) };
-        }
-        const [code] = await exited;
-        if (code !== 0) t.diagnostic(stderr.slice(0, 1000));
-        yield { kind: 'exit', code };
+        void exited.catch(() => {});
+        const stderr = Array.fromAsync(child.stderr);
+        return {
+          stdout: child.stdout, stderr: [],
+          exit: (async function* () {
+            const [code, signal] = await exited;
+            if (code !== 0) t.diagnostic(Buffer.concat(await stderr).toString().slice(0, 1000));
+            yield { code, signal };
+          })(),
+          async writeFrozenInput() { child.stdin.write(JSON.stringify({ text: input.prompt }) + '\n'); },
+          async endInput() { child.stdin.end(); },
+          async terminate() { await exited; },
+        };
       },
     },
   };
-  const role = { instructions: 'CLAUDE_IDENTITY_FIXTURE', model: 'claude-sonnet-4-6' };
   assert.equal((await actions.openSession({ ...role, sessionId: 'fresh' }, context)).ok, true);
   const first = await Array.fromAsync(
     actions.startTurn({ sessionId: 'fresh', invocationId: 'first', prompt: 'CLAUDE_FIRST_FIXTURE' }, context),
@@ -316,6 +316,7 @@ test('actual Claude Code prints and resumes with its original ID, history and sy
   assert.equal(first.at(-1).messageUsage?.outputTokens, 4);
   const { nativeSessionId } = first[0];
   actions.release({ sessionId: 'fresh' });
+  launches.set('resumed', { prompt: 'CLAUDE_SECOND_FIXTURE', nativeSessionId });
   assert.deepEqual(
     await actions.openSession({ ...role, sessionId: 'resumed', resume: { nativeSessionId } }, context),
     { ok: true, binding: { state: 'bound', nativeSessionId } },
@@ -338,9 +339,7 @@ test('Claude Code streams tool_use, tool_result, and result errors cleanly', asy
   const session = { sessionId: 'tools-1', instructions: 'fixture role' };
   const context = {
     signal: new AbortController().signal,
-    nativeRuntime: {
-      prepare: async () => ({ agentFile: 'private-file' }),
-      async *run() {
+    nativeRuntime: fixturePrintPort(async function* () {
         for (const value of [
           { type: 'system', subtype: 'init', session_id: nativeId },
           {
@@ -366,8 +365,7 @@ test('Claude Code streams tool_use, tool_result, and result errors cleanly', asy
         ])
           yield { kind: 'record', value };
         yield { kind: 'exit', code: 0 };
-      },
-    },
+    }),
   };
   assert.equal((await actions.openSession(session, context)).ok, true);
   const events = await Array.fromAsync(actions.startTurn({ sessionId: session.sessionId, invocationId: 'inv-1', prompt: 'hi' }, context));

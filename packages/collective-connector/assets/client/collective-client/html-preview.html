@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <title>HTML 作品预览</title>
+    <style>
+      body { margin: 0; }
+      iframe { display: block; border: 0; width: 100vw; height: 100vh; }
+    </style>
+  </head>
+  <body>
+    <script>
+      window.addEventListener('message', function render(event) {
+        if (event.source !== window.parent || event.origin !== location.origin || typeof event.data !== 'string') return;
+        window.removeEventListener('message', render);
+
+        const preview = document.createElement('iframe');
+        preview.title = 'HTML 作品';
+        preview.sandbox = 'allow-scripts';
+        preview.srcdoc = '<!doctype html>' + event.data.replace(/^\s*<!doctype html\s*>/i, '');
+        document.body.append(preview);
+      });
+    </script>
+  </body>
+</html>

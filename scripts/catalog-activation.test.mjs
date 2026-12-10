@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { activateCatalog, assertCatalogActivated, assertCatalogAvailable, assertInitialPluginSelectionAvailable, assertPublishedArchive } from './catalog-activation.mjs';
+import { activateCatalog, assertCatalogActivated, assertCatalogAvailable, assertCatalogTaxonomy, assertInitialPluginSelectionAvailable, assertPublishedArchive } from './catalog-activation.mjs';
 
 test('the default initial selection contains only installable live catalog identities', async () => {
   const selection = JSON.parse(await readFile(new URL('../catalog/initial-plugins.json', import.meta.url), 'utf8'));
@@ -15,6 +15,66 @@ test('the default initial selection contains only installable live catalog ident
   assert.equal(assertInitialPluginSelectionAvailable(selection, live), selection.plugins.length);
 });
 
+test('the published taxonomy covers the formal catalog with ordered keywords and Chinese summaries', async () => {
+  const taxonomy = JSON.parse(await readFile(new URL('../catalog/taxonomy.json', import.meta.url), 'utf8'));
+  const live = JSON.parse(await readFile(new URL('../catalog/catalog.json', import.meta.url), 'utf8'));
+  assert.equal(assertCatalogTaxonomy(taxonomy, live), live.plugins.length);
+  const selection = JSON.parse(await readFile(new URL('../catalog/initial-plugins.json', import.meta.url), 'utf8'));
+  assert.deepEqual(selection.plugins.map(plugin => plugin.pluginId), [
+    'dev.clowder.genoffice-docx',
+    'official.quick-phrases',
+    'official.memory',
+    'official.feedback',
+    'official.storage-governance',
+    'official.github-operations',
+    'official.wechat-visible-reader',
+  ]);
+  assert.deepEqual(selection.plugins.at(-1).platforms, ['darwin']);
+  assert.deepEqual(taxonomy.plugins['official.wechat-visible-reader'].platforms, ['darwin']);
+});
+
+test('initial selection platforms are optional, nonempty, unique and recognized', async () => {
+  const catalog = JSON.parse(await readFile(new URL('../catalog/catalog.json', import.meta.url), 'utf8'));
+  const selection = { schemaVersion: 1, plugins: [{ pluginId: catalog.plugins[0].pluginId, enabled: false }] };
+  assert.equal(assertInitialPluginSelectionAvailable(selection, catalog), 1);
+  for (const platforms of [[], null, 'darwin', ['unsupported'], ['darwin', 'darwin']]) {
+    selection.plugins[0].platforms = platforms;
+    assert.throws(() => assertInitialPluginSelectionAvailable(selection, catalog), /Invalid initial plugin platforms/);
+  }
+  selection.plugins[0].platforms = ['win32', 'darwin', 'linux'];
+  assert.equal(assertInitialPluginSelectionAvailable(selection, catalog), 1);
+});
+
+test('taxonomy rejects invalid category, setup, capabilities, platform, summary and missing coverage', async t => {
+  const f = await fixture(t);
+  const taxonomy = JSON.parse(await readFile(join(f.directory, 'catalog/taxonomy.json'), 'utf8'));
+  const pluginId = f.live.plugins[0].pluginId;
+  assert.equal(assertCatalogTaxonomy(taxonomy, f.live), 1);
+  for (const [field, value] of [
+    ['category', ['core', 'agent']],
+    ['setupLevel', 'optional'],
+    ['capabilityTags', ['panel', 'panel']],
+    ['platforms', []],
+    ['summaryZh', '长'.repeat(29)],
+  ]) {
+    const invalid = structuredClone(taxonomy);
+    invalid.plugins[pluginId][field] = value;
+    assert.throws(() => assertCatalogTaxonomy(invalid, f.live), new RegExp(field));
+  }
+  assert.throws(() => assertCatalogTaxonomy({ ...taxonomy, plugins: {} }, f.live), /Missing taxonomy/);
+  const unordered = structuredClone(f.live);
+  unordered.plugins[0].keywords = ['tool', 'agent'];
+  assert.throws(() => assertCatalogTaxonomy(taxonomy, unordered), /keywords/);
+});
+
+test('invalid taxonomy blocks activation before consulting publication providers', async t => {
+  const f = await fixture(t);
+  await writeFile(join(f.directory, 'catalog/taxonomy.json'), '{}');
+  await assert.rejects(activateCatalog({
+    ...f.options,
+    registryIntegrity: async () => assert.fail('Invalid metadata must fail before registry reads'),
+  }), /taxonomy schema/);
+});
 test('repository candidate retains live release identities before any activation provider work', async () => {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const livePath = join(root, 'catalog/catalog.json');
@@ -29,6 +89,19 @@ test('repository candidate retains live release identities before any activation
   assert.equal(await readFile(candidatePath, 'utf8'), candidateBefore);
 });
 
+async function writeFixtureTaxonomy(directory, pluginIds) {
+  await writeFile(join(directory, 'catalog/taxonomy.json'), JSON.stringify({
+    schemaVersion: '1',
+    categories: ['core', 'workspace', 'connector', 'agent', 'media', 'other'],
+    plugins: Object.fromEntries(pluginIds.map(pluginId => [pluginId, {
+      category: 'core',
+      setupLevel: 'zero-config',
+      capabilityTags: ['panel'],
+      platforms: ['win32', 'darwin', 'linux'],
+      summaryZh: '查看插件示例',
+    }])),
+  }));
+}
 async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'catalog-activation-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -78,6 +151,7 @@ async function fixture(t) {
         with:
           package-directory: packages/example
 `);
+  await writeFixtureTaxonomy(directory, ['official.example', 'official.sibling', 'official.new-plugin']);
   const options = { root: directory,
     registryIntegrity: async (name, version) => published.get(`${name}@${version}`),
     readArchive: async url => { assert.ok(archives.has(url), `archive unavailable: ${url}`); return archives.get(url); },
@@ -113,6 +187,39 @@ for (const missing of ['all', 'plugin', 'sdk']) {
     assert.equal(await readFile(f.livePath, 'utf8'), before);
   });
 }
+
+test('bulk activation keeps scoped releases out of shared discovery after the full publication check', async t => {
+  const f = await fixture(t);
+  const sibling = await addPendingSibling(f);
+  const hostContract = '0.4.0-candidate.3';
+  f.candidate.plugins[0].versions[0].contractVersion = hostContract;
+  f.candidate.plugins[0].name = 'Scoped release presentation';
+  await writeFile(join(f.directory, 'catalog/candidate.json'), JSON.stringify(f.candidate));
+  await writeFile(join(f.directory, 'catalog/release-plans.json'), JSON.stringify({
+    schemaVersion: 1,
+    releases: [{ pluginId: 'official.example', version: f.next.version, hostContract }],
+  }));
+  await mkdir(join(f.directory, 'catalog/host-contracts'));
+  const scopedPath = join(f.directory, 'catalog/host-contracts/0.4.0-candidate.3.json');
+  const empty = JSON.stringify({ schemaVersion: '1', plugins: [] });
+  await writeFile(scopedPath, empty);
+  const scopedIdentity = f.next.packageName + '@' + f.next.version;
+  const before = await readFile(f.livePath, 'utf8');
+  f.published.delete(scopedIdentity);
+  await assert.rejects(activateCatalog(f.options), /complete publication batch/);
+  assert.equal(await readFile(f.livePath, 'utf8'), before);
+  f.published.set(scopedIdentity, f.next.integrity);
+  const checks = [];
+  await activateCatalog({ ...f.options, readArchive: async url => {
+    checks.push(url);
+    return f.options.readArchive(url);
+  } });
+  const live = JSON.parse(await readFile(f.livePath, 'utf8'));
+  assert.deepEqual(live.plugins[0], f.live.plugins[0], 'shared predecessor keeps its identity and presentation');
+  assert.equal(live.plugins[1].versions[0].version, sibling.next.version);
+  assert.ok(checks.includes(f.next.tarballUrl), 'bulk still verifies the exact scoped artifact as part of publication');
+  assert.equal(await readFile(scopedPath, 'utf8'), empty);
+});
 
 test('metadata without a retrievable archive cannot activate the catalog', async t => {
   const f = await fixture(t), before = await readFile(f.livePath, 'utf8');

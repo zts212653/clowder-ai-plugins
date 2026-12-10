@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import plugin from '../src/adapter.mjs';
+import { fixturePrintPort } from './print-port-fixture.mjs';
 
 const nativeId = '7c606b22-27ee-4f43-a580-704e7316403f';
 
@@ -13,9 +14,7 @@ test('Claude Print emits live text and consumes the remaining text of an indexed
   let passedPrefix = false;
   const context = {
     signal: AbortSignal.timeout(5_000),
-    nativeRuntime: {
-      prepare: async () => ({ agentFile: 'G:/fixture-id.md' }),
-      async *run() {
+    nativeRuntime: fixturePrintPort(async function* () {
         yield record({ type: 'system', subtype: 'init' });
         yield stream({ type: 'message_start', message: { id: 'first' } });
         yield stream({ type: 'content_block_start', index: 0, content_block: { type: 'thinking' } });
@@ -29,13 +28,18 @@ test('Claude Print emits live text and consumes the remaining text of an indexed
         yield stream({ type: 'content_block_stop', index: 1 });
         yield stream({ type: 'content_block_start', index: 2, content_block: { type: 'tool_use' } });
         yield snapshot('first', { type: 'tool_use', id: 'call', name: 'Read' });
+        yield snapshot('first', { type: 'tool_use', id: 'call', name: 'Read' });
         yield stream({ type: 'content_block_stop', index: 2 });
         yield stream({ type: 'content_block_start', index: 3, content_block: { type: 'text', text: '' } });
         yield stream({ type: 'content_block_delta', index: 3, delta: { type: 'text_delta', text: ' after' } });
         yield snapshot('first', { type: 'text', text: ' after' });
         yield stream({ type: 'content_block_stop', index: 3 });
         yield stream({ type: 'message_stop' });
-        yield record({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'call' }] } });
+        yield record({ type: 'user', message: { content: [
+          { type: 'tool_result', tool_use_id: 'unknown' },
+          { type: 'tool_result', tool_use_id: 'call' },
+          { type: 'tool_result', tool_use_id: 'call' },
+        ] } });
         yield stream({ type: 'message_start', message: { id: 'second' } });
         yield stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
         yield stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'final' } });
@@ -44,8 +48,7 @@ test('Claude Print emits live text and consumes the remaining text of an indexed
         yield stream({ type: 'message_stop' });
         yield record({ type: 'result', subtype: 'success', result: 'final' });
         yield { kind: 'exit', code: 0 };
-      },
-    },
+    }),
   };
   assert.equal((await actions.openSession(turn, context)).ok, true);
   const events = actions.startTurn(turn, context);
@@ -56,8 +59,42 @@ test('Claude Print emits live text and consumes the remaining text of an indexed
     { type: 'output', text: ' one unseen tail' },
     { type: 'tool_call', callId: 'call', name: 'Read' },
     { type: 'output', text: ' after' },
+    { type: 'agent_loop' },
     { type: 'tool_result', callId: 'call', status: 'ok' },
     { type: 'output', text: '\n\nfinal' },
+    { type: 'agent_loop' },
     { type: 'done', outcome: 'completed' },
+  ]);
+});
+
+test('Claude Print projects MCP status, cache tiers and a known failure with no output body', async () => {
+  const { actions } = plugin.create().start();
+  const turn = { sessionId: 'fixture', invocationId: 'one', instructions: 'Role', prompt: 'Prompt' };
+  const context = {
+    signal: AbortSignal.timeout(5_000),
+    nativeRuntime: fixturePrintPort(async function* () {
+        yield { kind: 'record', value: {
+          type: 'system', subtype: 'init', session_id: nativeId,
+          mcp_servers: { waiting: 'pending', ready: { status: 'connected' }, unknown: 'connecting' },
+        } };
+        yield { kind: 'record', value: {
+          type: 'result', subtype: 'error_max_turns',
+          usage: {
+            input_tokens: 2, cache_read_input_tokens: 164458, cache_creation_input_tokens: 13243,
+            cache_creation: { ephemeral_1h_input_tokens: 13243, ephemeral_5m_input_tokens: 0 },
+          },
+        } };
+        yield { kind: 'exit', code: 0 };
+    }),
+  };
+  assert.equal((await actions.openSession(turn, context)).ok, true);
+  assert.deepEqual(await Array.fromAsync(actions.startTurn(turn, context)), [
+    { type: 'native_bound', nativeSessionId: nativeId },
+    { type: 'mcp_status', servers: [{ name: 'waiting', status: 'pending' }, { name: 'ready', status: 'connected' }] },
+    { type: 'error', code: 'error_max_turns', disposition: 'terminal', message: 'Max turns exceeded' },
+    { type: 'done', outcome: 'failed', messageUsage: {
+      inputTokens: 177703, cacheReadTokens: 164458, cacheCreationTokens: 13243, cacheCreation1hTokens: 13243,
+      cacheCreation5mTokens: 0,
+    } },
   ]);
 });

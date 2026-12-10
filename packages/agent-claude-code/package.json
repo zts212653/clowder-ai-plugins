@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/agent-claude-code",
-  "version": "0.2.0-alpha.6",
+  "version": "0.2.0-alpha.12",
   "description": "Adapt native Claude Code CLI and SDK sessions.",
   "type": "module",
   "license": "MIT",
@@ -21,6 +21,8 @@
     "README.en.md",
     "npm-shrinkwrap.json",
     "dist/entrypoint.mjs",
+    "dist/print-helper.mjs",
+    "dist/sdk-helper.mjs",
     "dist/SDK-LICENSE.md"
   ],
   "scripts": {

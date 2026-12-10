@@ -1,10 +1,11 @@
 id: dsh-system
 name: DSH Workbench · 系统底包
-version: "0.3.0"
+version: "0.3.1"
 contractVersion: 0.4.0
 uses: [dsh-system]
 pdl:
   layout:
+    panelToggles: integrated
     background:
       image: none
       veil: 100
@@ -40,9 +41,10 @@ pdl:
       --fg-faint-glass: "#61666b"
       --fg-disabled-glass: "#81858c"
       # 状态色取 DSH 静态色板
-      --ok: "#22c55e"
-      --warn: "#f59e0b"
-      --danger: "#ef4444"
+      --ok: "#16a34a"
+      --ok-soft: "#eafaf0"
+      --warn: "#d97706"
+      --danger: "#dc2626"
       --info: "#3b82f6"
       --warn-soft: "#fef5e7"
       --danger-soft: "#fef2f2"
@@ -60,7 +62,7 @@ pdl:
       --tint-5: "#fef3c7"
       --tint-6: "#fce7f3"
       # 发丝线与叠加层：DSH border l1/l2/l3/l4 = 4% / 10% / 12% / 16%
-      --line: "rgba(15, 17, 21, 0.10)"
+      --line: "rgba(15, 17, 21, 0.09)"
       --line-strong: "rgba(15, 17, 21, 0.16)"
       --d-hover: 4%
       --d-selected: 8%

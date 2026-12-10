@@ -4,12 +4,218 @@
     {
       "id": "codex",
       "clientId": "openai",
+      "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+      "profileScope": "member",
+      "contextCarrier": "exec_json",
+      "sessionLifetime": "turn",
+      "launchPlan": [
+        {
+          "id": "codex-exec-detect",
+          "action": "detect",
+          "executable": {
+            "source": "path",
+            "command": "codex"
+          },
+          "args": [
+            "--version"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio"
+        },
+        {
+          "id": "codex-exec-history-list",
+          "action": "listLocalSessions",
+          "carrier": "cli",
+          "executable": {
+            "source": "packageNode",
+            "command": "src/app-server/launch-helper.mjs",
+            "nativeInput": {
+              "command": "codex",
+              "accountHistoryControl": true
+            }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "codex-exec-history-inspect",
+          "action": "inspectLocalSession",
+          "carrier": "cli",
+          "executable": {
+            "source": "packageNode",
+            "command": "src/app-server/launch-helper.mjs",
+            "nativeInput": {
+              "command": "codex",
+              "accountHistoryControl": true
+            }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "codex-exec-open",
+          "action": "openSession",
+          "carrier": "cli",
+          "requiresNativeProfile": true,
+          "executable": { "source": "packageNode", "command": "src/exec-helper.mjs" },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "codex-exec-open-readonly",
+          "mode": "read_only",
+          "action": "openSession",
+          "carrier": "cli",
+          "requiresNativeProfile": true,
+          "executable": { "source": "packageNode", "command": "src/exec-helper.mjs" },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "codex-exec-open-scoped",
+          "action": "openSession",
+          "carrier": "cli",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "src/exec-helper.mjs",
+            "nativeInput": { "scopedMemberMcp": "selected-account", "isolatedProfile": true }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "codex-exec-scoped",
+          "action": "startTurn",
+          "carrier": "cli",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "src/exec-helper.mjs",
+            "nativeInput": {
+              "command": "codex",
+              "scopedMemberMcp": "selected-account",
+              "isolatedProfile": true,
+              "accountCredentialFile": "auth.json",
+              "recordPreparedInput": true,
+              "nativeSettings": true,
+              "accountSlots": {
+                "apiKey": "OPENAI_API_KEY",
+                "endpoint": "OPENAI_BASE_URL"
+              }
+            }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "credentialEnv": [
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "OPENAI_ORGANIZATION",
+            "OPENAI_PROJECT",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY"
+          ],
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"text\":{{input}}}"
+          }
+        },
+        {
+          "id": "codex-exec",
+          "mode": "normal",
+          "action": "startTurn",
+          "carrier": "cli",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "src/exec-helper.mjs",
+            "nativeInput": {
+              "command": "codex",
+              "useFrozenAccountProfile": true,
+              "historyAppend": { "directory": "sessions", "suffix": ".jsonl" },
+              "mcpConfiguration": "codex",
+              "nativeSettings": true,
+              "messageImages": true,
+              "recordPreparedInput": true,
+              "accountSlots": {
+                "apiKey": "OPENAI_API_KEY",
+                "endpoint": "OPENAI_BASE_URL"
+              }
+            }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "credentialEnv": [
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "OPENAI_ORGANIZATION",
+            "OPENAI_PROJECT",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY"
+          ],
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"text\":{{input}}}"
+          }
+        },
+        {
+          "id": "codex-exec-readonly",
+          "mode": "read_only",
+          "action": "startTurn",
+          "carrier": "cli",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "src/exec-helper.mjs",
+            "nativeInput": {
+              "command": "codex",
+              "useFrozenAccountProfile": true,
+              "historyAppend": { "directory": "sessions", "suffix": ".jsonl" },
+              "nativeSettings": true,
+              "recordPreparedInput": true,
+              "accountSlots": {
+                "apiKey": "OPENAI_API_KEY",
+                "endpoint": "OPENAI_BASE_URL"
+              }
+            }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "credentialEnv": [
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "OPENAI_ORGANIZATION",
+            "OPENAI_PROJECT",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY"
+          ],
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"text\":{{input}}}"
+          }
+        }
+      ],
       "carriers": [
         "cli"
       ],
       "operations": [
         "describe",
         "detect",
+        "options",
         "openSession",
         "startTurn",
         "cancel",
@@ -21,8 +227,14 @@
         "inspectLocalSession"
       ],
       "capabilities": {
-        "mcp": { "schemaDelivery": "host-core" }
+        "mcp": { "schemaDelivery": "host-core" },
+        "nativeContextFromArtifact": true,
+        "nativeOutputSignatures": true
       },
+      "catalogConfigInputs": [
+        { "home": { "directory": ".codex", "overrideEnv": "CODEX_HOME" }, "path": "config.toml" },
+        { "home": { "directory": ".codex", "overrideEnv": "CODEX_HOME" }, "path": "auth.json" }
+      ],
       "catalogProbe": {
         "args": [
           "debug",
@@ -48,13 +260,78 @@
     },
     {
       "id": "codex-app-server",
+      "legacyHistoryLayout": {
+        "partition": "uuid7-local-day",
+        "directory": "sessions",
+        "fileName": "rollout-{timestamp}-{session}.jsonl",
+        "coordinator": "thread-writer-locks/.coordination.lock",
+        "writer": "thread-writer-locks/{session}.lock"
+      },
       "clientId": "openai",
+      "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+      "profileScope": "session",
+      "nativeFileResources": [
+        { "id": "gateway-configuration", "root": "profile", "access": "stage", "path": "config.toml", "immutable": true }
+      ],
+      "launchPlan": [
+        {
+          "id": "codex-app-server",
+          "action": "openSession",
+          "carrier": "app_server",
+          "executable": {
+            "source": "packageNode",
+            "command": "src/app-server/launch-helper.mjs",
+            "nativeInput": {
+              "command": "codex",
+              "generatedImages": { "directory": "generated_images", "provider": "codex", "tool": "image_gen" }
+            }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "codex-app-server-detect",
+          "action": "detect",
+          "executable": { "source": "path", "command": "codex" },
+          "args": ["--version"],
+          "cwd": "privateHome",
+          "transport": "stdio"
+        },
+        {
+          "id": "codex-app-server-history-list",
+          "action": "listLocalSessions",
+          "carrier": "app_server",
+          "executable": {
+            "source": "packageNode",
+            "command": "src/app-server/launch-helper.mjs",
+            "nativeInput": { "command": "codex", "accountHistoryControl": true }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "codex-app-server-history-inspect",
+          "action": "inspectLocalSession",
+          "carrier": "app_server",
+          "executable": {
+            "source": "packageNode",
+            "command": "src/app-server/launch-helper.mjs",
+            "nativeInput": { "command": "codex", "accountHistoryControl": true }
+          },
+          "args": [],
+          "cwd": "workspace",
+          "transport": "stdio"
+        }
+      ],
       "carriers": [
         "app_server"
       ],
       "operations": [
         "describe",
         "detect",
+        "options",
         "openSession",
         "startTurn",
         "cancel",
@@ -77,6 +354,10 @@
       "legacyRefs": [
         "plugin:local.agent-codex-app-server-candidate/codex-app-server"
       ],
+      "catalogConfigInputs": [
+        { "home": { "directory": ".codex", "overrideEnv": "CODEX_HOME" }, "path": "config.toml" },
+        { "home": { "directory": ".codex", "overrideEnv": "CODEX_HOME" }, "path": "auth.json" }
+      ],
       "catalogProbe": {
         "args": ["debug", "models"],
         "result": {
@@ -95,6 +376,8 @@
         "liveCompanion": true,
         "memoryCuration": true,
         "requiredToolsPreflight": true,
+        "nativeCompaction": true,
+        "nativeOutputSignatures": true,
         "mcp": { "schemaDelivery": "host-core" }
       }
     }

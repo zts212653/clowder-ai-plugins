@@ -1,3 +1,4 @@
+import { threadRecallDocumentGuard } from '../message-search/thread-recall-read-boundary.js';
 import {
   memoryCueInvocationRequest,
   memoryRecallAnchorRequest,
@@ -87,7 +88,7 @@ export function dispatchRecallCandidate(db: Database.Database, request: unknown)
   return db.prepare<[string, string], MemoryRecallCandidate>(`
     SELECT title, kind FROM evidence_docs
     WHERE anchor = ? AND collection_id IS NULL AND world_id IS NULL
-      AND kind IN (SELECT value FROM json_each(?))
+      AND kind IN (SELECT value FROM json_each(?))${threadRecallDocumentGuard(db, 'evidence_docs.anchor')}
   `).get(input.anchor, JSON.stringify(input.kinds)) ?? null;
 }
 

@@ -58,7 +58,7 @@ describe('GitHub App Manifest setup', () => {
       expect.objectContaining({ method: 'POST' }),
     );
     const credentialPath = join(dataDirectory, 'github-app-oauth.json');
-    expect((await stat(credentialPath)).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect((await stat(credentialPath)).mode & 0o777).toBe(0o600);
     const persisted = await readFile(credentialPath, 'utf8');
     expect(persisted).toContain('generated-client-id');
     expect(persisted).toContain('generated-client-secret');

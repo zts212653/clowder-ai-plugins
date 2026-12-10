@@ -1,0 +1,121 @@
+/* F056 is the visual source; the independent Client consumes its CSS tokens at build time. */
+:root {
+  color-scheme: light;
+  --bg-page: #fff;
+  --bg-rail: #f4f4f5;
+  --bg-nav: #f7f7f8;
+  --bg-group: #f7f7f8;
+  --bg-field: #fff;
+  --bg-hover: #eeeef0;
+  --bg-selected: #e4e4e7;
+  --line: #e4e4e7;
+  --line-strong: #a1a1aa;
+  --fg-strong: #18181b;
+  --fg: #27272a;
+  --fg-muted: #52525b;
+  --accent: #27272a;
+  --accent-hover: #3f3f46;
+  --accent-soft: #ededf0;
+  --fg-on-accent: #fff;
+  --ok: #15803d;
+  --warn: #a16207;
+  --danger: #b91c1c;
+  --focus: #52525b;
+  --bg-surface: var(--bg-group);
+  --cafe-canvas: var(--console-card-bg);
+  --cafe-panel: var(--console-panel-bg);
+  --cafe-sunken: var(--cafe-surface-sunken);
+  --cafe-border-strong: var(--console-border-strong);
+  --cafe-accent-soft: var(--console-active-bg);
+  --cafe-accent-ink: var(--cafe-accent);
+  --cafe-success: var(--semantic-success);
+  --cafe-danger: var(--semantic-critical);
+  --cafe-shadow: var(--console-shadow-soft);
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --collective-destination-width: 300px;
+  --collective-context-width: 340px;
+  font-family: var(--font-text, var(--font-sans));
+  color: var(--cafe-text);
+  background: var(--bg-page);
+}
+:root.dark,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-page: #18181b;
+  --bg-rail: #222225;
+  --bg-nav: #222225;
+  --bg-group: #26262a;
+  --bg-field: #18181b;
+  --bg-hover: #303036;
+  --bg-selected: #3f3f46;
+  --line: #3f3f46;
+  --line-strong: #71717a;
+  --fg-strong: #fafafa;
+  --fg: #eeeef0;
+  --fg-muted: #bdbdc4;
+  --accent: #f4f4f5;
+  --accent-hover: #d4d4d8;
+  --accent-soft: #36363b;
+  --fg-on-accent: #18181b;
+  --ok: #86efac;
+  --warn: #fcd34d;
+  --danger: #fca5a5;
+  --focus: #d4d4d8;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#collective-root {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+}
+body {
+  overflow: hidden;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+button {
+  color: inherit;
+  cursor: pointer;
+}
+button:disabled,
+input:disabled {
+  cursor: default;
+}
+button:disabled {
+  opacity: 0.5;
+}
+svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+:focus-visible {
+  outline: 2px solid var(--cafe-accent);
+  outline-offset: 2px;
+}
+@media (max-width: 1540px) {
+  :root {
+    --collective-destination-width: 280px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition: none !important;
+  }
+}

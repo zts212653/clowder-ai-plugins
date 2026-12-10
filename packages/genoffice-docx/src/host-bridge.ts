@@ -267,8 +267,15 @@ export function createGenOfficeDesktopBridge(
         loaded = { ...loaded, ownerRevision: receipt.ownerRevision, blobDigest: receipt.blobDigest };
         return { ok: true as const };
       } catch (error) {
-        if ((error as RemoteBridgeError).code === 'owner_revision_conflict') {
+        const code = (error as RemoteBridgeError).code;
+        if (code === 'owner_revision_conflict') {
           return { ok: false as const, reason: 'external-modified' as const };
+        }
+        if (code === 'file_in_use' || code === 'host_bridge_failed') {
+          const message = presentation.language === 'zh'
+            ? '保存失败。如果文件正在 Office 或其他程序中打开，请先关闭文件再重试。'
+            : 'Save failed. Close the file in Office or any other app that might have it open, then try again.';
+          throw new Error(message);
         }
         throw error;
       }

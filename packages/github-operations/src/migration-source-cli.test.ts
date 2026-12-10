@@ -5,6 +5,7 @@ import { mkdtemp, readFile, writeFile, stat, rm, symlink } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { sourceDigest, type MigrationSource } from './migration-source.js';
 
 const execute = promisify(execFile);
@@ -15,15 +16,17 @@ test('real file producer freezes only bounded GitHub input, keeps source bytes a
     coverage:{tracking:'complete',repositories:'complete',progress:'complete','pending-receipts':'complete','authority-retention':'complete'},
     tasks:[],repositories:[],receipts:[],retainedAuthorityRefs:['isolated:old-authority-remains-at-source'],unresolvedRepositoryDeliveries:0};
   const raw=JSON.stringify(source);await writeFile(input,raw);
-  const run=(path:string,target:string)=>execute(process.execPath,['--import','tsx',new URL('./migration-source-cli.ts',import.meta.url).pathname,'--input',path,'--output',target]);
+  const cli = fileURLToPath(new URL('./migration-source-cli.ts', import.meta.url));
+  const run=(path:string,target:string)=>execute(process.execPath,['--import','tsx',cli,'--input',path,'--output',target]);
   const result=await run(input,output),summary=JSON.parse(result.stdout);
   assert.equal(summary.digest,sourceDigest(source));assert.equal(summary.rawContentPrinted,false);
-  assert.equal((await stat(output)).mode&0o777,0o600);assert.equal(await readFile(input,'utf8'),raw);
-  const cliAlias=join(dir,'source-cli-alias.ts');await symlink(new URL('./migration-source-cli.ts',import.meta.url).pathname,cliAlias);
+  if (process.platform !== 'win32') assert.equal((await stat(output)).mode & 0o777, 0o600);
+  assert.equal(await readFile(input,'utf8'),raw);
+  const cliAlias=join(dir,'source-cli-alias.ts');await symlink(cli,cliAlias);
   const aliased=await execute(process.execPath,['--import','tsx',cliAlias,'--input',input,'--output',join(dir,'aliased.json')]);
   assert.equal(JSON.parse(aliased.stdout).digest,summary.digest,'an alias path executes the same physical CLI');
   await assert.rejects(run(input,output),/EEXIST/);
-  const link=join(dir,'link.json');await symlink(input,link);await assert.rejects(run(link,join(dir,'linked-output.json')),/ELOOP/);
+  const link=join(dir,'link.json');await symlink(input,link);await assert.rejects(run(link,join(dir,'linked-output.json')),/ELOOP|symbolic link/);
   await writeFile(input,JSON.stringify({...source,messages:[{body:'Unrelated chat must not enter this producer'}]}));
   await assert.rejects(run(input,join(dir,'bad.json')),/Only bounded GitHub/);
   await writeFile(input,JSON.stringify({...source,tasks:[{id:'unrelated-work',kind:'work',messages:[{body:'not tracking metadata'}]}]}));

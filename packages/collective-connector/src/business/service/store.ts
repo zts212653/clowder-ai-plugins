@@ -12,6 +12,7 @@ import { readArtifactAgentContext } from './artifact-request-sources.js';
 import { CollectiveArtifactStore } from './artifact-store.js';
 import { CollectiveHumanChannelState } from './channel-human-state.js';
 import { CollectiveChannelStore } from './channel-store.js';
+import { CollectiveV1Sessions } from './v1-sessions.js';
 import { CollectiveBindingVoteStore } from './collaboration-binding-vote-store.js';
 import { CollectiveReactionStore } from './collaboration-reaction-store.js';
 import { CollectiveCollaborationStore } from './collaboration-store.js';
@@ -20,7 +21,7 @@ import { assertConnectionCoordinates, requireAuthorizedHuman } from './connectio
 import { CollectiveConnectionEventStore, type PairingExchangeInput } from './connection-event-store.js';
 import { CollectiveServiceError } from './errors.js';
 import type { HumanAuthProvider, HumanAuthProviderId } from './human-auth-provider.js';
-import { CollectiveIdentityStore } from './identity-store.js';
+import { CollectiveIdentityStore, type PasscodeAuthRequest } from './identity-store.js';
 import { CollectiveMaterialSourceRelay } from './material-source-relay.js';
 import { readMemberDirectory } from './member-directory.js';
 import { readMembershipLeaveReadiness } from './membership-leave-readiness.js';
@@ -58,6 +59,7 @@ export interface OpenCollectiveServiceStoreOptions {
   /** Module lifecycle may durably escrow an unclaimed credential before initial state creation. */
   readonly createBootstrapSecret?: () => Promise<string>;
   readonly humanAuthProvider?: HumanAuthProvider;
+  readonly humanAuthProviderIds?: readonly HumanAuthProviderId[];
   readonly humanAuthRedirectUri?: string;
 }
 
@@ -82,6 +84,7 @@ export class CollectiveServiceStore {
   readonly #messageAttachments: CollectiveMessageAttachments;
   readonly #humanChannelState: CollectiveHumanChannelState;
   readonly #channels: CollectiveChannelStore;
+  readonly v1: CollectiveV1Sessions;
 
   private constructor(
     private readonly persistence: PersistentServiceState,
@@ -91,8 +94,9 @@ export class CollectiveServiceStore {
     private readonly clientBuildId = 'collective-client-v2',
     messageAttachmentOwner?: CollectiveMessageAttachmentOwnerPort,
     materialSource?: CollectiveMaterialSourcePort,
+    humanAuthProviderIds?: readonly HumanAuthProviderId[],
   ) {
-    this.#identity = new CollectiveIdentityStore(persistence, now, humanAuthProvider, humanAuthRedirectUri);
+    this.#identity = new CollectiveIdentityStore(persistence, now, humanAuthProvider, humanAuthRedirectUri, humanAuthProviderIds);
     this.#connections = new CollectiveConnectionEventStore(persistence, now);
     this.#participation = new CollectiveParticipationStore(persistence, now);
     this.#collaboration = new CollectiveCollaborationStore(persistence, now);
@@ -109,6 +113,7 @@ export class CollectiveServiceStore {
     this.#messageAttachments = new CollectiveMessageAttachments(persistence, now, messageAttachmentOwner);
     this.#humanChannelState = new CollectiveHumanChannelState(persistence);
     this.#channels = new CollectiveChannelStore(persistence, now);
+    this.v1 = new CollectiveV1Sessions(persistence, now);
   }
 
   static async open(options: OpenCollectiveServiceStoreOptions): Promise<OpenedCollectiveServiceStore> {
@@ -128,6 +133,7 @@ export class CollectiveServiceStore {
           options.clientBuildId,
           options.messageAttachmentOwner,
           options.materialSource,
+          options.humanAuthProviderIds,
         ),
       };
     } catch (error) {
@@ -191,6 +197,7 @@ export class CollectiveServiceStore {
           options.clientBuildId,
           options.messageAttachmentOwner,
           options.materialSource,
+          options.humanAuthProviderIds,
         ),
         bootstrapSecret,
       };
@@ -420,7 +427,7 @@ export class CollectiveServiceStore {
         Object.values(state.humanAuthBindings).some((binding) => binding.humanId === ownerHumanId) &&
         Object.keys(state.collectives).length > 0,
       clientBuildId: this.clientBuildId,
-      capabilities: { workResultFiles: 1 as const, channels: 1 as const },
+      capabilities: { workResultFiles: 1 as const, channels: 1 as const, sessionsV1: 1 as const },
     };
   }
 
@@ -480,8 +487,20 @@ export class CollectiveServiceStore {
     return this.#identity.beginHumanAuth(input);
   }
 
-  completeHumanAuth(input: { provider: HumanAuthProviderId; state: string; code: string; ttlMs?: number }) {
+  completeHumanAuth(input: Parameters<CollectiveIdentityStore['completeHumanAuth']>[0]) {
     return this.#identity.completeHumanAuth(input);
+  }
+
+  completeInvitationAuth(input: Parameters<CollectiveIdentityStore['completeInvitationAuth']>[0], source: string) {
+    return this.#identity.completeInvitationAuth(input, source);
+  }
+
+  revokeInvitationSessions(input: Parameters<CollectiveIdentityStore['revokeInvitationSessions']>[0]) {
+    return this.#identity.revokeInvitationSessions(input);
+  }
+
+  completePasscodeAuth(input: PasscodeAuthRequest, source: string, legacyCookie: boolean) {
+    return this.#identity.completePasscodeAuth(input, source, legacyCookie);
   }
 
   exchangeHumanAuthCompletion(completionToken: string) {

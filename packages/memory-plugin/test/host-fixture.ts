@@ -317,7 +317,6 @@ export function host(
         invocationId: 'test',
       }),
       assertCurrent,
-      publishMatterChange: async () => undefined,
       canReadThread: async () => true,
       readMessage: async () => null,
       currentTrigger: async () => ({ status: 'ordinary' as const }),

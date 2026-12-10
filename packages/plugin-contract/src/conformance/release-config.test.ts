@@ -407,7 +407,7 @@ function replaceNamedActionStepOnce(
 }
 
 test('package releases preserve the broker protocol version', () => {
-  assert.equal(contractPackage.version, '0.4.0-candidate.2');
+  assert.equal(contractPackage.version, '0.4.0-candidate.13');
   assert.equal(contractPackage.private, false);
   assert.equal(messagingBehaviorSuite._meta?.contractVersion, '0.1.0');
 });

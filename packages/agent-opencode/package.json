@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/agent-opencode",
-  "version": "0.2.0-alpha.6",
+  "version": "0.2.0-alpha.12",
   "description": "Adapt native OpenCode CLI and ACP sessions.",
   "type": "module",
   "license": "MIT",
@@ -10,11 +10,13 @@
     "directory": "packages/agent-opencode"
   },
   "exports": {
-    ".": "./src/index.mjs",
+    ".": "./dist/entrypoint.mjs",
     "./manifest": "./plugin.yaml"
   },
   "files": [
-    "src",
+    "dist/entrypoint.mjs",
+    "dist/native-helper.mjs",
+    "dist/run-json-helper.mjs",
     "plugin.yaml",
     "agent-adapter-v2.json",
     "README.md",
@@ -22,8 +24,8 @@
     "npm-shrinkwrap.json"
   ],
   "scripts": {
-    "build": "node --check src/index.mjs",
-    "test": "node --test test/*.test.mjs test/run-json/*.test.mjs",
+    "build": "node ../../scripts/build-acp-agent.mjs --native-helper --entry=run-json-helper:src/run-json/native-turn.mjs",
+    "test": "npm run build && node --test test/*.test.mjs test/run-json/*.test.mjs",
     "typecheck": "node --check src/index.mjs",
     "lint": "node --check src/index.mjs",
     "prepack": "npm run build"

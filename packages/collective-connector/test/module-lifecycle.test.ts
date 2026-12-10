@@ -34,9 +34,15 @@ function owner():PluginOwnerHttpContext {return {kind:'owner-http-request',userI
 
 test('fresh owner lists accept Host configuration and persisted operation state before bootstrap', async () => {
   const directory=await mkdtemp(join(tmpdir(),'collective-fresh-settings-'));const port=await freePort();
-  const active=await entrypoint.create(manifest).start(host(directory,port));
+  const member={catId:'fixture-cat',displayName:'Fixture',defaultModel:'fixture-model',available:true};
+  const active=await entrypoint.create(manifest).start({...host(directory,port),members:{list:async()=>[member],get:async()=>member}});
   try {
     assert.equal((await status(active)).bootstrapNeeded,true);
+    const roster=await active.actions['collective.control.http']!({
+      request:{method:'GET',path:'entry-roster',principal:{kind:'owner',id:'owner'}},
+    },undefined,{...owner(),operation:'read'}) as {status:number;body:{cats:{id:string}[]}};
+    assert.equal(roster.status,200);
+    assert.deepEqual(roster.body.cats.map(({id})=>id),['fixture-cat']);
     for(const [operationKey,method] of [['recovery','collective.recovery.list'],['participation','collective.owner.connections'],['work','collective.work.owner.connections']]) {
       const caller:PluginOwnerOperationContext={...owner(),kind:'owner-operation',operationKey:operationKey!,actionId:'list',requestId:'fresh-list'};
       const input={input:{servicePort:String(port),serviceMode:'embedded',remoteServiceUrl:'http://127.0.0.1:15201'},operationState:{currentAction:'list',updatedAt:Date.now()}};
@@ -62,7 +68,7 @@ test('plugin serves the existing page/assets and login callback from its own lis
     assert.notEqual((await fetch(current.url+'/api/auth/github/callback')).status,404);
     assert.equal((await fetch(current.url+'/api/meta',{method:'OPTIONS',headers:{origin:'https://untrusted.example'}})).status,403);
     const secret=(await readFile(join(directory,'service/owner-bootstrap.secret'),'utf8')).trim();
-    assert.equal((await stat(join(directory,'service/owner-bootstrap.secret'))).mode&0o777,0o600);
+    if (process.platform !== 'win32') assert.equal((await stat(join(directory,'service/owner-bootstrap.secret'))).mode&0o777,0o600);
     const result=await fetch(current.url+'/api/bootstrap',{method:'POST',headers:{origin:current.url,'content-type':'application/json'},body:JSON.stringify({secret,displayName:'Owner'})});
     assert.equal(result.status,201);assert.equal((await status(active)).bootstrapNeeded,false);
   } finally {await active.stop({reason:'test'});await rm(directory,{recursive:true,force:true});}
@@ -76,7 +82,14 @@ test('only authenticated owner requests admit Host origins; stop closes listener
     const request={request:{method:'POST',path:'service/provision',headers:{origin},principal:{kind:'owner',id:'owner'}}};
     await assert.rejects(Promise.resolve(active.actions['collective.control.http']!(request)),/owner/i);
     const launched=await active.actions['collective.control.http']!(request,undefined,owner()) as {status:number;body:{launchUrl:string}};
-    assert.equal(launched.status,200);assert.match(launched.body.launchUrl,/^http:\/\/127.0.0.1:\d+#bootstrap=/);
+    assert.equal(launched.status,200);
+    const launchUrl=new URL(launched.body.launchUrl);
+    assert.equal(launchUrl.origin,current.url);
+    assert.equal(launchUrl.search,'?view=v1');
+    assert.ok(launchUrl.hash.startsWith('#bootstrap='));
+    const fileUrl=new URL((await readFile(join(directory,'service/owner-bootstrap.url'),'utf8')).trim());
+    assert.equal(fileUrl.search,'?view=v1');
+    assert.ok(fileUrl.href===launchUrl.href);
     const cors=await fetch(current.url+'/api/meta',{method:'OPTIONS',headers:{origin}});assert.equal(cors.status,204);assert.equal(cors.headers.get('access-control-allow-origin'),origin);
     await active.stop({reason:'test'});stopped=true;
     await assert.rejects(fetch(current.url));await assert.rejects(Promise.resolve(active.actions['collective.service.status']!({})),/revoked|stopped/);

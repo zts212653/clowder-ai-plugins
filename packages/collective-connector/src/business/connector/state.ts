@@ -170,6 +170,7 @@ const connectionSchema = z
     connectionId: z.string(),
     endpointId: z.string(),
     authorizedHumanId: z.string().optional(),
+    pairedOwnerUserId: z.string().min(1).max(240).optional(),
     endpointLabel: z.string(),
     endpointCredential: z.string().optional(),
     custodyRecoveryCredential: z.string().optional(),
@@ -336,6 +337,7 @@ export interface ConnectorConnectionState {
   readonly connectionId: string;
   readonly endpointId: string;
   readonly authorizedHumanId?: string;
+  readonly pairedOwnerUserId?: string;
   readonly endpointLabel: string;
   readonly endpointCredential?: string;
   readonly custodyRecoveryCredential?: string;

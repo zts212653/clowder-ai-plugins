@@ -1,15 +1,16 @@
 {
   "name": "@clowder-ai/agent-kimi",
-  "version": "0.2.0-alpha.5",
+  "version": "0.2.0-alpha.14",
   "description": "Adapt native Kimi Code CLI and ACP sessions.",
   "type": "module",
   "license": "MIT",
   "exports": {
-    ".": "./src/index.mjs",
+    ".": "./dist/entrypoint.mjs",
     "./manifest": "./plugin.yaml"
   },
   "files": [
-    "src",
+    "dist/entrypoint.mjs",
+    "dist/native-helper.mjs",
     "assets",
     "plugin.yaml",
     "agent-adapter-v2.json",
@@ -18,9 +19,14 @@
     "npm-shrinkwrap.json"
   ],
   "scripts": {
-    "build": "node --check src/index.mjs",
-    "test": "node --test test/*.test.mjs",
+    "build": "node ../../scripts/build-acp-agent.mjs --native-helper",
+    "test": "npm run build && node --test test/*.test.mjs",
     "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.30.0",
+    "smol-toml": "1.6.0",
+    "zod": "3.25.76"
   },
   "repository": {
     "type": "git",

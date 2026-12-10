@@ -98,6 +98,95 @@ test('DSH append requires the negotiated active turn and emits native read and c
   ]);
 });
 
+for (const status of ['accepted', 'rejected', 'unknown']) {
+  test(`DSH settles a pending ${status} append after native end without replay`, { timeout: 5_000 }, async (t) => {
+    const actions = actionsFor(t);
+    const handoff = Promise.withResolvers();
+    let endTurn;
+    const notify = (send, type, fields = {}) =>
+      send({ method: '_clowder/turn', params: { sessionId: 'native', type, nativeTurnId: 7, ...fields } });
+    const { context, requests } = dshStdioFixture({
+      turnBridge: true,
+      methods: {
+        '_clowder/hello': ({ reply }) => reply({ protocol: 1, bridge: 'cat-cafe-dsh-turn', steer: true, nativeTurns: true }),
+        'session/prompt': ({ send, reply, update }) => {
+          notify(send, 'turn_started');
+          notify(send, 'input_read', { deliveryId: 'native-initial' });
+          endTurn = () => {
+            update(textUpdate('reply'));
+            reply({ stopReason: 'end_turn' });
+            notify(send, 'turn_ended', { reason: 'completed' });
+          };
+        },
+        '_clowder/turn/steer': ({ reply }) => handoff.resolve(reply),
+        '_clowder/turn/status': ({ reply }) => reply({ state: 'accepted', nativeTurnId: 7 }),
+      },
+    });
+    assert.equal((await actions.openSession(open, context)).inputAvailable, true);
+    const turn = actions.startTurn({ ...input, initialDeliveryId: 'initial' }, context);
+    assert.deepEqual((await turn.next()).value, { type: 'input_read', deliveryId: 'initial' });
+    const delivery = { sessionId: 'host', invocationId: 'turn', deliveryId: 'append', text: 'extra', mode: 'append' };
+    const accepted = actions.input(delivery, context);
+    const nativeReply = await handoff.promise;
+    endTurn();
+    assert.deepEqual((await turn.next()).value, { type: 'output', text: 'reply' });
+    let settled = false;
+    const receipts = Array.fromAsync(turn).then((events) => {
+      settled = true;
+      return events;
+    });
+    await new Promise(setImmediate);
+    assert.equal(settled, false, 'completion cannot race ahead of the matching native handoff receipt');
+    nativeReply(status === 'rejected'
+      ? { accepted: false, reason: 'provider_rejected' }
+      : { accepted: true, nativeTurnId: 7, deliveryId: status === 'accepted' ? 'append' : 'foreign' });
+    assert.equal((await accepted).status, status);
+    assert.deepEqual(await receipts, [
+      ...(status === 'rejected' ? [] : [{ type: 'input_completion', deliveryId: 'append', completed: false }]),
+      { type: 'done', outcome: 'completed' },
+    ]);
+    assert.equal(requests.filter(([method]) => method === '_clowder/turn/steer').length, 1);
+  });
+}
+
+for (const { transportFailure, nativeEnd } of [
+  { transportFailure: true, nativeEnd: true },
+  { transportFailure: false, nativeEnd: true },
+  { transportFailure: false, nativeEnd: false },
+]) {
+  test(`DSH closes append with exact receipts on prompt loss (failure=${transportFailure}, endEvent=${nativeEnd})`, async (t) => {
+    const actions = actionsFor(t);
+    const consoleEvent = (type, fields = {}) => ({
+      kind: 'dsh_turn', event: { sessionId: 'native', nativeTurnId: 7, type, ...fields },
+    });
+    const acp = {
+      async open() { return { ok: true, nativeSessionId: 'native', inputAvailable: true }; },
+      async input({ deliveryId }) { return { accepted: true, deliveryId, nativeTurnId: 7 }; },
+      async *prompt() {
+        yield consoleEvent('turn_started');
+        yield consoleEvent('input_read', { deliveryId: 'native-initial' });
+        yield consoleEvent('input_read', { deliveryId: 'append' });
+        if (nativeEnd) yield consoleEvent('turn_ended', { reason: 'completed' });
+        if (transportFailure) throw Error('native prompt transport closed');
+      },
+    };
+    const context = { nativeRuntime: { acp }, signal: t.signal };
+    assert.equal((await actions.openSession(open, context)).inputAvailable, true);
+    const turn = actions.startTurn({ ...input, initialDeliveryId: 'initial' }, context);
+    assert.deepEqual((await turn.next()).value, { type: 'input_read', deliveryId: 'initial' });
+    assert.equal((await actions.input({
+      sessionId: 'host', invocationId: 'turn', deliveryId: 'append', text: 'extra', mode: 'append',
+    }, context)).status, 'accepted');
+    assert.deepEqual((await turn.next()).value, { type: 'input_read', deliveryId: 'append' });
+    assert.deepEqual((await turn.next()).value, { type: 'input_completion', deliveryId: 'append', completed: nativeEnd });
+    assert.deepEqual(await actions.input({
+      sessionId: 'host', invocationId: 'turn', deliveryId: 'late', text: 'late', mode: 'append',
+    }, context), { status: 'turn_ended' });
+    if (transportFailure) await assert.rejects(turn.next(), /native prompt transport closed/);
+    else assert.deepEqual(await Array.fromAsync(turn), [{ type: 'done', outcome: 'failed' }]);
+  });
+}
+
 test('DSH classifies native resume failure without exposing details or starting a new session', async (t) => {
   const actions = actionsFor(t);
   const { context, requests, terminated } = dshStdioFixture({
@@ -114,6 +203,19 @@ test('DSH classifies native resume failure without exposing details or starting 
   assert.deepEqual(requests.map(([method]) => method), ['initialize', 'session/resume']);
   assert.equal(requests[1][1].sessionId, 'old-id');
   assert.deepEqual(terminated, ['host']);
+});
+
+test('DSH does not open a native process when the Host rejects startup preparation', async (t) => {
+  const actions = actionsFor(t);
+  const { context, requests } = dshStdioFixture({
+    prepare() {
+      throw new Error('desktop startup denied');
+    },
+  });
+  const openProcess = t.mock.method(context.nativeRuntime, 'openProcess');
+  await assert.rejects(actions.openSession(open, context), /desktop startup denied/);
+  assert.equal(openProcess.mock.callCount(), 0);
+  assert.deepEqual(requests, []);
 });
 
 test('DSH prepares startup identity and sends only the admitted user prompt', async (t) => {
@@ -369,4 +471,55 @@ test('DSH worker keeps the exact CLI identity under the Host-owned ACP transport
     ['prompt', { hostSessionId: 'host', prompt: 'new message' }],
     ['release', 'host'],
   ]);
+});
+
+
+test('DSH confirmed prompt failures preserve credential, capacity, and MCP causes without raw diagnostics', async (t) => {
+  const missing = (route) =>
+    'Internal error: turn failed: llm-pi-ai: no credential for provider route "' +
+    route + '"; its profile resolves CUSTOM_ACP_API_KEY, which is not set';
+  const cases = [
+    { code: -32603, message: missing('mcp-gateway'), expected: 'credential_missing', named: 'mcp-gateway' },
+    { code: -32603, message: missing('capacity-prod'), expected: 'credential_missing', named: 'capacity-prod' },
+    { code: -32603, message: missing('sk-proj-' + 'a'.repeat(40)), expected: 'credential_missing' },
+    { code: -32603, message: missing('x'.repeat(200) + 'sk-ant-api03-' + 'z'.repeat(60)), expected: 'credential_missing' },
+    { code: -32603, message: 'llm-deepseek: no API key for provider route "deepseek-official"; store DEEPSEEK_API_KEY through the credentials service', expected: 'credential_missing', named: 'deepseek-official' },
+    { code: -32603, message: 'MCP server error: no API key for provider route "search-provider"', expected: 'mcp_pollution' },
+    { code: -32000, message: 'Provider capacity exhausted', expected: 'model_capacity' },
+    { code: -32603, message: 'upstream returned 401 Unauthorized', expected: 'dsh_prompt_permission_denied' },
+    { code: -32603, message: 'upstream returned 429 Too Many Requests', expected: 'dsh_prompt_rate_limited' },
+    { code: -32603, message: 'upstream returned 403 Forbidden', expected: 'dsh_prompt_permission_denied' },
+    { code: -32603, message: 'Internal error: turn failed: something else went wrong', expected: 'dsh_prompt_rejected' },
+    { code: -32603, message: missing('provider capacity'), expected: 'credential_missing' },
+    { code: -32603, message: missing('A'.repeat(5000) + '\\nINJECTED'), expected: 'credential_missing' },
+    { code: -32603, message: missing('long-reference').replace('CUSTOM_ACP_API_KEY', 'B'.repeat(5000)), expected: 'credential_missing', longReference: true },
+  ];
+  for (const { code, message, expected, named, longReference } of cases) {
+    const actions = actionsFor(t);
+    const { context, requests } = dshStdioFixture({
+      methods: {
+        'session/prompt': ({ fail }) => fail({
+          code, message,
+          data: { diagnostics: 'private MCP capacity metadata fixture-token' },
+        }),
+      },
+    });
+    assert.equal((await actions.openSession(open, context)).ok, true);
+    const [error, done] = await Array.fromAsync(actions.startTurn(input, context));
+    assert.equal(error.code, expected);
+    assert.equal(done.errorCode, expected);
+    assert.equal(done.outcome, 'failed');
+    assert.doesNotMatch(error.message, /fixture-token|sk-proj-|sk-ant-api03-|private MCP capacity metadata/);
+    assert.ok(error.message.length < 4000);
+    assert.doesNotMatch(error.message, /INJECTED|BBBBBBBB|AAAAAAAA/);
+    if (named) assert.ok(error.message.includes(named));
+    if (expected === 'credential_missing') {
+      if (!longReference) assert.match(error.message, /(?:CUSTOM_ACP_API_KEY|DEEPSEEK_API_KEY)/);
+      assert.match(error.message, /^credential_missing:/);
+      assert.match(error.message, /引用名称/);
+      assert.doesNotMatch(error.message, /改成|换成|改为|alias/i);
+    }
+    assert.equal(requests.filter(([method]) => method === 'session/prompt').length, 1);
+    await actions.release(open, context);
+  }
 });
