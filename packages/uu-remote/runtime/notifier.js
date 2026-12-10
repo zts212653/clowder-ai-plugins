@@ -171,9 +171,30 @@ async function sendWxPusher(config, payload, fetchImpl) {
   }
 }
 
-/** Public Clowder app icon used as the ntfy notification icon. */
+/** Public Clowder app icon used when no cat-specific icon is available. */
 export const CLOWDER_PUSH_ICON =
   'https://raw.githubusercontent.com/zts212653/clowder-ai/main/desktop/assets/icon.png';
+
+const PUSH_ICON_BASE =
+  'https://raw.githubusercontent.com/EdgarR1170/clowder-ai-plugins/feat/uu-remote/packages/uu-remote/assets/push-icons/';
+
+/** Low-res avatar strips committed with the plugin; keys are sorted cat ids. */
+const KNOWN_PUSH_ICON_KEYS = new Set([
+  'dsh-desktop',
+  'kimi',
+  'workbuddy',
+  'dsh-desktop+kimi',
+  'dsh-desktop+workbuddy',
+  'kimi+workbuddy',
+  'dsh-desktop+kimi+workbuddy',
+]);
+
+export function pushIconFor(catIds) {
+  const ids = [...new Set((Array.isArray(catIds) ? catIds : []).map((id) => String(id ?? '').trim()).filter(Boolean))].sort();
+  if (ids.length === 0) return CLOWDER_PUSH_ICON;
+  const key = ids.join('+');
+  return KNOWN_PUSH_ICON_KEYS.has(key) ? `${PUSH_ICON_BASE}${key}.jpg` : CLOWDER_PUSH_ICON;
+}
 
 async function sendNtfy(config, payload, fetchImpl) {
   const { origin, topic } = parseNtfyTarget(config.target);
@@ -182,7 +203,7 @@ async function sendNtfy(config, payload, fetchImpl) {
     title: payload.title,
     message: payload.summary,
     priority: payload.kind === 'done' ? 3 : 4,
-    icon: CLOWDER_PUSH_ICON,
+    icon: payload.icon || CLOWDER_PUSH_ICON,
   };
   if (config.uuDeepLink) {
     body.click = config.uuDeepLink;
@@ -252,6 +273,7 @@ export function buildDecisionPayload(decisions) {
     title,
     summary: `${who} 等 ${count} 项待确认：${firstSummary}`,
     markdown,
+    icon: pushIconFor(items.map((item) => item.catId).filter(Boolean)),
   };
 }
 
@@ -264,6 +286,7 @@ export function buildDonePayload(meta) {
     title,
     summary: `${who} 刚刚收工`,
     markdown: `### ${thread} · 已完成\n${who} 刚刚收工\n\n> 打开手机「网易 UU 远程」查看完整结果。`,
+    icon: pushIconFor(meta.catIds),
   };
 }
 
@@ -326,7 +349,14 @@ export class PushMonitor {
   }
 
   #emptyBusyMeta() {
-    return { catNames: new Set(), threadId: null, threadTitle: null, threadKey: null, threadKeys: new Set() };
+    return {
+      catNames: new Set(),
+      catIds: new Set(),
+      threadId: null,
+      threadTitle: null,
+      threadKey: null,
+      threadKeys: new Set(),
+    };
   }
 
   async start() {
@@ -453,6 +483,7 @@ export class PushMonitor {
           const delivered = await this.#notify(
             buildDonePayload({
               catNames: [...this.busyMeta.catNames],
+              catIds: [...this.busyMeta.catIds],
               threadTitle: this.busyMeta.threadTitle,
             }),
           );
@@ -475,6 +506,7 @@ export class PushMonitor {
     if (this.busyRunStartedAt === null) this.busyRunStartedAt = now;
     for (const execution of active) {
       if (execution?.catName) this.busyMeta.catNames.add(oneLine(execution.catName, 40));
+      if (execution?.catId) this.busyMeta.catIds.add(String(execution.catId));
       if (!this.busyMeta.threadId && execution?.threadId) {
         this.busyMeta.threadId = oneLine(execution.threadId, 100);
       }

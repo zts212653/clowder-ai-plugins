@@ -10,8 +10,11 @@ import { createUuRemotePlugin } from '../runtime/index.js';
 import {
   assertSafeExternalHttpsUrl,
   buildDecisionPayload,
+  buildDonePayload,
+  CLOWDER_PUSH_ICON,
   deliverPush,
   PushMonitor,
+  pushIconFor,
   readPushConfigFromValues,
   sendTestPush,
 } from '../runtime/notifier.js';
@@ -414,6 +417,23 @@ test('official.uu-remote 0.1.9 delivers the four push channel payload contracts'
   assert.match(wecomBody.markdown.content, /布偶猫/);
 });
 
+test('push icon follows the cats involved', () => {
+  const decision = buildDecisionPayload([
+    { id: 'd1', catId: 'dsh-desktop', catName: '鲸鲸', threadTitle: '会话', summary: '确认' },
+    { id: 'd2', catId: 'workbuddy', catName: '小布', threadTitle: '会话', summary: '确认' },
+  ]);
+  assert.match(decision.icon, /\/push-icons\/dsh-desktop\+workbuddy\.jpg$/);
+  const done = buildDonePayload({
+    catNames: ['鲸鲸', '小布'],
+    catIds: ['workbuddy', 'dsh-desktop'],
+    threadTitle: '会话',
+  });
+  assert.match(done.icon, /\/push-icons\/dsh-desktop\+workbuddy\.jpg$/);
+  assert.match(pushIconFor(['kimi']), /\/push-icons\/kimi\.jpg$/);
+  assert.equal(pushIconFor(['unknown-cat']), CLOWDER_PUSH_ICON);
+  assert.equal(pushIconFor([]), CLOWDER_PUSH_ICON);
+});
+
 test('official.uu-remote rejects SSRF targets and non-WeCom domains before fetch', async () => {
   const ntfy = readPushConfigFromValues({ pushChannel: 'ntfy', pushTarget: 'https://127.0.0.1:8080/test' });
   const spy = jsonFetchSpy({});
@@ -678,11 +698,11 @@ test('official.uu-remote test-push action sends a test notification and reports 
   assert.equal(spy.calls.length, 2);
 });
 
-test('official.uu-remote 0.1.24 is a local-archive package with valid PDL console assets', () => {
+test('official.uu-remote 0.1.25 is a local-archive package with valid PDL console assets', () => {
   const root = '..';
   const manifest = parse(readFileSync(new URL(root + '/plugin.yaml', import.meta.url), 'utf8'));
   assert.equal(manifest.pluginId, 'official.uu-remote');
-  assert.equal(manifest.version, '0.1.24');
+  assert.equal(manifest.version, '0.1.25');
   const pdl = readFileSync(new URL(root + '/console/pdl.yaml', import.meta.url), 'utf8');
   assert.match(pdl, /ns: uuRemote/);
   assert.match(pdl, /node: uuRemote\.rotate/);
