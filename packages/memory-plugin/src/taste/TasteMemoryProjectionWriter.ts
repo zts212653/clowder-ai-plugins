@@ -48,6 +48,7 @@ export class TasteMemoryProjectionWriter {
     private readonly options: {
       publishProjection?: PublishProjection;
       publicationOptions?: GitTastePublicationOptions;
+      assertPrivateWriteCurrent?: () => Promise<void>;
     } = {},
   ) {}
 
@@ -64,7 +65,8 @@ export class TasteMemoryProjectionWriter {
       const parsed = parseForSource(content, sourcePath, true);
       return parsed ? { revision: revisionOf(content), status: parsed.status, payload: parsed.payload } : null;
     }
-    const root = realpathSync(await resolveCanonicalTasteRoot(this.repository));
+    const privateRoot = sourcePath.startsWith('private/') ? this.repository.privateRoot?.() : undefined;
+    const root = realpathSync(privateRoot ?? (await resolveCanonicalTasteRoot(this.repository)));
     const content = readCanonicalFile(resolve(root, sourcePath));
     if (content === null) return null;
     const parsed = parseForSource(content, sourcePath, true);
@@ -118,8 +120,14 @@ export class TasteMemoryProjectionWriter {
     knownTargetRevision?: string;
     recordTargetRevision: (revision: string | null) => Promise<void>;
   }): Promise<TasteMemoryProjectionResult> {
-    const root = await resolveCanonicalTasteRoot(this.repository);
-    const result = await projectInRoot(root, input);
+    const root = this.repository.privateRoot?.() ?? (await resolveCanonicalTasteRoot(this.repository));
+    const result = await projectInRoot(root, {
+      ...input,
+      recordTargetRevision: async (revision) => {
+        await input.recordTargetRevision(revision);
+        await this.options.assertPrivateWriteCurrent?.();
+      },
+    });
     return result.projection;
   }
 }

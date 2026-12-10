@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { getCatalogPlugin, validatePluginCatalog } from '../packages/plugin-contract/dist/index.js';
 import { assertRegistryCompatibility, OFFICIAL_NPM_REGISTRY, readRegistryIntegrity } from './registry-publish-compatibility.mjs';
 
+import { hostContractCatalogPath, parseHostContractCatalog } from './catalog-host-contracts.mjs';
+
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const maxArchiveBytes = 64 * 1024 * 1024;
 
@@ -48,11 +50,13 @@ function mergeSelectedPlugins(candidate, live, selected) {
 
 export function parsePluginSelectorArgument(args, usage) {
   const values = args[0] === '--' ? args.slice(1) : args;
-  assert.equal(values.length, 1, usage);
-  return values[0];
+  assert.ok(values.length === 1 || (values.length === 3 && values[1] === '--host-contract'), usage);
+  const [pluginId, , hostContract] = values;
+  if (hostContract !== undefined) hostContractCatalogPath(hostContract);
+  return { pluginIds: [pluginId], hostContract };
 }
 
-export function assertCatalogActivated(candidate, live, pluginIds) {
+export function assertCatalogActivated(candidate, live, pluginIds, hostContract) {
   validate(candidate); validate(live);
   const selected = resolveSelectedPluginIds(candidate, pluginIds);
   const pending = [];
@@ -63,7 +67,7 @@ export function assertCatalogActivated(candidate, live, pluginIds) {
   }
   const activationCommand = pluginIds === undefined
     ? 'pnpm catalog:activate'
-    : 'pnpm catalog:activate:plugin -- <pluginId>';
+    : 'pnpm catalog:activate:plugin -- <pluginId>' + (hostContract ? ' --host-contract ' + hostContract : '');
   assert.deepEqual(pending, [],
     `Catalog activation pending: ${pending.join(', ')}. The publication owner must run ${activationCommand} and deliver the reviewed catalog PR; npm publication alone is not completion.`);
 }
@@ -149,9 +153,70 @@ export async function assertCatalogAvailable(catalog, {
   return checked.size;
 }
 
+async function readReleasePlans(root) {
+  const raw = await readFile(join(root, 'catalog/release-plans.json'), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return '{"schemaVersion":1,"releases":[]}';
+  });
+  return JSON.parse(raw).releases;
+}
+
+function sharedCatalogCandidate(candidate, live, plans) {
+  const scoped = new Set(plans.filter(plan => plan.hostContract)
+    .map(plan => plan.pluginId + '@' + plan.version));
+  const versionIsShared = (plugin, release) => !scoped.has(plugin.pluginId + '@' + release.version);
+  const plugins = candidate.plugins.flatMap(plugin => {
+    const versions = plugin.versions.filter(release => versionIsShared(plugin, release));
+    if (versions.length === 0) return [];
+    if (versions[0] === plugin.versions[0]) return [{ ...plugin, versions }];
+    const previous = live.plugins.find(row => row.pluginId === plugin.pluginId);
+    const entry = previous?.versions[0]?.version === versions[0].version ? previous : plugin;
+    return [{ ...entry, versions }];
+  });
+  return { ...candidate, plugins };
+}
+
+function assertActivationDestination(catalog, selected, plans, hostContract) {
+  for (const pluginId of selected) {
+    const version = getCatalogPlugin(catalog, pluginId);
+    const plan = plans.find(row => row.pluginId === pluginId && row.version === version.version);
+    assert.equal(plan?.hostContract, hostContract,
+      pluginId + ': use the release plan destination' + (plan?.hostContract ? ' --host-contract ' + plan.hostContract : ''));
+    if (hostContract !== undefined) {
+      assert.equal(plan.disposition, 'activate', pluginId + ': scoped release still deferred');
+      assert.equal(plan.integrity, version.artifact.integrity, pluginId + ': release plan integrity mismatch');
+      assert.equal(version.contractVersion, hostContract, pluginId + ': exact Host contract mismatch');
+    }
+  }
+}
+
+function scopedCatalogUpdate(candidate, overlay, base, selected) {
+  const pluginId = selected.values().next().value;
+  const plugin = candidate.plugins.find(row => row.pluginId === pluginId);
+  const release = getCatalogPlugin(candidate, pluginId);
+  assert.equal(getCatalogPlugin(base, pluginId, release.version), undefined,
+    pluginId + ': version already exists in the shared catalog');
+  const existing = overlay.plugins.find(row => row.pluginId === pluginId);
+  const prior = getCatalogPlugin(overlay, pluginId, release.version);
+  if (prior) assert.deepEqual(prior, release, pluginId + ': cannot rewrite an active scoped release');
+  const versions = prior ? existing.versions : [release, ...(existing?.versions ?? [])];
+  return {
+    ...overlay,
+    plugins: [...overlay.plugins.filter(row => row.pluginId !== pluginId), { ...plugin, versions }]
+      .sort((a, b) => a.pluginId < b.pluginId ? -1 : 1),
+  };
+}
+
+export function assertCatalogVersionsRetained(previous, next) {
+  for (const plugin of previous.plugins) for (const version of plugin.versions) {
+    const retained = getCatalogPlugin(next, plugin.pluginId, version.version);
+    assert.deepEqual(retained, version, plugin.pluginId + '@' + version.version + ': cannot remove or rewrite an active release');
+  }
+}
+
 export async function activateCatalog({
   root = repoRoot, registryIntegrity = readRegistryIntegrity,
-  readArchive = readPublishedArchive, packCurrentPackage, pluginIds,
+  readArchive = readPublishedArchive, packCurrentPackage, pluginIds, hostContract,
 } = {}) {
   const candidatePath = join(root, 'catalog/candidate.json');
   const livePath = join(root, 'catalog/catalog.json');
@@ -162,18 +227,25 @@ export async function activateCatalog({
   const candidate = JSON.parse(candidateBytes), live = JSON.parse(liveBytes);
   validate(candidate); validate(live);
   const selected = resolveSelectedPluginIds(candidate, pluginIds);
-  const target = pluginIds === undefined
-    ? candidate
-    : mergeSelectedPlugins(candidate, live, selected);
-  validate(target);
-  assertInitialPluginSelectionAvailable(JSON.parse(selectionBytes), target);
-  for (const plugin of live.plugins) for (const version of plugin.versions) {
-    const retained = candidate.plugins.find(p => p.pluginId === plugin.pluginId)?.versions
-      .find(v => v.version === version.version);
-    assert.deepEqual(retained, version, `${plugin.pluginId}@${version.version}: cannot remove or rewrite an active release`);
+  if (hostContract !== undefined) assert.equal(pluginIds?.length, 1, 'Host contract activation requires one explicit plugin');
+  const plans = await readReleasePlans(root);
+  if (pluginIds !== undefined) assertActivationDestination(candidate, selected, plans, hostContract);
+  const shared = pluginIds === undefined ? sharedCatalogCandidate(candidate, live, plans) : undefined;
+  const scopedPath = hostContract === undefined ? undefined : join(root, hostContractCatalogPath(hostContract));
+  let target, scopedBytes;
+  if (scopedPath !== undefined) {
+    scopedBytes = await readFile(scopedPath, 'utf8');
+    const overlay = parseHostContractCatalog(scopedBytes, hostContract);
+    target = scopedCatalogUpdate(candidate, overlay, live, selected);
+    assertCatalogVersionsRetained(overlay, target);
+  } else {
+    target = shared ?? mergeSelectedPlugins(candidate, live, selected);
   }
+  validate(target);
+  assertInitialPluginSelectionAvailable(JSON.parse(selectionBytes), scopedPath === undefined ? target : live);
+  assertCatalogVersionsRetained(live, shared ?? candidate);
   let result;
-  if (pluginIds === undefined) {
+  if (shared) {
     const artifacts = [];
     result = await assertRegistryCompatibility({
       catalog: candidate, root, registryIntegrity,
@@ -195,6 +267,9 @@ export async function activateCatalog({
     assert.deepEqual(result.unpublished.filter(identity => required.has(identity)), [],
       'Activation requires the complete publication batch, including Contract and SDK');
     await assertCatalogAvailable(candidate, { registryIntegrity, readArchive });
+    const sharedPredecessors = { ...target, plugins: target.plugins.filter(plugin =>
+      plugin.versions[0].version !== getCatalogPlugin(candidate, plugin.pluginId).version) };
+    await assertCatalogAvailable(sharedPredecessors, { registryIntegrity, readArchive });
     // Core archives are publication dependencies, even though they have no plugin catalog row.
     for (const artifact of artifacts) if (!candidate.plugins.some(p => p.versions.some(v =>
       v.artifact.packageName === artifact.name && v.version === artifact.version))) {
@@ -216,11 +291,18 @@ export async function activateCatalog({
   assert.equal(await readFile(candidatePath, 'utf8'), candidateBytes, 'Candidate changed during verification');
   assert.equal(await readFile(livePath, 'utf8'), liveBytes, 'Live catalog changed during verification');
   assert.equal(await readFile(selectionPath, 'utf8'), selectionBytes, 'Initial selection changed during verification');
-  const targetBytes = pluginIds === undefined
-    ? candidateBytes
-    : `${JSON.stringify(target, null, 2)}\n`;
-  const temporary = `${livePath}.${randomUUID()}.tmp`;
-  try { await writeFile(temporary, targetBytes, { flag: 'wx' }); await rename(temporary, livePath); }
+  if (scopedPath !== undefined) {
+    assert.equal(await readFile(scopedPath, 'utf8'), scopedBytes, 'Scoped catalog changed during verification');
+  }
+  assert.deepEqual(await readReleasePlans(root), plans, 'Release plan changed during verification');
+  const targetBytes = scopedPath === undefined && JSON.stringify(target) === JSON.stringify(live)
+    ? liveBytes
+    : shared && JSON.stringify(target) === JSON.stringify(candidate)
+      ? candidateBytes
+      : JSON.stringify(target, null, 2) + '\n';
+  const destination = scopedPath ?? livePath;
+  const temporary = destination + '.' + randomUUID() + '.tmp';
+  try { await writeFile(temporary, targetBytes, { flag: 'wx' }); await rename(temporary, destination); }
   finally { await rm(temporary, { force: true }); }
   return result;
 }
@@ -231,31 +313,34 @@ async function main() {
     await activateCatalog();
     console.log('Prepared published catalog update. Review and commit it with the C1 Host delivery; no npm publication or Git push was performed.');
   } else if (process.argv[2] === '--activate-plugin') {
-    const pluginId = parsePluginSelectorArgument(
-      process.argv.slice(3),
-      'Use --activate-plugin <pluginId>',
-    );
-    await activateCatalog({ pluginIds: [pluginId] });
-    console.log(`Prepared published catalog update for ${pluginId}. Review and commit it; no npm publication or Git push was performed.`);
+    const selection = parsePluginSelectorArgument(process.argv.slice(3),
+      'Use --activate-plugin <pluginId> [--host-contract <version>]');
+    await activateCatalog(selection);
+    const target = selection.hostContract ? hostContractCatalogPath(selection.hostContract) : 'catalog/catalog.json';
+    console.log(`Prepared published catalog update for ${selection.pluginIds[0]} at ${target}. Review and commit it; no npm publication or Git push was performed.`);
   } else if (process.argv[2] === '--check-activation') {
     const candidate = JSON.parse(await readFile(join(repoRoot, 'catalog/candidate.json'), 'utf8'));
     const live = JSON.parse(await readFile(join(repoRoot, 'catalog/catalog.json'), 'utf8'));
     assertInitialPluginSelectionAvailable(
       JSON.parse(await readFile(join(repoRoot, 'catalog/initial-plugins.json'), 'utf8')), live);
-    assertCatalogActivated(candidate, live);
-    const count = await assertCatalogAvailable(candidate);
+    const shared = sharedCatalogCandidate(candidate, live, await readReleasePlans(repoRoot));
+    assertCatalogActivated(shared, live);
+    const count = await assertCatalogAvailable(shared);
     console.log(`Catalog activation complete: ${count} current plugin identities are live and their published archives verified.`);
   } else if (process.argv[2] === '--check-plugin-activation') {
-    const pluginId = parsePluginSelectorArgument(
-      process.argv.slice(3),
-      'Use --check-plugin-activation <pluginId>',
-    );
+    const { pluginIds, hostContract } = parsePluginSelectorArgument(process.argv.slice(3),
+      'Use --check-plugin-activation <pluginId> [--host-contract <version>]');
+    const [pluginId] = pluginIds;
     const candidate = JSON.parse(await readFile(join(repoRoot, 'catalog/candidate.json'), 'utf8'));
     const live = JSON.parse(await readFile(join(repoRoot, 'catalog/catalog.json'), 'utf8'));
     assertInitialPluginSelectionAvailable(
       JSON.parse(await readFile(join(repoRoot, 'catalog/initial-plugins.json'), 'utf8')), live);
-    assertCatalogActivated(candidate, live, [pluginId]);
-    const selected = catalogForSelectedPlugins(candidate, resolveSelectedPluginIds(candidate, [pluginId]));
+    const chosen = resolveSelectedPluginIds(candidate, pluginIds);
+    assertActivationDestination(candidate, chosen, await readReleasePlans(repoRoot), hostContract);
+    const target = hostContract === undefined ? live : parseHostContractCatalog(
+      await readFile(join(repoRoot, hostContractCatalogPath(hostContract)), 'utf8'), hostContract);
+    assertCatalogActivated(candidate, target, pluginIds, hostContract);
+    const selected = catalogForSelectedPlugins(candidate, chosen);
     await assertCatalogAvailable(selected);
     console.log(`Catalog activation complete for ${pluginId}; its published archive and live identity are verified.`);
   } else {

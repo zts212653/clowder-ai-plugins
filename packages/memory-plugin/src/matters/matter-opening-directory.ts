@@ -59,8 +59,9 @@ export async function matterOpeningDirectory(
   userId: string,
   catId: string,
   threadId?: string,
-  diagnostics: { invocationId?: string; logger?: Pick<typeof log, 'warn'> & Partial<Pick<typeof log, 'info'>> } = {},
+  diagnostics: { invocationId?: string; signal?: AbortSignal; logger?: Pick<typeof log, 'warn'> & Partial<Pick<typeof log, 'info'>> } = {},
 ): Promise<string> {
+  diagnostics.signal?.throwIfAborted();
   const actor = { userId, viewer: { type: 'cat' as const, catId } };
   const options = { threadId };
   let catalog: MatterCatalog;
@@ -70,9 +71,10 @@ export async function matterOpeningDirectory(
   const eventLoopStarted = performance.eventLoopUtilization();
   try {
     catalog = await new ContextSourceWorkBudget(directoryWorkBudgetMs).run((signal) =>
-      service.catalog(actor, { ...options, limit: 12, signal }),
+      service.catalog(actor, { ...options, limit: 12, signal }), 0, diagnostics.signal,
     );
   } catch (err) {
+    diagnostics.signal?.throwIfAborted();
     (diagnostics.logger ?? log).warn(
       {
         err,
@@ -88,13 +90,14 @@ export async function matterOpeningDirectory(
     );
     try {
       const snapshot = await new ContextSourceWorkBudget(directoryWorkBudgetMs).run((signal) =>
-        restoreOpeningSnapshot(service, actor, threadId, signal),
+        restoreOpeningSnapshot(service, actor, threadId, signal), 0, diagnostics.signal,
       );
       if (!snapshot) return unavailable;
       catalog = snapshot.catalog;
       snapshotSavedAt = snapshot.savedAt;
       discardedCount = snapshot.discardedCount;
     } catch (err) {
+    diagnostics.signal?.throwIfAborted();
       (diagnostics.logger ?? log).warn(
         {
           err,
@@ -148,6 +151,7 @@ export async function matterOpeningDirectory(
       delete item.contextHint;
   }
   const text = render(items, nextCursor, ageSeconds, discardedCount);
+  diagnostics.signal?.throwIfAborted();
   if (snapshotSavedAt === undefined) rememberOpeningSnapshot(service, actor, threadId, catalog);
   else
     (diagnostics.logger ?? log).info?.(

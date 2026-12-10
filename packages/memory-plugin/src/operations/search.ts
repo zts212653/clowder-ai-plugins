@@ -2,6 +2,8 @@ import { setImmediate } from 'node:timers/promises';
 
 import type { SearchHitDto, SearchInput, SearchPassageDto, SearchResultDto } from '@clowder-ai/plugin-memory-contract';
 
+import { type EntityRegistryStore, normalizeEntityAlias } from '../entity/EntityRegistry.js';
+import type { EntityMatch, EvidenceKind } from '../entity/registry-types.js';
 import type { MemoryEmbeddingPort, MemoryQueryVector } from '../host-port.js';
 import {
   createEvidenceReader,
@@ -11,6 +13,7 @@ import {
   type PassageRow,
   type SearchFilters,
 } from './evidence-database.js';
+import { boostEvidenceAuthority, type EntitySearchBinding, visibleEntityQuery } from './evidence-search-ranking.js';
 import {
   buildProgressiveFtsQueries,
   chineseDocumentWords,
@@ -36,6 +39,27 @@ const DEMOTED_STATUSES = new Set(['superseded', 'drifted', 'stale', 'historical'
 
 function isDemoted(row: DocRow): boolean {
   return row.authority !== 'constitutional' && (row.superseded_by !== null || DEMOTED_STATUSES.has(row.status));
+}
+
+type SearchEntity = {
+  registry: EntityRegistryStore;
+  userId: string;
+  admit(row: DocRow): boolean;
+};
+
+type EntityHits = {
+  documents: DocRow[];
+  passages(): PassageRow[];
+  matches(anchor: string): EntitySearchBinding[] | undefined;
+};
+
+export type OwnedSearchHit = SearchHitDto & { entities?: EntitySearchBinding[] };
+type OwnedSearchResult = Omit<SearchResultDto, 'hits'> & { readonly hits: readonly OwnedSearchHit[] };
+
+function mergeDocuments(primary: DocRow[], secondary: DocRow[]) {
+  const unique = new Map(primary.map((row) => [row.anchor, row]));
+  for (const row of secondary) if (!unique.has(row.anchor)) unique.set(row.anchor, row);
+  return [...unique.values()];
 }
 
 function passageKeyOf(docAnchor: string, passageId: string): string {
@@ -116,6 +140,8 @@ interface Request {
   readonly filters: SearchFilters;
   readonly limit: number;
   readonly documentWords: string[] | undefined;
+  readonly authorityBoost: boolean;
+  readonly entity?: EntityHits;
 }
 
 /**
@@ -157,18 +183,49 @@ export class SearchOperations {
     this.#assertCurrent = assertCurrent;
   }
 
-  async query(input: SearchInput): Promise<SearchResultDto> {
+  async query(
+    input: SearchInput,
+    kind?: string,
+    options?: { authorityBoost: boolean; includeBackstop?: boolean; entity?: SearchEntity },
+  ): Promise<OwnedSearchResult> {
     await this.#assertCurrent();
     const query = input.query.trim();
-    const filters = searchFilters(input.options);
+    const filters = {
+      ...searchFilters(input.options),
+      ...(kind === undefined ? {} : { kind }),
+      includeBackstop: options?.includeBackstop,
+    };
+    const mode = input.options.mode ?? 'lexical';
+    const limit = input.options.limit ?? 5;
+    const entity =
+      options?.entity &&
+      this.#resolveEntityHits(
+        query,
+        filters,
+        options.entity,
+        Math.min(Math.max(limit * 4, 20), CANDIDATE_POOL),
+        input.options.threadId,
+      );
+    const annotate = (hit: SearchHitDto): OwnedSearchHit => {
+      const matches = entity
+        ?.matches(hit.anchor)
+        ?.filter(
+          ({ match }) =>
+            input.options.depth !== 'raw' ||
+            match.source === 'doc' ||
+            hit.passages?.some(({ passageId }) => passageId === match.passageId),
+        );
+      return matches?.length ? { ...hit, entities: matches } : hit;
+    };
     const request: Request = {
       query,
-      mode: input.options.mode ?? 'lexical',
+      mode,
       filters,
-      limit: input.options.limit ?? 5,
-      documentWords: filters.kind === undefined && filters.threadAnchor === undefined
-        ? chineseDocumentWords(query)
-        : undefined,
+      limit,
+      authorityBoost: options?.authorityBoost === true,
+      entity,
+      documentWords:
+        filters.kind === undefined && filters.threadAnchor === undefined ? chineseDocumentWords(query) : undefined,
     };
     const executed = input.options.depth === 'raw' ? await this.#raw(request, input.options.contextWindow) : null;
     if (executed !== null) {
@@ -176,7 +233,7 @@ export class SearchOperations {
       return {
         query: input.query,
         hits: executed.documents.map((row, index) =>
-          toHit(row, index, executed.summaries.get(row.anchor), executed.passages.get(row.anchor)),
+          annotate(toHit(row, index, executed.summaries.get(row.anchor), executed.passages.get(row.anchor))),
         ),
         degraded: executed.degraded,
         ...(executed.degradeReason === undefined ? {} : { degradeReason: executed.degradeReason }),
@@ -187,17 +244,100 @@ export class SearchOperations {
     await this.#searchCheckpoint();
     return {
       query: input.query,
-      hits: summary.rows.map((row, index) => toHit(row, index, undefined, undefined)),
+      hits: summary.rows.map((row, index) => annotate(toHit(row, index, undefined, undefined))),
       degraded: summary.degraded,
       ...(summary.degradeReason === undefined ? {} : { degradeReason: summary.degradeReason }),
       ...(summary.effectiveMode === request.mode ? {} : { effectiveMode: summary.effectiveMode }),
     };
   }
 
+  #resolveEntityHits(
+    query: string,
+    filters: SearchFilters,
+    access: SearchEntity,
+    limit: number,
+    threadId?: string,
+  ): EntityHits | undefined {
+    const { registry, userId, admit } = access;
+    const { matches, residualTerms } = visibleEntityQuery(registry, query, userId);
+    if (!matches.length) return undefined;
+    const mentions = registry.findMentionAnchors(matches, limit, {
+      kind: filters.kind as EvidenceKind | undefined,
+      excludeSessionAndThread: filters.excludeSessionAndThread,
+      anchor: filters.threadAnchor,
+      dateFrom: filters.dateFrom,
+      dateTo: filters.dateTo,
+      suppressBackstop: !filters.includeBackstop,
+      residualTerms,
+    });
+    const documents = this.#reader.byAnchors(mentions.anchors, filters).filter(admit);
+    const bindings = new Map<string, EntitySearchBinding[]>();
+    const revisions = new Map(matches.map(({ entityId, sourceRevision }) => [entityId, sourceRevision]));
+    const record = (anchor: string, entries: EntityMatch[]) => {
+      const active = bindings.get(anchor) ?? [];
+      for (const match of entries) {
+        const sourceRevision = revisions.get(match.entityId);
+        if (
+          !sourceRevision ||
+          active.some(
+            ({ match: current }) =>
+              current.entityId === match.entityId &&
+              current.surface === match.surface &&
+              current.passageId === match.passageId,
+          )
+        )
+          continue;
+        active.push({ match, sourceRevision });
+      }
+      if (active.length) bindings.set(anchor, active);
+    };
+    for (const row of documents) record(row.anchor, mentions.matchesByAnchor.get(row.anchor) ?? []);
+    return {
+      documents,
+      matches: (anchor) => bindings.get(anchor),
+      passages: () => {
+        const raw = registry.findMentionPassages(matches, limit, {
+          threadId,
+          dateFrom: filters.dateFrom,
+          dateTo: filters.dateTo,
+          residualTerms,
+        });
+        const passageKeys = raw.passages.filter(({ content }) => {
+          const normalized = normalizeEntityAlias(content);
+          return residualTerms.every((term) => normalized.includes(term));
+        });
+        const anchors = this.#reader
+          .byAnchors([...new Set(passageKeys.map(({ docAnchor }) => docAnchor))], filters)
+          .filter(admit);
+        const visible = new Set(anchors.map(({ anchor }) => anchor));
+        const passages = this.#reader.passagesByKeys(
+          passageKeys.filter(({ docAnchor }) => visible.has(docAnchor)),
+          filters,
+        );
+        const accepted = new Set(passages.map(({ doc_anchor, passage_id }) => passageKeyOf(doc_anchor, passage_id)));
+        for (const [anchor, candidates] of raw.matchesByAnchor) {
+          record(
+            anchor,
+            candidates.filter(({ passageId }) => passageId && accepted.has(passageKeyOf(anchor, passageId))),
+          );
+        }
+        return passages;
+      },
+    };
+  }
+
   // ── Summary depth: documents ──────────────────────────────────────
 
   async #summary(request: Request): Promise<Executed> {
-    const lexical = await this.#lexical(request);
+    const pool = request.mode === 'hybrid' ? Math.min(Math.max(request.limit * 4, 20), CANDIDATE_POOL) : request.limit;
+    const entity = request.entity?.documents ?? [];
+    const expanded = request.authorityBoost || entity.length > 0;
+    const base = await this.#lexical(expanded ? { ...request, limit: CANDIDATE_POOL } : request);
+    const combined = entity.length ? mergeDocuments(base, entity) : base;
+    const lexicalCandidates = (request.authorityBoost ? boostEvidenceAuthority(combined, request.query) : combined)
+      .sort((a, b) => Number(isDemoted(a)) - Number(isDemoted(b)))
+      .slice(0, pool);
+    const lexical = lexicalCandidates.slice(0, request.limit);
     if (request.mode === 'lexical') return { rows: lexical, degraded: false, effectiveMode: 'lexical' };
 
     const vector = await this.#queryVector(request.query);
@@ -219,17 +359,27 @@ export class SearchOperations {
       return this.#degrade(lexical, 'passage_vector_search_error');
     }
 
-    const vectorAnchors = this.#reader.byAnchors(neighbours.map(({ anchor }) => anchor), request.filters);
+    const vectorAnchors = this.#reader.byAnchors(
+      neighbours.map(({ anchor }) => anchor),
+      request.filters,
+    );
     const ordered =
       request.mode === 'semantic'
         ? vectorAnchors.map(({ anchor }) => anchor)
         : fuseByReciprocalRank(
             request.query,
-            lexical.map((row) => row.anchor),
+            lexicalCandidates.map((row) => row.anchor),
             vectorAnchors.map(({ anchor }) => anchor),
           );
     const rows = this.#reader.byAnchors(ordered, request.filters);
-    const ranked = [...rows].sort((a, b) => Number(isDemoted(a)) - Number(isDemoted(b)));
+    const entityCap = rows.length > 0 ? Math.max(1, Math.ceil(request.limit / 2)) : request.limit;
+    const ranked = mergeDocuments(
+      entity
+        .slice()
+        .sort((a, b) => Number(isDemoted(a)) - Number(isDemoted(b)))
+        .slice(0, entityCap),
+      rows,
+    ).sort((a, b) => Number(isDemoted(a)) - Number(isDemoted(b)));
     return { rows: ranked.slice(0, request.limit), degraded: false, effectiveMode: request.mode };
   }
 
@@ -241,7 +391,11 @@ export class SearchOperations {
    * document index answers directly, which is the same result at coarser
    * granularity rather than a different one.
    */
-  #semanticAnchors(vector: MemoryQueryVector, filters: SearchFilters, limit: number): Array<{ anchor: string; distance: number }> {
+  #semanticAnchors(
+    vector: MemoryQueryVector,
+    filters: SearchFilters,
+    limit: number,
+  ): Array<{ anchor: string; distance: number }> {
     const passages = nearestPassages(this.#vectors, vector, CANDIDATE_POOL);
     if (passages.length === 0) return nearestDocuments(this.#vectors, vector, CANDIDATE_POOL);
     const seen = new Set<string>();
@@ -258,7 +412,7 @@ export class SearchOperations {
     return anchors.filter((entry) => admitted.has(entry.anchor)).slice(0, limit);
   }
 
-  async #lexical({ query, filters, limit, documentWords }: Request): Promise<DocRow[]> {
+  async #lexical({ query, filters, limit, documentWords, authorityBoost }: Request): Promise<DocRow[]> {
     const seen = new Set<string>();
     const rows: DocRow[] = [];
     const collect = (batch: DocRow[]) => {
@@ -293,20 +447,29 @@ export class SearchOperations {
       const ranked = rankChineseDocumentBackfillRows(batch, literalWords, documentWords, literalAnchors);
       collect(ranked);
       const ranks = new Map(ranked.map((row, index) => [row.anchor, index]));
-      const protectedAnchors = new Set(rows.filter((row) => {
-        if (row.anchor === exact[0]?.anchor) return true;
-        const title = row.title.toLowerCase();
-        const keywords = parseKeywordList(row.keywords).join(' ');
-        const content = `${title} ${(row.summary ?? '').toLowerCase()} ${keywords}`;
-        return literalWords.every((word) => content.includes(word))
-          && literalWords.some((word) => title.includes(word) || keywords.includes(word));
-      }).map((row) => row.anchor));
-      return rows.sort((a, b) =>
-        Number(isDemoted(a)) - Number(isDemoted(b)) ||
-        Number(b.anchor === exact[0]?.anchor) - Number(a.anchor === exact[0]?.anchor) ||
-        Number(protectedAnchors.has(b.anchor)) - Number(protectedAnchors.has(a.anchor)) ||
-        (ranks.get(a.anchor) ?? ranked.length) - (ranks.get(b.anchor) ?? ranked.length),
-      ).slice(0, limit);
+      const protectedAnchors = new Set(
+        rows
+          .filter((row) => {
+            if (row.anchor === exact[0]?.anchor) return true;
+            const title = row.title.toLowerCase();
+            const keywords = parseKeywordList(row.keywords).join(' ');
+            const content = `${title} ${(row.summary ?? '').toLowerCase()} ${keywords}`;
+            return (
+              literalWords.every((word) => content.includes(word)) &&
+              literalWords.some((word) => title.includes(word) || keywords.includes(word))
+            );
+          })
+          .map((row) => row.anchor),
+      );
+      return rows
+        .sort(
+          (a, b) =>
+            (authorityBoost ? 0 : Number(isDemoted(a)) - Number(isDemoted(b))) ||
+            Number(b.anchor === exact[0]?.anchor) - Number(a.anchor === exact[0]?.anchor) ||
+            Number(protectedAnchors.has(b.anchor)) - Number(protectedAnchors.has(a.anchor)) ||
+            (ranks.get(a.anchor) ?? ranked.length) - (ranks.get(b.anchor) ?? ranked.length),
+        )
+        .slice(0, limit);
     }
 
     // Substring backfill recovers hits that unicode61 tokenization misses.
@@ -320,6 +483,7 @@ export class SearchOperations {
 
     // Superseded and drifted records sink behind current ones, matching how the
     // Host's own store orders the same rows.
+    if (authorityBoost) return rows.slice(0, limit);
     return rows
       .map((row, index) => ({ row, index }))
       .sort((a, b) => Number(isDemoted(a.row)) - Number(isDemoted(b.row)) || a.index - b.index)
@@ -340,6 +504,9 @@ export class SearchOperations {
   async #raw(request: Request, contextWindow: number | undefined): Promise<RawExecuted> {
     const pool = Math.min(Math.max(request.limit * 4, 20), CANDIDATE_POOL);
     const lexical = await this.#lexicalPassages(request.query, request.filters, pool);
+    const scoped = request.filters.kind !== undefined && request.filters.threadAnchor === undefined;
+    const documentMatches = scoped ? await this.#lexical(request) : [];
+    const semanticDiscoveries = new Set<string>();
     let candidates: PassageRow[];
     let degraded = false;
     let degradeReason: string | undefined;
@@ -377,15 +544,33 @@ export class SearchOperations {
         if (degraded) {
           candidates = lexical;
           effectiveMode = 'lexical';
-        } else if (request.mode === 'semantic') {
-          candidates = semantic;
         } else {
-          candidates = this.#fusePassages(request.query, lexical, semantic);
+          if (documentMatches.length) {
+            const lexicalKeys = new Set(lexical.map(({ doc_anchor, passage_id }) => passageKeyOf(doc_anchor, passage_id)));
+            for (const { doc_anchor, passage_id } of semantic) {
+              if (!lexicalKeys.has(passageKeyOf(doc_anchor, passage_id))) semanticDiscoveries.add(doc_anchor);
+            }
+          }
+          candidates = request.mode === 'semantic' ? semantic : this.#fusePassages(request.query, lexical, semantic);
         }
       }
     }
 
     await this.#searchCheckpoint();
+    const aliasPassages = request.entity?.passages() ?? [];
+    if (aliasPassages.length) {
+      const unique = new Map<string, PassageRow>();
+      for (const row of [...aliasPassages, ...candidates]) {
+        const key = passageKeyOf(row.doc_anchor, row.passage_id);
+        if (!unique.has(key)) unique.set(key, row);
+      }
+      candidates = [...unique.values()];
+    }
+    if (documentMatches.length) {
+      // In a scoped conversation search, a cross-post can enrich a matching document or be an independent semantic hit.
+      const matches = new Set(documentMatches.map(({ anchor }) => anchor));
+      candidates = candidates.filter(({ doc_anchor }) => matches.has(doc_anchor) || semanticDiscoveries.has(doc_anchor));
+    }
     const report = this.#reportPassages(
       candidates,
       request.limit,
@@ -395,9 +580,14 @@ export class SearchOperations {
       degradeReason,
       effectiveMode,
     );
-    if (request.documentWords && report.documents.length < request.limit) {
+    if ((documentMatches.length || request.documentWords || request.entity?.documents.length) && report.documents.length < request.limit) {
       const seen = new Set(report.documents.map((row) => row.anchor));
-      const documents = await this.#lexical(request);
+      const lexical = request.documentWords ? await this.#lexical({ ...request, authorityBoost: false }) : documentMatches;
+      const entityDocuments =
+        request.entity?.documents.filter(({ anchor }) =>
+          request.entity?.matches(anchor)?.some(({ match }) => match.source === 'doc'),
+        ) ?? [];
+      const documents = mergeDocuments(lexical, entityDocuments);
       // Passage hits stay ahead of document metadata matches, as in native raw recall.
       report.documents.push(
         ...documents.filter((row) => !seen.has(row.anchor)).slice(0, request.limit - report.documents.length),
@@ -433,8 +623,7 @@ export class SearchOperations {
   #fusePassages(query: string, lexical: PassageRow[], semantic: PassageRow[]): PassageRow[] {
     const keyOf = (passage: PassageRow) => passageKeyOf(passage.doc_anchor, passage.passage_id);
     const byKey = new Map([...semantic, ...lexical].map((passage) => [keyOf(passage), passage]));
-    return fuseByReciprocalRank(query, lexical.map(keyOf), semantic.map(keyOf))
-      .map((key) => byKey.get(key)!);
+    return fuseByReciprocalRank(query, lexical.map(keyOf), semantic.map(keyOf)).map((key) => byKey.get(key)!);
   }
 
   #reportPassages(
@@ -457,7 +646,8 @@ export class SearchOperations {
     const ranked = [...admitted]
       .sort(
         (a, b) =>
-          Number(isDemoted(a)) - Number(isDemoted(b)) || orderedAnchors.indexOf(a.anchor) - orderedAnchors.indexOf(b.anchor),
+          Number(isDemoted(a)) - Number(isDemoted(b)) ||
+          orderedAnchors.indexOf(a.anchor) - orderedAnchors.indexOf(b.anchor),
       )
       .slice(0, limit);
 
@@ -474,7 +664,12 @@ export class SearchOperations {
           const first = entry.passages[0];
           return first === undefined
             ? []
-            : [[entry.row.anchor, `[passage match] ${first.speaker ? `${first.speaker}: ` : ''}${first.content.slice(0, 200)}`]];
+            : [
+                [
+                  entry.row.anchor,
+                  `[passage match] ${first.speaker ? `${first.speaker}: ` : ''}${first.content.slice(0, 200)}`,
+                ],
+              ];
         }),
       ),
       passages: new Map(withContext.map((entry) => [entry.row.anchor, entry.passages])),
@@ -491,11 +686,7 @@ export class SearchOperations {
    * so a caller never mistakes a neighbour for something the ranker found, and
    * every neighbour is read inside the same boundaries as the match itself.
    */
-  #withContext(
-    passage: PassageRow,
-    contextWindow: number | undefined,
-    filters: SearchFilters,
-  ): SearchPassageDto {
+  #withContext(passage: PassageRow, contextWindow: number | undefined, filters: SearchFilters): SearchPassageDto {
     const base = toPassage(passage);
     if (contextWindow === undefined || passage.position === null) return base;
     const neighbours = this.#reader

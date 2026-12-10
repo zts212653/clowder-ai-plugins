@@ -287,6 +287,8 @@ test('semantic search reaches an actual vec0 neighbour with no lexical match', a
       const result = await search(actions, { query, options: { depth, mode: 'semantic', limit: 1 } });
       assert.equal(result.degraded, false);
       assert.deepEqual(result.hits.map(({ anchor }) => anchor), [VECTOR_ONLY_ANCHOR]);
+      const order = await search(actions, { query, options: { depth, mode: 'semantic', limit: 2 } });
+      assert.deepEqual(order.hits.map(({ anchor }) => anchor), [VECTOR_ONLY_ANCHOR, 'test:legacy-fixture-v0141']);
       if (depth === 'raw') assert.equal(result.hits[0]?.passages?.[0]?.content, 'Night watch rotation schedule');
     }
   }, { withVectors: true, embedding });

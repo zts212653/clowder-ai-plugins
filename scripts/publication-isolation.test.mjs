@@ -9,13 +9,13 @@ const workflow = parse(await readFile(new URL('../.github/workflows/contract-ci.
 // Execute the checked-in conditions with GitHub's implicit success() rule.
 // This models scheduling only; the production composite action has its own
 // subprocess/registry tests, and the repaired workflow is also exercised on CI.
-function publicationSchedule({ failedPackage, failedBuild, prepared = true, cancelled = false, quickPhrasesPrerelease = true } = {}) {
+function publicationSchedule({ failedPackage, failedStep, prepared = true, cancelled = false, quickPhrasesPrerelease = true } = {}) {
   const outcomes = {};
   const attempted = [];
   let failed = false;
   for (const step of workflow.jobs.publish.steps) {
     const publication = step.uses === './.github/actions/publish-prerelease';
-    if (!publication && !/^(?:Build |Verify Storage |Install dependencies)/u.test(step.name ?? '')) continue;
+    if (!publication && step.id !== 'verify_memory_sdk' && !/^(?:Build |Verify Storage |Install dependencies)/u.test(step.name ?? '')) continue;
     const expression = (step.if ?? 'success()').replace(/^\$\{\{\s*|\s*\}\}$/gu, '');
     const explicitStatus = /\b(?:always|cancelled|failure|success)\s*\(/u.test(expression);
     const eligible = (explicitStatus || !failed) && runInNewContext(expression, {
@@ -24,7 +24,7 @@ function publicationSchedule({ failedPackage, failedBuild, prepared = true, canc
     });
     const directory = step.with?.['package-directory'];
     if (eligible && publication) attempted.push(directory);
-    const fail = (publication && directory === failedPackage) || step.name === failedBuild || (!prepared && step.name === 'Install dependencies');
+    const fail = (publication && directory === failedPackage) || step.name === failedStep || (!prepared && step.name === 'Install dependencies');
     const outcome = eligible ? (fail ? 'failure' : 'success') : 'skipped';
     if (step.id) outcomes[step.id] = {
       outcome,
@@ -40,14 +40,23 @@ test('storage authentication failure does not skip companion or independent plug
   assert.ok(result.attempted.includes('packages/companion'));
   assert.ok(result.attempted.includes('packages/github-operations'));
   assert.ok(result.attempted.includes('packages/quick-phrases'));
+  assert.ok(result.attempted.includes('packages/memory-plugin'));
   assert.equal(result.failed, true, 'a failed package must still fail the job');
 });
 
 test('one plugin build failure only blocks publication of that plugin', () => {
-  const result = publicationSchedule({ failedBuild: 'Build and verify frozen GenOffice renderer' });
+  const result = publicationSchedule({ failedStep: 'Build and verify frozen GenOffice renderer' });
   assert.ok(result.attempted.includes('packages/companion'));
   assert.ok(result.attempted.includes('packages/github-operations'));
   assert.ok(!result.attempted.includes('packages/genoffice-docx'));
+  assert.equal(result.failed, true);
+});
+
+test('SDK registry verification failure blocks Memory and keeps independent publications eligible', () => {
+  const result = publicationSchedule({ failedStep: 'Verify the published SDK used by Memory' });
+  assert.ok(!result.attempted.includes('packages/memory-plugin'));
+  assert.ok(result.attempted.includes('packages/xiangqi'));
+  assert.ok(result.attempted.includes('packages/github-operations'));
   assert.equal(result.failed, true);
 });
 

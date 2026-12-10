@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createFeatureContextSession, type FeatureBinding, type FeatureHostAdapter } from './feature-context.js';
 import * as contract from '@clowder-ai/plugin-contract';
+import { unusedThreadHost } from './test-fixtures/unused-thread-host.js';
 
 test('author context has one storage/log shape and a required persistent-message reader', async () => {
  const seen:string[]=[];
- const adapter={getMessage:async(id:string)=>{seen.push(id);return null;}} as unknown as FeatureHostAdapter;
+ const adapter={threads: unusedThreadHost, getMessage:async(id:string)=>{seen.push(id);return null;}} as unknown as FeatureHostAdapter;
  const session=createFeatureContextSession(binding,adapter);
  assert.equal(Object.hasOwn(session.context,'state'),false);
  assert.equal(Object.hasOwn(session.context,'logger'),false);
@@ -28,7 +29,7 @@ test('Contract author exports contain no retired event-publication validators or
 
 test('optional runtimeInfo returns detached facts and stops with the feature', async () => {
  const facts={version:'revision',platform:'win32',architecture:'x64',nodeVersion:'22',projectRoot:'project',logDirectory:'logs'};
- const adapter={runtimeInfo:{get:async()=>facts}} as unknown as FeatureHostAdapter;
+ const adapter={threads: unusedThreadHost, runtimeInfo:{get:async()=>facts}} as unknown as FeatureHostAdapter;
  const session=createFeatureContextSession(binding,adapter);
  const port=session.context.runtimeInfo;assert.ok(port);
  assert.notEqual(await port.get(),facts);
@@ -39,7 +40,7 @@ const binding = {pluginInstanceId:'instance',featureId:'feature',packageRevision
   executionLease:'lease',dataPath:'/private/instance'} as FeatureBinding;
 
 test('static declarations expose no dynamic registrars and dataPath stays instance-scoped', async () => {
-  const session = createFeatureContextSession(binding, {} as FeatureHostAdapter);
+  const session = createFeatureContextSession(binding, { threads: unusedThreadHost } as FeatureHostAdapter);
   const context = session.context as unknown as Record<string, unknown>;
   for (const name of ['identity','scheduler','tools','mcp','skills','limbs','webhooks','mediaSources','services','conversationHosts','ui','contentEditors','windows','media','dataDirectory'])
     assert.equal(Object.hasOwn(context,name),false,name);
@@ -50,7 +51,7 @@ test('static declarations expose no dynamic registrars and dataPath stays instan
 
 test('streams release only the reader and allow retry of the same reference', async () => {
   let released=0; const seen:string[]=[];
-  const adapter = {streams:{read(reference:string) { seen.push(reference); return {async *[Symbol.asyncIterator]() {
+  const adapter = {threads: unusedThreadHost, streams:{read(reference:string) { seen.push(reference); return {async *[Symbol.asyncIterator]() {
     try { yield new Uint8Array([1]); yield new Uint8Array([2]); } finally {released++;}
   }}; }}} as unknown as FeatureHostAdapter;
   const session=createFeatureContextSession(binding,adapter);
@@ -80,7 +81,7 @@ test('module activation exposes the optional usage reader and revokes the featur
     } },
   })).create(moduleManifest());
   const calls: unknown[] = [];
-  const withoutUsage = { pluginInstanceId: 'instance', dataPath: '/isolated/instance' } as ModulePluginHostShape;
+  const withoutUsage = { pluginInstanceId: 'instance', dataPath: '/isolated/instance', threads: unusedThreadHost } as ModulePluginHostShape;
   const olderHost = await plugin.start(withoutUsage);
   assert.equal(context.usage, undefined);
   await olderHost.stop({ reason: 'test' });
@@ -104,7 +105,7 @@ test('no refresh hook does not restart a module, while an explicit refresh updat
   starts++;context=ctx;let cached=await ctx.config.get('token');
   return {actions:{read:()=>cached},...(explicit?{configRefresh:async()=>{cached=await ctx.config.get('token');if(cached==='invalid')throw new Error('bad configuration');}}:{}),dispose(){stops++;}};
  }}}));
- const host={pluginInstanceId:'instance',dataPath:'/isolated/instance',config:{get:async()=>config},secrets:{get:async()=>undefined},storage:{},tasks:{},threads:{},messaging:{get: async () => null,},streams:{read:async function*(){}},log(){}} as unknown as ModulePluginHostShape;
+ const host={pluginInstanceId:'instance',dataPath:'/isolated/instance',config:{get:async()=>config},secrets:{get:async()=>undefined},storage:{},tasks:{},threads:unusedThreadHost,messaging:{get: async () => null,},streams:{read:async function*(){}},log(){}} as unknown as ModulePluginHostShape;
  const plain=await make(false).create(moduleManifest()).start(host);config='two';assert.equal(plain.configRefresh,undefined);assert.equal(await plain.actions.read!({}),'one');assert.equal(starts,1);assert.equal(stops,0);await plain.stop({reason:'test'});
  const explicit=await make(true).create(moduleManifest()).start(host);config='three';await explicit.configRefresh!();assert.equal(await explicit.actions.read!({}),'three');assert.equal(starts,2);assert.equal(stops,1);
  config='invalid';await assert.rejects(Promise.resolve(explicit.configRefresh!()),/bad configuration/);await assert.rejects(context.config.get('token'),/revoked/);await assert.rejects(Promise.resolve().then(()=>explicit.actions.read!({})),/revoked/);assert.equal(stops,2);await explicit.stop({reason:'test'});assert.equal(stops,2);
@@ -159,7 +160,7 @@ test('current public objects and the three-part developer baseline move together
 });
 
 test('Task client exposes data and controller methods and never forwards dead execution methods', async()=>{
- const adapter={tasks:{prepareEntrusted(){throw new Error('Dead path');},dispatchEntrusted(){throw new Error('Dead path');}}} as unknown as FeatureHostAdapter;
+ const adapter={threads: unusedThreadHost, tasks:{prepareEntrusted(){throw new Error('Dead path');},dispatchEntrusted(){throw new Error('Dead path');}}} as unknown as FeatureHostAdapter;
  const session=createFeatureContextSession(binding,adapter);
  assert.equal(Object.hasOwn(session.context.tasks,'prepareEntrusted'),false);
  assert.equal(Object.hasOwn(session.context.tasks,'dispatchEntrusted'),false);

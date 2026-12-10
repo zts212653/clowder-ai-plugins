@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { profileDispatchSchema } from '@clowder-ai/plugin-memory-contract/profile';
+import type { MemoryHostPorts } from '../host-port.js';
 import type { ProfileMemoryLifecycleStore, StoredProfileMemoryEntry } from '../profile/ProfileMemoryLifecycleStore.js';
 import { readProfileUsage } from '../profile/ProfileUsageReader.js';
 import { renderUserCapsuleSection } from '../profile/profile-contract.js';
@@ -12,14 +14,39 @@ function projectEntry({ path: _path, profileDir: _profileDir, targetPath: _targe
 export async function dispatchProfile(
   store: ProfileMemoryLifecycleStore,
   storage: Pick<Awaited<ReturnType<typeof openMemoryStorage>>, 'db' | 'runWrite'>,
-  source: {
-    caller(): Promise<{ userId: string; viewer: { type: 'cat' | 'user' } }>;
-    assertCurrent(): Promise<void>;
-  },
+  source: Pick<MemoryHostPorts['memorySource'], 'caller' | 'assertCurrent'>,
   value: unknown,
 ) {
   const request = profileDispatchSchema.parse(value);
-  const { userId: ownerUserId, viewer } = await source.caller();
+  const { userId: ownerUserId, viewer, threadId, invocationId } = await source.caller();
+  if (request.operation === 'profile.read_usage') {
+    if (viewer.type !== 'cat') throw new Error('profile_callback_scope_required');
+    const input = request.input;
+    const { requestId, memoryId, revision, principalKind } = input;
+    const eventId = `profile-read-${createHash('sha256')
+      .update(JSON.stringify([ownerUserId, viewer.catId, requestId]))
+      .digest('hex')}`;
+    return storage.runWrite(async () => {
+      await source.assertCurrent();
+      const { db } = storage;
+      return db.transaction(() => {
+        const prior = db.prepare('SELECT memory_id, source_revision FROM profile_read_events WHERE event_id = ?')
+          .get(eventId) as { memory_id: string; source_revision: string } | undefined;
+        if (prior) {
+          return prior.memory_id === memoryId && prior.source_revision === revision ? 'recorded' as const : 'conflict' as const;
+        }
+        db.prepare(`INSERT INTO profile_read_events
+          (event_id, owner_user_id, consumer_cat_id, memory_id, source_revision, principal_kind, thread_id, invocation_id, occurred_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+          eventId, ownerUserId, viewer.catId, memoryId, revision, principalKind,
+          principalKind === 'invocation' ? threadId : null,
+          principalKind === 'invocation' ? input.parentInvocationId ?? invocationId : null,
+          Date.now(),
+        );
+        return 'recorded' as const;
+      }).immediate();
+    });
+  }
   if (viewer.type !== 'user') throw new Error('profile_owner_scope_required');
   switch (request.operation) {
     case 'profile.list':

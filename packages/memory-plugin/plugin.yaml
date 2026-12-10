@@ -1,6 +1,6 @@
 pluginId: official.memory
-version: 0.1.0-candidate.44
-contractVersion: 0.3.2-candidate.0
+version: 0.1.0-candidate.64
+contractVersion: 0.4.0-candidate.3
 name: Memory
 description:
   default: 保存和检索 Clowder 的线程记忆、证据检索与个人记忆，并在兼容的宿主上独立升级。
@@ -11,14 +11,92 @@ description:
 icon:
   type: svg
   src: assets/icon.svg
+sessionArchiveRead: true
+messageAdmissionRead: true
+invocationObservationRead: true
 data:
   - { name: memory-thread-kv, dataClass: user-authored, strategy: retained }
   - { name: memory-evidence-index, dataClass: derived-user-visible, strategy: retained }
-  - { name: memory-private-state, dataClass: cache, strategy: retained }
+  - { name: memory-private-state, dataClass: user-authored, strategy: retained }
 features:
   - id: memory
     name: Memory
     resources: []
+    capabilities: [messaging.send]
+    contributions:
+      - { type: identity, id: memory-approval-card }
+      - { type: lifecycle-hook, id: opening }
+      - { type: lifecycle-hook, id: turn-opening }
+      - { type: lifecycle-hook, id: session-continuity-pointer }
+      - { type: lifecycle-hook, id: turn-closed }
+      - { type: lifecycle-hook, id: session-sealed }
+      - { type: lifecycle-hook, id: input-admission }
+      - { type: lifecycle-hook, id: completed-invocation }
+      - { type: schedule, id: f271-daily-context-reflection }
+      - { type: schedule, id: summary-compact }
+      - { type: schedule, id: thread-overview-backfill }
+      - { type: schedule, id: deferred-person-memory-daily }
+      - { type: schedule, id: library-vectors }
+      - { type: schedule, id: thread-index }
+      - { type: schedule, id: evidence-rebuild }
+contributions:
+  - { type: identity, id: memory-approval-card, displayName: Memory, icon: book-open }
+  - { type: lifecycle-hook, id: opening, hook: session.init, method: memory.sessionOpening }
+  - { type: lifecycle-hook, id: turn-opening, hook: turn.init, method: memory.turnOpening, providerPresentation: true }
+  - { type: lifecycle-hook, id: session-continuity-pointer, hook: turn.init, method: memory.prepareContinuityPointer, providerPresentation: true, priority: 110 }
+  - { type: lifecycle-hook, id: turn-closed, hook: turn.ended, method: memory.turnClosed }
+  - { type: lifecycle-hook, id: session-sealed, hook: session.sealed, method: reflection.sessionSealed }
+  - { type: lifecycle-hook, id: input-admission, hook: message.admitted, method: event.recordInput }
+  - { type: lifecycle-hook, id: completed-invocation, hook: invocation.observed, method: memory.observeInvocation }
+  - type: schedule
+    id: f271-daily-context-reflection
+    schedule: { kind: cron, expression: '15 4 * * *' }
+    action: { method: reflection.runDaily }
+    policy:
+      overlap: skip
+      timeoutMs: 120000
+  - type: schedule
+    id: summary-compact
+    schedule: { kind: interval, everyMs: 1800000 }
+    action: { method: curation.runScheduled, params: { kind: summary-compact } }
+    policy:
+      overlap: skip
+      timeoutMs: 120000
+      runtimeEffects: [memberRuns, managedThreads, documentEncoder]
+  - type: schedule
+    id: thread-overview-backfill
+    schedule: { kind: interval, everyMs: 60000 }
+    action: { method: curation.runScheduled, params: { kind: thread-overview-backfill } }
+    policy:
+      overlap: skip
+      timeoutMs: 120000
+      runtimeEffects: [memberRuns, managedThreads, documentEncoder]
+  - type: schedule
+    id: deferred-person-memory-daily
+    schedule: { kind: cron, expression: '* * * * *' }
+    action: { method: deferredPeople.runDaily }
+    policy:
+      overlap: skip
+      timeoutMs: 120000
+      managedMemberDelivery: { channel: operations }
+  - type: schedule
+    id: evidence-rebuild
+    schedule: { kind: interval, everyMs: 60000 }
+    action: { method: evidence.rebuildPending }
+    policy: { overlap: skip, timeoutMs: 120000 }
+  - type: schedule
+    id: thread-index
+    schedule: { kind: interval, everyMs: 15000 }
+    action: { method: threadIndex.refreshPending }
+    policy: { overlap: skip, timeoutMs: 120000 }
+  - type: schedule
+    id: library-vectors
+    schedule: { kind: interval, everyMs: 60000 }
+    action: { method: library.encodePending }
+    policy:
+      overlap: skip
+      timeoutMs: 120000
+      runtimeEffects: [documentEncoder]
 runtime:
   transport: builtin
   entrypoint: dist/plugin-entrypoint.js

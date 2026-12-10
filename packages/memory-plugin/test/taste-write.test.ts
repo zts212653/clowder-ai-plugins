@@ -19,15 +19,15 @@ test('the admitted Taste writer publishes only the approved vignette', async (t)
   const git = (...args: string[]) =>
     execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 30_000 }).trim();
   git('init', '--quiet', '--bare', '--initial-branch=main', bare);
-  git('clone', '--quiet', pathToFileURL(bare).href, repository);
+  git('init', '--quiet', '--initial-branch=main', repository);
   const projectGit = (...args: string[]) => git('-C', repository, ...args);
+  projectGit('remote', 'add', 'origin', pathToFileURL(bare).href);
   projectGit('config', 'user.name', 'Taste fixture');
   projectGit('config', 'user.email', 'taste-fixture@example.invalid');
   await mkdir(join(repository, 'docs/taste/vignettes'), { recursive: true });
   await writeFile(join(repository, 'docs/taste/index.md'), '# Taste\n');
   projectGit('add', 'docs/taste/index.md');
   projectGit('commit', '--quiet', '-m', 'Seed fixture');
-  projectGit('push', '--quiet', 'origin', 'main');
   const draft = 'docs/taste/vignettes/untouched-draft.md';
   await writeFile(join(repository, draft), 'This worktree draft must stay private.\n');
   const db = join(root, 'evidence.sqlite');
@@ -87,6 +87,11 @@ test('the admitted Taste writer publishes only the approved vignette', async (t)
   try {
     const descriptor = await active.actions['memory.describe']!({}) as { operations: string[] };
     assert.ok(descriptor.operations.includes('taste.approve_vignette'));
+    const dispatch = active.actions['memory.dispatch']!;
+    const publicationStatus = () => dispatch({ operation: 'taste.publication_status', input: {} });
+    assert.equal(await publicationStatus(), 'not_published');
+    projectGit('push', '--quiet', '--set-upstream', 'origin', 'main');
+    assert.equal(await publicationStatus(), 'published');
     const record = {
       id: 'taste-fixture-123456', catId: 'kit', privacy: 'public', dimension: 'creative-craft',
       createdAt: 1787620000000, quote: 'Keep the source alongside the conclusion.',
@@ -104,11 +109,27 @@ test('the admitted Taste writer publishes only the approved vignette', async (t)
     assert.ok(!remote('ls-tree', '-r', '--name-only', 'main').includes(draft));
     assert.deepEqual(await call(), written);
     assert.equal(remote('rev-parse', 'main'), tip, 'an approval retry must reuse the published commit');
-    const dispatch = active.actions['memory.dispatch']!;
     const memoryId = tasteMemoryId(written.path);
     const read = () => dispatch({ operation: 'taste.get', input: { memoryId } });
-    const original = await read() as { revision: string; payload: { quotes: string[] } };
+    const original = await read() as { revision: string; payload: { quotes: string[]; scene: string; when: string } };
     assert.deepEqual(original.payload.quotes, [record.quote]);
+    for (const depth of ['summary', 'raw']) {
+      assert.deepEqual(await dispatch({ operation: 'taste.search', input: { query: 'source conclusion', depth, limit: 1 } }), {
+        type: 'memory', status: 'ready', hasMore: false,
+        results: [{
+          id: memoryId,
+          title: record.quote,
+          snippet: depth === 'raw' ? record.quote : original.payload.scene,
+          displayType: '品味',
+          authority: null,
+          updatedAt: original.payload.when,
+          destination: { kind: 'taste', id: memoryId, revision: original.revision },
+          graph: null,
+        }],
+      });
+    }
+    assert.deepEqual(await dispatch({ operation: 'taste.search', input: { query: 'private untouched', depth: 'raw', limit: 1 } }),
+      { type: 'memory', status: 'ready', results: [], hasMore: false });
 
     const candidateRevision = 'sha256:' + 'a'.repeat(64);
     const dbSeed = new Database(db, { nativeBinding });

@@ -91,6 +91,8 @@ export interface PluginThreadSummary {
   readonly id: string;
   /** Canonical creator when supplied by the Host; readability alone proves no ownership. */
   readonly createdBy?: string;
+  /** True for a Host-managed system conversation. Optional on older Hosts. */
+  readonly systemManaged?: boolean;
   /** Canonical project selected by the Host; never a caller-provided cwd. */
   readonly projectRef?: string;
   /** Host-authored navigation after owner/visibility/deleted filtering. Never
@@ -101,12 +103,26 @@ export interface PluginThreadSummary {
   readonly lastActiveAt: number;
   readonly preferredCats: readonly string[];
   readonly featureRefs: readonly string[];
+  /** Persisted facts available only on an explicitly requested current owner list row. */
+  readonly storedContext?: {
+    readonly participants: readonly string[];
+    readonly backlogItemId?: string;
+    readonly summary?: string;
+  };
 }
 
 export interface PluginThreadMessage {
   readonly id: string;
   readonly timestamp: number;
   readonly content: string;
+  /** Canonical message facts returned only for an explicit current owner read. */
+  readonly storedContent?: {
+    readonly timestamp: number;
+    readonly catId?: string;
+    readonly origin?: 'stream' | 'callback' | 'briefing';
+    readonly contentBlocks?: readonly unknown[];
+    readonly richBlocks?: readonly unknown[];
+  };
   readonly sender: { readonly kind: 'owner' | 'cat' | 'system'; readonly catId?: string };
   /** Persisted ordinary response status, correlated to its exact input messages. */
   readonly response?: {
@@ -144,8 +160,90 @@ export interface PluginThreadCreateInput {
   readonly participants?: readonly string[];
 }
 
+export type PluginThreadTimelineRequest = {
+  readonly kind: 'timeline';
+  readonly selection?:
+    | { readonly kind: 'exact'; readonly messageIds: readonly string[] }
+    | { readonly kind: 'following'; readonly afterMessageId: string; readonly limit: number };
+};
+
+export interface PluginTimelineMessage {
+  readonly threadId: string;
+  readonly messageId: string;
+  readonly content: string;
+  readonly contentBlocks?: import('./message-read.js').PluginMessage['contentBlocks'];
+  readonly richBlocks?: readonly unknown[];
+  readonly timestamp: number;
+  readonly timelineOrderAt: number;
+  readonly publiclyQuotable: boolean;
+  readonly attribution: { readonly speaker: string; readonly speakerLabel?: string };
+}
+
+export type PluginThreadTimelineResult =
+  | { readonly kind: 'timeline'; readonly access: 'forbidden' }
+  | {
+      readonly kind: 'timeline';
+      readonly access: 'allowed';
+      readonly threadTitle: string | null;
+      readonly messages: readonly (PluginTimelineMessage | null)[];
+    };
+
+export type PluginThreadHistoryRequest =
+  | PluginThreadTimelineRequest
+  | { readonly kind: 'head' }
+  | { readonly kind: 'navigation'; readonly messageId: string }
+  | { readonly kind: 'resolve'; readonly cursor: string }
+  | { readonly kind: 'inspect'; readonly messageId: string; readonly visibilityOnly?: true }
+  | {
+      readonly kind: 'forward';
+      readonly after?: string | null;
+      readonly until?: string | null;
+      readonly startedAt?: number;
+      readonly limit: number;
+      /** Include queued owner positions. Unpublished message bodies stay omitted. */
+      readonly includeQueuedUserMessages?: true;
+    };
+
+/** A traversed timeline position; body content is supplied only for readable rows. */
+export interface PluginScannedMessage {
+  readonly id: string;
+  readonly cursor: string;
+  readonly timestamp: number;
+  readonly textLength: number;
+  /** An owned user-authored position, without exposing a queued body. */
+  readonly ownerAuthored?: true;
+  readonly message: import('./message-read.js').PluginMessage | null;
+}
+
+export type PluginThreadHistoryResult =
+  | PluginThreadTimelineResult
+  | { readonly kind: 'navigation'; readonly target: { readonly threadId: string; readonly messageId: string; readonly title: string | null } | null }
+  | { readonly kind: 'head'; readonly cursor: string | null; readonly lastActivityAt: number | null }
+  | { readonly kind: 'resolve'; readonly cursor: string | null }
+  | {
+      readonly kind: 'inspect';
+      /** Whether a live row is published, independently of whether its body is available. */
+      readonly published: boolean;
+      /** Exact owned lifecycle metadata, present only for a body-free inspect. */
+      readonly visibility?: 'published' | 'queued' | 'recalled';
+      /** Canonical author identity when the live row belongs to the configured owner. */
+      readonly authorCatId?: string | null;
+      readonly message: import('./message-read.js').PluginMessage | null;
+    }
+  | {
+      readonly kind: 'forward';
+      readonly scanned: readonly PluginScannedMessage[];
+      readonly scanIncomplete: boolean;
+    };
+
 export interface PluginThreadHost {
   get(threadId: string): Promise<PluginThreadSummary | null>;
+  /** Current member's live context generation and own pending rich block kinds. */
+  activeInvocation?(): Promise<{ readonly contextEpoch: number; readonly richBlockKinds: readonly string[] } | null>;
+  /** Resolves a retained invocation's canonical thread for the authenticated owner. */
+  invocationBinding?(invocationId: string): Promise<
+    { readonly kind: 'owned'; readonly threadId: string } | { readonly kind: 'foreign' | 'unverified' }
+  >;
   /** Live owner-visible keyset; use the previous page's last position. A short
    * or empty page ends this traversal, not an immutable cross-page snapshot.
    * `threadIds` selects an exact owner-visible candidate set and is mutually
@@ -154,9 +252,24 @@ export interface PluginThreadHost {
     readonly limit?: number;
     readonly before?: { readonly lastActiveAt: number; readonly id: string };
     readonly threadIds?: readonly string[];
+    readonly includeStoredContext?: true;
   }): Promise<readonly PluginThreadSummary[]>;
   /** Exclusive timeline cursor: timestamp and id must come from the same returned row. */
-  readMessages(threadId: string, options: { readonly before?: { readonly timestamp: number; readonly id: string }; readonly limit: number }): Promise<readonly PluginThreadMessage[]>;
+  readMessages(threadId: string, options: {
+    readonly before?: { readonly timestamp: number; readonly id: string };
+    readonly limit: number;
+    readonly includeStoredContent?: true;
+  }): Promise<readonly PluginThreadMessage[]>;
+  /** Read-only session archives, available to packages with an admitted archive declaration. */
+  listSessionArchives?(options: import('./session-archive.js').PluginSessionArchiveList): Promise<readonly import('./session-archive.js').PluginSessionArchive[]>;
+  readSessionArchive?(options: import('./session-archive.js').PluginSessionArchiveRead): Promise<import('./session-archive.js').PluginSessionArchivePage>;
+  /** Supports the explicitly scoped live timeline arm of history. */
+  readonly scopedTimeline?: true;
+  /** Owner-scoped positions use the Host's canonical visibility order. In forward mode after
+   * is exclusive, until is inclusive, and limit is 1–200. A missing body still occupies a position. */
+  /** This Host accepts the body-free inspect request. */
+  readonly historyVisibility?: true;
+  history?(threadId: string, request: PluginThreadHistoryRequest): Promise<PluginThreadHistoryResult>;
   getCats(threadId: string): Promise<PluginThreadCats>;
   addParticipants(input: { readonly threadId: string; readonly catIds: readonly string[] }): Promise<PluginThreadSummary>;
   create(input: PluginThreadCreateInput): Promise<PluginThreadSummary>;
@@ -339,9 +452,52 @@ export interface PluginMessagingSubscribeOptions {
 /** Current delivery message arm; execution status uses the same declared handler. */
 export type PluginMessagingDelivery = import('@clowder-ai/plugin-contract').PluginMessageDelivery;
 
+export type PluginPublishedMessageRef = { readonly threadId: string } & (
+  { readonly messageId: string } | { readonly invocationId: string }
+);
+export type PluginRichAttachment = {
+  readonly pluginId: string;
+  readonly blockId: string;
+  readonly reference: string;
+  readonly sourceMessageId?: string;
+  readonly referenceRevision?: string;
+};
+export type PluginRichAttachmentInput = Omit<PluginRichAttachment, 'pluginId' | 'blockId'> & {
+  readonly threadId: string;
+  readonly messageId: string;
+  readonly block: Readonly<Record<string, unknown>>;
+};
+
+export type PluginPublishedMessage = import('./message-read.js').PluginMessage & {
+  readonly publication: {
+    readonly explicitPost: boolean;
+    readonly responseInvocationId?: string;
+    readonly timelineOrderAt: number;
+    readonly threadTitle: string | null;
+    readonly sourceDigest: string;
+    readonly annotations?: readonly unknown[];
+    readonly richAttachments?: readonly PluginRichAttachment[];
+    readonly attribution: { readonly speaker: string; readonly speakerLabel?: string };
+  };
+};
+
 export interface PluginMessagingHost {
+  /** Current public source with exact thread visibility, optionally by committed member response. */
+  readPublished?(reference: PluginPublishedMessageRef): Promise<PluginPublishedMessage | null>;
+  /** Complete bounded public workspace window for the authenticated owner and causal source. */
+  readOwnerMessageWindow?(input: { readonly endMessageId: string; readonly windowMs: number }): Promise<
+    | { readonly kind: 'complete'; readonly untilInclusive: number; readonly rows: readonly {
+        readonly id: string; readonly threadId: string; readonly text: string; readonly occurredAt: number;
+      }[] }
+    | { readonly kind: 'not_available' }
+  >;
+  /** Bound exact published coordinates for one current action. Finish before using the result. */
+  beginPublishedSnapshot?(references: readonly { readonly threadId: string; readonly messageId: string }[]): Promise<{ snapshotId: string } | null>;
+  finishPublishedSnapshot?(snapshotId: string): Promise<boolean>;
+  /** Append a card to an admitted, completed member output without changing its body. */
+  appendRichAttachment?(input: PluginRichAttachmentInput): Promise<{ messageId: string; blockId: string } | null>;
   /** Persistent message facts, subject to ordinary content-read authority. */
-  get(messageId: string): Promise<import('./message-read.js').PluginMessage | null>;
+  get(messageId: string, options?: import('./message-read.js').PluginMessageReadOptions): Promise<import('./message-read.js').PluginMessage | null>;
   /** Durable own-send lookup, independent of the transport ledger's retention.
    * Absent on older Hosts. Recipients are admitted Queue targets, not execution or read receipts. */
   findSent?(input: { readonly threadId: string; readonly idempotencyKey: string }): Promise<{
@@ -401,6 +557,11 @@ export interface ModulePluginHostShape {
   readonly members?: import('./members.js').PluginMemberHost;
   /** Available only on Hosts with persistent, controlled member execution. */
   readonly memberSessions?: import('./member-sessions.js').PluginMemberSessionsHost;
+  readonly memberRuns?: import('./member-runs.js').PluginMemberRunsHost;
+  readonly managedThreads?: import('./managed-threads.js').PluginManagedThreadsHost;
+  readonly documentEncoder?: import('./document-encoder.js').PluginDocumentEncoderHost;
+  /** Submits one of this installation's active declared schedules from a current owner action. */
+  readonly schedules?: { triggerOwn(input: { readonly contributionId: string }): Promise<void> };
   /** Current native owner Chat source and call-lifetime fences; absent on older Hosts. */
   readonly ownerChat?: import('./owner-chat.js').PluginOwnerChatHost;
   /** Runtime-only owner-scoped usage facts, supplied to Usage Lens when supported. */

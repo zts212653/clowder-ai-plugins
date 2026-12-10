@@ -95,6 +95,31 @@ test('accepted thread projections and preferredCats patch cross the real Feature
   assert.equal(seen.length, 5);
 });
 
+test('a forward history reader is optional and withholds results after SDK revocation', async () => {
+  const adapter = new RecordingAdapter();
+  const old = createFeatureContextSession(BINDING, adapter);
+  assert.equal(old.context.threads.history, undefined);
+  await old.revoke();
+
+  let finish!: () => void;
+  Object.assign(adapter.threads, {
+    history(threadId: string, options: unknown) {
+      assert.equal(threadId, 'thread');
+      assert.deepEqual(options, { kind: 'forward', after: 'v2:0000000000000004:previous', limit: 10 });
+      return new Promise((resolve) => {
+        finish = () => resolve({ kind: 'forward', scanned: [], scanIncomplete: false });
+      });
+    },
+  });
+  const current = createFeatureContextSession(BINDING, adapter);
+  const read = current.context.threads.history;
+  assert.ok(read);
+  const pending = read('thread', { kind: 'forward', after: 'v2:0000000000000004:previous', limit: 10 });
+  const retired = current.revoke();
+  finish();
+  await assert.rejects(pending, FeatureContextRevokedError);
+  await retired;
+});
 function manifest() {
   return {
     pluginId: 'dev.clowder.fixture',

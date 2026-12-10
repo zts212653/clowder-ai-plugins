@@ -18,8 +18,12 @@ test('scoped catalog commands do not reintroduce the full publication batch as a
 });
 
 test('scoped command parsing accepts ordinary and pnpm separator forms only', () => {
-  assert.equal(parsePluginSelectorArgument(['official.example'], 'usage'), 'official.example');
-  assert.equal(parsePluginSelectorArgument(['--', 'official.example'], 'usage'), 'official.example');
+  assert.deepEqual(parsePluginSelectorArgument(['official.example'], 'usage'),
+    { pluginIds: ['official.example'], hostContract: undefined });
+  assert.deepEqual(parsePluginSelectorArgument(['--', 'official.example', '--host-contract', '0.4.0-candidate.3'], 'usage'),
+    { pluginIds: ['official.example'], hostContract: '0.4.0-candidate.3' });
+  assert.throws(() => parsePluginSelectorArgument(['official.example', '--host-contract', '../catalog'], 'usage'),
+    /exact Host contract/);
   assert.throws(() => parsePluginSelectorArgument([], 'usage'), /usage/u);
   assert.throws(
     () => parsePluginSelectorArgument(['official.example', 'official.sibling'], 'usage'),

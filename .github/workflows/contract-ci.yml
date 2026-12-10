@@ -285,7 +285,7 @@ jobs:
 
       - name: Build the memory registry archive
         id: build_memory
-        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.prepare_publication.outcome == 'success' && steps.build_sdk.outcome == 'success' }}
         run: |
           pnpm --filter @clowder-ai/plugin-memory-contract build
           pnpm --filter @clowder-ai/memory-plugin run build:release
@@ -576,8 +576,19 @@ jobs:
           package-directory: packages/genoffice-docx
           npm-token: ${{ secrets.NPM_TOKEN }}
 
-      - name: Publish memory prerelease
+      - name: Verify the published SDK used by Memory
+        id: verify_memory_sdk
         if: ${{ !cancelled() && steps.build_memory.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./packages/memory-plugin/package.json").dependencies["@clowder-ai/plugin-sdk"]')
+          expected=$(node -p 'require("./packages/memory-plugin/npm-shrinkwrap.json").packages["node_modules/@clowder-ai/plugin-sdk"].integrity')
+          actual=$(npm view "@clowder-ai/plugin-sdk@$version" dist.integrity --registry=https://registry.npmjs.org/)
+          test "$actual" = "$expected"
+
+      - name: Publish memory prerelease
+        if: ${{ !cancelled() && steps.build_memory.outcome == 'success' && steps.verify_memory_sdk.outcome == 'success' }}
         uses: ./.github/actions/publish-prerelease
         with:
           package-directory: packages/memory-plugin

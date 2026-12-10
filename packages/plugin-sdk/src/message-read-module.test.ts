@@ -3,6 +3,7 @@ import test from "node:test";
 import { definePlugin, type FeatureContext, FeatureContextRevokedError } from "./feature-context.js";
 import { definePluginModule } from "./module-plugin.js";
 import type { ModulePluginHostShape } from "./module-host.js";
+import type { PluginMessageReadOptions } from "./message-read.js";
 const fact = () => ({
   id: "original",
   threadId: "thread",
@@ -14,6 +15,7 @@ const fact = () => ({
   sourceRevision: "revision:1",
   origin: "callback" as const,
   extra: {
+    targetCats: ["explicit-target"],
     stream: { turnInvocationId: "invocation" },
     causal: { kind: "invocation_reply" as const, triggerMessageId: "trigger" },
     rich: {
@@ -30,7 +32,7 @@ const fact = () => ({
     },
   },
 });
-async function fixture(get?: (id: string) => Promise<unknown>) {
+async function fixture(get?: (id: string, options?: PluginMessageReadOptions) => Promise<unknown>) {
   let context!: FeatureContext;
   const manifest = {
     pluginId: "dev.message-read-proof",
@@ -70,20 +72,22 @@ test("approved generic get reaches a feature as detached frozen public facts, pr
   await old.activation.stop({reason:'test'});
   const original = fact();
   let reply: unknown = original;
-  const f = await fixture(async (id) => {
+  const f = await fixture(async (id, options) => {
     assert.equal(id, "original");
+    assert.deepEqual(options, { includeRoutingTargets: true });
     return reply;
   });
   try {
     assert.ok(f.read, "Host generic message get must reach the module feature");
-    const result = await f.read("original");
+    const result = await f.read("original", { includeRoutingTargets: true });
     assert.deepEqual(result, original);
     assert.notEqual(result, original);
     assert.ok(Object.isFrozen((result as ReturnType<typeof fact>).extra.rich.blocks));
+    assert.ok(Object.isFrozen(result?.extra?.targetCats));
     original.extra.stream.turnInvocationId = "changed";
     assert.equal((result as ReturnType<typeof fact>).extra.stream.turnInvocationId, "invocation");
     reply = null;
-    assert.equal(await f.read("original"), null);
+    assert.equal(await f.read("original", { includeRoutingTargets: true }), null);
   } finally {
     await f.activation.stop({reason:'test'});
   }
@@ -170,6 +174,7 @@ test("wrong-message, expanded private extra, custody, nested getters and malform
       { ...fact(), id: "other" },
       { ...fact(), queueCustody: {} },
       { ...fact(), extra: { ...fact().extra, callbackToken: "secret" } },
+      { ...fact(), extra: { ...fact().extra, targetCats: [3] } },
       { ...fact(), extra: { ...fact().extra, stream: getter } },
       { ...fact(), mentions: [5] },
       { ...fact(), sourceRevision: "" },

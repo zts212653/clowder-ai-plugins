@@ -102,7 +102,7 @@ function declaredContributionAdapter(
     members: host.members,
     runtimeInfo: host.runtimeInfo,
     ...(host.usage ? { usage: host.usage } : {}),
-    getMessage: messageId => host.messaging.get(messageId),
+    getMessage: (messageId, options) => options ? host.messaging.get(messageId, options) : host.messaging.get(messageId),
     readConfig: (_binding, key) => host.config.get(key),
     readSecret: (_binding, key) => host.secrets.get(key),
     storage: host.storage,

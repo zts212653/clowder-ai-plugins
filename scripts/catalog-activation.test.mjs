@@ -114,6 +114,39 @@ for (const missing of ['all', 'plugin', 'sdk']) {
   });
 }
 
+test('bulk activation keeps scoped releases out of shared discovery after the full publication check', async t => {
+  const f = await fixture(t);
+  const sibling = await addPendingSibling(f);
+  const hostContract = '0.4.0-candidate.3';
+  f.candidate.plugins[0].versions[0].contractVersion = hostContract;
+  f.candidate.plugins[0].name = 'Scoped release presentation';
+  await writeFile(join(f.directory, 'catalog/candidate.json'), JSON.stringify(f.candidate));
+  await writeFile(join(f.directory, 'catalog/release-plans.json'), JSON.stringify({
+    schemaVersion: 1,
+    releases: [{ pluginId: 'official.example', version: f.next.version, hostContract }],
+  }));
+  await mkdir(join(f.directory, 'catalog/host-contracts'));
+  const scopedPath = join(f.directory, 'catalog/host-contracts/0.4.0-candidate.3.json');
+  const empty = JSON.stringify({ schemaVersion: '1', plugins: [] });
+  await writeFile(scopedPath, empty);
+  const scopedIdentity = f.next.packageName + '@' + f.next.version;
+  const before = await readFile(f.livePath, 'utf8');
+  f.published.delete(scopedIdentity);
+  await assert.rejects(activateCatalog(f.options), /complete publication batch/);
+  assert.equal(await readFile(f.livePath, 'utf8'), before);
+  f.published.set(scopedIdentity, f.next.integrity);
+  const checks = [];
+  await activateCatalog({ ...f.options, readArchive: async url => {
+    checks.push(url);
+    return f.options.readArchive(url);
+  } });
+  const live = JSON.parse(await readFile(f.livePath, 'utf8'));
+  assert.deepEqual(live.plugins[0], f.live.plugins[0], 'shared predecessor keeps its identity and presentation');
+  assert.equal(live.plugins[1].versions[0].version, sibling.next.version);
+  assert.ok(checks.includes(f.next.tarballUrl), 'bulk still verifies the exact scoped artifact as part of publication');
+  assert.equal(await readFile(scopedPath, 'utf8'), empty);
+});
+
 test('metadata without a retrievable archive cannot activate the catalog', async t => {
   const f = await fixture(t), before = await readFile(f.livePath, 'utf8');
   f.archives.delete(f.next.tarballUrl);

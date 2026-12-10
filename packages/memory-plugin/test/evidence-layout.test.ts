@@ -12,7 +12,7 @@ import { EntityRegistryStore } from '../src/entity/EntityRegistry.js';
 import type { MemoryHostPorts } from '../src/host-port.js';
 import { MatterMemoryStore } from '../src/matters/MatterMemoryStore.js';
 import { openMemoryStorage } from '../dist/open-memory-storage.js';
-import { createMatterDispatch } from '../dist/operations/matter.js';
+import { createMatterService, dispatchMatter, prepareMatterOpening } from '../dist/operations/matter.js';
 
 const nativeBinding = fileURLToPath(new URL(
   `../dist/native/${process.platform}-${process.arch}-abi${process.versions.modules}.node`, import.meta.url,
@@ -40,12 +40,14 @@ test('later Matter pages and directories tell cats the author role without discl
   const storage = await openMemoryStorage({ memoryDatabase: { canonicalPath: path, storageFormat: 1 },
     memoryData: { dataDir: root, eventDbPath: ':memory:' } } as MemoryHostPorts);
   try {
-    const dispatch = createMatterDispatch(storage, {
-      caller: async () => ({ userId: 'owner', viewer: { type: 'cat', catId: 'reader' }, invocationId: 'turn', threadId: 'thread-1' }),
-      assertCurrent: async () => {}, publishMatterChange: async () => {},
+    const source = {
+      caller: async () => ({ userId: 'owner', viewer: { type: 'cat' as const, catId: 'reader' }, invocationId: 'turn', threadId: 'thread-1' }),
+      assertCurrent: async () => {},
       canReadThread: async () => true, readMessage: async () => null,
-      currentTrigger: async () => ({ status: 'ordinary' }),
-    });
+      currentTrigger: async () => ({ status: 'ordinary' as const }),
+    };
+    const service = createMatterService(storage, source);
+    const dispatch = (request: unknown) => dispatchMatter(service, source.caller, request);
     const read = async (cursor?: string) => matterOutputSchemas['matter.read'].parse(await dispatch({
       operation: 'matter.read', input: { matterId: 'watcher-page', options: { limit: 1, cursor } },
     }));
@@ -82,6 +84,24 @@ test('later Matter pages and directories tell cats the author role without discl
     assert.match(opening, /"descriptionAuthorRole":"watcher"/);
     assert.match(opening, /作者：守望猫/);
     assert.doesNotMatch(opening, /watcher-private-id/);
+    const scope = { ownerUserId: 'owner', catId: 'reader', threadId: 'thread-1', invocationId: 'turn' };
+    const turn = {
+      ...scope, sessionEpoch: 1, recentMessageRefs: [],
+      triggerMessage: { id: 'message', text: 'continue', origin: 'human' as const },
+      presentationBudget: { maxChars: 12_000, maxFragments: 6 },
+    };
+    const caller = { ...scope, userId: 'owner', ownerAuthProvenance: 'strict' as const, assertCurrent: source.assertCurrent };
+    assert.deepEqual(await prepareMatterOpening(service, turn, caller), [
+      { id: 'matter-directory', tier: 'context', text: opening },
+    ]);
+    assert.deepEqual(await prepareMatterOpening(service, turn, { ...caller, userId: 'neighbor' }), []);
+    const epochAfterCorrection = { ...turn, sessionEpoch: 2 };
+    storage.db.prepare("UPDATE memory_matters SET title='Corrected notes', revision=2 WHERE matter_id='watcher-page'").run();
+    const [updated] = await prepareMatterOpening(service, epochAfterCorrection, caller);
+    assert.match(updated?.text ?? '', /Corrected notes/);
+    assert.doesNotMatch(updated?.text ?? '', /Earlier notes/);
+    const revoked = AbortSignal.abort(new Error('activation revoked'));
+    await assert.rejects(() => prepareMatterOpening(service, turn, { ...caller, signal: revoked }), /activation revoked/);
   } finally {
     await storage.close();
   }

@@ -121,6 +121,9 @@ export type EntityMemoryRecord = z.infer<typeof storedEntity>;
 export const entityDispatchSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('entity.list'), input: z.object({}).strict() }).strict(),
   z.object({ operation: z.literal('entity.get'), input: entityIdentity }).strict(),
+  z.object({ operation: z.literal('entity.owner_action'), input: entityIdentity.extend({
+    command: entityMemoryOwnerActionSchema,
+  }) }).strict(),
   z.object({ operation: z.literal('entity.mutate'), input: entityIdentity.extend({
     command: entityMemoryOwnerActionSchema, updatedAt: z.number().finite(),
   }) }).strict(),
@@ -129,9 +132,32 @@ export const entityDispatchSchema = z.discriminatedUnion('operation', [
   }) }).strict(),
 ]);
 export type EntityDispatchInput = z.infer<typeof entityDispatchSchema>;
+const ownerActionReceipt = z.object({
+  memoryId: entityIdentity.shape.entityId,
+  outcome: z.enum(['applied', 'replayed']),
+});
 export const entityOutputSchemas = {
   'entity.list': storedEntity.array(),
   'entity.get': storedEntity.nullable(),
+  'entity.owner_action': z.union([
+    ownerActionReceipt.extend({
+      action: z.enum(['correct', 'retire']),
+      revision: memoryOwnerRevisionSchema,
+      status: z.enum(['active', 'retired']),
+    }).strict(),
+    ownerActionReceipt.extend({
+      action: z.literal('hard_forget'),
+      forgetScope: z.object({
+        canonicalMemory: z.literal('deleted'),
+        derivedProjections: z.literal('invalidated'),
+        originalSource: z.literal('preserved'),
+        immutableAudit: z.literal('retained'),
+      }).strict(),
+    }).strict(),
+    z.object({
+      error: z.enum(['not_available', 'stale_revision', 'source_unavailable', 'conflict', 'idempotency_conflict']),
+    }).strict(),
+  ]),
   'entity.mutate': z.union([
     z.object({ outcome: z.literal('applied'), entity: storedEntity }),
     z.object({ outcome: z.enum(['forgotten', 'not_available', 'stale_revision', 'conflict']) }),

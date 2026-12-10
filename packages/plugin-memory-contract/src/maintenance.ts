@@ -1,14 +1,46 @@
 import { z } from 'zod';
 
+export const vectorWriteModel = z.object({
+  modelId: z.string().min(1),
+  modelRev: z.string(),
+  dim: z.number().int().min(1).max(16384),
+  generationId: z.enum(['g0', 'g1']).optional(),
+  representationFingerprint: z.string().optional(),
+  queryInstruction: z.string().optional(),
+}).strict();
+export type VectorWriteModel = z.infer<typeof vectorWriteModel>;
+
+const generationSelection = z.object({
+  desired: z.enum(['g0', 'g1', 'unknown']),
+  active: vectorWriteModel.optional(),
+  retained: vectorWriteModel.optional(),
+}).strict();
+export type MemoryIndexGenerationSelection = z.infer<typeof generationSelection>;
+
 export const memoryIndexStatusRequest = z
   .object({
     operation: z.literal('index.status'),
-    input: z.object({ generationId: z.enum(['g0', 'g1']) }).strict(),
+    input: z.object({
+      generationId: z.enum(['g0', 'g1']),
+      passageEmbeddingReady: z.boolean().optional(),
+      generationSelection: generationSelection.optional(),
+    }).strict(),
   })
   .strict();
 export type MemoryIndexStatusRequest = z.infer<typeof memoryIndexStatusRequest>;
 
 const count = z.number().int().nonnegative();
+export const memoryIndexConfigHealthSchema = z.object({
+  passageVectorsSupported: z.boolean(),
+  functionalStatus: z.enum(['ok', 'degraded']),
+  configWarnings: z.object({
+    code: z.enum(['docs_root_suspicious', 'embedding_disabled', 'vectors_empty', 'graph_empty', 'vec_table_missing']),
+    message: z.string(),
+    suggestedAction: z.string(),
+  }).strict().array(),
+}).strict();
+export type MemoryIndexConfigHealth = z.infer<typeof memoryIndexConfigHealthSchema>;
+
 export const memoryIndexStatusResult = z
   .object({
     docs_count: count,
@@ -19,6 +51,13 @@ export const memoryIndexStatusResult = z
     passage_vectors_count: count,
     passageVectorsReadable: z.boolean(),
     generationQuarantined: z.boolean(),
+    passage_warmup_active: z.boolean().optional(),
+    configHealth: memoryIndexConfigHealthSchema.optional(),
+    embedding_generation: z.object({
+      desired: z.enum(['g0', 'g1', 'unknown']),
+      effective: z.enum(['g0', 'g1']).optional(),
+      building: z.boolean(),
+    }).strict().optional(),
     last_rebuild_at: z.string().nullable(),
     last_document_updated_at: z.string().nullable(),
     embedding_model: z.string().nullable(),
@@ -100,6 +139,26 @@ const document = z.object({
 });
 export type MemoryIndexDocument = z.infer<typeof document>;
 
+/** Reconcile only the activation's configured global knowledge source roots. */
+export const INDEX_GLOBAL_REBUILD = 'index.global.rebuild' as const;
+export const memoryGlobalRebuildRequest = z.object({
+  operation: z.literal(INDEX_GLOBAL_REBUILD),
+  input: z.object({}).strict(),
+}).strict();
+export type MemoryGlobalRebuildRequest = z.infer<typeof memoryGlobalRebuildRequest>;
+
+export const memoryGlobalRebuildResult = z.object({
+  docsIndexed: z.number().int().nonnegative(),
+  docsSkipped: z.number().int().nonnegative(),
+  durationMs: z.number().nonnegative(),
+  privacyAudit: z.object({
+    personalSources: z.number().int().nonnegative(),
+    purgedFromGlobal: z.number().int().nonnegative(),
+    reLayeredPrivate: z.number().int().nonnegative(),
+  }).strict(),
+}).strict();
+export type MemoryGlobalRebuildResult = z.infer<typeof memoryGlobalRebuildResult>;
+
 export const INDEX_DOCUMENTS_COMMIT = 'index.documents.commit' as const;
 export const memoryIndexDocumentsCommit = z.object({
   operation: z.literal(INDEX_DOCUMENTS_COMMIT),
@@ -143,6 +202,8 @@ export const memoryProjectDocuments = z.object({
     z.object({ kind: z.literal('start') }).strict(),
     z.object({ kind: z.literal('rebuild'), force: z.boolean().optional() }).strict(),
     z.object({ kind: z.literal('update'), paths: text.array().min(1) }).strict(),
+    z.object({ kind: z.literal('reindex'), paths: text.min(1).array().min(1).max(50) }).strict(),
+    z.object({ kind: z.literal('warmup') }).strict(),
     z.object({ kind: z.literal('exclude'), paths: text.array().min(1) }).strict(),
   ]),
 }).strict();
@@ -151,6 +212,7 @@ export const memoryProjectDocumentsResult = z.object({
   docsIndexed: z.number().int().nonnegative(),
   docsSkipped: z.number().int().nonnegative(),
   durationMs: z.number().nonnegative(),
+  invalidated: z.string().array().optional(),
 }).nullable();
 
 export const INDEX_THREADS_WRITE = 'index.threads.write' as const;
@@ -286,15 +348,6 @@ export const memoryIndexSummarySessionResult = z.object({
 }).strict().nullable();
 
 export const INDEX_VECTORS_COMMIT = 'index.vectors.commit' as const;
-export const vectorWriteModel = z.object({
-  modelId: text.min(1),
-  modelRev: text,
-  dim: z.number().int().min(1).max(16384),
-  generationId: z.enum(['g0', 'g1']).optional(),
-  representationFingerprint: text.optional(),
-  queryInstruction: text.optional(),
-}).strict();
-export type VectorWriteModel = z.infer<typeof vectorWriteModel>;
 export const memoryIndexVectorsCommit = z.object({
   operation: z.literal(INDEX_VECTORS_COMMIT),
   input: z.object({
@@ -351,3 +404,38 @@ export const memoryIndexVectorsMaintain = z.object({
   ]),
 }).strict();
 export type MemoryIndexVectorsMaintain = z.infer<typeof memoryIndexVectorsMaintain>;
+export * from './project-bootstrap.js';
+
+export const memoryEvidenceRebuildRequest = z.discriminatedUnion('operation', [
+  z.object({ operation: z.literal('index.rebuild.start'), input: z.object({}).strict() }).strict(),
+  z.object({
+    operation: z.literal('index.rebuild.read'),
+    input: z.object({ taskId: z.string().uuid() }).strict(),
+  }).strict(),
+]);
+const evidenceRebuildJob = z.object({
+  id: z.string().uuid(),
+  status: z.enum(['pending', 'running', 'done', 'error']),
+  phase: z.string(),
+  percent: z.number().min(0).max(100),
+  error: z.string().optional(),
+  result: memoryProjectDocumentsResult.optional(),
+  startedAt: count,
+  completedAt: count.optional(),
+}).strict();
+export const memoryEvidenceRebuildResults = {
+  'index.rebuild.start': z.union([
+    z.object({ taskId: z.string().uuid() }).strict(),
+    z.object({ status: z.literal(409), error: z.string() }).strict(),
+  ]),
+  'index.rebuild.read': evidenceRebuildJob.nullable(),
+};
+export type MemoryEvidenceRebuildRequest = z.infer<typeof memoryEvidenceRebuildRequest>;
+export type MemoryEvidenceRebuildJob = z.infer<typeof evidenceRebuildJob>;
+
+export const INDEX_THREADS_OBSERVE = 'index.threads.observe' as const;
+export const memoryThreadIndexObserve = z.object({
+  operation: z.literal(INDEX_THREADS_OBSERVE),
+  input: z.object({ threadId: text.min(1), messageId: text.min(1).optional(), immediate: z.literal(true).optional() }).strict(),
+}).strict();
+export type MemoryThreadIndexObserve = z.infer<typeof memoryThreadIndexObserve>;

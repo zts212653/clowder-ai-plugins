@@ -855,6 +855,18 @@
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/309",
       "reason": "Keep the exact archive as a prerelease while paired Host PR #2347 review and installed-runtime acceptance are pending.",
       "condition": "Before activation, verify Host PR #2347 CI and exact SRI alignment, then complete isolated Windows upgrade, saved-session recovery, disable and uninstall acceptance for this exact archive."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.64",
+      "integrity": "sha512-Quv1+U7YXEoECTPI/B8UJuOj4IKg4CTbWvzu3ktDRFhf5XoOq8/8m6616zJF24ZdiJTrD0a6A7MgcqquCdWCgA==",
+      "disposition": "activate",
+      "owner": "codex",
+      "reviewBy": "2026-12-14T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/318",
+      "hostContract": "0.4.0-candidate.3",
+      "reason": "Keep the canonical legacy catalog on its compatible Memory release. Deliver the successor through the official catalog overlay for the paired Host contract after registry verification.",
+      "condition": "Verify the matching Host admits and exercises this exact archive. Validate Manager upgrade from the live 0.1.0-candidate.44 predecessor and verify the published npm archive matches the candidate integrity and shasum. Activate the Host contract overlay in a separate reviewed catalog PR. Keep the original .44 entry available to legacy Hosts and paired rollback."
     }
   ]
 }
