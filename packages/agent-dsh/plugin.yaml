@@ -1,5 +1,5 @@
 pluginId: official.agent-dsh
-version: 0.2.0-alpha.5
+version: 0.2.0-alpha.12
 contractVersion: 0.4.0-candidate.2
 name: DeepSeek Harness
 icon:
@@ -15,5 +15,5 @@ features:
     resources: []
 runtime:
   transport: builtin
-  entrypoint: src/index.mjs
+  entrypoint: dist/entrypoint.mjs
   dataDirectory: agent-dsh

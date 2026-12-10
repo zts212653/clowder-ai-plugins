@@ -1,6 +1,6 @@
 {
   "pluginId": "official.agent-opencode",
-  "version": "0.2.0-alpha.6",
+  "version": "0.2.0-alpha.8",
   "contractVersion": "0.4.0-candidate.2",
   "name": "OpenCode",
   "description": "连接本机已安装并登录的 OpenCode，从角色设置绑定后在对话中使用。",

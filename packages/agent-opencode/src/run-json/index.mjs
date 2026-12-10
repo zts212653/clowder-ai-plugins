@@ -2,7 +2,6 @@ import { addAbortListener } from 'node:events';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { normalizeOpenCodeEvent } from './opencode-event-parser.mjs';
-import { buildOpenCodeLaunchArguments } from './opencode-launch-arguments.mjs';
 
 const nativeIdPattern = /^ses_[a-zA-Z0-9]+$/;
 const unavailable = { ok: false, code: 'resume_unavailable', reason: 'OpenCode native session unavailable' };
@@ -10,6 +9,7 @@ const diagnostics = {
   resume_unavailable: unavailable.reason,
   session_busy: 'OpenCode session is in use. Finish the active run and retry this session.',
   opencode_native_failed: 'OpenCode native turn failed',
+  opencode_managed_permission: 'Machine-managed OpenCode configuration cannot prove read-only tool permissions.',
   opencode_native_exit_unconfirmed: 'OpenCode native process exit is unconfirmed',
 };
 
@@ -19,10 +19,7 @@ function terminate(turn) {
   return (turn.termination = turn.process.terminate());
 }
 
-const finalizerPrompt =
-  'The previous OpenCode turn stopped after a tool call. Do not call any tools. Use the result already in this session to write the final answer. If the result is insufficient, state the limitation.';
-
-async function* runProcess(session, turn, input, context, signal, { args, finalizer = false }) {
+async function* runProcess(session, turn, input, context, signal, { planId, finalizer = false }) {
   const expected = session.nativeId;
   let bound;
   let usage;
@@ -35,7 +32,7 @@ async function* runProcess(session, turn, input, context, signal, { args, finali
 
   try {
     signal.throwIfAborted();
-    const process = await context.nativeRuntime.openProcess({ hostSessionId: input.sessionId, args }, signal);
+    const process = await context.nativeRuntime.openProcess({ hostSessionId: input.sessionId, planId }, signal);
     turn.process = process;
     const stderr = Readable.from(process.stderr, { objectMode: false });
     // Drain private diagnostics without making them part of the agent stream.
@@ -48,7 +45,8 @@ async function* runProcess(session, turn, input, context, signal, { args, finali
     })();
     void exit.catch(() => undefined);
     signal.throwIfAborted();
-    await process.endInput();
+    const planned = context.nativeRuntime.recordPreparedInput;
+    if (!planned) await process.endInput();
 
     const stdout = Readable.from(process.stdout, { objectMode: false });
     const lines = createInterface({ input: stdout, crlfDelay: Infinity });
@@ -57,6 +55,21 @@ async function* runProcess(session, turn, input, context, signal, { args, finali
         signal.throwIfAborted();
         if (!line.trim()) continue;
         const frame = JSON.parse(line);
+        if (planned && frame.type === 'opencode_prepared_input') {
+          await planned({ nativeInstructions: frame.instructions }, signal);
+          await process.writeFrozenInput();
+          await process.endInput();
+          continue;
+        }
+        if (planned && frame.type === 'opencode_launch_error') {
+          failure = Object.hasOwn(diagnostics, frame.code) ? frame.code : 'opencode_native_failed';
+          break;
+        }
+        if (planned && frame.type === 'opencode_recovery_answer') {
+          trailingTool = false;
+          yield { type: 'output', textMode: 'replace', text: frame.text };
+          continue;
+        }
         const event = normalizeOpenCodeEvent(frame);
         if (event.kind === 'error' || (finalizer && event.kind === 'tool')) {
           failure = expected && !bound ? 'resume_unavailable' : 'opencode_native_failed';
@@ -83,6 +96,8 @@ async function* runProcess(session, turn, input, context, signal, { args, finali
           if (event.text.trim()) trailingTool = false;
           if (finalizer) buffered.push(event.text);
           else yield { type: 'output', text: event.text };
+        } else if (event.kind === 'thinking' && !finalizer) {
+          yield { type: 'thinking', text: event.text.slice(0, 65_536) };
         } else if (event.kind === 'usage') usage = event.usage;
         else if (event.kind === 'tool') {
           trailingTool = true;
@@ -137,35 +152,15 @@ async function* runTurn(session, input, context) {
   let usage;
 
   try {
-    const model = input.model ?? session.model;
     const native = context.nativeRuntime;
     const prepared = await native.prepare?.({ hostSessionId: input.sessionId }, signal);
     const readOnly = prepared?.readOnly === true;
-    const { args } = buildOpenCodeLaunchArguments({
-      prompt: input.prompt,
-      sessionId: session.nativeId,
-      model,
-      transportArgs: ['--standalone'],
-      readOnly,
-      readOnlyAgent: 'cat-cafe-read-only',
-      approvalFlag: readOnly ? undefined : '--auto',
-    });
-    const primary = yield* runProcess(session, turn, input, context, signal, { args });
+    const primary = yield* runProcess(session, turn, input, context, signal, { planId: readOnly ? 'read-only-turn' : 'turn' });
     failure = primary.failure;
     usage = primary.usage;
-    if (!signal.aborted && !failure && primary.trailingTool && session.nativeId) {
+    if (!native.recordPreparedInput && !signal.aborted && !failure && primary.trailingTool && session.nativeId) {
       const final = prepared
-        ? yield* runProcess(session, turn, input, context, signal, {
-            args: buildOpenCodeLaunchArguments({
-              prompt: finalizerPrompt,
-              sessionId: session.nativeId,
-              model,
-              transportArgs: ['--standalone'],
-              readOnly: true,
-              readOnlyAgent: 'cat-cafe-no-tool-finalizer',
-            }).args,
-            finalizer: true,
-          })
+        ? yield* runProcess(session, turn, input, context, signal, { planId: 'finalize-turn', finalizer: true })
         : undefined;
       if (final?.failure === 'opencode_native_exit_unconfirmed') failure = final.failure;
       if (!signal.aborted && !failure) {
@@ -203,11 +198,32 @@ function create() {
           async detect(_input, context) {
             return await context?.nativeRuntime?.inspect?.(context.signal) ?? { status: 'unavailable' };
           },
-          async openSession(input) {
+          async openSession(input, context) {
             if (sessions.has(input.sessionId)) return { ok: false, code: 'failed', reason: 'OpenCode Host session already exists' };
             const expected = input.resume?.nativeSessionId;
             if (expected !== undefined && !nativeIdPattern.test(expected)) return unavailable;
-            sessions.set(input.sessionId, { nativeId: expected, model: input.model });
+            const native = context?.nativeRuntime;
+            if (expected && native?.openProcess && native.prepare) {
+              const coordinate = await native.prepare({ hostSessionId: input.sessionId }, context.signal);
+              const child = await native.openProcess({
+                hostSessionId: input.sessionId,
+                planId: coordinate.readOnly ? 'check-read-only' : 'check',
+              }, context.signal);
+              Readable.from(child.stderr).on('error', () => {}).resume();
+              await child.endInput();
+              const lines = createInterface({ input: Readable.from(child.stdout), crlfDelay: Infinity });
+              try {
+                const [result] = await Array.fromAsync(lines, (line) => JSON.parse(line));
+                const [exit] = await Array.fromAsync(child.exit);
+                if (exit?.code !== 0 || exit.signal !== null || result?.type !== 'opencode_resume_ready')
+                  return result?.code === 'session_busy'
+                    ? { ok: false, code: 'session_busy', reason: diagnostics.session_busy }
+                    : unavailable;
+              } finally {
+                await child.terminate();
+              }
+            }
+            sessions.set(input.sessionId, { nativeId: expected });
             return { ok: true, binding: expected ? { state: 'bound', nativeSessionId: expected } : { state: 'pending_first_input' } };
           },
           async *startTurn(input, context) {

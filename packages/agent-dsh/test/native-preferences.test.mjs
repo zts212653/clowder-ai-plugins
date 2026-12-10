@@ -11,7 +11,7 @@ const overrideModel = JSON.stringify(['fixture', 'member-override']);
 const hostSessionId = 'host-record';
 const nativeSessionId = 'original-native';
 
-function makeNative({ model = defaultModel, effort = 'high', confirmConfiguration = true } = {}) {
+function makeNative({ model = defaultModel, effort = 'high', confirmConfiguration = true, originalPreferences } = {}) {
   const calls = [];
   const live = { model, effort };
   const describe = () => ({
@@ -33,6 +33,7 @@ function makeNative({ model = defaultModel, effort = 'high', confirmConfiguratio
   };
   const { context } = dshStdioFixture({
     nativeId: nativeSessionId,
+    originalPreferences,
     prepare: ({ hostSessionId: id }) => assert.equal(id, hostSessionId),
     methods: {
       'session/new': open,
@@ -162,4 +163,79 @@ test('DSH sends no prompt if its native model acknowledgement reports a differen
     /did not confirm the model change/,
   );
   assert.deepEqual(calls, [['open', undefined], ['unconfirmed', 'model', overrideModel]]);
+});
+
+test('DSH clears an imported override with the original legacy preferences and exact admitted native ID', async () => {
+  const { calls, context } = makeNative({
+    model: overrideModel,
+    effort: 'high',
+    originalPreferences: {
+      provenance: 'legacy_record', modelOverridden: true, effortOverridden: true,
+      baseline: { model: defaultModel, effort: 'low', modelEfforts: [] },
+    },
+  });
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'dsh-preference-test-'));
+  const { actions } = plugin.create().start({ dataPath: directory.path });
+  assert.equal((await actions.openSession({
+    sessionId: hostSessionId, instructions: 'identity', resume: { nativeSessionId, onUnavailable: 'fail' },
+  }, context)).ok, true);
+  await runTurn(actions, context, {}, 'legacy-clear');
+  assert.deepEqual(calls, [
+    ['open', nativeSessionId],
+    ['configure', 'model', defaultModel],
+    ['configure', 'reasoning_effort', 'low'],
+    ['prompt', nativeSessionId, defaultModel, 'low'],
+  ]);
+});
+
+test('DSH resets the already selected model using its verified launch default', async () => {
+  const { calls, context } = makeNative({
+    model: defaultModel,
+    effort: 'low',
+    originalPreferences: { provenance: 'verified_native_defaults', model: defaultModel },
+  });
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'dsh-preference-test-'));
+  const { actions } = plugin.create().start({ dataPath: directory.path });
+  assert.equal((await actions.openSession({
+    sessionId: hostSessionId, instructions: 'identity', resume: { nativeSessionId, onUnavailable: 'fail' },
+  }, context)).ok, true);
+  await runTurn(actions, context, {}, 'native-default');
+  assert.deepEqual(calls, [
+    ['open', nativeSessionId],
+    ['configure', 'model', defaultModel],
+    ['prompt', nativeSessionId, defaultModel, 'high'],
+  ]);
+});
+
+test('DSH refuses to clear an unverified pre-upgrade choice without preferences and never probes a new session', async () => {
+  const { calls, context } = makeNative({ originalPreferences: { provenance: 'unverified' } });
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'dsh-preference-test-'));
+  const { actions } = plugin.create().start({ dataPath: directory.path });
+  assert.equal((await actions.openSession({
+    sessionId: hostSessionId, instructions: 'identity', resume: { nativeSessionId, onUnavailable: 'fail' },
+  }, context)).ok, true);
+  await assert.rejects(
+    Array.fromAsync(actions.startTurn({
+      sessionId: hostSessionId, invocationId: 'unknown', prompt: 'must stay local', preferences: {},
+    }, context)),
+    /dsh_native_defaults_unavailable/,
+  );
+  assert.deepEqual(calls, [['open', nativeSessionId]]);
+});
+
+test('DSH can cold-open a new Worker conversation which had no model or effort overrides', async () => {
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'dsh-preference-test-'));
+  const host = { dataPath: directory.path };
+  const initial = plugin.create().start(host);
+  const first = makeNative({ model: defaultModel, effort: 'low' });
+  const open = { sessionId: hostSessionId, instructions: 'identity' };
+  assert.equal((await initial.actions.openSession(open, first.context)).ok, true);
+  await runTurn(initial.actions, first.context, undefined, 'initial');
+  await initial.stop();
+
+  const restored = makeNative({ model: defaultModel, effort: 'low', originalPreferences: { provenance: 'unverified' } });
+  const restarted = plugin.create().start(host);
+  assert.equal((await restarted.actions.openSession({ ...open, resume: { nativeSessionId } }, restored.context)).ok, true);
+  await runTurn(restarted.actions, restored.context, {}, 'cold-clear');
+  assert.deepEqual(restored.calls, [['open', nativeSessionId], ['prompt', nativeSessionId, defaultModel, 'low']]);
 });

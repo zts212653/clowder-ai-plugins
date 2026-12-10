@@ -4,8 +4,112 @@
     {
       "id": "claude-code",
       "clientId": "anthropic",
+      "contextCarrier": "print_sdk",
+      "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+      "catalogConfigInputs": [
+        { "home": { "directory": ".claude", "overrideEnv": "CLAUDE_CONFIG_DIR" }, "path": "settings.json" },
+        { "path": ".claude/settings.json" },
+        { "path": ".claude/settings.local.json" }
+      ],
       "carriers": [
         "cli"
+      ],
+      "profileScope": "member",
+      "legacyAccountProfiles": {
+        "native": { "directory": "claude-native-identities", "key": ["role", "project", "workspace"] },
+        "oauth": { "directory": "claude-oauth-execution", "key": ["project", "accountRevision", "accountEndpoint", "workspace"] },
+        "api_key": { "directory": "claude-api-execution", "key": ["project", "accountRevision", "accountEndpoint", "workspace"] }
+      },
+      "launchPlan": [
+        {
+          "id": "print-open",
+          "action": "openSession",
+          "carrier": "cli",
+          "requiresNativeProfile": true,
+          "executable": { "source": "packageNode", "command": "dist/print-helper.mjs", "nativeInput": { "command": "claude" } },
+          "args": ["open"],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "print-open-read-only",
+          "action": "openSession",
+          "carrier": "cli",
+          "mode": "read_only",
+          "requiresNativeProfile": true,
+          "executable": { "source": "packageNode", "command": "dist/print-helper.mjs", "nativeInput": { "command": "claude" } },
+          "args": ["open"],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "print-turn",
+          "action": "startTurn",
+          "carrier": "cli",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/print-helper.mjs",
+            "nativeInput": {
+              "command": "claude",
+              "accountSlots": { "apiKey": "ANTHROPIC_API_KEY", "endpoint": "ANTHROPIC_BASE_URL" },
+              "nativeSettings": true,
+              "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"],
+              "mcpConfiguration": "claude",
+              "compactionHook": { "identity": "f296-node-v1", "script": "assets/compaction-hook.mjs" },
+              "messageImages": true,
+              "recordPreparedInput": true
+            }
+          },
+          "args": ["turn"],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "credentialEnv": ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"],
+          "frozenStdin": { "input": "prompt", "jsonLine": "{\"text\":{{input}}}" }
+        },
+        {
+          "id": "print-turn-read-only",
+          "action": "startTurn",
+          "carrier": "cli",
+          "mode": "read_only",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/print-helper.mjs",
+            "nativeInput": {
+              "command": "claude",
+              "accountSlots": { "apiKey": "ANTHROPIC_API_KEY", "endpoint": "ANTHROPIC_BASE_URL" },
+              "nativeSettings": true,
+              "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"],
+              "recordPreparedInput": true
+            }
+          },
+          "args": ["turn"],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "credentialEnv": ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"],
+          "frozenStdin": { "input": "prompt", "jsonLine": "{\"text\":{{input}}}" }
+        },
+        {
+          "id": "history-list",
+          "action": "listLocalSessions",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": { "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"] }
+          },
+          "args": ["history"], "cwd": "privateHome", "transport": "stdio"
+        },
+        {
+          "id": "history-inspect",
+          "action": "inspectLocalSession",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": { "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"] }
+          },
+          "args": ["history"], "cwd": "privateHome", "transport": "stdio"
+        }
       ],
       "operations": [
         "describe",
@@ -22,14 +126,275 @@
       ],
       "capabilities": {
         "providerSummary": true,
+        "nativeCompaction": true,
+        "staleIdentityRequiresHistory": true,
         "mcp": { "schemaDelivery": "native-deferred" }
       }
     },
     {
       "id": "claude-sdk",
       "clientId": "anthropic",
+      "contextCarrier": "agent_sdk",
+      "sessionIdPattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+      "catalogConfigInputs": [
+        { "home": { "directory": ".claude", "overrideEnv": "CLAUDE_CONFIG_DIR" }, "path": "settings.json" },
+        { "path": ".claude/settings.json" },
+        { "path": ".claude/settings.local.json" }
+      ],
       "carriers": [
         "sdk"
+      ],
+      "profileScope": "session",
+      "sessionLifetime": "turn",
+      "legacyAccountProfiles": {
+        "native": { "directory": "claude-v2-canary", "key": ["role", "durableSession", "accountRevision", "project", "workspace"] },
+        "oauth": { "directory": "claude-v2-canary", "key": ["role", "durableSession", "accountRevision", "project", "workspace"] },
+        "api_key": { "directory": "claude-v2-canary", "key": ["role", "durableSession", "accountRevision", "project", "workspace"] }
+      },
+      "launchPlan": [
+        {
+          "id": "sdk-open",
+          "action": "openSession",
+          "carrier": "sdk",
+          "configurationSource": "managed_account",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": { "command": "claude", "profileFields": ["mcpSupport"] }
+          },
+          "args": ["inspect"],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "sdk-turn",
+          "action": "startTurn",
+          "carrier": "sdk",
+          "configurationSource": "managed_account",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": {
+              "command": "claude",
+              "accountSlots": { "apiKey": "ANTHROPIC_API_KEY", "endpoint": "ANTHROPIC_BASE_URL" },
+              "profileFields": ["mcpSupport"],
+              "messageImages": true,
+              "compactionHook": { "identity": "f296-node-v1", "script": "assets/compaction-hook.mjs" },
+              "scopedWorkspaceRead": true,
+              "recordPreparedInput": true
+            }
+          },
+          "args": ["turn"],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "credentialEnv": ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"]
+        },
+        {
+          "id": "sdk-native-open",
+          "action": "openSession",
+          "carrier": "sdk",
+          "configurationSource": "native_tool",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": {
+              "command": "claude",
+              "existingProfile": {
+                "homeEnvironment": "CLAUDE_CONFIG_DIR", "homeDirectory": ".claude",
+                "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
+                "userFiles": [".claude.json"], "workspaceConfigDirectory": ".claude",
+                "workspaceFiles": ["settings.json", "settings.local.json"],
+                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true, "localReadOnlyGroup": "CodexSandboxUsers"
+              }
+            }
+          },
+          "args": ["inspect"], "cwd": "workspace", "transport": "stdio"
+        },
+        {
+          "id": "sdk-native-open-read-only",
+          "action": "openSession",
+          "carrier": "sdk",
+          "configurationSource": "native_tool",
+          "mode": "read_only",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": {
+              "command": "claude",
+              "existingProfile": {
+                "homeEnvironment": "CLAUDE_CONFIG_DIR", "homeDirectory": ".claude",
+                "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
+                "userFiles": [".claude.json"], "workspaceConfigDirectory": ".claude",
+                "workspaceFiles": ["settings.json", "settings.local.json"],
+                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true, "localReadOnlyGroup": "CodexSandboxUsers"
+              }
+            }
+          },
+          "args": ["inspect"], "cwd": "workspace", "transport": "stdio"
+        },
+        {
+          "id": "sdk-native-turn",
+          "action": "startTurn",
+          "carrier": "sdk",
+          "configurationSource": "native_tool",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": {
+              "command": "claude",
+              "nativeSettings": true,
+              "mcpConfiguration": "claude",
+              "secretHookAsset": "secret-native-hook.mjs",
+              "compactionHook": { "identity": "f296-node-v1", "script": "assets/compaction-hook.mjs" },
+              "messageImages": true,
+              "recordPreparedInput": true,
+              "existingProfile": {
+                "homeEnvironment": "CLAUDE_CONFIG_DIR", "homeDirectory": ".claude",
+                "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
+                "userFiles": [".claude.json"], "workspaceConfigDirectory": ".claude",
+                "workspaceFiles": ["settings.json", "settings.local.json"],
+                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true, "localReadOnlyGroup": "CodexSandboxUsers"
+              }
+            }
+          },
+          "args": ["turn"], "cwd": "workspace", "transport": "stdio"
+        },
+        {
+          "id": "sdk-native-turn-read-only",
+          "action": "startTurn",
+          "carrier": "sdk",
+          "configurationSource": "native_tool",
+          "mode": "read_only",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": {
+              "command": "claude",
+              "nativeSettings": true,
+              "messageImages": true,
+              "recordPreparedInput": true,
+              "existingProfile": {
+                "homeEnvironment": "CLAUDE_CONFIG_DIR", "homeDirectory": ".claude",
+                "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
+                "userFiles": [".claude.json"], "workspaceConfigDirectory": ".claude",
+                "workspaceFiles": ["settings.json", "settings.local.json"],
+                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true, "localReadOnlyGroup": "CodexSandboxUsers"
+              }
+            }
+          },
+          "args": ["turn"], "cwd": "workspace", "transport": "stdio"
+        },
+        {
+          "id": "sdk-native-fork",
+          "action": "fork",
+          "carrier": "sdk",
+          "configurationSource": "native_tool",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": {
+              "command": "claude",
+              "existingProfile": {
+                "homeEnvironment": "CLAUDE_CONFIG_DIR", "homeDirectory": ".claude",
+                "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
+                "userFiles": [".claude.json"], "workspaceConfigDirectory": ".claude",
+                "workspaceFiles": ["settings.json", "settings.local.json"],
+                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true, "localReadOnlyGroup": "CodexSandboxUsers"
+              }
+            }
+          },
+          "args": ["fork"], "cwd": "workspace", "transport": "stdio"
+        },
+        {
+          "id": "sdk-native-compact",
+          "action": "compact",
+          "carrier": "sdk",
+          "configurationSource": "native_tool",
+          "mode": "read_only",
+          "requiresNativeProfile": true,
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": {
+              "command": "claude",
+              "nativeSettings": true,
+              "existingProfile": {
+                "homeEnvironment": "CLAUDE_CONFIG_DIR", "homeDirectory": ".claude",
+                "profileFiles": ["settings.json", ".credentials.json", ".claude.json"],
+                "userFiles": [".claude.json"], "workspaceConfigDirectory": ".claude",
+                "workspaceFiles": ["settings.json", "settings.local.json"],
+                "stateDirectory": "claude-native-profile-ownership", "allowLocalReader": true, "localReadOnlyGroup": "CodexSandboxUsers"
+              }
+            }
+          },
+          "args": ["compact"], "cwd": "workspace", "transport": "stdio"
+        },
+        {
+          "id": "sdk-detect",
+          "action": "detect",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": {
+              "command": "claude"
+            }
+          },
+          "args": [
+            "detect"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio"
+        },
+        {
+          "id": "sdk-catalog",
+          "action": "catalog",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": {
+              "command": "claude",
+              "nativePathEnvironment": [
+                "CLAUDE_CONFIG_DIR"
+              ],
+              "catalogEnvironment": [
+                "ANTHROPIC_MODEL",
+                "CLAUDE_CODE_EFFORT_LEVEL"
+              ]
+            }
+          },
+          "args": [
+            "catalog"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio"
+        },
+        {
+          "id": "history-list",
+          "action": "listLocalSessions",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": { "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"] }
+          },
+          "args": ["history"], "cwd": "privateHome", "transport": "stdio"
+        },
+        {
+          "id": "history-inspect",
+          "action": "inspectLocalSession",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/sdk-helper.mjs",
+            "nativeInput": { "nativePathEnvironment": ["CLAUDE_CONFIG_DIR"] }
+          },
+          "args": ["history"], "cwd": "privateHome", "transport": "stdio"
+        }
       ],
       "operations": [
         "describe",
@@ -49,10 +414,17 @@
         "listLocalSessions",
         "inspectLocalSession"
       ],
+      "nativeControls": { "source": "claude_sdk" },
+      "nativeHistorySnapshot": {
+        "home": { "directory": ".claude", "overrideEnv": "CLAUDE_CONFIG_DIR" },
+        "accountType": "api_key",
+        "requiresMcpDisabled": true
+      },
       "legacyRefs": [
         "plugin:local.agent-claude-code-sdk-candidate/claude-sdk"
       ],
       "capabilities": {
+        "initialReadReceipt": true,
         "providerSummary": true,
         "isolatedText": true,
         "isolatedTextAuth": { "protocol": "anthropic" },

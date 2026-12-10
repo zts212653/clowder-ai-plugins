@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { lstat, open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import smolToml from './vendor/smol-toml/index.cjs';
@@ -21,7 +21,15 @@ const endpointFields = [
 
 async function readOptional(path, decode) {
   try {
-    return decode(await readFile(path, 'utf8'));
+    const entry = await lstat(path);
+    if (!entry.isFile() || entry.nlink !== 1 || entry.size > 1024 * 1024)
+      throw new Error('Native configuration file is unavailable');
+    await using file = await open(path, 'r');
+    const actual = await file.stat();
+    if (!actual.isFile() || actual.nlink !== 1 || actual.dev !== entry.dev || actual.ino !== entry.ino ||
+      actual.size > 1024 * 1024)
+      throw new Error('Native configuration file changed');
+    return decode(await file.readFile('utf8'));
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
     return {};
@@ -190,8 +198,8 @@ function serviceTiers(native, model) {
   return /^gpt-5\.(4|5|6)(?:$|[-.])/i.test(model ?? '') ? ['standard', 'fast'] : ['standard'];
 }
 
-export async function detectCodexNative(context, appServer = false) {
-  const state = await context?.nativeRuntime?.inspect?.(context.signal);
+export async function detectCodexNative(context, appServer = false, state) {
+  state ??= await context?.nativeRuntime?.inspect?.(context.signal);
   if (!state || state.status !== 'ready' && state.status !== 'login-required') return state;
   const native = await nativeConfiguration();
   context.signal.throwIfAborted();

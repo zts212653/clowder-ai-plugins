@@ -179,7 +179,15 @@ test('Memory plugin builds and tests its package before inventory checks its ent
   assert.equal(steps[memory].command, 'pnpm --filter @clowder-ai/memory-plugin test && pnpm --filter @clowder-ai/memory-plugin typecheck');
 });
 
-test('Collective full package tests run before inventory and installed artifact checks', () => {
+test('Collective full package tests and Agent package builds run before inventory and installed artifact checks', () => {
   const command = buildGateSteps().find(step => step.name === 'Package inventory').command;
-  assert.equal(command, 'pnpm --filter @clowder-ai/collective-connector build && pnpm --filter @clowder-ai/collective-connector typecheck && pnpm --filter @clowder-ai/collective-connector test && pnpm test:package-inventory && pnpm --filter @clowder-ai/collective-connector test:source && pnpm --filter @clowder-ai/collective-connector test:installed');
+  assert.deepEqual(command.split(' && '), [
+    'pnpm --filter @clowder-ai/collective-connector build',
+    'pnpm --filter @clowder-ai/collective-connector typecheck',
+    'pnpm --filter @clowder-ai/collective-connector test',
+    "pnpm --filter './packages/agent-*' build",
+    'pnpm test:package-inventory',
+    'pnpm --filter @clowder-ai/collective-connector test:source',
+    'pnpm --filter @clowder-ai/collective-connector test:installed',
+  ]);
 });

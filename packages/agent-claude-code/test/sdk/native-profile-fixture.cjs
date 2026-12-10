@@ -35,9 +35,12 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       { type: 'tool_result', tool_use_id: 'tool-1', content: 'fixture private tool result' },
     ] } });
   }
+  send({ type: 'stream_event', event: { type: 'message_start', message: { id: 'm2', model: 'fixture' } } });
   send({ type: 'assistant', message: { id: 'm2', role: 'assistant', content: [{ type: 'text', text: 'native-persona-honored' }] } });
+  send({ type: 'stream_event', event: { type: 'message_stop' } });
+  send({ type: 'stream_event', event: { type: 'message_stop' } });
   send({ type: 'result', subtype: 'success', result: 'native-persona-honored', is_error: false, duration_ms: 1,
-    duration_api_ms: 0, num_turns: 1, total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1 },
+    duration_api_ms: 0, num_turns: 1, total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 3 } },
     user_message_uuids: [event.uuid], queued_turn_count: 0 });
   send({ type: 'system', subtype: 'session_state_changed', state: 'idle' });
 });

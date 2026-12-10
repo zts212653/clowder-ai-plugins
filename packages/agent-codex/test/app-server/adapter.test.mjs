@@ -5,6 +5,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fixture, member, nativeThread, nativeTurn, signal, turn } from './fixture.mjs';
 
+const nativeGreeting = [false, true].map(complete => ({
+  type: 'output', text: '你好，猫',
+  message: { nativeId: 'one', nativeTurnId: nativeTurn, channel: 'unknown', complete, textMode: complete ? 'replace' : 'append' },
+}));
+
 test('starts through the Host port, filters foreign frames, and cold resumes the same native thread', async (t) => {
   const f = fixture();
   t.after(() => f.stop());
@@ -20,7 +25,7 @@ test('starts through the Host port, filters foreign frames, and cold resumes the
   assert.equal(writes[3].params.approvalPolicy, 'never');
   assert.deepEqual(await Array.fromAsync(f.actions.startTurn({ ...turn, model: 'next', effort: 'high' }, f.context)), [
     { type: 'native_bound', nativeSessionId: nativeThread },
-    { type: 'output', text: '你好，猫' },
+    ...nativeGreeting,
     { type: 'done', outcome: 'completed' },
   ]);
   assert.deepEqual(writes[4].params, {
@@ -31,7 +36,7 @@ test('starts through the Host port, filters foreign frames, and cold resumes the
   });
   assert.deepEqual(writes.find((message) => message.id === 'approval').result, { decision: 'decline' });
   assert.deepEqual(await Array.fromAsync(f.actions.startTurn(turn, f.context)), [
-    { type: 'output', text: '你好，猫' },
+    ...nativeGreeting,
     { type: 'done', outcome: 'completed' },
   ]);
   assert.deepEqual(await f.actions.release(member), { ok: true });
@@ -125,7 +130,7 @@ test('a transport close after a text frame does not report a completed turn', as
   await f.actions.openSession(member, f.context);
   assert.deepEqual(await Array.fromAsync(f.actions.startTurn(turn, f.context)), [
     { type: 'native_bound', nativeSessionId: nativeThread },
-    { type: 'output', text: '你好，猫' },
+    ...nativeGreeting,
     { type: 'done', outcome: 'failed', errorCode: 'codex_app_server_unavailable' },
   ]);
 });
@@ -154,8 +159,9 @@ test('supplements the exact active turn and observes a distinct read receipt', a
   assert.deepEqual(await f.actions.input({ ...input, invocationId: 'stale' }), { status: 'turn_ended' });
   assert.deepEqual(await f.actions.input({ ...input, text: '  ' }), { status: 'rejected', reason: 'invalid_input' });
   assert.deepEqual(await f.actions.input({ ...input, force: true, images: ['G:/isolated-project/figure.png'] }), {
-    status: 'accepted',
+    status: 'rejected', reason: 'invalid_input',
   });
+  assert.deepEqual(await f.actions.input({ ...input, force: true }), { status: 'accepted' });
   assert.equal(await f.actions.inspectInput(input), 'accepted');
   assert.equal(await f.actions.inspectInput({ ...input, invocationId: 'stale' }), 'unknown');
   const process = f.processes[0];
@@ -165,10 +171,7 @@ test('supplements the exact active turn and observes a distinct read receipt', a
     threadId: nativeThread,
     expectedTurnId: nativeTurn,
     clientUserMessageId: input.deliveryId,
-    input: [
-      { type: 'text', text: input.text },
-      { type: 'localImage', path: 'G:/isolated-project/figure.png' },
-    ],
+    input: [{ type: 'text', text: input.text }],
   });
 
   const observed = (threadId, turnId, clientId, method = 'item/completed') =>
@@ -180,7 +183,10 @@ test('supplements the exact active turn and observes a distinct read receipt', a
   process.send({ method: 'item/agentMessage/delta', params: {
     threadId: nativeThread, turnId: nativeTurn, itemId: 'barrier', delta: 'before receipt',
   } });
-  assert.deepEqual((await stream.next()).value, { type: 'output', text: 'before receipt' });
+  assert.deepEqual((await stream.next()).value, {
+    type: 'output', text: 'before receipt',
+    message: { nativeId: 'barrier', nativeTurnId: nativeTurn, channel: 'unknown', complete: false, textMode: 'append' },
+  });
 
   observed(nativeThread, nativeTurn, input.deliveryId);
   observed(nativeThread, nativeTurn, input.deliveryId);
@@ -279,25 +285,139 @@ test('one delivery ID writes at most one native input within the active turn', a
   assert.deepEqual(await Array.fromAsync(stream), [{ type: 'done', outcome: 'completed' }]);
 });
 
-test('detection uses the read-only Host inspection port', async (t) => {
+test('the declared version probe accepts supported stable Codex banners and retires each process', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'codex-detect-'));
   const previous = process.env;
-  process.env = { ...previous, CODEX_HOME: home, ProgramData: home, CODEX_API_KEY: '', OPENAI_API_KEY: '', OPENAI_BASE_URL: '', OPENAI_API_BASE: '' };
+  process.env = { ...previous, CODEX_HOME: home, ProgramData: home, CODEX_API_KEY: '', OPENAI_API_KEY: '',
+    OPENAI_BASE_URL: '', OPENAI_API_BASE: '' };
   t.after(async () => {
     process.env = previous;
     await rm(home, { recursive: true, force: true });
   });
   const f = fixture();
   t.after(() => f.stop());
-  assert.deepEqual(await f.actions.detect({}, f.context), { status: 'unavailable' });
-  assert.deepEqual(await f.actions.detect({}, {
-    signal,
-    nativeRuntime: {
-      async inspect(actualSignal) {
-        assert.equal(actualSignal, signal);
-        return { status: 'ready', version: '0.173.0' };
+  const unavailable = { status: 'unavailable', reason: 'codex_v2_native_version_unavailable' };
+  assert.deepEqual(await f.actions.detect({}, f.context), unavailable);
+  const probe = { requestId: 'discovery-1', planId: 'codex-app-server-detect' };
+  const banners = [
+    ['codex-cli 0.173.0\r\n', '0.173.0'],
+    ['codex-cli 0.174.1\n', '0.174.1'],
+    ['codex-cli 1.0.0\n', '1.0.0'],
+    ['codex-cli 0.172.99'],
+    ['codex-cli 0.173.0-alpha.1'],
+    ['v24.20.0'],
+    ['launcher 9.8.7'],
+    ['codex-cli 2.3.4 x'],
+  ];
+  for (const [banner, version] of banners) {
+    let closed = false;
+    const result = await f.actions.detect(probe, {
+      signal,
+      nativeRuntime: {
+        async openProcess(request) {
+          assert.deepEqual(request, { hostSessionId: probe.requestId, planId: probe.planId });
+          return {
+            stdout: [Buffer.from(banner.slice(0, 6)), Buffer.from(banner.slice(6))],
+            stderr: [],
+            exit: [{ code: 0 }],
+            async endInput() {},
+            async terminate() { closed = true; },
+          };
+        },
       },
-    },
-  }), { status: 'login-required', version: '0.173.0', configurationMode: 'native', requiresSetup: true });
+    });
+    assert.deepEqual(result, version
+      ? { status: 'login-required', version, configurationMode: 'native', requiresSetup: true }
+      : unavailable, banner);
+    assert.ok(closed);
+  }
   assert.equal(f.starts.length, 0);
+});
+
+
+const upstreamId = 'de13cfee-b18f-4827-87ea-33f510a86bc2';
+const accepted = { turn: { id: nativeTurn, status: 'inProgress', items: [] } };
+const retry = (details, threadId = nativeThread, turnId = nativeTurn) => ({
+  method: 'error',
+  params: { threadId, turnId, error: { message: 'Reconnecting... 1/5', additionalDetails: details } },
+});
+const terminal = (status, error) => ({
+  method: 'turn/completed',
+  params: { threadId: nativeThread, turn: { id: nativeTurn, status, error } },
+});
+const processing = 'An error occurred while processing your request. request ID ' + upstreamId;
+const highDemand = 'Currently experiencing high demand, which may cause temporary errors.';
+
+test('the accepted turn reports only fixed upstream evidence, with terminal and recovery precedence', async (t) => {
+  for (const [error, reason, requestId] of [
+    [{ message: 'stream disconnected before completion' }, 'upstream_service_error', upstreamId],
+    [{ message: 'connect ETIMEDOUT' }, 'network_error', undefined],
+    [{ message: 'unexpected opaque diagnostic', additionalDetails: 'token=never-surface-this' }, undefined, undefined],
+  ]) {
+    const f = fixture({ onTurnStart({ reply, send }) {
+      send(retry(highDemand));
+      reply(accepted);
+      send(retry(processing + ' Authorization: Bearer never-surface-this'));
+      send(retry(highDemand, 'foreign-thread'));
+      send(retry(highDemand, nativeThread, 'stale-turn'));
+      send(terminal('failed', error));
+      send(retry(highDemand));
+    } });
+    t.after(() => f.stop());
+    assert.equal((await f.actions.openSession(member, f.context)).ok, true);
+    const events = await Array.fromAsync(f.actions.startTurn(turn, f.context));
+    assert.deepEqual(events.at(-1).nativeTurnEvidence, {
+      nativeSessionId: nativeThread,
+      failure: { ...(reason && { reasonCode: reason }), ...(requestId && { upstreamRequestId: requestId }) },
+    });
+    assert.doesNotMatch(JSON.stringify(events.at(-1)), /never-surface-this|foreign-thread|stale-turn/);
+  }
+});
+
+test('genuine EOF reports only accepted evidence and successful progress clears an earlier cause', async (t) => {
+  for (const scenario of ['accepted', 'recovered', 'sparse', 'disposed']) {
+    const f = fixture({ onTurnStart({ reply, send }) {
+      send(retry(highDemand));
+      reply(scenario === 'sparse' ? { turn: { id: nativeTurn, status: 'inProgress' } } : accepted);
+      send(retry(processing));
+      if (scenario === 'recovered') send({
+        method: 'item/completed',
+        params: { threadId: nativeThread, turnId: nativeTurn, item: { id: 'item', status: 'completed' } },
+      });
+    } });
+    t.after(() => f.stop());
+    await f.actions.openSession(member, f.context);
+    const stream = f.actions.startTurn(turn, f.context);
+    await stream.next();
+    if (scenario === 'disposed') await f.actions.release(member);
+    else f.processes[0].disconnect();
+    const events = await Array.fromAsync(stream);
+    const expected = scenario === 'accepted' ? { reasonCode: 'upstream_service_error', upstreamRequestId: upstreamId }
+      : scenario === 'recovered' ? { reasonCode: 'stream_disconnected' } : undefined;
+    assert.deepEqual(events.at(-1).nativeTurnEvidence?.failure, expected, scenario);
+  }
+});
+
+test('served model evidence stays in the exact accepted root turn and never carries extra trace fields', async (t) => {
+  let first = true;
+  const observation = {
+    provider: 'codex', carrier: 'app_server', eventType: 'response.completed',
+    servedModel: 'gpt-5.3-codex', servedResponseId: 'resp_exact', servedModelSource: 'sse_response_object',
+  };
+  const f = fixture({ onTurnStart({ reply, send, sendModel }) {
+    sendModel({ ...observation, nativeSessionId: nativeThread, servedModel: 'stale' });
+    reply(accepted);
+    sendModel({ ...observation, nativeSessionId: 'foreign-thread', servedModel: 'unowned' });
+    if (first) sendModel({ ...observation, nativeSessionId: nativeThread, token: 'never-surface-this' });
+    first = false;
+    send(terminal('completed'));
+  } });
+  t.after(() => f.stop());
+  await f.actions.openSession(member, f.context);
+  const events = await Array.fromAsync(f.actions.startTurn(turn, f.context));
+  const evidence = events.at(-1).nativeTurnEvidence;
+  assert.equal(evidence?.nativeSessionId, nativeThread);
+  assert.deepEqual(JSON.parse(JSON.stringify(evidence.servedModel)), observation);
+  const next = await Array.fromAsync(f.actions.startTurn({ ...turn, invocationId: 'next' }, f.context));
+  assert.equal(next.at(-1).nativeTurnEvidence, undefined);
 });

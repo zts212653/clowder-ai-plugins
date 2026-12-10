@@ -1,4 +1,5 @@
-import { projectAcpTools } from './acp-tool-events.mjs';
+import { projectAcpTools } from '../../acp-runtime-utils/src/tool-events.mjs';
+import { projectAcpContextUsage } from '../../acp-runtime-utils/src/usage.mjs';
 
 export async function* streamAgyAcpTurn(acp, input, nativeId, signal) {
   let hasOutput = false;
@@ -26,9 +27,9 @@ export async function* streamAgyAcpTurn(acp, input, nativeId, signal) {
       if (signal.aborted) continue;
       const update = frame.update.update;
       const { sessionUpdate, content } = update;
-      if (sessionUpdate === 'usage_update' && Number.isSafeInteger(update.used) && update.used >= 0
-        && Number.isSafeInteger(update.size) && update.size > 0) {
-        messageUsage = { contextUsedTokens: update.used, contextWindowSize: update.size };
+      if (sessionUpdate === 'usage_update') {
+        const usage = projectAcpContextUsage(update);
+        if (usage.contextUsedTokens !== undefined && usage.contextWindowSize !== undefined) messageUsage = usage;
       }
       yield* projectAcpTools(update, tools);
       if (content?.type === 'text' && content.text) {

@@ -1,4 +1,5 @@
 import { basename, dirname } from 'node:path';
+import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
 import declaration from '../agent-adapter-v2.json' with { type: 'json' };
 import { createAgyStdioAcp } from './acp-stdio.mjs';
 import { streamAgyAcpTurn } from './acp-turn.mjs';
@@ -7,6 +8,8 @@ import {
   parseAgyStreamJsonLine,
   summarizeAgyStreamJsonTurn,
 } from './agy-stream-json-parser.mjs';
+import { agyMcpToolName } from './agy-stream-json-fields.mjs';
+import { inspectAgyNativeProcess, readAgyNativeRecord, runAgyNativeProcess } from './native-process.mjs';
 import { parseAgyCliUsageWindows } from './quota.mjs';
 
 const capabilities = { carriers: declaration.adapters[0].carriers };
@@ -15,7 +18,7 @@ const unavailable = {
   status: 'unavailable',
   reason: 'native_runtime_port_unavailable',
 };
-const nativeKey = /^[a-z0-9][a-z0-9_-]{0,127}$/i;
+const nativeKey = /^[a-z0-9][a-z0-9_-]{0,199}$/i;
 
 const deniedTerminalPatterns = [
   /\b(?:401|403|UNAUTHENTICATED|UNAUTHORIZED|PERMISSION_DENIED)\b|permission denied/i,
@@ -28,6 +31,12 @@ function create() {
     start() {
       const sessions = new Map();
       const turns = new Map();
+      async function readLocalHistory(nativeRuntime, sessionId, planId, signal) {
+        const child = await nativeRuntime.openProcess({ hostSessionId: sessionId, planId }, signal);
+        const { frame, result } = await readAgyNativeRecord(child, signal);
+        if (result?.code !== 0 || !frame) throw new Error('Antigravity ACP local sessions unavailable');
+        return frame;
+      }
       async function openAcp(runtime, hostSessionId, resumeId, signal) {
         const child = await runtime.openProcess({ hostSessionId, args: [] }, signal);
         const acp = createAgyStdioAcp(child);
@@ -65,12 +74,16 @@ function create() {
             if (!windows.length) throw new Error('Antigravity quota observation unavailable');
             return { source: 'native-command', observedAt, windows };
           },
-          async listLocalSessions({ limit }, context) {
+          async listLocalSessions({ limit, sessionId }, context) {
+            if (context?.nativeRuntime?.openProcess)
+              return readLocalHistory(context.nativeRuntime, sessionId, 'native-acp-list', context.signal);
             const sessions = context?.nativeRuntime?.localSessions;
             if (!sessions?.list) throw new Error('Antigravity ACP local session list unavailable');
             return sessions.list(limit, context.signal);
           },
           async inspectLocalSession({ sessionId }, context) {
+            if (context?.nativeRuntime?.openProcess)
+              return readLocalHistory(context.nativeRuntime, sessionId, 'native-acp-history', context.signal);
             const sessions = context?.nativeRuntime?.localSessions;
             if (!sessions?.inspect) throw new Error('Antigravity ACP local session inspection unavailable');
             return sessions.inspect(sessionId, context.signal);
@@ -119,6 +132,30 @@ function create() {
                 return {
                   ok: false, code: nativeSessionId ? 'resume_unavailable' : 'failed', reason: 'Antigravity ACP session unavailable',
                 };
+              }
+            }
+            if (runtime.openProcess && runtime.prepare) {
+              try {
+                const { readOnly, carrier } = await runtime.prepare({
+                  hostSessionId: input.sessionId, resumeNativeSessionId: nativeSessionId, instructions: input.instructions,
+                }, context.signal);
+                const plan = carrier === 'acp' ? 'native-acp-open' : 'native-cli-open';
+                const planId = readOnly ? plan + '-read-only' : plan;
+                const child = await runtime.openProcess({ hostSessionId: input.sessionId, planId }, context.signal);
+                const verified = await inspectAgyNativeProcess(child, context.signal);
+                if (!verified.ok || verified.nativeSessionId !== nativeSessionId) {
+                  return {
+                    ok: false, code: nativeSessionId ? 'resume_unavailable' : 'failed',
+                    reason: verified.setupRequired ? 'AGY_NATIVE_SETUP_REQUIRED' : 'Antigravity conversation unavailable',
+                  };
+                }
+                sessions.set(input.sessionId, { carrier: carrier === 'acp' ? 'planned-acp' : 'cli', nativeSessionId });
+                return {
+                  ok: true, binding: nativeSessionId ? { state: 'bound', nativeSessionId } : { state: 'pending_first_input' },
+                };
+              } catch {
+                context.signal.throwIfAborted();
+                return { ok: false, code: nativeSessionId ? 'resume_unavailable' : 'failed', reason: 'Antigravity CLI unavailable' };
               }
             }
             if (!runtime.prepare || runtime.openProcess) {
@@ -187,7 +224,8 @@ function create() {
             let session = sessions.get(input.sessionId);
             const runtime = context?.nativeRuntime;
             const granted = session?.carrier === 'host-acp' ? runtime?.acp
-              : session?.carrier === 'acp' ? runtime?.acpStdio : runtime?.run;
+              : session?.carrier === 'acp' ? runtime?.acpStdio
+              : session?.carrier === 'cli' || session?.carrier === 'planned-acp' ? runtime?.openProcess : runtime?.run;
             if (!session || turns.has(input.sessionId) || !granted)
               throw new Error('Antigravity session unavailable');
             const controller = new AbortController();
@@ -228,6 +266,47 @@ function create() {
               }
               return;
             }
+            if (session.carrier === 'planned-acp') {
+              let child;
+              try {
+                const { readOnly } = await runtime.prepare({
+                  hostSessionId: input.sessionId, resumeNativeSessionId: session.nativeSessionId, instructions: input.instructions,
+                }, signal);
+                child = await runtime.openProcess({
+                  hostSessionId: input.sessionId, planId: readOnly ? 'native-acp-turn-read-only' : 'native-acp-turn',
+                }, signal);
+                const retired = Array.fromAsync(child.exit);
+                void retired.catch(() => undefined);
+                void (async () => { for await (const _ of child.stderr) { /* drained */ } })().catch(() => undefined);
+                const frames = readNdjson(child.stdout);
+                const { value } = await frames.next();
+                const id = value?.nativeSessionId;
+                if (
+                  value?.event !== 'acp_bound' || typeof id !== 'string' || !nativeKey.test(id) ||
+                  (session.nativeSessionId && session.nativeSessionId !== id)
+                ) throw new Error('Antigravity ACP did not confirm its admitted conversation');
+                await runtime.recordPreparedInput({ nativeInstructions: value.nativeInstructions }, signal);
+                session.nativeSessionId = id;
+                yield { type: 'native_bound', nativeSessionId: id };
+                await child.writeFrozenInput();
+                await child.endInput();
+                const acp = { async *prompt() {
+                  for await (const packet of frames) {
+                    if (packet.event !== 'acp_frame') throw new Error('Antigravity ACP returned an unexpected frame');
+                    if (packet.frame.kind === 'terminal') {
+                      const [exit] = await retired;
+                      if (exit?.code !== 0) throw new Error('Antigravity ACP did not retire normally');
+                    }
+                    yield packet.frame;
+                  }
+                } };
+                yield* streamAgyAcpTurn(acp, input, id, signal);
+              } finally {
+                turns.delete(input.sessionId);
+                await child?.terminate();
+              }
+              return;
+            }
             const args = [
               '--agent',
               session.agentName,
@@ -241,17 +320,26 @@ function create() {
             if (session.nativeSessionId)
               args.push('--conversation', session.nativeSessionId);
             const events = [];
+            const checkpoints = new Set();
             let initConversationId;
             let hasTerminalResult = false;
             try {
-              const stream = await runtime.run(
-                {
+              const stream = session.carrier === 'cli'
+                ? await (async () => {
+                  const { readOnly } = await runtime.prepare({
+                    hostSessionId: input.sessionId, resumeNativeSessionId: session.nativeSessionId, instructions: input.instructions,
+                  }, signal);
+                  const child = await runtime.openProcess({
+                    hostSessionId: input.sessionId, planId: readOnly ? 'native-cli-read-only' : 'native-cli-turn',
+                  }, signal);
+                  return runAgyNativeProcess(child, { nativeSessionId: session.nativeSessionId }, signal,
+                    runtime.recordPreparedInput.bind(runtime));
+                })()
+                : await runtime.run({
                   hostSessionId: input.sessionId,
                   args,
                   stdin: encodeAgyStreamJsonUserMessage(input.prompt) + '\n',
-                },
-                signal,
-              );
+                }, signal);
               for await (const frame of stream) {
                 if (frame.kind === 'exit') {
                   const turn = summarizeAgyStreamJsonTurn(events, (error) =>
@@ -272,11 +360,16 @@ function create() {
                   if (!signal.aborted) {
                     for (const call of turn.toolCalls) {
                       const callId = 'agy-step-' + call.stepIndex;
-                      yield { type: 'tool_call', callId, name: call.toolName.slice(0, 512), input: call.parameters };
+                      const mcpName = agyMcpToolName(call.toolName, call.parameters);
+                      const args = call.parameters.Arguments;
+                      const toolInput = mcpName && args && typeof args === 'object' && !Array.isArray(args)
+                        ? args
+                        : call.parameters;
+                      yield { type: 'tool_call', callId, name: mcpName ?? call.toolName.slice(0, 512), input: toolInput };
                       const status = call.errorMessage || call.state === 'ERROR' ? 'error' : call.state === 'DONE' ? 'ok' : 'unknown';
-                      const output = call.toolName === 'invoke_subagent' && call.output && call.errorMessage
-                        ? `${call.output}\n\n${call.errorMessage}`
-                        : call.output || call.errorMessage;
+                      const output = [call.output, call.errorMessage && !call.output?.includes(call.errorMessage) ? call.errorMessage : '']
+                        .filter(Boolean)
+                        .join('\n\n');
                       yield {
                         type: 'tool_result', callId, status,
                         ...(output ? { output: output.slice(0, 8192) } : {}),
@@ -319,20 +412,26 @@ function create() {
                   JSON.stringify(frame.value),
                 );
                 if (!event) continue;
-                if (event.kind === 'init') initConversationId = frame.value.conversation_id;
-                if (event.conversationId) {
+                const currentConversationId = session.nativeSessionId;
+                const observed = event.kind === 'init' ? frame.value.conversation_id : event.conversationId || undefined;
+                if (observed !== undefined) {
                   if (
-                    !nativeKey.test(event.conversationId) ||
-                    (session.nativeSessionId &&
-                      session.nativeSessionId !== event.conversationId)
+                    typeof observed !== 'string' ||
+                    !nativeKey.test(observed) ||
+                    (session.nativeSessionId && session.nativeSessionId !== observed)
                   ) {
+                    if (event.kind === 'init') {
+                      yield { type: 'done', outcome: 'failed', errorCode: 'native_protocol_error' };
+                      return;
+                    }
                     throw new Error('Unexpected Antigravity native session');
                   }
-                  if (!session.nativeSessionId) {
-                    session.nativeSessionId = event.conversationId;
+                  if (event.kind === 'init') initConversationId = observed;
+                  if (!session.nativeSessionId || (session.carrier === 'cli' && event.kind === 'init')) {
+                    session.nativeSessionId = observed;
                     yield {
                       type: 'native_bound',
-                      nativeSessionId: event.conversationId,
+                      nativeSessionId: observed,
                     };
                   }
                 }
@@ -342,6 +441,28 @@ function create() {
                     return;
                   }
                   hasTerminalResult = true;
+                }
+                if (
+                  !hasTerminalResult &&
+                  currentConversationId &&
+                  initConversationId === currentConversationId &&
+                  event.conversationId === currentConversationId &&
+                  event.kind === 'step' &&
+                  event.stepType === 'checkpoint' &&
+                  event.state === 'DONE' &&
+                  Number.isSafeInteger(event.stepIndex) &&
+                  event.stepIndex >= 0 &&
+                  !checkpoints.has(event.stepIndex)
+                ) {
+                  checkpoints.add(event.stepIndex);
+                  yield {
+                    type: 'compaction_observed',
+                    observation: {
+                      eventId: `agy-native:${currentConversationId}:checkpoint:${event.stepIndex}`,
+                      runtimeSessionId: currentConversationId,
+                      evidenceRef: `agy_native_checkpoint:${currentConversationId}:${event.stepIndex}`,
+                    },
+                  };
                 }
                 events.push(event);
               }

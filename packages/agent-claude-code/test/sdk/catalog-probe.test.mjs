@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { parseClaudeStableVersion, runClaudeCatalog } from '../../src/sdk/declared-catalog.mjs';
 import { readClaudeSdkCatalog } from '../../src/sdk/catalog-probe.mjs';
 import { createClaudeSdkAdapter } from '../../src/sdk/index.mjs';
 
@@ -186,4 +190,72 @@ test('activation cancellation drains the probe child before discarding the resul
   controller.abort();
   await rejected;
   assert.ok(stopped);
+});
+
+test('the signed catalog helper runs one tool-free CLI and projects only bounded display settings', { timeout: 15_000 }, async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'claude-catalog-helper-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspace = join(root, 'workspace');
+  const userProfile = join(root, 'user');
+  const runHome = join(root, 'private');
+  await mkdir(join(workspace, '.claude'), { recursive: true });
+  await mkdir(userProfile);
+  await mkdir(runHome);
+  await writeFile(join(workspace, '.claude/settings.local.json'), JSON.stringify({
+    model: 'opus',
+    effortLevel: 'high',
+    env: { ANTHROPIC_API_KEY: 'fixture-local-secret' },
+    hooks: { disabled: false },
+  }));
+  await writeFile(join(userProfile, 'settings.json'), JSON.stringify({
+    model: 'different', effortLevel: 'low',
+  }));
+  const receipt = join(root, 'calls.ndjson');
+  const executable = join(root, 'cli-fixture.mjs');
+  await writeFile(executable, [
+    'import {createInterface} from "node:readline";',
+    'import {appendFileSync} from "node:fs";',
+    'const record = (value) => appendFileSync(' + JSON.stringify(receipt) + ', JSON.stringify(value) + "\\n");',
+    'record({args:process.argv.slice(2),cwd:process.cwd(),home:process.env.CLAUDE_CONFIG_DIR});',
+    'for await (const line of createInterface(process.stdin)) {',
+    ' const frame=JSON.parse(line); record({type:frame.type,subtype:frame.request?.subtype});',
+    ' if(frame.type!=="control_request" || frame.request.subtype!=="initialize") process.exit(5);',
+    ' console.log(JSON.stringify({type:"control_response",response:{subtype:"success",request_id:frame.request_id,response:' +
+      JSON.stringify({ commands: [], models: [model], account: {}, output_style: 'default' }) + '}}));',
+    '}',
+  ].join('\n'));
+  const result = await runClaudeCatalog({
+    command: process.execPath,
+    args: [executable],
+    workspace,
+    runHome,
+    hostHome: root,
+    nativeEnvironment: { CLAUDE_CONFIG_DIR: userProfile },
+  }, query);
+  assert.equal(result.status, 'live');
+  assert.equal(result.defaultModel, 'opus');
+  assert.equal(result.defaultEffort, 'high');
+  assert.doesNotMatch(JSON.stringify(result), /fixture-local-secret|never-forward/);
+  const calls = (await readFile(receipt, 'utf8')).trim().split(/\r?\n/).map((line) => JSON.parse(line));
+  assert.deepEqual(calls, [{
+    args: [
+      '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json', '--tools', '',
+      '--setting-sources=', '--strict-mcp-config', '--permission-mode', 'plan', '--no-session-persistence',
+    ],
+    cwd: runHome,
+    home: runHome,
+  }, {
+    type: 'control_request',
+    subtype: 'initialize',
+  }]);
+});
+
+test('the signed version helper accepts the fixed Claude stable banners only', () => {
+  for (const version of ['2.1.334', '2.1.337', '2.10.0', '3.0.0'])
+    assert.equal(parseClaudeStableVersion(version + ' (Claude Code)\r\n'), version);
+  for (const banner of ['v24.16.0', '2.1.333 (Claude Code)', '2.1.337-beta.1 (Claude Code)',
+    '2.01.337 (Claude Code)', 'trace 2.1.337 (Claude Code)', '2.1.337 (Claude Code) surprise'])
+    assert.equal(parseClaudeStableVersion(banner), undefined);
+  assert.equal(parseClaudeStableVersion('2.1.334 (Claude Code)', 335), undefined);
+  assert.equal(parseClaudeStableVersion('2.1.335 (Claude Code)', 335), '2.1.335');
 });

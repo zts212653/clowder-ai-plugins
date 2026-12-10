@@ -126,3 +126,14 @@ export function parseAgyResultFields(result) {
     anomalies,
   };
 }
+
+/** Native tool identities must remain exact when exposed to Host custody. */
+export function agyMcpToolName(toolName, parameters) {
+  if (toolName !== 'call_mcp_tool' || !parameters) return;
+  const { ServerName, ToolName } = parameters;
+  const part = /^[A-Za-z0-9_.-]+$/;
+  if (typeof ServerName !== 'string' || !part.test(ServerName) ||
+      typeof ToolName !== 'string' || !part.test(ToolName)) return;
+  const name = 'mcp:' + ServerName + '/' + ToolName;
+  if (name.length <= 512) return name;
+}

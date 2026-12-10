@@ -15,10 +15,10 @@ test('catalog projects native model aliases, defaults and selected effort option
     async readCatalog(signal) {
       assert.equal(signal, context.signal);
       return {
-        defaultModel: 'fast', thinkingEnabled: true,
-        models: [
-          { alias: 'fast', defaultEffort: 'low', efforts: ['low'] },
-          { alias: 'deep', defaultEffort: 'high', efforts: ['low', 'high'] },
+        config: { default_model: 'fast', default_thinking: true },
+        rows: [
+          { key: 'fast', fields: { default_effort: 'low', support_efforts: ['low'] } },
+          { key: 'deep', fields: { 'overrides.default_effort': 'high', support_efforts: ['low', 'high'] } },
         ],
       };
     },
@@ -35,6 +35,32 @@ test('catalog projects native model aliases, defaults and selected effort option
   assert.equal((await actions.catalog({}, context)).selectedModel, 'fast');
   assert.equal((await actions.catalog({}, contextFor({ readCatalog: async () => ({ models: [] }) }))).status, 'unavailable');
   await assert.rejects(actions.catalog({}, contextFor({})), /catalog_unavailable/);
+});
+
+test('catalog distinguishes disabled thinking and unreported default effort for native aliases', async () => {
+  const { actions } = fixture();
+  const rows = [
+    { key: 'native/known', fields: { support_efforts: ['low', 'high', 'max'], default_effort: 'max' } },
+    { key: 'native/tier-unspecified', fields: { support_efforts: ['low', 'medium', 'high'] } },
+    { key: 'native/no-tiers', fields: {} },
+  ];
+  const context = (enabled) => contextFor({
+    readCatalog: async () => ({
+      config: { default_model: 'native/tier-unspecified', 'thinking.enabled': enabled },
+      rows,
+    }),
+  });
+  const enabled = await actions.catalog({}, context(true));
+  assert.equal(enabled.thinkingEnabled, true);
+  assert.equal(enabled.models[0].defaultEffort, 'max');
+  assert.equal(enabled.defaultModel, 'native/tier-unspecified');
+  assert.equal(enabled.defaultEffort, undefined);
+  assert.equal(enabled.selectedEffort, undefined);
+  assert.deepEqual(enabled.models[2].efforts, []);
+  const disabled = await actions.catalog({ model: 'native/known' }, context(false));
+  assert.equal(disabled.thinkingEnabled, false);
+  assert.equal(disabled.models[0].defaultEffort, undefined);
+  assert.equal(disabled.selectedEffort, undefined);
 });
 
 test('reports missing Host grant and refuses unverified native resume', async () => {
@@ -91,7 +117,7 @@ test('rejects an absent new agent file and resumes only the current verified ide
   assert.deepEqual(matched, { ok: true, binding: { state: 'bound', nativeSessionId: 'old' } });
 });
 
-test('launches a new session with its agent file then resumes the bound native ID', async () => {
+test('runs the scoped Host session and keeps the exact binding on subsequent turns', async () => {
   const { actions } = fixture();
   const launches = [];
   const bindings = [];
@@ -123,11 +149,53 @@ test('launches a new session with its agent file then resumes the bound native I
     { type: 'done', outcome: 'completed', messageUsage: { inputTokens: 8, outputTokens: 3 } },
   ]);
   await Array.fromAsync(actions.startTurn({ ...input, invocationId: 'turn-2' }, ctx));
-  assert.deepEqual(launches[0].args, ['--output-format', 'stream-json', '--agent-file', 'host-managed-instructions.md', '-p', 'hello']);
-  assert.deepEqual(launches[1].args, ['--output-format', 'stream-json', '--session', 'native-1', '-p', 'hello']);
+  assert.deepEqual(launches, [
+    { hostSessionId: 'host-1', args: [] },
+    { hostSessionId: 'host-1', args: [] },
+  ]);
   assert.deepEqual(bindings, [{ hostSessionId: 'host-1', nativeSessionId: 'native-1', fingerprint: identityFingerprint }]);
   assert.deepEqual(await actions.release({ sessionId: 'host-1' }), { ok: true });
   await assert.rejects(Array.fromAsync(actions.startTurn(input, ctx)), /session unavailable/);
+});
+
+test('the print Worker interprets native resume hints before publishing a binding and projects tool output', async () => {
+  const { actions } = fixture();
+  const nativeSessionId = '0082d805-2250-498d-9550-293108e62992';
+  const bindings = [];
+  const ctx = contextFor({
+    prepare: async () => ({ agentFile: 'identity.md' }),
+    async recordSessionFingerprint(binding) {
+      bindings.push(binding);
+    },
+    async *run() {
+      yield record({ role: 'user', session_id: '11111111-1111-1111-1111-111111111111' });
+      yield record({ line: `To resume this session: kimi -r ${nativeSessionId}` });
+      yield record({ role: 'meta', type: 'session.resume_hint', sessionId: nativeSessionId });
+      yield record({
+        role: 'assistant',
+        content: ['first', { content: 'second' }],
+        reasoning_content: 'private evidence check',
+        tool_calls: [
+          { function: { name: 'check', arguments: '{"value":1}' } },
+          { function: { name: 'record', arguments: '{broken' } },
+        ],
+        stats: { input_tokens: 17, output_tokens: 4, cached_input_tokens: 8, context_window: 128 },
+      });
+      yield exit(0);
+    },
+  });
+  await actions.openSession({ sessionId: 'host-1', instructions: 'identity' }, ctx);
+  const turn = actions.startTurn({ sessionId: 'host-1', invocationId: 'turn-1', prompt: 'hello' }, ctx);
+  assert.deepEqual((await turn.next()).value, { type: 'native_bound', nativeSessionId });
+  assert.deepEqual(bindings, [{ hostSessionId: 'host-1', nativeSessionId, fingerprint: identityFingerprint }]);
+  assert.deepEqual(await Array.fromAsync(turn), [
+    { type: 'thinking', text: 'private evidence check' },
+    { type: 'output', text: 'first\nsecond' },
+    { type: 'tool_call', callId: 'tool-1', name: 'check', input: { value: 1 } },
+    { type: 'tool_call', callId: 'tool-2', name: 'record', input: { raw: '{broken' } },
+    { type: 'done', outcome: 'completed', messageUsage: { inputTokens: 17, outputTokens: 4, cacheReadTokens: 8, contextWindowSize: 128 } },
+  ]);
+  assert.equal(bindings.length, 1);
 });
 
 test('cancels the expected turn and drains its exit outcome', async () => {
@@ -241,31 +309,50 @@ test('scoped Kimi ACP keeps the verified ID and never falls back to print', asyn
   assert.deepEqual(released, ['host']);
 });
 
-test('Kimi ACP carries authoritative used/size and genuine thinking through settlement', async () => {
+test('Kimi ACP settles only context usage reported for the bound native conversation', async () => {
   const { actions } = fixture();
   const usage = (used, size) => ({ sessionUpdate: 'usage_update', used, size });
+  const reply = { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'answer' } };
+  let updates = [
+    usage(30, 200_000),
+    { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'checking' } },
+    reply,
+    usage(85, 200_000),
+    usage(-1, 0),
+  ];
+  let reportedSession = 'native-1';
   const ctx = contextFor({
     acp: {
       async open() { return { ok: true, nativeSessionId: 'native-1' }; },
       async *prompt() {
-        for (const update of [
-          usage(30, 200_000),
-          { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'checking' } },
-          { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'answer' } },
-          usage(85, 200_000),
-          usage(-1, 0),
-        ]) yield { kind: 'update', update: { sessionId: 'native-1', update } };
+        for (const update of updates)
+          yield { kind: 'update', update: { sessionId: reportedSession, update } };
         yield { kind: 'terminal', stopReason: 'end_turn', finalResponse: true };
       },
     },
   });
-  await actions.openSession({ sessionId: 'host', instructions: 'identity' }, ctx);
+  const session = { sessionId: 'host', instructions: 'identity' };
+  await actions.openSession(session, ctx);
   assert.deepEqual(await Array.fromAsync(actions.startTurn({ sessionId: 'host', invocationId: 'usage', prompt: 'hello' }, ctx)), [
     { type: 'native_bound', nativeSessionId: 'native-1' },
     { type: 'thinking', text: 'checking' },
     { type: 'output', text: 'answer' },
     { type: 'done', outcome: 'completed', messageUsage: { contextUsedTokens: 85, contextWindowSize: 200_000 } },
   ]);
+
+  // Missing or unusable current-turn usage stays unknown even after a previous reading.
+  updates = [usage(42, 0), reply];
+  assert.deepEqual(await Array.fromAsync(actions.startTurn({ sessionId: 'host', invocationId: 'no-usage', prompt: 'again' }, ctx)), [
+    { type: 'output', text: 'answer' },
+    { type: 'done', outcome: 'completed' },
+  ]);
+
+  reportedSession = 'foreign-native';
+  updates = [usage(42, 200_000)];
+  await assert.rejects(
+    Array.fromAsync(actions.startTurn({ sessionId: 'host', invocationId: 'foreign', prompt: 'again' }, ctx)),
+    /Unexpected Kimi ACP session/,
+  );
 });
 
 test('existing print history stays on print when a workspace carrier has no matching binding', async () => {

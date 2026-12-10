@@ -1,7 +1,10 @@
+import { readonlyFeatures } from '../readonly-features.mjs';
+import { boundedWatcherAccount } from './launch-recipe.mjs';
+
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export async function prepareWatcherPlan(port) {
-  const plan = await port.prepare();
+  const plan = await port.prepare(boundedWatcherAccount());
   const config = plan?.config;
   if (typeof plan?.instructions !== 'string' || !object(plan.outputSchema) ||
       !Array.isArray(plan.tools) || plan.tools.some(tool =>
@@ -9,17 +12,40 @@ export async function prepareWatcherPlan(port) {
       !object(config?.mcp_servers) || Object.values(config.mcp_servers).some(server => server?.enabled !== false))
     throw new Error('Invalid bounded or panel watcher plan');
   if (plan.mode === 'panel') {
-    if (config.model_provider !== 'openai' || config.model_providers !== undefined)
-      throw new Error('Invalid panel watcher plan');
-    return plan;
+    return { ...plan, config: { model_provider: 'openai', mcp_servers: config.mcp_servers } };
   }
   const provider = config.model_providers?.[config.model_provider];
   const endpoint = typeof provider?.base_url === 'string' ? URL.parse(provider.base_url) : null;
   if (plan.mode !== undefined || !endpoint || endpoint.protocol !== 'http:' || endpoint.hostname !== '127.0.0.1' ||
-      !endpoint.port || endpoint.username || endpoint.password || config.model_context_window !== 30000 ||
+      !endpoint.port || endpoint.username || endpoint.password ||
+      (config.model_context_window !== undefined && config.model_context_window !== 30000) ||
       provider.supports_websockets !== false)
     throw new Error('Invalid bounded watcher plan');
-  return plan;
+  return {
+    ...plan,
+    config: {
+      ...config,
+      model_context_window: 30000,
+      agents: { enabled: false },
+      features: {
+        ...config.features,
+        ...Object.fromEntries(
+          [...readonlyFeatures, 'hooks', 'multi_agent', 'default_mode_request_user_input',
+            'enable_request_compression'].map((feature) => [feature, false]),
+        ),
+        code_mode_host: true,
+        multi_agent_v2: { enabled: false, disable_native_tools: true },
+      },
+      tools: { experimental_request_user_input: { enabled: false } },
+      include_permissions_instructions: false,
+      include_environment_context: false,
+      include_environment_context_time: false,
+      include_collaboration_mode_instructions: false,
+      skills: { include_instructions: false },
+      orchestrator: { skills: { enabled: false }, mcp: { enabled: false } },
+      'apps._default.enabled': false,
+    },
+  };
 }
 
 // The Host can inspect only this native thread and prune only its verified last turn.

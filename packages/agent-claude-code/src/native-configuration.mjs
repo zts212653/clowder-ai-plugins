@@ -1,38 +1,16 @@
-import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { readNativeProfileText } from '../../acp-runtime-utils/src/native-profile-text.mjs';
 
 const present = (value) => typeof value === 'string' && Boolean(value.trim());
 const text = (value) => typeof value === 'string' && value.trim().length <= 256 ? value.trim() || undefined : undefined;
 
 async function readSettings(home, signal) {
   try {
-    return JSON.parse(await readFile(join(home, 'settings.json'), { encoding: 'utf8', signal }));
+    return JSON.parse(await readNativeProfileText(join(home, 'settings.json'), signal) ?? '{}');
   } catch {
     signal?.throwIfAborted();
   }
-}
-
-const nativeEnvKeys = [
-  'ANTHROPIC_BASE_URL',
-  'ANTHROPIC_AUTH_TOKEN',
-  'ANTHROPIC_API_KEY',
-  'ANTHROPIC_MODEL',
-  'ANTHROPIC_DEFAULT_OPUS_MODEL',
-  'ANTHROPIC_DEFAULT_SONNET_MODEL',
-  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-  'CLAUDE_CODE_EFFORT_LEVEL',
-];
-
-export async function claudeNativeLaunch(preferences, signal) {
-  if (preferences?.source !== 'native_tool') return;
-  const env = process.env;
-  const settings = await readSettings(env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), '.claude'), signal);
-  const inherited = Object.fromEntries(nativeEnvKeys.flatMap((key) => {
-    const value = [env[key], settings?.env?.[key]].find(present);
-    return value === undefined ? [] : [[key, value]];
-  }));
-  if (Object.keys(inherited).length) return { env: inherited };
 }
 
 async function readConfiguration(signal, inspectLogin = false) {
@@ -53,8 +31,8 @@ async function readConfiguration(signal, inspectLogin = false) {
       const credentialsHome = env.CLAUDE_SECURESTORAGE_CONFIG_DIR === undefined
         ? home : env.CLAUDE_SECURESTORAGE_CONFIG_DIR.trim() || defaultHome;
       try {
-        const raw = await readFile(join(credentialsHome, '.credentials.json'), { encoding: 'utf8', signal });
-        const oauth = JSON.parse(raw)?.claudeAiOauth;
+        const raw = await readNativeProfileText(join(credentialsHome, '.credentials.json'), signal);
+        const oauth = raw && JSON.parse(raw)?.claudeAiOauth;
         hasOAuth = present(oauth?.accessToken) && present(oauth?.refreshToken);
       } catch {
         signal?.throwIfAborted();
@@ -72,8 +50,8 @@ async function readConfiguration(signal, inspectLogin = false) {
 }
 
 /** Read the user's native settings only. Discovery gets model metadata and configuration evidence. */
-export async function detectClaudeNative(context, { requiresExplicitModel } = {}) {
-  const state = await context?.nativeRuntime?.inspect?.(context.signal);
+export async function detectClaudeNative(context, { requiresExplicitModel } = {}, state) {
+  state ??= await context?.nativeRuntime?.inspect?.(context.signal);
   if (!state || (state.status !== 'ready' && state.status !== 'login-required')) return state;
   const { ready, custom, ...defaults } = await readConfiguration(context.signal, true);
   const requiresSetup = requiresExplicitModel && (!ready || custom);

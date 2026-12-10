@@ -847,6 +847,83 @@
       "condition": "Review the compatible Host and real adapter acceptance, then authorize publication and verify the exact registry archive before catalog activation. Keep the previous version available to older Hosts."
     },
     {
+      "pluginId": "official.agent-agy",
+      "version": "0.2.0-alpha.13",
+      "integrity": "sha512-VOPrHezM6KecHTv0SNEX5AbYbJxdKqz3AMkdU1G3VGM6pUBba7cbk3Dpnai893ZGpeQn5whkCha7MzDNRbaxNg==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-16T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/309",
+      "reason": "Keep the exact archive as a prerelease while paired Host PR #2347 review and installed-runtime acceptance are pending.",
+      "condition": "Before activation, verify Host PR #2347 CI and exact SRI alignment, then complete isolated Windows upgrade, saved-session recovery, disable and uninstall acceptance for this exact archive."
+    },
+    {
+      "pluginId": "official.agent-claude-code",
+      "version": "0.2.0-alpha.12",
+      "integrity": "sha512-ooplHVSLmL0u23wkYX7E8P3zyflcp7sgMHk1ggyqc5xE/vmg+AiMkEMyBNgR0Pp0mdh7qNKfTxcdIatuqQ12vg==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-16T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/309",
+      "reason": "Keep the exact archive as a prerelease while paired Host PR #2347 review and installed-runtime acceptance are pending.",
+      "condition": "Before activation, verify Host PR #2347 CI and exact SRI alignment, then complete isolated Windows upgrade, saved-session recovery, disable and uninstall acceptance for this exact archive."
+    },
+    {
+      "pluginId": "official.agent-codex",
+      "version": "0.2.0-alpha.14",
+      "integrity": "sha512-ASdX+FHEyMqkrzqf5x14uYLBQphyEYmFF3Z4wcvyRJqL8bgke0Q1i+OYFflPg0xrx7GqD2NoXvun2VBAZFAmKA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-16T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/309",
+      "reason": "Keep the exact archive as a prerelease while paired Host PR #2347 review and installed-runtime acceptance are pending.",
+      "condition": "Before activation, verify Host PR #2347 CI and exact SRI alignment, then complete isolated Windows upgrade, saved-session recovery, disable and uninstall acceptance for this exact archive."
+    },
+    {
+      "pluginId": "official.agent-dsh",
+      "version": "0.2.0-alpha.12",
+      "integrity": "sha512-SYH4EeHS6KAyqtBWGHrFwu+r8qjcvH8P4VCTV36Yyw2A1uYqr6K5TdsAOopSufoanftnuXecgd2k0ZecoilWhA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-16T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/309",
+      "reason": "Keep the exact archive as a prerelease while paired Host PR #2347 review and installed-runtime acceptance are pending.",
+      "condition": "Before activation, verify Host PR #2347 CI and exact SRI alignment, then complete isolated Windows upgrade, saved-session recovery, disable and uninstall acceptance for this exact archive."
+    },
+    {
+      "pluginId": "official.agent-kimi",
+      "version": "0.2.0-alpha.14",
+      "integrity": "sha512-JVhMVXuNsBVtP5cQVA9LbUQeTcRLLGozm4oFVixCaeiPh3N1umrO6MnTRFF+Y8ImX7NzTKMafmHPxincr10eBw==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-16T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/309",
+      "reason": "Keep the exact archive as a prerelease while paired Host PR #2347 review and installed-runtime acceptance are pending.",
+      "condition": "Before activation, verify Host PR #2347 CI and exact SRI alignment, then complete isolated Windows upgrade, saved-session recovery, disable and uninstall acceptance for this exact archive."
+    },
+    {
+      "pluginId": "official.agent-opencode",
+      "version": "0.2.0-alpha.12",
+      "integrity": "sha512-6mtWCXrJCS0pdrJdXE8be8MntbM6rKY8ef9/xoAroqdwThB9G6Ghb/Mo2eUGj3Pr+XZ1Tht9Fx0zSNVex9ZCNA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-16T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/309",
+      "reason": "Keep the exact archive as a prerelease while paired Host PR #2347 review and installed-runtime acceptance are pending.",
+      "condition": "Before activation, verify Host PR #2347 CI and exact SRI alignment, then complete isolated Windows upgrade, saved-session recovery, disable and uninstall acceptance for this exact archive."
+    },
+    {
+      "pluginId": "official.agent-a2a",
+      "version": "0.2.0-alpha.6",
+      "integrity": "sha512-M197Pyu3qQvqzrL93xHfEJdeaqEB72O5/tsIylxYUZHtWAIwQ3ZmwkBarqbwqbqP+6PeMwF6iobj1xRz6mafHA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-16T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/309",
+      "reason": "Keep the exact archive as a prerelease while paired Host PR #2347 review and installed-runtime acceptance are pending.",
+      "condition": "Before activation, verify Host PR #2347 CI and exact SRI alignment, then complete isolated Windows upgrade, saved-session recovery, disable and uninstall acceptance for this exact archive."
+    },
+    {
       "pluginId": "official.memory",
       "version": "0.1.0-candidate.64",
       "integrity": "sha512-Quv1+U7YXEoECTPI/B8UJuOj4IKg4CTbWvzu3ktDRFhf5XoOq8/8m6616zJF24ZdiJTrD0a6A7MgcqquCdWCgA==",

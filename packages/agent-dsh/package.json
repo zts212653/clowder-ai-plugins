@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/agent-dsh",
-  "version": "0.2.0-alpha.5",
+  "version": "0.2.0-alpha.12",
   "description": "Adapt DeepSeek Harness Desktop and standalone ACP sessions.",
   "type": "module",
   "license": "MIT",
@@ -10,11 +10,14 @@
     "directory": "packages/agent-dsh"
   },
   "exports": {
-    ".": "./src/index.mjs",
+    ".": "./dist/entrypoint.mjs",
     "./manifest": "./plugin.yaml"
   },
   "files": [
-    "src",
+    "dist/entrypoint.mjs",
+    "dist/native-helper.mjs",
+    "src/dsh-turn-bridge.mjs",
+    "src/dsh-l0-series.mjs",
     "assets",
     "plugin.yaml",
     "agent-adapter-v2.json",
@@ -23,7 +26,7 @@
     "npm-shrinkwrap.json"
   ],
   "scripts": {
-    "build": "node --check src/index.mjs",
+    "build": "node ../../scripts/build-acp-agent.mjs --native-helper --yaml-esm",
     "test": "node --test test/*.test.mjs",
     "prepack": "npm run build"
   }

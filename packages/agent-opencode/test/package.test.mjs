@@ -31,7 +31,7 @@ test('OpenCode package declares ACP and CLI in one agent-adapter package', async
 
 test('OpenCode ACP and CLI expose the same admitted local history actions', async () => {
   const { actions, stop } = bundle.create().start();
-  assert.equal(actions['opencode.fork'], undefined, 'native fork is reserved to an authorized Host control port');
+  await assert.rejects(actions['opencode.fork']({ sessionId: 'ses_native' }, {}), /unavailable/);
   const signal = new AbortController().signal;
   const metadata = {
     sessionId: 'ses_native', clientId: 'opencode', projectPath: 'G:/synthetic-workspace',
@@ -70,66 +70,4 @@ test('OpenCode ACP and CLI expose the same admitted local history actions', asyn
       /native history unavailable/);
   }
   await stop();
-});
-
-test('OpenCode ACP adapter handles openSession, tool events, text output, cancel, and release', async () => {
-  const { actions } = plugin.create().start();
-  const context = {
-    signal: new AbortController().signal,
-    nativeRuntime: {
-      inspect: async () => ({ status: 'ready', version: '2.4.4' }),
-      acp: {
-        open: async () => ({ ok: true, nativeSessionId: 'oc-session-1' }),
-        async *prompt() {
-          yield {
-            kind: 'update',
-            update: {
-              sessionId: 'oc-session-1',
-              update: { sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'read_file', rawInput: { path: 'a.txt' } },
-            },
-          };
-          yield {
-            kind: 'update',
-            update: {
-              sessionId: 'oc-session-1',
-              update: { sessionUpdate: 'tool_call_update', toolCallId: 'tc-1', status: 'completed', rawOutput: 'ok' },
-            },
-          };
-          yield {
-            kind: 'update',
-            update: {
-              sessionId: 'oc-session-1',
-              update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } },
-            },
-          };
-          yield {
-            kind: 'update',
-            update: {
-              sessionId: 'oc-session-1',
-              update: { sessionUpdate: 'usage_update', used: 38, size: 16000, cost: { amount: 0.015, currency: 'USD' } },
-            },
-          };
-          yield {
-            kind: 'terminal', finalResponse: true, stopReason: 'end_turn',
-            usage: { inputTokens: 25, outputTokens: 8, totalTokens: 38, cachedReadTokens: 5 },
-          };
-        },
-        release: async () => {},
-      },
-    },
-  };
-  assert.equal((await actions.detect({}, context)).version, '2.4.4');
-  const open = await actions.openSession({ sessionId: 's1', instructions: 'sys' }, context);
-  assert.deepEqual(open, { ok: true, binding: { state: 'bound', nativeSessionId: 'oc-session-1' } });
-  const events = await Array.fromAsync(actions.startTurn({ sessionId: 's1', invocationId: 'inv-1', prompt: 'hi' }, context));
-  assert.deepEqual(events, [
-    { type: 'tool_call', callId: 'tc-1', name: 'read_file', input: { path: 'a.txt' } },
-    { type: 'tool_result', callId: 'tc-1', status: 'ok', output: 'ok' },
-    { type: 'output', text: 'done' },
-    { type: 'done', outcome: 'completed', messageUsage: {
-      inputTokens: 30, outputTokens: 8, totalTokens: 38, cacheReadTokens: 5,
-      lastTurnInputTokens: 30, contextUsedTokens: 38, contextWindowSize: 16000, costUsd: 0.015,
-    } },
-  ]);
-  assert.deepEqual(await actions.release({ sessionId: 's1' }, context), { ok: true });
 });

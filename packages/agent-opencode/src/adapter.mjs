@@ -1,8 +1,66 @@
+import { addAbortListener } from 'node:events';
+import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
+import { projectAcpSplitToolUpdates } from '../../acp-runtime-utils/src/tool-events.mjs';
+import { isAcpTokenCount, projectAcpContextUsage } from '../../acp-runtime-utils/src/usage.mjs';
 import { discoveryActions } from './discovery.mjs';
 
 const portMissing = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
-const tokens = (value) => Number.isSafeInteger(value) && value >= 0;
 
+async function* processFrames(child, signal) {
+  let closing;
+  const terminate = () => (closing ??= child.terminate());
+  const cancel = addAbortListener(signal, () => void terminate().catch(() => {}));
+  const stderr = (async () => {
+    for await (const _chunk of child.stderr) {
+    }
+  })();
+  const exit = Array.fromAsync(child.exit);
+  void stderr.catch(() => {});
+  void exit.catch(() => {});
+  let terminal;
+  try {
+    for await (const record of readNdjson(child.stdout)) {
+      signal.throwIfAborted();
+      if (record.event === 'acp_frame' && record.frame.kind === 'terminal') terminal = record;
+      else yield record;
+    }
+    const [result] = await exit;
+    await stderr;
+    signal.throwIfAborted();
+    if (result?.code !== 0 || result.signal !== null) throw new Error('OpenCode ACP native exit is unconfirmed');
+    await terminate();
+    if (terminal) yield terminal;
+  } finally {
+    cancel[Symbol.dispose]();
+    await terminate();
+  }
+}
+
+async function* plannedFrames(runtime, input, session, signal) {
+  const child = await runtime.openProcess({ hostSessionId: input.sessionId, planId: 'acp-turn' }, signal);
+  for await (const record of processFrames(child, signal)) {
+    if (record.event === 'failure') {
+      yield { kind: 'terminal', stopReason: 'refusal', finalResponse: false, errorCode: record.code };
+      return;
+    }
+    if (record.event === 'acp_bound') {
+      const prior = session.nativeSessionId;
+      if (prior && prior !== record.nativeSessionId) throw new Error('OpenCode ACP did not restore its exact session');
+      session.nativeSessionId = record.nativeSessionId;
+      await runtime.recordPreparedInput(
+        {
+          nativeInstructions: record.nativeInstructions,
+          ...(record.appendInstructions && { appendInstructions: record.appendInstructions }),
+          declaredServerNames: record.declaredServerNames,
+        },
+        signal,
+      );
+      if (!prior) yield { kind: 'bound', nativeSessionId: record.nativeSessionId };
+      await child.writeFrozenInput();
+      await child.endInput();
+    } else if (record.event === 'acp_frame') yield record.frame;
+  }
+}
 function create() {
   return {
     start() {
@@ -18,29 +76,30 @@ function create() {
           },
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
-            if (!runtime?.acp) return { ok: false, code: 'failed', reason: portMissing.reason };
+            if (!runtime?.openProcess) return { ok: false, code: 'failed', reason: portMissing.reason };
+            const expected = input.resume?.nativeSessionId;
             if (!input.instructions.trim()) return { ok: false, code: 'failed', reason: 'OpenCode identity is empty' };
-            const opened = await runtime.acp.open(
-              {
-                hostSessionId: input.sessionId,
-                resumeNativeSessionId: input.resume?.nativeSessionId,
-              },
-              context.signal,
-            );
-            if (!opened.ok) {
-              return {
-                ok: false,
-                code: opened.code === 'resume_unavailable' ? 'resume_unavailable' : 'failed',
-                reason: opened.reason || 'OpenCode ACP session is unavailable',
-              };
+            if (expected) {
+              const process = await runtime.openProcess(
+                { hostSessionId: input.sessionId, planId: 'acp-check' },
+                context.signal,
+              );
+              await process.endInput();
+              const [record] = await Array.fromAsync(processFrames(process, context.signal));
+              if (record?.event !== 'binding' || record.nativeSessionId !== expected)
+                return { ok: false, code: 'resume_unavailable', reason: '原 OpenCode ACP 会话不可用，历史已保留。' };
             }
-            sessions.set(input.sessionId, { nativeSessionId: opened.nativeSessionId });
-            return { ok: true, binding: { state: 'bound', nativeSessionId: opened.nativeSessionId } };
+            sessions.set(input.sessionId, { nativeSessionId: expected });
+            return {
+              ok: true,
+              binding: expected ? { state: 'bound', nativeSessionId: expected } : { state: 'pending_first_input' },
+            };
           },
           async *startTurn(input, context) {
             const session = sessions.get(input.sessionId);
-            const acp = context?.nativeRuntime?.acp;
-            if (!session || !acp || turns.has(input.sessionId)) throw new Error('OpenCode session unavailable');
+            const runtime = context?.nativeRuntime;
+            if (!session || !runtime?.openProcess || turns.has(input.sessionId))
+              throw new Error('OpenCode session unavailable');
             const controller = new AbortController();
             const signal = context.signal ? AbortSignal.any([context.signal, controller.signal]) : controller.signal;
             turns.set(input.sessionId, { invocationId: input.invocationId, controller });
@@ -48,25 +107,40 @@ function create() {
             const messageUsage = {};
             let seen = false;
             try {
-              const stream = await acp.prompt({ hostSessionId: input.sessionId, prompt: input.prompt }, signal);
+              const stream = plannedFrames(runtime, input, session, signal);
               for await (const frame of stream) {
+                if (frame.kind === 'bound') {
+                  yield { type: 'native_bound', nativeSessionId: frame.nativeSessionId };
+                  continue;
+                }
                 if (frame.kind === 'terminal') {
+                  if (frame.errorCode && !signal.aborted)
+                    yield {
+                      type: 'error',
+                      code: frame.errorCode,
+                      message:
+                        frame.errorCode === 'image_input_unsupported'
+                          ? 'OpenCode ACP 未声明图片输入能力。'
+                          : 'OpenCode ACP 未完成本次调用。',
+                      disposition: 'terminal',
+                    };
                   const canceled = signal.aborted || frame.stopReason === 'cancelled';
                   const completed = frame.finalResponse && frame.stopReason === 'end_turn' && seen;
                   const { inputTokens, outputTokens, totalTokens, cachedReadTokens } = frame.usage ?? {};
-                  if (tokens(inputTokens)) {
-                    const input = inputTokens + (tokens(cachedReadTokens) ? cachedReadTokens : 0);
-                    if (tokens(input)) {
+                  if (isAcpTokenCount(inputTokens)) {
+                    const input = inputTokens + (isAcpTokenCount(cachedReadTokens) ? cachedReadTokens : 0);
+                    if (isAcpTokenCount(input)) {
                       messageUsage.inputTokens = input;
                       messageUsage.lastTurnInputTokens = input;
                     }
                   }
-                  if (tokens(outputTokens)) messageUsage.outputTokens = outputTokens;
-                  if (tokens(totalTokens)) messageUsage.totalTokens = totalTokens;
-                  if (tokens(cachedReadTokens)) messageUsage.cacheReadTokens = cachedReadTokens;
+                  if (isAcpTokenCount(outputTokens)) messageUsage.outputTokens = outputTokens;
+                  if (isAcpTokenCount(totalTokens)) messageUsage.totalTokens = totalTokens;
+                  if (isAcpTokenCount(cachedReadTokens)) messageUsage.cacheReadTokens = cachedReadTokens;
                   yield {
                     type: 'done',
                     outcome: canceled ? 'cancelled' : completed ? 'completed' : 'failed',
+                    ...(frame.errorCode && !canceled ? { errorCode: frame.errorCode } : {}),
                     ...(Object.keys(messageUsage).length ? { messageUsage } : {}),
                   };
                   return;
@@ -76,51 +150,21 @@ function create() {
                 if (signal.aborted) continue;
                 const update = frame.update.update;
                 if (update?.sessionUpdate === 'usage_update') {
-                  if (tokens(update.used)) messageUsage.contextUsedTokens = update.used;
-                  if (tokens(update.size) && update.size > 0) messageUsage.contextWindowSize = update.size;
+                  Object.assign(messageUsage, projectAcpContextUsage(update));
                   if (update.cost?.currency === 'USD' && Number.isFinite(update.cost.amount) && update.cost.amount >= 0)
                     messageUsage.costUsd = update.cost.amount;
-                } else if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text' && update.content.text) {
+                } else if (
+                  update?.sessionUpdate === 'agent_message_chunk' &&
+                  update.content?.type === 'text' &&
+                  update.content.text
+                ) {
                   seen = true;
                   yield { type: 'output', text: update.content.text };
-                } else if (update?.sessionUpdate === 'tool_call' && typeof update.toolCallId === 'string' && update.toolCallId) {
-                  const callId = update.toolCallId.slice(0, 512);
-                  startedCalls.add(callId);
-                  yield {
-                    type: 'tool_call',
-                    callId,
-                    name: String(update.title || update.kind || 'tool').slice(0, 512),
-                    ...(update.rawInput === undefined ? {} : { input: update.rawInput }),
-                  };
-                } else if (
-                  update?.sessionUpdate === 'tool_call_update' &&
-                  typeof update.toolCallId === 'string' &&
-                  update.toolCallId &&
-                  (update.status === 'completed' || update.status === 'failed')
-                ) {
-                  const callId = update.toolCallId.slice(0, 512);
-                  if (!startedCalls.has(callId)) {
-                    startedCalls.add(callId);
-                    yield {
-                      type: 'tool_call',
-                      callId,
-                      name: String(update.title || update.kind || 'tool').slice(0, 512),
-                    };
+                } else if (update) {
+                  for (const event of projectAcpSplitToolUpdates(update, startedCalls)) {
+                    seen ||= event.type === 'tool_call' || event.type === 'tool_result';
+                    yield event;
                   }
-                  const textOut = Array.isArray(update.content)
-                    ? update.content
-                        .map((entry) => (typeof entry?.content?.text === 'string' ? entry.content.text : typeof entry?.text === 'string' ? entry.text : ''))
-                        .filter(Boolean)
-                        .join('\n')
-                    : typeof update.rawOutput === 'string'
-                      ? update.rawOutput
-                      : '';
-                  yield {
-                    type: 'tool_result',
-                    callId,
-                    status: update.status === 'failed' ? 'error' : 'ok',
-                    ...(textOut ? { output: textOut.slice(0, 8192) } : {}),
-                  };
                 }
               }
             } catch (error) {
@@ -130,16 +174,43 @@ function create() {
             }
             yield { type: 'done', outcome: signal.aborted ? 'cancelled' : 'failed' };
           },
+          async fork({ sessionId }, { nativeRuntime, signal }) {
+            if (!nativeRuntime?.openProcess) throw new Error('OpenCode ACP fork unavailable');
+            const child = await nativeRuntime.openProcess({ hostSessionId: sessionId, planId: 'acp-fork' }, signal);
+            await child.endInput();
+            const [result] = await Array.fromAsync(processFrames(child, signal));
+            if (result?.event !== 'fork') throw new Error('OpenCode ACP fork unavailable');
+            return { sourceRuntimeSessionId: sessionId, forkedRuntimeSessionId: result.nativeSessionId };
+          },
+          async compact({ sessionId }, { nativeRuntime, signal }) {
+            if (!nativeRuntime?.openProcess || !nativeRuntime.publishCompaction)
+              throw new Error('OpenCode ACP compaction is unavailable');
+            const child = await nativeRuntime.openProcess({ hostSessionId: sessionId, planId: 'acp-compact' }, signal);
+            await child.endInput();
+            let observed;
+            let completed = false;
+            for await (const result of processFrames(child, signal)) {
+              if (result.event === 'compaction') {
+                observed = {
+                  eventId: 'opencode_acp:' + sessionId + ':' + result.marker,
+                  runtimeSessionId: sessionId,
+                  evidenceRef: 'opencode/acp/' + sessionId + '/' + result.marker,
+                };
+                await nativeRuntime.publishCompaction(observed, signal);
+              } else if (result.event === 'compacted') completed = true;
+            }
+            if (!completed || !observed) throw new Error('OpenCode ACP compaction did not complete');
+            return observed;
+          },
           cancel(input) {
             const turn = turns.get(input.sessionId);
             if (!turn || turn.invocationId !== input.invocationId) return { ok: false, code: 'turn_ended' };
             turn.controller.abort();
             return { ok: true };
           },
-          async release(input, context) {
+          release(input) {
             turns.get(input.sessionId)?.controller.abort();
             sessions.delete(input.sessionId);
-            await context?.nativeRuntime?.acp?.release?.(input.sessionId);
             return { ok: true };
           },
         },

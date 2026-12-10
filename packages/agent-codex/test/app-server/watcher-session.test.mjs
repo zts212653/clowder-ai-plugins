@@ -3,6 +3,7 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import adapter from '../../src/app-server/index.mjs';
 import { prepareWatcherPlan, watcherToolHandler } from '../../src/app-server/watcher-session.mjs';
+import { readonlyFeatures } from '../../src/readonly-features.mjs';
 
 const threadId = 'e91ef225-2806-4243-a769-000000000001';
 const turnId = 'turn-watcher-1';
@@ -10,7 +11,8 @@ const cwd = 'G:\\watcher-fixture';
 const plan = {
   instructions: 'Original bounded watcher instructions', tools: [{ name: 'watcher_read', inputSchema: { type: 'object' } }],
   outputSchema: { type: 'object', properties: { notes: { type: 'string' } } },
-  config: { model_provider: 'openai', model_context_window: 30000, mcp_servers: {},
+  config: { model_provider: 'openai', mcp_servers: { ambient: { enabled: false } },
+    features: { shell_tool: true, hooks: true, enable_request_compression: true },
     model_providers: { openai: { base_url: 'http://127.0.0.1:41624/fixture', supports_websockets: false } } },
 };
 
@@ -52,7 +54,15 @@ async function fixture(t, options = {}) {
   }, { signal, nativeRuntime: {
     openProcess: async () => proc,
     authorizeAccount: async () => { order.push('account'); return options.owner !== false; },
-    watcher: { async prepare() { order.push('prepare'); return options.plan ?? plan; } },
+    watcher: {
+      async prepare(nativeAccount) {
+        order.push('prepare');
+        assert.equal(nativeAccount.account.type, 'chatgpt');
+        assert.equal(nativeAccount.config.model_provider, 'openai_https');
+        assert.equal(nativeAccount.config.model_providers.openai_https.base_url, 'https://chatgpt.com/backend-api/codex');
+        return options.plan ?? plan;
+      },
+    },
   } });
   const accepted = Promise.withResolvers();
   const port = {
@@ -95,6 +105,13 @@ test('bounded watcher binds before a new turn and durably completes after a scop
   assert.deepEqual([thread.baseInstructions, thread.developerInstructions, thread.sandbox, thread.approvalPolicy],
     [plan.instructions, '', 'read-only', 'never']);
   assert.deepEqual(thread.dynamicTools.map(t => t.name), ['watcher_read']);
+  assert.equal(thread.config.model_context_window, 30000);
+  assert.deepEqual(thread.config.mcp_servers, plan.config.mcp_servers);
+  assert.ok([...readonlyFeatures, 'hooks', 'multi_agent', 'default_mode_request_user_input',
+    'enable_request_compression'].every(feature => thread.config.features[feature] === false));
+  assert.equal(thread.config.features.code_mode_host, true);
+  assert.equal(thread.config.tools.experimental_request_user_input.enabled, false);
+  assert.equal(thread.config['apps._default.enabled'], false);
   assert.equal(thread.config.model_providers.openai.base_url, plan.config.model_providers.openai.base_url);
   assert.deepEqual(f.calls.find(c => c.method === 'turn/start').params.outputSchema, plan.outputSchema);
   assert.equal(f.calls.filter(c => c.method === 'thread/revert').length, 1);
@@ -175,10 +192,12 @@ test('the Panel plan keeps all ambient MCP disabled without a bounded model endp
     instructions: 'Watch the admitted thread',
     tools: [{ name: 'cat_cafe_offer_suggestion', inputSchema: { type: 'object' } }],
     outputSchema: {},
-    config: { model_provider: 'openai', mcp_servers: { ambient: { enabled: false } } },
+    config: { mcp_servers: { ambient: { enabled: false } } },
   };
   const port = { prepare: async () => plan };
-  assert.equal(await prepareWatcherPlan(port), plan);
+  assert.deepEqual(await prepareWatcherPlan(port), {
+    ...plan, config: { ...plan.config, model_provider: 'openai' },
+  });
   plan.config.mcp_servers.ambient.enabled = true;
   await assert.rejects(prepareWatcherPlan(port), /Invalid .*watcher plan/);
 });

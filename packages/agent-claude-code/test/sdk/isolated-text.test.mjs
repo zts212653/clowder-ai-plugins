@@ -84,7 +84,7 @@ test('the declared SDK action issues one text-only Messages request in a permiss
     '--input-type=module', '--eval', bootstrap,
   ], { cwd: directory, env: { HOME: directory, USERPROFILE: directory,
     ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
-    stdio: ['pipe', 'pipe', 'pipe'] });
+    stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   t.after(() => { if (worker.exitCode === null) worker.kill(); });
   worker.stdin.end(JSON.stringify({ input, account: { apiKey, baseUrl, model } }));
   const [exit, stdout, stderr] = await Promise.all([

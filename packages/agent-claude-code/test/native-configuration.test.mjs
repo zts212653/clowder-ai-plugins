@@ -3,6 +3,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import declaration from '../agent-adapter-v2.json' with { type: 'json' };
+import { printEnvironment } from '../src/print-profile.mjs';
 import plugin from '../src/adapter.mjs';
 
 test('Claude discovers a local gateway without launching auth or returning its secrets', async (t) => {
@@ -82,64 +84,33 @@ test('Claude discovers a local gateway without launching auth or returning its s
   assert.equal(inspections, 4);
 });
 
-test('Claude CLI sends only the selected native provider environment through the launch grant', async (t) => {
+test('Claude CLI uses only the native credentials admitted by the launch plan', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'claude-turn-'));
-  const previous = process.env;
-  process.env = {
-    ...previous,
-    CLAUDE_CONFIG_DIR: home,
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const plan = declaration.adapters.find(({ id }) => id === 'claude-code')
+    .launchPlan.find(({ id }) => id === 'print-turn');
+  const admitted = {
     ANTHROPIC_BASE_URL: 'https://shell.invalid',
-    ANTHROPIC_AUTH_TOKEN: '',
-    ANTHROPIC_API_KEY: '',
-    ANTHROPIC_MODEL: 'fixture/shell-model',
-    CLAUDE_CODE_EFFORT_LEVEL: '',
-    CAT_CAFE_CALLBACK_TOKEN: 'fake-host-authority',
+    ANTHROPIC_AUTH_TOKEN: 'fixture-allowed-token',
+    ANTHROPIC_API_KEY: 'fixture-allowed-key',
+    CLAUDE_CODE_OAUTH_TOKEN: 'fixture-unselected-token',
   };
-  t.after(async () => {
-    process.env = previous;
-    await rm(home, { recursive: true, force: true });
-  });
-  const settingsPath = join(home, 'settings.json');
-  await writeFile(settingsPath, JSON.stringify({ env: {
-    ANTHROPIC_BASE_URL: 'https://settings.invalid',
-    ANTHROPIC_AUTH_TOKEN: 'fake-native-token',
-    ANTHROPIC_MODEL: 'fixture/settings-model',
-    CLAUDE_CODE_EFFORT_LEVEL: 'high',
-    NODE_OPTIONS: 'unrelated-not-forwarded',
-  } }));
-  const launch = async (source) => {
-    const { actions } = plugin.create().start();
-    const signal = new AbortController().signal;
-    let received;
-    const context = { signal, nativeRuntime: {
-      ...(source && { launchPreferences: Object.freeze({ source }) }),
-      prepare: async () => ({ agentFile: 'host-approved-instructions' }),
-      async *run(input) {
-        received = input;
-        yield { kind: 'exit', code: 1 };
-      },
-    } };
-    await actions.openSession({ sessionId: 'host-session', instructions: 'role', model: '' }, context);
-    await Array.fromAsync(actions.startTurn({
-      sessionId: 'host-session', invocationId: 'host-invocation', prompt: 'hello',
-    }, context));
-    assert.deepEqual(received.args, [
-      '--print', '--verbose', '--output-format', 'stream-json',
-      '--system-prompt-file', 'host-approved-instructions',
-      '--tools', '', '--strict-mcp-config', '--setting-sources', '',
-    ]);
-    return received.nativeLaunch;
-  };
-  assert.deepEqual(await launch('native_tool'), { env: {
-    ANTHROPIC_BASE_URL: 'https://shell.invalid',
-    ANTHROPIC_AUTH_TOKEN: 'fake-native-token',
-    ANTHROPIC_MODEL: 'fixture/shell-model',
-    CLAUDE_CODE_EFFORT_LEVEL: 'high',
-  } });
-  assert.equal(await launch('managed_account'), undefined);
-  assert.equal(await launch(), undefined);
-  process.env.ANTHROPIC_API_KEY = 'new-fixture-key';
-  await writeFile(settingsPath, JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: 'new-fixture-token' } }));
-  assert.equal((await launch('native_tool')).env.ANTHROPIC_AUTH_TOKEN, 'new-fixture-token');
-  assert.equal((await launch('native_tool')).env.ANTHROPIC_API_KEY, 'new-fixture-key');
+  assert.ok(Object.keys(admitted).every((key) => plan.credentialEnv.includes(key)));
+  const native = { accountMode: 'native', hostHome: home, nativeEnvironment: { CLAUDE_CONFIG_DIR: home } };
+  const env = printEnvironment(native, admitted);
+  assert.equal(env.CLAUDE_CONFIG_DIR, home);
+  assert.equal(env.ANTHROPIC_BASE_URL, admitted.ANTHROPIC_BASE_URL);
+  assert.equal(env.ANTHROPIC_AUTH_TOKEN, admitted.ANTHROPIC_AUTH_TOKEN);
+  assert.equal(env.ANTHROPIC_API_KEY, admitted.ANTHROPIC_API_KEY);
+  assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, undefined);
+  for (const restricted of [
+    printEnvironment({ ...native, readOnly: true }, admitted),
+    printEnvironment({ accountMode: 'oauth', profileHome: home },
+      { ...admitted, CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-selected-fixture' }),
+  ]) {
+    assert.equal(restricted.ANTHROPIC_BASE_URL, undefined);
+    assert.equal(restricted.ANTHROPIC_AUTH_TOKEN, undefined);
+    assert.equal(restricted.ANTHROPIC_API_KEY, undefined);
+  }
+  assert.equal(printEnvironment(native, {}).ANTHROPIC_API_KEY, undefined);
 });

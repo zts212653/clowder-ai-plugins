@@ -1,0 +1,8 @@
+{
+  "name": "@clowder-ai/acp-runtime-utils",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

@@ -1,7 +1,29 @@
 import assert from 'node:assert/strict';
+import { mkdtempDisposable } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import declaration from '../agent-adapter-v2.json' with { type: 'json' };
 import plugin from '../src/adapter.mjs';
 import packaged from '../src/index.mjs';
+
+test('both Codex carriers explicitly declare scoped processes for listing and inspecting local history', () => {
+  for (const carrier of declaration.adapters) {
+    for (const action of ['listLocalSessions', 'inspectLocalSession']) {
+      const plans = carrier.launchPlan.filter((plan) => plan.action === action);
+      assert.equal(plans.length, 1, `${carrier.id}.${action}`);
+      const [plan] = plans;
+      assert.deepEqual(plan.executable, {
+        source: 'packageNode',
+        command: 'src/app-server/launch-helper.mjs',
+        nativeInput: { command: 'codex', accountHistoryControl: true },
+      });
+      assert.equal(plan.carrier, carrier.carriers[0]);
+      assert.equal(plan.cwd, 'workspace');
+      assert.equal(plan.transport, 'stdio');
+    }
+  }
+});
 
 test('both Codex carriers plan managed login without an execution port', () => {
   const { actions } = packaged.create().start();
@@ -39,7 +61,12 @@ test('both Codex carriers consume one pre-authorized catalog read', async () => 
 });
 
 
-test('Codex exec binds its native identifier, streams once, forwards usage, and resumes over stdin', async () => {
+test('Codex exec binds its native identifier, streams once, forwards usage, and resumes over stdin', async (t) => {
+  await using home = await mkdtempDisposable(join(tmpdir(), 'codex-opts-'));
+  const previous = process.env;
+  process.env = { ...previous, CODEX_HOME: home.path, ProgramData: home.path, CODEX_API_KEY: '',
+    OPENAI_API_KEY: '', OPENAI_BASE_URL: '', OPENAI_API_BASE: '' };
+  t.after(() => { process.env = previous; });
   const { actions } = plugin.create().start();
   const records = [];
   const context = {
@@ -58,6 +85,22 @@ test('Codex exec binds its native identifier, streams once, forwards usage, and 
       },
     },
   };
+  const probe = await actions.detect({ requestId: 'detect', planId: 'codex-exec-detect' }, {
+    signal: context.signal,
+    nativeRuntime: {
+      async openProcess(input) {
+        assert.deepEqual(input, { hostSessionId: 'detect', planId: 'codex-exec-detect' });
+        return {
+          async endInput() {},
+          async terminate() {},
+          stdout: [Buffer.from('codex-cli 0.169.1')],
+          stderr: [],
+          exit: [{ code: 0 }],
+        };
+      },
+    },
+  });
+  assert.deepEqual(probe, { status: 'login-required', version: '0.169.1', configurationMode: 'native' });
   const sessionId = 'host-session';
   const open = await actions.openSession({ sessionId, instructions: 'identity' }, context);
   assert.deepEqual(open, { ok: true, binding: { state: 'pending_first_input' } });
@@ -92,6 +135,91 @@ test('Codex exec rejects an unapproved resume and requires a native terminal eve
   assert.deepEqual(await Array.fromAsync(actions.startTurn({ ...session, invocationId: 'empty', prompt: 'hello' }, context)), [
     { type: 'done', outcome: 'failed' },
   ]);
+});
+
+test('Codex CLI reads current context only from the exact captured turn append', async (t) => {
+  const prompt = 'Use the accepted input';
+  const thread = 'native-session';
+  const time = 10_000;
+  const record = (payload, timestamp = time) => JSON.stringify({
+    type: 'event_msg', payload, timestamp: new Date(timestamp).toISOString(),
+  });
+  const started = record({ type: 'task_started', turn_id: 'native-turn' });
+  const user = record({ type: 'user_message', message: prompt });
+  const tokens = (window, timestamp) => record({
+    type: 'token_count', info: { model_context_window: window, last_token_usage: { input_tokens: 32 } },
+  }, timestamp);
+  const complete = record({ type: 'task_complete', turn_id: 'native-turn' });
+  for (const { name, accepted, lines = [started, user, tokens(2000), complete], id = thread, headerId = thread, repeat = false } of [
+    { name: 'latest exact usage beats old rate-limit row', accepted: true, lines: [tokens(1000, 2_000), started, user, tokens(2000), complete] },
+    { name: 'different file binding', id: 'other' },
+    { name: 'foreign file header', headerId: 'other' },
+    { name: 'unclosed turn', lines: [started, user, tokens(2000)] },
+    { name: 'captured range missing start', lines: [tokens(2000), complete] },
+    { name: 'foreign input', lines: [started, record({ type: 'user_message', message: 'different' }), tokens(2000), complete] },
+    { name: 'crossed native turn', lines: [record({ type: 'task_started', turn_id: 'other' }), user, tokens(2000), complete] },
+    { name: 'second span', lines: [started, user, tokens(2000), complete, started] },
+    { name: 'repeated file capture', repeat: true },
+  ]) await t.test(name, async () => {
+    const { actions } = plugin.create().start();
+    const append = {
+      kind: 'session_file_append', nativeSessionId: id, startedAt: 9_000, completedAt: 11_000,
+      header: JSON.stringify({ type: 'session_meta', payload: { id: headerId } }),
+      appended: lines.join('\n') + '\n',
+    };
+    const context = {
+      signal: new AbortController().signal,
+      nativeRuntime: {
+        prepare: async () => ({}),
+        async *run() {
+          yield { kind: 'record', value: { type: 'thread.started', thread_id: thread } };
+          yield { kind: 'record', value: { type: 'turn.started', turn_id: 'native-turn' } };
+          yield { kind: 'record', value: { type: 'turn.completed', usage: { input_tokens: 11 } } };
+          yield append;
+          if (repeat) yield append;
+          yield { kind: 'exit', code: 0 };
+        },
+      },
+    };
+    const sessionId = 'host-session';
+    assert.equal((await actions.openSession({ sessionId, instructions: 'identity' }, context)).ok, true);
+    const events = await Array.fromAsync(actions.startTurn({ sessionId, invocationId: 'one', prompt }, context));
+    assert.deepEqual(events.at(-1), {
+      type: 'done', outcome: 'completed', messageUsage: { inputTokens: 11,
+        ...(accepted ? { contextWindowSize: 2000, contextUsedTokens: 32 } : {}) },
+    });
+  });
+});
+
+test('uncoordinated CLI completion preserves interleaved tool chronology when text is unchanged', async () => {
+  const { actions } = plugin.create().start();
+  const command = { id: 'tool', type: 'command_execution', command: 'fixture', status: 'in_progress' };
+  const context = {
+    signal: new AbortController().signal,
+    nativeRuntime: {
+      prepare: async () => ({ allowTools: true }),
+      async *run() {
+        for (const value of [
+          { type: 'thread.started', thread_id: 'native-thread' },
+          { type: 'item.agent_message.delta', item_id: 'answer', delta: 'Result.' },
+          { type: 'item.started', item: command },
+          { type: 'item.completed', item: { ...command, status: 'completed' } },
+          { type: 'item.completed', item: { id: 'answer', type: 'agent_message', text: 'Result.' } },
+          { type: 'turn.completed' },
+        ]) yield { kind: 'record', value };
+        yield { kind: 'exit', code: 0 };
+      },
+    },
+  };
+  const sessionId = 'host-session';
+  assert.equal((await actions.openSession({ sessionId, instructions: 'identity' }, context)).ok, true);
+  const events = await Array.fromAsync(actions.startTurn({
+    sessionId, invocationId: 'one', prompt: 'Work.',
+    nativeSignatureProfile: { roleId: 'member', name: 'Fixture', model: 'GPT-X' },
+  }, context));
+  assert.deepEqual(events.map(({ type }) => type), ['native_bound', 'output', 'tool_call', 'tool_result', 'done']);
+  assert.deepEqual(events[1], { type: 'output', text: 'Result.' });
+  assert.equal(events.at(-1).signature.text, '\n\n[Fixture/GPT-X🐾]');
 });
 
 test('Codex projects only the admitted scoped MCP server and never publishes its ephemeral thread ID', async () => {
@@ -328,33 +456,42 @@ test('both Codex carriers use the same fixed quota GET and preserve body priorit
   );
 });
 
-test('both Codex carriers forward local history through the scoped Host port', async () => {
+test('both Codex carriers run history RPC through the scoped Host connection', async () => {
   const { actions } = packaged.create().start();
   const signal = new AbortController().signal;
-  const session = { sessionId: 'legacy-native' };
+  const sessionId = '9605a591-75d1-48e9-b7fa-d861a29f16eb';
+  const thread = { id: sessionId, cwd: '/workspace', preview: 'visible first line', updatedAt: 1 };
+  const metadata = {
+    sessionId, projectPath: thread.cwd, firstPrompt: thread.preview, lastActivityAt: 1000,
+    clientId: 'openai', turnCount: null,
+  };
+  const calls = [];
   const context = {
     signal,
     nativeRuntime: {
-      localSessions: {
-        async list(...args) {
-          assert.deepEqual(args, [3, signal]);
-          return { sessions: [session] };
-        },
-        async inspect(...args) {
-          assert.deepEqual(args, [session.sessionId, signal]);
-          return session;
-        },
+      async withControlConnection(scopedSignal, run) {
+        assert.equal(scopedSignal, signal);
+        return run({
+          async request(method, params) {
+            calls.push([method, params]);
+            if (method === 'thread/list') return { data: params.sourceKinds[0] === 'cli' ? [thread] : [] };
+            assert.equal(params.threadId, sessionId);
+            return { thread };
+          },
+        });
       },
     },
   };
   for (const carrier of ['codex', 'codex-app-server']) {
+    calls.length = 0;
     assert.deepEqual(
       await actions[carrier + '.listLocalSessions']({ limit: 3, cwd: 'ignored', account: 'ignored' }, context),
-      { sessions: [session] },
+      { sessions: [metadata], limited: false },
     );
-    assert.equal(
-      await actions[carrier + '.inspectLocalSession']({ ...session, cwd: 'ignored', account: 'ignored' }, context),
-      session,
+    assert.deepEqual(
+      await actions[carrier + '.inspectLocalSession']({ sessionId, cwd: 'ignored', account: 'ignored' }, context),
+      metadata,
     );
+    assert.deepEqual(calls.map(([method]) => method), ['thread/list', 'thread/list', 'thread/read', 'thread/resume']);
   }
 });

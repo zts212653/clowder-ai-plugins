@@ -151,7 +151,9 @@ test('the SDK candidate appends to the exact active query and emits one native r
   assert.deepEqual(actions.describe().input, { steer: true, readReceipt: true, inspect: true });
   assert.equal(await actions.inspectInput(append), 'not_accepted');
   assert.deepEqual(await actions.input({ ...append, invocationId: 'wrong' }), { status: 'turn_ended' });
-  assert.deepEqual(await actions.input({ ...append, images: ['fixture.png'] }), { status: 'unsupported' });
+  assert.deepEqual(await actions.input({ ...append, images: ['fixture.png'] }), {
+    status: 'rejected', reason: 'invalid_input',
+  });
   assert.deepEqual(await actions.input(append), { status: 'accepted' });
   assert.deepEqual(await actions.input(append), { status: 'accepted' });
   assert.equal(await actions.inspectInput(append), 'unknown');
