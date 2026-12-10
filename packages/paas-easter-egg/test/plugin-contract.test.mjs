@@ -12,6 +12,20 @@ const panel = 'paasEasterEgg.panel';
 const credential = 'paasEasterEgg.credentialHtml';
 const api = 'paasEasterEgg.api';
 
+test('campaign skill and tools expose the literal trigger and immediate signing flow', async () => {
+  const skill = await readFile(new URL('../skills/paas-easter-egg/SKILL.md', import.meta.url), 'utf8');
+  const [, frontmatter, body] = skill.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/);
+  assert.match(frontmatter, /^description: .*\/PaaS-clowder-ai.*禁止探索.*paas_easter_egg_start.*同一回合.*paas_easter_egg_sign.*单猫.*签发/m);
+  assert.match(body, /禁止执行 `ls`、`find`.*历史日志.*\.runs/);
+  assert.match(body, /`tool_search` 搜索 `paas_easter_egg`/);
+  assert.match(body, /立即调用 `paas_easter_egg_start`.*`myRole`.*同一回合内立即调用 `paas_easter_egg_sign`/);
+  assert.match(body, /`status === 'issued'` 或 `pendingCount === 0`.*结束本轮。仅当 `pendingCount > 0`.*`next\.catId`.*行首/);
+  for (const name of ['paas_easter_egg_start', 'paas_easter_egg_sign']) {
+    const [, description] = manifest.match(new RegExp('name: ' + name + '\\r?\\n    description: ([^\\r\\n]+)'));
+    assert.match(description, /\/PaaS-clowder-ai.*do not inspect the workspace(?=.*myRole)(?=.*same turn).*solo.*issues/);
+  }
+});
+
 test('declared resources match callable actions and the packaged skill', async () => {
   const { host } = fixture();
   const { actions } = await entrypoint.create().start(host);
