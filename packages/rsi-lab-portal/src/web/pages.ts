@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 
 const style = `
 :root{color-scheme:light;font:14px/1.55 "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", sans-serif}
-:root{--canvas:#fcfbfa;--card:#fff;--surface:#f7f4f0;--border:#e8e2da;--edge:#d9d1c7;--ink:#282622;--muted:#625c54;--primary:#b05f45;--button:#9f513b;--on-primary:#fff;--ok:#2e713f;--ok-bg:#edf6ee;--warn:#8c5b17;--warn-bg:#fbf2df;--crit:#a43737;--crit-bg:#fceeed;--shadow:0 4px 18px #38270e0d}
-html[data-theme=dark]{color-scheme:dark;--canvas:#1f1e1b;--card:#141413;--surface:#252320;--border:#38352f;--edge:#49453e;--ink:#faf9f5;--muted:#b8b1a6;--primary:#cc785c;--button:#cc785c;--on-primary:#141413;--ok:#85c794;--ok-bg:#202d22;--warn:#e6b866;--warn-bg:#352a19;--crit:#f39595;--crit-bg:#382221;--shadow:0 4px 18px #0006}
-@media(prefers-color-scheme:dark){html:not([data-theme]){color-scheme:dark;--canvas:#1f1e1b;--card:#141413;--surface:#252320;--border:#38352f;--edge:#49453e;--ink:#faf9f5;--muted:#b8b1a6;--primary:#cc785c;--button:#cc785c;--on-primary:#141413;--ok:#85c794;--ok-bg:#202d22;--warn:#e6b866;--warn-bg:#352a19;--crit:#f39595;--crit-bg:#382221;--shadow:0 4px 18px #0006}}
+:root{--canvas:#fcfbfa;--card:#fff;--surface:#f7f4f0;--border:#e8e2da;--edge:#d9d1c7;--ink:#282622;--muted:#625c54;--primary:#b05f45;--button:#9f513b;--on-primary:#fff;--ok:#2e713f;--ok-bg:#edf6ee;--warn:#8c5b17;--warn-bg:#fbf2df;--crit:#a43737;--crit-bg:#fceeed;--hs-progress:#b05f45;--hs-ok:#167d68;--hs-crit:#c0443e;--hs-track:#e8e2da;--shadow:0 4px 18px #38270e0d}
+html[data-theme=dark]{color-scheme:dark;--canvas:#1f1e1b;--card:#141413;--surface:#252320;--border:#38352f;--edge:#49453e;--ink:#faf9f5;--muted:#b8b1a6;--primary:#cc785c;--button:#cc785c;--on-primary:#141413;--ok:#85c794;--ok-bg:#202d22;--warn:#e6b866;--warn-bg:#352a19;--crit:#f39595;--crit-bg:#382221;--hs-progress:#cc785c;--hs-ok:#2ec496;--hs-crit:#e06b6b;--hs-track:#49453e;--shadow:0 4px 18px #0006}
+@media(prefers-color-scheme:dark){html:not([data-theme]){color-scheme:dark;--canvas:#1f1e1b;--card:#141413;--surface:#252320;--border:#38352f;--edge:#49453e;--ink:#faf9f5;--muted:#b8b1a6;--primary:#cc785c;--button:#cc785c;--on-primary:#141413;--ok:#85c794;--ok-bg:#202d22;--warn:#e6b866;--warn-bg:#352a19;--crit:#f39595;--crit-bg:#382221;--hs-progress:#cc785c;--hs-ok:#2ec496;--hs-crit:#e06b6b;--hs-track:#49453e;--shadow:0 4px 18px #0006}}
 *,*::before,*::after{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;color:var(--ink);background:var(--canvas)}
@@ -16,6 +16,9 @@ h1,h2,p{margin:0}h1{font-size:16px;font-weight:650}h2{font-size:13px;font-weight
 .auth-desc,.muted,.oauth-step-card p,.handshake-step-row p{color:var(--muted);font-size:12.5px}
 .status-pill{width:fit-content;flex:none;border-radius:100px;padding:3px 9px;color:var(--warn);background:var(--warn-bg);font-size:12px;font-weight:600}
 .status-pill.critical{color:var(--crit);background:var(--crit-bg)}
+.status-pill[data-tone=connecting]{color:var(--hs-progress);background:color-mix(in srgb,var(--hs-progress) 14%,transparent)}
+.status-pill[data-tone=ok]{color:var(--hs-ok);background:color-mix(in srgb,var(--hs-ok) 14%,transparent)}
+.status-pill[data-tone=critical]{color:var(--hs-crit);background:color-mix(in srgb,var(--hs-crit) 13%,transparent)}
 form,.guidance,.handshake-box,.oauth-step-list{display:grid;gap:10px}
 .auth-head>.status-pill{margin-inline-start:auto;white-space:nowrap}
 form .buttons .btn-primary{flex:1}
@@ -37,10 +40,14 @@ button:disabled{cursor:wait;opacity:.64}
 .oauth-step-card,.handshake-step-row{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;border:1px solid var(--border);border-radius:9px;background:var(--surface)}
 .step-num,.hs-badge{width:20px;height:20px;flex:none;display:grid;place-items:center;border-radius:50%;background:var(--card);font-size:11px;font-weight:650}
 .handshake-box{padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
-.handshake-progress{height:4px;width:100%;appearance:none;border:0;border-radius:20px;overflow:hidden;background:var(--border)}
-.handshake-progress::-webkit-progress-bar{background:var(--border)}
-.handshake-progress::-webkit-progress-value{background:var(--primary)}
-.handshake-progress::-moz-progress-bar{background:var(--primary)}
+.handshake-progress{height:4px;width:100%;appearance:none;border:0;border-radius:20px;overflow:hidden;background:var(--hs-track)}
+.handshake-progress::-webkit-progress-bar{background:var(--hs-track)}
+.handshake-progress::-webkit-progress-value{background:var(--hs-progress);border-radius:20px;transition:background .2s ease}
+.handshake-progress::-moz-progress-bar{background:var(--hs-progress);border-radius:20px;transition:background .2s ease}
+.handshake-progress[data-tone=ok]::-webkit-progress-value{background:var(--hs-ok)}
+.handshake-progress[data-tone=ok]::-moz-progress-bar{background:var(--hs-ok)}
+.handshake-progress[data-tone=critical]::-webkit-progress-value{background:var(--hs-crit)}
+.handshake-progress[data-tone=critical]::-moz-progress-bar{background:var(--hs-crit)}
 .handshake-step-row{background:var(--card)}
 .handshake-step-row[data-state=done]{background:var(--ok-bg);color:var(--ok)}
 .handshake-step-row[data-state=error]{background:var(--crit-bg);color:var(--crit)}
@@ -61,6 +68,21 @@ const rows = Array.from(document.querySelectorAll('.handshake-step-row'));
 const actions = document.querySelector('#handshake-actions');
 const enter = document.querySelector('#enter');
 const issue = document.querySelector('#check-issue');
+const connectionPill = document.querySelector('.status-pill[data-role=connection]');
+const pillStates = {
+  idle: {label:'未绑定', tone:''},
+  connecting: {label:'连接中', tone:'connecting'},
+  ok: {label:'握手完成', tone:'ok'},
+  critical: {label:'校验失败', tone:'critical'},
+};
+function syncPill(state) {
+  if (!connectionPill) return;
+  const spec = pillStates[state];
+  if (!spec) return;
+  connectionPill.textContent = spec.label;
+  connectionPill.dataset.tone = spec.tone;
+  connectionPill.setAttribute('aria-label', '内置 MCP · ' + spec.label);
+}
 let pending, deadline, arrival;
 let requestSequence = 0;
 function send(type, extra) {
@@ -80,6 +102,8 @@ function step(index, state, mark) {
 }
 function failCheck(message) {
   step(1, 'error', '!');
+  progress.dataset.tone = 'critical';
+  syncPill('critical');
   issue.textContent = message;
   actions.hidden = false;
 }
@@ -99,6 +123,8 @@ function check() {
   step(1, 'active', '');
   step(2, 'idle', '3');
   progress.value = 1;
+  progress.dataset.tone = '';
+  syncPill('connecting');
   actions.hidden = true;
   issue.textContent = '正在检测 MCP 通道…';
   request('test', {}, true);
@@ -150,6 +176,8 @@ window.addEventListener('message', event => {
     step(1, 'done', '✓');
     step(2, 'active', '');
     progress.value = 3;
+    progress.dataset.tone = 'ok';
+    syncPill('ok');
     issue.textContent = Number.isFinite(body.details?.latencyMs) ? 'MCP 已连接 · ' + body.details.latencyMs + ' ms' : 'MCP 已连接';
     enter.hidden = false;
     arrival = setTimeout(navigate, 900);
@@ -203,7 +231,7 @@ export function guide(hostOrigin: string, state: 'unbound' | 'unauthorized' | 'u
     ${heading(
       expired ? '重新连接 RSI Lab Portal' : updating ? '更新 RSI Lab 凭据' : '接入 RSI Lab Portal',
       '配置一次 Agent Token，网页门户与主会话 MCP 共用。',
-      `<span class="status-pill${expired ? ' critical' : ''}" aria-label="内置 MCP · ${expired ? '凭据已失效' : updating ? '已绑定' : '未绑定'}">${expired ? '凭据已失效' : updating ? '已绑定' : '未绑定'}</span>`,
+      `<span class="status-pill${expired ? ' critical' : ''}" data-role="connection" data-tone="" aria-label="内置 MCP · ${expired ? '凭据已失效' : updating ? '已绑定' : '未绑定'}">${expired ? '凭据已失效' : updating ? '已绑定' : '未绑定'}</span>`,
     )}
     <form>
       <div class="field-label"><label for="credentials">Agent Token 或接入提示词</label><button class="btn-quiet" type="button" id="visibility" aria-pressed="false">显示</button></div>
@@ -212,7 +240,7 @@ export function guide(hostOrigin: string, state: 'unbound' | 'unauthorized' | 'u
       <p id="status" class="muted" role="status" aria-live="polite"></p>
     </form>
     <section class="handshake-box" hidden aria-label="连接进度">
-      <h2>正在连接 RSI Lab</h2><progress max="3" value="1" aria-label="握手进度"></progress>
+      <h2>正在连接 RSI Lab</h2><progress class="handshake-progress" max="3" value="1" aria-label="握手进度"></progress>
       <div class="handshake-step-row" data-state="done"><span class="hs-badge">✓</span><div><strong>保存 Agent Token</strong><p>凭据已保存</p></div></div>
       <div class="handshake-step-row"><span class="hs-badge">2</span><div><strong>自动检测内置 MCP 通道</strong><p id="check-issue" role="status" aria-live="polite"></p></div></div>
       <div class="handshake-step-row"><span class="hs-badge">3</span><div><strong>建立网页会话并进入 RSI Lab</strong></div></div>
