@@ -13,6 +13,7 @@ interface PortalProxyOptions {
   readonly hostOrigin: string;
   readonly readConfiguration: () => Promise<PortalConfiguration>;
   readonly timeoutMs?: number;
+  readonly onUnauthorized?: () => void;
 }
 
 interface Session {
@@ -23,6 +24,8 @@ interface Session {
   exchange: Promise<string | undefined> | undefined;
   revoked: boolean;
 }
+
+export const RSI_SETUP_PATH = '/__clowder_rsi_setup';
 
 const loopback = '127.0.0.1';
 const browserMethods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
@@ -131,6 +134,7 @@ export async function startPortalProxy(options: PortalProxyOptions) {
   const timeoutMs = options.timeoutMs ?? 10_000;
   let held: Session | undefined;
   let localOrigin = '';
+  let portalUrl = '';
   let stopPromise: Promise<void> | undefined;
   function refresh() {
     held?.lifetime.abort();
@@ -142,10 +146,10 @@ export async function startPortalProxy(options: PortalProxyOptions) {
     held.revoked = true;
     held.cookie = undefined;
     held.lifetime.abort();
+    options.onUnauthorized?.();
   }
 
-  async function session() {
-    const config = await options.readConfiguration();
+  function session(config: PortalConfiguration) {
     if (!config.agentToken) {
       refresh();
       return undefined;
@@ -190,11 +194,18 @@ export async function startPortalProxy(options: PortalProxyOptions) {
   async function relay(req: IncomingMessage, res: ServerResponse) {
     const destination = req.headers['sec-fetch-dest'];
     const navigation = destination === 'iframe' || destination === 'document';
-    const card = (state: Parameters<typeof fallback>[1]) => sendPage(res, fallback(options.hostOrigin, state));
-    const current = await session();
+    const config = await options.readConfiguration();
+    portalUrl = configuredOrigin(config.portalUrl);
     const local = new URL(req.url ?? '/', localOrigin);
+    if (local.pathname === RSI_SETUP_PATH) {
+      if (navigation) return sendPage(res, guide(options.hostOrigin, config.agentToken ? 'update' : 'unbound', portalUrl));
+      res.writeHead(404).end();
+      return;
+    }
+    const card = (state: Parameters<typeof fallback>[1]) => sendPage(res, fallback(options.hostOrigin, state, portalUrl));
+    const current = session(config);
     if (!current || current.revoked) {
-      if (navigation) return sendPage(res, guide(options.hostOrigin, current?.revoked ? 'unauthorized' : 'unbound'));
+      if (navigation) return sendPage(res, guide(options.hostOrigin, current?.revoked ? 'unauthorized' : 'unbound', portalUrl));
       res.writeHead(401, { 'cache-control': 'no-store' }).end();
       return;
     }
@@ -205,7 +216,7 @@ export async function startPortalProxy(options: PortalProxyOptions) {
     }
     const cookie = await exchangeCookie(current);
     if (!cookie) {
-      if (navigation && current.revoked) return sendPage(res, guide(options.hostOrigin, 'unauthorized'));
+      if (navigation && current.revoked) return sendPage(res, guide(options.hostOrigin, 'unauthorized', portalUrl));
       if (navigation) return card('unavailable');
       res.writeHead(current.revoked ? 401 : 502, { 'cache-control': 'no-store' }).end();
       return;
@@ -233,7 +244,7 @@ export async function startPortalProxy(options: PortalProxyOptions) {
     if (upstream.status === 401) {
       closeBody(upstream);
       if (held === current) invalidateSession();
-      if (navigation) return sendPage(res, guide(options.hostOrigin, 'unauthorized'));
+      if (navigation) return sendPage(res, guide(options.hostOrigin, 'unauthorized', portalUrl));
       res.writeHead(401, { 'cache-control': 'no-store' }).end();
       return;
     }
@@ -277,7 +288,7 @@ export async function startPortalProxy(options: PortalProxyOptions) {
     void relay(req, res).catch(() => {
       if (res.destroyed) return;
       if (res.headersSent) res.destroy();
-      else sendPage(res, fallback(options.hostOrigin, 'unavailable'));
+      else sendPage(res, fallback(options.hostOrigin, 'unavailable', portalUrl));
     });
   });
 

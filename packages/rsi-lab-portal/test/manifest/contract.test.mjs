@@ -17,16 +17,24 @@ test('plugin declares a single shared secret and a live MCP contribution', async
   assert.equal(manifest.contributions.some((row) => row.type === 'tool'), false);
 });
 
-test('both Host entrances resolve a standard dynamic frame and share an external handoff', async () => {
+test('Host entrances preserve main shell and use a separate live status source', async () => {
   const pdl = await readYaml('../../console/pdl.yaml');
-  assert.deepEqual(pdl.inserts.map(({ anchor }) => anchor), ['rail.top', 'panel.tools']);
+  assert.deepEqual(pdl.inserts.map(({ anchor }) => anchor), ['rail.top', 'panel.tools', 'panel.tools']);
+  assert.equal(pdl.inserts[0].node.open.anchor, 'main');
   assert.equal(pdl.inserts[0].node.open.as, 'cover');
-  for (const { node } of pdl.inserts) {
+  for (const { node } of pdl.inserts.slice(0, 2)) {
     const view = pdl.views[node.open.node];
     assert.equal(view.blocks.find((block) => block.type === 'frame').src.request, 'client');
     const actions = view.blocks.find((block) => block.type === 'head').actions;
-    assert.equal(actions.find((action) => action.type === 'button').act, 'openUrl');
-    assert.equal(actions.find((action) => action.type === 'status').text, "$.portal.mcpStatus");
+    const button = actions.find((action) => action.type === 'button');
+    assert.equal(button.act, 'open');
+    assert.deepEqual(button.args, { node: 'rsiLab.tools', anchor: 'panel', as: 'beside' });
+    assert.equal(actions.find((action) => action.type === 'status').text, '$.status.mcpStatus');
   }
   assert.equal(pdl.requests.client.query.hostOrigin, 'host.origin');
+  assert.equal(pdl.requests.client.refreshMs, undefined);
+  assert.deepEqual(pdl.requests.status, { method: 'GET', path: 'console/status', refreshMs: 5000 });
+  assert.deepEqual(pdl.views['rsiLab.tools'].sources, { status: 'status' });
+  assert.equal(pdl.requests.setup.query.setup, '1');
+  assert.deepEqual(pdl.inserts[2].node.open, { node: 'rsiLab.tools', anchor: 'panel', as: 'beside' });
 });

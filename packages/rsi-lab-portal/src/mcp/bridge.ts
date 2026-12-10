@@ -9,6 +9,7 @@ import {
   type JSONRPCResultResponse,
   LATEST_PROTOCOL_VERSION,
   ListToolsRequestSchema,
+  ListToolsResultSchema,
   McpError,
   type Request,
   SUPPORTED_PROTOCOL_VERSIONS,
@@ -182,11 +183,29 @@ export function createRsiMcpBridge(options: {
 
   return {
     relay,
-    async connectionTest() {
+    async connectionTest(): Promise<{
+      ok: boolean;
+      message: string;
+      details?: { code?: string; toolCount?: number; tools?: { name: string; readOnly: boolean }[] };
+    }> {
       const result = await relay({ method: 'tools/list' });
-      return result.ok
-        ? { ok: true, message: 'RSI Lab MCP 已连接。' }
-        : { ok: false, message: result.message, details: { code: result.code } };
+      if (!result.ok) return { ok: false, message: result.message, details: { code: result.code } };
+      const inventory = ListToolsResultSchema.safeParse(result.result);
+      if (!inventory.success) {
+        return { ok: false, message: messages.unavailable, details: { code: 'unavailable' } };
+      }
+      const { tools } = inventory.data;
+      return {
+        ok: true,
+        message: 'RSI Lab MCP 已连接。',
+        details: {
+          toolCount: tools.length,
+          tools: tools.slice(0, 40).map((tool) => ({
+            name: safeUpstreamMessage(tool.name, agentToken),
+            readOnly: tool.annotations?.readOnlyHint === true,
+          })),
+        },
+      };
     },
     async close() {
       lifecycle.abort();

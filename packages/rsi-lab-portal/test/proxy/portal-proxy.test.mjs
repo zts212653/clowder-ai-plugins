@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createServer, request } from 'node:http';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -112,11 +113,17 @@ test('one Host frame opens the unbound guide or the live portal', async (t) => {
   const guide = await f.guide();
   const guideHtml = await guide.text();
   assert.equal(guide.status, 200);
-  assert.match(guideHtml, /粘贴 Agent Token/);
+  assert.match(guideHtml, /粘贴 lab_tok_/);
   assert.match(guideHtml, /GitHub/);
   assert.match(guideHtml, /actions\/connection\/bind/);
   assert.equal(f.calls.auth, 0);
-  assert.ok(guide.headers.get('content-security-policy').includes('frame-ancestors ' + hostOrigin));
+  const csp = guide.headers.get('content-security-policy');
+  const [, js] = /<script>([\s\S]+)<\/script>/.exec(guideHtml);
+  assert.ok(csp.includes('frame-ancestors ' + hostOrigin));
+  assert.ok(csp.includes("'sha256-" + createHash('sha256').update(js).digest('base64') + "'"));
+  assert.ok(guideHtml.includes(f.portalUrl));
+  assert.match(guideHtml, /保存 Agent Token[\s\S]*自动检测内置 MCP 通道[\s\S]*建立网页会话并进入 RSI Lab/);
+  assert.match(js, /location\.replace\('\/'\)/);
 
   f.bind();
   const html = await (await f.guide()).text();
@@ -169,7 +176,7 @@ test('explicit framing refusal returns a retry card with the Host handoff', asyn
     const response = await f.frame();
     const html = await response.text();
     assert.match(html, /data-state="framing"/);
-    assert.match(html, /在外部浏览器中打开/);
+    assert.match(html, /工具侧栏.*在外部浏览器打开/);
     assert.match(html, /重试内嵌/);
     assert.ok(!html.includes('Live RSI fixture'));
     assert.ok(!html.includes(token));
@@ -187,7 +194,7 @@ test('guide opts into the Host theme bridge and rejects unauthenticated messages
   const nonce = 'frame-nonce';
   runInNewContext(script, {
     parent,
-    document: { body: { dataset: { hostOrigin } }, documentElement: root, querySelector: () => null },
+    document: { body: { dataset: { hostOrigin } }, documentElement: root, querySelector: () => null, querySelectorAll: () => [] },
     window: { name: nonce, addEventListener: (event, listener) => listeners.set(event, listener) },
   });
   const channel = 'clowder-plugin-ui/v1';
@@ -246,7 +253,7 @@ test('revocation clears the session and stops automatic renewal for the rejected
   assert.match(await revoked.text(), /data-state="unauthorized"/);
   assert.match(await (await f.frame()).text(), /data-state="unauthorized"/);
   assert.deepEqual(f.calls, { auth: 1, web: 2 });
-  assert.match(await (await f.guide()).text(), /粘贴 Agent Token/);
+  assert.match(await (await f.guide()).text(), /粘贴 lab_tok_/);
 });
 
 test('deadline and cross-origin redirect return safe cards and stop releases the listener', async (t) => {
