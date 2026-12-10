@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildKimiLaunchArguments } from '../src/kimi-native-agent-file.ts';
+import { buildKimiL0AgentFileContent, buildKimiLaunchArguments } from '../src/kimi-native-agent-file.ts';
 
 test('native Kimi launch leaves the model with the CLI and retains an explicit override', () => {
   const input = { prompt: 'test-owned prompt', imageAccessDirs: [] };
@@ -14,6 +14,9 @@ test('native Kimi launch leaves the model with the CLI and retains an explicit o
 });
 
 test('a saved Kimi argv cannot replace the Host-owned agent file or verified session', () => {
+  const agentFile = buildKimiL0AgentFileContent({ catId: 'Fixture Role', displayName: 'Fixture', l0: '# Identity' });
+  assert.match(agentFile, /^---\nname: cat-cafe-l0-fixture-role\n/);
+
   const input = {
     prompt: 'test-owned prompt',
     imageAccessDirs: [],
