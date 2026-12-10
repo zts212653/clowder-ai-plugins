@@ -649,6 +649,17 @@
     },
     {
       "pluginId": "official.collective-connector",
+      "version": "0.1.0-alpha.37",
+      "integrity": "sha512-779A8uVgp7hyisVV/DcULb0+pETftEq+dYIxV4YPmEXgn3+Y/5wmhKHZ8fMvlnSYNllDCEaZ4SyYizGJP4W8YA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-16T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/316",
+      "reason": "Passwordless invitation onboarding and owner-scoped Café credential custody.",
+      "condition": "Verify the exact Ubuntu CI archive against this candidate, complete the service and Host acceptance, and confirm the published registry bytes before activation."
+    },
+    {
+      "pluginId": "official.collective-connector",
       "version": "0.1.0-alpha.36",
       "integrity": "sha512-w+yIKjyiRBz5y4kFp86J7+tLixtpOMQD/dywMWo1gHJKZNK3n+1ObVY5sNVt704N+4Miv2Emd4oYYskMtskycA==",
       "disposition": "defer",
