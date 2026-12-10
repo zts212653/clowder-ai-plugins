@@ -43,7 +43,14 @@ for (const [name, texts] of [
 test('GitHub fresh setup has no migration-only import operations', async () => {
   const value = await manifest('github-operations');
   assert.deepEqual(value.configuration.filter((field) => /^legacy/.test(field.key)), []);
-  assert.match(value.steps[0].text, /无需填写访问令牌/);
+  const authentication = value.configuration.find((field) => field.key === 'authentication');
+  assert.deepEqual(authentication.options.map((option) => option.value), ['pat', 'gh-cli']);
+  assert.equal(authentication.default, 'pat');
+  const token = value.configuration.find((field) => field.key === 'token');
+  assert.equal(token.required, false);
+  assert.deepEqual(token.requiredWhen, { key: 'authentication', value: 'pat' });
+  assert.match(value.steps[0].text, /PAT/);
+  assert.match(value.steps[1].text, /无需运行 gh auth login/);
   assert.match(value.steps[1].text, /登记/);
   assert.match(value.steps[2].text, /全部留空/);
 });

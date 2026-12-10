@@ -2,6 +2,61 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "pluginId": "official.storage-governance",
+      "version": "0.1.0-alpha.25",
+      "integrity": "sha512-LbXtnbRzd6dFF77yoQQQ9j1fidpQ6ezbilCaDqRX3zlPyDYUwyFBJaD4HP44KekYQn/WwfWDnB6QqZJfShwLVA==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai/issues/2362",
+      "reason": "Windows 离线内置与 Windows 专项回归对应的新预发布版本。",
+      "condition": "等待官方 main 合入后的 npm 发布。按精确归档摘要核验公开版本和配对 Host，并完成隔离 Windows 验收后另行运行目录晋升。"
+    },
+    {
+      "pluginId": "official.quick-phrases",
+      "version": "0.1.1-alpha.1",
+      "integrity": "sha512-MJvrKajIx7QPBC971YUUt+CD5Y9scI7U+xxIp9Q1igTXpRDBVQwqAMeOoENWPXF4kxHeiVnNm4JTyT332tTQpg==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai/issues/2362",
+      "reason": "Windows 离线内置与 Windows 专项回归对应的新预发布版本。",
+      "condition": "等待官方 main 合入后的 npm 发布。按精确归档摘要核验公开版本和配对 Host，并完成隔离 Windows 验收后另行运行目录晋升。"
+    },
+    {
+      "pluginId": "official.github-operations",
+      "version": "0.1.0-alpha.51",
+      "integrity": "sha512-56iDZMj+o8QEXD+mw4+7UESOySWVik1KRC4Rb35FTxQbE8ZkWtUWZvyhgrHx9SaECZxKS6br11djAGoARAcFDg==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai/issues/2362",
+      "reason": "Windows 离线内置与 Windows 专项回归对应的新预发布版本。",
+      "condition": "等待官方 main 合入后的 npm 发布。按精确归档摘要核验公开版本和配对 Host，并完成隔离 Windows 验收后另行运行目录晋升。"
+    },
+    {
+      "pluginId": "dev.clowder.genoffice-docx",
+      "version": "0.1.0-alpha.10",
+      "integrity": "sha512-OKcrisCL+mV8sJpCLZHJvv4komNu0o2pHTv/jLZ3rWy1EVAVNW2cJ9kYsFhcSRvpo/YKKntoq1Pqagqk6467Zw==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai/issues/2362",
+      "reason": "Windows 离线内置与 Windows 专项回归对应的新预发布版本。",
+      "condition": "等待官方 main 合入后的 npm 发布。按精确归档摘要核验公开版本和配对 Host，并完成隔离 Windows 验收后另行运行目录晋升。"
+    },
+    {
+      "pluginId": "official.feedback",
+      "version": "0.1.1-alpha.1",
+      "integrity": "sha512-Ua6QhSZzUc0h13G/U+/Uj5paxSc4AabKGI5ewy6VTswdFlaLCwpFWU9b9R4r+R1lKbWMpJDE7XjrAum3PALLvg==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai/issues/2362",
+      "reason": "Windows 离线内置与 Windows 专项回归对应的新预发布版本。",
+      "condition": "等待官方 main 合入后的 npm 发布。按精确归档摘要核验公开版本和配对 Host，并完成隔离 Windows 验收后另行运行目录晋升。"
+    },
+    {
       "pluginId": "official.agent-agy",
       "version": "0.2.0-alpha.8",
       "integrity": "sha512-eZ2XkwqPBNO70FD9xKUEDiYQ7t53nV2hJVftuGqp9B0u6NsZyt0bvimIzjVFlsQt7+tgWtmDHnffaL0NuzY6jw==",
@@ -60,7 +115,7 @@
       "pluginId": "official.storage-governance",
       "version": "0.1.0-alpha.24",
       "integrity": "sha512-/mjVesSiiI/C58GzFXnX8H0EjG81bE/V9NICbhuZMPyq5ErsQmKgiFkX8i2tqmg/tPvX0QcWR7ZBhM8WOKzBTQ==",
-      "disposition": "defer",
+      "disposition": "activate",
       "owner": "codex",
       "reviewBy": "2026-12-15T08:00:00Z",
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/issues/302",
@@ -269,7 +324,7 @@
       "pluginId": "dev.clowder.genoffice-docx",
       "version": "0.1.0-alpha.9",
       "integrity": "sha512-CAmbNFJfpgNUjqM6JWfmte71/mCIMzxsmNgt+0C2c2YGVFa63cKevyRj/PFRss1use62q683yrLtCiQ0GrwZJQ==",
-      "disposition": "defer",
+      "disposition": "activate",
       "owner": "codex",
       "reviewBy": "2026-12-03T08:00:00Z",
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/259",
@@ -739,7 +794,7 @@
       "pluginId": "official.feedback",
       "version": "0.1.0",
       "integrity": "sha512-MSO2LOsEXb/S2xAklrjnUSEKXfJ8xHNdieOd6vGw13+8z5c9lLEipiaaQDteG/ODjACi+NgsHkY/OZTtzfy4Zw==",
-      "disposition": "defer",
+      "disposition": "activate",
       "owner": "codex",
       "reviewBy": "2026-12-10T08:00:00Z",
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/251",
@@ -790,6 +845,18 @@
       "hostContract": "0.4.0-candidate.3",
       "reason": "Keep the canonical legacy catalog on its compatible Memory release. Deliver the successor through the official catalog overlay for the paired Host contract after registry verification.",
       "condition": "Verify the matching Host admits and exercises this exact archive. Validate Manager upgrade from the live 0.1.0-candidate.44 predecessor and verify the published npm archive matches the candidate integrity and shasum. Activate the Host contract overlay in a separate reviewed catalog PR. Keep the original .44 entry available to legacy Hosts and paired rollback."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.65",
+      "integrity": "sha512-P86Jr4UYA09nH0v0/AuPsF7qWp0eO88UcZ24AMBFJysPjWr6eWK6REJcWcFddnJuOCjRzzG81BGshpitlf1jEA==",
+      "disposition": "defer",
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/317",
+      "hostContract": "0.4.0-candidate.3",
+      "reason": "Carry the Windows SQLite long-path fix on top of the plugin-owned Memory lifecycle.",
+      "condition": "Wait for the official npm workflow, verify the exact signed registry archive and the paired Host contract, and activate only the matching Host catalog overlay. Keep the compatible predecessor in shared discovery."
     }
   ]
 }

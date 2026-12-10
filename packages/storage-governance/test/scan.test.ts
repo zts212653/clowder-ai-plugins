@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { link, mkdir, mkdtemp, rm, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
+import fs, { link, mkdir, mkdtemp, rm, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, parse } from 'node:path';
 import test from 'node:test';
 import plugin from '../src/index.js';
 import { indexStorage, pageStorage } from '../src/pages.js';
@@ -237,4 +238,51 @@ test('separates a real linked checkout nested below a registered repository', as
   assert.equal(scanned.files.find((row) => row.path === main)?.worktreePath, root);
   assert.equal(scanned.files.length, 2);
   assert.deepEqual(indexStorage(scanned).worktrees.map((row) => row.path).sort(), [root, child].sort());
+});
+
+
+test('records permission-denied and busy omissions distinctly without aborting the scan', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'storage-scan-errors-'));
+  t.after(async () => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const denied = join(dir, '拒绝访问.txt');
+  const busy = join(dir, '文件占用.txt');
+  const readable = join(dir, '可读.txt');
+  await writeFile(readable, 'ok');
+  const lstat = fs.lstat;
+  t.mock.method(fs, 'lstat', async (path: string, options: { bigint: true }) => {
+    const code = path === denied ? 'EPERM' : path === busy ? 'EBUSY' : undefined;
+    if (code) throw Object.assign(new Error(code), { code });
+    return lstat(path, options);
+  });
+  syncBuiltinESMExports();
+  const result = await scanStorage({
+    roots: [], files: [denied, busy, readable].map(path => ({ path, category: 'log' })),
+    threads: [], nativeSessions: [], omissions: [],
+  }, new AbortController().signal);
+  assert.deepEqual(result.files.map(row => row.path), [readable]);
+  assert.deepEqual(new Map(result.omissions.map(row => [row.path, row.reason])),
+    new Map([[denied, 'permission-denied'], [busy, 'file-busy']]));
+});
+
+test('reports two drive letters independently on Windows', {
+  skip: process.platform !== 'win32' || !process.env.CLOWDER_STORAGE_TEST_SECOND_VOLUME,
+}, async (t) => {
+  const roots = await Promise.all([
+    mkdtemp(join(tmpdir(), 'storage-volume-a-')),
+    mkdtemp(join(process.env.CLOWDER_STORAGE_TEST_SECOND_VOLUME!, 'storage-volume-b-')),
+  ]);
+  t.after(() => Promise.all(roots.map(path => rm(path, { recursive: true, force: true }))));
+  const [first, second] = roots.map(path => parse(path).root.toUpperCase());
+  assert.notEqual(first, second, 'the test fixture must use two volumes');
+  await Promise.all(roots.map((root, i) => writeFile(join(root, '统计.txt'), 'a'.repeat(i + 1))));
+  const result = await scanStorage({
+    roots: roots.map(path => ({ path, category: 'log' })), files: [],
+    threads: [], nativeSessions: [], omissions: [],
+  }, new AbortController().signal);
+  assert.deepEqual(result.volumes.map(({ volume, logicalBytes }) => ({ volume, logicalBytes })),
+    [{ volume: second, logicalBytes: 2 }, { volume: first, logicalBytes: 1 }]);
 });

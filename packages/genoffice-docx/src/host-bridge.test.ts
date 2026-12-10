@@ -193,3 +193,30 @@ test('boots without storage authority and announces readiness only to the nonce-
     },
   ]);
 });
+
+
+test('shows a localized, actionable save hint for a Windows sharing violation', async () => {
+  const transport: HostBridgeTransport = {
+    async request(operation) {
+      if (operation === 'content.load') {
+        return {
+          contentIdentity: 'opaque-doc-1',
+          fileName: 'shared.docx',
+          ownerRevision: 7,
+          blobDigest: `sha256:${'a'.repeat(64)}`,
+          bytes: new ArrayBuffer(0),
+        };
+      }
+      throw Object.assign(new Error('private-local-path'), { code: 'file_in_use' });
+    },
+  };
+  for (const [language, message] of [['zh', /关闭.*重试/], ['en', /Close.*try again/]] as const) {
+    const desktop = createGenOfficeDesktopBridge(transport, { operationId: () => 'save', language, theme: 'system' });
+    await desktop.consumePendingOpenDocx();
+    await assert.rejects(desktop.saveDocx('ignored', new ArrayBuffer(1)), (error: Error) => {
+      assert.match(error.message, message);
+      assert.doesNotMatch(error.message, /private-local-path/);
+      return true;
+    });
+  }
+});

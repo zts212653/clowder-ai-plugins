@@ -51,6 +51,20 @@ test('lifecycle hook contributions require a runtime, feature owner, and bounded
   }
 });
 
+test('session identity write requires an explicit true manifest declaration', () => {
+  const opening = manifest({ ...declaration, hook: 'session.init' });
+  const old = validateManifest(opening);
+  assert.equal(old.valid, true);
+  if (old.valid) assert.equal(old.manifest.sessionIdentityWrite, undefined);
+
+  const declared = validateManifest({ ...opening, sessionIdentityWrite: true });
+  assert.equal(declared.valid, true);
+  if (declared.valid) assert.equal(declared.manifest.sessionIdentityWrite, true);
+
+  for (const value of [false, 'true', 1, null]) {
+    assert.equal(validateManifest({ ...opening, sessionIdentityWrite: value }).valid, false);
+  }
+});
 test('lifecycle hook results validate typed fragments and receipts at the dispatch boundary', () => {
   assert.equal(isSessionInitResult({ fragments: [{ id: 'a', section: 'identity_context', text: 'hi', fingerprint: 'a1' }] }), true);
   assert.equal(isSessionInitResult({ fragments: [{ id: 'a', section: 'other', text: 'hi', fingerprint: 'a1' }] }), false);

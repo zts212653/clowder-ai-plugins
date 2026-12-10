@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
-import { join } from 'node:path';
 import test from 'node:test';
-const pkgRoot = new URL('..', import.meta.url).pathname;
-const local = (p) => import(pathToFileURL(join(pkgRoot, p)).href);
+const local = (path) => import(new URL(`../${path}`, import.meta.url).href);
 const { terminalFixture, terminalSnapshot, subject, target, head, time } = await local('test/terminal-fixture.ts');
 const { TerminalFactCollection } = await local('src/terminal-fact-collection.ts');
 const { CommunityReconciler } = await local('src/business/domains/community/reconciliation/CommunityReconciler.ts');

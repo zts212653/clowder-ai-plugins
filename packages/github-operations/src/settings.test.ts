@@ -30,6 +30,7 @@ test('ordinary settings omit internal policies and obsolete credentials without 
     [
       'sourceMaterial',
       'migrationRecovery',
+      'authentication',
       'token',
       'notificationAllowlist',
       'notificationBlocklist',
@@ -42,7 +43,12 @@ test('ordinary settings omit internal policies and obsolete credentials without 
     'external publishing stays in the thread preview; source sharing only describes the explicit Project entry',
   );
   assert.equal(visible.filter((field: any) => field.kind === 'secret').length, 1);
-  assert.ok(visible.every((field: any) => field.required === false));
+  assert.deepEqual(visible.filter((field: any) => field.required).map((field: { key: string }) => field.key), ['authentication']);
+  const authentication = visible.find((field: { key: string }) => field.key === 'authentication');
+  assert.equal(authentication.default, 'pat', 'legacy stored PAT is effective without selecting a mode');
+  assert.deepEqual(authentication.options.map((option: { value: string }) => option.value), ['pat', 'gh-cli']);
+  assert.deepEqual(visible.find((field: { key: string }) => field.key === 'token').requiredWhen,
+    { key: 'authentication', value: 'pat' }, 'the default remains incomplete until the owner stores a token');
   assert.ok(visible.every((field: any) => /[\u4e00-\u9fff]/u.test(field.label)));
   assert.equal(manifest.test.action.method, 'github.connection.test');
 });
@@ -140,4 +146,47 @@ test('loaded settings test gh auth without starting runtime or changing saved va
   );
   await settings.dispose?.();
   assert.equal(JSON.stringify({ values, secrets }), before);
+});
+
+
+test('missing gh explains how to use a PAT on Windows without exposing it', async () => {
+  const token = 'fixture-secret-token';
+  const settings = createGitHubSettings({ secrets: { get: async () => undefined } }, async () => {
+    throw Object.assign(new Error('provider failed with ' + token), { code: 'ENOENT' });
+  });
+  try {
+    const run = settings.actions['github.connection.test'];
+    for (const input of [{}, { token }]) {
+      const result = await run({ input });
+      assert.equal(result.ok, false);
+      assert.match(result.message, /未找到 GitHub CLI/);
+      assert.match(result.message, /PAT/);
+      assert.doesNotMatch(JSON.stringify(result), /fixture-secret-token/);
+    }
+  } finally {
+    await settings.dispose();
+  }
+});
+
+
+test('explicit authentication selects local gh or requires a PAT; unset settings keep legacy behavior', async () => {
+  const calls: Array<string | undefined> = [];
+  const settings = createGitHubSettings({
+    config: { get: async () => undefined },
+    secrets: { get: async () => 'legacy-stored-token' },
+  }, async (_file, _args, options) => {
+    calls.push(options.env?.GITHUB_TOKEN);
+    return { stdout: 'test-user' };
+  });
+  try {
+    const probe = settings.actions['github.connection.test'];
+    assert.equal((await probe({ input: {} })).ok, true);
+    assert.equal((await probe({ input: { authentication: 'gh-cli', token: 'unused' } })).ok, true);
+    const empty = await probe({ input: { authentication: 'pat', token: '' } });
+    assert.equal(empty.ok, false);
+    assert.match(empty.message, /请填写.*PAT/);
+    assert.deepEqual(calls, ['legacy-stored-token', undefined]);
+  } finally {
+    await settings.dispose();
+  }
 });

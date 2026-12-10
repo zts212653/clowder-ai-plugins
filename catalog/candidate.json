@@ -26,6 +26,23 @@
       ],
       "versions": [
         {
+          "version": "0.1.0-alpha.10",
+          "contractVersion": "0.1.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/genoffice-docx",
+            "version": "0.1.0-alpha.10",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/genoffice-docx/-/genoffice-docx-0.1.0-alpha.10.tgz",
+            "integrity": "sha512-OKcrisCL+mV8sJpCLZHJvv4komNu0o2pHTv/jLZ3rWy1EVAVNW2cJ9kYsFhcSRvpo/YKKntoq1Pqagqk6467Zw==",
+            "shasum": "468ffddb93a5a217a8f46444420b94e84bd1dafc",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/genoffice-docx"
+            }
+          }
+        },
+        {
           "version": "0.1.0-alpha.9",
           "contractVersion": "0.1.0",
           "manifestPath": "plugin.yaml",
@@ -459,6 +476,11 @@
             }
           }
         }
+      ],
+      "keywords": [
+        "a2a",
+        "agent",
+        "http"
       ]
     },
     {
@@ -513,6 +535,12 @@
             }
           }
         }
+      ],
+      "keywords": [
+        "acp",
+        "agent",
+        "antigravity",
+        "cli"
       ]
     },
     {
@@ -584,6 +612,12 @@
             }
           }
         }
+      ],
+      "keywords": [
+        "agent",
+        "claude",
+        "cli",
+        "sdk"
       ]
     },
     {
@@ -638,6 +672,12 @@
             }
           }
         }
+      ],
+      "keywords": [
+        "agent",
+        "app-server",
+        "cli",
+        "codex"
       ]
     },
     {
@@ -692,6 +732,12 @@
             }
           }
         }
+      ],
+      "keywords": [
+        "acp",
+        "agent",
+        "deepseek",
+        "dsh"
       ]
     },
     {
@@ -746,6 +792,12 @@
             }
           }
         }
+      ],
+      "keywords": [
+        "acp",
+        "agent",
+        "cli",
+        "kimi"
       ]
     },
     {
@@ -780,6 +832,12 @@
             }
           }
         }
+      ],
+      "keywords": [
+        "acp",
+        "agent",
+        "cli",
+        "opencode"
       ]
     },
     {
@@ -2994,6 +3052,23 @@
       ],
       "versions": [
         {
+          "version": "0.1.1-alpha.1",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/feedback",
+            "version": "0.1.1-alpha.1",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/feedback/-/feedback-0.1.1-alpha.1.tgz",
+            "integrity": "sha512-Ua6QhSZzUc0h13G/U+/Uj5paxSc4AabKGI5ewy6VTswdFlaLCwpFWU9b9R4r+R1lKbWMpJDE7XjrAum3PALLvg==",
+            "shasum": "c21bd49ed6d866ac84f1f09bbd37235aaf54d1e9",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/feedback"
+            }
+          }
+        },
+        {
           "version": "0.1.0",
           "contractVersion": "0.4.0-candidate.0",
           "manifestPath": "plugin.yaml",
@@ -3128,6 +3203,23 @@
         "schedule"
       ],
       "versions": [
+        {
+          "version": "0.1.0-alpha.51",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/github-operations",
+            "version": "0.1.0-alpha.51",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/github-operations/-/github-operations-0.1.0-alpha.51.tgz",
+            "integrity": "sha512-56iDZMj+o8QEXD+mw4+7UESOySWVik1KRC4Rb35FTxQbE8ZkWtUWZvyhgrHx9SaECZxKS6br11djAGoARAcFDg==",
+            "shasum": "dd29fe36f5f923a8360c91b0d3170e2583203628",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/github-operations"
+            }
+          }
+        },
         {
           "version": "0.1.0-alpha.50",
           "contractVersion": "0.3.2-candidate.0",
@@ -3563,6 +3655,23 @@
       ],
       "versions": [
         {
+          "version": "0.1.0-candidate.65",
+          "contractVersion": "0.4.0-candidate.3",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/memory-plugin",
+            "version": "0.1.0-candidate.65",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-0.1.0-candidate.65.tgz",
+            "integrity": "sha512-P86Jr4UYA09nH0v0/AuPsF7qWp0eO88UcZ24AMBFJysPjWr6eWK6REJcWcFddnJuOCjRzzG81BGshpitlf1jEA==",
+            "shasum": "be79f9996ca34307b509e0a21cf0efe35dabe437",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/memory-plugin"
+            }
+          }
+        },
+        {
           "version": "0.1.0-candidate.64",
           "contractVersion": "0.4.0-candidate.3",
           "manifestPath": "plugin.yaml",
@@ -3895,6 +4004,23 @@
       ],
       "versions": [
         {
+          "version": "0.1.1-alpha.1",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/quick-phrases",
+            "version": "0.1.1-alpha.1",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/quick-phrases/-/quick-phrases-0.1.1-alpha.1.tgz",
+            "integrity": "sha512-MJvrKajIx7QPBC971YUUt+CD5Y9scI7U+xxIp9Q1igTXpRDBVQwqAMeOoENWPXF4kxHeiVnNm4JTyT332tTQpg==",
+            "shasum": "2eb47b291683d11a43965f4f051cdac3d4c22ab9",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/quick-phrases"
+            }
+          }
+        },
+        {
           "version": "0.1.0",
           "contractVersion": "0.4.0-candidate.0",
           "manifestPath": "plugin.yaml",
@@ -3972,6 +4098,23 @@
         "工作树"
       ],
       "versions": [
+        {
+          "version": "0.1.0-alpha.25",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/storage-governance",
+            "version": "0.1.0-alpha.25",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/storage-governance/-/storage-governance-0.1.0-alpha.25.tgz",
+            "integrity": "sha512-LbXtnbRzd6dFF77yoQQQ9j1fidpQ6ezbilCaDqRX3zlPyDYUwyFBJaD4HP44KekYQn/WwfWDnB6QqZJfShwLVA==",
+            "shasum": "ce99d1b74f779356fa5b915ebeda7ea135afdee0",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/storage-governance"
+            }
+          }
+        },
         {
           "version": "0.1.0-alpha.24",
           "contractVersion": "0.4.0-candidate.0",

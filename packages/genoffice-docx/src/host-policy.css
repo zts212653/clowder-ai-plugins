@@ -1,3 +1,7 @@
+html:lang(zh) body {
+  font-family: system-ui, -apple-system, 'Segoe UI', 'Noto Sans CJK SC', DengXian, SimSun, sans-serif;
+}
+
 .ai-dock,
 .ai-entry,
 .ai-ask-pop,

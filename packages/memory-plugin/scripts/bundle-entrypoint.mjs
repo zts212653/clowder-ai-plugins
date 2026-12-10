@@ -10,7 +10,7 @@ import { build } from 'esbuild';
 // so an external contract import would never resolve inside the installed worker.
 // Inline that one module into every emitted entry; the SDK stays external because
 // the Host materializes it from this package's own shrinkwrap.
-const dist = fileURLToPath(new URL('../dist/', import.meta.url));
+const memoryDir = fileURLToPath(new URL('../', import.meta.url));
 
 async function emittedModules(directory) {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -24,30 +24,42 @@ async function emittedModules(directory) {
   return nested.flat();
 }
 
-await build({
-  // Filesystem enumeration order changes esbuild's shared imports and chunk hashes.
-  entryPoints: (await emittedModules(dist)).map(path => path.replaceAll('\\', '/')).sort(),
-  outdir: dist,
-  outbase: dist,
-  bundle: true,
-  splitting: true,
-  format: 'esm',
-  platform: 'node',
-  target: 'es2022',
-  external: ['@clowder-ai/plugin-sdk', 'better-sqlite3'],
-  // ESM bundles can still contain CommonJS packages that load Node built-ins.
-  banner: {
-    js: "import { createRequire as requireFromBundle } from 'node:module';\nconst require = requireFromBundle(import.meta.url);",
-  },
-  allowOverwrite: true,
-  logLevel: 'warning',
-});
+async function bundle(directory) {
+  const dist = join(directory, 'dist');
+  await build({
+    absWorkingDir: directory,
+    // Filesystem enumeration order changes esbuild's shared imports and chunk hashes.
+    entryPoints: (await emittedModules(dist)).map(path => path.replaceAll('\\', '/')).sort(),
+    outdir: dist,
+    outbase: dist,
+    bundle: true,
+    splitting: true,
+    format: 'esm',
+    platform: 'node',
+    target: 'es2022',
+    external: ['@clowder-ai/plugin-sdk', 'better-sqlite3'],
+    // ESM bundles can still contain CommonJS packages that load Node built-ins.
+    banner: {
+      js: "import { createRequire as requireFromBundle } from 'node:module';\nconst require = requireFromBundle(import.meta.url);",
+    },
+    allowOverwrite: true,
+    logLevel: 'warning',
+  });
+}
+
+const registryNative = process.argv.includes('--registry-native');
+if (registryNative) {
+  const { bundleRelease } = await import('./build-release-bundle.mjs');
+  await bundleRelease(memoryDir, bundle);
+} else {
+  await bundle(memoryDir);
+}
 
 // The Host installs dependencies with lifecycle scripts disabled. Stage the
 // tested native binary inside our archive so activation never builds or fetches it.
-const nativeDir = join(dist, 'native');
+const nativeDir = join(memoryDir, 'dist', 'native');
 await mkdir(nativeDir, { recursive: true });
-if (process.argv.includes('--registry-native')) {
+if (registryNative) {
   const { stageReleaseNative } = await import('./stage-release-native.mjs');
   await stageReleaseNative(nativeDir);
 } else {

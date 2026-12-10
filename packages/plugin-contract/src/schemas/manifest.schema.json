@@ -2504,6 +2504,10 @@
       "const": true,
       "description": "Request canonical read-only conversation session snapshots for an admitted catalog module."
     },
+    "sessionIdentityWrite": {
+      "const": true,
+      "description": "Request permission to contribute identity_context through session.init. Host also requires verified catalog provenance and the admitted Owner scope."
+    },
     "invocationObservationRead": {
       "const": true,
       "description": "Request bounded diagnostic observations of completed member invocations for an admitted catalog module."

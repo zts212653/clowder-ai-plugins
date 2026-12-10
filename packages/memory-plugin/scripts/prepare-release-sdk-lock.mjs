@@ -20,10 +20,12 @@ assert.equal(sdkManifest.name, sdk);
 assert.equal(memory.dependencies[sdk], sdkManifest.version, 'Memory must depend on the exact SDK archive version');
 assert.deepEqual(Object.keys(sdkManifest.dependencies ?? {}), [contract], 'SDK runtime dependency scope changed');
 
-const availableContract = readJson(new URL('../github-operations/npm-shrinkwrap.json', sourceRoot));
-const registryContract = availableContract.packages['node_modules/' + contract];
+const registryContract = previous.packages['node_modules/' + contract];
+assert.ok(registryContract, 'Memory must lock the SDK Contract registry archive');
 assert.equal(registryContract.version, sdkManifest.dependencies[contract], 'SDK Contract must already have a locked registry archive');
-assert.match(registryContract.resolved, /^https:\/\/registry\.npmjs\.org\//u);
+assert.equal(registryContract.resolved,
+  'https://registry.npmjs.org/@clowder-ai/plugin-contract/-/plugin-contract-' + registryContract.version + '.tgz');
+assert.match(registryContract.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/u);
 
 const integrity = 'sha512-' + createHash('sha512').update(readFileSync(archive)).digest('base64');
 const entries = {

@@ -19,7 +19,9 @@ export function sanitize(text: string, roots: readonly string[] = []): string {
         return url.href;
       } catch { return '[URL]'; }
     })
-    .replace(/[A-Z]:\\(?:Users|Documents and Settings)\\[^\\\s]+/gi, '[HOME]')
+    .replace(/(["'])(?:[A-Z]:[\\/]|%(?:USERPROFILE|(?:LOCAL)?APPDATA)%)[^"'\r\n]*\1/gi, '$1[PATH]$1')
+    .replace(/[A-Z]:[\\/]+(?:Users|Documents and Settings)[\\/]+[^\\/<>:"'\r\n]+(?=[\\/]|$|[\r\n"'])/gi, '[HOME]')
+    .replace(/%(?:USERPROFILE|(?:LOCAL)?APPDATA)%(?:[\\/][^<>"'\r\n]*)?/gi, '[PATH]')
     .replace(/\/(?:Users|home)\/[^/\s]+/g, '[HOME]')
     .replace(/\b[A-Z]:[\\/][^\s<>"']+/gi, '[PATH]')
     .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[EMAIL]')

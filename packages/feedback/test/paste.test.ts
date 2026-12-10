@@ -25,4 +25,8 @@ test('pasting an image uses the file attachment path, while text paste stays nat
   await paste({clipboardData:{items:[{type:'text/plain'}]},preventDefault(){prevented=true;}});
   assert.equal(prevented,false);
   assert.equal(state.report.attachments.length,1);
+  const clipboardFile = {type:'image/png',size:16};
+  await paste({clipboardData:{items:[],files:[clipboardFile]},preventDefault(){prevented=true;}});
+  assert.equal(prevented,true);
+  assert.deepEqual(normalized,[file,clipboardFile]);
 });
