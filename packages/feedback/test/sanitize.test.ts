@@ -21,3 +21,17 @@ test('retains useful evidence and scrubs structured credential blocks', () => {
   assert.ok(!output.includes('secret'));
   assert.ok(!output.includes('sensitive'));
 });
+
+
+test('scrubs Windows profile roots with spaces, mixed separators and unexpanded AppData variables', () => {
+  const paths = [
+    String.raw`C:\Users\测试 用户\AppData\Roaming\clowder\workspace.json`,
+    'C:/Users/Alice Test/AppData/Roaming/clowder/other.json',
+    String.raw`"%USERPROFILE%\Private Workspace\draft.docx"`,
+    String.raw`%APPDATA%\private-profile with spaces\settings.json`,
+    String.raw`%LOCALAPPDATA%\other-profile\cache.db`,
+  ];
+  const result = sanitize(paths.join('\n'));
+  assert.doesNotMatch(result, /测试 用户|Alice Test|Private Workspace|private-profile|with spaces|other-profile|%APPDATA%|%USERPROFILE%|%LOCALAPPDATA%/i);
+  assert.equal(sanitize(result), result);
+});

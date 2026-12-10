@@ -751,7 +751,8 @@ document.addEventListener('visibilitychange',markDisplayedAnalysis);
 render();
 app.addEventListener('paste', event => {
   if(state.stage!=='edit'||state.busy||locked())return;
-  const files=Array.from(event.clipboardData?.items??[]).filter(item=>item.type.startsWith('image/')).map(item=>item.getAsFile()).filter(Boolean);
+  const items=Array.from(event.clipboardData?.items??[]).filter(item=>item.type.startsWith('image/')).map(item=>item.getAsFile()).filter(Boolean);
+  const files=items.length ? items : Array.from(event.clipboardData?.files??[]).filter(file=>file.type.startsWith('image/'));
   if(!files.length)return;
   event.preventDefault();
   return run(()=>addFiles(files));

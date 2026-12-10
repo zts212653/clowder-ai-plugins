@@ -5,6 +5,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { parse } from 'yaml';
+import { npmArgs, npmCommand } from './npm-command.mjs';
 
 import { assertPackEntries, sha256Sri } from '../dist/artifact-policy.js';
 import { sha256Hex } from '../dist/source-policy.js';
@@ -37,7 +38,7 @@ await import(pathToFileURL(join(rendererRoot, 'host-bridge.js')).href);
 const noticePath = join(rendererRoot, 'THIRD-PARTY-NOTICES.txt');
 const sbomPath = join(rendererRoot, 'SBOM.spdx.json');
 const packReport = JSON.parse(
-  execFileSync('npm', ['pack', '--dry-run', '--ignore-scripts', '--json'], {
+  execFileSync(npmCommand, [...npmArgs, 'pack', '--dry-run', '--ignore-scripts', '--json'], {
     cwd: packageRoot,
     encoding: 'utf8',
   }),
@@ -48,6 +49,9 @@ if (!Array.isArray(packReport) || packReport.length !== 1 || !Array.isArray(pack
 const packEntries = packReport[0].files.map(({ path }) => `package/${path}`);
 assertPackEntries(packEntries);
 const packEntrySet = new Set(packEntries);
+if (!packEntries.some(path => /^package\/renderer\/preview\/assets\/NotoSansCJKsc-[\w-]+\.woff2$/u.test(path))) {
+  throw new Error('the offline preview is missing its pinned Chinese font');
+}
 for (const required of [
   'package/package.json',
   'package/npm-shrinkwrap.json',
@@ -93,8 +97,7 @@ for (const entry of packEntries) {
 const packageManifest = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
 const runtimeDependencies = Object.keys(packageManifest.dependencies ?? {});
 if (
-  runtimeDependencies.length !== 1 ||
-  runtimeDependencies[0] !== '@clowder-ai/plugin-contract' ||
+  runtimeDependencies.length !== 0 ||
   packageManifest.peerDependencies !== undefined ||
   packageManifest.peerDependenciesMeta !== undefined ||
   packageManifest.optionalDependencies !== undefined ||

@@ -58,14 +58,13 @@ function runNpm(args, cwd) {
 
 function currentPairOverrides(sdk, contract) {
   return Object.fromEntries([
-    ...['personal-chrome-companion','weixin-mp','wechat-visible-reader','enterprise-workflow','github-operations','feishu-meeting-intake',...connectorPackages.map(({name})=>name.slice('@clowder-ai/'.length))].map(name => [
+    ...['personal-chrome-companion','weixin-mp','wechat-visible-reader','enterprise-workflow','feishu-meeting-intake',...connectorPackages.map(({name})=>name.slice('@clowder-ai/'.length))].map(name => [
       `@clowder-ai/${name}`, {
         [`@clowder-ai/plugin-contract@${workspaceContract.version}`]: contract,
         [`@clowder-ai/plugin-sdk@${workspaceSdk.version}`]: { '.': sdk,
           [`@clowder-ai/plugin-contract@${workspaceContract.version}`]: contract },
       },
     ]),
-    ['@clowder-ai/genoffice-docx', { [`@clowder-ai/plugin-contract@${workspaceContract.version}`]: contract }],
   ]);
 }
 
@@ -330,11 +329,31 @@ test('packed public packages install and import in a fresh npm consumer', async 
       stagedVideoPackage,
     );
 
+    // Self-contained packages must also load when the consumer's SDK/contract
+    // modules are absent. Check the actual registry archives in sibling directories.
+    for (const [name, entrypoints] of [
+      ['github-operations', ['dist/plugin-entrypoint.js', 'dist/mcp-entrypoint.js']],
+      ['genoffice-docx', ['dist/index.js', 'renderer/host-bridge.js']],
+    ]) {
+      const archive = tarballs.find(path => path.split(/[\\\\/]/u).at(-1).startsWith(`clowder-ai-${name}-`));
+      assert.ok(archive, `missing ${name} archive`);
+      const stage = await mkdtemp(join(root, `isolated-${name}-`));
+      run('tar', ['-xzf', archive, '-C', stage], root);
+      const unpacked = join(stage, 'package');
+      const manifest = JSON.parse(await readFile(join(unpacked, 'package.json'), 'utf8'));
+      assert.deepEqual(manifest.dependencies ?? {}, {});
+      assert.deepEqual(manifest.optionalDependencies ?? {}, {});
+      assert.deepEqual(manifest.peerDependencies ?? {}, {});
+      run(process.execPath, ['--input-type=module', '--eval',
+        `for (const path of ${JSON.stringify(entrypoints)}) await import('./' + path);`,
+      ], unpacked);
+    }
+
     // A current identity must match the exact local pack; historical identities
     // retain their registry resolution and are exercised by the installation.
     const sdkBytes = await readFile(tarballs[1]);
     const contractBytes = await readFile(tarballs[0]);
-    for (const directory of ['personal-chrome-companion','weixin-mp','wechat-visible-reader','enterprise-workflow','github-operations',...connectorPackages.map(({directory})=>directory.slice('packages/'.length))]) {
+    for (const directory of ['personal-chrome-companion','weixin-mp','wechat-visible-reader','enterprise-workflow',...connectorPackages.map(({directory})=>directory.slice('packages/'.length))]) {
       const lock = JSON.parse(await readFile(join(repoRoot,'packages',directory,'npm-shrinkwrap.json'),'utf8'));
       for (const [name, version, bytes] of [['plugin-sdk',workspaceSdk.version,sdkBytes],['plugin-contract',workspaceContract.version,contractBytes]]) {
         const entry=lock.packages[`node_modules/@clowder-ai/${name}`];
@@ -535,7 +554,6 @@ test('packed public packages install and import in a fresh npm consumer', async 
     for (const directory of [
       'personal-chrome-companion', 'weixin-mp', 'wechat-visible-reader', 'enterprise-workflow',
       ...connectorPackages.map(({ name }) => name.slice('@clowder-ai/'.length)),
-      'github-operations',
     ]) {
       const source = JSON.parse(await readFile(join(repoRoot, 'packages', directory, 'package.json'), 'utf8'));
       const expected = source.dependencies['@clowder-ai/plugin-sdk'];

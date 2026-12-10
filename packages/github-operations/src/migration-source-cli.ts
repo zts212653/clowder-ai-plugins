@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { open, realpath } from 'node:fs/promises';
+import { lstat, open, realpath } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { assertSourceEnvelope, canonicalBytes, freezeGitHubSource } from './migration-source.js';
@@ -10,6 +10,10 @@ import { assertSourceEnvelope, canonicalBytes, freezeGitHubSource } from './migr
 export async function freezeSourceFile(input: string, output: string, signal: AbortSignal) {
   const read = async () => {
     signal.throwIfAborted();
+    // Node does not expose O_NOFOLLOW on Windows.
+    if (process.platform === 'win32' && (await lstat(input)).isSymbolicLink()) {
+      throw new Error('Source must not be a symbolic link');
+    }
     const file = await open(input, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
       if (!(await file.stat()).isFile()) throw new Error('Source must be a regular file');

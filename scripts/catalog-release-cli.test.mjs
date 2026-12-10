@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { parse } from 'yaml';
 import { activateCatalog } from './catalog-activation.mjs';
+import { stageCatalogCandidates } from './catalog-stage-candidates.mjs';
 import { runReleaseCommand } from './catalog-release-cli.mjs';
 import { syncReleaseIssues } from './catalog-release-issues.mjs';
 
@@ -54,7 +55,16 @@ async function fixture(t) {
   const publish = row => published.set(`${row.artifact.packageName}@${row.version}`, row.artifact.integrity);
   publish(previous);
   const save = async () => {
-    for (const [name, value] of Object.entries({ candidate, catalog: live, 'release-plans': plans,
+    const taxonomy = {
+      schemaVersion: '1',
+      categories: ['core', 'workspace', 'connector', 'agent', 'media', 'other'],
+      plugins: Object.fromEntries(live.plugins.map(({ pluginId }) => [pluginId, {
+        category: 'core', setupLevel: 'zero-config', capabilityTags: ['panel'],
+        platforms: ['win32', 'darwin', 'linux'], summaryZh: '查看插件示例',
+      }])),
+    };
+
+    for (const [name, value] of Object.entries({ candidate, catalog: live, taxonomy, 'release-plans': plans,
       'initial-plugins': { schemaVersion: 1, plugins: [{ pluginId: 'official.example', enabled: true }] } })) {
       await writeFile(join(root, `catalog/${name}.json`), `${JSON.stringify(value, null, 2)}\n`);
     }
@@ -203,6 +213,51 @@ test('audit still refuses corrupt published identity and does not swallow notifi
   await assert.rejects(runReleaseCommand(['--audit', '--notify'], { ...f.options,
     notify: () => { throw new Error('GitHub delivery unavailable'); } }), /GitHub delivery unavailable/);
 });
+
+test('stage candidate and defer from a verified pack without touching live discovery', async t => {
+  const f = await fixture(t);
+  const pluginId = 'official.example', version = '0.1.1-alpha.1';
+  await writeFile(join(f.root, 'package/plugin.yaml'), JSON.stringify({
+    pluginId, version, contractVersion: '0.1.0', name: 'Example updated',
+    description: 'New candidate description', features: [{ id: 'example', name: 'Example', resources: [] }],
+  }));
+  const { artifact } = await f.release(pluginId, version);
+  const filename = 'candidate.tgz';
+  const bytes = f.archives.get(artifact.tarballUrl);
+  const receiptPath = join(f.root, 'pack.json');
+  await writeFile(join(f.root, filename), bytes);
+  const receipt = { name: artifact.packageName, version, filename,
+    size: bytes.length, integrity: artifact.integrity, shasum: artifact.shasum };
+  const request = {
+    owner: 'codex', reviewBy: '2026-11-05T08:00:00Z',
+    sourceRef: 'https://github.com/example/plugins/issues/1',
+    reason: 'Wait for paired Host acceptance.',
+    condition: 'Verify the Windows installation and publish after approval.',
+    packReceipts: [receiptPath],
+  };
+  const read = name => readFile(join(f.root, `catalog/${name}.json`), 'utf8');
+  const before = await Promise.all(['catalog', 'candidate', 'release-plans'].map(read));
+  await writeFile(receiptPath, JSON.stringify([{ ...receipt, size: receipt.size + 1 }]));
+  await assert.rejects(stageCatalogCandidates({ root: f.root, request, now }), /archive size mismatch/);
+  assert.deepEqual(await Promise.all(['catalog', 'candidate', 'release-plans'].map(read)), before);
+  await writeFile(receiptPath, JSON.stringify([receipt]));
+  assert.deepEqual(await stageCatalogCandidates({ root: f.root, request, now }), [`${pluginId}@${version}`]);
+  assert.equal(await read('catalog'), before[0]);
+  const [candidate] = JSON.parse(await read('candidate')).plugins;
+  assert.equal(candidate.description, 'New candidate description');
+  assert.deepEqual(candidate.versions, [{ version, contractVersion: '0.1.0', manifestPath: 'plugin.yaml', artifact }, f.previous]);
+  assert.deepEqual(JSON.parse(await read('release-plans')).releases, [{
+    pluginId, version, integrity: artifact.integrity, disposition: 'defer',
+    owner: request.owner, reviewBy: request.reviewBy, sourceRef: request.sourceRef,
+    reason: request.reason, condition: request.condition,
+  }]);
+  const staged = await Promise.all(['candidate', 'release-plans'].map(read));
+  await writeFile(receiptPath, JSON.stringify({ ...receipt, published: false, headSha: f.base,
+    sha256: createHash('sha256').update(bytes).digest('hex') }));
+  await stageCatalogCandidates({ root: f.root, request, now });
+  assert.deepEqual(await Promise.all(['candidate', 'release-plans'].map(read)), staged);
+});
+
 
 test('PR base uses exact Git objects and rejects shell/option injection', async t => {
   const f = await fixture(t);

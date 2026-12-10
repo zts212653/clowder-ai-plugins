@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, toNamespacedPath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   assertMemoryEvidenceLayout,
@@ -89,7 +89,7 @@ export async function openMemoryStorage(
   let needsProvision = ownsSchema && !existsSync(canonicalPath);
   let maintainLegacyLayout = false;
   if (!needsProvision) {
-    const probe = new Database(canonicalPath, { readonly: true, fileMustExist: true, nativeBinding });
+    const probe = new Database(toNamespacedPath(canonicalPath), { readonly: true, fileMustExist: true, nativeBinding });
     try {
       needsProvision = ownsSchema && isEmptyEvidence(probe);
       if (!needsProvision) {
@@ -103,8 +103,8 @@ export async function openMemoryStorage(
     }
   }
   if (needsProvision) await mkdir(dirname(canonicalPath), { recursive: true });
-  const db = new Database(canonicalPath, { fileMustExist: !needsProvision, nativeBinding });
-  const events = new EventMemoryStore(eventDbPath, (path) => new Database(path, { nativeBinding }));
+  const db = new Database(toNamespacedPath(canonicalPath), { fileMustExist: !needsProvision, nativeBinding });
+  const events = new EventMemoryStore(eventDbPath, (path) => new Database(path === ':memory:' ? path : toNamespacedPath(path), { nativeBinding }));
   try {
     db.pragma('busy_timeout = 5000');
     db.pragma('foreign_keys = ON');
