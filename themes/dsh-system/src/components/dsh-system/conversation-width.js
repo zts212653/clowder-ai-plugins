@@ -9,7 +9,7 @@
   const gutterBudget = 176;
   const saved = store.get(widthKey, null);
   let preferred = Number.isFinite(saved) && saved >= minimum ? saved : null;
-  let mounted;
+  let mounted, readingWidth;
 
   const drawChat = PDL_BLOCKS.chatpage;
   PDL_BLOCKS.chatpage = function (block, scope, root) {
@@ -20,9 +20,20 @@
       const label = S.lang === 'en'
         ? `Resize conversation width (${side} edge)`
         : `调整会话正文宽度（${side === 'left' ? '左' : '右'}侧）`;
-      return `<div data-k="dsh-reading-${side}" data-dsh-width-handle="${side}" role="separator" aria-orientation="vertical" aria-label="${h(label)}" data-tip="${h(label)}" tabindex="0" hidden></div>`;
+      return `<div data-k="dsh-reading-${side}" data-dsh-width-handle="${side}" role="separator" aria-orientation="vertical" aria-valuemin="${minimum}" aria-label="${h(label)}" data-tip="${h(label)}" tabindex="0" hidden></div>`;
     }).join('');
-    return html.slice(0, -6) + handles + '</div>';
+    // Keep the measured width in the host patch so its first layout uses the same reading column.
+    const view = readingWidth ? html.replace(/^<div class="chat"[^>]*>/, opening => {
+      const rule = '--dsh-reading-width: ' + readingWidth + ';';
+      const inlineStyle = / style="([^"]*)"/;
+      if (!inlineStyle.test(opening)) return opening.slice(0, -1) + ' style="' + rule + '">';
+      return opening.replace(inlineStyle, (_, styles) => {
+        const prior = styles.trimEnd();
+        const separator = prior ? (prior.endsWith(';') ? ' ' : '; ') : '';
+        return ' style="' + prior + separator + rule + '"';
+      });
+    }) : html;
+    return view.slice(0, -6) + handles + '</div>';
   };
 
   onRender(() => {
@@ -31,25 +42,28 @@
       mounted.sync();
       return;
     }
-    mounted?.observer.disconnect();
+    mounted?.dispose();
     mounted = null;
     if (!surface) return;
 
     const handles = [...surface.querySelectorAll(':scope > [data-dsh-width-handle]')];
     if (!handles.length) return;
-    const maxWidth = () => Math.max(minimum, surface.clientWidth - gutterBudget);
+    let surfaceWidth = surface.clientWidth;
+    const maxWidth = () => Math.max(minimum, surfaceWidth - gutterBudget);
     const clamp = width => Math.round(Math.min(maxWidth(), Math.max(minimum, width)));
     let drag;
 
     function paint(width) {
-      const resolved = clamp(width ?? Math.max(680, Math.min(surface.clientWidth * 0.64, 920)));
-      surface.style.setProperty('--dsh-reading-width', `${resolved}px`);
+      const resolved = clamp(width ?? Math.max(680, Math.min(surfaceWidth * 0.64, 920)));
+      readingWidth = resolved + 'px';
+      if (surface.style.getPropertyValue('--dsh-reading-width') !== readingWidth)
+        surface.style.setProperty('--dsh-reading-width', readingWidth);
       const maximum = maxWidth();
+      const hidden = maximum <= minimum;
       handles.forEach(handle => {
-        handle.hidden = maximum <= minimum;
-        handle.setAttribute('aria-valuemin', minimum);
-        handle.setAttribute('aria-valuemax', maximum);
-        handle.setAttribute('aria-valuenow', resolved);
+        if (handle.hidden !== hidden) handle.hidden = hidden;
+        if (handle.getAttribute('aria-valuemax') !== String(maximum)) handle.setAttribute('aria-valuemax', maximum);
+        if (handle.getAttribute('aria-valuenow') !== String(resolved)) handle.setAttribute('aria-valuenow', resolved);
       });
       if (drag) {
         drag.handle.setAttribute('data-dragging', '');
@@ -108,10 +122,24 @@
       });
     });
 
+    let observedWidth;
+    let frame = 0;
     const sync = () => paint(drag?.width ?? preferred);
     sync();
-    const observer = new ResizeObserver(sync);
+    const observer = new ResizeObserver(entries => {
+      const width = entries[0]?.contentRect.width;
+      if (width == null || (observedWidth != null && Math.abs(width - observedWidth) < 1)) return;
+      observedWidth = width;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        surfaceWidth = surface.clientWidth;
+        sync();
+      });
+    });
     observer.observe(surface);
-    mounted = { handles, observer, sync };
+    mounted = { handles, sync, dispose() {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    } };
   });
 })();

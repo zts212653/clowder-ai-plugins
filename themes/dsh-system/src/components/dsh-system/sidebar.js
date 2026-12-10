@@ -5,9 +5,11 @@
 
 (function () {
   const groupKey = 'dsh-system.sidebar-group';
-  CS.group = store.get(groupKey, 'project');
+  let savedGroup = CS.group = store.get(groupKey, 'project');
   onRender(() => {
-    if (store.get(groupKey, 'project') !== CS.group) store.set(groupKey, CS.group);
+    if (savedGroup === CS.group) return;
+    store.set(groupKey, CS.group);
+    savedGroup = CS.group;
   });
 
   const drawNav = PDL_COMPONENTS.navShell;
@@ -22,13 +24,9 @@
     const activity = btn(S.lang === 'en' ? 'Live activity' : '正在发生', {
       act: 'wsTool', iconOnly: true, icon: 'pulse', data: argAttrs({ k: 'home' })
     });
-    const toggle = btn(S.lang === 'en' ? 'Collapse sidebar' : '收起侧栏', {
-      act: 'toggle', iconOnly: true, icon: 'split2', cls: 'dsh-sidebar-collapse',
-      data: argAttrs({ path: 'cs.navHidden' })
-    });
     return drawNav({ ...props, slot: null, actions: [] }, scope, root).replace(start, () =>
       start + '<div class="dsh-shortcuts">' + shortcuts + works + '</div>' +
-      '<div class="dsh-workspace-label"><span>' + h(workspaceLabel) + '</span>' + activity + tools + toggle + '</div>');
+      '<div class="dsh-workspace-label"><span>' + h(workspaceLabel) + '</span>' + activity + tools + '</div>');
   };
   PDL_COMPONENTS.navShell.catalog = drawNav.catalog;
 
@@ -188,25 +186,20 @@
   };
 
   const rowHead = '#cafe-nav-scroll .cafe-trow > .lr-head[data-act="thread"]';
-  const clickDelay = 300, holdDelay = 360, dragSlop = 6;
-  let selectionTimer, press;
+  const holdDelay = 360, dragSlop = 6;
+  let press;
   function conversationHead(target) {
     const hit = target.closest('[data-act], button, input, textarea, select, a');
     return hit?.matches(rowHead) ? hit : null;
   }
-  document.addEventListener('click', event => {
+  document.addEventListener('dblclick', event => {
     const head = conversationHead(event.target);
-    if (!head || event.detail === 0) return; // Keep keyboard activation immediate.
+    if (!head) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    clearTimeout(selectionTimer);
     const id = head.dataset.id;
-    if (event.detail === 1) {
-      selectionTimer = setTimeout(() => A.thread({ id }), clickDelay);
-    } else if (event.detail === 2) {
-      labelEditor = null;
-      A.rename({ entity: 'thread', id });
-    }
+    labelEditor = null;
+    A.rename({ entity: 'thread', id });
   }, true);
 
   document.addEventListener('pointerdown', event => {
@@ -219,7 +212,6 @@
     };
     current.timer = setTimeout(() => {
       if (!row.isConnected) return;
-      clearTimeout(selectionTimer);
       current.armed = true;
       row.setAttribute('data-dsh-reorder', '');
     }, holdDelay);

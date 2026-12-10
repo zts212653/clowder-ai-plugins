@@ -100,10 +100,22 @@
   display: flex;
   gap: var(--sp-xs);
   overflow-x: auto;
-  scrollbar-width: thin;
   list-style: none;
   margin: 0;
   padding: 0;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .dsh-quota-standby ul {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+}
+.dsh-quota-standby ul::-webkit-scrollbar { width: 6px; height: 6px; }
+.dsh-quota-standby ul::-webkit-scrollbar-track { background: transparent; }
+.dsh-quota-standby ul::-webkit-scrollbar-button { display: none; }
+.dsh-quota-standby ul::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 6px;
 }
 .dsh-quota-standby li {
   flex: none;
