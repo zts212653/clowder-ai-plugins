@@ -1,5 +1,5 @@
 pluginId: official.uu-remote
-version: 0.1.25
+version: 0.1.26
 contractVersion: 0.4.0-candidate.0
 name: UU 远程竖屏工作台
 description:
@@ -88,6 +88,8 @@ configuration:
         label: 仅在需要我拍板时（待审批 / 提问 / @我）
       - value: decisions_and_done
         label: 需要我拍板 + 耗时任务全部跑完时（推荐）
+      - value: decisions_and_single_done
+        label: 需要我拍板 + 单个耗时任务跑完时（推荐）
   - key: uuDeepLink
     label: 点击通知唤醒协议（URL Scheme）
     description: 在支持点击动作的通道（如 ntfy）中附带的一键唤醒链接，默认拉起手机端网易 UU 远程。

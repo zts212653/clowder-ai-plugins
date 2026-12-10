@@ -506,6 +506,70 @@ test('official.uu-remote push monitor: silent baseline, one edge notification, c
   }
 });
 
+test('single-run completion mode notifies each long task as it finishes', async () => {
+  let now = 1_700_200_000_000;
+  let snapshot = {
+    decisions: [],
+    activeExecutions: [
+      { executionId: 'run-a', catId: 'dsh-desktop', catName: '鲸鲸', threadId: 't1', threadTitle: '任务A' },
+    ],
+  };
+  const host = pushHost({
+    pushChannel: 'ntfy',
+    pushTarget: 'https://ntfy.sh/clowder-test',
+    pushEvents: 'decisions_and_single_done',
+  });
+  const spy = jsonFetchSpy({});
+  const monitor = new PushMonitor({
+    host,
+    service: { snapshotForPush: async () => snapshot },
+    fetchImpl: spy.fetchImpl,
+    pollIntervalMs: 60_000,
+    now: () => now,
+  });
+  try {
+    await monitor.start();
+    assert.equal(spy.calls.length, 0, 'first snapshot is silent baseline');
+
+    now += 12_000;
+    snapshot = {
+      decisions: [],
+      activeExecutions: [
+        { executionId: 'run-a', catId: 'dsh-desktop', catName: '鲸鲸', threadId: 't1', threadTitle: '任务A' },
+        { executionId: 'run-b', catId: 'kimi', catName: '墨墨', threadId: 't2', threadTitle: '任务B' },
+      ],
+    };
+    await monitor.tick();
+    assert.equal(spy.calls.length, 0, 'both runs are still active');
+
+    now += 12_000;
+    snapshot = {
+      decisions: [],
+      activeExecutions: [
+        { executionId: 'run-b', catId: 'kimi', catName: '墨墨', threadId: 't2', threadTitle: '任务B' },
+      ],
+    };
+    await monitor.tick();
+    assert.equal(spy.calls.length, 1, 'finished run A produces one push while B keeps running');
+    const firstBody = JSON.parse(String(spy.calls[0]?.init?.body));
+    assert.match(firstBody.title, /任务A · 已完成/);
+    assert.match(firstBody.message, /鲸鲸 刚刚收工/);
+
+    now += 12_000;
+    snapshot = { decisions: [], activeExecutions: [] };
+    await monitor.tick();
+    assert.equal(spy.calls.length, 2, 'finished run B produces a second push');
+    const secondBody = JSON.parse(String(spy.calls[1]?.init?.body));
+    assert.match(secondBody.title, /任务B · 已完成/);
+    assert.match(secondBody.message, /墨墨 刚刚收工/);
+
+    await monitor.tick();
+    assert.equal(spy.calls.length, 2, 'no duplicate pushes');
+  } finally {
+    monitor.stop();
+  }
+});
+
 test('official.uu-remote push monitor suppresses events while the user screen is open', async () => {
   let presenceOpen = true;
   let now = 1_700_100_000_000;
@@ -698,11 +762,11 @@ test('official.uu-remote test-push action sends a test notification and reports 
   assert.equal(spy.calls.length, 2);
 });
 
-test('official.uu-remote 0.1.25 is a local-archive package with valid PDL console assets', () => {
+test('official.uu-remote 0.1.26 is a local-archive package with valid PDL console assets', () => {
   const root = '..';
   const manifest = parse(readFileSync(new URL(root + '/plugin.yaml', import.meta.url), 'utf8'));
   assert.equal(manifest.pluginId, 'official.uu-remote');
-  assert.equal(manifest.version, '0.1.25');
+  assert.equal(manifest.version, '0.1.26');
   const pdl = readFileSync(new URL(root + '/console/pdl.yaml', import.meta.url), 'utf8');
   assert.match(pdl, /ns: uuRemote/);
   assert.match(pdl, /node: uuRemote\.rotate/);
