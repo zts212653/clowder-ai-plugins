@@ -1,7 +1,7 @@
 import type { MemoryApprovalSourcePort, MemoryEntityProposalCapturePort, MemoryEntityProposalPort, MemoryEventPageSourcePort } from '@clowder-ai/plugin-memory-contract/proposals';
 import type { MemoryPageDocumentSourcePort } from '@clowder-ai/plugin-memory-contract/library';
 import type { MemoryAsrPersonMemoryPresentationPort, MemoryPeopleDeferredActionsPort, MemoryPeopleDeferredCapturePort, MemoryPeopleDeferredReadPort, MemoryPeopleLegacyReadPort, MemoryPeopleLegacyWritePort, MemoryPeoplePublicationPort, MemoryPeopleSubjectPort, MemoryPeopleOwnerMutationStore, MemoryPeopleBrowserOwnerActionStore, MemoryPeopleRedactionStore, MemoryPeopleProposalForgetReadStore, MemoryPeopleProposalForgetWriteStore, MemoryPeoplePersonForgetStore, MemoryDeferredPersonDailyPort, MemoryPeopleOpportunityPort } from '@clowder-ai/plugin-memory-contract/people';
-import type { MemoryThreadOverviewPort, CueInvocationAdmission, MemoryCueInvocationPort, MemoryCueToolSourcePort, MemoryRecallPageSourcePort } from '@clowder-ai/plugin-memory-contract/cue';
+import type { CueInvocationAdmission, MemoryCueInvocationPort, MemoryCueToolSourcePort, MemoryRecallPageSourcePort } from '@clowder-ai/plugin-memory-contract/cue';
 import type { RecallInvocationOwner, ReflectionLedgerRequest } from '@clowder-ai/plugin-memory-contract/governance';
 import type { CanonicalSearchCandidate, MessageNavigationAdmission, MessageNavigationRead, MessagePassageCandidate, MessageSearchAdmission } from '@clowder-ai/plugin-memory-contract/search';
 import type { MemoryRecallLifecycleSourcePort, MemoryRecallTrajectorySourcePort } from '@clowder-ai/plugin-memory-contract/recall';
@@ -32,7 +32,6 @@ export interface MemoryHostPorts {
   readonly memoryAsrPersonMemoryPresentation?: MemoryAsrPersonMemoryPresentationPort;
   readonly memoryPageDocuments?: MemoryPageDocumentSourcePort;
   readonly memoryRecallPage?: MemoryRecallPageSourcePort;
-  readonly memoryThreadOverview?: MemoryThreadOverviewPort;
   readonly memoryCueInvocation?: MemoryCueInvocationPort;
   readonly memoryCueTools?: MemoryCueToolSourcePort;
   readonly memoryEventPage?: MemoryEventPageSourcePort;

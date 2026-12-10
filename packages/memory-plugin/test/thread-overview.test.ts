@@ -8,7 +8,12 @@ import {
   memoryThreadOverviewResolveResultSchema,
 } from '@clowder-ai/plugin-memory-contract/cue';
 import Database from 'better-sqlite3';
-import { dispatchThreadOverview } from '../src/operations/thread-overview.js';
+import type { TurnInitPayload, TurnProviderSettlePayload } from '@clowder-ai/plugin-contract';
+import type { PluginActionContext, PluginThreadHost } from '@clowder-ai/plugin-sdk';
+import { createThreadOverviewRepository } from '../src/curation/thread-overview-repository.js';
+import { createPreparedCueTools } from '../src/operations/cue-tools.js';
+import { createThreadOverviewOpening } from '../src/operations/thread-overview-opening.js';
+import { createOwnedThreadOverviewRead, createThreadOverviewCueRead, dispatchThreadOverview } from '../src/operations/thread-overview.js';
 
 const overview = 'A staged rollout has an owner checkpoint. （来源：old#proof）';
 const revision = createHash('sha256').update(overview).digest('hex');
@@ -142,6 +147,106 @@ test('F321 rejects an amended exact opening and revocation after the native read
     status: 'not_available',
     invalidationReason: 'source_forgotten',
   });
+});
+
+test('F321 bounded owner opening produces a drillable historical clue only after provider delivery', async (t) => {
+  const f = fixture(t);
+  f.db.exec("INSERT INTO evidence_fts(evidence_fts) VALUES ('rebuild')");
+  const repository = createThreadOverviewRepository(f.db, 'owner', f.native);
+  const storage = { db: f.db, runWrite: async <T>(operation: () => T | Promise<T>) => operation() };
+  const cueTools = await createPreparedCueTools(storage, undefined, {
+    readOverviewCue: createThreadOverviewCueRead(repository, 'owner'),
+  });
+  assert.ok(cueTools.overviewHandles);
+  const owner = {
+    userId: 'owner', threadId: 'active', catId: 'cat', invocationId: 'active-invocation',
+    ownerAuthProvenance: 'strict', originTriggerMessageId: 'trigger', async assertCurrent() {},
+  } satisfies PluginActionContext;
+  const turn = {
+    ownerUserId: owner.userId, threadId: owner.threadId, catId: owner.catId, invocationId: owner.invocationId,
+    sessionEpoch: 0, triggerMessage: { id: 'trigger', text: 'rollout', origin: 'human' },
+    recentMessageRefs: [], turnSignals: { ownerInput: 'interactive' },
+    presentationBudget: { maxChars: 12_000, maxFragments: 6 },
+    presentation: { phase: 'prepare_presentation', attemptRef: 'attempt-one' },
+  } satisfies TurnInitPayload;
+  let priorQueuedOwner = true;
+  let openingRevision = 'revision-1';
+  const threads: Pick<PluginThreadHost, 'get' | 'history'> = {
+    async get(threadId) {
+      return { id: threadId, createdBy: 'owner', title: 'Active', deepLinkUrl: '/thread/active', createdAt: 1, lastActiveAt: 3, preferredCats: [], featureRefs: [] };
+    },
+    async history(_threadId, query) {
+      if (query.kind === 'inspect') {
+        assert.equal(query.messageId, 'trigger');
+        return {
+          kind: 'inspect', published: true,
+          message: {
+            id: 'trigger', threadId: 'active', userId: 'owner', catId: null, content: 'rollout', mentions: [],
+            timestamp: 3, sourceRevision: openingRevision, from: { kind: 'user', userId: 'owner' },
+          },
+        };
+      }
+      assert.equal(query.kind, 'forward');
+      assert.equal(query.includeQueuedUserMessages, true);
+      return {
+        kind: 'forward', scanIncomplete: false, scanned: [
+          ...(priorQueuedOwner ? [{ id: 'queued', cursor: 'queued', timestamp: 2, textLength: 0, ownerAuthored: true as const, message: null }] : []),
+          { id: 'trigger', cursor: 'trigger', timestamp: 3, textLength: 7, ownerAuthored: true, message: null },
+        ],
+      };
+    },
+  };
+  const opening = createThreadOverviewOpening(storage, 'owner', threads, repository, cueTools.overviewHandles, () => true);
+  t.after(() => opening.close());
+  assert.deepEqual(await opening.init(turn, owner), { fragments: [] });
+  priorQueuedOwner = false;
+  assert.deepEqual(await opening.init({ ...turn, turnSignals: {} }, owner), { fragments: [] });
+  assert.deepEqual(await opening.init(turn, { ...owner, ownerAuthProvenance: 'compatibility_fallback' }), { fragments: [] });
+  const queued = { ...turn, turnSignals: { ownerInput: 'queued' as const } };
+  const prepared = await opening.init(queued, owner);
+  const offer = prepared.presentationPlan?.offers[0];
+  assert.ok(offer);
+  const clue = offer.envelope.segments.clue;
+  assert.match(clue ?? '', /Historical thread clue \(T2\): Old thread/);
+  assert.match(clue ?? '', /old#proof/);
+  const handle = clue?.match(/"handle":"([^"]+)"/)?.[1];
+  assert.ok(handle);
+  const drill = { operation: 'cue.drill', input: { handle, requestId: 'read-f321' } };
+  assert.deepEqual(await cueTools.dispatch(drill, undefined, owner), { status: 409, error: 'presentation_required' });
+  const invalidation = {
+    ...queued, presentation: undefined,
+    turnSignals: { ...queued.turnSignals, lifecycleValidation: {
+      fragments: [{ id: offer.opaqueRef, presentationKey: offer.opaqueRef, opaqueRefs: [offer.opaqueRef] }],
+    } },
+  };
+  assert.equal((await opening.init(invalidation, owner)).fragments.length, 1);
+  openingRevision = 'revision-2';
+  assert.deepEqual(await opening.init(invalidation, owner), { fragments: [] });
+  openingRevision = 'revision-1';
+
+  const retry = { ...queued, presentation: { ...queued.presentation, attemptRef: 'attempt-two' } };
+  const replayed = await opening.init(retry, owner);
+  assert.deepEqual(replayed.presentationPlan?.offers, [offer]);
+  const settlement = {
+    ownerUserId: owner.userId, threadId: owner.threadId, catId: owner.catId, invocationId: owner.invocationId,
+    sessionEpoch: turn.sessionEpoch, phase: 'settle_presentation', attemptRef: retry.presentation.attemptRef,
+    deliveredRefs: [offer.opaqueRef], delivery: { generationId: 'actual-provider-generation', occurredAt: offer.validFrom },
+  } satisfies TurnProviderSettlePayload;
+  assert.deepEqual(await opening.settle(settlement, { ...owner, ownerAuthProvenance: 'unknown' }), { settledRefs: [] });
+  assert.deepEqual(await opening.settle({ ...settlement, attemptRef: turn.presentation.attemptRef }, owner), { settledRefs: [] });
+  assert.deepEqual(await opening.settle(settlement, owner), { settledRefs: [offer.opaqueRef] });
+  assert.deepEqual(await opening.init(retry, owner), { fragments: [] });
+  assert.deepEqual(await opening.settle(settlement, owner), { settledRefs: [] });
+
+  const read = await cueTools.dispatch(drill, undefined, owner);
+  assert.equal(read.status, 'ok');
+  assert.deepEqual(await cueTools.dispatch(drill, undefined, { ...owner, userId: 'foreign' }), { status: 404, error: 'not_available' });
+  const direct = createOwnedThreadOverviewRead(repository, 'owner');
+  const coordinates = { operation: 'cue.thread_overview.read', input: { threadId: 'old', expectedRevision: revision } };
+  assert.equal((await direct(coordinates, owner)).status, 'ok');
+  assert.deepEqual(await direct(coordinates, { ...owner, userId: 'foreign' }), { status: 'not_available', invalidationReason: 'scope_revoked' });
+  f.revoke();
+  assert.deepEqual(await cueTools.dispatch(drill, undefined, owner), { status: 404, error: 'not_available' });
 });
 
 test('F321 preserves legacy fallback citations and recall suppression fences', async (t) => {

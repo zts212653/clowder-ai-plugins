@@ -36,8 +36,10 @@ import { PROFILE_OPENING_PRIMER_PREFIX, type readRelationshipOpeningCue } from '
 import { TasteMemoryLifecycleStore } from '../taste/TasteMemoryLifecycleStore.js';
 import { FileTasteRepository } from '../taste/TasteRepository.js';
 import { createCuePreparationContext, type CuePreparationContext } from './cue-preparation-context.js';
+import { isThreadOverviewCue, type createThreadOverviewCueRead } from './thread-overview.js';
 
 type PersonCueSource = ReturnType<typeof import('./people-entity-cue-source.js').createPersonEntityCueSource>;
+type OverviewCueRead = ReturnType<typeof createThreadOverviewCueRead>;
 
 type Storage = Pick<Awaited<ReturnType<typeof openMemoryStorage>>, 'db' | 'runWrite'>;
 const failure = <Status extends 400 | 404 | 409 | 410 | 503>(status: Status, error: string) => ({ status, error });
@@ -61,9 +63,10 @@ export async function createCueTools(
     messaging?: Pick<PluginMessagingHost, 'get' | 'readPublished'>;
   },
   matter: Pick<MatterMemoryService, 'discoverySource' | 'readReceipt'>,
-  { useSdkPreparation = false, readProfileCue, personCue }: {
+  { useSdkPreparation = false, readProfileCue, personCue, readOverviewCue }: {
     useSdkPreparation?: boolean;
     personCue?: PersonCueSource;
+    readOverviewCue?: OverviewCueRead;
     readProfileCue?: (coordinate: MemoryCueDrillCoordinate) => ReturnType<typeof readRelationshipOpeningCue>;
   } = {},
 ) {
@@ -98,8 +101,8 @@ export async function createCueTools(
     const { threads, messaging } = ports;
     if (!config?.homeProjectPath || !memoryData.tasteProjectRoot || !taste ||
         !threads?.activeInvocation || !threads.scopedTimeline || !threads.history || !messaging?.readPublished)
-      return taste || readProfileCue || personCue
-        ? createPreparedCueTools(storage, source, { taste, readProfileCue, personCue, readProjectCue: options.readProjectCue })
+      return taste || readProfileCue || personCue || readOverviewCue
+        ? createPreparedCueTools(storage, source, { taste, readProfileCue, personCue, readOverviewCue, readProjectCue: options.readProjectCue })
         : undefined;
     const messages = createPublishedPreparationMessageSources(
       storage.db, threads, messaging, assertSdkCueCurrent, embedding, memoryData.tasteProjectRoot,
@@ -119,7 +122,7 @@ export async function createCueTools(
     return createPreparedCueTools(storage, undefined, {
       preparationContext: createCuePreparationContext({ ownerUserId: config.ownerUserId, threads, messaging }),
       sources: new OwnerPreparationSources({ project, messages, taste, matters: matter, readMatterDrill }),
-      taste, readProfileCue, personCue, readProjectCue: options.readProjectCue,
+      taste, readProfileCue, personCue, readOverviewCue, readProjectCue: options.readProjectCue,
     });
   }
   if (!config?.homeProjectPath || !memoryData.tasteProjectRoot || !taste || !currentWorkPreparationScope ||
@@ -156,6 +159,7 @@ export async function createPreparedCueTools(
       taste?: CanonicalTasteMemoryCueSource;
       readProjectCue?: (input: Parameters<typeof readIndexedProjectCue>[2]) => ReturnType<typeof readIndexedProjectCue>;
       personCue?: PersonCueSource;
+      readOverviewCue?: OverviewCueRead;
       readProfileCue?: (coordinate: MemoryCueDrillCoordinate) => ReturnType<typeof readRelationshipOpeningCue>;
       native?: MemoryCueToolSourcePort;
       now?: () => number;
@@ -185,7 +189,7 @@ export async function createPreparedCueTools(
   async function assertCurrent() {
     const context = action.getStore();
     context?.signal.throwIfAborted();
-    if (preparationContext || ((deps.readProfileCue || deps.personCue) && context?.caller)) return assertSdkCueCurrent();
+    if (preparationContext || ((deps.readProfileCue || deps.personCue || deps.readOverviewCue) && context?.caller)) return assertSdkCueCurrent();
     if (source) await source.assertCurrent();
     else throw new Error('Cue invocation is no longer current');
     context?.signal.throwIfAborted();
@@ -282,6 +286,9 @@ export async function createPreparedCueTools(
         .catch(() => ({ status: 'source_read_failed' as const }));
     if (coordinate.family === 'profile' && coordinate.anchor.startsWith(PROFILE_OPENING_PRIMER_PREFIX) && deps.readProfileCue)
       return deps.readProfileCue(coordinate).catch(() => ({ status: 'source_read_failed' as const }));
+    if (deps.readOverviewCue && isThreadOverviewCue(coordinate))
+      return deps.readOverviewCue(coordinate, action.getStore()?.signal ?? AbortSignal.timeout(2_000))
+        .catch(() => ({ status: 'source_read_failed' as const }));
     if (coordinate.family === 'taste' && deps.taste) {
       return deps.taste.read({
         ownerUserId: coordinate.scope.ownerUserId, anchor: coordinate.anchor, expectedRevision: coordinate.revision,
@@ -307,6 +314,7 @@ export async function createPreparedCueTools(
     tastePresentation,
     entityCue: deps.personCue && { people: deps.personCue, handles, episodes },
     profileOpeningHandles: deps.readProfileCue ? handles : undefined,
+    overviewHandles: deps.readOverviewCue ? { handles, episodes } : undefined,
     async dispatch(value: unknown, parentSignal?: AbortSignal, caller?: PluginActionContext) {
       const signal = AbortSignal.any([AbortSignal.timeout(2_000), ...(parentSignal ? [parentSignal] : []),
         ...(caller?.signal && caller.signal !== parentSignal ? [caller.signal] : [])]);
@@ -316,7 +324,7 @@ export async function createPreparedCueTools(
         if (preparationContext && !caller)
           return request.operation === 'cue.prepare' ? prepareUnavailable : failure(404, 'not_available');
         const receivedAt = preparationContext ? now() : native?.requestReceivedAt() ?? now();
-        const identity = (preparationContext || deps.readProfileCue || deps.personCue) && caller
+        const identity = (preparationContext || deps.readProfileCue || deps.personCue || deps.readOverviewCue) && caller
           ? { userId: caller.userId, viewer: caller.catId === 'user' ? { type: 'user' as const } : { type: 'cat' as const, catId: caller.catId },
               threadId: caller.threadId, invocationId: caller.invocationId }
           : await source?.caller();
@@ -339,6 +347,7 @@ export async function createPreparedCueTools(
           if (deps.personCue && 'coordinate' in result && result.coordinate.family === 'person_memory' &&
               result.coordinate.resolverFamily === 'person_entity' && result.coordinate.anchor.startsWith('person-memory:'))
             return result;
+          if (deps.readOverviewCue && 'coordinate' in result && isThreadOverviewCue(result.coordinate)) return result;
           if (hasWorkScope || (!result.ok && result.reason === 'presentation_required')) return result;
           if (preparationContext && 'coordinate' in result && result.coordinate.opportunityId.startsWith('preparation-')) return result;
           if (deps.readProfileCue && 'coordinate' in result && result.coordinate.family === 'profile' &&

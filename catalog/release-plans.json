@@ -781,12 +781,12 @@
     },
     {
       "pluginId": "official.memory",
-      "version": "0.1.0-candidate.62",
-      "integrity": "sha512-XCXvjNzuCqT6og0acn4ug8SsgLSjgJbWe3Ocv21mZYBcUdSl+7Ty8UkLecvWK5D6VbeA5SI+DF/juMu53b7qSg==",
+      "version": "0.1.0-candidate.63",
+      "integrity": "sha512-/uURRR9AGeLqiTC1I4KXpDt0yCM0qoVdR5hGhSDd1nzqldyiVGoA3jhVu3s8dsuXJilecHPCdiMRN1cgb4w3tA==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-14T08:00:00Z",
-      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/308",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/318",
       "reason": "Public discovery awaits acceptance of the exact paired Host, the live Memory predecessor upgrade path, and the published npm archive.",
       "condition": "Verify the matching Host admits and exercises this exact archive. Validate upgrade from and rollback to the live 0.1.0-candidate.44 predecessor using isolated historical Memory data, and verify the published npm archive matches the candidate integrity and shasum. Then review live catalog activation separately."
     }

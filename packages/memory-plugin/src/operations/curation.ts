@@ -159,6 +159,7 @@ export function createCurationRuntime({
   }
 
   return {
+    enabled: () => normalize().enabled,
     async dispatch(value: unknown) {
       const request = curationDispatchSchema.parse(value);
       await assertCurrent();

@@ -200,6 +200,8 @@ export type PluginThreadHistoryRequest =
       readonly until?: string | null;
       readonly startedAt?: number;
       readonly limit: number;
+      /** Include queued owner positions. Unpublished message bodies stay omitted. */
+      readonly includeQueuedUserMessages?: true;
     };
 
 /** A traversed timeline position; body content is supplied only for readable rows. */
@@ -208,6 +210,8 @@ export interface PluginScannedMessage {
   readonly cursor: string;
   readonly timestamp: number;
   readonly textLength: number;
+  /** An owned user-authored position, without exposing a queued body. */
+  readonly ownerAuthored?: true;
   readonly message: import('./message-read.js').PluginMessage | null;
 }
 

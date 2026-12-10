@@ -21,6 +21,7 @@ import { z } from 'zod';
 import type { createTasteTurnPresentation } from '../cue/taste-turn-presentation.js';
 import type { createEntityNudgeHooks } from '../entity-nudge/entity-nudge-hooks.js';
 import type { MemoryHostPorts } from '../host-port.js';
+import type { createThreadOverviewOpening } from '../operations/thread-overview-opening.js';
 import type { createProfileRelationshipOpening } from '../profile/profile-relationship-opening.js';
 import { projectOpportunitySourceRefs } from './private-asr-reentry.js';
 import type { createPrivateWriteOpportunities } from './private-write-opportunities.js';
@@ -181,6 +182,7 @@ export function createAsrPersonMemoryPresentation(
   owned?: PrivatePresentation,
   taste?: ReturnType<typeof createTasteTurnPresentation>,
   profile?: Pick<ReturnType<typeof createProfileRelationshipOpening>, 'offeredRef' | 'settle'>,
+  overview?: Pick<ReturnType<typeof createThreadOverviewOpening>, 'offeredRefs' | 'settle'>,
 ) {
   const asrEnabled = Boolean(native || owned);
   const pending = new Map<string, Map<string, ReadonlyMap<string, SlotWindow>>>();
@@ -387,7 +389,10 @@ export function createAsrPersonMemoryPresentation(
         const tasteRef = taste?.offeredRef(value, caller);
         const entityRef = base.offeredRef?.(value, caller);
         const profileRef = profile?.offeredRef(value, caller);
-        const asrRefs = value.deliveredRefs.filter((ref) => ref !== tasteRef && ref !== entityRef && ref !== profileRef);
+        const overviewRefs = overview?.offeredRefs(value, caller) ?? [];
+        const deliveredOverview = value.deliveredRefs.filter((ref) => overviewRefs.includes(ref));
+        const asrRefs = value.deliveredRefs.filter((ref) =>
+          ref !== tasteRef && ref !== entityRef && ref !== profileRef && !overviewRefs.includes(ref));
         const asrSlots = pending.get(scopeKey(value))?.get(attemptKey(value));
         if (asrRefs.some((ref) => !asrSlots?.has(ref))) return { settledRefs: [] };
         const results = await Promise.all([
@@ -398,6 +403,8 @@ export function createAsrPersonMemoryPresentation(
             ? base.settle?.({ ...value, deliveredRefs: [entityRef] }, caller) : undefined,
           caller && profileRef && value.deliveredRefs.includes(profileRef)
             ? profile?.settle({ ...value, deliveredRefs: [profileRef] }, caller) : undefined,
+          caller && deliveredOverview.length
+            ? overview?.settle({ ...value, deliveredRefs: deliveredOverview }, caller) : undefined,
         ]);
         return { settledRefs: results.flatMap((result) => result?.settledRefs ?? []) };
       }

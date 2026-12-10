@@ -87,7 +87,8 @@ import { createOwnedThreadKv } from './operations/kv.js';
 import { createMatterService, dispatchMatter, prepareMatterOpening } from './operations/matter.js';
 import { createCueTools } from './operations/cue-tools.js';
 import { dispatchCueBatchRead, dispatchCueMatterRead, dispatchCueSourceSummary } from './operations/cue-read.js';
-import { dispatchThreadOverview } from './operations/thread-overview.js';
+import { createOwnedThreadOverviewRead, createThreadOverviewCueRead } from './operations/thread-overview.js';
+import { createThreadOverviewOpening } from './operations/thread-overview-opening.js';
 import { dispatchCueRecallPage, dispatchCueRecallPageStats, dispatchCueRecallThreadEvents } from './operations/cue-recall-page.js';
 import { createRecallCueSourceView } from './operations/recall-cue-source-view.js';
 import { createOwnedRecallPageSource } from './operations/owned-recall-page-source.js';
@@ -304,7 +305,7 @@ function memoryDescriptor({ profileOwnerActionReady, tasteReady, tasteViewReady,
       ...(navigationSourceReady ? ['search.navigation_source'] : []),
       ...(searchAnswerReadReady ? ['search.answer.read'] : []),
       ...(searchAnswerPublicationReady ? ['search.answer.publication'] : []),
-      ...(threadOverviewReady ? ['cue.thread_overview.resolve', 'cue.thread_overview.read'] : []),
+      ...(threadOverviewReady ? ['cue.thread_overview.read'] : []),
       ...Object.keys(profileOutputSchemas),
       CAPSULE_APPROVAL_OPERATION,
       CORPUS_APPROVAL_OPERATION,
@@ -468,10 +469,26 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
     ports.memoryDatabase.installPrivateSqlite ? memoryData.diaryOwnerUserId : undefined,
   );
   const publishGovernance = ports.memoryDatabase.installPrivateSqlite ? await createPublishGovernance(storage) : undefined;
+  const { globalDbPath, globalKnowledge } = memoryData;
+  const startupOwner = memoryData.projectIndex?.ownerUserId ?? memoryData.tasteOwnerUserId ??
+    memoryData.diaryOwnerUserId ?? globalKnowledge?.ownerUserId;
+  const overviewOwner = startupOwner;
+  const overviewRepository = overviewOwner && ports.threads?.history && createThreadOverviewRepository(
+    storage.db, overviewOwner, createThreadOverviewSources({
+      get: ports.threads.get.bind(ports.threads),
+      list: ports.threads.list.bind(ports.threads),
+      readMessages: ports.threads.readMessages.bind(ports.threads),
+      history: ports.threads.history.bind(ports.threads),
+    }, overviewOwner),
+  );
+  const overviewRead = overviewOwner && overviewRepository
+    ? createOwnedThreadOverviewRead(overviewRepository, overviewOwner) : undefined;
   const profileMembers = ports.members;
   const cueTools = await createCueTools(storage, { ...ports, memoryData }, matter, {
     useSdkPreparation: true,
     personCue,
+    readOverviewCue: overviewOwner && overviewRepository
+      ? createThreadOverviewCueRead(overviewRepository, overviewOwner) : undefined,
     readProfileCue: ports.memoryDatabase.installPrivateSqlite && profileMembers
       ? (coordinate) => readRelationshipOpeningCue(profileRepository, profileMembers, coordinate) : undefined,
   });
@@ -526,9 +543,6 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
     peopleProposals.createFeedbackContext(peopleOwnerId);
   const readEntityProposals = entityProposals && createWorkerEntityProposalRead(storage.db);
   const taste = memoryData.tasteProjectRoot && createTasteDispatch(storage.db, memoryData.tasteProjectRoot, memorySource, memoryData.tastePrivateRoot);
-  const { globalDbPath, globalKnowledge } = memoryData;
-  const startupOwner = memoryData.projectIndex?.ownerUserId ?? memoryData.tasteOwnerUserId ??
-    memoryData.diaryOwnerUserId ?? globalKnowledge?.ownerUserId;
   if (startupOwner) {
     openingProfile.refresh(startupOwner);
     await openingProfile.primeMembers();
@@ -538,8 +552,15 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
         members: profileMembers, threads: ports.threads, messaging: ports.messaging,
       }, cueTools.profileOpeningHandles)
     : undefined;
-  const turnHooks = peopleProposals || tastePresentation || relationshipOpening
-    ? createAsrPersonMemoryPresentation(memorySource, undefined, entityNudgeHooks, peopleProposals?.asrPresentation, tastePresentation, relationshipOpening)
+  const overviewOpening = overviewOwner && overviewRepository && cueTools?.overviewHandles && ports.threads?.history
+    ? createThreadOverviewOpening(storage, overviewOwner, ports.threads, overviewRepository, cueTools.overviewHandles,
+        curation ? curation.enabled : () => process.env.F102_ABSTRACTIVE === 'on')
+    : undefined;
+  const turnHooks = peopleProposals || tastePresentation || relationshipOpening || overviewOpening
+    ? createAsrPersonMemoryPresentation(
+        memorySource, undefined, entityNudgeHooks, peopleProposals?.asrPresentation, tastePresentation,
+        relationshipOpening, overviewOpening,
+      )
     : entityNudgeHooks;
   const distillation = startupOwner && globalDbPath && createDistillation(storage, memorySource,
     { dataDir: memoryData.dataDir, globalDbPath, ownerUserId: startupOwner });
@@ -718,15 +739,6 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
       })
       : undefined,
   });
-  const overviewOwner = memoryData.projectIndex?.ownerUserId ?? startupOwner;
-  const overviewRepository = overviewOwner && ports.threads?.history && createThreadOverviewRepository(
-    storage.db, overviewOwner, createThreadOverviewSources({
-      get: ports.threads.get.bind(ports.threads),
-      list: ports.threads.list.bind(ports.threads),
-      readMessages: ports.threads.readMessages.bind(ports.threads),
-      history: ports.threads.history.bind(ports.threads),
-    }, overviewOwner),
-  );
   const cueSourceDisplay = ports.threads?.invocationBinding && ports.threads.history &&
     createCueSourceDisplayDispatch({
       episodes: new MemoryCueEpisodeStore(storage.db),
@@ -858,7 +870,7 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
     navigationSourceReady: Boolean(navigationSource),
     searchAnswerReadReady: Boolean(searchAnswerRead),
     searchAnswerPublicationReady: Boolean(searchAnswerPublication),
-    threadOverviewReady: Boolean(ports.memoryThreadOverview),
+    threadOverviewReady: Boolean(overviewRead),
     peopleForgetReady: Boolean(privatePersonForget || (ports.memoryPeopleProposalForgetRead && ports.memoryPeopleProposalForgetWrite && ports.memoryPeoplePersonForget)),
     peopleProposalWriteReady: Boolean(peopleProposals || (ports.memoryPeopleRead?.readProposalMessage && ports.memoryPeopleWrite?.changePublication && ports.memoryPeoplePublication)),
     ownedPeopleProposalsReady: Boolean(peopleProposals),
@@ -892,6 +904,7 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
     dispose: async () => {
       turnHooks.close();
       relationshipOpening?.close();
+      overviewOpening?.close();
       continuityRecall?.close();
       recallShadow.close();
       if (peopleProposals) await peopleProposals.close();
@@ -933,23 +946,28 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
         const turn = value as (TurnInitPayload & { phase?: string }) | null;
         if (!turn?.triggerMessage || turn.phase)
           return turnHooks.init(value, caller);
-        const [result, feedback, relationship, matterOpening] = await Promise.all([
+        const [result, feedback, relationship, matterOpening, overview] = await Promise.all([
           turnHooks.init(value, caller),
           turn.turnSignals?.lifecycleValidation || !preparePeopleFeedback ? undefined : preparePeopleFeedback(turn, caller).catch(() => []),
           caller ? relationshipOpening?.init(turn, caller).catch(() => undefined) : undefined,
           prepareMatterOpening(matter, turn, caller).catch(() => []),
+          caller ? overviewOpening?.init(turn, caller).catch(() => undefined) : undefined,
           caller && caller.userId === startupOwner && caller.userId === turn.ownerUserId &&
             caller.catId === turn.catId && caller.threadId === turn.threadId && caller.invocationId === turn.invocationId &&
             !turn.turnSignals?.lifecycleValidation
             ? openingProfile.refreshMember(caller.catId, () => caller.assertCurrent()).catch(() => undefined) : undefined,
         ]);
-        if (!('fragments' in result) || (!feedback?.length && !relationship && !matterOpening.length)) return result;
-        const profilePlan = relationship?.presentationPlan;
-        const plan = result.presentationPlan;
+        if (!('fragments' in result) || (!feedback?.length && !relationship && !matterOpening.length && !overview)) return result;
+        const plans = [relationship?.presentationPlan, overview?.presentationPlan, result.presentationPlan]
+          .filter((plan) => plan !== undefined);
         return {
           ...result,
-          fragments: [...(relationship?.fragments ?? []), ...result.fragments, ...(feedback ?? []), ...matterOpening],
-          ...(profilePlan && { presentationPlan: plan ? { ...plan, offers: [...profilePlan.offers, ...plan.offers] } : profilePlan }),
+          fragments: [...(relationship?.fragments ?? []), ...(overview?.fragments ?? []), ...result.fragments, ...(feedback ?? []), ...matterOpening],
+          ...(plans.length && { presentationPlan: {
+            attemptRef: plans[0].attemptRef,
+            offers: plans.flatMap((plan) => plan.offers),
+            omitted: plans.flatMap((plan) => plan.omitted),
+          } }),
         };
       },
       'memory.turnClosed': async (value: unknown, caller?: import('@clowder-ai/plugin-sdk').PluginActionContext) => {
@@ -961,6 +979,7 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
           return;
         }
         relationshipOpening?.ended(ended, caller);
+        overviewOpening?.ended(ended, caller);
         const observedOpening = caller.userId === startupOwner
           ? recordObservedProfileOpenings(storage, caller, ended.observedSessionFragments) : undefined;
         if (ended.status !== 'completed' || !ended.assistantMessageRef) {
@@ -1088,8 +1107,8 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
             operation === 'profile.proposals.by_target') && profileProposalDecisions)
             return profileProposalDecisions(input, caller, ownerContext);
           if (operation === 'approvals.read' && approvalRead) return approvalRead(input, caller, ownerContext);
-          if ((operation === 'cue.thread_overview.resolve' || operation === 'cue.thread_overview.read') && ports.memoryThreadOverview)
-            return dispatchThreadOverview(storage.db, memorySource, ports.memoryThreadOverview, input, caller?.signal);
+          if (operation === 'cue.thread_overview.read' && overviewRead)
+            return overviewRead(input, caller);
           if (operation === 'search.answer.publication' && searchAnswerPublication)
             return dispatchSearchAnswerPublication(storage, searchAnswerPublication, caller, input, memoryData.tasteProjectRoot);
           if (operation === 'search.answer.read' && searchAnswerRead)

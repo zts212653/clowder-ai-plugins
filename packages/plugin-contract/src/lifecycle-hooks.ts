@@ -114,6 +114,8 @@ export interface TurnInitPayload extends LifecycleScope {
   readonly recentMessageRefs: readonly string[];
   readonly turnSignals?: Readonly<Record<string, unknown>> & {
     readonly lifecycleValidation?: LifecycleFragmentValidation;
+    /** Authenticated causal owner input from a non-live conversation. */
+    readonly ownerInput?: 'interactive' | 'queued';
   };
   readonly presentationBudget: { readonly maxChars: number; readonly maxFragments: number };
   readonly presentation?: TurnPresentationPreparation;
