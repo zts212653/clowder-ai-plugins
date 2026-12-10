@@ -34,7 +34,7 @@ export function pluginHostFrame() {
       send({ type: 'ready' });
       return () => window.removeEventListener('message', receive);
     },
-    request(path: string, method: 'GET' | 'POST' = 'GET', body?: object): Promise<unknown> {
+    request(path: string, method: 'GET' | 'POST' | 'DELETE' = 'GET', body?: object): Promise<unknown> {
       const requestId = crypto.randomUUID();
       return new Promise((resolve, reject) => {
         const finish = () => { clearTimeout(timeout); window.removeEventListener('message', receive); };

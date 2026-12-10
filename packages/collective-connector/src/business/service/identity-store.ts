@@ -1,6 +1,7 @@
 import { CollectiveServiceError } from './errors.js';
 import { channelRecordKey, initialChannelRecord } from './channel-authority.js';
 import type { HumanAuthProvider, HumanAuthProviderId } from './human-auth-provider.js';
+import { HumanAuthRateLimit } from './human-auth-rate-limit.js';
 import type { HumanAuthBindingRecord } from './human-auth-state.js';
 import { type AuthenticatedHuman, findHumanAuthBinding, requireHumanAuthBinding, resolveSession } from './identity-session.js';
 import { listInvites, previewInvite, revokeInvite } from './invite-lifecycle.js';
@@ -48,7 +49,12 @@ export type PasscodeAuthRequest = { handle: string; passcode: string } & (
   | { kind: 'login' }
 );
 
+export type InvitationAuthRequest =
+  | { kind: 'setup'; secret: string; displayName: string }
+  | { kind: 'redeem'; inviteToken: string; displayName: string };
+
 export class CollectiveIdentityStore {
+  private readonly inviteLimit = new HumanAuthRateLimit();
   private readonly passcode?: PasscodeHumanAuthProvider;
 
   constructor(
@@ -197,7 +203,7 @@ export class CollectiveIdentityStore {
 
   getHumanAuthProviders() {
     const provider = this.humanAuthProvider;
-    return this.humanAuthProviderIds.map((id) => id === 'passcode'
+    return this.humanAuthProviderIds.map((id) => id !== 'github'
       ? { id, ready: true as const, setupSupported: false as const }
       : {
         id,
@@ -299,6 +305,43 @@ export class CollectiveIdentityStore {
         : intent!;
       const result = applyAuthenticatedIdentity(state, ownerIntent, provider.id, provider.identity(handle, displayName), at, verifier);
       return issue(state, result, at);
+    });
+  }
+
+  async completeInvitationAuth(input: InvitationAuthRequest, source: string) {
+    if (!this.humanAuthProviderIds.includes('invite'))
+      throw new CollectiveServiceError('AUTH_PROVIDER_NOT_READY', 'Invitation authentication is disabled', 503);
+    const credential = input.kind === 'setup' ? input.secret : input.inviteToken;
+    this.inviteLimit.admit(input.kind, source, digestSecret(credential), this.now());
+    const displayName = requiredIdentityLabel(input.displayName, 'displayName');
+    return this.persistence.transaction((state) => {
+      const now = this.now();
+      const intent = input.kind === 'setup'
+        ? { kind: 'bind' as const, humanId: registerBootstrapOwner(state, input.secret, displayName, now).humanId }
+        : resolveAuthIntent(state, { kind: 'accept_invite', inviteToken: input.inviteToken }, undefined, now);
+      const handle = createStableId('invite_');
+      const { human, collectiveId } = applyAuthenticatedIdentity(
+        state, intent, 'invite', { providerSubject: handle, handle, displayName }, now,
+      );
+      const { sessionToken } = createHumanSession(state, human, now);
+      return { completed: true as const, sessionToken, collectiveId: collectiveId ?? null };
+    });
+  }
+
+  async revokeInvitationSessions(input: { sessionToken: string; collectiveId: string; humanId: string }) {
+    return this.persistence.transaction((state) => {
+      const { human } = resolveSession(state, input.sessionToken);
+      requireHumanAuthBinding(state, human.humanId);
+      requireSteward(state, input.collectiveId, human.humanId);
+      const membership = requireMembership(state, input.collectiveId, input.humanId);
+      if (membership.role !== 'member' || findHumanAuthBinding(state, input.humanId)?.provider !== 'invite' ||
+          Object.values(state.memberships).some((item) => item.humanId === input.humanId &&
+            item.collectiveId !== input.collectiveId && item.status === 'active'))
+        throw new CollectiveServiceError('FORBIDDEN', 'This invitation credential cannot be revoked here', 403);
+      for (const session of Object.values(state.sessions)) {
+        if (session.humanId === input.humanId) delete state.sessions[session.sessionId];
+      }
+      return { revoked: true };
     });
   }
 

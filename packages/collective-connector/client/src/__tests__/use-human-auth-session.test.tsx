@@ -265,3 +265,83 @@ it('switches back to the existing login path without erasing world, channel, or 
   expect(current.me).toBeUndefined();
   expect(current.collective).toBeUndefined();
 });
+
+it.each([false, true])('uses the owner bridge on reopen and clears a revoked token (%s)', async (revoked) => {
+  const hostOrigin = 'https://cafe.example.test';
+  const nonce = 'fixture-custody-frame-1234';
+  const sessionToken = 'b'.repeat(43);
+  history.replaceState(null, '', '/?view=v1&hostOrigin=' + encodeURIComponent(hostOrigin) + '#invite=already-used');
+  window.name = nonce;
+  const calls: string[] = [];
+  const host = { postMessage: vi.fn((message) => {
+    if (message.type !== 'http') return;
+    calls.push(message.request.method);
+    expect(message.request.path).toBe('v1/session?serviceOrigin=' + encodeURIComponent(location.origin));
+    window.dispatchEvent(new MessageEvent('message', {
+      source: host as unknown as Window, origin: hostOrigin, data: { channel: message.channel, nonce,
+        requestId: message.requestId, result: { status: 200, body: { sessionToken } } },
+    }));
+  }) };
+  vi.stubGlobal('parent', host);
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === '/api/meta') return Response.json({ ...meta, bootstrapNeeded: false });
+    if (path === '/api/auth/providers') return Response.json({ providers: [{ id: 'invite', ready: true }] });
+    if (path === '/api/me') {
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer ' + sessionToken);
+      if (revoked) return Response.json({ error: { code: 'AUTHENTICATION_REQUIRED' } }, { status: 401 });
+      return Response.json({ human: { humanId: 'human-test', displayName: 'Member' }, auth: { provider: 'invite' },
+        collectives: [{ collectiveId: 'col_group-test', name: 'Group' }] });
+    }
+    throw new Error(path);
+  }));
+  try {
+    await act(async () => root.render(<Harness />));
+    expect(calls).toEqual(revoked ? ['GET', 'DELETE'] : ['GET']);
+    expect(current.phase).toBe(revoked ? 'entry' : 'ready');
+  } finally {
+    window.name = '';
+  }
+});
+
+it('saves a redeemed invitation only in the Café bridge before entering', async () => {
+  const hostOrigin = 'https://cafe.example.test';
+  const nonce = 'fixture-custody-frame-1234';
+  const sessionToken = 'c'.repeat(43);
+  const collectiveId = 'col_group-test';
+  window.name = nonce;
+  history.replaceState(null, '', '/?view=v1&hostOrigin=' + encodeURIComponent(hostOrigin));
+  const calls: Array<{ method: string; path: string; body?: object }> = [];
+  const host = { postMessage: vi.fn((message) => {
+    if (message.type !== 'http') return;
+    calls.push(message.request);
+    window.dispatchEvent(new MessageEvent('message', {
+      source: host as unknown as Window, origin: hostOrigin, data: { channel: message.channel, nonce,
+        requestId: message.requestId, result: { status: 200, body: message.request.method === 'GET' ? { sessionToken: null } : { saved: true } } },
+    }));
+  }) };
+  vi.stubGlobal('parent', host);
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === '/api/meta') return Response.json({ ...meta, bootstrapNeeded: false });
+    if (path === '/api/auth/providers') return Response.json({ providers: [{ id: 'invite', ready: true }] });
+    if (path === '/api/auth/invite/redeem') {
+      expect(JSON.parse(String(init?.body))).toEqual({ inviteToken: 'fixture', displayName: 'Member' });
+      return Response.json({ completed: true, sessionToken, collectiveId }, { status: 201 });
+    }
+    if (path === '/api/me') {
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer ' + sessionToken);
+      return Response.json({ human: { humanId: 'human-test', displayName: 'Member' }, auth: { provider: 'invite' },
+        collectives: [{ collectiveId, name: 'Group' }] });
+    }
+    throw new Error(path);
+  }));
+  try {
+    await act(async () => root.render(<Harness />));
+    await act(async () => session.authenticateInvitation({ displayName: 'Member', inviteToken: 'fixture' }));
+    expect(calls[1]).toEqual({ path: 'v1/session', method: 'POST', body: { serviceOrigin: location.origin, sessionToken } });
+    expect(current.phase).toBe('ready');
+    expect(sessionStorage.getItem(SESSION_KEY + ':' + location.origin)).toBeNull();
+    expect(localStorage.getItem(SESSION_KEY + ':' + location.origin)).toBeNull();
+  } finally {
+    window.name = '';
+  }
+});

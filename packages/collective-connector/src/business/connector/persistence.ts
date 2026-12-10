@@ -123,7 +123,7 @@ export class ConnectorPersistence {
   }
 }
 
-async function writePrivateDocument(
+export async function writePrivateDocument(
   filePath: string,
   serialized: string,
   privatePath: PrivatePathBoundary,
@@ -181,7 +181,7 @@ function sameFile(left: BigIntStats, right: BigIntStats): boolean {
   );
 }
 
-async function readPrivateRegularFile(path: string, privatePath: PrivatePathBoundary): Promise<Buffer> {
+export async function readPrivateRegularFile(path: string, privatePath: PrivatePathBoundary): Promise<Buffer> {
   const pathMetadata = await lstat(path, { bigint: true });
   assertPrivateRegularFile(pathMetadata, privatePath);
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -203,7 +203,7 @@ async function readPrivateRegularFile(path: string, privatePath: PrivatePathBoun
   }
 }
 
-function isMissingFile(error: unknown): boolean {
+export function isMissingFile(error: unknown): boolean {
   return (
     typeof error === 'object' &&
     error !== null &&

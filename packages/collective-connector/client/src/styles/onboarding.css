@@ -132,6 +132,7 @@
   padding-inline-start: 10px;
   color: var(--danger);
 }
+.entry-card > .provider-note { margin-top: 16px; }
 .entry-card details {
   margin-top: 16px;
   color: var(--fg-muted);

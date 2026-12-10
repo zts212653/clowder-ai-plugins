@@ -41,7 +41,7 @@ export interface CollectiveHuman {
 }
 
 export interface CollectiveHumanAuth {
-  readonly provider: 'github' | 'passcode';
+  readonly provider: 'github' | 'passcode' | 'invite';
   readonly handle: string;
 }
 
@@ -60,7 +60,7 @@ export interface CollectiveMe {
 }
 
 export interface HumanAuthProviderStatus {
-  readonly id: 'github' | 'passcode';
+  readonly id: 'github' | 'passcode' | 'invite';
   readonly ready: boolean;
   readonly reason?: string;
   readonly setupSupported?: boolean;
@@ -96,6 +96,10 @@ export interface SessionResult {
   readonly sessionToken: string;
   readonly collectiveId?: string;
 }
+
+export type InvitationCredentials =
+  | { displayName: string; secret: string; collectiveName: string }
+  | { displayName: string; inviteToken: string };
 
 export interface PasscodeCredentials {
   readonly handle: string;

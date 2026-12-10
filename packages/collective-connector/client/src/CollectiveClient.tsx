@@ -74,6 +74,10 @@ function LiveCollectiveClient({ embedded }: { readonly embedded: boolean }) {
             await client.authenticatePasscode(credentials);
             if (credentials.collectiveName) await client.createCollective(credentials.collectiveName.trim());
           }}
+          onInvitation={async (credentials) => {
+            await client.authenticateInvitation(credentials);
+            if ('collectiveName' in credentials) await client.createCollective(credentials.collectiveName);
+          }}
           onConfigureProvider={client.configureProvider}
           onCreateCollective={client.createCollective}
         />

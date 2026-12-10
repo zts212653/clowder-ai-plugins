@@ -491,6 +491,14 @@ export class CollectiveServiceStore {
     return this.#identity.completeHumanAuth(input);
   }
 
+  completeInvitationAuth(input: Parameters<CollectiveIdentityStore['completeInvitationAuth']>[0], source: string) {
+    return this.#identity.completeInvitationAuth(input, source);
+  }
+
+  revokeInvitationSessions(input: Parameters<CollectiveIdentityStore['revokeInvitationSessions']>[0]) {
+    return this.#identity.revokeInvitationSessions(input);
+  }
+
   completePasscodeAuth(input: PasscodeAuthRequest, source: string, legacyCookie: boolean) {
     return this.#identity.completePasscodeAuth(input, source, legacyCookie);
   }

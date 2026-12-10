@@ -242,3 +242,35 @@ describe('Collective onboarding scene', () => {
     expect(html).not.toContain('第一次建立 Collective');
   });
 });
+
+it('shows one-step invitation sign-up and replaces an expired link without a login form', async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  history.replaceState(null, '', '/?view=v1#invite=example-fixture');
+  const view = document.createElement('div');
+  const root = createRoot(view);
+  document.body.append(view);
+  const join = vi.fn(async () => { throw new CollectiveClientRequestError(401, 'Fixture rejection', 'INVITE_INVALID'); });
+  try {
+    await act(async () => root.render(<OnboardingScene phase="entry" mode="invite"
+      providers={[{ id: 'invite', ready: true }, { id: 'passcode', ready: true }]} onBootstrap={noop}
+      onAuthenticate={noop} onPasscode={noop} onInvitation={join} onConfigureProvider={noop} onCreateCollective={noop} />));
+    expect(view.textContent).toContain('已自动识别邀请链接');
+    expect(view.querySelectorAll('input')).toHaveLength(1);
+    expect(view.textContent).not.toContain('已有账号登录');
+    const name = view.querySelector<HTMLInputElement>('input[name=displayName]')!;
+    name.value = '测试成员';
+    await act(async () => view.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    expect(join).toHaveBeenCalledWith({ displayName: '测试成员', inviteToken: 'example-fixture' });
+    expect(view.querySelector('[role=alert]')?.textContent).toContain('当前邀请链接已使用或过期');
+    const replace = [...view.querySelectorAll('button')].filter((button) => button.textContent === '粘贴新的邀请链接');
+    expect(replace).toHaveLength(1);
+    await act(async () => replace[0]!.click());
+    expect(view.querySelector('input[name=link]')).not.toBeNull();
+    expect(location.hash).toBe('');
+    expect(view.querySelector('input[type=password]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    view.remove();
+    history.replaceState(null, '', '/');
+  }
+});
