@@ -24,7 +24,7 @@ inserts:
     anchor: panel.tools
     at: inside
     node:
-      title: RSI Lab 工具与连接
+      title: RSI 工具
       icon: globe
       group: other
       open:
