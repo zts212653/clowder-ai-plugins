@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import Database from 'better-sqlite3';
 
+import { memorySqliteBinding } from '../dist/open-memory-storage.js';
 import { createTasteObservatory } from '../dist/taste-observatory-runtime.js';
 
 test('Taste Observatory file-backed observations recheck ownership, preserve current files, and shut down', async (t) => {
@@ -14,7 +15,7 @@ test('Taste Observatory file-backed observations recheck ownership, preserve cur
   const path = 'docs/taste/vignettes/file-read.md';
   const vignette = join(root, path);
   const anchor = 'doc:taste/vignettes/file-read';
-  const db = new Database(file);
+  const db = new Database(file, { nativeBinding: memorySqliteBinding() });
   db.exec(`
     CREATE TABLE recall_events (recall_id TEXT, invocation_id TEXT, thread_id TEXT,
       candidates_json TEXT, consumed_json TEXT, timestamp INTEGER, source TEXT);

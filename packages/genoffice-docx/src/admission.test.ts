@@ -16,13 +16,12 @@ import {
 
 const packageRoot = join(import.meta.dirname, '..');
 
-test('pins the declared contract dependency in the packed consumer lock', async () => {
+test('genoffice packages its semantic worker with no install-time dependencies', async () => {
   const packageJson = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
   const lock = JSON.parse(await readFile(join(packageRoot, 'npm-shrinkwrap.json'), 'utf8'));
-  const dependency = packageJson.dependencies['@clowder-ai/plugin-contract'];
-  assert.ok(dependency, 'contract dependency must be declared');
-  assert.equal(lock.packages[''].dependencies['@clowder-ai/plugin-contract'], dependency);
-  assert.equal(lock.packages['node_modules/@clowder-ai/plugin-contract'].version, dependency);
+  assert.equal(packageJson.devDependencies['@clowder-ai/plugin-contract'], '0.3.0');
+  assert.deepEqual(packageJson.dependencies, {});
+  assert.deepEqual(Object.keys(lock.packages), ['']);
 });
 
 test('freezes the exact public GenOffice source and a valid provider manifest', async () => {

@@ -77,6 +77,51 @@ function validate(catalog) {
   assert.equal(result.valid, true, JSON.stringify(result.errors));
 }
 
+const catalogPlatforms = ['win32', 'darwin', 'linux'];
+const taxonomyCategories = ['core', 'workspace', 'connector', 'agent', 'media', 'other'];
+const setupLevels = ['zero-config', 'requires-config', 'requires-cli'];
+
+function isPlatformList(platforms) {
+  return Array.isArray(platforms) && platforms.length > 0
+    && platforms.every(platform => catalogPlatforms.includes(platform))
+    && new Set(platforms).size === platforms.length;
+}
+
+export function assertCatalogTaxonomy(taxonomy, catalog) {
+  assert.equal(taxonomy?.schemaVersion, '1', 'Invalid taxonomy schema');
+  assert.ok(Array.isArray(taxonomy.categories), 'Invalid taxonomy categories');
+  assert.deepEqual([...taxonomy.categories].sort(), [...taxonomyCategories].sort(),
+    'Invalid taxonomy categories');
+  assert.ok(taxonomy.plugins && typeof taxonomy.plugins === 'object' && !Array.isArray(taxonomy.plugins),
+    'Invalid taxonomy plugins');
+  for (const [pluginId, entry] of Object.entries(taxonomy.plugins)) {
+    assert.ok(entry && taxonomyCategories.includes(entry.category), `${pluginId}: Invalid taxonomy category`);
+    assert.ok(setupLevels.includes(entry.setupLevel), `${pluginId}: Invalid taxonomy setupLevel`);
+    assert.ok(Array.isArray(entry.capabilityTags) && entry.capabilityTags.length >= 1 && entry.capabilityTags.length <= 2
+      && entry.capabilityTags.every(tag => typeof tag === 'string' && /^[a-z]+(?:-[a-z]+)*$/u.test(tag))
+      && new Set(entry.capabilityTags).size === entry.capabilityTags.length,
+    `${pluginId}: Invalid taxonomy capabilityTags`);
+    assert.ok(isPlatformList(entry.platforms), `${pluginId}: Invalid taxonomy platforms`);
+    assert.ok(typeof entry.summaryZh === 'string' && /\p{Script=Han}/u.test(entry.summaryZh)
+      && [...entry.summaryZh].length <= 28 && entry.summaryZh.trim() === entry.summaryZh
+      && !/[\r\n]/u.test(entry.summaryZh), `${pluginId}: Invalid taxonomy summaryZh`);
+  }
+  for (const { pluginId, keywords = [] } of catalog.plugins) {
+    assert.ok(Object.hasOwn(taxonomy.plugins, pluginId), `${pluginId}: Missing taxonomy`);
+    assert.deepEqual(keywords, [...new Set(keywords)].sort(), `${pluginId}: Unordered or duplicate keywords`);
+  }
+  return catalog.plugins.length;
+}
+
+async function assertCatalogMetadata(root, catalog) {
+  const [selection, taxonomy] = await Promise.all([
+    readFile(join(root, 'catalog/initial-plugins.json'), 'utf8'),
+    readFile(join(root, 'catalog/taxonomy.json'), 'utf8'),
+  ]);
+  assertInitialPluginSelectionAvailable(JSON.parse(selection), catalog);
+  assertCatalogTaxonomy(JSON.parse(taxonomy), catalog);
+}
+
 export function assertInitialPluginSelectionAvailable(selection, catalog) {
   validate(catalog);
   assert.equal(selection?.schemaVersion, 1, 'Invalid initial plugin selection schema');
@@ -88,6 +133,9 @@ export function assertInitialPluginSelectionAvailable(selection, catalog) {
       && typeof plugin.enabled === 'boolean', 'Invalid initial plugin selection entry');
     assert.ok(!seen.has(plugin.pluginId), `Duplicate initial plugin: ${plugin.pluginId}`);
     seen.add(plugin.pluginId);
+    if (plugin.platforms !== undefined) {
+      assert.ok(isPlatformList(plugin.platforms), `Invalid initial plugin platforms: ${plugin.pluginId}`);
+    }
     // A disabled selection is installed too; enabled only controls activation.
     assert.ok(getCatalogPlugin(catalog, plugin.pluginId),
       `Initial plugin is absent from catalog: ${plugin.pluginId}`);
@@ -221,9 +269,11 @@ export async function activateCatalog({
   const candidatePath = join(root, 'catalog/candidate.json');
   const livePath = join(root, 'catalog/catalog.json');
   const selectionPath = join(root, 'catalog/initial-plugins.json');
+  const taxonomyPath = join(root, 'catalog/taxonomy.json');
   const candidateBytes = await readFile(candidatePath, 'utf8');
   const liveBytes = await readFile(livePath, 'utf8');
   const selectionBytes = await readFile(selectionPath, 'utf8');
+  const taxonomyBytes = await readFile(taxonomyPath, 'utf8');
   const candidate = JSON.parse(candidateBytes), live = JSON.parse(liveBytes);
   validate(candidate); validate(live);
   const selected = resolveSelectedPluginIds(candidate, pluginIds);
@@ -243,6 +293,7 @@ export async function activateCatalog({
   }
   validate(target);
   assertInitialPluginSelectionAvailable(JSON.parse(selectionBytes), scopedPath === undefined ? target : live);
+  assertCatalogTaxonomy(JSON.parse(taxonomyBytes), scopedPath === undefined ? target : live);
   assertCatalogVersionsRetained(live, shared ?? candidate);
   let result;
   if (shared) {
@@ -291,6 +342,7 @@ export async function activateCatalog({
   assert.equal(await readFile(candidatePath, 'utf8'), candidateBytes, 'Candidate changed during verification');
   assert.equal(await readFile(livePath, 'utf8'), liveBytes, 'Live catalog changed during verification');
   assert.equal(await readFile(selectionPath, 'utf8'), selectionBytes, 'Initial selection changed during verification');
+  assert.equal(await readFile(taxonomyPath, 'utf8'), taxonomyBytes, 'Taxonomy changed during verification');
   if (scopedPath !== undefined) {
     assert.equal(await readFile(scopedPath, 'utf8'), scopedBytes, 'Scoped catalog changed during verification');
   }
@@ -321,8 +373,7 @@ async function main() {
   } else if (process.argv[2] === '--check-activation') {
     const candidate = JSON.parse(await readFile(join(repoRoot, 'catalog/candidate.json'), 'utf8'));
     const live = JSON.parse(await readFile(join(repoRoot, 'catalog/catalog.json'), 'utf8'));
-    assertInitialPluginSelectionAvailable(
-      JSON.parse(await readFile(join(repoRoot, 'catalog/initial-plugins.json'), 'utf8')), live);
+    await assertCatalogMetadata(repoRoot, live);
     const shared = sharedCatalogCandidate(candidate, live, await readReleasePlans(repoRoot));
     assertCatalogActivated(shared, live);
     const count = await assertCatalogAvailable(shared);
@@ -333,8 +384,7 @@ async function main() {
     const [pluginId] = pluginIds;
     const candidate = JSON.parse(await readFile(join(repoRoot, 'catalog/candidate.json'), 'utf8'));
     const live = JSON.parse(await readFile(join(repoRoot, 'catalog/catalog.json'), 'utf8'));
-    assertInitialPluginSelectionAvailable(
-      JSON.parse(await readFile(join(repoRoot, 'catalog/initial-plugins.json'), 'utf8')), live);
+    await assertCatalogMetadata(repoRoot, live);
     const chosen = resolveSelectedPluginIds(candidate, pluginIds);
     assertActivationDestination(candidate, chosen, await readReleasePlans(repoRoot), hostContract);
     const target = hostContract === undefined ? live : parseHostContractCatalog(
@@ -348,8 +398,7 @@ async function main() {
       'Use no argument, --check-activation, --check-plugin-activation, --activate, or --activate-plugin');
     const path = 'catalog/catalog.json';
     const live = JSON.parse(await readFile(join(repoRoot, path), 'utf8'));
-    assertInitialPluginSelectionAvailable(
-      JSON.parse(await readFile(join(repoRoot, 'catalog/initial-plugins.json'), 'utf8')), live);
+    await assertCatalogMetadata(repoRoot, live);
     const count = await assertCatalogAvailable(live);
     console.log(`${path}: ${count} published archive identities and bytes verified`);
   }

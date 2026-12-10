@@ -46,6 +46,13 @@ const pathKey = (path: string) => (onWindows ? resolve(path).toLowerCase() : res
 const volumeOf = (path: string) => (onWindows ? parse(path).root.toUpperCase() : parse(path).root);
 const nativeRolloutId = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?=\.jsonl(?:\.(?:zst|zstd))?$)/i;
 
+function unreadableReason(code: unknown) {
+  if (code === 'ENOENT') return 'missing';
+  if (code === 'EPERM' || code === 'EACCES') return 'permission-denied';
+  if (code === 'EBUSY') return 'file-busy';
+  return 'unreadable';
+}
+
 async function gitRecord(path: string) {
   const file = await lstat(path).catch(() => undefined);
   if (!file?.isFile() || file.size > 4096) return;
@@ -158,7 +165,7 @@ export async function scanStorage(
     signal.throwIfAborted();
     const key = pathKey(path);
     const stats = await lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
-      if (!optional || error.code !== 'ENOENT') omit(path, error.code === 'ENOENT' ? 'missing' : 'unreadable');
+      if (!optional || error.code !== 'ENOENT') omit(path, unreadableReason(error.code));
       return undefined;
     });
     if (!stats) return;
@@ -167,9 +174,13 @@ export async function scanStorage(
       return;
     }
     if (device === undefined) {
-      const canonical = await realpath(path).catch(() => undefined);
-      if (!canonical || pathKey(canonical) !== key) {
-        omit(path, canonical ? 'link-or-mount' : 'unreadable');
+      const canonical = await realpath(path).catch((error: NodeJS.ErrnoException) => {
+        omit(path, unreadableReason(error.code));
+        return undefined;
+      });
+      if (!canonical) return;
+      if (pathKey(canonical) !== key) {
+        omit(path, 'link-or-mount');
         return;
       }
     }
@@ -182,11 +193,11 @@ export async function scanStorage(
     if (stats.isDirectory() && !directFile) {
       if (directories.has(key)) return;
       directories.add(key);
-      const entries = await opendir(path).catch(() => undefined);
-      if (!entries) {
-        omit(path, 'unreadable');
-        return;
-      }
+      const entries = await opendir(path).catch((error: NodeJS.ErrnoException) => {
+        omit(path, unreadableReason(error.code));
+        return undefined;
+      });
+      if (!entries) return;
       try {
         for await (const entry of entries) {
           const child = join(path, entry.name);
@@ -197,7 +208,7 @@ export async function scanStorage(
       } catch (error) {
         signal.throwIfAborted();
         if (!(error instanceof Error) || !('code' in error)) throw error;
-        omit(path, 'unreadable');
+        omit(path, unreadableReason(error.code));
       }
       return;
     }

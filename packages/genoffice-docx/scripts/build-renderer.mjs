@@ -13,6 +13,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { parseDocument } from 'yaml';
+import { npmArgs, npmCommand } from './npm-command.mjs';
 
 import { assertPackEntries, injectHostPolicy, sha256Sri } from '../dist/artifact-policy.js';
 import { assertExtractedSource } from '../dist/source-policy.js';
@@ -21,7 +22,7 @@ const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const lock = JSON.parse(await readFile(join(packageRoot, 'source-lock.json'), 'utf8'));
 const sourceRoot = join(packageRoot, '.tmp', 'source', lock.rootDirectory);
 const docsRoot = join(sourceRoot, 'apps', 'docs');
-const viteBinary = join(sourceRoot, 'node_modules', '.bin', 'vite');
+const viteBinary = join(sourceRoot, 'node_modules', 'vite', 'bin', 'vite.js');
 const upstreamRenderer = join(sourceRoot, 'apps', 'docs', 'src', 'renderer', 'dist');
 const rendererRoot = join(packageRoot, 'renderer');
 
@@ -49,8 +50,8 @@ async function walkFiles(root, directory = root) {
 
 await assertExtractedSource(sourceRoot, lock);
 run(
-  'npm',
-  ['ci', '--ignore-scripts', '--include=dev', '--no-audit', '--no-fund'],
+  npmCommand,
+  [...npmArgs, 'ci', '--ignore-scripts', '--include=dev', '--no-audit', '--no-fund'],
   sourceRoot,
   {
     npm_config_ignore_scripts: 'true',
@@ -62,8 +63,8 @@ run(
 await assertExtractedSource(sourceRoot, lock);
 
 run(
-  viteBinary,
-  ['build', '--config', 'vite.renderer.config.ts', '--base', './', '--sourcemap'],
+  process.execPath,
+  [viteBinary, 'build', '--config', 'vite.renderer.config.ts', '--base', './', '--sourcemap'],
   docsRoot,
   {
     npm_config_ignore_scripts: 'true',

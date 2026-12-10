@@ -3,6 +3,7 @@ import { access, readFile, readdir, stat } from 'node:fs/promises';
 import test from 'node:test';
 import { parse } from 'yaml';
 import { validateManifest, validatePluginCatalog } from '../packages/plugin-contract/dist/index.js';
+import { assertInitialPluginSelectionAvailable } from './catalog-activation.mjs';
 import { collectPublishPackageDirectories } from './registry-publish-compatibility.mjs';
 
 const root = new URL('../', import.meta.url);
@@ -124,12 +125,16 @@ test('current packages provide a Chinese default and a separately packaged Engli
 
 test('initial installation selects unique current plugin identities and explicit enabled intent', async () => {
   const selection = JSON.parse(await readFile(new URL('catalog/initial-plugins.json', root), 'utf8'));
+  const live = JSON.parse(await readFile(new URL('catalog/catalog.json', root), 'utf8'));
+  assertInitialPluginSelectionAvailable(selection, live);
   assert.deepEqual(Object.keys(selection).sort(), ['plugins', 'schemaVersion']);
   assert.equal(selection.schemaVersion, 1);
   assert.ok(selection.plugins.length > 0);
   assert.equal(new Set(selection.plugins.map(p => p.pluginId)).size, selection.plugins.length);
   for (const item of selection.plugins) {
-    assert.deepEqual(Object.keys(item).sort(), ['enabled', 'pluginId']);
+    assert.deepEqual(Object.keys(item).sort(), item.platforms === undefined
+      ? ['enabled', 'pluginId']
+      : ['enabled', 'platforms', 'pluginId']);
     assert.equal(item.enabled, true);
     assert.ok(plugins.some(p => p.manifest.pluginId === item.pluginId), `${item.pluginId}: no source manifest`);
   }

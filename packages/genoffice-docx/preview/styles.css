@@ -1,3 +1,10 @@
+/* Keep the common Chinese glyphs available on offline Windows installations. */
+@font-face {
+  font-family: 'Noto Sans CJK SC';
+  src: url('../../docs/src/renderer/fonts/NotoSansCJKsc-Regular-subset.woff2') format('woff2');
+  font-display: swap;
+}
+
 :root {
   color-scheme: light;
   --preview-bg: #4b5563;
@@ -18,7 +25,7 @@ body {
   margin: 0;
   background: var(--preview-bg);
   color: var(--preview-text);
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family: system-ui, -apple-system, 'Segoe UI', 'Noto Sans CJK SC', DengXian, SimSun, sans-serif;
   font-size: 13px;
 }
 
