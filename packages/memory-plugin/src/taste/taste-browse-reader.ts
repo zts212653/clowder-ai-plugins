@@ -5,19 +5,19 @@ import { TasteMemoryReader } from './TasteMemoryReader.js';
 import { tasteMemoryId } from './taste-memory-identity.js';
 import { resolveCanonicalTasteRoot, type TasteRepository } from './TasteRepository.js';
 
-/** Pin publication and canonical root per operation, preserving private-file and lifecycle checks. */
+/** Pin the published tree and read private files from their separate root. */
 async function browseReader(
   repository: TasteRepository,
   owner: string,
   privateAccess: boolean,
   lifecycle?: Pick<TasteMemoryLifecycleStore, 'isReadable'>,
 ) {
-  const root = await resolveCanonicalTasteRoot(repository);
-  const privateRoot = repository.privateRoot?.() ?? root;
   const snapshot = await repository.publishedSnapshot?.();
+  const root = snapshot === undefined ? await resolveCanonicalTasteRoot(repository) : undefined;
+  const privateRoot = repository.privateRoot?.() ?? root;
   const reader = new TasteMemoryReader(
     {
-      canonicalRoot: () => root,
+      canonicalRoot: () => root ?? repository.canonicalRoot(),
       privateRoot: () => privateRoot,
       approvalLockKey: () => 'read-only',
       ...(snapshot !== undefined ? { publishedSnapshot: async () => snapshot } : {}),
@@ -25,15 +25,14 @@ async function browseReader(
     owner,
     { lifecycle },
   );
-  const directories = privateAccess ? ['docs/taste/vignettes', 'private/taste'] : ['docs/taste/vignettes'];
-  const paths: string[] = [];
-  for (const directory of directories) {
-    if (directory === 'docs/taste/vignettes' && snapshot !== undefined) {
-      if (snapshot) paths.push(...(await snapshot.list()));
-      continue;
-    }
+  const paths = snapshot ? await snapshot.list() : [];
+  for (const [base, directory] of [
+    [root, 'docs/taste/vignettes'],
+    [privateAccess ? privateRoot : undefined, 'private/taste'],
+  ] as const) {
+    if (!base) continue;
     try {
-      paths.push(...(await readdir(join(directory === 'private/taste' ? privateRoot : root, directory))).sort().map((name) => `${directory}/${name}`));
+      paths.push(...(await readdir(join(base, directory))).sort().map((name) => `${directory}/${name}`));
     } catch (error) {
       if (directory !== 'private/taste' || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }

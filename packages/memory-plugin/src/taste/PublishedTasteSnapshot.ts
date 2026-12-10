@@ -11,6 +11,7 @@ async function git(root: string, args: string[]): Promise<string> {
     encoding: 'utf8',
     timeout: 30_000,
     maxBuffer: 1024 * 1024,
+    env: { ...process.env, LC_ALL: 'C' },
   });
   return stdout;
 }
