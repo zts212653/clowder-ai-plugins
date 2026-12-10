@@ -21,7 +21,8 @@ function reminderBody(row) {
     plan?.reason ?? 'A published release needs its separately reviewed catalog activation.',
     ...(plan?.condition ? [`Release condition: ${plan.condition}`] : []),
     ...(plan ? [`Source: ${plan.sourceRef}`] : []), '',
-    'Update catalog/release-plans.json when ownership or a waiting condition changes. Use the existing scoped activation command after Host acceptance; never bulk activate an unrelated waiting release.',
+    'Update catalog/release-plans.json when ownership or a waiting condition changes.',
+    `After Host acceptance, use \`pnpm catalog:activate:plugin -- ${row.pluginId}${plan?.hostContract ? ' --host-contract ' + plan.hostContract : ''}\`.`,
     'The daily audit resolves this reminder after activation or replacement. Pending activation does not fail main.',
   ].join('\n');
 }

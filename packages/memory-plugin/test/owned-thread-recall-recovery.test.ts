@@ -5,6 +5,7 @@ import { captureVectorSource, commitVectorSource } from '@clowder-ai/plugin-memo
 import { vectorGenerationTables } from '@clowder-ai/plugin-memory-contract/vector-source-invalidation';
 import type { PluginThreadHost } from '@clowder-ai/plugin-sdk';
 import Database from 'better-sqlite3';
+import { EntityRegistryStore } from '../src/entity/EntityRegistry.js';
 import { applyThreadIndexWrite, applyThreadRecallIndexWrite } from '../src/operations/index-threads.js';
 import { reconcileOwnedThreadRecalls } from '../src/operations/owned-thread-recall-recovery.js';
 
@@ -20,26 +21,40 @@ test('restart removes offline-recalled content, finalizes interrupted claims and
     db.prepare("INSERT INTO evidence_passages(doc_anchor,passage_id,content,created_at) VALUES (?, 'msg-source', ?, 'today')")
       .run('thread-' + thread, 'Body ' + thread);
   }
+  applyThreadIndexWrite(db, { kind: 'aliases' });
   const duplicate = 'fixture-lease-1';
   for (const threadId of ['committed', 'live']) {
     assert.equal(applyThreadRecallIndexWrite(db, { kind: 'prepare', threadId, messageId: 'source', leaseId: duplicate }), true);
   }
+  const secondMessage = 'second-' + 'x'.repeat(85);
+  const canonicalRevision = 'f'.repeat(64);
+  db.prepare("UPDATE evidence_docs SET source_hash=? WHERE anchor='thread-unavailable'").run(canonicalRevision);
+  db.prepare("INSERT INTO evidence_passages(doc_anchor,passage_id,content,created_at) VALUES ('thread-unavailable', ?, 'Second hidden body', 'today')")
+    .run('msg-' + secondMessage);
+  const refreshMentions = t.mock.method(EntityRegistryStore.prototype, 'refreshMentions');
   const withdrawn = new Set(['offline', 'committed']);
   const observed: string[] = [];
   const history: NonNullable<PluginThreadHost['history']> = async (threadId, request) => {
-    assert.deepEqual(request, { kind: 'inspect', messageId: 'source', visibilityOnly: true });
-    observed.push(threadId);
+    assert.equal(request?.kind, 'inspect');
+    assert.ok(request?.kind === 'inspect');
+    assert.equal(request.visibilityOnly, true);
+    observed.push(threadId + '/' + request.messageId);
     const visibility = withdrawn.has(threadId) ? 'recalled' : threadId === 'unavailable' ? undefined : 'published';
     return { kind: 'inspect', published: visibility === 'published', message: null, visibility };
   };
   await reconcileOwnedThreadRecalls(storage, history);
-  assert.equal(new Set(observed).size, threads.length);
-  assert.equal(observed.length, threads.length);
+  assert.deepEqual(new Set(observed), new Set([...threads.map((threadId) => threadId + '/source'), 'unavailable/' + secondMessage]));
+  assert.equal(observed.length, threads.length + 1);
+  assert.equal(
+    refreshMentions.mock.calls.filter(({ arguments: [anchors] }) => anchors?.includes('thread-unavailable')).length,
+    1,
+  );
   assert.deepEqual(
     db.prepare('SELECT doc_anchor,state FROM message_recall_index_suppressions ORDER BY doc_anchor').all(),
     [
       { doc_anchor: 'thread-committed', state: 'committed' },
       { doc_anchor: 'thread-offline', state: 'committed' },
+      { doc_anchor: 'thread-unavailable', state: 'prepared' },
       { doc_anchor: 'thread-unavailable', state: 'prepared' },
     ],
   );
@@ -50,6 +65,16 @@ test('restart removes offline-recalled content, finalizes interrupted claims and
   assert.equal(db.prepare('SELECT content FROM evidence_passages WHERE doc_anchor=?').pluck().get('thread-live'), 'Body live');
   assert.equal(db.prepare('SELECT summary FROM evidence_docs WHERE anchor=?').pluck().get('thread-live'), 'Summary live');
   assert.equal(db.prepare('SELECT content FROM evidence_passages WHERE doc_anchor=?').pluck().get('thread-healthy-32'), 'Body healthy-32');
+
+  const titleAlias = db.prepare<[string], string>("SELECT alias FROM doc_aliases WHERE doc_anchor=? AND source='doc-title'").pluck();
+  assert.equal(titleAlias.get('thread-live'), 'Title live');
+  assert.equal(titleAlias.get('thread-unavailable'), undefined);
+
+  const snapshots = db.prepare<[], string>("SELECT doc_source_hash FROM message_recall_index_snapshots WHERE doc_anchor='thread-unavailable'")
+    .pluck().all();
+  assert.equal(snapshots.length, 2);
+  assert.ok(snapshots.includes(canonicalRevision));
+  assert.ok(snapshots.every((revision) => revision.length <= 128));
 
   const canceled = new AbortController();
   await assert.rejects(

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   writeEvidenceItems,
   writeThreadPassages,
@@ -108,19 +109,54 @@ export function applyThreadIndexWrite(db: Database.Database, input: MemoryThread
   }
 }
 
-export function applyThreadRecallIndexWrite(db: Database.Database, input: MemoryIndexThreadRecall['input']): boolean {
+export function createThreadRecallIndexWriter(db: Database.Database, compactSourceRevisions = false) {
+  // Historical imports can replay thousands of appended fences for one source.
+  const longRevision = compactSourceRevisions
+    ? db.prepare<[string], string>('SELECT source_hash FROM evidence_docs WHERE anchor=? AND length(source_hash)>128').pluck()
+    : undefined;
+  const setRevision = longRevision && db.prepare('UPDATE evidence_docs SET source_hash=? WHERE anchor=?');
   const retirePassage = indexVectorRetirement(db, 'passage');
   const retireDocument = indexVectorRetirement(db, 'document');
-  const changed = writeThreadRecallSuppression(
-    db,
-    input,
-    (anchor, passageId) => {
-      retirePassage(JSON.stringify([anchor, passageId]));
-      retireDocument(anchor);
+  const changedAnchors = new Set<string>();
+  let aliasesChanged = false;
+  return {
+    apply(input: MemoryIndexThreadRecall['input']): boolean {
+      return writeThreadRecallSuppression(
+        db,
+        input,
+        (anchor, passageId) => {
+          retirePassage(JSON.stringify([anchor, passageId]));
+          changedAnchors.add(anchor);
+          if (input.kind !== 'release') {
+            const revision = longRevision?.get(anchor);
+            if (revision) setRevision?.run(createHash('sha256').update(revision).digest('hex'), anchor);
+          }
+        },
+        () => { aliasesChanged = true; },
+      );
     },
-    () => mirrorDocAliases(db),
-  );
-  if (changed) new EntityRegistryStore(db).refreshMentions(['thread-' + input.threadId]);
+    refreshDerived(): void {
+      if (aliasesChanged) {
+        mirrorDocAliases(db);
+        const removeMaskedTitle = db.prepare<[string, string]>(`
+          DELETE FROM doc_aliases AS alias
+          WHERE doc_anchor=? AND source='doc-title' AND alias=?
+            AND EXISTS (SELECT 1 FROM message_recall_index_suppressions WHERE doc_anchor=alias.doc_anchor)
+        `);
+        for (const anchor of changedAnchors) {
+          removeMaskedTitle.run(anchor, 'Thread ' + anchor.slice('thread-'.length, 'thread-'.length + 12));
+        }
+      }
+      for (const anchor of changedAnchors) retireDocument(anchor);
+      if (changedAnchors.size) new EntityRegistryStore(db).refreshMentions([...changedAnchors]);
+    },
+  };
+}
+
+export function applyThreadRecallIndexWrite(db: Database.Database, input: MemoryIndexThreadRecall['input']): boolean {
+  const writer = createThreadRecallIndexWriter(db);
+  const changed = writer.apply(input);
+  writer.refreshDerived();
   return changed;
 }
 

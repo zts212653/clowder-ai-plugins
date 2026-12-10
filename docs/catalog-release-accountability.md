@@ -40,4 +40,13 @@ pnpm catalog:activate:plugin -- <pluginId>
 pnpm catalog:activation-check:plugin -- <pluginId>
 ```
 
-Do not bulk activate unrelated waiting candidates. Before activating a deferred version, explicitly change its plan to `activate` with the reviewed release decision; a catalog PR that leaves it marked `defer` is rejected. A successful audit means verification completed and, with `--notify`, its issue records were written; downstream human or cat receipt is a separate observation. Only `active` means that exact plugin is available from live discovery. An existing installation is upgraded separately by its owner. `pnpm catalog:activation-check` remains an explicit strict whole-catalog completion command and is intentionally not the post-publication CI gate.
+For a release tied to an exact Host contract, record its destination as `hostContract` in `catalog/release-plans.json`. Keep the plan deferred and the version catalog empty until the published npm archive matches the reviewed package identity and digests. Then switch the plan to `activate` in the separate catalog PR and pass the same explicit target to both commands.
+
+```sh
+pnpm catalog:activate:plugin -- <pluginId> --host-contract <version>
+pnpm catalog:activation-check:plugin -- <pluginId> --host-contract <version>
+```
+
+The scoped command updates only `catalog/host-contracts/<version>.json`. Its selected row adds to the shared catalog on the matching Host. The shared catalog keeps its published predecessor and existing Hosts continue to discover that release.
+
+Do not bulk activate unrelated waiting candidates. Before activating a deferred version, explicitly change its plan to `activate` with the reviewed release decision; a catalog PR that leaves it marked `defer` is rejected. A successful audit means verification completed and, with `--notify`, its issue records were written; downstream human or cat receipt is a separate observation. Only `active` means that exact plugin is available from live discovery. An existing installation is upgraded separately by its owner. `pnpm catalog:activation-check` strictly checks completion for the shared catalog. The scoped check verifies a release targeted to an exact Host contract.

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PluginThreadHost } from '@clowder-ai/plugin-sdk';
 import type { openMemoryStorage } from '../open-memory-storage.js';
-import { applyThreadRecallIndexWrite } from './index-threads.js';
+import { createThreadRecallIndexWriter } from './index-threads.js';
 
 type Coordinate = { docAnchor: string; passageId: string };
 type Storage = Pick<Awaited<ReturnType<typeof openMemoryStorage>>, 'db' | 'runWrite'>;
@@ -53,17 +53,19 @@ export async function reconcileOwnedThreadRecalls(
     await storage.runWrite(() => {
       signal?.throwIfAborted();
       db.transaction(() => {
+        const writer = createThreadRecallIndexWriter(db, true);
         for (const { docAnchor, passageId, threadId, messageId, visibility } of facts) {
           const leases = prepared.all(docAnchor, passageId);
           if (visibility === 'published') {
-            for (const leaseId of leases) applyThreadRecallIndexWrite(db, { kind: 'release', threadId, messageId, leaseId });
+            for (const leaseId of leases) writer.apply({ kind: 'release', threadId, messageId, leaseId });
             continue;
           }
           if (leases.length && visibility !== 'recalled') continue;
           const leaseId = leases[0] ?? randomUUID();
-          if (!leases.length && !applyThreadRecallIndexWrite(db, { kind: 'prepare', threadId, messageId, leaseId })) continue;
-          if (visibility === 'recalled') applyThreadRecallIndexWrite(db, { kind: 'finalize', threadId, messageId, leaseId });
+          if (!leases.length && !writer.apply({ kind: 'prepare', threadId, messageId, leaseId })) continue;
+          if (visibility === 'recalled') writer.apply({ kind: 'finalize', threadId, messageId, leaseId });
         }
+        writer.refreshDerived();
       }).immediate();
     });
     const last = page.at(-1)!;
