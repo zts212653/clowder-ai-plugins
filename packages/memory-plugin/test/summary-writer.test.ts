@@ -29,7 +29,12 @@ test('summary publication commits with the canonical cursor, recall fence, and l
       backfill_cursor,backfill_target,backfill_complete INTEGER DEFAULT 0,backfill_attempt_order INTEGER DEFAULT 0,
       PRIMARY KEY(owner_user_id,thread_id)
     );
-    CREATE TABLE message_recall_index_suppressions(doc_anchor,passage_id,lease_id,state,committed_at);
+    CREATE TABLE message_recall_index_suppressions(doc_anchor TEXT NOT NULL,passage_id TEXT NOT NULL,lease_id TEXT NOT NULL,
+      state TEXT NOT NULL CHECK(state IN ('prepared','committed')),prepared_at TEXT NOT NULL,committed_at TEXT,
+      PRIMARY KEY(doc_anchor,passage_id,lease_id));
+    CREATE TABLE message_recall_index_snapshots(doc_anchor TEXT NOT NULL,passage_id TEXT NOT NULL,passage_content TEXT,passage_speaker TEXT,
+      passage_position INTEGER,passage_created_at TEXT,doc_title TEXT,doc_summary TEXT,doc_source_hash TEXT,doc_updated_at TEXT,
+      PRIMARY KEY(doc_anchor,passage_id));
     CREATE TABLE entity_mention_pending_docs(doc_anchor TEXT PRIMARY KEY);
     INSERT INTO evidence_docs(anchor,kind,status,title,summary,updated_at)
       VALUES('thread-t','thread','active','Fixture','original','2026-11-30');
@@ -72,7 +77,7 @@ test('summary publication commits with the canonical cursor, recall fence, and l
       db.prepare('SELECT backfill_cursor,backfill_complete FROM thread_curation_state').get(),
       { backfill_cursor: 'm1', backfill_complete: 1 },
     );
-    db.exec("INSERT INTO message_recall_index_suppressions VALUES('thread-t','msg-m1','lease','prepared',NULL)");
+    db.exec("INSERT INTO message_recall_index_suppressions(doc_anchor,passage_id,lease_id,state,prepared_at) VALUES('thread-t','msg-m1','lease','prepared','2026-11-30')");
     assert.deepEqual(await dispatch('index.summary.commit', {
       ...input, expectedSummary: 'published', expectedWatermark: 'm1', cursor: 'm2', backfill: undefined,
     }), { committed: false });

@@ -67,7 +67,16 @@ test('thread projection commits serialize revision checks on the activation writ
   const reader = new Database(path, { nativeBinding });
   reader.exec(`
     CREATE TABLE thread_curation_state(thread_id TEXT, summary_revision TEXT, directory_line TEXT);
-    CREATE TABLE message_recall_index_suppressions(doc_anchor TEXT, passage_id TEXT);
+    CREATE TABLE message_recall_index_suppressions(
+      doc_anchor TEXT NOT NULL, passage_id TEXT NOT NULL, lease_id TEXT NOT NULL,
+      state TEXT NOT NULL CHECK(state IN ('prepared','committed')), prepared_at TEXT NOT NULL,
+      committed_at TEXT, PRIMARY KEY(doc_anchor,passage_id,lease_id)
+    );
+    CREATE TABLE message_recall_index_snapshots(
+      doc_anchor TEXT NOT NULL, passage_id TEXT NOT NULL, passage_content TEXT, passage_speaker TEXT,
+      passage_position INTEGER, passage_created_at TEXT, doc_title TEXT, doc_summary TEXT,
+      doc_source_hash TEXT, doc_updated_at TEXT, PRIMARY KEY(doc_anchor,passage_id)
+    );
     CREATE TABLE entity_mention_pending_docs(doc_anchor TEXT);
     CREATE TABLE entity_registry(entity_id TEXT, status TEXT);
     CREATE TABLE entity_aliases(entity_id TEXT,alias TEXT,alias_norm TEXT,provenance_json TEXT);
@@ -92,7 +101,7 @@ test('thread projection commits serialize revision checks on the activation writ
       dispatch({ kind: 'document', threadId: 'thread1', item: { ...item, sourceHash }, expectedSourceHash, suppressed: [] });
     assert.deepEqual(await Promise.all([document('first', null), document('competing', null)]), [1, 0]);
     const row = (id: string) => ({ id, content: 'indexed history', speaker: 'user', position: 0, createdAt: item.updatedAt });
-    reader.prepare('INSERT INTO message_recall_index_suppressions VALUES (?,?)').run(item.anchor, 'msg-recalled');
+    reader.prepare("INSERT INTO message_recall_index_suppressions(doc_anchor,passage_id,lease_id,state,prepared_at) VALUES (?,?,'recall','prepared','2026-11-30')").run(item.anchor, 'msg-recalled');
     const afterSuppression = changes();
     assert.ok(Number(afterSuppression) > Number(before));
     assert.equal(await document('stale-suppression', 'first'), 0);
@@ -124,7 +133,12 @@ test('native vector publication rechecks the source revision in the activated wr
     CREATE TABLE document_vector_sources_g1(anchor TEXT PRIMARY KEY,source_hash TEXT,revision_hash TEXT);
     CREATE TABLE passage_vector_sources_g1(passage_key TEXT PRIMARY KEY,revision_hash TEXT);
     CREATE TABLE vector_generations(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,state TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS message_recall_index_suppressions(doc_anchor TEXT,passage_id TEXT);
+    CREATE TABLE message_recall_index_suppressions(doc_anchor TEXT NOT NULL,passage_id TEXT NOT NULL,lease_id TEXT NOT NULL,
+      state TEXT NOT NULL CHECK(state IN ('prepared','committed')),prepared_at TEXT NOT NULL,committed_at TEXT,
+      PRIMARY KEY(doc_anchor,passage_id,lease_id));
+    CREATE TABLE message_recall_index_snapshots(doc_anchor TEXT NOT NULL,passage_id TEXT NOT NULL,passage_content TEXT,passage_speaker TEXT,
+      passage_position INTEGER,passage_created_at TEXT,doc_title TEXT,doc_summary TEXT,doc_source_hash TEXT,doc_updated_at TEXT,
+      PRIMARY KEY(doc_anchor,passage_id));
     CREATE TABLE entity_mention_pending_docs(doc_anchor TEXT PRIMARY KEY);
 
   `);
