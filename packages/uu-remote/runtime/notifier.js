@@ -80,7 +80,10 @@ export function readPushConfigFromValues(values, secret) {
     channel,
     target: text(values?.pushTarget),
     secret: text(secret),
-    pushEvents: pushEvents === 'decisions_only' ? 'decisions_only' : 'decisions_and_done',
+    pushEvents:
+      pushEvents === 'decisions_only' || pushEvents === 'decisions_and_single_done'
+        ? pushEvents
+        : 'decisions_and_done',
     uuDeepLink: text(values?.uuDeepLink) || DEFAULT_DEEP_LINK,
   };
 }
@@ -345,6 +348,7 @@ export class PushMonitor {
     this.busyRunStartedAt = null;
     this.idleSince = null;
     this.busyMeta = this.#emptyBusyMeta();
+    this.runs = new Map();
     this.lastDonePushAt = new Map();
   }
 
@@ -361,6 +365,7 @@ export class PushMonitor {
 
   async start() {
     this.config = await readPushConfig(this.host);
+    this.runs.clear();
     await this.tick();
     this.timer = setInterval(() => {
       void this.tick();
@@ -374,6 +379,7 @@ export class PushMonitor {
     this.busyRunStartedAt = null;
     this.idleSince = null;
     this.busyMeta = this.#emptyBusyMeta();
+    this.runs.clear();
     await this.tick();
   }
 
@@ -381,6 +387,7 @@ export class PushMonitor {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.running = false;
+    this.runs.clear();
   }
 
   async #snapshot() {
@@ -433,6 +440,7 @@ export class PushMonitor {
         }
         trimSeen(this.seenDecisionIds);
         if (active.length > 0) this.#markBusy(active, now);
+        this.#trackRuns(active, now);
         this.initialized = true;
         return;
       }
@@ -449,6 +457,11 @@ export class PushMonitor {
           await this.#notify(buildDecisionPayload(fresh));
         }
       }
+
+      if (this.config?.pushEvents === 'decisions_and_single_done') {
+        await this.#flushFinishedRuns(active, now);
+      }
+      this.#trackRuns(active, now);
 
       if (active.length > 0) {
         this.#markBusy(active, now);
@@ -499,6 +512,62 @@ export class PushMonitor {
       });
     } finally {
       this.running = false;
+    }
+  }
+
+  #runKey(execution) {
+    const executionId = execution?.executionId ? String(execution.executionId) : '';
+    if (executionId) return executionId;
+    const catId = execution?.catId ? String(execution.catId) : '';
+    const threadId = execution?.threadId ? String(execution.threadId) : '';
+    return catId && threadId ? `${catId}:${threadId}` : '';
+  }
+
+  #trackRuns(active, now) {
+    for (const execution of active) {
+      const key = this.#runKey(execution);
+      if (!key) continue;
+      const tracked = this.runs.get(key);
+      if (tracked) {
+        if (execution.catName) tracked.catNames.add(oneLine(execution.catName, 40));
+        if (execution.catId) tracked.catIds.add(String(execution.catId));
+        if (!tracked.threadTitle && execution.threadTitle) {
+          tracked.threadTitle = oneLine(execution.threadTitle, 80);
+        }
+        continue;
+      }
+      this.runs.set(key, {
+        startedAt: now,
+        catNames: new Set(execution.catName ? [oneLine(execution.catName, 40)] : []),
+        catIds: new Set(execution.catId ? [String(execution.catId)] : []),
+        threadTitle: execution.threadTitle ? oneLine(execution.threadTitle, 80) : null,
+        threadKey:
+          (execution.threadId && `id:${oneLine(execution.threadId, 100)}`) ||
+          (execution.threadTitle && `title:${oneLine(execution.threadTitle, 80)}`) ||
+          null,
+      });
+    }
+  }
+
+  async #flushFinishedRuns(active, now) {
+    const current = new Set(active.map((execution) => this.#runKey(execution)).filter(Boolean));
+    for (const [key, tracked] of [...this.runs]) {
+      if (current.has(key)) continue;
+      this.runs.delete(key);
+      if (now - tracked.startedAt < MIN_DONE_BUSY_MS) continue;
+      const threadKey = tracked.threadKey || `run:${key}`;
+      const lastDoneAt = this.lastDonePushAt.get(threadKey);
+      if (typeof lastDoneAt === 'number' && now - lastDoneAt < DONE_COOLDOWN_MS) continue;
+      const suppressed = await this.#autoPushSuppressed();
+      if (suppressed) continue;
+      const delivered = await this.#notify(
+        buildDonePayload({
+          catNames: [...tracked.catNames],
+          catIds: [...tracked.catIds],
+          threadTitle: tracked.threadTitle,
+        }),
+      );
+      if (delivered) this.lastDonePushAt.set(threadKey, now);
     }
   }
 
