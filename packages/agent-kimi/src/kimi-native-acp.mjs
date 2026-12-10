@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { childEnvironment } from '../../acp-runtime-utils/src/child-environment.mjs';
 import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
 import { createAcpStdioRpc } from '../../acp-runtime-utils/src/stdio-rpc.mjs';
 import { kimiApiEnvironment } from './kimi-native-config.mjs';
@@ -67,7 +68,7 @@ export async function runKimiNativeAcp(input, setup, mode, send, workspaceCarrie
   const timeout = workspaceCarrier?.signal ? AbortSignal.any([workspaceCarrier.signal, deadline]) : deadline;
   const api = input.accountMode === 'api_key'
     ? kimiApiEnvironment(process.env.KIMI_MODEL_API_KEY, process.env.KIMI_MODEL_BASE_URL, setup.model) : undefined;
-  const env = { ...process.env };
+  const env = childEnvironment(process.env);
   delete env.AGENT_ADAPTER_INPUT_FILE;
   const isolatedHome = workspaceCarrier?.cwd ?? (input.accountMode === 'native' ? undefined : input.profileHome);
   const child = spawn(input.command, input.registeredAcp ? input.args : [...input.args, 'acp'], {
