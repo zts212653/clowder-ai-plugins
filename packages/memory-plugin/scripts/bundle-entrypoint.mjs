@@ -1,4 +1,5 @@
-import { copyFile, mkdir, readdir } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import { copyFile, mkdir, readFile, readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +25,36 @@ async function emittedModules(directory) {
   return nested.flat();
 }
 
+const pluginContractRoot = new URL('../../plugin-contract/', import.meta.url);
+const { devDependencies } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const { version: workspaceContractVersion } = JSON.parse(
+  await readFile(new URL('package.json', pluginContractRoot), 'utf8'),
+);
+const contractVersion = devDependencies['@clowder-ai/plugin-contract'];
+const plugins = [];
+if (contractVersion !== workspaceContractVersion) {
+  // The workspace link can move ahead of the contract frozen into this release.
+  assert.equal(contractVersion, '0.4.0-candidate.12', 'Refresh the pinned manifest schema archive checksum');
+  const { readVerifiedArchiveMember } = await import('./stage-release-native.mjs');
+  const source = await readVerifiedArchiveMember(
+    `https://registry.npmjs.org/@clowder-ai/plugin-contract/-/plugin-contract-${contractVersion}.tgz`,
+    'sha512',
+    'jxcZeMqdM0MkQsnPPrRuQhpujCHoDyfc6YBAkVksN3GShX6pJA3/tUJ2K7j6MXeLg6mDaVsFSJZ8+mkHvZ3kXw==',
+    'base64',
+    'package/src/schemas/manifest.schema.json',
+  );
+  const schemaPath = fileURLToPath(new URL('src/schemas/manifest.schema.json', pluginContractRoot));
+  plugins.push({
+    name: 'pinned-manifest-schema',
+    setup(bundle) {
+      bundle.onLoad({ filter: /manifest\.schema\.json$/ }, ({ path }) =>
+        path === schemaPath ? { contents: source, loader: 'json' } : undefined);
+    },
+  });
+}
+
 await build({
+  plugins,
   // Filesystem enumeration order changes esbuild's shared imports and chunk hashes.
   entryPoints: (await emittedModules(dist)).map(path => path.replaceAll('\\', '/')).sort(),
   outdir: dist,
