@@ -16,7 +16,7 @@ Clowder AI 的官方记忆插件。它接管记忆业务规则、存储与后台
 - **记忆业务**：检索、融合、降级、筛选、分页，以及 matter / person / profile / taste 的写入规则与回执。
 - **后台处理**：索引、重建、embedding 生命周期和记忆任务的 cursor。
 
-宿主保留 HTTP / MCP / PDL 入口、请求身份、原文授权和通用审批。插件不自己拼物理路径，不接触 Redis 客户端或 SQL 句柄。
+宿主保留 HTTP / MCP / PDL 入口、请求身份、原文授权和通用审批。插件在自己的数据目录内打开私有 SQLite。
 
 ## 协议
 
@@ -26,21 +26,11 @@ Clowder AI 的官方记忆插件。它接管记忆业务规则、存储与后台
 
 当前已落地第一批真实消费者：`kv.put` / `kv.get` / `kv.list` / `kv.delete`。
 
-## 宿主端口
+## 线程 KV 的升级
 
-插件不接受任何未授权的存储访问。宿主通过 `MemoryHostPorts` 提供：
+插件将线程 KV 写入安装目录内的私有 SQLite，使用当前调用身份和 Host 提供的线程创建者校验读写。部署级 `default` 仅对部署 Owner 开放。
 
-```ts
-interface MemoryThreadKvPort {
-  readAll(threadRef: string): Promise<Readonly<Record<string, string>>>;
-  write(threadRef: string, key: string, json: string): Promise<void>;
-  remove(threadRef: string, key: string): Promise<boolean>;
-}
-```
-
-宿主负责校验 `threadRef` 属于当前调用已认证的线程，并按它构造物理键。插件把 `threadRef` 原样透传，从不自行拼装；部署级 `default` 是一个普通的已授权线程引用，不是插件可以绕过的特例。
-
-宿主不提供这些端口时，插件在准入阶段直接失败——不会降级成一个空记忆库。降级会让两边都看起来正常，同时隐藏全部已有记录。
+旧 Redis 数据通过安装目录中的只读 `legacy-thread-kv.json` 在启用前导入。格式为 `{version:1,threads:[[threadRef,[[key,rawJson], ...]], ...]}`。导入和完成回执在同一笔事务提交，保留旧记录的时间戳。
 
 ## 开发
 

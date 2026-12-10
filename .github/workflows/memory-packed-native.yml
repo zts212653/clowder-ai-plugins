@@ -5,12 +5,20 @@ on:
     paths:
       - 'packages/memory-plugin/**'
       - 'packages/plugin-memory-contract/**'
+      - 'packages/plugin-sdk/**'
+      - 'packages/plugin-contract/**'
+      - 'packages/github-operations/npm-shrinkwrap.json'
       - 'pnpm-lock.yaml'
       - 'catalog/candidate.json'
       - 'catalog/release-plans.json'
       - 'scripts/pack-publish-artifact.mjs'
       - '.github/workflows/memory-packed-native.yml'
   workflow_dispatch:
+
+env:
+  ARTIFACT_NODE_VERSION: '24.18.0'
+  ARTIFACT_NPM_VERSION: '11.16.0'
+  ARTIFACT_ZLIB_VERSION: '1.3.1-e00f703'
 
 permissions:
   contents: read
@@ -27,19 +35,26 @@ jobs:
           version: 9
       - uses: actions/setup-node@v6
         with:
-          node-version: '24.18.0'
-      - name: Build one archive for all consumers
+          node-version: ${{ env.ARTIFACT_NODE_VERSION }}
+      - name: Build the exact SDK and Memory archives for all consumers
         run: |
-          test "$(npm --version)" = 11.16.0
-          pnpm --filter @clowder-ai/memory-plugin --filter @clowder-ai/plugin-memory-contract install --frozen-lockfile --ignore-scripts
+          set -euo pipefail
+          node packages/plugin-contract/scripts/verify-artifact-toolchain.mjs
+          pnpm --filter @clowder-ai/plugin-contract --filter @clowder-ai/plugin-sdk --filter @clowder-ai/plugin-memory-contract --filter @clowder-ai/memory-plugin install --frozen-lockfile --ignore-scripts
+          pnpm --filter @clowder-ai/plugin-contract build
+          pnpm --filter @clowder-ai/plugin-sdk build
           pnpm --filter @clowder-ai/plugin-memory-contract build
+          mkdir -p packed/sdk packed/memory
+          node scripts/pack-publish-artifact.mjs packages/plugin-sdk packed/sdk
+          node packages/memory-plugin/scripts/prepare-release-sdk-lock.mjs --verify packed/sdk/*.tgz
           pnpm --filter @clowder-ai/memory-plugin run build:release
-          mkdir packed
-          node scripts/pack-publish-artifact.mjs packages/memory-plugin packed
+          node scripts/pack-publish-artifact.mjs packages/memory-plugin packed/memory
       - uses: actions/upload-artifact@v4
         with:
           name: memory-plugin-npm
-          path: packed/*.tgz
+          path: |
+            packed/sdk/*.tgz
+            packed/memory/*.tgz
           if-no-files-found: error
 
   native:
@@ -67,11 +82,11 @@ jobs:
         with:
           name: memory-plugin-npm
           path: packed
-      - name: Install with scripts disabled and query the packed SQLite and vector extension
+      - name: Install the exact dependency pair and activate the packed native runtime
         shell: bash
         run: |
           mkdir consumer
           cd consumer
           echo '{"name":"memory-install-check","version":"1.0.0","private":true}' > package.json
-          npm install --ignore-scripts --no-audit --no-fund ../packed/*.tgz
-          node ../packages/memory-plugin/scripts/smoke-packed-native.mjs node_modules/@clowder-ai/memory-plugin "${{ matrix.target.name }}" ../packed/*.tgz
+          npm install --ignore-scripts --no-audit --no-fund ../packed/sdk/*.tgz ../packed/memory/*.tgz
+          node ../packages/memory-plugin/scripts/smoke-packed-native.mjs node_modules/@clowder-ai/memory-plugin "${{ matrix.target.name }}" ../packed/memory/*.tgz ../packed/sdk/*.tgz

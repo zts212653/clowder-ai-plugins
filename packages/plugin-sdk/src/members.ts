@@ -1,5 +1,8 @@
-import { assertPluginMember, type PluginMember } from '@clowder-ai/plugin-contract';
-export type { PluginMember } from '@clowder-ai/plugin-contract';
+import { assertPluginMember, type PluginMember as ContractPluginMember } from '@clowder-ai/plugin-contract';
+
+export interface PluginMember extends ContractPluginMember {
+  readonly relationshipKey?: string;
+}
 /** One Host registry; packages keep their own business selection and bindings. */
 export interface PluginMemberHost {
   list(): Promise<readonly PluginMember[]>;
@@ -8,8 +11,13 @@ export interface PluginMemberHost {
 export function createMemberClient(host: PluginMemberHost, assertActive: () => void): PluginMemberHost {
   if (!host || typeof host.list !== 'function' || typeof host.get !== 'function') throw new TypeError('Host members port requires list/get');
   const snapshot = (value: unknown): PluginMember => {
-    assertPluginMember(value);
-    return Object.freeze(structuredClone(value));
+    const { relationshipKey, ...member } = (value ?? {}) as { relationshipKey?: unknown };
+    assertPluginMember(member);
+    if (relationshipKey !== undefined &&
+      (typeof relationshipKey !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(relationshipKey))) {
+      throw new TypeError('Invalid PluginMember relationshipKey');
+    }
+    return Object.freeze(structuredClone({ ...member, ...(relationshipKey === undefined ? {} : { relationshipKey }) }));
   };
   return Object.freeze({
     async list() {

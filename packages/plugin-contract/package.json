@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/plugin-contract",
-  "version": "0.4.0-candidate.2",
+  "version": "0.4.0-candidate.13",
   "private": false,
   "description": "Clowder AI plugin schemas, bidirectional protocol and conformance fixtures",
   "license": "MIT",
@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./lifecycle-hooks": {
+      "types": "./dist/lifecycle-hooks.d.ts",
+      "import": "./dist/lifecycle-hooks.js"
     },
     "./conformance": {
       "types": "./dist/conformance/index.d.ts",
@@ -21,6 +25,10 @@
     "./variant": {
       "types": "./dist/variant.d.ts",
       "import": "./dist/variant.js"
+    },
+    "./manifest-validation": {
+      "types": "./dist/validation/manifest.d.ts",
+      "import": "./dist/validation/manifest.js"
     },
     "./schemas/messaging": "./src/schemas/messaging.schema.json",
     "./schemas/manifest": "./src/schemas/manifest.schema.json",

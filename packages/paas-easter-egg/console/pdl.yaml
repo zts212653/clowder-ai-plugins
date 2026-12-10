@@ -1,0 +1,26 @@
+ns: paasEasterEgg
+inserts:
+  - id: paas-easter-egg
+    anchor: chat.composer.tools
+    at: inside
+    node:
+      title: t:paasEasterEgg.title
+      icon: sparkles
+      scope: page
+      open: { node: paasEasterEgg.panel, as: float }
+popups:
+  paasEasterEgg:
+    at: center
+    focus: true
+    exit: [x, esc]
+views:
+  paasEasterEgg.panel:
+    type: frame
+    popup: paasEasterEgg
+    title: t:paasEasterEgg.title
+    html:
+      request: panel
+requests:
+  panel:
+    path: panel
+    query: { threadId: 'host:currentThread.id' }

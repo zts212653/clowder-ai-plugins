@@ -491,7 +491,7 @@ importers:
         version: 0.4.0-candidate.0
       '@clowder-ai/plugin-sdk':
         specifier: 0.3.0-beta.2-candidate.16
-        version: link:../plugin-sdk
+        version: 0.3.0-beta.2-candidate.16
       '@modelcontextprotocol/sdk':
         specifier: 1.26.0
         version: 1.26.0(zod@3.25.76)
@@ -546,17 +546,17 @@ importers:
   packages/memory-plugin:
     dependencies:
       '@clowder-ai/plugin-sdk':
-        specifier: 0.3.0-beta.2-candidate.13
-        version: 0.3.0-beta.2-candidate.13
+        specifier: 0.3.0-beta.2-candidate.27
+        version: link:../plugin-sdk
       better-sqlite3:
         specifier: 12.8.0
         version: 12.8.0
     devDependencies:
       '@clowder-ai/plugin-contract':
-        specifier: 0.3.3-candidate.1
-        version: 0.3.3-candidate.1
+        specifier: 0.4.0-candidate.12
+        version: link:../plugin-contract
       '@clowder-ai/plugin-memory-contract':
-        specifier: 0.1.0-candidate.41
+        specifier: 0.1.0-candidate.65
         version: link:../plugin-memory-contract
       '@types/better-sqlite3':
         specifier: 7.6.13
@@ -585,6 +585,18 @@ importers:
       zod:
         specifier: 3.25.76
         version: 3.25.76
+      remark-gfm:
+        specifier: 4.0.1
+        version: 4.0.1
+      remark-math:
+        specifier: 6.0.0
+        version: 6.0.0
+      remark-parse:
+        specifier: 11.0.0
+        version: 11.0.0
+      unified:
+        specifier: 11.0.5
+        version: 11.0.5
 
   packages/mobile-gateway:
     devDependencies:
@@ -621,6 +633,15 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 1.26.0
         version: 1.26.0(zod@4.6.7)
+    devDependencies:
+      '@types/node':
+        specifier: ^20.17.0
+        version: 20.19.43
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+
+  packages/paas-easter-egg:
     devDependencies:
       '@types/node':
         specifier: ^20.17.0
@@ -724,7 +745,7 @@ importers:
         version: 0.4.0-candidate.0
       '@clowder-ai/plugin-sdk':
         specifier: 0.3.0-beta.2-candidate.16
-        version: link:../plugin-sdk
+        version: 0.3.0-beta.2-candidate.16
       '@modelcontextprotocol/sdk':
         specifier: 1.26.0
         version: 1.26.0(zod@3.25.76)
@@ -3906,6 +3927,11 @@ packages:
       integrity: sha512-OkTL9umf+He2DZkUq8f8J9of7yL6RJKI24dVITBmNfZBmri9zYZQrKkuXiKhyfPSu8tUhnVBB1iKXevvnlR4Ww==
     engines:
       node: '>= 12'
+  "@clowder-ai/plugin-sdk@0.3.0-beta.2-candidate.16":
+    resolution:
+      integrity: sha512-ZgmI/HIwPnv7zj/cAkMFab86+MKafu6zshkLsg/AmiXxp+A87FtOPdkiyk5lXojaSLSIHSQJRje76r4YlTAY+g==
+    engines:
+      node: ">=20.0.0"
 
 snapshots:
   '@acemir/cssom@0.9.31': {}
@@ -6971,3 +6997,6 @@ snapshots:
       commander: 8.3.0
 
   commander@8.3.0: {}
+  "@clowder-ai/plugin-sdk@0.3.0-beta.2-candidate.16":
+    dependencies:
+      "@clowder-ai/plugin-contract": 0.4.0-candidate.0

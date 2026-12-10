@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { access } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { type PublishedTasteSnapshot, publishedTasteSnapshot } from './PublishedTasteSnapshot.js';
 
@@ -10,6 +10,7 @@ const execFileAsync = promisify(execFile);
 export interface TasteRepository {
   canonicalRoot(): string;
   canonicalRootAsync?(): Promise<string>;
+  privateRoot?(): string | undefined;
   approvalLockKey(): string;
   publishedSnapshot?(): Promise<PublishedTasteSnapshot | null>;
 }
@@ -59,8 +60,12 @@ function parseWorktrees(raw: string): GitWorktree[] {
 export class FileTasteRepository implements PublishableTasteRepository {
   private readonly projectRoot: string;
 
-  constructor(projectRoot: string) {
+  constructor(projectRoot: string, private readonly privateDataRoot?: string) {
     this.projectRoot = resolve(projectRoot);
+  }
+
+  privateRoot() {
+    return this.privateDataRoot;
   }
 
   canonicalRoot(): string {
@@ -104,6 +109,26 @@ export class FileTasteRepository implements PublishableTasteRepository {
   publishedSnapshot(): Promise<PublishedTasteSnapshot | null> {
     // Git resolves the repository from cwd; published reads need no synchronous root probe.
     return publishedTasteSnapshot(this.projectRoot);
+  }
+
+  async publicationSource(): Promise<'no_git' | 'published' | 'not_published'> {
+    let inside: string;
+    try {
+      const result = await execFileAsync('git', ['rev-parse', '--is-inside-work-tree'], {
+        cwd: this.projectRoot, encoding: 'utf8', timeout: 5000, env: { ...process.env, LC_ALL: 'C' },
+      });
+      inside = result.stdout.trim();
+    } catch (error) {
+      const failure = error as { code?: unknown; stderr?: string };
+      if (failure.code !== 128 || !/^fatal: not a git repository \(or any of the parent directories\): \.git\r?\n?$/.test(failure.stderr ?? ''))
+        throw error;
+      for (let parent = this.projectRoot; ; parent = dirname(parent)) {
+        if (existsSync(join(parent, '.git'))) throw error;
+        if (dirname(parent) === parent) return 'no_git';
+      }
+    }
+    if (inside !== 'true') throw new Error('Taste Git worktree unavailable');
+    return await this.publishedSnapshot() ? 'published' : 'not_published';
   }
 
   approvalLockKey(): string {

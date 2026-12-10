@@ -24,7 +24,7 @@ const eventRecord = z.object({
   confidence: eventConfidence,
 });
 const lifecycleStatus = z.enum(['active', 'retired']);
-const storedEvent = eventRecord.extend({
+export const storedEventMemorySchema = eventRecord.extend({
   eventId: identifier,
   ownerUserId: identifier,
   status: lifecycleStatus,
@@ -34,8 +34,8 @@ export type EventMemoryRecord = z.infer<typeof eventRecord>;
 export type EventTrigger = z.infer<typeof eventTrigger>;
 export type CognitiveTransition = z.infer<typeof cognitiveTransition>;
 export type EventConfidence = z.infer<typeof eventConfidence>;
-export type StoredEventMemoryLifecycle = z.infer<typeof storedEvent>;
-const eventList = z.object({
+export type StoredEventMemoryLifecycle = z.infer<typeof storedEventMemorySchema>;
+export const eventMemoryListFiltersSchema = z.object({
   trigger: eventTrigger.optional(), cat: identifier.optional(), type: identifier.optional(),
   threadId: identifier.optional(), confidence: eventConfidence.optional(),
   cognitiveTransition: cognitiveTransition.optional(), since: z.number().finite().optional(),
@@ -43,20 +43,27 @@ const eventList = z.object({
   offset: z.number().int().nonnegative().optional(),
 }).strict();
 const eventRead = z.object({ eventId: identifier }).strict();
+export const eventBrakeSourceResultSchema = z.discriminatedUnion('canOpen', [
+  z.object({ title: z.null(), canOpen: z.literal(false) }).strict(),
+  z.object({ title: z.string().nullable(), canOpen: z.literal(true), threadId: identifier, messageId: identifier }).strict(),
+]);
 const identityAndRevision = eventRead.extend({ expectedRevision: identifier, requestId: identifier });
 const eventClearInput = identityAndRevision.extend({ updatedAt: z.number().finite() });
 const eventCorrection = eventClearInput.extend({ patch: eventRecord.pick({
   summary: true, cognitiveTransition: true, relatedHarness: true, confidence: true,
 }).partial().strict() });
 const eventMutationResult = z.union([
-  z.object({ outcome: z.literal('applied'), event: storedEvent }),
+  z.object({ outcome: z.literal('applied'), event: storedEventMemorySchema }),
   z.object({ outcome: z.enum(['forgotten', 'not_available', 'stale_revision']) }),
 ]);
 
 export const eventDispatchSchema = z.discriminatedUnion('operation', [
+  z.object({ operation: z.literal('event.backfill'), input: z.object({ governanceContent: z.string().max(500_000) }).strict() }).strict(),
+  z.object({ operation: z.literal('event.magic_word_meanings'), input: z.object({ governanceContent: z.string().max(500_000) }).strict() }).strict(),
   z.object({ operation: z.literal('event.mark'), input: eventRecord.strict() }).strict(),
-  z.object({ operation: z.literal('event.list'), input: eventList }).strict(),
+  z.object({ operation: z.literal('event.list'), input: eventMemoryListFiltersSchema }).strict(),
   z.object({ operation: z.literal('event.get'), input: eventRead }).strict(),
+  z.object({ operation: z.literal('event.brake_source'), input: eventRead }).strict(),
   z.object({ operation: z.literal('event.by_coordinate'), input: eventRecord.pick({ threadId: true, messageId: true }).strict() }).strict(),
   z.object({ operation: z.literal('event.correct'), input: eventCorrection }).strict(),
   z.object({ operation: z.literal('event.retire'), input: eventClearInput }).strict(),
@@ -67,13 +74,19 @@ export const eventDispatchSchema = z.discriminatedUnion('operation', [
 export type EventDispatchInput = z.infer<typeof eventDispatchSchema>;
 
 export const eventOutputSchemas = {
+  'event.backfill': z.object({
+    scanned: z.number().int().nonnegative(), marked: z.number().int().nonnegative(),
+    skipped: z.number().int().nonnegative(), failed: z.number().int().nonnegative(),
+  }).strict(),
+  'event.magic_word_meanings': z.object({ magicWords: z.object({ word: z.string(), meaning: z.string(), action: z.string() }).strict().array() }).strict(),
   'event.mark': z.union([
-    z.object({ event: storedEvent, inserted: z.boolean(), suppressed: z.literal(false).optional() }),
+    z.object({ event: storedEventMemorySchema, inserted: z.boolean(), suppressed: z.literal(false).optional() }),
     z.object({ event: z.null(), inserted: z.literal(false), suppressed: z.literal(true) }),
   ]),
-  'event.list': storedEvent.array(),
-  'event.get': storedEvent.nullable(),
-  'event.by_coordinate': storedEvent.array(),
+  'event.list': storedEventMemorySchema.array(),
+  'event.get': storedEventMemorySchema.nullable(),
+  'event.brake_source': eventBrakeSourceResultSchema,
+  'event.by_coordinate': storedEventMemorySchema.array(),
   'event.correct': eventMutationResult,
   'event.retire': eventMutationResult,
   'event.forget': eventMutationResult,

@@ -16,7 +16,7 @@ The Host loads the memory plugin with Node.js 24 or 25, corresponding to native 
 - **Memory business**: retrieval, fusion, degradation, filtering and paging, plus write rules and receipts for matter, person, profile and taste.
 - **Background processing**: indexing, rebuilds, the embedding lifecycle and memory task cursors.
 
-The Host keeps the HTTP, MCP and PDL entries, request identity, source authorization and general approvals. The plugin never builds a physical path and never touches a Redis client or SQL handle.
+The Host keeps the HTTP, MCP and PDL entries, request identity, source authorization and general approvals. The plugin opens private SQLite in its own data directory.
 
 ## Protocol
 
@@ -26,21 +26,11 @@ The Host keeps the HTTP, MCP and PDL entries, request identity, source authoriza
 
 The first real consumers are `kv.put`, `kv.get`, `kv.list` and `kv.delete`.
 
-## Host ports
+## Upgrading thread KV
 
-The plugin accepts no unauthorized storage access. The Host supplies `MemoryHostPorts`:
+The plugin writes thread KV to SQLite in its installation directory. It checks the current caller against the canonical thread creator supplied by the Host. Only the deployment Owner can use the `default` thread.
 
-```ts
-interface MemoryThreadKvPort {
-  readAll(threadRef: string): Promise<Readonly<Record<string, string>>>;
-  write(threadRef: string, key: string, json: string): Promise<void>;
-  remove(threadRef: string, key: string): Promise<boolean>;
-}
-```
-
-The Host verifies that `threadRef` names a thread the current call is authorized for, and derives the physical key from it. The plugin passes `threadRef` through verbatim and never assembles a key itself; the deployment `default` family is an ordinary authorized thread reference, not a special case the plugin can route around.
-
-When the Host supplies no such ports, the plugin fails admission instead of degrading to an empty memory library. Degrading would make both sides look healthy while hiding every existing record.
+Stage the read-only `legacy-thread-kv.json` attachment in the installation directory before enabling an upgrade with existing Redis data. Use `{version:1,threads:[[threadRef,[[key,rawJson], ...]], ...]}`. The import and receipt commit together and preserve the original timestamps.
 
 ## Development
 

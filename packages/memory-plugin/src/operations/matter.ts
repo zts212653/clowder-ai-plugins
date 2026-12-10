@@ -1,3 +1,5 @@
+import type { TurnInitPayload, TurnInitResult } from '@clowder-ai/plugin-contract';
+import type { PluginActionContext } from '@clowder-ai/plugin-sdk';
 import { matterDispatchSchema } from '@clowder-ai/plugin-memory-contract/matter';
 import { MemoryCueEpisodeStore } from '../cue/MemoryCueEpisodeStore.js';
 import { MatterMemoryService, type MatterMemoryDeps } from '../matters/MatterMemoryService.js';
@@ -14,20 +16,23 @@ export interface MatterCallAuthority {
   triggerMessageId?: string;
 }
 
-export function createMatterDispatch(
+export function createMatterService(
   store: Pick<MatterMemoryDeps, 'db' | 'runWrite'>,
-  source: Omit<MatterMemoryDeps, 'db' | 'runWrite' | 'appendMatterRead' | 'onChanged'> & {
-    caller(): Promise<MatterCallAuthority>;
-    publishMatterChange(): Promise<void>;
-  },
+  source: Omit<MatterMemoryDeps, 'db' | 'runWrite' | 'appendMatterRead'>,
 ) {
   const cueStore = new MemoryCueEpisodeStore(store.db);
-  const service = new MatterMemoryService({
+  return new MatterMemoryService({
     ...source,
     ...store,
     appendMatterRead: (input) => cueStore.appendMatterRead(input),
-    onChanged: source.publishMatterChange,
   });
+}
+
+export function createMatterDispatch(
+  store: Parameters<typeof createMatterService>[0],
+  source: Parameters<typeof createMatterService>[1] & { caller(): Promise<MatterCallAuthority> },
+) {
+  const service = createMatterService(store, source);
   return (value: unknown) => dispatchMatter(service, source.caller, value);
 }
 
@@ -74,4 +79,25 @@ export async function dispatchMatter(
     if (!(error instanceof MatterMemoryError)) throw error;
     return { status: 'rejected' as const, code: error.code, ...(error.detail ? { detail: error.detail } : {}) };
   }
+}
+
+export async function prepareMatterOpening(
+  service: Parameters<typeof matterOpeningDirectory>[0],
+  turn: TurnInitPayload,
+  caller?: PluginActionContext,
+): Promise<TurnInitResult['fragments']> {
+  if (
+    turn.turnSignals?.lifecycleValidation ||
+    caller?.ownerAuthProvenance !== 'strict' ||
+    caller.userId !== turn.ownerUserId ||
+    caller.invocationId !== turn.invocationId ||
+    caller.threadId !== turn.threadId ||
+    caller.catId !== turn.catId
+  ) return [];
+  await caller.assertCurrent();
+  const text = await matterOpeningDirectory(service, caller.userId, caller.catId, caller.threadId, {
+    invocationId: caller.invocationId, signal: caller.signal,
+  });
+  await caller.assertCurrent();
+  return [{ id: 'matter-directory', tier: 'context', text }];
 }

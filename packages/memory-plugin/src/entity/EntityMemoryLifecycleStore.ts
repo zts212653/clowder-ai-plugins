@@ -106,6 +106,8 @@ export class EntityMemoryLifecycleStore {
            VALUES (?, ?, ?)`,
         )
         .run(input.entityId, input.ownerUserId, forgottenAt);
+      // Installed v84 copies can predate the generation-row delete trigger.
+      this.db.prepare('DELETE FROM entity_mention_rows WHERE entity_id = ?').run(input.entityId);
       this.db.prepare('DELETE FROM entity_registry WHERE entity_id = ?').run(input.entityId);
       this.recordEvidence(input, 'hard_forget');
       return { outcome: 'forgotten' };
