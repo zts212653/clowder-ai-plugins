@@ -118,6 +118,73 @@ test('source PR → merge → npm publication → scoped catalog PR stays green,
   assert.match(f.issues[1].body, /Combined acceptance passes/);
 });
 
+test('exact Host contract activation keeps the predecessor shared and resolves only the scoped release', async t => {
+  const f = await fixture(t);
+  const hostContract = '0.4.0-candidate.3';
+  const selected = { ...f.options, pluginIds: ['official.example'], hostContract };
+  const next = await f.release('official.example', '0.1.0-alpha.2');
+  next.contractVersion = hostContract;
+  const later = await f.release('official.example', '0.1.0-alpha.3');
+  later.contractVersion = hostContract;
+  const plan = { ...f.plan('official.example', next, 'defer'), hostContract };
+  f.candidate.plugins[0].versions.unshift(next); f.plans.releases.push(plan);
+  await f.save();
+  await mkdir(join(f.root, 'catalog/host-contracts'));
+  const overlayPath = join(f.root, 'catalog/host-contracts/0.4.0-candidate.3.json');
+  const empty = { schemaVersion: '1', plugins: [] };
+  await writeFile(overlayPath, JSON.stringify(empty));
+  const sharedPath = join(f.root, 'catalog/catalog.json');
+  const sharedBefore = await readFile(sharedPath, 'utf8');
+  await runReleaseCommand(['--check-plan', '--base-sha', f.base], f.options);
+  await assert.rejects(activateCatalog({ ...f.options, pluginIds: ['official.example'] }), /use the release plan destination/);
+  await assert.rejects(activateCatalog({ ...selected, hostContract: '0.4.0-candidate.4' }), /use the release plan destination/);
+  await assert.rejects(activateCatalog(selected), /still deferred/);
+
+  plan.disposition = 'activate';
+  await f.save();
+  await assert.rejects(activateCatalog(selected), /published immutable identity/);
+  f.publish(next);
+  await assert.rejects(activateCatalog({ ...selected, readArchive: async () => Buffer.from('bad archive') }), /integrity mismatch/);
+  assert.deepEqual(JSON.parse(await readFile(overlayPath, 'utf8')), empty);
+  const pending = await runReleaseCommand(['--audit', '--notify'], f.options);
+  assert.equal(pending.rows[0].state, 'activation-pending');
+  assert.match(f.issues[0].body, /--host-contract 0\.4\.0-candidate\.3/);
+
+  const requests = [];
+  await assert.rejects(activateCatalog({ ...selected, readArchive: async url => {
+    await writeFile(overlayPath, JSON.stringify(empty) + '\n');
+    return f.options.readArchive(url);
+  } }), /Scoped catalog changed/);
+  assert.equal(await readFile(overlayPath, 'utf8'), JSON.stringify(empty) + '\n');
+  await activateCatalog({ ...selected, readArchive: async url => {
+    requests.push(url);
+    return f.options.readArchive(url);
+  } });
+  assert.deepEqual(requests, [next.artifact.tarballUrl]);
+  const overlay = JSON.parse(await readFile(overlayPath, 'utf8'));
+  assert.deepEqual(overlay.plugins[0].versions, [next], 'the overlay has no shared predecessor copy');
+  assert.equal(await readFile(sharedPath, 'utf8'), sharedBefore);
+  await runReleaseCommand(['--check-plan', '--base-sha', f.base], f.options);
+  const audited = await runReleaseCommand(['--audit', '--notify'], f.options);
+  assert.equal(audited.rows[0].state, 'active');
+  assert.match(audited.message, /0\.4\.0-candidate\.3 \| active \| yes/);
+  assert.equal(f.issues[0].state, 'closed');
+
+  const activeBase = f.commit('Activate exact Host catalog release');
+  f.candidate.plugins[0].versions.unshift(later);
+  f.plans.releases.push({ ...f.plan('official.example', later), hostContract });
+  f.publish(later);
+  await f.save();
+  await activateCatalog(selected);
+  const extended = JSON.parse(await readFile(overlayPath, 'utf8'));
+  assert.deepEqual(extended.plugins[0].versions, [later, next]);
+  await runReleaseCommand(['--check-plan', '--base-sha', activeBase], f.options);
+  extended.plugins[0].versions.pop();
+  await writeFile(overlayPath, JSON.stringify(extended));
+  await assert.rejects(runReleaseCommand(['--check-plan', '--base-sha', activeBase], f.options), /cannot remove or rewrite/);
+  assert.equal(await readFile(sharedPath, 'utf8'), sharedBefore);
+});
+
 test('manual publication without a plan creates an unowned reminder without failing the audit', async t => {
   const f = await fixture(t), next = await f.release('official.example', '0.1.0-alpha.2');
   f.candidate.plugins[0].versions.unshift(next); f.publish(next); await f.save();

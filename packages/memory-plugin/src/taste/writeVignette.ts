@@ -281,7 +281,7 @@ export function createVignetteWriter(
 
     // Sensitive vignettes: private/ is gitignored — file write only, no git
     if (proposal.privacy === 'sensitive') {
-      const persistentRoot = repository.canonicalRoot();
+      const persistentRoot = repository.privateRoot?.() ?? repository.canonicalRoot();
       const outDir = resolveOutputDir(persistentRoot, proposal.privacy);
       const vignettePath = join(outDir, `${slug}.md`);
       const relPath = relative(persistentRoot, vignettePath);

@@ -125,6 +125,7 @@ test('native vector publication rechecks the source revision in the activated wr
     CREATE TABLE passage_vector_sources_g1(passage_key TEXT PRIMARY KEY,revision_hash TEXT);
     CREATE TABLE vector_generations(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,state TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS message_recall_index_suppressions(doc_anchor TEXT,passage_id TEXT);
+    CREATE TABLE entity_mention_pending_docs(doc_anchor TEXT PRIMARY KEY);
 
   `);
   const ports = {

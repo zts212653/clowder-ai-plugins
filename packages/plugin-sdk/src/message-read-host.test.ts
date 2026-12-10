@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
+import type { PluginMessageReadOptions } from "./message-read.js";
 import {
   createFeatureContextSession,
   type FeatureBinding,
@@ -30,8 +31,9 @@ test("real Host producer crosses the SDK sender boundary", { skip: !hostSource }
     pluginInstanceId: "instance", featureId: "feature", packageRevision: "revision",
     activationRevision: 1, integrityEpoch: 0, executionLease: "lease",
   } as FeatureBinding, {
-    getMessage: async (id: string) => {
-      const value = await host.get(id);
+    threads: {},
+    getMessage: async (id: string, options?: PluginMessageReadOptions) => {
+      const value = await host.get(id, options);
       if (!oldHost || value === null) return value;
       const { from: _from, ...legacy } = value;
       return legacy;
@@ -54,18 +56,23 @@ test("real Host producer crosses the SDK sender boundary", { skip: !hostSource }
     }
     message.from = { kind: "user", userId: "owner" };
     message.source = { connector: "display-only", label: "System", icon: "icon" };
-    assert.deepEqual((await session.context.messaging.get("message"))?.from,
-      { kind: "user", userId: "owner" });
+    message.mentions = ["opus"];
+    message.extra = { targetCats: ["codex"] };
+    const routed = await session.context.messaging.get("message", { includeRoutingTargets: true });
+    assert.deepEqual(routed?.from, { kind: "user", userId: "owner" });
+    assert.deepEqual(routed?.mentions, ["opus"]);
+    assert.deepEqual(routed?.extra?.targetCats, ["codex"]);
+    assert.equal((await session.context.messaging.get("message"))?.extra, undefined);
     oldHost = true;
     const legacy = await session.context.messaging.get("message");
     assert.ok(legacy);
     assert.equal(Object.hasOwn(legacy, "from"), false);
     oldHost = false;
     message.userId = "foreign-owner";
-    assert.equal(await session.context.messaging.get("message"), null);
+    assert.equal(await session.context.messaging.get("message", { includeRoutingTargets: true }), null);
     message.userId = "owner";
     message.deletedAt = 1;
-    assert.equal(await session.context.messaging.get("message"), null);
+    assert.equal(await session.context.messaging.get("message", { includeRoutingTargets: true }), null);
   } finally {
     await session.revoke();
   }

@@ -20,6 +20,7 @@ import type {
   EventTrigger,
   StoredEventMemoryLifecycle,
 } from '@clowder-ai/plugin-memory-contract/event';
+import type { EventOwnerActionDispatch } from '@clowder-ai/plugin-memory-contract/proposals';
 import type Database from 'better-sqlite3';
 import { installEventMemoryForgetFence } from './event-memory-forget-fence.js';
 
@@ -63,6 +64,34 @@ export interface EventMemoryOwnerActionEvidence {
   action: 'correct' | 'retire' | 'hard_forget';
   revision?: string;
   status?: EventMemoryLifecycleStatus;
+}
+
+type OwnerAction = EventOwnerActionDispatch['input']['command'];
+type OwnerActionRow = {
+  action: OwnerAction['action'];
+  resultRevision: string | null;
+  resultStatus: EventMemoryLifecycleStatus | null;
+  commandDigest: string | null;
+};
+type OwnerActionLookup =
+  | { outcome: 'recorded'; evidence: EventMemoryOwnerActionEvidence }
+  | { outcome: 'missing' | 'idempotency_conflict' };
+
+function ownerActionDigest(command: OwnerAction) {
+  const patch = command.action === 'correct'
+    ? Object.entries(command.patch).sort(([left], [right]) => left.localeCompare(right))
+    : null;
+  return createHash('sha256')
+    .update(JSON.stringify([command.action, command.expectedRevision, patch]))
+    .digest('hex');
+}
+
+function projectOwnerActionEvidence(row: OwnerActionRow): EventMemoryOwnerActionEvidence {
+  return {
+    action: row.action,
+    ...(row.resultRevision ? { revision: row.resultRevision } : {}),
+    ...(row.resultStatus ? { status: row.resultStatus } : {}),
+  };
 }
 
 export function eventMemoryRevision(event: StoredEventMemoryLifecycle): string {
@@ -213,9 +242,14 @@ export class EventMemoryStore implements IEventMemoryStore {
         resultRevision TEXT,
         resultStatus TEXT,
         appliedAt INTEGER NOT NULL,
+        commandDigest TEXT,
         PRIMARY KEY (ownerUserId, eventId, requestId)
       );
     `);
+    const evidenceColumns = db.prepare('PRAGMA table_info(event_memory_owner_action_evidence)').all() as Array<{ name: string }>;
+    if (!evidenceColumns.some(({ name }) => name === 'commandDigest')) {
+      db.exec('ALTER TABLE event_memory_owner_action_evidence ADD COLUMN commandDigest TEXT');
+    }
     // F227 (cloud-review P1): owner scope. A legacy table (pre-owner) lacks the column —
     // add it so initialize() upgrades in place. Existing un-owned rows get '' and stay
     // unreachable to any real authenticated owner (safe-by-default, no cross-user leak).
@@ -442,7 +476,7 @@ export class EventMemoryStore implements IEventMemoryStore {
         input.eventId,
         input.ownerUserId,
       );
-      this.recordOwnerActionEvidence(db, input, 'correct', next);
+      this.recordOwnerActionEvidence(db, input, { action: 'correct', ...input }, next);
       return { outcome: 'applied', event: next };
     });
   }
@@ -466,7 +500,7 @@ export class EventMemoryStore implements IEventMemoryStore {
         input.eventId,
         input.ownerUserId,
       );
-      this.recordOwnerActionEvidence(db, input, 'retire', next);
+      this.recordOwnerActionEvidence(db, input, { action: 'retire', ...input }, next);
       return { outcome: 'applied', event: next };
     });
   }
@@ -487,7 +521,7 @@ export class EventMemoryStore implements IEventMemoryStore {
         input.eventId,
         input.ownerUserId,
       );
-      this.recordOwnerActionEvidence(db, input, 'hard_forget');
+      this.recordOwnerActionEvidence(db, input, { action: 'hard_forget', confirmed: true, ...input });
       return { outcome: 'forgotten' };
     });
   }
@@ -508,21 +542,49 @@ export class EventMemoryStore implements IEventMemoryStore {
     ownerUserId: string,
     requestId: string,
   ): EventMemoryOwnerActionEvidence | null {
-    const row = this.ensureOpen()
+    const row = this.getOwnerActionRow(eventId, ownerUserId, requestId);
+    return row ? projectOwnerActionEvidence(row) : null;
+  }
+
+  private getOwnerActionRow(eventId: string, ownerUserId: string, requestId: string) {
+    return this.ensureOpen()
       .prepare(
-        `SELECT action, resultRevision, resultStatus
+        `SELECT action, resultRevision, resultStatus, commandDigest
          FROM event_memory_owner_action_evidence
          WHERE eventId = ? AND ownerUserId = ? AND requestId = ? LIMIT 1`,
       )
-      .get(eventId, ownerUserId, requestId) as
-      | { action: EventMemoryOwnerActionEvidence['action']; resultRevision: string | null; resultStatus: string | null }
-      | undefined;
-    if (!row) return null;
-    return {
-      action: row.action,
-      ...(row.resultRevision ? { revision: row.resultRevision } : {}),
-      ...(row.resultStatus ? { status: row.resultStatus as EventMemoryLifecycleStatus } : {}),
-    };
+      .get(eventId, ownerUserId, requestId) as OwnerActionRow | undefined;
+  }
+
+  lookupOwnerAction(eventId: string, ownerUserId: string, command: OwnerAction): OwnerActionLookup {
+    const row = this.getOwnerActionRow(eventId, ownerUserId, command.requestId);
+    if (!row) return { outcome: 'missing' };
+    if (row.action !== command.action || row.commandDigest !== ownerActionDigest(command))
+      return { outcome: 'idempotency_conflict' };
+    return { outcome: 'recorded', evidence: projectOwnerActionEvidence(row) };
+  }
+
+  commitOwnerAction(
+    eventId: string,
+    ownerUserId: string,
+    command: OwnerAction,
+    updatedAt: number,
+  ): EventMemoryMutationResult | { outcome: 'replayed'; evidence: EventMemoryOwnerActionEvidence } | { outcome: 'idempotency_conflict' } {
+    return this.ensureOpen().transaction(() => {
+      const previous = this.lookupOwnerAction(eventId, ownerUserId, command);
+      if (previous.outcome === 'recorded') return { outcome: 'replayed' as const, evidence: previous.evidence };
+      if (previous.outcome === 'idempotency_conflict') return { outcome: 'idempotency_conflict' as const };
+      const { expectedRevision, requestId } = command;
+      const identity = { eventId, ownerUserId, expectedRevision, requestId };
+      switch (command.action) {
+        case 'correct':
+          return this.correctEvent({ ...identity, patch: command.patch, updatedAt });
+        case 'retire':
+          return this.retireEvent({ ...identity, updatedAt });
+        case 'hard_forget':
+          return this.hardForgetEvent(identity);
+      }
+    }).immediate();
   }
 
   health(): boolean {
@@ -556,36 +618,39 @@ export class EventMemoryStore implements IEventMemoryStore {
   }
 
   private mutateAtRevision(
-    input: { eventId: string; ownerUserId: string; expectedRevision: string },
+    input: { eventId: string; ownerUserId: string; expectedRevision: string; requestId: string },
     mutation: (current: StoredEventMemoryLifecycle, db: InstanceType<typeof Database>) => EventMemoryMutationResult,
   ): EventMemoryMutationResult {
     const db = this.ensureOpen();
     return db.transaction(() => {
       const current = this.getEvent(input.eventId);
       if (!current || current.ownerUserId !== input.ownerUserId) return { outcome: 'not_available' };
+      // A low-level legacy caller cannot overwrite a receipt committed by this or another writer.
+      if (this.getOwnerActionRow(input.eventId, input.ownerUserId, input.requestId)) return { outcome: 'stale_revision' };
       if (eventMemoryRevision(current) !== input.expectedRevision) return { outcome: 'stale_revision' };
       return mutation(current, db);
-    })() as EventMemoryMutationResult;
+    }).immediate() as EventMemoryMutationResult;
   }
 
   private recordOwnerActionEvidence(
     db: InstanceType<typeof Database>,
     input: { eventId: string; ownerUserId: string; requestId: string },
-    action: EventMemoryOwnerActionEvidence['action'],
+    command: OwnerAction,
     event?: StoredEventMemoryLifecycle,
   ): void {
     db.prepare(
-      `INSERT OR IGNORE INTO event_memory_owner_action_evidence
-         (ownerUserId, eventId, requestId, action, resultRevision, resultStatus, appliedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO event_memory_owner_action_evidence
+         (ownerUserId, eventId, requestId, action, resultRevision, resultStatus, appliedAt, commandDigest)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       input.ownerUserId,
       input.eventId,
       input.requestId,
-      action,
+      command.action,
       event ? eventMemoryRevision(event) : null,
       event?.status ?? null,
       Date.now(),
+      ownerActionDigest(command),
     );
   }
 

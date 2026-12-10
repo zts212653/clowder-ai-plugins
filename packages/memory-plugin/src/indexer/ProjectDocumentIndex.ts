@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { readdirSync, statSync } from "node:fs";
-import { access, readFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { access, readFile, realpath } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setImmediate as yieldToIo } from "node:timers/promises";
 import type { MemoryIndexDocumentsMaintain } from "@clowder-ai/plugin-memory-contract/maintenance";
+import type { PublishedIndexProjection } from "@clowder-ai/plugin-memory-contract/proposals";
+import { pathToAuthority } from "../governance/f163-types.js";
 import type { MemoryHostPorts } from "../host-port.js";
 import type { openMemoryStorage } from "../open-memory-storage.js";
 import {
@@ -26,6 +28,7 @@ import type {
 import { GenericRepoScanner } from "./GenericRepoScanner.js";
 import { isMarkdownSourcePath } from "./MarkdownPassageIndexer.js";
 import { PublishedDocumentSource } from "./PublishedDocumentSource.js";
+import { readIndexedProjectCue } from "../cue/sources/canonical-project-document.js";
 
 const INDEXING_VERSION = 16;
 const DOCUMENT_BATCH = 16;
@@ -45,25 +48,9 @@ const KIND_PRIORITY: Partial<Record<EvidenceKind, number>> = {
 	"pack-knowledge": 0, // F129: pack knowledge — lowest priority, never overwrites global docs
 };
 
-function pathToAuthority(sourcePath: string) {
-	// Scanners store path.relative() output, which uses backslashes on Windows.
-	const p = sourcePath
-		.replace(/\\/g, "/")
-		.replace(/^doc:/, "")
-		.replace(/^docs\//, "");
-	if (/^(lessons-learned|SOP)\.md$/i.test(p) || /shared-rules\.md$/i.test(p))
-		return "constitutional";
-	if (/^(decisions|features|architecture)\//i.test(p)) return "validated";
-	if (
-		/^(catalogs|competitor-research|discussions|plans|research|reflections|study)\//i.test(
-			p,
-		)
-	)
-		return "candidate";
-	return "observed";
-}
-
-type Config = NonNullable<MemoryHostPorts["memoryData"]["projectIndex"]>;
+type Config = NonNullable<MemoryHostPorts["memoryData"]["projectIndex"]> & {
+	librarySourceRoots?: readonly string[];
+};
 type Storage = Pick<
 	Awaited<ReturnType<typeof openMemoryStorage>>,
 	"db" | "runWrite"
@@ -81,19 +68,24 @@ export class ProjectDocumentIndex {
 	readonly #published: PublishedDocumentSource | undefined;
 	readonly #scanner;
 	readonly #root: string;
+	readonly #librarySourceRoots: Set<string>;
 	#last = Promise.resolve();
+	#queuedPublishedRuns = 0;
+	#publishedObservation?: Pick<PublishedIndexProjection, "observedVersion" | "publicationRef">;
 	#timer?: ReturnType<typeof setInterval>;
 	#started = false;
 
 	constructor(
 		private readonly storage: Storage,
 		private readonly config: Config,
+		private readonly queueVectors?: () => void,
 	) {
 		const { scanner, scanRoot } = detectScanner(
 			config.docsRoot,
 			config.excludes,
 		);
 		this.#scanner = scanner;
+		this.#librarySourceRoots = new Set(config.librarySourceRoots);
 		this.#root = config.publishedRoot
 			? resolve(config.publishedRoot, "docs")
 			: scanRoot;
@@ -157,6 +149,71 @@ export class ProjectDocumentIndex {
 		return this.run(paths, false, false, assertCurrent);
 	}
 
+	reindex(paths: string[], assertCurrent: () => Promise<void>) {
+		const relativePaths = paths.map((path) => {
+			const fromProject = path.replaceAll("\\", "/");
+			return this.#scanner instanceof CatCafeScanner || this.#published
+				? fromProject.replace(/^docs\//u, "")
+				: fromProject;
+		});
+		return this.run(relativePaths, false, false, assertCurrent, true);
+	}
+
+	getPublishedStatus(): PublishedIndexProjection | undefined {
+		if (!this.#published) return undefined;
+		const meta = this.storage.db
+			.prepare<[string], string>("SELECT value FROM embedding_meta WHERE key=?")
+			.pluck();
+		const saved = meta.get(CHECKPOINT);
+		const checkpoint = saved ? JSON.parse(saved) as { root: string; revision: string; at: string } : undefined;
+		const indexed = checkpoint?.root === this.#published.root ? checkpoint : undefined;
+		const versions = {
+			...(indexed ? { indexedVersion: indexed.revision, observedVersion: indexed.revision, lastSuccessAt: indexed.at } : {}),
+			...this.#publishedObservation,
+		};
+		if (meta.get(REFRESH_FAILURE) === this.#published.root)
+			return { ...versions, state: "degraded", error: "source_update_failed" };
+		return !indexed || this.#queuedPublishedRuns
+			? { ...versions, state: "pending" }
+			: { ...versions, state: "up_to_date", pendingPaths: 0 };
+	}
+
+	readCue(input: { anchor: string; revision: string }) {
+		return readIndexedProjectCue(this.storage.db, this.config.docsRoot, input, this.#published);
+	}
+
+	async readPublishedSource(anchor: string, expectedHash: string) {
+		const source = this.#published;
+		if (!source) return { status: "not_configured" as const };
+		const select = this.storage.db.prepare<[string], { source_path: string | null; source_hash: string | null }>(
+			"SELECT source_path, source_hash FROM evidence_docs WHERE anchor=? COLLATE NOCASE AND collection_id IS NULL AND world_id IS NULL",
+		);
+		const item = select.get(anchor);
+		if (!item?.source_path) return { status: "unavailable" as const };
+		if (item.source_hash !== expectedHash) return { status: "source_changed" as const };
+		const snapshot = await source.snapshot();
+		const scanned = (await snapshot.scan([item.source_path.replaceAll("\\", "/")]))
+			.find(({ item: entry }) => entry.anchor === anchor);
+		if (!scanned) return { status: "unavailable" as const };
+		const actualHash = createHash("sha256").update(scanned.rawContent).digest("hex").slice(0, 16);
+		const current = select.get(anchor);
+		if (!current) return { status: "unavailable" as const };
+		if (actualHash !== expectedHash || current.source_hash !== expectedHash || current.source_path !== item.source_path)
+			return { status: "source_changed" as const };
+		return { status: "ready" as const, content: scanned.rawContent, revision: snapshot.revision,
+			sourcePath: item.source_path, authorizationPath: resolve(this.#root, item.source_path) };
+	}
+
+	async excludeLibrarySourceRoot(root: string, assertCurrent: () => Promise<void>) {
+		await assertCurrent();
+		this.#librarySourceRoots.add(root);
+		await this.reconcileLibrarySources(assertCurrent);
+	}
+
+	reconcileLibrarySources(assertCurrent: () => Promise<void>) {
+		return this.run(undefined, false, false, assertCurrent, false, true);
+	}
+
 	addExcludes(paths: string[]): void {
 		if (this.#published) this.#published.addExcludePatterns(paths);
 		else if (this.#scanner instanceof CatCafeScanner)
@@ -168,18 +225,39 @@ export class ProjectDocumentIndex {
 		force = false,
 		refresh = false,
 		assertCurrent?: () => Promise<void>,
+		collectInvalidations = false,
+		documentsOnly = false,
 	) {
+		const publishedRun = Boolean(this.#published && !paths);
+		if (publishedRun) this.#queuedPublishedRuns++;
 		const current = async () => {
 			await assertCurrent?.();
 			this.#shutdown.signal.throwIfAborted();
 		};
 		const result = this.#last.then(async () => {
 			await current();
-			if (!this.#published || paths) return this.project(current, paths, force, refresh);
 			const db = this.storage.db;
+			if (collectInvalidations && paths) {
+				const source = db.prepare<[string], string>(
+					`SELECT anchor FROM evidence_docs
+					 WHERE replace(source_path, char(92), '/') = ?
+					   AND collection_id IS NULL AND world_id IS NULL`,
+				).pluck();
+				const anchors = new Set(paths.flatMap((path) => source.all(path)));
+				const result = await this.project(current, paths, force, refresh);
+				await current();
+				const dependents = db.prepare<[string], string>(
+					`SELECT edges.from_anchor FROM edges
+					 JOIN evidence_docs ON evidence_docs.anchor = edges.from_anchor
+					 WHERE edges.to_anchor = ? AND edges.relation IN ('related', 'evolved_from')
+					   AND evidence_docs.collection_id IS NULL AND evidence_docs.world_id IS NULL`,
+				).pluck();
+				return { ...result, invalidated: [...new Set([...anchors].flatMap((anchor) => dependents.all(anchor)))] };
+			}
+			if (!this.#published || paths) return this.project(current, paths, force, refresh, documentsOnly);
 			let indexed;
 			try {
-				indexed = await this.project(current, undefined, force, refresh);
+				indexed = await this.project(current, undefined, force, refresh, documentsOnly);
 			} catch (error) {
 				await this.storage.runWrite(async () => {
 					await current();
@@ -197,10 +275,10 @@ export class ProjectDocumentIndex {
 			}
 			return indexed;
 		});
-		this.#last = result.then(
-			() => undefined,
-			() => undefined,
-		);
+		const finish = () => {
+			if (publishedRun) this.#queuedPublishedRuns--;
+		};
+		this.#last = result.then(finish, finish);
 		return result;
 	}
 
@@ -209,6 +287,7 @@ export class ProjectDocumentIndex {
 		paths: string[] | undefined,
 		force: boolean,
 		refresh: boolean,
+		documentsOnly = false,
 	) {
 		const started = Date.now();
 		const { db, runWrite } = this.storage;
@@ -227,6 +306,8 @@ export class ProjectDocumentIndex {
 			priorClaims ? JSON.parse(priorClaims) : [],
 		);
 		const snapshot = await this.#published?.snapshot(refresh);
+		if (snapshot && !paths)
+			this.#publishedObservation = { observedVersion: snapshot.revision, publicationRef: snapshot.publicationRef };
 		const prior = meta.get(CHECKPOINT);
 		let changed = paths?.map((path) => {
 			const rel = relative(this.#root, resolve(this.#root, path));
@@ -270,7 +351,7 @@ export class ProjectDocumentIndex {
 			}
 		}
 		const full = changed === undefined || priorClaims === undefined;
-		const scan = async (selected?: string[]): Promise<ScannedEvidence[]> => {
+		const scanProjection = async (selected?: string[]): Promise<ScannedEvidence[]> => {
 			if (snapshot) return snapshot.scan(selected);
 			await access(this.#root);
 			if (!selected)
@@ -282,12 +363,29 @@ export class ProjectDocumentIndex {
 						: [],
 					this.#shutdown.signal,
 				);
-			return selected.flatMap((path) => {
-				const result = this.#scanner.parseSingle?.(
-					resolve(this.#root, path),
-					this.#root,
-				);
-				return result ? [result] : [];
+			const canonicalRoot = await realpath(this.#root);
+			const files = await Promise.all(selected.map(async (path) => {
+				const source = resolve(this.#root, path);
+				const actual = await realpath(source).catch((error: NodeJS.ErrnoException) => {
+					if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
+					throw error;
+				});
+				if (!actual || relative(resolve(canonicalRoot, path), actual) !== "") return null;
+				return this.#scanner.parseSingle?.(actual, canonicalRoot);
+			}));
+			return files.filter((file): file is ScannedEvidence => file != null);
+		};
+		const scan = async (selected?: string[]) => {
+			const candidates = await scanProjection(selected);
+			if (!this.#librarySourceRoots.size) return candidates;
+			const canonical = await realpath(this.#root).catch(() => this.#root);
+			return candidates.filter(({ item }) => {
+				if (!item.sourcePath) return true;
+				const path = resolve(canonical, item.sourcePath);
+				return [...this.#librarySourceRoots].every((root) => {
+					const local = relative(root, path);
+					return isAbsolute(local) || local.split(sep).includes("..");
+				});
 			});
 		};
 		const scanned = await scan(full ? undefined : changed);
@@ -369,7 +467,7 @@ export class ProjectDocumentIndex {
 			});
 			await yieldToIo(undefined, { signal: this.#shutdown.signal });
 		}
-		if (full && this.config.transcriptDataDir) {
+		if (full && !documentsOnly && this.config.transcriptDataDir) {
 			const excluded = new Set(await this.config.listExcludedThreadIds?.());
 			const sessions = await this.discoverSessionDigests(
 				this.config.transcriptDataDir,
@@ -470,7 +568,8 @@ export class ProjectDocumentIndex {
 				at: new Date().toISOString(),
 			});
 		}
-		if (committed.length || removed.length) this.config.onIndexed?.();
+		if ((committed.length || removed.length) && this.queueVectors)
+			await write(this.queueVectors);
 		return {
 			docsIndexed: committed.length,
 			docsSkipped: docsSkipped + publish.length - committed.length,

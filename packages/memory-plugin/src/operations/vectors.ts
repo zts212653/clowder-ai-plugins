@@ -1,21 +1,14 @@
-import type { MemoryQueryVector } from '../host-port.js';
+import type { MemoryEmbeddingPort, MemoryQueryVector } from '../host-port.js';
 import type { EvidenceConnection } from './evidence-database.js';
 
 /**
- * Semantic and hybrid ranking over the vectors the Host already indexed.
+ * Semantic and hybrid ranking over the private evidence index.
  *
- * The Host owns the model, the generation and authorization. It answers with a
- * query vector and the identity that produced it; this module checks that the
- * vector is comparable with the rows in the evidence database before trusting
- * distances. Querying a vector table written by a different model returns
- * meaningless neighbours rather than an error, so the check is the whole point:
- * a mismatched generation is a reason to answer lexically, not to rank garbage.
- *
- * Retried from the Host's own `openVectorGeneration` / `VectorStore` contract so
- * both engines read the same physical tables the same way.
+ * The model service supplies a query vector and its model identity. Compare
+ * it only to the index built with that model and recipe.
  */
 
-/** Physical vector tables per generation. Host-owned names; never renamed, including on rollback. */
+/** Physical vector tables per generation, including legacy G0 tables. */
 const GENERATIONS = {
   g0: {
     documents: 'evidence_vectors',
@@ -49,7 +42,7 @@ function generationTables(generationId: GenerationId | undefined) {
  * the tables but cannot prove they belong to this model, and a wrong-match
  * answer would look exactly like a right one.
  */
-export function vectorIdentityMatches(db: EvidenceConnection, query: MemoryQueryVector): boolean {
+export function vectorIdentityMatches(db: EvidenceConnection, query: Pick<MemoryQueryVector, 'model'>): boolean {
   const generationId = query.model.generationId;
   if (generationId !== undefined && generationId !== 'g0' && generationId !== 'g1') return false;
   const { metadata } = generationTables(generationId);
@@ -181,4 +174,52 @@ export function fuseByReciprocalRank(
     scores.set(anchor, (scores.get(anchor) ?? 0) + weight / (RRF_K + index));
   });
   return [...scores.entries()].sort((a, b) => b[1] - a[1]).map(([anchor]) => anchor);
+}
+
+export function readModernVectorGeneration(db: EvidenceConnection) {
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='vector_generations'").get()) return undefined;
+  return db.prepare("SELECT state,fingerprint FROM vector_generations WHERE id='g1'").get() as
+    | { state: 'building' | 'ready'; fingerprint: string }
+    | undefined;
+}
+
+export function isReadyVectorModel(
+  db: EvidenceConnection,
+  model: MemoryQueryVector['model'],
+  g1: ReturnType<typeof readModernVectorGeneration>,
+): boolean {
+  if (!vectorIdentityMatches(db, { model })) return false;
+  if (model.generationId === 'g1' && (g1?.state !== 'ready' || g1.fingerprint !== model.representationFingerprint)) {
+    return false;
+  }
+  const { metadata } = generationTables(model.generationId as GenerationId | undefined);
+  return !db.prepare(
+    `SELECT 1 FROM ${metadata} WHERE key='vector_invalidation_quarantined' AND value='1'`,
+  ).get();
+}
+
+export function createOwnedIndexQueryEmbedding(
+  db: EvidenceConnection,
+  source: MemoryEmbeddingPort,
+): MemoryEmbeddingPort {
+  return {
+    async embedQuery(query) {
+      const active = await source.embedQuery(query);
+      const g1 = active?.model.generationId === 'g1' ? readModernVectorGeneration(db) : undefined;
+      if (active && isReadyVectorModel(db, active.model, g1)) return active;
+      const rows = db.prepare(
+        "SELECT key,value FROM embedding_meta WHERE key IN ('embedding_model_id','embedding_dim','vector_invalidation_quarantined')",
+      ).all() as Array<{ key: string; value: string }>;
+      const saved = new Map(rows.map(({ key, value }) => [key, value]));
+      const modelId = saved.get('embedding_model_id');
+      const dim = Number(saved.get('embedding_dim'));
+      if (saved.get('vector_invalidation_quarantined') === '1' || !modelId || !Number.isSafeInteger(dim) || dim < 1) {
+        return null;
+      }
+      const retained = await source.embedQuery(query, { modelId, dim });
+      return retained && (retained.model.generationId ?? 'g0') === 'g0' && isReadyVectorModel(db, retained.model, undefined)
+        ? retained
+        : null;
+    },
+  };
 }

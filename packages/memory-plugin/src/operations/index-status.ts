@@ -2,7 +2,11 @@ import {
   memoryIndexStatusRequest,
   type MemoryIndexStatusResult,
 } from '@clowder-ai/plugin-memory-contract/maintenance';
+import type { PluginActionContext } from '@clowder-ai/plugin-sdk';
 import type Database from 'better-sqlite3';
+import type { OwnedLibraryCatalog } from '../library/owned-library-catalog.js';
+import { evaluateIndexConfigHealth } from './index-config-health.js';
+import { isReadyVectorModel, readModernVectorGeneration } from './vectors.js';
 
 function countVectors(db: Database.Database, table: string) {
   try {
@@ -18,11 +22,23 @@ function countVectors(db: Database.Database, table: string) {
   }
 }
 
-export function dispatchIndexStatus(db: Database.Database, request: unknown): MemoryIndexStatusResult {
+export async function dispatchIndexStatus(
+  db: Database.Database,
+  request: unknown,
+  catalog?: Pick<OwnedLibraryCatalog, 'statusCollections'>,
+  actor?: PluginActionContext,
+): Promise<MemoryIndexStatusResult> {
   const { input } = memoryIndexStatusRequest.parse(request);
-  const suffix = input.generationId === 'g1' ? '_g1' : '';
-  const metadataTable = `embedding_meta${suffix}`;
   const hasTable = db.prepare('SELECT 1 FROM sqlite_schema WHERE name = ?');
+  const selection = input.generationSelection;
+  const g1 = selection && readModernVectorGeneration(db);
+  const active = selection && [selection.active, selection.retained].find((model) => {
+    if (!model || !isReadyVectorModel(db, model, g1)) return false;
+    return countVectors(db, model.generationId === 'g1' ? 'evidence_vectors_g1' : 'evidence_vectors').readable;
+  });
+  const effective = active ? (active.generationId ?? 'g0') : undefined;
+  const suffix = (effective ?? input.generationId) === 'g1' ? '_g1' : '';
+  const metadataTable = 'embedding_meta' + suffix;
   const metadata = new Map(
     hasTable.get(metadataTable)
       ? db
@@ -41,7 +57,7 @@ export function dispatchIndexStatus(db: Database.Database, request: unknown): Me
     )
     .get()!;
   const passageVectors = countVectors(db, `passage_vectors${suffix}`);
-  return {
+  const status: MemoryIndexStatusResult = {
     docs_count: documents.total,
     threads_count: documents.threads,
     passages_count: hasTable.get('evidence_passages')
@@ -55,5 +71,22 @@ export function dispatchIndexStatus(db: Database.Database, request: unknown): Me
     last_rebuild_at: metadata.get('last_rebuild_at') || documents.updatedAt,
     last_document_updated_at: documents.updatedAt,
     embedding_model: metadata.get('embedding_model_id') ?? null,
+    ...(selection && {
+      embedding_generation: {
+        desired: selection.desired,
+        ...(effective && { effective }),
+        building: g1?.state === 'building',
+      },
+    }),
   };
+  const passageEmbeddingReady = selection ? effective !== undefined : input.passageEmbeddingReady;
+  if (passageEmbeddingReady === undefined) return status;
+  await actor?.assertCurrent();
+  const collections = catalog?.statusCollections(
+    actor?.userId ?? '',
+    actor?.ownerAuthProvenance === 'strict' && actor.catId === 'user',
+  ) ?? [];
+  const configHealth = await evaluateIndexConfigHealth(status, passageEmbeddingReady, collections);
+  await actor?.assertCurrent();
+  return { ...status, configHealth };
 }

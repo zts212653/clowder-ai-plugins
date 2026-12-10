@@ -13,10 +13,12 @@ async function browseReader(
   lifecycle?: Pick<TasteMemoryLifecycleStore, 'isReadable'>,
 ) {
   const root = await resolveCanonicalTasteRoot(repository);
+  const privateRoot = repository.privateRoot?.() ?? root;
   const snapshot = await repository.publishedSnapshot?.();
   const reader = new TasteMemoryReader(
     {
       canonicalRoot: () => root,
+      privateRoot: () => privateRoot,
       approvalLockKey: () => 'read-only',
       ...(snapshot !== undefined ? { publishedSnapshot: async () => snapshot } : {}),
     },
@@ -31,7 +33,7 @@ async function browseReader(
       continue;
     }
     try {
-      paths.push(...(await readdir(join(root, directory))).sort().map((name) => `${directory}/${name}`));
+      paths.push(...(await readdir(join(directory === 'private/taste' ? privateRoot : root, directory))).sort().map((name) => `${directory}/${name}`));
     } catch (error) {
       if (directory !== 'private/taste' || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
@@ -44,12 +46,13 @@ export async function visibleTasteMemories(
   owner: string,
   privateAccess: boolean,
   lifecycle?: Pick<TasteMemoryLifecycleStore, 'isReadable'>,
+  includeRetired = true,
 ) {
   const { paths, reader, snapshot } = await browseReader(repository, owner, privateAccess, lifecycle);
   await snapshot?.prefetch?.(paths);
   const memories = [];
   for (const sourcePath of paths) {
-    const memory = await reader.read({ ownerUserId: owner, sourcePath, includeRetired: true });
+    const memory = await reader.read({ ownerUserId: owner, sourcePath, includeRetired });
     if (memory) memories.push(memory);
   }
   return memories.sort(

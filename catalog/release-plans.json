@@ -778,6 +778,18 @@
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/291",
       "reason": "Isolated text requires the paired Host runtime and a verified explicit API-key role binding.",
       "condition": "Review the compatible Host and real adapter acceptance, then authorize publication and verify the exact registry archive before catalog activation. Keep the previous version available to older Hosts."
+    },
+    {
+      "pluginId": "official.memory",
+      "version": "0.1.0-candidate.64",
+      "integrity": "sha512-Quv1+U7YXEoECTPI/B8UJuOj4IKg4CTbWvzu3ktDRFhf5XoOq8/8m6616zJF24ZdiJTrD0a6A7MgcqquCdWCgA==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-14T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/318",
+      "hostContract": "0.4.0-candidate.3",
+      "reason": "Keep the canonical legacy catalog on its compatible Memory release. Deliver the successor through the official catalog overlay for the paired Host contract after registry verification.",
+      "condition": "Verify the matching Host admits and exercises this exact archive. Validate Manager upgrade from the live 0.1.0-candidate.44 predecessor and verify the published npm archive matches the candidate integrity and shasum. Activate the Host contract overlay in a separate reviewed catalog PR. Keep the original .44 entry available to legacy Hosts and paired rollback."
     }
   ]
 }

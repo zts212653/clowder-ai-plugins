@@ -30,6 +30,7 @@ test('summary publication commits with the canonical cursor, recall fence, and l
       PRIMARY KEY(owner_user_id,thread_id)
     );
     CREATE TABLE message_recall_index_suppressions(doc_anchor,passage_id,lease_id,state,committed_at);
+    CREATE TABLE entity_mention_pending_docs(doc_anchor TEXT PRIMARY KEY);
     INSERT INTO evidence_docs(anchor,kind,status,title,summary,updated_at)
       VALUES('thread-t','thread','active','Fixture','original','2026-11-30');
     INSERT INTO summary_state(thread_id,pending_message_count,pending_token_count) VALUES('t',1,2);
