@@ -34,8 +34,8 @@
             "packageName": "@clowder-ai/genoffice-docx",
             "version": "0.1.0-alpha.10",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/genoffice-docx/-/genoffice-docx-0.1.0-alpha.10.tgz",
-            "integrity": "sha512-OKcrisCL+mV8sJpCLZHJvv4komNu0o2pHTv/jLZ3rWy1EVAVNW2cJ9kYsFhcSRvpo/YKKntoq1Pqagqk6467Zw==",
-            "shasum": "468ffddb93a5a217a8f46444420b94e84bd1dafc",
+            "integrity": "sha512-GhK3eLGV0qpygIcc97v8LdTLKUaRAESxU5ZRNWlPTLP8DSyFt1Ct3xoF9aLSB+XrJPULp+chNVVra5DWFi0nJA==",
+            "shasum": "c48af8cc505610ba75a89c58e7f8d81058d2f31c",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/genoffice-docx"
@@ -3230,8 +3230,8 @@
             "packageName": "@clowder-ai/feedback",
             "version": "0.1.1-alpha.1",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/feedback/-/feedback-0.1.1-alpha.1.tgz",
-            "integrity": "sha512-Ua6QhSZzUc0h13G/U+/Uj5paxSc4AabKGI5ewy6VTswdFlaLCwpFWU9b9R4r+R1lKbWMpJDE7XjrAum3PALLvg==",
-            "shasum": "c21bd49ed6d866ac84f1f09bbd37235aaf54d1e9",
+            "integrity": "sha512-RDLZIeJw50Zx3D/ocjUA9cx5H13C6UxKuknQwhZL8AnRg+6fte2G0tXCxc6BdfPNzqieLLz5qAeLLSXT0GapHA==",
+            "shasum": "0fc6dee214f87e27a05a3d2624d77314e73eccb9",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/feedback"
@@ -4294,8 +4294,8 @@
             "packageName": "@clowder-ai/storage-governance",
             "version": "0.1.0-alpha.25",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/storage-governance/-/storage-governance-0.1.0-alpha.25.tgz",
-            "integrity": "sha512-LbXtnbRzd6dFF77yoQQQ9j1fidpQ6ezbilCaDqRX3zlPyDYUwyFBJaD4HP44KekYQn/WwfWDnB6QqZJfShwLVA==",
-            "shasum": "ce99d1b74f779356fa5b915ebeda7ea135afdee0",
+            "integrity": "sha512-jAF1Uvdr0WNAm+HCuu8a8R3g9HQslWDPJczk5YwS9UTPQeRfY79ZIwa6qgiVNLPvD51DNopNDzcCvwqmMAPiRQ==",
+            "shasum": "a07f293d708232f6aac5a7f261209980c0e568ca",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/storage-governance"
