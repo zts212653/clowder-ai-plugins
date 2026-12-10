@@ -1,3 +1,4 @@
+import { threadRecallDocumentGuard } from '../message-search/thread-recall-read-boundary.js';
 /**
  * F260 Phase B: InputEntityDetector — scans human input text for entity references.
  *
@@ -409,7 +410,7 @@ export class InputEntityDetector {
         `SELECT da.alias_norm, da.alias, da.doc_anchor, da.source, da.authority_tier,
                 ed.source_path
          FROM doc_aliases da
-         LEFT JOIN evidence_docs ed ON ed.anchor = da.doc_anchor`,
+         LEFT JOIN evidence_docs ed ON ed.anchor = da.doc_anchor WHERE 1=1${threadRecallDocumentGuard(this.db, 'da.doc_anchor')}`,
       )
       .all() as DocAliasRow[];
   }

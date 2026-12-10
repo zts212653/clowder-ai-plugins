@@ -15,6 +15,7 @@ import type { SearchOperations } from './search.js';
 import { executeVerificationAction } from '../governance/f188-verification-workflow.js';
 import type { MemoryHostPorts } from '../host-port.js';
 import type { openMemoryStorage } from '../open-memory-storage.js';
+import { threadRecallDocumentGuard } from '../message-search/thread-recall-read-boundary.js';
 
 const authorityLevels = ['observed', 'candidate', 'validated', 'constitutional'] as const;
 type Authority = (typeof authorityLevels)[number];
@@ -156,7 +157,7 @@ export async function dispatchGovernance(
       const result = await write(() => {
         const placeholders = sourceAnchors.map(() => '?').join(',');
         const sources = db.prepare<string[], { anchor: string; kind: string; summary_of_anchor: string | null }>(
-          `SELECT anchor, kind, summary_of_anchor FROM evidence_docs WHERE anchor IN (${placeholders})`,
+          `SELECT anchor, kind, summary_of_anchor FROM evidence_docs WHERE anchor IN (${placeholders})${threadRecallDocumentGuard(db, 'evidence_docs.anchor')}`,
         ).all(...sourceAnchors);
         const found = new Set(sources.map((row) => row.anchor));
         const missing = sourceAnchors.filter((anchor) => !found.has(anchor));
@@ -185,7 +186,9 @@ export async function dispatchGovernance(
     }
     case 'f163.expand': {
       const { anchor } = request.input;
-      const read = db.prepare<[string], EvidenceRow>('SELECT * FROM evidence_docs WHERE anchor = ? COLLATE NOCASE');
+      const read = db.prepare<[string], EvidenceRow>(
+        `SELECT * FROM evidence_docs WHERE anchor = ? COLLATE NOCASE${threadRecallDocumentGuard(db, 'evidence_docs.anchor')}`,
+      );
       const row = read.get(anchor);
       if (!row) return { status: 404, error: `Anchor not found: ${anchor}` };
       if (!row.summary_of_anchor) return { status: 400, error: `${anchor} is not a summary (no summary_of_anchor)` };

@@ -1,3 +1,4 @@
+import { setImmediate as yieldToStartup } from 'node:timers/promises';
 import { cueInvocationOperations } from '@clowder-ai/plugin-memory-contract/cue';
 import type { SessionInitPayload, SessionInitResult, TurnEndedPayload, TurnInitPayload } from '@clowder-ai/plugin-contract';
 import { validateManifest } from '@clowder-ai/plugin-contract/manifest-validation';
@@ -67,7 +68,7 @@ import { createOwnedQueryReplay } from './operations/governance-query-replay.js'
 import { ProjectDocumentIndex } from './indexer/ProjectDocumentIndex.js';
 import { dispatchIndexDocuments, dispatchIndexMaintenance } from './operations/index-documents.js';
 import { dispatchThreadIndexWrite, dispatchThreadRecall } from './operations/index-threads.js';
-import { reconcileOwnedThreadRecalls } from './operations/owned-thread-recall-recovery.js';
+import { initializeThreadRecallCheckpoint, reconcileOwnedThreadRecalls, threadRecallHistory } from './operations/owned-thread-recall-recovery.js';
 import { createOwnedThreadArchiveBackfill } from './operations/owned-thread-archive-backfill.js';
 import { createOwnedThreadIndexRefresh } from './operations/owned-thread-index-refresh.js';
 import { createOwnedThreadIndexSource } from './operations/owned-thread-index-source.js';
@@ -367,6 +368,7 @@ function requireMemoryPorts(host: ModulePluginHostShape): MemoryHostPorts & Pick
 }
 
 async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
+  const startupAt = new Date().toISOString();
   const { memorySource } = ports;
   const configuration = ports.memoryData;
   const peopleOwnerId = configuration.projectIndex?.ownerUserId ?? configuration.diaryOwnerUserId ?? configuration.tasteOwnerUserId;
@@ -380,12 +382,10 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
     await storage.close();
     throw error;
   });
-  if (ports.memoryDatabase.installPrivateSqlite && memoryData.projectIndex &&
-    ports.threads?.historyVisibility && ports.threads.history) {
-    await reconcileOwnedThreadRecalls(storage, ports.threads.history.bind(ports.threads)).catch(async (error: unknown) => {
-      await storage.close();
-      throw error;
-    });
+  const recallHistory = ports.memoryDatabase.installPrivateSqlite && memoryData.projectIndex
+    ? threadRecallHistory(ports.threads) : undefined;
+  if (ports.memoryDatabase.installPrivateSqlite && memoryData.projectIndex) {
+    initializeThreadRecallCheckpoint(storage.db);
   }
   const recallShadow = createRecallShadowStore();
   const queryEmbedding = ports.memoryEmbedding && (
@@ -649,18 +649,6 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
     },
     queueProjectVectors,
   );
-  if (reconcileLibraryCatalog && libraryCatalog) {
-    // Activation owns private startup writes before the Host admits runtime actions.
-    const duringActivation = async () => {};
-    if (documents && librarySourceRoots?.length) await documents.reconcileLibrarySources(duringActivation);
-    for (const collectionId of libraryCatalog.externalAutoRebuildIds()) {
-      await storage.runWrite(() =>
-        libraryCatalog.rebuildOwnedCollection(
-          libraryCatalog.ownerUserId, collectionId, false, duringActivation, Boolean(libraryVectorBackfill && ports.schedules),
-        ),
-      ).catch(() => console.warn('[memory] External Library startup rebuild failed', { collectionId }));
-    }
-  }
   const archiveBackfill = ports.threads && createOwnedThreadArchiveBackfill(storage, ports.threads);
   const ownedThreadRefresh = projectThreadSource &&
     (!memoryData.projectIndex?.transcriptDataDir || archiveBackfill) &&
@@ -905,8 +893,39 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
     peopleListReady: Boolean(peopleOwnerReads || (peopleReads && peopleOwnerId && ports.memoryPeopleRead?.scanPeople)),
     peopleSourceReady: Boolean(peopleOwnerReads || (peopleReads && peopleOwnerId && ports.memoryPeopleRead?.readOwnerMessage)),
   });
+  const startup = new AbortController();
+  const currentStartup = async () => startup.signal.throwIfAborted();
+  const reconcileLibrary = async () => {
+    if (!reconcileLibraryCatalog || !libraryCatalog) return;
+    if (documents && librarySourceRoots?.length) await documents.reconcileLibrarySources(currentStartup);
+    for (const collectionId of libraryCatalog.externalAutoRebuildIds()) {
+      await yieldToStartup(undefined, { signal: startup.signal });
+      await libraryCatalog.rebuildOwnedCollection(
+        libraryCatalog.ownerUserId, collectionId, false, currentStartup,
+        Boolean(libraryVectorBackfill && ports.schedules), storage.runWrite,
+      ).catch((error: unknown) => {
+        if (!startup.signal.aborted) console.warn('[memory] External Library startup rebuild failed', { collectionId, error });
+      });
+    }
+  };
+  const startupWork = (async () => {
+    await yieldToStartup(undefined, { signal: startup.signal });
+    await Promise.allSettled([
+      recallHistory && reconcileOwnedThreadRecalls(
+        storage, recallHistory.inspect, startup.signal, recallHistory.batch, startupAt,
+      ).catch((error: unknown) => {
+        if (!startup.signal.aborted) console.warn('[memory] Historical recall reconciliation failed', { error });
+      }),
+      reconcileLibrary().catch((error: unknown) => {
+        if (!startup.signal.aborted) console.warn('[memory] Library source reconciliation failed', { error });
+      }),
+    ]);
+  })().catch((error: unknown) => {
+    if (!startup.signal.aborted) console.warn('[memory] Startup maintenance failed', { error });
+  });
   return {
     dispose: async () => {
+      startup.abort();
       turnHooks.close();
       relationshipOpening?.close();
       overviewOpening?.close();
@@ -918,6 +937,7 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
       if (tasteWriter) await tasteWriter.close();
       if (knowledge) await knowledge.close();
       if (observatory) await observatory.close();
+      await startupWork;
       await documents?.close();
       if (tasteProposals) await tasteProposals.close();
       await profileProposalDatabase?.close();

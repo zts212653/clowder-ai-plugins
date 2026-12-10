@@ -1,3 +1,4 @@
+import { threadRecallDocumentGuard } from '../message-search/thread-recall-read-boundary.js';
 import { createHash, randomUUID } from 'node:crypto';
 
 import type { TurnInitResult, TurnPresentationOffer, TurnProviderSettlePayload, TurnProviderSettleResult } from '@clowder-ai/plugin-contract';
@@ -87,7 +88,7 @@ export function createEntityNudgeHooks(
     }>(`
       SELECT d.status, d.updated_at, d.source_path, d.source_hash, a.source
       FROM evidence_docs d JOIN doc_aliases a ON a.doc_anchor = d.anchor
-      WHERE d.anchor = ? AND a.alias = ? AND d.status NOT IN ('invalidated', 'retired', 'superseded')
+      WHERE d.anchor = ? AND a.alias = ? AND d.status NOT IN ('invalidated', 'retired', 'superseded')${threadRecallDocumentGuard(db, 'd.anchor')}
     `).get(nudge.docAnchor!, nudge.matchedAlias);
     return row ? JSON.stringify(row) : undefined;
   };

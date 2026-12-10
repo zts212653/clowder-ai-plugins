@@ -5,6 +5,7 @@ import type { PluginThreadMessage } from '@clowder-ai/plugin-sdk';
 import type Database from 'better-sqlite3';
 import { projectPublishedContent } from '../message-search/published-content-revision.js';
 import { applyThreadIndexWrite, retireThreadIndexPassages } from './index-threads.js';
+import { historyUnpublishedHold } from './owned-thread-recall-recovery.js';
 
 export type ThreadIndexHead = {
   id: string;
@@ -77,6 +78,17 @@ export function createOwnedThreadIndexRefresh(
     )
     .pluck();
   const pendingMentions = db.prepare('SELECT 1 FROM entity_mention_pending_docs WHERE doc_anchor=?');
+  const releaseHistory = db.prepare(`
+    DELETE FROM message_recall_index_suppressions AS historical
+    WHERE doc_anchor=? AND passage_id=? AND lease_id=? AND state='prepared' AND NOT EXISTS (
+      SELECT 1 FROM message_recall_index_suppressions live
+      WHERE live.doc_anchor=historical.doc_anchor AND live.passage_id=historical.passage_id
+        AND live.lease_id!=historical.lease_id
+    )
+  `);
+  const discardHistorySnapshot = db.prepare(`
+    DELETE FROM message_recall_index_snapshots WHERE doc_anchor=? AND passage_id=?
+  `);
   const previous = db.prepare<[], { anchor: string; sourceHash: string | null }>(
     "SELECT anchor, source_hash AS sourceHash FROM evidence_docs WHERE kind='thread' AND anchor LIKE 'thread-%'",
   );
@@ -197,7 +209,14 @@ export function createOwnedThreadIndexRefresh(
             : [];
         });
       for (let offset = 0; offset < passages.length; offset += 16) {
-        await write(() => apply({ kind: 'messages', threadId, passages: passages.slice(offset, offset + 16) }));
+        await write(() => {
+          const batch = passages.slice(offset, offset + 16);
+          for (const { id } of batch) {
+            // The owner-scoped live source proves publication. Use the current body and keep any live recall lease.
+            if (releaseHistory.run(anchor, id, historyUnpublishedHold).changes) discardHistorySnapshot.run(anchor, id);
+          }
+          return apply({ kind: 'messages', threadId, passages: batch });
+        });
       }
       if (pendingMentions.get(anchor)) await write(() => apply({ kind: 'mentions', threadId }));
     }

@@ -1,3 +1,4 @@
+import { threadRecallDocumentGuard } from '../message-search/thread-recall-read-boundary.js';
 import { createHash } from 'node:crypto';
 import type { MemoryThreadOverview, MemoryThreadOverviewPort } from '@clowder-ai/plugin-memory-contract/cue';
 import type Database from 'better-sqlite3';
@@ -26,7 +27,7 @@ export function createThreadOverviewRepository(db: Database.Database, owner: str
   const view = db.prepare<[string, string, string], EvidenceRow>(`
     SELECT d.title,d.summary,s.directory_line AS directoryLine,s.summary_revision AS revision,s.provider_identity AS provider
     FROM evidence_docs d LEFT JOIN thread_curation_state s ON s.thread_id=? AND s.owner_user_id=?
-    WHERE d.anchor=? AND d.kind='thread'
+    WHERE d.anchor=? AND d.kind='thread'${threadRecallDocumentGuard(db, 'd.anchor')}
   `);
   const historical = db.prepare<[string, string]>(`
     SELECT 1 FROM summary_segments WHERE thread_id=? AND summary=?

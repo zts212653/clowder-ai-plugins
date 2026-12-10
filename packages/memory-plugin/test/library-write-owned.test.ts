@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
+import { setImmediate as yieldTest } from 'node:timers/promises';
 import { libraryWriteOperations } from '@clowder-ai/plugin-memory-contract/library';
 import type { PluginActionContext } from '@clowder-ai/plugin-sdk';
 import Database from 'better-sqlite3';
@@ -25,6 +26,71 @@ const actor: PluginActionContext = {
   async assertCurrent() {},
 };
 
+test('startup Library discovery lets the evidence writer run and discards a changed mount before indexing', { timeout: 5000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'memory-library-startup-'));
+  const install = join(root, 'install');
+  const docsRoot = join(root, 'docs');
+  const external = join(root, 'notes');
+  mkdirSync(docsRoot);
+  mkdirSync(external);
+  writeFileSync(join(external, 'note.md'), '# External note\n\nAn indexable source.\n');
+  const storage = await openMemoryStorage({
+    memoryDatabase: { canonicalPath: ':memory:', storageFormat: 1, installPrivateSqlite: true },
+    memoryData: { dataDir: root, eventDbPath: ':memory:', projectIndex: { docsRoot, ownerUserId: actor.userId } },
+  } as MemoryHostPorts, install);
+  t.after(async () => {
+    await storage.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const catalog = createOwnedLibraryCatalog(storage, { projectDisplayName: 'Project' });
+  assert.ok(catalog);
+  const write = createLibraryWrite(catalog, storage.runWrite);
+  const registered = await write({
+    operation: 'library.register',
+    input: { id: collectionId, kind: 'research', name: 'notes', displayName: 'Notes',
+      root: external, scannerLevel: 0, sensitivity: 'internal' },
+  }, actor);
+  assert.ok('manifest' in registered);
+  const index = catalog.documentScope(actor.userId, true, collectionId)?.sqlitePath;
+  assert.ok(index);
+
+  let entered!: () => void;
+  let finish!: () => void;
+  const scanning = new Promise<void>((resolve) => { entered = resolve; });
+  const suspended = new Promise<void>((resolve) => { finish = resolve; });
+  let checks = 0;
+  const startup = catalog.rebuildOwnedCollection(actor.userId, collectionId, false, async () => {
+    if (++checks === 2) {
+      entered();
+      await suspended;
+    }
+  }, false, storage.runWrite);
+  await Promise.race([scanning, startup.then(() => assert.fail('startup rebuild did not scan the source'))]);
+  let responded = false;
+  const foreground = storage.runWrite(() => {
+    const changed = catalog.setSensitivity(actor.userId, { collectionId, sensitivity: 'private' });
+    responded = true;
+    return changed;
+  });
+  try {
+    await yieldTest();
+    assert.equal(responded, true);
+  } finally {
+    finish();
+  }
+  assert.deepEqual(await foreground, { direction: 'narrowing', from: 'internal', to: 'private' });
+  assert.deepEqual(await startup, { status: 409, error: 'Collection changed during rebuild' });
+  const db = new Database(index, { readonly: true, nativeBinding: memorySqliteBinding() });
+  try {
+    assert.equal(db.prepare('SELECT count(*) FROM evidence_docs').pluck().get(), 0);
+  } finally {
+    db.close();
+  }
+  assert.equal(catalog.getSavedManifest(collectionId)?.status, 'registered');
+  assert.deepEqual(await write({ operation: 'library.rebuild', input: { collectionId } }, actor), {
+    indexed: 1, skipped: 0, blocked: false, secretFindings: [],
+  });
+});
 test('restores an archived legacy index from a private copy and persists immediate archive visibility across reactivation', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'memory-library-archive-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

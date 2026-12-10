@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
 import { mkdtempSync, mkdirSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,10 +8,50 @@ import { join } from 'node:path';
 import { governanceErrorSchema, healthReportSchema, memoryMaintenanceResultSchema } from '@clowder-ai/plugin-memory-contract/governance';
 import Database from 'better-sqlite3';
 
+import { DuplicateScanner } from '../src/governance/f163-duplicate-scanner.js';
+import { queryReviewQueue } from '../src/governance/f163-review-queue.js';
+import { initializeThreadRecallCheckpoint, reconcileOwnedThreadRecalls } from '../src/operations/owned-thread-recall-recovery.js';
 import { gatherDiskAnchors } from '../src/governance/governance-source-files.js';
 import { dispatchGovernance } from '../src/operations/governance.js';
 import { SearchOperations } from '../src/operations/search.js';
 
+test('F163 never projects historical thread summaries or titles before their visibility check', async (t) => {
+  const db = new Database(':memory:');
+  t.after(() => db.close());
+  db.exec(await readFile(new URL('./fixtures/compatible-evidence-v84.sql', import.meta.url), 'utf8'));
+  db.exec(`
+    INSERT INTO evidence_docs(anchor,kind,title,status,summary,updated_at,verified_at,review_cycle_days,summary_of_anchor,source_ids)
+      VALUES ('thread-private','thread','Confidential historical title','active','Confidential historical text','today','2020-01-01',60,NULL,NULL),
+             ('thread-published','thread','Confidential historical title','active','Confidential historical text','today','2020-01-01',60,NULL,NULL),
+             ('CS-17','lesson','Published rollup','active','','today',NULL,NULL,'sg-17','["thread-private","thread-published"]');
+    INSERT INTO evidence_passages(doc_anchor,passage_id,content,created_at)
+      VALUES ('thread-private','msg-source','Confidential historical text','today'),
+             ('thread-published','msg-source','Confidential historical text','today');
+  `);
+  initializeThreadRecallCheckpoint(db);
+  const storage = { db, async runWrite<T>(work: () => T | Promise<T>) { return work(); } };
+  const source = {
+    async caller() { return { userId: 'owner', viewer: { type: 'user' as const }, threadId: 't', invocationId: 'i' }; },
+    async assertCurrent() {},
+  };
+  const search = new SearchOperations(db, undefined, source.assertCurrent);
+  const expand = () => dispatchGovernance(
+    storage, source, 'owner', { operation: 'f163.expand', input: { anchor: 'CS-17' } }, { docsRoot: tmpdir() }, search,
+  );
+  const pending = await expand();
+  assert.ok('sources' in pending);
+  assert.deepEqual(pending.sources, []);
+  assert.deepEqual(queryReviewQueue(db), []);
+  assert.deepEqual(new DuplicateScanner().scan(db, { kinds: ['thread'] }), []);
+  await reconcileOwnedThreadRecalls(storage, async (threadId) => ({
+    kind: 'inspect', published: threadId === 'published',
+    visibility: threadId === 'published' ? 'published' : 'recalled', message: null,
+  }));
+  const checked = await expand();
+  assert.ok('sources' in checked && checked.sources);
+  assert.equal(checked.sources.find(({ anchor }) => anchor === 'thread-private')?.title, 'Thread private');
+  assert.equal(checked.sources.find(({ anchor }) => anchor === 'thread-published')?.title, 'Confidential historical title');
+});
 test('F163 uses old evidence state, rejects a foreign owner, and records the authenticated verification actor', async (t) => {
   const db = new Database(':memory:');
   const root = mkdtempSync(join(tmpdir(), 'f163-'));

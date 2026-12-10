@@ -137,7 +137,7 @@ export function createThreadRecallIndexWriter(db: Database.Database, compactSour
     },
     refreshDerived(): void {
       if (aliasesChanged) {
-        mirrorDocAliases(db);
+        mirrorDocAliases(db, [...changedAnchors]);
         const removeMaskedTitle = db.prepare<[string, string]>(`
           DELETE FROM doc_aliases AS alias
           WHERE doc_anchor=? AND source='doc-title' AND alias=?
