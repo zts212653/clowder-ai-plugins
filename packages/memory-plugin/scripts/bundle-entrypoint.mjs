@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict';
-import { copyFile, mkdir, readFile, readdir } from 'node:fs/promises';
+import { copyFile, mkdir, readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +10,7 @@ import { build } from 'esbuild';
 // so an external contract import would never resolve inside the installed worker.
 // Inline that one module into every emitted entry; the SDK stays external because
 // the Host materializes it from this package's own shrinkwrap.
-const dist = fileURLToPath(new URL('../dist/', import.meta.url));
+const memoryDir = fileURLToPath(new URL('../', import.meta.url));
 
 async function emittedModules(directory) {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -25,59 +24,42 @@ async function emittedModules(directory) {
   return nested.flat();
 }
 
-const pluginContractRoot = new URL('../../plugin-contract/', import.meta.url);
-const { devDependencies } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
-const { version: workspaceContractVersion } = JSON.parse(
-  await readFile(new URL('package.json', pluginContractRoot), 'utf8'),
-);
-const contractVersion = devDependencies['@clowder-ai/plugin-contract'];
-const plugins = [];
-if (contractVersion !== workspaceContractVersion) {
-  // The workspace link can move ahead of the contract frozen into this release.
-  assert.equal(contractVersion, '0.4.0-candidate.12', 'Refresh the pinned manifest schema archive checksum');
-  const { readVerifiedArchiveMember } = await import('./stage-release-native.mjs');
-  const source = await readVerifiedArchiveMember(
-    `https://registry.npmjs.org/@clowder-ai/plugin-contract/-/plugin-contract-${contractVersion}.tgz`,
-    'sha512',
-    'jxcZeMqdM0MkQsnPPrRuQhpujCHoDyfc6YBAkVksN3GShX6pJA3/tUJ2K7j6MXeLg6mDaVsFSJZ8+mkHvZ3kXw==',
-    'base64',
-    'package/src/schemas/manifest.schema.json',
-  );
-  const schemaPath = fileURLToPath(new URL('src/schemas/manifest.schema.json', pluginContractRoot));
-  plugins.push({
-    name: 'pinned-manifest-schema',
-    setup(bundle) {
-      bundle.onLoad({ filter: /manifest\.schema\.json$/ }, ({ path }) =>
-        path === schemaPath ? { contents: source, loader: 'json' } : undefined);
+async function bundle(directory) {
+  const dist = join(directory, 'dist');
+  await build({
+    absWorkingDir: directory,
+    // Filesystem enumeration order changes esbuild's shared imports and chunk hashes.
+    entryPoints: (await emittedModules(dist)).map(path => path.replaceAll('\\', '/')).sort(),
+    outdir: dist,
+    outbase: dist,
+    bundle: true,
+    splitting: true,
+    format: 'esm',
+    platform: 'node',
+    target: 'es2022',
+    external: ['@clowder-ai/plugin-sdk', 'better-sqlite3'],
+    // ESM bundles can still contain CommonJS packages that load Node built-ins.
+    banner: {
+      js: "import { createRequire as requireFromBundle } from 'node:module';\nconst require = requireFromBundle(import.meta.url);",
     },
+    allowOverwrite: true,
+    logLevel: 'warning',
   });
 }
 
-await build({
-  plugins,
-  // Filesystem enumeration order changes esbuild's shared imports and chunk hashes.
-  entryPoints: (await emittedModules(dist)).map(path => path.replaceAll('\\', '/')).sort(),
-  outdir: dist,
-  outbase: dist,
-  bundle: true,
-  splitting: true,
-  format: 'esm',
-  platform: 'node',
-  target: 'es2022',
-  external: ['@clowder-ai/plugin-sdk', 'better-sqlite3'],
-  // ESM bundles can still contain CommonJS packages that load Node built-ins.
-  banner: {
-    js: "import { createRequire as requireFromBundle } from 'node:module';\nconst require = requireFromBundle(import.meta.url);",
-  },
-  allowOverwrite: true,
-  logLevel: 'warning',
-});
+const registryNative = process.argv.includes('--registry-native');
+if (registryNative) {
+  const { bundleRelease } = await import('./build-release-bundle.mjs');
+  await bundleRelease(memoryDir, bundle);
+} else {
+  await bundle(memoryDir);
+}
 
 // The Host installs dependencies with lifecycle scripts disabled. Stage the
 // tested native binary inside our archive so activation never builds or fetches it.
-const nativeDir = join(dist, 'native');
+const nativeDir = join(memoryDir, 'dist', 'native');
 await mkdir(nativeDir, { recursive: true });
-if (process.argv.includes('--registry-native')) {
+if (registryNative) {
   const { stageReleaseNative } = await import('./stage-release-native.mjs');
   await stageReleaseNative(nativeDir);
 } else {

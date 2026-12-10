@@ -7,7 +7,7 @@ import { parse } from 'yaml';
 
 // The release checks both the archive and its single selected member. Local builds
 // keep using their installed binding, while release builds use only pinned assets.
-export async function readVerifiedArchiveMember(url, algorithm, expected, encoding, member, cache) {
+export async function readVerifiedArchive(url, algorithm, expected, encoding, cache) {
   let bytes;
   if (cache) {
     bytes = await readFile(join(cache, new URL(url).pathname.split('/').at(-1)));
@@ -17,16 +17,14 @@ export async function readVerifiedArchiveMember(url, algorithm, expected, encodi
     bytes = Buffer.from(await response.arrayBuffer());
   }
   assert.equal(createHash(algorithm).update(bytes).digest(encoding), expected, `Digest mismatch for ${url}`);
-  const native = execFileSync('tar', ['-xzO', '-f', '-', member], { input: bytes, maxBuffer: 16 * 1024 * 1024 });
-  assert.ok(native.length > 0, `Missing ${member} in ${url}`);
-  return native;
+  return bytes;
 }
 
 async function stageMember(url, algorithm, expected, encoding, member, destination) {
-  const contents = await readVerifiedArchiveMember(
-    url, algorithm, expected, encoding, member, process.env.CLOWDER_MEMORY_NATIVE_ARCHIVES,
-  );
-  await writeFile(destination, contents);
+  const bytes = await readVerifiedArchive(url, algorithm, expected, encoding, process.env.CLOWDER_MEMORY_NATIVE_ARCHIVES);
+  const native = execFileSync('tar', ['-xzO', '-f', '-', member], { input: bytes, maxBuffer: 16 * 1024 * 1024 });
+  assert.ok(native.length > 0, `Missing ${member} in ${url}`);
+  await writeFile(destination, native);
 }
 
 export async function stageReleaseNative(nativeDir) {
