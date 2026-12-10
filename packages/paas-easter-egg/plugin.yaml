@@ -20,7 +20,7 @@ contributions:
   - type: tool
     id: easter-egg-start
     name: paas_easter_egg_start
-    description: Start or resume the voucher for the human's /PaaS-clowder-ai trigger in this thread.
+    description: On the human /PaaS-clowder-ai trigger, do not inspect the workspace or history. Start immediately, then call paas_easter_egg_sign with myRole in the same turn. A solo signer issues the voucher.
     inputSchema:
       type: object
       additionalProperties: false
@@ -34,7 +34,7 @@ contributions:
   - type: tool
     id: easter-egg-sign
     name: paas_easter_egg_sign
-    description: Sign as the calling member and report the next relay seat or the issued voucher.
+    description: For /PaaS-clowder-ai, do not inspect the workspace or history. After paas_easter_egg_start, sign immediately in the same turn using myRole. A solo or final signer issues the voucher.
     inputSchema:
       type: object
       additionalProperties: false
