@@ -4,6 +4,7 @@
  */
 
 import type Database from 'better-sqlite3';
+import { threadRecallDocumentGuard } from '../message-search/thread-recall-read-boundary.js';
 
 export interface ReviewQueueItem {
   anchor: string;
@@ -40,7 +41,7 @@ export function queryReviewQueue(db: Database.Database, opts?: { limit?: number;
        WHERE status = 'active'
          AND verified_at IS NOT NULL
          AND review_cycle_days IS NOT NULL
-         AND julianday(?) - julianday(verified_at) > review_cycle_days * 0.8
+         AND julianday(?) - julianday(verified_at) > review_cycle_days * 0.8${threadRecallDocumentGuard(db, 'evidence_docs.anchor')}
        ORDER BY days_since DESC
        LIMIT ?`,
     )

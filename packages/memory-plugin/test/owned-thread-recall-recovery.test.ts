@@ -5,9 +5,11 @@ import { captureVectorSource, commitVectorSource } from '@clowder-ai/plugin-memo
 import { vectorGenerationTables } from '@clowder-ai/plugin-memory-contract/vector-source-invalidation';
 import type { PluginThreadHost } from '@clowder-ai/plugin-sdk';
 import Database from 'better-sqlite3';
+import { createEvidenceReader } from '../src/operations/evidence-database.js';
 import { EntityRegistryStore } from '../src/entity/EntityRegistry.js';
 import { applyThreadIndexWrite, applyThreadRecallIndexWrite } from '../src/operations/index-threads.js';
-import { reconcileOwnedThreadRecalls } from '../src/operations/owned-thread-recall-recovery.js';
+import { createOwnedThreadIndexRefresh } from '../src/operations/owned-thread-index-refresh.js';
+import { historyUnpublishedHold, initializeThreadRecallCheckpoint, reconcileOwnedThreadRecalls } from '../src/operations/owned-thread-recall-recovery.js';
 
 test('restart removes offline-recalled content, finalizes interrupted claims and holds uncertain coordinates', async (t) => {
   const db = new Database(':memory:');
@@ -22,13 +24,13 @@ test('restart removes offline-recalled content, finalizes interrupted claims and
       .run('thread-' + thread, 'Body ' + thread);
   }
   applyThreadIndexWrite(db, { kind: 'aliases' });
+  const canonicalRevision = 'f'.repeat(64);
+  db.prepare("UPDATE evidence_docs SET source_hash=? WHERE anchor='thread-unavailable'").run(canonicalRevision);
   const duplicate = 'fixture-lease-1';
-  for (const threadId of ['committed', 'live']) {
+  for (const threadId of ['committed', 'live', 'unavailable']) {
     assert.equal(applyThreadRecallIndexWrite(db, { kind: 'prepare', threadId, messageId: 'source', leaseId: duplicate }), true);
   }
   const secondMessage = 'second-' + 'x'.repeat(85);
-  const canonicalRevision = 'f'.repeat(64);
-  db.prepare("UPDATE evidence_docs SET source_hash=? WHERE anchor='thread-unavailable'").run(canonicalRevision);
   db.prepare("INSERT INTO evidence_passages(doc_anchor,passage_id,content,created_at) VALUES ('thread-unavailable', ?, 'Second hidden body', 'today')")
     .run('msg-' + secondMessage);
   const refreshMentions = t.mock.method(EntityRegistryStore.prototype, 'refreshMentions');
@@ -39,10 +41,28 @@ test('restart removes offline-recalled content, finalizes interrupted claims and
     assert.ok(request?.kind === 'inspect');
     assert.equal(request.visibilityOnly, true);
     observed.push(threadId + '/' + request.messageId);
-    const visibility = withdrawn.has(threadId) ? 'recalled' : threadId === 'unavailable' ? undefined : 'published';
+    const visibility = withdrawn.has(threadId) ? 'recalled'
+      : threadId !== 'unavailable' ? 'published'
+      : request.messageId === secondMessage ? 'queued' : undefined;
     return { kind: 'inspect', published: visibility === 'published', message: null, visibility };
   };
-  await reconcileOwnedThreadRecalls(storage, history);
+  initializeThreadRecallCheckpoint(db);
+  const evidence = createEvidenceReader(db);
+  const filters = {
+    kind: undefined,
+    excludeSessionAndThread: false,
+    threadAnchor: undefined,
+    dateFrom: undefined,
+    dateTo: undefined,
+    includePullOnly: false,
+    includeBackstop: false,
+  };
+  assert.deepEqual(evidence.exactAnchor('thread-offline', filters), []);
+  assert.deepEqual(evidence.passagesByKeys([{ docAnchor: 'thread-offline', passageId: 'msg-source' }], filters), []);
+  const startedAt = new Date(Date.now() + 1000).toISOString();
+  await reconcileOwnedThreadRecalls(storage, history, undefined, undefined, startedAt);
+  assert.equal(evidence.exactAnchor('thread-offline', filters)[0]?.summary, '');
+  assert.equal(evidence.exactAnchor('thread-healthy-32', filters)[0]?.summary, 'Summary healthy-32');
   assert.deepEqual(new Set(observed), new Set([...threads.map((threadId) => threadId + '/source'), 'unavailable/' + secondMessage]));
   assert.equal(observed.length, threads.length + 1);
   assert.equal(
@@ -76,12 +96,46 @@ test('restart removes offline-recalled content, finalizes interrupted claims and
   assert.ok(snapshots.includes(canonicalRevision));
   assert.ok(snapshots.every((revision) => revision.length <= 128));
 
+  assert.deepEqual(
+    db.prepare("SELECT DISTINCT lease_id FROM message_recall_index_suppressions WHERE state='prepared'").pluck().all(),
+    [historyUnpublishedHold],
+  );
+  observed.length = 0;
+  await reconcileOwnedThreadRecalls(storage, history, undefined, undefined, startedAt);
+  assert.deepEqual(observed, []);
+
+  // A later canonical publication supplies fresh content. Releasing the historical hold cannot clear a live lease.
+  const competingThread = 'unavailable';
+  applyThreadRecallIndexWrite(db, { kind: 'prepare', threadId: competingThread, messageId: secondMessage, leaseId: 'real-lease' });
+  const refresh = createOwnedThreadIndexRefresh(storage, {
+    async list() {
+      return [{ id: competingThread, title: 'Live title', participants: [], lastActiveAt: 1 }];
+    },
+    async has() { return true; },
+    async messages() {
+      return [{ id: 'source', content: 'Fresh published body', timestamp: 1 },
+        { id: secondMessage, content: 'Still fenced by live lease', timestamp: 2 }];
+    },
+  });
+  await refresh({ threadId: competingThread, async assertCurrent() {} });
+  const indexed = db.prepare("SELECT content FROM evidence_passages WHERE doc_anchor='thread-unavailable' ORDER BY passage_id").pluck();
+  assert.deepEqual(indexed.all(), ['Fresh published body']);
+  assert.deepEqual(
+    db.prepare("SELECT lease_id FROM message_recall_index_suppressions WHERE doc_anchor='thread-unavailable' ORDER BY lease_id").pluck().all(),
+    [historyUnpublishedHold, 'real-lease'],
+  );
+  applyThreadRecallIndexWrite(db, { kind: 'release', threadId: competingThread, messageId: secondMessage, leaseId: 'real-lease' });
+  assert.deepEqual(indexed.all(), ['Fresh published body']);
+  await refresh({ threadId: competingThread, async assertCurrent() {} });
+  assert.deepEqual(indexed.all(), ['Still fenced by live lease', 'Fresh published body']);
+
+  applyThreadRecallIndexWrite(db, { kind: 'prepare', threadId: 'healthy-1', messageId: 'source', leaseId: 'abort-lease' });
   const canceled = new AbortController();
   await assert.rejects(
     reconcileOwnedThreadRecalls(storage, async () => {
       canceled.abort();
       return { kind: 'inspect', published: false, visibility: 'recalled', message: null };
-    }, canceled.signal),
+    }, canceled.signal, undefined, startedAt),
     { name: 'AbortError' },
   );
   assert.equal(db.prepare('SELECT content FROM evidence_passages WHERE doc_anchor=?').pluck().get('thread-healthy-0'), 'Body healthy-0');

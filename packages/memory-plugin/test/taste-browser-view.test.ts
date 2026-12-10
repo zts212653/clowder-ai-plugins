@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import type { TasteObservatorySnapshot } from '@clowder-ai/plugin-memory-contract/governance';
 import {
@@ -10,6 +11,7 @@ import {
 } from '@clowder-ai/plugin-memory-contract/taste';
 import { createTasteViewDispatch } from '../src/operations/taste-view.js';
 import { tasteMemoryId } from '../src/taste/taste-memory-identity.js';
+import { FileTasteRepository } from '../src/taste/TasteRepository.js';
 
 const owner = 'taste-view-owner';
 const publicPath = 'docs/taste/vignettes/visual-quality-ELI5-pcpjsd.md';
@@ -17,7 +19,7 @@ const privatePath = 'private/taste/legacy-secret.md';
 const revision = 'sha256:' + 'a'.repeat(64);
 const counts = { presented: 3, drilled: 2, applied: 1, dismissed: 0 };
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, projectRoot?: string) {
   const root = mkdtempSync(join(tmpdir(), 'taste-owner-view-'));
   const markdown = (visibility: 'public' | 'sensitive') =>
     [
@@ -133,8 +135,9 @@ function fixture(t: TestContext) {
     owner,
     proposals,
     conversation,
-    repository: {
+    repository: projectRoot !== undefined ? new FileTasteRepository(projectRoot, root) : {
       canonicalRoot: () => root,
+      privateRoot: () => root,
       approvalLockKey: () => 'scratch-taste-view',
       async publicationSource() { return settings.publicationStatus; },
       async publishedSnapshot() {
@@ -169,7 +172,7 @@ function fixture(t: TestContext) {
       return facts;
     },
   });
-  return { dispatch, settings, calls };
+  return { dispatch, settings, calls, markdown };
 }
 
 test('Taste list and detail keep old correction, approval and recall fields without unverified coordinates', async (t) => {
@@ -261,6 +264,48 @@ test('Taste bound and provenance reads preserve unavailable, missing source and 
   await assert.rejects(source(), /Taste grant expired/);
 });
 
+test('Taste view uses private files and published Git refs with no checked-out main', async (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'taste-view-detached-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  git('init', '-b', 'next-windows');
+  const { dispatch, markdown, settings } = fixture(t, repo);
+  const publicFile = join(repo, publicPath);
+  mkdirSync(dirname(publicFile), { recursive: true });
+  writeFileSync(publicFile, markdown('public'));
+  git('add', '--', publicPath);
+  git('-c', 'user.name=Taste Test', '-c', 'user.email=taste@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', 'Fixture');
+  git('checkout', '--detach');
+  assert.doesNotMatch(git('worktree', 'list', '--porcelain'), /refs\/heads\/main/);
+  const list = async () => tasteViewOutputSchemas['taste.view.list'].parse(
+    await dispatch({ operation: 'taste.view.list', input: {} }),
+  );
+  const unpublished = await list();
+  assert.equal(unpublished.publicationStatus, 'not_published');
+  assert.deepEqual(unpublished.entries.map((item) => item.id), [tasteMemoryId(privatePath)]);
+  settings.privateAccess = false;
+  assert.deepEqual((await list()).entries, []);
+
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  writeFileSync(publicFile, markdown('public').replace('Old approved scene', 'Dirty checkout'));
+  const published = await list();
+  assert.equal(published.publicationStatus, 'published');
+  assert.deepEqual(published.entries.map((item) => item.id), [tasteMemoryId(publicPath)]);
+  assert.equal(published.entries[0]?.scene, 'Old approved scene');
+});
+
+test('Taste view lists private files when the configured Git directory is absent', async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'taste-view-missing-'));
+  t.after(() => rmdirSync(scratch));
+  const { dispatch } = fixture(t, join(scratch, 'absent'));
+  const list = tasteViewOutputSchemas['taste.view.list'].parse(
+    await dispatch({ operation: 'taste.view.list', input: {} }),
+  );
+  assert.equal(list.publicationStatus, 'not_published');
+  assert.deepEqual(list.entries.map((item) => item.id), [tasteMemoryId(privatePath)]);
+});
+
 test('Taste publication and private authorization preserve reads and partial observatory projections', async (t) => {
   const f = fixture(t);
   const list = (publicationStatus: typeof f.settings.publicationStatus) => {
@@ -291,7 +336,7 @@ test('Taste publication and private authorization preserve reads and partial obs
   );
   assert.deepEqual(missing, { status: 404, error: 'Unavailable' });
   assert.deepEqual(await list('no_git'), {
-    readStatus: 'ready', publicationStatus: 'not_published', entries: [], coverage: null, dimensionHints: null,
+    readStatus: 'partial', publicationStatus: 'not_published', entries: [], coverage: null, dimensionHints: null,
   });
   f.settings.owner = 'foreign';
   const before = f.calls.length;

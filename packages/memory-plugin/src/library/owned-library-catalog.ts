@@ -15,7 +15,7 @@ import { profileUserRelativePath } from '../profile/profile-contract.js';
 import { withIndexedLibrary } from './indexed-library-read.js';
 import { provisionRegisteredLibrary } from './owned-library-registration.js';
 import { libraryProjectVectorRequestKey } from './owned-library-vector-rebuild.js';
-import { rebuildOwnedCollectionIndex } from './rebuild-owned-collection-index.js';
+import { prepareOwnedCollectionIndex } from './rebuild-owned-collection-index.js';
 
 const autoRebuildPolicy = z.object({ autoRebuild: z.literal(true) });
 const archiveable = new Set(['registered', 'active', 'stale', 'blocked']);
@@ -399,6 +399,7 @@ export function createOwnedLibraryCatalog(
       force: boolean,
       assertCurrent: () => Promise<void>,
       queueVectors = false,
+      commit: <T>(work: () => Promise<T>) => Promise<T> = (work) => work(),
     ) {
       if (userId !== owner) return { status: 403, error: 'Owner required' } as const;
       const mount = entries().find(({ manifest }) => manifest.id === collectionId);
@@ -409,16 +410,29 @@ export function createOwnedLibraryCatalog(
       if (collectionId === 'global:methods' || collectionId === 'domain:personal-memory')
         return { status: 503, error: 'Global knowledge index rebuild unavailable' } as const;
       const external = collectionId !== 'domain:user-profile' && saved().some(({ id }) => id === collectionId);
-      await assertCurrent();
+      if (rebuildingCollections.has(collectionId))
+        return { status: 409, error: 'Collection rebuild is already running' } as const;
       rebuildingCollections.add(collectionId);
       try {
-        const result = await rebuildOwnedCollectionIndex(mount, external, force, assertCurrent, queueVectors);
-        if ('status' in result) return result;
-        const saved = publishManifest(mount.manifest, {
-          status: result.nextStatus,
-          updatedAt: new Date().toISOString(),
+        await assertCurrent();
+        const prepared = await prepareOwnedCollectionIndex(mount, external, force, assertCurrent, queueVectors);
+        if (typeof prepared !== 'function') return prepared;
+        return await commit(async () => {
+          await assertCurrent();
+          const current = entries().find(({ manifest }) => manifest.id === collectionId);
+          if (!current || current.sqlitePath !== mount.sqlitePath || current.manifest.root !== mount.manifest.root ||
+            current.manifest.updatedAt !== mount.manifest.updatedAt ||
+            current.manifest.sensitivity !== mount.manifest.sensitivity ||
+            current.manifest.ownerUserId !== mount.manifest.ownerUserId) {
+            return { status: 409, error: 'Collection changed during rebuild' } as const;
+          }
+          const result = prepared();
+          const saved = publishManifest(current.manifest, {
+            status: result.nextStatus,
+            updatedAt: new Date().toISOString(),
+          });
+          return 'status' in saved ? saved : result.response;
         });
-        return 'status' in saved ? saved : result.response;
       } finally {
         rebuildingCollections.delete(collectionId);
       }

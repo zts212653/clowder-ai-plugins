@@ -1,11 +1,17 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { access } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { type PublishedTasteSnapshot, publishedTasteSnapshot } from './PublishedTasteSnapshot.js';
 
 const execFileAsync = promisify(execFile);
+
+function isUnavailableGit(error: unknown): boolean {
+  const { code, stderr } = error as { code?: unknown; stderr?: string };
+  return code === 'ENOENT' ||
+    (code === 128 && /^fatal: (?:not a git repository\b|detected dubious ownership\b)/.test(stderr ?? ''));
+}
 
 export interface TasteRepository {
   canonicalRoot(): string;
@@ -106,9 +112,13 @@ export class FileTasteRepository implements PublishableTasteRepository {
     return resolve(runGit(this.projectRoot, ['rev-parse', '--show-toplevel']));
   }
 
-  publishedSnapshot(): Promise<PublishedTasteSnapshot | null> {
-    // Git resolves the repository from cwd; published reads need no synchronous root probe.
-    return publishedTasteSnapshot(this.projectRoot);
+  async publishedSnapshot(): Promise<PublishedTasteSnapshot | null> {
+    try {
+      return await publishedTasteSnapshot(this.projectRoot);
+    } catch (error) {
+      if (isUnavailableGit(error)) return null;
+      throw error;
+    }
   }
 
   async publicationSource(): Promise<'no_git' | 'published' | 'not_published'> {
@@ -119,15 +129,10 @@ export class FileTasteRepository implements PublishableTasteRepository {
       });
       inside = result.stdout.trim();
     } catch (error) {
-      const failure = error as { code?: unknown; stderr?: string };
-      if (failure.code !== 128 || !/^fatal: not a git repository \(or any of the parent directories\): \.git\r?\n?$/.test(failure.stderr ?? ''))
-        throw error;
-      for (let parent = this.projectRoot; ; parent = dirname(parent)) {
-        if (existsSync(join(parent, '.git'))) throw error;
-        if (dirname(parent) === parent) return 'no_git';
-      }
+      if (isUnavailableGit(error)) return 'no_git';
+      throw error;
     }
-    if (inside !== 'true') throw new Error('Taste Git worktree unavailable');
+    if (inside !== 'true') return 'no_git';
     return await this.publishedSnapshot() ? 'published' : 'not_published';
   }
 

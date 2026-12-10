@@ -69,16 +69,23 @@ async function readInWorker(dbPath: string, signal: AbortSignal): Promise<readon
     workerData: { path: dbPath },
   });
   let abort: (() => void) | undefined;
+  let exited = false;
   try {
     return await new Promise<readonly TastePullRecallRow[]>((resolve, reject) => {
       abort = () => reject(signal.reason);
       signal.addEventListener('abort', abort, { once: true });
-      worker.once('message', resolve);
-      worker.once('error', reject);
-      worker.once('exit', (code) => reject(new Error(`Taste observation reader exited (${code})`)));
+      let rows: readonly TastePullRecallRow[] | undefined;
+      let failure: Error | undefined;
+      worker.once('message', (result: readonly TastePullRecallRow[]) => { rows = result; });
+      worker.once('error', (error) => { failure = error; });
+      worker.once('exit', (code) => {
+        exited = true;
+        if (code === 0 && rows !== undefined) resolve(rows);
+        else reject(failure ?? new Error(`Taste observation reader exited (${code})`));
+      });
     });
   } finally {
     if (abort) signal.removeEventListener('abort', abort);
-    await worker.terminate();
+    if (!exited) await worker.terminate();
   }
 }

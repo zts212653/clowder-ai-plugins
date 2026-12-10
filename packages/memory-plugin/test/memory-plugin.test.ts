@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, before } from 'node:test';
+import { setImmediate as yieldTest, setTimeout as waitTest } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import Database from 'better-sqlite3';
@@ -191,6 +192,115 @@ function privateKvHost(t: import('node:test').TestContext, overrides?: Partial<P
 }
 
 
+test('historical recall activates with 3,072 passages, stops during IPC, and resumes from durable progress', { timeout: 15000 }, async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'memory-recall-startup-'));
+  const docsRoot = join(directory, 'docs');
+  mkdirSync(docsRoot);
+  const base = host() as ModulePluginHostShape & MemoryHostPorts;
+  const fixture = {
+    ...base,
+    dataPath: directory,
+    memoryDatabase: { storageFormat: 1 as const, canonicalPath: ':memory:', installPrivateSqlite: true as const },
+    memoryData: {
+      dataDir: directory,
+      eventDbPath: ':memory:',
+      projectIndex: { ownerUserId: 'fixture-owner', docsRoot, homeProjectPath: directory },
+    },
+  };
+  let stop: (() => void | Promise<void>) | undefined;
+  let closeProbe: (() => void) | undefined;
+  t.after(async () => {
+    await stop?.();
+    closeProbe?.();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const initial = await openMemoryStorage(fixture, directory);
+  initial.db.transaction(() => {
+    const addDoc = initial.db.prepare(
+      "INSERT INTO evidence_docs(anchor,kind,title,status,summary,updated_at) VALUES (?,'thread',?,'active',?,'today')",
+    );
+    const addPassage = initial.db.prepare(
+      "INSERT INTO evidence_passages(doc_anchor,passage_id,content,created_at) VALUES (?,?,?,'today')",
+    );
+    for (let thread = 0; thread < 3; thread++) {
+      const anchor = 'thread-history-' + thread;
+      addDoc.run(anchor, anchor, 'Historical summary');
+      for (let message = 0; message < 1024; message++) {
+        addPassage.run(anchor, 'msg-' + String(message).padStart(4, '0'), 'Historical passage');
+      }
+    }
+  }).immediate();
+  const nativeBinding = fileURLToPath(new URL(`../dist/native/${process.platform}-${process.arch}-abi${process.versions.modules}.node`, import.meta.url));
+  const path = initial.db.name;
+  await initial.close();
+  const probe = new Database(path, { readonly: true, nativeBinding });
+  closeProbe = () => probe.close();
+  const progress = () => probe.prepare<[], { complete: number; checked_passage: string }>(
+    'SELECT complete, checked_passage FROM memory_thread_recall_scan',
+  ).get();
+  const batches: Array<{ threadId: string; messageIds: readonly string[] }> = [];
+  let hold = true;
+  let enter!: () => void;
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => { enter = resolve; });
+  const resume = new Promise<void>((resolve) => { release = resolve; });
+  const threads = {
+    ...base.threads,
+    historyVisibility: true,
+    historyVisibilityBatch: true,
+    async history(threadId: string, query: { kind: 'visibility'; messageIds: readonly string[] }) {
+      assert.equal(query.kind, 'visibility');
+      batches.push({ threadId, messageIds: query.messageIds });
+      if (hold && batches.length === 2) {
+        enter();
+        await resume;
+      }
+      const states = Object.fromEntries(query.messageIds.map((messageId) => [messageId, 'published' as const]));
+      return { kind: 'visibility' as const, states };
+    },
+  };
+  const startFixture = async () => {
+    const before = performance.now();
+    const active = await createMemoryPluginModule().create(manifest).start({
+      ...fixture, threads: threads as unknown as ModulePluginHostShape['threads'],
+    });
+    const elapsed = performance.now() - before;
+    assert.ok(elapsed < 5000, 'activation took ' + elapsed + 'ms');
+    return { active, elapsed };
+  };
+  const first = await startFixture();
+  stop = () => first.active.stop({ reason: 'test' });
+  const dispatch = first.active.actions['memory.dispatch']!;
+  assert.deepEqual(await dispatch({ operation: 'entity.list', input: {} }), []);
+  assert.equal((await dispatch({ operation: 'index.status', input: { generationId: 'g0' } }) as { passages_count: number }).passages_count, 3072);
+  await blocked;
+  assert.deepEqual(progress(), { complete: 0, checked_passage: 'msg-0127' });
+  await stop();
+  stop = undefined;
+  hold = false;
+  release();
+  await yieldTest();
+  assert.deepEqual(progress(), { complete: 0, checked_passage: 'msg-0127' });
+
+  batches.length = 0;
+  const second = await startFixture();
+  stop = () => second.active.stop({ reason: 'test' });
+  for (let attempt = 0; !progress()?.complete && attempt < 500; attempt++) await waitTest(5);
+  assert.equal(progress()?.complete, 1);
+  assert.equal(batches.length, 23);
+  assert.equal(batches[0]?.messageIds[0], '0128');
+  assert.ok(batches.every(({ messageIds }) => messageIds.length === 128));
+  await stop();
+  stop = undefined;
+  batches.length = 0;
+  const third = await startFixture();
+  stop = () => third.active.stop({ reason: 'test' });
+  await yieldTest();
+  await yieldTest();
+  await yieldTest();
+  assert.deepEqual(batches, []);
+  t.diagnostic(`activation: ${[first.elapsed, second.elapsed, third.elapsed].map((ms) => Math.round(ms)).join('/')}ms; restart: 23 IPC for 2,944 pending passages; completed restart: 0 IPC`);
+});
 test('manifest is a valid builtin module that declares its durable memory state', () => {
   const validation = validateManifest(manifest);
   assert.equal(validation.valid, true, JSON.stringify(validation.errors));

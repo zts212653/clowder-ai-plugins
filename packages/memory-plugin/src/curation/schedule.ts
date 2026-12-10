@@ -1,3 +1,4 @@
+import { threadRecallDocumentGuard } from '../message-search/thread-recall-read-boundary.js';
 import type { CurationRuntimeSource } from './history-source.js';
 import type { PluginScheduledActionContext } from '@clowder-ai/plugin-sdk';
 import type {
@@ -218,7 +219,7 @@ export function createCurationSchedule({ storage, source, owner, now, isEnabled 
         ({ fence, batch } = proof);
       }
       const anchor = 'thread-' + threadId;
-      const row = db.prepare('SELECT title,summary FROM evidence_docs WHERE anchor=?')
+      const row = db.prepare(`SELECT title,summary FROM evidence_docs WHERE anchor=?${threadRecallDocumentGuard(db, 'evidence_docs.anchor')}`)
         .get(anchor) as { title: string; summary: string | null } | undefined;
       const previousSummary = row?.summary ?? null;
       if (batch.messages.length === 0) {

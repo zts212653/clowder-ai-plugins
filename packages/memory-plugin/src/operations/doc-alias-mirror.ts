@@ -103,22 +103,24 @@ function isStopTitle(title: string): boolean {
  *
  * @param db - better-sqlite3 Database instance (same DB as evidence store)
  */
-export function mirrorDocAliases(db: Database.Database): void {
+export function mirrorDocAliases(db: Database.Database, anchors?: readonly string[]): void {
   const MIRROR_SOURCES = ['doc-title', 'feature-id', 'frontmatter-alias'];
 
   db.transaction(() => {
-    // Phase 1: Delete all mirror-sourced aliases (delete-rebuild)
+    const scope = anchors ? [JSON.stringify(anchors)] : [];
+    const selection = ' IN (SELECT value FROM json_each(?))';
     const placeholders = MIRROR_SOURCES.map(() => '?').join(', ');
-    db.prepare(`DELETE FROM doc_aliases WHERE source IN (${placeholders})`).run(...MIRROR_SOURCES);
+    db.prepare(`DELETE FROM doc_aliases WHERE source IN (${placeholders})${anchors ? ' AND doc_anchor' + selection : ''}`)
+      .run(...MIRROR_SOURCES, ...scope);
 
     // Phase 2: Read all evidence_docs
     const docs = db
       .prepare(
         `SELECT anchor, title, kind, provenance_tier
          FROM evidence_docs
-         WHERE status = 'active'`,
+         WHERE status = 'active'${anchors ? ' AND anchor' + selection : ''}`,
       )
-      .all() as DocRow[];
+      .all(...scope) as DocRow[];
 
     const now = new Date().toISOString();
     const insertStmt = db.prepare(

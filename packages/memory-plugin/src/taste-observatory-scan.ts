@@ -6,9 +6,11 @@ import { readTastePullRecallRows } from './taste/taste-pull-recall-rows.js';
 
 if (parentPort) {
   const db = new Database(workerData.path as string, { nativeBinding: memorySqliteBinding(), readonly: true, fileMustExist: true });
+  let rows: ReturnType<typeof readTastePullRecallRows>;
   try {
-    parentPort.postMessage(readTastePullRecallRows(db));
+    rows = readTastePullRecallRows(db);
   } finally {
     db.close();
   }
+  parentPort.postMessage(rows);
 }

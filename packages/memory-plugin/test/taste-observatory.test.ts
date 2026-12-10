@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, rmdirSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { Worker } from 'node:worker_threads';
 
 import Database from 'better-sqlite3';
 
@@ -58,7 +59,9 @@ test('Taste Observatory file-backed observations recheck ownership, preserve cur
   identity = 'other';
   assert.deepEqual(await runtime.dispatch(request), { status: 401, error: 'Owner authentication required' });
   identity = 'owner';
+  const terminate = t.mock.method(Worker.prototype, 'terminate');
   const reads = await Promise.all([runtime.dispatch(request), runtime.dispatch(request)]);
+  assert.equal(terminate.mock.callCount(), 0);
   for (const snapshot of reads) {
     assert.ok('entries' in snapshot, JSON.stringify(snapshot));
     assert.deepEqual(snapshot.entries[0]?.search, {

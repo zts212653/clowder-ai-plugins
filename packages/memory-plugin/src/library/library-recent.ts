@@ -1,3 +1,4 @@
+import { threadRecallDocumentGuard } from '../message-search/thread-recall-read-boundary.js';
 import {
   type LibraryReadDispatch,
   type LibraryRecentResult,
@@ -141,7 +142,7 @@ export async function readLibraryRecent(
     }).map(({ anchor }) => anchor);
     const rows = withIndexedLibrary(mount, (db) => db.prepare<Array<string | number>, Document>(`
       SELECT ${indexedRowFields},updated_at FROM evidence_docs WHERE ${filters} AND ${collectionFilter}
-      AND (kind!='thread' OR anchor IN (SELECT value FROM json_each(?)))
+      AND (kind!='thread' OR anchor IN (SELECT value FROM json_each(?)))${threadRecallDocumentGuard(db, 'evidence_docs.anchor')}
       ORDER BY updated_at DESC LIMIT ?
     `).all(...filtersArgs, id, JSON.stringify(allowed), limit), options.db) ?? [];
     for (const row of rows) {

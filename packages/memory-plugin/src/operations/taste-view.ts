@@ -36,13 +36,8 @@ export function createTasteViewDispatch(deps: {
     }
     await source.assertCurrent();
     const privateAccess = caller.privateOwnerAccess ?? false;
-    const publicationStatus = await repository.publicationSource();
+    const publicationStatus = (await repository.publicationSource()) === 'published' ? 'published' : 'not_published';
     await source.assertCurrent();
-    if (publicationStatus === 'no_git') {
-      return request.operation === 'taste.view.list'
-        ? { readStatus: 'ready', publicationStatus: 'not_published', entries: [], coverage: null, dimensionHints: null }
-        : unavailable;
-    }
     const visible = (memory: TasteMemoryReadResult) =>
       publicationStatus === 'published' || memory.visibility === 'private';
 

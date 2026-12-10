@@ -1,3 +1,4 @@
+import { threadRecallDocumentGuard } from '../message-search/thread-recall-read-boundary.js';
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 import {
   type LibraryCollectionReadMount,
@@ -40,7 +41,7 @@ export function indexedCollectionPredicate(mount: IndexedMount): string {
 
 export function selectIndexedEvidence(db: Database.Database, mount: IndexedMount): Database.Statement<[string, string], IndexedRow> {
   return db.prepare<[string, string], IndexedRow>(`
-    SELECT ${indexedRowFields} FROM evidence_docs WHERE anchor=? COLLATE NOCASE AND ${indexedCollectionPredicate(mount)}
+    SELECT ${indexedRowFields} FROM evidence_docs WHERE anchor=? COLLATE NOCASE AND ${indexedCollectionPredicate(mount)}${threadRecallDocumentGuard(db, 'evidence_docs.anchor')}
   `);
 }
 

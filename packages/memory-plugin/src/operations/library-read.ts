@@ -1,3 +1,4 @@
+import { threadRecallDocumentGuard } from '../message-search/thread-recall-read-boundary.js';
 
 import { type LibraryCollectionReadMount, libraryReadDispatchSchema } from '@clowder-ai/plugin-memory-contract/library';
 import type { PluginActionContext, PluginThreadHost } from '@clowder-ai/plugin-sdk';
@@ -28,7 +29,7 @@ function collectionDetail(mount: LibraryCollectionReadMount) {
       'SELECT kind, count(*) AS count FROM evidence_docs GROUP BY kind ORDER BY count DESC LIMIT 5',
     ).all();
     const recentAnchors = db.prepare<[], DocumentSummary>(
-      'SELECT anchor, title, updated_at AS updatedAt FROM evidence_docs ORDER BY updated_at DESC LIMIT 5',
+      `SELECT anchor, title, updated_at AS updatedAt FROM evidence_docs WHERE 1=1${threadRecallDocumentGuard(db, 'evidence_docs.anchor')} ORDER BY updated_at DESC LIMIT 5`,
     ).all();
     const hasEdges = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='edges'").get();
     const orphanedAnchorCount = hasEdges ? Number(db.prepare(
@@ -64,7 +65,7 @@ function documentGroups(db: Database.Database, offset: number) {
     'SELECT kind, count(*) AS count FROM evidence_docs GROUP BY kind ORDER BY kind',
   ).all();
   const page = db.prepare<[string, number], DocumentSummary & { status: string }>(
-    'SELECT anchor, title, status, updated_at AS updatedAt FROM evidence_docs WHERE kind = ? ORDER BY updated_at DESC LIMIT 20 OFFSET ?',
+    `SELECT anchor, title, status, updated_at AS updatedAt FROM evidence_docs WHERE kind = ?${threadRecallDocumentGuard(db, 'evidence_docs.anchor')} ORDER BY updated_at DESC LIMIT 20 OFFSET ?`,
   );
   return counts.map(({ kind, count }) => ({
     kind: kind || 'unknown', count, hasMore: count > offset + 20, documents: page.all(kind, offset),

@@ -5,6 +5,7 @@
  */
 
 import type Database from 'better-sqlite3';
+import { threadRecallDocumentGuard } from '../message-search/thread-recall-read-boundary.js';
 import { cosineSimilarity, inverseDocFrequency, termFrequency, tfidfVector, tokenize } from './f163-text-similarity.js';
 
 export interface DuplicateSuggestion {
@@ -74,7 +75,7 @@ export class DuplicateScanner {
     const rows = db
       .prepare(
         `SELECT anchor, title, COALESCE(summary, '') AS summary FROM evidence_docs
-         WHERE kind IN (${placeholders}) AND summary_of_anchor IS NULL`,
+         WHERE kind IN (${placeholders}) AND summary_of_anchor IS NULL${threadRecallDocumentGuard(db, 'evidence_docs.anchor')}`,
       )
       .all(...kinds) as DocRow[];
 
