@@ -89,6 +89,7 @@ import { createCueTools } from './operations/cue-tools.js';
 import { dispatchCueBatchRead, dispatchCueMatterRead, dispatchCueSourceSummary } from './operations/cue-read.js';
 import { createOwnedThreadOverviewRead, createThreadOverviewCueRead } from './operations/thread-overview.js';
 import { createThreadOverviewOpening } from './operations/thread-overview-opening.js';
+import { createProactiveMemoryNudges } from './proactive-memory/turn-nudges.js';
 import { dispatchCueRecallPage, dispatchCueRecallPageStats, dispatchCueRecallThreadEvents } from './operations/cue-recall-page.js';
 import { createRecallCueSourceView } from './operations/recall-cue-source-view.js';
 import { createOwnedRecallPageSource } from './operations/owned-recall-page-source.js';
@@ -556,10 +557,14 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
     ? createThreadOverviewOpening(storage, overviewOwner, ports.threads, overviewRepository, cueTools.overviewHandles,
         curation ? curation.enabled : () => process.env.F102_ABSTRACTIVE === 'on')
     : undefined;
-  const turnHooks = peopleProposals || tastePresentation || relationshipOpening || overviewOpening
+  const proactiveNudges = peopleProposals && entityProposals && ports.messaging?.readOwnerMessageWindow
+    ? await createProactiveMemoryNudges(storage, ports.messaging.readOwnerMessageWindow.bind(ports.messaging),
+        peopleProposals.createRecurrenceRegistry())
+    : undefined;
+  const turnHooks = peopleProposals || tastePresentation || relationshipOpening || overviewOpening || proactiveNudges
     ? createAsrPersonMemoryPresentation(
         memorySource, undefined, entityNudgeHooks, peopleProposals?.asrPresentation, tastePresentation,
-        relationshipOpening, overviewOpening,
+        relationshipOpening, overviewOpening, proactiveNudges,
       )
     : entityNudgeHooks;
   const distillation = startupOwner && globalDbPath && createDistillation(storage, memorySource,
@@ -905,6 +910,7 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
       turnHooks.close();
       relationshipOpening?.close();
       overviewOpening?.close();
+      proactiveNudges?.close();
       continuityRecall?.close();
       recallShadow.close();
       if (peopleProposals) await peopleProposals.close();
@@ -946,23 +952,24 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
         const turn = value as (TurnInitPayload & { phase?: string }) | null;
         if (!turn?.triggerMessage || turn.phase)
           return turnHooks.init(value, caller);
-        const [result, feedback, relationship, matterOpening, overview] = await Promise.all([
+        const [result, feedback, relationship, matterOpening, overview, proactive] = await Promise.all([
           turnHooks.init(value, caller),
           turn.turnSignals?.lifecycleValidation || !preparePeopleFeedback ? undefined : preparePeopleFeedback(turn, caller).catch(() => []),
           caller ? relationshipOpening?.init(turn, caller).catch(() => undefined) : undefined,
           prepareMatterOpening(matter, turn, caller).catch(() => []),
           caller ? overviewOpening?.init(turn, caller).catch(() => undefined) : undefined,
+          caller ? proactiveNudges?.init(turn, caller).catch(() => undefined) : undefined,
           caller && caller.userId === startupOwner && caller.userId === turn.ownerUserId &&
             caller.catId === turn.catId && caller.threadId === turn.threadId && caller.invocationId === turn.invocationId &&
             !turn.turnSignals?.lifecycleValidation
             ? openingProfile.refreshMember(caller.catId, () => caller.assertCurrent()).catch(() => undefined) : undefined,
         ]);
-        if (!('fragments' in result) || (!feedback?.length && !relationship && !matterOpening.length && !overview)) return result;
-        const plans = [relationship?.presentationPlan, overview?.presentationPlan, result.presentationPlan]
+        if (!('fragments' in result) || (!feedback?.length && !relationship && !matterOpening.length && !overview && !proactive)) return result;
+        const plans = [relationship?.presentationPlan, overview?.presentationPlan, result.presentationPlan, proactive?.presentationPlan]
           .filter((plan) => plan !== undefined);
         return {
           ...result,
-          fragments: [...(relationship?.fragments ?? []), ...(overview?.fragments ?? []), ...result.fragments, ...(feedback ?? []), ...matterOpening],
+          fragments: [...(relationship?.fragments ?? []), ...(overview?.fragments ?? []), ...result.fragments, ...(feedback ?? []), ...matterOpening, ...(proactive?.fragments ?? [])],
           ...(plans.length && { presentationPlan: {
             attemptRef: plans[0].attemptRef,
             offers: plans.flatMap((plan) => plan.offers),
@@ -980,6 +987,7 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
         }
         relationshipOpening?.ended(ended, caller);
         overviewOpening?.ended(ended, caller);
+        proactiveNudges?.ended(ended, caller);
         const observedOpening = caller.userId === startupOwner
           ? recordObservedProfileOpenings(storage, caller, ended.observedSessionFragments) : undefined;
         if (ended.status !== 'completed' || !ended.assistantMessageRef) {

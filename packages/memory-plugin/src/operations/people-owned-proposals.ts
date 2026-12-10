@@ -9,6 +9,7 @@ import { EntityRegistryStore } from '../entity/EntityRegistry.js';
 import { createPrivatePeopleStore } from '../people/people-private-store.js';
 import type { MemoryHostPorts } from '../host-port.js';
 import { PersonMemoryRecallService } from '../people/PersonMemoryRecallService.js';
+import { createProactiveRegistry } from '../proactive-memory/registry.js';
 import { createWorkspacePersonResolver } from '../people/WorkspacePersonResolver.js';
 import { PersonMemoryOwnerSourceReader } from '../people/PersonMemoryOwnerSourceReader.js';
 import { readPrivateAsrReentryCandidates } from '../people/private-asr-reentry.js';
@@ -115,6 +116,9 @@ export async function openWorkerPeopleProposals(
     },
     createRecallDisplay(source: Pick<MemoryHostPorts['memorySource'], 'caller' | 'assertCurrent' | 'canReadThread' | 'readMessage' | 'messageAvailability'>) {
       return createPrivatePeopleRecallDisplay(store, source);
+    },
+    createRecurrenceRegistry() {
+      return createProactiveRegistry(evidence, store, registry);
     },
     createFeedbackContext(owner: string, displayName?: string) {
       const list = evidence.prepare<[string, string], string>(`

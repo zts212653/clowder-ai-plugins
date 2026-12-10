@@ -781,8 +781,8 @@
     },
     {
       "pluginId": "official.memory",
-      "version": "0.1.0-candidate.63",
-      "integrity": "sha512-/uURRR9AGeLqiTC1I4KXpDt0yCM0qoVdR5hGhSDd1nzqldyiVGoA3jhVu3s8dsuXJilecHPCdiMRN1cgb4w3tA==",
+      "version": "0.1.0-candidate.64",
+      "integrity": "sha512-XWisC4CdHktHjnqlimOi0f3NI7bJ6FRVvuYBG7MBBWWK2udUuQOKVQz4rYZdlrRdaxtmeBqUNOm/GWqI8EdiGg==",
       "disposition": "defer",
       "owner": "codex",
       "reviewBy": "2026-12-14T08:00:00Z",

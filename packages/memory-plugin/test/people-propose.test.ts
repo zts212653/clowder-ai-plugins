@@ -51,6 +51,10 @@ test('F276 stages a real claim, recovers its persisted card, and anchors before 
       assert.match(draft.cardBlock.bodyMarkdown, /Atlas works on reliability/);
       assert.match(draft.cardBlock.bodyMarkdown, /小主 明确陈述/);
       assert.equal(draft.cardBlock.meta.candidateId, draft.proposalId);
+      assert.equal(
+        draft.cardContent,
+        `提议将 Atlas 写入你的私人关系记忆\n人物记忆提案 ${draft.proposalId}，现状用 cat_cafe_get_person_memory_proposal_status 查。`,
+      );
       assert.deepEqual(draft.originRef, { kind: 'message', threadId, messageId: sourceId });
       if (witnessMode === 'reject_before_card') return { status: 'rejected_before_card', error: 'owner message unavailable' };
       envelope ??= {

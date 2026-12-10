@@ -116,6 +116,8 @@ export interface TurnInitPayload extends LifecycleScope {
     readonly lifecycleValidation?: LifecycleFragmentValidation;
     /** Authenticated causal owner input from a non-live conversation. */
     readonly ownerInput?: 'interactive' | 'queued';
+    /** Shared Host routing request identity across member invocations. */
+    readonly routeGroupId?: string;
   };
   readonly presentationBudget: { readonly maxChars: number; readonly maxFragments: number };
   readonly presentation?: TurnPresentationPreparation;

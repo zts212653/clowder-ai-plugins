@@ -104,7 +104,9 @@ export async function publishStagedPersonCandidate(
   await source.assertCurrent();
   const witness = peoplePrepareApprovalWitnessResultSchema.parse(await ingress.prepareApprovalWitness({
     proposalId, originRef, createdAt, cardBlock: input.cardBlock,
-    cardContent: `提议将 ${candidate.personDraft?.displayName ?? '这位人物'} 写入你的私人关系记忆`,
+    cardContent:
+      `提议将 ${candidate.personDraft?.displayName ?? '这位人物'} 写入你的私人关系记忆\n` +
+      `人物记忆提案 ${proposalId}，现状用 cat_cafe_get_person_memory_proposal_status 查。`,
   }));
   if (witness.status === 'rejected_before_card') {
     await change({ kind: 'abort', proposalId, expectedCandidateRaw: raw });

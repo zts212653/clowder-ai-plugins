@@ -484,6 +484,13 @@ export type PluginPublishedMessage = import('./message-read.js').PluginMessage &
 export interface PluginMessagingHost {
   /** Current public source with exact thread visibility, optionally by committed member response. */
   readPublished?(reference: PluginPublishedMessageRef): Promise<PluginPublishedMessage | null>;
+  /** Complete bounded public workspace window for the authenticated owner and causal source. */
+  readOwnerMessageWindow?(input: { readonly endMessageId: string; readonly windowMs: number }): Promise<
+    | { readonly kind: 'complete'; readonly untilInclusive: number; readonly rows: readonly {
+        readonly id: string; readonly threadId: string; readonly text: string; readonly occurredAt: number;
+      }[] }
+    | { readonly kind: 'not_available' }
+  >;
   /** Bound exact published coordinates for one current action. Finish before using the result. */
   beginPublishedSnapshot?(references: readonly { readonly threadId: string; readonly messageId: string }[]): Promise<{ snapshotId: string } | null>;
   finishPublishedSnapshot?(snapshotId: string): Promise<boolean>;

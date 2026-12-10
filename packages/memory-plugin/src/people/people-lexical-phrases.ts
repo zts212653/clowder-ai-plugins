@@ -134,13 +134,14 @@ function isLexicalNoise(phrase: string): boolean {
   );
 }
 
-function collectCjkSegment(segment: string, phrases: string[], completeSegments: Set<string>): void {
+function collectCjkSegment(segment: string, phrases: string[], completeSegments: Set<string>, stillWorking?: () => boolean): void {
   const chars = [...segment];
   if (chars.length <= MAX_PHRASE_LENGTH && !isLexicalNoise(segment)) {
     completeSegments.add(segment);
   }
   for (let length = MIN_PHRASE_LENGTH; length <= MAX_PHRASE_LENGTH; length += 1) {
     for (let start = 0; start <= chars.length - length; start += 1) {
+      if ((start & 63) === 0 && stillWorking && !stillWorking()) return;
       const phrase = chars.slice(start, start + length).join('');
       if (!isLexicalNoise(phrase)) phrases.push(phrase);
     }
@@ -154,7 +155,7 @@ function collectLatinSegment(segment: string, phrases: string[], completeSegment
 }
 
 /** Extract 2–6 character/token candidates without assigning a semantic lane. */
-export function extractCandidatePhrases(text: string): CandidateExtractionResult {
+export function extractCandidatePhrases(text: string, stillWorking?: () => boolean): CandidateExtractionResult {
   const phrases: string[] = [];
   const completeSegments = new Set<string>();
   const segments = text
@@ -163,12 +164,13 @@ export function extractCandidatePhrases(text: string): CandidateExtractionResult
     .filter((segment) => [...segment].length >= MIN_PHRASE_LENGTH);
 
   for (const segment of segments) {
+    if (stillWorking && !stillWorking()) break;
     if (CJK_CHAR.test(segment)) {
-      collectCjkSegment(segment, phrases, completeSegments);
+      collectCjkSegment(segment, phrases, completeSegments, stillWorking);
       continue;
     }
     collectLatinSegment(segment, phrases, completeSegments);
   }
 
-  return { phrases, completeSegments };
+  return stillWorking && !stillWorking() ? { phrases: [], completeSegments: new Set() } : { phrases, completeSegments };
 }
