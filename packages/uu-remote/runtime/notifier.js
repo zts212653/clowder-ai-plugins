@@ -178,7 +178,6 @@ async function sendNtfy(config, payload, fetchImpl) {
     title: payload.title,
     message: payload.summary,
     priority: payload.kind === 'done' ? 3 : 4,
-    tags: payload.kind === 'done' ? ['cat', 'white_check_mark'] : ['cat', 'bell'],
   };
   if (config.uuDeepLink) {
     body.click = config.uuDeepLink;
@@ -228,9 +227,9 @@ export function buildDecisionPayload(decisions) {
   const names = [...new Set(items.map((item) => oneLine(item.catName, 40)).filter(Boolean))];
   const who = names.length > 0 ? names.join('、') : '猫猫';
   const count = decisions.length;
-  const title = `🟠 [Clowder] ${who}等 ${count} 项待你拍板`;
+  const title = `🐾 ${who} 等你拍板`;
   const markdown = [
-    `### 🟠 ${who}等你拍板`,
+    `### ${who} 等你拍板`,
     ...items.map((item) => {
       const thread = oneLine(item.threadTitle || item.threadId || '当前会话', 80);
       const summary = oneLine(item.summary || '需要你的确认', 100);
@@ -251,23 +250,24 @@ export function buildDecisionPayload(decisions) {
 }
 
 export function buildDonePayload(meta) {
-  const title = `✅ 猫猫已完成任务 · ${oneLine(meta.threadTitle || '当前会话', 80)}`;
   const who = oneLine(meta.catNames?.join('、') || meta.catName || '猫猫', 80);
+  const thread = oneLine(meta.threadTitle || '当前会话', 80);
+  const title = `🐾 ${who} 完成任务`;
   return {
     kind: 'done',
     title,
-    summary: `${who}已完成任务`,
-    markdown: `### ✅ ${who}已完成任务\n- **会话**：${oneLine(meta.threadTitle || '当前会话', 80)}\n\n> 打开手机「网易 UU 远程」查看完整结果。`,
+    summary: `「${thread}」· 打开 UU 远程查看结果`,
+    markdown: `### ${who} 完成任务\n- **会话**：${thread}\n\n> 打开手机「网易 UU 远程」查看完整结果。`,
   };
 }
 
 export function buildTestPayload(config) {
   return {
     kind: 'test',
-    title: '🟠 [Clowder] 推送连通性测试',
+    title: '🐾 Clowder 推送测试',
     summary: '如果你看到这条通知，手机推送通道已连通。',
     markdown: [
-      '### ✅ 推送连通性测试',
+      '### 推送连通性测试',
       `- **通道**：${channelLabel(config.channel)}`,
       '- **状态**：配置已生效',
       '',
