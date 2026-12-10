@@ -762,11 +762,11 @@ test('official.uu-remote test-push action sends a test notification and reports 
   assert.equal(spy.calls.length, 2);
 });
 
-test('official.uu-remote 0.1.26 is a local-archive package with valid PDL console assets', () => {
+test('official.uu-remote 0.1.27 is a local-archive package with valid PDL console assets', () => {
   const root = '..';
   const manifest = parse(readFileSync(new URL(root + '/plugin.yaml', import.meta.url), 'utf8'));
   assert.equal(manifest.pluginId, 'official.uu-remote');
-  assert.equal(manifest.version, '0.1.26');
+  assert.equal(manifest.version, '0.1.27');
   const pdl = readFileSync(new URL(root + '/console/pdl.yaml', import.meta.url), 'utf8');
   assert.match(pdl, /ns: uuRemote/);
   assert.match(pdl, /node: uuRemote\.rotate/);
@@ -797,6 +797,7 @@ test('official.uu-remote serves loopback /remote and PDL activity/IME RPC', asyn
   const plugin = createUuRemotePlugin({
     listenPort: 0,
     upstreamBase,
+    sessionSettler: false,
     touchKeyboard: {
       async execute(action: string) {
         kbdActions.push(action);
