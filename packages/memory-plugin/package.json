@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/memory-plugin",
-  "version": "0.1.0-candidate.65",
+  "version": "0.1.0-candidate.66",
   "publishConfig": { "access": "public", "tag": "next" },
   "description": "Official Clowder AI memory plugin: thread KV, evidence retrieval and memory business ownership.",
   "license": "MIT",
@@ -40,7 +40,7 @@
   },
   "devDependencies": {
     "@clowder-ai/plugin-contract": "0.4.0-candidate.12",
-    "@clowder-ai/plugin-memory-contract": "0.1.0-candidate.65",
+    "@clowder-ai/plugin-memory-contract": "0.1.0-candidate.66",
     "@types/better-sqlite3": "7.6.13",
     "@types/node": "^20.17.0",
     "esbuild": "0.28.1",
