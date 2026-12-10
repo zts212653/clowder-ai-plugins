@@ -5,7 +5,7 @@ import type {
 } from '@clowder-ai/plugin-sdk';
 import { normalizeRsiPortalUrl, parseRsiCredentials } from './credentials/parse.js';
 import { createRsiMcpBridge } from './mcp/bridge.js';
-import { startPortalProxy } from './proxy/index.js';
+import { RSI_SETUP_PATH, startPortalProxy } from './proxy/index.js';
 
 const DEFAULT_PORTAL_URL = 'https://rsi-lab.59-110-94-180.sslip.io';
 
@@ -54,20 +54,53 @@ const entrypoint = {
         let bridge = makeBridge();
         const configuredStatus = () => configuration.agentToken ? 'MCP 已绑定，待验证' : 'MCP 未绑定';
         let mcpStatus = configuredStatus();
+        const emptyInspection = { lastCheckedAt: null, latencyMs: null, toolCount: 0, tools: [] };
+        let inspection: {
+          lastCheckedAt: string | null;
+          latencyMs: number | null;
+          toolCount: number;
+          tools: { name: string; readOnly: boolean }[];
+        } = emptyInspection;
         function updateMcpStatus(ok: boolean, code?: string) {
           if (ok) mcpStatus = 'MCP 已连接';
           else if (code === 'unauthorized') mcpStatus = 'MCP 凭据已失效';
-          else if (code === 'unavailable' || code === 'timeout') mcpStatus = 'MCP 暂不可用';
+          else if (code === 'missing-token') mcpStatus = 'MCP 未绑定';
+          else mcpStatus = 'MCP 暂不可用';
         }
         const connectionTest = async () => {
           const testedBridge = bridge;
+          const started = performance.now();
           const result = await testedBridge.connectionTest();
-          if (bridge === testedBridge) updateMcpStatus(result.ok, result.details?.code);
-          return result;
+          const latencyMs = Math.round(performance.now() - started);
+          if (stopped || bridge !== testedBridge) {
+            return { ok: false, message: '连接配置已更改，请重新检测。', details: { code: 'unavailable' } };
+          }
+          updateMcpStatus(result.ok, result.details?.code);
+          inspection = {
+            lastCheckedAt: new Date().toISOString(),
+            latencyMs,
+            toolCount: result.details?.toolCount ?? 0,
+            tools: result.details?.tools ?? [],
+          };
+          return { ...result, details: { ...result.details, latencyMs } };
         };
         activeTest = connectionTest;
 
         const actions = {
+          'rsiLab.console.status': async (_input, _action, owner) => {
+            if (stopped || owner?.kind !== 'owner-http-request' || owner.pluginInstanceId !== host.pluginInstanceId) {
+              return json({ error: 'An owner request is required to read RSI Lab status.' }, 403);
+            }
+            await owner.assertCurrent();
+            const token = configuration.agentToken;
+            return json({
+              portalUrl: configuration.portalUrl,
+              mcpStatus,
+              connected: mcpStatus === 'MCP 已连接',
+              tokenMasked: !token ? '' : token.length <= 12 ? '••••' : '••••' + token.slice(-4),
+              ...inspection,
+            });
+          },
           'rsiLab.connection.bind': async (input, _action, owner) => {
             if (
               stopped || owner?.kind !== 'owner-operation' || owner.pluginInstanceId !== host.pluginInstanceId ||
@@ -92,20 +125,32 @@ const entrypoint = {
             if (stopped || owner?.kind !== 'owner-http-request' || owner.pluginInstanceId !== host.pluginInstanceId)
               return json({ error: 'An owner request is required to open RSI Lab.' }, 403);
             await owner.assertCurrent();
-            const hostOrigin = (input as { request?: { query?: { hostOrigin?: unknown } } } | undefined)?.request?.query?.hostOrigin;
+            const query = (input as { request?: { query?: { hostOrigin?: unknown; setup?: unknown } } } | undefined)
+              ?.request?.query;
+            const hostOrigin = query?.hostOrigin;
             if (
               typeof hostOrigin !== 'string' || !URL.canParse(hostOrigin) ||
               !/^https?:\/\//.test(hostOrigin) || new URL(hostOrigin).origin !== hostOrigin
             ) return json({ error: 'Invalid Host origin.' }, 400);
 
             // A Host instance has one UI origin. Concurrent frame reads share one proxy startup.
-            frame ??= { hostOrigin, proxy: startPortalProxy({ hostOrigin, readConfiguration: async () => configuration }) };
+            frame ??= {
+                hostOrigin,
+                proxy: startPortalProxy({
+                  hostOrigin,
+                  readConfiguration: async () => configuration,
+                  onUnauthorized: () => { mcpStatus = 'MCP 凭据已失效'; },
+                }),
+              };
             const active = frame;
             if (active.hostOrigin === hostOrigin) {
               const proxy = await active.proxy.catch(() => undefined);
               await owner.assertCurrent();
               if (stopped) return json({ error: 'RSI Lab is stopping.' }, 409);
-              if (proxy) return json({ src: proxy.url, portalUrl: configuration.portalUrl, mcpStatus });
+              if (proxy) {
+                const src = query?.setup === '1' ? new URL(RSI_SETUP_PATH, proxy.url).href : proxy.url;
+                return json({ src, portalUrl: configuration.portalUrl, mcpStatus });
+              }
               if (frame === active) frame = undefined;
             }
             return json({
@@ -132,6 +177,7 @@ const entrypoint = {
             if (configuration.portalUrl === next.portalUrl && configuration.agentToken === next.agentToken) return;
             configuration = next;
             mcpStatus = configuredStatus();
+            inspection = emptyInspection;
             const previous = bridge;
             bridge = makeBridge();
             await previous.close();

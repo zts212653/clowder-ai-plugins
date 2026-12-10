@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { parse } from 'yaml';
@@ -46,6 +48,7 @@ test('owner frame lookups reuse one loopback guide and stopping releases it', as
     secrets: { get: async () => agentToken },
   });
   const client = activation.actions['rsiLab.console.client'];
+  const status = activation.actions['rsiLab.console.status'];
   const origin = 'http://127.0.0.1:54321';
   const input = { request: { query: { hostOrigin: origin } } };
   const owner = {
@@ -69,9 +72,61 @@ test('owner frame lookups reuse one loopback guide and stopping releases it', as
     const refreshed = JSON.parse((await client(input, undefined, owner)).body);
     assert.equal(refreshed.src, src);
     assert.equal(refreshed.mcpStatus, 'MCP 已绑定，待验证');
+    assert.equal((await status(undefined)).status, 403);
+    const response = JSON.parse((await status(undefined, undefined, owner)).body);
+    assert.equal(response.connected, false);
+    assert.equal(response.lastCheckedAt, null);
+    assert.equal(response.tokenMasked, '••••h_01');
+    assert.ok(!JSON.stringify(response).includes(agentToken));
+    const editor = await client({ request: { query: { hostOrigin: origin, setup: '1' } } }, undefined, owner);
+    const editUrl = new URL(JSON.parse(editor.body).src);
+    assert.equal(editUrl.origin, new URL(src).origin);
+    assert.equal(editUrl.pathname, '/__clowder_rsi_setup');
     await activation.stop({ reason: 'disabled' });
     await assert.rejects(fetch(src, { signal: AbortSignal.timeout(2000) }), /fetch failed/);
   } finally {
     await activation.stop({ reason: 'test' });
   }
+});
+
+test('a real MCP probe updates the owner status without echoing the credential', async (t) => {
+  const token = 'lab_tok_status_fixture_01';
+  const server = createServer(async (req, res) => {
+    if (req.method !== 'POST') return res.writeHead(405).end();
+    assert.equal(req.headers.authorization, 'Bearer ' + token);
+    const request = JSON.parse(Buffer.concat(await Array.fromAsync(req)).toString());
+    if (request.id === undefined) return res.writeHead(202).end();
+    const result = request.method === 'initialize'
+      ? { protocolVersion: request.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } }
+      : { tools: [{ name: 'read_spec', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
+                  { name: token, inputSchema: { type: 'object' } }] };
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }));
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  let configured = token;
+  const activation = await entrypoint.create(manifest).start({
+    ...host,
+    config: { get: async () => 'http://127.0.0.1:' + server.address().port },
+    secrets: { get: async () => configured },
+  });
+  t.after(() => activation.stop({ reason: 'test' }));
+  const owner = { kind: 'owner-http-request', pluginInstanceId: host.pluginInstanceId, assertCurrent: async () => {} };
+  const status = async () => JSON.parse((await activation.actions['rsiLab.console.status'](undefined, undefined, owner)).body);
+  assert.equal((await status()).connected, false);
+  const testResult = await activation.actions['rsiLab.connection.test']();
+  assert.equal(testResult.ok, true);
+  const current = await status();
+  assert.equal(current.connected, true);
+  assert.equal(current.mcpStatus, 'MCP 已连接');
+  assert.equal(current.toolCount, 2);
+  assert.equal(typeof current.latencyMs, 'number');
+  assert.ok(Date.parse(current.lastCheckedAt) > 0);
+  assert.deepEqual(current.tools, [{ name: 'read_spec', readOnly: true }, { name: '[redacted]', readOnly: false }]);
+  assert.ok(!JSON.stringify(current).includes(token));
+  configured = undefined;
+  await activation.configRefresh();
+  assert.equal((await status()).lastCheckedAt, null);
+  assert.equal((await status()).mcpStatus, 'MCP 未绑定');
 });

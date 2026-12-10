@@ -41,6 +41,7 @@ features:
     resources: []
     contributions:
       - { type: webhook, id: portal-client }
+      - { type: webhook, id: portal-status }
       - { type: mcp, id: rsi-lab }
       - { type: skill, id: rsi-lab-portal }
 contributions:
@@ -49,6 +50,11 @@ contributions:
     path: console/client
     methods: [GET]
     action: { method: rsiLab.console.client }
+  - type: webhook
+    id: portal-status
+    path: console/status
+    methods: [GET]
+    action: { method: rsiLab.console.status }
   - type: mcp
     id: rsi-lab
     runtime:
