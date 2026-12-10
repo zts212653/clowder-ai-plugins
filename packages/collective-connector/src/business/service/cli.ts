@@ -26,7 +26,7 @@ Configuration (environment or a Node --env-file supplied by your service manager
   COLLECTIVE_SERVICE_PUBLIC_URL            canonical browser/tunnel address
   COLLECTIVE_SERVICE_DATA_DIR              persistent Service and attachment data
   COLLECTIVE_SERVICE_ALLOWED_HOST_ORIGINS  comma-separated exact Café origins
-  COLLECTIVE_AUTH_PROVIDERS                github, passcode, or both (default github)
+  COLLECTIVE_AUTH_PROVIDERS                invite, github, passcode (default github)
   COLLECTIVE_STICKER_DATA_DIR              provisioned catalogue (default DATA_DIR/stickers)
   COLLECTIVE_STT_URL / COLLECTIVE_STT_MODEL optional existing loopback speech service and pinned model
 

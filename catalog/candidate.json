@@ -979,6 +979,57 @@
       ],
       "versions": [
         {
+          "version": "0.1.0-alpha.38",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/collective-connector",
+            "version": "0.1.0-alpha.38",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/collective-connector/-/collective-connector-0.1.0-alpha.38.tgz",
+            "integrity": "sha512-2URM4b4fR02+vou6II96XPpEu4LW67cFxCPA4ciDSHTk3NfslLnvNIKP25uZ0ysKNIu2YkVLHaz6t8gTrFP1sg==",
+            "shasum": "ebeb07fcf3faf747e9117bdc6bc578d4fca576e0",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/collective-connector"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-alpha.37",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/collective-connector",
+            "version": "0.1.0-alpha.37",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/collective-connector/-/collective-connector-0.1.0-alpha.37.tgz",
+            "integrity": "sha512-779A8uVgp7hyisVV/DcULb0+pETftEq+dYIxV4YPmEXgn3+Y/5wmhKHZ8fMvlnSYNllDCEaZ4SyYizGJP4W8YA==",
+            "shasum": "e47b3d820aa50fa11c71694d9071d01b38f943d6",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/collective-connector"
+            }
+          }
+        },
+        {
+          "version": "0.1.0-alpha.36",
+          "contractVersion": "0.3.2-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/collective-connector",
+            "version": "0.1.0-alpha.36",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/collective-connector/-/collective-connector-0.1.0-alpha.36.tgz",
+            "integrity": "sha512-w+yIKjyiRBz5y4kFp86J7+tLixtpOMQD/dywMWo1gHJKZNK3n+1ObVY5sNVt704N+4Miv2Emd4oYYskMtskycA==",
+            "shasum": "04c14a4a610e6d1dce55a07368dc35177d80fd13",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/collective-connector"
+            }
+          }
+        },
+        {
           "version": "0.1.0-alpha.35",
           "contractVersion": "0.3.2-candidate.0",
           "manifestPath": "plugin.yaml",

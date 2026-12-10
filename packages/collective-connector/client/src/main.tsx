@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { CollectiveClient } from './CollectiveClient.js';
 import { CollectiveShare } from './CollectiveShare.js';
 import { startHostAppearance } from './host-appearance.js';
+import { pluginHostFrame } from './plugin-frame-bridge.js';
 import './styles/theme-tokens.css';
 import './styles/console-tokens.css';
 import '@collective/ui/styles.css';
@@ -45,9 +46,8 @@ import './styles/shared-artifact-gallery.css';
 const root = document.getElementById('collective-root');
 if (!root) throw new Error('Collective client root is missing');
 
-// Classic, light and cocoa until a valid host says otherwise; never the OS (web's dark tokens key on data-theme, which only a
-// host's say-so sets). Started before the first render so the handshake can find the receiver already listening.
 startHostAppearance();
+pluginHostFrame()?.tokens(document.documentElement);
 
 createRoot(root).render(
   <StrictMode>

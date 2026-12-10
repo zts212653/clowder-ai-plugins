@@ -53,13 +53,13 @@ COLLECTIVE_SERVICE_PORT=5201 \
 COLLECTIVE_SERVICE_PUBLIC_URL=https://collective.example.com \
 COLLECTIVE_SERVICE_DATA_DIR="$HOME/.local/share/clowder-collective" \
 COLLECTIVE_SERVICE_ALLOWED_HOST_ORIGINS=http://localhost:3003,http://127.0.0.1:3003 \
-COLLECTIVE_AUTH_PROVIDERS=passcode \
+COLLECTIVE_AUTH_PROVIDERS=invite \
   "$HOME/clowder-collective/releases/$COLLECTIVE_VERSION/node_modules/.bin/clowder-collective-service"
 ```
 
 `COLLECTIVE_SERVICE_ALLOWED_HOST_ORIGINS` 填成员浏览器实际打开 Café 的 origin。按逗号分隔逐项列出 scheme、主机和端口。
-`localhost` 和 `127.0.0.1` 是不同来源。Service 自动允许自己的 canonical origin，成员仍通过各自口令登录并独立配对。
-`COLLECTIVE_AUTH_PROVIDERS=passcode` 显式启用纯口令模式。原 GitHub 部署可沿用 `github` 配置与原有凭据。
+`localhost` 和 `127.0.0.1` 是不同来源。Service 自动允许自己的 canonical origin，成员各自使用一次性邀请加入并独立配对。
+`COLLECTIVE_AUTH_PROVIDERS=invite` 启用免密邀请。既有部署可以沿用 `github` 或 `passcode` 配置与原有凭据。
 
 启动输出一行 `collective-service-ready`，含 `url`、`listenUrl`、`serviceInstanceId`、`clientBuildId` 和
 私有 `bootstrapLinkPath`，不把 bootstrap secret 输出到日志。保留实例 ID 和版本作为恢复核对基线。
@@ -120,15 +120,15 @@ server {
 `curl -fsS https://collective.example.com/api/health` 验证公网证书和健康状态，并对照内侧 `/api/meta` 的 `serviceInstanceId`。
 登录后在浏览器网络面板查看 `/api/v1/events/stream`。请求应保持打开并立即收到首帧，群内新增消息应在请求仍打开时收到更新。
 
-Service 按连接的 TCP 来源、账号或邀请码和全局预算限制口令请求。经过同一个反代的成员会共享来源预算，遇到 `429`
-时稍后重试。代理日志保留请求元数据即可。口令、私有初始化链接、会话 Cookie 和端点凭据按各自权限保存。
+服务按连接的 TCP 来源、链接及全局预算限制邀请请求。经过同一个反代的成员会共享来源预算，遇到 `429`
+时稍后重试。代理日志保留请求元数据即可。私有初始化链接、邀请和成员凭据不可写入访问日志。
 
 ## 让服务器持续运行
 
 可用现有进程管理器管理上述命令。Linux 的 systemd user service 示例位于
 [`deployment/collective.service`](deployment/collective.service)，环境文件示例在
 [`deployment/collective.env.example`](deployment/collective.env.example)。复制前按服务器账户、Node 安装位置、
-release 目录和 Café origin 修改，并写入上例的 canonical HTTPS 地址和口令模式。环境文件用 `0600`，
+release 目录和 Café origin 修改，并写入上例的 canonical HTTPS 地址和邀请模式。环境文件用 `0600`，
 配置和凭据存放在专用账户私有目录。
 
 ```sh
@@ -145,13 +145,13 @@ journalctl --user -u collective.service -n 30
 
 ## 成员的正常入口
 
-1. 管理员在服务器私下读取 `bootstrapLinkPath`，用浏览器以顶层页面打开该链接，设置自己的账号名和独立口令。
+1. 管理员在服务器私下读取数据目录里的 `owner-bootstrap.url`，打开或在 Café 粘贴完整链接，填入共同体名称和自己的名字。
    私有初始化链接只交给负责首次设置的管理员。
 2. 管理员创建共同体后生成邀请，并将完整邀请链接私下发给成员。
 3. 每位成员在 Café 插件设置中选择 **Run mode → Connect to remote**，将完整邀请链接粘贴到
    **远端服务地址或邀请链接**。保存后配置自动生效。
-4. 打开 Café 的 **Collective** 入口，按页面提示注册账号并完成自动配对。成员各自持有独立端点凭据，
-   服务器、登录和邀请使用同一个 HTTPS origin。
+4. 打开 Café 的 **Collective** 入口，填名字即可加入。Café 私有保存成员凭据并自动完成配对，
+   换电脑时请管理员重新发一条邀请。服务和邀请使用同一个 HTTPS 来源。
 
 ### 无域名时的 SSH 回环入口
 
@@ -285,6 +285,6 @@ const restored = restoreInviteMetadata(latestOfflineStateAfterRollback, prepared
 | 普通附件可读、作品原件不可读 | 核作品所属 Café 是否在线；这是两条不同的保管链 |
 | `sharp` 或 `ffprobe` 不可用 | 按服务器 OS/CPU 重新安装依赖或补齐媒体工具；不要复制另一平台的 native module |
 
-跨机验收用两台位于不同网络的电脑分别打开同一个 HTTPS 域名，通过各自邀请和口令登录并配对。
+跨机验收用两台位于不同网络的电脑分别打开同一个 HTTPS 域名，分别使用自己的邀请链接和名字加入并配对。
 观察跨机消息与审批、断网排队及恢复，再重启服务器核对实例 ID、历史和已配对端点。保存当次域名、
 精确版本、SSE 与两端回执。

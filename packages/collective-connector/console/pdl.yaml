@@ -5,7 +5,7 @@ inserts:
     at: inside
     node:
       title: Collective
-      icon: globe
+      icon: users
       open:
         node: collective.home
   - id: collectiveShare
@@ -13,7 +13,7 @@ inserts:
     at: inside
     node:
       title: 发到 Collective
-      icon: globe
+      icon: users
       open:
         action: open
         args:
@@ -27,7 +27,7 @@ inserts:
     at: inside
     node:
       title: Collective
-      icon: globe
+      icon: users
       group: other
       open:
         node: collective.desk

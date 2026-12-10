@@ -49,6 +49,38 @@ function LiveCollectiveClient({ embedded }: { readonly embedded: boolean }) {
     );
   }
 
+  if (!snapshot.restrictedScope && snapshot.phase !== 'ready') {
+    const status = snapshot.phase === 'loading' ? '正在连接' : snapshot.phase === 'unavailable' ? '连接中断' : '服务已连接';
+    return (
+      <main className="collective-entry" data-phase={snapshot.phase}>
+        <header className="entry-context">
+          <strong>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="4"/></svg>
+            Collective
+          </strong>
+          <span aria-label={status}>{location.host}<i aria-hidden="true" /></span>
+        </header>
+        <OnboardingScene
+          phase={snapshot.phase}
+          mode={client.invitationMode}
+          providers={snapshot.providers}
+          bootstrapNeeded={snapshot.meta?.bootstrapNeeded}
+          hasAuthenticatedHuman={Boolean(snapshot.me?.auth)}
+          inviteUnavailable={snapshot.inviteUnavailable}
+          error={snapshot.error}
+          onBootstrap={client.bootstrap}
+          onAuthenticate={client.authenticate}
+          onPasscode={async (credentials) => {
+            await client.authenticatePasscode(credentials);
+            if (credentials.collectiveName) await client.createCollective(credentials.collectiveName.trim());
+          }}
+          onInvitation={client.authenticateInvitation}
+          onConfigureProvider={client.configureProvider}
+          onCreateCollective={client.createCollective}
+        />
+      </main>
+    );
+  }
   return (
     <ProductShell
       embedded={embedded}
@@ -69,23 +101,8 @@ function LiveCollectiveClient({ embedded }: { readonly embedded: boolean }) {
           onRetry={client.hostHumanSession.refresh}
           onAuthenticate={client.authenticate}
         />
-      ) : snapshot.phase === 'ready' && snapshot.me ? (
-        <p className="channel-empty">选择一个共同体，继续交流。</p>
       ) : (
-        <OnboardingScene
-          phase={snapshot.phase}
-          mode={client.invitationMode}
-          providers={snapshot.providers}
-          hasAuthenticatedHuman={Boolean(snapshot.me?.auth)}
-          inviteUnavailable={snapshot.inviteUnavailable}
-          error={snapshot.error}
-          onBootstrap={client.bootstrap}
-          onAuthenticate={client.authenticate}
-          onPasscode={client.authenticatePasscode}
-          onOpenPasscode={window.parent !== window ? client.openPasscode : undefined}
-          onConfigureProvider={client.configureProvider}
-          onCreateCollective={client.createCollective}
-        />
+        <p className="channel-empty">选择一个共同体，继续交流。</p>
       )}
     </ProductShell>
   );

@@ -1,10 +1,10 @@
-export type HumanAuthProviderId = 'github' | 'passcode';
+export type HumanAuthProviderId = 'github' | 'passcode' | 'invite';
 
 export function parseHumanAuthProviders(value: string | undefined): readonly HumanAuthProviderId[] {
   if (!value?.trim()) return ['github'];
   const providers = value.split(',').map((provider) => provider.trim());
-  if (!providers.every((provider): provider is HumanAuthProviderId => provider === 'github' || provider === 'passcode'))
-    throw new Error('COLLECTIVE_AUTH_PROVIDERS must contain github, passcode, or both');
+  if (!providers.every((provider): provider is HumanAuthProviderId => provider === 'github' || provider === 'passcode' || provider === 'invite'))
+    throw new Error('COLLECTIVE_AUTH_PROVIDERS must contain github, passcode or invite');
   return [...new Set(providers)];
 }
 

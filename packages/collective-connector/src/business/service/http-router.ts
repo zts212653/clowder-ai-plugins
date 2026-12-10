@@ -30,6 +30,7 @@ import {
   writeJson,
 } from './http-transport.js';
 import type { CollectiveServiceStore } from './store.js';
+import { routeInvitationPost } from './invite-auth-http.js';
 import { routePasscodePost } from './passcode-auth-http.js';
 import { routeWorkResultFileGet } from './work-result-file-http.js';
 import { routeV1 } from './v1-http.js';
@@ -203,6 +204,8 @@ async function routePost(
   );
   if (await routeArtifactPost(store, url.pathname, request, response, body)) return;
   if (await routeGitHubAppSetupPost(store, githubAppSetup, url.pathname, request, response, body)) return;
+  if (await routeInvitationPost(store, serviceOrigin ?? new URL(store.getHumanAuthRedirectUri()).origin,
+    bootstrapLinkPath, url.pathname, request, response, body)) return;
   if (await routePasscodePost(store, serviceOrigin ?? new URL(store.getHumanAuthRedirectUri()).origin,
     bootstrapLinkPath, url.pathname, request, response, body)) return;
   if (await routeIdentityPost(store, bootstrapLinkPath, url.pathname, request, response, body)) return;

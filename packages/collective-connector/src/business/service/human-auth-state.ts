@@ -19,6 +19,7 @@ const authBinding = z
 
 export const humanAuthBindingSchema = z.discriminatedUnion('provider', [
   authBinding.extend({ provider: z.literal('github') }),
+  authBinding.extend({ provider: z.literal('invite') }),
   authBinding.extend({ provider: z.literal('passcode'), passcode: passcodeVerifierSchema }),
 ]);
 export type PasscodeVerifier = z.infer<typeof passcodeVerifierSchema>;

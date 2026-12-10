@@ -3,12 +3,13 @@ import type { PluginActionHandler, PluginOwnerHttpContext } from '@clowder-ai/pl
 import type { CollectiveConnector } from './business/connector/connector.js';
 import { richBlockSchema } from './business/contracts/schemas/rich-block.schema.js';
 import { v1Artifact, v1Delivery, v1Id } from './business/service/v1-model.js';
+import { createV1SessionCustody } from './v1-session-custody.js';
 import type { V1Host } from './v1-host.js';
 import { v1GrantInput, type createV1ResourceGrants } from './v1-resource-grant.js';
 
 const request = z.object({
   request: z.object({
-    method: z.enum(['GET', 'POST']), path: z.string(), body: z.unknown(),
+    method: z.enum(['GET', 'POST', 'DELETE']), path: z.string(), body: z.unknown(),
     principal: z.object({ kind: z.literal('owner'), id: v1Id }),
   }),
 });
@@ -24,7 +25,11 @@ export function v1ReturnActions(options: {
   readonly assertActive: () => void;
   readonly host?: V1Host;
   readonly resourceGrants: ReturnType<typeof createV1ResourceGrants>;
+  readonly sessionCustody?: { directory: string; serviceOrigin: string };
 }): Record<string, PluginActionHandler> {
+  const custody = options.sessionCustody && createV1SessionCustody(
+    options.sessionCustody.directory, options.sessionCustody.serviceOrigin,
+  );
   return {
     'collective.v1.owner.http': async (input, native, caller) => {
       const { request: received } = request.parse(input);
@@ -40,6 +45,15 @@ export function v1ReturnActions(options: {
         status, headers: { 'content-type': 'application/json' }, body,
       });
       await current(caller);
+      if (received.path === 'v1/session' && custody) {
+        const identity = caller.requestIdentity;
+        if (identity?.contributionId !== 'collective-v1-session' || identity.method !== received.method ||
+            identity.declaredPath !== received.path || identity.path !== received.path ||
+            identity.userId !== caller.userId || identity.pluginInstanceId !== caller.pluginInstanceId)
+          return response(403, { error: 'The Collective credential request is unavailable' });
+        return custody(received.method, caller.userId, received.body,
+          () => current(caller));
+      }
       if (received.method === 'GET' && received.path === 'v1/return-targets') {
         const active = await options.connector.listConnections();
         const found = [];

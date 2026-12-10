@@ -21,9 +21,16 @@ export async function routePasscodePost(
   const input: PasscodeAuthRequest = kind === 'login' ? { kind, ...credentials } : kind === 'setup'
     ? { kind, ...credentials, ...requireFields(body, ['displayName', 'secret']) }
     : { kind, ...credentials, ...requireFields(body, ['displayName', 'inviteToken']) };
-  const completion = await store.completePasscodeAuth(input, request.socket.remoteAddress ?? 'unknown');
+  const { sessionToken, collectiveId, completionToken } = await store.completePasscodeAuth(
+    input,
+    request.socket.remoteAddress ?? 'unknown',
+    body.directSession !== true,
+  );
   if (kind === 'setup' && bootstrapLinkPath) await rm(bootstrapLinkPath, { force: true }).catch(() => undefined);
-  setHumanAuthCompletionCookie(response, completion.completionToken, new URL(serviceOrigin).protocol === 'https:');
-  writeJson(response, kind === 'login' ? 200 : 201, { completed: true });
+  if (completionToken) {
+    setHumanAuthCompletionCookie(response, completionToken, new URL(serviceOrigin).protocol === 'https:');
+  }
+  response.setHeader('cache-control', 'no-store');
+  writeJson(response, kind === 'login' ? 200 : 201, { completed: true, sessionToken, collectiveId });
   return true;
 }

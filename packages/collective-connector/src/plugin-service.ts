@@ -26,6 +26,7 @@ import {
 } from './remote-service-status.js';
 
 interface PluginService {
+  readonly serviceOrigin: string;
   readonly localTransport?: CollectiveLocalTransport;
   localStatus(): CollectiveLocalServiceStatus | undefined;
   remoteStatus?(connections: readonly ConnectorProjection[]): Promise<CollectiveRemoteServiceStatus>;
@@ -58,6 +59,7 @@ export async function createPluginService(
       return status;
     };
     return {
+      serviceOrigin: origin,
       localStatus: () => undefined,
       remoteStatus,
       remoteEntryHash: () => target.entryHash,
@@ -120,12 +122,13 @@ export async function createPluginService(
       serviceInstanceId: metadata.serviceInstanceId,
       bootstrapNeeded: metadata.bootstrapNeeded,
       ...(!metadata.onboardingComplete
-        ? ({ setupStep: humanAuthProviderIds.includes('passcode') || provider?.readiness.ready ? 'owner_setup' : 'github_app' } as const)
+        ? ({ setupStep: humanAuthProviderIds.includes('invite') || humanAuthProviderIds.includes('passcode') || provider?.readiness.ready ? 'owner_setup' : 'github_app' } as const)
         : {}),
     };
   };
   return {
     localTransport: createLocalServiceTransport(origin, assertActive, opened.store),
+    serviceOrigin: origin,
     localStatus,
     async statusAction(connections) {
       assertActive();

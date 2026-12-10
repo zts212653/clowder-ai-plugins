@@ -84,3 +84,16 @@ it('forwards the invitation until paired, then removes it from normal and share 
   expect(share.searchParams.get('view')).toBe('share');
   expect(share.hash).toBe('');
 });
+
+it('keeps an unavailable console usable without exposing its entry credential', () => {
+  const origin = 'https://collective.example.test';
+  const unavailable = collectiveClient([], 'http://localhost:3004', {
+    serviceUrl: origin, probe: 'completed', state: 'offline',
+  }, undefined, undefined, '#invite=private-test-value');
+  expect(unavailable.src).toBe('');
+  expect(unavailable.html).toContain('暂时连不上共同体服务');
+  expect(unavailable.html).toContain('collective.example.test');
+  expect(unavailable.html).toContain('重试连接');
+  expect(unavailable.html).not.toContain('private-test-value');
+  expect(collectiveClient([], 'http://localhost:3004').html).toContain('尚未配置地址');
+});

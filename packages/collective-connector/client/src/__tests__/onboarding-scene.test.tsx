@@ -3,7 +3,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { CollectiveClientRequestError } from '../client-request.js';
 import { OnboardingScene } from '../OnboardingScene.js';
@@ -13,9 +13,9 @@ const noop = async () => undefined;
 
 describe('Collective onboarding scene', () => {
   it.each([
-    ['bootstrap', '创建管理入口', true],
-    ['invite', '验证并加入', true],
-    ['missing', '登录共同体', false],
+    ['bootstrap', '开通并进入共同体', true],
+    ['invite', '加入并连接我的 Café', true],
+    ['missing', '加入并连接我的 Café', true],
   ] as const)('offers a Service passcode form for %s without requiring GitHub', (mode, action, displayName) => {
     const html = renderToStaticMarkup(
       <OnboardingScene
@@ -74,7 +74,7 @@ describe('Collective onboarding scene', () => {
           onCreateCollective={noop}
         />,
       ));
-      const fallback = [...view.querySelectorAll('button')].find((button) => button.textContent?.includes('已有账号？直接口令登录'));
+      const fallback = [...view.querySelectorAll('button')].find((button) => button.textContent?.includes('已有账号，直接登录'));
       expect(fallback).toBeDefined();
       await act(async () => fallback?.click());
       expect(location.hash).toBe('');
@@ -87,8 +87,9 @@ describe('Collective onboarding scene', () => {
     }
   });
 
-  it('offers the invite fallback when passcode redemption reports an invalid invite', async () => {
+  it('accepts a pasted invitation and offers recovery when the service rejects it', async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const redeem = vi.fn(async () => { throw new CollectiveClientRequestError(401, '邀请不可用', 'INVITE_INVALID'); });
     const view = document.createElement('div');
     document.body.append(view);
     const root = createRoot(view);
@@ -100,13 +101,16 @@ describe('Collective onboarding scene', () => {
           providers={[{ id: 'passcode', ready: true }]}
           onBootstrap={noop}
           onAuthenticate={noop}
-          onPasscode={async () => { throw new CollectiveClientRequestError(401, '邀请不可用', 'INVITE_INVALID'); }}
+          onPasscode={redeem}
           onConfigureProvider={noop}
           onCreateCollective={noop}
         />,
       ));
       const form = view.querySelector('form');
-      const fallbackWasVisible = () => [...view.querySelectorAll('button')].some((button) => button.textContent?.includes('已有账号？直接口令登录'));
+      const fallbackWasVisible = () => [...view.querySelectorAll('button')].some((button) => button.textContent?.includes('已有账号，直接登录'));
+      const link = view.querySelector<HTMLInputElement>('input[name="link"]');
+      if (!link) throw new Error('Expected invitation link field');
+      link.value = location.origin + '/?view=v1#invite=example-invite';
       const handle = view.querySelector<HTMLInputElement>('input[name="handle"]');
       const passcode = view.querySelector<HTMLInputElement>('input[name="passcode"]');
       const displayName = view.querySelector<HTMLInputElement>('input[name="displayName"]');
@@ -115,7 +119,11 @@ describe('Collective onboarding scene', () => {
       passcode.value = 'twelve-character-passcode';
       displayName.value = 'Member';
       await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+      expect(redeem).toHaveBeenCalledWith(expect.objectContaining({ inviteToken: 'example-invite' }));
       expect(fallbackWasVisible()).toBe(true);
+      const replace = [...view.querySelectorAll('button')].find((button) => button.textContent === '粘贴新的邀请链接');
+      await act(async () => replace?.click());
+      expect(view.querySelector('input[name="link"]')).not.toBeNull();
     } finally {
       await act(async () => root.unmount());
       view.remove();
@@ -192,7 +200,7 @@ describe('Collective onboarding scene', () => {
       />,
     );
 
-    expect(html).toContain('Human 登录尚未配置');
+    expect(html).toContain('登录尚未配置');
     expect(html).toContain('disabled');
   });
 
@@ -210,7 +218,7 @@ describe('Collective onboarding scene', () => {
     );
 
     expect(html).toContain('创建 GitHub 登录应用');
-    expect(html).toContain('不需要复制 Client ID 或 secret');
+    expect(html).toContain('即可启用 GitHub 登录');
     expect(html).not.toContain('请联系 Service 管理者');
     expect(html).not.toContain('disabled');
   });
@@ -233,4 +241,36 @@ describe('Collective onboarding scene', () => {
     expect(html).toContain('从新的邀请链接加入');
     expect(html).not.toContain('第一次建立 Collective');
   });
+});
+
+it('shows one-step invitation sign-up and replaces an expired link without a login form', async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  history.replaceState(null, '', '/?view=v1#invite=example-fixture');
+  const view = document.createElement('div');
+  const root = createRoot(view);
+  document.body.append(view);
+  const join = vi.fn(async () => { throw new CollectiveClientRequestError(401, 'Fixture rejection', 'INVITE_INVALID'); });
+  try {
+    await act(async () => root.render(<OnboardingScene phase="entry" mode="invite"
+      providers={[{ id: 'invite', ready: true }, { id: 'passcode', ready: true }]} onBootstrap={noop}
+      onAuthenticate={noop} onPasscode={noop} onInvitation={join} onConfigureProvider={noop} onCreateCollective={noop} />));
+    expect(view.textContent).toContain('已自动识别邀请链接');
+    expect(view.querySelectorAll('input')).toHaveLength(1);
+    expect(view.textContent).not.toContain('已有账号登录');
+    const name = view.querySelector<HTMLInputElement>('input[name=displayName]')!;
+    name.value = '测试成员';
+    await act(async () => view.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    expect(join).toHaveBeenCalledWith({ displayName: '测试成员', inviteToken: 'example-fixture' });
+    expect(view.querySelector('[role=alert]')?.textContent).toContain('当前邀请链接已使用或过期');
+    const replace = [...view.querySelectorAll('button')].filter((button) => button.textContent === '粘贴新的邀请链接');
+    expect(replace).toHaveLength(1);
+    await act(async () => replace[0]!.click());
+    expect(view.querySelector('input[name=link]')).not.toBeNull();
+    expect(location.hash).toBe('');
+    expect(view.querySelector('input[type=password]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    view.remove();
+    history.replaceState(null, '', '/');
+  }
 });

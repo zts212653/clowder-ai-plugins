@@ -1,6 +1,7 @@
 import { CollectiveServiceError } from './errors.js';
 import { channelRecordKey, initialChannelRecord } from './channel-authority.js';
 import type { HumanAuthProvider, HumanAuthProviderId } from './human-auth-provider.js';
+import { HumanAuthRateLimit } from './human-auth-rate-limit.js';
 import type { HumanAuthBindingRecord } from './human-auth-state.js';
 import { type AuthenticatedHuman, findHumanAuthBinding, requireHumanAuthBinding, resolveSession } from './identity-session.js';
 import { listInvites, previewInvite, revokeInvite } from './invite-lifecycle.js';
@@ -48,7 +49,12 @@ export type PasscodeAuthRequest = { handle: string; passcode: string } & (
   | { kind: 'login' }
 );
 
+export type InvitationAuthRequest =
+  | { kind: 'setup'; secret: string; displayName: string; collectiveName?: string }
+  | { kind: 'redeem'; inviteToken: string; displayName: string };
+
 export class CollectiveIdentityStore {
+  private readonly inviteLimit = new HumanAuthRateLimit();
   private readonly passcode?: PasscodeHumanAuthProvider;
 
   constructor(
@@ -99,32 +105,7 @@ export class CollectiveIdentityStore {
       const createsInitialBootstrapCollective =
         state.bootstrap.ownerHumanId === human.humanId && Object.keys(state.collectives).length === 0;
       if (!createsInitialBootstrapCollective) requireHumanAuthBinding(state, human.humanId);
-      const now = this.now();
-      const collective: CollectiveRecord = {
-        collectiveId: createStableId('col_'),
-        name,
-        createdByHumanId: human.humanId,
-        createdAt: new Date(now).toISOString(),
-      };
-      state.collectives[collective.collectiveId] = collective;
-      state.memberships[membershipKey(collective.collectiveId, human.humanId)] = {
-        collectiveId: collective.collectiveId,
-        humanId: human.humanId,
-        role: 'steward',
-        joinedAt: collective.createdAt,
-        status: 'active',
-        revision: 1,
-        history: [{ revision: 1, action: 'joined', at: collective.createdAt, role: 'steward' }],
-      };
-      state.events[collective.collectiveId] = [];
-      const initialChannel = initialChannelRecord({
-        collectiveId: collective.collectiveId,
-        createdByHumanId: human.humanId,
-        createdAt: collective.createdAt,
-        createdVia: 'bootstrap',
-      });
-      state.channels[channelRecordKey(collective.collectiveId, initialChannel.channelId)] = initialChannel;
-      return collective;
+      return createCollectiveRecord(state, name, human.humanId, this.now());
     });
   }
 
@@ -197,7 +178,7 @@ export class CollectiveIdentityStore {
 
   getHumanAuthProviders() {
     const provider = this.humanAuthProvider;
-    return this.humanAuthProviderIds.map((id) => id === 'passcode'
+    return this.humanAuthProviderIds.map((id) => id !== 'github'
       ? { id, ready: true as const, setupSupported: false as const }
       : {
         id,
@@ -258,7 +239,12 @@ export class CollectiveIdentityStore {
     });
   }
 
-  async completePasscodeAuth(input: PasscodeAuthRequest, source: string) {
+  async completePasscodeAuth(input: PasscodeAuthRequest, source: string, legacyCookie: boolean) {
+    const issue = (state: MutableServiceState, result: { human: HumanRecord; collectiveId?: string }, now: number) => {
+      const { sessionToken } = createHumanSession(state, result.human, now);
+      const completionToken = legacyCookie ? issueCompletion(state, result, now).completionToken : undefined;
+      return { sessionToken, collectiveId: result.collectiveId ?? null, completionToken };
+    };
     const provider = this.passcode;
     if (!provider) throw new CollectiveServiceError('AUTH_PROVIDER_NOT_READY', 'Passcode authentication is disabled', 503);
     const handle = provider.handle(input.handle);
@@ -275,7 +261,7 @@ export class CollectiveIdentityStore {
         if (!human || current?.provider !== provider.id || current.passcode.digest !== binding.passcode.digest) invalidPasscode();
         const at = this.now();
         const result = applyAuthenticatedIdentity(state, { kind: 'login' }, provider.id, provider.identity(handle, human.displayName), at);
-        return issueCompletion(state, result, at);
+        return issue(state, result, at);
       });
     }
 
@@ -293,7 +279,52 @@ export class CollectiveIdentityStore {
         ? { kind: 'bind' as const, humanId: registerBootstrapOwner(state, input.secret, displayName, at).humanId }
         : intent!;
       const result = applyAuthenticatedIdentity(state, ownerIntent, provider.id, provider.identity(handle, displayName), at, verifier);
-      return issueCompletion(state, result, at);
+      return issue(state, result, at);
+    });
+  }
+
+  async completeInvitationAuth(input: InvitationAuthRequest, source: string) {
+    if (!this.humanAuthProviderIds.includes('invite'))
+      throw new CollectiveServiceError('AUTH_PROVIDER_NOT_READY', 'Invitation authentication is disabled', 503);
+    const credential = input.kind === 'setup' ? input.secret : input.inviteToken;
+    this.inviteLimit.admit(input.kind, source, digestSecret(credential), this.now());
+    const displayName = requiredIdentityLabel(input.displayName, 'displayName');
+    const collectiveName = input.kind === 'setup' && input.collectiveName !== undefined
+      ? requiredIdentityLabel(input.collectiveName, 'collectiveName') : undefined;
+    return this.persistence.transaction((state) => {
+      const now = this.now();
+      const intent = input.kind === 'setup'
+        ? { kind: 'bind' as const, humanId: registerBootstrapOwner(state, input.secret, displayName, now).humanId }
+        : resolveAuthIntent(state, { kind: 'accept_invite', inviteToken: input.inviteToken }, undefined, now);
+      const handle = createStableId('invite_');
+      const { human, collectiveId } = applyAuthenticatedIdentity(
+        state, intent, 'invite', { providerSubject: handle, handle, displayName }, now,
+      );
+      const { sessionToken } = createHumanSession(state, human, now);
+      return {
+        completed: true as const,
+        sessionToken,
+        collectiveId: collectiveName !== undefined
+          ? createCollectiveRecord(state, collectiveName, human.humanId, now).collectiveId
+          : collectiveId ?? null,
+      };
+    });
+  }
+
+  async revokeInvitationSessions(input: { sessionToken: string; collectiveId: string; humanId: string }) {
+    return this.persistence.transaction((state) => {
+      const { human } = resolveSession(state, input.sessionToken);
+      requireHumanAuthBinding(state, human.humanId);
+      requireSteward(state, input.collectiveId, human.humanId);
+      const membership = requireMembership(state, input.collectiveId, input.humanId);
+      if (membership.role !== 'member' || findHumanAuthBinding(state, input.humanId)?.provider !== 'invite' ||
+          Object.values(state.memberships).some((item) => item.humanId === input.humanId &&
+            item.collectiveId !== input.collectiveId && item.status === 'active'))
+        throw new CollectiveServiceError('FORBIDDEN', 'This invitation credential cannot be revoked here', 403);
+      for (const session of Object.values(state.sessions)) {
+        if (session.humanId === input.humanId) delete state.sessions[session.sessionId];
+      }
+      return { revoked: true };
     });
   }
 
@@ -360,6 +391,34 @@ function requireBootstrap(state: ServiceState, secret: string, now: number): voi
     throw new CollectiveServiceError('BOOTSTRAP_EXPIRED', 'Owner bootstrap expired', 410);
   if (!secretMatches(secret, state.bootstrap.tokenDigest))
     throw new CollectiveServiceError('INVALID_BOOTSTRAP', 'Owner bootstrap is invalid', 401);
+}
+
+function createCollectiveRecord(state: MutableServiceState, name: string, humanId: string, now: number): CollectiveRecord {
+  const collective: CollectiveRecord = {
+    collectiveId: createStableId('col_'),
+    name,
+    createdByHumanId: humanId,
+    createdAt: new Date(now).toISOString(),
+  };
+  state.collectives[collective.collectiveId] = collective;
+  state.memberships[membershipKey(collective.collectiveId, humanId)] = {
+    collectiveId: collective.collectiveId,
+    humanId: humanId,
+    role: 'steward',
+    joinedAt: collective.createdAt,
+    status: 'active',
+    revision: 1,
+    history: [{ revision: 1, action: 'joined', at: collective.createdAt, role: 'steward' }],
+  };
+  state.events[collective.collectiveId] = [];
+  const initialChannel = initialChannelRecord({
+    collectiveId: collective.collectiveId,
+    createdByHumanId: humanId,
+    createdAt: collective.createdAt,
+    createdVia: 'bootstrap',
+  });
+  state.channels[channelRecordKey(collective.collectiveId, initialChannel.channelId)] = initialChannel;
+  return collective;
 }
 
 function registerBootstrapOwner(state: MutableServiceState, secret: string, displayName: string, now: number) {

@@ -6,8 +6,9 @@ import {
   collectiveClientErrorMessage,
   fetchClientJson,
 } from './client-request.js';
-import type { ClientSnapshot, CollectiveMe, HumanAuthBeginResult, PasscodeCredentials, SessionResult } from './client-types.js';
+import type { ClientSnapshot, CollectiveMe, HumanAuthBeginResult, InvitationCredentials, PasscodeCredentials, SessionResult } from './client-types.js';
 import { closeCollectiveScope, currentCollectiveScope, missingMembershipScope } from './collective-scope-recovery.js';
+import { pluginHostFrame } from './plugin-frame-bridge.js';
 import { finishAuthCompletion, initializeHumanSession, selectedCollective } from './human-auth-boot.js';
 import {
   entryModeFromHash,
@@ -34,6 +35,13 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
   const token = useRef<string | null>(null);
   const authWindow = useRef<Window | null>(null);
   const sessionGeneration = useRef(0);
+  const managedInvite = useRef(false);
+
+  const clearInvitationToken = useCallback(async () => {
+    const key = `${SESSION_KEY}:${location.origin}`;
+    if (window.parent === window) localStorage.removeItem(key);
+    else await pluginHostFrame()?.request('v1/session', 'DELETE', { serviceOrigin: location.origin });
+  }, []);
 
   // One browser-service request per instance; share the lane across effect replays and refreshes.
   const requestTail = useRef<Promise<void>>(Promise.resolve());
@@ -111,12 +119,14 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
         ++sessionGeneration.current;
         token.current = null;
         sessionStorage.removeItem(`${SESSION_KEY}:${location.origin}`);
+        if (managedInvite.current) await clearInvitationToken().catch(() => undefined);
         setSnapshot((current) => {
           const scope = currentCollectiveScope(current);
           const closed = scope ? closeCollectiveScope(current, scope, 'session_expired') : current;
           return {
             ...closed,
             phase: 'entry',
+            inviteUnavailable: false,
             me: undefined,
             collective: undefined,
             events: [],
@@ -129,13 +139,14 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
       }
       throw error;
     }
-  }, [request, setSnapshot]);
+  }, [clearInvitationToken, request, setSnapshot]);
 
   const enterSession = useCallback(
-    async (sessionToken: string, collectiveId?: string) => {
+    async (sessionToken: string, collectiveId?: string, keepTransient = true) => {
       ++sessionGeneration.current;
       token.current = sessionToken;
-      sessionStorage.setItem(`${SESSION_KEY}:${location.origin}`, sessionToken);
+      if (keepTransient) sessionStorage.setItem(`${SESSION_KEY}:${location.origin}`, sessionToken);
+      else sessionStorage.removeItem(`${SESSION_KEY}:${location.origin}`);
       const cleanUrl = new URL(location.href);
       cleanUrl.searchParams.delete('authCompleted');
       cleanUrl.searchParams.delete('authError');
@@ -197,8 +208,25 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
 
   const invitationMode = useMemo(() => entryModeFromHash(location.hash), []);
 
-  const restoreSavedSession = useCallback(async () => {
-    token.current = sessionStorage.getItem(`${SESSION_KEY}:${location.origin}`);
+  const restoreSavedSession = useCallback(async (inviteEnabled: boolean) => {
+    const key = `${SESSION_KEY}:${location.origin}`;
+    token.current = inviteEnabled && window.parent !== window ? null : sessionStorage.getItem(key);
+    managedInvite.current = inviteEnabled;
+    if (inviteEnabled) {
+      const frame = pluginHostFrame();
+      if (frame) {
+        try {
+          const result = await frame.request('v1/session');
+          if (result && typeof result === 'object' && 'serviceOrigin' in result && result.serviceOrigin === location.origin &&
+              'sessionToken' in result && typeof result.sessionToken === 'string') token.current = result.sessionToken;
+        } catch {
+          // The Service already responded. An unavailable local credential only means a signed-out page.
+          return undefined;
+        }
+      } else if (window.parent === window) {
+        token.current = localStorage.getItem(key) ?? token.current;
+      }
+    }
     if (!token.current) return undefined;
     try {
       return await loadMe();
@@ -301,42 +329,51 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
     }
   }, [request, snapshot.phase, snapshot.providers]);
 
-  const authenticatePasscode = useCallback(async ({ handle, passcode, displayName }: PasscodeCredentials) => {
-    const query = new URLSearchParams(location.hash.slice(1));
-    const mode = entryModeFromHash(location.hash);
-    const credentials = { handle, passcode };
-    let action = 'login';
-    let body: object = credentials;
-    if (mode === 'bootstrap' && snapshot.meta?.bootstrapNeeded) {
-      const secret = query.get('bootstrap');
-      if (!secret) throw new Error('这个一次性初始化链接不完整');
-      action = 'setup';
-      body = { ...credentials, displayName, secret };
-    } else if (mode === 'invite') {
-      const inviteToken = query.get('invite');
-      if (!inviteToken) throw new Error('这个邀请链接不完整');
-      action = 'redeem';
-      body = { ...credentials, displayName, inviteToken };
-    }
-    const result = await request<{ completed: true }>('/api/auth/passcode/' + action, { method: 'POST', body: JSON.stringify(body) });
-    if (result.completed !== true) throw new Error('口令验证没有完成');
-    await finishAuthCompletion({ request, enterSession, setSnapshot, isCancelled: () => false });
-  }, [enterSession, request, setSnapshot, snapshot.meta?.bootstrapNeeded]);
+  const authenticatePasscode = useCallback(async ({ handle, passcode, displayName, secret, inviteToken }: PasscodeCredentials) => {
+    const action = secret ? 'setup' : inviteToken ? 'redeem' : 'login';
+    const result = await request<{ completed: true; sessionToken?: string; collectiveId?: string | null }>(
+      '/api/auth/passcode/' + action,
+      { method: 'POST', body: JSON.stringify({ handle, passcode, displayName, secret, inviteToken, directSession: true }) },
+    );
+    if (result.completed !== true) throw new Error('登录没有完成，请重试。');
+    if (result.sessionToken) await enterSession(result.sessionToken, result.collectiveId ?? undefined);
+    else await finishAuthCompletion({ request, enterSession, setSnapshot, isCancelled: () => false });
+  }, [enterSession, request, setSnapshot]);
 
-  const openPasscode = useCallback(async () => {
-    const target = new URL(location.href);
-    target.searchParams.delete('hostOrigin');
-    authWindow.current?.close();
-    const popup = window.open(target.href, HUMAN_AUTH_WINDOW_NAME, 'popup,width=720,height=760');
-    if (!popup) throw new Error('浏览器阻止了登录窗口，请允许此页面打开窗口后重试');
-    authWindow.current = popup;
-  }, []);
+  const authenticateInvitation = useCallback(async (input: InvitationCredentials) => {
+    const setup = 'secret' in input;
+    const result = await request<{ completed: true; sessionToken: string; collectiveId: string | null }>(
+      '/api/auth/invite/' + (setup ? 'setup' : 'redeem'),
+      { method: 'POST', body: JSON.stringify(input) },
+    );
+    if (result.completed !== true || !/^[A-Za-z0-9_-]{43}$/u.test(result.sessionToken))
+      throw new Error('加入没有完成，请重试。');
+    managedInvite.current = true;
+    let saved = false;
+    try {
+      if (window.parent === window) {
+        localStorage.setItem(`${SESSION_KEY}:${location.origin}`, result.sessionToken);
+        saved = true;
+      } else {
+        const frame = pluginHostFrame();
+        if (frame) {
+          await frame.request('v1/session', 'POST', { serviceOrigin: location.origin, sessionToken: result.sessionToken });
+          saved = true;
+        }
+      }
+    } catch {
+      // The invitation has already been consumed. Keep this browser session usable.
+    }
+    await enterSession(result.sessionToken, result.collectiveId ?? undefined, false);
+    if (!saved) setSnapshot((current) => ({ ...current, notice: '本机未能保存凭证。重开后可能需要一条新的邀请链接。' }));
+  }, [enterSession, request, setSnapshot]);
 
   const switchAccount = useCallback(() => {
     ++sessionGeneration.current;
     token.current = null;
     authWindow.current?.close();
     authWindow.current = null;
+    if (managedInvite.current) void clearInvitationToken().catch(() => undefined);
     sessionStorage.removeItem(`${SESSION_KEY}:${location.origin}`);
     setSnapshot((current) => ({
       ...current,
@@ -353,7 +390,7 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
       error: undefined,
       delivery: { kind: 'idle' },
     }));
-  }, [setSnapshot]);
+  }, [clearInvitationToken, setSnapshot]);
 
   return {
     token,
@@ -364,7 +401,7 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
     bootstrap,
     authenticate,
     authenticatePasscode,
-    openPasscode,
+    authenticateInvitation,
     configureProvider,
     switchAccount,
   };

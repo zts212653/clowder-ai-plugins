@@ -24,7 +24,7 @@ describe('Collective pairing bridge', () => {
     const request = vi.fn().mockResolvedValue({ connections: [connection] });
     const requestIntent = vi.fn();
     await expect(
-      pairThroughPluginFrame({ host: { request, theme: vi.fn() }, collectiveId, humanId, requestIntent }),
+      pairThroughPluginFrame({ host: { request }, collectiveId, humanId, requestIntent }),
     ).resolves.toBe(true);
     expect(request).toHaveBeenCalledExactlyOnceWith('connections');
     expect(requestIntent).not.toHaveBeenCalled();
@@ -47,7 +47,7 @@ describe('Collective pairing bridge', () => {
       .mockResolvedValueOnce(otherConnections);
     const requestIntent = vi.fn().mockResolvedValue({});
     await expect(
-      pairThroughPluginFrame({ host: { request, theme: vi.fn() }, collectiveId, humanId, requestIntent }),
+      pairThroughPluginFrame({ host: { request }, collectiveId, humanId, requestIntent }),
     ).rejects.toThrow('未确认本地 Café 的连接状态');
     expect(request).toHaveBeenNthCalledWith(3, 'pair', 'POST', expect.objectContaining({ serviceUrl }));
     expect(request).toHaveBeenNthCalledWith(4, 'connections');
@@ -58,7 +58,7 @@ describe('Collective pairing bridge', () => {
       .mockResolvedValueOnce({})
       .mockResolvedValueOnce({ connections: [...otherConnections.connections, connection] });
     await expect(
-      pairThroughPluginFrame({ host: { request, theme: vi.fn() }, collectiveId, humanId, requestIntent }),
+      pairThroughPluginFrame({ host: { request }, collectiveId, humanId, requestIntent }),
     ).resolves.toBe(true);
   });
 

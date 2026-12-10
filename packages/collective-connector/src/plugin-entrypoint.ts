@@ -209,7 +209,10 @@ async function activateService(
         'collective.connector.send': createCollectiveOwnerSendAction({ connector, roster, verification, assertActive }),
         ...createRecoveryActions(connector, async () => assertActive()),
         'collective.control.http': ownerControl,
-        ...v1ReturnActions({ connector, assertActive, host: v1Host, resourceGrants }),
+        ...v1ReturnActions({
+          connector, assertActive, host: v1Host, resourceGrants,
+          sessionCustody: { directory: context.dataPath, serviceOrigin: service.serviceOrigin },
+        }),
         'collective.media.http': createCollectiveMediaHttp({
           connector,
           owner: artifactOwner,

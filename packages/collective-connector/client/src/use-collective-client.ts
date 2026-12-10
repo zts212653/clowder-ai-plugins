@@ -52,7 +52,7 @@ export function useCollectiveClient() {
     bootstrap,
     authenticate,
     authenticatePasscode,
-    openPasscode,
+    authenticateInvitation,
     configureProvider,
     switchAccount: leaveHumanSession,
   } = useHumanAuthSession(snapshot, setSnapshot);
@@ -333,7 +333,7 @@ export function useCollectiveClient() {
     bootstrap,
     authenticate,
     authenticatePasscode,
-    openPasscode,
+    authenticateInvitation,
     configureProvider,
     switchAccount,
     createCollective,

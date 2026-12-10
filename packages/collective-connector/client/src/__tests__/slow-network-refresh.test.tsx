@@ -363,3 +363,91 @@ it('takes the v1 theme and local works entry from the trusted Host', async () =>
   await act(async () => localWorks()?.click());
   expect(postMessage).toHaveBeenLastCalledWith({ type: 'collective:v1-open-local-works' }, hostOrigin);
 });
+
+it('opens a pasted bootstrap link, creates the named group and enters v1 without a popup', async () => {
+  sessionStorage.clear();
+  history.replaceState(null, '', '/?view=v1');
+  const calls: string[] = [];
+  let created = false;
+  const open = vi.spyOn(window, 'open');
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).split('?')[0] ?? '';
+    calls.push(path);
+    if (path === '/api/meta') return Response.json({ ...meta, bootstrapNeeded: true, capabilities: { channels: 1, sessionsV1: 1 } });
+    if (path === '/api/auth/providers') return Response.json({ providers: [{ id: 'passcode', ready: true }] });
+    if (path === '/api/auth/passcode/setup') {
+      expect(JSON.parse(String(init?.body))).toMatchObject({ secret: 'example-bootstrap' });
+      return Response.json({ completed: true, sessionToken: 'example-session', collectiveId: null });
+    }
+    if (path === '/api/collectives') {
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer example-session');
+      expect(JSON.parse(String(init?.body))).toEqual({ name: '猫猫协作组' });
+      created = true;
+      return Response.json({ collectiveId: collective.collectiveId });
+    }
+    if (path === '/api/me') return Response.json({
+      ...me, auth: { provider: 'passcode', handle: 'fixture-owner' }, collectives: created ? [collective] : [],
+    });
+    if (path === '/api/v1/events/stream') return new Response(null);
+    return Response.json(responses[path]);
+  });
+  await act(async () => root.render(<CollectiveClient />));
+  expect(container.querySelector('.entry-context')).not.toBeNull();
+  expect(container.querySelector('.collective-entry h2')?.textContent).toBe('初始化共同体');
+  const form = container.querySelector<HTMLFormElement>('form');
+  if (!form) throw new Error('Expected the onboarding form');
+  for (const [name, value] of Object.entries({
+    link: location.origin + '/?view=v1#bootstrap=example-bootstrap',
+    handle: 'fixture-owner',
+    displayName: '管理员',
+    passcode: 'example-long-passcode',
+  })) {
+    const control = form.elements.namedItem(name) as HTMLInputElement;
+    control.value = value;
+  }
+  await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(calls.filter((path) => path.includes('passcode') || path === '/api/collectives'))
+    .toEqual(['/api/auth/passcode/setup', '/api/collectives']);
+  expect(open).not.toHaveBeenCalled();
+  expect(container.querySelector('.collective-v1-shell')).not.toBeNull();
+  open.mockRestore();
+});
+
+it('opens a passwordless group from its setup link and keeps the browser session', async () => {
+  sessionStorage.clear();
+  history.replaceState(null, '', '/?view=v1#bootstrap=invite-fixture');
+  let created = false;
+  const token = 'a'.repeat(43);
+  const open = vi.spyOn(window, 'open');
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).split('?')[0] ?? '';
+    if (path === '/api/meta') return Response.json({ ...meta, bootstrapNeeded: !created, capabilities: { channels: 1, sessionsV1: 1 } });
+    if (path === '/api/auth/providers') return Response.json({ providers: [{ id: 'invite', ready: true }] });
+    if (path === '/api/auth/invite/setup') {
+      expect(JSON.parse(String(init?.body))).toEqual({ secret: 'invite-fixture', displayName: '管理员', collectiveName: '自定义协作组' });
+      created = true;
+      return Response.json({ completed: true, sessionToken: token, collectiveId: collective.collectiveId }, { status: 201 });
+    }
+    if (path === '/api/me') return Response.json({
+      ...me, auth: { provider: 'invite', handle: 'inv_fixture' }, collectives: created ? [collective] : [],
+    });
+    if (path === '/api/v1/events/stream') return new Response(null);
+    return Response.json(responses[path]);
+  });
+  await act(async () => root.render(<CollectiveClient />));
+  const form = container.querySelector<HTMLFormElement>('form')!;
+  expect(form.querySelectorAll('input')).toHaveLength(2);
+  expect(form.querySelector('input[type=password]')).toBeNull();
+  const name = form.querySelector<HTMLInputElement>('input[name=collectiveName]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, '自定义协作组');
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  form.querySelector<HTMLInputElement>('input[name=displayName]')!.value = '管理员';
+  await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(created).toBe(true);
+  expect(open).not.toHaveBeenCalled();
+  expect(localStorage.getItem(SESSION_KEY + ':' + location.origin)).toBe(token);
+  expect(container.querySelector('.collective-v1-shell')).not.toBeNull();
+  open.mockRestore();
+});

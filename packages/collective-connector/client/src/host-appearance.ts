@@ -196,3 +196,29 @@ export const hostAppearance = (): HostAppearanceStore => current ?? idle;
 
 /** The world-directory handshake minted a frame generation: the host's appearance is fenced to it. */
 export const observeHostAppearanceGeneration = (bridgeId: string) => hostAppearance().observeGeneration(bridgeId);
+
+const hostColorNames = [
+  '--bg-page', '--bg-rail', '--bg-nav', '--bg-group', '--bg-field', '--bg-hover', '--bg-selected',
+  '--line', '--line-strong', '--fg-strong', '--fg', '--fg-muted', '--accent', '--accent-hover',
+  '--accent-soft', '--fg-on-accent', '--ok', '--warn', '--danger', '--focus',
+] as const;
+
+export function applyHostTokens(root: HTMLElement, mode: 'light' | 'dark', input: Record<string, unknown>) {
+  root.dataset.theme = mode;
+  root.style.colorScheme = mode;
+  for (const name of hostColorNames) {
+    const value = input[name];
+    if (typeof value === 'string' && /^[a-z0-9#.,%+()/ -]{1,256}$/i.test(value) &&
+        !/\b(?:var|env|url|attr)\(/i.test(value) && CSS.supports('color', value)) {
+      root.style.setProperty(name, value);
+    } else root.style.removeProperty(name);
+  }
+  for (const name of ['--font-text', '--font-mono']) {
+    const value = input[name];
+    const fonts = typeof value === 'string' && /^[a-z0-9 "'_,\p{L}-]{1,512}$/iu.test(value)
+      ? value.split(',').map((font) => font.trim()).filter((font) => !/(?:Microsoft YaHei|微软雅黑)/i.test(font)).join(', ')
+      : '';
+    if (fonts) root.style.setProperty(name, fonts);
+    else root.style.removeProperty(name);
+  }
+}
