@@ -16,11 +16,15 @@ export function createV1SessionCustody(dataDirectory: string, configuredOrigin: 
     status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body,
   });
   return async (method: 'GET' | 'POST' | 'DELETE', userId: string, value: unknown, current: () => Promise<void>) => {
-    const parsed = method === 'POST' ? registration.safeParse(value) : coordinates
-      .transform((input) => ({ ...input, sessionToken: undefined })).safeParse(value);
-    if (!parsed.success) return response(400, { error: 'Invalid Collective credential request' });
-    const { serviceOrigin } = parsed.data;
-    if (serviceOrigin !== configuredOrigin) return response(403, { error: 'This service is not configured for this Café' });
+    let sessionToken: string | undefined;
+    if (method !== 'GET') {
+      const parsed = method === 'POST' ? registration.safeParse(value) : coordinates
+        .transform((input) => ({ ...input, sessionToken: undefined })).safeParse(value);
+      if (!parsed.success) return response(400, { error: 'Invalid Collective credential request' });
+      if (parsed.data.serviceOrigin !== configuredOrigin)
+        return response(403, { error: 'This service is not configured for this Café' });
+      sessionToken = parsed.data.sessionToken;
+    }
     privatePath ??= mkdir(directory, { recursive: true, mode: 0o700 })
       .then(() => establishPrivateDirectoryAccess(directory)).catch((error: unknown) => {
         privatePath = undefined;
@@ -28,14 +32,14 @@ export function createV1SessionCustody(dataDirectory: string, configuredOrigin: 
       });
     const boundary = await privatePath;
     await current();
-    const key = createHash('sha256').update(JSON.stringify([userId, serviceOrigin])).digest('hex');
+    const key = createHash('sha256').update(JSON.stringify([userId, configuredOrigin])).digest('hex');
     const path = join(directory, key);
     if (method === 'DELETE') {
       await rm(path, { force: true });
       return response(200, { cleared: true });
     }
-    if (parsed.data.sessionToken !== undefined) {
-      await writePrivateDocument(path, parsed.data.sessionToken, boundary, current);
+    if (sessionToken !== undefined) {
+      await writePrivateDocument(path, sessionToken, boundary, current);
       return response(200, { saved: true });
     }
     const stored = await readPrivateRegularFile(path, boundary).catch((error: unknown) => {
@@ -43,6 +47,6 @@ export function createV1SessionCustody(dataDirectory: string, configuredOrigin: 
       throw error;
     });
     await current();
-    return response(200, { sessionToken: stored && token.parse(stored.toString('utf8')) });
+    return response(200, { serviceOrigin: configuredOrigin, sessionToken: stored && token.parse(stored.toString('utf8')) });
   };
 }

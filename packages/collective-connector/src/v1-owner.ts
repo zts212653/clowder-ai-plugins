@@ -9,7 +9,7 @@ import { v1GrantInput, type createV1ResourceGrants } from './v1-resource-grant.j
 
 const request = z.object({
   request: z.object({
-    method: z.enum(['GET', 'POST', 'DELETE']), path: z.string(), body: z.unknown(), query: z.unknown(),
+    method: z.enum(['GET', 'POST', 'DELETE']), path: z.string(), body: z.unknown(),
     principal: z.object({ kind: z.literal('owner'), id: v1Id }),
   }),
 });
@@ -51,7 +51,7 @@ export function v1ReturnActions(options: {
             identity.declaredPath !== received.path || identity.path !== received.path ||
             identity.userId !== caller.userId || identity.pluginInstanceId !== caller.pluginInstanceId)
           return response(403, { error: 'The Collective credential request is unavailable' });
-        return custody(received.method, caller.userId, received.method === 'POST' ? received.body : received.query,
+        return custody(received.method, caller.userId, received.body,
           () => current(caller));
       }
       if (received.method === 'GET' && received.path === 'v1/return-targets') {

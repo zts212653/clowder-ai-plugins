@@ -50,7 +50,7 @@ export type PasscodeAuthRequest = { handle: string; passcode: string } & (
 );
 
 export type InvitationAuthRequest =
-  | { kind: 'setup'; secret: string; displayName: string }
+  | { kind: 'setup'; secret: string; displayName: string; collectiveName?: string }
   | { kind: 'redeem'; inviteToken: string; displayName: string };
 
 export class CollectiveIdentityStore {
@@ -105,32 +105,7 @@ export class CollectiveIdentityStore {
       const createsInitialBootstrapCollective =
         state.bootstrap.ownerHumanId === human.humanId && Object.keys(state.collectives).length === 0;
       if (!createsInitialBootstrapCollective) requireHumanAuthBinding(state, human.humanId);
-      const now = this.now();
-      const collective: CollectiveRecord = {
-        collectiveId: createStableId('col_'),
-        name,
-        createdByHumanId: human.humanId,
-        createdAt: new Date(now).toISOString(),
-      };
-      state.collectives[collective.collectiveId] = collective;
-      state.memberships[membershipKey(collective.collectiveId, human.humanId)] = {
-        collectiveId: collective.collectiveId,
-        humanId: human.humanId,
-        role: 'steward',
-        joinedAt: collective.createdAt,
-        status: 'active',
-        revision: 1,
-        history: [{ revision: 1, action: 'joined', at: collective.createdAt, role: 'steward' }],
-      };
-      state.events[collective.collectiveId] = [];
-      const initialChannel = initialChannelRecord({
-        collectiveId: collective.collectiveId,
-        createdByHumanId: human.humanId,
-        createdAt: collective.createdAt,
-        createdVia: 'bootstrap',
-      });
-      state.channels[channelRecordKey(collective.collectiveId, initialChannel.channelId)] = initialChannel;
-      return collective;
+      return createCollectiveRecord(state, name, human.humanId, this.now());
     });
   }
 
@@ -314,6 +289,8 @@ export class CollectiveIdentityStore {
     const credential = input.kind === 'setup' ? input.secret : input.inviteToken;
     this.inviteLimit.admit(input.kind, source, digestSecret(credential), this.now());
     const displayName = requiredIdentityLabel(input.displayName, 'displayName');
+    const collectiveName = input.kind === 'setup' && input.collectiveName !== undefined
+      ? requiredIdentityLabel(input.collectiveName, 'collectiveName') : undefined;
     return this.persistence.transaction((state) => {
       const now = this.now();
       const intent = input.kind === 'setup'
@@ -324,7 +301,13 @@ export class CollectiveIdentityStore {
         state, intent, 'invite', { providerSubject: handle, handle, displayName }, now,
       );
       const { sessionToken } = createHumanSession(state, human, now);
-      return { completed: true as const, sessionToken, collectiveId: collectiveId ?? null };
+      return {
+        completed: true as const,
+        sessionToken,
+        collectiveId: collectiveName !== undefined
+          ? createCollectiveRecord(state, collectiveName, human.humanId, now).collectiveId
+          : collectiveId ?? null,
+      };
     });
   }
 
@@ -408,6 +391,34 @@ function requireBootstrap(state: ServiceState, secret: string, now: number): voi
     throw new CollectiveServiceError('BOOTSTRAP_EXPIRED', 'Owner bootstrap expired', 410);
   if (!secretMatches(secret, state.bootstrap.tokenDigest))
     throw new CollectiveServiceError('INVALID_BOOTSTRAP', 'Owner bootstrap is invalid', 401);
+}
+
+function createCollectiveRecord(state: MutableServiceState, name: string, humanId: string, now: number): CollectiveRecord {
+  const collective: CollectiveRecord = {
+    collectiveId: createStableId('col_'),
+    name,
+    createdByHumanId: humanId,
+    createdAt: new Date(now).toISOString(),
+  };
+  state.collectives[collective.collectiveId] = collective;
+  state.memberships[membershipKey(collective.collectiveId, humanId)] = {
+    collectiveId: collective.collectiveId,
+    humanId: humanId,
+    role: 'steward',
+    joinedAt: collective.createdAt,
+    status: 'active',
+    revision: 1,
+    history: [{ revision: 1, action: 'joined', at: collective.createdAt, role: 'steward' }],
+  };
+  state.events[collective.collectiveId] = [];
+  const initialChannel = initialChannelRecord({
+    collectiveId: collective.collectiveId,
+    createdByHumanId: humanId,
+    createdAt: collective.createdAt,
+    createdVia: 'bootstrap',
+  });
+  state.channels[channelRecordKey(collective.collectiveId, initialChannel.channelId)] = initialChannel;
+  return collective;
 }
 
 function registerBootstrapOwner(state: MutableServiceState, secret: string, displayName: string, now: number) {

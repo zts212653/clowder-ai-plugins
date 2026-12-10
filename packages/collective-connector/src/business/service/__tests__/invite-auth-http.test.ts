@@ -23,17 +23,19 @@ it('enrolls with one-use invitations and revokes the member credential', async (
     expect(await fetch(server.url + '/api/auth/providers').then((reply) => reply.json())).toEqual({
       providers: [{ id: 'invite', ready: true, setupSupported: false }],
     });
-    const setup = { secret: bootstrapSecret, displayName: 'Owner' };
+    const setup = { secret: bootstrapSecret, displayName: 'Owner', collectiveName: 'Fixture group' };
     expect((await post('/api/auth/invite/setup', setup, undefined, 'https://foreign.test')).status).toBe(403);
     expect((await post('/api/auth/invite/setup', { ...setup, handle: 'unexpected' })).status).toBe(400);
     const enrolled = await post('/api/auth/invite/setup', setup);
     expect(enrolled.status).toBe(201);
     expect(enrolled.headers.get('cache-control')).toBe('no-store');
     const owner = await enrolled.json();
-    expect(owner).toEqual({ completed: true, sessionToken: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), collectiveId: null });
+    expect(owner).toEqual({ completed: true, sessionToken: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), collectiveId: expect.stringMatching(/^col_/u) });
     await expect(readFile(bootstrapLinkPath)).rejects.toMatchObject({ code: 'ENOENT' });
     expect((await post('/api/auth/invite/setup', setup)).status).toBe(409);
-    const { collectiveId } = await post('/api/collectives', { name: 'Fixture group' }, owner.sessionToken).then((reply) => reply.json());
+    const { collectiveId } = owner;
+    const ownerProfile = await me(owner.sessionToken).then((reply) => reply.json());
+    expect(ownerProfile.collectives).toEqual([expect.objectContaining({ collectiveId, name: 'Fixture group' })]);
     const { inviteToken } = await post('/api/invites', { collectiveId }, owner.sessionToken).then((reply) => reply.json());
     const invitation = { inviteToken, displayName: 'Member' };
     const [first, second] = await Promise.all([post('/api/auth/invite/redeem', invitation), post('/api/auth/invite/redeem', invitation)]);

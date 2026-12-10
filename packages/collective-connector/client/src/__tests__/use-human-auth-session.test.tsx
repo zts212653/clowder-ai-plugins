@@ -276,10 +276,11 @@ it.each([false, true])('uses the owner bridge on reopen and clears a revoked tok
   const host = { postMessage: vi.fn((message) => {
     if (message.type !== 'http') return;
     calls.push(message.request.method);
-    expect(message.request.path).toBe('v1/session?serviceOrigin=' + encodeURIComponent(location.origin));
+    expect(message.request.path).toBe('v1/session');
+    expect(message.request.body).toEqual(message.request.method === 'DELETE' ? { serviceOrigin: location.origin } : undefined);
     window.dispatchEvent(new MessageEvent('message', {
       source: host as unknown as Window, origin: hostOrigin, data: { channel: message.channel, nonce,
-        requestId: message.requestId, result: { status: 200, body: { sessionToken } } },
+        requestId: message.requestId, result: { status: 200, body: { serviceOrigin: location.origin, sessionToken } } },
     }));
   }) };
   vi.stubGlobal('parent', host);
@@ -341,6 +342,37 @@ it('saves a redeemed invitation only in the Café bridge before entering', async
     expect(current.phase).toBe('ready');
     expect(sessionStorage.getItem(SESSION_KEY + ':' + location.origin)).toBeNull();
     expect(localStorage.getItem(SESSION_KEY + ':' + location.origin)).toBeNull();
+  } finally {
+    window.name = '';
+  }
+});
+
+it.each(['failed', 'different-service'] as const)('shows entry when local custody is %s', async (mode) => {
+  const hostOrigin = 'https://cafe.example.test';
+  const nonce = 'fixture-custody-frame-1234';
+  const sessionToken = 'b'.repeat(43);
+  history.replaceState(null, '', '/?view=v1&hostOrigin=' + encodeURIComponent(hostOrigin));
+  window.name = nonce;
+  const host = { postMessage: vi.fn((message) => {
+    if (message.type !== 'http') return;
+    window.dispatchEvent(new MessageEvent('message', {
+      source: host as unknown as Window, origin: hostOrigin, data: { channel: message.channel, nonce,
+        requestId: message.requestId, result: mode === 'failed' ? { status: 403, body: {} } : {
+          status: 200, body: { serviceOrigin: 'https://other-collective.example.test', sessionToken },
+        } },
+    }));
+  }) };
+  vi.stubGlobal('parent', host);
+  const fetcher = vi.fn(async (path: string) => {
+    if (path === '/api/meta') return Response.json({ ...meta, bootstrapNeeded: false });
+    if (path === '/api/auth/providers') return Response.json({ providers: [{ id: 'invite', ready: true }] });
+    throw new Error(path);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await act(async () => root.render(<Harness />));
+    expect(current.phase).toBe('entry');
+    expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/meta', '/api/auth/providers']);
   } finally {
     window.name = '';
   }

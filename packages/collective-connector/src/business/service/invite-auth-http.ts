@@ -6,7 +6,7 @@ import type { CollectiveServiceStore } from './store.js';
 
 const secret = z.string().min(1).max(256);
 const label = z.string().trim().min(1).max(160);
-const setup = z.object({ secret, displayName: label }).strict();
+const setup = z.object({ secret, displayName: label, collectiveName: label.optional() }).strict();
 const redeem = z.object({ inviteToken: secret, displayName: label }).strict();
 const revoke = z.object({ collectiveId: label, humanId: label }).strict();
 

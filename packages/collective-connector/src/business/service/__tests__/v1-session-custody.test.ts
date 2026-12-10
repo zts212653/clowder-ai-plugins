@@ -20,7 +20,7 @@ it('fences each credential to the declared owner route, user and configured serv
   const request = (method: 'GET' | 'POST' | 'DELETE', userId: string, origin = serviceOrigin) => ({
     request: {
       method, path: 'v1/session', principal: { kind: 'owner', id: userId },
-      query: { serviceOrigin: origin }, body: method === 'POST' ? { serviceOrigin: origin, sessionToken } : undefined,
+      body: method === 'POST' ? { serviceOrigin: origin, sessionToken } : method === 'DELETE' ? { serviceOrigin: origin } : undefined,
     },
   });
   const owner = (method: string, userId = 'owner-a'): PluginOwnerHttpContext => ({
@@ -45,14 +45,14 @@ it('fences each credential to the declared owner route, user and configured serv
       expect((await stat(join(directory, 'member-sessions', files[0]!))).mode & 0o777).toBe(0o600);
     const reopen = v1ReturnActions(options)['collective.v1.owner.http']!;
     await expect(reopen(request('GET', 'owner-a'), undefined, owner('GET'))).resolves.toMatchObject({
-      status: 200, headers: { 'cache-control': 'no-store' }, body: { sessionToken },
+      status: 200, headers: { 'cache-control': 'no-store' }, body: { serviceOrigin, sessionToken },
     });
     await expect(run(request('GET', 'owner-b'), undefined, owner('GET','owner-b'))).resolves.toMatchObject({
-      status: 200, body: { sessionToken: null },
+      status: 200, body: { serviceOrigin, sessionToken: null },
     });
-    await expect(run(request('GET', 'owner-a','https://another.test'), undefined, owner('GET'))).resolves.toMatchObject({ status: 403 });
+    await expect(run(request('DELETE', 'owner-a','https://another.test'), undefined, owner('DELETE'))).resolves.toMatchObject({ status: 403 });
     await expect(run(request('DELETE', 'owner-a'), undefined, owner('DELETE'))).resolves.toMatchObject({ status: 200 });
-    await expect(run(request('GET', 'owner-a'), undefined, owner('GET'))).resolves.toMatchObject({ status: 200, body: { sessionToken: null } });
+    await expect(run(request('GET', 'owner-a'), undefined, owner('GET'))).resolves.toMatchObject({ status: 200, body: { serviceOrigin, sessionToken: null } });
   } finally {
     await rm(directory, { force: true, recursive: true });
   }
