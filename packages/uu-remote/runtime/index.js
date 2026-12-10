@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { PushMonitor, sendTestPush } from './notifier.js';
+import { createSessionSettler } from './session-settler.js';
 import { LoopbackRemoteServer } from './server.js';
 import { DEFAULT_REMOTE_PORT, RemoteWorkspaceService, readValidatedConfig } from './service.js';
 import { SmartPinyinIme } from './smart-ime.js';
@@ -24,6 +25,7 @@ export function createUuRemotePlugin(options = {}) {
     create() {
       let activeServer = null;
       let pushMonitor = null;
+let sessionSettler = null;
 
       const testPushAction = async (host) => ({
         render: 'text',
@@ -141,8 +143,19 @@ export function createUuRemotePlugin(options = {}) {
               now: options.now,
             });
             await pushMonitor.start();
+            if (options.sessionSettler !== false) {
+              sessionSettler = createSessionSettler({
+                displayProbe: service.displayProbe,
+                maximizeWindow: service.maximizeWindow,
+                focusWindow: service.focusWindow,
+                log: host.log,
+              });
+              sessionSettler.start();
+            }
           } catch (error) {
             pushMonitor?.stop();
+            sessionSettler?.stop();
+            sessionSettler = null;
             touchKeyboard.close?.();
             service?.dispose?.();
             upstream.close();
@@ -205,6 +218,8 @@ export function createUuRemotePlugin(options = {}) {
 
             async stop() {
               pushMonitor?.stop();
+              sessionSettler?.stop();
+              sessionSettler = null;
               try {
                 await server.stop();
               } finally {
