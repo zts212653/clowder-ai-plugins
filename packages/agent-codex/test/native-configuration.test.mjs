@@ -34,6 +34,92 @@ test('Codex skips the Windows system layer when ProgramData is missing or blank'
   }
 });
 
+function windowsEnvironment(t, overrides, remove = []) {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const previous = process.env;
+  const env = { ...previous };
+  for (const key of Object.keys(env))
+    if (remove.some((name) => key.toUpperCase() === name)) delete env[key];
+  Object.assign(env, {
+    CODEX_API_KEY: '', OPENAI_API_KEY: '', OPENAI_BASE_URL: '', OPENAI_API_BASE: '',
+  }, overrides);
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  process.env = env;
+  t.after(() => {
+    process.env = previous;
+    Object.defineProperty(process, 'platform', platform);
+  });
+}
+
+async function writeEnterprisePolicy(root) {
+  const directory = join(root, 'OpenAI', 'Codex');
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, 'config.toml'), [
+    'model = "enterprise-model"',
+    'model_provider = "enterprise"',
+    '[model_providers.enterprise]',
+    'base_url = "https://enterprise.invalid/v1"',
+    'wire_api = "responses"',
+  ].join('\n'));
+}
+
+function loginRequiredContext() {
+  return {
+    signal: new AbortController().signal,
+    nativeRuntime: { inspect: async () => ({ status: 'login-required', version: 'fixture' }) },
+  };
+}
+
+test('Codex reads the Windows enterprise policy from ProgramData', async (t) => {
+  const system = await mkdtemp(join(tmpdir(), 'codex-system-'));
+  const home = await mkdtemp(join(tmpdir(), 'codex-home-'));
+  t.after(async () => {
+    await rm(system, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  });
+  await writeEnterprisePolicy(system);
+  await writeFile(join(home, 'config.toml'), 'model_reasoning_effort = "medium"\n');
+  windowsEnvironment(t, { CODEX_HOME: home, PROGRAMDATA: system }, ['PROGRAMDATA', 'ALLUSERSPROFILE']);
+
+  const { actions } = packaged.create().start();
+  const detected = await actions['codex.detect']({}, loginRequiredContext());
+  assert.equal(detected.status, 'ready');
+  assert.equal(detected.configurationMode, 'custom');
+  assert.equal(detected.configuredModel, 'enterprise-model');
+  assert.equal(detected.configuredEffort, 'medium');
+});
+
+test('Codex falls back to ALLUSERSPROFILE when ProgramData is absent', async (t) => {
+  const system = await mkdtemp(join(tmpdir(), 'codex-system-'));
+  const home = await mkdtemp(join(tmpdir(), 'codex-home-'));
+  t.after(async () => {
+    await rm(system, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  });
+  await writeEnterprisePolicy(system);
+  windowsEnvironment(t, { CODEX_HOME: home, ALLUSERSPROFILE: system }, ['PROGRAMDATA', 'ALLUSERSPROFILE']);
+
+  const { actions } = packaged.create().start();
+  const detected = await actions['codex.detect']({}, loginRequiredContext());
+  assert.equal(detected.status, 'ready');
+  assert.equal(detected.configurationMode, 'custom');
+  assert.equal(detected.configuredModel, 'enterprise-model');
+});
+
+test('Codex skips only the system policy layer when no Windows system directory exists', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'codex-home-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await writeFile(join(home, 'config.toml'), 'model = "user-model"\n');
+  await writeFile(join(home, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'fixture-user-key' }));
+  windowsEnvironment(t, { CODEX_HOME: home }, ['PROGRAMDATA', 'ALLUSERSPROFILE']);
+
+  const { actions } = packaged.create().start();
+  const detected = await actions['codex.detect']({}, loginRequiredContext());
+  assert.equal(detected.status, 'ready');
+  assert.equal(detected.configurationMode, 'native');
+  assert.equal(detected.configuredModel, 'user-model');
+});
+
 test('Codex projects one local profile observation and Fast only for canonical OAuth', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'codex-config-'));
   const previous = process.env;

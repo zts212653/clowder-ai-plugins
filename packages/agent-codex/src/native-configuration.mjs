@@ -7,11 +7,16 @@ import smolToml from './vendor/smol-toml/index.cjs';
 const { parse } = smolToml;
 
 const reserved = new Set([
-  'APPDATA', 'CODEX_HOME', 'COMSPEC', 'HOME', 'INIT_CWD', 'LOCALAPPDATA', 'PATH', 'PATHEXT',
+  'ALLUSERSPROFILE', 'APPDATA', 'CODEX_HOME', 'COMSPEC', 'HOME', 'INIT_CWD', 'LOCALAPPDATA', 'PATH', 'PATHEXT',
   'PROGRAMDATA', 'PWD', 'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR', 'USERPROFILE',
 ]);
 const present = (value) => typeof value === 'string' && Boolean(value.trim());
 const text = (value) => typeof value === 'string' && value.trim().length <= 256 ? value.trim() || undefined : undefined;
+const environmentPath = (env, name) => {
+  const key = Object.keys(env).find((candidate) => candidate.toUpperCase() === name);
+  const value = key ? env[key] : undefined;
+  return present(value) ? value : undefined;
+};
 const endpointFields = [
   'openai_base_url',
   'chatgpt_base_url',
@@ -98,16 +103,20 @@ function trustedProjectDirectories(cwd, projects, configuredMarkers) {
 async function readNativeConfiguration({ includeLaunchEnv = false, cwd } = {}) {
   const env = process.env;
   const home = env.CODEX_HOME?.trim() || join(homedir(), '.codex');
-  // A missing ProgramData only removes the Windows system layer; the user layer still applies.
+  // A missing optional Windows system policy directory must not fail closed on native state.
+  const systemRoot = process.platform === 'win32'
+    ? environmentPath(env, 'PROGRAMDATA') ?? environmentPath(env, 'ALLUSERSPROFILE')
+    : undefined;
   const systemHome = process.platform === 'win32'
-    ? (present(env.ProgramData) ? join(env.ProgramData, 'OpenAI', 'Codex') : undefined)
+    ? (systemRoot && join(systemRoot, 'OpenAI', 'Codex'))
     : '/etc/codex';
+  const readSystem = (name) => systemHome ? readOptional(join(systemHome, name), parse) : {};
   try {
     const [system, user, managed, requirements] = await Promise.all([
-      systemHome ? readOptional(join(systemHome, 'config.toml'), parse) : {},
+      readSystem('config.toml'),
       readOptional(join(home, 'config.toml'), parse),
       readOptional(join(process.platform === 'win32' ? home : systemHome, 'managed_config.toml'), parse),
-      systemHome ? readOptional(join(systemHome, 'requirements.toml'), parse) : {},
+      readSystem('requirements.toml'),
     ]);
     const profile = managed.profile ?? user.profile ?? system.profile;
     const projects = { ...system.projects, ...user.projects, ...managed.projects };

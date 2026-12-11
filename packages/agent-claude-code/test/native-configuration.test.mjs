@@ -7,6 +7,19 @@ import declaration from '../agent-adapter-v2.json' with { type: 'json' };
 import { printEnvironment } from '../src/print-profile.mjs';
 import plugin from '../src/adapter.mjs';
 
+test('claude-sdk detection declares a literal claude --version path probe', () => {
+  const plan = declaration.adapters.find(({ id }) => id === 'claude-code')
+    .launchPlan.find(({ id }) => id === 'sdk-detect');
+  assert.deepEqual(plan, {
+    id: 'sdk-detect',
+    action: 'detect',
+    executable: { source: 'path', command: 'claude' },
+    args: ['--version'],
+    cwd: 'privateHome',
+    transport: 'stdio',
+  });
+});
+
 test('Claude discovers a local gateway without launching auth or returning its secrets', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'claude-config-'));
   const previous = process.env;
