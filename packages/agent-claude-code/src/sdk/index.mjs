@@ -5,6 +5,7 @@ import { assistantTextEvent } from '../assistant-text-event.mjs';
 import { claudeNativeOptions, detectClaudeNative } from '../native-configuration.mjs';
 import { claudeCompaction, claudeInputTokens, claudeMcpStatus, claudeUsage } from '../observations.mjs';
 import { readClaudeSdkCatalog } from './catalog-probe.mjs';
+import { parseClaudeStableVersion } from './declared-catalog.mjs';
 import { createSdkProcess } from './host-process.mjs';
 import { runIsolatedText } from './isolated-text.mjs';
 import { nativeProfileInitError, nativeProfileSdkOptions, readNativeProfileLaunch, readNativeProfileToolEvents } from './native-profile-launch.mjs';
@@ -24,6 +25,32 @@ async function inspectPlannedSession(runtime, hostSessionId, signal) {
       Array.fromAsync(process.exit),
     ]);
     return records.length === 1 && records[0].available === true && exits[0]?.code === 0 ? coordinates : undefined;
+  } finally {
+    await process.terminate();
+  }
+}
+
+async function readPlannedVersion({ requestId, planId }, { nativeRuntime, signal }) {
+  const process = await nativeRuntime.openProcess({ hostSessionId: requestId, planId }, signal);
+  try {
+    await process.endInput();
+    const decoder = new TextDecoder();
+    let size = 0;
+    let banner = '';
+    const stdout = (async () => {
+      for await (const chunk of process.stdout) {
+        size += chunk.byteLength;
+        if (size > 16 * 1024) throw new Error('Claude version banner exceeded its limit');
+        banner += decoder.decode(chunk, { stream: true });
+      }
+      return banner + decoder.decode();
+    })();
+    const [output, exits] = await Promise.all([
+      stdout,
+      Array.fromAsync(process.exit),
+      process.stderr ? Array.fromAsync(process.stderr) : Promise.resolve([]),
+    ]);
+    return exits[0]?.code === 0 ? parseClaudeStableVersion(output) : undefined;
   } finally {
     await process.terminate();
   }
@@ -57,8 +84,9 @@ export function createClaudeSdkAdapter(query) {
       async detect(input, context) {
         if (input.planId) {
           try {
-            const state = await readPlannedDiscovery(input, context);
-            return detectClaudeNative(context, { requiresExplicitModel: true }, state);
+            const version = await readPlannedVersion(input, context);
+            if (!version) return { status: 'unavailable', reason: 'claude_v2_native_executable_unavailable' };
+            return detectClaudeNative(context, { requiresExplicitModel: true }, { status: 'ready', version });
           }
           catch {
             context.signal.throwIfAborted();
