@@ -10,6 +10,7 @@ for (const error of [undefined, 'plugin frame message download', 'Invalid downlo
     const calls = [];
     let receive;
     const parent = { postMessage(message) {
+      if (message.type === 'ready') return;
       calls.push(message);
       const { channel, nonce, requestId } = message;
       const response = error && message.type === 'download' ? { error } : { result: true };
