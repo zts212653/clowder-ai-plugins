@@ -27,7 +27,7 @@
     "build": "tsc -p tsconfig.json && node scripts/build-ui.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "pnpm typecheck",
-    "test": "node --test test/*.test.mjs",
+    "test": "npm run build && node --test test/*.test.mjs",
     "prepack": "pnpm build"
   },
   "devDependencies": {

@@ -1,9 +1,9 @@
-import { readFile } from 'node:fs/promises';
 import { credentialCard, credentialHtml, displayNumber, publicVoucher } from './credential-html.js';
 import { panelHtml } from './panel-html.js';
 import { scenarioBatch } from './scenarios.js';
 import { createService, personalization } from './service.js';
 import { keyPrefix } from './storage.js';
+import { credentialCss, logoDataUri, panelTemplate } from './ui-assets.js';
 import { CampaignError, record, voucherId, type Caller, type Host, type Owner } from './types.js';
 
 const reply = (status: number, kind: 'json' | 'html', body: unknown) => ({
@@ -20,11 +20,9 @@ export default {
   create() {
     return {
       async start(host: Host) {
-        const [template, css, logo] = await Promise.all([
-          readFile(new URL('./panel.html', import.meta.url), 'utf8'),
-          readFile(new URL('./credential.css', import.meta.url), 'utf8'),
-          readFile(new URL('../assets/logo.svg', import.meta.url)).then(data => 'data:image/svg+xml;base64,' + data.toString('base64')),
-        ]);
+        const template = panelTemplate;
+        const css = credentialCss;
+        const logo = logoDataUri;
         const service = createService(host);
 
         async function toolCaller(caller: Caller | undefined) {
