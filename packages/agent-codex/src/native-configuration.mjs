@@ -214,7 +214,11 @@ export async function detectCodexNative(context, appServer = false, state) {
     ...(native.configuredModel && { configuredModel: native.configuredModel }),
     ...(native.configuredEffort && { configuredEffort: native.configuredEffort }),
     ...(native.configurationMode && { configurationMode: native.configurationMode }),
-    ...(appServer && !ready && { requiresSetup: true }),
+    requiresSetup: !ready,
+    ...(!ready && {
+      setupTarget: 'inline',
+      setupHint: '请在本机完成 Codex 登录（codex login），或在 ~/.codex/config.toml 配置可用的 provider 与模型。',
+    }),
     ...(tiers.length && { capabilities: { serviceTiers: tiers } }),
   };
 }

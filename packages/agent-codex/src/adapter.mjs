@@ -33,7 +33,21 @@ function create() {
           async catalog(_input, context) {
             const nativeRuntime = context?.nativeRuntime;
             if (!nativeRuntime?.readCatalog) throw new Error('catalog_unavailable');
-            return parseCodexModelCatalog(await nativeRuntime.readCatalog(context.signal));
+            const catalog = parseCodexModelCatalog(await nativeRuntime.readCatalog(context.signal));
+            const native = await codexNativeOptions({}, context);
+            return {
+              ...catalog,
+              ...(native.configuredModel && {
+                defaultModel: native.configuredModel,
+                defaultModelLabel: native.configuredModel,
+                defaultModelSource: 'tool_config',
+              }),
+              ...(native.configuredEffort && {
+                defaultEffort: native.configuredEffort,
+                defaultEffortLabel: native.configuredEffort,
+                defaultEffortSource: 'tool_config',
+              }),
+            };
           },
           async quota(_input, context) {
             const request = context?.nativeRuntime?.requestJson;

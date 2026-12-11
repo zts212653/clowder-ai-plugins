@@ -61,9 +61,22 @@ function create() {
             const state =
               (await context?.nativeRuntime?.inspect?.(context.signal)) ??
               unavailable;
-            return state.status === 'ready'
-              ? { ...state, requiresSetup: true, requiresExplicitModel: true, capabilities }
-              : state;
+            if (state.status !== 'ready') {
+              return {
+                ...state,
+                requiresSetup: true,
+                setupTarget: 'inline',
+                setupHint: '请确认 Antigravity CLI 已安装并完成本机登录后重试。',
+              };
+            }
+            // A successful native inspection is usable evidence. Only an actually
+            // missing model route asks the member to choose one explicitly.
+            return {
+              ...state,
+              ...(state.requiresSetup !== true && { requiresSetup: false }),
+              capabilities,
+              ...(state.requiresExplicitModel ? { requiresExplicitModel: true } : {}),
+            };
           },
 
           async quota(_input, context) {

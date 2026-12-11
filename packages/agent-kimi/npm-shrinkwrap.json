@@ -1,12 +1,12 @@
 {
   "name": "@clowder-ai/agent-kimi",
-  "version": "0.2.0-alpha.14",
+  "version": "0.2.0-alpha.15",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "@clowder-ai/agent-kimi",
-      "version": "0.2.0-alpha.14",
+      "version": "0.2.0-alpha.15",
       "license": "MIT"
     }
   }

@@ -43,7 +43,7 @@ test('logs only coarse local failure diagnostics and keeps the unavailable resul
 
 test('the declared SDK action issues one text-only Messages request in a permission-restricted process', { timeout: 10_000 }, async (t) => {
   const declaration = JSON.parse(await readFile(new URL('../../agent-adapter-v2.json', import.meta.url), 'utf8'));
-  const entry = declaration.adapters.find((adapter) => adapter.id === 'claude-sdk');
+  const entry = declaration.adapters[0];
   assert.ok(entry.operations.includes('runIsolatedText'));
   assert.equal(entry.capabilities.isolatedText, true);
   assert.deepEqual(entry.capabilities.isolatedTextAuth, { protocol: 'anthropic' });
@@ -73,7 +73,7 @@ test('the declared SDK action issues one text-only Messages request in a permiss
     const chunks = [];
     for await (const chunk of process.stdin) chunks.push(chunk);
     const { input, account } = JSON.parse(Buffer.concat(chunks));
-    const result = await actions['claude-sdk.runIsolatedText'](input, { account, signal: new AbortController().signal });
+    const result = await actions['claude-code.runIsolatedText'](input, { account, signal: new AbortController().signal });
     process.stdout.write(JSON.stringify(result));
     await stop();
   `;

@@ -1,14 +1,14 @@
 pluginId: official.agent-a2a
-version: 0.2.0-alpha.6
+version: 0.2.0-alpha.7
 contractVersion: 0.4.0-candidate.2
-name: HTTP A2A
+name: 远端智能体接入（A2A）
 description:
-  default: 接入使用 HTTP A2A 的远端 Agent。
+  default: 通过 A2A 协议接入已配置端点的远端智能体。
   translations:
-    en: Connect remote agents over HTTP A2A.
+    en: Connect to configured remote agents over the A2A protocol.
 features:
   - id: a2a
-    name: HTTP A2A
+    name: 远端智能体接入（A2A）
     resources: []
 runtime:
   transport: builtin

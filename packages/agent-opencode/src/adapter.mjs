@@ -72,7 +72,14 @@ function create() {
           describe: () => ({ title: 'OpenCode' }),
           async detect(_input, context) {
             const state = (await context?.nativeRuntime?.inspect?.(context.signal)) ?? portMissing;
-            return state;
+            if (state.status === 'ready')
+              return { ...state, ...(state.requiresSetup !== true && { requiresSetup: false }) };
+            return {
+              ...state,
+              requiresSetup: true,
+              setupTarget: 'inline',
+              setupHint: '请安装 OpenCode CLI 并完成 opencode auth login，或在 opencode.json 中配置可用 provider 后重试。',
+            };
           },
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;

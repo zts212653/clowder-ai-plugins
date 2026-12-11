@@ -17,16 +17,12 @@ test('OpenCode package declares ACP and CLI in one agent-adapter package', async
   assert.match(manifest, /pluginId:\s*official\.agent-opencode/);
   assert.equal(adapter.protocolVersion, 2);
   assert.deepEqual(adapter.adapters.map(({ id, carriers }) => [id, carriers]), [
-    ['opencode', ['acp']],
-    ['opencode-run-json', ['cli']],
+    ['opencode', ['acp', 'cli']],
   ]);
-  for (const adapterEntry of adapter.adapters) {
-    assert.deepEqual(adapterEntry.operations, [
-      'describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release', 'catalog',
-      ...(adapterEntry.carriers.includes('acp') ? ['fork', 'compact'] : []),
-      'listLocalSessions', 'inspectLocalSession',
-    ]);
-  }
+  assert.deepEqual(adapter.adapters[0].operations, [
+    'describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release', 'catalog',
+    'fork', 'compact', 'listLocalSessions', 'inspectLocalSession',
+  ]);
 });
 
 test('OpenCode ACP and CLI expose the same admitted local history actions', async () => {
@@ -58,16 +54,33 @@ test('OpenCode ACP and CLI expose the same admitted local history actions', asyn
       },
     },
   };
-  for (const carrier of ['opencode', 'opencode-run-json']) {
-    assert.deepEqual(await actions[carrier + '.catalog']({}, context), {
-      status: 'live', models: [{ value: 'localproof/fixture', label: 'localproof/fixture' }],
-    });
-    assert.deepEqual(await actions[carrier + '.listLocalSessions']({ limit: 10 }, context), {
-      sessions: [metadata], limited: false,
-    });
-    assert.deepEqual(await actions[carrier + '.inspectLocalSession']({ sessionId: metadata.sessionId }, context), metadata);
-    assert.throws(() => actions[carrier + '.inspectLocalSession']({ sessionId: metadata.sessionId }, { signal }),
-      /native history unavailable/);
-  }
+  const catalog = await actions['opencode.catalog']({}, context);
+  assert.equal(catalog.status, 'live');
+  assert.deepEqual(catalog.models, [{ value: 'localproof/fixture', label: 'localproof/fixture' }]);
+  assert.deepEqual(await actions['opencode.listLocalSessions']({ limit: 10 }, context), {
+    sessions: [metadata], limited: false,
+  });
+  assert.deepEqual(await actions['opencode.inspectLocalSession']({ sessionId: metadata.sessionId }, context), metadata);
+  assert.throws(() => actions['opencode.inspectLocalSession']({ sessionId: metadata.sessionId }, { signal }),
+    /native history unavailable/);
   await stop();
+});
+
+test('the single OpenCode client routes the run-json carrier without a second client entrance', async () => {
+  const { actions, stop } = bundle.create().start();
+  const signal = new AbortController().signal;
+  try {
+    const opened = await actions['opencode.openSession'](
+      { sessionId: 'ses_cli', carrier: 'cli', instructions: 'identity' },
+      { signal, nativeRuntime: {} },
+    );
+    assert.equal(opened.ok, true);
+    const events = await Array.fromAsync(actions['opencode.startTurn'](
+      { sessionId: 'ses_cli', invocationId: 'turn-1', prompt: 'hello' },
+      { signal, nativeRuntime: {} },
+    ));
+    assert.deepEqual(events, [{ type: 'done', outcome: 'failed', errorCode: 'opencode_native_failed' }]);
+  } finally {
+    await stop();
+  }
 });

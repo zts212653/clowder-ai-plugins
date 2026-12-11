@@ -4,11 +4,11 @@ import { test } from 'node:test';
 
 const packages = {
   agy: { agy: ['google', ['cli', 'acp']] },
-  'claude-code': { 'claude-code': ['anthropic', ['cli']], 'claude-sdk': ['anthropic', ['sdk']] },
-  codex: { codex: ['openai', ['cli']], 'codex-app-server': ['openai', ['app_server']] },
+  'claude-code': { 'claude-code': ['anthropic', ['cli', 'sdk']] },
+  codex: { codex: ['openai', ['cli', 'app_server']] },
   dsh: { dsh: ['acp', ['acp']] },
   kimi: { kimi: ['kimi', ['cli', 'acp']] },
-  opencode: { opencode: ['opencode', ['acp']], 'opencode-run-json': ['opencode', ['cli']] },
+  opencode: { opencode: ['opencode', ['acp', 'cli']] },
   a2a: { a2a: ['a2a', ['cli']] },
 };
 
@@ -34,7 +34,6 @@ for (const [name, expected] of Object.entries(packages)) {
       for (const { id } of declaration.adapters) {
         const description = await activation.actions[`${id}.describe`]({});
         assert.equal(typeof description.title, 'string');
-        if (id === 'claude-sdk') assert.equal(description.title, 'Claude Code SDK');
         const detection = await activation.actions[`${id}.detect`]({}, { signal: AbortSignal.timeout(2000) });
         assert.ok(['ready', 'not-installed', 'login-required', 'unavailable'].includes(detection.status));
       }

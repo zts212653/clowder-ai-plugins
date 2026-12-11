@@ -30,7 +30,7 @@ test('Codex skips the Windows system layer when ProgramData is missing or blank'
     const native = await actions['codex.detect']({ refresh: true }, context);
     assert.equal(native.status, 'ready', String(ProgramData));
     assert.equal(native.configuredModel, 'gpt-5.4');
-    assert.equal((await actions['codex-app-server.detect']({ refresh: true }, context)).status, 'ready');
+    assert.equal((await actions['codex.detect']({ refresh: true, carrier: 'app_server' }, context)).status, 'ready');
   }
 });
 
@@ -127,7 +127,7 @@ test('Codex projects one local profile observation and Fast only for canonical O
   assert.deepEqual(await launch(), { env: { FIXTURE_CODEX_API_KEY: 'fake-do-not-project' } });
   assert.equal(await launch('managed_account'), undefined);
   assert.doesNotMatch(JSON.stringify(custom), /gateway\.invalid|fake-do-not-project|FIXTURE_CODEX_API_KEY/);
-  const appServer = await actions['codex-app-server.detect']({ refresh: true }, context);
+  const appServer = await actions['codex.detect']({ refresh: true, carrier: 'app_server' }, context);
   assert.equal(appServer.status, 'login-required');
   assert.ok(!appServer.capabilities?.serviceTiers?.includes('fast'));
   const unsafe = (await readFile(configPath, 'utf8')).replace('FIXTURE_CODEX_API_KEY', 'HOME');

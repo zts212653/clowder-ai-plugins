@@ -132,13 +132,18 @@ test('detection uses the read-only Host inspection port', async (t) => {
       },
     },
   };
-  assert.deepEqual(await adapter.actions.detect({}, context), {
-    status: 'login-required', requiresExplicitModel: true, requiresSetup: true,
-  });
+  const unready = await adapter.actions.detect({}, context);
+  assert.equal(unready.status, 'login-required');
+  assert.equal(unready.requiresExplicitModel, true);
+  assert.equal(unready.requiresSetup, true);
+  assert.equal(unready.setupTarget, 'inline');
+  assert.ok(unready.setupHint.includes('claude login'));
   process.env.ANTHROPIC_AUTH_TOKEN = 'fake-gateway-token';
-  assert.deepEqual(await adapter.actions.detect({}, context), {
-    status: 'login-required', configurationMode: 'custom', requiresExplicitModel: true, requiresSetup: true,
-  });
+  const custom = await adapter.actions.detect({}, context);
+  assert.equal(custom.status, 'ready', 'a configured custom provider is a usable local route');
+  assert.equal(custom.configurationMode, 'custom');
+  assert.equal(custom.requiresExplicitModel, true);
+  assert.equal(custom.requiresSetup, false);
 });
 
 

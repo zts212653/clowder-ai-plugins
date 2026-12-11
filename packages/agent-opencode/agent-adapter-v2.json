@@ -20,7 +20,8 @@
       "clientId": "opencode",
       "sessionIdPattern": "^ses_[A-Za-z0-9]{1,196}$",
       "carriers": [
-        "acp"
+        "acp",
+        "cli"
       ],
       "capabilities": {
         "mcp": {
@@ -89,7 +90,10 @@
           "args": [
             "check"
           ],
-          "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
+          "credentialEnv": [
+            "CLOWDER_OPENCODE_API_KEY",
+            "CLOWDER_OPENCODE_ENDPOINT"
+          ],
           "cwd": "workspace",
           "transport": "stdio"
         },
@@ -131,7 +135,10 @@
           "args": [
             "turn"
           ],
-          "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
+          "credentialEnv": [
+            "CLOWDER_OPENCODE_API_KEY",
+            "CLOWDER_OPENCODE_ENDPOINT"
+          ],
           "cwd": "workspace",
           "transport": "stdio",
           "frozenStdin": {
@@ -169,7 +176,10 @@
           "args": [
             "fork"
           ],
-          "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
+          "credentialEnv": [
+            "CLOWDER_OPENCODE_API_KEY",
+            "CLOWDER_OPENCODE_ENDPOINT"
+          ],
           "cwd": "workspace",
           "transport": "stdio"
         },
@@ -203,7 +213,10 @@
           "args": [
             "compact"
           ],
-          "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
+          "credentialEnv": [
+            "CLOWDER_OPENCODE_API_KEY",
+            "CLOWDER_OPENCODE_ENDPOINT"
+          ],
           "cwd": "workspace",
           "transport": "stdio"
         },
@@ -290,44 +303,7 @@
           ],
           "cwd": "workspace",
           "transport": "stdio"
-        }
-      ]
-    },
-    {
-      "id": "opencode-run-json",
-      "clientId": "opencode",
-      "sessionIdPattern": "^ses_[A-Za-z0-9]{1,196}$",
-      "carriers": [
-        "cli"
-      ],
-      "operations": [
-        "describe",
-        "detect",
-        "openSession",
-        "startTurn",
-        "cancel",
-        "release",
-        "catalog",
-        "listLocalSessions",
-        "inspectLocalSession"
-      ],
-      "catalogProbe": {
-        "args": [
-          "models",
-          "--standalone"
-        ],
-        "format": "model-id-lines",
-        "result": {
-          "list": "models",
-          "fields": [
-            "id"
-          ]
-        }
-      },
-      "legacyRefs": [
-        "plugin:local.agent-opencode-run-json-candidate/opencode-run-json"
-      ],
-      "launchPlan": [
+        },
         {
           "id": "check",
           "action": "openSession",
@@ -337,15 +313,23 @@
             "command": "dist/run-json-helper.mjs",
             "nativeInput": {
               "command": "opencode",
-              "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "PROGRAMDATA"]
+              "nativePathEnvironment": [
+                "CAT_CAFE_OPENCODE_DATA_HOME",
+                "XDG_DATA_HOME",
+                "PROGRAMDATA"
+              ]
             }
           },
           "args": [
             "check"
           ],
-          "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
+          "credentialEnv": [
+            "CLOWDER_OPENCODE_API_KEY",
+            "CLOWDER_OPENCODE_ENDPOINT"
+          ],
           "cwd": "workspace",
-          "transport": "stdio"
+          "transport": "stdio",
+          "carrier": "cli"
         },
         {
           "id": "check-read-only",
@@ -356,15 +340,23 @@
             "command": "dist/run-json-helper.mjs",
             "nativeInput": {
               "command": "opencode",
-              "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "PROGRAMDATA"]
+              "nativePathEnvironment": [
+                "CAT_CAFE_OPENCODE_DATA_HOME",
+                "XDG_DATA_HOME",
+                "PROGRAMDATA"
+              ]
             }
           },
           "args": [
             "check"
           ],
-          "credentialEnv": ["CLOWDER_OPENCODE_API_KEY", "CLOWDER_OPENCODE_ENDPOINT"],
+          "credentialEnv": [
+            "CLOWDER_OPENCODE_API_KEY",
+            "CLOWDER_OPENCODE_ENDPOINT"
+          ],
           "cwd": "workspace",
-          "transport": "stdio"
+          "transport": "stdio",
+          "carrier": "cli"
         },
         {
           "id": "turn",
@@ -378,7 +370,11 @@
               "recordPreparedInput": true,
               "messageImages": true,
               "workspaceInstructions": "OPENCODE.md",
-              "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "PROGRAMDATA"],
+              "nativePathEnvironment": [
+                "CAT_CAFE_OPENCODE_DATA_HOME",
+                "XDG_DATA_HOME",
+                "PROGRAMDATA"
+              ],
               "secretHookAsset": "secret-opencode-plugin.mjs"
             }
           },
@@ -388,7 +384,8 @@
           "frozenStdin": {
             "input": "prompt",
             "jsonLine": "{\"prompt\":{{input}}}"
-          }
+          },
+          "carrier": "cli"
         },
         {
           "id": "read-only-turn",
@@ -402,7 +399,11 @@
               "recordPreparedInput": true,
               "messageImages": true,
               "workspaceInstructions": "OPENCODE.md",
-              "nativePathEnvironment": ["CAT_CAFE_OPENCODE_DATA_HOME", "XDG_DATA_HOME", "PROGRAMDATA"],
+              "nativePathEnvironment": [
+                "CAT_CAFE_OPENCODE_DATA_HOME",
+                "XDG_DATA_HOME",
+                "PROGRAMDATA"
+              ],
               "secretHookAsset": "secret-opencode-plugin.mjs"
             }
           },
@@ -412,95 +413,13 @@
           "frozenStdin": {
             "input": "prompt",
             "jsonLine": "{\"prompt\":{{input}}}"
-          }
-        },
-        {
-          "id": "local-history-list",
-          "action": "listLocalSessions",
-          "executable": {
-            "source": "packageNode",
-            "command": "dist/native-helper.mjs",
-            "nativeInput": {
-              "nativePathEnvironment": [
-                "CAT_CAFE_OPENCODE_DATA_HOME",
-                "XDG_DATA_HOME",
-                "LOCALAPPDATA",
-                "OPENCODE_DATA_DIR",
-                "OPENCODE_CONFIG_DIR"
-              ],
-              "nativeFileEnvironment": [
-                {
-                  "name": "OPENCODE_DB",
-                  "relativeTo": {
-                    "win32": {
-                      "directory": "AppData/Local/opencode",
-                      "environment": "LOCALAPPDATA",
-                      "environmentDirectory": "opencode"
-                    },
-                    "darwin": {
-                      "directory": "Library/Application Support/opencode"
-                    },
-                    "default": {
-                      "directory": ".local/share/opencode",
-                      "environment": "XDG_DATA_HOME",
-                      "environmentDirectory": "opencode"
-                    }
-                  }
-                }
-              ]
-            }
           },
-          "args": [
-            "history"
-          ],
-          "cwd": "workspace",
-          "transport": "stdio"
-        },
-        {
-          "id": "local-history-inspect",
-          "action": "inspectLocalSession",
-          "executable": {
-            "source": "packageNode",
-            "command": "dist/native-helper.mjs",
-            "nativeInput": {
-              "nativePathEnvironment": [
-                "CAT_CAFE_OPENCODE_DATA_HOME",
-                "XDG_DATA_HOME",
-                "LOCALAPPDATA",
-                "OPENCODE_DATA_DIR",
-                "OPENCODE_CONFIG_DIR"
-              ],
-              "nativeFileEnvironment": [
-                {
-                  "name": "OPENCODE_DB",
-                  "relativeTo": {
-                    "win32": {
-                      "directory": "AppData/Local/opencode",
-                      "environment": "LOCALAPPDATA",
-                      "environmentDirectory": "opencode"
-                    },
-                    "darwin": {
-                      "directory": "Library/Application Support/opencode"
-                    },
-                    "default": {
-                      "directory": ".local/share/opencode",
-                      "environment": "XDG_DATA_HOME",
-                      "environmentDirectory": "opencode"
-                    }
-                  }
-                }
-              ]
-            }
-          },
-          "args": [
-            "history"
-          ],
-          "cwd": "workspace",
-          "transport": "stdio"
+          "carrier": "cli"
         }
       ],
-      "profileScope": "member",
-      "sessionLifetime": "turn"
+      "legacyRefs": [
+        "plugin:local.agent-opencode-run-json-candidate/opencode-run-json"
+      ]
     }
   ]
 }

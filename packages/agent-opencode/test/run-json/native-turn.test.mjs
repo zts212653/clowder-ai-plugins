@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const manifest = JSON.parse(await readFile(new URL('../../agent-adapter-v2.json', import.meta.url), 'utf8'));
-const runJson = manifest.adapters.find(({ id }) => id === 'opencode-run-json');
+const runJson = manifest.adapters[0];
 const command = runJson.launchPlan.find(({ id }) => id === 'turn').executable.command;
 const helper = fileURLToPath(new URL('../../' + command, import.meta.url));
 

@@ -54,17 +54,23 @@ export async function detectClaudeNative(context, { requiresExplicitModel } = {}
   state ??= await context?.nativeRuntime?.inspect?.(context.signal);
   if (!state || (state.status !== 'ready' && state.status !== 'login-required')) return state;
   const { ready, custom, ...defaults } = await readConfiguration(context.signal, true);
-  const requiresSetup = requiresExplicitModel && (!ready || custom);
+  // A local custom provider (API key / gateway) is a first-class route. It must not
+  // be punished for not carrying official OAuth credentials.
+  const requiresSetup = requiresExplicitModel && !ready;
   const { reason, ...observed } = state;
   return {
     ...observed,
     ...defaults,
-    status: ready && !requiresSetup ? 'ready' : 'login-required',
+    status: ready ? 'ready' : 'login-required',
     ...(!ready && reason && { reason }),
+    ...(!ready && {
+      setupTarget: 'inline',
+      setupHint: '请先在本机完成 Claude Code 登录（claude login），或在 ~/.claude/settings.json 配置可用的 API Key / 中转地址。',
+    }),
     ...(custom && { configurationMode: 'custom' }),
     ...(ready && !custom && { configurationMode: 'native' }),
     ...(requiresExplicitModel && { requiresExplicitModel }),
-    ...(requiresSetup && { requiresSetup: true }),
+    requiresSetup,
   };
 }
 

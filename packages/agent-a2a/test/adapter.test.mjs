@@ -78,3 +78,18 @@ test('cancelling local wait after dispatch does not confirm remote task terminat
   });
   assert.equal(done.outcome, 'cancelled');
 });
+
+test('a zero-config remote endpoint is needs-setup rather than a ready local client', () => {
+  const { actions } = plugin.create().start();
+  assert.equal(actions['a2a.describe']().title, '远端智能体接入（A2A）');
+  const unconfigured = actions['a2a.detect']({});
+  assert.equal(unconfigured.status, 'ready');
+  assert.equal(unconfigured.requiresSetup, true);
+  assert.equal(unconfigured.setupTarget, 'inline');
+  assert.ok(unconfigured.setupHint.includes('端点'));
+  assert.equal(actions['a2a.detect']({ endpointConfigured: true }).requiresSetup, false);
+  assert.equal(
+    actions['a2a.detect']({}, { nativeRuntime: { requestJson: async () => ({}) } }).requiresSetup,
+    false,
+  );
+});

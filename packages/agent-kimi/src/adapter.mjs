@@ -11,6 +11,64 @@ import { parseKimiCliUsageOutput } from './kimi-quota.mjs';
 const capabilities = { carriers: declaration.adapters[0].carriers };
 const portMissing = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
 
+const tomlString = (value) =>
+  typeof value === 'string' && value.trim() ? value.trim() : undefined;
+
+function tomlQuoted(text, key) {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const match = new RegExp(
+    '^[ \\t]*' + escaped + '[ \\t]*=[ \\t]*(?:"([^"\\\\\\r\\n]+)"|\'([^\'\\r\\n]+)\')[ \\t]*(?:#.*)?$',
+    'mu',
+  ).exec(text);
+  return tomlString(match?.[1] ?? match?.[2]);
+}
+
+function tomlBoolean(text, key) {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const match = new RegExp('^[ \\t]*' + escaped + '[ \\t]*=[ \\t]*(true|false)[ \\t]*(?:#.*)?$', 'mu').exec(text);
+  return match ? match[1] === 'true' : undefined;
+}
+
+// A provider block is one exact [providers.<name>] table, not an OAuth subtable.
+function providerSection(section) {
+  const header = /^[ \t]*\[providers\.([\w-]+)\][ \t]*(?:#.*)?\r?$/u.exec(section.split('\n', 1)[0]);
+  return header ? header[1] : undefined;
+}
+
+function providerHasLocalCredential(section) {
+  return [
+    'api_key',
+    'apiKey',
+    'key',
+    'api_key_env',
+    'apiKeyEnv',
+    'env_key',
+  ].some((key) => tomlQuoted(section, key)) || Boolean(
+    tomlQuoted(section, 'base_url') || tomlQuoted(section, 'baseURL'),
+  );
+}
+
+function kimiDefaults(config, models) {
+  const [preamble] = config.split(/^[ \t]*\[/mu, 1);
+  const thinking = config.split(/(?=^[ \t]*\[)/mu).find((section) =>
+    /^[ \t]*\[thinking\][ \t]*(?:#.*)?\r?$/u.test(section.split('\n', 1)[0]));
+  const defaultModel = tomlQuoted(preamble, 'default_model');
+  const thinkingEnabled = [
+    tomlBoolean(preamble, 'thinking.enabled'),
+    tomlBoolean(preamble, 'default_thinking'),
+    thinking ? tomlBoolean(thinking, 'enabled') : undefined,
+  ].find((value) => typeof value === 'boolean');
+  const configuredEffort = thinkingEnabled === false
+    ? undefined
+    : tomlQuoted(preamble, 'thinking.effort') ?? (thinking ? tomlQuoted(thinking, 'effort') : undefined);
+  return {
+    ...(defaultModel && { configuredModel: defaultModel }),
+    ...(configuredEffort && { configuredEffort }),
+    thinkingEnabled,
+    ...((defaultModel === undefined || !models.includes(defaultModel)) && { requiresExplicitModel: true }),
+  };
+}
+
 async function kimiProfileRequirements(signal) {
   const nativeHome = process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME;
   const home = process.env.KIMI_CODE_HOME || join(nativeHome || homedir(), '.kimi-code');
@@ -19,7 +77,8 @@ async function kimiProfileRequirements(signal) {
     if (!config) return { requiresSetup: true };
     // Recognize the model sections written by Kimi Code without treating arbitrary TOML as a configured route.
     if (config.includes('"""') || config.includes("'''")) return { requiresSetup: true };
-    const models = config.split(/(?=^[ \t]*\[)/mu).flatMap((section) => {
+    const sections = config.split(/(?=^[ \t]*\[)/mu);
+    const models = sections.flatMap((section) => {
       const header = /^[ \t]*\[models\.(?:"([^"\\\r\n]+)"|'([^'\r\n]+)'|([\w-]+))\][ \t]*(?:#.*)?\r?$/u
         .exec(section.split('\n', 1)[0]);
       if (!header || !/^[ \t]*provider[ \t]*=[ \t]*["'][^"'\r\n]+["']/mu.test(section) ||
@@ -29,20 +88,21 @@ async function kimiProfileRequirements(signal) {
     });
     if (!models.length) return { requiresSetup: true };
 
-    // A version probe and a model table do not establish a native login.
-    const raw = await readNativeProfileText(join(home, 'credentials', 'kimi-code.json'), signal);
-    const credential = raw && JSON.parse(raw);
-    if (![credential?.access_token, credential?.refresh_token].some((value) =>
-      typeof value === 'string' && Boolean(value.trim()),
-    )) return { requiresSetup: true };
+    const localProvider = sections.some((section) =>
+      providerSection(section) !== undefined && providerHasLocalCredential(section));
+    // OAuth is one credential path, not a prerequisite for a locally configured provider.
+    let oauth = false;
+    try {
+      const raw = await readNativeProfileText(join(home, 'credentials', 'kimi-code.json'), signal);
+      const credential = raw && JSON.parse(raw);
+      oauth = [credential?.access_token, credential?.refresh_token].some((value) =>
+        typeof value === 'string' && Boolean(value.trim()));
+    } catch {
+      signal.throwIfAborted();
+    }
+    if (!localProvider && !oauth) return { requiresSetup: true };
 
-    const [preamble] = config.split(/^[ \t]*\[/mu, 1);
-    const [, quoted, literal] = /^[ \t]*default_model[ \t]*=[ \t]*(?:"([^"\\\r\n]+)"|'([^'\r\n]+)')[ \t]*(?:#.*)?$/mu
-      .exec(preamble) ?? [];
-    return {
-      requiresSetup: false,
-      ...(!models.includes(quoted ?? literal) && { requiresExplicitModel: true }),
-    };
+    return { requiresSetup: false, ...kimiDefaults(config, models) };
   } catch {
     signal.throwIfAborted();
     return { requiresSetup: true };
@@ -95,7 +155,19 @@ function create() {
           async detect(_input, context) {
             const state = await context?.nativeRuntime?.inspect?.(context.signal) ?? portMissing;
             if (state.status !== 'ready') return state;
-            return { ...state, capabilities, ...(await kimiProfileRequirements(context.signal)) };
+            const { thinkingEnabled: _thinkingEnabled, requiresSetup, ...defaults } =
+              await kimiProfileRequirements(context.signal);
+            return {
+              ...state,
+              capabilities,
+              ...(requiresSetup
+                ? {
+                    requiresSetup: true,
+                    setupTarget: 'accounts',
+                    setupHint: '请在 ~/.kimi-code/config.toml 配置 provider 与模型，或完成 Kimi Code CLI 登录后重试。',
+                  }
+                : { requiresSetup: false, ...defaults }),
+            };
           },
           async options(input, context) {
             const { defaultModel, defaultEffort, models, selected } = await readKimiModelOptions(input, context);
@@ -114,10 +186,13 @@ function create() {
               models,
               thinkingEnabled,
               defaultModel,
+              ...(defaultModel ? { defaultModelLabel: defaultModel } : {}),
               defaultEffort,
+              ...(defaultEffort ? { defaultEffortLabel: defaultEffort } : {}),
               ...(defaultModel ? { defaultModelSource: 'tool_config' } : {}),
               ...(defaultEffort ? { defaultEffortSource: 'tool_config' } : {}),
               selectedModel,
+              ...(selectedModel ? { selectedModelLabel: selectedModel } : {}),
               selectedEffort: selected?.defaultEffort,
               ...(selected?.defaultEffort ? { selectedEffortSource: 'tool_config' } : {}),
               effortOptions: selected?.efforts,

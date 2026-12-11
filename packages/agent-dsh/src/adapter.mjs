@@ -80,7 +80,7 @@ function create() {
             if (!nativeRuntime?.localSessions?.inspect) throw new Error('DeepSeek Harness native history unavailable');
             return nativeRuntime.localSessions.inspect(sessionId, signal);
           },
-          catalog({ providers, provider, model, savedModel }) {
+          catalog({ providers, provider, model, savedModel, effort }) {
             const models = providers.flatMap((source) =>
               source.models.map((item) => ({
                 value: JSON.stringify([source.id, item.id]),
@@ -115,6 +115,11 @@ function create() {
                     defaultModelSource: 'tool_config',
                   }
                 : {}),
+              ...(modelName(effort) && {
+                defaultEffort: effort,
+                defaultEffortLabel: effort,
+                defaultEffortSource: 'tool_config',
+              }),
               ...(!models.length ? { message: 'dsh_setup_credential_missing' } : {}),
             };
           },
@@ -122,7 +127,21 @@ function create() {
             const state =
               (await context?.nativeRuntime?.inspect?.(context.signal)) ??
               unavailable;
-            return state.status === 'ready' ? { ...state, requiresSetup: true, capabilities } : state;
+            // The Host inspection already reports real install/run evidence. A mere
+            // executable probe is not a reason to demand extra setup.
+            if (state.status !== 'ready') {
+              return {
+                ...state,
+                requiresSetup: true,
+                setupTarget: 'inline',
+                setupHint: '请确认 DeepSeek Harness Desktop 或 dsh CLI 已安装，并在本机完成登录后重试。',
+              };
+            }
+            return {
+              ...state,
+              ...(state.requiresSetup !== true && { requiresSetup: false }),
+              capabilities,
+            };
           },
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;

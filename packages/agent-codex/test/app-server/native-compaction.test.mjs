@@ -45,8 +45,8 @@ test('automatic compaction reports one public observation for the exact ordinary
 async function compact(events, failure) {
   const worker = await entry.create().start();
   try {
-    return await worker.actions['codex-app-server.compact'](
-      { sessionId },
+    return await worker.actions['codex.compact'](
+      { sessionId, carrier: 'app_server' },
       { nativeRuntime: events && {
         async withControlConnection(scopedSignal, run, notify) {
           assert.equal(scopedSignal, signal);

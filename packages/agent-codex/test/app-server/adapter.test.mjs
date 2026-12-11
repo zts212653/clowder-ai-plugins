@@ -327,7 +327,8 @@ test('the declared version probe accepts supported stable Codex banners and reti
       },
     });
     assert.deepEqual(result, version
-      ? { status: 'login-required', version, configurationMode: 'native', requiresSetup: true }
+      ? { status: 'login-required', version, configurationMode: 'native', requiresSetup: true,
+          setupTarget: 'inline', setupHint: '请在本机完成 Codex 登录（codex login），或在 ~/.codex/config.toml 配置可用的 provider 与模型。' }
       : unavailable, banner);
     assert.ok(closed);
   }
