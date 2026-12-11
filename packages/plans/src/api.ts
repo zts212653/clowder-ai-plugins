@@ -303,6 +303,29 @@ export async function handlePlansApi(
         return json(200, { ok: true, plan });
       }
 
+      if (action === 'check') {
+        const id = readString(body, 'id') ?? '';
+        const itemId = readString(body, 'itemId') ?? readString(body, 'acceptanceId') ?? '';
+        const rawState = readString(body, 'state') ?? 'passed';
+        if (rawState !== 'passed' && rawState !== 'failed' && rawState !== 'pending') {
+          throw new PlansError(400, `无效的验收状态：${rawState}`);
+        }
+        const evidence = Array.isArray(body.evidence)
+          ? body.evidence.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          : undefined;
+        const note = readString(body, 'note');
+        const plan = await service.set(actor, {
+          id,
+          check: {
+            id: itemId,
+            state: rawState,
+            ...(note !== undefined ? { note } : {}),
+            ...(evidence?.length ? { evidence } : {}),
+          },
+        });
+        return json(200, { ok: true, plan });
+      }
+
       if (action === 'importLegacy') {
         const items = extractLegacyItems(body);
         const summary = await service.importLegacyBacklog(actor, items);

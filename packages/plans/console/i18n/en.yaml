@@ -24,6 +24,10 @@ suspend: Hold
 resume: Resume
 reopen: Reopen
 drop: Drop
+acceptanceLabel: Acceptance
+acceptPass: Pass
+acceptFail: Fail
+acceptReset: Reset
 trailLabel: Activity
 noThread: Open a conversation to inspect linked plans
 threadEmpty: No matching plans linked to this conversation

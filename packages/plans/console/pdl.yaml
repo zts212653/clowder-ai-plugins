@@ -187,6 +187,45 @@ views:
               text: "@detailText"
             - type: list
               inline: true
+              label: t:plans.acceptanceLabel
+              from: "@acceptanceItems"
+              when: "@hasAcceptance"
+              row:
+                layout: two
+                key: "@id"
+                tone: "@tone"
+                title: "@title"
+                sub: "@sub"
+                aside:
+                  - text: "@stateLabel"
+                    variant: meta
+                acts:
+                  - icon: check
+                    label: t:plans.acceptPass
+                    act: plugin
+                    args:
+                      request: passAcceptance
+                      id: "@planId"
+                      itemId: "@id"
+                    when: "@canPass"
+                  - icon: alert
+                    label: t:plans.acceptFail
+                    act: plugin
+                    args:
+                      request: failAcceptance
+                      id: "@planId"
+                      itemId: "@id"
+                    when: "@canFail"
+                  - icon: refresh
+                    label: t:plans.acceptReset
+                    act: plugin
+                    args:
+                      request: resetAcceptance
+                      id: "@planId"
+                      itemId: "@id"
+                    when: "@canReset"
+            - type: list
+              inline: true
               label: t:plans.trailLabel
               from: "@trail"
               when: "@hasTrail"
@@ -287,6 +326,45 @@ views:
             - type: text
               variant: para
               text: "@detailText"
+            - type: list
+              inline: true
+              label: t:plans.acceptanceLabel
+              from: "@acceptanceItems"
+              when: "@hasAcceptance"
+              row:
+                layout: two
+                key: "@id"
+                tone: "@tone"
+                title: "@title"
+                sub: "@sub"
+                aside:
+                  - text: "@stateLabel"
+                    variant: meta
+                acts:
+                  - icon: check
+                    label: t:plans.acceptPass
+                    act: plugin
+                    args:
+                      request: passAcceptance
+                      id: "@planId"
+                      itemId: "@id"
+                    when: "@canPass"
+                  - icon: alert
+                    label: t:plans.acceptFail
+                    act: plugin
+                    args:
+                      request: failAcceptance
+                      id: "@planId"
+                      itemId: "@id"
+                    when: "@canFail"
+                  - icon: refresh
+                    label: t:plans.acceptReset
+                    act: plugin
+                    args:
+                      request: resetAcceptance
+                      id: "@planId"
+                      itemId: "@id"
+                    when: "@canReset"
   dlg.plans.create:
     title: t:plans.createTitle
     ok: t:plans.createConfirm
@@ -460,6 +538,30 @@ requests:
     body:
       action: clearWaiting
       id: "@id"
+  passAcceptance:
+    path: api
+    method: POST
+    body:
+      action: check
+      id: "@id"
+      itemId: "@itemId"
+      state: passed
+  failAcceptance:
+    path: api
+    method: POST
+    body:
+      action: check
+      id: "@id"
+      itemId: "@itemId"
+      state: failed
+  resetAcceptance:
+    path: api
+    method: POST
+    body:
+      action: check
+      id: "@id"
+      itemId: "@itemId"
+      state: pending
   dropPlan:
     path: api
     method: POST

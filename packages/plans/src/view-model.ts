@@ -18,6 +18,18 @@ export interface TrailItemViewModel {
   readonly sub: string;
 }
 
+export interface AcceptanceRowViewModel {
+  readonly id: string;
+  readonly planId: string;
+  readonly title: string;
+  readonly sub: string;
+  readonly stateLabel: string;
+  readonly tone: '' | 'warn' | 'ok';
+  readonly canPass: boolean;
+  readonly canFail: boolean;
+  readonly canReset: boolean;
+}
+
 export interface PlanRowViewModel {
   readonly id: string;
   readonly title: string;
@@ -45,6 +57,8 @@ export interface PlanRowViewModel {
   readonly pinned: boolean;
   readonly autoStartHoldReason?: string;
   readonly detailText: string;
+  readonly hasAcceptance: boolean;
+  readonly acceptanceItems: readonly AcceptanceRowViewModel[];
   readonly hasTrail: boolean;
   readonly trail: readonly TrailItemViewModel[];
 }
@@ -209,6 +223,18 @@ function toRow(
     detailParts.push(`验收项：${summary}`);
   }
 
+  const acceptanceItems: AcceptanceRowViewModel[] = (plan.acceptance ?? []).map((item) => ({
+    id: item.id,
+    planId: plan.id,
+    title: `[${item.by}] ${item.entry}：${item.action}`,
+    sub: `期望：${item.result}${item.checked?.note ? ` · ${item.checked.note}` : ''}`,
+    stateLabel: item.state === 'passed' ? '已通过' : item.state === 'failed' ? '未通过' : '待验',
+    tone: item.state === 'passed' ? 'ok' : item.state === 'failed' ? 'warn' : '',
+    canPass: isOpen && item.state !== 'passed',
+    canFail: isOpen && item.state !== 'failed',
+    canReset: isOpen && item.state !== 'pending',
+  }));
+
   const recentTrail = [...plan.trail]
     .slice(-5)
     .reverse()
@@ -245,6 +271,8 @@ function toRow(
     pinned: Boolean(plan.pinned),
     ...(autoStartHoldReason ? { autoStartHoldReason } : {}),
     detailText: detailParts.join(' · '),
+    hasAcceptance: acceptanceItems.length > 0,
+    acceptanceItems,
     hasTrail: recentTrail.length > 0,
     trail: recentTrail,
   };

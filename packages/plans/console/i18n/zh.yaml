@@ -24,6 +24,10 @@ suspend: 暂挂
 resume: 恢复
 reopen: 重开
 drop: 不做了
+acceptanceLabel: 验收项
+acceptPass: 通过验收
+acceptFail: 标记未通过
+acceptReset: 退回待验
 trailLabel: 最近记录
 noThread: 请先打开一个对话以查看关联规划
 threadEmpty: 当前对话暂无符合条件的规划

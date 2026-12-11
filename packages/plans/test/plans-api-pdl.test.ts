@@ -124,6 +124,59 @@ test('webhook API drives full PDL board, beside panel, quickNote, and legacy JSO
   });
   assert.equal(doneRes.status, 200);
 
+  // Owner-authorized acceptance check flow through HTTP API + board ViewModel
+  const ownerAccRes = (await activation.actions['plans.mcp.note']!(
+    {
+      title: '机主验收闭环',
+      acceptance: [{ entry: 'Console', action: 'owner sign-off', result: 'approved', by: 'owner' }],
+    },
+    {},
+    ctx,
+  )) as { plan: { id: string; acceptance: Array<{ id: string; state: string }> } };
+  const ownerAccPlan = ownerAccRes.plan;
+  const ownerAccId = ownerAccPlan.acceptance[0]!.id;
+
+  // Before owner check passes, done must be rejected (400) and board exposes acceptanceItems with canPass=true
+  const blockedDone = await callApi({
+    method: 'POST',
+    body: { action: 'done', id: ownerAccPlan.id },
+  });
+  assert.equal(blockedDone.status, 400);
+  const accBoardRes = await callApi({ method: 'GET', query: { view: 'board', tab: 'open', q: '机主验收闭环' } });
+  const accBoard = JSON.parse(accBoardRes.body) as {
+    items: Array<{
+      id: string;
+      canDone: boolean;
+      hasAcceptance: boolean;
+      acceptanceItems: Array<{ id: string; planId: string; canPass: boolean; stateLabel: string }>;
+    }>;
+  };
+  assert.equal(accBoard.items.length, 1);
+  assert.equal(accBoard.items[0]!.canDone, false);
+  assert.equal(accBoard.items[0]!.hasAcceptance, true);
+  assert.equal(accBoard.items[0]!.acceptanceItems[0]!.id, ownerAccId);
+  assert.equal(accBoard.items[0]!.acceptanceItems[0]!.planId, ownerAccPlan.id);
+  assert.equal(accBoard.items[0]!.acceptanceItems[0]!.canPass, true);
+
+  // Owner passes acceptance via HTTP action: 'check'
+  const checkRes = await callApi({
+    method: 'POST',
+    body: { action: 'check', id: ownerAccPlan.id, itemId: ownerAccId, state: 'passed', note: 'Owner verified' },
+  });
+  assert.equal(checkRes.status, 200);
+  const checkPayload = JSON.parse(checkRes.body) as {
+    plan: { acceptance: Array<{ state: string; checked?: { note?: string } }> };
+  };
+  assert.equal(checkPayload.plan.acceptance[0]!.state, 'passed');
+  assert.equal(checkPayload.plan.acceptance[0]!.checked?.note, 'Owner verified');
+
+  // Now owner can complete the plan
+  const doneAfterAcc = await callApi({
+    method: 'POST',
+    body: { action: 'done', id: ownerAccPlan.id },
+  });
+  assert.equal(doneAfterAcc.status, 200);
+
   // Operation status action
   const legacyStatus = (await activation.actions['plans.legacy-import.status']!({}, {}, ctx)) as {
     importedCount: number;

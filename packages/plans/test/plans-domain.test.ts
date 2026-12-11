@@ -958,3 +958,158 @@ test('review round 3: canonical assignee member acceptance, preserve concurrent 
   const tickRecovered = await service.tick();
   assert.equal(tickRecovered.resumed.includes(liveSuspended.id), true);
 });
+
+test('review round 4: re-select assignee across delayed member lookup, keep destination edits on new-thread rollback, and resolve existing thread project', async () => {
+  const threads = new Map<string, ThreadSummary>([
+    ['thr_source', { id: 'thr_source', title: 'Source', projectRef: '/repo/source' }],
+    ['thr_dest', { id: 'thr_dest', title: 'Destination', projectRef: '/repo/destination' }],
+  ]);
+  const sentWakes: Array<string | undefined> = [];
+  let delayAlphaLookup: (() => void) | undefined;
+  let alphaLookupReached: (() => void) | undefined;
+  let sendGate: (() => void) | undefined;
+  let sendReached: (() => void) | undefined;
+  let failSend = false;
+
+  const host: ModuleHost = {
+    pluginInstanceId: 'inst_plans_r4',
+    dataPath: '/tmp/plans-r4',
+    config: {
+      async get(key: string) {
+        if (key === 'autoStartQuotaPercent') return 100;
+        return undefined;
+      },
+    },
+    storage: createMemoryStorage(),
+    threads: {
+      async get(id) {
+        return threads.get(id) ?? null;
+      },
+      async list(opts) {
+        const all = [...threads.values()];
+        return opts?.threadIds ? all.filter((t) => opts.threadIds!.includes(t.id)) : all;
+      },
+      async create(input) {
+        const created: ThreadSummary = {
+          id: 'thr_new_r4',
+          title: input.title,
+          projectRef: input.projectRef ?? '/repo/source',
+        };
+        threads.set(created.id, created);
+        return created;
+      },
+      async addParticipants() {
+        return { ok: true };
+      },
+    },
+    messaging: {
+      async send(input) {
+        if (sendReached) {
+          const notify = sendReached;
+          sendReached = undefined;
+          notify();
+        }
+        if (sendGate) {
+          await new Promise<void>((resolve) => {
+            const prev = sendGate!;
+            sendGate = () => {
+              prev();
+              resolve();
+            };
+          });
+        }
+        if (failSend) {
+          throw new Error('handoff send rejected');
+        }
+        sentWakes.push(input.wake && typeof input.wake === 'object' ? input.wake.catId : undefined);
+        return { messageId: 'msg_r4_handoff' };
+      },
+    },
+    members: {
+      async list() {
+        return [
+          { catId: 'cat_alpha', displayName: 'Alpha', nickname: 'alpha', available: true },
+          { catId: 'cat_beta', displayName: 'Beta', nickname: 'beta', available: true },
+        ];
+      },
+      async get(catId) {
+        if (catId === 'cat_alpha' && delayAlphaLookup) {
+          const notify = alphaLookupReached;
+          alphaLookupReached = undefined;
+          notify?.();
+          await new Promise<void>((resolve) => {
+            const prev = delayAlphaLookup!;
+            delayAlphaLookup = () => {
+              prev();
+              resolve();
+            };
+          });
+        }
+        if (catId === 'cat_alpha') return { catId: 'cat_alpha', displayName: 'Alpha', nickname: 'alpha', available: true };
+        if (catId === 'cat_beta') return { catId: 'cat_beta', displayName: 'Beta', nickname: 'beta', available: true };
+        return null;
+      },
+    },
+    log() {},
+  };
+
+  const service = new PlansService(host, () => 1_760_000_000_000);
+  const owner = { ownerId: 'owner_r4', actorId: 'owner_r4', isOwner: true, threadId: 'thr_source' };
+
+  // 1. Concurrent set({ member: 'cat_beta' }) while start() awaits #resolveMember('cat_alpha')
+  // must re-read and wake cat_beta instead of overwriting with stale cat_alpha.
+  const reassignPlan = await service.note(owner, {
+    title: '延迟查询期间转派',
+    assignee: 'cat_alpha',
+  });
+  const alphaReachedPromise = new Promise<void>((resolve) => {
+    alphaLookupReached = resolve;
+  });
+  delayAlphaLookup = () => {};
+  const startReassignPromise = service.start(owner, { id: reassignPlan.id });
+  await alphaReachedPromise;
+  await service.set(owner, { id: reassignPlan.id, member: 'cat_beta' });
+  const releaseAlpha = delayAlphaLookup!;
+  delayAlphaLookup = undefined;
+  releaseAlpha();
+  const startedReassign = await startReassignPromise;
+  assert.equal(startedReassign.plan.assignee, 'cat_beta');
+  assert.equal(sentWakes[sentWakes.length - 1], 'cat_beta');
+
+  // 2. For dispatch.mode='new', concurrent set({ at: 'thr_dest' }) while handoff send is pending
+  // must be preserved even if send() rejects and rolls back.
+  const rollbackPlan = await service.note(owner, {
+    title: '新线程回滚保留并发改目标',
+    dispatch: { mode: 'new', member: 'cat_alpha' },
+  });
+  const sendReachedPromise = new Promise<void>((resolve) => {
+    sendReached = resolve;
+  });
+  sendGate = () => {};
+  failSend = true;
+  const startRollbackPromise = service.start(owner, { id: rollbackPlan.id });
+  await sendReachedPromise;
+  await service.set(owner, { id: rollbackPlan.id, at: 'thr_dest' });
+  const releaseSend = sendGate!;
+  sendGate = undefined;
+  releaseSend();
+  await assert.rejects(() => startRollbackPromise, (err: unknown) => err instanceof PlansError && err.status === 502);
+  failSend = false;
+  const afterRollback = await service.get('owner_r4', rollbackPlan.id);
+  assert.equal(afterRollback.state, 'later');
+  assert.equal(afterRollback.atThreadId, 'thr_dest');
+  assert.equal(afterRollback.projectPath, '/repo/destination');
+
+  // 3. Starting with an existing execution thread in /repo/destination resolves its projectPath
+  // so plan_list({ projectPath: '/repo/destination' }) includes the running plan.
+  const crossProjectPlan = await service.note(owner, {
+    title: '跨项目已有线程开工',
+    dispatch: { mode: 'existing', threadId: 'thr_dest', member: 'cat_beta' },
+  });
+  assert.equal(crossProjectPlan.projectPath, '/repo/source');
+  const startedCross = await service.start(owner, { id: crossProjectPlan.id });
+  assert.equal(startedCross.plan.atThreadId, 'thr_dest');
+  assert.equal(startedCross.plan.projectPath, '/repo/destination');
+  const destPlans = await service.list('owner_r4', { projectPath: '/repo/destination', state: 'doing' });
+  assert.equal(destPlans.some((p) => p.id === crossProjectPlan.id), true);
+});

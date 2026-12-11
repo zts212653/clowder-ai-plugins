@@ -781,76 +781,124 @@ export class PlansService {
     readonly threadId?: string;
     readonly handoffMessageId?: string;
   }> {
-    const preview = await this.get(actor.ownerId, input.id);
-    const chosenMember =
+    const selectMember = (plan: Plan): string | undefined =>
       normalizeMemberId(input.member) ??
-      normalizeMemberId(preview.dispatch?.member) ??
-      preview.assignee;
-    const memberInfo = await this.#resolveMember(chosenMember);
-    const assignee = (memberInfo ? memberRecordId(memberInfo) : undefined) ?? chosenMember;
+      normalizeMemberId(plan.dispatch?.member) ??
+      plan.assignee;
+    const selectExistingThread = (plan: Plan): string | undefined =>
+      normalizeText(input.threadId) ??
+      (plan.dispatch?.mode === 'existing' ? normalizeText(plan.dispatch.threadId) : undefined) ??
+      (plan.dispatch?.mode === 'new'
+        ? normalizeText(plan.atThreadId)
+        : normalizeText(plan.atThreadId) ?? normalizeText(plan.homeThreadId) ?? normalizeText(actor.threadId));
 
     // Atomically reserve/claim the plan via CAS before performing any external side effects
-    // (thread creation, participant admission, or handoff messaging).
+    // (thread creation, participant admission, or handoff messaging). If the plan's selected
+    // member or execution thread changes while awaiting Host lookups, re-resolve against the
+    // latest snapshot and retry the CAS so concurrent reassignments/moves are never lost.
     const claimId = randomBytes(6).toString('hex');
-    const now = this.#now();
-    const reservation = await this.#store.mutate(actor.ownerId, (book) => {
-      const idx = book.plans.findIndex((p) => p.id === input.id);
-      if (idx < 0) throw new PlansError(404, `找不到规划：${input.id}`);
-      const current = book.plans[idx]!;
-      if (current.state === 'doing') {
-        throw new PlansError(409, `规划状态已变更（${current.state}），无法重复开工`);
-      }
-      if (current.state !== 'later') {
-        throw new PlansError(400, `只有「记着」状态的规划可以开工，当前状态为 ${current.state}`);
-      }
-      if (current.suspended) {
-        throw new PlansError(400, '当前规划处于暂挂状态，请先解除暂挂再开工');
-      }
+    let preview = await this.get(actor.ownerId, input.id);
+    let memberInfo: MemberSummary | null = null;
+    let assignee: string | undefined;
+    type StartReservation = {
+      readonly previousAssignee?: string;
+      readonly previousAtThreadId?: string;
+      readonly previousProjectPath?: string;
+      readonly claimed: Plan;
+      readonly initialThreadId?: string;
+      readonly initialProjectPath?: string;
+    };
+    type StartCasResult =
+      | { readonly retry: true; readonly snapshot: Plan }
+      | { readonly retry: false; readonly reservation: StartReservation };
 
-      const existingThreadId =
-        normalizeText(input.threadId) ??
-        (current.dispatch?.mode === 'existing' ? normalizeText(current.dispatch.threadId) : undefined) ??
-        (current.dispatch?.mode === 'new'
-          ? normalizeText(current.atThreadId)
-          : normalizeText(current.atThreadId) ?? normalizeText(current.homeThreadId) ?? normalizeText(actor.threadId));
-      if (!existingThreadId && !this.#host.threads?.create) {
-        throw new PlansError(400, '缺少承接对话，无法开工，请先指定承接对话或预设执行安排');
+    let reservation: StartReservation | undefined;
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const chosenMember = selectMember(preview);
+      const previewThreadId = selectExistingThread(preview);
+      const [resolvedMember, resolvedExistingThread] = await Promise.all([
+        this.#resolveMember(chosenMember),
+        previewThreadId ? this.#resolveThread(previewThreadId) : Promise.resolve(null),
+      ]);
+      const resolvedAssignee = (resolvedMember ? memberRecordId(resolvedMember) : undefined) ?? chosenMember;
+      const existingThreadProject = threadProjectRef(resolvedExistingThread);
+      const now = this.#now();
+
+      const cas = await this.#store.mutate<StartCasResult>(actor.ownerId, (book) => {
+        const idx = book.plans.findIndex((p) => p.id === input.id);
+        if (idx < 0) throw new PlansError(404, `找不到规划：${input.id}`);
+        const current = book.plans[idx]!;
+        if (current.state === 'doing') {
+          throw new PlansError(409, `规划状态已变更（${current.state}），无法重复开工`);
+        }
+        if (current.state !== 'later') {
+          throw new PlansError(400, `只有「记着」状态的规划可以开工，当前状态为 ${current.state}`);
+        }
+        if (current.suspended) {
+          throw new PlansError(400, '当前规划处于暂挂状态，请先解除暂挂再开工');
+        }
+
+        const currentChosenMember = selectMember(current);
+        const existingThreadId = selectExistingThread(current);
+        if (currentChosenMember !== chosenMember || existingThreadId !== previewThreadId) {
+          return { book, result: { retry: true as const, snapshot: current } };
+        }
+        if (!existingThreadId && !this.#host.threads?.create) {
+          throw new PlansError(400, '缺少承接对话，无法开工，请先指定承接对话或预设执行安排');
+        }
+        const initialProjectPath =
+          normalizeText(input.projectPath) ??
+          normalizeText(current.dispatch?.projectPath) ??
+          existingThreadProject ??
+          current.projectPath;
+        const step: Step = {
+          at: now,
+          by: actor.actorId,
+          what: 'started',
+          claimId,
+          ...(resolvedAssignee ? { assignee: resolvedAssignee } : {}),
+          ...(existingThreadId ? { where: existingThreadId } : {}),
+          ...(input.note ? { why: input.note } : {}),
+        };
+        const claimed: Plan = {
+          ...current,
+          state: 'doing',
+          pendingStartClaimId: claimId,
+          ...(existingThreadId ? { atThreadId: existingThreadId } : {}),
+          ...(initialProjectPath ? { projectPath: initialProjectPath } : {}),
+          ...(resolvedAssignee ? { assignee: resolvedAssignee } : {}),
+          trail: [...current.trail, step],
+          updatedAt: now,
+        };
+        return {
+          book: { ...book, plans: book.plans.map((p, i) => (i === idx ? claimed : p)) },
+          result: {
+            retry: false as const,
+            reservation: {
+              previousAssignee: current.assignee,
+              previousAtThreadId: current.atThreadId,
+              previousProjectPath: current.projectPath,
+              claimed,
+              initialThreadId: existingThreadId,
+              initialProjectPath,
+            },
+          },
+        };
+      });
+
+      if (!cas.retry) {
+        memberInfo = resolvedMember;
+        assignee = resolvedAssignee;
+        reservation = cas.reservation;
+        break;
       }
-      const initialProjectPath =
-        normalizeText(input.projectPath) ??
-        normalizeText(current.dispatch?.projectPath) ??
-        current.projectPath;
-      const step: Step = {
-        at: now,
-        by: actor.actorId,
-        what: 'started',
-        claimId,
-        ...(assignee ? { assignee } : {}),
-        ...(existingThreadId ? { where: existingThreadId } : {}),
-        ...(input.note ? { why: input.note } : {}),
-      };
-      const claimed: Plan = {
-        ...current,
-        state: 'doing',
-        pendingStartClaimId: claimId,
-        ...(existingThreadId ? { atThreadId: existingThreadId } : {}),
-        ...(initialProjectPath ? { projectPath: initialProjectPath } : {}),
-        ...(assignee ? { assignee } : {}),
-        trail: [...current.trail, step],
-        updatedAt: now,
-      };
-      return {
-        book: { ...book, plans: book.plans.map((p, i) => (i === idx ? claimed : p)) },
-        result: {
-          previousAssignee: current.assignee,
-          previousAtThreadId: current.atThreadId,
-          previousProjectPath: current.projectPath,
-          claimed,
-          initialThreadId: existingThreadId,
-          initialProjectPath,
-        },
-      };
-    });
+      preview = cas.snapshot;
+    }
+
+    if (!reservation) {
+      throw new PlansError(409, '规划在开工预留期间发生并发变更，请重试');
+    }
 
     let targetThreadId = reservation.initialThreadId;
     let projectPath = reservation.initialProjectPath;
@@ -925,21 +973,25 @@ export class PlansService {
           currentAssignee === assignee && assignee !== reservation.previousAssignee
             ? reservation.previousAssignee
             : currentAssignee;
-        // Preserve a newly created thread so a retry reuses it instead of creating duplicates.
-        const restoredAtThreadId =
-          createdNewThread && targetThreadId
+        const destinationChanged = currentAtThreadId !== reservation.initialThreadId;
+        const projectChanged = currentProjectPath !== reservation.initialProjectPath;
+        // Preserve a newly created thread so a retry reuses it instead of creating duplicates,
+        // unless a concurrent edit already moved the destination or project.
+        const restoredAtThreadId = destinationChanged
+          ? currentAtThreadId
+          : createdNewThread && targetThreadId
             ? targetThreadId
-            : currentAtThreadId === reservation.initialThreadId &&
-                reservation.initialThreadId !== reservation.previousAtThreadId
+            : reservation.initialThreadId !== reservation.previousAtThreadId
               ? reservation.previousAtThreadId
               : currentAtThreadId;
         const restoredProjectPath =
-          createdNewThread && projectPath
-            ? projectPath
-            : currentProjectPath === reservation.initialProjectPath &&
-                reservation.initialProjectPath !== reservation.previousProjectPath
-              ? reservation.previousProjectPath
-              : currentProjectPath;
+          projectChanged || (destinationChanged && createdNewThread)
+            ? currentProjectPath
+            : createdNewThread && projectPath
+              ? projectPath
+              : reservation.initialProjectPath !== reservation.previousProjectPath
+                ? reservation.previousProjectPath
+                : currentProjectPath;
         const restored: Plan = {
           ...rest,
           state: 'later',
