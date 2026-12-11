@@ -44,7 +44,19 @@ const entrypoint = {
         },
       }),
       async start(host) {
-        let configuration = await readConfiguration(host);
+        // Startup must not depend on the settings store being readable yet. A
+        // transient config/secret read failure used to reject start() and leave
+        // the instance in live=starting / UNEXPECTED_RUNTIME_FAILURE (DEF-012).
+        // Start with the declared default and let the status/test actions
+        // surface the degraded configuration instead.
+        let configuration: { portalUrl: string; agentToken?: string | undefined };
+        let configurationError: string | undefined;
+        try {
+          configuration = await readConfiguration(host);
+        } catch (error) {
+          configurationError = error instanceof Error ? error.message : 'settings_unavailable';
+          configuration = { portalUrl: DEFAULT_PORTAL_URL };
+        }
         let frame: { hostOrigin: string; proxy: ReturnType<typeof startPortalProxy> } | undefined;
         let stopped = false;
         const makeBridge = () => createRsiMcpBridge({
@@ -98,6 +110,7 @@ const entrypoint = {
               mcpStatus,
               connected: mcpStatus === 'MCP 已连接',
               tokenMasked: !token ? '' : token.length <= 12 ? '••••' : '••••' + token.slice(-4),
+              ...(configurationError ? { configurationError } : {}),
               ...inspection,
             });
           },
@@ -174,6 +187,7 @@ const entrypoint = {
           actions,
           async configRefresh() {
             const next = await readConfiguration(host);
+            configurationError = undefined;
             if (configuration.portalUrl === next.portalUrl && configuration.agentToken === next.agentToken) return;
             configuration = next;
             mcpStatus = configuredStatus();
