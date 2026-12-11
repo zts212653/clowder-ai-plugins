@@ -84,6 +84,7 @@ export function buildGateSteps() {
     { name: 'PaaS campaign package', command: chain('@clowder-ai/paas-easter-egg', ['typecheck', 'build', 'test']) },
     { name: 'Storage Governance package', command: chain('@clowder-ai/storage-governance', ['typecheck', 'build', 'test']) },
     { name: 'Usage Lens package', command: chain('@clowder-ai/usage-lens', ['typecheck', 'build', 'test']) },
+    { name: 'Plans package', command: chain('@clowder-ai/plans', ['typecheck', 'build', 'test']) },
     { name: 'Mobile gateway package', command: chain('@clowder-ai/mobile-gateway', ['typecheck', 'build', 'test']) },
     {
       name: 'Music module and installed native entrypoint',

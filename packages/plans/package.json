@@ -1,0 +1,61 @@
+{
+  "name": "@clowder-ai/plans",
+  "version": "0.1.0-alpha.0",
+  "private": true,
+  "description": "Track deferred plans, prerequisites, blockers, acceptance checks, and legacy Mission Hub backlog imports for Clowder AI",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./manifest": "./plugin.yaml"
+  },
+  "files": [
+    "dist",
+    "plugin.yaml",
+    "assets",
+    "console",
+    "skills",
+    "README.md",
+    "README.en.md",
+    "npm-shrinkwrap.json"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "clean": "rm -rf dist",
+    "build": "pnpm clean && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "lint": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "test": "pnpm build && node --import tsx --test test/*.test.ts",
+    "prepack": "pnpm build"
+  },
+  "dependencies": {
+    "@clowder-ai/plugin-sdk": "0.3.0-beta.2-candidate.16",
+    "@modelcontextprotocol/sdk": "1.26.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "yaml": "2.9.0"
+  },
+  "keywords": [
+    "clowder-ai",
+    "plugin",
+    "plans",
+    "mission-hub",
+    "backlog"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zts212653/clowder-ai-plugins.git",
+    "directory": "packages/plans"
+  }
+}

@@ -1,0 +1,52 @@
+entry: 规划
+panelEntry: 规划
+noteMessage: 记为规划
+title: 规划工作台
+panelTitle: 当前对话规划
+loading: 正在加载规划…
+error: 规划数据加载失败
+searchPlaceholder: 搜索规划…
+tabOpen: 未了结
+tabLater: 记着
+tabDoing: 在做
+tabBlocked: 卡点
+tabClosed: 已结项
+tabAll: 全部
+create: 新建规划
+importLegacy: 导入旧 Backlog
+empty: 当前筛选下没有规划
+start: 开工
+done: 标做完
+edit: 编辑规划
+setWaiting: 声明卡点
+clearWaiting: 解除卡点
+suspend: 暂挂
+resume: 恢复
+reopen: 重开
+drop: 不做了
+acceptanceLabel: 验收项
+acceptPass: 通过验收
+acceptFail: 标记未通过
+acceptReset: 退回待验
+trailLabel: 最近记录
+noThread: 请先打开一个对话以查看关联规划
+threadEmpty: 当前对话暂无符合条件的规划
+openBoard: 打开规划工作台
+createTitle: 新建规划
+createConfirm: 登记规划
+editTitle: 编辑规划
+editConfirm: 保存修改
+waitingTitle: 声明卡点
+waitingConfirm: 记录卡点
+dropTitle: 取消规划
+dropConfirm: 确认不做了
+fieldTitle: 规划标题
+fieldDescription: 目标说明与交付内容（可选）
+fieldAssignee: 承接成员 ID 或句柄（可选）
+fieldDependencies: 前置依赖或说明（可选，支持 plan_… 编号）
+fieldWaitOn: 等待对象（成员 ID、句柄或机主）
+fieldWaitWhy: 等待原因
+fieldDropWhy: 不做的原因
+importLegacyTitle: 导入旧 Mission Hub Backlog
+importConfirm: 开始导入
+fieldLegacyJson: 粘贴导出的旧 Backlog JSON（数组或含 items 的对象）

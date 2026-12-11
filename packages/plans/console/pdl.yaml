@@ -1,0 +1,577 @@
+ns: plans
+inserts:
+  - id: plans-nav
+    anchor: nav.cafe
+    at: inside
+    node:
+      title: t:plans.entry
+      icon: kanban
+      open:
+        node: plans.page
+        anchor: shell
+        as: cover
+        backLabel: true
+  - id: plans-beside
+    anchor: panel.tools
+    at: inside
+    node:
+      title: t:plans.panelEntry
+      icon: kanban
+      group: other
+      tool: true
+      open:
+        node: plans.beside
+        as: beside
+  - id: plans-msg-note
+    anchor: chat.message.actions
+    at: inside
+    node:
+      title: t:plans.noteMessage
+      icon: bookmark
+      scope: page
+      open:
+        action: plugin
+        args:
+          request: quickNote
+          mid: "@mid"
+          text: "@copy"
+views:
+  plans.page:
+    page: true
+    title: t:plans.title
+    loading: t:plans.loading
+    error: t:plans.error
+    sources:
+      board: board
+    blocks:
+      - type: head
+        title: t:plans.title
+        sub: $.board.summaryLine
+        actions:
+          - type: button
+            icon: upload
+            label: t:plans.importLegacy
+            act: dialog
+            args:
+              kind: plans.importLegacy
+            disabled: $.pending
+          - type: button
+            primary: true
+            icon: plus
+            label: t:plans.create
+            act: dialog
+            args:
+              kind: plans.create
+            disabled: $.pending
+      - type: toolbar
+        items:
+          - type: seg
+            variant: tabs
+            value: $.board.tab
+            options:
+              - v: open
+                label: t:plans.tabOpen
+                count: $.board.counts.open
+              - v: later
+                label: t:plans.tabLater
+                count: $.board.counts.later
+              - v: doing
+                label: t:plans.tabDoing
+                count: $.board.counts.doing
+              - v: blocked
+                label: t:plans.tabBlocked
+                count: $.board.counts.blocked
+                warn: $.board.counts.blocked
+              - v: closed
+                label: t:plans.tabClosed
+                count: $.board.counts.closed
+              - v: all
+                label: t:plans.tabAll
+                count: $.board.counts.all
+            act: plugSet
+            args:
+              k: tab
+          - type: grow
+          - type: search
+            id: plans-search
+            placeholder: t:plans.searchPlaceholder
+            value: $.state.q
+            input: plugSet
+            args:
+              k: q
+      - type: list
+        id: plans-board-list
+        from: $.board.items
+        empty: t:plans.empty
+        row:
+          layout: two
+          key: "@id"
+          tone: "@tone"
+          title: "@title"
+          sub: "@sub"
+          aside:
+            - text: "@stateLabel"
+              variant: meta
+            - text: "@assigneeLabel"
+              variant: meta
+          acts:
+            - icon: play
+              label: t:plans.start
+              act: plugin
+              args:
+                request: startPlan
+                id: "@id"
+              when: "@canStart"
+            - icon: check
+              label: t:plans.done
+              act: plugin
+              args:
+                request: donePlan
+                id: "@id"
+              when: "@canDone"
+            - icon: pen
+              label: t:plans.edit
+              act: dialog
+              args:
+                kind: plans.edit
+                id: "@id"
+                title: "@rawTitle"
+                description: "@rawDescription"
+                assignee: "@rawAssignee"
+                dependencies: "@rawDependencies"
+            - icon: alert
+              label: t:plans.setWaiting
+              act: dialog
+              args:
+                kind: plans.waiting
+                id: "@id"
+              when: "@canSetWaiting"
+            - icon: unlock
+              label: t:plans.clearWaiting
+              act: plugin
+              args:
+                request: clearWaiting
+                id: "@id"
+              when: "@canClearWaiting"
+            - icon: pause
+              label: t:plans.suspend
+              act: plugin
+              args:
+                request: suspendPlan
+                id: "@id"
+              when: "@canSuspend"
+            - icon: refresh
+              label: t:plans.resume
+              act: plugin
+              args:
+                request: resumePlan
+                id: "@id"
+              when: "@canResume"
+            - icon: refresh
+              label: t:plans.reopen
+              act: plugin
+              args:
+                request: reopenPlan
+                id: "@id"
+              when: "@canReopen"
+            - icon: trash
+              label: t:plans.drop
+              act: dialog
+              args:
+                kind: plans.drop
+                id: "@id"
+              when: "@canDrop"
+          expand:
+            - type: text
+              variant: para
+              text: "@detailText"
+            - type: list
+              inline: true
+              label: t:plans.acceptanceLabel
+              from: "@acceptanceItems"
+              when: "@hasAcceptance"
+              row:
+                layout: two
+                key: "@id"
+                tone: "@tone"
+                title: "@title"
+                sub: "@sub"
+                aside:
+                  - text: "@stateLabel"
+                    variant: meta
+                acts:
+                  - icon: check
+                    label: t:plans.acceptPass
+                    act: plugin
+                    args:
+                      request: passAcceptance
+                      id: "@planId"
+                      itemId: "@id"
+                    when: "@canPass"
+                  - icon: alert
+                    label: t:plans.acceptFail
+                    act: plugin
+                    args:
+                      request: failAcceptance
+                      id: "@planId"
+                      itemId: "@id"
+                    when: "@canFail"
+                  - icon: refresh
+                    label: t:plans.acceptReset
+                    act: plugin
+                    args:
+                      request: resetAcceptance
+                      id: "@planId"
+                      itemId: "@id"
+                    when: "@canReset"
+            - type: list
+              inline: true
+              label: t:plans.trailLabel
+              from: "@trail"
+              when: "@hasTrail"
+              row:
+                layout: record
+                key: "@id"
+                title: "@title"
+                sub: "@sub"
+  plans.beside:
+    title: t:plans.panelTitle
+    loading: t:plans.loading
+    error: t:plans.error
+    sources:
+      beside: beside
+    blocks:
+      - type: notice
+        tone: info
+        text: t:plans.noThread
+        when: $.beside.noThread
+      - type: toolbar
+        when: $.beside.hasThread
+        items:
+          - type: seg
+            variant: tabs
+            value: $.beside.tab
+            options:
+              - v: open
+                label: t:plans.tabOpen
+                count: $.beside.openCount
+              - v: doing
+                label: t:plans.tabDoing
+                count: $.beside.doingCount
+              - v: closed
+                label: t:plans.tabClosed
+                count: $.beside.closedCount
+            act: plugSet
+            args:
+              k: besideTab
+          - type: grow
+          - type: button
+            iconOnly: true
+            icon: plus
+            label: t:plans.create
+            act: dialog
+            args:
+              kind: plans.create
+            disabled: $.pending
+          - type: button
+            iconOnly: true
+            icon: ext
+            label: t:plans.openBoard
+            act: open
+            args:
+              node: plans.page
+              anchor: shell
+              as: cover
+              backLabel: true
+      - type: list
+        id: plans-beside-list
+        when: $.beside.hasThread
+        from: $.beside.items
+        empty: t:plans.threadEmpty
+        row:
+          layout: two
+          key: "@id"
+          tone: "@tone"
+          title: "@title"
+          sub: "@sub"
+          aside:
+            - text: "@stateLabel"
+              variant: meta
+          acts:
+            - icon: play
+              label: t:plans.start
+              act: plugin
+              args:
+                request: startPlan
+                id: "@id"
+              when: "@canStart"
+            - icon: check
+              label: t:plans.done
+              act: plugin
+              args:
+                request: donePlan
+                id: "@id"
+              when: "@canDone"
+            - icon: pen
+              label: t:plans.edit
+              act: dialog
+              args:
+                kind: plans.edit
+                id: "@id"
+                title: "@rawTitle"
+                description: "@rawDescription"
+                assignee: "@rawAssignee"
+                dependencies: "@rawDependencies"
+          expand:
+            - type: text
+              variant: para
+              text: "@detailText"
+            - type: list
+              inline: true
+              label: t:plans.acceptanceLabel
+              from: "@acceptanceItems"
+              when: "@hasAcceptance"
+              row:
+                layout: two
+                key: "@id"
+                tone: "@tone"
+                title: "@title"
+                sub: "@sub"
+                aside:
+                  - text: "@stateLabel"
+                    variant: meta
+                acts:
+                  - icon: check
+                    label: t:plans.acceptPass
+                    act: plugin
+                    args:
+                      request: passAcceptance
+                      id: "@planId"
+                      itemId: "@id"
+                    when: "@canPass"
+                  - icon: alert
+                    label: t:plans.acceptFail
+                    act: plugin
+                    args:
+                      request: failAcceptance
+                      id: "@planId"
+                      itemId: "@id"
+                    when: "@canFail"
+                  - icon: refresh
+                    label: t:plans.acceptReset
+                    act: plugin
+                    args:
+                      request: resetAcceptance
+                      id: "@planId"
+                      itemId: "@id"
+                    when: "@canReset"
+  dlg.plans.create:
+    title: t:plans.createTitle
+    ok: t:plans.createConfirm
+    fields:
+      - id: plan-title
+        arg: title
+        label: t:plans.fieldTitle
+        req: true
+      - id: plan-desc
+        arg: description
+        label: t:plans.fieldDescription
+        area: true
+        rows: 3
+      - id: plan-assignee
+        arg: assignee
+        label: t:plans.fieldAssignee
+    okAct: plugin
+    okArgs:
+      request: createPlan
+  dlg.plans.edit:
+    title: t:plans.editTitle
+    ok: t:plans.editConfirm
+    fields:
+      - id: plan-edit-title
+        arg: title
+        label: t:plans.fieldTitle
+        value: $.title
+        req: true
+      - id: plan-edit-desc
+        arg: description
+        label: t:plans.fieldDescription
+        value: $.description
+        area: true
+        rows: 3
+      - id: plan-edit-assignee
+        arg: assignee
+        label: t:plans.fieldAssignee
+        value: $.assignee
+      - id: plan-edit-deps
+        arg: dependencies
+        label: t:plans.fieldDependencies
+        value: $.dependencies
+    okAct: plugin
+    okArgs:
+      request: editPlan
+      id: $.id
+  dlg.plans.waiting:
+    title: t:plans.waitingTitle
+    ok: t:plans.waitingConfirm
+    fields:
+      - id: plan-wait-on
+        arg: on
+        label: t:plans.fieldWaitOn
+        req: true
+      - id: plan-wait-why
+        arg: why
+        label: t:plans.fieldWaitWhy
+        req: true
+    okAct: plugin
+    okArgs:
+      request: setWaiting
+      id: $.id
+  dlg.plans.drop:
+    title: t:plans.dropTitle
+    ok: t:plans.dropConfirm
+    danger: true
+    fields:
+      - id: plan-drop-why
+        arg: why
+        label: t:plans.fieldDropWhy
+        req: true
+    okAct: plugin
+    okArgs:
+      request: dropPlan
+      id: $.id
+  dlg.plans.importLegacy:
+    title: t:plans.importLegacyTitle
+    ok: t:plans.importConfirm
+    fields:
+      - id: plan-legacy-json
+        arg: json
+        label: t:plans.fieldLegacyJson
+        area: true
+        mono: true
+        rows: 8
+        req: true
+    okAct: plugin
+    okArgs:
+      request: importLegacy
+requests:
+  board:
+    path: api
+    query:
+      view: board
+      tab: state.tab
+      q: state.q
+  beside:
+    path: api
+    query:
+      view: beside
+      besideTab: state.besideTab
+      threadId: host:currentThread.id
+  createPlan:
+    path: api
+    method: POST
+    body:
+      action: note
+      title: "@title"
+      description: "@description"
+      assignee: "@assignee"
+      threadId: host:currentThread.id
+  editPlan:
+    path: api
+    method: POST
+    body:
+      action: edit
+      id: "@id"
+      title: "@title"
+      description: "@description"
+      assignee: "@assignee"
+      dependencies: "@dependencies"
+  quickNote:
+    path: api
+    method: POST
+    body:
+      action: quickNote
+      mid: "@mid"
+      text: "@text"
+      threadId: host:currentThread.id
+  startPlan:
+    path: api
+    method: POST
+    body:
+      action: start
+      id: "@id"
+  donePlan:
+    path: api
+    method: POST
+    body:
+      action: done
+      id: "@id"
+  reopenPlan:
+    path: api
+    method: POST
+    body:
+      action: reopen
+      id: "@id"
+  suspendPlan:
+    path: api
+    method: POST
+    body:
+      action: suspend
+      id: "@id"
+  resumePlan:
+    path: api
+    method: POST
+    body:
+      action: resume
+      id: "@id"
+  setWaiting:
+    path: api
+    method: POST
+    body:
+      action: setWaiting
+      id: "@id"
+      on: "@on"
+      why: "@why"
+  clearWaiting:
+    path: api
+    method: POST
+    body:
+      action: clearWaiting
+      id: "@id"
+  passAcceptance:
+    path: api
+    method: POST
+    body:
+      action: check
+      id: "@id"
+      itemId: "@itemId"
+      state: passed
+  failAcceptance:
+    path: api
+    method: POST
+    body:
+      action: check
+      id: "@id"
+      itemId: "@itemId"
+      state: failed
+  resetAcceptance:
+    path: api
+    method: POST
+    body:
+      action: check
+      id: "@id"
+      itemId: "@itemId"
+      state: pending
+  dropPlan:
+    path: api
+    method: POST
+    body:
+      action: drop
+      id: "@id"
+      why: "@why"
+  importLegacy:
+    path: api
+    method: POST
+    body:
+      action: importLegacy
+      json: "@json"

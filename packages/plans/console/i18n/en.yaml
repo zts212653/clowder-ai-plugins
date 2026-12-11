@@ -1,0 +1,52 @@
+entry: Plans
+panelEntry: Plans
+noteMessage: Note as plan
+title: Planning Workbench
+panelTitle: Thread Plans
+loading: Loading plans…
+error: Failed to load plans
+searchPlaceholder: Search plans…
+tabOpen: Open
+tabLater: Later
+tabDoing: Doing
+tabBlocked: Blocked
+tabClosed: Closed
+tabAll: All
+create: New Plan
+importLegacy: Import Legacy Backlog
+empty: No plans match the current filter
+start: Start
+done: Mark Done
+edit: Edit Plan
+setWaiting: Declare Blocker
+clearWaiting: Clear Blocker
+suspend: Hold
+resume: Resume
+reopen: Reopen
+drop: Drop
+acceptanceLabel: Acceptance
+acceptPass: Pass
+acceptFail: Fail
+acceptReset: Reset
+trailLabel: Activity
+noThread: Open a conversation to inspect linked plans
+threadEmpty: No matching plans linked to this conversation
+openBoard: Open Planning Workbench
+createTitle: New Plan
+createConfirm: Create Plan
+editTitle: Edit Plan
+editConfirm: Save Changes
+waitingTitle: Declare Blocker
+waitingConfirm: Record Blocker
+dropTitle: Drop Plan
+dropConfirm: Confirm Drop
+fieldTitle: Plan Title
+fieldDescription: Goal and deliverables (optional)
+fieldAssignee: Assignee ID or handle (optional)
+fieldDependencies: Prerequisites or notes (optional, supports plan_… IDs)
+fieldWaitOn: Waiting on (member ID, handle, or owner)
+fieldWaitWhy: Blocker reason
+fieldDropWhy: Reason for dropping
+importLegacyTitle: Import Legacy Mission Hub Backlog
+importConfirm: Import
+fieldLegacyJson: Paste exported legacy Backlog JSON (array or object with items)
