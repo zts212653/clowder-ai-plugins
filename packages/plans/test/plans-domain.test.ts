@@ -809,3 +809,152 @@ test('review round 2: duplicate acceptance IDs, reservation-id rollback with con
   );
   assert.equal((await noCreateService.get('owner_r2', orphanImport.importedIds[0]!)).state, 'later');
 });
+
+test('review round 3: canonical assignee member acceptance, preserve concurrent destination edits on start finalize, and silence Host-omitted archived threads', async () => {
+  let currentNow = Date.parse('2026-12-10T10:00:00.000Z');
+  let sendGate: (() => void) | undefined;
+  let throwThreadList = false;
+  const visibleThreads = new Map<string, ThreadSummary>([
+    ['thr_main', { id: 'thr_main', title: '主线', projectRef: '/repo/main' }],
+    ['thr_other', { id: 'thr_other', title: '切换目标', projectRef: '/repo/other' }],
+  ]);
+
+  const host: ModuleHost = {
+    pluginInstanceId: 'inst_r3_test',
+    dataPath: '/tmp/plans-r3-test',
+    config: {
+      async get(key) {
+        if (key === 'autoStart') return true;
+        if (key === 'autoStartPerMember') return 2;
+        if (key === 'stallMinutes') return 30;
+        return undefined;
+      },
+    },
+    storage: createMemoryStorage(),
+    threads: {
+      async get(id) {
+        return visibleThreads.get(id) ?? null;
+      },
+      async list(opts) {
+        if (throwThreadList) throw new Error('host threads temporarily unavailable');
+        const all = [...visibleThreads.values()];
+        return opts?.threadIds ? all.filter((t) => opts.threadIds!.includes(t.id)) : all;
+      },
+      async create(input) {
+        const created: ThreadSummary = {
+          id: 'thr_created_r3',
+          title: input.title,
+          projectRef: input.projectRef ?? null,
+        };
+        visibleThreads.set(created.id, created);
+        return created;
+      },
+      async addParticipants() {
+        return { ok: true };
+      },
+    },
+    messaging: {
+      async send() {
+        if (sendGate) {
+          const wait = new Promise<void>((resolve) => {
+            const release = sendGate!;
+            sendGate = () => {
+              release();
+              resolve();
+            };
+          });
+          await wait;
+        }
+        return { messageId: 'msg_r3_handoff' };
+      },
+    },
+    members: {
+      async list() {
+        return [
+          { catId: 'cat_alpha', displayName: 'Alpha', nickname: 'alpha', available: true },
+          { catId: 'cat_beta', displayName: 'Beta', nickname: 'beta', available: true },
+        ];
+      },
+      async get(catId) {
+        if (catId === 'cat_alpha') return { catId: 'cat_alpha', displayName: 'Alpha', nickname: 'alpha', available: true };
+        if (catId === 'cat_beta') return { catId: 'cat_beta', displayName: 'Beta', nickname: 'beta', available: true };
+        return null;
+      },
+    },
+    log() {},
+  };
+
+  const service = new PlansService(host, () => currentNow);
+  const owner = { ownerId: 'owner_r3', actorId: 'owner_r3', isOwner: true, threadId: 'thr_main' };
+  const alphaActor = { ownerId: 'owner_r3', actorId: 'cat_alpha', isOwner: false, threadId: 'thr_main' };
+  const betaActor = { ownerId: 'owner_r3', actorId: 'cat_beta', isOwner: false, threadId: 'thr_main' };
+
+  // 1. Canonicalize nickname assignee in note()/set()/imported plans before enforcing `by: 'member'` peer review
+  const aliasImported = await service.importLegacyBacklog(owner, [
+    { id: 'bl_alias_acc', title: '别名指派验收', status: 'dispatched', claimedBy: 'alpha', dispatchedThreadId: 'thr_main' },
+  ]);
+  const aliasPlanId = aliasImported.importedIds[0]!;
+  const withMemberCheck = await service.set(owner, {
+    id: aliasPlanId,
+    acceptance: [{ entry: 'PR', action: 'peer review', result: 'approved', by: 'member' }],
+  });
+  const memberAccId = withMemberCheck.acceptance![0]!.id;
+  await assert.rejects(
+    () => service.set(alphaActor, { id: aliasPlanId, check: { id: memberAccId, state: 'passed' } }),
+    (err: unknown) => err instanceof PlansError && err.status === 403,
+  );
+  // Another member (cat_beta) can pass the peer review
+  await service.set(betaActor, { id: aliasPlanId, check: { id: memberAccId, state: 'passed', note: 'LGTM' } });
+
+  // Also verify note() canonicalizes nickname assignee immediately
+  const notedAlias = await service.note(owner, { title: 'note 别名指派', assignee: 'alpha' });
+  assert.equal(notedAlias.assignee, 'cat_alpha');
+
+  // 2. Concurrent `plan_set({ at: 'thr_other' })` while start handoff is awaiting send() must be preserved on finalize
+  const destPlan = await service.note(owner, {
+    title: '并发改目标线程保留',
+    dispatch: { mode: 'existing', threadId: 'thr_main', member: 'cat_alpha' },
+  });
+  sendGate = () => {};
+  const startPromise = service.start(owner, { id: destPlan.id });
+  await new Promise((r) => setTimeout(r, 10));
+  await service.set(owner, { id: destPlan.id, at: 'thr_other' });
+  const release = sendGate!;
+  sendGate = undefined;
+  release();
+  const startedDest = await startPromise;
+  assert.equal(startedDest.plan.atThreadId, 'thr_other');
+  assert.equal(startedDest.plan.projectPath, '/repo/other');
+  assert.equal(startedDest.threadId, 'thr_other');
+  assert.equal(startedDest.plan.pendingStartClaimId, undefined);
+
+  // 3. SDK-shaped Host omitting an archived/deleted thread from threads.list({ threadIds }) keeps tick() silent
+  const omittedPlan = await service.note(
+    { ...owner, threadId: 'thr_archived_omitted' },
+    {
+      title: '宿主已省略归档线程',
+      suspended: true,
+      resumeAt: '2026-12-10T09:50:00.000Z',
+      when: '2026-12-10T09:50:00.000Z',
+      dispatch: { mode: 'new', member: 'cat_alpha' },
+    },
+  );
+  const tickOmitted = await service.tick();
+  assert.equal(tickOmitted.resumed.includes(omittedPlan.id), false);
+  assert.equal(tickOmitted.autoStarted.includes(omittedPlan.id), false);
+  assert.equal((await service.get('owner_r3', omittedPlan.id)).suspended, true);
+
+  // When threads.list() throws (Host thread visibility unavailable), tick() fails safe and stays silent
+  const liveSuspended = await service.note(owner, {
+    title: '线程查询失败时静默',
+    suspended: true,
+    resumeAt: '2026-12-10T09:50:00.000Z',
+  });
+  throwThreadList = true;
+  const tickUnavailable = await service.tick();
+  assert.equal(tickUnavailable.resumed.includes(liveSuspended.id), false);
+  assert.equal((await service.get('owner_r3', liveSuspended.id)).suspended, true);
+  throwThreadList = false;
+  const tickRecovered = await service.tick();
+  assert.equal(tickRecovered.resumed.includes(liveSuspended.id), true);
+});

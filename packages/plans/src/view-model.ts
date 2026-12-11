@@ -6,6 +6,7 @@ import {
   evaluateAutoStartHold,
   isPlanArchived,
   resolveCanonicalMemberId,
+  type ThreadArchiveLookup,
 } from './service.js';
 
 export type BoardTab = 'open' | 'later' | 'doing' | 'blocked' | 'closed' | 'all';
@@ -125,6 +126,7 @@ function toRow(
   members: ReadonlyMap<string, MemberSummary>,
   context: {
     readonly planMap: ReadonlyMap<string, Plan>;
+    readonly threadStatus?: ThreadArchiveLookup;
     readonly activeCountByMember: ReadonlyMap<string, number>;
     readonly config: PlansConfig;
     readonly now: number;
@@ -144,6 +146,7 @@ function toRow(
       plan,
       planMap: context.planMap,
       threadMap: threads,
+      threadStatus: context.threadStatus,
       memberMap: members,
       activeCountByMember: context.activeCountByMember,
       config: context.config,
@@ -155,8 +158,8 @@ function toRow(
   }
 
   const subParts: string[] = [];
-  if (isPlanArchived(plan, threads)) {
-    subParts.push('已静默（关联对话已归档）');
+  if (isPlanArchived(plan, threads, context.threadStatus)) {
+    subParts.push('已静默（关联对话已归档或不可用）');
   } else if (plan.waiting) {
     subParts.push(`卡点：等 @${plan.waiting.on}（${plan.waiting.why}）`);
   } else if (plan.suspended) {
@@ -275,13 +278,15 @@ export function buildBoardViewModel(input: {
   readonly tab: BoardTab;
   readonly query: string;
   readonly threads: ReadonlyMap<string, ThreadSummary>;
+  readonly threadStatus?: ThreadArchiveLookup;
   readonly members: ReadonlyMap<string, MemberSummary>;
   readonly config?: PlansConfig;
   readonly now?: number;
 }): BoardViewModel {
   const rowContext = {
     planMap: new Map(input.allPlans.map((p) => [p.id, p])),
-    activeCountByMember: countActivePlansByMember(input.allPlans, input.threads, input.members),
+    threadStatus: input.threadStatus,
+    activeCountByMember: countActivePlansByMember(input.allPlans, input.threads, input.members, input.threadStatus),
     config: input.config ?? DEFAULT_CONFIG,
     now: input.now ?? Date.now(),
   };
@@ -363,6 +368,7 @@ export function buildBesideViewModel(input: {
   readonly threadId: string | undefined;
   readonly tab?: BesideTab;
   readonly threads: ReadonlyMap<string, ThreadSummary>;
+  readonly threadStatus?: ThreadArchiveLookup;
   readonly members: ReadonlyMap<string, MemberSummary>;
   readonly config?: PlansConfig;
   readonly now?: number;
@@ -370,7 +376,8 @@ export function buildBesideViewModel(input: {
   const tab = input.tab ?? 'open';
   const rowContext = {
     planMap: new Map(input.allPlans.map((p) => [p.id, p])),
-    activeCountByMember: countActivePlansByMember(input.allPlans, input.threads, input.members),
+    threadStatus: input.threadStatus,
+    activeCountByMember: countActivePlansByMember(input.allPlans, input.threads, input.members, input.threadStatus),
     config: input.config ?? DEFAULT_CONFIG,
     now: input.now ?? Date.now(),
   };

@@ -345,9 +345,11 @@ export class PlansService {
     const acceptance = input.acceptance?.length
       ? withAcceptance([], input.acceptance, () => generateId('acc')).items
       : undefined;
-    const assignee =
+    const rawAssignee =
       normalizeMemberId(input.assignee) ??
       (state === 'doing' && !actor.isOwner ? normalizeMemberId(actor.actorId) : undefined);
+    const resolvedAssignee = rawAssignee ? await this.#resolveMember(rawAssignee) : null;
+    const assignee = (resolvedAssignee ? memberRecordId(resolvedAssignee) : undefined) ?? rawAssignee;
 
     return this.#store.mutate(actor.ownerId, (book) => {
       const id = generateId('plan');
@@ -469,6 +471,19 @@ export class PlansService {
   async set(actor: ServiceActor, input: SetPlanInput): Promise<Plan> {
     const now = this.#now();
     const resolvedAtThread = input.at ? await this.#resolveThread(input.at) : null;
+    const resolvedMemberInput = input.member ? await this.#resolveMember(input.member) : null;
+    const canonicalMemberInput =
+      input.member !== undefined
+        ? (resolvedMemberInput ? memberRecordId(resolvedMemberInput) : undefined) ?? normalizeMemberId(input.member)
+        : undefined;
+    const memberMapForCheck = new Map<string, MemberSummary>();
+    if (input.check !== undefined && this.#host.members) {
+      const allMembers = await this.#host.members.list().catch(() => []);
+      for (const m of allMembers) {
+        const key = memberRecordId(m);
+        if (key) memberMapForCheck.set(key, m);
+      }
+    }
 
     return this.#store.mutate(actor.ownerId, (book) => {
       const index = book.plans.findIndex((p) => p.id === input.id);
@@ -585,7 +600,7 @@ export class PlansService {
 
       let assignee = current.assignee;
       if (input.member !== undefined) {
-        assignee = normalizeMemberId(input.member);
+        assignee = canonicalMemberInput;
         if (assignee !== current.assignee) {
           nextTrail.push({
             at: now,
@@ -644,10 +659,12 @@ export class PlansService {
         if (!acceptance?.length) {
           throw new PlansError(400, '当前规划没有可记录结果的验收项');
         }
+        const canonicalActorId = resolveCanonicalMemberId(actor.actorId, memberMapForCheck) ?? actor.actorId;
+        const canonicalAssignee = resolveCanonicalMemberId(assignee, memberMapForCheck);
         const checked = checkAcceptance(
           acceptance,
           input.check,
-          { id: actor.actorId, isOwner: actor.isOwner, assignee },
+          { id: canonicalActorId, isOwner: actor.isOwner, assignee: canonicalAssignee },
           now,
         );
         acceptance = checked.items;
@@ -955,13 +972,15 @@ export class PlansService {
           ? { ...cleanStep, where: handoffMessageId ?? targetThreadId }
           : cleanStep;
       });
+      const destinationChanged = current.atThreadId !== reservation.initialThreadId;
+      const projectChanged = current.projectPath !== reservation.initialProjectPath;
       const next: Plan = {
         ...rest,
         ...(current.pendingStartClaimId && current.pendingStartClaimId !== claimId
           ? { pendingStartClaimId: current.pendingStartClaimId }
           : {}),
-        ...(targetThreadId ? { atThreadId: targetThreadId } : {}),
-        ...(projectPath ? { projectPath } : {}),
+        ...(!destinationChanged && targetThreadId ? { atThreadId: targetThreadId } : {}),
+        ...(!destinationChanged && !projectChanged && projectPath ? { projectPath } : {}),
         trail: nextTrail,
       };
       return {
@@ -970,7 +989,7 @@ export class PlansService {
       };
     });
 
-    return { plan: finalized, threadId: targetThreadId, handoffMessageId };
+    return { plan: finalized, threadId: finalized.atThreadId ?? targetThreadId, handoffMessageId };
   }
 
   /**
@@ -1115,7 +1134,10 @@ export class PlansService {
       if (key) memberMap.set(key, m);
     }
 
-    const loadThreadsForPlans = async (plans: readonly Plan[]): Promise<Map<string, ThreadSummary>> => {
+    const loadThreadsForPlans = async (plans: readonly Plan[]): Promise<{
+      readonly threads: Map<string, ThreadSummary>;
+      readonly status: ThreadArchiveLookup;
+    }> => {
       const ids = new Set<string>();
       for (const p of plans) {
         if (p.homeThreadId) ids.add(p.homeThreadId);
@@ -1123,23 +1145,29 @@ export class PlansService {
         if (p.dispatch?.threadId) ids.add(p.dispatch.threadId);
       }
       const map = new Map<string, ThreadSummary>();
-      if (this.#host.threads && ids.size > 0) {
-        const list = await this.#host.threads.list({ threadIds: [...ids] }).catch(() => []);
-        for (const t of list) map.set(t.id, t);
+      if (!this.#host.threads || ids.size === 0) {
+        return { threads: map, status: { queriedIds: new Set<string>(), unavailable: false } };
       }
-      return map;
+      try {
+        const list = await this.#host.threads.list({ threadIds: [...ids] });
+        for (const t of list) map.set(t.id, t);
+        return { threads: map, status: { queriedIds: ids, unavailable: false } };
+      } catch {
+        // Fail safe when thread visibility cannot be queried: silence linked plans in tick().
+        return { threads: map, status: { queriedIds: ids, unavailable: true } };
+      }
     };
 
     for (const ownerId of owners) {
       const initialBook = await this.#store.read(ownerId);
-      const threadMap = await loadThreadsForPlans(initialBook.plans);
+      const { threads: threadMap, status: threadStatus } = await loadThreadsForPlans(initialBook.plans);
 
-      // 1. Auto-resume expired holds (archived threads stay silent)
+      // 1. Auto-resume expired holds (archived or Host-omitted threads stay silent)
       const resumedIds = await this.#store.mutate(ownerId, (book) => {
         const hit: string[] = [];
         const nextPlans = book.plans.map((plan) => {
           if (!plan.suspended || !plan.resumeAt) return plan;
-          if (isPlanArchived(plan, threadMap)) return plan;
+          if (isPlanArchived(plan, threadMap, threadStatus)) return plan;
           const dueAt = parseIsoTime(plan.resumeAt);
           if (dueAt === undefined || dueAt > now) return plan;
           hit.push(plan.id);
@@ -1154,17 +1182,18 @@ export class PlansService {
       });
       resumed.push(...resumedIds);
 
-      // 2. Auto-start eligible plans (archived plans/targets stay silent; quota threshold defaults to 100 = no hold)
+      // 2. Auto-start eligible plans (archived/omitted plans & targets stay silent; quota threshold defaults to 100 = no hold)
       if (config.autoStart) {
         const book = await this.#store.read(ownerId);
         const planMap = new Map(book.plans.map((p) => [p.id, p]));
-        const activeCountByMember = countActivePlansByMember(book.plans, threadMap, memberMap);
+        const activeCountByMember = countActivePlansByMember(book.plans, threadMap, memberMap, threadStatus);
         for (const plan of book.plans) {
           if (plan.state !== 'later' || plan.suspended || !plan.dispatch) continue;
           const hold = evaluateAutoStartHold({
             plan,
             planMap,
             threadMap,
+            threadStatus,
             memberMap,
             activeCountByMember,
             config,
@@ -1192,11 +1221,11 @@ export class PlansService {
         }
       }
 
-      // 3. Lightweight stall reminders (archived plans stay silent)
+      // 3. Lightweight stall reminders (archived/omitted plans stay silent)
       const latestBook = await this.#store.read(ownerId);
       for (const plan of latestBook.plans) {
         if (plan.state !== 'doing' || plan.suspended) continue;
-        if (isPlanArchived(plan, threadMap)) continue;
+        if (isPlanArchived(plan, threadMap, threadStatus)) continue;
         if (plan.lastRemindedAt !== undefined && now - plan.lastRemindedAt < stallMs) continue;
 
         let reason: string | undefined;
@@ -1286,30 +1315,54 @@ export function resolveOwnerId(raw: string | undefined): string {
   return trimmed || DEFAULT_OWNER_ID;
 }
 
+export interface ThreadArchiveLookup {
+  readonly queriedIds: ReadonlySet<string>;
+  readonly unavailable?: boolean;
+}
+
+function isThreadUnavailableOrArchived(
+  threadId: string | undefined,
+  threads: ReadonlyMap<string, ThreadSummary>,
+  status?: ThreadArchiveLookup,
+): boolean {
+  if (!threadId) return false;
+  const thread = threads.get(threadId);
+  if (thread?.archived) return true;
+  if (!thread && status) {
+    if (status.unavailable) return true;
+    if (status.queriedIds.has(threadId)) return true;
+  }
+  return false;
+}
+
 export function isPlanArchived(
   plan: Plan,
   threads: ReadonlyMap<string, ThreadSummary>,
+  status?: ThreadArchiveLookup,
 ): boolean {
-  const homeArchived = Boolean(plan.homeThreadId && threads.get(plan.homeThreadId)?.archived);
-  const atArchived = Boolean(plan.atThreadId && threads.get(plan.atThreadId)?.archived);
-  return homeArchived || atArchived;
+  return (
+    isThreadUnavailableOrArchived(plan.homeThreadId, threads, status) ||
+    isThreadUnavailableOrArchived(plan.atThreadId, threads, status)
+  );
 }
 
 export function isDispatchTargetArchived(
   plan: Plan,
   threads: ReadonlyMap<string, ThreadSummary>,
+  status?: ThreadArchiveLookup,
 ): boolean {
-  return Boolean(plan.dispatch?.threadId && threads.get(plan.dispatch.threadId)?.archived);
+  return isThreadUnavailableOrArchived(plan.dispatch?.threadId, threads, status);
 }
 
 export function countActivePlansByMember(
   plans: readonly Plan[],
   threads: ReadonlyMap<string, ThreadSummary>,
   members?: ReadonlyMap<string, MemberSummary>,
+  threadStatus?: ThreadArchiveLookup,
 ): Map<string, number> {
   const counts = new Map<string, number>();
   for (const p of plans) {
-    if (p.state === 'doing' && !p.suspended && p.assignee && !isPlanArchived(p, threads)) {
+    if (p.state === 'doing' && !p.suspended && p.assignee && !isPlanArchived(p, threads, threadStatus)) {
       const canonical = resolveCanonicalMemberId(p.assignee, members) ?? p.assignee;
       counts.set(canonical, (counts.get(canonical) ?? 0) + 1);
     }
@@ -1339,17 +1392,18 @@ export function evaluateAutoStartHold(input: {
   readonly plan: Plan;
   readonly planMap: ReadonlyMap<string, Plan>;
   readonly threadMap: ReadonlyMap<string, ThreadSummary>;
+  readonly threadStatus?: ThreadArchiveLookup;
   readonly memberMap: ReadonlyMap<string, MemberSummary>;
   readonly activeCountByMember: ReadonlyMap<string, number>;
   readonly config: PlansConfig;
   readonly now: number;
 }): AutoStartHold | undefined {
-  const { plan, planMap, threadMap, memberMap, activeCountByMember, config, now } = input;
+  const { plan, planMap, threadMap, threadStatus, memberMap, activeCountByMember, config, now } = input;
   if (!config.autoStart) {
     return { code: 'disabled', reason: '自动开工已关闭' };
   }
-  if (isPlanArchived(plan, threadMap) || isDispatchTargetArchived(plan, threadMap)) {
-    return { code: 'archived', reason: '关联对话已归档（自动开工静默）' };
+  if (isPlanArchived(plan, threadMap, threadStatus) || isDispatchTargetArchived(plan, threadMap, threadStatus)) {
+    return { code: 'archived', reason: '关联对话已归档或不可用（自动开工静默）' };
   }
   const refs = planRefs(plan.dependencies);
   const dueAt = parseIsoTime(plan.when);

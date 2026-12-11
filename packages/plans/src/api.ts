@@ -13,7 +13,12 @@ import {
   type LegacyBacklogItem,
   type Plan,
 } from './model.js';
-import { resolveOwnerId, type PlansService, type ServiceActor } from './service.js';
+import {
+  resolveOwnerId,
+  type PlansService,
+  type ServiceActor,
+  type ThreadArchiveLookup,
+} from './service.js';
 import {
   buildBesideViewModel,
   buildBoardViewModel,
@@ -65,6 +70,7 @@ async function resolveMetadataMaps(
   extraThreadId?: string,
 ): Promise<{
   readonly threads: Map<string, ThreadSummary>;
+  readonly threadStatus: ThreadArchiveLookup;
   readonly members: Map<string, MemberSummary>;
 }> {
   const threadIds = new Set<string>();
@@ -73,15 +79,18 @@ async function resolveMetadataMaps(
     if (p.homeThreadId) threadIds.add(p.homeThreadId);
     if (p.atThreadId) threadIds.add(p.atThreadId);
     if (p.from.threadId) threadIds.add(p.from.threadId);
+    if (p.dispatch?.threadId) threadIds.add(p.dispatch.threadId);
   }
 
   const threads = new Map<string, ThreadSummary>();
+  let threadStatus: ThreadArchiveLookup = { queriedIds: new Set<string>(), unavailable: false };
   if (host.threads && threadIds.size > 0) {
     try {
       const list = await host.threads.list({ threadIds: [...threadIds] });
       for (const t of list) threads.set(t.id, t);
+      threadStatus = { queriedIds: threadIds, unavailable: false };
     } catch {
-      // Ignore host thread lookup failures and fall back to IDs.
+      threadStatus = { queriedIds: threadIds, unavailable: true };
     }
   }
 
@@ -98,7 +107,7 @@ async function resolveMetadataMaps(
     }
   }
 
-  return { threads, members };
+  return { threads, threadStatus, members };
 }
 
 function extractLegacyItems(body: Record<string, unknown>): LegacyBacklogItem[] {
@@ -147,7 +156,7 @@ export async function handlePlansApi(
 
       const allPlans = await service.list(actor.ownerId, { closed: true });
       const threadId = readString(query, 'threadId');
-      const [{ threads, members }, config] = await Promise.all([
+      const [{ threads, threadStatus, members }, config] = await Promise.all([
         resolveMetadataMaps(host, allPlans, threadId),
         service.readConfig(),
       ]);
@@ -156,7 +165,7 @@ export async function handlePlansApi(
         const besideTab = normalizeBesideTab(readString(query, 'besideTab'));
         return json(
           200,
-          buildBesideViewModel({ allPlans, threadId, tab: besideTab, threads, members, config }),
+          buildBesideViewModel({ allPlans, threadId, tab: besideTab, threads, threadStatus, members, config }),
         );
       }
 
@@ -164,7 +173,7 @@ export async function handlePlansApi(
       const q = readString(query, 'q') ?? '';
       return json(
         200,
-        buildBoardViewModel({ allPlans, tab, query: q, threads, members, config }),
+        buildBoardViewModel({ allPlans, tab, query: q, threads, threadStatus, members, config }),
       );
     }
 
