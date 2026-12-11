@@ -15,8 +15,8 @@
     },
     {
       "pluginId": "official.storage-governance",
-      "version": "0.1.0-alpha.25",
-      "integrity": "sha512-jAF1Uvdr0WNAm+HCuu8a8R3g9HQslWDPJczk5YwS9UTPQeRfY79ZIwa6qgiVNLPvD51DNopNDzcCvwqmMAPiRQ==",
+      "version": "0.1.0-alpha.26",
+      "integrity": "sha512-UKYPoPVvddo7VUeeyL1Kch0JC48b6vFbtDAWiuV5sms28Ez0uP7dPB+aMFNwhCtX2/Hxj6up9EhchsCGG5zcgQ==",
       "disposition": "defer",
       "owner": "whutzefengxie-ops",
       "reviewBy": "2026-12-24T00:00:00Z",
@@ -48,8 +48,8 @@
     },
     {
       "pluginId": "dev.clowder.genoffice-docx",
-      "version": "0.1.0-alpha.10",
-      "integrity": "sha512-049EafWIjjlzcytpFigRIOVwUTwc2mmnjFTxzOxvCJJE5vEAzwY9W+1JxdFBo4rRR6iaZI5cbZVsT2rbheDChg==",
+      "version": "0.1.0-alpha.11",
+      "integrity": "sha512-JwspICQhIa0lp2POqilTLU26eCqi86LC3KEJm8Q1v1r6EfmKqR79lm3b/Cq7mHsnLL9sJGeLO1x/pGMMtR834g==",
       "disposition": "defer",
       "owner": "whutzefengxie-ops",
       "reviewBy": "2026-12-24T00:00:00Z",
@@ -59,8 +59,8 @@
     },
     {
       "pluginId": "official.feedback",
-      "version": "0.1.1-alpha.1",
-      "integrity": "sha512-RDLZIeJw50Zx3D/ocjUA9cx5H13C6UxKuknQwhZL8AnRg+6fte2G0tXCxc6BdfPNzqieLLz5qAeLLSXT0GapHA==",
+      "version": "0.1.1-alpha.2",
+      "integrity": "sha512-qmKZBHCPxaEHhDe3achdp9hC5oyEk21nBl/lt0wI7DycvyAprmd2hDsrCNqPECrT+OxnXumN28EgFjBpTc1Frg==",
       "disposition": "defer",
       "owner": "whutzefengxie-ops",
       "reviewBy": "2026-12-24T00:00:00Z",
