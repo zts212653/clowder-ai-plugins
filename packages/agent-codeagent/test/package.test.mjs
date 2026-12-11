@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { access, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
-import { validateManifest } from '../../plugin-contract/dist/index.js';
 
 const artifact = process.env.CODEAGENT_PACKAGE_DIR;
 const base = artifact ? resolve(artifact) : undefined;
@@ -12,6 +12,13 @@ const read = (file) =>
 const exists = async (file) => {
   await access(base ? join(base, file) : new URL(`../${file}`, import.meta.url));
 };
+
+// The adapter archive workflow tests clean checkouts where the workspace
+// contract package has not been built. Keep this dependency optional: the
+// manifest assertions below must stand on their own, and the schema validator
+// only adds coverage when its built entry is available.
+const contractEntry = new URL('../../plugin-contract/dist/index.js', import.meta.url);
+const contract = existsSync(contractEntry) ? await import(contractEntry.href) : undefined;
 
 function proseOf(text) {
   return text
@@ -27,22 +34,46 @@ test('CodeAgent package declares the dual adapter contract', async () => {
 
   assert.equal(pkg.name, '@clowder-ai/agent-codeagent');
   assert.equal(pkg.version, '0.2.0-alpha.1');
+  assert.equal(pkg.private, true);
   assert.equal(pkg.exports['.'], './dist/entrypoint.mjs');
   assert.equal(pkg.exports['./manifest'], './plugin.yaml');
   assert.equal(pkg.scripts.build, 'node ../../scripts/build-acp-agent.mjs --native-helper --entry=cli-helper:src/cli/helper.mjs');
   assert.ok(pkg.files.includes('README.en.md'));
 
-  const validation = validateManifest(manifest);
-  assert.equal(validation.valid, true, JSON.stringify(validation.errors));
   assert.equal(manifest.pluginId, 'official.agent-codeagent');
+  assert.equal(manifest.name, 'CodeAgent');
   assert.equal(manifest.version, pkg.version);
-  assert.equal(manifest.runtime.entrypoint, 'dist/entrypoint.mjs');
+  assert.match(manifest.contractVersion, /^\d+\.\d+\.\d+-candidate\.\d+$/u);
+  assert.deepEqual(manifest.icon, { type: 'svg', src: 'assets/icon.svg' });
+  assert.equal(manifest.description.default, '接入 CodeAgent serve 与 CLI 原生会话。');
+  assert.equal(
+    manifest.description.translations.en,
+    'Adapt native CodeAgent serve and CLI sessions.',
+  );
+  assert.deepEqual(manifest.runtime, {
+    transport: 'builtin',
+    entrypoint: 'dist/entrypoint.mjs',
+    dataDirectory: 'agent-codeagent',
+  });
+  assert.equal(pkg.exports['.'], `./${manifest.runtime.entrypoint}`);
   assert.deepEqual(
-    manifest.features.map(({ id }) => id),
-    ['codeagent', 'codeagent-cli'],
+    manifest.features.map(({ id, name }) => [id, name]),
+    [
+      ['codeagent', 'CodeAgent'],
+      ['codeagent-cli', 'CodeAgent CLI'],
+    ],
   );
 
+  if (contract) {
+    const validation = contract.validateManifest(manifest);
+    assert.equal(validation.valid, true, JSON.stringify(validation.errors));
+  }
+
   assert.equal(adapter.protocolVersion, 2);
+  assert.deepEqual(
+    adapter.adapters.map(({ id }) => id),
+    manifest.features.map(({ id }) => id),
+  );
   assert.deepEqual(
     adapter.adapters.map(({ id, clientId, carriers }) => [id, clientId, carriers]),
     [
