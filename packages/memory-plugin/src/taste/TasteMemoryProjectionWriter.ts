@@ -1,13 +1,6 @@
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-} from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { basename } from 'node:path';
 import type { TasteMemoryOwnerAction } from '@clowder-ai/plugin-memory-contract/taste';
 import { parseDocument } from 'yaml';
 import {
@@ -21,7 +14,14 @@ import { projectTasteIndex } from './taste-index-projection.js';
 import { parseTasteVignette, type TasteDecisionPayload, type TasteMemoryVisibility } from './TasteMemoryReader.js';
 import { serializeTasteFrontmatter } from './taste-frontmatter-serialization.js';
 import { validTasteSourcePath } from './taste-memory-identity.js';
-import { atomicWriteTasteFile, hasLocalTasteTombstoneSync, tasteTombstonePath } from './taste-local-storage.js';
+import {
+  atomicWriteContainedTasteFile,
+  hasLocalTasteTombstoneSync,
+  readContainedTasteFileSync,
+  removeContainedTasteFile,
+  TasteLocalPathBoundaryError,
+  tasteTombstonePath,
+} from './taste-local-storage.js';
 
 export class TasteMemoryMutationError extends Error {
   constructor(readonly code: 'not_available' | 'stale_revision' | 'source_unavailable') {
@@ -62,7 +62,7 @@ export class TasteMemoryProjectionWriter {
       if (localPublicRoot) {
         if (existsSync(localPublicRoot)) {
           const canonicalLocal = realpathSync(localPublicRoot);
-          const localContent = readCanonicalFile(resolve(canonicalLocal, sourcePath));
+          const localContent = readCanonicalFile(canonicalLocal, sourcePath);
           if (localContent !== null) {
             const parsed = parseForSource(localContent, sourcePath, true);
             return parsed ? { revision: revisionOf(localContent), status: parsed.status, payload: parsed.payload } : null;
@@ -88,7 +88,7 @@ export class TasteMemoryProjectionWriter {
     }
     const privateRoot = sourcePath.startsWith('private/') ? this.repository.privateRoot?.() : undefined;
     const root = realpathSync(privateRoot ?? (await resolveCanonicalTasteRoot(this.repository)));
-    const content = readCanonicalFile(resolve(root, sourcePath));
+    const content = readCanonicalFile(root, sourcePath);
     if (content === null) return null;
     const parsed = parseForSource(content, sourcePath, true);
     return parsed ? { revision: revisionOf(content), status: parsed.status, payload: parsed.payload } : null;
@@ -121,20 +121,19 @@ export class TasteMemoryProjectionWriter {
   ): Promise<TasteMemoryProjectionResult> {
     mkdirSync(localPublicRoot, { recursive: true });
     const canonicalRoot = realpathSync(localPublicRoot);
-    const target = resolve(canonicalRoot, input.sourcePath);
     const recordTargetRevision = async (revision: string | null) => {
       await input.recordTargetRevision(revision);
       await this.options.assertPrivateWriteCurrent?.();
     };
-    const localCurrent = readCanonicalFile(target);
+    const localCurrent = readCanonicalFile(canonicalRoot, input.sourcePath);
     if (localCurrent !== null) {
       const result = await projectInRoot(canonicalRoot, { ...input, recordTargetRevision });
       return result.projection;
     }
 
-    const tombstonePath = resolve(canonicalRoot, tasteTombstonePath(input.sourcePath));
+    const tombstoneRelPath = tasteTombstonePath(input.sourcePath);
     const exactTombstone = tasteTombstone(input.ownerUserId, input.sourcePath, input.command);
-    const existingTombstone = readCanonicalFile(tombstonePath);
+    const existingTombstone = readCanonicalFile(canonicalRoot, tombstoneRelPath);
     if (input.command.action === 'hard_forget') {
       if (
         existingTombstone === exactTombstone ||
@@ -159,7 +158,7 @@ export class TasteMemoryProjectionWriter {
       const parsed = parseForSource(snapshotContent, input.sourcePath, true);
       if (!parsed) throw new TasteMemoryMutationError('source_unavailable');
       await recordTargetRevision(null);
-      atomicWriteTasteFile(tombstonePath, exactTombstone);
+      writeCanonicalFile(canonicalRoot, tombstoneRelPath, exactTombstone);
       projectIndexFile(canonicalRoot, input.sourcePath, null);
       return { sourcePath: input.sourcePath, revision: null, status: 'forgotten' };
     }
@@ -178,7 +177,7 @@ export class TasteMemoryProjectionWriter {
     if (!nextParsed) throw new TasteMemoryMutationError('source_unavailable');
     const nextRevision = revisionOf(next);
     await recordTargetRevision(nextRevision);
-    atomicWriteTasteFile(target, next);
+    writeCanonicalFile(canonicalRoot, input.sourcePath, next);
     projectIndexFile(canonicalRoot, input.sourcePath, nextParsed.status === 'active' ? nextParsed.payload : null);
     return { sourcePath: input.sourcePath, revision: nextRevision, status: nextParsed.status };
   }
@@ -244,14 +243,13 @@ async function projectInRoot(
   },
 ): Promise<{ changed: boolean; projection: TasteMemoryProjectionResult }> {
   const canonicalRoot = realpathSync(root);
-  const target = resolve(canonicalRoot, input.sourcePath);
-  const tombstonePath = resolve(canonicalRoot, tasteTombstonePath(input.sourcePath));
+  const tombstoneRelPath = tasteTombstonePath(input.sourcePath);
   const exactTombstone = tasteTombstone(input.ownerUserId, input.sourcePath, input.command);
   if (input.command.action === 'hard_forget') {
     await input.recordTargetRevision(null);
-    return projectHardForget(canonicalRoot, target, tombstonePath, exactTombstone, input);
+    return projectHardForget(canonicalRoot, input.sourcePath, tombstoneRelPath, exactTombstone, input);
   }
-  const current = readCanonicalFile(target);
+  const current = readCanonicalFile(canonicalRoot, input.sourcePath);
   if (current === null) throw new TasteMemoryMutationError('not_available');
   const currentRevision = revisionOf(current);
   if (input.knownTargetRevision && currentRevision === input.knownTargetRevision) {
@@ -277,7 +275,7 @@ async function projectInRoot(
   const nextRevision = revisionOf(next);
   await input.recordTargetRevision(nextRevision);
   const fileChanged = next !== current;
-  if (fileChanged) atomicWriteTasteFile(target, next);
+  if (fileChanged) writeCanonicalFile(canonicalRoot, input.sourcePath, next);
   const indexChanged = projectIndexFile(
     canonicalRoot,
     input.sourcePath,
@@ -291,13 +289,13 @@ async function projectInRoot(
 
 function projectHardForget(
   root: string,
-  target: string,
-  tombstonePath: string,
+  sourceRelPath: string,
+  tombstoneRelPath: string,
   exactTombstone: string,
   input: { ownerUserId: string; sourcePath: string; command: TasteMemoryOwnerAction },
 ): { changed: boolean; projection: TasteMemoryProjectionResult } {
-  const current = readCanonicalFile(target);
-  const existingTombstone = readCanonicalFile(tombstonePath);
+  const current = readCanonicalFile(root, sourceRelPath);
+  const existingTombstone = readCanonicalFile(root, tombstoneRelPath);
   if (current === null) {
     // Accept only the two emitted serializations, retaining every owner/request/
     // revision field and leaving existing compact tombstones byte-for-byte intact.
@@ -315,8 +313,8 @@ function projectHardForget(
   if (revisionOf(current) !== input.command.expectedRevision) throw new TasteMemoryMutationError('stale_revision');
   const parsed = parseForSource(current, input.sourcePath, true);
   if (!parsed) throw new TasteMemoryMutationError('source_unavailable');
-  atomicWriteTasteFile(tombstonePath, exactTombstone);
-  rmSync(target);
+  writeCanonicalFile(root, tombstoneRelPath, exactTombstone);
+  removeCanonicalFile(root, sourceRelPath);
   projectIndexFile(root, input.sourcePath, null);
   return { changed: true, projection: { sourcePath: input.sourcePath, revision: null, status: 'forgotten' } };
 }
@@ -365,11 +363,11 @@ function applyTasteCorrectionPatch(
 
 function projectIndexFile(root: string, sourcePath: string, payload: TasteDecisionPayload | null): boolean {
   if (!sourcePath.startsWith('docs/taste/vignettes/')) return false;
-  const indexPath = join(root, 'docs/taste/index.md');
-  const current = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : null;
+  const indexRelPath = 'docs/taste/index.md';
+  const current = readCanonicalFile(root, indexRelPath);
   const next = projectTasteIndex(current, sourcePath, payload);
   if (current === next) return false;
-  atomicWriteTasteFile(indexPath, next);
+  writeCanonicalFile(root, indexRelPath, next);
   return true;
 }
 
@@ -378,13 +376,37 @@ function parseForSource(content: string, sourcePath: string, includeRetired: boo
   return parseTasteVignette(content, visibility, includeRetired);
 }
 
-function readCanonicalFile(path: string): string | null {
-  if (!existsSync(path)) return null;
-  const stat = lstatSync(path);
-  if (!stat.isFile() || stat.isSymbolicLink() || realpathSync(path) !== path) {
-    throw new TasteMemoryMutationError('source_unavailable');
+function readCanonicalFile(root: string, relativePath: string): string | null {
+  try {
+    return readContainedTasteFileSync(root, relativePath);
+  } catch (error) {
+    if (error instanceof TasteLocalPathBoundaryError) {
+      throw new TasteMemoryMutationError('source_unavailable');
+    }
+    throw error;
   }
-  return readFileSync(path, 'utf8');
+}
+
+function writeCanonicalFile(root: string, relativePath: string, content: string): void {
+  try {
+    atomicWriteContainedTasteFile(root, relativePath, content);
+  } catch (error) {
+    if (error instanceof TasteLocalPathBoundaryError) {
+      throw new TasteMemoryMutationError('source_unavailable');
+    }
+    throw error;
+  }
+}
+
+function removeCanonicalFile(root: string, relativePath: string): void {
+  try {
+    removeContainedTasteFile(root, relativePath);
+  } catch (error) {
+    if (error instanceof TasteLocalPathBoundaryError) {
+      throw new TasteMemoryMutationError('source_unavailable');
+    }
+    throw error;
+  }
 }
 
 function revisionOf(content: string): string {

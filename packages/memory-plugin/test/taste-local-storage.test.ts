@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -13,8 +13,11 @@ import { createTasteWriteDispatch } from '../dist/operations/taste-write.js';
 import { CanonicalTasteMemoryCueSource } from '../dist/cue/sources/TasteMemoryCueSource.js';
 import { PublishedDocumentSource } from '../dist/indexer/PublishedDocumentSource.js';
 import { openMemoryStorage } from '../dist/open-memory-storage.js';
+import { TasteMemoryProjectionWriter } from '../dist/taste/TasteMemoryProjectionWriter.js';
+import { TasteMemoryReader } from '../dist/taste/TasteMemoryReader.js';
 import { FileTasteRepository } from '../dist/taste/TasteRepository.js';
 import { tasteMemoryId } from '../dist/taste/taste-memory-identity.js';
+import { createVignetteWriter, deriveSlug, formatVignette } from '../dist/taste/writeVignette.js';
 import { createMemoryPluginModule } from '../dist/plugin-entrypoint.js';
 import { fakeKv, host, manifest } from './host-fixture.js';
 
@@ -753,4 +756,416 @@ test('end-to-end taste.propose -> approve -> view.list -> view.source works with
   } finally {
     await active.stop?.({ reason: 'test-end' });
   }
+});
+
+test('local public and sensitive writes enforce final authority fence after async reads with zero side effects on revoke', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'taste-local-fence-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dataPath = join(root, 'plugin-data');
+  await mkdir(dataPath, { recursive: true });
+
+  // 1. Direct createVignetteWriter (public): binding revoked during publishedSnapshot -> zero file, zero index
+  let activeBinding = true;
+  let fenceCalls = 0;
+  const pubProposal = {
+    id: 'taste-fence-pub001',
+    catId: 'neo',
+    privacy: 'public' as const,
+    dimension: 'cognitive-honesty' as const,
+    createdAt: 1796993000000,
+    quote: 'Must not materialize after revocation.',
+    scene: 'Checking write fence after async snapshot read.',
+    tags: ['fence'],
+    decisionDigest: 'b'.repeat(64),
+  };
+  const fencedRepo = {
+    localPublicRoot: () => dataPath,
+    privateRoot: () => dataPath,
+    canonicalRoot: () => { throw new Error('no git'); },
+    gitCheckoutRoot: () => { throw new Error('no git'); },
+    approvalLockKey: () => dataPath,
+    async publishedSnapshot() {
+      activeBinding = false;
+      return null;
+    },
+  };
+  await assert.rejects(
+    createVignetteWriter(fencedRepo, {
+      beforePush: async () => {
+        fenceCalls++;
+        if (!activeBinding) throw new Error('source binding revoked');
+      },
+    })(pubProposal),
+    /source binding revoked/,
+  );
+  assert.equal(fenceCalls, 1);
+  assert.equal(existsSync(join(dataPath, `docs/taste/vignettes/${deriveSlug(pubProposal)}.md`)), false);
+  assert.equal(existsSync(join(dataPath, 'docs/taste/index.md')), false);
+
+  // 2. Sensitive sibling path also runs final write fence before file write
+  let sensitiveFenceCalls = 0;
+  const prvProposal = { ...pubProposal, id: 'taste-fence-prv001', privacy: 'sensitive' as const };
+  await assert.rejects(
+    createVignetteWriter(fencedRepo, {
+      beforePush: async () => {
+        sensitiveFenceCalls++;
+        throw new Error('sensitive fence denied');
+      },
+    })(prvProposal),
+    /sensitive fence denied/,
+  );
+  assert.equal(sensitiveFenceCalls, 1);
+  assert.equal(existsSync(join(dataPath, `private/taste/${deriveSlug(prvProposal)}.md`)), false);
+
+  // 3. Full taste.proposal.decide: revoked origin leaves zero file, zero index, zero checkpoint
+  const legacyEvidence = join(root, 'missing-evidence.sqlite');
+  const threadId = 'thread-fence-e2e';
+  const sourceMessageId = 'msg-fence-origin';
+  const cardMessageId = 'msg-fence-card';
+  const messages = new Map([
+    [
+      sourceMessageId,
+      {
+        id: sourceMessageId,
+        threadId,
+        userId: owner,
+        catId: null,
+        content: 'Original message to revoke.',
+        mentions: [],
+        timestamp: 1796993000000,
+        sourceRevision: 'rev-fence',
+        from: { kind: 'user' as const, userId: owner },
+      },
+    ],
+  ]);
+  const e2eDataPath = join(root, 'e2e-fence-data');
+  const base = host(fakeKv().port, legacyEvidence, root) as ReturnType<typeof host> &
+    Pick<MemoryHostPorts, 'memorySource'>;
+  let invocationCurrent = true;
+  const ports = {
+    ...base,
+    dataPath: e2eDataPath,
+    memoryDatabase: { canonicalPath: legacyEvidence, storageFormat: 1 as const, installPrivateSqlite: true as const },
+    memoryData: { dataDir: root, eventDbPath: ':memory:', tasteOwnerUserId: owner },
+    memorySource: {
+      ...base.memorySource,
+      async caller() {
+        return { userId: owner, viewer: { type: 'user' as const }, threadId, invocationId: 'inv-fence', privateOwnerAccess: true };
+      },
+      async assertCurrent() {
+        if (!invocationCurrent) throw new Error('invocation revoked');
+      },
+    },
+    threads: {
+      ...base.threads,
+      async get(id: string) {
+        return id === threadId
+          ? { id, createdBy: owner, deepLinkUrl: `/thread/${id}`, title: 'Fence Thread', preferredCats: [], featureRefs: [], createdAt: 1, lastActiveAt: 2 }
+          : null;
+      },
+      async list() { return []; },
+      async readMessages() { return []; },
+      async invocationBinding() { return { kind: 'unverified' as const }; },
+    },
+    messaging: {
+      ...base.messaging,
+      async get(id: string) { return messages.get(id) ?? null; },
+      async findSent() { return null; },
+      async send() {
+        messages.set(cardMessageId, {
+          id: cardMessageId, threadId, userId: owner, catId: null, content: 'card',
+          mentions: [], timestamp: 2, sourceRevision: 'rev-c', from: { kind: 'user' as const, userId: owner },
+        });
+        return { messageId: cardMessageId, threadId };
+      },
+      async subscribe() {},
+      async unsubscribe() {},
+    },
+  };
+  const active = await createMemoryPluginModule().create(manifest).start(ports);
+  try {
+    const dispatch = active.actions['memory.dispatch']!;
+    const proposed = await dispatch(
+      {
+        operation: 'taste.propose',
+        input: {
+          scene: 'Revoked before write.',
+          quote: 'Original message to revoke.',
+          tags: ['fence'],
+          dimension: 'cognitive-honesty',
+          privacy: 'public',
+          clientRequestId: 'fence-e2e-proposal-001',
+        },
+      },
+      { userId: owner, threadId, invocationId: 'inv-fence', catId: 'neo', originTriggerMessageId: sourceMessageId, async assertCurrent() {} },
+    ) as { proposalId: string };
+    const preview = await dispatch(
+      { operation: 'taste.proposal.preview', input: { proposalId: proposed.proposalId } },
+      confirmedBrowserActor(),
+    ) as { digest: string };
+
+    // Revoke origin message before decide -> refused with zero file/index/checkpoint
+    messages.delete(sourceMessageId);
+    const denied = await dispatch(
+      {
+        operation: 'taste.proposal.decide',
+        input: { proposalId: proposed.proposalId, action: 'approve', decidedAt: 1796993010000, decisionDigest: preview.digest },
+      },
+      confirmedBrowserActor(),
+    ) as { status: number; code?: string };
+    assert.equal(denied.status, 409);
+    assert.equal(denied.code, 'origin_not_eligible');
+    assert.equal(existsSync(join(e2eDataPath, 'docs/taste/vignettes')), false);
+    assert.equal(existsSync(join(e2eDataPath, 'docs/taste/index.md')), false);
+    const state = await dispatch(
+      { operation: 'taste.proposal.get', input: { proposalId: proposed.proposalId } },
+      confirmedBrowserActor(),
+    ) as { status: string };
+    assert.equal(state.status, 'pending');
+
+    // Now restore origin and revoke caller mid-write via browser actor assertCurrent -> rolls back with zero file/index/checkpoint
+    messages.set(sourceMessageId, {
+      id: sourceMessageId,
+      threadId,
+      userId: owner,
+      catId: null,
+      content: 'Original message to revoke.',
+      mentions: [],
+      timestamp: 1796993000000,
+      sourceRevision: 'rev-fence',
+      from: { kind: 'user' as const, userId: owner },
+    });
+    let assertCount = 0;
+    const revokingActor = {
+      ...confirmedBrowserActor(),
+      async assertCurrent() {
+        assertCount++;
+        // Allow initial pre-claim/claim checks, then revoke on the final write fence inside writeLocalPublicVignette
+        if (assertCount >= 4) throw new Error('in-flight approval revoked');
+      },
+    };
+    const midRevoked = await dispatch(
+      {
+        operation: 'taste.proposal.decide',
+        input: { proposalId: proposed.proposalId, action: 'approve', decidedAt: 1796993020000, decisionDigest: preview.digest },
+      },
+      revokingActor,
+    ) as { status: number; detail?: string };
+    assert.equal(midRevoked.status, 500);
+    assert.match(midRevoked.detail ?? '', /in-flight approval revoked/);
+    assert.equal(existsSync(join(e2eDataPath, 'docs/taste/vignettes')), false);
+    assert.equal(existsSync(join(e2eDataPath, 'docs/taste/index.md')), false);
+    const afterMidRevoke = await dispatch(
+      { operation: 'taste.proposal.get', input: { proposalId: proposed.proposalId } },
+      confirmedBrowserActor(),
+    ) as { status: string };
+    assert.equal(afterMidRevoke.status, 'pending');
+  } finally {
+    await active.stop?.({ reason: 'test-end' });
+  }
+});
+
+test('symlinked parent dirs, leaf files, sensitive dirs, and tombstone dirs fail closed without touching outside files', { skip: process.platform === 'win32' }, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'taste-local-symlink-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const outside = join(root, 'outside');
+  await mkdir(outside, { recursive: true });
+  const victimFile = join(outside, 'victim.md');
+  await writeFile(victimFile, 'DO NOT MODIFY\n');
+
+  const sample = (id: string, privacy: 'public' | 'sensitive' = 'public') => ({
+    id,
+    catId: 'neo',
+    privacy,
+    dimension: 'authentic-expression' as const,
+    createdAt: 1796993100000,
+    quote: 'Boundary check.',
+    scene: 'Prevent symlink writes outside dataPath.',
+    tags: ['security'],
+    decisionDigest: 'c'.repeat(64),
+  });
+  const makeRepo = (data: string, snapshotContent?: string, snapshotPath?: string) => ({
+    localPublicRoot: () => data,
+    privateRoot: () => data,
+    canonicalRoot: () => { throw new Error('no git'); },
+    gitCheckoutRoot: () => { throw new Error('no git'); },
+    approvalLockKey: () => data,
+    async publishedSnapshot() {
+      if (!snapshotContent || !snapshotPath) return null;
+      return {
+        async list() { return [snapshotPath]; },
+        async read(path: string) { return path === snapshotPath ? snapshotContent : null; },
+      };
+    },
+  });
+
+  // 1. Parent symlink on docs/taste/vignettes
+  const parentData = join(root, 'parent-link-data');
+  await mkdir(join(parentData, 'docs/taste'), { recursive: true });
+  await symlink(outside, join(parentData, 'docs/taste/vignettes'));
+  const p1 = sample('taste-sym-000001');
+  await assert.rejects(createVignetteWriter(makeRepo(parentData))(p1), /not a real directory/);
+  assert.equal(existsSync(join(outside, `${deriveSlug(p1)}.md`)), false);
+
+  // 2. Leaf symlink on docs/taste/index.md and vignette target
+  const leafData = join(root, 'leaf-link-data');
+  await mkdir(join(leafData, 'docs/taste/vignettes'), { recursive: true });
+  await symlink(victimFile, join(leafData, 'docs/taste/index.md'));
+  await assert.rejects(createVignetteWriter(makeRepo(leafData))(sample('taste-sym-000002')), /not a regular file/);
+  assert.equal(await readFile(victimFile, 'utf8'), 'DO NOT MODIFY\n');
+
+  // 3. Sensitive sibling parent symlink (private/taste -> outside)
+  const privData = join(root, 'priv-link-data');
+  await mkdir(join(privData, 'private'), { recursive: true });
+  await symlink(outside, join(privData, 'private/taste'));
+  const p3 = sample('taste-sym-000003', 'sensitive');
+  await assert.rejects(createVignetteWriter(makeRepo(privData))(p3), /not a real directory/);
+  assert.equal(existsSync(join(outside, `${deriveSlug(p3)}.md`)), false);
+
+  // 4. COW / tombstone symlink in TasteMemoryProjectionWriter
+  const tombData = join(root, 'tomb-link-data');
+  await mkdir(join(tombData, 'docs/taste'), { recursive: true });
+  await symlink(outside, join(tombData, 'docs/taste/tombstones'));
+  const snapPath = 'docs/taste/vignettes/authentic-expression-security-snap01.md';
+  const snapBody = formatVignette(sample('taste-sym-snap01'));
+  const snapRev = `sha256:${createHash('sha256').update(snapBody).digest('hex')}`;
+  const writer = new TasteMemoryProjectionWriter(makeRepo(tombData, snapBody, snapPath));
+  await assert.rejects(
+    writer.apply({
+      ownerUserId: owner,
+      sourcePath: snapPath,
+      command: {
+        action: 'hard_forget',
+        requestId: 'req-symlink-tomb-0000000000000001',
+        expectedRevision: snapRev,
+        confirmed: true,
+      },
+      recordTargetRevision: async () => {},
+    }),
+    /source_unavailable/,
+  );
+  assert.equal(await readFile(victimFile, 'utf8'), 'DO NOT MODIFY\n');
+});
+
+test('partial vignette/index write recovers on identical retry, rejects mismatched content/tombstone/revoked retry', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'taste-local-partial-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dataPath = join(root, 'partial-data');
+  await mkdir(dataPath, { recursive: true });
+
+  const proposal = {
+    id: 'taste-partial-rec001',
+    catId: 'neo',
+    privacy: 'public' as const,
+    dimension: 'creative-craft' as const,
+    createdAt: 1796993200000,
+    quote: 'Keep partial writes recoverable.',
+    scene: 'Simulating failure between vignette write and index update.',
+    tags: ['recovery'],
+    decisionDigest: 'd'.repeat(64),
+  };
+
+  let injectFault = true;
+  const repo = {
+    localPublicRoot: () => dataPath,
+    privateRoot: () => dataPath,
+    canonicalRoot: () => { throw new Error('no git'); },
+    gitCheckoutRoot: () => { throw new Error('no git'); },
+    approvalLockKey: () => dataPath,
+    async publishedSnapshot() {
+      if (injectFault) {
+        injectFault = false;
+        await mkdir(join(dataPath, 'docs/taste/index.md'), { recursive: true });
+      }
+      return null;
+    },
+  };
+
+  // First attempt writes vignette then fails on index.md directory fault
+  await assert.rejects(createVignetteWriter(repo)(proposal));
+  const vignetteRelPath = `docs/taste/vignettes/${deriveSlug(proposal)}.md`;
+  assert.equal(existsSync(join(dataPath, vignetteRelPath)), true);
+
+  // Clear directory fault
+  await rm(join(dataPath, 'docs/taste/index.md'), { recursive: true, force: true });
+  assert.equal(existsSync(join(dataPath, 'docs/taste/index.md')), false);
+
+  // Mismatched content against partial vignette must still be rejected
+  await assert.rejects(
+    createVignetteWriter(repo)({ ...proposal, quote: 'Tampered content on retry.' }),
+    /publication conflict/,
+  );
+  assert.equal(existsSync(join(dataPath, 'docs/taste/index.md')), false);
+
+  // Revoked fence during partial retry must still refuse to write index
+  await assert.rejects(
+    createVignetteWriter(repo, {
+      beforePush: async () => { throw new Error('retry authority revoked'); },
+    })(proposal),
+    /retry authority revoked/,
+  );
+  assert.equal(existsSync(join(dataPath, 'docs/taste/index.md')), false);
+
+  // Identical authorized retry reconciles missing index cleanly
+  const recovered = await createVignetteWriter(repo)(proposal);
+  assert.equal(recovered.path, vignetteRelPath);
+  assert.equal(existsSync(join(dataPath, 'docs/taste/index.md')), true);
+  assert.match(await readFile(join(dataPath, 'docs/taste/index.md'), 'utf8'), new RegExp(deriveSlug(proposal)));
+
+  // Subsequent reader sees the persisted vignette cleanly
+  const reader = new TasteMemoryReader(repo, owner);
+  const readBack = await reader.read({ ownerUserId: owner, sourcePath: vignetteRelPath });
+  assert.equal(readBack?.payload.quotes[0], proposal.quote);
+});
+
+test('legacy Git-only FileTasteRepository with origin/main retains canonical main/private/taste in Cue resolution', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'taste-legacy-private-cue-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const gitRoot = join(root, 'repo');
+  await mkdir(join(gitRoot, 'docs/taste/vignettes'), { recursive: true });
+  await mkdir(join(gitRoot, 'private/taste'), { recursive: true });
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: gitRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  git('init', '-b', 'main');
+  git('config', 'user.name', 'Legacy Cue Test');
+  git('config', 'user.email', 'legacy-cue@example.invalid');
+  git('config', 'commit.gpgsign', 'false');
+
+  await writeFile(
+    join(gitRoot, 'docs/taste/vignettes/public.md'),
+    sampleVignette({
+      quote: 'Published public preference.',
+      scene: 'Legacy Git main.',
+      tags: ['public'],
+      dimension: 'authentic-expression',
+      privacy: 'public',
+      proposalId: 'legacy-pub-1',
+    }),
+  );
+  await writeFile(
+    join(gitRoot, 'private/taste/private.md'),
+    sampleVignette({
+      quote: 'Legacy private preference in main worktree.',
+      scene: 'Legacy private folder.',
+      tags: ['private'],
+      dimension: 'cognitive-honesty',
+      privacy: 'sensitive',
+      proposalId: 'legacy-prv-1',
+    }),
+  );
+  git('add', 'docs');
+  git('commit', '-m', 'Seed legacy public taste');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+
+  const legacyRepo = new FileTasteRepository(gitRoot);
+  const cueSource = new CanonicalTasteMemoryCueSource(legacyRepo, owner);
+  const resolved = await cueSource.resolve({
+    ownerUserId: owner,
+    stage: 'review',
+    selectedSkill: 'co-creation-docs',
+    featureId: 'F2411',
+  });
+  assert.ok(resolved);
+  assert.deepEqual(resolved.dimensions, ['authentic-expression', 'cognitive-honesty']);
+  assert.equal(resolved.visibility, 'owner_private');
 });

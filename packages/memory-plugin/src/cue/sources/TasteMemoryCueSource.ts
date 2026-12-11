@@ -2,10 +2,14 @@ import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PublishedTasteSnapshot } from '../../taste/PublishedTasteSnapshot.js';
-import { resolveCanonicalTasteRoot, type TasteRepository } from '../../taste/TasteRepository.js';
+import type { TasteRepository } from '../../taste/TasteRepository.js';
 import type { TasteMemoryLifecycleStore } from '../../taste/TasteMemoryLifecycleStore.js';
 import { TasteMemoryReader, type TasteMemoryReadResult } from '../../taste/TasteMemoryReader.js';
-import { hasLocalTasteTombstone, listLocalTasteDirectory } from '../../taste/taste-local-storage.js';
+import {
+  hasLocalTasteTombstone,
+  listLocalTasteDirectory,
+  resolveTasteReadRoots,
+} from '../../taste/taste-local-storage.js';
 import {
   EXPLICIT_APPROVED_TASTE_SOURCE_ANCHOR_PREFIX,
   getExplicitApprovedTasteTrigger,
@@ -305,29 +309,19 @@ export class CanonicalTasteMemoryCueSource implements TasteDimensionMapSource {
 
   /** One publication per map/bundle; installation-local and private sources work without a checked-out main worktree. */
   private async openSnapshot() {
-    const localPublicRoot = this.repository.localPublicRoot?.();
-    const published = (await this.repository.publishedSnapshot?.()) ?? null;
-    const configuredPrivateRoot = this.repository.privateRoot?.();
-    let root: string | undefined;
-    if (!published && !localPublicRoot) {
-      try {
-        root = await resolveCanonicalTasteRoot(this.repository);
-      } catch (error) {
-        if (!configuredPrivateRoot) throw error;
-      }
-    }
-    const privateRoot = configuredPrivateRoot ?? root;
+    const { localPublicRoot, privateRoot, canonicalRoot, published } = await resolveTasteReadRoots(this.repository);
+    const pinnedPublished = published ?? null;
     const reader = new TasteMemoryReader(
       {
-        canonicalRoot: () => root ?? this.repository.canonicalRoot(),
+        canonicalRoot: () => canonicalRoot ?? this.repository.canonicalRoot(),
         privateRoot: () => privateRoot,
         localPublicRoot: () => localPublicRoot,
-        approvalLockKey: () => root ?? localPublicRoot ?? privateRoot ?? 'read-only',
-        ...(published ? { publishedSnapshot: async () => published } : {}),
+        approvalLockKey: () => canonicalRoot ?? localPublicRoot ?? privateRoot ?? 'read-only',
+        ...(pinnedPublished ? { publishedSnapshot: async () => pinnedPublished } : {}),
       },
       this.ownerUserId,
       { lifecycle: this.lifecycle },
     );
-    return { root, privateRoot, localPublicRoot, published, reader };
+    return { root: canonicalRoot, privateRoot, localPublicRoot, published: pinnedPublished, reader };
   }
 }

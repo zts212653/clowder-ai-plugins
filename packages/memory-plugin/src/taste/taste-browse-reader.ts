@@ -3,8 +3,12 @@ import { join } from 'node:path';
 import type { TasteMemoryLifecycleStore } from './TasteMemoryLifecycleStore.js';
 import { TasteMemoryReader } from './TasteMemoryReader.js';
 import { tasteMemoryId } from './taste-memory-identity.js';
-import { hasLocalTasteTombstone, listLocalTasteDirectory } from './taste-local-storage.js';
-import { resolveCanonicalTasteRoot, type TasteRepository } from './TasteRepository.js';
+import {
+  hasLocalTasteTombstone,
+  listLocalTasteDirectory,
+  resolveTasteReadRoots,
+} from './taste-local-storage.js';
+import type { TasteRepository } from './TasteRepository.js';
 
 /** Pin the published tree and read installation-local public/private files from their own roots. */
 async function browseReader(
@@ -13,13 +17,13 @@ async function browseReader(
   privateAccess: boolean,
   lifecycle?: Pick<TasteMemoryLifecycleStore, 'isReadable'>,
 ) {
-  const localPublicRoot = repository.localPublicRoot?.();
-  const snapshot = await repository.publishedSnapshot?.();
-  const root = snapshot === undefined && !localPublicRoot ? await resolveCanonicalTasteRoot(repository) : undefined;
-  const privateRoot = repository.privateRoot?.() ?? root;
+  const { localPublicRoot, privateRoot, canonicalRoot, published } = await resolveTasteReadRoots(repository);
+  const snapshot = published;
+  // Never expose uncommitted working-tree docs/taste/vignettes when a repository supports publishedSnapshot.
+  const directPublicRoot = snapshot === undefined && !localPublicRoot ? canonicalRoot : undefined;
   const reader = new TasteMemoryReader(
     {
-      canonicalRoot: () => root ?? repository.canonicalRoot(),
+      canonicalRoot: () => directPublicRoot ?? canonicalRoot ?? repository.canonicalRoot(),
       privateRoot: () => privateRoot,
       localPublicRoot: () => localPublicRoot,
       approvalLockKey: () => 'read-only',
@@ -41,17 +45,14 @@ async function browseReader(
       pathSet.add(path);
     }
   }
-  for (const [base, directory] of [
-    [root, 'docs/taste/vignettes'],
-    [privateAccess ? privateRoot : undefined, 'private/taste'],
-  ] as const) {
-    if (!base) continue;
-    try {
-      for (const name of (await readdir(join(base, directory))).sort()) {
-        pathSet.add(`${directory}/${name}`);
-      }
-    } catch (error) {
-      if (directory !== 'private/taste' || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  if (directPublicRoot) {
+    for (const name of (await readdir(join(directPublicRoot, 'docs/taste/vignettes'))).sort()) {
+      pathSet.add(`docs/taste/vignettes/${name}`);
+    }
+  }
+  if (privateAccess && privateRoot) {
+    for (const path of await listLocalTasteDirectory(privateRoot, 'private/taste')) {
+      pathSet.add(path);
     }
   }
   return { paths: [...pathSet].filter((path) => path.endsWith('.md')), reader, snapshot };
