@@ -5,6 +5,35 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import packaged from '../src/index.mjs';
 
+test('Codex skips the Windows system layer when ProgramData is missing or blank', { skip: process.platform !== 'win32' }, async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'codex-config-no-programdata-'));
+  const previous = process.env;
+  process.env = { ...previous, CODEX_HOME: home, CODEX_API_KEY: '', OPENAI_API_KEY: '', OPENAI_BASE_URL: '', OPENAI_API_BASE: '' };
+  t.after(async () => {
+    process.env = previous;
+    await rm(home, { recursive: true, force: true });
+  });
+  const claims = {
+    'https://api.openai.com/auth': { chatgpt_user_id: 'fixture-user', chatgpt_account_id: 'fixture-workspace' },
+  };
+  const identity = ['x', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'x'].join('.');
+  await writeFile(join(home, 'config.toml'), 'model = "gpt-5.4"\n');
+  await writeFile(join(home, 'auth.json'), JSON.stringify({ auth_mode: 'chatgpt', tokens: {
+    id_token: identity, access_token: 'fake-access', refresh_token: 'fake-refresh',
+  } }));
+  const { actions } = packaged.create().start();
+  const signal = new AbortController().signal;
+  const context = { signal, nativeRuntime: { inspect: async () => ({ status: 'login-required', version: 'fixture' }) } };
+  for (const ProgramData of [undefined, '', '   ']) {
+    if (ProgramData === undefined) delete process.env.ProgramData;
+    else process.env.ProgramData = ProgramData;
+    const native = await actions['codex.detect']({ refresh: true }, context);
+    assert.equal(native.status, 'ready', String(ProgramData));
+    assert.equal(native.configuredModel, 'gpt-5.4');
+    assert.equal((await actions['codex-app-server.detect']({ refresh: true }, context)).status, 'ready');
+  }
+});
+
 test('Codex projects one local profile observation and Fast only for canonical OAuth', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'codex-config-'));
   const previous = process.env;

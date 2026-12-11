@@ -1,4 +1,9 @@
 const unavailable = { status: 'unavailable', reason: 'codex_v2_native_version_unavailable' };
+const excerpt = (value) => typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim().slice(0, 200) : '';
+const failed = (code, detail) => {
+  const text = excerpt(detail);
+  return { status: 'unavailable', reason: (text ? code + ': ' + text : code).slice(0, 256) };
+};
 
 async function readBanner(stream) {
   const decoder = new TextDecoder();
@@ -26,7 +31,7 @@ export async function detectAppServer({ requestId, planId }, { nativeRuntime, si
       ]);
       if (!output) return unavailable;
       const [stdout, stderr, exits] = output;
-      if (exits[0]?.code !== 0) return unavailable;
+      if (exits[0]?.code !== 0) return failed('codex_v2_native_version_probe_failed', stderr);
       const version = /^codex-cli[ \t]+(\d+\.\d+\.\d+)[ \t]*\r?$/m.exec(stdout + '\n' + stderr)?.[1];
       if (!version) return unavailable;
       const [major, minor] = version.split('.').map(Number);
@@ -35,8 +40,8 @@ export async function detectAppServer({ requestId, planId }, { nativeRuntime, si
       clearTimeout(timer);
       await child.terminate();
     }
-  } catch {
+  } catch (error) {
     signal.throwIfAborted();
-    return unavailable;
+    return failed('codex_v2_native_spawn_failed', [error?.code, error?.message].filter((part) => typeof part === 'string').join(': '));
   }
 }

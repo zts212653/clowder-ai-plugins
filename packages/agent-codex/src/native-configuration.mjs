@@ -98,14 +98,16 @@ function trustedProjectDirectories(cwd, projects, configuredMarkers) {
 async function readNativeConfiguration({ includeLaunchEnv = false, cwd } = {}) {
   const env = process.env;
   const home = env.CODEX_HOME?.trim() || join(homedir(), '.codex');
-  const systemHome = process.platform === 'win32' ? (env.ProgramData && join(env.ProgramData, 'OpenAI', 'Codex')) : '/etc/codex';
-  if (!systemHome) return { ready: false };
+  // A missing ProgramData only removes the Windows system layer; the user layer still applies.
+  const systemHome = process.platform === 'win32'
+    ? (present(env.ProgramData) ? join(env.ProgramData, 'OpenAI', 'Codex') : undefined)
+    : '/etc/codex';
   try {
     const [system, user, managed, requirements] = await Promise.all([
-      readOptional(join(systemHome, 'config.toml'), parse),
+      systemHome ? readOptional(join(systemHome, 'config.toml'), parse) : {},
       readOptional(join(home, 'config.toml'), parse),
       readOptional(join(process.platform === 'win32' ? home : systemHome, 'managed_config.toml'), parse),
-      readOptional(join(systemHome, 'requirements.toml'), parse),
+      systemHome ? readOptional(join(systemHome, 'requirements.toml'), parse) : {},
     ]);
     const profile = managed.profile ?? user.profile ?? system.profile;
     const projects = { ...system.projects, ...user.projects, ...managed.projects };
