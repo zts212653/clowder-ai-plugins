@@ -3,15 +3,66 @@ const nonce = window.name;
 const pending = new Map();
 let sequence = 0;
 let closeHandler;
+const yaheiFont = /^["']?(?:Microsoft YaHei|微软雅黑)["']?$/i;
+function sanitizeFont(value) {
+  return value.split(',').map(font => font.trim()).filter(font => font && !yaheiFont.test(font)).join(', ');
+}
+function applyTheme(data) {
+  const root = document.documentElement;
+  const mode = data.mode === 'dark' || data.mode === 'light'
+    ? data.mode
+    : (data.theme === 'dark' || data.theme === 'light' ? data.theme : null);
+  if (mode) {
+    root.dataset.theme = mode;
+    root.style.colorScheme = mode;
+  }
+  const tokens = data.tokens;
+  if (!tokens || typeof tokens !== 'object' || Array.isArray(tokens)) return;
+  const pick = (...names) => {
+    for (const name of names) {
+      const value = tokens[name];
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+    return '';
+  };
+  const mapping = {
+    '--feedback-canvas': pick('--bg-page'),
+    '--feedback-surface': pick('--bg-group', '--bg-raised'),
+    '--feedback-ink': pick('--fg', '--fg-strong'),
+    '--feedback-heading': pick('--fg-strong', '--fg'),
+    '--feedback-muted': pick('--fg-muted'),
+    '--feedback-border': pick('--line-strong', '--line'),
+    '--feedback-border-subtle': pick('--line'),
+    '--feedback-accent': pick('--accent'),
+    '--feedback-accent-hover': pick('--accent-hover', '--accent'),
+    '--feedback-accent-fg': pick('--accent-fg', '--accent'),
+    '--feedback-on-accent': pick('--fg-on-accent'),
+    '--feedback-soft': pick('--bg-field', '--accent-soft'),
+    '--feedback-accent-soft': pick('--accent-soft', '--bg-selected'),
+    '--feedback-hover': pick('--bg-hover'),
+    '--feedback-danger': pick('--danger'),
+    '--feedback-danger-bg': pick('--danger-soft'),
+    '--feedback-focus': pick('--focus', '--accent'),
+    '--feedback-font': sanitizeFont(pick('--font-text')),
+    '--feedback-mono': pick('--font-mono'),
+  };
+  for (const [target, value] of Object.entries(mapping)) {
+    if (value) root.style.setProperty(target, value);
+  }
+}
 window.addEventListener('message', event => {
   const data = event.data;
   if (event.source !== parent || !data || data.channel !== channel || data.nonce !== nonce) return;
+  if (data.type === 'theme') { applyTheme(data); return; }
   if (data.type === 'before-close') { void closeHandler?.(); return; }
   const request = pending.get(data.requestId);
   if (!request) return;
   pending.delete(data.requestId); clearTimeout(request.timer);
   if (data.error) request.reject(new Error(data.error)); else request.resolve(data.result);
 });
+if (typeof parent !== 'undefined' && parent && parent !== window && typeof parent.postMessage === 'function') {
+  parent.postMessage({ channel, nonce, type: 'ready' }, '*');
+}
 export function beforeClose(action) {
   closeHandler = action;
   return bridge('close.guard', true);

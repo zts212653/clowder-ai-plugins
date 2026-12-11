@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Read-only PDF surface: one page at a time, fit-width base scale, zoom, and a
  * selectable text layer. No annotations, no write path, no network.
  */

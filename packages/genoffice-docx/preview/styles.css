@@ -6,13 +6,29 @@
 }
 
 :root {
+  color-scheme: light dark;
+  --preview-bg: light-dark(#f8fafc, #151517);
+  --preview-chrome: light-dark(#f1f5f9, #1b1b1c);
+  --preview-surface: light-dark(#ffffff, #232324);
+  --preview-field: light-dark(rgb(15 17 21 / 5%), rgb(255 255 255 / 8%));
+  --preview-hover: light-dark(rgb(15 17 21 / 7%), rgb(255 255 255 / 12%));
+  --preview-border: light-dark(rgb(15 17 21 / 10%), rgb(255 255 255 / 12%));
+  --preview-border-strong: light-dark(rgb(15 17 21 / 16%), rgb(255 255 255 / 18%));
+  --preview-text: light-dark(#0f1115, #f9fafb);
+  --preview-muted: light-dark(#61666b, #adb2b8);
+  --preview-accent: light-dark(#3b6ea8, #7aaaff);
+  --preview-accent-soft: light-dark(rgb(59 110 168 / 20%), rgb(122 170 255 / 26%));
+  --preview-error: light-dark(#b3362c, #ef7268);
+  --preview-shadow: 0 2px 10px light-dark(rgb(15 17 21 / 10%), rgb(0 0 0 / 38%));
+  --preview-font: system-ui, -apple-system, 'Segoe UI', 'Noto Sans CJK SC', DengXian, SimSun, sans-serif;
+}
+
+:root[data-theme='light'] {
   color-scheme: light;
-  --preview-bg: #4b5563;
-  --preview-chrome: #1f2937;
-  --preview-text: #f9fafb;
-  --preview-muted: #cbd5e1;
-  --preview-accent: #60a5fa;
-  --preview-error: #fecaca;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
 }
 
 html,
@@ -25,7 +41,7 @@ body {
   margin: 0;
   background: var(--preview-bg);
   color: var(--preview-text);
-  font-family: system-ui, -apple-system, 'Segoe UI', 'Noto Sans CJK SC', DengXian, SimSun, sans-serif;
+  font-family: var(--preview-font);
   font-size: 13px;
 }
 
@@ -40,6 +56,7 @@ body {
   padding: 6px 12px;
   background: var(--preview-chrome);
   color: var(--preview-muted);
+  border-bottom: 1px solid var(--preview-border);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -65,15 +82,15 @@ body {
   gap: 4px;
   padding: 6px 10px;
   background: var(--preview-chrome);
-  border-bottom: 1px solid rgb(255 255 255 / 10%);
+  border-bottom: 1px solid var(--preview-border);
 }
 
 .pdf-toolbar button,
 .pdf-search input {
   appearance: none;
-  border: 1px solid rgb(255 255 255 / 20%);
+  border: 1px solid var(--preview-border-strong);
   border-radius: 6px;
-  background: rgb(255 255 255 / 8%);
+  background: var(--preview-field);
   color: var(--preview-text);
   font: inherit;
   line-height: 1;
@@ -88,6 +105,7 @@ body {
 }
 
 .pdf-toolbar button:not(:disabled):hover {
+  background: var(--preview-hover);
   border-color: var(--preview-accent);
 }
 
@@ -128,7 +146,8 @@ body {
   position: relative;
   margin: 0 auto;
   background: #fff;
-  box-shadow: 0 2px 10px rgb(0 0 0 / 35%);
+  border: 1px solid var(--preview-border);
+  box-shadow: var(--preview-shadow);
 }
 
 .pdf-canvas {
@@ -160,7 +179,7 @@ body {
 }
 
 .textLayer ::selection {
-  background: rgb(0 100 255 / 30%);
+  background: var(--preview-accent-soft);
 }
 
 .textLayer .endOfContent {

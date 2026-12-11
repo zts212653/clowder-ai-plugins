@@ -13,6 +13,7 @@
       '--surface-field': '--bg-field',
       '--surface-hover': '--bg-hover',
       '--surface-selected': '--bg-selected',
+      '--scrim': '--bg-scrim',
       '--shadow-raised': '--shadow-raised',
       '--hairline': '--line',
       '--hairline-strong': '--line-strong',
@@ -48,7 +49,7 @@
     return pvBlocks([{ type: 'frame', tall: true, html: props.html, title: props.title, message: themeMessage() }], scope, root);
   };
 
-  onRender(function () {
+  function syncThemedFrame() {
     const frame = document.querySelector('iframe[data-frame-key="storageGovernance.page"]:not([inert] *)');
     if (!frame) return;
     // A palette switch can update only the Host root styles without redrawing this view.
@@ -56,5 +57,29 @@
     if (frame.getAttribute('data-frame-message') === message) return;
     frame.setAttribute('data-frame-message', message);
     frameMessage(frame);
-  });
+  }
+
+  onRender(syncThemedFrame);
+  if (typeof PDL_THEME_SYNC !== 'undefined') PDL_THEME_SYNC.push(syncThemedFrame);
+  if (typeof MutationObserver === 'function') {
+    let pendingSync = false;
+    new MutationObserver(function () {
+      if (typeof requestAnimationFrame !== 'function') {
+        syncThemedFrame();
+        return;
+      }
+      if (pendingSync) return;
+      pendingSync = true;
+      requestAnimationFrame(function () {
+        pendingSync = false;
+        syncThemedFrame();
+      });
+    }).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'data-skin', 'style', 'class'],
+    });
+  }
+  if (typeof matchMedia === 'function') {
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncThemedFrame);
+  }
 })();

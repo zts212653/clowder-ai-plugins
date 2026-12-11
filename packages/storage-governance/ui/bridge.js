@@ -5,20 +5,79 @@
   var pending = new Map();
   var sequence = 0;
 
+  function applyTheme(mode, colors) {
+    var root = document.documentElement;
+    if (mode === 'light' || mode === 'dark') {
+      root.dataset.theme = mode;
+      root.style.colorScheme = mode;
+    }
+    if (!colors || typeof colors !== 'object' || Array.isArray(colors)) return;
+    var style = root.style;
+    Object.entries(colors).forEach(function (entry) {
+      if (typeof entry[1] === 'string' && entry[1].trim()) {
+        style.setProperty(entry[0], entry[1].trim());
+      }
+    });
+  }
+
+  function applyHostTokens(data) {
+    var mode = data.mode === 'dark' || data.mode === 'light'
+      ? data.mode
+      : (data.theme === 'dark' || data.theme === 'light' ? data.theme : null);
+    var tokens = data.tokens;
+    if (!tokens || typeof tokens !== 'object' || Array.isArray(tokens)) {
+      applyTheme(mode, null);
+      return;
+    }
+    var pick = function () {
+      for (var i = 0; i < arguments.length; i += 1) {
+        var val = tokens[arguments[i]];
+        if (typeof val === 'string' && val.trim()) return val.trim();
+      }
+      return '';
+    };
+    var mapped = {
+      '--canvas': pick('--bg-page'),
+      '--surface-subtle': pick('--bg-nav'),
+      '--surface-card': pick('--bg-group', '--bg-raised'),
+      '--surface-field': pick('--bg-field'),
+      '--surface-hover': pick('--bg-hover'),
+      '--surface-selected': pick('--bg-selected'),
+      '--scrim': pick('--bg-scrim'),
+      '--shadow-raised': pick('--shadow-raised'),
+      '--hairline': pick('--line'),
+      '--hairline-strong': pick('--line-strong'),
+      '--fg-strong': pick('--fg-strong'),
+      '--body': pick('--fg', '--fg-strong'),
+      '--muted': pick('--fg-muted'),
+      '--primary': pick('--accent'),
+      '--primary-active': pick('--accent-hover', '--accent'),
+      '--primary-soft': pick('--accent-soft'),
+      '--on-primary': pick('--fg-on-accent'),
+      '--success': pick('--ok'),
+      '--warning': pick('--warn'),
+      '--critical': pick('--danger'),
+      '--info': pick('--accent-fg', '--info', '--accent'),
+      '--focus': pick('--focus', '--accent'),
+      '--switch-on': pick('--switch-on', '--accent'),
+      '--sans': pick('--font-text'),
+      '--mono': pick('--font-mono'),
+    };
+    applyTheme(mode, mapped);
+  }
+
   window.addEventListener('message', function (event) {
     if (event.source !== parent) return;
     var data = event.data;
     if (data && data.type === 'storage-governance.theme') {
-      var root = document.documentElement;
-      root.dataset.theme = data.mode;
-      var style = root.style;
-      Object.entries(data.colors).forEach(function (entry) {
-        style.setProperty(entry[0], entry[1]);
-      });
-      style.colorScheme = data.mode;
+      applyTheme(data.mode, data.colors);
       return;
     }
     if (!data || data.channel !== channel || data.nonce !== nonce) return;
+    if (data.type === 'theme') {
+      applyHostTokens(data);
+      return;
+    }
     var request = pending.get(data.requestId);
     if (!request) return;
     pending.delete(data.requestId);
@@ -26,6 +85,10 @@
     if (data.error) request.reject(new Error(data.error));
     else request.resolve(data.result);
   });
+
+  if (parent && parent !== window && typeof parent.postMessage === 'function') {
+    parent.postMessage({ channel: channel, nonce: nonce, type: 'ready' }, '*');
+  }
 
   function bridge(type, input) {
     var requestId = ++sequence;
