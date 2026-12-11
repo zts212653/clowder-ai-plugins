@@ -261,7 +261,6 @@ export async function codexNativeOptions(input, context, appServer = false) {
   }] : [];
   return {
     models,
-    ...carrierMetadata,
     ...serviceTierMetadata(native),
     ...(native.configuredModel && { configuredModel: native.configuredModel }),
     ...(native.configuredEffort && { configuredEffort: native.configuredEffort }),

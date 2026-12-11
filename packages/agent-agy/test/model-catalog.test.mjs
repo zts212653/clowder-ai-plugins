@@ -13,11 +13,25 @@ const output = [
   '',
 ].join('\r\n');
 
+const catalogKeys = new Set([
+  'status', 'models', 'thinkingEnabled', 'defaultModel', 'defaultModelLabel', 'defaultModelStatus',
+  'defaultEffort', 'defaultEffortLabel', 'defaultModelSource', 'defaultEffortSource', 'defaultServiceTier',
+  'defaultServiceTierLabel', 'selectedModel', 'selectedModelLabel', 'selectedEffort', 'selectedEffortLabel',
+  'selectedEffortSource', 'effortOptions', 'message',
+]);
+const modelKeys = new Set(['value', 'label', 'description', 'group', 'resolvedModel', 'defaultEffort', 'efforts']);
+
+const assertStrictCatalog = (catalog) => {
+  assert.deepEqual(Object.keys(catalog).filter((key) => !catalogKeys.has(key)), []);
+  for (const model of catalog.models)
+    assert.deepEqual(Object.keys(model).filter((key) => !modelKeys.has(key)), []);
+};
+
 test('Antigravity parses the native model list and resolves the configured default', async (t) => {
   assert.deepEqual(parseAgyModels(output), [
-    { value: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)', effort: 'high' },
-    { value: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)', effort: 'medium' },
-    { value: 'claude-opus-5-5-low', label: 'Claude Opus 5.5 (Low)', effort: 'low' },
+    { value: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
+    { value: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)' },
+    { value: 'claude-opus-5-5-low', label: 'Claude Opus 5.5 (Low)' },
   ]);
   const home = await mkdtemp(join(tmpdir(), 'agy-catalog-'));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -34,6 +48,7 @@ test('Antigravity parses the native model list and resolves the configured defau
   assert.equal(catalog.defaultModel, 'gemini-4-carbon-medium');
   assert.equal(catalog.defaultModelLabel, 'Gemini 4 Carbon (Medium)');
   assert.equal(catalog.defaultEffort, 'medium');
+  assertStrictCatalog(catalog);
 });
 
 test('Antigravity falls back to the first advertised model when no local default is stored', async (t) => {
@@ -42,4 +57,5 @@ test('Antigravity falls back to the first advertised model when no local default
   const catalog = await readAgyCatalog({ home, run: async () => ({ stdout: output }) });
   assert.equal(catalog.defaultModel, 'gemini-4-neon-high');
   assert.equal(catalog.defaultEffort, 'high');
+  assertStrictCatalog(catalog);
 });

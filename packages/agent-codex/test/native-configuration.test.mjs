@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import packaged from '../src/index.mjs';
+import { codexNativeOptions } from '../src/native-configuration.mjs';
 
 test('Codex skips the Windows system layer when ProgramData is missing or blank', { skip: process.platform !== 'win32' }, async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'codex-config-no-programdata-'));
@@ -235,4 +236,25 @@ test('Codex projects one local profile observation and Fast only for canonical O
   assert.equal(reserved.status, 'login-required');
   assert.ok(!reserved.capabilities?.serviceTiers?.includes('fast'));
   assert.equal(await launch(), undefined);
+});
+
+test('Codex native options expose only strict adapter option keys', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'codex-options-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  windowsEnvironment(t, { CODEX_HOME: home }, ['PROGRAMDATA', 'ALLUSERSPROFILE']);
+  await writeFile(join(home, 'config.toml'), [
+    'model = "gpt-5.4"',
+    'model_reasoning_effort = "medium"',
+    'service_tier = "fast"',
+  ].join('\n'));
+  const options = await codexNativeOptions({}, { signal: new AbortController().signal });
+  const allowed = new Set([
+    'models', 'configuredModel', 'configuredEffort', 'effortOptions', 'thinkingEnabled',
+    'serviceTiers', 'defaultServiceTier', 'defaultServiceTierLabel',
+  ]);
+  assert.deepEqual(Object.keys(options).filter((key) => !allowed.has(key)), []);
+  for (const key of ['defaultCarrier', 'supportedCarriers', 'supportsNativeTool'])
+    assert.equal(Object.hasOwn(options, key), false, key);
+  assert.equal(options.configuredModel, 'gpt-5.4');
+  assert.equal(options.defaultServiceTier, 'fast');
 });

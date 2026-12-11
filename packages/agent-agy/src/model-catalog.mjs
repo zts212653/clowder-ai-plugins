@@ -14,12 +14,12 @@ export function parseAgyModels(output) {
     const match = /^(\S+)\t+(.+?)\s*$/.exec(line);
     if (!match || seen.has(match[1])) return [];
     seen.add(match[1]);
-    return [{ value: match[1], label: match[2], effort: effortSuffix.exec(match[1])?.[1] }];
+    return [{ value: match[1], label: match[2] }];
   });
 }
 
 export async function readAgyCatalog({
-  run = (command, args) => exec(command, args, { timeout: 5_000, maxBuffer: 1024 * 1024, windowsHide: true }),
+  run = (command, args) => exec(command, args, { timeout: 10_000, maxBuffer: 1024 * 1024, windowsHide: true }),
   home = process.env.AGY_HOME?.trim() || join(homedir(), '.gemini'),
 } = {}) {
   const { stdout } = await run('agy', ['models']);
@@ -31,6 +31,7 @@ export async function readAgyCatalog({
   const selected = models.find(({ label }) => label === configured)
     ?? models.find(({ value }) => value === configured)
     ?? models[0];
+  const effort = selected && effortSuffix.exec(selected.value)?.[1];
   return {
     status: models.length ? 'live' : 'unavailable',
     models: models.map(({ value, label }) => ({ value, label })),
@@ -40,9 +41,9 @@ export async function readAgyCatalog({
       defaultModelStatus: 'reported',
       defaultModelSource: 'tool_config',
     }),
-    ...(selected?.effort && {
-      defaultEffort: selected.effort,
-      defaultEffortLabel: selected.effort,
+    ...(effort && {
+      defaultEffort: effort,
+      defaultEffortLabel: effort,
       defaultEffortSource: 'tool_config',
     }),
   };

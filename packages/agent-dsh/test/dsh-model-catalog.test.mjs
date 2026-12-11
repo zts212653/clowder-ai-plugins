@@ -37,6 +37,26 @@ const profile = `- id: agent-default-model
     reasoningEffort: high
 `;
 
+const catalogKeys = new Set([
+  'status', 'models', 'thinkingEnabled', 'defaultModel', 'defaultModelLabel', 'defaultModelStatus',
+  'defaultEffort', 'defaultEffortLabel', 'defaultModelSource', 'defaultEffortSource', 'defaultServiceTier',
+  'defaultServiceTierLabel', 'selectedModel', 'selectedModelLabel', 'selectedEffort', 'selectedEffortLabel',
+  'selectedEffortSource', 'effortOptions', 'message',
+]);
+const modelKeys = new Set(['value', 'label', 'description', 'group', 'resolvedModel', 'defaultEffort', 'efforts']);
+const optionKeys = new Set(['value', 'label', 'description', 'group']);
+
+const assertStrictCatalog = (catalog) => {
+  assert.deepEqual(Object.keys(catalog).filter((key) => !catalogKeys.has(key)), []);
+  for (const model of catalog.models) {
+    assert.deepEqual(Object.keys(model).filter((key) => !modelKeys.has(key)), []);
+    for (const effort of model.efforts ?? [])
+      assert.deepEqual(Object.keys(effort).filter((key) => !optionKeys.has(key)), []);
+  }
+  for (const effort of catalog.effortOptions ?? [])
+    assert.deepEqual(Object.keys(effort).filter((key) => !optionKeys.has(key)), []);
+};
+
 test('DSH parses the provider/model table and the profile default selection', () => {
   assert.deepEqual(parseDshProviders(settings), [
     {
@@ -83,6 +103,7 @@ test('DSH catalog enumerates every local provider/model even without an account 
   assert.equal(catalog.defaultEffort, 'high');
   assert.equal(catalog.defaultModelStatus, 'reported');
   assert.deepEqual(catalog.effortOptions, [{ value: 'low', label: 'low' }, { value: 'high', label: 'high' }]);
+  assertStrictCatalog(catalog);
 });
 
 test('DSH catalog reports unavailable without a readable local provider table', async (t) => {
@@ -90,4 +111,5 @@ test('DSH catalog reports unavailable without a readable local provider table', 
   t.after(() => rm(home, { recursive: true, force: true }));
   const catalog = await readDshCatalog({ home });
   assert.deepEqual(catalog, { status: 'unavailable', models: [], message: 'dsh_setup_credential_missing' });
+  assertStrictCatalog(catalog);
 });
