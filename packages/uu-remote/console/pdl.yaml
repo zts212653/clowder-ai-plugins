@@ -1,0 +1,20 @@
+ns: uuRemote
+icons:
+  uu-remote-rotate: <rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M10 5h4"/><path d="M4.5 9a8 8 0 0 0 0 6"/><path d="M3 7v3h3"/><path d="M19.5 15a8 8 0 0 0 0-6"/><path d="M21 17v-3h-3"/>
+inserts:
+  - id: uu-remote
+    anchor: inbox
+    at: before
+    node:
+      title: 旋转 UU 竖屏
+      icon: uu-remote-rotate
+      sources:
+        remoteActivity: activity
+      activity: '@remoteActivity.badge'
+      open:
+        node: uuRemote.rotate
+        as: float
+requests:
+  activity:
+    path: activity
+    refreshMs: 5000

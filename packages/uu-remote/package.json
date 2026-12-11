@@ -1,0 +1,33 @@
+{
+  "name": "@clowder-ai/uu-remote",
+  "version": "0.1.27",
+  "private": true,
+  "type": "module",
+  "description": "UU Remote portrait workbench plugin for Clowder AI.",
+  "main": "./runtime/index.js",
+  "files": [
+    "plugin.yaml",
+    "assets",
+    "console",
+    "runtime",
+    "ui",
+    "README.md",
+    "README.en.md"
+  ],
+  "license": "MIT",
+  "exports": {
+    ".": "./runtime/index.js",
+    "./manifest": "./plugin.yaml"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zts212653/clowder-ai-plugins.git",
+    "directory": "packages/uu-remote"
+  }
+}

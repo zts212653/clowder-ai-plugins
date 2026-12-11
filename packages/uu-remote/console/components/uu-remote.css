@@ -1,0 +1,680 @@
+/* official.uu-remote — Native Console Portrait, 90° Rotation, Touch Scroll & Built-in Upright Pinyin Keyboard */
+
+:root {
+  --uu-vw: 100vw;
+  --uu-vh: 100vh;
+  --uu-scale: 1;
+  --uu-chrome-h: 38px;
+  --uu-ime-h: 0px;
+  --uu-transform: none;
+}
+
+/* 2. PDL 主题语义映射层（default / 自定义主题 / light / dark / 玻璃态） */
+:root,
+body,
+.uu-remote-bar,
+.uu-remote-scrim,
+.uu-ime-dock {
+  --uu-font-sans: var(--font-text, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif);
+  --uu-font-mono: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+
+  --uu-bg-canvas: var(--bg-rail, var(--bg-nav, #ebe7e1));
+  --uu-bg-bar: var(--bg-nav, var(--bg-page, #f2eee7));
+  --uu-bg-raised: var(--bg-raised, var(--bg-group, #fefaf3));
+  --uu-glass-bar: var(--glass-nav, color-mix(in srgb, var(--uu-bg-bar) 94%, transparent));
+
+  --uu-fg: var(--fg-strong, var(--fg, #1c1914));
+  --uu-fg-body: var(--fg, var(--uu-fg));
+  --uu-fg-muted: var(--fg-muted, color-mix(in oklab, var(--uu-fg) 64%, transparent));
+  --uu-fg-faint: var(--fg-faint, color-mix(in oklab, var(--uu-fg) 48%, transparent));
+
+  --uu-line: var(--line, color-mix(in oklab, var(--uu-fg) 10%, transparent));
+  --uu-line-strong: var(--line-strong, color-mix(in oklab, var(--uu-fg) 16%, transparent));
+  --uu-bg-chip: var(--bg-field, color-mix(in oklab, var(--uu-fg) 6%, transparent));
+  --uu-bg-chip-hover: var(--bg-hover, color-mix(in oklab, var(--uu-fg) 10%, transparent));
+
+  --uu-accent: var(--accent, #a9624a);
+  --uu-accent-hover: var(--accent-hover, var(--uu-accent));
+  --uu-on-accent: var(--fg-on-accent, #fefaf3);
+  --uu-accent-soft: var(--accent-soft, color-mix(in oklab, var(--uu-accent) 15%, var(--uu-bg-raised)));
+  --uu-accent-fg: var(--accent-fg, var(--uu-accent));
+  --uu-focus: var(--focus, var(--uu-accent));
+
+  --uu-ok: var(--ok, #519160);
+  --uu-ok-on: #ffffff;
+  --uu-warn: var(--warn, #a37734);
+  --uu-danger: var(--danger, #b3362c);
+  --uu-danger-soft: var(--danger-soft, color-mix(in oklab, var(--uu-danger) 14%, var(--uu-bg-bar)));
+
+  --uu-scrim: var(--bg-scrim, rgba(0, 0, 0, 0.44));
+  --uu-blur-scrim: var(--blur-scrim, 4px);
+  --uu-blur-glass: var(--blur-soft, 12px);
+  --uu-shadow-raised: var(--shadow-raised, 0 8px 24px color-mix(in srgb, #000000 18%, transparent));
+  --uu-shadow-float: var(--shadow-float, 0 0 0 1px var(--uu-line), 0 18px 48px color-mix(in srgb, #000000 32%, transparent));
+
+  /* 正立拼音键盘三层触觉阶梯 */
+  --uu-ime-tray: var(--bg-rail, color-mix(in oklab, var(--uu-fg) 8%, var(--bg-page, #f5f1ea)));
+  --uu-key-bg: var(--uu-bg-raised);
+  --uu-key-fn-bg: color-mix(in oklab, var(--uu-fg) 7%, var(--uu-bg-bar));
+  --uu-key-border: color-mix(in oklab, var(--uu-fg) 11%, transparent);
+  --uu-key-shadow: 0 1.5px 0 color-mix(in oklab, var(--uu-fg) 18%, transparent);
+}
+
+
+/* Top portrait control bar inside rotated mobile stage */
+.uu-remote-bar {
+  display: none;
+  touch-action: none;
+}
+
+.uu-ime-dock,
+.uu-ime-dock *,
+.uu-remote-bar,
+.uu-remote-bar * {
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+
+html[data-uu-mobile="1"] .uu-remote-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 9996;
+  display: flex;
+  flex-direction: column;
+  background: var(--uu-glass-bar);
+  color: var(--uu-fg);
+  border-bottom: 1px solid var(--uu-line);
+  font-family: var(--uu-font-sans);
+  user-select: none;
+}
+
+.uu-remote-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 38px;
+  padding: 0 6px;
+}
+
+.uu-remote-bar-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.uu-remote-bar-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.uu-remote-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 6.5px;
+  border-radius: 7px;
+  border: 1px solid var(--uu-line);
+  background: var(--uu-bg-chip);
+  color: var(--uu-fg-body);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.uu-remote-chip:active {
+  transform: scale(0.97);
+}
+
+.uu-remote-chip[data-on="1"] {
+  background: var(--uu-accent);
+  border-color: var(--uu-accent);
+  color: var(--uu-on-accent);
+}
+
+.uu-remote-chip[data-tone="exit"] {
+  margin-left: auto;
+  border-color: var(--uu-danger);
+  background: var(--uu-danger-soft);
+  color: var(--uu-danger);
+}
+
+.uu-remote-phrases {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 8px 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-top: 1px solid var(--uu-line);
+}
+
+.uu-remote-phrases::-webkit-scrollbar {
+  display: none;
+}
+
+html[data-uu-mobile="1"][data-uu-phrases="1"] .uu-remote-phrases {
+  display: flex;
+}
+
+.uu-remote-phrase-btn {
+  flex: 0 0 auto;
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--uu-accent);
+  background: var(--uu-accent-soft);
+  color: var(--uu-accent-fg);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.uu-remote-phrase-btn[data-send="1"] {
+  background: var(--uu-ok);
+  border-color: var(--uu-ok);
+  color: var(--uu-ok-on);
+  font-weight: 700;
+}
+
+/* Drawer backdrop inside mobile mode */
+.uu-remote-scrim {
+  display: none;
+}
+
+html[data-uu-mobile="1"][data-uu-nav-open="1"] .uu-remote-scrim {
+  position: fixed;
+  top: var(--uu-chrome-h, 38px);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: calc(var(--z-drawer, 40) - 1);
+  display: block;
+  background: var(--uu-scrim);
+  backdrop-filter: blur(var(--uu-blur-scrim));
+}
+
+/* ── Stage Rotation & Scaling (0° / +90° CW / -90° CCW) ── */
+html[data-uu-mobile="1"] {
+  overflow: hidden !important;
+  background: var(--uu-bg-canvas) !important;
+  overscroll-behavior: none !important;
+  overscroll-behavior-x: none !important;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html[data-uu-mobile="1"] body {
+  overscroll-behavior: none !important;
+  overscroll-behavior-x: none !important;
+  touch-action: manipulation;
+}
+
+html[data-uu-rot="cw"] body,
+html[data-uu-rot="ccw"] body {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: auto !important;
+  bottom: auto !important;
+  margin: 0 !important;
+  width: var(--uu-vw) !important;
+  height: var(--uu-vh) !important;
+  max-width: none !important;
+  max-height: none !important;
+  transform-origin: 0 0 !important;
+  transform: var(--uu-transform) !important;
+  overflow: hidden !important;
+}
+
+html[data-uu-rot="upright"] body {
+  position: fixed !important;
+  top: 0 !important;
+  left: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  margin: 0 !important;
+  width: var(--uu-vw) !important;
+  height: var(--uu-vh) !important;
+  max-width: none !important;
+  max-height: none !important;
+  transform-origin: 50% 0 !important;
+  transform: translateX(-50%) scale(var(--uu-scale, 1)) !important;
+  overflow: hidden !important;
+  box-shadow: var(--uu-shadow-float) !important;
+}
+
+/* Synchronize Top-Layer [popover] hosts (#scrim & .pop-host) to rotated stage */
+html[data-uu-rot="cw"] :is(.pop-host, #scrim):popover-open,
+html[data-uu-rot="ccw"] :is(.pop-host, #scrim):popover-open {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: var(--uu-vw) !important;
+  height: var(--uu-vh) !important;
+  transform-origin: 0 0 !important;
+  transform: var(--uu-transform) !important;
+}
+
+html[data-uu-rot="upright"] :is(.pop-host, #scrim):popover-open {
+  position: fixed !important;
+  top: 0 !important;
+  left: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: var(--uu-vw) !important;
+  height: var(--uu-vh) !important;
+  transform-origin: 50% 0 !important;
+  transform: translateX(-50%) scale(var(--uu-scale, 1)) !important;
+}
+
+/* ── Native Console Mobile Single-Column Layout (Both v2 & Default Themes) ── */
+html[data-uu-mobile="1"] {
+  --gutter-main: 12px !important;
+  --v2-settings-pad: 14px !important;
+  --rail-w: 44px !important;
+}
+
+html[data-uu-mobile="1"][data-uu-ime-open="1"] {
+  --uu-ime-h: 248px;
+}
+
+html[data-uu-mobile="1"] .app,
+html[data-uu-mobile="1"] .app.no-nav {
+  margin-top: var(--uu-chrome-h, 38px) !important;
+  height: calc(var(--uu-vh) - var(--uu-chrome-h, 38px) - var(--uu-ime-h, 0px)) !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  transition: height 120ms ease-out;
+}
+
+/* Slide-out Rail + Sidebar Drawer when [☰ 会话] is toggled */
+html[data-uu-mobile="1"] .rail {
+  position: fixed !important;
+  top: var(--uu-chrome-h, 38px) !important;
+  left: 0 !important;
+  bottom: var(--uu-ime-h, 0px) !important;
+  width: 44px !important;
+  z-index: calc(var(--z-drawer, 40) + 1) !important;
+  transform: translateX(-60px) !important;
+  transition: transform 180ms ease !important;
+  border-right: 1px solid var(--uu-line) !important;
+}
+
+html[data-uu-mobile="1"] :is(.nav, .v2-shell .v2-sidebar) {
+  position: fixed !important;
+  top: var(--uu-chrome-h, 38px) !important;
+  left: 44px !important;
+  bottom: var(--uu-ime-h, 0px) !important;
+  width: min(276px, calc(var(--uu-vw) - 56px)) !important;
+  z-index: var(--z-drawer, 40) !important;
+  transform: translateX(calc(-100% - 64px)) !important;
+  transition: transform 180ms ease !important;
+  box-shadow: var(--uu-shadow-raised) !important;
+}
+
+html[data-uu-mobile="1"][data-uu-nav-open="1"] .rail,
+html[data-uu-mobile="1"] .app.nav-open .rail {
+  transform: none !important;
+}
+
+html[data-uu-mobile="1"][data-uu-nav-open="1"] :is(.nav, .v2-shell .v2-sidebar),
+html[data-uu-mobile="1"] :is(.app.nav-open .nav, .v2-shell.nav-open .v2-sidebar) {
+  transform: none !important;
+}
+
+html[data-uu-mobile="1"] .btn.nav-toggle,
+html[data-uu-mobile="1"] .v2-shell [data-v2-nav-drawer="1"] {
+  display: inline-flex !important;
+}
+
+html[data-uu-mobile="1"] .v2-shell .v2-resize {
+  display: none !important;
+}
+
+/* Single-column main chat vs right-hand workbench panel toggle */
+html[data-uu-mobile="1"] .split.has-panel,
+html[data-uu-mobile="1"] .v2-shell .split.has-panel,
+html[data-uu-mobile="1"] .v2-shell .split.has-panel.panel-first {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+html[data-uu-mobile="1"]:not([data-uu-panel="1"]) :is(.split.has-panel > .panel, .v2-shell .v2-workbench) {
+  display: none !important;
+}
+
+html[data-uu-mobile="1"][data-uu-panel="1"] :is(.split.has-panel > .panel, .v2-shell .v2-workbench) {
+  position: fixed !important;
+  top: var(--uu-chrome-h, 38px) !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: var(--uu-ime-h, 0px) !important;
+  width: var(--uu-vw) !important;
+  z-index: calc(var(--z-drawer, 40) - 2) !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+/* Mobile spacing & readable message stream */
+html[data-uu-mobile="1"] .stream-inner {
+  padding: 10px 12px 14px !important;
+}
+
+html[data-uu-mobile="1"] .composer-wrap {
+  padding: 0 8px 6px !important;
+}
+
+html[data-uu-mobile="1"] [data-key="composer"] > .cafe-composer-surface {
+  margin: 4px 8px 6px !important;
+}
+
+/* Ensure multi-line draft textarea can scroll smoothly via finger drag */
+html[data-uu-mobile="1"] :is(#chat-input, .composer textarea, [data-key="composer"] textarea) {
+  max-height: 112px !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain !important;
+}
+
+/* Mobile-friendly Popups, Menus, Dialogs & @Mention Picker inside rotated stage */
+html[data-uu-mobile="1"] .dialog {
+  width: calc(var(--uu-vw) - 20px) !important;
+  max-width: calc(var(--uu-vw) - 20px) !important;
+  padding: 16px !important;
+}
+
+html[data-uu-mobile="1"] .dialog-body {
+  max-height: calc(var(--uu-vh) - var(--uu-ime-h, 0px) - 140px) !important;
+}
+
+html[data-uu-mobile="1"] .pop-host > :is(.menu, .v2-menu, .v2-popover, .v2-workspace-menu) {
+  position: fixed !important;
+  left: 10px !important;
+  right: 10px !important;
+  bottom: calc(var(--uu-ime-h, 0px) + 12px) !important;
+  top: auto !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  max-height: calc((var(--uu-vh) - var(--uu-ime-h, 0px)) * 0.62) !important;
+  margin: 0 !important;
+  overflow-y: auto !important;
+  border-radius: 14px !important;
+}
+
+html[data-uu-mobile="1"] .pop-host[data-pop="chat.pop"] > * {
+  position: fixed !important;
+  left: 10px !important;
+  right: 10px !important;
+  bottom: calc(var(--uu-ime-h, 0px) + 92px) !important;
+  top: auto !important;
+  width: auto !important;
+  max-width: none !important;
+  max-height: calc((var(--uu-vh) - var(--uu-ime-h, 0px)) * 0.48) !important;
+  overflow-y: auto !important;
+}
+
+html[data-uu-mobile="1"] .plugin-float,
+html[data-uu-mobile="1"] .inbox {
+  max-width: calc(var(--uu-vw) - 16px) !important;
+  max-height: calc(var(--uu-vh) - var(--uu-chrome-h, 38px) - 20px) !important;
+}
+
+html[data-uu-mobile="1"] .toast {
+  max-width: calc(var(--uu-vw) - 24px) !important;
+}
+
+/* Optional manual Composer Top-Lift (for external keyboards) */
+html[data-uu-mobile="1"][data-uu-kbd-lift="1"] :is(.composer-wrap, [data-key="composer"]) {
+  position: fixed !important;
+  top: calc(var(--uu-chrome-h, 38px) + 6px) !important;
+  left: 6px !important;
+  right: 6px !important;
+  bottom: auto !important;
+  z-index: 9990 !important;
+  margin: 0 !important;
+  padding: 4px !important;
+  border-radius: 16px !important;
+  background: var(--uu-bg-raised) !important;
+  box-shadow: var(--uu-shadow-raised), 0 0 0 1.5px var(--uu-focus) !important;
+}
+
+html[data-uu-mobile="1"][data-uu-kbd-lift="1"] .pop-host[data-pop="chat.pop"] > * {
+  top: calc(var(--uu-chrome-h, 38px) + 146px) !important;
+  bottom: auto !important;
+  max-height: calc(var(--uu-vh) * 0.36) !important;
+}
+
+/* ── Built-in In-DOM Upright Portrait Pinyin Keyboard (#uu-ime-dock) ── */
+.uu-ime-dock {
+  display: none;
+}
+
+html[data-uu-mobile="1"][data-uu-ime-open="1"] .uu-ime-dock {
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 248px;
+  z-index: 9995;
+  display: flex;
+  flex-direction: column;
+  background: var(--uu-ime-tray);
+  border-top: 1px solid var(--uu-line-strong);
+  box-shadow: var(--uu-shadow-raised);
+  font-family: var(--uu-font-sans);
+  color: var(--uu-fg);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.uu-ime-top {
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 6px;
+  background: var(--uu-bg-bar);
+  border-bottom: 1px solid var(--uu-line);
+  flex-shrink: 0;
+}
+
+.uu-ime-py-badge {
+  flex: 0 0 auto;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--uu-bg-chip);
+  border: 1px dashed var(--uu-line-strong);
+  color: var(--uu-fg-muted);
+  font-family: var(--uu-font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.uu-ime-cands {
+  flex: 1 1 auto;
+  min-width: 0;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 0 2px;
+}
+
+.uu-ime-cands::-webkit-scrollbar {
+  display: none;
+}
+
+.uu-ime-cand {
+  flex: 0 0 auto;
+  min-width: 38px;
+  height: 31px;
+  padding: 0 11px;
+  border-radius: 7.5px;
+  border: 0;
+  background: var(--uu-key-bg);
+  color: var(--uu-fg);
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background-color 60ms ease,
+    transform 60ms ease;
+}
+
+.uu-ime-cand[data-primary="1"] {
+  min-width: 46px;
+  padding: 0 13px;
+  background: var(--uu-accent);
+  color: var(--uu-on-accent);
+  font-weight: 700;
+}
+
+.uu-ime-cand:active,
+.uu-ime-cand[data-pressed="1"] {
+  background: var(--uu-accent-hover) !important;
+  color: var(--uu-on-accent) !important;
+  transform: scale(0.96);
+}
+
+.uu-ime-cand[data-quick="1"] {
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--uu-line);
+  background: var(--uu-bg-chip);
+  color: var(--uu-fg-body);
+  font-size: 12px;
+}
+
+.uu-ime-hide-btn {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 28px;
+  touch-action: none;
+  border-radius: 7px;
+  border: 1px solid var(--uu-line);
+  background: var(--uu-key-fn-bg);
+  color: var(--uu-fg-muted);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.uu-ime-rows {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 6px 4px 8px;
+  gap: 5px;
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+.uu-ime-row {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 4.5px;
+  flex: 1 1 0;
+  touch-action: none;
+}
+
+.uu-ime-row[data-indent="1"] {
+  padding: 0 14px;
+}
+
+.uu-ime-key {
+  flex: 1 1 0;
+  min-width: 0;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  border: 0;
+  border-radius: 7.5px;
+  background: var(--uu-key-bg);
+  color: var(--uu-fg);
+  box-shadow: var(--uu-key-shadow);
+  font-size: 16.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition:
+    background-color 60ms ease,
+    transform 60ms ease;
+}
+
+.uu-ime-key[data-fn="1"] {
+  background: var(--uu-key-fn-bg);
+  color: var(--uu-fg-body);
+  font-size: 13px;
+  font-weight: 600;
+  flex: 1.35 1 0;
+}
+
+.uu-ime-key[data-wide="space"] {
+  flex: 3.6 1 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--uu-fg-body);
+}
+
+.uu-ime-key[data-wide="send"] {
+  flex: 1.75 1 0;
+  background: var(--uu-accent);
+  color: var(--uu-on-accent);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.uu-ime-key[data-on="1"] {
+  background: var(--uu-accent-soft);
+  color: var(--uu-accent-fg);
+  box-shadow: inset 0 0 0 1px var(--uu-accent);
+}
+
+.uu-ime-key:active,
+.uu-ime-key[data-pressed="1"] {
+  background: var(--uu-accent) !important;
+  color: var(--uu-on-accent) !important;
+  transform: translateY(-2px) scale(1.04);
+}
+
+/* Suppress text selection while finger-drag scrolling */
+html[data-uu-dragging="1"],
+html[data-uu-dragging="1"] * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  cursor: grabbing !important;
+}
