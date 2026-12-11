@@ -1,0 +1,270 @@
+#!/usr/bin/env node
+// Minimal `codeagent --print` stand-in. It exposes the 1.2616 option set and a reduced
+// 1.2605 option set so the plugin's `--help` based argument trimming can be exercised.
+import { appendFileSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+const VERSION = process.env.FAKE_CODEAGENT_CLI_VERSION || '1.2616.0';
+const legacy = process.env.FAKE_CODEAGENT_CLI_LEGACY === '1';
+
+const FULL_HELP = [
+  'Usage: codeagent [options]',
+  '',
+  'Options:',
+  '  -p, --print                          Print response and exit',
+  '  --verbose                            Enable verbose logging',
+  '  --output-format <format>             Output format (text, json, stream-json)',
+  '  --include-partial-messages           Include partial message events',
+  '  --disable-update                     Disable update checks',
+  '  --skip-safe-check                    Skip the safe-mode check',
+  '  --permission-mode <mode>             Permission mode',
+  '  --model <model>                      Model to use',
+  '  --effort <level>                     Reasoning effort',
+  '  --append-system-prompt-file <file>   Append a system prompt file',
+  '  --mcp-config <configs...>            Load MCP servers from JSON files',
+  '  --strict-mcp-config                  Only use servers from --mcp-config',
+  '  --tools <tools>                      Restrict the available tools',
+  '  --session-id <uuid>                  Use a specific session ID',
+  '  -r, --resume [sessionId]             Resume a session',
+  '  --add-dir <directory>                Additional working directory',
+].join('\n');
+
+const LEGACY_HELP = [
+  'Usage: codeagent [options]',
+  '',
+  'Options:',
+  '  -p, --print                          Print response and exit',
+  '  --verbose                            Enable verbose logging',
+  '  --output-format <format>             Output format (text, json, stream-json)',
+  '  --permission-mode <mode>             Permission mode',
+  '  --model <model>                      Model to use',
+  '  --append-system-prompt-file <file>   Append a system prompt file',
+  '  --tools <tools>                      Restrict the available tools',
+  '  --session-id <uuid>                  Use a specific session ID',
+  '  -r, --resume [sessionId]             Resume a session',
+].join('\n');
+
+const FULL_ARITY = {
+  '--print': 0,
+  '--verbose': 0,
+  '--output-format': 1,
+  '--include-partial-messages': 0,
+  '--disable-update': 0,
+  '--skip-safe-check': 0,
+  '--permission-mode': 1,
+  '--model': 1,
+  '--effort': 1,
+  '--append-system-prompt-file': 1,
+  '--mcp-config': 'many',
+  '--strict-mcp-config': 0,
+  '--tools': 1,
+  '--session-id': 1,
+  '--resume': 'optional',
+  '--add-dir': 1,
+};
+
+const LEGACY_ARITY = {
+  '--print': 0,
+  '--verbose': 0,
+  '--output-format': 1,
+  '--permission-mode': 1,
+  '--model': 1,
+  '--append-system-prompt-file': 1,
+  '--tools': 1,
+  '--session-id': 1,
+  '--resume': 'optional',
+};
+
+const argv = process.argv.slice(2);
+
+if (argv.length === 1 && argv[0] === '--version') {
+  process.stdout.write(VERSION + '\n');
+  process.exit(0);
+}
+if (argv.length === 1 && argv[0] === '--help') {
+  process.stdout.write((legacy ? LEGACY_HELP : FULL_HELP) + '\n');
+  process.exit(0);
+}
+
+function violation(message) {
+  process.stderr.write(`fake-codeagent-cli violation: ${message}\n`);
+  process.exit(3);
+}
+
+function parseArgs(input) {
+  const allowed = legacy ? LEGACY_ARITY : FULL_ARITY;
+  const parsed = { flags: new Set(), values: {} };
+  for (let index = 0; index < input.length; index++) {
+    const raw = input[index];
+    let flag = raw;
+    let inline;
+    const equals = raw.startsWith('--') ? raw.indexOf('=') : -1;
+    if (equals > 0) {
+      flag = raw.slice(0, equals);
+      inline = raw.slice(equals + 1);
+    }
+    if (flag === '-p') flag = '--print';
+    if (flag === '-r') flag = '--resume';
+    if (!Object.hasOwn(allowed, flag)) violation(`unknown option ${raw}`);
+    const arity = allowed[flag];
+    parsed.flags.add(flag);
+    if (arity === 0) continue;
+    if (arity === 'optional') {
+      parsed.values[flag] =
+        inline ??
+        (index + 1 < input.length && !String(input[index + 1]).startsWith('-') ? input[++index] : undefined);
+      continue;
+    }
+    if (inline !== undefined) {
+      parsed.values[flag] = inline;
+      continue;
+    }
+    if (arity === 'many') {
+      const list = [];
+      while (index + 1 < input.length && !String(input[index + 1]).startsWith('-')) list.push(input[++index]);
+      parsed.values[flag] = list;
+      continue;
+    }
+    parsed.values[flag] = input[++index];
+  }
+  return parsed;
+}
+
+if (!argv.includes('--print') && !argv.includes('-p')) violation('print mode was not requested');
+const parsed = parseArgs(argv);
+const argsLog = process.env.FAKE_CODEAGENT_CLI_ARGS_LOG;
+if (argsLog) appendFileSync(argsLog, JSON.stringify(argv) + '\n');
+if (process.env.FAKE_CODEAGENT_CLI_PID_LOG) {
+  appendFileSync(process.env.FAKE_CODEAGENT_CLI_PID_LOG, process.pid + '\n');
+}
+
+if (process.env.FAKE_CODEAGENT_CLI_EXPECT_MCP !== undefined) {
+  const expected = JSON.parse(process.env.FAKE_CODEAGENT_CLI_EXPECT_MCP);
+  const configs = parsed.values['--mcp-config'];
+  if (!Array.isArray(configs) || configs.length !== 1) violation('missing --mcp-config');
+  if (!parsed.flags.has('--strict-mcp-config')) violation('missing --strict-mcp-config');
+  const loaded = JSON.parse(readFileSync(configs[0], 'utf8'));
+  const names = Object.keys(loaded?.mcpServers ?? {}).sort();
+  if (JSON.stringify(names) !== JSON.stringify([...expected].sort())) {
+    violation(`mcp servers mismatch: ${JSON.stringify(names)}`);
+  }
+}
+if (process.env.FAKE_CODEAGENT_CLI_EXPECT_READONLY === '1') {
+  if (parsed.values['--permission-mode'] !== 'plan') violation('permission mode is not plan');
+  if (parsed.values['--tools'] !== '') violation('--tools is not empty');
+  if (!parsed.flags.has('--strict-mcp-config')) violation('missing --strict-mcp-config');
+  if (parsed.flags.has('--mcp-config')) violation('read-only turn passed --mcp-config');
+}
+if (process.env.FAKE_CODEAGENT_CLI_EXPECT_ADD_DIR === '1') {
+  const directory = parsed.values['--add-dir'];
+  if (typeof directory !== 'string' || !directory) violation('missing --add-dir');
+}
+if (process.env.FAKE_CODEAGENT_CLI_EXPECT_APPEND !== undefined) {
+  const expected = process.env.FAKE_CODEAGENT_CLI_EXPECT_APPEND;
+  const file = parsed.values['--append-system-prompt-file'];
+  const inline = parsed.values['--append-system-prompt'];
+  const actual = file ? readFileSync(file, 'utf8') : inline;
+  if (actual !== expected) violation(`append prompt mismatch: ${JSON.stringify(actual)}`);
+}
+
+const prompt = await new Promise((resolve, reject) => {
+  let text = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => {
+    text += chunk;
+  });
+  process.stdin.on('end', () => resolve(text));
+  process.stdin.on('error', reject);
+});
+
+const sessionId =
+  parsed.values['--session-id'] ||
+  parsed.values['--resume'] ||
+  `fixture-${Date.now().toString(36)}`;
+const write = (value) => process.stdout.write(JSON.stringify(value) + '\n');
+
+if (process.env.FAKE_CODEAGENT_CLI_SLOW === '1') {
+  write({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fixture-model' });
+  write({
+    type: 'stream_event',
+    session_id: sessionId,
+    parent_tool_use_id: null,
+    event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'slow ' } },
+  });
+  setInterval(() => {}, 1000);
+} else if (process.env.FAKE_CODEAGENT_CLI_PLAIN === '1') {
+  for (const line of ['legacy plain answer', 'second line']) process.stdout.write(line + '\n');
+} else {
+  write({
+    type: 'system',
+    subtype: 'init',
+    session_id: sessionId,
+    model: 'fixture-model',
+    mcp_servers: { fixture: 'connected' },
+  });
+  if (!legacy) {
+    write({
+      type: 'stream_event',
+      session_id: sessionId,
+      parent_tool_use_id: null,
+      event: { type: 'message_start', message: { id: 'msg-1', model: 'fixture-model' } },
+    });
+    write({
+      type: 'stream_event',
+      session_id: sessionId,
+      parent_tool_use_id: null,
+      event: {
+        type: 'content_block_delta',
+        index: 1,
+        delta: { type: 'thinking_delta', thinking: 'considering' },
+      },
+    });
+    write({
+      type: 'stream_event',
+      session_id: sessionId,
+      parent_tool_use_id: null,
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'fixture ' } },
+    });
+    write({
+      type: 'stream_event',
+      session_id: sessionId,
+      parent_tool_use_id: null,
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'answer' } },
+    });
+  }
+  write({
+    type: 'assistant',
+    session_id: sessionId,
+    message: { id: 'msg-1', model: 'fixture-model', content: [{ type: 'text', text: 'fixture answer' }] },
+  });
+  write({
+    type: 'assistant',
+    session_id: sessionId,
+    message: {
+      id: 'msg-1',
+      content: [{ type: 'tool_use', id: 'call-1', name: 'Read', input: { file_path: 'fixture.txt' } }],
+    },
+  });
+  write({
+    type: 'user',
+    session_id: sessionId,
+    message: {
+      content: [{ type: 'tool_result', tool_use_id: 'call-1', content: [{ type: 'text', text: 'tool output' }] }],
+    },
+  });
+  write({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    result: 'fixture answer',
+    session_id: sessionId,
+    num_turns: 1,
+    usage: {
+      input_tokens: 5,
+      output_tokens: 7,
+      cache_read_input_tokens: 3,
+      cache_creation_input_tokens: 2,
+    },
+  });
+}
+process.exitCode = 0;
