@@ -8,12 +8,29 @@ import { createRsiMcpBridge } from './mcp/bridge.js';
 import { RSI_SETUP_PATH, startPortalProxy } from './proxy/index.js';
 
 const DEFAULT_PORTAL_URL = 'https://rsi-lab.59-110-94-180.sslip.io';
+const CONFIGURATION_READ_TIMEOUT_MS = 2_000;
 
 async function readConfiguration(host: Pick<ModulePluginSettingsHost, 'config' | 'secrets'>) {
-  const [url, agentToken] = await Promise.all([host.config.get('portalUrl'), host.secrets.get('agentToken')]);
-  const portalUrl = normalizeRsiPortalUrl(typeof url === 'string' && url ? url : DEFAULT_PORTAL_URL);
-  if (!portalUrl) throw new Error('RSI Lab requires an HTTPS portal URL.');
-  return { portalUrl, agentToken };
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    const handle = setTimeout(
+      () => reject(new Error('settings_read_timeout')),
+      CONFIGURATION_READ_TIMEOUT_MS,
+    );
+    handle.unref();
+    timer = handle;
+  });
+  try {
+    const [url, agentToken] = await Promise.race([
+      Promise.all([host.config.get('portalUrl'), host.secrets.get('agentToken')]),
+      timeout,
+    ]);
+    const portalUrl = normalizeRsiPortalUrl(typeof url === 'string' && url ? url : DEFAULT_PORTAL_URL);
+    if (!portalUrl) throw new Error('RSI Lab requires an HTTPS portal URL.');
+    return { portalUrl, agentToken };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function json(body: object, status = 200) {
