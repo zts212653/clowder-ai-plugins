@@ -340,14 +340,11 @@
           "id": "sdk-detect",
           "action": "detect",
           "executable": {
-            "source": "packageNode",
-            "command": "dist/sdk-helper.mjs",
-            "nativeInput": {
-              "command": "claude"
-            }
+            "source": "path",
+            "command": "claude"
           },
           "args": [
-            "detect"
+            "--version"
           ],
           "cwd": "privateHome",
           "transport": "stdio"

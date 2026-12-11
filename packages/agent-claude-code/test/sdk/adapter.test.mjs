@@ -142,6 +142,52 @@ test('detection uses the read-only Host inspection port', async (t) => {
 });
 
 
+test('planned detection parses claude --version in-process and classifies its failures', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'claude-sdk-version-'));
+  const previous = process.env;
+  process.env = { ...previous, CLAUDE_CONFIG_DIR: home, CLAUDE_SECURESTORAGE_CONFIG_DIR: home, ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', ANTHROPIC_BASE_URL: '',
+    ANTHROPIC_MODEL: '', CLAUDE_CODE_EFFORT_LEVEL: '' };
+  t.after(async () => {
+    process.env = previous;
+    await rm(home, { recursive: true, force: true });
+  });
+  const { createClaudeSdkAdapter } = await import('../../src/sdk/index.mjs');
+  const adapter = createClaudeSdkAdapter(() => { assert.fail('Detection must not start an SDK query'); });
+  const signal = new AbortController().signal;
+  const planned = (stdout, code = 0, failure) => ({
+    signal,
+    nativeRuntime: {
+      inspect() { assert.fail('planned detection must use the declared process'); },
+      async openProcess({ hostSessionId, planId }) {
+        assert.equal(hostSessionId, 'detect-fixture');
+        assert.equal(planId, 'sdk-detect');
+        if (failure) throw failure;
+        return {
+          stdout: Readable.from([Buffer.from(stdout)]),
+          async endInput() {},
+          exit: Readable.from([{ code, signal: null }]),
+          async terminate() {},
+        };
+      },
+    },
+  });
+  const input = { requestId: 'detect-fixture', planId: 'sdk-detect' };
+  assert.deepEqual(await adapter.actions.detect(input, planned('2.1.334 (Claude Code)\r\n')), {
+    status: 'login-required', version: '2.1.334', requiresExplicitModel: true, requiresSetup: true,
+  });
+  assert.deepEqual(await adapter.actions.detect(input, planned('2.1.333 (Claude Code)\n')), {
+    status: 'unavailable', reason: 'claude_v2_native_executable_unavailable',
+  });
+  assert.deepEqual(await adapter.actions.detect(input, planned('2.1.334 (Claude Code)\n', 1)), {
+    status: 'unavailable', reason: 'claude_v2_native_executable_unavailable',
+  });
+  const missing = Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' });
+  assert.deepEqual(await adapter.actions.detect(input, planned('', 0, missing)), {
+    status: 'unavailable', reason: 'claude_v2_native_executable_unavailable',
+  });
+});
+
+
 test('the SDK candidate appends to the exact active query and emits one native read receipt', { timeout: 15000 }, async (t) => {
   const { actions, context, children } = await fixtureRuntime(t);
   await actions.openSession(open, context);
