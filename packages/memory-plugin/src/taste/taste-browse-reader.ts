@@ -3,41 +3,58 @@ import { join } from 'node:path';
 import type { TasteMemoryLifecycleStore } from './TasteMemoryLifecycleStore.js';
 import { TasteMemoryReader } from './TasteMemoryReader.js';
 import { tasteMemoryId } from './taste-memory-identity.js';
+import { hasLocalTasteTombstone, listLocalTasteDirectory } from './taste-local-storage.js';
 import { resolveCanonicalTasteRoot, type TasteRepository } from './TasteRepository.js';
 
-/** Pin the published tree and read private files from their separate root. */
+/** Pin the published tree and read installation-local public/private files from their own roots. */
 async function browseReader(
   repository: TasteRepository,
   owner: string,
   privateAccess: boolean,
   lifecycle?: Pick<TasteMemoryLifecycleStore, 'isReadable'>,
 ) {
+  const localPublicRoot = repository.localPublicRoot?.();
   const snapshot = await repository.publishedSnapshot?.();
-  const root = snapshot === undefined ? await resolveCanonicalTasteRoot(repository) : undefined;
+  const root = snapshot === undefined && !localPublicRoot ? await resolveCanonicalTasteRoot(repository) : undefined;
   const privateRoot = repository.privateRoot?.() ?? root;
   const reader = new TasteMemoryReader(
     {
       canonicalRoot: () => root ?? repository.canonicalRoot(),
       privateRoot: () => privateRoot,
+      localPublicRoot: () => localPublicRoot,
       approvalLockKey: () => 'read-only',
       ...(snapshot !== undefined ? { publishedSnapshot: async () => snapshot } : {}),
     },
     owner,
     { lifecycle },
   );
-  const paths = snapshot ? await snapshot.list() : [];
+  const pathSet = new Set<string>();
+  if (localPublicRoot) {
+    for (const path of await listLocalTasteDirectory(localPublicRoot, 'docs/taste/vignettes')) {
+      pathSet.add(path);
+    }
+  }
+  if (snapshot) {
+    for (const path of await snapshot.list()) {
+      if (pathSet.has(path)) continue;
+      if (localPublicRoot && (await hasLocalTasteTombstone(localPublicRoot, path))) continue;
+      pathSet.add(path);
+    }
+  }
   for (const [base, directory] of [
     [root, 'docs/taste/vignettes'],
     [privateAccess ? privateRoot : undefined, 'private/taste'],
   ] as const) {
     if (!base) continue;
     try {
-      paths.push(...(await readdir(join(base, directory))).sort().map((name) => `${directory}/${name}`));
+      for (const name of (await readdir(join(base, directory))).sort()) {
+        pathSet.add(`${directory}/${name}`);
+      }
     } catch (error) {
       if (directory !== 'private/taste' || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   }
-  return { paths: paths.filter((path) => path.endsWith('.md')), reader, snapshot };
+  return { paths: [...pathSet].filter((path) => path.endsWith('.md')), reader, snapshot };
 }
 
 export async function visibleTasteMemories(

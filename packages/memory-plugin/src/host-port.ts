@@ -55,6 +55,8 @@ export interface MemoryHostPorts {
     readonly tasteProjectRoot?: string;
     /** Worker-derived installation directory for private vignettes. */
     readonly tastePrivateRoot?: string;
+    /** Worker-derived installation directory for locally persisted regular preferences. */
+    readonly tasteLocalRoot?: string;
     readonly tasteOwnerUserId?: string;
     readonly tastePublisherName?: string;
     readonly projectIndex?: {

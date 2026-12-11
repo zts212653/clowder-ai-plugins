@@ -75,15 +75,16 @@ export async function createCueTools(
     readMessageNavigationSource, hasAuthoredHtmlWidget } = source;
   const config = memoryData.projectIndex;
   const tasteLifecycle = new TasteMemoryLifecycleStore(storage.db);
-  const taste = memoryData.tasteProjectRoot && memoryData.tasteOwnerUserId
+  const hasTasteRoot = Boolean(memoryData.tasteProjectRoot || memoryData.tasteLocalRoot || memoryData.tastePrivateRoot);
+  const taste = hasTasteRoot && memoryData.tasteOwnerUserId
     ? new CanonicalTasteMemoryCueSource(
-        new FileTasteRepository(memoryData.tasteProjectRoot, memoryData.tastePrivateRoot),
+        new FileTasteRepository(memoryData.tasteProjectRoot, memoryData.tastePrivateRoot, memoryData.tasteLocalRoot),
         memoryData.tasteOwnerUserId,
         tasteLifecycle,
       )
     : undefined;
   const published = config?.publishedRoot ? new PublishedDocumentSource(config.publishedRoot, {
-    exclude: config.excludes, lifecycle: tasteLifecycle, ownerUserId: config.ownerUserId,
+    exclude: config.excludes, lifecycle: tasteLifecycle, ownerUserId: config.ownerUserId, localTasteRoot: memoryData.tasteLocalRoot,
   }) : undefined;
   const options = {
     currentWorkPreparationScope, hasAuthoredHtmlWidget, native, taste,

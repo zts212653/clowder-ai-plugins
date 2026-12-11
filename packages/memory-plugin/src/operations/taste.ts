@@ -7,15 +7,21 @@ import { FileTasteRepository } from '../taste/TasteRepository.js';
 import { readTasteMemoryById, visibleTasteMemories } from '../taste/taste-browse-reader.js';
 import { tasteMemoryId } from '../taste/taste-memory-identity.js';
 
-export function createTasteDispatch(db: Database.Database, projectRoot: string, source: MemoryHostPorts['memorySource'], privateRoot?: string) {
-  const repository = new FileTasteRepository(projectRoot, privateRoot);
+export function createTasteDispatch(
+  db: Database.Database,
+  projectRoot: string | undefined,
+  source: MemoryHostPorts['memorySource'],
+  privateRoot?: string,
+  localPublicRoot?: string,
+) {
+  const repository = new FileTasteRepository(projectRoot, privateRoot, localPublicRoot);
   const lifecycle = new TasteMemoryLifecycleStore(db);
   return async (value: unknown) => {
     const request = tasteBrowseDispatchSchema.parse(value);
     const { userId: owner, viewer, privateOwnerAccess = false } = await source.caller();
     if (viewer.type !== 'user') throw new Error('taste_owner_scope_required');
     if (request.operation === 'taste.publication_status') {
-      const published = await repository.publishedSnapshot();
+      const published = repository.localPublicRoot() ? true : Boolean(await repository.publishedSnapshot());
       await source.assertCurrent();
       return published ? 'published' : 'not_published';
     }

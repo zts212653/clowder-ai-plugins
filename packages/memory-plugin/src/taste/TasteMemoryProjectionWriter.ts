@@ -1,15 +1,13 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
-  writeFileSync,
 } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import type { TasteMemoryOwnerAction } from '@clowder-ai/plugin-memory-contract/taste';
 import { parseDocument } from 'yaml';
 import {
@@ -23,6 +21,7 @@ import { projectTasteIndex } from './taste-index-projection.js';
 import { parseTasteVignette, type TasteDecisionPayload, type TasteMemoryVisibility } from './TasteMemoryReader.js';
 import { serializeTasteFrontmatter } from './taste-frontmatter-serialization.js';
 import { validTasteSourcePath } from './taste-memory-identity.js';
+import { atomicWriteTasteFile, hasLocalTasteTombstoneSync, tasteTombstonePath } from './taste-local-storage.js';
 
 export class TasteMemoryMutationError extends Error {
   constructor(readonly code: 'not_available' | 'stale_revision' | 'source_unavailable') {
@@ -58,12 +57,34 @@ export class TasteMemoryProjectionWriter {
     payload: TasteDecisionPayload;
   } | null> {
     if (!validTasteSourcePath(sourcePath)) return null;
-    if (sourcePath.startsWith('docs/') && this.repository.publishedSnapshot) {
-      const snapshot = await this.repository.publishedSnapshot();
-      const content = await snapshot?.read(sourcePath);
-      if (content == null) return null;
-      const parsed = parseForSource(content, sourcePath, true);
-      return parsed ? { revision: revisionOf(content), status: parsed.status, payload: parsed.payload } : null;
+    if (sourcePath.startsWith('docs/')) {
+      const localPublicRoot = this.repository.localPublicRoot?.();
+      if (localPublicRoot) {
+        if (existsSync(localPublicRoot)) {
+          const canonicalLocal = realpathSync(localPublicRoot);
+          const localContent = readCanonicalFile(resolve(canonicalLocal, sourcePath));
+          if (localContent !== null) {
+            const parsed = parseForSource(localContent, sourcePath, true);
+            return parsed ? { revision: revisionOf(localContent), status: parsed.status, payload: parsed.payload } : null;
+          }
+          if (hasLocalTasteTombstoneSync(canonicalLocal, sourcePath)) return null;
+        }
+        if (this.repository.publishedSnapshot) {
+          const snapshot = await this.repository.publishedSnapshot();
+          const content = await snapshot?.read(sourcePath);
+          if (content == null) return null;
+          const parsed = parseForSource(content, sourcePath, true);
+          return parsed ? { revision: revisionOf(content), status: parsed.status, payload: parsed.payload } : null;
+        }
+        return null;
+      }
+      if (this.repository.publishedSnapshot) {
+        const snapshot = await this.repository.publishedSnapshot();
+        const content = await snapshot?.read(sourcePath);
+        if (content == null) return null;
+        const parsed = parseForSource(content, sourcePath, true);
+        return parsed ? { revision: revisionOf(content), status: parsed.status, payload: parsed.payload } : null;
+      }
     }
     const privateRoot = sourcePath.startsWith('private/') ? this.repository.privateRoot?.() : undefined;
     const root = realpathSync(privateRoot ?? (await resolveCanonicalTasteRoot(this.repository)));
@@ -81,7 +102,85 @@ export class TasteMemoryProjectionWriter {
     recordTargetRevision: (revision: string | null) => Promise<void>;
   }): Promise<TasteMemoryProjectionResult> {
     if (!validTasteSourcePath(input.sourcePath)) throw new TasteMemoryMutationError('not_available');
-    return input.sourcePath.startsWith('docs/taste/vignettes/') ? this.applyPublic(input) : this.applyPrivate(input);
+    if (input.sourcePath.startsWith('docs/taste/vignettes/')) {
+      const localPublicRoot = this.repository.localPublicRoot?.();
+      return localPublicRoot ? this.applyLocalPublic(localPublicRoot, input) : this.applyPublic(input);
+    }
+    return this.applyPrivate(input);
+  }
+
+  private async applyLocalPublic(
+    localPublicRoot: string,
+    input: {
+      ownerUserId: string;
+      sourcePath: string;
+      command: TasteMemoryOwnerAction;
+      knownTargetRevision?: string;
+      recordTargetRevision: (revision: string | null) => Promise<void>;
+    },
+  ): Promise<TasteMemoryProjectionResult> {
+    mkdirSync(localPublicRoot, { recursive: true });
+    const canonicalRoot = realpathSync(localPublicRoot);
+    const target = resolve(canonicalRoot, input.sourcePath);
+    const recordTargetRevision = async (revision: string | null) => {
+      await input.recordTargetRevision(revision);
+      await this.options.assertPrivateWriteCurrent?.();
+    };
+    const localCurrent = readCanonicalFile(target);
+    if (localCurrent !== null) {
+      const result = await projectInRoot(canonicalRoot, { ...input, recordTargetRevision });
+      return result.projection;
+    }
+
+    const tombstonePath = resolve(canonicalRoot, tasteTombstonePath(input.sourcePath));
+    const exactTombstone = tasteTombstone(input.ownerUserId, input.sourcePath, input.command);
+    const existingTombstone = readCanonicalFile(tombstonePath);
+    if (input.command.action === 'hard_forget') {
+      if (
+        existingTombstone === exactTombstone ||
+        existingTombstone === tasteTombstone(input.ownerUserId, input.sourcePath, input.command, 0)
+      ) {
+        await recordTargetRevision(null);
+        projectIndexFile(canonicalRoot, input.sourcePath, null);
+        return { sourcePath: input.sourcePath, revision: null, status: 'forgotten' };
+      }
+      if (existingTombstone !== null) throw new TasteMemoryMutationError('not_available');
+    } else if (existingTombstone !== null) {
+      throw new TasteMemoryMutationError('not_available');
+    }
+
+    // Copy-on-write / local tombstone for read-only Git-published vignettes without pushing to origin/main.
+    const snapshot = await this.repository.publishedSnapshot?.();
+    const snapshotContent = await snapshot?.read(input.sourcePath);
+    if (snapshotContent == null) throw new TasteMemoryMutationError('not_available');
+    const currentRevision = revisionOf(snapshotContent);
+    if (input.command.action === 'hard_forget') {
+      if (currentRevision !== input.command.expectedRevision) throw new TasteMemoryMutationError('stale_revision');
+      const parsed = parseForSource(snapshotContent, input.sourcePath, true);
+      if (!parsed) throw new TasteMemoryMutationError('source_unavailable');
+      await recordTargetRevision(null);
+      atomicWriteTasteFile(tombstonePath, exactTombstone);
+      projectIndexFile(canonicalRoot, input.sourcePath, null);
+      return { sourcePath: input.sourcePath, revision: null, status: 'forgotten' };
+    }
+    if (input.knownTargetRevision && currentRevision === input.knownTargetRevision) {
+      const parsed = parseForSource(snapshotContent, input.sourcePath, true);
+      if (!parsed) throw new TasteMemoryMutationError('source_unavailable');
+      await recordTargetRevision(currentRevision);
+      projectIndexFile(canonicalRoot, input.sourcePath, parsed.status === 'active' ? parsed.payload : null);
+      return { sourcePath: input.sourcePath, revision: currentRevision, status: parsed.status };
+    }
+    if (currentRevision !== input.command.expectedRevision) throw new TasteMemoryMutationError('stale_revision');
+    const parsed = parseForSource(snapshotContent, input.sourcePath, true);
+    if (!parsed || parsed.status !== 'active') throw new TasteMemoryMutationError('not_available');
+    const next = mutateTasteContent(snapshotContent, input.command);
+    const nextParsed = parseForSource(next, input.sourcePath, true);
+    if (!nextParsed) throw new TasteMemoryMutationError('source_unavailable');
+    const nextRevision = revisionOf(next);
+    await recordTargetRevision(nextRevision);
+    atomicWriteTasteFile(target, next);
+    projectIndexFile(canonicalRoot, input.sourcePath, nextParsed.status === 'active' ? nextParsed.payload : null);
+    return { sourcePath: input.sourcePath, revision: nextRevision, status: nextParsed.status };
   }
 
   private async applyPublic(input: {
@@ -178,7 +277,7 @@ async function projectInRoot(
   const nextRevision = revisionOf(next);
   await input.recordTargetRevision(nextRevision);
   const fileChanged = next !== current;
-  if (fileChanged) atomicWrite(target, next);
+  if (fileChanged) atomicWriteTasteFile(target, next);
   const indexChanged = projectIndexFile(
     canonicalRoot,
     input.sourcePath,
@@ -216,7 +315,7 @@ function projectHardForget(
   if (revisionOf(current) !== input.command.expectedRevision) throw new TasteMemoryMutationError('stale_revision');
   const parsed = parseForSource(current, input.sourcePath, true);
   if (!parsed) throw new TasteMemoryMutationError('source_unavailable');
-  atomicWrite(tombstonePath, exactTombstone);
+  atomicWriteTasteFile(tombstonePath, exactTombstone);
   rmSync(target);
   projectIndexFile(root, input.sourcePath, null);
   return { changed: true, projection: { sourcePath: input.sourcePath, revision: null, status: 'forgotten' } };
@@ -270,7 +369,7 @@ function projectIndexFile(root: string, sourcePath: string, payload: TasteDecisi
   const current = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : null;
   const next = projectTasteIndex(current, sourcePath, payload);
   if (current === next) return false;
-  atomicWrite(indexPath, next);
+  atomicWriteTasteFile(indexPath, next);
   return true;
 }
 
@@ -288,26 +387,8 @@ function readCanonicalFile(path: string): string | null {
   return readFileSync(path, 'utf8');
 }
 
-function atomicWrite(path: string, content: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
-  try {
-    writeFileSync(temporary, content, { encoding: 'utf8', flag: 'wx' });
-    renameSync(temporary, path);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-}
-
 function revisionOf(content: string): string {
   return `sha256:${createHash('sha256').update(content).digest('hex')}`;
-}
-
-function tasteTombstonePath(sourcePath: string): string {
-  const digest = createHash('sha256').update(sourcePath).digest('hex');
-  return sourcePath.startsWith('private/')
-    ? `private/taste/.tombstones/${digest}.json`
-    : `docs/taste/tombstones/${digest}.json`;
 }
 
 function tasteTombstone(
