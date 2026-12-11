@@ -154,7 +154,7 @@ test('planned detection parses claude --version in-process and classifies its fa
   const { createClaudeSdkAdapter } = await import('../../src/sdk/index.mjs');
   const adapter = createClaudeSdkAdapter(() => { assert.fail('Detection must not start an SDK query'); });
   const signal = new AbortController().signal;
-  const planned = (stdout, code = 0, failure) => ({
+  const planned = (stdout, code = 0, failure, stderr) => ({
     signal,
     nativeRuntime: {
       inspect() { assert.fail('planned detection must use the declared process'); },
@@ -164,6 +164,7 @@ test('planned detection parses claude --version in-process and classifies its fa
         if (failure) throw failure;
         return {
           stdout: Readable.from([Buffer.from(stdout)]),
+          ...(stderr ? { stderr } : {}),
           async endInput() {},
           exit: Readable.from([{ code, signal: null }]),
           async terminate() {},
@@ -172,6 +173,15 @@ test('planned detection parses claude --version in-process and classifies its fa
     },
   });
   const input = { requestId: 'detect-fixture', planId: 'sdk-detect' };
+  let stderrDrained = false;
+  const noisyStderr = (async function* () {
+    yield Buffer.from('diagnostic warning on stderr\n');
+    stderrDrained = true;
+  })();
+  assert.deepEqual(await adapter.actions.detect(input, planned('2.1.334 (Claude Code)\r\n', 0, undefined, noisyStderr)), {
+    status: 'login-required', version: '2.1.334', requiresExplicitModel: true, requiresSetup: true,
+  });
+  assert.equal(stderrDrained, true);
   assert.deepEqual(await adapter.actions.detect(input, planned('2.1.334 (Claude Code)\r\n')), {
     status: 'login-required', version: '2.1.334', requiresExplicitModel: true, requiresSetup: true,
   });

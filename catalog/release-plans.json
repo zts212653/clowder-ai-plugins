@@ -892,25 +892,25 @@
     },
     {
       "pluginId": "official.agent-claude-code",
-      "version": "0.2.0-alpha.12",
-      "integrity": "sha512-ooplHVSLmL0u23wkYX7E8P3zyflcp7sgMHk1ggyqc5xE/vmg+AiMkEMyBNgR0Pp0mdh7qNKfTxcdIatuqQ12vg==",
+      "version": "0.2.0-alpha.13",
+      "integrity": "sha512-deQ6i53CeWqeGbk95Y1kw82Z2uGEqbePzuga7hVU6zhEXyvaZPp2EDefOzPHuNw7sNSqVSvPcxeF7Ab/XXydpA==",
       "disposition": "defer",
-      "owner": "codex",
-      "reviewBy": "2026-12-16T08:00:00Z",
-      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/309",
-      "reason": "Keep the exact archive as a prerelease while paired Host PR #2347 review and installed-runtime acceptance are pending.",
-      "condition": "Before activation, verify Host PR #2347 CI and exact SRI alignment, then complete isolated Windows upgrade, saved-session recovery, disable and uninstall acceptance for this exact archive."
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/329",
+      "reason": "Issue #2409 Phase 2 prerelease with light claude --version path detect probe; backward compatible with Host next.",
+      "condition": "After PR #329 merges and Host bundle/activation aligns for #2409, verify the published npm archive against this integrity before catalog activation."
     },
     {
       "pluginId": "official.agent-codex",
-      "version": "0.2.0-alpha.14",
-      "integrity": "sha512-ASdX+FHEyMqkrzqf5x14uYLBQphyEYmFF3Z4wcvyRJqL8bgke0Q1i+OYFflPg0xrx7GqD2NoXvun2VBAZFAmKA==",
+      "version": "0.2.0-alpha.15",
+      "integrity": "sha512-0jyD1oGIpFPFATigWtgZnuDNZ0nDoF8fpEsMTMMfvwzr+r8hYwIJQGeN7Xv/EnLAXkixgpyXsLDMtCfAfSzeYw==",
       "disposition": "defer",
-      "owner": "codex",
-      "reviewBy": "2026-12-16T08:00:00Z",
-      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/309",
-      "reason": "Keep the exact archive as a prerelease while paired Host PR #2347 review and installed-runtime acceptance are pending.",
-      "condition": "Before activation, verify Host PR #2347 CI and exact SRI alignment, then complete isolated Windows upgrade, saved-session recovery, disable and uninstall acceptance for this exact archive."
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/329",
+      "reason": "Issue #2409 Phase 2 prerelease with Windows PROGRAMDATA/ALLUSERSPROFILE fallback for user config/auth discovery.",
+      "condition": "After PR #329 merges and Host bundle/activation aligns for #2409, verify the published npm archive against this integrity before catalog activation."
     },
     {
       "pluginId": "official.agent-dsh",
