@@ -7,6 +7,9 @@
 
   function applyTheme(mode, colors) {
     var root = document.documentElement;
+    if (mode !== 'light' && mode !== 'dark' && colors && typeof colors === 'object') {
+      mode = inferMode(colors['--canvas']);
+    }
     if (mode === 'light' || mode === 'dark') {
       root.dataset.theme = mode;
       root.style.colorScheme = mode;
@@ -63,7 +66,22 @@
       '--sans': pick('--font-text'),
       '--mono': pick('--font-mono'),
     };
+    // A Host that only delivers tokens (no mode) still gets the right
+    // `color-scheme`: infer it from the resolved page background. This keeps
+    // native `light-dark()` values dark without waiting for a refresh.
+    if (mode === null) mode = inferMode(mapped['--canvas']);
     applyTheme(mode, mapped);
+  }
+
+  function inferMode(color) {
+    if (typeof color !== 'string') return null;
+    var match = /^#([0-9a-f]{6})$/i.exec(color.trim());
+    if (!match) return null;
+    var value = parseInt(match[1], 16);
+    var r = (value >> 16) & 0xff;
+    var g = (value >> 8) & 0xff;
+    var b = value & 0xff;
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) < 128 ? 'dark' : 'light';
   }
 
   window.addEventListener('message', function (event) {
