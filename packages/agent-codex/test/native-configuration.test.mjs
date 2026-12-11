@@ -161,6 +161,12 @@ test('Codex projects one local profile observation and Fast only for canonical O
   assert.equal(noAuth.version, 'fixture');
   assert.equal(noAuth.configuredModel, 'gpt-5.4');
   assert.equal(noAuth.configuredEffort, 'medium');
+  assert.equal(noAuth.defaultCarrier, 'app_server');
+  assert.deepEqual(noAuth.supportedCarriers, ['app_server', 'cli']);
+  assert.deepEqual(noAuth.supportsNativeTool, { app_server: true, cli: true });
+  assert.equal(noAuth.onboardingEligible, undefined, 'login-required is not first-run eligible');
+  assert.equal(noAuth.defaultServiceTier, 'standard');
+  assert.equal(noAuth.defaultServiceTierLabel, '标准');
   assert.ok(!noAuth.capabilities?.serviceTiers?.includes('fast'));
 
   const identity = ['x', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'x'].join('.');
@@ -171,8 +177,15 @@ test('Codex projects one local profile observation and Fast only for canonical O
   } }));
   const official = await actions['codex.detect']({ refresh: true }, context);
   assert.equal(official.status, 'ready');
+  assert.equal(official.onboardingEligible, true);
   assert.deepEqual(official.capabilities?.serviceTiers, ['standard', 'fast']);
   assert.deepEqual(await launch(), { serviceTier: 'fast' });
+  await writeFile(configPath, native + 'service_tier = "fast"\n');
+  const fast = await actions['codex.detect']({ refresh: true }, context);
+  assert.equal(fast.defaultServiceTier, 'fast');
+  assert.equal(fast.defaultServiceTierLabel, '极速');
+  assert.equal((await actions['codex.options']({}, context)).defaultServiceTier, 'fast');
+  await writeFile(configPath, native);
   assert.equal(await launch('native_tool', 'fixture/custom'), undefined);
   assert.equal(await launch('managed_account'), undefined);
   const inherited = await actions['codex.options']({}, context);

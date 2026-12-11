@@ -17,12 +17,17 @@ test('a ready Antigravity inspection does not force an extra setup step', async 
 
   assert.equal(state.status, 'ready');
   assert.equal(state.version, '1.2.3');
-  assert.deepEqual(state.capabilities.carriers, ['cli', 'acp']);
+  assert.deepEqual(state.capabilities.carriers, ['acp', 'cli']);
+  assert.equal(state.defaultCarrier, 'acp');
+  assert.deepEqual(state.supportedCarriers, ['acp', 'cli']);
+  assert.deepEqual(state.supportsNativeTool, { acp: true, cli: true });
+  assert.equal(state.onboardingEligible, true);
   assert.equal(state.requiresSetup, false);
   assert.equal(state.requiresExplicitModel, undefined);
   assert.equal(state.configuredModel, undefined);
 
   const missing = await actions.detect({}, { signal, nativeRuntime: { inspect: async () => ({ status: 'not-installed' }) } });
+  assert.equal(missing.onboardingEligible, false);
   assert.equal(missing.requiresSetup, true);
   assert.equal(missing.setupTarget, 'inline');
 });

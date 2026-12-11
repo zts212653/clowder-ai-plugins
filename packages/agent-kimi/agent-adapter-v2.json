@@ -607,8 +607,8 @@
         }
       ],
       "carriers": [
-        "cli",
-        "acp"
+        "acp",
+        "cli"
       ],
       "operations": [
         "describe",

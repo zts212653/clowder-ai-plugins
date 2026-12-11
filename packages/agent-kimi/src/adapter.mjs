@@ -9,6 +9,11 @@ import { forkKimiAcp, inspectKimiProcess, runKimiAcp, runKimiPrint } from './kim
 import { parseKimiCliUsageOutput } from './kimi-quota.mjs';
 
 const capabilities = { carriers: declaration.adapters[0].carriers };
+const carrierMetadata = {
+  defaultCarrier: 'acp',
+  supportedCarriers: ['acp', 'cli'],
+  supportsNativeTool: { acp: true, cli: true },
+};
 const portMissing = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
 
 const tomlString = (value) =>
@@ -154,11 +159,13 @@ function create() {
           describe: () => ({ title: 'Kimi Code' }),
           async detect(_input, context) {
             const state = await context?.nativeRuntime?.inspect?.(context.signal) ?? portMissing;
-            if (state.status !== 'ready') return state;
+            if (state.status !== 'ready') return { ...state, ...carrierMetadata, onboardingEligible: false };
             const { thinkingEnabled: _thinkingEnabled, requiresSetup, ...defaults } =
               await kimiProfileRequirements(context.signal);
             return {
               ...state,
+              ...carrierMetadata,
+              onboardingEligible: !requiresSetup,
               capabilities,
               ...(requiresSetup
                 ? {

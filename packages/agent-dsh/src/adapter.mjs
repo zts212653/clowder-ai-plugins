@@ -2,11 +2,17 @@ import { projectAcpTools } from '../../acp-runtime-utils/src/tool-events.mjs';
 import { isAcpTokenCount, projectAcpContextUsage } from '../../acp-runtime-utils/src/usage.mjs';
 import declaration from '../agent-adapter-v2.json' with { type: 'json' };
 import { createDshStdioAcp, dshOpenFailure } from './stdio-acp.mjs';
+import { readDshCatalog } from './model-catalog.mjs';
 import { configureNativePreferences } from './native-preferences.mjs';
 import { dshTurnInput } from './turn-input.mjs';
 import { openPlannedDsh } from './planned-acp.mjs';
 
 const capabilities = { carriers: declaration.adapters[0].carriers };
+const carrierMetadata = {
+  defaultCarrier: 'acp',
+  supportedCarriers: ['acp'],
+  supportsNativeTool: { acp: true },
+};
 
 const unavailable = {
   status: 'unavailable',
@@ -80,7 +86,9 @@ function create() {
             if (!nativeRuntime?.localSessions?.inspect) throw new Error('DeepSeek Harness native history unavailable');
             return nativeRuntime.localSessions.inspect(sessionId, signal);
           },
-          catalog({ providers, provider, model, savedModel, effort }) {
+          catalog(input, context) {
+            if (!Array.isArray(input?.providers)) return readDshCatalog();
+            const { providers, provider, model, savedModel, effort } = input;
             const models = providers.flatMap((source) =>
               source.models.map((item) => ({
                 value: JSON.stringify([source.id, item.id]),
@@ -132,6 +140,8 @@ function create() {
             if (state.status !== 'ready') {
               return {
                 ...state,
+                ...carrierMetadata,
+                onboardingEligible: false,
                 requiresSetup: true,
                 setupTarget: 'inline',
                 setupHint: '请确认 DeepSeek Harness Desktop 或 dsh CLI 已安装，并在本机完成登录后重试。',
@@ -139,6 +149,8 @@ function create() {
             }
             return {
               ...state,
+              ...carrierMetadata,
+              onboardingEligible: state.requiresSetup !== true,
               ...(state.requiresSetup !== true && { requiresSetup: false }),
               capabilities,
             };

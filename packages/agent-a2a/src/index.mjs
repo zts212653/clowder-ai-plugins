@@ -69,6 +69,10 @@ export default {
               return {
                 status: 'ready',
                 requiresSetup: !configured,
+                onboardingEligible: configured,
+                defaultCarrier: 'cli',
+                supportedCarriers: ['cli'],
+                supportsNativeTool: false,
                 capabilities: { carriers: ['cli'] },
                 ...(!configured && {
                   setupTarget: 'inline',

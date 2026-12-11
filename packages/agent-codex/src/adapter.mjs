@@ -47,6 +47,10 @@ function create() {
                 defaultEffortLabel: native.configuredEffort,
                 defaultEffortSource: 'tool_config',
               }),
+              ...(native.defaultServiceTier && {
+                defaultServiceTier: native.defaultServiceTier,
+                defaultServiceTierLabel: native.defaultServiceTierLabel,
+              }),
             };
           },
           async quota(_input, context) {

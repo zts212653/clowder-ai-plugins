@@ -276,8 +276,8 @@
         }
       ],
       "carriers": [
-        "cli",
-        "app_server"
+        "app_server",
+        "cli"
       ],
       "operations": [
         "describe",

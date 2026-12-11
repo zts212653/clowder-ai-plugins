@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/agent-codex",
-  "version": "0.2.0-alpha.15",
+  "version": "0.2.0-alpha.16",
   "description": "Adapt native Codex CLI and App Server sessions.",
   "type": "module",
   "license": "MIT",

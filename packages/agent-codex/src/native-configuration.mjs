@@ -23,6 +23,15 @@ const endpointFields = [
   'experimental_realtime_webrtc_call_base_url',
   'experimental_realtime_ws_base_url',
 ];
+const carrierMetadata = {
+  defaultCarrier: 'app_server',
+  supportedCarriers: ['app_server', 'cli'],
+  supportsNativeTool: { app_server: true, cli: true },
+};
+const serviceTierMetadata = (native) => ({
+  defaultServiceTier: native.configuredServiceTier === 'fast' ? 'fast' : 'standard',
+  defaultServiceTierLabel: native.configuredServiceTier === 'fast' ? '极速' : '标准',
+});
 
 async function readOptional(path, decode) {
   try {
@@ -125,7 +134,7 @@ async function readNativeConfiguration({ includeLaunchEnv = false, cwd } = {}) {
       .filter((directory) => resolve(directory) !== resolve(home))
       .map(async (directory) => {
         const project = await readOptional(join(directory, 'config.toml'), parse);
-        const keys = ['model', 'model_reasoning_effort', 'cli_auth_credentials_store', 'forced_login_method', 'forced_chatgpt_workspace_id'];
+        const keys = ['model', 'model_reasoning_effort', 'service_tier', 'cli_auth_credentials_store', 'forced_login_method', 'forced_chatgpt_workspace_id'];
         return Object.fromEntries(keys.filter((key) => Object.hasOwn(project, key)).map((key) => [key, project[key]]));
       }));
     const layers = [
@@ -135,6 +144,7 @@ async function readNativeConfiguration({ includeLaunchEnv = false, cwd } = {}) {
     const config = Object.assign({}, ...layers);
     const configuredModel = text(config.model);
     const configuredEffort = text(config.model_reasoning_effort);
+    const configuredServiceTier = text(config.service_tier);
     const id = requirements.model_provider ?? config.model_provider ?? 'openai';
     const store = requirements.cli_auth_credentials_store ?? config.cli_auth_credentials_store ?? 'file';
     const overridden = endpointFields.some((key) => {
@@ -158,6 +168,7 @@ async function readNativeConfiguration({ includeLaunchEnv = false, cwd } = {}) {
         (allowed === undefined || (Array.isArray(allowed) && allowed.includes('api')));
       return {
         ...configMetadata,
+        configuredServiceTier,
         configurationMode: 'native',
         ready: oauth || apiKey,
         officialOAuth: oauth,
@@ -188,6 +199,7 @@ async function readNativeConfiguration({ includeLaunchEnv = false, cwd } = {}) {
       : id === 'openai' ? ['OPENAI_BASE_URL', 'OPENAI_API_BASE', 'OPENAI_API_KEY', 'CODEX_API_KEY'] : [];
     return {
       ...configMetadata,
+      configuredServiceTier,
       configurationMode: 'custom',
       ready: configured,
       ...(includeLaunchEnv && configured && { launchEnv: Object.fromEntries(
@@ -220,6 +232,9 @@ export async function detectCodexNative(context, appServer = false, state) {
   return {
     ...observed,
     status: ready ? 'ready' : 'login-required',
+    ...carrierMetadata,
+    ...(ready && { onboardingEligible: true }),
+    ...serviceTierMetadata(native),
     ...(native.configuredModel && { configuredModel: native.configuredModel }),
     ...(native.configuredEffort && { configuredEffort: native.configuredEffort }),
     ...(native.configurationMode && { configurationMode: native.configurationMode }),
@@ -246,6 +261,8 @@ export async function codexNativeOptions(input, context, appServer = false) {
   }] : [];
   return {
     models,
+    ...carrierMetadata,
+    ...serviceTierMetadata(native),
     ...(native.configuredModel && { configuredModel: native.configuredModel }),
     ...(native.configuredEffort && { configuredEffort: native.configuredEffort }),
     ...(tiers.length && { serviceTiers: tiers }),

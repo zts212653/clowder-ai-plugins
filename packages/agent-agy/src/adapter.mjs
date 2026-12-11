@@ -9,10 +9,16 @@ import {
   summarizeAgyStreamJsonTurn,
 } from './agy-stream-json-parser.mjs';
 import { agyMcpToolName } from './agy-stream-json-fields.mjs';
+import { readAgyCatalog } from './model-catalog.mjs';
 import { inspectAgyNativeProcess, readAgyNativeRecord, runAgyNativeProcess } from './native-process.mjs';
 import { parseAgyCliUsageWindows } from './quota.mjs';
 
 const capabilities = { carriers: declaration.adapters[0].carriers };
+const carrierMetadata = {
+  defaultCarrier: 'acp',
+  supportedCarriers: ['acp', 'cli'],
+  supportsNativeTool: { acp: true, cli: true },
+};
 
 const unavailable = {
   status: 'unavailable',
@@ -64,6 +70,8 @@ function create() {
             if (state.status !== 'ready') {
               return {
                 ...state,
+                ...carrierMetadata,
+                onboardingEligible: false,
                 requiresSetup: true,
                 setupTarget: 'inline',
                 setupHint: '请确认 Antigravity CLI 已安装并完成本机登录后重试。',
@@ -73,10 +81,15 @@ function create() {
             // missing model route asks the member to choose one explicitly.
             return {
               ...state,
+              ...carrierMetadata,
+              onboardingEligible: state.requiresSetup !== true,
               ...(state.requiresSetup !== true && { requiresSetup: false }),
               capabilities,
               ...(state.requiresExplicitModel ? { requiresExplicitModel: true } : {}),
             };
+          },
+          async catalog() {
+            return readAgyCatalog();
           },
 
           async quota(_input, context) {

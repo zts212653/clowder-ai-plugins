@@ -3,11 +3,11 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 const packages = {
-  agy: { agy: ['google', ['cli', 'acp']] },
-  'claude-code': { 'claude-code': ['anthropic', ['cli', 'sdk']] },
-  codex: { codex: ['openai', ['cli', 'app_server']] },
+  agy: { agy: ['google', ['acp', 'cli']] },
+  'claude-code': { 'claude-code': ['anthropic', ['sdk', 'cli']] },
+  codex: { codex: ['openai', ['app_server', 'cli']] },
   dsh: { dsh: ['acp', ['acp']] },
-  kimi: { kimi: ['kimi', ['cli', 'acp']] },
+  kimi: { kimi: ['kimi', ['acp', 'cli']] },
   opencode: { opencode: ['opencode', ['acp', 'cli']] },
   a2a: { a2a: ['a2a', ['cli']] },
 };

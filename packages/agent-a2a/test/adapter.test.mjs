@@ -85,9 +85,12 @@ test('a zero-config remote endpoint is needs-setup rather than a ready local cli
   const unconfigured = actions['a2a.detect']({});
   assert.equal(unconfigured.status, 'ready');
   assert.equal(unconfigured.requiresSetup, true);
+  assert.equal(unconfigured.onboardingEligible, false);
   assert.equal(unconfigured.setupTarget, 'inline');
   assert.ok(unconfigured.setupHint.includes('端点'));
-  assert.equal(actions['a2a.detect']({ endpointConfigured: true }).requiresSetup, false);
+  const configured = actions['a2a.detect']({ endpointConfigured: true });
+  assert.equal(configured.requiresSetup, false);
+  assert.equal(configured.onboardingEligible, true);
   assert.equal(
     actions['a2a.detect']({}, { nativeRuntime: { requestJson: async () => ({}) } }).requiresSetup,
     false,

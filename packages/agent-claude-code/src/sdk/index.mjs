@@ -12,6 +12,16 @@ import { nativeProfileInitError, nativeProfileSdkOptions, readNativeProfileLaunc
 import { ClaudeSdkTurnInputState, consumedClientInputIds, createSdkUserMessage } from './turn-input-state.ts';
 
 const nativeIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const carrierMetadata = {
+  defaultCarrier: 'sdk',
+  supportedCarriers: ['sdk', 'cli'],
+  supportsNativeTool: { sdk: true, cli: true },
+};
+const withCarrierMetadata = (state) => ({
+  ...state,
+  ...carrierMetadata,
+  ...(state.status === 'ready' && { onboardingEligible: true }),
+});
 
 async function inspectPlannedSession(runtime, hostSessionId, signal) {
   const coordinates = await runtime.prepare({ hostSessionId }, signal);
@@ -82,7 +92,7 @@ export function createClaudeSdkAdapter(query) {
           try {
             const version = await readPlannedVersion(input, context);
             if (!version) return { status: 'unavailable', reason: 'claude_v2_native_executable_unavailable' };
-            return detectClaudeNative(context, { requiresExplicitModel: true }, { status: 'ready', version });
+            return withCarrierMetadata(await detectClaudeNative(context, { requiresExplicitModel: true }, { status: 'ready', version }));
           }
           catch {
             context.signal.throwIfAborted();
@@ -92,7 +102,7 @@ export function createClaudeSdkAdapter(query) {
         const state = await detectClaudeNative(context, { requiresExplicitModel: true });
         if (!state) return { status: 'unavailable' };
         const { reason, ...metadata } = state;
-        return metadata;
+        return withCarrierMetadata(metadata);
       },
       options: claudeNativeOptions,
       catalog: (input, context) => input.planId

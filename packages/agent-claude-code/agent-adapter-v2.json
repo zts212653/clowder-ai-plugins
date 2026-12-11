@@ -22,8 +22,8 @@
         }
       ],
       "carriers": [
-        "cli",
-        "sdk"
+        "sdk",
+        "cli"
       ],
       "profileScope": "member",
       "legacyAccountProfiles": {
