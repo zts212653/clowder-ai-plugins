@@ -16,11 +16,11 @@ import { maintainIndexDocuments } from './index-documents.js';
 
 export function createTasteWriteDispatch(
   storage: Pick<Awaited<ReturnType<typeof openMemoryStorage>>, 'db' | 'runWrite'>,
-  projectRoot: string,
+  projectRoot: string | undefined,
   source: MemoryHostPorts['memorySource'],
-  options: { publisherName?: string; onPublished?: () => void; privateRoot?: string } = {},
+  options: { publisherName?: string; onPublished?: () => void; privateRoot?: string; localPublicRoot?: string } = {},
 ) {
-  const repository = new FileTasteRepository(projectRoot, options.privateRoot);
+  const repository = new FileTasteRepository(projectRoot, options.privateRoot, options.localPublicRoot);
   const store = new TasteMemoryLifecycleStore(storage.db);
   let pendingWrites = Promise.resolve();
   const serialize = <T>(work: () => Promise<T>) => {
@@ -93,12 +93,14 @@ export function createTasteWriteDispatch(
       if (request.operation === 'taste.owner_action') {
         if (!browserConfirmed) return { error: 'not_available' as const };
         const { memoryId, command } = request.input;
-        if (await repository.publicationSource() === 'no_git') return { error: 'not_available' as const };
         const current = await readTasteMemoryById(repository, userId, Boolean(privateOwnerAccess), memoryId, store);
         const path = current?.sourcePath ?? store.sourcePathForMemoryId(userId, memoryId);
         await source.assertCurrent();
         if (!path || !validTasteSourcePath(path) || tasteMemoryId(path) !== memoryId ||
           (path.startsWith('private/') && !privateOwnerAccess)) return { error: 'not_available' as const };
+        if (path.startsWith('docs/') && !repository.localPublicRoot() && (await repository.publicationSource()) === 'no_git') {
+          return { error: 'not_available' as const };
+        }
         const replay = await lifecycle.recover(userId, memoryId, path, command);
         if (replay) return { ...replay, outcome: 'replayed' as const };
         const result = await lifecycle.apply(userId, memoryId, path, command);

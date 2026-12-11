@@ -2,9 +2,14 @@ import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PublishedTasteSnapshot } from '../../taste/PublishedTasteSnapshot.js';
-import { resolveCanonicalTasteRoot, type TasteRepository } from '../../taste/TasteRepository.js';
+import type { TasteRepository } from '../../taste/TasteRepository.js';
 import type { TasteMemoryLifecycleStore } from '../../taste/TasteMemoryLifecycleStore.js';
 import { TasteMemoryReader, type TasteMemoryReadResult } from '../../taste/TasteMemoryReader.js';
+import {
+  hasLocalTasteTombstone,
+  listLocalTasteDirectory,
+  resolveTasteReadRoots,
+} from '../../taste/taste-local-storage.js';
 import {
   EXPLICIT_APPROVED_TASTE_SOURCE_ANCHOR_PREFIX,
   getExplicitApprovedTasteTrigger,
@@ -58,21 +63,45 @@ export type TasteMemoryCueReadResult =
   | { status: 'ok'; payload: unknown }
   | { status: 'not_available'; invalidationReason: 'source_corrected' | 'source_forgotten' };
 
-async function listSourcePaths(root: string, privateRoot: string, published: PublishedTasteSnapshot | null): Promise<string[]> {
-  const paths: string[] = published ? await published.list() : [];
-  for (const directory of published ? [PRIVATE_DIRECTORY] : [PUBLIC_DIRECTORY, PRIVATE_DIRECTORY]) {
+async function listSourcePaths(
+  root: string | undefined,
+  privateRoot: string | undefined,
+  localPublicRoot: string | undefined,
+  published: PublishedTasteSnapshot | null,
+): Promise<string[]> {
+  const pathSet = new Set<string>();
+  if (localPublicRoot) {
+    for (const sourcePath of await listLocalTasteDirectory(localPublicRoot, PUBLIC_DIRECTORY)) {
+      pathSet.add(sourcePath);
+    }
+  }
+  if (published) {
+    for (const sourcePath of await published.list()) {
+      if (pathSet.has(sourcePath)) continue;
+      if (localPublicRoot && (await hasLocalTasteTombstone(localPublicRoot, sourcePath))) continue;
+      pathSet.add(sourcePath);
+    }
+  } else if (!localPublicRoot && root) {
     try {
-      const entries = await readdir(join(directory === PRIVATE_DIRECTORY ? privateRoot : root, directory), { withFileTypes: true });
-      paths.push(
-        ...entries
-          .filter((entry) => entry.isFile() || entry.isSymbolicLink())
-          .map((entry) => `${directory}/${entry.name}`),
-      );
+      const entries = await readdir(join(root, PUBLIC_DIRECTORY), { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isFile() || entry.isSymbolicLink()) pathSet.add(`${PUBLIC_DIRECTORY}/${entry.name}`);
+      }
+    } catch {
+      /* absent directory is valid */
+    }
+  }
+  if (privateRoot) {
+    try {
+      const entries = await readdir(join(privateRoot, PRIVATE_DIRECTORY), { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isFile() || entry.isSymbolicLink()) pathSet.add(`${PRIVATE_DIRECTORY}/${entry.name}`);
+      }
     } catch {
       /* absent private directory is valid */
     }
   }
-  return paths;
+  return [...pathSet];
 }
 
 function boundedResults(results: TasteMemoryReadResult[], dimensions: readonly string[]): TasteMemoryReadResult[] {
@@ -250,9 +279,9 @@ export class CanonicalTasteMemoryCueSource implements TasteDimensionMapSource {
 
   private async snapshot(ownerUserId: string, requestedDimensions: readonly string[]): Promise<TasteSnapshot | null> {
     const dimensions = [...new Set(requestedDimensions)].sort();
-    const { root, privateRoot, published, reader } = await this.openSnapshot();
+    const { root, privateRoot, localPublicRoot, published, reader } = await this.openSnapshot();
     const all: TasteMemoryReadResult[] = [];
-    for (const sourcePath of (await listSourcePaths(root, privateRoot, published)).sort()) {
+    for (const sourcePath of (await listSourcePaths(root, privateRoot, localPublicRoot, published)).sort()) {
       const result = await reader.read({ ownerUserId, sourcePath });
       if (result?.payload.dimension && dimensions.includes(result.payload.dimension)) all.push(result);
     }
@@ -278,21 +307,21 @@ export class CanonicalTasteMemoryCueSource implements TasteDimensionMapSource {
     };
   }
 
-  /** One publication per map/bundle; private sources retain the canonical local root. */
+  /** One publication per map/bundle; installation-local and private sources work without a checked-out main worktree. */
   private async openSnapshot() {
-    const root = await resolveCanonicalTasteRoot(this.repository);
-    const privateRoot = this.repository.privateRoot?.() ?? root;
-    const published = (await this.repository.publishedSnapshot?.()) ?? null;
+    const { localPublicRoot, privateRoot, canonicalRoot, published } = await resolveTasteReadRoots(this.repository);
+    const pinnedPublished = published ?? null;
     const reader = new TasteMemoryReader(
       {
-        canonicalRoot: () => root,
+        canonicalRoot: () => canonicalRoot ?? this.repository.canonicalRoot(),
         privateRoot: () => privateRoot,
-        approvalLockKey: () => root,
-        ...(published ? { publishedSnapshot: async () => published } : {}),
+        localPublicRoot: () => localPublicRoot,
+        approvalLockKey: () => canonicalRoot ?? localPublicRoot ?? privateRoot ?? 'read-only',
+        ...(pinnedPublished ? { publishedSnapshot: async () => pinnedPublished } : {}),
       },
       this.ownerUserId,
       { lifecycle: this.lifecycle },
     );
-    return { root, privateRoot, published, reader };
+    return { root: canonicalRoot, privateRoot, localPublicRoot, published: pinnedPublished, reader };
   }
 }

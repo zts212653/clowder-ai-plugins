@@ -3,6 +3,18 @@
   "releases": [
     {
       "pluginId": "official.memory",
+      "version": "0.1.0-candidate.67",
+      "integrity": "sha512-D3TZo9AjCsZ4c/tEXYUhqIiWvNz/jtWXncOzYZAxl5hnVAmM19UPAfnXjqwTsrsOeyIfGBVjuYD6NQyb0YJ7Ng==",
+      "disposition": "defer",
+      "owner": "yukinaxser",
+      "reviewBy": "2026-12-25T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/328",
+      "hostContract": "0.4.0-candidate.3",
+      "reason": "Persist regular Taste preferences in installation-local plugin storage so Memory -> Taste works without origin/main push rights or a Git worktree (Fixes zts212653/clowder-ai#2411, related #2379).",
+      "condition": "Wait for upstream PR review, merge, and the official npm workflow; verify the exact signed registry archive and paired Host contract before activating the matching Host catalog overlay. Keep compatible predecessors in shared discovery."
+    },
+    {
+      "pluginId": "official.memory",
       "version": "0.1.0-candidate.66",
       "integrity": "sha512-8jaf+V9NMfOjCWJHetp/sfB49lQo/6AOzWsEyfkFXEi68GV6dKQg0ep1PK65h1Tsy25Y85ZReCD1SnUs2WcbIA==",
       "disposition": "defer",

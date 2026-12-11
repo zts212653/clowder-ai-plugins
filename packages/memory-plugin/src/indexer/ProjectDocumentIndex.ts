@@ -50,6 +50,7 @@ const KIND_PRIORITY: Partial<Record<EvidenceKind, number>> = {
 
 type Config = NonNullable<MemoryHostPorts["memoryData"]["projectIndex"]> & {
 	librarySourceRoots?: readonly string[];
+	localTasteRoot?: string;
 };
 type Storage = Pick<
 	Awaited<ReturnType<typeof openMemoryStorage>>,
@@ -95,6 +96,7 @@ export class ProjectDocumentIndex {
 				exclude: config.excludes,
 				ownerUserId: config.ownerUserId,
 				lifecycle: new TasteMemoryLifecycleStore(db),
+				localTasteRoot: config.localTasteRoot,
 				lifecycleRevision: () =>
 					createHash("sha256")
 						.update(

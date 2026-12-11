@@ -14,7 +14,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { TasteVignetteApproval } from '@clowder-ai/plugin-memory-contract/taste';
 import { parse as parseYaml } from 'yaml';
@@ -27,6 +27,11 @@ import {
 } from './GitTastePublisher.js';
 import { FileTasteRepository, type PublishableTasteRepository } from './TasteRepository.js';
 import { projectTasteIndex } from './taste-index-projection.js';
+import {
+  atomicWriteContainedTasteFile,
+  hasLocalTasteTombstoneSync,
+  readContainedTasteFileSync,
+} from './taste-local-storage.js';
 
 export interface WriteVignetteResult {
   slug: string;
@@ -43,11 +48,6 @@ export function deriveSlug(proposal: TasteVignetteApproval): string {
     .slice(0, 40);
   const suffix = proposal.id.slice(-6);
   return `${safeDimension}-${safeTag}-${suffix}`;
-}
-
-/** Resolve the output directory based on privacy. */
-function resolveOutputDir(projectRoot: string, privacy: 'public' | 'sensitive'): string {
-  return privacy === 'public' ? join(projectRoot, 'docs/taste/vignettes') : join(projectRoot, 'private/taste');
 }
 
 /**
@@ -259,8 +259,74 @@ async function writePublicVignette(
   }
 }
 
+async function writeLocalPublicVignette(
+  repository: PublishableTasteRepository,
+  localPublicRoot: string,
+  proposal: TasteVignetteApproval,
+  slug: string,
+  relPath: string,
+  content: string,
+  options: GitTastePublicationOptions,
+): Promise<void> {
+  const indexRelPath = 'docs/taste/index.md';
+  const conflictMessage = `Taste publication conflict for proposal ${proposal.id}; refusing partial or mismatched projection`;
+  if (hasLocalTasteTombstoneSync(localPublicRoot, relPath)) {
+    throw new Error(conflictMessage);
+  }
+  const existingVignette = readContainedTasteFileSync(localPublicRoot, relPath);
+  const existingIndex = readContainedTasteFileSync(localPublicRoot, indexRelPath);
+  const indexed = existingIndex !== null && existingIndex.includes(`vignettes/${slug}.md`);
+  const matchesAuthorized =
+    existingVignette !== null &&
+    (existingVignette === content ||
+      (proposal.legacyPublicationRecovery === true &&
+        existingVignette === formatVignette({ ...proposal, decisionDigest: undefined })));
+
+  if (matchesAuthorized && indexed) return;
+  if (existingVignette !== null && !matchesAuthorized) throw new Error(conflictMessage);
+  if (existingVignette === null && indexed) throw new Error(conflictMessage);
+
+  if (existingVignette === null) {
+    const snapshot = await repository.publishedSnapshot?.();
+    const publishedContent = await snapshot?.read(relPath);
+    if (publishedContent !== null && publishedContent !== undefined) {
+      if (
+        publishedContent === content ||
+        (proposal.legacyPublicationRecovery &&
+          publishedContent === formatVignette({ ...proposal, decisionDigest: undefined }))
+      ) {
+        return;
+      }
+      throw new Error(conflictMessage);
+    }
+  }
+
+  // Final write-authority / origin fence after all async reads and before any local side effect.
+  await options.beforePush?.({
+    attempt: 1,
+    checkoutRoot: localPublicRoot,
+    baseSha: 'local',
+    commitSha: 'local',
+  });
+
+  if (existingVignette === null) {
+    atomicWriteContainedTasteFile(localPublicRoot, relPath, content);
+  }
+  const nextIndex = projectTasteIndex(existingIndex, relPath, {
+    when: new Date(proposal.createdAt).toISOString().slice(0, 10),
+    quotes: [proposal.quote],
+    ...(proposal.takeaway ? { takeaway: proposal.takeaway } : {}),
+    scene: proposal.scene,
+    tags: proposal.tags,
+    dimension: proposal.dimension,
+    catId: proposal.catId,
+    proposalId: proposal.id,
+  });
+  atomicWriteContainedTasteFile(localPublicRoot, indexRelPath, nextIndex);
+}
+
 /**
- * Write a vignette file + update index + git commit.
+ * Write a vignette file + update index (locally in installation storage when configured, else via Git commit).
  *
  * Returns { slug, path } on success. Throws on failure (caller must rollback CAS).
  * The `path` is relative to projectRoot for storage in the proposal record.
@@ -279,18 +345,27 @@ export function createVignetteWriter(
     const slug = deriveSlug(proposal);
     const content = formatVignette(proposal);
 
-    // Sensitive vignettes: private/ is gitignored — file write only, no git
+    // Sensitive vignettes: private/ is gitignored — symlink-safe file write only, no git
     if (proposal.privacy === 'sensitive') {
       const persistentRoot = repository.privateRoot?.() ?? repository.canonicalRoot();
-      const outDir = resolveOutputDir(persistentRoot, proposal.privacy);
-      const vignettePath = join(outDir, `${slug}.md`);
-      const relPath = relative(persistentRoot, vignettePath);
-      mkdirSync(outDir, { recursive: true });
-      writeFileSync(vignettePath, content, 'utf8');
+      const relPath = `private/taste/${slug}.md`;
+      await options.beforePush?.({
+        attempt: 1,
+        checkoutRoot: persistentRoot,
+        baseSha: 'private',
+        commitSha: 'private',
+      });
+      atomicWriteContainedTasteFile(persistentRoot, relPath, content);
       return { slug, path: relPath };
     }
 
     const relPath = `docs/taste/vignettes/${slug}.md`;
+    const localPublicRoot = repository.localPublicRoot?.();
+    if (localPublicRoot) {
+      await writeLocalPublicVignette(repository, localPublicRoot, proposal, slug, relPath, content, options);
+      return { slug, path: relPath };
+    }
+
     await writePublicVignette(repository, proposal, slug, relPath, content, options);
 
     return { slug, path: relPath };
