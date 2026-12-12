@@ -67,3 +67,46 @@ test('Antigravity falls back to the first advertised model when no local default
   assert.equal(catalog.defaultEffort, 'high');
   assertStrictCatalog(catalog);
 });
+
+test('Antigravity shares a concurrent model query per home within the onboarding deadline', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'agy-catalog-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const calls = [];
+  const run = async (command, args, options) => {
+    calls.push({ command, args, options });
+    return { stdout: output };
+  };
+  const catalogs = await Promise.all([
+    readAgyCatalog({ home, run }),
+    readAgyCatalog({ home, run }),
+    readAgyCatalog({ home: join(home, 'other'), run }),
+  ]);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].command, 'agy');
+  assert.deepEqual(calls[0].args, ['models']);
+  assert.equal(calls[0].options.timeout, process.platform === 'win32' ? 18_000 : 10_000);
+  assert.ok(catalogs.every((catalog) => catalog.status === 'live'));
+  await readAgyCatalog({ home, run });
+  assert.equal(calls.length, 3, 'a later refresh reads the live catalog again');
+});
+
+test('Antigravity propagates a shared timeout and never caches failure, login state or an empty result', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'agy-catalog-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const timeout = Object.assign(new Error('Command failed: agy models'), { killed: true, signal: 'SIGTERM' });
+  let calls = 0;
+  const run = async () => {
+    calls += 1;
+    if (calls === 1) throw timeout;
+    if (calls === 2) throw new Error('Not logged in');
+    return { stdout: calls === 3 ? '' : output };
+  };
+  const read = () => readAgyCatalog({ home, run });
+  const results = await Promise.allSettled([read(), read()]);
+  assert.equal(calls, 1);
+  assert.ok(results.every((result) => result.status === 'rejected' && result.reason === timeout));
+  await assert.rejects(read(), /Not logged in/);
+  assert.deepEqual(await read(), { status: 'unavailable', models: [] });
+  assert.equal((await read()).status, 'live');
+  assert.equal(calls, 4);
+});

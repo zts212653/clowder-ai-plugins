@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
+const pendingModels = new Map();
 const effortSuffix = /-(none|low|medium|high|xhigh|max)$/;
 const effortLabel = /\s*\((none|low|medium|high|xhigh|max)\)$/i;
 const maxModels = 256;
@@ -34,10 +35,22 @@ export function parseAgyModels(output) {
 }
 
 export async function readAgyCatalog({
-  run = (command, args) => exec(command, args, { timeout: 10_000, maxBuffer: 1024 * 1024, windowsHide: true }),
+  run = exec,
   home = process.env.AGY_HOME?.trim() || join(homedir(), '.gemini'),
 } = {}) {
-  const { stdout } = await run('agy', ['models']);
+  // Several onboarding roles can ask for the same native account at once. Share
+  // only the running CLI, so a refresh always observes current login and models.
+  let pending = pendingModels.get(home);
+  if (!pending) {
+    pending = run('agy', ['models'], {
+      // Allow a cold Windows CLI to start under load inside the 25s setup window.
+      timeout: process.platform === 'win32' ? 18_000 : 10_000,
+      maxBuffer: 1024 * 1024,
+      windowsHide: true,
+    }).finally(() => pendingModels.delete(home));
+    pendingModels.set(home, pending);
+  }
+  const { stdout } = await pending;
   const models = parseAgyModels(stdout).slice(0, maxModels);
   const settings = await readFile(join(home, 'antigravity-cli', 'settings.json'), 'utf8')
     .then((value) => JSON.parse(value))
