@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { basename, extname, isAbsolute, join, normalize, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
 import { createAgyStdioAcp } from './acp-stdio.mjs';
 import { applyAgyEffort } from './model-catalog.mjs';
@@ -213,6 +213,15 @@ export function selectAgyAcpMcpServers(input, useNativeDefault) {
     : [];
 }
 
+export function isAgyCollabSchemaRead(profileHome, rawPath) {
+  if (typeof rawPath !== 'string') return false;
+  const path = normalize(process.platform === 'win32' ? rawPath.replace(/^\/(?=[a-z]:\/)/i, '') : rawPath);
+  const directory = join(profileHome, '.gemini', 'antigravity-cli', 'mcp', 'cat-cafe-collab');
+  if (dirname(path) !== directory || !/^[a-z0-9_]+\.json$/.test(basename(path))) return false;
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  return !!entry?.isFile() && !entry.isSymbolicLink() && realpathSync(path) === path;
+}
+
 export async function runAgyAcpHelper(input, writeRecord) {
   const preferences = config(input);
   const gemini = prepareProfile(input);
@@ -225,6 +234,7 @@ export async function runAgyAcpHelper(input, writeRecord) {
   try {
     let imagesAllowed = false;
     let mcpNames = [];
+    let defaultCollab = false;
     const id = await acp.open(input.nativeSessionId, (capabilities) => {
       if (capabilities?._meta?.antigravity?.systemPrompt?.append !== true)
         throw new Error('Antigravity ACP did not advertise native instruction delivery');
@@ -232,10 +242,12 @@ export async function runAgyAcpHelper(input, writeRecord) {
       const mcp = capabilities.mcpCapabilities;
       const mcpServers = configuredMcp.filter(({ type }) => type === 'http' ? mcp?.http : type === 'sse' ? mcp?.sse : true);
       mcpNames = mcpServers.map(({ name }) => name);
+      defaultCollab = preferences.useNativeDefault && mcpNames.includes('cat-cafe-collab');
       return {
         cwd: input.workspace, model, resume: capabilities.sessionCapabilities?.resume !== undefined,
         mcpServers,
-        meta: { antigravity: { systemPrompt: { append: input.instructions }, enabledTools: preferences.tools } },
+        meta: { antigravity: { systemPrompt: { append: input.instructions }, enabledTools: defaultCollab
+          ? ['view_file', 'call_mcp_tool'] : preferences.tools } },
       };
     }, signal);
     if (input.messageImagePaths?.length && !imagesAllowed) throw new Error('Antigravity ACP did not advertise image input');
@@ -267,6 +279,10 @@ export async function runAgyAcpHelper(input, writeRecord) {
         return !input.readOnly && mcpNames.includes(call._meta.mcp.server)
           ? { outcome: 'selected', optionId: allow } : denied;
       }
+      // AGY lazily discovers MCP tools by reading their schemas from its private profile.
+      if (defaultCollab && (call.kind === 'read' || call.title === 'File ' + call.rawInput.Path) &&
+          isAgyCollabSchemaRead(input.profileHome, call.rawInput.Path))
+        return { outcome: 'selected', optionId: allow };
       const name = call.title?.replace(/^Run /, '').replace(/\?$/, '');
       if (!preferences.tools.includes(name)) return denied;
       const guard = await (effectGuard ??= import(new URL('../assets/agy-native-effect-guard.mjs', import.meta.url).href));

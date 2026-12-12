@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import plugin from '../src/adapter.mjs';
-import { selectAgyAcpMcpServers } from '../src/native-acp-helper.mjs';
+import { isAgyCollabSchemaRead, selectAgyAcpMcpServers } from '../src/native-acp-helper.mjs';
 
 test('default OAuth ACP only receives the Host-managed collab service', () => {
   const collab = { name: 'cat-cafe-collab', type: 'http' };
@@ -12,6 +15,25 @@ test('default OAuth ACP only receives the Host-managed collab service', () => {
   assert.deepEqual(selectAgyAcpMcpServers({ acpMcpServers, hostManagedCollab: true }, true), [collab]);
   assert.deepEqual(selectAgyAcpMcpServers({ acpMcpServers, hostManagedCollab: true, readOnly: true }, true), []);
   assert.deepEqual(selectAgyAcpMcpServers({ acpMcpServers }, false), acpMcpServers);
+});
+
+test('default ACP can read the generated collab schema, including AGY’s Windows path spelling', async (t) => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'agy-acp-schema-')));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const root = join(home, '.gemini', 'antigravity-cli', 'mcp');
+  const collab = join(root, 'cat-cafe-collab');
+  const other = join(root, 'other-server');
+  await mkdir(collab, { recursive: true });
+  await mkdir(other);
+  const schema = join(collab, 'plugin_list_tools.json');
+  const otherSchema = join(other, 'plugin_list_tools.json');
+  await writeFile(schema, '{}');
+  await writeFile(otherSchema, '{}');
+  assert.equal(isAgyCollabSchemaRead(home, schema), true);
+  if (process.platform === 'win32') assert.equal(isAgyCollabSchemaRead(home, '/' + schema.replaceAll('\\', '/')), true);
+  assert.equal(isAgyCollabSchemaRead(home, otherSchema), false);
+  assert.equal(isAgyCollabSchemaRead(home, join(collab, 'missing.json')), false);
+  assert.equal(isAgyCollabSchemaRead(home, join(home, '.gemini', 'antigravity-acp', 'acp_token.json')), false);
 });
 
 const nativeSessionId = 'gemini-fixture-907';
