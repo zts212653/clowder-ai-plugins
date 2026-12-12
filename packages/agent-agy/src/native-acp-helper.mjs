@@ -222,6 +222,13 @@ export function isAgyCollabSchemaRead(profileHome, rawPath) {
   return !!entry?.isFile() && !entry.isSymbolicLink() && realpathSync(path) === path;
 }
 
+export function agyAcpCollabRequestServer(call) {
+  const { ServerName, ToolName } = call.rawInput ?? {};
+  if (ServerName === 'cat-cafe-collab' && typeof ToolName === 'string' &&
+      /^[a-z0-9_]+$/.test(ToolName) && call.title === `MCP Tool ${ToolName}`)
+    return ServerName;
+}
+
 export async function runAgyAcpHelper(input, writeRecord) {
   const preferences = config(input);
   const gemini = prepareProfile(input);
@@ -235,6 +242,7 @@ export async function runAgyAcpHelper(input, writeRecord) {
     let imagesAllowed = false;
     let mcpNames = [];
     let defaultCollab = false;
+    let nativeInstructions = input.instructions;
     const id = await acp.open(input.nativeSessionId, (capabilities) => {
       if (capabilities?._meta?.antigravity?.systemPrompt?.append !== true)
         throw new Error('Antigravity ACP did not advertise native instruction delivery');
@@ -243,15 +251,18 @@ export async function runAgyAcpHelper(input, writeRecord) {
       const mcpServers = configuredMcp.filter(({ type }) => type === 'http' ? mcp?.http : type === 'sse' ? mcp?.sse : true);
       mcpNames = mcpServers.map(({ name }) => name);
       defaultCollab = preferences.useNativeDefault && mcpNames.includes('cat-cafe-collab');
+      if (defaultCollab) nativeInstructions += '\n\nUse the mounted cat-cafe-collab server through native MCP. ' +
+        'Use plugin_list_tools to discover a Clowder plugin’s actions and plugin_call to execute them. ' +
+        'Use cat_cafe_prepare_skill_consumption to read an installed skill when needed.';
       return {
         cwd: input.workspace, model, resume: capabilities.sessionCapabilities?.resume !== undefined,
         mcpServers,
-        meta: { antigravity: { systemPrompt: { append: input.instructions }, enabledTools: defaultCollab
+        meta: { antigravity: { systemPrompt: { append: nativeInstructions }, enabledTools: defaultCollab
           ? ['view_file', 'call_mcp_tool'] : preferences.tools } },
       };
     }, signal);
     if (input.messageImagePaths?.length && !imagesAllowed) throw new Error('Antigravity ACP did not advertise image input');
-    await writeRecord({ event: 'acp_bound', nativeSessionId: id, nativeInstructions: input.instructions });
+    await writeRecord({ event: 'acp_bound', nativeSessionId: id, nativeInstructions });
     const frozen = readNdjson(process.stdin);
     const packet = await frozen.next();
     if (packet.done || typeof packet.value?.prompt !== 'string') throw new Error('Antigravity ACP frozen input unavailable');
@@ -275,8 +286,10 @@ export async function runAgyAcpHelper(input, writeRecord) {
       const allow = request.options?.find(({ kind }) => kind === 'allow_once')?.optionId;
       const { toolCall: call } = request;
       if (!allow || !call?.rawInput) return denied;
-      if (call._meta?.mcp) {
-        return !input.readOnly && mcpNames.includes(call._meta.mcp.server)
+      const mcp = call._meta?.mcp;
+      const server = mcp?.server ?? (defaultCollab ? agyAcpCollabRequestServer(call) : undefined);
+      if (mcp || server) {
+        return !input.readOnly && mcpNames.includes(server)
           ? { outcome: 'selected', optionId: allow } : denied;
       }
       // AGY lazily discovers MCP tools by reading their schemas from its private profile.
