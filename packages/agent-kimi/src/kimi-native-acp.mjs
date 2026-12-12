@@ -88,8 +88,8 @@ export async function runKimiNativeAcp(input, setup, mode, send, workspaceCarrie
       ...(input.contextWindowTokens > 0 ? { KIMI_MODEL_MAX_CONTEXT_SIZE: String(input.contextWindowTokens) } : {}),
     },
   });
-  const closed = once(child, 'close');
-  void closed.catch(() => undefined);
+  const exited = once(child, 'exit');
+  void exited.catch(() => undefined);
   let id = input.nativeSessionId;
   let prompting = false;
   let finishUsage;
@@ -188,24 +188,41 @@ export async function runKimiNativeAcp(input, setup, mode, send, workspaceCarrie
       // Kimi emits final context usage asynchronously after replying to session/prompt.
       const usage = Promise.withResolvers();
       finishUsage = usage.resolve;
-      await Promise.race([usage.promise, closed, delay(500, undefined, { signal: timeout, ref: false })]);
+      await Promise.race([usage.promise, exited, delay(500, undefined, { signal: timeout, ref: false })]);
       finishUsage = undefined;
     }
     await updates;
+    let outcome;
     if (result?.stopReason === 'end_turn' && agentCapabilities?.sessionCapabilities?.close) {
-      // Kimi can deliver end_turn before its conversation ledger is durable.
+      // A descendant may keep stdout open after the native CLI exits. The Host still confirms
+      // retirement of the entire Job before the adapter can publish a terminal.
       timeout.throwIfAborted();
-      // Windows may take several seconds to flush the native ledger and drain the process.
       const grace = AbortSignal.any([timeout, AbortSignal.timeout(process.platform === 'win32' ? 10_000 : 2_000)]);
-      const flushed = once(child, 'close', { signal: grace });
+      const flushed = once(child, 'exit', { signal: grace });
       void flushed.catch(() => undefined);
-      await rpc.request('session/close', { sessionId: id }, grace);
-      child.stdin.end();
-      const [code, signal] = await flushed;
-      if (code !== 0 || signal !== null) throw new Error('Kimi ACP native process did not close cleanly');
+      let retired = false;
+      try {
+        await rpc.request('session/close', { sessionId: id }, grace);
+        child.stdin.end();
+        await flushed;
+      } catch (error) {
+        timeout.throwIfAborted();
+        const timedOut = grace.aborted && (error === grace.reason || error.cause === grace.reason);
+        if (process.platform === 'win32' && timedOut && boundary)
+          outcome = await readKimiTurnOutcome({ ...ledger, boundary });
+        // A stalled Windows shutdown needs a durable terminal from this prompt. Preserve a
+        // failed or cancelled ledger for the usual classifier instead of assuming completion.
+        if (!outcome || outcome.kind === 'unknown')
+          throw Object.assign(new Error('Kimi ACP session close failed', { cause: error }), { code: 'KIMI_ACP_CLOSE' });
+        timeout.throwIfAborted();
+        if (child.exitCode === null && child.signalCode === null) retired = child.kill();
+      }
+      const [code, signal] = await exited;
+      if (code !== 0 && !(retired && signal === 'SIGTERM'))
+        throw Object.assign(new Error('Kimi ACP native process did not close cleanly'), { code: 'KIMI_ACP_EXIT' });
     }
-    const outcome = result?.stopReason === 'end_turn' && boundary
-      ? await readKimiTurnOutcome({ ...ledger, boundary }) : undefined;
+    if (result?.stopReason === 'end_turn' && boundary && !outcome)
+      outcome = await readKimiTurnOutcome({ ...ledger, boundary });
     const failure = outcome?.kind === 'failed' ? outcome.failure : undefined;
     await send({
       event: 'acp_frame',
@@ -219,7 +236,8 @@ export async function runKimiNativeAcp(input, setup, mode, send, workspaceCarrie
     });
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill();
-    await closed.catch(() => undefined);
+    await exited.catch(() => undefined);
+    child.stdout.destroy();
     await workspaceCarrier?.close();
   }
 }
