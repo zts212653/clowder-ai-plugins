@@ -15,8 +15,8 @@
     },
     {
       "pluginId": "official.storage-governance",
-      "version": "0.1.0-alpha.25",
-      "integrity": "sha512-jAF1Uvdr0WNAm+HCuu8a8R3g9HQslWDPJczk5YwS9UTPQeRfY79ZIwa6qgiVNLPvD51DNopNDzcCvwqmMAPiRQ==",
+      "version": "0.1.0-alpha.26",
+      "integrity": "sha512-UKYPoPVvddo7VUeeyL1Kch0JC48b6vFbtDAWiuV5sms28Ez0uP7dPB+aMFNwhCtX2/Hxj6up9EhchsCGG5zcgQ==",
       "disposition": "defer",
       "owner": "whutzefengxie-ops",
       "reviewBy": "2026-12-24T00:00:00Z",
@@ -48,8 +48,8 @@
     },
     {
       "pluginId": "dev.clowder.genoffice-docx",
-      "version": "0.1.0-alpha.10",
-      "integrity": "sha512-GhK3eLGV0qpygIcc97v8LdTLKUaRAESxU5ZRNWlPTLP8DSyFt1Ct3xoF9aLSB+XrJPULp+chNVVra5DWFi0nJA==",
+      "version": "0.1.0-alpha.11",
+      "integrity": "sha512-JwspICQhIa0lp2POqilTLU26eCqi86LC3KEJm8Q1v1r6EfmKqR79lm3b/Cq7mHsnLL9sJGeLO1x/pGMMtR834g==",
       "disposition": "defer",
       "owner": "whutzefengxie-ops",
       "reviewBy": "2026-12-24T00:00:00Z",
@@ -59,8 +59,8 @@
     },
     {
       "pluginId": "official.feedback",
-      "version": "0.1.1-alpha.1",
-      "integrity": "sha512-RDLZIeJw50Zx3D/ocjUA9cx5H13C6UxKuknQwhZL8AnRg+6fte2G0tXCxc6BdfPNzqieLLz5qAeLLSXT0GapHA==",
+      "version": "0.1.1-alpha.2",
+      "integrity": "sha512-qmKZBHCPxaEHhDe3achdp9hC5oyEk21nBl/lt0wI7DycvyAprmd2hDsrCNqPECrT+OxnXumN28EgFjBpTc1Frg==",
       "disposition": "defer",
       "owner": "whutzefengxie-ops",
       "reviewBy": "2026-12-24T00:00:00Z",
@@ -892,25 +892,25 @@
     },
     {
       "pluginId": "official.agent-claude-code",
-      "version": "0.2.0-alpha.12",
-      "integrity": "sha512-ooplHVSLmL0u23wkYX7E8P3zyflcp7sgMHk1ggyqc5xE/vmg+AiMkEMyBNgR0Pp0mdh7qNKfTxcdIatuqQ12vg==",
+      "version": "0.2.0-alpha.13",
+      "integrity": "sha512-deQ6i53CeWqeGbk95Y1kw82Z2uGEqbePzuga7hVU6zhEXyvaZPp2EDefOzPHuNw7sNSqVSvPcxeF7Ab/XXydpA==",
       "disposition": "defer",
-      "owner": "codex",
-      "reviewBy": "2026-12-16T08:00:00Z",
-      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/309",
-      "reason": "Keep the exact archive as a prerelease while paired Host PR #2347 review and installed-runtime acceptance are pending.",
-      "condition": "Before activation, verify Host PR #2347 CI and exact SRI alignment, then complete isolated Windows upgrade, saved-session recovery, disable and uninstall acceptance for this exact archive."
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/329",
+      "reason": "Issue #2409 Phase 2 prerelease with light claude --version path detect probe; backward compatible with Host next.",
+      "condition": "After PR #329 merges and Host bundle/activation aligns for #2409, verify the published npm archive against this integrity before catalog activation."
     },
     {
       "pluginId": "official.agent-codex",
-      "version": "0.2.0-alpha.14",
-      "integrity": "sha512-ASdX+FHEyMqkrzqf5x14uYLBQphyEYmFF3Z4wcvyRJqL8bgke0Q1i+OYFflPg0xrx7GqD2NoXvun2VBAZFAmKA==",
+      "version": "0.2.0-alpha.15",
+      "integrity": "sha512-0jyD1oGIpFPFATigWtgZnuDNZ0nDoF8fpEsMTMMfvwzr+r8hYwIJQGeN7Xv/EnLAXkixgpyXsLDMtCfAfSzeYw==",
       "disposition": "defer",
-      "owner": "codex",
-      "reviewBy": "2026-12-16T08:00:00Z",
-      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/309",
-      "reason": "Keep the exact archive as a prerelease while paired Host PR #2347 review and installed-runtime acceptance are pending.",
-      "condition": "Before activation, verify Host PR #2347 CI and exact SRI alignment, then complete isolated Windows upgrade, saved-session recovery, disable and uninstall acceptance for this exact archive."
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/329",
+      "reason": "Issue #2409 Phase 2 prerelease with Windows PROGRAMDATA/ALLUSERSPROFILE fallback for user config/auth discovery.",
+      "condition": "After PR #329 merges and Host bundle/activation aligns for #2409, verify the published npm archive against this integrity before catalog activation."
     },
     {
       "pluginId": "official.agent-dsh",

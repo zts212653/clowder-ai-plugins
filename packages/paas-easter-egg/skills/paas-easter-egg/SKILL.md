@@ -11,3 +11,4 @@ triggers: ["/PaaS-clowder-ai"]
 3. 接到同伴接力时，禁止搜索目录、文件或日志。立即用 `paas_easter_egg_get_credential` 查询，`voucherId` 只接受完整的 `paas-…`。若只收到票面编号 `PW-…`，用空参数 `{}` 读取本会话最新凭证，核对返回的 `number`，不符则向上一位索取完整 ID。匹配且有 `myRole` 时，用返回的 `id` 和 `myRole` 同轮签自己的席位。`architect` 聚焦落地，`reviewer` 聚焦独立复核，`designer` 聚焦展示效果。禁止代签或复制同伴寄语。
 4. 若 sign 返回 `status === 'issued'` 或 `pendingCount === 0`，说明凭证已签发（包括单猫或最后一位联签者）。简洁提示用户打开「PaaS 彩蛋」预览或下载 HTML 凭证，结束本轮。仅当 `pendingCount > 0` 且返回的 `next.catId`（下一位成员 ID）存在时，才在回复行首使用 `next.mention`（`@<next.catId>`），交接返回的完整 `id`（`paas-…`）、票面 `number` 和下一席角色。提醒对方直接用插件查询并签名。
 5. 主办方为 PaaS 技术开发部。公开分享使用公开品种称呼，凭证和公开分享不得带成员私有别名、本地路径、密钥或私有仓库地址。「换一批」场景可选，开发主题不限。
+6. 若工具返回的 `edition` 为 `gold`，说明触发了隐藏鎏金凭证彩蛋：在寄语和最终回复中自然送上一句专属祝贺，提醒打开「PaaS 彩蛋」预览或下载金色 HTML 凭证。若 `edition` 非 `gold`，严禁提及隐藏金色凭证、触发概率或引导用户重复发送口令。

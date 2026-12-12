@@ -1,0 +1,446 @@
+{
+  "protocolVersion": 2,
+  "adapters": [
+    {
+      "id": "codeagent",
+      "clientId": "codeagent",
+      "sessionIdPattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$",
+      "carriers": [
+        "app_server"
+      ],
+      "profileScope": "member",
+      "sessionLifetime": "turn",
+      "capabilities": {
+        "mcp": {
+          "schemaDelivery": "host-core"
+        },
+        "nativeCompaction": true
+      },
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release",
+        "catalog",
+        "compact",
+        "listLocalSessions",
+        "inspectLocalSession"
+      ],
+      "catalogConfigInputs": [
+        {
+          "home": {
+            "directory": ".cac",
+            "overrideEnv": "CODEAGENT3_CONFIG_DIR"
+          },
+          "path": "settings.json"
+        },
+        {
+          "path": ".cac/settings.json"
+        },
+        {
+          "path": ".cac/settings.local.json"
+        }
+      ],
+      "launchPlan": [
+        {
+          "id": "serve-detect",
+          "action": "detect",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "codeagent",
+              "nativePathEnvironment": [
+                "CODEAGENT3_CONFIG_DIR"
+              ]
+            }
+          },
+          "args": [
+            "detect"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio"
+        },
+        {
+          "id": "serve-catalog",
+          "action": "catalog",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "codeagent",
+              "nativePathEnvironment": [
+                "CODEAGENT3_CONFIG_DIR"
+              ]
+            }
+          },
+          "args": [
+            "catalog"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "serve-open",
+          "action": "openSession",
+          "carrier": "app_server",
+          "mode": "normal",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "codeagent",
+              "nativePathEnvironment": [
+                "CODEAGENT3_CONFIG_DIR"
+              ]
+            }
+          },
+          "args": [
+            "check"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "serve-open-read-only",
+          "action": "openSession",
+          "carrier": "app_server",
+          "mode": "read_only",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "codeagent",
+              "nativePathEnvironment": [
+                "CODEAGENT3_CONFIG_DIR"
+              ]
+            }
+          },
+          "args": [
+            "check"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "serve-turn",
+          "action": "startTurn",
+          "carrier": "app_server",
+          "mode": "normal",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "codeagent",
+              "nativePathEnvironment": [
+                "CODEAGENT3_CONFIG_DIR"
+              ],
+              "mcpConfiguration": "claude",
+              "messageImages": true,
+              "recordPreparedInput": true,
+              "approvalBridge": {
+                "providerId": "codeagent",
+                "method": "session/request_permission",
+                "titlePrefix": "CodeAgent 请求执行"
+              }
+            }
+          },
+          "args": [
+            "turn"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"prompt\":{{input}}}",
+            "controlMethods": [
+              "cancel"
+            ]
+          }
+        },
+        {
+          "id": "serve-turn-read-only",
+          "action": "startTurn",
+          "carrier": "app_server",
+          "mode": "read_only",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "command": "codeagent",
+              "nativePathEnvironment": [
+                "CODEAGENT3_CONFIG_DIR"
+              ],
+              "messageImages": true,
+              "recordPreparedInput": true
+            }
+          },
+          "args": [
+            "turn"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"prompt\":{{input}}}",
+            "controlMethods": [
+              "cancel"
+            ]
+          }
+        },
+        {
+          "id": "local-history-list",
+          "action": "listLocalSessions",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "nativePathEnvironment": [
+                "CODEAGENT3_CONFIG_DIR"
+              ]
+            }
+          },
+          "args": [
+            "history"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio"
+        },
+        {
+          "id": "local-history-inspect",
+          "action": "inspectLocalSession",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "nativePathEnvironment": [
+                "CODEAGENT3_CONFIG_DIR"
+              ]
+            }
+          },
+          "args": [
+            "history"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio"
+        }
+      ]
+    },
+    {
+      "id": "codeagent-cli",
+      "clientId": "codeagent",
+      "sessionIdPattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$",
+      "carriers": [
+        "cli"
+      ],
+      "profileScope": "member",
+      "sessionLifetime": "turn",
+      "capabilities": {
+        "mcp": {
+          "schemaDelivery": "host-core"
+        }
+      },
+      "operations": [
+        "describe",
+        "detect",
+        "openSession",
+        "startTurn",
+        "cancel",
+        "release",
+        "catalog",
+        "listLocalSessions",
+        "inspectLocalSession"
+      ],
+      "catalogConfigInputs": [
+        {
+          "home": {
+            "directory": ".cac",
+            "overrideEnv": "CODEAGENT3_CONFIG_DIR"
+          },
+          "path": "settings.json"
+        },
+        {
+          "path": ".cac/settings.json"
+        },
+        {
+          "path": ".cac/settings.local.json"
+        }
+      ],
+      "launchPlan": [
+        {
+          "id": "cli-detect",
+          "action": "detect",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/cli-helper.mjs",
+            "nativeInput": {
+              "command": "codeagent",
+              "nativePathEnvironment": [
+                "CODEAGENT3_CONFIG_DIR"
+              ]
+            }
+          },
+          "args": [
+            "detect"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio"
+        },
+        {
+          "id": "cli-catalog",
+          "action": "catalog",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/cli-helper.mjs",
+            "nativeInput": {
+              "command": "codeagent",
+              "nativePathEnvironment": [
+                "CODEAGENT3_CONFIG_DIR"
+              ]
+            }
+          },
+          "args": [
+            "catalog"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "cli-open",
+          "action": "openSession",
+          "carrier": "cli",
+          "mode": "normal",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/cli-helper.mjs",
+            "nativeInput": {
+              "command": "codeagent",
+              "nativePathEnvironment": [
+                "CODEAGENT3_CONFIG_DIR"
+              ]
+            }
+          },
+          "args": [
+            "check"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "cli-open-read-only",
+          "action": "openSession",
+          "carrier": "cli",
+          "mode": "read_only",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/cli-helper.mjs",
+            "nativeInput": {
+              "command": "codeagent",
+              "nativePathEnvironment": [
+                "CODEAGENT3_CONFIG_DIR"
+              ]
+            }
+          },
+          "args": [
+            "check"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio"
+        },
+        {
+          "id": "cli-turn",
+          "action": "startTurn",
+          "carrier": "cli",
+          "mode": "normal",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/cli-helper.mjs",
+            "nativeInput": {
+              "command": "codeagent",
+              "nativePathEnvironment": [
+                "CODEAGENT3_CONFIG_DIR"
+              ],
+              "mcpConfiguration": "claude",
+              "messageImages": true,
+              "recordPreparedInput": true
+            }
+          },
+          "args": [
+            "turn"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"prompt\":{{input}}}"
+          }
+        },
+        {
+          "id": "cli-turn-read-only",
+          "action": "startTurn",
+          "carrier": "cli",
+          "mode": "read_only",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/cli-helper.mjs",
+            "nativeInput": {
+              "command": "codeagent",
+              "nativePathEnvironment": [
+                "CODEAGENT3_CONFIG_DIR"
+              ],
+              "messageImages": true,
+              "recordPreparedInput": true
+            }
+          },
+          "args": [
+            "turn"
+          ],
+          "cwd": "workspace",
+          "transport": "stdio",
+          "frozenStdin": {
+            "input": "prompt",
+            "jsonLine": "{\"prompt\":{{input}}}"
+          }
+        },
+        {
+          "id": "local-history-list",
+          "action": "listLocalSessions",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "nativePathEnvironment": [
+                "CODEAGENT3_CONFIG_DIR"
+              ]
+            }
+          },
+          "args": [
+            "history"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio"
+        },
+        {
+          "id": "local-history-inspect",
+          "action": "inspectLocalSession",
+          "executable": {
+            "source": "packageNode",
+            "command": "dist/native-helper.mjs",
+            "nativeInput": {
+              "nativePathEnvironment": [
+                "CODEAGENT3_CONFIG_DIR"
+              ]
+            }
+          },
+          "args": [
+            "history"
+          ],
+          "cwd": "privateHome",
+          "transport": "stdio"
+        }
+      ]
+    }
+  ]
+}

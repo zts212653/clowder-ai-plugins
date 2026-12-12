@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const destination = resolve(process.argv[2] ?? 'agent-archives');
 const npm = process.env.npm_execpath;
 assert.ok(npm, 'Run npm run pack:h9-agents from the plugin repository.');
-const packages = ['agy', 'claude-code', 'codex', 'dsh', 'kimi', 'opencode', 'a2a'];
+const packages = ['agy', 'claude-code', 'codeagent', 'codex', 'dsh', 'kimi', 'opencode', 'a2a'];
 
 function canonicalContentDigest(packageRoot) {
   const hash = createHash('sha512');

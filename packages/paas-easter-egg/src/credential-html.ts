@@ -34,13 +34,15 @@ export function displayNumber({ id, createdAt }: Voucher) {
 
 export function publicVoucher(voucher: Voucher) {
   const { id, createdAt, issuedAt, recipientHandle, userGoal, theme, seats } = voucher;
+  const edition = voucher.edition === 'gold' ? 'gold' : 'standard';
   const publicCopy = {
     id, createdAt, issuedAt, recipientHandle: publicText(recipientHandle), userGoal: publicText(userGoal), theme,
+    ...(edition === 'gold' ? { edition } : {}),
     seats: seats.map(({ role, breed, blessing }) => ({ role, breed, label: roleLabels[role], blessing: blessing === undefined ? undefined : publicText(blessing) })),
   };
   const fingerprint = issuedAt === undefined ? undefined : createHash('sha256')
     .update(JSON.stringify(publicCopy)).digest('hex').slice(0, 12).toUpperCase();
-  return { ...publicCopy, number: displayNumber(voucher), fingerprint };
+  return { ...publicCopy, edition, number: displayNumber(voucher), fingerprint };
 }
 
 const breedArtwork = { [breeds[0]]: 'ragdoll', [breeds[1]]: 'maine', [breeds[2]]: 'siamese' } as const;
@@ -62,9 +64,11 @@ export function credentialCard(voucher: Voucher) {
   const time = view.issuedAt === undefined ? '' : new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short',
   }).format(view.issuedAt);
-  return '<article class="voucher voucher-card" data-theme="' + view.theme + '">' +
+  const goldAttr = view.edition === 'gold' ? ' data-edition="gold"' : '';
+  const goldBadge = view.edition === 'gold' ? '<span class="edition-badge">✦ 鎏金限定</span>' : '';
+  return '<article class="voucher voucher-card" data-theme="' + view.theme + '"' + goldAttr + '>' +
     '<header class="voucher-head"><div class="voucher-brand"><img src="' + voucherAssets.logo +
-    '" alt="" width="24" height="24"><span>Clowder AI · PaaS 专场入席凭证</span></div>' +
+    '" alt="" width="24" height="24"><span>Clowder AI · PaaS 专场入席凭证</span>' + goldBadge + '</div>' +
     '<span class="voucher-serial">NO. ' + view.number.replace(/^PW-/, 'CLW-') + '</span></header>' +
     '<div class="voucher-main"><p class="voucher-kicker">PASSKEY · ' + passkey + '</p>' +
     '<h2 class="voucher-headline">欢迎入席，<span class="recipient">' + escapeHtml(view.recipientHandle || defaultRecipient) +
@@ -81,5 +85,5 @@ export function credentialHtml(voucher: Voucher) {
     '<meta name="viewport" content="width=device-width, initial-scale=1">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'; frame-src \'none\'">' +
     '<title>Clowder AI 入席凭证</title><style>' + credentialCss + '</style></head>' +
-    '<body class="exported">' + credentialCard(voucher) + '</body></html>';
+    '<body class="exported"' + (voucher.edition === 'gold' ? ' data-edition="gold"' : '') + '>' + credentialCard(voucher) + '</body></html>';
 }

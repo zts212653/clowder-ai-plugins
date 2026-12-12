@@ -87,7 +87,7 @@ function create() {
             return nativeRuntime.localSessions.inspect(sessionId, signal);
           },
           catalog(input, context) {
-            if (!Array.isArray(input?.providers)) return readDshCatalog();
+            if (!Array.isArray(input?.providers)) return readDshCatalog(input?.registeredAcp);
             const { providers, provider, model, savedModel, effort } = input;
             const models = providers.flatMap((source) =>
               source.models.map((item) => ({
@@ -128,7 +128,7 @@ function create() {
                 defaultEffortLabel: effort,
                 defaultEffortSource: 'tool_config',
               }),
-              ...(!models.length ? { message: 'dsh_setup_credential_missing' } : {}),
+              ...(!models.length ? { message: 'model_catalog_not_configured' } : {}),
             };
           },
           async detect(_input, context) {

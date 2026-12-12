@@ -3,6 +3,9 @@ export const organizer = 'PaaS技术开发部';
 export const roles = ['architect', 'reviewer', 'designer'] as const;
 export type Role = typeof roles[number];
 export type Theme = 'white' | 'warm';
+export const editions = ['standard', 'gold'] as const;
+export type Edition = typeof editions[number];
+export const goldProbabilityPercent = 1;
 export interface Personalization { recipientHandle: string; userGoal: string; theme: Theme }
 export const breeds = ['布偶猫 · Ragdoll', '缅因猫 · Maine Coon', '暹罗猫 · Siamese'] as const;
 export type Breed = typeof breeds[number];
@@ -11,6 +14,7 @@ export interface Voucher extends Personalization {
   id: string;
   createdAt: number;
   issuedAt?: number;
+  edition?: Edition;
   seats: Seat[];
 }
 
