@@ -61,12 +61,13 @@ for (const target of targets) {
     archiveSha256,
     `Cached runner archive checksum mismatch: ${asset}`,
   );
-  const listing = execFileSync('tar', ['-tvzf', cached], { encoding: 'utf8' });
+  const listing = execFileSync('tar', ['-tvzf', '-'], { input: bytes, encoding: 'utf8' });
   assert.ok(
-    listing.split('\n').some((line) => line.startsWith('-') && line.endsWith(' lark-cli')),
+    listing.split('\n').some((line) => line.startsWith('-') && line.trimEnd().endsWith(' lark-cli')),
     `${asset} must contain a regular lark-cli`,
   );
-  const binary = execFileSync('tar', ['-xOzf', cached, 'lark-cli'], {
+  const binary = execFileSync('tar', ['-xOzf', '-', 'lark-cli'], {
+    input: bytes,
     maxBuffer: 64 * 1024 * 1024,
   });
   assert.ok(binary.length > 0 && binary.length <= 64 * 1024 * 1024);
