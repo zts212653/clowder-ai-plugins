@@ -86,6 +86,13 @@ try {
       const stage = join(cwd, 'scripts', 'stage-windows-bundled-closure.mjs');
       execFileSync(process.execPath, [stage, packageRoot], { cwd, stdio: 'inherit', windowsHide: true });
       execFileSync('tar', ['-czf', '../' + filename, 'package'], { cwd: unpacked, windowsHide: true });
+    } else if (name === 'rsi-lab-portal') {
+      // The builtin worker runs the physical closure from this package's shrinkwrap.
+      execFileSync(
+        process.execPath, [npm, 'ci', '--omit=dev', '--ignore-scripts', '--prefer-offline', '--no-audit', '--no-fund'],
+        { cwd: packageRoot, stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true },
+      );
+      execFileSync('tar', ['-czf', '../' + filename, 'package'], { cwd: unpacked, windowsHide: true });
     } else {
       assert.deepEqual(packed.dependencies ?? {}, {}, filename);
       assert.deepEqual(packed.optionalDependencies ?? {}, {}, filename);
