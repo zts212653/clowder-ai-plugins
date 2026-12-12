@@ -10,3 +10,6 @@ packages/genoffice-docx/licenses/core-js-*.txt text eol=lf
 
 # Agent adapter packages must pack identically on Windows and Linux.
 packages/agent-*/** text=auto eol=lf
+
+# The Chrome extension build compares the generated bundle byte for byte.
+packages/personal-chrome-companion/extension/content-script.js text eol=lf
