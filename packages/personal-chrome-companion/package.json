@@ -38,7 +38,7 @@
     "typecheck": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json",
     "test": "pnpm build && node --import tsx --test test/**/*.test.ts test/**/*.test.mjs",
     "lint": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json",
-    "clean": "rm -rf dist",
+    "clean": "node ../../scripts/clean-path.mjs dist",
     "prepack": "pnpm build"
   },
   "devDependencies": {

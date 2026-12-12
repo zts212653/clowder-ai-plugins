@@ -5,6 +5,11 @@ import { isAcpTokenCount, projectAcpContextUsage } from '../../acp-runtime-utils
 import { discoveryActions } from './discovery.mjs';
 
 const portMissing = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
+const carrierMetadata = {
+  defaultCarrier: 'acp',
+  supportedCarriers: ['acp', 'cli'],
+  supportsNativeTool: { acp: true, cli: true },
+};
 
 async function* processFrames(child, signal) {
   let closing;
@@ -56,6 +61,7 @@ async function* plannedFrames(runtime, input, session, signal) {
         signal,
       );
       if (!prior) yield { kind: 'bound', nativeSessionId: record.nativeSessionId };
+      if (record.sessionModel) yield { kind: 'session_model', model: record.sessionModel };
       await child.writeFrozenInput();
       await child.endInput();
     } else if (record.event === 'acp_frame') yield record.frame;
@@ -72,7 +78,21 @@ function create() {
           describe: () => ({ title: 'OpenCode' }),
           async detect(_input, context) {
             const state = (await context?.nativeRuntime?.inspect?.(context.signal)) ?? portMissing;
-            return state;
+            if (state.status === 'ready')
+              return {
+                ...state,
+                ...carrierMetadata,
+                onboardingEligible: state.requiresSetup !== true,
+                ...(state.requiresSetup !== true && { requiresSetup: false }),
+              };
+            return {
+              ...state,
+              ...carrierMetadata,
+              onboardingEligible: false,
+              requiresSetup: true,
+              setupTarget: 'inline',
+              setupHint: '请安装 OpenCode CLI 并完成 opencode auth login，或在 opencode.json 中配置可用 provider 后重试。',
+            };
           },
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
@@ -111,6 +131,10 @@ function create() {
               for await (const frame of stream) {
                 if (frame.kind === 'bound') {
                   yield { type: 'native_bound', nativeSessionId: frame.nativeSessionId };
+                  continue;
+                }
+                if (frame.kind === 'session_model') {
+                  yield { type: 'status', detail: 'ACP session model: ' + frame.model };
                   continue;
                 }
                 if (frame.kind === 'terminal') {

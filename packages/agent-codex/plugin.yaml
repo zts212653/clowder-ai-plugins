@@ -1,5 +1,5 @@
 pluginId: official.agent-codex
-version: 0.2.0-alpha.15
+version: 0.2.0-alpha.17
 contractVersion: 0.4.0-candidate.2
 name: Codex
 icon:
@@ -12,9 +12,6 @@ description:
 features:
   - id: codex
     name: Codex
-    resources: []
-  - id: codex-app-server
-    name: Codex App Server
     resources: []
 runtime:
   transport: builtin

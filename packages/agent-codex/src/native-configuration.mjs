@@ -7,7 +7,7 @@ import smolToml from './vendor/smol-toml/index.cjs';
 const { parse } = smolToml;
 
 const reserved = new Set([
-  'APPDATA', 'CODEX_HOME', 'COMSPEC', 'HOME', 'INIT_CWD', 'LOCALAPPDATA', 'PATH', 'PATHEXT',
+  'ALLUSERSPROFILE', 'APPDATA', 'CODEX_HOME', 'COMSPEC', 'HOME', 'INIT_CWD', 'LOCALAPPDATA', 'PATH', 'PATHEXT',
   'PROGRAMDATA', 'PWD', 'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR', 'USERPROFILE',
 ]);
 const present = (value) => typeof value === 'string' && Boolean(value.trim());
@@ -23,6 +23,15 @@ const endpointFields = [
   'experimental_realtime_webrtc_call_base_url',
   'experimental_realtime_ws_base_url',
 ];
+const carrierMetadata = {
+  defaultCarrier: 'app_server',
+  supportedCarriers: ['app_server', 'cli'],
+  supportsNativeTool: { app_server: true, cli: true },
+};
+const serviceTierMetadata = (native) => ({
+  defaultServiceTier: native.configuredServiceTier === 'fast' ? 'fast' : 'standard',
+  defaultServiceTierLabel: native.configuredServiceTier === 'fast' ? '极速' : '标准',
+});
 
 async function readOptional(path, decode) {
   try {
@@ -103,10 +112,10 @@ function trustedProjectDirectories(cwd, projects, configuredMarkers) {
 async function readNativeConfiguration({ includeLaunchEnv = false, cwd } = {}) {
   const env = process.env;
   const home = env.CODEX_HOME?.trim() || join(homedir(), '.codex');
+  // A missing optional Windows system policy directory must not fail closed on native state.
   const systemRoot = process.platform === 'win32'
     ? environmentPath(env, 'PROGRAMDATA') ?? environmentPath(env, 'ALLUSERSPROFILE')
     : undefined;
-  // A missing optional Windows policy directory must not fail closed on native state.
   const systemHome = process.platform === 'win32'
     ? (systemRoot && join(systemRoot, 'OpenAI', 'Codex'))
     : '/etc/codex';
@@ -125,7 +134,7 @@ async function readNativeConfiguration({ includeLaunchEnv = false, cwd } = {}) {
       .filter((directory) => resolve(directory) !== resolve(home))
       .map(async (directory) => {
         const project = await readOptional(join(directory, 'config.toml'), parse);
-        const keys = ['model', 'model_reasoning_effort', 'cli_auth_credentials_store', 'forced_login_method', 'forced_chatgpt_workspace_id'];
+        const keys = ['model', 'model_reasoning_effort', 'service_tier', 'cli_auth_credentials_store', 'forced_login_method', 'forced_chatgpt_workspace_id'];
         return Object.fromEntries(keys.filter((key) => Object.hasOwn(project, key)).map((key) => [key, project[key]]));
       }));
     const layers = [
@@ -135,6 +144,7 @@ async function readNativeConfiguration({ includeLaunchEnv = false, cwd } = {}) {
     const config = Object.assign({}, ...layers);
     const configuredModel = text(config.model);
     const configuredEffort = text(config.model_reasoning_effort);
+    const configuredServiceTier = text(config.service_tier);
     const id = requirements.model_provider ?? config.model_provider ?? 'openai';
     const store = requirements.cli_auth_credentials_store ?? config.cli_auth_credentials_store ?? 'file';
     const overridden = endpointFields.some((key) => {
@@ -158,6 +168,7 @@ async function readNativeConfiguration({ includeLaunchEnv = false, cwd } = {}) {
         (allowed === undefined || (Array.isArray(allowed) && allowed.includes('api')));
       return {
         ...configMetadata,
+        configuredServiceTier,
         configurationMode: 'native',
         ready: oauth || apiKey,
         officialOAuth: oauth,
@@ -188,8 +199,10 @@ async function readNativeConfiguration({ includeLaunchEnv = false, cwd } = {}) {
       : id === 'openai' ? ['OPENAI_BASE_URL', 'OPENAI_API_BASE', 'OPENAI_API_KEY', 'CODEX_API_KEY'] : [];
     return {
       ...configMetadata,
+      configuredServiceTier,
       configurationMode: 'custom',
-      ready: configured,
+      // A valid custom CLI profile cannot back the Host's built-in OAuth member.
+      ready: false,
       ...(includeLaunchEnv && configured && { launchEnv: Object.fromEntries(
         launchKeys.filter((key) => present(env[key])).map((key) => [key, env[key]]),
       ) }),
@@ -220,10 +233,19 @@ export async function detectCodexNative(context, appServer = false, state) {
   return {
     ...observed,
     status: ready ? 'ready' : 'login-required',
+    ...carrierMetadata,
+    ...(ready && { onboardingEligible: true }),
+    ...serviceTierMetadata(native),
     ...(native.configuredModel && { configuredModel: native.configuredModel }),
     ...(native.configuredEffort && { configuredEffort: native.configuredEffort }),
     ...(native.configurationMode && { configurationMode: native.configurationMode }),
-    ...(appServer && !ready && { requiresSetup: true }),
+    requiresSetup: !ready,
+    ...(!ready && {
+      setupTarget: native.configurationMode === 'custom' ? 'accounts' : 'inline',
+      setupHint: native.configurationMode === 'custom'
+        ? '本机 Codex 使用自定义提供方，无法直接用于内置登录成员。请在成员设置中选择独立 API 账号，或恢复官方登录配置后重新检测。'
+        : '请在本机完成 Codex 登录（codex login），或在 ~/.codex/config.toml 配置可用的 provider 与模型。',
+    }),
     ...(tiers.length && { capabilities: { serviceTiers: tiers } }),
   };
 }
@@ -242,6 +264,7 @@ export async function codexNativeOptions(input, context, appServer = false) {
   }] : [];
   return {
     models,
+    ...serviceTierMetadata(native),
     ...(native.configuredModel && { configuredModel: native.configuredModel }),
     ...(native.configuredEffort && { configuredEffort: native.configuredEffort }),
     ...(tiers.length && { serviceTiers: tiers }),

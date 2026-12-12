@@ -2,12 +2,13 @@
 // so the package ships with no runtime dependencies.
 import { build } from 'esbuild';
 import { rm } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 
 const root = new URL('../', import.meta.url);
 await rm(new URL('dist/', root), { recursive: true, force: true });
 await build({
-  entryPoints: [new URL('src/index.ts', root).pathname],
-  outfile: new URL('dist/index.js', root).pathname,
+  entryPoints: [fileURLToPath(new URL('src/index.ts', root))],
+  outfile: fileURLToPath(new URL('dist/index.js', root)),
   bundle: true,
   platform: 'node',
   format: 'esm',

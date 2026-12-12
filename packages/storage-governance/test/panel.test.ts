@@ -180,4 +180,19 @@ test('bridge emits ready, handles unified clowder-plugin-ui/v1 and legacy themes
   });
   assert.equal(root.dataset.theme, 'light');
   assert.equal(properties.get('--canvas'), '#f7f8f9');
+
+  // A legacy sender that omits the mode is still resolved from the canvas so
+  // the iframe cannot stay light after a no-refresh dark switch (DEF-017).
+  dispatch({
+    type: 'storage-governance.theme',
+    colors: { '--canvas': '#151517' },
+  });
+  assert.equal(root.dataset.theme, 'dark');
+});
+
+test('the themed frame subscribes to the Host live theme channel', async () => {
+  const source = await readFile(new URL('../console/components/themed-frame.js', import.meta.url), 'utf8');
+  assert.match(source, /on:\s*\{\s*message:\s*'pluginFrameMessage'\s*\}/u);
+  assert.match(source, /key:\s*'storageGovernance\.page'/u);
+  assert.match(source, /type:\s*'frame'/u);
 });

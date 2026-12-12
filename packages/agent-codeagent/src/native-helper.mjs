@@ -133,13 +133,17 @@ async function runDetect(input) {
   const caps = await probeCliCapabilities(resolved, args, { cwd: input.workspace, env: process.env });
   const local = readLocalConfigSnapshot(configDir, hostHome, input.workspace);
   if (!caps.reachable) {
-    send({ status: 'not-installed', reason: 'codeagent_cli_unreachable' });
+    send({ status: 'unavailable', reason: 'codeagent_cli_unreachable' });
+    return;
+  }
+  if (!caps.supportsServe) {
+    send({ status: 'unavailable', reason: 'codeagent_serve_unsupported' });
     return;
   }
   send({
     status: local.hasCredentials ? 'ready' : 'login-required',
     ...(caps.version ? { version: caps.version } : {}),
-    supportsServe: caps.supportsServe,
+    supportsNativeTool: true,
     ...(local.configuredModel ? { configuredModel: local.configuredModel } : {}),
     ...(local.configuredEffort ? { configuredEffort: local.configuredEffort } : {}),
     ...(local.customGateway ? { configurationMode: 'custom' } : {}),
@@ -200,7 +204,7 @@ async function runCatalog(input) {
       ? {
           defaultModel: local.configuredModel,
           defaultModelLabel: local.configuredModel,
-          defaultModelSource: 'native_settings',
+          defaultModelSource: 'tool_config',
         }
       : {}),
   });
@@ -618,8 +622,8 @@ if (mode === 'history') {
     send({ status: 'unavailable', reason: error?.message ?? 'codeagent_detect_failed' });
   });
 } else if (mode === 'catalog') {
-  await runCatalog(launch).catch((error) => {
-    send({ status: 'unavailable', models: [], reason: error?.message ?? 'codeagent_catalog_failed' });
+  await runCatalog(launch).catch(() => {
+    send({ status: 'unavailable', models: [], message: 'codeagent_catalog_failed' });
   });
 } else if (mode === 'check') {
   await runCheck(launch).catch((error) => {

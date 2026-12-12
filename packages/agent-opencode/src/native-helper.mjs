@@ -6,8 +6,10 @@ import { createInterface } from 'node:readline';
 import { createAcpStdioRpc } from '../../acp-runtime-utils/src/stdio-rpc.mjs';
 import { prepareOpenCodeAcpConfig } from './acp-config.mjs';
 import { readOpenCodeHistory } from './history.mjs';
+import { openCodeModelIdPattern } from './native-defaults.mjs';
 
 const nativeIdPattern = /^ses_[a-zA-Z0-9]{1,196}$/;
+const modelOption = (session) => session.configOptions?.find(({ id, category }) => category === 'model' || id === 'model');
 const denied = { outcome: 'cancelled' };
 const mimeType = { '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const send = (event) => process.stdout.write(JSON.stringify(event) + '\n');
@@ -177,11 +179,14 @@ async function execute(input, mode) {
       send({ event: 'compacted' });
       return;
     }
-    const option = opened.configOptions?.find(({ id, category }) => id === 'model' || category === 'model');
-    if (model && option?.id && option.currentValue !== model)
-      await rpc
+    const option = modelOption(opened);
+    let sessionModel = option?.currentValue ?? opened.models?.currentModelId;
+    if (model && option?.id && option.currentValue !== model) {
+      const changed = await rpc
         .request('session/set_config_option', { sessionId: id, configId: option.id, value: model }, timeout)
-        .catch(() => {});
+        .catch(() => undefined);
+      if (changed) sessionModel = modelOption(changed)?.currentValue;
+    }
     const images = input.messageImagePaths ?? [];
     if (images.length && !agentCapabilities?.promptCapabilities?.image) {
       send({ event: 'failure', code: 'image_input_unsupported' });
@@ -202,6 +207,7 @@ async function execute(input, mode) {
       nativeInstructions: instructions,
       appendInstructions,
       declaredServerNames: params.mcpServers.map(({ name }) => name),
+      ...(typeof sessionModel === 'string' && openCodeModelIdPattern.test(sessionModel) && { sessionModel }),
     });
     const prompt = await deliverFrozenPrompt(input.prompt);
     prompting = true;

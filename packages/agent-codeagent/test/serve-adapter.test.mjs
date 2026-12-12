@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import plugin from '../src/index.mjs';
+import { resolveCommandFile } from '../src/config.mjs';
 import { createHarness, pidAlive, readJsonLines, waitFor } from './fixtures/harness.mjs';
 
 const helper = fileURLToPath(new URL('../dist/native-helper.mjs', import.meta.url));
@@ -31,12 +32,33 @@ async function activate(t, options = {}) {
 
 const scoped = (h, timeoutMs = 60_000) => ({ ...h.context, signal: AbortSignal.timeout(timeoutMs) });
 
+test('a present CLI with a failing probe is unavailable, not absent', async (t) => {
+  const h = await activate(t);
+  const failed = join(h.root, 'broken-probe.mjs');
+  await writeFile(failed, 'process.exitCode = 1;');
+  h.launch.args = [failed];
+  const result = await h.actions['codeagent.detect']({}, scoped(h));
+  assert.equal(result.status, 'unavailable');
+  assert.equal(result.reason, 'codeagent_cli_unreachable');
+});
+
+test('standalone CodeAgent.exe is not its own IDE companion', async (t) => {
+  const h = await activate(t);
+  const exe = join(h.root, 'CodeAgent.exe');
+  await writeFile(exe, '');
+  assert.equal(resolveCommandFile(exe), exe);
+  const resources = join(h.root, 'resources');
+  await mkdir(resources);
+  await writeFile(join(resources, 'app.asar'), '');
+  assert.equal(resolveCommandFile(exe), '');
+});
+
 test('codeagent detect reports install, login and readiness from the native CLI', { timeout: 60_000 }, async (t) => {
   const h = await activate(t);
   assert.deepEqual(await h.actions['codeagent.detect']({}, scoped(h, 30_000)), {
     status: 'login-required',
     version: '1.2616.0',
-    supportsServe: true,
+    supportsNativeTool: true,
   });
 
   await writeFile(
@@ -46,8 +68,15 @@ test('codeagent detect reports install, login and readiness from the native CLI'
   assert.deepEqual(await h.actions['codeagent.detect']({}, scoped(h, 30_000)), {
     status: 'ready',
     version: '1.2616.0',
-    supportsServe: true,
+    supportsNativeTool: true,
     configuredModel: 'fixture-model',
+  });
+});
+
+test('codeagent leaves a CLI-only installation to the CLI adapter', async (t) => {
+  const h = await activate(t, { fixture: fileURLToPath(new URL('./fixtures/fake-codeagent-cli.mjs', import.meta.url)) });
+  assert.deepEqual(await h.actions['codeagent.detect']({}, scoped(h)), {
+    status: 'unavailable', reason: 'codeagent_serve_unsupported',
   });
 });
 

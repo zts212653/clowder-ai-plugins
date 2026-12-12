@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { CampaignError, breeds, roles, type Current, type Storage, type Voucher } from './types.js';
+import { CampaignError, breeds, editions, roles, type Current, type Storage, type Voucher } from './types.js';
 
 export function keyPrefix(userId: string, threadId: string) {
   return 'vouchers:' + createHash('sha256').update(JSON.stringify([userId, threadId])).digest('hex') + ':';
@@ -20,6 +20,7 @@ function parseVoucher(value: unknown): Voucher | undefined {
       !validTimestamp(item.createdAt) || (item.issuedAt !== undefined && !validTimestamp(item.issuedAt)) ||
       typeof item.recipientHandle !== 'string' || typeof item.userGoal !== 'string' ||
       (item.theme !== 'white' && item.theme !== 'warm') ||
+      (item.edition !== undefined && !editions.includes(item.edition)) ||
       !Array.isArray(item.seats) || item.seats.length < 1 || item.seats.length > roles.length ||
       !item.seats.every(seat => seat && typeof seat.catId === 'string' && roles.includes(seat.role) &&
         (seat.breed === undefined || breeds.includes(seat.breed)) &&

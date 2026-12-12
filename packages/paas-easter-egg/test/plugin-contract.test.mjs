@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { parse } from 'yaml';
 import entrypoint from '../dist/index.js';
 import { fixture } from './fixture.mjs';
 
@@ -11,6 +12,26 @@ const sign = 'paasEasterEgg.sign';
 const panel = 'paasEasterEgg.panel';
 const credential = 'paasEasterEgg.credentialHtml';
 const api = 'paasEasterEgg.api';
+
+test('both toolbar entries open the same full workbench frame beside chat', async () => {
+  const pdl = parse(await readFile(new URL('../console/pdl.yaml', import.meta.url), 'utf8'));
+  const workbench = 'paasEasterEgg.workbench';
+  assert.deepEqual(pdl.inserts.map(({ anchor, node }) => [anchor, node.open]), [
+    ['chat.composer.tools', { node: workbench, anchor: 'panel', as: 'beside' }],
+    ['panel.tools', { node: workbench, anchor: 'panel', as: 'beside' }],
+  ]);
+  assert.deepEqual(pdl.views[workbench], { page: 'full', blocks: [{ type: 'view', id: panel }] });
+  assert.equal(pdl.views[panel].type, 'frame');
+  assert.equal(pdl.views[panel].tall, true);
+  assert.equal(pdl.views[panel].popup, undefined);
+  assert.equal(pdl.requests.panel.query.threadId, 'host:currentThread.id');
+});
+
+test('the packaged history action row can shrink to the workbench width', async () => {
+  const panel = await readFile(new URL('../dist/panel.html', import.meta.url), 'utf8');
+  assert.match(panel, /\.workbench-toolbar > \.actions\s*\{[^}]*min-inline-size:\s*0;[^}]*max-inline-size:\s*100%;/);
+  assert.match(panel, /grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+});
 
 test('campaign skill and tools expose the literal trigger and immediate signing flow', async () => {
   const skill = await readFile(new URL('../skills/paas-easter-egg/SKILL.md', import.meta.url), 'utf8');
@@ -41,7 +62,7 @@ test('owner-only GET panel, GET credential and POST api route through the activa
   const f = fixture();
   f.members[0].displayName = '缅因猫 · 实际成员的模型变体';
   f.members[0].nickname = '测试私有称呼';
-  const loaded = entrypoint.create();
+  const loaded = entrypoint.create({ rollGold: () => false });
   let active = await loaded.start(f.host);
   const get = (action, path, extras = {}, owner = f.owner('read')) =>
     active.actions[action]({ request: { method: 'GET', path, query: { threadId: f.threadId, ...extras } } }, undefined, owner);
@@ -81,4 +102,53 @@ test('owner-only GET panel, GET credential and POST api route through the activa
   active = await loaded.start(f.host);
   assert.equal((await get(credential, 'credential/' + id)).body, download.body);
   assert.equal(JSON.parse((await post({ op: 'snapshot' })).body).result.item.id, id);
+});
+
+test('hidden gold edition locks theme on save and cannot be spoofed on standard vouchers or advertised in panel markup', async () => {
+  const fGold = fixture();
+  const goldActive = await entrypoint.create({ rollGold: () => true }).start(fGold.host);
+  const getGold = (action, path, extras = {}) =>
+    goldActive.actions[action]({ request: { method: 'GET', path, query: { threadId: fGold.threadId, ...extras } } }, undefined, fGold.owner('read'));
+  const postGold = body =>
+    goldActive.actions[api]({ request: { method: 'POST', path: 'api', body: { threadId: fGold.threadId, ...body } } }, undefined, fGold.owner('write'));
+
+  const panelMarkup = (await getGold(panel, 'panel')).body.split('<script>')[0];
+  assert.doesNotMatch(panelMarkup, /鎏金|value="gold"|1%/);
+
+  const startedGold = await goldActive.actions[start]({ passkey: '/PaaS-clowder-ai', theme: 'white' }, fGold.caller());
+  assert.equal(startedGold.edition, 'gold');
+  const issuedGold = await goldActive.actions[sign]({ voucherId: startedGold.id, roleKey: 'architect', blessing: '鎏金彩蛋签发' }, fGold.caller());
+  assert.equal(issuedGold.status, 'issued');
+  assert.equal(issuedGold.edition, 'gold');
+
+  // Personalization can update recipient/goal, but cannot unlock or alter theme away from locked gold.
+  const savedGold = await postGold({
+    op: 'save', voucherId: startedGold.id, recipientHandle: '幸运鹅', userGoal: '金色传说', theme: 'warm',
+  });
+  assert.equal(savedGold.status, 200);
+  const savedPayload = JSON.parse(savedGold.body).result;
+  assert.equal(savedPayload.item.edition, 'gold');
+  assert.equal(savedPayload.item.theme, 'white');
+  assert.equal(savedPayload.items[0].edition, 'gold');
+
+  const goldHtml = (await getGold(credential, 'credential/' + startedGold.id)).body;
+  assert.match(goldHtml, /<body class="exported" data-edition="gold">/);
+  assert.match(goldHtml, /<article class="voucher voucher-card" data-theme="white" data-edition="gold">/);
+  assert.match(goldHtml, /✦ 鎏金限定/);
+  assert.match(savedPayload.preview, /data-edition="gold"/);
+  assert.match(savedPayload.preview, /class="voucher-stub"/);
+  assert.match(goldHtml, /金色传说/);
+
+  // Standard voucher cannot be upgraded to gold via save or injected theme.
+  const fStd = fixture();
+  const stdActive = await entrypoint.create({ rollGold: () => false }).start(fStd.host);
+  const postStd = body =>
+    stdActive.actions[api]({ request: { method: 'POST', path: 'api', body: { threadId: fStd.threadId, ...body } } }, undefined, fStd.owner('write'));
+  const startedStd = await stdActive.actions[start]({ passkey: '/PaaS-clowder-ai' }, fStd.caller());
+  await stdActive.actions[sign]({ voucherId: startedStd.id, roleKey: 'architect', blessing: '普通版签发' }, fStd.caller());
+  const spoofEdition = await postStd({ op: 'save', voucherId: startedStd.id, edition: 'gold', theme: 'warm' });
+  assert.equal(spoofEdition.status, 200);
+  assert.equal(JSON.parse(spoofEdition.body).result.item.edition, 'standard');
+  const spoofTheme = await postStd({ op: 'save', voucherId: startedStd.id, theme: 'gold' });
+  assert.equal(spoofTheme.status, 400);
 });

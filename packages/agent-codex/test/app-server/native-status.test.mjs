@@ -8,7 +8,7 @@ const signal = new AbortController().signal;
 async function invoke(action, responses) {
   const worker = await entry.create().start();
   try {
-    return await worker.actions[`codex-app-server.${action}`]({ sessionId, cwd: '/project' }, {
+    return await worker.actions[`codex.${action}`]({ sessionId, carrier: 'app_server', cwd: '/project' }, {
       signal,
       nativeRuntime: {
         async withControlConnection(scopedSignal, run) {

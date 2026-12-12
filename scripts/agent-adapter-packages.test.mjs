@@ -3,13 +3,13 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 const packages = {
-  agy: { agy: ['google', ['cli', 'acp']] },
-  'claude-code': { 'claude-code': ['anthropic', ['cli']], 'claude-sdk': ['anthropic', ['sdk']] },
+  agy: { agy: ['google', ['acp', 'cli']] },
+  'claude-code': { 'claude-code': ['anthropic', ['sdk', 'cli']] },
   codeagent: { codeagent: ['codeagent', ['app_server']], 'codeagent-cli': ['codeagent', ['cli']] },
-  codex: { codex: ['openai', ['cli']], 'codex-app-server': ['openai', ['app_server']] },
+  codex: { codex: ['openai', ['app_server', 'cli']] },
   dsh: { dsh: ['acp', ['acp']] },
-  kimi: { kimi: ['kimi', ['cli', 'acp']] },
-  opencode: { opencode: ['opencode', ['acp']], 'opencode-run-json': ['opencode', ['cli']] },
+  kimi: { kimi: ['kimi', ['acp', 'cli']] },
+  opencode: { opencode: ['opencode', ['acp', 'cli']] },
   a2a: { a2a: ['a2a', ['cli']] },
 };
 
@@ -35,7 +35,6 @@ for (const [name, expected] of Object.entries(packages)) {
       for (const { id } of declaration.adapters) {
         const description = await activation.actions[`${id}.describe`]({});
         assert.equal(typeof description.title, 'string');
-        if (id === 'claude-sdk') assert.equal(description.title, 'Claude Code SDK');
         const detection = await activation.actions[`${id}.detect`]({}, { signal: AbortSignal.timeout(2000) });
         assert.ok(['ready', 'not-installed', 'login-required', 'unavailable'].includes(detection.status));
       }

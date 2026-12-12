@@ -1,7 +1,8 @@
+import { randomInt } from 'node:crypto';
 import { publicText, publicVoucher } from './credential-html.js';
 import { keyPrefix, idFor, voucherStorage } from './storage.js';
-import { CampaignError, breeds, passkey, record, roles, themeOf, voucherId,
-  type Caller, type Host, type Personalization, type Seat, type Voucher } from './types.js';
+import { CampaignError, breeds, goldProbabilityPercent, passkey, record, roles, themeOf, voucherId,
+  type Caller, type Edition, type Host, type Personalization, type Seat, type Voucher } from './types.js';
 
 function text(value: unknown, limit: number, nicknames: readonly string[], fallback = '') {
   if (value === undefined) return fallback;
@@ -17,8 +18,13 @@ export function personalization(input: Record<string, unknown>, nicknames: reado
   };
 }
 
-export function createService(host: Host) {
+export interface ServiceOptions {
+  rollGold?: () => boolean;
+}
+
+export function createService(host: Host, options: ServiceOptions = {}) {
   const store = voucherStorage(host.storage, message => host.log('warn', message));
+  const rollGold = options.rollGold ?? (() => randomInt(100) < goldProbabilityPercent);
 
   async function roster(threadId: string) {
     const [thread, members] = await Promise.all([host.threads.getCats(threadId), host.members.list()]);
@@ -80,10 +86,12 @@ export function createService(host: Host) {
       const prefix = keyPrefix(caller.userId, caller.threadId);
       const id = idFor(prefix, triggerId);
       const draft = personalization(args, nicknames);
+      let rolled: Edition | undefined;
       const voucher = await store.change(prefix, id, caller, previous => {
         if (previous) return previous;
         if (!routes.has(caller.catId)) throw new CampaignError(409, '当前成员暂无可签发席位。');
-        return { id, createdAt: source.timestamp, ...draft, seats: planSeats([], routes, caller.catId) };
+        rolled ??= rollGold() ? 'gold' : 'standard';
+        return { id, createdAt: source.timestamp, ...draft, edition: rolled, seats: planSeats([], routes, caller.catId) };
       });
       return receipt(voucher, caller, routes);
     },

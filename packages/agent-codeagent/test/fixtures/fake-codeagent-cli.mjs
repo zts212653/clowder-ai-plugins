@@ -11,6 +11,7 @@ const FULL_HELP = [
   'Usage: codeagent [options]',
   '',
   'Options:',
+  '  --acp                               Use ACP to serve editor clients',
   '  -p, --print                          Print response and exit',
   '  --verbose                            Enable verbose logging',
   '  --output-format <format>             Output format (text, json, stream-json)',

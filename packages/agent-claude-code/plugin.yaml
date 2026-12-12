@@ -1,5 +1,5 @@
 pluginId: official.agent-claude-code
-version: 0.2.0-alpha.13
+version: 0.2.0-alpha.14
 contractVersion: 0.4.0-candidate.2
 name: Claude Code
 icon:
@@ -12,9 +12,6 @@ description:
 features:
   - id: claude-code
     name: Claude Code
-    resources: []
-  - id: claude-sdk
-    name: Claude Code SDK
     resources: []
 runtime:
   transport: builtin

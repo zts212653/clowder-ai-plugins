@@ -109,6 +109,7 @@ function create() {
   return {
     start() {
       const sessions = new Map();
+      const openingSessions = new Set();
       return {
         actions: {
           ...controls,
@@ -124,9 +125,10 @@ function create() {
           options: (input, context) => codexNativeOptions(input, context, true),
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
-            if (!runtime?.openProcess || sessions.has(input.sessionId)) {
-              return { ok: false, code: 'failed', reason: 'Codex App Server transport unavailable' };
-            }
+            if (!runtime?.openProcess)
+              return { ok: false, code: 'failed', reason: 'Codex App Server launch port is unavailable' };
+            if (sessions.has(input.sessionId) || openingSessions.has(input.sessionId))
+              return { ok: false, code: 'session_busy', reason: 'Codex App Server session ID is already open' };
             const nativeMcp = input.nativeMcp === undefined ? undefined : projectNativeMcp(input.nativeMcp);
             const mcpPolicy = input.mcpPolicy === undefined
               ? undefined
@@ -161,7 +163,7 @@ function create() {
               let checkingSavedThread = false;
               let waitingForWriter = false;
               let replaceOnClose = false;
-              let failureReason = 'Codex App Server transport unavailable';
+              let failureReason = 'Codex App Server launch plan could not start';
               try {
                 context.signal.throwIfAborted();
                 if (input.gatewayProfile && !replace) await stageGatewayProfile(input.gatewayProfile, context);
@@ -171,11 +173,12 @@ function create() {
                     hostSessionId: input.sessionId,
                     ...(input.processPlanId ? { planId: input.processPlanId } : { args: ['app-server'] }),
                   }, context.signal);
+                failureReason = 'Codex App Server initialize handshake failed';
                 rpc = createAppServerRpc(process);
                 const initialized = await rpc.request('initialize', {
                   clientInfo: { name: 'clowder-ai', title: 'Clowder AI', version: '1' },
                   capabilities: watcher || liveMcpServers !== undefined || roleInstructions || planMode ? { experimentalApi: true } : {},
-                });
+                }, context.signal);
                 const compatible = compatibleAppServer(initialized?.userAgent);
                 if (!compatible && (roleInstructions || planMode)) {
                   await rpc.close().catch(() => undefined);
@@ -184,10 +187,11 @@ function create() {
                     : 'Codex role-aware resume requires App Server 0.173.0 or newer' };
                 }
                 await rpc.notify('initialized');
+                failureReason = 'Codex App Server configuration verification failed';
                 // An ordinary CLI profile may carry secrets in its tool config. Host-owned
                 // launch policy and explicit inventory expectations replace a config dump.
                 const inspected = authorizeAccount ? undefined :
-                  await rpc.request('config/read', { cwd: input.cwd, includeLayers: false }).catch(() => undefined);
+                  await rpc.request('config/read', { cwd: input.cwd, includeLayers: false }, context.signal).catch(() => undefined);
                 context.signal.throwIfAborted();
                 const config = inspected?.config;
                 const oauth = Boolean(authorizeAccount) || oauthProviders.includes(config?.model_provider) || config?.forced_login_method === 'chatgpt';
@@ -231,6 +235,7 @@ function create() {
                       throw new Error(failureReason);
                   }
                 }
+                failureReason = expected ? 'Codex App Server thread resume failed' : 'Codex App Server thread start failed';
                 checkingSavedThread = Boolean(expected);
                 replaceOnClose = Boolean(expected && !oauth);
                 const threadParams = {
@@ -266,6 +271,7 @@ function create() {
                 }
                 const id = result?.thread?.id;
                 context.signal.throwIfAborted();
+                if (oauth) failureReason = 'Codex App Server could not verify the OAuth thread';
                 if (oauth && (!savedOAuthId.test(id ?? '') || (expected && id !== expected) ||
                   !matchesOAuthThread(result?.thread, input.cwd, modelProvider))) throw new Error(failureReason);
                 if (!nativeId(id) || (expected && id !== expected)) {
@@ -293,7 +299,8 @@ function create() {
                 return { ok: false, code: 'failed', reason: failureReason };
               }
             }
-            return open();
+            openingSessions.add(input.sessionId);
+            return open().finally(() => openingSessions.delete(input.sessionId));
           },
           inspectSessionContinuity({ sessionId, requestedRuntimeSessionId }) {
             const session = sessions.get(sessionId);

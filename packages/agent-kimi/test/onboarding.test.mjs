@@ -50,7 +50,11 @@ test('Kimi version alone is not a usable native profile', async (t) => {
   const empty = await run();
   assert.equal(empty.status, 'ready');
   assert.equal(empty.requiresSetup, true);
-  assert.deepEqual(empty.capabilities.carriers, ['cli', 'acp']);
+  assert.equal(empty.onboardingEligible, false);
+  assert.deepEqual(empty.capabilities.carriers, ['acp', 'cli']);
+  assert.equal(empty.defaultCarrier, 'acp');
+  assert.deepEqual(empty.supportedCarriers, ['acp', 'cli']);
+  assert.deepEqual(empty.supportsNativeTool, { acp: true, cli: true });
 
   await mkdir(join(configRoot, 'credentials'), { recursive: true });
   const config = [
@@ -66,6 +70,24 @@ test('Kimi version alone is not a usable native profile', async (t) => {
   ].join('\n');
   await writeFile(join(configRoot, 'config.toml'), config);
   assert.equal((await run()).requiresSetup, true, 'config without a login does not make the client ready');
+
+  const localConfig = [
+    'default_model = "fixture/local"',
+    '[providers.local]',
+    'type = "openai"',
+    'base_url = "https://gateway.invalid/v1"',
+    'api_key = "fixture-local-key"',
+    '[models."fixture/local"]',
+    'provider = "local"',
+    'model = "fixture-local-model"',
+  ].join('\n');
+  await writeFile(join(configRoot, 'config.toml'), localConfig);
+  const local = await run();
+  assert.equal(local.requiresSetup, false, 'a local API-key provider is a usable route without OAuth');
+  assert.equal(local.onboardingEligible, true);
+  assert.equal(local.configuredModel, 'fixture/local');
+  assert.equal(JSON.stringify(local).includes('fixture-local-key'), false);
+  await writeFile(join(configRoot, 'config.toml'), config);
 
   const credentials = join(configRoot, 'credentials', 'kimi-code.json');
   await writeFile(credentials, '{}');

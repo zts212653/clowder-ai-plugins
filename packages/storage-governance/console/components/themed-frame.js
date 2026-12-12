@@ -46,7 +46,22 @@
   }
 
   PDL_COMPONENTS['plugin:official.storage-governance/themed-frame'] = function (props, scope, root) {
-    return pvBlocks([{ type: 'frame', tall: true, html: props.html, title: props.title, message: themeMessage() }], scope, root);
+    // Subscribe the frame to the Host's live `clowder-plugin-ui/v1` theme
+    // channel as well as the legacy `storage-governance.theme` message. A
+    // bare component frame does not inherit `data-frame-on-message` from the
+    // view declaration, so without this the iframe stayed light after a
+    // no-refresh theme switch (DEF-017).
+    return pvBlocks([
+      {
+        type: 'frame',
+        tall: true,
+        key: 'storageGovernance.page',
+        html: props.html,
+        title: props.title,
+        message: themeMessage(),
+        on: { message: 'pluginFrameMessage' },
+      },
+    ], scope, root);
   };
 
   function syncThemedFrame() {

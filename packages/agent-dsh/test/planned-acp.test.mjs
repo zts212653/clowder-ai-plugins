@@ -11,8 +11,9 @@ import { fileURLToPath } from 'node:url';
 import adapter from '../src/adapter.mjs';
 import { openPlannedDsh } from '../src/planned-acp.mjs';
 
-for (const outcome of ['confirmed', 'cancelled', 'job-still-live']) {
-  test('a DSH open probe that does not close cooperatively waits for Job retirement: ' + outcome, async (t) => {
+for (const [mode, outcome] of ['probe', 'completed turn'].flatMap(mode =>
+  ['confirmed', 'cancelled', 'job-still-live'].map(outcome => [mode, outcome]))) {
+  test('a DSH ' + mode + ' that does not close cooperatively waits for Job retirement: ' + outcome, async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const signal = new AbortController();
     const stdout = new PassThrough();
@@ -21,7 +22,7 @@ for (const outcome of ['confirmed', 'cancelled', 'job-still-live']) {
     const retirement = Promise.withResolvers();
     const ready = { event: 'ready', nativeSessionId: 'saved-dsh' };
     let terminations = 0;
-    const result = openPlannedDsh({
+    const opening = openPlannedDsh({
       async openProcess() {
         stdout.write(JSON.stringify(ready) + '\n');
         return {
@@ -37,7 +38,12 @@ for (const outcome of ['confirmed', 'cancelled', 'job-still-live']) {
           },
         };
       },
-    }, 'open-probe', 'saved-acp-open', signal.signal);
+    }, 'dsh-session', mode === 'probe' ? 'saved-acp-open' : 'saved-acp-turn', signal.signal);
+    const result = mode === 'probe' ? opening : opening.then(async ({ acp, ...status }) => {
+      await acp.release({ retireStalled: true });
+      signal.signal.throwIfAborted();
+      return status;
+    });
     let settled = false;
     const observed = result.then(
       (value) => { settled = true; return { value }; },
@@ -52,7 +58,7 @@ for (const outcome of ['confirmed', 'cancelled', 'job-still-live']) {
     assert.equal(terminations, 0);
     t.mock.timers.tick(12_000);
     await setImmediate();
-    assert.equal(terminations, 1, 'a stalled probe must hand retirement to Host');
+    assert.equal(terminations, 1, 'a stalled close must hand retirement to Host');
     assert.equal(settled, false, 'the binding requires confirmed retirement');
     if (outcome === 'cancelled') signal.abort();
     if (outcome === 'job-still-live') retirement.reject(new Error('Native process tree is still active'));

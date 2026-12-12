@@ -4,6 +4,7 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFil
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { childEnvironment } from '../../acp-runtime-utils/src/child-environment.mjs';
 import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
 import { normalizeKimiEvent } from './kimi-events.mjs';
 import { runKimiNativeAcp } from './kimi-native-acp.mjs';
@@ -132,7 +133,7 @@ async function startPrint(input, setup) {
   const apiEnv = accountMode === 'api_key'
     ? kimiApiEnvironment(process.env.KIMI_MODEL_API_KEY, process.env.KIMI_MODEL_BASE_URL, setup.model)
     : undefined;
-  const env = { ...process.env };
+  const env = childEnvironment(process.env);
   delete env.AGENT_ADAPTER_INPUT_FILE;
   const { args } = buildKimiLaunchArguments({
     prompt: message, resumeSessionId: nativeSessionId, agentFile: prepared.agentFile,

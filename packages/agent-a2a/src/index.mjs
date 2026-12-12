@@ -58,8 +58,28 @@ export default {
         const turns = new Map();
         return {
           actions: {
-            'a2a.describe': () => ({ title: 'HTTP A2A' }),
-            'a2a.detect': () => ({ status: 'ready' }),
+            'a2a.describe': () => ({ title: '远端智能体接入（A2A）' }),
+            'a2a.detect': (input, context) => {
+              // The Host binds the remote endpoint only for configured members. Until
+              // that signal reaches detection, a zero-config endpoint must not look ready.
+              const configured = input?.endpointConfigured === true ||
+                context?.nativeRuntime?.endpointConfigured === true ||
+                typeof context?.nativeRuntime?.requestJson === 'function' ||
+                (typeof input?.endpoint === 'string' && input.endpoint.trim() !== '');
+              return {
+                status: 'ready',
+                requiresSetup: !configured,
+                onboardingEligible: configured,
+                defaultCarrier: 'cli',
+                supportedCarriers: ['cli'],
+                supportsNativeTool: false,
+                capabilities: { carriers: ['cli'] },
+                ...(!configured && {
+                  setupTarget: 'inline',
+                  setupHint: '请先在成员客户端设置中填写远端智能体 A2A 端点地址（URL），保存后再重新检测。',
+                }),
+              };
+            },
             'a2a.openSession'({ sessionId, resume }) {
               if (resume) {
                 return { ok: false, code: 'resume_unavailable', reason: 'HTTP A2A tasks expose no reusable session' };

@@ -7,39 +7,51 @@ import declaration from '../agent-adapter-v2.json' with { type: 'json' };
 import plugin from '../src/adapter.mjs';
 import packaged from '../src/index.mjs';
 
-test('both Codex carriers explicitly declare scoped processes for listing and inspecting local history', () => {
-  for (const carrier of declaration.adapters) {
+test('every Codex carrier explicitly declares a scoped process for listing and inspecting local history', () => {
+  const [client] = declaration.adapters;
+  for (const carrier of client.carriers) {
     for (const action of ['listLocalSessions', 'inspectLocalSession']) {
-      const plans = carrier.launchPlan.filter((plan) => plan.action === action);
-      assert.equal(plans.length, 1, `${carrier.id}.${action}`);
+      const plans = client.launchPlan.filter((plan) => plan.action === action && plan.carrier === carrier);
+      assert.equal(plans.length, 1, `${carrier}.${action}`);
       const [plan] = plans;
       assert.deepEqual(plan.executable, {
         source: 'packageNode',
         command: 'src/app-server/launch-helper.mjs',
         nativeInput: { command: 'codex', accountHistoryControl: true },
       });
-      assert.equal(plan.carrier, carrier.carriers[0]);
       assert.equal(plan.cwd, 'workspace');
       assert.equal(plan.transport, 'stdio');
     }
   }
 });
 
-test('both Codex carriers plan managed login without an execution port', () => {
+test('the single Codex client keeps app-server controls inside the same client', () => {
+  const { actions } = packaged.create().start();
+  assert.equal(actions['codex.describe']().title, 'Codex');
+  assert.deepEqual(
+    actions['codex.inspectSessionContinuity']({ sessionId: 'native-thread', carrier: 'app_server' }, {}),
+    { evidence: { kind: 'unavailable', reason: 'binding_mismatch' } },
+  );
+  assert.deepEqual(
+    actions['codex.inspectSessionContinuity']({ sessionId: 'native-thread' }, {}),
+    { evidence: { kind: 'unavailable', reason: 'carrier_unsupported' } },
+  );
+});
+
+test('the Codex client plans managed login without an execution port', () => {
   const { actions } = packaged.create().start();
   const inaccessibleNativeRuntime = new Proxy({}, {
     get() {
       assert.fail('a credential-free login plan must not access a native port');
     },
   });
-  for (const carrier of ['codex', 'codex-app-server'])
-    assert.deepEqual(
-      actions[carrier + '.login']({ args: ['untrusted'] }, { nativeRuntime: inaccessibleNativeRuntime }),
-      ['-c', 'cli_auth_credentials_store="file"', 'login'],
-    );
+  assert.deepEqual(
+    actions['codex.login']({ args: ['untrusted'] }, { nativeRuntime: inaccessibleNativeRuntime }),
+    ['-c', 'cli_auth_credentials_store="file"', 'login'],
+  );
 });
 
-test('both Codex carriers consume one pre-authorized catalog read', async () => {
+test('the Codex client consumes one pre-authorized catalog read', async () => {
   const { actions } = packaged.create().start();
   const signal = new AbortController().signal;
   let calls = 0;
@@ -53,10 +65,10 @@ test('both Codex carriers consume one pre-authorized catalog read', async () => 
         },
       },
   };
-  for (const carrier of ['codex', 'codex-app-server'])
-    assert.deepEqual(await actions[carrier + '.catalog']({ args: ['do-not-run'] }, context),
-      { status: 'live', models: [{ value: 'shown', label: 'shown' }] });
-  assert.equal(calls, 2);
+  const catalog = await actions['codex.catalog']({ args: ['do-not-run'] }, context);
+  assert.deepEqual(catalog.models, [{ value: 'shown', label: 'shown' }]);
+  assert.equal(catalog.status, 'live');
+  assert.equal(calls, 1);
   await assert.rejects(actions['codex.catalog']({}, { signal }), /catalog_unavailable/);
 });
 
@@ -100,7 +112,11 @@ test('Codex exec binds its native identifier, streams once, forwards usage, and 
       },
     },
   });
-  assert.deepEqual(probe, { status: 'login-required', version: '0.169.1', configurationMode: 'native' });
+  assert.equal(probe.status, 'login-required');
+  assert.equal(probe.version, '0.169.1');
+  assert.equal(probe.configurationMode, 'native');
+  assert.equal(probe.requiresSetup, true);
+  assert.equal(probe.setupTarget, 'inline');
   const sessionId = 'host-session';
   const open = await actions.openSession({ sessionId, instructions: 'identity' }, context);
   assert.deepEqual(open, { ok: true, binding: { state: 'pending_first_input' } });
@@ -401,7 +417,7 @@ test('Codex streams command, MCP and file changes only when Host grants allowToo
   assert.deepEqual(restricted.map((event) => event.type), ['native_bound', 'output', 'done']);
 });
 
-test('both Codex carriers use the same fixed quota GET and preserve body priority and header-only values', async () => {
+test('the Codex client uses the same fixed quota GET and preserves body priority and header-only values', async () => {
   const { actions } = packaged.create().start();
   const signal = new AbortController().signal;
   let requests = 0;
@@ -437,9 +453,8 @@ test('both Codex carriers use the same fixed quota GET and preserve body priorit
       { id: 'codex-overflow', label: '溢出额度', unit: 'ratio', used: 0.875 },
     ],
   };
-  for (const carrier of ['codex', 'codex-app-server'])
-    assert.deepEqual(await actions[carrier + '.quota']({ url: 'https://irrelevant.example' }, context), expected);
-  assert.equal(requests, 2);
+  assert.deepEqual(await actions['codex.quota']({ url: 'https://irrelevant.example' }, context), expected);
+  assert.equal(requests, 1);
   await assert.rejects(actions['codex.quota']({}, { signal }), /quota_unavailable/);
   await assert.rejects(
     actions['codex.quota']({}, { signal, nativeRuntime: { requestJson: async () => ({ status: 429 }) } }),
@@ -456,7 +471,7 @@ test('both Codex carriers use the same fixed quota GET and preserve body priorit
   );
 });
 
-test('both Codex carriers run history RPC through the scoped Host connection', async () => {
+test('the Codex client runs history RPC through the scoped Host connection', async () => {
   const { actions } = packaged.create().start();
   const signal = new AbortController().signal;
   const sessionId = '9605a591-75d1-48e9-b7fa-d861a29f16eb';
@@ -482,16 +497,14 @@ test('both Codex carriers run history RPC through the scoped Host connection', a
       },
     },
   };
-  for (const carrier of ['codex', 'codex-app-server']) {
-    calls.length = 0;
-    assert.deepEqual(
-      await actions[carrier + '.listLocalSessions']({ limit: 3, cwd: 'ignored', account: 'ignored' }, context),
-      { sessions: [metadata], limited: false },
-    );
-    assert.deepEqual(
-      await actions[carrier + '.inspectLocalSession']({ sessionId, cwd: 'ignored', account: 'ignored' }, context),
-      metadata,
-    );
-    assert.deepEqual(calls.map(([method]) => method), ['thread/list', 'thread/list', 'thread/read', 'thread/resume']);
-  }
+  calls.length = 0;
+  assert.deepEqual(
+    await actions['codex.listLocalSessions']({ limit: 3, cwd: 'ignored', account: 'ignored' }, context),
+    { sessions: [metadata], limited: false },
+  );
+  assert.deepEqual(
+    await actions['codex.inspectLocalSession']({ sessionId, cwd: 'ignored', account: 'ignored' }, context),
+    metadata,
+  );
+  assert.deepEqual(calls.map(([method]) => method), ['thread/list', 'thread/list', 'thread/read', 'thread/resume']);
 });
