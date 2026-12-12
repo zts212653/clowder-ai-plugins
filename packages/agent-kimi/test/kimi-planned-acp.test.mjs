@@ -181,6 +181,7 @@ async function startAcpWithOwnedExit(t, frames = [], resume = undefined) {
       async recordPreparedInput() {},
       async openProcess({ planId }) {
         if (planId === 'kimi-acp-open') {
+          assert.ok(resume, 'a fresh ACP turn must not start an additional check process');
           return {
             stdout: [record({ event: 'acp_session', nativeSessionId: resume })],
             stderr: [],
