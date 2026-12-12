@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { parse } from 'yaml';
 import entrypoint from '../dist/index.js';
 import { fixture } from './fixture.mjs';
 
@@ -11,6 +12,20 @@ const sign = 'paasEasterEgg.sign';
 const panel = 'paasEasterEgg.panel';
 const credential = 'paasEasterEgg.credentialHtml';
 const api = 'paasEasterEgg.api';
+
+test('both toolbar entries open the same full workbench frame beside chat', async () => {
+  const pdl = parse(await readFile(new URL('../console/pdl.yaml', import.meta.url), 'utf8'));
+  const workbench = 'paasEasterEgg.workbench';
+  assert.deepEqual(pdl.inserts.map(({ anchor, node }) => [anchor, node.open]), [
+    ['chat.composer.tools', { node: workbench, anchor: 'panel', as: 'beside' }],
+    ['panel.tools', { node: workbench, anchor: 'panel', as: 'beside' }],
+  ]);
+  assert.deepEqual(pdl.views[workbench], { page: 'full', blocks: [{ type: 'view', id: panel }] });
+  assert.equal(pdl.views[panel].type, 'frame');
+  assert.equal(pdl.views[panel].tall, true);
+  assert.equal(pdl.views[panel].popup, undefined);
+  assert.equal(pdl.requests.panel.query.threadId, 'host:currentThread.id');
+});
 
 test('campaign skill and tools expose the literal trigger and immediate signing flow', async () => {
   const skill = await readFile(new URL('../skills/paas-easter-egg/SKILL.md', import.meta.url), 'utf8');

@@ -63,6 +63,7 @@ h2 { font-size: 1.12rem; }
 .section { background: var(--paas-section); margin-bottom: .9rem; padding: 1rem; border: 1px solid var(--paas-border); border-radius: 14px; }
 .section-head, .actions { flex-wrap: wrap; }
 .section-head { margin-bottom: .65rem; }
+#history, .fields :is(input, select, textarea) { min-inline-size: 0; max-inline-size: 100%; }
 .empty { color: var(--paas-muted); padding: .6rem 0; }
 .fields, .rewards, .scenarios { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
 .fields { margin: .9rem 0; }
@@ -100,7 +101,7 @@ button.primary:hover:not(:disabled) { color: var(--paas-on-accent); background: 
 .scenarios h3 { font-size: .92rem; }
 .scenarios p { margin-top: .25rem; font-size: .84rem; color: var(--paas-scenario-ink); }
 @media (max-width: 490px) {
-  .masthead { align-items: flex-start; }
-  .illustrations { display: none; }
-  .rewards { grid-template-columns: 1fr; }
+  .masthead { flex-direction: column; align-items: flex-start; }
+  .illustrations { justify-content: flex-start; }
+  .fields, .rewards, .scenarios { grid-template-columns: 1fr; }
 }
