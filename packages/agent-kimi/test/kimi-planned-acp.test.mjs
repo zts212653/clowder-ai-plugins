@@ -39,6 +39,7 @@ const shim = [
   "  if (method === 'session/fork') send({id,result:{sessionId:forkId}});",
   "  if (method === 'session/set_model') send({id,result:{}});",
   "  if (method === 'session/close') {",
+  "    if (process.argv.includes('--delayed-close')) await new Promise(resolve => setTimeout(resolve, 2600));",
   "    if (process.argv.includes('--reject-close')) send({id,error:{code:-32603,message:'fixture close failed'}});",
   '    else { sessionClosed = true; send({id,result:{}}); }',
   '  }',
@@ -98,7 +99,10 @@ test('signed ACP starts after F299, loads the exact ID, reports terminal ledger 
       await mkdir(runHome);
       const descriptor = join(runHome, 'input.json');
       await writeFile(descriptor, JSON.stringify({
-        command: process.execPath, args: rejectClose ? [native, '--reject-close'] : [native, '--late-usage'],
+        command: process.execPath,
+        args: rejectClose ? [native, '--reject-close'] : [
+          native, '--late-usage', ...(process.platform === 'win32' && !exact ? ['--delayed-close'] : []),
+        ],
         nativeConfigurationHome: nativeHome, accountMode: 'native',
         accountRevision: 'native-revision', workspace, runHome, profileHome, prompt,
         instructions: planId === 'kimi-acp-fork' ? undefined : instructions,

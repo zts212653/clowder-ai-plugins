@@ -195,7 +195,8 @@ export async function runKimiNativeAcp(input, setup, mode, send, workspaceCarrie
     if (result?.stopReason === 'end_turn' && agentCapabilities?.sessionCapabilities?.close) {
       // Kimi can deliver end_turn before its conversation ledger is durable.
       timeout.throwIfAborted();
-      const grace = AbortSignal.any([timeout, AbortSignal.timeout(2_000)]);
+      // Windows may take several seconds to flush the native ledger and drain the process.
+      const grace = AbortSignal.any([timeout, AbortSignal.timeout(process.platform === 'win32' ? 10_000 : 2_000)]);
       const flushed = once(child, 'close', { signal: grace });
       void flushed.catch(() => undefined);
       await rpc.request('session/close', { sessionId: id }, grace);
