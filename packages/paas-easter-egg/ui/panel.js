@@ -31,18 +31,33 @@
     say('第 ' + batch.batch + ' / ' + batch.totalBatches + ' 批', 'batch');
   }
 
+  function syncThemeControl(voucher) {
+    for (const option of theme.querySelectorAll('option[data-locked-gold]')) option.remove();
+    if (voucher?.edition === 'gold') {
+      const option = new Option('鎏金限定（已锁定）', 'gold');
+      option.dataset.lockedGold = '1';
+      theme.append(option);
+      theme.value = 'gold';
+      document.body.dataset.theme = 'warm';
+      return;
+    }
+    theme.value = voucher?.theme ?? 'white';
+    document.body.dataset.theme = theme.value;
+  }
+
   async function view(op, fields = {}) {
-    refresh.disabled = history.disabled = save.disabled = copy.disabled = exportHtml.disabled = download.disabled = true;
+    refresh.disabled = history.disabled = theme.disabled = save.disabled = copy.disabled = exportHtml.disabled = download.disabled = true;
     try {
       const result = await campaignBridge.call({ op, threadId, ...fields });
       current = result.item;
       history.replaceChildren(...result.items.map(item =>
-        new Option(item.number + ' · ' + date.format(item.createdAt) + (item.issued ? ' · 已签发' : ' · 联签中'), item.id)));
+        new Option(item.number + ' · ' + date.format(item.createdAt) +
+          (item.edition === 'gold' ? ' · ✦ 鎏金' : '') +
+          (item.issued ? ' · 已签发' : ' · 联签中'), item.id)));
       if (current) history.value = current.id;
       recipient.value = current?.recipientHandle ?? '';
       goal.value = current?.userGoal ?? '';
-      theme.value = current?.theme ?? 'white';
-      document.body.dataset.theme = theme.value;
+      syncThemeControl(current);
       previews.innerHTML = result.preview ?? '';
       byId('empty').hidden = Boolean(current);
       byId('personalize').hidden = !current?.issuedAt;
@@ -53,6 +68,7 @@
     } finally {
       refresh.disabled = false;
       history.disabled = !history.options.length;
+      theme.disabled = !current?.issuedAt || current.edition === 'gold';
       save.disabled = !current?.issuedAt;
       copy.disabled = exportHtml.disabled = download.disabled = !current?.issuedAt;
     }
@@ -61,7 +77,9 @@
   function livePreview() {
     const article = previews.querySelector('article');
     if (!article || !current?.issuedAt) return;
-    document.body.dataset.theme = article.dataset.theme = theme.value;
+    if (current.edition !== 'gold') {
+      document.body.dataset.theme = article.dataset.theme = theme.value;
+    }
     article.querySelector('.recipient').textContent = recipient.value.trim() || 'PaaS 活动参与者';
     article.querySelector('.vision p').textContent = goal.value.trim() || vision;
     say('预览已更新。保存后可复制更新版。');
@@ -73,13 +91,15 @@
   history.addEventListener('change', () => { void view('select', { voucherId: history.value }); });
   save.addEventListener('click', () => {
     if (current?.issuedAt) void view('save', {
-      voucherId: current.id, recipientHandle: recipient.value, userGoal: goal.value, theme: theme.value,
+      voucherId: current.id, recipientHandle: recipient.value, userGoal: goal.value,
+      theme: current.edition === 'gold' ? current.theme : theme.value,
     });
   });
   copy.addEventListener('click', async () => {
     if (!current?.issuedAt) return;
     try {
       await campaignBridge.send('clipboard.text', '我在 Clowder AI 参与了 PaaS 彩蛋活动。\n凭证编号：' + current.number +
+        (current.edition === 'gold' ? '（✦ 鎏金限定）' : '') +
         ' · 核验指纹：' + current.fingerprint + '\n共同愿景：' +
         (current.userGoal || vision));
       say('已复制凭证摘要。');

@@ -1,7 +1,7 @@
 import { credentialCard, credentialHtml, displayNumber, publicVoucher } from './credential-html.js';
 import { panelHtml } from './panel-html.js';
 import { scenarioBatch } from './scenarios.js';
-import { createService, personalization } from './service.js';
+import { createService, personalization, type ServiceOptions } from './service.js';
 import { keyPrefix } from './storage.js';
 import { credentialCss, logoDataUri, panelTemplate } from './ui-assets.js';
 import { CampaignError, record, voucherId, type Caller, type Host, type Owner } from './types.js';
@@ -17,13 +17,13 @@ const reply = (status: number, kind: 'json' | 'html', body: unknown) => ({
 });
 
 export default {
-  create() {
+  create(options?: ServiceOptions) {
     return {
       async start(host: Host) {
         const template = panelTemplate;
         const css = credentialCss;
         const logo = logoDataUri;
-        const service = createService(host);
+        const service = createService(host, options);
 
         async function toolCaller(caller: Caller | undefined) {
           if (!caller?.userId || !caller.threadId || !caller.catId) throw new CampaignError(403, '请在当前会话调用工具。');
@@ -72,12 +72,20 @@ export default {
               const nicknames = (await host.members.list()).flatMap(member => member.nickname ? [member.nickname] : []);
               item = await service.store.change(prefix, item.id, owner, previous => {
                 if (previous?.issuedAt === undefined) throw new CampaignError(409, '凭证尚未签发。');
-                return { ...previous, ...personalization(args, nicknames, previous) };
+                const updated = personalization(args, nicknames, previous);
+                return {
+                  ...previous,
+                  ...updated,
+                  theme: previous.edition === 'gold' ? previous.theme : updated.theme,
+                };
               });
             }
             await owner.assertCurrent();
             return reply(200, 'json', { result: {
-              items: history.map(row => ({ id: row.id, number: displayNumber(row), createdAt: row.createdAt, issued: row.issuedAt !== undefined })),
+              items: history.map(row => ({
+                id: row.id, number: displayNumber(row), createdAt: row.createdAt,
+                issued: row.issuedAt !== undefined, edition: row.edition === 'gold' ? 'gold' : 'standard',
+              })),
               item: item ? publicVoucher(item) : null,
               preview: item ? credentialCard(item, logo) : null,
             } });

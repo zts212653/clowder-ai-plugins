@@ -54,3 +54,20 @@ test('assets and styles are inline, with campaign fonts and red lines enforced',
   const svg = await readFile(new URL('../assets/logo.svg', import.meta.url), 'utf8');
   assert.doesNotMatch(svg, /<script|<foreignObject|(?:src|href)\s*=\s*["'](?!data:|#)/i);
 });
+
+test('gold edition credential HTML enforces CSP, escapes XSS payloads, and uses no forbidden strings', () => {
+  const payload = '<img onerror="xss"> & \' <script>alert(1)</script>';
+  const goldHtml = credentialHtml({
+    id: 'paas-' + 'a'.repeat(32), createdAt: 100, issuedAt: 200, theme: 'white', edition: 'gold',
+    recipientHandle: payload, userGoal: payload,
+    seats: [{ catId: 'cat-1', role: 'architect', breed: '布偶猫 · Ragdoll', blessing: payload }],
+  }, origin, css);
+  assert.match(goldHtml, /default-src 'none'/);
+  assert.match(goldHtml, /data-edition="gold"/);
+  assert.match(goldHtml, /✦ 鎏金限定/);
+  assert.equal(goldHtml.match(/&lt;img onerror=&quot;xss&quot;&gt; &amp; &#39;/g).length, 3);
+  assert.doesNotMatch(goldHtml, /<script|<img onerror/);
+  for (const word of ['Microsoft YaHei', '微软雅黑', 'system-ui', 'ui-sans-serif']) {
+    assert(!goldHtml.includes(word), word);
+  }
+});
