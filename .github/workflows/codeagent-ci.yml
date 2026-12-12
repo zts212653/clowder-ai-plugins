@@ -3,12 +3,14 @@ name: CodeAgent package
 on:
   pull_request:
     paths:
-      - 'packages/codeagent/**'
+      - 'packages/agent-codeagent/**'
+      - 'packages/plugin-contract/**'
       - '.github/workflows/codeagent-ci.yml'
   push:
     branches: [main]
     paths:
-      - 'packages/codeagent/**'
+      - 'packages/agent-codeagent/**'
+      - 'packages/plugin-contract/**'
       - '.github/workflows/codeagent-ci.yml'
 
 permissions:
@@ -22,17 +24,31 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Test source declaration
-        working-directory: packages/codeagent
-        run: node --test test/package.test.mjs
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build the plugin contract consumed by the package test
+        run: pnpm --filter @clowder-ai/plugin-contract build
+      - name: Build and test agent-codeagent
+        working-directory: packages/agent-codeagent
+        run: pnpm test
       - name: Verify the packed artifact in an empty consumer
         shell: bash
-        working-directory: packages/codeagent
+        working-directory: packages/agent-codeagent
         run: |
           mkdir -p "$RUNNER_TEMP/codeagent-packed"
           npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/codeagent-packed"
           (cd "$RUNNER_TEMP/codeagent-packed" && tar -xzf ./*.tgz)
           CODEAGENT_PACKAGE_DIR="$RUNNER_TEMP/codeagent-packed/package" node --test test/package.test.mjs
+          CODEAGENT_PACKAGE_DIR="$RUNNER_TEMP/codeagent-packed/package" node --no-global-search-paths --input-type=module -e "
+            import assert from 'node:assert/strict';
+            import { pathToFileURL } from 'node:url';
+            const entry = pathToFileURL(process.env.CODEAGENT_PACKAGE_DIR + '/dist/entrypoint.mjs').href;
+            const { default: plugin } = await import(entry);
+            assert.equal(typeof plugin.create, 'function');
+          "

@@ -70,7 +70,11 @@ async function readPlannedVersion({ requestId, planId }, { nativeRuntime, signal
       }
       return banner + decoder.decode();
     })();
-    const [output, exits] = await Promise.all([stdout, Array.fromAsync(process.exit)]);
+    const [output, exits] = await Promise.all([
+      stdout,
+      Array.fromAsync(process.exit),
+      process.stderr ? Array.fromAsync(process.stderr) : Promise.resolve([]),
+    ]);
     return exits[0]?.code === 0 ? parseClaudeStableVersion(output) : undefined;
   } finally {
     await process.terminate();

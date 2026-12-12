@@ -26,16 +26,16 @@
       ],
       "versions": [
         {
-          "version": "0.1.0-alpha.10",
+          "version": "0.1.0-alpha.11",
           "contractVersion": "0.1.0",
           "manifestPath": "plugin.yaml",
           "artifact": {
             "kind": "npm",
             "packageName": "@clowder-ai/genoffice-docx",
-            "version": "0.1.0-alpha.10",
-            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/genoffice-docx/-/genoffice-docx-0.1.0-alpha.10.tgz",
-            "integrity": "sha512-GhK3eLGV0qpygIcc97v8LdTLKUaRAESxU5ZRNWlPTLP8DSyFt1Ct3xoF9aLSB+XrJPULp+chNVVra5DWFi0nJA==",
-            "shasum": "c48af8cc505610ba75a89c58e7f8d81058d2f31c",
+            "version": "0.1.0-alpha.11",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/genoffice-docx/-/genoffice-docx-0.1.0-alpha.11.tgz",
+            "integrity": "sha512-JwspICQhIa0lp2POqilTLU26eCqi86LC3KEJm8Q1v1r6EfmKqR79lm3b/Cq7mHsnLL9sJGeLO1x/pGMMtR834g==",
+            "shasum": "56c44cfad8cd51c7d31694f3836fe89b4586f8a1",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/genoffice-docx"
@@ -596,16 +596,16 @@
       },
       "versions": [
         {
-          "version": "0.2.0-alpha.12",
+          "version": "0.2.0-alpha.13",
           "contractVersion": "0.4.0-candidate.2",
           "manifestPath": "plugin.yaml",
           "artifact": {
             "kind": "npm",
             "packageName": "@clowder-ai/agent-claude-code",
-            "version": "0.2.0-alpha.12",
-            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-claude-code/-/agent-claude-code-0.2.0-alpha.12.tgz",
-            "integrity": "sha512-ooplHVSLmL0u23wkYX7E8P3zyflcp7sgMHk1ggyqc5xE/vmg+AiMkEMyBNgR0Pp0mdh7qNKfTxcdIatuqQ12vg==",
-            "shasum": "3fe4f756c6f79ec01773d0be454a00dba8fa86e9",
+            "version": "0.2.0-alpha.13",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-claude-code/-/agent-claude-code-0.2.0-alpha.13.tgz",
+            "integrity": "sha512-deQ6i53CeWqeGbk95Y1kw82Z2uGEqbePzuga7hVU6zhEXyvaZPp2EDefOzPHuNw7sNSqVSvPcxeF7Ab/XXydpA==",
+            "shasum": "bb6fd448b5cf87e30a299eed08ae1b0878d20161",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/agent-claude-code"
@@ -690,16 +690,16 @@
       },
       "versions": [
         {
-          "version": "0.2.0-alpha.14",
+          "version": "0.2.0-alpha.15",
           "contractVersion": "0.4.0-candidate.2",
           "manifestPath": "plugin.yaml",
           "artifact": {
             "kind": "npm",
             "packageName": "@clowder-ai/agent-codex",
-            "version": "0.2.0-alpha.14",
-            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-codex/-/agent-codex-0.2.0-alpha.14.tgz",
-            "integrity": "sha512-ASdX+FHEyMqkrzqf5x14uYLBQphyEYmFF3Z4wcvyRJqL8bgke0Q1i+OYFflPg0xrx7GqD2NoXvun2VBAZFAmKA==",
-            "shasum": "eec57d1d7b3ab9b8b5a7ad0520f627b7c68d99b5",
+            "version": "0.2.0-alpha.15",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-codex/-/agent-codex-0.2.0-alpha.15.tgz",
+            "integrity": "sha512-0jyD1oGIpFPFATigWtgZnuDNZ0nDoF8fpEsMTMMfvwzr+r8hYwIJQGeN7Xv/EnLAXkixgpyXsLDMtCfAfSzeYw==",
+            "shasum": "e14bca1730d123f2fc5733fd036a18257d7026c5",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/agent-codex"
@@ -3222,16 +3222,16 @@
       ],
       "versions": [
         {
-          "version": "0.1.1-alpha.1",
+          "version": "0.1.1-alpha.2",
           "contractVersion": "0.4.0-candidate.0",
           "manifestPath": "plugin.yaml",
           "artifact": {
             "kind": "npm",
             "packageName": "@clowder-ai/feedback",
-            "version": "0.1.1-alpha.1",
-            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/feedback/-/feedback-0.1.1-alpha.1.tgz",
-            "integrity": "sha512-RDLZIeJw50Zx3D/ocjUA9cx5H13C6UxKuknQwhZL8AnRg+6fte2G0tXCxc6BdfPNzqieLLz5qAeLLSXT0GapHA==",
-            "shasum": "0fc6dee214f87e27a05a3d2624d77314e73eccb9",
+            "version": "0.1.1-alpha.2",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/feedback/-/feedback-0.1.1-alpha.2.tgz",
+            "integrity": "sha512-qmKZBHCPxaEHhDe3achdp9hC5oyEk21nBl/lt0wI7DycvyAprmd2hDsrCNqPECrT+OxnXumN28EgFjBpTc1Frg==",
+            "shasum": "fa519e4957b82e232776f69866ab3e967a28cc15",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/feedback"
@@ -4286,16 +4286,16 @@
       ],
       "versions": [
         {
-          "version": "0.1.0-alpha.25",
+          "version": "0.1.0-alpha.26",
           "contractVersion": "0.4.0-candidate.0",
           "manifestPath": "plugin.yaml",
           "artifact": {
             "kind": "npm",
             "packageName": "@clowder-ai/storage-governance",
-            "version": "0.1.0-alpha.25",
-            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/storage-governance/-/storage-governance-0.1.0-alpha.25.tgz",
-            "integrity": "sha512-jAF1Uvdr0WNAm+HCuu8a8R3g9HQslWDPJczk5YwS9UTPQeRfY79ZIwa6qgiVNLPvD51DNopNDzcCvwqmMAPiRQ==",
-            "shasum": "a07f293d708232f6aac5a7f261209980c0e568ca",
+            "version": "0.1.0-alpha.26",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/storage-governance/-/storage-governance-0.1.0-alpha.26.tgz",
+            "integrity": "sha512-UKYPoPVvddo7VUeeyL1Kch0JC48b6vFbtDAWiuV5sms28Ez0uP7dPB+aMFNwhCtX2/Hxj6up9EhchsCGG5zcgQ==",
+            "shasum": "ab55b54ce00777e79ff5e7bcb57fd364cd5bf856",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/storage-governance"

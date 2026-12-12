@@ -81,7 +81,7 @@ importers:
         specifier: 2.9.0
         version: 2.9.0
 
-  packages/codeagent: {}
+  packages/agent-codeagent: {}
 
   packages/collective-connector:
     dependencies:

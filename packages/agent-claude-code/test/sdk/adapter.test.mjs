@@ -216,7 +216,7 @@ test('planned detection parses claude --version in-process and classifies its fa
   const { createClaudeSdkAdapter } = await import('../../src/sdk/index.mjs');
   const adapter = createClaudeSdkAdapter(() => { assert.fail('Detection must not start an SDK query'); });
   const signal = new AbortController().signal;
-  const planned = (stdout, code = 0, failure) => ({
+  const planned = (stdout, code = 0, failure, stderr) => ({
     signal,
     nativeRuntime: {
       inspect() { assert.fail('planned detection must use the declared process'); },
@@ -226,6 +226,7 @@ test('planned detection parses claude --version in-process and classifies its fa
         if (failure) throw failure;
         return {
           stdout: Readable.from([Buffer.from(stdout)]),
+          ...(stderr ? { stderr } : {}),
           async endInput() {},
           exit: Readable.from([{ code, signal: null }]),
           async terminate() {},
@@ -234,7 +235,13 @@ test('planned detection parses claude --version in-process and classifies its fa
     },
   });
   const input = { requestId: 'detect-fixture', planId: 'sdk-detect' };
-  const ready = await adapter.actions.detect(input, planned('2.1.334 (Claude Code)\r\n'));
+  let stderrDrained = false;
+  const noisyStderr = (async function* () {
+    yield Buffer.from('diagnostic warning on stderr\n');
+    stderrDrained = true;
+  })();
+  const ready = await adapter.actions.detect(input, planned('2.1.334 (Claude Code)\r\n', 0, undefined, noisyStderr));
+  assert.equal(stderrDrained, true);
   assert.equal(ready.status, 'login-required');
   assert.equal(ready.version, '2.1.334');
   assert.equal(ready.requiresExplicitModel, true);
@@ -252,7 +259,6 @@ test('planned detection parses claude --version in-process and classifies its fa
     status: 'unavailable', reason: 'claude_v2_native_executable_unavailable',
   });
 });
-
 
 test('the SDK candidate appends to the exact active query and emits one native read receipt', { timeout: 15000 }, async (t) => {
   const { actions, context, children } = await fixtureRuntime(t);
