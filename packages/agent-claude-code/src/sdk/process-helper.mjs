@@ -176,8 +176,10 @@ try {
       throw new Error('Claude catalog requires a direct native executable');
     const { query } = await import('@anthropic-ai/claude-agent-sdk');
     process.stdout.write(JSON.stringify(await runClaudeCatalog(launch, query)) + '\n');
-  } else if (process.argv[2] === 'inspect')
-    process.stdout.write(JSON.stringify({ available: Boolean(await sessionAvailable() && await compatibleExecutable()) }) + '\n');
+  } else if (process.argv[2] === 'inspect') {
+    const available = await sessionAvailable().then((session) => session ? compatibleExecutable() : false);
+    process.stdout.write(JSON.stringify({ available: Boolean(available) }) + '\n');
+  }
   else if (process.argv[2] === 'history') {
     const history = await readClaudeHistory(launch).catch((error) => {
       if (error.code === 'SESSION_ACTIVE_WRITER') return { blocked: error.code };
@@ -186,7 +188,14 @@ try {
     process.stdout.write(JSON.stringify(history) + '\n');
   }
   else await start(process.argv[2]);
-} catch {
-  process.stderr.write('Claude SDK could not start the admitted process.\n');
-  process.exitCode = 1;
+} catch (error) {
+  if (process.argv[2] === 'inspect' && launch.existingProfile && (
+    error?.message === 'Claude native profile has no stored login' ||
+    error?.message === 'Claude user settings have no subscription login'
+  )) {
+    process.stdout.write(JSON.stringify({ available: false, reason: 'subscription_login_required' }) + '\n');
+  } else {
+    process.stderr.write('Claude SDK could not start the admitted process.\n');
+    process.exitCode = 1;
+  }
 }

@@ -13,22 +13,23 @@ async function readSettings(home, signal) {
   }
 }
 
-async function readConfiguration(signal, inspectLogin = false) {
+async function readConfiguration(signal, inspectLogin = false, sdk = false) {
   const env = process.env;
   const defaultHome = join(homedir(), '.claude');
   const home = env.CLAUDE_CONFIG_DIR?.trim() || defaultHome;
   const settings = await readSettings(home, signal);
 
   const configuredValue = (key) => text(env[key]) ?? text(settings?.env?.[key]);
-  const hasCredential = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'].some((key) =>
+  const credentialKeys = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
+  const hasCredential = credentialKeys.some((key) =>
     [env[key], settings?.env?.[key]].some(present),
   );
   const custom = hasCredential || Boolean(configuredValue('ANTHROPIC_BASE_URL'));
   let hasOAuth = false;
-  if (inspectLogin && !custom) {
+  if (inspectLogin && (!custom || sdk)) {
     hasOAuth = present(settings?.env?.CLAUDE_CODE_OAUTH_TOKEN);
     if (!hasOAuth) {
-      const credentialsHome = env.CLAUDE_SECURESTORAGE_CONFIG_DIR === undefined
+      const credentialsHome = sdk || env.CLAUDE_SECURESTORAGE_CONFIG_DIR === undefined
         ? home : env.CLAUDE_SECURESTORAGE_CONFIG_DIR.trim() || defaultHome;
       try {
         const raw = await readNativeProfileText(join(credentialsHome, '.credentials.json'), signal);
@@ -44,16 +45,17 @@ async function readConfiguration(signal, inspectLogin = false) {
     ?? text(settings?.modelSettings?.[configuredModel]?.effortLevel) ?? text(settings?.effortLevel);
   return {
     ready: hasCredential || hasOAuth, custom,
+    ...(sdk && { sdkReady: hasOAuth && !['ANTHROPIC_BASE_URL', ...credentialKeys].some((key) => present(settings?.env?.[key])) }),
     ...(configuredModel && { configuredModel }),
     ...(configuredEffort && { configuredEffort }),
   };
 }
 
 /** Read the user's native settings only. Discovery gets model metadata and configuration evidence. */
-export async function detectClaudeNative(context, { requiresExplicitModel } = {}, state) {
+export async function detectClaudeNative(context, { requiresExplicitModel, sdk = false } = {}, state) {
   state ??= await context?.nativeRuntime?.inspect?.(context.signal);
   if (!state || (state.status !== 'ready' && state.status !== 'login-required')) return state;
-  const { ready, custom, ...defaults } = await readConfiguration(context.signal, true);
+  const { ready, custom, sdkReady, ...defaults } = await readConfiguration(context.signal, true, sdk);
   // A local custom provider (API key / gateway) is a first-class route. It must not
   // be punished for not carrying official OAuth credentials.
   const requiresSetup = requiresExplicitModel && !ready;
@@ -69,6 +71,14 @@ export async function detectClaudeNative(context, { requiresExplicitModel } = {}
     }),
     ...(custom && { configurationMode: 'custom' }),
     ...(ready && !custom && { configurationMode: 'native' }),
+    ...(sdk && {
+      supportsNativeTool: { sdk: sdkReady, cli: ready },
+      ...(!sdkReady && ready && {
+        defaultCarrier: 'cli',
+        setupTarget: 'inline',
+        setupHint: '本机网关可用。Claude SDK 需要本机订阅登录或显式选择托管 API Key 账号。',
+      }),
+    }),
     ...(requiresExplicitModel && { requiresExplicitModel }),
     requiresSetup,
   };

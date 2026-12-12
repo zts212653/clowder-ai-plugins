@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
@@ -27,6 +27,48 @@ test('actual Claude SDK uses Host stdio for a no-tools first turn and resumes wi
   assert.deepEqual(children[1].args.filter((arg) => arg.startsWith('--resume=')), [`--resume=${nativeId}`]);
   assert.equal(second.at(-1).outcome, 'completed');
   assert.equal(children[1].exitRead, true);
+});
+
+test('Claude SDK uses its native default system prompt when no role instructions were provided', { timeout: 15000 }, async (t) => {
+  const { actions, context, children } = await fixtureRuntime(t);
+  const { instructions: _, ...member } = open;
+  assert.deepEqual(await actions.openSession(member, context), { ok: true, binding: { state: 'pending_first_input' } });
+  const events = await Array.fromAsync(actions.startTurn(turn, context));
+  assert.ok(events.some(({ type, text }) => type === 'output' && text === 'external-runtime-used'));
+  assert.equal(events.at(-1)?.outcome, 'completed');
+  assert.ok(!children[0].args.includes('--system-prompt'));
+  assert.deepEqual(await actions.openSession({ ...member, instructions: '  ' }, context), {
+    ok: true, binding: { state: 'bound', nativeSessionId: nativeId },
+  });
+  const retried = await Array.fromAsync(actions.startTurn({ ...turn, invocationId: 'turn-2' }, context));
+  assert.ok(children[1].args.includes('--resume=' + nativeId));
+  assert.equal(retried.at(-1)?.outcome, 'completed');
+});
+
+test('Claude SDK reports a denied native profile without attempting a turn or disclosing errors', async () => {
+  const { createClaudeSdkAdapter } = await import('../../src/sdk/index.mjs');
+  const { actions } = createClaudeSdkAdapter(() => assert.fail('No query may follow a rejected inspection'));
+  const signal = new AbortController().signal;
+  const context = {
+    signal,
+    nativeRuntime: {
+      async prepare() { return { existingProfile: true }; },
+      async openProcess({ planId }) {
+        assert.equal(planId, 'sdk-native-open');
+        throw new Error('Agent existing profile inspection rejected launch (profile_not_private)');
+      },
+    },
+  };
+  assert.deepEqual(await actions.openSession(open, context), {
+    ok: false, code: 'failed', reason: 'The Claude SDK profile failed the local privacy check',
+  });
+  assert.deepEqual(await Array.fromAsync(actions.startTurn(turn, context)), [
+    { type: 'done', outcome: 'failed', errorCode: 'claude_sdk_session_unavailable' },
+  ]);
+  context.nativeRuntime.prepare = async () => { throw new Error('test value from local launch environment'); };
+  assert.deepEqual(await actions.openSession(open, context), {
+    ok: false, code: 'failed', reason: 'Claude SDK native session preparation failed',
+  });
 });
 
 test('actual Claude SDK publishes only the explicitly tagged assistant narration', { timeout: 15000 }, async (t) => {
@@ -67,6 +109,9 @@ test('claude SDK mismatch never publishes text and Stop settles after the child 
   await held.actions.openSession(open, held.context);
   const pending = Array.fromAsync(held.actions.startTurn(turn, held.context));
   await held.submitted;
+  assert.deepEqual(await held.actions.openSession(open, held.context), {
+    ok: false, code: 'session_busy', reason: 'Claude SDK session has an active turn',
+  });
   assert.deepEqual(await held.actions.cancel({ ...turn, invocationId: 'wrong-turn' }), { ok: false, code: 'turn_ended' });
   assert.deepEqual(await held.actions.cancel(turn), { ok: true });
   const cancelled = await pending;
@@ -144,6 +189,18 @@ test('detection uses the read-only Host inspection port', async (t) => {
   assert.equal(custom.configurationMode, 'custom');
   assert.equal(custom.requiresExplicitModel, true);
   assert.equal(custom.requiresSetup, false);
+  assert.equal(custom.defaultCarrier, 'cli');
+  assert.deepEqual(custom.supportedCarriers, ['sdk', 'cli']);
+  assert.deepEqual(custom.supportsNativeTool, { sdk: false, cli: true });
+  assert.match(custom.setupHint, /托管 API Key/);
+  process.env.ANTHROPIC_AUTH_TOKEN = '';
+  await writeFile(join(home, '.credentials.json'), JSON.stringify({
+    claudeAiOauth: { accessToken: 'fixture-access', refreshToken: 'fixture-refresh' },
+  }));
+  const native = await adapter.actions.detect({}, context);
+  assert.equal(native.status, 'ready');
+  assert.equal(native.defaultCarrier, 'sdk');
+  assert.deepEqual(native.supportsNativeTool, { sdk: true, cli: true });
 });
 
 

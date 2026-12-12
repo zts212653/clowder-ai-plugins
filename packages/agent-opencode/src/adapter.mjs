@@ -61,6 +61,7 @@ async function* plannedFrames(runtime, input, session, signal) {
         signal,
       );
       if (!prior) yield { kind: 'bound', nativeSessionId: record.nativeSessionId };
+      if (record.sessionModel) yield { kind: 'session_model', model: record.sessionModel };
       await child.writeFrozenInput();
       await child.endInput();
     } else if (record.event === 'acp_frame') yield record.frame;
@@ -130,6 +131,10 @@ function create() {
               for await (const frame of stream) {
                 if (frame.kind === 'bound') {
                   yield { type: 'native_bound', nativeSessionId: frame.nativeSessionId };
+                  continue;
+                }
+                if (frame.kind === 'session_model') {
+                  yield { type: 'status', detail: 'ACP session model: ' + frame.model };
                   continue;
                 }
                 if (frame.kind === 'terminal') {

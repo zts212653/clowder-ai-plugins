@@ -108,6 +108,7 @@ test(
     );
     assert.deepEqual(events, [
       { type: 'native_bound', nativeSessionId: 'ses_saved' },
+      { type: 'status', detail: 'ACP session model: opencode/free-model' },
       { type: 'output', text: 'L0 identity\n\nTurn policy\n\nfrozen request' },
       { type: 'done', outcome: 'completed' },
     ]);
@@ -146,11 +147,13 @@ test(
         context,
       ),
     );
-    assert.equal(continued[0].text, 'Turn policy\n\nfrozen request');
+    assert.deepEqual(continued[0], { type: 'status', detail: 'ACP session model: openai-compat/gpt-test' });
+    assert.equal(continued[1].text, 'Turn policy\n\nfrozen request');
     assert.equal(declarations[1].nativeInstructions, '');
 
     await actions.openSession({ sessionId: 'cancel', instructions, resume }, context);
     const stream = actions.startTurn({ sessionId: 'cancel', invocationId: 'third', prompt: 'wait' }, context);
+    assert.deepEqual((await stream.next()).value, { type: 'status', detail: 'ACP session model: openai-compat/gpt-test' });
     assert.deepEqual((await stream.next()).value, { type: 'output', text: 'waiting' });
     assert.deepEqual(actions.cancel({ sessionId: 'cancel', invocationId: 'third' }), { ok: true });
     assert.deepEqual((await stream.next()).value, { type: 'done', outcome: 'cancelled' });
@@ -178,8 +181,10 @@ const MOCK = [
   '  if (method === "initialize") result = {agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{fork:{}}}};',
   '  if (method === "session/new" || method === "session/load") {',
   '    update({sessionUpdate:"available_commands_update",availableCommands:[{name:"compact"}]});',
-  '    result = {sessionId};',
+  '    const model = {id:"routing",category:"model",currentValue:"opencode/previous"};',
+  '    result = method === "session/new" ? {sessionId,models:{currentModelId:"opencode/free-model"}} : {sessionId,configOptions:[model]};',
   '  }',
+  '  if (method === "session/set_config_option") result = {configOptions:[{id:"routing",category:"model",currentValue:params.value}]};',
   '  if (method === "session/fork") result = {sessionId:"ses_fork"};',
   '  if (method === "session/prompt") {',
   '    const [{text}, image] = params.prompt;',

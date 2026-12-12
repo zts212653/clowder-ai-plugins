@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import plugin from '../src/adapter.mjs';
 import bundle from '../src/index.mjs';
+import { readOpenCodeDefaults } from '../src/native-defaults.mjs';
 
 const artifact = process.env.OPENCODE_PACKAGE_DIR;
 const read = (file) =>
@@ -57,6 +59,10 @@ test('OpenCode ACP and CLI expose the same admitted local history actions', asyn
   const catalog = await actions['opencode.catalog']({}, context);
   assert.equal(catalog.status, 'live');
   assert.deepEqual(catalog.models, [{ value: 'localproof/fixture', label: 'localproof/fixture' }]);
+  assert.equal(catalog.defaultModelStatus, catalog.defaultModel ? 'reported' : 'unreported');
+  assert.deepEqual(await actions['opencode.catalog']({}, { signal }), {
+    status: 'unavailable', models: [], defaultModelStatus: 'unavailable',
+  });
   assert.deepEqual(await actions['opencode.listLocalSessions']({ limit: 10 }, context), {
     sessions: [metadata], limited: false,
   });
@@ -64,6 +70,26 @@ test('OpenCode ACP and CLI expose the same admitted local history actions', asyn
   assert.throws(() => actions['opencode.inspectLocalSession']({ sessionId: metadata.sessionId }, { signal }),
     /native history unavailable/);
   await stop();
+});
+
+test('OpenCode reports the highest-precedence native model and preserves lower-priority effort', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'opencode-catalog-'));
+  const config = join(root, 'opencode');
+  await mkdir(config);
+  await writeFile(join(config, 'opencode.json'), '{"model":"localproof/base","reasoningEffort":"high"}');
+  await writeFile(join(config, 'opencode.jsonc'), '{\n // native override\n "model":"localproof/active",\n}');
+  assert.deepEqual(readOpenCodeDefaults({ XDG_CONFIG_HOME: root }), {
+    model: 'localproof/active',
+    effort: 'high',
+  });
+});
+
+test('OpenCode does not report an unresolved model expression as a native model ID', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'opencode-catalog-'));
+  const config = join(root, 'opencode');
+  await mkdir(config);
+  await writeFile(join(config, 'opencode.json'), '{"model":"{file:private-model}"}');
+  assert.deepEqual(readOpenCodeDefaults({ XDG_CONFIG_HOME: root }), {});
 });
 
 test('the single OpenCode client routes the run-json carrier without a second client entrance', async () => {

@@ -24,6 +24,7 @@ test('AGY declared ACP launches a signed helper that owns native L0 and reads on
   let launched = 0;
   let frozen = false;
   let nativeError = false;
+  let nativeDefault = false;
   const runtime = {
     async prepare() { return { carrier: 'acp', readOnly: true }; },
     async recordPreparedInput(input) {
@@ -35,19 +36,22 @@ test('AGY declared ACP launches a signed helper that owns native L0 and reads on
       const isOpen = planId === 'native-acp-open-read-only';
       const isHistory = ['native-acp-list', 'native-acp-history'].includes(planId);
       assert.ok(isOpen || isHistory || planId === 'native-acp-turn-read-only');
-      const runHome = join(profileHome, 'run-' + launched++);
-      await mkdir(runHome, { mode: 0o700 });
+      const selectedProfile = nativeDefault ? join(root, 'default-acp') : profileHome;
+      const runHome = join(selectedProfile, 'run-' + launched++);
+      await mkdir(runHome, { recursive: true, mode: 0o700 });
       const input = join(runHome, 'input.json');
       await writeFile(input, JSON.stringify({
-        profileHome, workspace, runHome, hostHome: root, hostRuntimeRoot: root, skillMounts: [],
-        command: process.execPath, args: [fixture, ...(nativeError ? ['native-error'] : [])], role: 'fixture-member', model: 'fixture-model', instructions,
+        profileHome: selectedProfile, workspace, runHome, hostHome: root, hostRuntimeRoot: root, skillMounts: [],
+        command: process.execPath, args: [fixture, ...(nativeError ? ['native-error'] : [])], role: 'fixture-member',
+        model: nativeDefault ? '' : 'fixture-model', instructions,
         effectGuard: fixture, nativeSessionId: currentNativeSessionId, readOnly: true,
         localSession: isHistory ? (planId === 'native-acp-list' ? { limit: 2 } : { sessionId: hostSessionId }) : undefined,
-        acpRegistration: { authType: 'oauth', command: 'agy', startupArgs: ['acp'] },
-        profileSettings: { 'agyProfile.enabled': true, 'agyProfile.carrier': 'acp', 'agyProfile.model': 'fixture-model', 'agyProfile.trustedWorkspaces': [workspace] },
+        executionPreferences: nativeDefault ? { nativeAuthentication: true } : undefined,
+        acpRegistration: nativeDefault ? { command: 'plugin-agent', startupArgs: [] } : { authType: 'oauth', command: 'agy', startupArgs: ['acp'] },
+        profileSettings: nativeDefault ? {} : { 'agyProfile.enabled': true, 'agyProfile.carrier': 'acp', 'agyProfile.model': 'fixture-model', 'agyProfile.trustedWorkspaces': [workspace] },
       }), { mode: 0o600 });
       const child = spawn(process.execPath, [helper, isHistory ? 'acp-history' : isOpen ? 'acp-inspect' : 'acp-turn'], {
-        cwd: profileHome, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+        cwd: selectedProfile, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
         env: { ...process.env, AGENT_ADAPTER_INPUT_FILE: input, HOME: profileHome, USERPROFILE: profileHome },
       });
       const closed = once(child, 'close');
@@ -104,6 +108,18 @@ test('AGY declared ACP launches a signed helper that owns native L0 and reads on
     sessionId: 'host-resume', invocationId: 'turn-error', prompt,
   }, context));
   assert.equal(failed.at(-1)?.outcome, 'failed');
+
+  nativeDefault = true;
+  nativeError = false;
+  currentNativeSessionId = undefined;
+  recorded = false;
+  frozen = false;
+  const firstMember = await actions.openSession({ sessionId: 'host-new-default', instructions }, context);
+  assert.deepEqual(firstMember, { ok: true, binding: { state: 'pending_first_input' } });
+  const firstTurn = await Array.fromAsync(actions.startTurn({
+    sessionId: 'host-new-default', invocationId: 'turn-new-default', prompt,
+  }, context));
+  assert.deepEqual(firstTurn.at(-1), { type: 'done', outcome: 'completed' });
 });
 
 const FIXTURE = '' +

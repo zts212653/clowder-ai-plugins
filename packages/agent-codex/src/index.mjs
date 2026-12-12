@@ -74,14 +74,13 @@ export default {
           'codex.openSession': async (input, context) => {
             const detected = input?.carrier ?? await selectedCarrier(context?.nativeRuntime, input.sessionId, context?.signal);
             const selected = detected === 'app_server' ? 'app_server' : defaultCarrier;
-            carriers.set(input.sessionId, selected);
             const result = selected === 'app_server'
               ? await secondary.actions.openSession({
                   ...input,
                   processPlanId: input.processPlanId ?? 'codex-app-server',
                 }, context)
               : await first.actions.openSession(input, context);
-            if (result?.ok !== true) carriers.delete(input.sessionId);
+            if (result?.ok === true) carriers.set(input.sessionId, selected);
             return result;
           },
           'codex.startTurn': route('startTurn'),

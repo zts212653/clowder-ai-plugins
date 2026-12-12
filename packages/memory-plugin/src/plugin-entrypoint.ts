@@ -1027,14 +1027,26 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
           }, memoryData.tasteProjectRoot),
         ]);
       },
-      'evidence.rebuildPending': (_input: unknown, context?: Partial<PluginScheduledActionContext>) =>
-        context?.schedule?.contributionId === evidenceRebuildSchedule && context.signal
-          ? evidenceRebuild?.run(context.signal, memorySource.assertCurrent)
-          : undefined,
-      'threadIndex.refreshPending': (_input: unknown, context?: Partial<PluginScheduledActionContext>) =>
-        context?.schedule?.contributionId === threadIndexSchedule && context.signal
-          ? threadIndexQueue?.flush(context.signal, memorySource.assertCurrent)
-          : undefined,
+      'evidence.rebuildPending': async (_input: unknown, context?: Partial<PluginScheduledActionContext>) => {
+        const signal = context?.signal;
+        if (!evidenceRebuild || context?.schedule?.contributionId !== evidenceRebuildSchedule || !signal) return;
+        const hasSource = await memorySource.assertCurrent().then(() => true, (error: unknown) => {
+          if (error instanceof Error && error.message === 'memory_source_access_denied') return false;
+          throw error;
+        });
+        if (!hasSource) return { skipped: 'owner_source_unavailable' };
+        return evidenceRebuild.run(signal, memorySource.assertCurrent);
+      },
+      'threadIndex.refreshPending': async (_input: unknown, context?: Partial<PluginScheduledActionContext>) => {
+        const signal = context?.signal;
+        if (!threadIndexQueue || context?.schedule?.contributionId !== threadIndexSchedule || !signal) return;
+        const hasSource = await memorySource.assertCurrent().then(() => true, (error: unknown) => {
+          if (error instanceof Error && error.message === 'memory_source_access_denied') return false;
+          throw error;
+        });
+        if (!hasSource) return { skipped: 'owner_source_unavailable' };
+        return threadIndexQueue.flush(signal, memorySource.assertCurrent);
+      },
       'library.encodePending': (input: unknown, context?: Partial<PluginScheduledActionContext>) =>
         libraryVectorBackfill
           ? libraryVectorBackfill(input, context?.schedule && context.signal ? { schedule: context.schedule, signal: context.signal } : undefined)

@@ -5,6 +5,7 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 
 import { basename, extname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
 import { createAgyStdioAcp } from './acp-stdio.mjs';
+import { applyAgyEffort } from './model-catalog.mjs';
 import { materializeAgyNativeSkills } from './native-cli/agy-native-skills.ts';
 import { preflightAgyNativeWorkspace } from './native-cli/agy-native-policy.ts';
 import { acceptsAgyAcpResume, restoreAgyAcpSnapshot } from './native-acp-snapshot.mjs';
@@ -57,6 +58,24 @@ function assertAgyAcpRegistration(input) {
 }
 
 function config(input) {
+  const registration = input.acpRegistration;
+  const nativeDefault =
+    input.executionPreferences?.nativeAuthentication === true &&
+    input.profileSettings?.['agyProfile.enabled'] === undefined &&
+    (!registration || (
+      registration.command === 'plugin-agent' && registration.startupArgs.length === 0 &&
+      !registration.hasEnvironmentOverrides && !registration.hasArgumentOverrides &&
+      !registration.hasProtocolAdapter && registration.transport !== 'httpstream' &&
+      registration.permissionPolicy !== 'auto_allow'
+    ));
+  if (nativeDefault) {
+    // A newly created native member uses the signed CLI and its own isolated
+    // profile, with no workspace tool or MCP authorization to inherit.
+    const agentName = 'cat-cafe-host-' + input.role + '-readonly';
+    const saved = retainedSession(input, true);
+    if (saved && saved.agentName !== agentName) throw new Error('Antigravity ACP conversation is outside default scope');
+    return { readOnly: true, tools: [], askUser: false, useNativeDefault: true, agentName, saved };
+  }
   const fields = assertAgyAcpRegistration(input);
   const trusted = fields['agyProfile.trustedWorkspaces']?.some((path) =>
     lstatSync(path, { throwIfNoEntry: false }) && realpathSync(path) === input.workspace);
@@ -98,13 +117,13 @@ function prepareProfile(input) {
   return gemini;
 }
 
-function openAgyAcpProcess(input, gemini) {
+function openAgyAcpProcess(input, gemini, model = input.model) {
   const env = { ...process.env };
   delete env.AGENT_ADAPTER_INPUT_FILE;
   const native = spawn(input.command, [...input.args, 'acp'], {
     cwd: process.cwd(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
     env: {
-      ...env, GEMINI_HOME: gemini, AGY_ACP_DEFAULT_MODEL: input.model,
+      ...env, GEMINI_HOME: gemini, AGY_ACP_DEFAULT_MODEL: model,
       CAT_CAFE_RUNTIME_ROOT: input.hostRuntimeRoot, CAT_CAFE_NATIVE_TOOL_HOME: input.hostHome,
       CAT_CAFE_NATIVE_NONINTERACTIVE_GIT: '1', AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
     },
@@ -190,7 +209,9 @@ export async function runAgyAcpHelper(input, writeRecord) {
   const preferences = config(input);
   const gemini = prepareProfile(input);
   await restoreAgyAcpSnapshot(input, preferences.saved);
-  const { acp, observeSession } = openAgyAcpProcess(input, gemini);
+  const preferredEffort = input.reasoningEffortOverride ?? input.executionPreferences?.effort;
+  const model = applyAgyEffort(input.model, preferredEffort);
+  const { acp, observeSession } = openAgyAcpProcess(input, gemini, model);
   const signal = AbortSignal.timeout(10 * 60_000);
   try {
     let imagesAllowed = false;
@@ -200,8 +221,8 @@ export async function runAgyAcpHelper(input, writeRecord) {
       imagesAllowed = capabilities.promptCapabilities?.image === true;
       const mcp = capabilities.mcpCapabilities;
       return {
-        cwd: input.workspace, model: input.model, resume: capabilities.sessionCapabilities?.resume !== undefined,
-        mcpServers: (input.acpMcpServers ?? []).filter(({ type }) => type === 'http' ? mcp?.http : type === 'sse' ? mcp?.sse : true),
+        cwd: input.workspace, model, resume: capabilities.sessionCapabilities?.resume !== undefined,
+        mcpServers: (preferences.useNativeDefault ? [] : input.acpMcpServers ?? []).filter(({ type }) => type === 'http' ? mcp?.http : type === 'sse' ? mcp?.sse : true),
         meta: { antigravity: { systemPrompt: { append: input.instructions }, enabledTools: preferences.tools } },
       };
     }, signal);
@@ -232,7 +253,7 @@ export async function runAgyAcpHelper(input, writeRecord) {
       const { toolCall: call } = request;
       if (!allow || !call?.rawInput) return denied;
       if (call._meta?.mcp) {
-        return !input.readOnly && mcpNames.includes(call._meta.mcp.server)
+        return !preferences.useNativeDefault && !input.readOnly && mcpNames.includes(call._meta.mcp.server)
           ? { outcome: 'selected', optionId: allow } : denied;
       }
       const name = call.title?.replace(/^Run /, '').replace(/\?$/, '');

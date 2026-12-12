@@ -3,7 +3,7 @@ import { readOpenCodeDefaults } from './native-defaults.mjs';
 
 export const discoveryActions = {
   async catalog(_input, { nativeRuntime, signal }) {
-    if (!nativeRuntime?.readCatalog) return { status: 'unavailable', models: [] };
+    if (!nativeRuntime?.readCatalog) return { status: 'unavailable', models: [], defaultModelStatus: 'unavailable' };
     const { models: rows } = await nativeRuntime.readCatalog(signal);
     const models = rows.map(({ id }) => ({ value: id, label: id }));
     const defaults = readOpenCodeDefaults();
@@ -11,6 +11,7 @@ export const discoveryActions = {
     return {
       status: models.length ? 'live' : 'unavailable',
       models,
+      defaultModelStatus: defaults.model ? 'reported' : models.length ? 'unreported' : 'unavailable',
       ...(defaults.model && {
         defaultModel: defaults.model,
         defaultModelLabel: selected?.label ?? defaults.model,

@@ -6,7 +6,22 @@ import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
 const effortSuffix = /-(none|low|medium|high|xhigh|max)$/;
+const effortLabel = /\s*\((none|low|medium|high|xhigh|max)\)$/i;
 const maxModels = 256;
+
+function modelFamily(model) {
+  const effort = effortSuffix.exec(model.value)?.[1];
+  if (!effort || effortLabel.exec(model.label)?.[1].toLowerCase() !== effort)
+    return { id: model.value, label: model.label };
+  return { id: model.value.slice(0, -effort.length - 1), label: model.label.replace(effortLabel, ''), effort };
+}
+
+// Keep the native ID for compatibility with saved members and existing sessions.
+export function applyAgyEffort(model, effort) {
+  return model && /^(none|low|medium|high|xhigh|max)$/.test(effort) && effortSuffix.test(model)
+    ? model.replace(effortSuffix, '-' + effort)
+    : model;
+}
 
 export function parseAgyModels(output) {
   const seen = new Set();
@@ -31,13 +46,25 @@ export async function readAgyCatalog({
   const selected = models.find(({ label }) => label === configured)
     ?? models.find(({ value }) => value === configured)
     ?? models[0];
-  const effort = selected && effortSuffix.exec(selected.value)?.[1];
+  const families = Map.groupBy(models, (model) => modelFamily(model).id);
+  const grouped = Array.from(families.values(), (variants) => {
+    const representative = variants.includes(selected) ? selected : variants[0];
+    const { label, effort } = modelFamily(representative);
+    const info = { value: representative.value, label };
+    if (!effort) return info;
+    const efforts = variants.flatMap((variant) => {
+      const value = modelFamily(variant).effort;
+      return value ? [{ value, label: value }] : [];
+    });
+    return { ...info, defaultEffort: effort, efforts };
+  });
+  const effort = selected && modelFamily(selected).effort;
   return {
     status: models.length ? 'live' : 'unavailable',
-    models: models.map(({ value, label }) => ({ value, label })),
+    models: grouped,
     ...(selected && {
       defaultModel: selected.value,
-      defaultModelLabel: selected.label,
+      defaultModelLabel: modelFamily(selected).label,
       defaultModelStatus: 'reported',
       defaultModelSource: 'tool_config',
     }),

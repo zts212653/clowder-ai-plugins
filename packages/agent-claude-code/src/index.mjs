@@ -65,9 +65,8 @@ export default {
           'claude-code.openSession': async (input, context) => {
             const detected = input?.carrier ?? await selectedCarrier(context?.nativeRuntime, input.sessionId, context?.signal);
             const selected = detected === 'sdk' ? 'sdk' : defaultCarrier;
-            carriers.set(input.sessionId, selected);
             const result = await (selected === 'sdk' ? secondary : first).actions.openSession(input, context);
-            if (result?.ok !== true) carriers.delete(input.sessionId);
+            if (result?.ok === true) carriers.set(input.sessionId, selected);
             return result;
           },
           'claude-code.startTurn': route('startTurn'),

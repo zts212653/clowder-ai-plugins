@@ -8,6 +8,7 @@ import { parseAgyModels, readAgyCatalog } from '../src/model-catalog.mjs';
 const output = [
   'Fetching available models...',
   'gemini-4-neon-high\tGemini 4 Neon (High)',
+  'gemini-4-neon-low\tGemini 4 Neon (Low)',
   'gemini-4-carbon-medium\tGemini 4 Carbon (Medium)',
   'claude-opus-5-5-low\tClaude Opus 5.5 (Low)',
   '',
@@ -30,6 +31,7 @@ const assertStrictCatalog = (catalog) => {
 test('Antigravity parses the native model list and resolves the configured default', async (t) => {
   assert.deepEqual(parseAgyModels(output), [
     { value: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
+    { value: 'gemini-4-neon-low', label: 'Gemini 4 Neon (Low)' },
     { value: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)' },
     { value: 'claude-opus-5-5-low', label: 'Claude Opus 5.5 (Low)' },
   ]);
@@ -46,7 +48,13 @@ test('Antigravity parses the native model list and resolves the configured defau
   assert.equal(catalog.status, 'live');
   assert.equal(catalog.models.length, 3);
   assert.equal(catalog.defaultModel, 'gemini-4-carbon-medium');
-  assert.equal(catalog.defaultModelLabel, 'Gemini 4 Carbon (Medium)');
+  assert.equal(catalog.defaultModelLabel, 'Gemini 4 Carbon');
+  assert.deepEqual(catalog.models.find(({ label }) => label === 'Gemini 4 Neon'), {
+    value: 'gemini-4-neon-high',
+    label: 'Gemini 4 Neon',
+    defaultEffort: 'high',
+    efforts: [{ value: 'high', label: 'high' }, { value: 'low', label: 'low' }],
+  });
   assert.equal(catalog.defaultEffort, 'medium');
   assertStrictCatalog(catalog);
 });

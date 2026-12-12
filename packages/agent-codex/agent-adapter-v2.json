@@ -355,7 +355,8 @@
         }
       },
       "legacyRefs": [
-        "plugin:local.agent-codex-app-server-candidate/codex-app-server"
+        "plugin:local.agent-codex-app-server-candidate/codex-app-server",
+        "plugin:official.agent-codex/codex-app-server"
       ],
       "nativeFileResources": [
         {
