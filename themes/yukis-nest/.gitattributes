@@ -1,0 +1,4 @@
+# Preserve exact distributable and source bytes across platform checkouts.
+*.theme.zip binary
+# The frozen bundle includes original whitespace; source must match ZIP bytes.
+src/** -text -whitespace
