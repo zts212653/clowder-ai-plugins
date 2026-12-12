@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { stripVTControlCharacters } from 'node:util';
 import { spawnCodeAgent } from './config.mjs';
 
 /**
@@ -116,7 +117,8 @@ export function flagListed(helpText, flag) {
 }
 
 export function helpSupportsServe(helpText) {
-  return /(?:^|\s)serve(?:\s|$)/m.test(String(helpText || ''));
+  // An option description (e.g. --acp) can mention "serve" without offering the subcommand.
+  return /^[\t ]*serve(?:[\t ]|$)/m.test(String(helpText || ''));
 }
 
 /** Probe `--version` and `--help` in parallel with bounded timeout. */
@@ -125,7 +127,7 @@ export async function probeCliCapabilities(command, baseArgs = [], { cwd, env, t
     runBounded(command, [...baseArgs, '--version'], { cwd, env, timeoutMs }),
     runBounded(command, [...baseArgs, '--help'], { cwd, env, timeoutMs }),
   ]);
-  const helpText = [helpRes.stdout, helpRes.stderr].filter(Boolean).join('\n');
+  const helpText = stripVTControlCharacters([helpRes.stdout, helpRes.stderr].filter(Boolean).join('\n'));
   const usableHelp = /(?:^|\s)--[a-z]/m.test(helpText) ? helpText : '';
   const version = parseVersion(verRes.stdout || verRes.stderr || helpText);
   return {
