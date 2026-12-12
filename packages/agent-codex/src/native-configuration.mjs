@@ -201,7 +201,8 @@ async function readNativeConfiguration({ includeLaunchEnv = false, cwd } = {}) {
       ...configMetadata,
       configuredServiceTier,
       configurationMode: 'custom',
-      ready: configured,
+      // A valid custom CLI profile cannot back the Host's built-in OAuth member.
+      ready: false,
       ...(includeLaunchEnv && configured && { launchEnv: Object.fromEntries(
         launchKeys.filter((key) => present(env[key])).map((key) => [key, env[key]]),
       ) }),
@@ -240,8 +241,10 @@ export async function detectCodexNative(context, appServer = false, state) {
     ...(native.configurationMode && { configurationMode: native.configurationMode }),
     requiresSetup: !ready,
     ...(!ready && {
-      setupTarget: 'inline',
-      setupHint: '请在本机完成 Codex 登录（codex login），或在 ~/.codex/config.toml 配置可用的 provider 与模型。',
+      setupTarget: native.configurationMode === 'custom' ? 'accounts' : 'inline',
+      setupHint: native.configurationMode === 'custom'
+        ? '本机 Codex 使用自定义提供方，无法直接用于内置登录成员。请在成员设置中选择独立 API 账号，或恢复官方登录配置后重新检测。'
+        : '请在本机完成 Codex 登录（codex login），或在 ~/.codex/config.toml 配置可用的 provider 与模型。',
     }),
     ...(tiers.length && { capabilities: { serviceTiers: tiers } }),
   };

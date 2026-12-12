@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import plugin from '../src/adapter.mjs';
 import { parseDshDefaultSelection, parseDshProviders, readDshCatalog } from '../src/model-catalog.mjs';
 
 const settings = `llm-pi-ai:
@@ -10,7 +11,7 @@ const settings = `llm-pi-ai:
     magpie:
       displayName: Magpie
       apiKeyEnv: MAGPIE_GATEWAY_KEY
-      baseURL: http://127.0.0.1:3425/v1
+      baseURL: https://example.invalid/
       models:
         - id: opencode-go/deepseek-v4.1-flash
           name: DeepSeek V4.1 Flash · OpenCode Go
@@ -110,6 +111,93 @@ test('DSH catalog reports unavailable without a readable local provider table', 
   const home = await mkdtemp(join(tmpdir(), 'dsh-catalog-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const catalog = await readDshCatalog({ home });
-  assert.deepEqual(catalog, { status: 'unavailable', models: [], message: 'dsh_setup_credential_missing' });
+  assert.deepEqual(catalog, { status: 'unavailable', models: [], message: 'model_catalog_not_configured' });
   assertStrictCatalog(catalog);
+});
+
+function patchWithModels(provider, count) {
+  return [
+    '- id: llm-pi-ai',
+    '  config:',
+    '    providers:',
+    ...[provider, provider + '-other'].flatMap((id) => [
+      '      ' + id + ':',
+      '        apiKeyEnv: TEST_PRIVATE_KEY',
+      '        models:',
+      ...Array.from({ length: count }, (_, i) => '          - { id: model-' + i + ', name: Model ' + i + ' }'),
+    ]),
+    '- id: agent-default-model',
+    '  config:',
+    '    provider: ' + provider,
+    '    model: model-1',
+    '    reasoningEffort: high',
+  ].join('\n');
+}
+
+test('profile-only catalog reads the first populated provider table with its own default', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-catalog-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  for (const [name, patch] of [['acp', '[]'], ['desktop', patchWithModels('primary', 5)], ['web', patchWithModels('alternate', 6)]]) {
+    const dir = join(home, 'profiles', name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'cordis.patch.yml'), patch);
+  }
+  const result = await readDshCatalog({ home });
+  assert.equal(result.status, 'configured');
+  assert.equal(result.models.length, 10);
+  assert.equal(result.defaultModel, JSON.stringify(['primary', 'model-1']));
+  assert.equal(result.defaultEffort, 'high');
+  assert.ok(!JSON.stringify(result).includes('TEST_PRIVATE_KEY'));
+  assertStrictCatalog(result);
+  await writeFile(join(home, 'settings.yaml'), settings);
+  assert.deepEqual(await readDshCatalog({ home }), result);
+  const web = await readDshCatalog({ home, args: ['--profile', 'web'] });
+  assert.equal(web.models.length, 12);
+  assert.equal(web.defaultModel, JSON.stringify(['alternate', 'model-1']));
+  const acp = await readDshCatalog({ home, args: ['--profile', 'acp'] });
+  assert.equal(acp.models.length, 3);
+  assert.equal(acp.defaultModel, undefined);
+  assert.equal(acp.defaultEffort, undefined);
+});
+
+test('a saved member patch takes precedence and never borrows an unrelated profile or missing patch', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-catalog-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await writeFile(join(home, 'settings.yaml'), settings);
+  const patch = join(home, 'member-test.patch.yml');
+  const args = ['--profile', 'acp', '--patch', patch];
+  assert.equal((await readDshCatalog({ home, args })).status, 'unavailable');
+  await writeFile(patch, [
+    '- id: llm-pi-ai',
+    '  config:',
+    '    providers:',
+    '      private-route:',
+    '        models: [{ id: local, reasoningEfforts: { low: Low, high: High } }]',
+    '- id: acp',
+    '  config: { provider: private-route, model: local, reasoningEffort: low }',
+  ].join('\n'));
+  const worker = plugin.create().start();
+  t.after(() => worker.stop());
+  const result = await worker.actions.catalog({ registeredAcp: { home, args } });
+  assert.equal(result.status, 'configured');
+  assert.equal(result.models.length, 1);
+  assert.equal(result.defaultModel, JSON.stringify(['private-route', 'local']));
+  assert.equal(result.defaultEffort, 'low');
+  assert.deepEqual(result.effortOptions, [{ value: 'low', label: 'Low' }, { value: 'high', label: 'High' }]);
+  assertStrictCatalog(result);
+  await writeFile(patch, [
+    '- id: llm-pi-ai',
+    '  disabled: true',
+    '  config: { providers: { hidden: { models: [{id: ignored}] } } }',
+    '- id: llm-deepseek',
+    '  config: {}',
+    '- id: acp',
+    '  config: { provider: deepseek-official, model: chosen }',
+  ].join('\n'));
+  const official = await readDshCatalog({ home, args });
+  assert.equal(official.models.length, 1);
+  assert.equal(official.defaultModel, JSON.stringify(['deepseek-official', 'chosen']));
+  for (const bad of [['--profile', '../other'], ['--patch', join(home, '..', 'outside.patch.yml')]]) {
+    assert.equal((await readDshCatalog({ home, args: bad })).status, 'unavailable');
+  }
 });

@@ -71,6 +71,35 @@ function loginRequiredContext() {
   };
 }
 
+test('custom provider with local authentication cannot onboard as native OAuth on either carrier', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'codex-provider-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  windowsEnvironment(t, { CODEX_HOME: home, PROGRAMDATA: home }, ['PROGRAMDATA', 'ALLUSERSPROFILE']);
+  await writeFile(join(home, 'config.toml'), [
+    'model_provider = "custom"',
+    '[model_providers.custom]',
+    'base_url = "https://fixture.invalid/v1"',
+    'wire_api = "responses"',
+    'experimental_bearer_token = "fixture-only"',
+    'requires_openai_auth = false',
+  ].join('\n'));
+  const { actions } = packaged.create().start();
+  const context = {
+    signal: t.signal,
+    nativeRuntime: { inspect: async () => ({ status: 'ready', version: 'fixture' }) },
+  };
+  for (const carrier of ['cli', 'app_server']) {
+    const state = await actions['codex.detect']({ carrier }, context);
+    assert.equal(state.status, 'login-required', carrier);
+    assert.equal(state.requiresSetup, true);
+    assert.equal(state.configurationMode, 'custom');
+    assert.notEqual(state.onboardingEligible, true);
+    assert.equal(state.setupTarget, 'accounts');
+    assert.match(state.setupHint, /自定义.*API.*登录/);
+    assert.doesNotMatch(JSON.stringify(state), /fixture-only|fixture\.invalid/);
+  }
+});
+
 test('Codex reads the Windows enterprise policy from ProgramData', async (t) => {
   const system = await mkdtemp(join(tmpdir(), 'codex-system-'));
   const home = await mkdtemp(join(tmpdir(), 'codex-home-'));
@@ -84,7 +113,8 @@ test('Codex reads the Windows enterprise policy from ProgramData', async (t) => 
 
   const { actions } = packaged.create().start();
   const detected = await actions['codex.detect']({}, loginRequiredContext());
-  assert.equal(detected.status, 'ready');
+  assert.equal(detected.status, 'login-required');
+  assert.equal(detected.requiresSetup, true);
   assert.equal(detected.configurationMode, 'custom');
   assert.equal(detected.configuredModel, 'enterprise-model');
   assert.equal(detected.configuredEffort, 'medium');
@@ -102,7 +132,8 @@ test('Codex falls back to ALLUSERSPROFILE when ProgramData is absent', async (t)
 
   const { actions } = packaged.create().start();
   const detected = await actions['codex.detect']({}, loginRequiredContext());
-  assert.equal(detected.status, 'ready');
+  assert.equal(detected.status, 'login-required');
+  assert.equal(detected.requiresSetup, true);
   assert.equal(detected.configurationMode, 'custom');
   assert.equal(detected.configuredModel, 'enterprise-model');
 });
@@ -221,7 +252,8 @@ test('Codex projects one local profile observation and Fast only for canonical O
   ].join('\n'));
   process.env.FIXTURE_CODEX_API_KEY = 'fake-do-not-project';
   const custom = await actions['codex.detect']({ refresh: true }, context);
-  assert.equal(custom.status, 'ready');
+  assert.equal(custom.status, 'login-required');
+  assert.equal(custom.requiresSetup, true);
   assert.equal(custom.configuredModel, 'gpt-5.4');
   assert.ok(!custom.capabilities?.serviceTiers?.includes('fast'));
   assert.deepEqual(await launch(), { env: { FIXTURE_CODEX_API_KEY: 'fake-do-not-project' } });
