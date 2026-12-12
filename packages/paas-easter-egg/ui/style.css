@@ -63,6 +63,7 @@ h2 { font-size: 1.12rem; }
 .section { background: var(--paas-section); margin-bottom: .9rem; padding: 1rem; border: 1px solid var(--paas-border); border-radius: 14px; }
 .section-head, .actions { flex-wrap: wrap; }
 .section-head { margin-bottom: .65rem; }
+.section-head > .actions { min-inline-size: 0; max-inline-size: 100%; }
 #history, .fields :is(input, select, textarea) { min-inline-size: 0; max-inline-size: 100%; }
 .empty { color: var(--paas-muted); padding: .6rem 0; }
 .fields, .rewards, .scenarios { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
