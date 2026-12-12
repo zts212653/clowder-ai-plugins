@@ -133,7 +133,7 @@ async function runDetect(input) {
   const caps = await probeCliCapabilities(resolved, args, { cwd: input.workspace, env: process.env });
   const local = readLocalConfigSnapshot(configDir, hostHome, input.workspace);
   if (!caps.reachable) {
-    send({ status: 'not-installed', reason: 'codeagent_cli_unreachable' });
+    send({ status: 'unavailable', reason: 'codeagent_cli_unreachable' });
     return;
   }
   if (!caps.supportsServe) {

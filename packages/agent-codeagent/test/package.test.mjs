@@ -33,7 +33,7 @@ test('CodeAgent package declares the dual adapter contract', async () => {
   const adapter = JSON.parse(await read('agent-adapter-v2.json'));
 
   assert.equal(pkg.name, '@clowder-ai/agent-codeagent');
-  assert.equal(pkg.version, '0.2.0-alpha.1');
+  assert.equal(pkg.version, '0.2.0-alpha.2');
   assert.equal(pkg.private, true);
   assert.equal(pkg.exports['.'], './dist/entrypoint.mjs');
   assert.equal(pkg.exports['./manifest'], './plugin.yaml');

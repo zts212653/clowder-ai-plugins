@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, normalize, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 
 export const DEFAULT_COMMAND = 'codeagent';
 export const LEGACY_COMMAND = 'cac';
@@ -100,7 +100,8 @@ export function isIdeShell(filePath) {
     join(parent, 'CodeAgent.exe'),
     join(dir, 'CodeAgent.exe'),
   ];
-  return candidates.some((candidate) => existsSync(candidate));
+  // On case-insensitive filesystems a standalone CLI also matches the IDE executable name.
+  return candidates.some((candidate) => relative(file, candidate) !== '' && existsSync(candidate));
 }
 
 function cliUsable(bin, newLayout = false) {

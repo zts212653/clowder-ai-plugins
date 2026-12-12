@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/agent-codeagent",
-  "version": "0.2.0-alpha.1",
+  "version": "0.2.0-alpha.2",
   "private": true,
   "description": "Adapt native CodeAgent serve and CLI sessions.",
   "type": "module",
