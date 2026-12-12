@@ -23,6 +23,7 @@ body {
   margin: 0;
   block-size: 100dvh;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
   background: var(--paas-canvas);
