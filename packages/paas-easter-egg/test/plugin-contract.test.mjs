@@ -29,7 +29,7 @@ test('both toolbar entries open the same full workbench frame beside chat', asyn
 
 test('the packaged history action row can shrink to the workbench width', async () => {
   const panel = await readFile(new URL('../dist/panel.html', import.meta.url), 'utf8');
-  assert.match(panel, /\.section-head > \.actions\s*\{[^}]*min-inline-size:\s*0;[^}]*max-inline-size:\s*100%;/);
+  assert.match(panel, /\.workbench-toolbar > \.actions\s*\{[^}]*min-inline-size:\s*0;[^}]*max-inline-size:\s*100%;/);
 });
 
 test('campaign skill and tools expose the literal trigger and immediate signing flow', async () => {

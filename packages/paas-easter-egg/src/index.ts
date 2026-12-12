@@ -3,7 +3,7 @@ import { panelHtml } from './panel-html.js';
 import { scenarioBatch } from './scenarios.js';
 import { createService, personalization } from './service.js';
 import { keyPrefix } from './storage.js';
-import { credentialCss, logoDataUri, panelTemplate } from './ui-assets.js';
+import { panelTemplate } from './ui-assets.js';
 import { CampaignError, record, voucherId, type Caller, type Host, type Owner } from './types.js';
 
 const reply = (status: number, kind: 'json' | 'html', body: unknown) => ({
@@ -21,8 +21,6 @@ export default {
     return {
       async start(host: Host) {
         const template = panelTemplate;
-        const css = credentialCss;
-        const logo = logoDataUri;
         const service = createService(host);
 
         async function toolCaller(caller: Caller | undefined) {
@@ -56,7 +54,7 @@ export default {
               const item = await service.store.read(prefix, voucherId(path.slice('credential/'.length)));
               if (item?.issuedAt === undefined) throw new CampaignError(404, '当前会话没有这张已签发凭证。');
               await owner.assertCurrent();
-              return reply(200, 'html', credentialHtml(item, logo, css));
+              return reply(200, 'html', credentialHtml(item));
             }
             if (route === 'panel') return reply(200, 'html', panelHtml(template, threadId));
 
@@ -79,7 +77,7 @@ export default {
             return reply(200, 'json', { result: {
               items: history.map(row => ({ id: row.id, number: displayNumber(row), createdAt: row.createdAt, issued: row.issuedAt !== undefined })),
               item: item ? publicVoucher(item) : null,
-              preview: item ? credentialCard(item, logo) : null,
+              preview: item ? credentialCard(item) : null,
             } });
           } catch (error) {
             return error instanceof CampaignError ? reply(error.status, 'json', { error: error.message }) :
