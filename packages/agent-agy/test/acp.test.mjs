@@ -2,6 +2,17 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import plugin from '../src/adapter.mjs';
+import { selectAgyAcpMcpServers } from '../src/native-acp-helper.mjs';
+
+test('default OAuth ACP only receives the Host-managed collab service', () => {
+  const collab = { name: 'cat-cafe-collab', type: 'http' };
+  const foreign = { name: 'workspace-script', command: 'node' };
+  const acpMcpServers = [collab, foreign];
+  assert.deepEqual(selectAgyAcpMcpServers({ acpMcpServers }, true), []);
+  assert.deepEqual(selectAgyAcpMcpServers({ acpMcpServers, hostManagedCollab: true }, true), [collab]);
+  assert.deepEqual(selectAgyAcpMcpServers({ acpMcpServers, hostManagedCollab: true, readOnly: true }, true), []);
+  assert.deepEqual(selectAgyAcpMcpServers({ acpMcpServers }, false), acpMcpServers);
+});
 
 const nativeSessionId = 'gemini-fixture-907';
 const model = 'gemini-fixture';

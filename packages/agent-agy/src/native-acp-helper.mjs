@@ -69,8 +69,8 @@ function config(input) {
       registration.permissionPolicy !== 'auto_allow'
     ));
   if (nativeDefault) {
-    // A newly created native member uses the signed CLI and its own isolated
-    // profile, with no workspace tool or MCP authorization to inherit.
+    // A newly created native member uses the signed CLI and its own isolated profile.
+    // Workspace tooling stays disabled. The Host can separately grant its own collab service.
     const agentName = 'cat-cafe-host-' + input.role + '-readonly';
     const saved = retainedSession(input, true);
     if (saved && saved.agentName !== agentName) throw new Error('Antigravity ACP conversation is outside default scope');
@@ -205,6 +205,14 @@ export async function readAgyAcpHistory(input) {
   }
 }
 
+export function selectAgyAcpMcpServers(input, useNativeDefault) {
+  const servers = input.acpMcpServers ?? [];
+  if (!useNativeDefault) return servers;
+  return !input.readOnly && input.hostManagedCollab === true
+    ? servers.filter(({ name }) => name === 'cat-cafe-collab')
+    : [];
+}
+
 export async function runAgyAcpHelper(input, writeRecord) {
   const preferences = config(input);
   const gemini = prepareProfile(input);
@@ -213,16 +221,20 @@ export async function runAgyAcpHelper(input, writeRecord) {
   const model = applyAgyEffort(input.model, preferredEffort);
   const { acp, observeSession } = openAgyAcpProcess(input, gemini, model);
   const signal = AbortSignal.timeout(10 * 60_000);
+  const configuredMcp = selectAgyAcpMcpServers(input, preferences.useNativeDefault);
   try {
     let imagesAllowed = false;
+    let mcpNames = [];
     const id = await acp.open(input.nativeSessionId, (capabilities) => {
       if (capabilities?._meta?.antigravity?.systemPrompt?.append !== true)
         throw new Error('Antigravity ACP did not advertise native instruction delivery');
       imagesAllowed = capabilities.promptCapabilities?.image === true;
       const mcp = capabilities.mcpCapabilities;
+      const mcpServers = configuredMcp.filter(({ type }) => type === 'http' ? mcp?.http : type === 'sse' ? mcp?.sse : true);
+      mcpNames = mcpServers.map(({ name }) => name);
       return {
         cwd: input.workspace, model, resume: capabilities.sessionCapabilities?.resume !== undefined,
-        mcpServers: (preferences.useNativeDefault ? [] : input.acpMcpServers ?? []).filter(({ type }) => type === 'http' ? mcp?.http : type === 'sse' ? mcp?.sse : true),
+        mcpServers,
         meta: { antigravity: { systemPrompt: { append: input.instructions }, enabledTools: preferences.tools } },
       };
     }, signal);
@@ -244,7 +256,6 @@ export async function runAgyAcpHelper(input, writeRecord) {
       if (!mimeType) throw new Error('Antigravity ACP image format unavailable');
       return { type: 'image', mimeType, data: readFileSync(path).toString('base64') };
     });
-    const mcpNames = (input.acpMcpServers ?? []).map(({ name }) => name);
     process.argv.push('--effect-runtime=' + input.effectGuard);
     let effectGuard;
     const permission = async (_id, request) => {
@@ -253,7 +264,7 @@ export async function runAgyAcpHelper(input, writeRecord) {
       const { toolCall: call } = request;
       if (!allow || !call?.rawInput) return denied;
       if (call._meta?.mcp) {
-        return !preferences.useNativeDefault && !input.readOnly && mcpNames.includes(call._meta.mcp.server)
+        return !input.readOnly && mcpNames.includes(call._meta.mcp.server)
           ? { outcome: 'selected', optionId: allow } : denied;
       }
       const name = call.title?.replace(/^Run /, '').replace(/\?$/, '');
