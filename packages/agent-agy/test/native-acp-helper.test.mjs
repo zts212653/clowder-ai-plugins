@@ -25,10 +25,16 @@ test('AGY declared ACP launches a signed helper that owns native L0 and reads on
   let frozen = false;
   let nativeError = false;
   let nativeDefault = false;
+  let collab = false;
   const runtime = {
     async prepare() { return { carrier: 'acp', readOnly: true }; },
     async recordPreparedInput(input) {
-      assert.deepEqual(input, { nativeInstructions: instructions });
+      if (collab) {
+        assert.ok(input.nativeInstructions.startsWith(instructions));
+        assert.match(input.nativeInstructions, /plugin_search.*plugin_get.*plugin_list_tools.*plugin_call/s);
+        assert.match(input.nativeInstructions, /no shell commands or directory searches/i);
+        assert.doesNotMatch(input.nativeInstructions, /cat_cafe_prepare_skill_consumption/);
+      } else assert.deepEqual(input, { nativeInstructions: instructions });
       assert.equal(frozen, false);
       recorded = true;
     },
@@ -36,7 +42,7 @@ test('AGY declared ACP launches a signed helper that owns native L0 and reads on
       const isOpen = planId === 'native-acp-open-read-only';
       const isHistory = ['native-acp-list', 'native-acp-history'].includes(planId);
       assert.ok(isOpen || isHistory || planId === 'native-acp-turn-read-only');
-      const selectedProfile = nativeDefault ? join(root, 'default-acp') : profileHome;
+      const selectedProfile = nativeDefault ? join(root, collab ? 'collab-acp' : 'default-acp') : profileHome;
       const runHome = join(selectedProfile, 'run-' + launched++);
       await mkdir(runHome, { recursive: true, mode: 0o700 });
       const input = join(runHome, 'input.json');
@@ -44,7 +50,9 @@ test('AGY declared ACP launches a signed helper that owns native L0 and reads on
         profileHome: selectedProfile, workspace, runHome, hostHome: root, hostRuntimeRoot: root, skillMounts: [],
         command: process.execPath, args: [fixture, ...(nativeError ? ['native-error'] : [])], role: 'fixture-member',
         model: nativeDefault ? '' : 'fixture-model', instructions,
-        effectGuard: fixture, nativeSessionId: currentNativeSessionId, readOnly: true,
+        effectGuard: fixture, nativeSessionId: currentNativeSessionId, readOnly: !collab,
+        hostManagedCollab: collab,
+        acpMcpServers: collab ? [{ name: 'cat-cafe-collab', command: 'fixture', args: [], env: [] }] : [],
         localSession: isHistory ? (planId === 'native-acp-list' ? { limit: 2 } : { sessionId: hostSessionId }) : undefined,
         executionPreferences: nativeDefault ? { nativeAuthentication: true } : undefined,
         acpRegistration: nativeDefault ? { command: 'plugin-agent', startupArgs: [] } : { authType: 'oauth', command: 'agy', startupArgs: ['acp'] },
@@ -120,6 +128,16 @@ test('AGY declared ACP launches a signed helper that owns native L0 and reads on
     sessionId: 'host-new-default', invocationId: 'turn-new-default', prompt,
   }, context));
   assert.deepEqual(firstTurn.at(-1), { type: 'done', outcome: 'completed' });
+
+  collab = true;
+  currentNativeSessionId = undefined;
+  recorded = false;
+  frozen = false;
+  await actions.openSession({ sessionId: 'host-collab', instructions }, context);
+  const handoff = await Array.fromAsync(actions.startTurn({
+    sessionId: 'host-collab', invocationId: 'turn-collab', prompt,
+  }, context));
+  assert.deepEqual(handoff.at(-1), { type: 'done', outcome: 'completed' });
 });
 
 const FIXTURE = '' +
@@ -129,8 +147,10 @@ const FIXTURE = '' +
   '  if (frame.method === "initialize") result = { agentCapabilities: { sessionCapabilities: { list: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } };\n' +
   '  if (frame.method === "session/list") result = frame.params.cursor ? { sessions: [{ sessionId: "older-fixture", cwd: frame.params.cwd }] } : { sessions: [{ sessionId: "native-fixture", cwd: frame.params.cwd }, { sessionId: "foreign-fixture", cwd: frame.params.cwd + "-other" }], nextCursor: "next" };\n' +
   '  if (frame.method === "session/new" || frame.method === "session/load") {\n' +
-  '    if (frame.params._meta.antigravity.systemPrompt.append !== "# Fixture native L0") process.exit(2);\n' +
-  '    if (frame.params._meta.antigravity.enabledTools.length !== 0) process.exit(3);\n' +
+  '    const {systemPrompt,enabledTools} = frame.params._meta.antigravity;\n' +
+  '    if (frame.params.mcpServers?.some(server => server.name === "cat-cafe-collab")) {\n' +
+  '      if (!systemPrompt.append.includes("plugin_list_tools") || enabledTools.join() !== "view_file,call_mcp_tool") process.exit(5);\n' +
+  '    } else if (systemPrompt.append !== "# Fixture native L0" || enabledTools.length) process.exit(2);\n' +
   '    result = { sessionId: "native-fixture", models: { currentModelId: "fixture-model" } };\n' +
   '  }\n' +
   '  if (frame.method === "session/prompt") {\n' +
