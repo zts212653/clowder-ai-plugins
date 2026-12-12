@@ -7,6 +7,13 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import Database from 'better-sqlite3';
+import { tasteBrowseOutputSchemas, tasteWriteOutputSchemas } from '@clowder-ai/plugin-memory-contract/taste';
+import { memorySqliteBinding } from '../dist/open-memory-storage.js';
+import type { MemoryHostPorts } from '../src/host-port.js';
+import { createTasteDispatch } from '../src/operations/taste.js';
+import { createTasteWriteDispatch } from '../src/operations/taste-write.js';
+import { provisionEvidence } from '../src/provision-evidence.js';
+import { TasteMemoryLifecycleStore } from '../src/taste/TasteMemoryLifecycleStore.js';
 import { tasteMemoryId } from '../src/taste/taste-memory-identity.js';
 import { createMemoryPluginModule } from '../dist/plugin-entrypoint.js';
 import { fakeKv, host, manifest, seedEvidenceDatabase } from './host-fixture.js';
@@ -171,4 +178,74 @@ test('the admitted Taste writer publishes only the approved vignette', async (t)
   } finally {
     await active.stop?.({ reason: 'test' });
   }
+});
+
+test('only a confirmed owner can correct private Taste in a non-Git workspace', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'taste-owner-local-'));
+  const project = join(root, 'project');
+  const privateRoot = join(root, 'store');
+  const privatePath = 'private/taste/owner-note.md';
+  const memoryId = tasteMemoryId(privatePath);
+  const db = new Database(':memory:', { nativeBinding: memorySqliteBinding() });
+  t.after(async () => {
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  provisionEvidence(db);
+  await mkdir(project);
+  await mkdir(join(privateRoot, 'private/taste'), { recursive: true });
+  await writeFile(join(privateRoot, privatePath), [
+    '---', 'when: 2026-11-11', 'quotes: ["Approved sample"]', 'scene: "Original scene"',
+    'tags: ["proof"]', 'privacy: sensitive', '---', '',
+  ].join('\n'));
+  let privateOwnerAccess = true;
+  const source: MemoryHostPorts['memorySource'] = {
+    caller: async () => ({ userId: 'owner', viewer: { type: 'user' }, privateOwnerAccess, threadId: 'main', invocationId: 'edit' }),
+    assertCurrent: async () => {},
+    canReadThread: async () => false,
+    readMessage: async () => null,
+    currentTrigger: async () => ({ status: 'ordinary' }),
+  };
+  const storage = { db, runWrite: async <T>(work: () => T | Promise<T>) => work() };
+  const read = createTasteDispatch(db, project, source, privateRoot);
+  const get = async () => tasteBrowseOutputSchemas['taste.get'].parse(await read({ operation: 'taste.get', input: { memoryId } }));
+  const original = await get();
+  assert.ok(original);
+  const command = {
+    action: 'correct' as const, requestId: 'taste-private-correct-request-0001',
+    expectedRevision: original.revision, patch: { scene: 'Corrected local scene' },
+  };
+  const request = { operation: 'taste.owner_action', input: { memoryId, command } };
+  const writer = createTasteWriteDispatch(storage, project, source, { privateRoot });
+  assert.deepEqual(await writer.dispatch(request), { error: 'not_available' });
+  privateOwnerAccess = false;
+  assert.deepEqual(await writer.dispatch(request, true), { error: 'not_available' });
+  privateOwnerAccess = true;
+  const receipt = tasteWriteOutputSchemas['taste.owner_action'].parse(await writer.dispatch(request, true));
+  assert.ok('outcome' in receipt && receipt.outcome === 'applied');
+  assert.notEqual(receipt.revision, original.revision);
+  const corrected = await get();
+  assert.equal(corrected?.revision, receipt.revision);
+  assert.equal(corrected?.payload.scene, command.patch.scene);
+  const results = tasteBrowseOutputSchemas['taste.search'].parse(await read({
+    operation: 'taste.search', input: { query: 'Corrected', depth: 'summary', limit: 1 },
+  }));
+  assert.deepEqual(results.results[0]?.destination, { kind: 'taste', id: memoryId, revision: receipt.revision });
+  assert.deepEqual(await writer.dispatch(request, true), { ...receipt, outcome: 'replayed' });
+  assert.deepEqual(await writer.dispatch({
+    ...request, input: { memoryId, command: { ...command, requestId: command.requestId + '-stale' } },
+  }, true), { error: 'stale_revision' });
+
+  // Even a prior receipt must not grant access outside its original store or authorize public Git work.
+  privateOwnerAccess = false;
+  assert.deepEqual(await writer.dispatch(request, true), { error: 'not_available' });
+  privateOwnerAccess = true;
+  assert.deepEqual(await createTasteWriteDispatch(storage, project, source).dispatch(request, true), { error: 'not_available' });
+  const sourcePath = 'docs/taste/vignettes/shared.md';
+  const published = { ownerUserId: 'owner', sourcePath, memoryId: tasteMemoryId(sourcePath), command };
+  const store = new TasteMemoryLifecycleStore(db);
+  store.prepareAction({ ...published, currentStatus: 'active', currentRevision: original.revision });
+  store.completeAction({ ...published, resultStatus: 'active', resultRevision: corrected!.revision });
+  assert.deepEqual(await writer.dispatch({ ...request, input: { memoryId: published.memoryId, command } }, true),
+    { error: 'not_available' });
 });
