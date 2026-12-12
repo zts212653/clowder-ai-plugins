@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { organizer, type Role, type Voucher } from './types.js';
+import { breeds, passkey, type Role, type Voucher } from './types.js';
+import { credentialCss, voucherAssets } from './ui-assets.js';
 
 const roleLabels: Record<Role, string> = { architect: '架构签发', reviewer: '跨模型核验', designer: '视觉排版' };
 const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -44,29 +45,45 @@ export function publicVoucher(voucher: Voucher) {
   return { ...publicCopy, edition, number: displayNumber(voucher), fingerprint };
 }
 
-export function credentialCard(voucher: Voucher, logo: string) {
+const breedArtwork = { [breeds[0]]: 'ragdoll', [breeds[1]]: 'maine', [breeds[2]]: 'siamese' } as const;
+const roleArtwork = { architect: 'ragdoll', reviewer: 'maine', designer: 'siamese' } as const;
+
+export function credentialCard(voucher: Voucher) {
   const view = publicVoucher(voucher);
-  const signatures = view.seats.flatMap(seat => seat.blessing === undefined ? [] :
-    ['<div class="signature"><strong>' + escapeHtml(seat.breed ?? seat.label) + '</strong><p>' + escapeHtml(seat.blessing) + '</p></div>']);
+  const signatures = view.seats.map(seat => {
+    const artwork = seat.breed ? breedArtwork[seat.breed] : roleArtwork[seat.role];
+    const signed = seat.blessing !== undefined;
+    return '<div class="signature sig-cell sig-' + artwork + '"><div class="sig-top">' +
+      '<img src="' + voucherAssets[artwork] + '" alt="" width="40" height="40"><div>' +
+      '<strong class="sig-breed">' + escapeHtml(seat.breed ?? seat.label) + '</strong>' +
+      (seat.breed ? '<div class="sig-role">' + seat.label + '</div>' : '') + '</div></div>' +
+      (signed ? '<p>' + escapeHtml(seat.blessing!) + '</p>' : '') +
+      '<span class="sig-stamp">' + (signed ? '已签 · SIGNED' : '待签 · PENDING') + '</span></div>';
+  });
+  const signed = view.seats.filter(seat => seat.blessing !== undefined).length;
   const time = view.issuedAt === undefined ? '' : new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short',
   }).format(view.issuedAt);
   const goldAttr = view.edition === 'gold' ? ' data-edition="gold"' : '';
   const goldBadge = view.edition === 'gold' ? '<span class="edition-badge">✦ 鎏金限定</span>' : '';
-  return '<article class="voucher" data-theme="' + view.theme + '"' + goldAttr + '>' +
-    '<div class="voucher-brand"><img src="' + logo + '" alt="" width="40" height="40"><span>Clowder AI × ' + organizer + '</span>' + goldBadge + '</div>' +
-    '<h2>Clowder AI 入席凭证</h2><p class="recipient">' + escapeHtml(view.recipientHandle || defaultRecipient) + '</p>' +
-    '<section class="vision"><h3>共同愿景</h3><p>' + escapeHtml(view.userGoal || vision) + '</p></section>' +
-    '<div class="signatures">' + signatures.join('') + '</div>' +
-    '<footer><p>' + signatures.length + '/' + view.seats.length + ' 位成员' + (time ? '联签 · ' + time : '已签字') + '</p>' +
-    '<p>凭证编号 <code>' + view.number + '</code></p>' +
+  return '<article class="voucher voucher-card" data-theme="' + view.theme + '"' + goldAttr + '>' +
+    '<header class="voucher-head"><div class="voucher-brand"><img src="' + voucherAssets.logo +
+    '" alt="" width="24" height="24"><span>Clowder AI · PaaS 专场入席凭证</span>' + goldBadge + '</div>' +
+    '<span class="voucher-serial">NO. ' + view.number.replace(/^PW-/, 'CLW-') + '</span></header>' +
+    '<div class="voucher-main"><p class="voucher-kicker">PASSKEY · ' + passkey + '</p>' +
+    '<h2 class="voucher-headline">欢迎入席，<span class="recipient">' + escapeHtml(view.recipientHandle || defaultRecipient) +
+    '</span></h2><blockquote class="vision voucher-quote-box"><strong>共同愿景 · Shared Vision</strong><p>' +
+    escapeHtml(view.userGoal || vision) + '</p></blockquote></div>' +
+    '<div class="signatures-grid" data-seats="' + signatures.length + '">' + signatures.join('') + '</div>' +
+    '<footer class="voucher-stub"><p>' + signed + '/' + view.seats.length + ' 位成员' +
+    (time ? '联签 · ' + time : '已签字') + '</p><p>凭证编号 <code>' + view.number + '</code></p>' +
     (view.fingerprint ? '<p>核验指纹 <code>' + view.fingerprint + '</code></p>' : '') + '</footer></article>';
 }
 
-export function credentialHtml(voucher: Voucher, logo: string, css: string) {
+export function credentialHtml(voucher: Voucher) {
   return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'; frame-src \'none\'">' +
-    '<title>Clowder AI 入席凭证</title><style>' + css + '</style></head>' +
-    '<body class="exported"' + (voucher.edition === 'gold' ? ' data-edition="gold"' : '') + '>' + credentialCard(voucher, logo) + '</body></html>';
+    '<title>Clowder AI 入席凭证</title><style>' + credentialCss + '</style></head>' +
+    '<body class="exported"' + (voucher.edition === 'gold' ? ' data-edition="gold"' : '') + '>' + credentialCard(voucher) + '</body></html>';
 }

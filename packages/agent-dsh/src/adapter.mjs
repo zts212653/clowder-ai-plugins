@@ -230,7 +230,11 @@ function create() {
                 if (frame.kind === 'terminal') {
                   completionStarted = true;
                   yield* turnInput.complete(acp, input.sessionId, signal);
-                  if (session.planned) await acp.release();
+                  const completed = frame.finalResponse && frame.stopReason === 'end_turn' && hasOutput;
+                  // The final response can be durable while Desktop is still closing on Windows.
+                  // A stalled close still has to be retired by the same Host Job before delivery.
+                  if (session.planned)
+                    await acp.release({ retireStalled: process.platform === 'win32' && completed });
                   const errorCode = signal.aborted ? undefined : frame.errorCode;
                   if (errorCode) yield {
                     type: 'error',
@@ -238,10 +242,6 @@ function create() {
                     message: frame.errorMessage ?? 'DeepSeek Harness ACP request rejected',
                     disposition: 'terminal',
                   };
-                  const completed =
-                    frame.finalResponse &&
-                    frame.stopReason === 'end_turn' &&
-                    hasOutput;
                   const promptUsage = Object.fromEntries(Object.entries(promptUsageFields).flatMap(([key, source]) => {
                     const value = frame.usage?.[source];
                     return isAcpTokenCount(value) ? [[key, value]] : [];

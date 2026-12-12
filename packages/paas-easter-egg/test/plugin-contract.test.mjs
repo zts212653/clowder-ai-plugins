@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { parse } from 'yaml';
 import entrypoint from '../dist/index.js';
 import { fixture } from './fixture.mjs';
 
@@ -11,6 +12,26 @@ const sign = 'paasEasterEgg.sign';
 const panel = 'paasEasterEgg.panel';
 const credential = 'paasEasterEgg.credentialHtml';
 const api = 'paasEasterEgg.api';
+
+test('both toolbar entries open the same full workbench frame beside chat', async () => {
+  const pdl = parse(await readFile(new URL('../console/pdl.yaml', import.meta.url), 'utf8'));
+  const workbench = 'paasEasterEgg.workbench';
+  assert.deepEqual(pdl.inserts.map(({ anchor, node }) => [anchor, node.open]), [
+    ['chat.composer.tools', { node: workbench, anchor: 'panel', as: 'beside' }],
+    ['panel.tools', { node: workbench, anchor: 'panel', as: 'beside' }],
+  ]);
+  assert.deepEqual(pdl.views[workbench], { page: 'full', blocks: [{ type: 'view', id: panel }] });
+  assert.equal(pdl.views[panel].type, 'frame');
+  assert.equal(pdl.views[panel].tall, true);
+  assert.equal(pdl.views[panel].popup, undefined);
+  assert.equal(pdl.requests.panel.query.threadId, 'host:currentThread.id');
+});
+
+test('the packaged history action row can shrink to the workbench width', async () => {
+  const panel = await readFile(new URL('../dist/panel.html', import.meta.url), 'utf8');
+  assert.match(panel, /\.workbench-toolbar > \.actions\s*\{[^}]*min-inline-size:\s*0;[^}]*max-inline-size:\s*100%;/);
+  assert.match(panel, /grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+});
 
 test('campaign skill and tools expose the literal trigger and immediate signing flow', async () => {
   const skill = await readFile(new URL('../skills/paas-easter-egg/SKILL.md', import.meta.url), 'utf8');
@@ -41,7 +62,7 @@ test('owner-only GET panel, GET credential and POST api route through the activa
   const f = fixture();
   f.members[0].displayName = '缅因猫 · 实际成员的模型变体';
   f.members[0].nickname = '测试私有称呼';
-  const loaded = entrypoint.create();
+  const loaded = entrypoint.create({ rollGold: () => false });
   let active = await loaded.start(f.host);
   const get = (action, path, extras = {}, owner = f.owner('read')) =>
     active.actions[action]({ request: { method: 'GET', path, query: { threadId: f.threadId, ...extras } } }, undefined, owner);
@@ -112,8 +133,10 @@ test('hidden gold edition locks theme on save and cannot be spoofed on standard 
 
   const goldHtml = (await getGold(credential, 'credential/' + startedGold.id)).body;
   assert.match(goldHtml, /<body class="exported" data-edition="gold">/);
-  assert.match(goldHtml, /<article class="voucher" data-theme="white" data-edition="gold">/);
+  assert.match(goldHtml, /<article class="voucher voucher-card" data-theme="white" data-edition="gold">/);
   assert.match(goldHtml, /✦ 鎏金限定/);
+  assert.match(savedPayload.preview, /data-edition="gold"/);
+  assert.match(savedPayload.preview, /class="voucher-stub"/);
   assert.match(goldHtml, /金色传说/);
 
   // Standard voucher cannot be upgraded to gold via save or injected theme.

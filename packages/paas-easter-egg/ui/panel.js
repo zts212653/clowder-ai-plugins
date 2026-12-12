@@ -1,35 +1,19 @@
 (() => {
   const byId = id => document.getElementById(id);
-  const threadId = document.body.dataset.thread;
-  const previews = byId('preview');
+  const { thread: threadId, vision } = document.body.dataset;
+  const preview = byId('preview');
   const history = byId('history');
   const recipient = byId('recipient');
   const goal = byId('goal');
   const theme = byId('theme');
   const save = byId('save');
   const copy = byId('copy');
-  const exportHtml = byId('export');
   const download = byId('download');
-  const vision = document.body.dataset.vision;
   const refresh = byId('refresh');
-  const next = byId('next');
-  let current;
-  let batch = JSON.parse(document.body.dataset.scenarios);
   const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
-  const say = (text, id = 'status') => { byId(id).textContent = text; };
-
-  function renderScenarios() {
-    byId('scenarios').replaceChildren(...batch.items.map(item => {
-      const card = document.createElement('article');
-      const title = document.createElement('h3');
-      const description = document.createElement('p');
-      title.textContent = item.title;
-      description.textContent = item.description + (item.feature ? '（' + item.feature + '）' : '');
-      card.append(title, description);
-      return card;
-    }));
-    say('第 ' + batch.batch + ' / ' + batch.totalBatches + ' 批', 'batch');
-  }
+  const say = text => { byId('status').textContent = text; };
+  let current;
+  let edited = false;
 
   function syncThemeControl(voucher) {
     for (const option of theme.querySelectorAll('option[data-locked-gold]')) option.remove();
@@ -46,10 +30,11 @@
   }
 
   async function view(op, fields = {}) {
-    refresh.disabled = history.disabled = theme.disabled = save.disabled = copy.disabled = exportHtml.disabled = download.disabled = true;
+    refresh.disabled = history.disabled = theme.disabled = copy.disabled = save.disabled = download.disabled = true;
     try {
       const result = await campaignBridge.call({ op, threadId, ...fields });
       current = result.item;
+      edited = false;
       history.replaceChildren(...result.items.map(item =>
         new Option(item.number + ' · ' + date.format(item.createdAt) +
           (item.edition === 'gold' ? ' · ✦ 鎏金' : '') +
@@ -58,32 +43,35 @@
       recipient.value = current?.recipientHandle ?? '';
       goal.value = current?.userGoal ?? '';
       syncThemeControl(current);
-      previews.innerHTML = result.preview ?? '';
+      preview.innerHTML = result.preview ?? '';
       byId('empty').hidden = Boolean(current);
       byId('personalize').hidden = !current?.issuedAt;
-      say(op === 'save' ? '已保存，可复制更新后的 HTML。' : current && !current.issuedAt ? '正在联签。签发后可保存个性化内容并复制。' : '');
+      if (op === 'save') byId('personalize').open = false;
+      say(op === 'save' ? '已保存。' : current && !current.issuedAt ? '联签中。签发后可以下载。' : '');
     } catch (error) {
       say(error.message);
       if (current) history.value = current.id;
     } finally {
-      refresh.disabled = false;
+      refresh.disabled = !threadId;
       history.disabled = !history.options.length;
       theme.disabled = !current?.issuedAt || current.edition === 'gold';
-      save.disabled = !current?.issuedAt;
-      copy.disabled = exportHtml.disabled = download.disabled = !current?.issuedAt;
+      save.disabled = !current?.issuedAt || !edited;
+      copy.disabled = download.disabled = !current?.issuedAt || edited;
     }
   }
 
   function livePreview() {
-    const article = previews.querySelector('article');
+    const article = preview.querySelector('article.voucher');
     if (!article || !current?.issuedAt) return;
     if (current.edition !== 'gold') {
       document.body.dataset.theme = article.dataset.theme = theme.value;
     }
     article.querySelector('.recipient').textContent = recipient.value.trim() || 'PaaS 活动参与者';
     article.querySelector('.vision p').textContent = goal.value.trim() || vision;
-    say('预览已更新。保存后可复制更新版。');
-    copy.disabled = exportHtml.disabled = download.disabled = true;
+    edited = true;
+    save.disabled = false;
+    copy.disabled = download.disabled = true;
+    say('保存样式后可下载更新版。');
   }
 
   [recipient, goal, theme].forEach(field => field.addEventListener('input', livePreview));
@@ -107,41 +95,27 @@
       say(error.message);
     }
   });
-  async function exportCredential(shouldDownload) {
+
+  download.addEventListener('click', async () => {
     const item = current;
-    if (!item?.issuedAt) return;
+    if (!item?.issuedAt || edited) return;
+    download.disabled = true;
     try {
       const result = await campaignBridge.send('http', {
         method: 'GET', path: 'credential/' + encodeURIComponent(item.id) + '?threadId=' + encodeURIComponent(threadId),
       });
-      if (!result || result.status !== 200 || typeof result.body !== 'string') throw new Error('凭证导出失败。');
-      if (shouldDownload && await campaignBridge.downloadHtml(item.number + '.html', result.body)) {
-        say('已请求下载 HTML 凭证。');
-        return;
-      }
-      if (!shouldDownload) await campaignBridge.send('clipboard.text', result.body);
-      say('已复制完整 HTML，可粘贴到 .html 文件后离线打开。');
+      if (result?.status !== 200 || typeof result.body !== 'string') throw new Error('凭证导出失败，请重试。');
+      await campaignBridge.downloadHtml(item.number + '.html', result.body);
+      say('已发送下载。');
     } catch (error) {
       say(error.message);
-    }
-  }
-  download.addEventListener('click', () => { void exportCredential(true); });
-  exportHtml.addEventListener('click', () => { void exportCredential(false); });
-  next.addEventListener('click', async () => {
-    next.disabled = true;
-    try {
-      batch = await campaignBridge.call({ op: 'scenarios', batch: batch.nextBatch });
-      renderScenarios();
-      say('', 'scenario-status');
-    } catch (error) {
-      say(error.message, 'scenario-status');
     } finally {
-      next.disabled = false;
+      download.disabled = !current?.issuedAt || edited;
     }
   });
   window.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !event.isComposing) void campaignBridge.send('close').catch(() => {});
   });
-  renderScenarios();
   if (threadId) void view('snapshot');
+  else refresh.disabled = true;
 })();

@@ -40,7 +40,8 @@ test('codeagent-cli detect reports install and login state', { timeout: 60_000 }
   assert.deepEqual(await h.actions['codeagent-cli.detect']({}, scoped(h, 30_000)), {
     status: 'login-required',
     version: '1.2616.0',
-    supportsServe: false,
+    supportsNativeTool: true,
+    capabilities: { carriers: ['cli'] },
   });
 
   await writeFile(
@@ -50,7 +51,8 @@ test('codeagent-cli detect reports install and login state', { timeout: 60_000 }
   assert.deepEqual(await h.actions['codeagent-cli.detect']({}, scoped(h, 30_000)), {
     status: 'ready',
     version: '1.2616.0',
-    supportsServe: false,
+    supportsNativeTool: true,
+    capabilities: { carriers: ['cli'] },
   });
 });
 
@@ -65,7 +67,7 @@ test('codeagent-cli catalog falls back to the local model cache', { timeout: 60_
     models: [{ value: 'fixture-model', label: 'fixture-model' }],
     defaultModel: 'fixture-model',
     defaultModelLabel: 'fixture-model',
-    defaultModelSource: 'native_settings',
+    defaultModelSource: 'tool_config',
   });
 });
 

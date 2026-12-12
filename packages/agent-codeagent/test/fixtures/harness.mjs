@@ -56,7 +56,7 @@ export async function waitFor(predicate, { timeoutMs = 10_000, intervalMs = 100 
  */
 export async function createHarness(t, { helper, plans, fixture, env = {}, launch = {}, readOnly = false }) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'codeagent-fixture-')));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   const workspace = join(root, 'workspace');
   const profileHome = join(root, 'profile');
   await Promise.all([mkdir(workspace, { recursive: true }), mkdir(join(profileHome, '.cac'), { recursive: true })]);

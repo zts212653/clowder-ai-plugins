@@ -36,7 +36,7 @@ test('codeagent detect reports install, login and readiness from the native CLI'
   assert.deepEqual(await h.actions['codeagent.detect']({}, scoped(h, 30_000)), {
     status: 'login-required',
     version: '1.2616.0',
-    supportsServe: true,
+    supportsNativeTool: true,
   });
 
   await writeFile(
@@ -46,8 +46,15 @@ test('codeagent detect reports install, login and readiness from the native CLI'
   assert.deepEqual(await h.actions['codeagent.detect']({}, scoped(h, 30_000)), {
     status: 'ready',
     version: '1.2616.0',
-    supportsServe: true,
+    supportsNativeTool: true,
     configuredModel: 'fixture-model',
+  });
+});
+
+test('codeagent leaves a CLI-only installation to the CLI adapter', async (t) => {
+  const h = await activate(t, { fixture: fileURLToPath(new URL('./fixtures/fake-codeagent-cli.mjs', import.meta.url)) });
+  assert.deepEqual(await h.actions['codeagent.detect']({}, scoped(h)), {
+    status: 'unavailable', reason: 'codeagent_serve_unsupported',
   });
 });
 

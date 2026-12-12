@@ -54,7 +54,8 @@ async function runDetect(input) {
   await send({
     status: local.hasCredentials ? 'ready' : 'login-required',
     ...(caps.version ? { version: caps.version } : {}),
-    supportsServe: caps.supportsServe,
+    supportsNativeTool: true,
+    ...(!caps.supportsServe ? { capabilities: { carriers: ['cli'] } } : {}),
     ...(local.configuredModel ? { configuredModel: local.configuredModel } : {}),
     ...(local.configuredEffort ? { configuredEffort: local.configuredEffort } : {}),
     ...(local.customGateway ? { configurationMode: 'custom' } : {}),
@@ -129,7 +130,7 @@ async function runCatalog(input) {
       ? {
           defaultModel: local.configuredModel,
           defaultModelLabel: local.configuredModel,
-          defaultModelSource: 'native_settings',
+          defaultModelSource: 'tool_config',
         }
       : {}),
   });
@@ -303,8 +304,8 @@ if (mode === 'detect') {
     send({ status: 'unavailable', reason: error?.message ?? 'codeagent_detect_failed' }),
   );
 } else if (mode === 'catalog') {
-  await runCatalog(launch).catch((error) =>
-    send({ status: 'unavailable', models: [], reason: error?.message ?? 'codeagent_catalog_failed' }),
+  await runCatalog(launch).catch(() =>
+    send({ status: 'unavailable', models: [], message: 'codeagent_catalog_failed' }),
   );
 } else if (mode === 'check') {
   await runCheck(launch).catch((error) =>

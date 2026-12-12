@@ -249,6 +249,13 @@ function create() {
               instructions: input.instructions,
             }, context.signal);
             const carrier = !runtime.acp && plan?.carrier === 'acp' ? 'acp' : 'print';
+            // A fresh, unscoped ACP conversation binds on its first turn. The
+            // check helper would only parse configuration and reserve a second
+            // native process/lease before the real provider has started.
+            if (planned && carrier === 'acp' && !resume && !plan.scopedMember) {
+              sessions.set(input.sessionId, { plannedAcp: true, readOnly: plan.readOnly });
+              return { ok: true, binding: { state: 'pending_first_input' } };
+            }
             const prepared = planned
               ? await inspectKimiProcess(runtime, input.sessionId, carrier, plan, context.signal)
               : plan;
