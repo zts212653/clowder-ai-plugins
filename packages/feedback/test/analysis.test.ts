@@ -8,6 +8,57 @@ import { analysisKey } from '../src/config.js';
 import { collectEvidence } from '../src/collect-evidence.js';
 import { diagnosticEnvironment } from '../src/diagnostic-environment.js';
 import { fixture } from './service-fixture.js';
+import { diagnosticBody } from './diagnosis-content.js';
+import {analysisElements,previewText} from '../src/recipe.js';
+
+test('the preview and Host-rendered text agree across the UTF-8 element boundary', () => {
+  const exact = 'a'.repeat(65536-11);
+  assert.equal(analysisElements('msg',exact).length,1);
+  const material = previewText(['鲸'.repeat(24_000), 'E3 ' + '🔍'.repeat(12_000), 'E4 '+ '"'.repeat(24000)].join('\n'));
+  const parts = analysisElements('msg',material);
+  assert.ok(parts.length>1 && parts.length<=32);
+  assert.equal(new Set(parts.map(p=>p.elementId)).size,parts.length);
+  assert.equal(parts.map(p=>p.payload.text).join('\n'),material);
+  assert.ok(parts.every(p=>Buffer.byteLength(JSON.stringify(p.payload))<=65536 && !p.payload.text.includes('�')));
+  assert.throws(()=>analysisElements('msg',previewText('鲸'.repeat(100_000))),/上限/);
+});
+
+test('switching an unlinked draft from feature to bug invalidates earlier prepared material',async()=>{
+  const f=analysisFixture();
+  const prepared=await f.call({op:'prepare-analysis',report:{kind:'feat',title:'增加入口',body:'功能建议',attachments:[]}});
+  await f.call({op:'save',targetId:'clowder',report:{kind:'bug',title:'入口异常',body:'打不开',attachments:[]}});
+  await assert.rejects(f.call({op:'analyze',clientId:'configured-cat',hash:prepared.hash,confirmed:true}),/重新准备分析/);
+  assert.ok(!f.effects.some(x=>x.startsWith('wake:')));
+});
+
+test('a live or recovered restatement never completes a bug diagnosis and the owner can retry', async () => {
+  const f = analysisFixture();
+  const input = {op:'prepare-analysis',report:{kind:'bug',title:'刷新空白',body:'列表没有内容',attachments:[]}};
+  const prepared = await f.call(input);
+  assert.equal(prepared.recipeVersion,'feedback-diagnosis/6');
+  const start = await f.call({op:'analyze',clientId:'configured-cat',hash:prepared.hash,confirmed:true});
+  const content = '# bug: 刷新空白\n\n列表没有内容，需进一步确认。';
+  const executionId = 'only-attempt';
+  const threadId = f.thread.id;
+  await f.service.receiveDelivery({kind:'execution_status',deliveryId:'start',threadId,executionId,state:'started',replyTo:'request-message'});
+  await f.service.receiveDelivery({kind:'message',deliveryId:'reply',threadId,executionId,envelope:{
+    actor:{kind:'cat',id:'configured-cat'},payload:{elements:[{kind:'text',payload:{text:content}}]},
+  }});
+  await f.service.receiveDelivery({kind:'execution_status',deliveryId:'end',threadId,executionId,state:'settled',chainDone:true,outcome:'completed'});
+  for (const durable of [false,true]) {
+    if (durable) Object.assign(f.host.threads!, {readMessages:async()=>[{
+      id:'answer',timestamp:20,sender:{kind:'cat',catId:'configured-cat'},content,
+      response:{executionId,inputMessageIds:['request-message'],status:'completed',startedAt:10,completedAt:20},
+    }]});
+    const result=(await f.call({op:'analysis-status'})).analysis as {state:string;body?:string;error:string};
+    assert.equal(result.state,'failed');
+    assert.equal(result.body,undefined);
+    assert.match(result.error,/根因.*证据.*重新/);
+  }
+  const retry = await f.call(input);
+  assert.notEqual((retry.analysis as {id:string}).id,(start.analysis as {id:string}).id);
+  assert.equal(f.effects.filter(effect=>effect.startsWith('wake:')).length,1);
+});
 
 function analysisFixture() {
   const f = fixture();
@@ -17,7 +68,7 @@ function analysisFixture() {
     runtimeInfo: { get: async () => ({ version: 'test', platform: 'win32', architecture: 'x64', nodeVersion: '22', projectRoot: f.host.dataPath, logDirectory: f.host.dataPath }) },
     members: { list: async () => [{ catId: 'configured-cat', displayName: '本地伙伴', available: true, defaultModel: 'configured-model' }], get: async () => ({ catId: 'configured-cat', available: true }) },
     threads: { list: async () => [], get: async () => thread, create: async (input: { projectRef?: string }) => { effects.push(`create:${input.projectRef}`); return thread; } },
-    messaging: { subscribe: async () => { effects.push('subscribe'); }, unsubscribe: async () => { effects.push('unsubscribe'); }, send: async (input: { wake: { catId: string }; payload: unknown }) => { effects.push(`wake:${input.wake.catId}`); return { messageId: 'request-message', threadId: thread.id }; } },
+    messaging: { subscribe: async () => { effects.push('subscribe'); }, unsubscribe: async () => { effects.push('unsubscribe'); }, send: async (input: { wake: { catId: string }; payload: unknown }) => { assert.equal((input.wake as {exact?:boolean}).exact,true); effects.push(`wake:${input.wake.catId}`); return { messageId: 'request-message', threadId: thread.id }; } },
   });
   const call = (input: unknown) => f.call(input) as Promise<Record<string, unknown>>;
   return { ...f, effects, call, thread };
@@ -34,7 +85,7 @@ test('analysis uses the configured ordinary member, returns promptly and survive
   const reopened = await f.call({ op: 'bootstrap' });
   assert.equal((reopened.analysis as { state: string }).state, 'running');
   assert.deepEqual(await f.service.receiveDelivery({ kind: 'execution_status', deliveryId: 'start', threadId: f.thread.id, state: 'started', replyTo: 'request-message', executionId: 'execution-1' }), { deliveryId: 'start' });
-  await f.service.receiveDelivery({ kind: 'message', deliveryId: 'answer', threadId: f.thread.id, executionId: 'execution-1', envelope: { actor: { kind: 'cat', id: 'configured-cat' }, payload: { elements: [{ kind: 'text', payload: { text: JSON.stringify({ title: '启动失败', body: '## 初步分析\n尚未定位。token=private-output' }) } }] } } });
+  await f.service.receiveDelivery({ kind: 'message', deliveryId: 'answer', threadId: f.thread.id, executionId: 'execution-1', envelope: { actor: { kind: 'cat', id: 'configured-cat' }, payload: { elements: [{ kind: 'text', payload: { text: JSON.stringify({ title: '启动失败', body: diagnosticBody + '\n尚未定位。token=private-output' }) } }] } } });
   const waiting = await f.call({ op: 'analysis-status' });
   assert.equal((waiting.analysis as { state: string }).state, 'running');
   await f.service.receiveDelivery({ kind: 'execution_status', deliveryId: 'end', threadId: f.thread.id, state: 'settled', chainDone: true, outcome: 'completed', executionId: 'execution-1' });
@@ -56,7 +107,7 @@ test('activity tracks analysis outside the panel until its exact result is viewe
   const executionId = 'execution-activity';
   await f.service.receiveDelivery({kind:'execution_status',deliveryId:'start',threadId,executionId,state:'started',replyTo:'request-message'});
   await f.service.receiveDelivery({kind:'message',deliveryId:'answer',threadId,executionId,envelope:{
-    actor:{kind:'cat',id:'configured-cat'},payload:{elements:[{kind:'text',payload:{text:'# bug: 启动失败\n\n已复现启动失败。'}}]},
+    actor:{kind:'cat',id:'configured-cat'},payload:{elements:[{kind:'text',payload:{text:'# bug: 启动失败\n\n已复现启动失败。\n' + diagnosticBody}}]},
   }});
   await f.service.receiveDelivery({kind:'execution_status',deliveryId:'end',threadId,executionId,state:'settled',chainDone:true,outcome:'completed'});
   assert.deepEqual(await activity(),{ running:0, unread:1 });
@@ -90,7 +141,7 @@ test('activity queries one active thread once, never writes, and tracks two unre
   Object.assign(f.host.threads!,{ readMessages:async()=>{
     reads++;
     return ids.map(id=>({
-      id:'reply-'+id,sender:{kind:'cat',catId:'configured-cat'},content:'# bug: 已定位\n\n这是报告正文。',
+      id:'reply-'+id,sender:{kind:'cat',catId:'configured-cat'},content:'# bug: 已定位\n\n这是报告正文。\n' + diagnosticBody,
       response:{inputMessageIds:[id],status:'completed'},
     }));
   } });
@@ -233,7 +284,7 @@ test('desktop log verifies segment headers and samples in numeric order', async 
     writeFile(join(archive, owner + '.99.log'), line('OLD_DIRECTORY')),
     writeFile(join(root, `desktop.log.011.${owner}.log`), header(owner) + line('INVALID_SEQUENCE')),
     writeFile(managed(9), header(owner) + line('OLDER_SEGMENT', now - 2000)),
-    writeFile(managed(10), header(owner) + line('PREVIOUS_SEGMENT', now - 1000) + line('STALE_LINE', now - 900_001)),
+    writeFile(managed(10), header(owner) + line('PREVIOUS_SEGMENT', now - 1000) + line('STALE_LINE', now - 1_800_001)),
     writeFile(managed(11), header(other) + line('WRONG_UUID')),
     writeFile(managed(12), line('NOT_MARKED') + header(owner)),
     writeFile(managed(13), 'x'.repeat(128) + header(owner) + line('DEEP_MARKER')),
@@ -371,14 +422,14 @@ test('durable completed replies recover a missed lifecycle event and legacy sign
   await f.call({op:'analyze',clientId:'configured-cat',hash:prepared.hash,confirmed:true});
   Object.assign(f.host.threads!, {readMessages:async()=>[{
     id:'answer',timestamp:20,sender:{kind:'cat',catId:'configured-cat'},
-    content:JSON.stringify({title:'反馈报告',body:'## 问题摘要\\n已分析\\n\\n[伙伴/model🐾]'})+'\n\n[伙伴/model🐾]',
+    content:JSON.stringify({title:'反馈报告',body:diagnosticBody.replaceAll('\n','\\n')+'\\n\\n[伙伴/model🐾]'})+'\n\n[伙伴/model🐾]',
     response:{executionId:'turn',inputMessageIds:['request-message'],status:'completed',startedAt:10,completedAt:20},
   }]});
   const restarted = new FeedbackService(f.host);
   const result = await restarted.dispatch({op:'bootstrap',feedbackId:f.feedbackId()},f.ctx) as {analysis:{state:string;title:string;body:string}};
   assert.equal(result.analysis.state,'ready');
   assert.equal(result.analysis.title,'反馈报告');
-  assert.equal(result.analysis.body,'## 问题摘要\n已分析');
+  assert.equal(result.analysis.body,'> **诊断分析稿**\n\n' + diagnosticBody);
   assert.equal(f.effects.filter(effect=>effect.startsWith('wake:')).length,1);
 });
 
@@ -428,7 +479,7 @@ test('a previously rejected completed response can be recovered after a parser u
   await f.service.receiveDelivery({kind:'execution_status',deliveryId:'started',threadId:f.thread.id,state:'started',replyTo:'request-message',executionId:'execution'});
   await f.service.receiveDelivery({kind:'execution_status',deliveryId:'settled',threadId:f.thread.id,state:'settled',chainDone:true,outcome:'completed',executionId:'execution'});
   assert.equal(((await f.call({op:'analysis-status'})).analysis as {state:string}).state,'failed');
-  Object.assign(f.host.threads!,{readMessages:async()=>[{id:'reply',timestamp:20,sender:{kind:'cat',catId:'configured-cat'},content:'先说明分析依据。\n\n# 完整报告\n\n## 摘要\n合成验收。',
+  Object.assign(f.host.threads!,{readMessages:async()=>[{id:'reply',timestamp:20,sender:{kind:'cat',catId:'configured-cat'},content:'先说明分析依据。\n\n# 完整报告\n\n' + diagnosticBody,
     response:{executionId:'turn',inputMessageIds:['request-message'],status:'completed',startedAt:10}}]});
   const result=await new FeedbackService(f.host).dispatch({op:'bootstrap',feedbackId:f.feedbackId()},f.ctx) as {analysis:{state:string;title:string}};
   assert.equal(result.analysis.state,'ready'); assert.equal(result.analysis.title,'完整报告');

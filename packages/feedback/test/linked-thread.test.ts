@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { diagnosticBody } from './diagnosis-content.js';
 import test from 'node:test';
 import { FeedbackService } from '../src/service.js';
 import { fixture } from './service-fixture.js';
@@ -37,7 +38,7 @@ test('analyzes inside the saved conversation and takes only the reply to this fe
   assert.equal(journal.linkedThread?.id, f.thread.id);
   const prepared = await f.call({ op: 'prepare-analysis', linkedThreadId: 'forged-thread', logs: false }) as unknown as { hash: string };
   await f.call({ op: 'analyze', clientId: 'analyst', hash: prepared.hash, confirmed: true });
-  const reply = { id: 'answer', timestamp: 20, sender: { kind: 'cat', catId: 'analyst' }, content: '# bug: 已有结论\n\n## 初步分析\n证据齐全。', response: { executionId: 'turn', inputMessageIds: ['other-request'], status: 'completed', startedAt: 10 } } as const;
+  const reply = { id: 'answer', timestamp: 20, sender: { kind: 'cat', catId: 'analyst' }, content: '# bug: 已有结论\n\n' + diagnosticBody, response: { executionId: 'turn', inputMessageIds: ['other-request'], status: 'completed', startedAt: 10 } } as const;
   f.rows.push(reply);
   const status = () => f.call({ op: 'analysis-status' }) as unknown as Promise<{analysis: {state: string; title?: string}}>;
   assert.equal((await status()).analysis.state, 'running');
@@ -124,6 +125,7 @@ test('owner messages are shown and one action summarizes them with the existing 
   const ready = await f.call({op:'analysis-status'}) as unknown as {analysis:{state:string;title:string;body:string}};
   assert.equal(ready.analysis.state,'ready');
   assert.equal(ready.analysis.title,'bug: 首页最近作品空白');
+  assert.match(ready.analysis.body,/^> \*\*摘要稿（未排查）\*\*/);
   assert.match(ready.analysis.body,/## 我的原话[\s\S]+主页最近作品一片空白/);
   assert.match(ready.analysis.body,/## 已有分析[\s\S]+入口未发作品请求/);
   assert.match(ready.analysis.body,/## 我的补充[\s\S]+需要保留的手写补充/);
@@ -156,7 +158,7 @@ test('a saved ready report wins over newer ordinary replies and remains ready af
   await f.save();
   const prepared=await f.call({op:'prepare-analysis'}) as unknown as {hash:string};
   const run=await f.call({op:'analyze',clientId:'analyst',hash:prepared.hash,confirmed:true}) as unknown as {analysis:{id:string}};
-  f.rows.push({id:'report',timestamp:1,sender:{kind:'cat',catId:'analyst'},content:'# bug: 已核实的报告\n\n已经重现。',
+  f.rows.push({id:'report',timestamp:1,sender:{kind:'cat',catId:'analyst'},content:'# bug: 已核实的报告\n\n已经重现。\n' + diagnosticBody,
     response:{executionId:'original-analysis',inputMessageIds:['send-1'],status:'completed',startedAt:0}});
   await f.call({op:'analysis-status'});
   f.rows.splice(0,1,{id:'later',timestamp:2,sender:{kind:'cat',catId:'analyst'},content:'后续讨论暂时没有新的结论。'});
@@ -246,7 +248,7 @@ test('two feedbacks in the same conversation recover their own replies after reo
     assert.equal(analysis.title,undefined);
   }
   f.rows.push(...['第一条结论','第二条结论'].map((title,index) => ({
-    id:'reply-'+index, timestamp:20+index, sender:{kind:'cat' as const,catId:'analyst'}, content:`# bug: ${title}\n\n核实的结果`,
+    id:'reply-'+index, timestamp:20+index, sender:{kind:'cat' as const,catId:'analyst'}, content:`# bug: ${title}\n\n${diagnosticBody}`,
     response:{executionId:'execution-'+index,inputMessageIds:[`send-${index+1}`],status:'completed' as const,startedAt:10},
   })));
   const reopened = new FeedbackService(f.host, () => f.adapter);

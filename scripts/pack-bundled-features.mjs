@@ -65,6 +65,10 @@ try {
     assert.equal(basename(filename), filename);
     const members = new Set(files.map(({ path }) => path));
     assert.ok(members.has('package.json') && members.has('plugin.yaml'), filename);
+    if (name === 'feedback') {
+      for (const member of ['skills/clowder-diagnostics/SKILL.md', 'assets/diagnostics/triage.md', 'assets/diagnostics/web.md', 'assets/diagnostics/desktop.md'])
+        assert.ok(members.has(member), `${filename} is missing ${member}`);
+    }
     if (name === 'paas-easter-egg') {
       assert.ok(members.has('skills/paas-easter-egg/SKILL.md'), filename);
     }

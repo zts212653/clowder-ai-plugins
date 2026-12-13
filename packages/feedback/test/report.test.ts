@@ -1,6 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {parseReport} from '../src/report.js';
+import {diagnosticBody} from './diagnosis-content.js';
+
+test('a diagnosis needs a falsifiable hypothesis, signals, verification and a specific collection step', () => {
+  const parse = (body: string) => parseReport('# bug: 刷新没有结果\n\n' + body, 'diagnosis');
+  assert.equal(parse('复现了刷新没有结果，原因待核实。'), undefined);
+  for (const [from, to] of [
+    ['支持证据 E3 有 index_timeout。', ''],
+    ['反证 E2 没有反映读取失败。', ''],
+    ['置信度中。', ''],
+    ['## 定位线索', '## 现象'],
+    ['打开目录并刷新，核对索引响应能否在五秒内返回 200。', '待核实'],
+    ['缺请求关联。复现时在网络面板按 /api/workspace 过滤，记录 statusCode 和 reqId。', '需要更多信息。'],
+  ] as const) assert.equal(parse(diagnosticBody.replace(from,to)), undefined, from);
+  assert.equal(parse(diagnosticBody.replace(/E[23]/g,'code500')),undefined);
+  assert.equal(parseReport('# bug: 刷新\n\n'+diagnosticBody.replace(/E[23]/g,'E5'),'diagnosis',3),undefined);
+  assert.equal(parse(diagnosticBody.replace(/缺请求关联。.+$/, '查看控制台')),undefined);
+  const fenced = parse(diagnosticBody.replace(/缺请求关联。.+$/, '核对工作区版本。\n\x60\x60\x60sh\ngit rev-parse HEAD\n\x60\x60\x60'));
+  assert.ok(fenced?.body.endsWith('\x60\x60\x60'));
+  assert.ok(parse(diagnosticBody.replace('置信度中。','\n| 置信度 |\n|---|\n| 中 |')));
+  assert.match(parse(diagnosticBody)!.body, /^> \*\*诊断分析稿\*\*/);
+  assert.match(parseReport('# bug: 现象\n\n未排查', 'summary')!.body,/摘要稿（未排查）/);
+  assert.equal(parseReport('# feat: 希望简化操作\n\n方便使用', 'feature')?.body, '方便使用');
+});
 
 test('readable Issue Markdown remains readable and strips only the final Client signature', () => {
   assert.deepEqual(parseReport('# 界面分析完成\n\n## 问题摘要\n已定位。\n\n[伙伴/model🐾]'), {title:'界面分析完成',body:'## 问题摘要\n已定位。'});

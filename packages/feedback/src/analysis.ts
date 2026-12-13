@@ -4,9 +4,9 @@ import { dirname, join } from 'node:path';
 import { collectEvidence } from './collect-evidence.js';
 import { analysisKey, digest, feedbackTitle, record, text } from './config.js';
 import { diagnosticEnvironment } from './diagnostic-environment.js';
-import { instructions, recipeVersion, summaryInstructions } from './recipe.js';
+import { analysisElements, instructions, previewText, recipeVersion, summaryInstructions } from './recipe.js';
 import { sanitize, sanitizeThreadText } from './sanitize.js';
-import { parseReport } from './report.js';
+import { diagnosisError, parseReport, type ReportMode } from './report.js';
 import type { Host, OwnerContext } from './types.js';
 
 export type Analysis = {
@@ -20,6 +20,10 @@ export type Analysis = {
   linkedThreadId?: string;
   summary?: {source:string};
   kind?: 'bug' | 'feat';
+  mode?: ReportMode;
+  recipe?: string;
+  sourceCount?: number;
+  completedAt?: number;
 };
 
 /** Feedback jobs use ordinary threads and Host deliveries. No model or Client
@@ -37,7 +41,10 @@ export class FeedbackAnalysis {
     if (next === current) return current;
     if (['starting', 'running', 'blocked'].includes(next.state) && next.messageId && next.triggerMessageId === next.messageId && next.outcome) {
       next.state = next.outcome === 'completed' && next.candidate ? 'ready' : 'failed';
-      next.error = next.state === 'failed' ? '分析已结束，但没有有效报告；可重新分析或直接反馈。' : undefined;
+      next.completedAt = Date.now();
+      next.error = next.state === 'ready' ? undefined
+        : next.outcome === 'completed' && next.mode === 'diagnosis' ? diagnosisError
+        : '分析已结束，但没有有效报告；可重新分析或直接反馈。';
     }
     if (!(await this.host.storage.compareAndSet(key, stored.revision, next)).applied) throw new Error('分析状态已变化，请重新打开检查');
     return next;
@@ -68,16 +75,17 @@ export class FeedbackAnalysis {
       } else if (reply?.response) {
         const response = reply.response;
         if (response.status === 'completed') {
-          const report = parseReport(reply.content);
+          const report = parseReport(reply.content, run.mode, run.sourceCount);
           const redact = (value: string) => run.linkedThreadId
             ? sanitizeThreadText(value, run.projectRef, run.linkedThreadId, run.threadUrl)
             : sanitize(value, [run.projectRef]);
           run = await reconcile(current => !(['starting','running','blocked','interrupted'].includes(current.state) || current.state === 'failed' && current.outcome === 'completed') ? current : ({...current,
-            state: report ? 'ready' : 'failed', outcome: 'completed',
+            state: report ? 'ready' : 'failed', outcome: 'completed', executionId:response.executionId,
+            completedAt:response.completedAt ?? current.completedAt,
             ...(report ? {candidate:{title:redact(current.kind ? feedbackTitle(current.kind,report.title) : report.title),
               body:current.summary ? [redact(report.body).slice(0,Math.max(0,99_998-current.summary.source.length)),current.summary.source].filter(Boolean).join('\n\n') : redact(report.body)}} : {}),
-            error: report ? undefined : '分析已完成，但回复不是有效报告；可打开分析对话检查或重新分析。',
-            progress: '分析完成，报告已整理', receivedChars: reply.content.length,
+            error: report ? undefined : current.mode === 'diagnosis' ? diagnosisError : '分析已完成，但回复不是有效报告；可打开分析对话检查或重新分析。',
+            progress: report ? '报告已整理' : undefined, receivedChars: reply.content.length,
           }));
         } else if (response.status !== 'processing') {
           run = await reconcile(current => ['starting','running','blocked','interrupted'].includes(current.state)
@@ -86,6 +94,10 @@ export class FeedbackAnalysis {
           run = {...run, progress:reply.content.length ? '已收到 Agent 回复，正在等待本轮完成' : 'Agent 正在分析问题与诊断资料',receivedChars:reply.content.length};
         }
       }
+    }
+    if (run.state === 'prepared' && !run.mode) {
+      run = await reconcile(current => current.state === 'prepared' && !current.mode
+        ? {...current, state:'interrupted', error:'诊断配方已更新，请重新准备并确认材料。'} : current);
     }
     if (run.activationId !== this.activationId && ['preparing', 'starting', 'running', 'blocked'].includes(run.state)) {
       run = await reconcile(current => ({ ...current, state: 'interrupted', error: '插件曾停用或重启，无法核验上次分析是否完成；请打开原对话核对，或重新准备。' }));
@@ -96,7 +108,10 @@ export class FeedbackAnalysis {
         run = await this.update(key, current => ({ ...current, state: 'failed', error: '无法恢复分析订阅；草稿已保留，可直接反馈或打开原对话查看。' }));
       }
     }
-    return { id: run.id, state: run.state, threadUrl: run.threadUrl, error: run.error, hash: run.hash, material: run.material, recipeVersion, progress:run.progress,receivedChars:run.receivedChars,startedAt:run.startedAt,journalDigest:run.journalDigest,clientId:run.catId,projectRef:run.projectRef,linkedThreadId:run.linkedThreadId,summary:run.summary ? true : undefined,
+    return { id: run.id, state: run.state, threadUrl: run.threadUrl, error: run.error, hash: run.hash, material: run.material,
+      mode:run.mode, recipeVersion:run.recipe,
+      catId:run.catId, messageId:run.messageId, executionId:run.executionId, completedAt:run.completedAt,
+      progress:run.progress,receivedChars:run.receivedChars,startedAt:run.startedAt,journalDigest:run.journalDigest,clientId:run.catId,projectRef:run.projectRef,linkedThreadId:run.linkedThreadId,summary:run.summary ? true : undefined,
       ...(run.state === 'ready' ? { ...run.candidate, viewed:run.viewed } : {}) };
   }
 
@@ -129,7 +144,7 @@ export class FeedbackAnalysis {
         const hash = digest({ ...summaryInput, threadId:linkedThread.id });
         const run: Analysis = {id:randomUUID(),activationId:this.activationId,owner:context.userId,state:'prepared',
           threadId:linkedThread.id,threadUrl:linkedThread.deepLinkUrl,projectRef:linkedThread.projectRef ?? '',linkedThreadId:linkedThread.id,
-          hash,material:summaryInput.material,summary:{source:summaryInput.source},catId:text(data.clientId,200),journalDigest:text(data.journalDigest,64),
+          hash,mode:'summary',recipe:'feedback-summary/1',material:previewText(summaryInput.material),summary:{source:summaryInput.source},catId:text(data.clientId,200),journalDigest:text(data.journalDigest,64),
           kind:report.kind==='feat'?'feat':'bug'};
         await context.assertCurrent();
         if (!(await this.host.storage.compareAndSet(key,previous?.revision ?? null,run)).applied) throw new Error('草稿整理已在另一个窗口开始，请重新检查');
@@ -140,7 +155,7 @@ export class FeedbackAnalysis {
       if (!title.trim()) throw new Error('请先填写反馈内容');
       const parentThreadId = data.parentThreadId === undefined || data.parentThreadId === '' ? undefined : text(data.parentThreadId, 500);
       const projectRef = parentThreadId || data.projectRef === undefined || data.projectRef === '' ? undefined : text(data.projectRef, 4096);
-      const pending: Analysis = { id: randomUUID(), activationId: this.activationId, owner: context.userId, threadId: '', threadUrl: '', projectRef: '', hash: '', material: '', state: 'preparing', linkedThreadId:linkedThread?.id, ...(data.clientId===undefined?{}:{catId:text(data.clientId,200)}), ...(report.kind === 'bug' || report.kind === 'feat' ? {kind:report.kind} : {}), ...(data.journalDigest === undefined ? {} : {journalDigest:text(data.journalDigest,64)}), error: '正在准备项目对话或结果待核对；不会自动重复创建。' };
+      const pending: Analysis = { id: randomUUID(), mode:report.kind === 'feat' ? 'feature' : 'diagnosis', recipe:recipeVersion, activationId: this.activationId, owner: context.userId, threadId: '', threadUrl: '', projectRef: '', hash: '', material: '', state: 'preparing', linkedThreadId:linkedThread?.id, ...(data.clientId===undefined?{}:{catId:text(data.clientId,200)}), ...(report.kind === 'bug' || report.kind === 'feat' ? {kind:report.kind} : {}), ...(data.journalDigest === undefined ? {} : {journalDigest:text(data.journalDigest,64)}), error: '正在准备项目对话或结果待核对；不会自动重复创建。' };
       await context.assertCurrent();
       if (!(await this.host.storage.compareAndSet(key, previous?.revision ?? null, pending)).applied) throw new Error('分析准备已在另一个窗口变化，请重新检查');
       const firstSentence = title
@@ -155,7 +170,7 @@ export class FeedbackAnalysis {
       if (!linkedThread) await this.host.storage.compareAndSet(`analysis-thread:${thread.id}`, null, { key, id: pending.id });
       const diagnostics = await diagnosticEnvironment(environment, project);
       const now = Date.now();
-      const evidence = data.logs === true ? await Promise.all([
+      const evidence = report.kind !== 'feat' && data.logs === true ? await Promise.all([
         { name: '当前实例 API 日志', collection: collectEvidence(environment.logDirectory, now) },
         ...(diagnostics.desktopLogRoot ? [{
           name: '当前桌面启动日志（main.log / desktop.log）',
@@ -165,27 +180,33 @@ export class FeedbackAnalysis {
       ].map(async ({ name, collection }, index) => {
         const result = await collection.catch((error: NodeJS.ErrnoException) => error.code === 'ENOENT'
           ? '此来源不存在；覆盖存在缺口。' : '无法读取此来源；覆盖存在缺口。');
-        const excerpt = result.length > 8_000 ? `${result.slice(0, 8_000).replace(/\n[^\n]*$/, '')}\n[本来源摘要已截断]` : result;
-        return `E${index + 3} ${name}\n${excerpt}`;
+        return `E${index + 3} ${name}\n${result}`;
       })) : [report.kind === 'feat' ? '功能建议未采集故障日志。' : '此次没有采集日志材料。'];
       const guide = report.kind === 'feat' ? '' : `随包排查指南（仅供推理）\n${await diagnostics.guide()}\n\n`;
-      const material = sanitize(`E1 环境\n${diagnostics.facts}\n\n${guide}E2 用户现象\n${title}\n${body}\n\n${evidence.join('\n\n')}`,
-        [project, environment.projectRoot, environment.logDirectory, diagnostics.desktopLogRoot ?? '', diagnostics.runtimeRoot ?? '', diagnostics.selectedRoot ?? '']);
+      const registry = report.kind === 'feat' ? undefined : await members.list().catch(() => undefined);
+      const availability = registry ? `\nHost 成员快照：共 ${registry.length}，可用 ${registry.filter(member=>member.available).length}。仅表示注册状态，不证明本次投递成功。` : '';
+      // Reserve room for the full bounded evidence sources even for an unusually long draft.
+      const descriptionExcerpt = pending.mode === 'diagnosis' && body.length > 24_000 ? body.slice(0,24_000) + '\n[用户原文已截断，完整内容保留在草稿]' : body;
+      const material = previewText(sanitize(`E1 环境\n${diagnostics.facts}${availability}\n\n${guide}E2 用户现象\n${title}\n${descriptionExcerpt}\n\n${evidence.join('\n\n')}`,
+        [project, environment.projectRoot, environment.logDirectory, diagnostics.desktopLogRoot ?? '', diagnostics.runtimeRoot ?? '', diagnostics.selectedRoot ?? '']));
       await context.assertCurrent();
-      const run = await this.update(key, current => ({ ...current, hash: digest({ material, recipeVersion, threadId: thread.id }), material, state: 'prepared', error: undefined }), pending.id);
+      const run = await this.update(key, current => ({ ...current, hash: digest({ material, recipeVersion, threadId: thread.id }), material, sourceCount: 2 + (report.kind !== 'feat' && data.logs === true ? evidence.length : 0), state: 'prepared', error: undefined }), pending.id);
       return { material, hash: run.hash, recipeVersion, analysis: await this.status(context.userId,false,feedbackId) };
     }
     if (data.op !== 'analyze') throw new Error('不支持的分析操作');
     const stored = await this.host.storage.get(key);
     const run = stored?.value as Analysis | undefined;
     if (!run || run.state !== 'prepared' || run.hash !== data.hash || data.confirmed !== true) throw new Error('请先检查并确认当前脱敏材料');
-    if (run.linkedThreadId !== linkedThread?.id || (linkedThread && run.journalDigest !== data.journalDigest)) throw new Error('关联会话或草稿已有变化，请重新准备分析材料');
+    if (!run.mode || run.linkedThreadId !== linkedThread?.id || run.journalDigest !== data.journalDigest) throw new Error('关联会话或草稿已有变化，请重新准备分析材料');
     const catId = text(data.clientId, 200);
     const member = await members.get(catId);
     if (!member?.available) throw new Error('所选成员目前不可用，可更换成员或直接反馈');
     if (linkedThread && !(await threads.getCats?.(linkedThread.id))?.routableNow.some(cat => cat.catId === catId)) {
       throw new Error('所选成员当前无法在原会话中接收分析请求，请返回选择原会话中的可用成员');
     }
+    const threadContext = linkedThread ? '\n\n请结合本会话中已有的相关结论和历史反馈，标明适用范围。只在反馈报告里保留必要事实，不引用私聊、内部会话链接或会话 ID。' : '';
+    const prompt = run.summary ? summaryInstructions : instructions + threadContext;
+    const elements = analysisElements(run.id, `${prompt}\n\n${run.material}`);
     await this.update(key, current => {
       if (current.state !== 'prepared') throw new Error('分析准备已变化，请重新检查');
       return { ...current, activationId: this.activationId, state: 'starting', catId,startedAt:Date.now(),viewed:false,progress:'分析请求已发送，等待 Agent 开始' };
@@ -193,10 +214,8 @@ export class FeedbackAnalysis {
     if (!linkedThread) await messaging.subscribe({ threadId: run.threadId, method: 'feedback.delivery', includeOwnMessages: false });
     // The durable starting state makes an uncertain send visible, rather than
     // silently issuing a second invocation after a connection failure.
-    const threadContext = linkedThread ? '\n\n请结合本会话中已有的相关结论和历史反馈，标明适用范围。只在反馈报告里保留必要事实，不引用私聊、内部会话链接或会话 ID。' : '';
-    const prompt = run.summary ? summaryInstructions : instructions + threadContext;
-    const sent = await messaging.send({ threadId: run.threadId, idempotencyKey: `feedback-analysis:${run.id}`, wake: { catId, ...(linkedThread ? { exact:true } : {}) },
-      payload: { provenance: { epistemicStatus: 'user_intent' }, elements: [{ elementId: run.id, kind: 'text', payload: { text: `${prompt}\n\n${run.material}` } }] } });
+    const sent = await messaging.send({ threadId: run.threadId, idempotencyKey: `feedback-analysis:${run.id}`, wake: { catId, exact:true },
+      payload: { provenance: { epistemicStatus: 'user_intent' }, elements } });
     await this.update(key, current => ({ ...current, messageId: sent.messageId, state: current.state === 'starting' ? 'running' : current.state }), run.id);
     return { analysis: await this.status(context.userId,false,feedbackId) };
   }
@@ -225,7 +244,7 @@ export class FeedbackAnalysis {
       const payload = record(envelope.payload);
       const content = (Array.isArray(payload.elements) ? payload.elements : []).map(record)
         .filter(element => element.kind === 'text').map(element => String(record(element.payload).text ?? '')).join('\n');
-      const candidate = parseReport(content);
+      const candidate = parseReport(content, run.mode, run.sourceCount);
       if (!candidate) return run;
       return { ...run, candidate: { title: sanitize(run.kind ? feedbackTitle(run.kind,candidate.title) : candidate.title, [run.projectRef]), body: sanitize(candidate.body, [run.projectRef]) } };
     });

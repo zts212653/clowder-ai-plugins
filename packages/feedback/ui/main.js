@@ -113,7 +113,7 @@ async function openRecord(id,value,showResult=false){
   state.projectRef=value.journal.projectRef??value.analysis?.projectRef??'';
   const sameContext=matchesAnalysisContext(value.analysis);
   state.stage=value.journal.state==='published'?'published-report':value.journal.reviewReady||locked()?'review':'edit';
-  if(value.journal.state!=='published'&&sameContext&&(!state.linkedThread||value.analysis?.journalDigest===value.journal.digest)&&['prepared','preparing','starting','running','blocked'].includes(value.analysis?.state)){
+  if(value.journal.state!=='published'&&sameContext&&value.analysis?.journalDigest===value.journal.digest&&['prepared','preparing','starting','running','blocked'].includes(value.analysis?.state)){
     state.material=value.analysis.material;state.hash=value.analysis.hash;state.stage=value.analysis.state==='prepared'?'scope':'analyzing';
     if(state.stage==='analyzing')analysisTimer=setTimeout(refreshAnalysis,1500);
   }else if(value.analysis?.state==='ready'&&!locked()){
@@ -429,8 +429,9 @@ function renderReview(content, footer) {
   if (state.journal?.issue && issueMayExist()) route.append(button('复制待核验的 Issue 链接',()=>copyLink(state.journal.issue.url),'text'));
   if (state.stage === 'submitting') route.append(note('正在提交并核验回执…','review-route-condition hint'));
 
-  const summarySources=!deliveryView && /^## 我的原话$/m.test(state.report.body) && /^## 已有分析$/m.test(state.report.body);
-  content.append(reviewTabs,...(summarySources?[note('草稿包含我的原话和已有分析','hint summary-draft-sources')]:[]),el('div',{className:'review-layout','data-delivery':deliveryView,'data-has-images':showImages},[
+  const summarySources=!deliveryView && !state.report.body.startsWith('> **诊断分析稿**') &&
+    (state.report.body.startsWith('> **摘要稿（未排查）**') || /^## 我的原话$/m.test(state.report.body) && /^## 已有分析$/m.test(state.report.body));
+  content.append(reviewTabs,...(summarySources?[note('摘要稿（未排查） · 草稿包含我的原话和已有分析','hint summary-draft-sources')]:[]),el('div',{className:'review-layout','data-delivery':deliveryView,'data-has-images':showImages},[
     documentArea,el('div',{className:'review-side'},[...(photos?[photos]:[]),route]),
   ]));
 
@@ -686,8 +687,8 @@ function render() {
   } else if (['scope', 'analyzing'].includes(state.stage)) {
     const client = state.clients.find(c=>c.id===(state.analysis?.clientId??state.clientId));
     const summary=state.analysis?.summary;
-    content.append(el('div', { className: 'notice', text: summary ? `正在由 ${client?.label ?? '原会话成员'} 根据你提供的文字和已有分析整理草稿。`
-      : `分析成员：${client?.label ?? '已选成员'} · ${client?.model ?? ''}。${state.report.kind === 'feat' ? '版本和功能建议' : '版本、问题描述及近期错误线索'}先在本地脱敏，再交给该成员分析；如其模型在云端，脱敏材料会发送到该模型。截图不交给模型。` }),
+    content.append(el('div', { className: 'notice', text: summary ? `摘要稿（未排查） · 由 ${client?.label ?? '原会话成员'} 根据你提供的文字和已有分析整理。`
+      : `${state.report.kind === 'feat' ? '功能建议稿' : '诊断分析稿'} · 分析成员：${client?.label ?? '已选成员'} · ${client?.model ?? ''}。${state.report.kind === 'feat' ? '版本和功能建议' : '版本、问题描述及最近 30 分钟的错误、请求和卡顿线索'}先在本地脱敏，再交给该成员分析；如其模型在云端，脱敏材料会发送到该模型。截图不交给模型。` }),
       note('仅生成报告，不执行修复或创建 Issue。完成后会再次脱敏，并展示完整标题和正文供你检查。'),
       el('details',{},[el('summary',{text:'查看将发送的脱敏材料'}),el('textarea', { className: 'material', value: state.material, readOnly: true, 'aria-label': '脱敏分析材料' })]));
     if (state.stage === 'analyzing') content.append(el('div',{className:'analysis-progress',role:'status','aria-live':'polite'},[

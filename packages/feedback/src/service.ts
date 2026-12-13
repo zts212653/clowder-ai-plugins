@@ -6,7 +6,7 @@ import { FeedbackAnalysis } from './analysis.js';
 import { analysisKey, digest, feedbackKey, feedbackTitle, profiles, record, text } from './config.js';
 import { FeedbackRecords } from './records.js';
 import { marker, provider } from './providers.js';
-import { parseReport } from './report.js';
+import { parseReport, summaryHeader } from './report.js';
 import { sanitize, sanitizeThreadText } from './sanitize.js';
 import type { Host, Journal, OwnerContext, Profile, Provider, Report, StoredAttachment, StoredFeedback } from './types.js';
 
@@ -164,10 +164,10 @@ export class FeedbackService {
       const findingsText = formal?.body ?? findings.slice(-5).map(row=>row.content.slice(0,1800) +
         (row.truncated || row.content.length>1800 ? '\n（分析摘录已截断）' : '')).join('\n\n');
       const source = `## 我的原话\n\n${ownText}${original.length>own.length ? `\n\n（本页另有 ${original.length-own.length} 条原话未带入）` : ''}\n\n## 已有分析\n\n${findingsText.length>12_000 ? findingsText.slice(0,12_000)+'\n（分析摘录已截断）' : findingsText}${addition ? `\n\n## 我的补充\n\n${addition}` : ''}`;
-      if (source.length>100_000) throw new Error('原有正文与所选内容超出草稿长度，请缩短当前草稿或更换会话页');
+      if (source.length+summaryHeader.length+2>100_000) throw new Error('原有正文与所选内容超出草稿长度，请缩短当前草稿或更换会话页');
       if (formal || !client || previous?.state==='ready') {
         const title = feedbackTitle(kind, formal?.title ?? sanitizeThreadText(thread.title ?? '',thread.projectRef ?? '',thread.id,thread.deepLinkUrl), ownText);
-        const report = { ...draft, kind, title, body:source };
+        const report = { ...draft, kind, title, body:summaryHeader + source };
         const saved = await publicWrite({...journal,report,state:'draft',reviewReady:true,digest:digest({id:journal.id,report,target:journal.target,linkedThreadId:thread.id})});
         return { ...saved, summarySource:formal?'reused':'combined' };
       }
