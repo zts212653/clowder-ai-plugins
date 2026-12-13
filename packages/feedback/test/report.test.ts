@@ -32,6 +32,11 @@ test('a diagnosis needs a falsifiable hypothesis, signals, verification and a sp
     ['可能是目录索引更新超时。', ''],
     ['可能是目录索引更新超时。', '原因待核实。'],
     ['支持证据 E2 描述操作无结果。', '支持证据 E2。'],
+    ['支持证据 E2 描述操作无结果。', '支持证据 E2 待补充。'],
+    ['支持证据 E2 描述操作无结果。', '支持证据 E2 TBD。'],
+    ['支持证据 E2 描述操作无结果。', '支持证据 描述操作无结果。'],
+    ['工作区索引。E2 仅描述现象，首次异常时间和 HTTP 状态缺失。', 'E2 有问题。'],
+    ['打开目录并刷新，核对索引响应能否在五秒内返回 200。', '如果问题还在就继续观察一下。'],
     ['反证 E1 仅能确认环境，尚不能排除读取失败。', '反证待核实。'],
     ['工作区索引。E2 仅描述现象，首次异常时间和 HTTP 状态缺失。', '线索暂时完全不清楚。'],
     ['打开目录并刷新，核对索引响应能否在五秒内返回 200。', '具体复现步骤也有待确认。'],
@@ -51,6 +56,9 @@ test('a diagnosis needs a falsifiable hypothesis, signals, verification and a sp
     '| 索引更新超时 | E2 操作无结果 | 也可能是读取失败 | 低 |',
   ].join('\n'));
   assert.ok(parse(table));
+  assert.ok(parse(diagnosticBody.replace('打开目录并刷新，核对索引响应能否在五秒内返回 200。',
+    '重新提交消息，对比日志中同一 reqId 的响应时间和 statusCode 是否与预期一致。')));
+  assert.equal(parse(table.replace('E2 操作无结果', '操作无结果').replace('也可能是读取失败','E1 无法排除读取失败')), undefined);
   assert.equal(parse(table.replace('索引更新超时', '待核实')), undefined);
   const fenced = parse(diagnosticBody.replace(/缺请求关联。.+$/, '核对工作区版本。\n\x60\x60\x60sh\ngit rev-parse HEAD\n\x60\x60\x60'));
   assert.ok(fenced?.body.endsWith('\x60\x60\x60'));
