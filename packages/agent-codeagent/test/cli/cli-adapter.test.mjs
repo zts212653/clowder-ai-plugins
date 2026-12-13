@@ -76,6 +76,21 @@ test('codeagent-cli detect reports install and login state', { timeout: 60_000 }
   });
 });
 
+test('a valid models -v response confirms CLI when a launcher rejects both metadata flags', async (t) => {
+  const h = await activate(t);
+  const client = join(h.root, 'catalog-only.mjs');
+  await writeFile(client, "if (process.argv.slice(2).join(' ') === 'models -v') console.log(JSON.stringify([{id:'available'}])); else process.exitCode = 2;");
+  h.launch.args = [client];
+  assert.deepEqual(await h.actions['codeagent-cli.detect']({}, scoped(h)), {
+    status: 'login-required',
+    supportsNativeTool: true,
+    capabilities: { carriers: ['cli'] },
+  });
+  const catalog = await h.actions['codeagent-cli.catalog']({}, scoped(h));
+  assert.equal(catalog.status, 'live');
+  assert.deepEqual(catalog.models, [{ value: 'available', label: 'available' }]);
+});
+
 test('CLI catalog lists live models even when help omits models and the cache only knows the default', async (t) => {
   const models = Array.from({ length: 17 }, (_, i) => ({ value: 'model-' + i, label: 'Model ' + i }));
   const rows = [...models, { id: 'model-1' }, null, 'default', { value: '' }];
