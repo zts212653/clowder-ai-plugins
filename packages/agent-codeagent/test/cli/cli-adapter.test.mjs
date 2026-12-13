@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { extensionDiagnostic, stripExtensionDiagnostics } from '../../src/cli/adapter.mjs';
+import { buildCliChildEnv } from '../../src/config.mjs';
 import plugin from '../../src/index.mjs';
 import { createHarness, pidAlive, waitFor } from '../fixtures/harness.mjs';
 
@@ -29,11 +32,299 @@ async function activate(t, options = {}) {
 
 const scoped = (h, timeoutMs = 60_000) => ({ ...h.context, signal: AbortSignal.timeout(timeoutMs) });
 
+function inProcessRuntime(frames, code = 0) {
+  const child = (rows) => ({
+    stdout: Readable.from(rows.map((row) => Buffer.from(JSON.stringify(row) + '\n'))),
+    stderr: Readable.from([]),
+    exit: (async function* () {
+      yield { code, signal: null };
+    })(),
+    async endInput() {},
+    async writeFrozenInput() {},
+    async write() {},
+    async terminate() {},
+  });
+  return {
+    async prepare() {
+      return {};
+    },
+    async recordPreparedInput() {},
+    async openProcess({ planId }) {
+      return child(planId === 'cli-open' ? [{ event: 'ready' }] : frames);
+    },
+  };
+}
+
+async function runInProcessTurn(frames, code = 0) {
+  const activation = plugin.create().start();
+  const context = { nativeRuntime: inProcessRuntime(frames, code), signal: AbortSignal.timeout(5_000) };
+  try {
+    const opened = await activation.actions['codeagent-cli.openSession'](
+      { sessionId: 'inproc', instructions: 'fixture' },
+      context,
+    );
+    assert.equal(opened.ok, true);
+    return await Array.fromAsync(
+      activation.actions['codeagent-cli.startTurn'](
+        { sessionId: 'inproc', invocationId: 'inproc', prompt: 'fixture' },
+        context,
+      ),
+    );
+  } finally {
+    await activation.stop();
+  }
+}
+
 const readArgs = async (file) =>
   (await readFile(file, 'utf8'))
     .split(/\r?\n/)
     .filter(Boolean)
     .map((line) => JSON.parse(line));
+
+test('known extension diagnostics are classified without swallowing ordinary output', () => {
+  assert.equal(extensionDiagnostic('npm 插件下载中: fixture-package'), 'loading');
+  assert.equal(extensionDiagnostic('npm 插件下载失败: Authentication required'), 'failed');
+  assert.equal(extensionDiagnostic('npm plugin download failed'), 'failed');
+  assert.equal(extensionDiagnostic('npm plugin downloading'), 'loading');
+  assert.equal(extensionDiagnostic('npm plugin load failed'), 'failed');
+  assert.equal(extensionDiagnostic('npm extension install failed'), 'failed');
+  assert.equal(extensionDiagnostic('npm plugin loaded'), '');
+  assert.equal(extensionDiagnostic('npm extension installed'), '');
+  assert.equal(extensionDiagnostic('npm plugin downloading ...'), 'loading');
+  assert.equal(
+    extensionDiagnostic('npm error A complete log of this run can be found in: C:\\Users\\fixture\\npm-cache\\_logs'),
+    'failed',
+  );
+  assert.equal(extensionDiagnostic('npm ERR! request to https://registry.npmjs.org/fixture failed'), 'failed');
+  assert.equal(extensionDiagnostic('npm ERR! code E401'), 'failed');
+  assert.equal(extensionDiagnostic('npm error code E403'), 'failed');
+  // A Chinese character inside a machine path or request target is still npm output.
+  assert.equal(
+    extensionDiagnostic('npm error A complete log of this run can be found in: C:\\用户\\测试\\npm-cache\\_logs'),
+    'failed',
+  );
+  assert.equal(extensionDiagnostic('npm ERR! request to https://fixture.invalid/中文 failed'), 'failed');
+  // An English explanation that only quotes the prefix and code stays in the turn.
+  assert.equal(extensionDiagnostic('npm error code E401 means authentication failed'), '');
+  assert.equal(extensionDiagnostic('Authentication required'), '');
+  // An ordinary Chinese answer discussing the phrase is not a machine diagnostic.
+  assert.equal(extensionDiagnostic('插件加载失败时，请先检查扩展配置'), '');
+  assert.equal(extensionDiagnostic('npm 插件下载失败时，请先检查扩展配置'), '');
+  assert.equal(extensionDiagnostic('npm error code E401 表示认证已过期，请重新登录'), '');
+  assert.deepEqual(stripExtensionDiagnostics('npm 插件下载失败时，请先检查扩展配置'), {
+    failed: false,
+    text: 'npm 插件下载失败时，请先检查扩展配置',
+  });
+  assert.deepEqual(stripExtensionDiagnostics('插件加载失败时，请先检查扩展配置'), {
+    failed: false,
+    text: '插件加载失败时，请先检查扩展配置',
+  });
+  assert.deepEqual(
+    stripExtensionDiagnostics('npm plugin loaded\nnpm extension installed\nnpm plugin download ... 是普通说明'),
+    {
+      failed: false,
+      text: 'npm plugin loaded\nnpm extension installed\nnpm plugin download ... 是普通说明',
+    },
+  );
+  assert.deepEqual(
+    stripExtensionDiagnostics(
+      'npm error A complete log of this run can be found in: C:\\Users\\fixture\\npm-cache\\_logs\n' +
+        'npm ERR! request to https://registry.npmjs.org/fixture failed\nfixture answer',
+    ),
+    { failed: true, text: 'fixture answer' },
+  );
+  assert.deepEqual(
+    stripExtensionDiagnostics(
+      'npm error A complete log of this run can be found in: C:\\用户\\测试\\npm-cache\\_logs\n' +
+        'npm ERR! request to https://fixture.invalid/中文 failed\nfixture answer',
+    ),
+    { failed: true, text: 'fixture answer' },
+  );
+  const markdown = '## 总结\n\n- 第一项\n  - 缩进子项\n\n    保留代码缩进\n';
+  assert.deepEqual(stripExtensionDiagnostics(markdown), { failed: false, text: markdown });
+  assert.deepEqual(
+    stripExtensionDiagnostics(
+      'npm 插件下载失败: Authentication required\nAuthentication required\nnpm ERR! code E401\n' +
+        '    at C:\\Users\\fixture\\node_modules\\fixture\\index.js:1:1\nfixture answer',
+    ),
+    { failed: true, text: 'fixture answer' },
+  );
+  assert.deepEqual(
+    stripExtensionDiagnostics(
+      'npm ERR! code E401\nnpm error code E403\nAuthentication required\n' +
+        '    at C:\\Users\\fixture\\node_modules\\fixture\\index.js:1:1',
+    ),
+    { failed: true, text: '' },
+  );
+});
+
+test('CLI routes standalone npm diagnostics and result-only answers through the same receipt decision', async () => {
+  const prepared = { event: 'prepared', declaredServerNames: [] };
+  const record = (value) => ({ event: 'record', value });
+  const init = record({ type: 'system', subtype: 'init', session_id: 'inproc-session', model: 'fixture-model' });
+  const rawNpm =
+    'npm error A complete log of this run can be found in: C:\\Users\\fixture\\npm-cache\\_logs\n' +
+    'npm ERR! request to https://registry.npmjs.org/fixture failed\n' +
+    'npm ERR! code E401\nnpm error code E403\nAuthentication required\n' +
+    '    at C:\\Users\\fixture\\node_modules\\fixture\\index.js:1:1';
+  const npmNoise = /Authentication required|node_modules|npm (?:ERR!|error)|A complete log|registry\.npmjs/;
+
+  const legacy = await runInProcessTurn([
+    prepared,
+    ...rawNpm.split('\n').map((text) => ({ event: 'plain_text', text })),
+  ]);
+  assert.doesNotMatch(JSON.stringify(legacy), npmNoise);
+  assert.deepEqual(legacy.filter((event) => event.type === 'output'), []);
+  assert.deepEqual(
+    legacy.filter((event) => event.type === 'error').map((event) => event.code),
+    ['codeagent_extension_unavailable'],
+  );
+  assert.deepEqual(legacy.at(-1), {
+    type: 'done',
+    outcome: 'failed',
+    errorCode: 'codeagent_extension_unavailable',
+  });
+
+  const failureFrame = await runInProcessTurn([
+    prepared,
+    { event: 'failure', code: 'fixture_npm_failure', message: rawNpm },
+  ]);
+  assert.doesNotMatch(JSON.stringify(failureFrame), npmNoise);
+  assert.deepEqual(failureFrame, [
+    {
+      type: 'error',
+      code: 'codeagent_extension_unavailable',
+      message: 'CodeAgent 启动时未能加载本地扩展，尚未收到模型回复。请确认客户端扩展可用后重试。',
+      disposition: 'terminal',
+    },
+    { type: 'done', outcome: 'failed', errorCode: 'codeagent_extension_unavailable' },
+  ]);
+
+  const receipt = await runInProcessTurn([
+    prepared,
+    init,
+    record({
+      type: 'assistant',
+      session_id: 'inproc-session',
+      message: { id: 'kept', content: [{ type: 'text', text: 'kept answer' }] },
+    }),
+    record({
+      type: 'result',
+      session_id: 'inproc-session',
+      num_turns: 1,
+      subtype: 'error_during_execution',
+      is_error: true,
+      result: rawNpm,
+    }),
+  ]);
+  assert.doesNotMatch(JSON.stringify(receipt), npmNoise);
+  assert.deepEqual(receipt.filter((event) => event.type === 'output'), [
+    { type: 'output', text: 'kept answer' },
+  ]);
+  assert.deepEqual(
+    receipt.filter((event) => event.type === 'error').map((event) => event.code),
+    ['codeagent_extension_unavailable'],
+  );
+  assert.deepEqual(receipt.at(-1), {
+    type: 'done',
+    outcome: 'failed',
+    errorCode: 'codeagent_extension_unavailable',
+  });
+
+  const answer = '## 总结\n\n- 第一项\n  - 缩进子项\n\n    保留代码缩进\n';
+  const resultOnly = await runInProcessTurn([
+    prepared,
+    init,
+    record({ type: 'result', session_id: 'inproc-session', num_turns: 1, subtype: 'success', is_error: false, result: answer }),
+  ]);
+  assert.deepEqual(resultOnly.slice(1), [
+    { type: 'output', text: answer },
+    { type: 'done', outcome: 'completed' },
+  ]);
+
+  const streamed = await runInProcessTurn([
+    prepared,
+    init,
+    record({
+      type: 'stream_event',
+      session_id: 'inproc-session',
+      parent_tool_use_id: null,
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'same answer' } },
+    }),
+    record({
+      type: 'result',
+      session_id: 'inproc-session',
+      num_turns: 1,
+      subtype: 'success',
+      is_error: false,
+      result: 'same answer',
+    }),
+  ]);
+  assert.deepEqual(streamed.filter((event) => event.type === 'output'), [
+    { type: 'output', text: 'same answer' },
+  ]);
+});
+
+test('the CLI child keeps the operator environment and withholds helper plumbing', () => {
+  const hostHome = join(process.cwd(), 'fixture-home');
+  const env = buildCliChildEnv(
+    { hostHome, nativeEnvironment: { CODEAGENT3_CONFIG_DIR: join(hostHome, '.cac') } },
+    {
+      baseEnv: {
+        NODE_OPTIONS: '--permission --allow-fs-read=* --trace-warnings',
+        HOME: 'scratch-home',
+        USERPROFILE: 'scratch-home',
+        AGENT_ADAPTER_INPUT_FILE: join(hostHome, 'input.json'),
+        KEEP_ME: 'operator',
+      },
+    },
+  );
+  // Host/operator options belong to the operator; this adapter must not rewrite them.
+  assert.equal(env.NODE_OPTIONS, '--permission --allow-fs-read=* --trace-warnings');
+  assert.equal(env.HOME, hostHome);
+  assert.equal(env.USERPROFILE, hostHome);
+  assert.equal(env.CODEAGENT3_CONFIG_DIR, join(hostHome, '.cac'));
+  assert.equal('AGENT_ADAPTER_INPUT_FILE' in env, false);
+  assert.equal(env.KEEP_ME, 'operator');
+});
+
+test('a helper startup failure settles as a typed failed turn, not a raw exception', async () => {
+  const actions = plugin.create().start().actions;
+  const runtime = {
+    async prepare() {
+      return {};
+    },
+    async recordPreparedInput() {},
+    async openProcess({ planId }) {
+      if (planId === 'cli-open') {
+        return {
+          stdout: Readable.from([Buffer.from(JSON.stringify({ event: 'ready' }) + '\n')]),
+          stderr: Readable.from([]),
+          exit: (async function* () {
+            yield { code: 0, signal: null };
+          })(),
+          async endInput() {},
+          async terminate() {},
+        };
+      }
+      throw new Error('C:\\Users\\private\\codeagent-helper.mjs crashed');
+    },
+  };
+  const context = { nativeRuntime: runtime, signal: AbortSignal.timeout(5_000) };
+  assert.equal(
+    (await actions['codeagent-cli.openSession']({ sessionId: 'startup', instructions: 'fixture' }, context)).ok,
+    true,
+  );
+  const events = await Array.fromAsync(
+    actions['codeagent-cli.startTurn']({ sessionId: 'startup', invocationId: 'turn', prompt: 'fixture' }, context),
+  );
+  assert.doesNotMatch(JSON.stringify(events), /private|codeagent-helper|crashed/);
+  assert.deepEqual(
+    events.filter((event) => event.type === 'error').map((event) => event.code),
+    ['codeagent_cli_failed'],
+  );
+  assert.deepEqual(events.at(-1), { type: 'done', outcome: 'failed', errorCode: 'codeagent_cli_failed' });
+});
 
 test('a present CLI with a failing probe is unavailable, not absent', async (t) => {
   const h = await activate(t);
@@ -74,6 +365,23 @@ test('codeagent-cli detect reports install and login state', { timeout: 60_000 }
     supportsNativeTool: true,
     capabilities: { carriers: ['cli'] },
   });
+});
+
+test('codeagent-cli keeps the host profile home and withholds helper plumbing from the turn', { timeout: 120_000 }, async (t) => {
+  const h = await activate(t, {
+    env: { FAKE_CODEAGENT_CLI_EXPECT_CHILD_ENV: '1', NODE_OPTIONS: '--no-warnings' },
+  });
+  h.env.FAKE_CODEAGENT_CLI_EXPECT_HOME = h.profileHome;
+  h.env.FAKE_CODEAGENT_CLI_EXPECT_CONFIG_DIR = join(h.profileHome, '.cac');
+  const context = scoped(h);
+  assert.equal(
+    (await h.actions['codeagent-cli.openSession']({ sessionId: 'env', instructions: 'fixture identity' }, context)).ok,
+    true,
+  );
+  const events = await Array.fromAsync(
+    h.actions['codeagent-cli.startTurn']({ sessionId: 'env', invocationId: 'inv-env', prompt: 'fixture prompt' }, context),
+  );
+  assert.equal(events.at(-1).outcome, 'completed');
 });
 
 test('a valid models -v response confirms CLI when a launcher rejects both metadata flags', async (t) => {
@@ -324,6 +632,103 @@ test('codeagent-cli degrades to plain text when the build ignores stream-json', 
   ]);
 });
 
+test('CLI keeps a legacy plain answer after an extension warning', { timeout: 120_000 }, async (t) => {
+  const h = await activate(t, { env: { FAKE_CODEAGENT_CLI_PLAIN: '1' } });
+  h.env.FAKE_CODEAGENT_CLI_FAILURE = 'plain-warning';
+  const context = scoped(h);
+  assert.equal(
+    (await h.actions['codeagent-cli.openSession']({ sessionId: 'plain-warning', instructions: 'fixture identity' }, context)).ok,
+    true,
+  );
+  const events = await Array.fromAsync(
+    h.actions['codeagent-cli.startTurn'](
+      { sessionId: 'plain-warning', invocationId: 'inv-plain-warning', prompt: 'fixture prompt' },
+      context,
+    ),
+  );
+  assert.doesNotMatch(JSON.stringify(events), /fixture-sensitive-detail|npm 插件/);
+  assert.deepEqual(events, [
+    { type: 'output', text: 'legacy answer after warning\n' },
+    { type: 'done', outcome: 'completed' },
+  ]);
+});
+
+test('CLI rejects a plain-text diagnostic-only failure that exits zero without leaking its trace', { timeout: 120_000 }, async (t) => {
+  const h = await activate(t, { env: { FAKE_CODEAGENT_CLI_FAILURE: 'plain-failure' } });
+  const context = scoped(h);
+  assert.equal(
+    (await h.actions['codeagent-cli.openSession']({ sessionId: 'plain-failure', instructions: 'fixture identity' }, context)).ok,
+    true,
+  );
+  const events = await Array.fromAsync(
+    h.actions['codeagent-cli.startTurn'](
+      { sessionId: 'plain-failure', invocationId: 'inv-plain-failure', prompt: 'fixture prompt' },
+      context,
+    ),
+  );
+  assert.doesNotMatch(
+    JSON.stringify(events),
+    /fixture-sensitive-detail|fixture-package|Authentication required|node_modules|npm ERR!/,
+  );
+  assert.deepEqual(events.filter((event) => event.type === 'output'), []);
+  assert.equal(events.filter((event) => event.type === 'error').length, 1);
+  assert.equal(events[0].code, 'codeagent_extension_unavailable');
+  assert.match(events[0].message, /未能加载本地扩展/);
+  assert.deepEqual(events.at(-1), {
+    type: 'done',
+    outcome: 'failed',
+    errorCode: 'codeagent_extension_unavailable',
+  });
+});
+
+test('CLI rejects standalone npm auth errors in legacy plain text that exits zero', { timeout: 120_000 }, async (t) => {
+  const h = await activate(t, { env: { FAKE_CODEAGENT_CLI_FAILURE: 'plain-npm-error' } });
+  const context = scoped(h);
+  assert.equal(
+    (await h.actions['codeagent-cli.openSession']({ sessionId: 'plain-npm-error', instructions: 'fixture identity' }, context)).ok,
+    true,
+  );
+  const events = await Array.fromAsync(
+    h.actions['codeagent-cli.startTurn'](
+      { sessionId: 'plain-npm-error', invocationId: 'inv-plain-npm-error', prompt: 'fixture prompt' },
+      context,
+    ),
+  );
+  assert.doesNotMatch(
+    JSON.stringify(events),
+    /fixture-sensitive-detail|Authentication required|node_modules|npm (?:ERR!|error)/,
+  );
+  assert.deepEqual(events.filter((event) => event.type === 'output'), []);
+  assert.equal(events.filter((event) => event.type === 'error').length, 1);
+  assert.equal(events[0].code, 'codeagent_extension_unavailable');
+  assert.match(events[0].message, /未能加载本地扩展/);
+  assert.deepEqual(events.at(-1), {
+    type: 'done',
+    outcome: 'failed',
+    errorCode: 'codeagent_extension_unavailable',
+  });
+});
+
+test('CLI never treats a nonzero plain-text exit as a completed answer', { timeout: 120_000 }, async (t) => {
+  const h = await activate(t, { env: { FAKE_CODEAGENT_CLI_FAILURE: 'plain-exit' } });
+  const context = scoped(h);
+  assert.equal(
+    (await h.actions['codeagent-cli.openSession']({ sessionId: 'plain-exit', instructions: 'fixture identity' }, context)).ok,
+    true,
+  );
+  const events = await Array.fromAsync(
+    h.actions['codeagent-cli.startTurn'](
+      { sessionId: 'plain-exit', invocationId: 'inv-plain-exit', prompt: 'fixture prompt' },
+      context,
+    ),
+  );
+  assert.deepEqual(events.filter((event) => event.type === 'output'), []);
+  const error = events.find((event) => event.type === 'error');
+  assert.equal(error.code, 'codeagent_cli_exit');
+  assert.match(error.message, /7/);
+  assert.deepEqual(events.at(-1), { type: 'done', outcome: 'failed', errorCode: 'codeagent_cli_exit' });
+});
+
 test('CLI keeps extension diagnostics out of chat and identifies incomplete turns', { timeout: 120_000 }, async (t) => {
   const h = await activate(t);
   const context = scoped(h, 120_000);
@@ -351,7 +756,104 @@ test('CLI keeps extension diagnostics out of chat and identifies incomplete turn
     }
     if (failure === 'exit') assert.match(errors[0].message, /7/);
     if (failure === 'warning') assert.ok(events.some((event) => event.type === 'tool_result'));
+    if (failure === 'truncated' || failure === 'exit') {
+      assert.ok(events.some((event) => event.type === 'output' && event.text === 'Starting'));
+    }
   }
+});
+
+test('CLI isolates structured exceptions and never accepts an extension diagnostic as an answer', { timeout: 120_000 }, async (t) => {
+  const h = await activate(t);
+  const context = scoped(h, 120_000);
+  for (const [failure, code, retained] of [
+    ['structured', 'codeagent_extension_unavailable', true],
+    ['structured-npm-raw', 'codeagent_extension_unavailable', true],
+    ['structured-clean', 'error_during_execution', true],
+    ['success-diagnostic', 'codeagent_extension_unavailable', false],
+  ]) {
+    h.env.FAKE_CODEAGENT_CLI_FAILURE = failure;
+    const sessionId = 'case-' + failure;
+    assert.equal(
+      (await h.actions['codeagent-cli.openSession']({ sessionId, instructions: 'fixture' }, context)).ok,
+      true,
+    );
+    const events = await Array.fromAsync(
+      h.actions['codeagent-cli.startTurn']({ sessionId, invocationId: 'turn-' + failure, prompt: 'fixture' }, context),
+    );
+    assert.doesNotMatch(JSON.stringify(events), /fixture-sensitive-detail|npm 插件|Authentication required|node_modules/);
+    const errors = events.filter((event) => event.type === 'error');
+    assert.deepEqual(errors.map((event) => event.code), [code]);
+    assert.equal(errors[0].disposition, 'terminal');
+    assert.equal(events.at(-1).outcome, 'failed');
+    assert.equal(events.at(-1).errorCode, code);
+    assert.equal(events.some((event) => event.type === 'output' && event.text === 'kept answer'), retained);
+    if (failure === 'structured-clean') assert.match(errors[0].message, /fixture structured failure/);
+  }
+});
+
+test('CLI emits a success receipt answer when no stream text arrived and preserves Markdown', { timeout: 120_000 }, async (t) => {
+  const h = await activate(t);
+  const context = scoped(h, 120_000);
+  h.env.FAKE_CODEAGENT_CLI_FAILURE = 'success-result-only';
+  assert.equal(
+    (await h.actions['codeagent-cli.openSession']({ sessionId: 'success-result-only', instructions: 'fixture' }, context)).ok,
+    true,
+  );
+  const events = await Array.fromAsync(
+    h.actions['codeagent-cli.startTurn'](
+      { sessionId: 'success-result-only', invocationId: 'turn-success-result-only', prompt: 'fixture' },
+      context,
+    ),
+  );
+  assert.equal(events[0].type, 'native_bound');
+  assert.deepEqual(events.slice(1), [
+    { type: 'output', text: '## 总结\n\n- 第一项\n  - 缩进子项\n\n    保留代码缩进\n' },
+    { type: 'done', outcome: 'completed' },
+  ]);
+});
+
+test('CLI keeps the real answer when a success receipt also carries an extension warning', { timeout: 120_000 }, async (t) => {
+  const h = await activate(t);
+  const context = scoped(h, 120_000);
+  h.env.FAKE_CODEAGENT_CLI_FAILURE = 'success-warning';
+  assert.equal(
+    (await h.actions['codeagent-cli.openSession']({ sessionId: 'success-warning', instructions: 'fixture' }, context)).ok,
+    true,
+  );
+  const events = await Array.fromAsync(
+    h.actions['codeagent-cli.startTurn'](
+      { sessionId: 'success-warning', invocationId: 'turn-success-warning', prompt: 'fixture' },
+      context,
+    ),
+  );
+  assert.doesNotMatch(JSON.stringify(events), /fixture-sensitive-detail|npm 插件|Authentication required|node_modules/);
+  assert.equal(events[0].type, 'native_bound');
+  assert.match(events[0].nativeSessionId, /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/);
+  assert.deepEqual(events.slice(1), [
+    { type: 'output', text: 'answer after warning\n' },
+    { type: 'done', outcome: 'completed' },
+  ]);
+});
+
+test('CLI fails a turn whose success receipt is followed by a nonzero exit but keeps the answer', { timeout: 120_000 }, async (t) => {
+  const h = await activate(t);
+  const context = scoped(h, 120_000);
+  h.env.FAKE_CODEAGENT_CLI_FAILURE = 'success-exit';
+  assert.equal(
+    (await h.actions['codeagent-cli.openSession']({ sessionId: 'success-exit', instructions: 'fixture' }, context)).ok,
+    true,
+  );
+  const events = await Array.fromAsync(
+    h.actions['codeagent-cli.startTurn'](
+      { sessionId: 'success-exit', invocationId: 'turn-success-exit', prompt: 'fixture' },
+      context,
+    ),
+  );
+  assert.ok(events.some((event) => event.type === 'output' && event.text === 'kept answer'));
+  const error = events.find((event) => event.type === 'error');
+  assert.equal(error.code, 'codeagent_cli_exit');
+  assert.match(error.message, /7/);
+  assert.deepEqual(events.at(-1), { type: 'done', outcome: 'failed', errorCode: 'codeagent_cli_exit' });
 });
 
 test('codeagent-cli cancel aborts the helper process tree', { timeout: 120_000 }, async (t) => {

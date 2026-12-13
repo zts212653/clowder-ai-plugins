@@ -75,6 +75,23 @@ export function resolveConfigDir(input = {}, env = process.env) {
   return override ? resolve(override) : resolve(join(hostHome, '.cac'));
 }
 
+/**
+ * CLI child environment. The helper process may itself be launched with a Host scratch profile,
+ * while a terminal run resolves `.cac`, credentials and the extension cache from the user
+ * profile. Pin the same profile and config directory the adapter reads, and keep helper
+ * plumbing out of the agent. Operator options such as NODE_OPTIONS are left untouched.
+ * `home` overrides the profile only for the isolated catalog probe.
+ */
+export function buildCliChildEnv(input = {}, { baseEnv = process.env, home = '' } = {}) {
+  const env = { ...baseEnv };
+  delete env.AGENT_ADAPTER_INPUT_FILE;
+  const hostHome = cleanString(home) || resolveHostHome(input, baseEnv);
+  env.HOME = hostHome;
+  env.USERPROFILE = hostHome;
+  env[CONFIG_DIR_ENV] = resolveConfigDir(input, baseEnv);
+  return env;
+}
+
 export function projectSlugsFor(cwd) {
   const resolved = resolve(String(cwd || ''));
   const real = canonicalDir(resolved);

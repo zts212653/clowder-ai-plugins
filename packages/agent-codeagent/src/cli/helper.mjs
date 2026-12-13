@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { filterCliArgs, probeCliCapabilities, readCliModels } from '../capabilities.mjs';
 import {
+  buildCliChildEnv,
   prepareShadowHome,
   readLocalConfigSnapshot,
   resolveCodeAgentCommand,
@@ -23,17 +24,6 @@ function send(frame) {
   return process.stdout.write(text) ? undefined : once(process.stdout, 'drain');
 }
 
-function buildChildEnv(baseEnv, shadowHome, configDir) {
-  const env = {
-    ...baseEnv,
-    HOME: shadowHome,
-    USERPROFILE: shadowHome,
-    CODEAGENT3_CONFIG_DIR: configDir,
-  };
-  delete env.AGENT_ADAPTER_INPUT_FILE;
-  return env;
-}
-
 const cleanText = (value) => (typeof value === 'string' ? value.trim() : '');
 
 async function runDetect(input) {
@@ -45,7 +35,11 @@ async function runDetect(input) {
     await send({ status: 'not-installed', reason: 'codeagent_binary_not_found' });
     return;
   }
-  const caps = await probeCliCapabilities(resolved, args, { cwd: input.workspace, env: process.env, checkModels: true });
+  const caps = await probeCliCapabilities(resolved, args, {
+    cwd: input.workspace,
+    env: buildCliChildEnv(input),
+    checkModels: true,
+  });
   if (!caps.reachable) {
     await send({ status: 'unavailable', reason: caps.reason || 'codeagent_cli_unreachable' });
     return;
@@ -73,9 +67,12 @@ async function runCatalog(input) {
   let models = [];
   let source = 'unavailable';
   if (resolved && input.runHome) {
-    const caps = await probeCliCapabilities(resolved, args, { cwd: input.workspace, env: process.env });
+    const caps = await probeCliCapabilities(resolved, args, {
+      cwd: input.workspace,
+      env: buildCliChildEnv(input),
+    });
     const shadowHome = prepareShadowHome({ hostHome, configDir, runHome: input.runHome, mcpServers: {} });
-    const env = buildChildEnv(process.env, shadowHome, configDir);
+    const env = buildCliChildEnv(input, { home: shadowHome });
     if (caps.reachable && caps.supportsServe) {
       let server;
       try {
@@ -193,7 +190,11 @@ async function runTurn(input) {
     return;
   }
 
-  const caps = await probeCliCapabilities(resolved, args, { cwd: input.workspace, env: process.env, checkModels: true });
+  const caps = await probeCliCapabilities(resolved, args, {
+    cwd: input.workspace,
+    env: buildCliChildEnv(input),
+    checkModels: true,
+  });
   if (!caps.reachable) {
     await send({ event: 'failure', code: 'codeagent_unavailable', message: caps.reason || 'CodeAgent CLI is unreachable' });
     return;
@@ -259,7 +260,7 @@ async function runTurn(input) {
   const prompt = await readFrozenPrompt(input.prompt);
   const child = spawnCodeAgent(resolved, [...args, ...filtered.args], {
     cwd: input.workspace,
-    env: process.env,
+    env: buildCliChildEnv(input),
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   child.on('error', () => {});
@@ -313,8 +314,10 @@ if (mode === 'detect') {
     send({ event: 'failure', code: 'resume_unavailable', reason: error?.message ?? 'codeagent_check_failed' }),
   );
 } else if (mode === 'turn') {
-  await runTurn(launch).catch(async (error) => {
-    await send({ event: 'failure', code: 'codeagent_cli_failed', message: error?.message ?? 'codeagent_cli_failed' });
+  await runTurn(launch).catch(async () => {
+    // Keep the exception (which may contain local paths) off the protocol; the Host settles
+    // this as a typed failed turn instead of reading it as assistant prose.
+    await send({ event: 'failure', code: 'codeagent_cli_failed', message: 'CodeAgent CLI 运行失败。' });
     process.exitCode = 1;
   });
 } else {

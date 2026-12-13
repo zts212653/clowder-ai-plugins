@@ -145,6 +145,19 @@ if (process.env.FAKE_CODEAGENT_CLI_PID_LOG) {
   appendFileSync(process.env.FAKE_CODEAGENT_CLI_PID_LOG, process.pid + '\n');
 }
 
+if (process.env.FAKE_CODEAGENT_CLI_EXPECT_CHILD_ENV === '1') {
+  if (process.env.AGENT_ADAPTER_INPUT_FILE) violation('adapter descriptor leaked into the CLI');
+  const home = process.env.FAKE_CODEAGENT_CLI_EXPECT_HOME;
+  if (!home || process.env.HOME !== home || process.env.USERPROFILE !== home) {
+    violation('CLI profile home drifted from the host home');
+  }
+  const configDir = process.env.FAKE_CODEAGENT_CLI_EXPECT_CONFIG_DIR;
+  if (!configDir || process.env.CODEAGENT3_CONFIG_DIR !== configDir) {
+    violation('CLI config directory drifted');
+  }
+  if (process.env.NODE_OPTIONS !== '--no-warnings') violation('CLI node options drifted');
+}
+
 if (process.env.FAKE_CODEAGENT_CLI_EXPECT_MCP !== undefined) {
   const expected = JSON.parse(process.env.FAKE_CODEAGENT_CLI_EXPECT_MCP);
   const configs = parsed.values['--mcp-config'];
@@ -196,10 +209,100 @@ if (failure === 'extension' || failure === 'warning') {
   console.log('npm 插件下载失败: Authentication required. fixture-sensitive-detail');
   if (failure === 'extension') process.exit(1);
 }
+if (failure === 'plain-warning') {
+  console.log('npm 插件下载失败: Authentication required. fixture-sensitive-detail');
+  console.log('legacy answer after warning');
+  process.exit(0);
+}
+if (failure === 'plain-failure') {
+  console.log('npm 插件下载失败: Authentication required. fixture-sensitive-detail');
+  console.log('Authentication required');
+  console.log('    at node_modules/fixture/index.js:1:1');
+  console.log('npm ERR! code E401');
+  process.exit(0);
+}
+if (failure === 'plain-npm-error') {
+  console.log('npm ERR! code E401');
+  console.log('npm error code E403');
+  console.log('Authentication required');
+  console.log('    at C:\\Users\\fixture\\node_modules\\fixture\\index.js:1:1');
+  process.exit(0);
+}
+if (failure === 'plain-exit') {
+  console.log('partial answer');
+  process.exit(7);
+}
 if (failure === 'truncated' || failure === 'exit') {
   write({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fixture-model' });
   write({ type: 'assistant', session_id: sessionId, message: { id: 'partial', content: [{ type: 'text', text: 'Starting' }] } });
   process.exit(failure === 'exit' ? 7 : 0);
+}
+if (
+  ['structured', 'structured-npm-raw', 'structured-clean', 'success-diagnostic', 'success-warning', 'success-exit', 'success-result-only'].includes(
+    failure,
+  )
+) {
+  write({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fixture-model' });
+  if (!['success-diagnostic', 'success-warning', 'success-result-only'].includes(failure)) {
+    write({
+      type: 'assistant',
+      session_id: sessionId,
+      message: { id: 'kept', content: [{ type: 'text', text: 'kept answer' }] },
+    });
+  }
+  const receipt = { type: 'result', session_id: sessionId, num_turns: 1 };
+  if (failure === 'structured') {
+    write({
+      ...receipt,
+      subtype: 'error_during_execution',
+      is_error: true,
+      result:
+        'npm 插件下载失败: Authentication required. fixture-sensitive-detail\n' +
+        'Authentication required\n' +
+        '    at C:\\Users\\fixture\\node_modules\\fixture\\index.js:1:1',
+    });
+  } else if (failure === 'structured-npm-raw') {
+    write({
+      ...receipt,
+      subtype: 'error_during_execution',
+      is_error: true,
+      result:
+        'npm ERR! code E401\n' +
+        'npm error code E403\n' +
+        'Authentication required\n' +
+        '    at C:\\Users\\fixture\\node_modules\\fixture\\index.js:1:1',
+    });
+  } else if (failure === 'structured-clean') {
+    write({ ...receipt, subtype: 'error_during_execution', is_error: true, result: 'fixture structured failure' });
+  } else if (failure === 'success-diagnostic') {
+    write({
+      ...receipt,
+      subtype: 'success',
+      is_error: false,
+      result: 'npm 插件下载失败: Authentication required. fixture-sensitive-detail',
+    });
+  } else if (failure === 'success-warning') {
+    write({
+      ...receipt,
+      subtype: 'success',
+      is_error: false,
+      result:
+        'npm 插件下载失败: Authentication required. fixture-sensitive-detail\n' +
+        'Authentication required\n' +
+        '    at C:\\Users\\fixture\\node_modules\\fixture\\index.js:1:1\n' +
+        'answer after warning',
+    });
+  } else if (failure === 'success-result-only') {
+    write({
+      ...receipt,
+      subtype: 'success',
+      is_error: false,
+      result: '## 总结\n\n- 第一项\n  - 缩进子项\n\n    保留代码缩进\n',
+    });
+  } else {
+    write({ ...receipt, subtype: 'success', is_error: false, result: 'kept answer' });
+  }
+  process.exit(failure === 'success-exit' ? 7 : 0);
 }
 
 if (process.env.FAKE_CODEAGENT_CLI_SLOW === '1') {
