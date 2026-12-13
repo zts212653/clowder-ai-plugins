@@ -53,6 +53,7 @@ test('public runtime sources declare a catalog destination or a reviewed noncata
     'official.superagent', // Admission pending: https://github.com/zts212653/clowder-ai-plugins/issues/214
     'official.tripo-studio', // Source-only installation.
     'official.mobile-gateway', // Source-only while F124's first phone build is installed from a local directory; catalog admission is decided after the owner's dogfood.
+    'official.client-updater', // Local archive until the compatible desktop shell and its rollback have passed installed acceptance.
     'official.usage-lens', // Source-only Phase 2 build; catalog admission follows its acceptance review.
     'official.agent-codeagent', // Source-only until the intranet serve MCP injection and 1.2605 / 1.2615 version checks pass on real installs.
   ]);

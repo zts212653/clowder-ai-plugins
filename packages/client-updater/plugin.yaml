@@ -1,0 +1,87 @@
+pluginId: official.client-updater
+version: 0.1.0-alpha.1
+contractVersion: 0.4.0-candidate.0
+name: 客户端更新
+description:
+  default: 从公开 GitHub Releases 或受信内网静态清单检查客户端更新；由宿主执行下载、校验、切槽与重启，插件只提供选轨状态。
+  translations:
+    en: Check client updates from public GitHub Releases or a trusted internal manifest. The Host performs download, verification, slot switching and restart; the plugin only selects a track and presents state.
+icon: { type: svg, src: assets/icon.svg }
+steps:
+  - text: 默认使用公开 GitHub 源；内网静态源改为 generic-manifest 并填写 update-manifest.json 地址。
+  - text: 启用后由宿主静默检查；发现更新时按配置自动下载，就绪后一键重启。
+  - text: 只有显式填写的内网 origin 才允许明文 HTTP；局域网带凭据时须使用 HTTPS。
+configuration:
+  - key: source
+    label: 更新源
+    description: 公开 GitHub Releases 或通用静态 update-manifest.json。
+    kind: select
+    required: false
+    default: github-releases
+    options:
+      - { value: github-releases, label: GitHub Releases }
+      - { value: generic-manifest, label: 通用静态清单（内网） }
+  - key: owner
+    label: GitHub 仓库所有者
+    kind: string
+    required: false
+    default: zts212653
+  - key: repo
+    label: GitHub 仓库名称
+    kind: string
+    required: false
+    default: clowder-ai
+  - key: githubBase
+    label: GitHub API 地址
+    description: 公开 GitHub 保持默认。兼容服务可使用 /api/v3，清单和文件需允许匿名下载。
+    kind: string
+    required: false
+    default: https://api.github.com
+  - key: githubToken
+    label: GitHub 访问令牌（可选）
+    description: 仅通过 host.secrets.get 读取，只发送到 GitHub API origin，不随清单或安装包请求转发。
+    kind: secret
+    required: false
+  - key: manifestUrl
+    label: 通用清单地址
+    description: 使用通用静态清单时填写；支持内网/企业静态源，资产可位于同一 origin。
+    kind: string
+    required: false
+  - key: headers
+    label: 通用清单请求头 JSON（可选）
+    description: 仅通过 host.secrets.get 读取，供同源清单与文件下载使用。格式如 {"authorization":"Bearer ..."}。
+    kind: secret
+    required: false
+  - key: channel
+    label: 更新通道
+    kind: select
+    required: false
+    default: stable
+    options:
+      - { value: stable, label: 稳定版 }
+      - { value: beta, label: 测试版 }
+  - key: autoCheck
+    label: 自动检查更新
+    kind: boolean
+    required: false
+    default: true
+  - key: autoDownload
+    label: 自动后台下载
+    kind: boolean
+    required: false
+    default: true
+  - key: allowInsecureOrigin
+    label: 显式受信内网 origin（可选）
+    description: 仅可填写一个 loopback 或 RFC 1918 origin，例如 http://127.0.0.1:8080；公网与多 origin 一律拒绝。
+    kind: string
+    required: false
+features:
+  - id: client-updater
+    name: 客户端更新
+    resources:
+      - type: host-capability
+        id: client-updates
+runtime:
+  transport: builtin
+  entrypoint: dist/index.js
+  dataDirectory: client-updater
