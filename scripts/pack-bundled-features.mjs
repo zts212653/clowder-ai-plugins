@@ -6,6 +6,13 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
+import {
+  assertArchiveDestination,
+  assertFeatureManifest,
+  resolveFeedbackVariant,
+  selectBundledFeatures,
+} from './bundled-feature-selection.mjs';
+
 // Build the workspace packages first, including the GenOffice renderer. Run
 // with Windows x64 Node 24 and the locked memory archives already cached locally.
 const [destination, ...extra] = process.argv.slice(2);
@@ -18,16 +25,8 @@ const npm = process.env.npm_execpath?.endsWith('npm-cli.js')
   ? process.env.npm_execpath
   : join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
 const root = fileURLToPath(new URL('../packages/', import.meta.url));
-const packages = [
-  'feedback',
-  'feedback-intern',
-  'genoffice-docx',
-  'github-operations',
-  'memory-plugin',
-  'quick-phrases',
-  'storage-governance',
-  'paas-easter-egg',
-];
+const variant = resolveFeedbackVariant();
+const packages = selectBundledFeatures(variant);
 
 async function canonicalContentDigest(directory) {
   const hash = createHash('sha512');
@@ -53,6 +52,7 @@ async function canonicalContentDigest(directory) {
 
 await mkdir(destination, { recursive: true });
 const requiredDestination = await realpath(destination);
+assertArchiveDestination(await readdir(requiredDestination), variant);
 const staging = await mkdtemp(join(requiredDestination, '.pack-'));
 try {
   const verified = [];
@@ -78,6 +78,7 @@ try {
     execFileSync('tar', ['-xzf', '../' + filename], { cwd: unpacked, windowsHide: true });
     const packageRoot = join(unpacked, 'package');
     const manifest = parse(await readFile(join(packageRoot, 'plugin.yaml'), 'utf8'));
+    assertFeatureManifest(variant, name, manifest);
     const packed = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
     assert.equal(packed.name, '@clowder-ai/' + name);
     assert.equal(manifest.version, packed.version);
