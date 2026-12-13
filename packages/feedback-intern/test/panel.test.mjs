@@ -143,7 +143,7 @@ test('a failed open does not auto-copy and leaves the clipboard untouched', asyn
 });
 
 test('a present analysis threadUrl is copied verbatim through clipboard.text only', async () => {
-  const threadUrl = 'https://example.test/threads/analysis-1';
+  const threadUrl = 'https://example.test/thread/analysis-1';
   const { panel, document, window, calls } = harness({
     analysis: { state: 'running', threadUrl, hash: 'hash-1', material: '' },
     clipboardResult: true,
@@ -161,7 +161,7 @@ test('a present analysis threadUrl is copied verbatim through clipboard.text onl
 });
 
 test('only a true clipboard receipt reports the analysis link as copied', async () => {
-  const threadUrl = 'https://example.test/threads/analysis-1';
+  const threadUrl = 'https://example.test/thread/analysis-1';
   for (const clipboardResult of [false, undefined, {}, 'true', 1]) {
     const { panel, document, calls } = harness({
       analysis: { state: 'running', threadUrl, hash: 'hash-1', material: '' },
@@ -177,7 +177,7 @@ test('only a true clipboard receipt reports the analysis link as copied', async 
 
 test('a rejected clipboard write for the analysis link fails without opening anything', async () => {
   const { panel, document, window, calls } = harness({
-    analysis: { state: 'running', threadUrl: 'https://example.test/threads/analysis-1', hash: 'hash-1', material: '' },
+    analysis: { state: 'running', threadUrl: 'https://example.test/thread/analysis-1', hash: 'hash-1', material: '' },
     clipboardFails: true,
   });
   await panel.boot();

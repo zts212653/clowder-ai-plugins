@@ -26,6 +26,18 @@ function findTag(node, tag) {
   }
   return null;
 }
+function findByLabel(node, label) {
+  if (node.tagName === 'BUTTON' && node.getAttribute('aria-label') === label) return node;
+  for (const child of node.children) {
+    const found = findByLabel(child, label);
+    if (found) return found;
+  }
+  return null;
+}
+function hasDisabledAncestor(node) {
+  for (let parent = node.parentNode; parent; parent = parent.parentNode) if (parent.disabled) return true;
+  return false;
+}
 function change(node, value = node.value) {
   const listener = node.listeners.change?.[0];
   if (!listener) throw new Error(`no change listener on ${node.tagName} ${node.value}`);
@@ -54,13 +66,21 @@ function harness(options = {}) {
   const call = async input => {
     calls.push(input);
     if (input.op === 'bootstrap') {
+      if (input.feedbackId === 'fb-2') {
+        return {
+          settings: { project: 'innersource/clowder-ai_G/clowder-ai', issueCreateUrl },
+          draft: { ...draft, id: 'fb-2', report: { ...draft.report, body: 'draft two' } }, revision: 1, items: [],
+          clients: [{ id: 'a', label: '成员甲', model: 'model-a' }], analysis: undefined,
+        };
+      }
       return {
         settings: { project: 'innersource/clowder-ai_G/clowder-ai', issueCreateUrl },
-        draft: options.draft ?? draft, revision: 1, items: [],
+        draft: 'draft' in options ? options.draft : draft, revision: 1, items: [],
         clients: [{ id: 'a', label: '成员甲', model: 'model-a' }, { id: 'b', label: '成员乙', model: 'model-b' }],
         analysis: options.analysis,
       };
     }
+    if (input.op === 'new') return {};
     if (input.op === 'save') {
       return { draft: { ...draft, report: input.report }, revision: 2, items: [], selectionSaved: true };
     }
@@ -83,10 +103,13 @@ function harness(options = {}) {
       };
     }
     if (input.op === 'analysis-status') {
-      return { analysis: { id: 'run', state: 'running', clientId: 'a', hash: 'hash-a', threadUrl } };
+      const status = typeof options.statusAnalysis === 'function'
+        ? await options.statusAnalysis(input)
+        : options.statusAnalysis;
+      return { analysis: status ?? { id: 'run', state: 'running', clientId: 'a', hash: 'hash-a', threadUrl } };
     }
     if (input.op === 'cancel-analysis') {
-      return { analysis: { id: 'run', state: 'cancelled', error: '后端停止原因' } };
+      return { analysis: { id: 'run', state: 'cancelled', error: '后端停止原因', clientId: 'a', hash: 'hash-a', threadUrl } };
     }
     throw new Error(`unexpected call ${input.op}`);
   };
@@ -158,7 +181,7 @@ test('switching the member before the preview clears the prepared hash and only 
   assert.equal(calls.some(call => call.op === 'analyze'), false, 'changing the member must not send');
 });
 
-test('analysis in progress shows a disabled primary label and keeps the secondary stop and direct session actions', async () => {
+test('analysis in progress keeps a disabled primary action, puts a labelled square stop on the progress line, and retains session actions', async () => {
   const { panel, document, calls, bridges } = harness({
     analysis: { id: 'run', state: 'running', clientId: 'a', hash: 'hash-a', material: 'MATERIAL-CANARY', threadUrl, progress: '正在分析' },
   });
@@ -170,7 +193,16 @@ test('analysis in progress shows a disabled primary label and keeps the secondar
   assert.equal(busy.className, 'primary');
   assert.equal(busy.disabled, true);
   assert.equal(busy.getAttribute('aria-busy'), 'true');
-  assert.equal(findButton(app, '停止等待').className, 'secondary');
+  const stop = findByLabel(app, '停止等待，保留草稿');
+  assert.ok(stop, 'the stop control is named for keyboard and assistive access');
+  assert.equal(stop.type, 'button');
+  assert.equal(stop.className, 'stop-icon');
+  assert.equal(stop.textContent, '■', 'the stop control is an icon, not a parallel text button');
+  assert.equal(stop.getAttribute('title'), '停止等待，保留草稿');
+  assert.equal(stop.disabled, false);
+  assert.equal(hasDisabledAncestor(stop), false, 'the only actionable control must not sit under a disabled ancestor');
+  assert.equal(stop.parentNode.className, 'notice analysis-progress');
+  assert.equal(findButton(app, '停止等待'), null, 'no separate stop text is placed beside the main action');
   const open = findButton(app, '打开分析会话');
   assert.equal(open.className, 'secondary');
   assert.equal(findButton(app, '复制分析会话链接').className, 'secondary');
@@ -180,7 +212,157 @@ test('analysis in progress shows a disabled primary label and keeps the secondar
   await click(findButton(app, '复制分析会话链接'));
   assert.deepEqual(bridges.at(-1), { type: 'clipboard.text', value: threadUrl });
   assert.equal(bridges.some(bridge => bridge.type === 'download'), false);
+  await click(stop);
+  assert.equal(calls.at(-1).op, 'cancel-analysis');
+  assert.equal(calls.at(-1).feedbackId, 'fb-1');
+  assert.equal(panel.state.analysis.state, 'cancelled');
+  assert.equal(panel.state.report.body, 'draft body', 'stopping local waiting keeps the draft');
+  assert.equal(panel.state.stage, 'analysis');
+  assert.match(panel.state.notice, /已停止等待/);
+  assert.equal(findByLabel(document.getElementById('app'), '停止等待，保留草稿'), null, 'the stop control is removed after cancellation');
+  assert.ok(findButton(document.getElementById('app'), '打开分析会话'), 'the stopped run can still be opened');
+  assert.ok(findButton(document.getElementById('app'), '复制分析会话链接'), 'the stopped run link can still be copied');
   assert.equal(calls.some(call => call.op === 'analyze'), false, 'rendering progress must not start a run');
+});
+
+test('a normally completed report keeps working open and copy actions in review and after returning to edit', async () => {
+  const completed = {
+    id: 'run', state: 'ready', clientId: 'a', hash: 'hash-a', material: 'MATERIAL-CANARY',
+    threadUrl, title: 'bug: 已完成', body: '# bug: 已完成\n\n分析报告正文',
+  };
+  const { panel, document, calls, bridges } = harness({
+    analysis: { id: 'run', state: 'running', clientId: 'a', hash: 'hash-a', material: 'MATERIAL-CANARY', threadUrl, progress: '正在分析' },
+    statusAnalysis: completed,
+  });
+  await panel.boot();
+  await panel.refreshAnalysis();
+  assert.equal(panel.state.stage, 'review');
+  assert.equal(panel.state.report.body, completed.body);
+  const app = document.getElementById('app');
+  assert.equal(findButton(app, '打开 CodeHub 新建页').className, 'primary', 'the manual handoff stays the main action');
+  assert.equal(findButton(app, '打开分析会话').className, 'secondary');
+  assert.equal(findButton(app, '复制分析会话链接').className, 'secondary');
+  await click(findButton(app, '打开分析会话'));
+  assert.deepEqual(bridges.at(-1), { type: 'openThread', value: 'run-1' }, 'only the pure ID reaches the host');
+  assert.equal(bridges.some(bridge => bridge.type === 'openUrl'), false, 'the session URL is never a navigation target');
+  await click(findButton(app, '复制分析会话链接'));
+  assert.deepEqual(bridges.at(-1), { type: 'clipboard.text', value: threadUrl }, 'copy is a separate explicit click');
+  await click(findButton(app, '返回编辑'));
+  assert.equal(panel.state.stage, 'edit');
+  const edited = document.getElementById('app');
+  assert.ok(findButton(edited, '打开分析会话'), 'the current draft keeps the session after returning to edit');
+  assert.ok(findButton(edited, '复制分析会话链接'));
+  await click(findButton(edited, '打开分析会话'));
+  assert.deepEqual(bridges.at(-1), { type: 'openThread', value: 'run-1' });
+  assert.equal(calls.some(call => call.op === 'analyze'), false, 'reviewing a completed report never resends');
+});
+
+test('switching or starting a draft drops the previous projected session', async () => {
+  const { panel, document, calls } = harness({
+    analysis: { id: 'run', state: 'running', clientId: 'a', hash: 'hash-a', material: 'MATERIAL-CANARY', threadUrl, progress: '正在分析' },
+  });
+  await panel.boot();
+  assert.ok(findButton(document.getElementById('app'), '打开分析会话'));
+  await panel.loadDraft('fb-2');
+  assert.equal(panel.state.feedbackId, 'fb-2');
+  assert.equal(panel.state.analysis, undefined);
+  assert.equal(findButton(document.getElementById('app'), '打开分析会话'), null, 'the old session must not follow another draft');
+  assert.equal(findButton(document.getElementById('app'), '复制分析会话链接'), null);
+  await panel.loadDraft('fb-1');
+  assert.ok(findButton(document.getElementById('app'), '打开分析会话'));
+  await panel.startNew();
+  assert.equal(panel.state.feedbackId, undefined);
+  assert.equal(panel.state.analysis, undefined);
+  assert.equal(findButton(document.getElementById('app'), '打开分析会话'), null, 'a new draft starts without a session');
+  assert.equal(findButton(document.getElementById('app'), '复制分析会话链接'), null);
+  assert.equal(calls.filter(call => call.op === 'new').length, 1);
+});
+
+test('bootstrap without a draft ignores a projected analysis and stays on edit', async () => {
+  const { panel, document, calls, bridges } = harness({
+    draft: null,
+    analysis: { id: 'run', state: 'running', clientId: 'a', hash: 'hash-a', material: 'MATERIAL-CANARY', threadUrl, progress: '正在分析' },
+  });
+  await panel.boot();
+  assert.equal(panel.state.stage, 'edit');
+  assert.equal(panel.state.analysis, undefined);
+  assert.deepEqual(calls.map(call => call.op), ['bootstrap'], 'an unbound analysis must not poll or send');
+  assert.equal(findButton(document.getElementById('app'), '打开分析会话'), null);
+  assert.equal(findButton(document.getElementById('app'), '复制分析会话链接'), null);
+  assert.deepEqual(bridges, []);
+});
+
+test('a late analysis status for a previous draft never overwrites the switched draft', async () => {
+  let releaseStatus;
+  const pendingStatus = new Promise(resolve => { releaseStatus = resolve; });
+  const { panel, document, bridges } = harness({
+    analysis: { id: 'run', state: 'running', clientId: 'a', hash: 'hash-a', material: 'MATERIAL-CANARY', threadUrl, progress: '正在分析' },
+    statusAnalysis: () => pendingStatus,
+  });
+  await panel.boot();
+  const pending = panel.refreshAnalysis();
+  await panel.loadDraft('fb-2');
+  releaseStatus({
+    id: 'run', state: 'ready', clientId: 'a', hash: 'hash-a', threadUrl,
+    title: 'bug: 迟到报告', body: 'LATE-BODY',
+  });
+  assert.equal(await pending, undefined, 'the stale answer is discarded');
+  assert.equal(panel.state.feedbackId, 'fb-2');
+  assert.equal(panel.state.analysis, undefined);
+  assert.equal(panel.state.report.body, 'draft two', 'the switched draft keeps its own report');
+  assert.equal(panel.state.stage, 'edit');
+  assert.equal(panel.state.notice, '已打开草稿');
+  const app = document.getElementById('app');
+  assert.equal(findButton(app, '打开分析会话'), null);
+  assert.equal(findButton(app, '复制分析会话链接'), null);
+  assert.deepEqual(bridges, [], 'a discarded result never copies or opens');
+  await assert.rejects(() => panel.copyAnalysisLink());
+  assert.deepEqual(bridges, []);
+});
+
+test('a late analysis status after stopping waiting is discarded and the stopped draft stays usable', async () => {
+  let releaseStatus;
+  const pendingStatus = new Promise(resolve => { releaseStatus = resolve; });
+  const { panel, document, bridges } = harness({
+    analysis: { id: 'run', state: 'running', clientId: 'a', hash: 'hash-a', material: 'MATERIAL-CANARY', threadUrl, progress: '正在分析' },
+    statusAnalysis: () => pendingStatus,
+  });
+  await panel.boot();
+  const pending = panel.refreshAnalysis();
+  await panel.cancelAnalysis();
+  releaseStatus({
+    id: 'run', state: 'ready', clientId: 'a', hash: 'hash-a', threadUrl,
+    title: 'bug: 迟到报告', body: 'LATE-BODY',
+  });
+  assert.equal(await pending, undefined, 'a stop invalidates the in-flight answer');
+  assert.equal(panel.state.analysis.state, 'cancelled');
+  assert.equal(panel.state.report.body, 'draft body', 'stopping keeps the draft');
+  assert.equal(panel.state.stage, 'analysis');
+  assert.match(panel.state.notice, /已停止等待/);
+  const app = document.getElementById('app');
+  assert.equal(findByLabel(app, '停止等待，保留草稿'), null, 'the stop control is gone');
+  await click(findButton(app, '打开分析会话'));
+  assert.deepEqual(bridges.at(-1), { type: 'openThread', value: 'run-1' }, 'the valid session still opens');
+  await click(findButton(app, '复制分析会话链接'));
+  assert.deepEqual(bridges.at(-1), { type: 'clipboard.text', value: threadUrl }, 'the valid session still copies');
+});
+
+test('a missing or untrusted session offers neither open nor copy and never reaches a bridge', async () => {
+  for (const analysis of [
+    { id: 'run', state: 'running', hash: 'hash-a', material: '', progress: '正在分析' },
+    { id: 'run', state: 'running', hash: 'hash-a', material: '', progress: '正在分析', threadUrl: 'javascript:alert(1)' },
+    { id: 'run', state: 'running', hash: 'hash-a', material: '', progress: '正在分析', threadUrl: 'https://host.example/thread/1/extra' },
+  ]) {
+    const { panel, document, bridges } = harness({ analysis });
+    await panel.boot();
+    const app = document.getElementById('app');
+    assert.equal(findButton(app, '打开分析会话'), null, String(analysis.threadUrl));
+    assert.equal(findButton(app, '复制分析会话链接'), null, String(analysis.threadUrl));
+    assert.deepEqual(bridges, [], String(analysis.threadUrl));
+    await assert.rejects(() => panel.copyAnalysisLink(), String(analysis.threadUrl));
+    assert.deepEqual(bridges, [], 'an invalid URL must never reach clipboard.text');
+    assert.equal(panel.state.error, '', String(analysis.threadUrl));
+  }
 });
 
 test('a local HTTP session opens through openThread with a pure ID, never through openUrl', async () => {
@@ -222,6 +404,8 @@ test('a rejected openThread stays handled and leaves the session copy available'
   assert.match(panel.state.error, /宿主拒绝打开会话/);
   assert.equal(panel.state.notice, '');
   assert.ok(findButton(document.getElementById('app'), '复制分析会话链接'));
+  await click(findButton(document.getElementById('app'), '复制分析会话链接'));
+  assert.deepEqual(bridges.at(-1), { type: 'clipboard.text', value: threadUrl }, 'a valid session stays manually copyable after a refused open');
   assert.equal(bridges.some(bridge => bridge.type === 'openUrl'), false);
 });
 
@@ -248,7 +432,7 @@ test('only the exact Host http(s) /thread/<id> shape yields a pure session ID', 
   ]) assert.equal(analysisThreadId(url), undefined, String(url));
 });
 
-test('an invalid session URL hides the open action but keeps copy available', async () => {
+test('an invalid session URL hides both actions and a direct copy stays off the clipboard', async () => {
   for (const invalidUrl of [
     'javascript:alert(1)', 'https://user:pass@host.example/thread/1',
     'https://host.example/thread/1?x=1', 'https://host.example/thread/1#x',
@@ -260,8 +444,11 @@ test('an invalid session URL hides the open action but keeps copy available', as
     await panel.boot();
     const app = document.getElementById('app');
     assert.equal(findButton(app, '打开分析会话'), null, invalidUrl);
-    assert.ok(findButton(app, '复制分析会话链接'), invalidUrl);
+    assert.equal(findButton(app, '复制分析会话链接'), null, invalidUrl);
     assert.deepEqual(bridges, [], invalidUrl);
+    await assert.rejects(() => panel.copyAnalysisLink(), invalidUrl);
+    await assert.rejects(() => panel.openAnalysisSession(), invalidUrl);
+    assert.deepEqual(bridges, [], `${invalidUrl} must not reach openThread or clipboard.text`);
     assert.equal(panel.state.error, '', invalidUrl);
   }
 });

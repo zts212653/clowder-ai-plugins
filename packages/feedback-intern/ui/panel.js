@@ -71,12 +71,15 @@ export function createPanel({
       state.report = { kind: 'bug', title: '', body: '', attachments: [] };
       state.clientId = state.clients[0]?.id ?? '';
     }
-    state.analysis = value.analysis;
-    state.material = value.analysis?.material ?? '';
-    state.hash = value.analysis?.hash ?? '';
-    const analysisState = value.analysis?.state;
+    // A session is trusted only when bootstrap binds it to an actual draft.
+    state.analysis = value.draft ? value.analysis : undefined;
+    state.material = state.analysis?.material ?? '';
+    state.hash = state.analysis?.hash ?? '';
+    // Judge the stage from the state the panel actually trusts, so bootstrap
+    // without a draft ignores any projected analysis it did not bind.
+    const analysisState = state.analysis?.state;
     state.stage = analysisState && analysisState !== 'ready' ? 'analysis' : 'edit';
-    if (value.analysis?.state === 'ready') state.notice = '已有一条分析报告，可在编辑页采用并检查。';
+    if (analysisState === 'ready') state.notice = '已有一条分析报告，可在编辑页采用并检查。';
     if (['preparing', 'starting', 'running', 'blocked'].includes(analysisState)) schedulePoll();
   }
 
@@ -131,6 +134,7 @@ export function createPanel({
     if (state.feedbackId === id) {
       state.feedbackId = undefined; state.revision = undefined; state.draft = undefined;
       state.report = { kind: 'bug', title: '', body: '', attachments: [] };
+      state.analysis = undefined; state.material = ''; state.hash = '';
     }
     state.notice = '草稿已删除';
     render();
@@ -164,7 +168,12 @@ export function createPanel({
   }
   async function refreshAnalysis() {
     if (!state.feedbackId) return;
-    const value = await call({ op: 'analysis-status', feedbackId: state.feedbackId });
+    // Bind the request to the draft and run that are current when it leaves.
+    // A late answer must not overwrite a switched/new/deleted draft or a stop.
+    const feedbackId = state.feedbackId;
+    const current = state.analysis;
+    const value = await call({ op: 'analysis-status', feedbackId });
+    if (state.feedbackId !== feedbackId || state.analysis !== current) return undefined;
     state.analysis = value.analysis;
     if (state.analysis?.state === 'ready') {
       state.report.title = state.analysis.title;
@@ -203,7 +212,7 @@ export function createPanel({
     const value = await call({ op: 'cancel-analysis', feedbackId: state.feedbackId });
     state.analysis = value.analysis;
     state.stage = 'analysis';
-    state.notice = '已停止等待；分析对话可在宿主中查看。';
+    state.notice = '已停止等待，草稿已保留；分析对话可在宿主中查看。';
     cancel(poll);
     render();
   }
@@ -224,7 +233,7 @@ export function createPanel({
   }
   async function copyAnalysisLink() {
     const url = state.analysis?.threadUrl;
-    if (!url) throw new Error('当前没有可复制的分析会话链接');
+    if (!state.feedbackId || !analysisThreadId(url)) throw new Error('当前没有可复制的分析会话链接');
     await copy(url, '已复制分析会话链接');
   }
   /** Only the Host-projected analysis threadUrl can yield the pure thread ID.
@@ -239,6 +248,30 @@ export function createPanel({
     state.notice = '已请求宿主打开分析会话。';
     render();
     return 'host';
+  }
+  /** One compact content-area entry for the Host-projected session of the
+   * current draft. The session URL is never a navigation target: open sends
+   * only the parsed pure ID through openThread; copy stays a separate click. */
+  function sessionRow(openStyle = 'secondary') {
+    const url = state.analysis?.threadUrl;
+    // Only the current draft with a valid projected thread offers either
+    // action; an untrusted URL is never rendered as copyable.
+    if (!state.feedbackId || !analysisThreadId(url)) return null;
+    return el('div', { className: 'analysis-session', role: 'group', 'aria-label': '分析会话' }, [
+      el('span', { className: 'analysis-session-label', text: '分析会话' }),
+      button('打开分析会话', openAnalysisSession, openStyle),
+      button('复制分析会话链接', copyAnalysisLink, 'secondary'),
+    ]);
+  }
+  /** The stop control belongs to the progress line in the content area. It is a
+   * square icon button with an explicit accessible name and tooltip; it only
+   * stops local waiting and never claims to terminate a remote execution. */
+  function stopControl() {
+    return el('button', {
+      type: 'button', className: 'stop-icon', text: '■', disabled: state.busy,
+      'aria-label': '停止等待，保留草稿', title: '停止等待，保留草稿',
+      onClick: () => run(cancelAnalysis),
+    });
   }
   /** Degraded fallback: the owner's own draft and the backend error only. The
    * sanitized analysis material is deliberately excluded. */
@@ -422,6 +455,8 @@ export function createPanel({
           button('采用分析报告', applyAnalysis, 'secondary'),
         ]));
       }
+      const editSession = sessionRow();
+      if (editSession) content.append(editSession);
       footer.append(
         el('span', { className: 'save-status', text: state.dirty ? '草稿有未保存修改' : state.feedbackId ? '草稿已保存' : '尚未保存' }),
         button('保存草稿', save, 'text'),
@@ -436,11 +471,16 @@ export function createPanel({
         el('summary', { text: '查看将发送的脱敏材料' }),
         el('textarea', { className: 'material', value: state.material, readOnly: true, 'aria-label': '脱敏分析材料' }),
       ]));
-      if (running) content.append(el('div', { className: 'notice', role: 'status', text: state.analysis?.progress ?? '分析请求已发送，等待成员开始。' }));
+      if (running) content.append(el('div', { className: 'notice analysis-progress', role: 'status' }, [
+        el('span', { className: 'analysis-progress-text', text: state.analysis?.progress ?? '分析请求已发送，等待成员开始。' }),
+        stopControl(),
+      ]));
       if (state.analysis?.state === 'ready') content.append(el('div', { className: 'notice' }, [
         note('分析完成，报告已填入草稿。'),
         button('查看并检查报告', applyAnalysis, 'primary'),
       ]));
+      const analysisSession = sessionRow(running || failed ? 'secondary' : 'primary');
+      if (analysisSession) content.append(analysisSession);
       // The final explicit member choice after the material preview is the
       // consent to send. Nothing is preselected, so opening or restoring the
       // panel cannot send by itself.
@@ -469,17 +509,10 @@ export function createPanel({
         ]));
       }
       footer.append(button('返回编辑', async () => { cancel(poll); state.stage = 'edit'; render(); }, 'text'));
-      const threadId = analysisThreadId(state.analysis?.threadUrl);
-      if (threadId) {
-        footer.append(button('打开分析会话', openAnalysisSession, running || failed ? 'secondary' : 'primary'));
-      }
-      if (state.analysis?.threadUrl) {
-        footer.append(button('复制分析会话链接', copyAnalysisLink, 'secondary'));
-      }
       if (running) {
         const busy = button('分析中…', () => {}, 'primary', true);
         busy.setAttribute('aria-busy', 'true');
-        footer.append(busy, button('停止等待', cancelAnalysis, 'secondary'));
+        footer.append(busy);
       } else if (failed) {
         footer.append(button('重新准备材料', prepare, 'primary'));
       } else if (!state.hash) {
@@ -494,6 +527,8 @@ export function createPanel({
         note('仅正文，不含截图；打开新建页后请自行粘贴并检查。'),
       ]));
       content.append(reportPreview(state.report.body, el));
+      const reviewSession = sessionRow();
+      if (reviewSession) content.append(reviewSession);
       const main = button('打开 CodeHub 新建页', openIssue, 'primary');
       main.dataset.publish = 'manual';
       footer.append(

@@ -50,6 +50,36 @@ async function openAnalysisSession() {
   if (opened !== true) throw new Error('宿主未确认打开分析会话，请复制链接后在宿主打开');
   state.feedbackNotice='已请求宿主打开分析会话。';
 }
+/** Only the Host projection attached to this exact draft record can supply an
+ * analysis session. A stale context, a missing projection or a malformed URL
+ * hides the entry entirely, so no draft text can ever become a navigation
+ * target. */
+function analysisSession() {
+  const {analysis,journal,feedbackId,clientId,linkedThread,projectRef,projectRoot}=state;
+  if(!analysis||!journal||journal.id!==feedbackId)return undefined;
+  if(analysis.clientId!==undefined&&analysis.clientId!==clientId)return undefined;
+  if(analysis.linkedThreadId!==(linkedThread?.id))return undefined;
+  if((analysis.projectRef||projectRoot||'')!==(projectRef||projectRoot||''))return undefined;
+  const threadId=threadIdFromSessionUrl(analysis.threadUrl);
+  return threadId?{threadId,threadUrl:analysis.threadUrl}:undefined;
+}
+/** One compact content-line entry, reusing the existing direct bridge click. */
+function analysisSessionActions() {
+  const session=analysisSession();
+  if(!session)return undefined;
+  return el('div',{className:'analysis-actions analysis-session'},[
+    el('button',{type:'button',text:'打开分析会话',className:'primary',disabled:state.busy,onClick:openSessionFromClick}),
+    button('复制会话链接',()=>copyLink(session.threadUrl),'text'),
+  ]);
+}
+/** Cancels local waiting only; it never claims to terminate the Client run. */
+async function stopAnalysis() {
+  analysisEpoch++;clearTimeout(analysisTimer);
+  const result=await recordCall({op:'cancel-analysis'});
+  state.analysis=result.analysis;
+  state.stage='scope';
+  state.error='已停止等待，草稿已保留；这不会强制终止 Client，可打开分析对话查看。';
+}
 /** The click calls the bridge before the busy render or any other await, so a
  * real button gesture remains the direct trigger. */
 function openSessionFromClick() {
@@ -431,6 +461,8 @@ async function refreshAnalysis() {
   if (current()) analysisTimer = setTimeout(refreshAnalysis, 1500);
 }
 function renderReview(content, footer) {
+  const sessionActions=analysisSessionActions();
+  if(sessionActions)content.append(sessionActions);
   const attachments = state.report.attachments;
   const deliveryView = state.reviewView !== 'report';
   const showImages = state.reviewView === 'images' && attachments.length > 0;
@@ -691,7 +723,7 @@ function render() {
     el('span',{text:`报告已保存，已读标记未同步：${state.analysis.viewError}`}),
     button('重试标记已读',()=>{state.analysis.viewError='';},'text'),
   ]));
-  if (state.feedbackNotice && ['scope','analyzing','published-report','thread-context'].includes(state.stage)) {
+  if (state.feedbackNotice && ['edit','scope','analyzing','analysis-result','published-report','thread-context'].includes(state.stage)) {
     content.append(el('p',{role:'status',className:'hint',text:state.feedbackNotice}));
   }
   if(['edit','configure','review','handoff'].includes(state.stage)){
@@ -730,6 +762,8 @@ function render() {
     const linked = state.linkedThread;
     const threadControl = linked ? button(`会话：${linked.title || '未命名会话'}`,()=>showThread(linked),'secondary thread-name') :
       button('关联已有会话',()=>browseThreads(),'secondary');
+    const sessionActions=analysisSessionActions();
+    if(sessionActions)content.append(sessionActions);
     content.append(...feedbackForm(state,{input,note,button,pictureCards,addFiles,invalidate,run,render,threadControl}));
     const save=button('保存草稿',flushDraft,'text',emptyDraft());
     save.dataset.saveDraft='';
@@ -803,10 +837,8 @@ function render() {
       : `${state.report.kind === 'feat' ? '功能建议稿' : '诊断分析稿'} · 分析成员：${client?.label ?? '已选成员'} · ${client?.model ?? ''}。${state.report.kind === 'feat' ? '版本和功能建议' : '版本、问题描述及最近 30 分钟的错误、请求和卡顿线索'}先在本地脱敏，再交给该成员分析；如其模型在云端，脱敏材料会发送到该模型。截图不交给模型。` }),
       note('仅生成报告，不执行修复或创建 Issue。完成后会再次脱敏，并展示完整标题和正文供你检查。'),
       el('details',{},[el('summary',{text:'查看将发送的脱敏材料'}),el('textarea', { className: 'material', value: state.material, readOnly: true, 'aria-label': '脱敏分析材料' })]));
-    if (state.analysis?.threadUrl) content.append(el('div',{className:'analysis-actions'},[
-      el('button',{type:'button',text:'打开分析会话',className:'primary',disabled:state.busy,onClick:openSessionFromClick}),
-      button('复制会话链接',()=>copyLink(state.analysis.threadUrl),'text'),
-    ]));
+    const sessionActions=analysisSessionActions();
+    if(sessionActions)content.append(sessionActions);
     // The member's explicit choice here is the consent to send. Nothing is
     // preselected, so opening, restoring or re-rendering can never send.
     if (state.stage === 'scope' && !summary && !failed && state.hash && clients.length) {
@@ -820,8 +852,12 @@ function render() {
         ])),
       ]));
     }
-    if (state.stage === 'analyzing') content.append(el('div',{className:'analysis-progress',role:'status','aria-live':'polite'},[
-      el('p',{'data-analysis-progress':'',text:state.analysis?.progress ?? '请求已发送，等待 Agent 开始分析'}),
+    if (state.stage === 'analyzing') content.append(el('div',{className:'analysis-progress'},[
+      el('div',{className:'analysis-progress-head'},[
+        el('p',{role:'status','aria-live':'polite','data-analysis-progress':'',text:state.analysis?.progress ?? '请求已发送，等待 Agent 开始分析'}),
+        el('button',{type:'button',className:'analysis-stop','aria-label':'停止等待，保留草稿',title:'停止等待，保留草稿',disabled:state.busy,
+          onClick:()=>run(stopAnalysis)},[el('span',{className:'analysis-stop-glyph','aria-hidden':'true'})]),
+      ]),
       el('p',{'data-analysis-elapsed':'',className:'hint',text:'完成后会自动展示报告，可关闭面板稍后回来。'})]));
     if (failed || state.error) content.append(el('div',{className:'analysis-fallback'},[
       ...(state.analysis?.error && state.analysis.error!==state.error ? [el('p',{role:'alert',className:'error',text:state.analysis.error})] : []),
@@ -833,7 +869,7 @@ function render() {
     ]));
     if (['blocked', 'preparing'].includes(state.analysis?.state)) content.append(note(state.analysis.error || 'Client 需要处理，请打开分析对话。', 'notice'));
     if (state.stage === 'analyzing') {
-      footer.append(button('分析中…', () => {}, 'primary', true), button('停止等待，保留草稿', async () => { analysisEpoch++; clearTimeout(analysisTimer); const result = await recordCall({ op: 'cancel-analysis' }); state.analysis = result.analysis; state.stage = 'scope'; state.error = '已停止等待；这不会强制终止 Client，可打开分析对话查看。'; }, 'secondary'));
+      footer.append(button('分析中…', () => {}, 'primary', true));
     } else if(summary) footer.append(button('返回关联会话',()=>showThread(state.linkedThread),'text'),
       button('重新总结',()=>summarizeThread(state.linkedThread),'primary'));
     else {
@@ -847,6 +883,8 @@ function render() {
   } else if (state.stage === 'analysis-result') {
     content.className='content review-content';
     content.append(el('h2',{text:state.analysis.title}),reportReader(state.analysis.body,el));
+    const sessionActions=analysisSessionActions();
+    if(sessionActions)content.append(sessionActions);
     footer.append(button('返回反馈草稿',()=>openRecord(state.feedbackId),'primary'));
   } else if (state.stage === 'published-report') {
     const { issue, report } = state.journal;
