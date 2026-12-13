@@ -186,8 +186,10 @@ function create() {
 
             let initialized = false;
             let preparedSeen = false;
-            let hasPlainText = false;
+            const legacyOutput = [];
+            let extensionFailed = false;
             let terminal;
+            let errorCode;
             let activeMessageId;
             const streamedText = new Map();
             const toolCalls = new Set();
@@ -238,9 +240,15 @@ function create() {
                 }
                 if (!preparedSeen) continue;
                 if (frame?.event === 'plain_text') {
-                  hasPlainText = true;
+                  // Only a successful legacy turn can prove that plain stdout is an answer.
+                  if (initialized) continue;
                   const text = String(frame.text ?? '');
-                  if (text) yield { type: 'output', text: text.endsWith('\n') ? text : text + '\n' };
+                  const extension = /^\s*npm\s*(?:插件|扩展)\s*(?:下载|加载|安装)\s*(中|失败)/i.exec(text);
+                  if (extension) {
+                    if (extension[1] === '失败') extensionFailed = true;
+                  } else if (text.trim()) {
+                    legacyOutput.push(text);
+                  }
                   continue;
                 }
                 if (frame?.event !== 'record') continue;
@@ -256,6 +264,7 @@ function create() {
                     session.nativeSessionId = value.session_id;
                     yield { type: 'native_bound', nativeSessionId: value.session_id };
                   }
+                  legacyOutput.length = 0;
                   initialized = true;
                   continue;
                 }
@@ -352,13 +361,13 @@ function create() {
                 if (value?.type === 'result') {
                   terminal = value;
                   if (value.is_error || value.subtype !== 'success') {
-                    const code = KNOWN_RESULT_ERRORS.has(value.subtype)
+                    errorCode = KNOWN_RESULT_ERRORS.has(value.subtype)
                       ? value.subtype
                       : 'codeagent_cli_error';
                     const detail = typeof value.result === 'string' ? value.result.trim() : '';
                     yield {
                       type: 'error',
-                      code,
+                      code: errorCode,
                       disposition: 'terminal',
                       message:
                         detail.slice(0, 600) ||
@@ -375,10 +384,32 @@ function create() {
                 exited?.code === 0 &&
                 (initialized
                   ? terminal?.subtype === 'success' && terminal.is_error !== true
-                  : hasPlainText);
+                  : !extensionFailed && legacyOutput.length > 0);
+              if (success && !signal.aborted && !initialized) {
+                for (const text of legacyOutput) {
+                  yield { type: 'output', text: text.endsWith('\n') ? text : text + '\n' };
+                }
+              } else if (!signal.aborted && !success && !errorCode) {
+                let message;
+                if (!initialized && extensionFailed) {
+                  errorCode = 'codeagent_extension_unavailable';
+                  message = 'CodeAgent 启动时未能加载本地扩展，尚未收到模型回复。请确认客户端扩展可用后重试。';
+                } else if (exited?.code !== 0) {
+                  errorCode = 'codeagent_cli_exit';
+                  const code = Number.isInteger(exited?.code) ? '（退出码 ' + exited.code + '）' : '';
+                  message = 'CodeAgent 进程异常退出' + code + '。请检查客户端运行状态后重试。';
+                } else {
+                  errorCode = 'codeagent_cli_missing_result';
+                  message = initialized
+                    ? 'CodeAgent 已开始响应，但未返回完成回执。请核对已生成的内容后再重试。'
+                    : 'CodeAgent 已退出，未收到模型回复。请检查客户端是否正常启动。';
+                }
+                yield { type: 'error', code: errorCode, disposition: 'terminal', message };
+              }
               yield {
                 type: 'done',
                 outcome: signal.aborted ? 'cancelled' : success ? 'completed' : 'failed',
+                ...(errorCode ? { errorCode } : {}),
                 ...(usage ? { messageUsage: usage } : {}),
               };
             } catch (error) {

@@ -324,6 +324,36 @@ test('codeagent-cli degrades to plain text when the build ignores stream-json', 
   ]);
 });
 
+test('CLI keeps extension diagnostics out of chat and identifies incomplete turns', { timeout: 120_000 }, async (t) => {
+  const h = await activate(t);
+  const context = scoped(h, 120_000);
+  for (const [failure, code] of [
+    ['extension', 'codeagent_extension_unavailable'],
+    ['truncated', 'codeagent_cli_missing_result'],
+    ['exit', 'codeagent_cli_exit'],
+    ['warning', null],
+  ]) {
+    h.env.FAKE_CODEAGENT_CLI_FAILURE = failure;
+    const sessionId = 'case-' + failure;
+    const opened = await h.actions['codeagent-cli.openSession']({ sessionId, instructions: 'fixture' }, context);
+    assert.equal(opened.ok, true);
+    const events = await Array.fromAsync(
+      h.actions['codeagent-cli.startTurn']({ sessionId, invocationId: 'turn-' + failure, prompt: 'fixture' }, context),
+    );
+    assert.doesNotMatch(JSON.stringify(events), /fixture-sensitive-detail|fixture-package|npm 插件/);
+    const errors = events.filter((event) => event.type === 'error');
+    assert.deepEqual(errors.map((event) => event.code), code ? [code] : []);
+    assert.equal(events.at(-1).outcome, code ? 'failed' : 'completed');
+    if (code) {
+      assert.equal(errors[0].disposition, 'terminal');
+      assert.ok(errors[0].message.length);
+      assert.equal(events.at(-1).errorCode, code);
+    }
+    if (failure === 'exit') assert.match(errors[0].message, /7/);
+    if (failure === 'warning') assert.ok(events.some((event) => event.type === 'tool_result'));
+  }
+});
+
 test('codeagent-cli cancel aborts the helper process tree', { timeout: 120_000 }, async (t) => {
   const h = await activate(t, {
     env: { FAKE_CODEAGENT_CLI_SLOW: '1' },

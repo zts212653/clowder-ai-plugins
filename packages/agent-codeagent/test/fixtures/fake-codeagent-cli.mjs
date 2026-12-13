@@ -190,6 +190,18 @@ const sessionId =
   `fixture-${Date.now().toString(36)}`;
 const write = (value) => process.stdout.write(JSON.stringify(value) + '\n');
 
+const failure = process.env.FAKE_CODEAGENT_CLI_FAILURE;
+if (failure === 'extension' || failure === 'warning') {
+  console.log('npm 插件下载中: fixture-package (user extensions config)');
+  console.log('npm 插件下载失败: Authentication required. fixture-sensitive-detail');
+  if (failure === 'extension') process.exit(1);
+}
+if (failure === 'truncated' || failure === 'exit') {
+  write({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fixture-model' });
+  write({ type: 'assistant', session_id: sessionId, message: { id: 'partial', content: [{ type: 'text', text: 'Starting' }] } });
+  process.exit(failure === 'exit' ? 7 : 0);
+}
+
 if (process.env.FAKE_CODEAGENT_CLI_SLOW === '1') {
   write({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fixture-model' });
   write({
