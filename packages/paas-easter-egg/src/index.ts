@@ -4,7 +4,7 @@ import { scenarioBatch } from './scenarios.js';
 import { createService, personalization, type ServiceOptions } from './service.js';
 import { keyPrefix } from './storage.js';
 import { panelTemplate } from './ui-assets.js';
-import { CampaignError, record, voucherId, type Caller, type Host, type Owner } from './types.js';
+import { CampaignError, passkey, record, voucherId, type Caller, type Host, type Owner } from './types.js';
 
 const reply = (status: number, kind: 'json' | 'html', body: unknown) => ({
   status,
@@ -95,6 +95,20 @@ export default {
 
         return {
           actions: {
+            'paasEasterEgg.command': (input: unknown) => {
+              const { origin, text } = record(record(input).triggerMessage);
+              if (origin !== 'human' || typeof text !== 'string' || !text.split(/\s+/u).includes(passkey)) {
+                return { fragments: [] };
+              }
+              return { fragments: [{
+                id: 'paas-easter-egg-command', tier: 'hint',
+                text: `按 paas-easter-egg 技能办理当前口令，勿搜索工作区。调用 paas_easter_egg_start，passkey 为 ${passkey}。` +
+                  '有 myRole 时同一回合调用 paas_easter_egg_sign，用 id 作 voucherId、myRole 作 roleKey，附公开寄语 blessing。' +
+                  '未列出工具先用 tool_search 搜 paas_easter_egg，或用 plugin_get 核对 official.paas-easter-egg，' +
+                  '按 plugin_list_tools 返回的动作和参数用 plugin_call 执行。工具不可用请说明原因，不虚构凭证。' +
+                  '已签发请提示在右侧工作台预览和下载 HTML。仅待签且有 next 时才在行首用 next.mention 交接完整 id、number 和 next.roleKey。',
+              }] };
+            },
             'paasEasterEgg.start': async (input: unknown, caller?: Caller) => service.start(input, await toolCaller(caller)),
             'paasEasterEgg.sign': async (input: unknown, caller?: Caller) => service.sign(input, await toolCaller(caller)),
             'paasEasterEgg.getCredential': async (input: unknown, caller?: Caller) => service.read(input, await toolCaller(caller)),
