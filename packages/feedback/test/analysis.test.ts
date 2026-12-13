@@ -31,6 +31,21 @@ test('switching an unlinked draft from feature to bug invalidates earlier prepar
   assert.ok(!f.effects.some(x=>x.startsWith('wake:')));
 });
 
+test('prepared analysis cannot be reassigned or recycled after a project or member edit', async () => {
+  for (const change of ['request','project','member']) {
+    const f = analysisFixture();
+    const report = {kind:'bug',title:'界面空白',body:'打开后看不到内容',attachments:[]};
+    const settings = {targetId:'clowder',clientId:'configured-cat',projectRef:f.host.dataPath,report};
+    await f.call({...settings,op:'save'});
+    const prepared = await f.call({...settings,op:'prepare-analysis'});
+    if (change==='project') await f.call({...settings,op:'save',projectRef:join(f.host.dataPath,'second')});
+    if (change==='member') await f.call({...settings,op:'save',clientId:'another-cat'});
+    await assert.rejects(f.call({op:'analyze',clientId:change==='request'?'another-cat':settings.clientId,
+      hash:prepared.hash,confirmed:true}),/重新准备分析/,change);
+    assert.ok(!f.effects.some(effect=>effect.startsWith('wake:')||effect==='subscribe'));
+  }
+});
+
 test('a live or recovered restatement never completes a bug diagnosis and the owner can retry', async () => {
   const f = analysisFixture();
   const input = {op:'prepare-analysis',report:{kind:'bug',title:'刷新空白',body:'列表没有内容',attachments:[]}};

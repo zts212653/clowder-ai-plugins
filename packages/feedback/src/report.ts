@@ -11,7 +11,7 @@ function completeDiagnosis(body: string, sourceCount: number) {
   const signals = read(/^(?:[二2][.、)）]\s*)?定位线索/);
   const verify = read(/^(?:[三3][.、)）]\s*)?最小复现.*验证/);
   const collect = read(/^(?:[四4][.、)）]\s*)?证据缺口.*取证/);
-  const references = (causes + '\n' + signals).match(/\bE[1-9]\d*\b/gi) ?? [];
+  const references = sections.join('\n').match(/\bE\d+\b/gi) ?? [];
   const confidence = /置信度[^\n]{0,15}(?:高|中|低|\d+%)/.test(causes) ||
     causes.split('\n').some((line, index, rows) => {
       const column = line.split('|').findIndex(cell => cell.includes('置信度'));
@@ -20,7 +20,7 @@ function completeDiagnosis(body: string, sourceCount: number) {
   const command = /\b(?:git (?:rev-parse|log|status)|rg|grep|Get-Content|Select-String|Get-ChildItem)\s+\S+|\b[A-Z][A-Z_]{3,}=\S+/.test(collect);
   const target = /\.log\b|\.ndjson\b|\.jsonl\b|\/api\/\S+|reqId|statusCode|errorType|pluginId|component|err\.message|responseTime|event_loop_|\.tsx?\b|\.m?js\b/i.test(collect);
   return /支持证据|证据支持/.test(causes) && /反证|排除依据/.test(causes) &&
-    confidence && references.some(ref => Number(ref.slice(1)) <= sourceCount) &&
+    confidence && /\bE[1-9]\d*\b/i.test(causes) && references.every(ref => /^E[1-9]/i.test(ref) && Number(ref.slice(1)) <= sourceCount) &&
     signals.length >= 8 && verify.length >= 10 && /核对|确认|应|预期|观察|比较|验证|检查|对比|若|如果|则|是否|查看|记录|返回/.test(verify) &&
     (command || (target && /记录|查|取|选|打开|执行|复现|保存|对照|导出|观察|捕获|开启|过滤/.test(collect)));
 }

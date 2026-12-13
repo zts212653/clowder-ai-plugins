@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sanitize } from '../src/sanitize.js';
 
+test('plain diagnostic messages redact Clowder thread identifiers and keep ordinary error codes', () => {
+  const message = 'thread thread_owned_0123456789abcdef0123456789abcdef01234567 does not exist; thread_mxly0123abcd8901 THREAD_NOT_FOUND';
+  assert.equal(sanitize(message), 'thread [ID] does not exist; [ID] THREAD_NOT_FOUND');
+});
+
 test('removes secrets, identity, URL credentials, local roots and private hosts before model input', () => {
   const raw = 'Authorization: Bearer abcdefghijklmnop\napi_key="sk-secret-123456789"\n' +
     'C:\\Users\\Alice\\work\\foo.ts /home/bob/project/a.ts\n' +

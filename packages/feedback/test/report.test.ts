@@ -7,19 +7,22 @@ test('a diagnosis needs a falsifiable hypothesis, signals, verification and a sp
   const parse = (body: string) => parseReport('# bug: 刷新没有结果\n\n' + body, 'diagnosis');
   assert.equal(parse('复现了刷新没有结果，原因待核实。'), undefined);
   for (const [from, to] of [
-    ['支持证据 E3 有 index_timeout。', ''],
-    ['反证 E2 没有反映读取失败。', ''],
-    ['置信度中。', ''],
+    ['支持证据 E2 描述操作无结果。', ''],
+    ['反证 E1 仅能确认环境，尚不能排除读取失败。', ''],
+    ['置信度低。', ''],
     ['## 定位线索', '## 现象'],
     ['打开目录并刷新，核对索引响应能否在五秒内返回 200。', '待核实'],
     ['缺请求关联。复现时在网络面板按 /api/workspace 过滤，记录 statusCode 和 reqId。', '需要更多信息。'],
   ] as const) assert.equal(parse(diagnosticBody.replace(from,to)), undefined, from);
-  assert.equal(parse(diagnosticBody.replace(/E[23]/g,'code500')),undefined);
-  assert.equal(parseReport('# bug: 刷新\n\n'+diagnosticBody.replace(/E[23]/g,'E5'),'diagnosis',3),undefined);
+  assert.equal(parse(diagnosticBody.replace(/E[12]/g,'code500')),undefined);
+  assert.equal(parseReport('# bug: 刷新\n\n'+diagnosticBody.replace(/E[12]/g,'E5'),'diagnosis',3),undefined);
   assert.equal(parse(diagnosticBody.replace(/缺请求关联。.+$/, '查看控制台')),undefined);
+  assert.equal(parse(diagnosticBody.replace('E2 描述', 'E9 描述')),undefined);
+  assert.equal(parse(diagnosticBody.replace('E1 仅能', 'E0 仅能')),undefined);
+  assert.equal(parse(diagnosticBody.replace('E2 描述', '用户描述').replace('E1 仅能','材料仅能')),undefined);
   const fenced = parse(diagnosticBody.replace(/缺请求关联。.+$/, '核对工作区版本。\n\x60\x60\x60sh\ngit rev-parse HEAD\n\x60\x60\x60'));
   assert.ok(fenced?.body.endsWith('\x60\x60\x60'));
-  assert.ok(parse(diagnosticBody.replace('置信度中。','\n| 置信度 |\n|---|\n| 中 |')));
+  assert.ok(parse(diagnosticBody.replace('置信度低。','\n| 置信度 |\n|---|\n| 中 |')));
   assert.match(parse(diagnosticBody)!.body, /^> \*\*诊断分析稿\*\*/);
   assert.match(parseReport('# bug: 现象\n\n未排查', 'summary')!.body,/摘要稿（未排查）/);
   assert.equal(parseReport('# feat: 希望简化操作\n\n方便使用', 'feature')?.body, '方便使用');

@@ -5,6 +5,7 @@ export function sanitize(text: string, roots: readonly string[] = []): string {
     result = result.replace(new RegExp(escape(root), 'gi'), '[PROJECT]');
   }
   return result
+    .replace(/\bthread_(?:owned_[a-f0-9]{40}|[a-z0-9]{12,})\b/g, '[ID]')
     .replace(/-----BEGIN [^-\r\n]*(?:PRIVATE KEY|CERTIFICATE)-----[\s\S]*?-----END [^-\r\n]+-----/g, '[REDACTED]')
     .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9+/_=.-]+/gi, '[REDACTED]')
     .replace(/(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|secret|authorization|cookie|[\w-]*(?:session|invocation)[\w-]*)["']?\s*[:=]\s*)(?!\[REDACTED\])["']?[^\s,"';&}\]]+["']?/gi, '$1[REDACTED]')

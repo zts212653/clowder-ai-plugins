@@ -199,6 +199,7 @@ export class FeedbackAnalysis {
     if (!run || run.state !== 'prepared' || run.hash !== data.hash || data.confirmed !== true) throw new Error('请先检查并确认当前脱敏材料');
     if (!run.mode || run.linkedThreadId !== linkedThread?.id || run.journalDigest !== data.journalDigest) throw new Error('关联会话或草稿已有变化，请重新准备分析材料');
     const catId = text(data.clientId, 200);
+    if (run.catId !== undefined && run.catId !== catId) throw new Error('分析成员已变化，请重新准备分析材料');
     const member = await members.get(catId);
     if (!member?.available) throw new Error('所选成员目前不可用，可更换成员或直接反馈');
     if (linkedThread && !(await threads.getCats?.(linkedThread.id))?.routableNow.some(cat => cat.catId === catId)) {
