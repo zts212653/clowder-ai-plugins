@@ -26,7 +26,6 @@ const packages = [
   'quick-phrases',
   'storage-governance',
   'paas-easter-egg',
-  'rsi-lab-portal',
 ];
 
 async function canonicalContentDigest(directory) {
@@ -85,21 +84,6 @@ try {
     if (name === 'memory-plugin') {
       const stage = join(cwd, 'scripts', 'stage-windows-bundled-closure.mjs');
       execFileSync(process.execPath, [stage, packageRoot], { cwd, stdio: 'inherit', windowsHide: true });
-      execFileSync('tar', ['-czf', '../' + filename, 'package'], { cwd: unpacked, windowsHide: true });
-    } else if (name === 'rsi-lab-portal') {
-      // Match the runtime-only shrinkwrap while installing, then restore the publisher's manifest.
-      const packageJson = join(packageRoot, 'package.json');
-      const originalManifest = await readFile(packageJson);
-      const { devDependencies: _devDependencies, ...productionManifest } = packed;
-      await writeFile(packageJson, JSON.stringify(productionManifest));
-      try {
-        execFileSync(
-          process.execPath, [npm, 'ci', '--omit=dev', '--ignore-scripts', '--prefer-offline', '--no-audit', '--no-fund'],
-          { cwd: packageRoot, stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true },
-        );
-      } finally {
-        await writeFile(packageJson, originalManifest);
-      }
       execFileSync('tar', ['-czf', '../' + filename, 'package'], { cwd: unpacked, windowsHide: true });
     } else {
       assert.deepEqual(packed.dependencies ?? {}, {}, filename);
