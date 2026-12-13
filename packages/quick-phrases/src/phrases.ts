@@ -110,12 +110,17 @@ export function createQuickPhrases(storage: PhraseStorage) {
     const current = await storage.get(key);
     const phrases = parsePhrases(current);
     if (!phrases) return json(500, { error: 'Invalid phrase data' });
+    const saved = {
+      ok: true,
+      act: 'plugSet',
+      args: { plugin: 'official.quick-phrases', k: 'page', v: 1, also: { q: '' } },
+    };
     let next: Phrase[];
     if (method === 'POST') {
       const { text } = body;
       if (typeof text !== 'string' || !text.trim() || text.length > 100_000)
         return json(400, { error: 'Phrase must contain 1–100,000 characters' });
-      if (phrases.some((phrase) => phrase.text === text)) return json(200, { ok: true, act: 'plugSet', args: { plugin: 'official.quick-phrases', k: 'page', v: 1 } });
+      if (phrases.some((phrase) => phrase.text === text)) return json(200, saved);
       next = [{ id: randomUUID(), text, useCount: 0 }, ...phrases];
     } else {
       const { id } = body;
@@ -127,6 +132,6 @@ export function createQuickPhrases(storage: PhraseStorage) {
       return json(413, { error: 'Phrase storage is full' });
     await context.assertCurrent();
     const write = await storage.compareAndSet(key, current?.revision ?? null, next);
-    return write.applied ? json(200, { ok: true, ...(method === 'POST' ? { act: 'plugSet', args: { plugin: 'official.quick-phrases', k: 'page', v: 1 } } : {}) }) : json(409, { error: 'Phrases changed, please retry' });
+    return write.applied ? json(200, method === 'POST' ? saved : { ok: true }) : json(409, { error: 'Phrases changed, please retry' });
   };
 }
