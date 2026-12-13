@@ -117,6 +117,7 @@ views:
         arg: text
         label: t:quickPhrases.add
         req: true
+    ok: t:quickPhrases.save
     okAct: plugin
     okArgs:
       request: add
