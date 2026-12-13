@@ -1,0 +1,6 @@
+plugin:
+  entry: CodeHub 问题反馈
+  desc: 检查脱敏报告，在 CodeHub 手动新建问题单或建议单
+load:
+  loading: 正在打开…
+  error: CodeHub 问题反馈暂时打不开。

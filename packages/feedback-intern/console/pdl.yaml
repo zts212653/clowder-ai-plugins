@@ -1,0 +1,40 @@
+ns: feedbackIntern
+icons:
+  feedbackIntern-mark: <path d="M7 4.5h10a2.5 2.5 0 0 1 2.5 2.5v10a2.5 2.5 0 0 1-2.5 2.5H7a2.5 2.5 0 0 1-2.5-2.5V7A2.5 2.5 0 0 1 7 4.5ZM10.5 9 8 12l2.5 3M13.5 9 16 12l-2.5 3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+inserts:
+  - id: feedback-intern
+    anchor: inbox
+    at: before
+    node:
+      title: t:feedbackIntern.plugin.entry
+      icon: feedbackIntern-mark
+      sources:
+        feedbackInternActivity: activity
+      activity: '@feedbackInternActivity.badge'
+      open:
+        node: feedbackIntern.panel
+        as: float
+popups:
+  feedbackIntern:
+    at: center
+    focus: true
+    exit:
+      - x
+      - esc
+views:
+  feedbackIntern.panel:
+    type: frame
+    bridge:
+      openUrl: true
+    html:
+      request: panel
+    popup: feedbackIntern
+    title: t:feedbackIntern.plugin.entry
+    loading: t:feedbackIntern.load.loading
+    error: t:feedbackIntern.load.error
+requests:
+  panel:
+    path: panel
+  activity:
+    path: activity
+    refreshMs: 5000

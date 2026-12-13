@@ -20,6 +20,7 @@ const npm = process.env.npm_execpath?.endsWith('npm-cli.js')
 const root = fileURLToPath(new URL('../packages/', import.meta.url));
 const packages = [
   'feedback',
+  'feedback-intern',
   'genoffice-docx',
   'github-operations',
   'memory-plugin',
