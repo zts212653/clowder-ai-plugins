@@ -43,6 +43,20 @@ function fixture(phrases = []) {
   return { invoke, list, storage };
 }
 
+test('adding a phrase clears the previous search and returns to the first page', async () => {
+  const { invoke, list } = fixture();
+  await invoke('POST', { body: { text: 'previous' } });
+  for (const text of ['new phrase', 'new phrase']) {
+    const result = await invoke('POST', { body: { text } });
+    const { act, args } = JSON.parse(result.body);
+    assert.equal(act, 'plugSet');
+    const query = { q: 'previous', page: 2, [args.k]: args.v, ...args.also };
+    assert.equal(query.page, 1);
+    assert.equal(query.q, '');
+    assert.equal((await list(query)).items[0].text, text);
+  }
+});
+
 test('saved text survives handler recreation, searches case-insensitively and pages newest-first', async () => {
   const { invoke, list } = fixture();
   for (let index = 1; index <= 6; index++) {

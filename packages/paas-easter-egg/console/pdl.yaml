@@ -1,13 +1,5 @@
 ns: paasEasterEgg
 inserts:
-  - id: paas-easter-egg
-    anchor: chat.composer.tools
-    at: inside
-    node:
-      title: t:paasEasterEgg.title
-      icon: sparkles
-      scope: page
-      open: { node: paasEasterEgg.workbench, anchor: panel, as: beside }
   - id: paas-easter-egg-workbench
     anchor: panel.tools
     at: inside
