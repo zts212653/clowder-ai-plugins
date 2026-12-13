@@ -32,6 +32,14 @@ function modelName(value) {
   return typeof value === 'string' && value.trim() && !/^[{\[]/.test(value.trimStart()) ? value : undefined;
 }
 
+// Runtime evidence must be exactly what this native turn reported: plain, bounded, non-sentinel text.
+function nativeRuntimeModel(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= 512 &&
+    !/[\s\u0000-\u001f\u007f-\u009f]/.test(value) && value.toLowerCase() !== 'unknown'
+    ? value
+    : undefined;
+}
+
 function create() {
   return {
     start({ dataPath } = {}) {
@@ -193,6 +201,7 @@ function create() {
             });
             let hasOutput = false;
             let completionStarted = false;
+            let reportedRuntimeModel;
             let windowUsage;
             const tools = new Map();
             try {
@@ -209,7 +218,7 @@ function create() {
                 acp = reopened.acp;
               }
               if (input.preferences !== undefined || (session.fresh && dataPath && acp.readConfiguration)) {
-                await configureNativePreferences(acp, input.sessionId, nativeId, input.preferences ?? {}, dataPath, signal, session.fresh);
+                reportedRuntimeModel = await configureNativePreferences(acp, input.sessionId, nativeId, input.preferences ?? {}, dataPath, signal, session.fresh);
                 session.fresh = false;
               }
               if (!session.planned && !session.hostBacked) {
@@ -247,6 +256,9 @@ function create() {
                     return isAcpTokenCount(value) ? [[key, value]] : [];
                   }));
                   const messageUsage = { ...windowUsage, ...promptUsage, ...turnInput.usage };
+                  const runtimeModel = input.acceptsRuntimeModelEvidence === true
+                    ? nativeRuntimeModel(reportedRuntimeModel)
+                    : undefined;
                   yield {
                     type: 'done',
                     outcome:
@@ -257,6 +269,9 @@ function create() {
                           : 'failed',
                     ...(errorCode ? { errorCode } : {}),
                     ...(Object.keys(messageUsage).length ? { messageUsage } : {}),
+                    ...(completed && !errorCode && !signal.aborted && runtimeModel !== undefined
+                      ? { nativeTurnEvidence: { nativeSessionId: nativeId, runtimeModel } }
+                      : {}),
                   };
                   return;
                 }
