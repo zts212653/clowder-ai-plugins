@@ -20,9 +20,11 @@ function completeDiagnosis(body: string, sourceCount: number) {
     ? lines[header]!.split('|').map((label,i) => label.trim() + ' ' + (lines[header+2]?.split('|')[i] ?? '').trim()).join('\n')
     : causes;
   const substantive = (text = '') => text
+    .replace(/(?:暂无|没有|尚无|未见|无)(?:直接|明确|明显|相关|已知|有效|任何)?(?:反证|支持证据|排除依据)/g, '')
     .replace(/(?:\b[EH]\d+\b|根因|假设|机制|原因|线索|证据|待核实|待确认|待验证|未知|暂无|不清楚|未确定|未提供|缺失)/gi, '')
     .replace(/[^\p{L}\p{N}]/gu, '').length >= 3;
-  const fields = facts.split(/(支持证据|证据支持|反证(?:\s*[/／]\s*排除依据)?|排除依据(?:\s*[/／]\s*反证)?|置信度)/);
+  // A field may discuss its own title, e.g. “反证：暂无直接反证。仍需排除…”.
+  const fields = facts.split(/(?<![\p{L}\p{N}])(支持证据|证据支持|反证(?:\s*[/／]\s*排除依据)?|排除依据(?:\s*[/／]\s*反证)?|置信度)/u);
   const detail = (label: RegExp) => {
     const index = fields.findIndex((token,i) => i % 2 === 1 && label.test(token));
     return index > 0 && substantive(fields[index+1]);

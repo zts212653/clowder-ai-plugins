@@ -11,6 +11,16 @@ test('checks unquoted evidence pointers before the first section and accepts a c
   assert.equal(parse('现象与环境 E2', diagnosticBody.replace('反证 E1 仅能确认环境，尚不能排除读取失败。','反证/排除依据 待核实。')),undefined);
 });
 
+test('distinguishes field labels from references to evidence in a hypothesis', () => {
+  const parse = (text: string) => parseReport('# bug: 刷新没结果\n\n' + diagnosticBody.replace(
+    '反证 E1 仅能确认环境，尚不能排除读取失败。', text), 'diagnosis', 2);
+  assert.ok(parse('反证：暂无直接反证。应对照 E1 的配置与目录访问记录，以排除读取失败。'));
+  assert.ok(parse('反证：尚无反证。若目录为空，读取成功也不会显示条目。'));
+  assert.equal(parse('反证：暂无直接反证。'), undefined);
+  assert.equal(parse('反证：未见明确反证，待核实。'), undefined);
+  assert.equal(parse('目前没有反证，原因待核实。'), undefined);
+});
+
 test('a diagnosis needs a falsifiable hypothesis, signals, verification and a specific collection step', () => {
   const parse = (body: string) => parseReport('# bug: 刷新没有结果\n\n' + body, 'diagnosis');
   assert.equal(parse('复现了刷新没有结果，原因待核实。'), undefined);

@@ -14,7 +14,7 @@ let pendingDraft=Promise.resolve();
 let pendingAction=Promise.resolve();
 let editVersion=0;
 let unbindReader;
-let viewingAnalysis;
+let closing=false;
 async function copyLink(url) {
   await bridge('clipboard.text',url);
   state.feedbackNotice='链接已复制，可在浏览器打开。';
@@ -217,13 +217,17 @@ async function addFiles(files) {
   invalidate();
 }
 async function saveReview(checkTarget = true) {
-  if(!['review','handoff'].includes(state.stage) || app.dataset.stage === 'analyzing'){
+  const reviewing=['review','handoff'].includes(state.stage);
+  if(!reviewing || app.dataset.stage === 'analyzing'){
     Object.assign(state,{reviewView:'report',reviewImage:0,reviewScroll:0,preview:true});
   }
   await flushDraft();
-  const saved = await recordCall({ op: 'save', targetId: state.targetId, clientId: state.clientId, projectRef: state.projectRef, linkedThreadId:state.linkedThread?.id??null, revision: state.revision, report: state.report });
-  Object.assign(state, saved, { report: saved.journal.report, dirty: false, consent: false, stage: 'review',saveError:'',saveErrorCode:'' });
-  state.automatic = false;
+  // In review, flushDraft already adopts the full report returned by the journal.
+  if(!reviewing || !state.journal?.reviewReady || state.report!==state.journal.report){
+    const saved = await recordCall({ op: 'save', targetId: state.targetId, clientId: state.clientId, projectRef: state.projectRef, linkedThreadId:state.linkedThread?.id??null, revision: state.revision, report: state.report });
+    Object.assign(state, saved, { report: saved.journal.report, dirty: false, saveError:'',saveErrorCode:'' });
+  }
+  Object.assign(state,{consent:false,stage:'review',automatic:false});
   if (checkTarget) await checkRoute();
 }
 async function checkRoute() {
@@ -307,7 +311,8 @@ async function refreshAnalysis() {
     if (analysis?.id !== runId) { state.stage = 'scope'; state.error = '分析已在其他窗口变化，请重新打开检查。'; render(); return; }
     state.analysis = analysis;
     if (analysis?.state === 'ready') {
-      state.report.title = analysis.title; state.report.body = analysis.body; state.dirty = true;
+      state.report = {...state.report,title:analysis.title,body:analysis.body};
+      state.dirty = true; state.routeDirty = true;
       state.stage = 'review';
       await run(saveReview);
       return;
@@ -583,6 +588,10 @@ function render() {
     el('div',{className:'feedback-nav'},[button('新建反馈',startNew,'text'),button('反馈记录',showHistory,'secondary')])])]);
   const content = el('section', { className: 'content' }); const footer = el('footer');
   if (state.error) content.append(el('p', { role: 'alert', className: 'error', text: state.error }));
+  if(state.analysis?.viewError && displayingAnalysis()) content.append(el('div',{role:'alert',className:'error'},[
+    el('span',{text:`报告已保存，已读标记未同步：${state.analysis.viewError}`}),
+    button('重试标记已读',()=>{state.analysis.viewError='';},'text'),
+  ]));
   if (state.feedbackNotice && ['scope','analyzing','published-report','thread-context'].includes(state.stage)) {
     content.append(el('p',{role:'status',className:'hint',text:state.feedbackNotice}));
   }
@@ -736,17 +745,22 @@ function render() {
   else unbindReader=undefined;
   markDisplayedAnalysis();
 }
+function displayingAnalysis() {
+  const {analysis,journal}=state;
+  return state.stage==='analysis-result' || state.stage==='review' && state.reviewView==='report' && state.preview &&
+    !state.dirty && !state.saveError && journal?.id===state.feedbackId && journal.reviewReady &&
+    state.report.title===analysis.title && state.report.body===analysis.body &&
+    journal.report.title===analysis.title && journal.report.body===analysis.body;
+}
 function markDisplayedAnalysis() {
   const analysis=state.analysis;
-  if(document.hidden || state.busy || analysis?.state!=='ready' || analysis.viewed || viewingAnalysis===analysis) return;
-  const displayingResult=state.stage==='analysis-result' || state.stage==='review' && state.reviewView==='report' &&
-    state.report.title===analysis.title && state.report.body===analysis.body;
-  if(!displayingResult)return;
-  viewingAnalysis=analysis;
-  const feedbackId=state.feedbackId;
-  void recordCall({op:'view-analysis',runId:analysis.id},feedbackId)
-    .then(()=>{analysis.viewed=true;},()=>{})
-    .finally(()=>{if(viewingAnalysis===analysis)viewingAnalysis=undefined;});
+  if(closing || document.hidden || state.busy || analysis?.state!=='ready' || analysis.viewed || analysis.viewRequest || analysis.viewError || !displayingAnalysis())return;
+  analysis.viewRequest=recordCall({op:'view-analysis',runId:analysis.id})
+    .then(()=>{analysis.viewed=true;},error=>{
+      analysis.viewError=error.message||'请重试';
+      if(state.analysis===analysis)render();
+    })
+    .finally(()=>{delete analysis.viewRequest;});
 }
 document.addEventListener('visibilitychange',markDisplayedAnalysis);
 render();
@@ -760,10 +774,12 @@ app.addEventListener('paste', event => {
 });
 beforeClose(async()=>{
   await pendingAction;
+  closing=true;
   await run(async()=>{
-    try { await flushDraft(); void bridge('close'); }
+    try { await flushDraft(); await state.analysis?.viewRequest; void bridge('close'); }
     catch(error) { await bridge('close.cancel'); throw error; }
   });
+  closing=false;
 }).catch(error=>{state.error=`关闭前自动保存不可用，请更新宿主：${error.message}`;render();});
 run(async()=>{
   const initial=await call({op:'bootstrap',resume:true});state.targets=initial.targets;state.clients=initial.clients??[];state.items=initial.items??[];

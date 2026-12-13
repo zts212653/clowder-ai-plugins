@@ -243,3 +243,134 @@ test('a rejected multi-select preserves the saved draft when saving and reopenin
   assert.equal(JSON.stringify(actions.state.report),JSON.stringify(report));
   assert.equal(actions.state.dirty,false);
 });
+
+async function reviewPanel({summary=false,save=async()=>{},view=async()=>{}}:{summary?:boolean;save?:()=>Promise<void>;view?:()=>Promise<void>}={}) {
+  const events:string[]=[];
+  let close!:()=>Promise<void>;
+  const buttons=new Map<string,()=>Promise<void>>();
+  const node=()=>({dataset:{},append(){},replaceChildren(){},addEventListener(){},querySelector(){return undefined;},scrollTop:0});
+  const document={hidden:false,getElementById:node,addEventListener(){},querySelector:()=>null,querySelectorAll:()=>[],createTextNode:(text:string)=>text};
+  const context=createContext({Blob,atob,document,reportPreview:node,reportReader:node,feedbackForm:()=>[],feedbackHistory:node,
+    el:(tag:string,props:{text:string;onClick:()=>Promise<void>})=>{
+      if(tag==='button')buttons.set(props.text,props.onClick);
+      return node();
+    },
+    crypto:{randomUUID:()=> 'draft'},setTimeout:()=>0,clearTimeout(){},console,normalizePicture:async()=>{},copyImage:async()=>{},
+    beforeClose:async(action:()=>Promise<void>)=>{close=action;},bridge:async(type:string)=>{events.push(type);},
+    call:async(input:{op:string;draftOnly?:boolean;revision:number;digest:string;runId:string;report:unknown})=>{
+      if(input.op==='bootstrap')return{targets:[],clients:[],items:[]};
+      if(input.op==='analysis-status')return{analysis:{id:'run',state:'ready',summary,title:'bug: 测试',body:summary?'摘要正文':'诊断正文',viewed:false}};
+      if(input.op==='save'){
+        events.push((input.draftOnly?'draft':'save')+'@'+input.revision);
+        await save();
+        const revision=input.revision+1;
+        return{journal:{id:'draft',state:'draft',reviewReady:!input.draftOnly,digest:'d'+revision,target:{},report:structuredClone(input.report)},revision};
+      }
+      if(input.op==='preflight')events.push('preflight:'+input.digest);
+      if(input.op==='view-analysis'){events.push('view:'+input.runId);await view();}
+      return{};
+    },
+  });
+  const source=await readFile(new URL('../ui/main.js',import.meta.url),'utf8');
+  await runInContext(source.replace(/^import[^\n]+\n/gm,''),context);
+  const actions=runInContext('({state,refreshAnalysis,saveReview,openRecord,run,render})',context);
+  Object.assign(actions.state,{stage:'analyzing',revision:1,analysis:{id:'run'},journal:{id:'draft',state:'draft',digest:'d1',target:{}},
+    report:{kind:'bug',title:'测试',body:'原文',attachments:[]}});
+  return{...actions,events,buttons,close,document};
+}
+
+for(const summary of [false,true])test((summary?'summary':'diagnosis')+' saves once and marks only the visible persisted result read',async()=>{
+  const panel=await reviewPanel({summary});
+  panel.document.hidden=true;
+  await panel.refreshAnalysis();
+  assert.deepEqual(panel.events,['save@1','preflight:d2']);
+  assert.equal(panel.state.journal.report.body,summary?'摘要正文':'诊断正文');
+  panel.document.hidden=false;
+  panel.state.preview=false;panel.render();
+  await Promise.resolve();
+  assert.deepEqual(panel.events,['save@1','preflight:d2']);
+  panel.state.preview=true;panel.render();
+  await panel.close();
+  assert.deepEqual(panel.events,['save@1','preflight:d2','view:run','close']);
+  assert.equal(panel.state.analysis.viewed,true);
+});
+
+test('manual review retains the editable draft then writes only one full report per change and checks the saved digest',async()=>{
+  const panel=await reviewPanel();
+  Object.assign(panel.state,{stage:'edit',dirty:true,analysis:undefined});
+  await panel.run(panel.saveReview);
+  panel.state.report.body='手动编辑';panel.state.dirty=true;
+  await panel.run(panel.saveReview);
+  assert.deepEqual(panel.events,['draft@1','save@2','preflight:d3','save@3','preflight:d4']);
+  assert.equal(panel.state.journal.report.body,'手动编辑');
+  await panel.run(panel.saveReview);
+  assert.deepEqual(panel.events.slice(5),['preflight:d4']);
+});
+
+test('an unsuccessful save leaves the result unread until retry with the same revision succeeds',async()=>{
+  let failed=true;
+  const panel=await reviewPanel({save:async()=>{if(failed)throw new Error('save unavailable');}});
+  await panel.refreshAnalysis();
+  assert.deepEqual(panel.events,['save@1']);
+  assert.equal(panel.state.saveError,'save unavailable');
+  assert.equal(panel.state.routeDirty,true);
+  assert.equal(panel.state.analysis.viewed,false);
+  failed=false;
+  await panel.run(panel.saveReview);
+  await panel.close();
+  assert.deepEqual(panel.events,['save@1','save@1','preflight:d2','view:run','close']);
+});
+
+test('a successful save retry on close does not start a read after the panel has closed',async()=>{
+  let failed=true;
+  const panel=await reviewPanel({save:async()=>{if(failed)throw new Error('save unavailable');}});
+  await panel.refreshAnalysis();
+  failed=false;
+  await panel.close();
+  assert.deepEqual(panel.events,['save@1','save@1','close']);
+  assert.equal(panel.state.journal.report.body,'诊断正文');
+  assert.equal(panel.state.analysis.viewed,false);
+});
+
+test('closing another record never waits for a previous run or marks the new record read',async()=>{
+  let release!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  const panel=await reviewPanel({view:()=>pending});
+  await panel.refreshAnalysis();
+  await panel.run(()=>panel.openRecord('other',{journal:{id:'other',state:'draft',target:{},report:{title:'',body:'',attachments:[]}},revision:1}));
+  const closing=panel.close();
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  assert.equal(panel.events.at(-1),'close');
+  release();await closing;
+  assert.equal(panel.state.analysis,undefined);
+});
+
+test('normal close waits for the current read receipt even after the report preview is ready',async()=>{
+  let release!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  const panel=await reviewPanel({view:()=>pending});
+  await panel.refreshAnalysis();
+  const closing=panel.close();
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  assert.equal(panel.events.at(-1),'view:run');
+  release();await closing;
+  assert.equal(panel.state.analysis.viewed,true);
+  assert.equal(panel.events.at(-1),'close');
+});
+
+test('a failed read receipt remains unread and offers a separate retry without saving the report again',async()=>{
+  let failed=true;
+  const panel=await reviewPanel({view:async()=>{if(failed)throw new Error('receipt unavailable');}});
+  await panel.refreshAnalysis();
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  assert.equal(panel.state.analysis.viewed,false);
+  assert.equal(panel.state.saveError,'');
+  assert.equal(panel.state.dirty,false);
+  assert.equal(panel.state.journal.report.body,'诊断正文');
+  const retry=panel.buttons.get('重试标记已读');
+  assert.ok(retry);
+  failed=false;
+  await retry();await panel.close();
+  assert.deepEqual(panel.events,['save@1','preflight:d2','view:run','view:run','close']);
+  assert.equal(panel.state.analysis.viewed,true);
+});
