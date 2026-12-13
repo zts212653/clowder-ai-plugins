@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { parse } from 'yaml';
 import { createQuickPhrases } from '../src/phrases.ts';
+
+test('the add dialog offers a translated submit action for a required phrase', async () => {
+  const read = async (path) => parse(await readFile(new URL('../console/' + path, import.meta.url), 'utf8'));
+  const dialog = (await read('pdl.yaml')).views['dlg.quickPhrases.add'];
+  assert.equal(dialog.ok, 't:quickPhrases.save');
+  assert.equal(dialog.okAct, 'plugin');
+  assert.equal(dialog.okArgs.request, 'add');
+  assert.equal(dialog.fields.find((field) => field.arg === 'text').req, true);
+  for (const lang of ['zh', 'en']) assert.ok((await read('i18n/' + lang + '.yaml')).save);
+});
 
 function fixture(phrases = []) {
   const entries = new Map();

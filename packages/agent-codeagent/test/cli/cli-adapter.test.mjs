@@ -45,6 +45,16 @@ test('a present CLI with a failing probe is unavailable, not absent', async (t) 
   assert.equal(result.reason, 'codeagent_cli_unreachable');
 });
 
+test('a Node launcher without the client script is unavailable before it can consume conversation input', async (t) => {
+  const h = await activate(t);
+  for (const args of [[], ['-']]) {
+    h.launch.args = args;
+    const result = await h.actions['codeagent-cli.detect']({}, scoped(h));
+    assert.equal(result.status, 'unavailable');
+    assert.equal(result.reason, 'codeagent_cli_entry_missing');
+  }
+});
+
 test('codeagent-cli detect reports install and login state', { timeout: 60_000 }, async (t) => {
   const h = await activate(t);
   assert.deepEqual(await h.actions['codeagent-cli.detect']({}, scoped(h, 30_000)), {
@@ -64,6 +74,25 @@ test('codeagent-cli detect reports install and login state', { timeout: 60_000 }
     supportsNativeTool: true,
     capabilities: { carriers: ['cli'] },
   });
+});
+
+test('CLI catalog lists live models even when help omits models and the cache only knows the default', async (t) => {
+  const models = Array.from({ length: 17 }, (_, i) => ({ value: 'model-' + i, label: 'Model ' + i }));
+  const rows = [...models, { id: 'model-1' }, null, 'default', { value: '' }];
+  const h = await activate(t, { env: { FAKE_CODEAGENT_MODELS: JSON.stringify(rows) } });
+  await writeFile(join(h.profileHome, '.cac', 'settings.json'), JSON.stringify({ model: 'model-0' }));
+  const result = await h.actions['codeagent-cli.catalog']({}, scoped(h));
+  assert.equal(result.status, 'live');
+  assert.deepEqual(result.models, models);
+  assert.equal(result.defaultModel, 'model-0');
+});
+
+test('CLI catalog keeps the configured model when the client prints non-JSON output', async (t) => {
+  const h = await activate(t, { env: { FAKE_CODEAGENT_MODELS: 'unknown command' } });
+  await writeFile(join(h.profileHome, '.cac', 'settings.json'), JSON.stringify({ model: 'cached' }));
+  const result = await h.actions['codeagent-cli.catalog']({}, scoped(h));
+  assert.equal(result.status, 'configured');
+  assert.deepEqual(result.models, [{ value: 'cached', label: 'cached' }]);
 });
 
 test('codeagent-cli catalog falls back to the local model cache', { timeout: 60_000 }, async (t) => {
@@ -132,7 +161,7 @@ test('codeagent-cli startTurn builds print mode flags and streams records', { ti
   );
   const events = await Array.fromAsync(
     h.actions['codeagent-cli.startTurn'](
-      { sessionId: 'turn', invocationId: 'inv-1', prompt: 'fixture prompt' },
+      { sessionId: 'turn', invocationId: 'inv-1', prompt: 'Identity: fixture\nfixture prompt' },
       context,
     ),
   );

@@ -13,7 +13,7 @@ const HELP = [
   'Usage: codeagent [options] [command]',
   '',
   'Commands:',
-  '  serve                       Start the local CodeAgent server',
+  '  \u001b[32mserve\u001b[0m                       Start the local CodeAgent server',
   '  codeagent-cli               Print-mode compatible CLI',
   '',
   'Options:',

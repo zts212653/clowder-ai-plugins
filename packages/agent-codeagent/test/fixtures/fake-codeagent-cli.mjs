@@ -11,6 +11,7 @@ const FULL_HELP = [
   'Usage: codeagent [options]',
   '',
   'Options:',
+  '  --acp                               Use ACP to serve editor clients',
   '  -p, --print                          Print response and exit',
   '  --verbose                            Enable verbose logging',
   '  --output-format <format>             Output format (text, json, stream-json)',
@@ -83,6 +84,12 @@ if (argv.length === 1 && argv[0] === '--version') {
 }
 if (argv.length === 1 && argv[0] === '--help') {
   process.stdout.write((legacy ? LEGACY_HELP : FULL_HELP) + '\n');
+  process.exit(0);
+}
+
+if (argv.length === 2 && argv[0] === 'models' && argv[1] === '-v') {
+  if (!process.env.FAKE_CODEAGENT_MODELS) process.exit(1);
+  process.stdout.write(process.env.FAKE_CODEAGENT_MODELS);
   process.exit(0);
 }
 

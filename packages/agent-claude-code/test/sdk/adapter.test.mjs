@@ -248,12 +248,22 @@ test('planned detection parses claude --version in-process and classifies its fa
   assert.equal(ready.requiresSetup, true);
   assert.equal(ready.setupTarget, 'inline');
   assert.ok(ready.setupHint);
+  const colored = await adapter.actions.detect(input, planned('\x1b[32m2.1.345 (Claude Code)\x1b[0m\r\n'));
+  assert.equal(colored.version, '2.1.345');
+  const stderr = Readable.from([Buffer.from('2.1.345 (Claude Code)\r\n')]);
+  assert.equal((await adapter.actions.detect(input, planned('', 0, undefined, stderr))).version, '2.1.345');
   assert.deepEqual(await adapter.actions.detect(input, planned('2.1.333 (Claude Code)\n')), {
     status: 'unavailable', reason: 'claude_v2_native_executable_unavailable',
   });
   assert.deepEqual(await adapter.actions.detect(input, planned('2.1.334 (Claude Code)\n', 1)), {
     status: 'unavailable', reason: 'claude_v2_native_executable_unavailable',
   });
+  await writeFile(join(home, 'settings.json'), JSON.stringify({ env: { ANTHROPIC_API_KEY: 'fixture' } }));
+  const cliOnly = await adapter.actions.detect(input, planned('2.1.333 (Claude Code)\n'));
+  assert.equal(cliOnly.status, 'ready');
+  assert.equal(cliOnly.defaultCarrier, 'cli');
+  assert.deepEqual(cliOnly.supportedCarriers, ['cli']);
+  assert.equal(cliOnly.supportsNativeTool.sdk, false);
   const missing = Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' });
   assert.deepEqual(await adapter.actions.detect(input, planned('', 0, missing)), {
     status: 'unavailable', reason: 'claude_v2_native_executable_unavailable',

@@ -201,8 +201,9 @@ async function readNativeConfiguration({ includeLaunchEnv = false, cwd } = {}) {
       ...configMetadata,
       configuredServiceTier,
       configurationMode: 'custom',
-      // A valid custom CLI profile cannot back the Host's built-in OAuth member.
-      ready: false,
+      // Only the CLI can use provider-owned authentication. App Server still needs native OAuth.
+      ready: configured && id !== 'openai' && id !== 'openai_https' && provider.requires_openai_auth === false &&
+        ![config, requirements].some((layer) => layer.forced_login_method && layer.forced_login_method !== 'api'),
       ...(includeLaunchEnv && configured && { launchEnv: Object.fromEntries(
         launchKeys.filter((key) => present(env[key])).map((key) => [key, env[key]]),
       ) }),
@@ -234,6 +235,10 @@ export async function detectCodexNative(context, appServer = false, state) {
     ...observed,
     status: ready ? 'ready' : 'login-required',
     ...carrierMetadata,
+    ...(ready && native.configurationMode === 'custom' && {
+      defaultCarrier: 'cli',
+      supportsNativeTool: { app_server: false, cli: true },
+    }),
     ...(ready && { onboardingEligible: true }),
     ...serviceTierMetadata(native),
     ...(native.configuredModel && { configuredModel: native.configuredModel }),

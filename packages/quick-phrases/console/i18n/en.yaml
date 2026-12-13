@@ -8,4 +8,5 @@ prev: Previous page
 next: Next page
 page: "{0} / {1}"
 add: Add a phrase
+save: Save
 saveDraft: Save current input

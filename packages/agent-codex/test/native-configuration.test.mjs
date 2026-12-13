@@ -71,7 +71,7 @@ function loginRequiredContext() {
   };
 }
 
-test('custom provider with local authentication cannot onboard as native OAuth on either carrier', async (t) => {
+test('a configured custom provider is available to the CLI without claiming App Server OAuth', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'codex-provider-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   windowsEnvironment(t, { CODEX_HOME: home, PROGRAMDATA: home }, ['PROGRAMDATA', 'ALLUSERSPROFILE']);
@@ -90,12 +90,21 @@ test('custom provider with local authentication cannot onboard as native OAuth o
   };
   for (const carrier of ['cli', 'app_server']) {
     const state = await actions['codex.detect']({ carrier }, context);
-    assert.equal(state.status, 'login-required', carrier);
-    assert.equal(state.requiresSetup, true);
     assert.equal(state.configurationMode, 'custom');
-    assert.notEqual(state.onboardingEligible, true);
-    assert.equal(state.setupTarget, 'accounts');
-    assert.match(state.setupHint, /自定义.*API.*登录/);
+    if (carrier === 'cli') {
+      assert.equal(state.status, 'ready');
+      assert.equal(state.defaultCarrier, 'cli');
+      assert.equal(state.requiresSetup, false);
+      assert.equal(state.onboardingEligible, true);
+      assert.deepEqual(state.supportsNativeTool, { app_server: false, cli: true });
+      assert.equal(state.setupTarget, undefined);
+    } else {
+      assert.equal(state.status, 'login-required');
+      assert.equal(state.requiresSetup, true);
+      assert.notEqual(state.onboardingEligible, true);
+      assert.equal(state.setupTarget, 'accounts');
+      assert.match(state.setupHint, /自定义.*API.*登录/);
+    }
     assert.doesNotMatch(JSON.stringify(state), /fixture-only|fixture\.invalid/);
   }
 });
@@ -252,8 +261,9 @@ test('Codex projects one local profile observation and Fast only for canonical O
   ].join('\n'));
   process.env.FIXTURE_CODEX_API_KEY = 'fake-do-not-project';
   const custom = await actions['codex.detect']({ refresh: true }, context);
-  assert.equal(custom.status, 'login-required');
-  assert.equal(custom.requiresSetup, true);
+  assert.equal(custom.status, 'ready');
+  assert.equal(custom.requiresSetup, false);
+  assert.equal(custom.defaultCarrier, 'cli');
   assert.equal(custom.configuredModel, 'gpt-5.4');
   assert.ok(!custom.capabilities?.serviceTiers?.includes('fast'));
   assert.deepEqual(await launch(), { env: { FIXTURE_CODEX_API_KEY: 'fake-do-not-project' } });
