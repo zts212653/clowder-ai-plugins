@@ -128,8 +128,26 @@ export function flagListed(helpText, flag) {
 }
 
 export function helpSupportsServe(helpText) {
-  // An option description (e.g. --acp) can mention "serve" without offering the subcommand.
-  return /^[\t ]*serve(?:[\t ]|$)/m.test(String(helpText || ''));
+  // A wrapped description can start with "serve" in the description column, even under Commands.
+  let section = 'compact';
+  let column = Infinity;
+  for (const line of stripVTControlCharacters(String(helpText ?? '')).split(/\r?\n/)) {
+    const row = line.trim();
+    if (!row || /^(?:usage|用法)\s*[:：]/i.test(row)) continue;
+    const commands = /^(?:(?:available\s+)?(?:sub)?commands?|(?:可用)?子?命令(?:列表)?)\s*[:：]?$/i.test(row);
+    if (commands || /^(?:options|flags|examples|选项|示例)$|[:：]$/i.test(row)) {
+      section = commands ? 'commands' : 'other';
+      column = Infinity;
+      continue;
+    }
+    if (section === 'other') continue;
+    const indent = line.search(/\S/);
+    column = Math.min(column, indent);
+    if (indent !== column || !/^serve(?:\s|$)/.test(row)) continue;
+    // Without a heading, require a bare name, an argument marker or a table separator.
+    if (section === 'commands' || /^serve(?:$|\t|\s{2,}|\s+(?:\[|<|-))/.test(row)) return true;
+  }
+  return false;
 }
 
 /** Probe `--version` and `--help` in parallel with bounded timeout. */
@@ -157,7 +175,7 @@ export async function probeCliCapabilities(command, baseArgs = [], { cwd, env, t
     ...(!reachable && (verRes.timedOut || helpRes.timedOut) ? { reason: 'native_probe_timeout' } : {}),
     version,
     help: usableHelp,
-    supportsServe: usableHelp ? helpSupportsServe(usableHelp) : false,
+    supportsServe: helpSupportsServe(helpRes.ok ? helpText : usableHelp),
   };
 }
 
