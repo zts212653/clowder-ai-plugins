@@ -51,6 +51,34 @@ test('campaign skill and tools expose the literal trigger and immediate signing 
   }
 });
 
+test('the bundled skill calls declared PaaS tools directly and reserves discovery for missing or changed tools', async () => {
+  const skill = await readFile(new URL('../skills/paas-easter-egg/SKILL.md', import.meta.url), 'utf8');
+  const [direct, recovery] = skill.split('## 仅在工具缺失或声明变更时回退');
+  const { pluginId, contributions } = parse(manifest);
+  const templates = [...direct.matchAll(/```json\r?\n([\s\S]*?)\r?\n```/g)].map(([, json]) => JSON.parse(json));
+  assert.equal(templates.length, 3);
+  const args = {
+    start: { passkey: '/PaaS-clowder-ai' },
+    sign: { voucherId: '<id>', roleKey: '<myRole>', blessing: '<公开寄语>' },
+    get_credential: { voucherId: '<id>' },
+  };
+  for (const [action, parameters] of Object.entries(args)) {
+    const toolName = 'paas_easter_egg_' + action;
+    const tool = contributions.find(item => item.type === 'tool' && item.name === toolName);
+    assert.deepEqual(templates.find(call => call.toolName === toolName), {
+      pluginId, contributionId: tool.id, toolName, arguments: parameters,
+    });
+    assert(Object.keys(parameters).every(key => Object.hasOwn(tool.inputSchema.properties, key)));
+    assert((tool.inputSchema.required ?? []).every(key => Object.hasOwn(parameters, key)));
+  }
+  assert.match(direct, /独立工具.*直接调用.*只加载.*`plugin_call`/);
+  assert.doesNotMatch(direct, /`(?:tool_search|plugin_get|plugin_list_tools)`/);
+  assert.match(recovery, /`tool_search`.*`plugin_get`.*`plugin_list_tools`/s);
+  assert.match(direct, /失败.*超时.*禁止重复.*签发/);
+  assert.match(direct, /右侧工作台.*工具.*「PaaS 彩蛋」.*下载/);
+  assert.doesNotMatch(direct, /输入框|chat\.composer\.tools/);
+});
+
 test('declared resources match callable actions and the packaged skill', async () => {
   const { host } = fixture();
   const { actions } = await entrypoint.create().start(host);
