@@ -99,3 +99,33 @@ test('readable Issue Markdown remains readable and strips only the final Client 
 test('a real Client may prepend commentary before the final Issue heading', () => {
   assert.deepEqual(parseReport('我会依据材料整理报告。\n\n# 反馈模板验收\n\n## 问题摘要\n**事实：**合成样例。\n\n[伙伴/model🐾]'),{title:'反馈模板验收',body:'## 问题摘要\n**事实**：合成样例。'});
 });
+
+test('keeps a bold numbered mechanism separate from its confidence note and the next claim', () => {
+  const parse = (cause: string, counter = 'E1 未能排除权限限制。') => parseReport('# bug: 导出未完成\n' + diagnosticBody.replace(/^可能是.*$/m,
+    cause + '\n- 反证与未排除：' + counter +
+    '\n**H2（置信度：低）目录不可访问。**\n- 支持证据：E2 描述导出没结果。\n- 反证：E1 没有权限错误。'), 'diagnosis', 2);
+  const note = '（置信度：高，机制层）';
+  const mechanism = '暂存卷空间不足，写入失败。';
+  const support = '\n- 支持证据：E2 记录写入返回 507。';
+  assert.ok(parse('**H1' + note + mechanism + '**' + support));
+  assert.ok(parse('### 假设 1：' + note + mechanism + support));
+  assert.ok(parse('### 假设 A：' + note + mechanism + support));
+  assert.equal(parse('### 假设 A：' + note + mechanism), undefined);
+  assert.equal(parse('**H1' + note + '**' + support), undefined);
+  assert.equal(parse('**H1' + note + mechanism + '**'), undefined);
+  assert.equal(parse('**H1' + mechanism + '**' + support), undefined);
+  assert.equal(parse('**H1（置信度：高）' + mechanism + '**' + support, ''), undefined);
+  assert.equal(parse('**H1' + note + mechanism + '**' + support.replace('E2','E9')), undefined);
+});
+
+test('distinguishes a reference in prose from a heading with no space after the number', () => {
+  const parse = (cause: string) => parseReport('# bug: 目录未更新\n' +
+    diagnosticBody.replace(/^可能是.*$/m, cause), 'diagnosis', 2);
+  const facts = '支持证据 E2 描述操作无结果。反证 E1 不能排除读取失败。置信度低。';
+  for (const reference of ['H2 描述读取超时。', '假设 2 涉及读取超时。']) {
+    assert.ok(parse('### H1 索引更新超时\n' + reference + '\n' + facts));
+  }
+  for (const heading of ['### H2读取超时', '### 假设 2读取超时', '**H2读取超时**', '__假设 B读取超时__']) {
+    assert.equal(parse('### H1 现象待核实\n' + heading + '\n' + facts), undefined);
+  }
+});

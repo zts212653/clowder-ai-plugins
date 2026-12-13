@@ -6,7 +6,8 @@ function completeDiagnosis(body: string, sourceCount: number) {
   // Only accept evidence from this report. Exclude quoted material and keep commands in code blocks.
   const unquoted = body.replace(/^[ \t]*>.*$/gm, '');
   const sections = unquoted.split(/^##[ \t]+/m).slice(1)
-    .map(section => section.replace(/\*\*|__/g, '').trim());
+    // Preserve bold hypothesis headings before removing emphasis. Plain references are still prose.
+    .map(section => section.replace(/^(\*\*|__)(?=(?:H\d|假设)[^\n]*\1)/gim, '### ').replace(/\*\*|__/g, '').trim());
   const read = (heading: RegExp) => sections.find(section => heading.test(section))?.split('\n').slice(1).join('\n').trim() ?? '';
   const causes = read(/^(?:[一1][.、)）]\s*)?根因假设/);
   const signals = read(/^(?:[二2][.、)）]\s*)?定位线索/);
@@ -15,7 +16,7 @@ function completeDiagnosis(body: string, sourceCount: number) {
   const references = unquoted.match(/\bE\d+\b/gi) ?? [];
   // The leading hypothesis must supply its own evidence, counterevidence and confidence.
   const [leading = '', first] = causes.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, '')
-    .split(/^#{3,6}[ \t]+(?:H|假设[ \t]*)[1-9]\d*[ \t]*[：:]?[ \t]*/im, 2);
+    .split(/^#{3,6}[ \t]+(?:H[1-9]\d*|假设[ \t]*(?:[1-9]\d*|[A-Z]))[ \t]*[：:]?[ \t]*/im, 2);
   const primary = first !== undefined && !/支持证据|证据支持|反证|排除依据|置信度/.test(leading) ? first : leading;
   // Normalize a Markdown evidence table to the same labelled fields as a prose hypothesis.
   const lines = primary.split('\n');
@@ -28,9 +29,9 @@ function completeDiagnosis(body: string, sourceCount: number) {
     .replace(/(?:\b[EH]\d+\b|根因|假设|机制|原因|线索|证据|待核实|待确认|待验证|待补充|待补齐|有问题|\bTBD\b|\bTODO\b|未知|暂无|不清楚|未确定|未提供|缺失)/gi, '')
     .replace(/[^\p{L}\p{N}]/gu, '').length >= 3;
   // A leading confidence annotation can precede the mechanism in a hypothesis title.
-  const labelled = facts.replace(/^[（(]置信度[：:][ \t]*(?:高|中|低|\d+%)[）)]/, '');
+  const labelled = facts.replace(/^[（(]置信度[：:][ \t]*(?:高|中|低|\d+%)(?:[，,][^（）()\n]*)?[）)]/, '');
   // A field may discuss its own title, e.g. “反证：暂无直接反证。仍需排除…”.
-  const fields = labelled.split(/(?<![\p{L}\p{N}])(支持证据|证据支持|反证(?:\s*[/／]\s*排除依据)?|排除依据(?:\s*[/／]\s*反证)?|置信度)/u);
+  const fields = labelled.split(/(?<![\p{L}\p{N}])(支持证据|证据支持|反证(?:与未排除|\s*[/／]\s*排除依据)?|排除依据(?:\s*[/／]\s*反证)?|置信度)/u);
   const detail = (label: RegExp) => {
     const index = fields.findIndex((token,i) => i % 2 === 1 && label.test(token));
     return index > 0 ? fields[index + 1] ?? '' : '';
