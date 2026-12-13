@@ -24,6 +24,8 @@ popups:
 views:
   feedback.panel:
     type: frame
+    bridge:
+      openThread: true
     html:
       request: panel
     popup: feedback

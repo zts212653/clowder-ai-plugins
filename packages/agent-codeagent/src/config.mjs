@@ -7,6 +7,10 @@ export const DEFAULT_COMMAND = 'codeagent';
 export const LEGACY_COMMAND = 'cac';
 export const CONFIG_DIR_ENV = 'CODEAGENT3_CONFIG_DIR';
 export const STATE_FILE = '.cac.json';
+const CREDENTIALS_FILE = '.credentials.json';
+const AUTH_TOKEN_ENV = 'CODEAGENT3_X_AUTH_TOKEN';
+const LAUNCHER_PID_ENV = 'CODEAGENT3_LAUNCHER_PID';
+const HUB_ENV = /^CODEAGENT_HUB_/i;
 const CLI_EXE = 'codeagentcli.exe';
 const VERSION_DIR = /^\d[0-9A-Za-z._+-]{0,60}$/;
 
@@ -122,6 +126,55 @@ export function restoreProfileCaches(env, input, hostHome = cleanString(input.ho
 }
 
 /**
+ * Whether the config directory selected for this child holds usable local login material.
+ * Parse only credential metadata; never return or log token values. A marker, an empty object,
+ * or a non-empty file without a real auth entry is not enough. An idaas token past its expiry is
+ * still usable when an mtoken lets CodeAgent renew it, matching the pooled account state.
+ */
+export function hasUsableProfileLogin(configDir, now = Date.now()) {
+  const dir = cleanString(configDir);
+  if (!dir) return false;
+  const credentials = readJsonSafe(join(dir, CREDENTIALS_FILE));
+  if (!credentials) return false;
+  const keys = Object.keys(credentials).filter(
+    (key) => credentials[key] && typeof credentials[key] === 'object',
+  );
+  // CodeAgent's own login entries take precedence over the lowercase legacy spelling;
+  // a bare claudeAiOauth file is not a CodeAgent login.
+  const key =
+    keys.find((name) => /OAuth$/.test(name)) ||
+    keys.find((name) => /oauth$/i.test(name) && name !== 'claudeAiOauth') ||
+    '';
+  if (!key) return false;
+  const entry = credentials[key];
+  const method =
+    key === 'idaasOAuth' ? 'idaas' : key === 'devUCOAuth' ? 'devuc' : key.replace(/oauth$/i, '');
+  const material = ['xAuthToken', 'accessToken', ...(key.toLowerCase() === 'devucoauth' ? ['refreshToken'] : [])];
+  if (!material.some((name) => typeof entry[name] === 'string' && !!entry[name].trim())) return false;
+  const expiresAt = Number(entry.xAuthExpires || entry.expiresAt) || null;
+  const renewable = typeof entry.mtoken === 'string' && !!entry.mtoken.trim();
+  if (method === 'idaas' && expiresAt && expiresAt <= now && !renewable) return false;
+  return true;
+}
+
+/**
+ * Harden a child environment copy. Hub session/launcher markers would let hooks of the child
+ * impersonate the parent session, so every case variant is removed. The host auth override is
+ * dropped only when the selected profile can really log in; environment-only login, a missing
+ * config directory, or expired non-renewable credentials keep it.
+ */
+export function prepareChildLaunchEnv(env, configDir) {
+  for (const key of Object.keys(env)) {
+    if (HUB_ENV.test(key) || key.toUpperCase() === LAUNCHER_PID_ENV) delete env[key];
+  }
+  const tokenKeys = Object.keys(env).filter((key) => key.toUpperCase() === AUTH_TOKEN_ENV);
+  if (tokenKeys.length && hasUsableProfileLogin(configDir)) {
+    for (const key of tokenKeys) delete env[key];
+  }
+  return env;
+}
+
+/**
  * CLI child environment. The helper starts with input.profileHome as HOME/USERPROFILE and all
  * profile cache variables; a real CLI child uses the durable host profile instead. Shadow probes
  * pin HOME and the caches to the isolated shadow home and never open the durable user profile.
@@ -138,7 +191,7 @@ export function buildCliChildEnv(input = {}, { baseEnv = process.env, home = '' 
   if (cleanString(home)) applyProfileCaches(env, hostHome);
   else restoreProfileCaches(env, input, hostHome);
   env[CONFIG_DIR_ENV] = resolveConfigDir(input, baseEnv);
-  return env;
+  return prepareChildLaunchEnv(env, env[CONFIG_DIR_ENV]);
 }
 
 export function projectSlugsFor(cwd) {
@@ -351,6 +404,13 @@ export function readLocalConfigSnapshot(configDir, hostHome, workspace) {
     cleanString(envFromSettings.ANTHROPIC_API_KEY) ||
     cleanString(envFromSettings.CODEAGENT3_X_AUTH_TOKEN),
   );
+  // An explicit API key / gateway token is non-interactive auth; a cached account or user ID
+  // is not. Only this flag may override a confirmed interactive logout.
+  const hasApiKey = Boolean(
+    hasAuthToken ||
+    cleanString(credentials?.apiKey) ||
+    cleanString(credentials?.api_key),
+  );
   const hasCredsFile = Boolean(
     credentials &&
     typeof credentials === 'object' &&
@@ -369,7 +429,8 @@ export function readLocalConfigSnapshot(configDir, hostHome, workspace) {
   return {
     configuredModel,
     configuredEffort,
-    hasCredentials: hasAuthToken || hasCredsFile || Boolean(state?.oauthAccount || state?.userID),
+    hasApiKey,
+    hasCredentials: hasApiKey || hasCredsFile,
     customGateway,
     cachedModels,
   };

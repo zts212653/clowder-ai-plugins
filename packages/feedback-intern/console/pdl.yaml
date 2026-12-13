@@ -26,6 +26,7 @@ views:
     type: frame
     bridge:
       openUrl: true
+      openThread: true
     html:
       request: panel
     popup: feedbackIntern

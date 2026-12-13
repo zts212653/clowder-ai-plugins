@@ -19,6 +19,7 @@
   --paas-muted: #b8b1a8;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
   margin: 0;
   block-size: 100dvh;
@@ -68,6 +69,19 @@ body {
 .unsigned-retry { margin: 6px 0 10px; color: var(--paas-muted); font-size: .8rem; overflow-wrap: anywhere; }
 #personalize { margin-block-start: 10px; padding: 8px 10px; border: 1px solid var(--paas-border); border-radius: 8px; background: var(--paas-canvas); font-size: .8rem; }
 #personalize summary { cursor: pointer; }
+#recipient-field {
+  display: grid;
+  gap: 5px;
+  margin-block-end: 10px;
+  padding: clamp(10px, 3vw, 16px);
+  border: 1px solid var(--paas-accent);
+  border-radius: 10px;
+  background: var(--paas-canvas);
+  box-shadow: inset 3px 0 0 var(--paas-accent);
+}
+#recipient-field .recipient-label { font-size: .84rem; font-weight: 600; }
+#recipient-field input { inline-size: 100%; padding: 8px 10px; font-size: .9rem; }
+#recipient-field .recipient-hint { color: var(--paas-muted); font-size: .72rem; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-block: 8px; }
 .fields label { min-inline-size: 0; display: grid; gap: 3px; }
 .fields .goal { grid-column: 1 / -1; }
@@ -88,3 +102,9 @@ button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .55; }
 :is(button, summary, input, select, textarea):focus-visible { outline: 2px solid var(--paas-accent); outline-offset: 2px; }
 button.primary { border-color: var(--paas-accent); background: var(--paas-accent); color: var(--paas-on-accent); padding: 7px 12px; font-weight: 600; }
+@media (max-width: 520px) {
+  .fields { grid-template-columns: minmax(0, 1fr); }
+  .workbench-actions { justify-content: stretch; }
+  .workbench-actions button { flex: 1 1 auto; }
+  #recipient-field { padding: 10px; }
+}

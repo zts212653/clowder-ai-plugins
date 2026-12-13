@@ -75,6 +75,56 @@ test('a live or recovered restatement never completes a bug diagnosis and the ow
   assert.equal(f.effects.filter(effect=>effect.startsWith('wake:')).length,1);
 });
 
+test('a failed diagnosis lists concrete gaps, keeps the editable draft and allows a retry', async () => {
+  const f = analysisFixture();
+  const report = {kind:'bug',title:'刷新空白',body:'列表没有内容 private-draft-canary',attachments:[]};
+  const input = {op:'prepare-analysis',report};
+  const prepared = await f.call(input);
+  await f.call({op:'analyze',clientId:'configured-cat',hash:prepared.hash,confirmed:true});
+  const content = '# bug: 刷新空白\n\n' + diagnosticBody
+    .replace('支持证据 E2 描述操作无结果。','')
+    .replace('置信度低。','置信度待核实。private-output-canary E9');
+  Object.assign(f.host.threads!, {readMessages:async()=>[{
+    id:'answer',timestamp:20,sender:{kind:'cat',catId:'configured-cat'},content,
+    response:{executionId:'gap-execution',inputMessageIds:['request-message'],status:'completed',startedAt:10,completedAt:20},
+  }]});
+  const failed = (await f.call({op:'analysis-status'})).analysis as {id:string;state:string;error:string;body?:string;title?:string;material?:string};
+  assert.equal(failed.state,'failed');
+  assert.match(failed.error,/具体缺项/);
+  assert.match(failed.error,/支持证据/);
+  assert.match(failed.error,/置信度/);
+  assert.match(failed.error,/材料编号超出本次材料范围/);
+  assert.doesNotMatch(failed.error,/private-output-canary|private-draft-canary|E9|目录索引更新超时/);
+  assert.equal(failed.body,undefined);
+  assert.equal(failed.title,undefined);
+  const reopened = await f.call({op:'bootstrap'});
+  assert.equal((reopened.journal as {report:{body:string}}).report.body, report.body);
+  assert.equal((reopened.analysis as {material:string}).material, prepared.material);
+  await f.call({op:'save',targetId:'clowder',report});
+  const retry = await f.call(input);
+  assert.notEqual((retry.analysis as {id:string}).id, failed.id);
+  assert.equal(f.effects.filter(effect=>effect.startsWith('wake:')).length,1);
+});
+
+test('a live rejected diagnosis carries only safe gaps into the terminal error', async () => {
+  const f = analysisFixture();
+  const prepared = await f.call({op:'prepare-analysis',report:{kind:'bug',title:'刷新空白',body:'列表没有内容',attachments:[]}});
+  await f.call({op:'analyze',clientId:'configured-cat',hash:prepared.hash,confirmed:true});
+  const content = '# bug: 刷新空白\n\n' + diagnosticBody.replace('置信度低。','private-live-canary');
+  await f.service.receiveDelivery({kind:'execution_status',deliveryId:'start',threadId:f.thread.id,state:'started',replyTo:'request-message',executionId:'live-gap'});
+  await f.service.receiveDelivery({kind:'message',deliveryId:'reply',threadId:f.thread.id,executionId:'live-gap',envelope:{
+    actor:{kind:'cat',id:'configured-cat'},payload:{elements:[{kind:'text',payload:{text:content}}]},
+  }});
+  assert.equal(((await f.call({op:'analysis-status'})).analysis as {state:string}).state,'running');
+  await f.service.receiveDelivery({kind:'execution_status',deliveryId:'end',threadId:f.thread.id,state:'settled',chainDone:true,outcome:'completed',executionId:'live-gap'});
+  const result = (await f.call({op:'analysis-status'})).analysis as {state:string;error:string;body?:string};
+  assert.equal(result.state,'failed');
+  assert.match(result.error,/具体缺项/);
+  assert.match(result.error,/置信度/);
+  assert.doesNotMatch(result.error,/private-live-canary/);
+  assert.equal(result.body,undefined);
+});
+
 function analysisFixture() {
   const f = fixture();
   const effects: string[] = [];

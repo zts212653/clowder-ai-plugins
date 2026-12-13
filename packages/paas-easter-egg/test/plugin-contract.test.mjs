@@ -209,9 +209,11 @@ test('hidden gold edition locks theme on save and cannot be spoofed on standard 
     stdActive.actions[api]({ request: { method: 'POST', path: 'api', body: { threadId: fStd.threadId, ...body } } }, undefined, fStd.owner('write'));
   const startedStd = await stdActive.actions[start]({ passkey: '/PaaS-clowder-ai' }, fStd.caller());
   await stdActive.actions[sign]({ voucherId: startedStd.id, roleKey: 'architect', blessing: '普通版签发' }, fStd.caller());
-  const spoofEdition = await postStd({ op: 'save', voucherId: startedStd.id, edition: 'gold', theme: 'warm' });
+  const spoofEdition = await postStd({
+    op: 'save', voucherId: startedStd.id, recipientHandle: '普通署名', edition: 'gold', theme: 'warm',
+  });
   assert.equal(spoofEdition.status, 200);
   assert.equal(JSON.parse(spoofEdition.body).result.item.edition, 'standard');
-  const spoofTheme = await postStd({ op: 'save', voucherId: startedStd.id, theme: 'gold' });
+  const spoofTheme = await postStd({ op: 'save', voucherId: startedStd.id, recipientHandle: '普通署名', theme: 'gold' });
   assert.equal(spoofTheme.status, 400);
 });

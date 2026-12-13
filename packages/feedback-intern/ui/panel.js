@@ -1,4 +1,23 @@
 const clone = value => JSON.parse(JSON.stringify(value));
+const threadIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/;
+
+/** The Host projects a session URL; the iframe forwards only the pure thread ID
+ * and the Host builds `/thread/<id>` on its own origin. Accept only the exact
+ * Host shape: http(s) origin plus `/thread/<id>`, no credentials, query, hash,
+ * backslash, percent-encoding, dot segments or extra path. */
+export function analysisThreadId(url) {
+  if (typeof url !== 'string' || !url || url.length > 2048) return undefined;
+  if (/[\s\u0000-\u001f\u007f-\u009f\\%?#]/u.test(url)) return undefined;
+  if (/\/\.{1,2}(?:\/|$)/u.test(url)) return undefined;
+  try {
+    const target = new URL(url);
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return undefined;
+    if (!target.hostname || target.username || target.password || target.search || target.hash) return undefined;
+    const match = /^\/thread\/([^/]+)$/u.exec(target.pathname);
+    if (!match || !threadIdPattern.test(match[1])) return undefined;
+    return match[1];
+  } catch { return undefined; }
+}
 
 export function createPanel({
   document, window, call, bridge, reportPreview, crypto, setTimeout: schedule = setTimeout, clearTimeout: cancel = clearTimeout,
@@ -55,9 +74,10 @@ export function createPanel({
     state.analysis = value.analysis;
     state.material = value.analysis?.material ?? '';
     state.hash = value.analysis?.hash ?? '';
-    state.stage = ['preparing', 'starting', 'running', 'blocked'].includes(value.analysis?.state) ? 'analysis' : 'edit';
+    const analysisState = value.analysis?.state;
+    state.stage = analysisState && analysisState !== 'ready' ? 'analysis' : 'edit';
     if (value.analysis?.state === 'ready') state.notice = '已有一条分析报告，可在编辑页采用并检查。';
-    if (state.stage === 'analysis') schedulePoll();
+    if (['preparing', 'starting', 'running', 'blocked'].includes(analysisState)) schedulePoll();
   }
 
   async function save() {
@@ -94,9 +114,8 @@ export function createPanel({
     cancel(poll);
     const value = await call({ op: 'bootstrap', feedbackId: id });
     applyBootstrap(value);
-    state.stage = 'edit';
     state.error = '';
-    state.notice = '已打开草稿';
+    state.notice = state.stage === 'analysis' ? '已打开草稿。请检查脱敏材料后选择成员发送。' : '已打开草稿';
     render();
   }
   async function refreshHistory() {
@@ -208,6 +227,67 @@ export function createPanel({
     if (!url) throw new Error('当前没有可复制的分析会话链接');
     await copy(url, '已复制分析会话链接');
   }
+  /** Only the Host-projected analysis threadUrl can yield the pure thread ID.
+   * The URL itself is never sent: the Host rebuilds `/thread/<id>` on its own
+   * origin, so a local HTTP session opens without widening openUrl's HTTPS-only
+   * contract. A direct click calls the bridge before any await. */
+  async function openAnalysisSession() {
+    const threadId = analysisThreadId(state.analysis?.threadUrl);
+    if (!threadId) throw new Error('分析会话链接无法安全提取会话 ID，请复制链接后在宿主打开');
+    const opened = await bridge('openThread', threadId);
+    if (opened !== true) throw new Error('宿主未确认打开分析会话，请复制链接后在宿主打开');
+    state.notice = '已请求宿主打开分析会话。';
+    render();
+    return 'host';
+  }
+  /** Degraded fallback: the owner's own draft and the backend error only. The
+   * sanitized analysis material is deliberately excluded. */
+  function fallbackSummary() {
+    const title = stripKind(state.report.title).trim() || '未命名反馈';
+    const kind = state.report.kind ?? 'bug';
+    const body = String(state.report.body ?? '').trim();
+    const error = state.analysis?.error ?? state.error ?? '';
+    return [
+      '> **摘要稿（未排查）**',
+      '',
+      '> 分析未完成。以下仅为你的草稿摘要，尚未定位或排查，不能作为诊断结论。',
+      '',
+      `# ${kind}: ${title}`,
+      '',
+      body || '（没有正文）',
+      '',
+      '## 分析状态',
+      '',
+      error ? `分析未完成：${error}` : '分析未完成，草稿已保留。',
+      '',
+    ].join('\n');
+  }
+  async function copyFallbackSummary() {
+    await copy(fallbackSummary(), '已复制摘要（未排查）');
+  }
+  async function exportFallbackSummary() {
+    const receipt = await bridge('download', {
+      filename: 'feedback-summary-unchecked.md', text: fallbackSummary(), mediaType: 'text/markdown; charset=utf-8',
+    });
+    if (receipt !== true) throw new Error('宿主未确认导出摘要，请改用复制');
+    state.notice = '已导出摘要（未排查）';
+    render();
+  }
+  /** The preview's member choice is the final consent to send. If it differs
+   * from the prepared member, re-prepare first so the confirmed hash and the
+   * backend's stored catId always belong to the clicked member. */
+  async function startAnalysis(clientId) {
+    if (!clientId) throw new Error('请选择分析成员');
+    const preparedFor = state.analysis?.clientId;
+    const sameMember = preparedFor === undefined ? state.clientId === clientId : preparedFor === clientId;
+    if (!state.hash || !sameMember) {
+      state.clientId = clientId;
+      await prepare();
+    } else {
+      state.clientId = clientId;
+    }
+    return analyze();
+  }
 
   /** Runs only from a direct user click. The URL is the validated configured
    * create page; no title, body, screenshot, token or query is appended. The
@@ -238,7 +318,11 @@ export function createPanel({
   function run(action) {
     if (state.busy) return Promise.resolve();
     state.busy = true; state.error = ''; state.notice = ''; render();
-    return Promise.resolve().then(action).catch(error => {
+    // Invoke synchronously so a click that opens a Host tab/window still runs
+    // inside the user's activation, before any await or microtask boundary.
+    let result;
+    try { result = action(); } catch (error) { result = Promise.reject(error); }
+    return Promise.resolve(result).catch(error => {
       state.error = error?.message || '操作未完成，草稿仍保留';
     }).finally(() => { state.busy = false; render(); });
   }
@@ -292,7 +376,11 @@ export function createPanel({
       },
     }, state.clients.map(client => el('option', { value: client.id, text: `${client.label} · ${client.model}` })));
     select.value = state.clientId;
-    return el('label', { className: 'field' }, [el('span', { className: 'label', text: '分析成员' }), select]);
+    return el('label', { className: 'field' }, [
+      el('span', { className: 'label', text: '分析成员（用于准备材料）' }),
+      select,
+      el('span', { className: 'hint', text: '这一步只准备材料，不会发送；预览后选择成员才开始分析。' }),
+    ]);
   }
 
   function render() {
@@ -341,22 +429,64 @@ export function createPanel({
         ...(state.clients.length ? [button('生成分析报告', prepare, 'primary')] : []),
       );
     } else if (state.stage === 'analysis') {
+      const running = ['preparing', 'starting', 'running', 'blocked'].includes(state.analysis?.state);
+      const failed = ['failed', 'cancelled', 'interrupted'].includes(state.analysis?.state);
       content.append(heading('分析'), note('本地成员可能连接云端模型。文本先在本地脱敏；本插件不收集截图。'));
       content.append(el('details', {}, [
         el('summary', { text: '查看将发送的脱敏材料' }),
         el('textarea', { className: 'material', value: state.material, readOnly: true, 'aria-label': '脱敏分析材料' }),
       ]));
-      const running = ['preparing', 'starting', 'running', 'blocked'].includes(state.analysis?.state);
       if (running) content.append(el('div', { className: 'notice', role: 'status', text: state.analysis?.progress ?? '分析请求已发送，等待成员开始。' }));
       if (state.analysis?.state === 'ready') content.append(el('div', { className: 'notice' }, [
         note('分析完成，报告已填入草稿。'),
         button('查看并检查报告', applyAnalysis, 'primary'),
       ]));
+      // The final explicit member choice after the material preview is the
+      // consent to send. Nothing is preselected, so opening or restoring the
+      // panel cannot send by itself.
+      if (!running && !failed && state.hash && state.clients.length) {
+        content.append(el('fieldset', { className: 'analysis-consent' }, [
+          el('legend', { text: '选择分析成员（选中即发送）' }),
+          note('材料已脱敏。选中任一成员即把这份材料发送给该成员并开始分析；更换成员会先用新成员重新准备同一份材料。不会自动发送。'),
+          ...state.clients.map(client => el('label', { className: 'check' }, [
+            el('input', {
+              type: 'radio', name: 'analysis-member-confirm', value: client.id, disabled: state.busy,
+              onChange: () => run(() => startAnalysis(client.id)),
+            }),
+            el('span', { text: `${client.label} · ${client.model} — 选中将发送${client.id === state.analysis?.clientId ? '（材料已按此成员准备）' : ''}` }),
+          ])),
+        ]));
+      }
+      if (failed || state.error) {
+        content.append(el('div', { className: 'analysis-fallback' }, [
+          ...(state.analysis?.error && state.analysis.error !== state.error
+            ? [el('p', { role: 'alert', className: 'error', text: state.analysis.error })] : []),
+          note('分析未完成，草稿已保留。下面的摘要未排查，不代表已定位原因，也不能作为诊断结论。', 'notice'),
+          el('div', { className: 'analysis-fallback-actions' }, [
+            button('复制摘要（未排查）', copyFallbackSummary, 'secondary'),
+            button('导出摘要（未排查）', exportFallbackSummary, 'text'),
+          ]),
+        ]));
+      }
       footer.append(button('返回编辑', async () => { cancel(poll); state.stage = 'edit'; render(); }, 'text'));
-      if (state.analysis?.threadUrl) footer.append(button('复制分析会话链接', copyAnalysisLink, 'text'));
-      if (state.analysis?.state === 'prepared' || state.hash) footer.append(button('开始分析', analyze, 'primary'));
-      else footer.append(button('重新准备材料', prepare, 'primary'));
-      if (running) footer.append(button('停止等待', cancelAnalysis, 'text'));
+      const threadId = analysisThreadId(state.analysis?.threadUrl);
+      if (threadId) {
+        footer.append(button('打开分析会话', openAnalysisSession, running || failed ? 'secondary' : 'primary'));
+      }
+      if (state.analysis?.threadUrl) {
+        footer.append(button('复制分析会话链接', copyAnalysisLink, 'secondary'));
+      }
+      if (running) {
+        const busy = button('分析中…', () => {}, 'primary', true);
+        busy.setAttribute('aria-busy', 'true');
+        footer.append(busy, button('停止等待', cancelAnalysis, 'secondary'));
+      } else if (failed) {
+        footer.append(button('重新准备材料', prepare, 'primary'));
+      } else if (!state.hash) {
+        footer.append(button('重新准备材料', prepare, 'primary'));
+      } else if (state.analysis?.state !== 'ready') {
+        footer.append(button('重新准备材料', prepare, 'text'));
+      }
     } else {
       content.className = 'content review-content';
       content.append(el('div', { className: 'review-title' }, [
@@ -390,7 +520,8 @@ export function createPanel({
 
   return {
     state, boot, render, save, saveIfNeeded, startNew, loadDraft, refreshHistory, deleteDraft,
-    prepare, analyze, refreshAnalysis, applyAnalysis, cancelAnalysis,
-    copyTitle, copyBody, copyReport, copyCreateUrl, copyAnalysisLink, openIssue, reportText,
+    prepare, analyze, refreshAnalysis, applyAnalysis, cancelAnalysis, startAnalysis,
+    copyTitle, copyBody, copyReport, copyCreateUrl, copyAnalysisLink, openIssue,
+    openAnalysisSession, copyFallbackSummary, exportFallbackSummary, fallbackSummary, reportText, analysisThreadId,
   };
 }

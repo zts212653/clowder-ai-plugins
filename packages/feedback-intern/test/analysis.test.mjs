@@ -93,6 +93,26 @@ test('real analysis reconciliation accepts a completed R6 diagnosis and sanitize
   assert.equal(value.journalDigest, undefined);
 });
 
+test('a failed diagnosis lists concrete gaps without echoing the reply and keeps the prepared draft', async () => {
+  const content = '# bug: 工作区目录刷新超时\n\n' + diagnosticBody
+    .replace('支持证据 E3：/api/workspace/refresh 返回 503，E4 在同一时间窗记录 E_TIMEOUT。', '')
+    .replace('置信度：中。', '置信度：待核实。private-output-canary E9');
+  const { value, host } = await run('running', content);
+  assert.equal(value.state, 'failed');
+  assert.match(value.error, /具体缺项/);
+  assert.match(value.error, /支持证据/);
+  assert.match(value.error, /置信度/);
+  assert.match(value.error, /材料编号超出本次材料范围/);
+  assert.doesNotMatch(value.error, /private-output-canary|E9|工作区索引刷新接口/);
+  assert.equal(value.title, undefined);
+  assert.equal(value.body, undefined);
+  const stored = await host.storage.get(analysisKey('user-1', 'feedback-1'));
+  assert.equal(stored.value.hash, 'hash-1');
+  assert.equal(stored.value.material, 'material');
+  assert.equal(stored.value.state, 'failed');
+  assert.equal(stored.value.candidate, undefined);
+});
+
 test('an invalid member reply fails closed instead of inventing a report', async () => {
   const { value } = await run('running', '我已经检查过了，没有问题。');
   assert.equal(value.state, 'failed');

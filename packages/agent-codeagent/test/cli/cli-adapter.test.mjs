@@ -4,8 +4,14 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { extensionDiagnostic, stripExtensionDiagnostics } from '../../src/cli/adapter.mjs';
+import {
+  authLoginRequired,
+  extensionDiagnostic,
+  externalModelBlocked,
+  stripExtensionDiagnostics,
+} from '../../src/cli/adapter.mjs';
 import { buildCliChildEnv } from '../../src/config.mjs';
+import { helpSupportsBare } from '../../src/capabilities.mjs';
 import plugin from '../../src/index.mjs';
 import { createHarness, pidAlive, waitFor } from '../fixtures/harness.mjs';
 
@@ -105,6 +111,81 @@ const readArgs = async (file) =>
     .filter(Boolean)
     .map((line) => JSON.parse(line));
 
+const MODERN_HELP = [
+  'Usage: codeagent [options]',
+  '',
+  'Options:',
+  '  -p, --print                          Print response and exit',
+  '  --model <model>                      Model to use',
+  '  --effort <level>                     Reasoning effort',
+  '  --permission-mode <mode>             Permission mode',
+  '  --append-system-prompt-file <file>   Append a system prompt file',
+  '  --mcp-config <configs...>            Load MCP servers from JSON files',
+  '  --strict-mcp-config                  Only use servers from --mcp-config',
+  '  --tools <tools>                      Restrict the available tools',
+  '  --session-id <uuid>                  Use a specific session ID',
+  '  -r, --resume [sessionId]             Resume a session',
+  '  --add-dir <directory>                Additional working directory',
+  '  --bare                               Skip hooks, LSP, and plugin sync',
+  'Commands:',
+  '  auth                                 Show authentication status',
+].join('\n');
+const BARE_REQUIREMENTS = [
+  '--print',
+  '--model',
+  '--effort',
+  '--permission-mode',
+  '--append-system-prompt-file',
+  '--mcp-config',
+  '--strict-mcp-config',
+  '--tools',
+  '--resume',
+  '--add-dir',
+];
+const DELIVERABLE_LINK_NOTE =
+  '当用户明确要求创建可交付的作品（如 HTML 文件），且工具已确认成功写入该文件时，在最终回复中用工作区相对路径给出 Markdown 链接，例如 [demo.html](demo.html)；普通源码修改、只读任务、写入失败、无法确认已落盘或用户明确禁止时，不要给出此类链接，也不要暴露绝对目录。';
+
+test('bare print mode is detected only from an explicit compatible option line', () => {
+  assert.equal(helpSupportsBare(MODERN_HELP), true);
+  assert.equal(helpSupportsBare(MODERN_HELP, { requiredFlags: BARE_REQUIREMENTS }), true);
+  assert.equal(helpSupportsBare(MODERN_HELP, { requiredFlags: [...BARE_REQUIREMENTS, '--session-id'] }), true);
+  assert.equal(helpSupportsBare(MODERN_HELP.replace('  --effort <level>                     Reasoning effort\n', '')), true);
+  // An incomplete capability list must keep the existing print behavior.
+  assert.equal(helpSupportsBare(MODERN_HELP, { requiredFlags: [...BARE_REQUIREMENTS, '--missing'] }), false);
+
+  for (const help of [
+    '',
+    // Missing bare, prose-only mention, a different option name, or a value option.
+    MODERN_HELP.replace('  --bare                               Skip hooks, LSP, and plugin sync\n', ''),
+    'Usage: codeagent [options]\nExamples:\n  Use --bare to skip hooks, LSP, and plugin sync',
+    MODERN_HELP.replace('--bare  ', '--bare-mode  '),
+    'Usage: codeagent [options]\nOptions:\n  --no-plugin-sync                     Skip plugin sync',
+    'Usage: codeagent [options]\nOptions:\n  --bare <mode>                        Skip plugin sync',
+    'Usage: codeagent [options]\nOptions:\n  --bare is useful because it skips plugin sync',
+    // The option line must itself say plugin sync is skipped.
+    'Usage: codeagent [options]\nOptions:\n  --bare                               Skip hooks and LSP',
+    'Usage: codeagent [options]\nOptions:\n  --bare                               Skip hooks and LSP\n  --bare-plugin-sync                    Skip plugin sync',
+    // Auth/credential or MCP removal declarations keep legacy behavior.
+    'Usage: codeagent [options]\nOptions:\n  --bare                               Skip plugin sync. OAuth and credentials are not supported.',
+    'Usage: codeagent [options]\nOptions:\n  --bare                               Skip plugin sync (API key only)',
+    'Usage: codeagent [options]\nOptions:\n  --bare                               Skip plugin sync; MCP servers are disabled.',
+    'Usage: codeagent [options]\nOptions:\n  --bare                               Skip plugin sync; no MCP servers.',
+    // A bare-mode note outside the option line inherits the same boundary.
+    'Usage: codeagent [options]\nOptions:\n  --bare                               Skip hooks, LSP, and plugin sync\nNotes:\n  Bare mode does not support OAuth.',
+  ]) {
+    assert.equal(helpSupportsBare(help), false, help);
+  }
+  assert.equal(
+    helpSupportsBare(
+      'Usage: codeagent [options]\nOptions:\n  --bare\tSkip plugin synchronization\n',
+      { requiredFlags: ['--bare'] },
+    ),
+    true,
+  );
+  assert.equal(helpSupportsBare('Usage: codeagent [options]\nOptions:\n  --bare Skip plugin sync\n'), true);
+  assert.equal(helpSupportsBare('Usage: codeagent [options]\nOptions:\n  --bare   Skip plugin-sync and hooks\n'), true);
+});
+
 test('known extension diagnostics are classified without swallowing ordinary output', () => {
   assert.equal(extensionDiagnostic('npm 插件下载中: fixture-package'), 'loading');
   assert.equal(extensionDiagnostic('npm 插件下载失败: Authentication required'), 'failed');
@@ -180,6 +261,103 @@ test('known extension diagnostics are classified without swallowing ordinary out
     ),
     { failed: true, text: '' },
   );
+});
+
+test('only the explicit client auth-login diagnostic is treated as a login failure', () => {
+  assert.equal(authLoginRequired("Authentication required. Please run 'codeagentcli auth login'"), true);
+  assert.equal(authLoginRequired("Authentication required. Please run 'codeagent auth login'"), true);
+  assert.equal(authLoginRequired("Your login has expired. Please run 'codeagentcli auth login'."), true);
+  assert.equal(authLoginRequired("Login required. Run 'codeagent auth login'."), true);
+  assert.equal(authLoginRequired("Token expired. Please run 'codeagentcli auth login'."), true);
+  assert.equal(authLoginRequired('Not logged in. Please sign in with `codeagent auth login`.'), true);
+  // Authentication wording alone is also emitted by extension/npm failures.
+  assert.equal(authLoginRequired('Authentication required'), false);
+  assert.equal(authLoginRequired('npm ERR! code E401'), false);
+  assert.equal(authLoginRequired('npm 插件下载失败: Authentication required'), false);
+  // A command mention without an auth signal or a login instruction is not a login failure.
+  assert.equal(authLoginRequired('The codeagent auth login command is unavailable'), false);
+  assert.equal(authLoginRequired("Authentication required. Please run 'npm install'"), false);
+  // A strict structured logout receipt is explicit login evidence; other forms stay generic.
+  assert.equal(authLoginRequired('{"loggedIn":false,"account":"fixture"}'), true);
+  assert.equal(authLoginRequired('{"loggedIn":true,"account":"fixture"}'), false);
+  assert.equal(authLoginRequired('{"loggedIn":"false"}'), false);
+});
+
+test('only the explicit department external-model policy refusal is a policy failure', () => {
+  assert.equal(externalModelBlocked('部门已启用外部模型管控，外部模型不可用'), true);
+  assert.equal(externalModelBlocked('部门已启用外部模型管控，外部模型不可用。fixture-sensitive-detail'), true);
+  assert.equal(externalModelBlocked('部门已启用外部模型管控，请改用内部模型'), false);
+  assert.equal(externalModelBlocked('外部模型不可用'), false);
+  assert.equal(externalModelBlocked('npm ERR! code E401'), false);
+  assert.equal(externalModelBlocked('普通回答：外部模型不可用时会提示'), false);
+});
+
+test('a protocol failure carrying the auth-login confirmation stays confidential and typed', async () => {
+  const events = await runInProcessTurn([
+    { event: 'prepared', declaredServerNames: [] },
+    {
+      event: 'failure',
+      code: 'fixture_protocol_failure',
+      message: "Authentication required. Please run 'codeagent auth login'. fixture-sensitive-detail",
+    },
+  ]);
+  assert.doesNotMatch(
+    JSON.stringify(events),
+    /Authentication required|fixture-sensitive-detail|codeagentcli/,
+  );
+  assert.deepEqual(events, [
+    {
+      type: 'error',
+      code: 'codeagent_not_logged_in',
+      message: 'CodeAgent 未登录：请在命令行执行 codeagent auth login 完成登录后重试。',
+      disposition: 'terminal',
+    },
+    { type: 'done', outcome: 'failed', errorCode: 'codeagent_not_logged_in' },
+  ]);
+});
+
+test('a lone authentication wording stays a generic failure without echoing the raw text', async () => {
+  const protocol = await runInProcessTurn([
+    { event: 'prepared', declaredServerNames: [] },
+    { event: 'failure', code: 'fixture_protocol_failure', message: 'Authentication required' },
+  ]);
+  assert.doesNotMatch(JSON.stringify(protocol), /Authentication required/);
+  assert.deepEqual(protocol, [
+    {
+      type: 'error',
+      code: 'fixture_protocol_failure',
+      message: 'CodeAgent 返回了认证相关错误，但未确认客户端登录状态。请检查客户端状态后重试。',
+      disposition: 'terminal',
+    },
+    { type: 'done', outcome: 'failed', errorCode: 'fixture_protocol_failure' },
+  ]);
+
+  const receipt = await runInProcessTurn([
+    { event: 'prepared', declaredServerNames: [] },
+    { event: 'record', value: { type: 'system', subtype: 'init', session_id: 'inproc-session' } },
+    {
+      event: 'record',
+      value: {
+        type: 'result',
+        session_id: 'inproc-session',
+        num_turns: 1,
+        subtype: 'error_during_execution',
+        is_error: true,
+        result: 'Authentication required',
+      },
+    },
+  ]);
+  assert.doesNotMatch(JSON.stringify(receipt), /Authentication required/);
+  assert.deepEqual(
+    receipt.filter((event) => event.type === 'error').map((event) => event.code),
+    ['error_during_execution'],
+  );
+  assert.match(receipt.find((event) => event.type === 'error').message, /未确认客户端登录状态/);
+  assert.deepEqual(receipt.at(-1), {
+    type: 'done',
+    outcome: 'failed',
+    errorCode: 'error_during_execution',
+  });
 });
 
 test('CLI routes standalone npm diagnostics and result-only answers through the same receipt decision', async () => {
@@ -499,12 +677,105 @@ test('a Node launcher without the client script is unavailable before it can con
 
 test('codeagent-cli detect reports install and login state', { timeout: 60_000 }, async (t) => {
   const h = await activate(t);
+  h.env.FAKE_CODEAGENT_CLI_AUTH = 'logged-out';
+  assert.deepEqual(await h.actions['codeagent-cli.detect']({}, scoped(h, 30_000)), {
+    status: 'login-required',
+    reason: 'auth_login_required',
+    version: '1.2616.0',
+    supportsNativeTool: true,
+    capabilities: { carriers: ['cli'] },
+  });
+
+  await writeFile(
+    join(h.hostHome, '.cac', '.credentials.json'),
+    JSON.stringify({ oauthAccount: { email: 'fixture@example.invalid' } }),
+  );
+  h.env.FAKE_CODEAGENT_CLI_AUTH = 'logged-in';
+  assert.deepEqual(await h.actions['codeagent-cli.detect']({}, scoped(h, 30_000)), {
+    status: 'ready',
+    version: '1.2616.0',
+    supportsNativeTool: true,
+    capabilities: { carriers: ['cli'] },
+  });
+});
+
+test('CLI detect lets a confirmed logout win over stale files and never echoes auth output', { timeout: 60_000 }, async (t) => {
+  const h = await activate(t);
+  h.env.FAKE_CODEAGENT_CLI_AUTH = 'logged-out-exit1';
+  h.env.FAKE_CODEAGENT_CLI_AUTH_LOG = join(h.root, 'auth-status.log');
+  await writeFile(join(h.hostHome, '.cac.json'), JSON.stringify({ userID: 'fixture-user', oauthAccount: { email: 'fixture@example.invalid' } }));
+  await writeFile(join(h.hostHome, '.cac', 'settings.json'), JSON.stringify({ model: 'fixture-model' }));
+  await writeFile(
+    join(h.hostHome, '.cac', '.credentials.json'),
+    JSON.stringify({ oauthAccount: { email: 'fixture@example.invalid' } }),
+  );
+
+  const result = await h.actions['codeagent-cli.detect']({}, scoped(h, 30_000));
+  assert.deepEqual(result, {
+    status: 'login-required',
+    reason: 'auth_login_required',
+    version: '1.2616.0',
+    supportsNativeTool: true,
+    capabilities: { carriers: ['cli'] },
+    configuredModel: 'fixture-model',
+  });
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /fixture-auth-sensitive|loggedIn|stderr|fixture-user|fixture@example\.invalid/,
+  );
+  assert.deepEqual(await readArgs(h.env.FAKE_CODEAGENT_CLI_AUTH_LOG), [['auth', 'status']]);
+});
+
+test('CLI detect keeps an explicit API-key gateway usable when interactive auth is logged out', { timeout: 60_000 }, async (t) => {
+  const h = await activate(t);
+  h.env.FAKE_CODEAGENT_CLI_AUTH = 'logged-out';
+  await writeFile(
+    join(h.hostHome, '.cac', 'settings.json'),
+    JSON.stringify({
+      env: {
+        ANTHROPIC_BASE_URL: 'https://fixture.invalid',
+        ANTHROPIC_AUTH_TOKEN: 'fixture-secret-token',
+      },
+    }),
+  );
+
+  assert.deepEqual(await h.actions['codeagent-cli.detect']({}, scoped(h, 30_000)), {
+    status: 'ready',
+    version: '1.2616.0',
+    supportsNativeTool: true,
+    capabilities: { carriers: ['cli'] },
+    configurationMode: 'custom',
+  });
+});
+
+test('CLI detect treats non-boolean, malformed, failed and incompatible auth receipts as unknown', { timeout: 90_000 }, async (t) => {
+  const h = await activate(t);
+  for (const mode of ['invalid', 'malformed', 'error', 'true-exit1', 'false-exit2']) {
+    h.env.FAKE_CODEAGENT_CLI_AUTH = mode;
+    const result = await h.actions['codeagent-cli.detect']({}, scoped(h, 30_000));
+    assert.deepEqual(result, {
+      status: 'login-required',
+      version: '1.2616.0',
+      supportsNativeTool: true,
+      capabilities: { carriers: ['cli'] },
+    });
+    assert.doesNotMatch(JSON.stringify(result), /fixture-auth-sensitive|loggedIn|stderr/);
+  }
+});
+
+test('CLI detect falls back to local compatibility when the client declares no auth command', { timeout: 60_000 }, async (t) => {
+  const h = await activate(t);
+  h.env.FAKE_CODEAGENT_CLI_NO_AUTH = '1';
+  h.env.FAKE_CODEAGENT_CLI_AUTH = 'logged-out';
+  h.env.FAKE_CODEAGENT_CLI_AUTH_LOG = join(h.root, 'auth-status.log');
+
   assert.deepEqual(await h.actions['codeagent-cli.detect']({}, scoped(h, 30_000)), {
     status: 'login-required',
     version: '1.2616.0',
     supportsNativeTool: true,
     capabilities: { carriers: ['cli'] },
   });
+  await assert.rejects(readFile(h.env.FAKE_CODEAGENT_CLI_AUTH_LOG, 'utf8'));
 
   await writeFile(
     join(h.hostHome, '.cac', '.credentials.json'),
@@ -516,6 +787,113 @@ test('codeagent-cli detect reports install and login state', { timeout: 60_000 }
     supportsNativeTool: true,
     capabilities: { carriers: ['cli'] },
   });
+  await assert.rejects(readFile(h.env.FAKE_CODEAGENT_CLI_AUTH_LOG, 'utf8'));
+});
+
+test('CLI grades an unauthenticated turn from the real CLI, then retries in the same session after login', { timeout: 90_000 }, async (t) => {
+  const h = await activate(t);
+  // A stale logged-out status receipt must not gate the turn: only the real CLI output decides.
+  h.env.FAKE_CODEAGENT_CLI_AUTH = 'logged-out-exit1';
+  h.env.FAKE_CODEAGENT_CLI_AUTH_LOG = join(h.root, 'auth-status.log');
+  h.env.FAKE_CODEAGENT_CLI_ARGS_LOG = join(h.root, 'turn-args.log');
+  h.env.FAKE_CODEAGENT_CLI_FAILURE = 'auth-stderr-chunked';
+  const context = scoped(h, 60_000);
+  assert.equal(
+    (await h.actions['codeagent-cli.openSession']({ sessionId: 'auth-gate', instructions: 'fixture identity' }, context)).ok,
+    true,
+  );
+
+  const blocked = await Array.fromAsync(
+    h.actions['codeagent-cli.startTurn'](
+      { sessionId: 'auth-gate', invocationId: 'turn-blocked', prompt: 'fixture prompt' },
+      context,
+    ),
+  );
+  assert.deepEqual(blocked, [
+    {
+      type: 'error',
+      code: 'codeagent_not_logged_in',
+      message: 'CodeAgent 未登录：请在命令行执行 codeagent auth login 完成登录后重试。',
+      disposition: 'terminal',
+    },
+    { type: 'done', outcome: 'failed', errorCode: 'codeagent_not_logged_in' },
+  ]);
+  assert.doesNotMatch(
+    JSON.stringify(blocked),
+    /fixture-auth-sensitive|loggedIn|stderr|退出码|Authentication required|exit code/i,
+  );
+  // The real print-mode turn ran; the login verdict came from its stderr, not a preflight probe.
+  assert.equal((await readArgs(h.env.FAKE_CODEAGENT_CLI_ARGS_LOG)).length, 1);
+  await assert.rejects(readFile(h.env.FAKE_CODEAGENT_CLI_AUTH_LOG, 'utf8'));
+
+  delete h.env.FAKE_CODEAGENT_CLI_FAILURE;
+  const retried = await Array.fromAsync(
+    h.actions['codeagent-cli.startTurn'](
+      { sessionId: 'auth-gate', invocationId: 'turn-after-login', prompt: 'fixture prompt' },
+      context,
+    ),
+  );
+  assert.equal(retried[0].type, 'native_bound');
+  assert.equal(retried.at(-1).outcome, 'completed');
+  assert.equal(
+    retried.filter((event) => event.type === 'output').map((event) => event.text).join(''),
+    'fixture answer',
+  );
+  await assert.rejects(readFile(h.env.FAKE_CODEAGENT_CLI_AUTH_LOG, 'utf8'));
+});
+
+test('CLI runs consecutive and resumed turns without any auth status probe', { timeout: 120_000 }, async (t) => {
+  // A stale logged-out receipt must not pre-reject a turn whose real CLI conversation succeeds.
+  const h = await activate(t, { env: { FAKE_CODEAGENT_CLI_AUTH: 'logged-out-exit1' } });
+  h.env.FAKE_CODEAGENT_CLI_AUTH_LOG = join(h.root, 'auth-status.log');
+  h.env.FAKE_CODEAGENT_CLI_ARGS_LOG = join(h.root, 'turn-args.log');
+  const context = scoped(h, 90_000);
+  assert.equal(
+    (await h.actions['codeagent-cli.openSession']({ sessionId: 'multi', instructions: 'fixture identity' }, context)).ok,
+    true,
+  );
+
+  const first = await Array.fromAsync(
+    h.actions['codeagent-cli.startTurn'](
+      { sessionId: 'multi', invocationId: 'turn-1', prompt: 'fixture prompt' },
+      context,
+    ),
+  );
+  assert.equal(first[0].type, 'native_bound');
+  assert.equal(first.at(-1).outcome, 'completed');
+  const nativeSessionId = first[0].nativeSessionId;
+
+  // Resume the bound native session in a second real conversation.
+  await mkdir(join(h.hostHome, '.cac', 'projects', 'fixture-project'), { recursive: true });
+  await writeFile(join(h.hostHome, '.cac', 'projects', 'fixture-project', `${nativeSessionId}.jsonl`), '');
+  assert.deepEqual(
+    await h.actions['codeagent-cli.openSession'](
+      { sessionId: 'multi-resume', instructions: 'fixture identity', resume: { nativeSessionId } },
+      context,
+    ),
+    { ok: true, binding: { state: 'bound', nativeSessionId } },
+  );
+
+  const second = await Array.fromAsync(
+    h.actions['codeagent-cli.startTurn'](
+      { sessionId: 'multi-resume', invocationId: 'turn-2', prompt: 'fixture prompt' },
+      context,
+    ),
+  );
+  assert.equal(second.at(-1).outcome, 'completed');
+  assert.equal(
+    second.filter((event) => event.type === 'output').map((event) => event.text).join(''),
+    'fixture answer',
+  );
+
+  const [firstArgs, resumedArgs] = await readArgs(h.env.FAKE_CODEAGENT_CLI_ARGS_LOG);
+  assert.ok(firstArgs.includes('--bare'));
+  assert.ok(resumedArgs.includes('--bare'));
+  assert.equal(firstArgs.includes('--resume'), false);
+  const resumeIndex = resumedArgs.indexOf('--resume');
+  assert.deepEqual(resumedArgs.slice(resumeIndex, resumeIndex + 2), ['--resume', nativeSessionId]);
+  // detect/activation may read auth status; real turns, including the resumed one, must not.
+  await assert.rejects(readFile(h.env.FAKE_CODEAGENT_CLI_AUTH_LOG, 'utf8'));
 });
 
 test('codeagent-cli starts the helper at input.profileHome and restores caches to the real Host home', { timeout: 120_000 }, async (t) => {
@@ -631,7 +1009,7 @@ test('codeagent-cli startTurn builds print mode flags and streams records', { ti
   const h = await activate(t, {
     env: {
       FAKE_CODEAGENT_CLI_EXPECT_MCP: '["fixture-mcp"]',
-      FAKE_CODEAGENT_CLI_EXPECT_APPEND: 'fixture identity\n\nfixture system',
+      FAKE_CODEAGENT_CLI_EXPECT_APPEND: `fixture identity\n\nfixture system\n\n${DELIVERABLE_LINK_NOTE}`,
       FAKE_CODEAGENT_CLI_EXPECT_ADD_DIR: '1',
     },
     launch: {
@@ -693,11 +1071,95 @@ test('codeagent-cli startTurn builds print mode flags and streams records', { ti
   ]);
   assert.ok(args.includes('--mcp-config'));
   assert.ok(args.includes('--strict-mcp-config'));
+  assert.ok(args.includes('--bare'));
   assert.ok(args.includes('--append-system-prompt-file'));
   assert.deepEqual(args.slice(args.indexOf('--add-dir'), args.indexOf('--add-dir') + 2), [
     '--add-dir',
     h.root,
   ]);
+});
+
+test('codeagent-cli adds --bare to a modern print turn and keeps login, model, MCP and append flags', { timeout: 120_000 }, async (t) => {
+  const h = await activate(t, {
+    env: {
+      FAKE_CODEAGENT_CLI_AUTH: 'logged-out-exit1',
+      FAKE_CODEAGENT_CLI_EXPECT_BARE: '1',
+      FAKE_CODEAGENT_CLI_EXPECT_MCP: '["fixture-mcp"]',
+      FAKE_CODEAGENT_CLI_EXPECT_APPEND: `fixture identity\n\nfixture system\n\n${DELIVERABLE_LINK_NOTE}`,
+    },
+    launch: {
+      model: 'fixture-model',
+      systemPrompt: 'fixture system',
+      mcpConfiguration: { mcpServers: { 'fixture-mcp': { command: 'fixture-command' } } },
+    },
+  });
+  await writeFile(
+    join(h.hostHome, '.cac', '.credentials.json'),
+    JSON.stringify({ oauthAccount: { email: 'fixture@example.invalid' } }),
+  );
+  h.env.FAKE_CODEAGENT_CLI_ARGS_LOG = join(h.root, 'args.log');
+  h.env.FAKE_CODEAGENT_CLI_AUTH_LOG = join(h.root, 'auth-status.log');
+  const context = scoped(h);
+  assert.equal(
+    (await h.actions['codeagent-cli.openSession']({ sessionId: 'bare', instructions: 'fixture identity' }, context)).ok,
+    true,
+  );
+  const events = await Array.fromAsync(
+    h.actions['codeagent-cli.startTurn'](
+      { sessionId: 'bare', invocationId: 'turn-bare', prompt: 'fixture prompt' },
+      context,
+    ),
+  );
+  assert.equal(events.at(-1).outcome, 'completed');
+
+  const [args] = await readArgs(h.env.FAKE_CODEAGENT_CLI_ARGS_LOG);
+  assert.ok(args.includes('--print'));
+  assert.ok(args.includes('--bare'));
+  assert.deepEqual(args.slice(args.indexOf('--model'), args.indexOf('--model') + 2), ['--model', 'fixture-model']);
+  assert.ok(args.includes('--mcp-config'));
+  assert.ok(args.includes('--strict-mcp-config'));
+  assert.ok(args.includes('--append-system-prompt-file'));
+  // A real print turn never runs an auth-status probe, even with cached login configuration.
+  await assert.rejects(readFile(h.env.FAKE_CODEAGENT_CLI_AUTH_LOG, 'utf8'));
+});
+
+test('codeagent-cli withholds --bare for missing, legacy, prose-only, incomplete or incompatible help', { timeout: 180_000 }, async (t) => {
+  const scenarios = [
+    ['legacy', { env: { FAKE_CODEAGENT_CLI_LEGACY: '1', FAKE_CODEAGENT_CLI_VERSION: '1.2605.0' } }],
+    ['missing-help', { env: { FAKE_CODEAGENT_CLI_HELP_FAIL: '1' } }],
+    ['prose', { env: { FAKE_CODEAGENT_CLI_BARE_MODE: 'prose' } }],
+    ['other-option', { env: { FAKE_CODEAGENT_CLI_BARE_MODE: 'other' } }],
+    ['no-plugin-sync', { env: { FAKE_CODEAGENT_CLI_BARE_MODE: 'no-sync' } }],
+    ['auth-unsupported', { env: { FAKE_CODEAGENT_CLI_BARE_MODE: 'auth' } }],
+    ['api-key-only', { env: { FAKE_CODEAGENT_CLI_BARE_MODE: 'api-key' } }],
+    ['mcp-disabled', { env: { FAKE_CODEAGENT_CLI_BARE_MODE: 'mcp' } }],
+    [
+      'incomplete-capabilities',
+      { env: { FAKE_CODEAGENT_CLI_BARE_MODE: 'incomplete' }, launch: { model: 'fixture-model' } },
+    ],
+  ];
+  for (const [name, options] of scenarios) {
+    const h = await activate(t, {
+      ...options,
+      env: { ...options.env, FAKE_CODEAGENT_CLI_EXPECT_NO_BARE: '1' },
+    });
+    h.env.FAKE_CODEAGENT_CLI_ARGS_LOG = join(h.root, `args-${name}.log`);
+    const context = scoped(h);
+    assert.equal(
+      (await h.actions['codeagent-cli.openSession']({ sessionId: name, instructions: 'fixture identity' }, context)).ok,
+      true,
+      name,
+    );
+    const events = await Array.fromAsync(
+      h.actions['codeagent-cli.startTurn'](
+        { sessionId: name, invocationId: `turn-${name}`, prompt: 'fixture prompt' },
+        context,
+      ),
+    );
+    assert.equal(events.at(-1).outcome, 'completed', name);
+    const [args] = await readArgs(h.env.FAKE_CODEAGENT_CLI_ARGS_LOG);
+    assert.equal(args.includes('--bare'), false, `${name} must keep the legacy print args`);
+  }
 });
 
 test('codeagent-cli read-only turns restrict tools and skip MCP', { timeout: 120_000 }, async (t) => {
@@ -733,6 +1195,7 @@ test('codeagent-cli read-only turns restrict tools and skip MCP', { timeout: 120
   assert.deepEqual(args.slice(toolsAt, toolsAt + 2), ['--tools', '']);
   assert.ok(args.includes('--strict-mcp-config'));
   assert.equal(args.includes('--mcp-config'), false);
+  assert.ok(args.includes('--bare'));
 });
 
 test('codeagent-cli trims flags missing from the 1.2605 help output', { timeout: 120_000 }, async (t) => {
@@ -776,7 +1239,49 @@ test('codeagent-cli trims flags missing from the 1.2605 help output', { timeout:
   for (const dropped of ['--include-partial-messages', '--disable-update', '--skip-safe-check']) {
     assert.equal(args.includes(dropped), false, `${dropped} should be filtered out`);
   }
+  assert.equal(args.includes('--bare'), false);
   assert.ok(args.includes('--append-system-prompt-file'));
+});
+
+test('codeagent-cli appends the conditional deliverable note only to writable turns with append instructions', { timeout: 180_000 }, async (t) => {
+  const appendBody = async (h) => readFile(join(h.runs.at(-1).descriptor.runHome, 'append.txt'), 'utf8');
+  const runTurn = async (h, sessionId) => {
+    const context = scoped(h);
+    assert.equal(
+      (await h.actions['codeagent-cli.openSession']({ sessionId, instructions: 'fixture identity' }, context)).ok,
+      true,
+    );
+    const events = await Array.fromAsync(
+      h.actions['codeagent-cli.startTurn'](
+        { sessionId, invocationId: `turn-${sessionId}`, prompt: 'fixture prompt' },
+        context,
+      ),
+    );
+    assert.equal(events.at(-1).outcome, 'completed');
+  };
+
+  // A writable turn that already appends instructions carries the exact convention in its body.
+  const writable = await activate(t, { launch: { systemPrompt: 'fixture system' } });
+  await runTurn(writable, 'delivery');
+  assert.equal(await appendBody(writable), `fixture identity\n\nfixture system\n\n${DELIVERABLE_LINK_NOTE}`);
+  assert.deepEqual(writable.recorded[0], {
+    nativeInstructions: 'fixture identity',
+    appendInstructions: 'fixture system',
+    declaredServerNames: [],
+  });
+
+  // Read-only turns keep the caller's append body unchanged.
+  const readOnly = await activate(t, { readOnly: true, launch: { systemPrompt: 'fixture system' } });
+  await runTurn(readOnly, 'delivery-read-only');
+  assert.equal(await appendBody(readOnly), 'fixture identity\n\nfixture system');
+
+  // A turn without any appended instructions neither writes a file nor passes the flag.
+  const plain = await activate(t, { launch: { instructions: '', systemPrompt: '' } });
+  plain.env.FAKE_CODEAGENT_CLI_ARGS_LOG = join(plain.root, 'args-plain.log');
+  await runTurn(plain, 'delivery-plain');
+  const [plainArgs] = await readArgs(plain.env.FAKE_CODEAGENT_CLI_ARGS_LOG);
+  assert.equal(plainArgs.includes('--append-system-prompt-file'), false);
+  await assert.rejects(readFile(join(plain.runs.at(-1).descriptor.runHome, 'append.txt'), 'utf8'));
 });
 
 test('codeagent-cli degrades to plain text when the build ignores stream-json', { timeout: 120_000 }, async (t) => {
@@ -874,6 +1379,102 @@ test('CLI rejects standalone npm auth errors in legacy plain text that exits zer
     outcome: 'failed',
     errorCode: 'codeagent_extension_unavailable',
   });
+});
+
+test('CLI reports a real login failure from stdout, stderr-only and chunked stderr without leaking its diagnostic', { timeout: 180_000 }, async (t) => {
+  const h = await activate(t);
+  const context = scoped(h, 120_000);
+  for (const failure of ['auth-stdout', 'auth-stderr', 'auth-stderr-chunked', 'result-auth']) {
+    h.env.FAKE_CODEAGENT_CLI_FAILURE = failure;
+    const sessionId = 'case-' + failure;
+    assert.equal(
+      (await h.actions['codeagent-cli.openSession']({ sessionId, instructions: 'fixture' }, context)).ok,
+      true,
+    );
+    const events = await Array.fromAsync(
+      h.actions['codeagent-cli.startTurn']({ sessionId, invocationId: 'turn-' + failure, prompt: 'fixture' }, context),
+    );
+    assert.doesNotMatch(
+      JSON.stringify(events),
+      /Authentication required|fixture-sensitive-detail|codeagentcli|loggedIn/,
+    );
+    const errors = events.filter((event) => event.type === 'error');
+    assert.deepEqual(errors.map((event) => event.code), ['codeagent_not_logged_in']);
+    assert.equal(errors[0].message, 'CodeAgent 未登录：请在命令行执行 codeagent auth login 完成登录后重试。');
+    assert.equal(errors[0].disposition, 'terminal');
+    assert.deepEqual(events.at(-1), {
+      type: 'done',
+      outcome: 'failed',
+      errorCode: 'codeagent_not_logged_in',
+    });
+  }
+});
+
+test('CLI does not infer a login failure from a bare exit, lone auth text, npm E401 or a successful answer', { timeout: 180_000 }, async (t) => {
+  const h = await activate(t);
+  const context = scoped(h, 120_000);
+  for (const [failure, code, outcome] of [
+    ['bare-exit', 'codeagent_cli_exit', 'failed'],
+    ['auth-lone', 'codeagent_cli_exit', 'failed'],
+    ['auth-warning-success', null, 'completed'],
+    ['auth-success-prose', null, 'completed'],
+  ]) {
+    h.env.FAKE_CODEAGENT_CLI_FAILURE = failure;
+    const sessionId = 'case-' + failure;
+    assert.equal(
+      (await h.actions['codeagent-cli.openSession']({ sessionId, instructions: 'fixture' }, context)).ok,
+      true,
+    );
+    const events = await Array.fromAsync(
+      h.actions['codeagent-cli.startTurn']({ sessionId, invocationId: 'turn-' + failure, prompt: 'fixture' }, context),
+    );
+    const errors = events.filter((event) => event.type === 'error');
+    assert.deepEqual(errors.map((event) => event.code), code ? [code] : []);
+    assert.equal(events.at(-1).outcome, outcome);
+    if (code) {
+      assert.match(errors[0].message, /1/);
+      assert.doesNotMatch(JSON.stringify(events), /Authentication required/);
+    }
+    if (failure === 'auth-warning-success') {
+      assert.deepEqual(events.filter((event) => event.type === 'output'), [
+        { type: 'output', text: 'ordinary answer\n' },
+      ]);
+    }
+    if (failure === 'auth-success-prose') {
+      assert.deepEqual(events.filter((event) => event.type === 'output'), [
+        { type: 'output', text: "Authentication required. Please run 'codeagentcli auth login'\n" },
+      ]);
+    }
+  }
+});
+
+test('CLI reports a department external-model refusal as its own typed failure', { timeout: 120_000 }, async (t) => {
+  const h = await activate(t);
+  const context = scoped(h, 90_000);
+  for (const failure of ['external-model-blocked-stderr', 'external-model-blocked-result']) {
+    h.env.FAKE_CODEAGENT_CLI_FAILURE = failure;
+    const sessionId = 'case-' + failure;
+    assert.equal(
+      (await h.actions['codeagent-cli.openSession']({ sessionId, instructions: 'fixture' }, context)).ok,
+      true,
+    );
+    const events = await Array.fromAsync(
+      h.actions['codeagent-cli.startTurn']({ sessionId, invocationId: 'turn-' + failure, prompt: 'fixture' }, context),
+    );
+    assert.doesNotMatch(JSON.stringify(events), /fixture-sensitive-detail|Authentication required|npm /);
+    const errors = events.filter((event) => event.type === 'error');
+    assert.deepEqual(errors.map((event) => event.code), ['codeagent_external_model_blocked']);
+    assert.equal(
+      errors[0].message,
+      '当前外部模型不可用：部门已启用外部模型管控。请改用部门允许的内部模型，或联系管理员。',
+    );
+    assert.equal(errors[0].disposition, 'terminal');
+    assert.deepEqual(events.at(-1), {
+      type: 'done',
+      outcome: 'failed',
+      errorCode: 'codeagent_external_model_blocked',
+    });
+  }
 });
 
 test('CLI never treats a nonzero plain-text exit as a completed answer', { timeout: 120_000 }, async (t) => {

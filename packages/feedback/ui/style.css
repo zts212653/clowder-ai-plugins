@@ -226,3 +226,5 @@ footer .summary-disclosure { flex-basis: 100%; text-align: start; margin: 0; }
   #app[data-stage=edit] .attachments > .hint { margin: 0; }
   #app[data-stage=edit] .attachments > .pictures:not(:empty) { flex-basis: 100%; }
 }
+
+.analysis-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}.analysis-consent{border:1px solid var(--feedback-border);border-radius:8px;padding:10px 12px;margin:12px 0}.analysis-consent legend{padding:0 4px;font-weight:600}.analysis-consent .check{display:flex;gap:6px;align-items:flex-start;margin:6px 0}.analysis-fallback{border-left:3px solid var(--feedback-danger);padding:2px 0 2px 12px;margin:12px 0}.analysis-fallback-actions{display:flex;gap:8px;flex-wrap:wrap}

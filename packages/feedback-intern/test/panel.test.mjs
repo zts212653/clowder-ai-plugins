@@ -210,6 +210,7 @@ test('the built panel artifact contains the manual handoff and no window.open', 
   assert.match(html, /\\u6253\\u5F00/);
   assert.match(html, /\\u624B\\u52A8/);
   assert.match(html, /openUrl/);
+  assert.match(html, /openThread/);
   assert.doesNotMatch(html, /window\.open/);
   assert.doesNotMatch(html, /github|please report this to/i);
   assert.match(html, /Copyright \(c\) 2018\+, MarkedJS/);
@@ -217,4 +218,8 @@ test('the built panel artifact contains the manual handoff and no window.open', 
   const manifest = await readFile(new URL('../plugin.yaml', import.meta.url), 'utf8');
   assert.match(manifest, /pluginId:\s*official\.feedback-intern/);
   assert.doesNotMatch(manifest, /github|token|login|upload/i);
+
+  const pdl = await readFile(new URL('../console/pdl.yaml', import.meta.url), 'utf8');
+  assert.match(pdl, /bridge:\s*\n\s*openUrl:\s*true\s*\n\s*openThread:\s*true/);
+  assert.match(pdl, /type:\s*frame/);
 });

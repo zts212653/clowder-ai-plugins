@@ -6,7 +6,7 @@ import { analysisKey, digest, feedbackTitle, record, text } from './config.js';
 import { diagnosticEnvironment } from './diagnostic-environment.js';
 import { analysisElements, instructions, previewText, recipeVersion, summaryInstructions } from './recipe.js';
 import { sanitize, sanitizeThreadText } from './sanitize.js';
-import { diagnosisError, parseReport, type ReportMode } from './report.js';
+import { diagnosisError, diagnosisErrorFor, inspectReport, type ReportMode } from './report.js';
 import type { Host, OwnerContext } from './types.js';
 
 export type Analysis = {
@@ -15,6 +15,8 @@ export type Analysis = {
   activationId: string;
   catId?: string; messageId?: string; triggerMessageId?: string; deliveryExecutionId?: string; executionId?: string;
   candidate?: { title: string; body: string }; outcome?: string; error?: string;
+  /** Fixed-label diagnosis gaps from the latest rejected reply; never raw text. */
+  reportError?: string;
   startedAt?: number; progress?: string; receivedChars?: number; viewed?: boolean;
   journalDigest?: string;
   linkedThreadId?: string;
@@ -43,7 +45,7 @@ export class FeedbackAnalysis {
       next.state = next.outcome === 'completed' && next.candidate ? 'ready' : 'failed';
       next.completedAt = Date.now();
       next.error = next.state === 'ready' ? undefined
-        : next.outcome === 'completed' && next.mode === 'diagnosis' ? diagnosisError
+        : next.outcome === 'completed' && next.mode === 'diagnosis' ? (next.reportError ?? diagnosisError)
         : '分析已结束，但没有有效报告；可重新分析或直接反馈。';
     }
     if (!(await this.host.storage.compareAndSet(key, stored.revision, next)).applied) throw new Error('分析状态已变化，请重新打开检查');
@@ -75,7 +77,8 @@ export class FeedbackAnalysis {
       } else if (reply?.response) {
         const response = reply.response;
         if (response.status === 'completed') {
-          const report = parseReport(reply.content, run.mode, run.sourceCount);
+          const parsed = inspectReport(reply.content, run.mode, run.sourceCount);
+          const report = parsed.report;
           const redact = (value: string) => run.linkedThreadId
             ? sanitizeThreadText(value, run.projectRef, run.linkedThreadId, run.threadUrl)
             : sanitize(value, [run.projectRef]);
@@ -84,8 +87,8 @@ export class FeedbackAnalysis {
             completedAt:response.completedAt ?? current.completedAt,
             ...(report ? {candidate:{title:redact(current.kind ? feedbackTitle(current.kind,report.title) : report.title),
               body:current.summary ? [redact(report.body).slice(0,Math.max(0,99_998-current.summary.source.length)),current.summary.source].filter(Boolean).join('\n\n') : redact(report.body)}} : {}),
-            error: report ? undefined : current.mode === 'diagnosis' ? diagnosisError : '分析已完成，但回复不是有效报告；可打开分析对话检查或重新分析。',
-            progress: report ? '报告已整理' : undefined, receivedChars: reply.content.length,
+            error: report ? undefined : current.mode === 'diagnosis' ? diagnosisErrorFor(parsed.gaps) : '分析已完成，但回复不是有效报告；可打开分析对话检查或重新分析。',
+            reportError: report ? undefined : current.reportError, progress: report ? '报告已整理' : undefined, receivedChars: reply.content.length,
           }));
         } else if (response.status !== 'processing') {
           run = await reconcile(current => ['starting','running','blocked','interrupted'].includes(current.state)
@@ -210,7 +213,7 @@ export class FeedbackAnalysis {
     const elements = analysisElements(run.id, `${prompt}\n\n${run.material}`);
     await this.update(key, current => {
       if (current.state !== 'prepared') throw new Error('分析准备已变化，请重新检查');
-      return { ...current, activationId: this.activationId, state: 'starting', catId,startedAt:Date.now(),viewed:false,progress:'分析请求已发送，等待 Agent 开始' };
+      return { ...current, activationId: this.activationId, state: 'starting', catId,startedAt:Date.now(),viewed:false,reportError:undefined,progress:'分析请求已发送，等待 Agent 开始' };
     }, run.id);
     if (!linkedThread) await messaging.subscribe({ threadId: run.threadId, method: 'feedback.delivery', includeOwnMessages: false });
     // The durable starting state makes an uncertain send visible, rather than
@@ -249,9 +252,13 @@ export class FeedbackAnalysis {
       const payload = record(envelope.payload);
       const content = (Array.isArray(payload.elements) ? payload.elements : []).map(record)
         .filter(element => element.kind === 'text').map(element => String(record(element.payload).text ?? '')).join('\n');
-      const candidate = parseReport(content, run.mode, run.sourceCount);
-      if (!candidate) return run;
-      return { ...run, candidate: { title: sanitize(run.kind ? feedbackTitle(run.kind,candidate.title) : candidate.title, [run.projectRef]), body: sanitize(candidate.body, [run.projectRef]) } };
+      const parsed = inspectReport(content, run.mode, run.sourceCount);
+      if (!parsed.report) {
+        // Keep the terminal lifecycle untouched; only the safe gap labels are
+        // remembered for the later settled event.
+        return parsed.gaps.length ? {...run, reportError: diagnosisErrorFor(parsed.gaps)} : run;
+      }
+      return { ...run, reportError: undefined, candidate: { title: sanitize(run.kind ? feedbackTitle(run.kind,parsed.report.title) : parsed.report.title, [run.projectRef]), body: sanitize(parsed.report.body, [run.projectRef]) } };
     });
     return receipt;
   }

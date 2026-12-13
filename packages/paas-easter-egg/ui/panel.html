@@ -7,7 +7,7 @@
   <title>PaaS 彩蛋工作台</title>
   <style>__STYLES__</style>
 </head>
-<body data-thread="__THREAD__" data-vision="__VISION__">
+<body data-thread="__THREAD__" data-vision="__VISION__" data-voucher="__VOUCHER__" data-intent="__INTENT__">
   <header class="workbench-toolbar">
     <h1>入席凭证</h1>
     <div class="actions">
@@ -26,13 +26,18 @@
         <p id="unsigned-retry" class="unsigned-retry"></p>
         <button type="button" id="unsigned-refresh">重新检查</button>
       </section>
+      <label id="recipient-field" for="recipient" hidden>
+        <span class="recipient-label">你的名字 / 署名（必填）</span>
+        <input id="recipient" type="text" name="recipient" maxlength="64" required autocomplete="name"
+          placeholder="请输入你的名字（必填，用于生成专属凭证）">
+        <span class="recipient-hint">名字会显示在预览与导出的凭证上。</span>
+      </label>
       <div id="preview"></div>
       <details id="personalize" hidden>
         <summary>编辑凭证样式</summary>
         <div class="fields">
-          <label>称呼<input id="recipient" maxlength="64" autocomplete="off" placeholder="PaaS 活动参与者"></label>
           <label>主题<select id="theme"><option value="white">极简白</option><option value="warm">暖杏</option></select></label>
-          <label class="goal">共同愿景<textarea id="goal" maxlength="240" rows="2"></textarea></label>
+          <label class="goal">共同愿景（可选）<textarea id="goal" maxlength="240" rows="2"></textarea></label>
         </div>
         <button type="button" id="save">保存样式</button>
       </details>

@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { credentialCard, credentialHtml, displayNumber, publicVoucher, unissuedHtml } from './credential-html.js';
 import { panelHtml } from './panel-html.js';
 import { scenarioBatch } from './scenarios.js';
-import { createService, personalization, unsignedFor, type ServiceOptions } from './service.js';
+import { createService, personalization, savedRecipient, unsignedFor, type ServiceOptions } from './service.js';
 import { keyPrefix } from './storage.js';
 import { panelTemplate } from './ui-assets.js';
 import { CampaignError, passkey, record, voucherId, type Caller, type Host, type Owner } from './types.js';
+import { issuedCardView, localOrigin } from './voucher-card.js';
 
 const reply = (status: number, kind: 'json' | 'html', body: unknown) => ({
   status,
@@ -29,6 +31,40 @@ export default {
           return caller;
         }
 
+        const cardOps = new Set(['card', 'open', 'download', 'consumed']);
+        const pluginId = 'official.paas-easter-egg';
+        const beside = { node: 'paasEasterEgg.workbench', anchor: 'panel', as: 'beside' };
+
+        async function cardWebhook(owner: Owner, args: Record<string, unknown>) {
+          const threadId = typeof args.threadId === 'string' && args.threadId.length <= 500 ? args.threadId : '';
+          if (!threadId || !await host.threads.get(threadId)) throw new CampaignError(404, '会话不可读取。');
+          await owner.assertCurrent();
+          if (args.op === 'consumed') {
+            return reply(200, 'json', { result: { cleared: true }, acts: [{
+              act: 'plugSet', args: { plugin: pluginId, k: 'intent', v: '' },
+            }] });
+          }
+          // The card meta is a locator only: always re-read this owner and thread's own KV and require issuedAt.
+          const id = voucherId(args.voucherId);
+          const item = await service.store.read(keyPrefix(owner.userId, threadId), id);
+          await owner.assertCurrent();
+          if (!item) throw new CampaignError(404, '当前会话没有这张凭证。');
+          if (item.issuedAt === undefined) throw new CampaignError(409, '凭证尚未签发，暂不提供链接或下载。');
+          if (args.op === 'card') {
+            const result = issuedCardView(item, threadId, localOrigin(args.origin));
+            await owner.assertCurrent();
+            return reply(200, 'json', { result });
+          }
+          const intent = args.op === 'download' ? 'download:' + randomUUID() : 'open';
+          return reply(200, 'json', {
+            result: { voucherId: item.id, number: displayNumber(item) },
+            acts: [
+              { act: 'plugSet', args: { plugin: pluginId, k: 'voucherId', v: item.id, also: { intent } } },
+              { act: 'open', args: beside },
+            ],
+          });
+        }
+
         async function webhook(
           input: unknown, owner: Owner | undefined, method: 'GET' | 'POST', route: 'panel' | 'credential' | 'api',
         ) {
@@ -50,6 +86,8 @@ export default {
             await owner.assertCurrent();
             const prefix = keyPrefix(owner.userId, threadId);
 
+            if (route === 'api' && cardOps.has(String(args.op))) return await cardWebhook(owner, args);
+
             if (route === 'credential') {
               const item = await service.store.read(prefix, voucherId(path.slice('credential/'.length)));
               if (!item) throw new CampaignError(404, '当前会话没有这张凭证。');
@@ -61,7 +99,13 @@ export default {
               }
               return reply(200, 'html', credentialHtml(item));
             }
-            if (route === 'panel') return reply(200, 'html', panelHtml(template, threadId));
+            if (route === 'panel') {
+              const selected = typeof args.voucherId === 'string' && /^paas-[a-f0-9]{32}$/.test(args.voucherId)
+                ? args.voucherId : '';
+              const intent = typeof args.intent === 'string' && /^download:[a-z0-9-]{1,80}$/.test(args.intent)
+                ? args.intent : '';
+              return reply(200, 'html', panelHtml(template, threadId, selected, intent));
+            }
 
             const history = await service.store.list(prefix);
             if (args.op !== 'snapshot' && args.op !== 'select' && args.op !== 'save') {
@@ -73,12 +117,15 @@ export default {
             if (args.op === 'save') {
               if (item?.issuedAt === undefined) throw new CampaignError(409, '签发完成后可保存凭证样式与公开文案。');
               const nicknames = (await host.members.list()).flatMap(member => member.nickname ? [member.nickname] : []);
+              // Validate before touching storage: a failed save must never overwrite an old name or goal.
+              const recipientHandle = savedRecipient(args.recipientHandle, nicknames);
               item = await service.store.change(prefix, item.id, owner, previous => {
                 if (previous?.issuedAt === undefined) throw new CampaignError(409, '凭证尚未签发。');
                 const updated = personalization(args, nicknames, previous);
                 return {
                   ...previous,
                   ...updated,
+                  recipientHandle,
                   theme: previous.edition === 'gold' ? previous.theme : updated.theme,
                 };
               });
@@ -113,6 +160,7 @@ export default {
                   '未列出工具先用 tool_search 搜 paas_easter_egg，或用 plugin_get 核对 official.paas-easter-egg，' +
                   '按 plugin_list_tools 返回的动作和参数用 plugin_call 执行。工具不可用请说明原因，不虚构凭证。' +
                   '仅 status 为 issued 时告知凭证编号 number 和 id 并提示在右侧工作台预览和下载 HTML。' +
+                  '签发成功会在当前会话显示可点击的凭证卡；delivery 为 failed 时明确说明已签发但凭证卡投递失败、可重试，不得谎称已显示。' +
                   '仅待签、pendingCount 大于零且有 next 时才在行首用 next.mention 交接完整 id、number 和 next.roleKey。',
               }] };
             },

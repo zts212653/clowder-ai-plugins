@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {parseReport} from '../src/report.js';
+import {diagnosisError, diagnosisErrorFor, diagnosisGaps, inspectReport, parseReport} from '../src/report.js';
 import {diagnosticBody} from './diagnosis-content.js';
 
 test('checks unquoted evidence pointers before the first section and accepts a combined counterevidence heading', () => {
@@ -128,4 +128,54 @@ test('distinguishes a reference in prose from a heading with no space after the 
   for (const heading of ['### H2读取超时', '### 假设 2读取超时', '**H2读取超时**', '__假设 B读取超时__']) {
     assert.equal(parse('### H1 现象待核实\n' + heading + '\n' + facts), undefined);
   }
+});
+
+test('a compliant diagnosis and equivalent legal Markdown add no gaps', () => {
+  const inspect = (body: string) => inspectReport('# bug: 刷新没有结果\n\n' + body, 'diagnosis', 2);
+  assert.deepEqual(inspect(diagnosticBody).gaps, []);
+  assert.ok(inspect(diagnosticBody).report);
+  const table = diagnosticBody.replace(/^可能是.*$/m, [
+    '| 假设 | 支持证据 | 反证 | 置信度 |',
+    '| --- | --- | --- | --- |',
+    '| 索引更新超时 | E2 操作无结果 | 也可能是读取失败 | 低 |',
+  ].join('\n'));
+  assert.deepEqual(inspect(table).gaps, []);
+  const combined = diagnosticBody.replace('反证 E1', '反证/排除依据 E1');
+  assert.deepEqual(inspect(combined).gaps, []);
+  assert.deepEqual(inspectReport(JSON.stringify({title:'刷新没有结果',body:diagnosticBody}), 'diagnosis', 2).gaps, []);
+  assert.deepEqual(inspectReport('# feat: 希望简化操作\n\n方便使用', 'feature', 2).gaps, []);
+  assert.deepEqual(inspectReport('# 现象\n\n未排查', 'summary', 2).gaps, []);
+});
+
+test('a rejected diagnosis lists each concrete missing field', () => {
+  const inspect = (body: string) => inspectReport('# bug: 刷新没有结果\n\n' + body, 'diagnosis', 2);
+  const cases = [
+    ['可能是目录索引更新超时。', '', '根因假设'],
+    ['支持证据 E2 描述操作无结果。', '', '支持证据'],
+    ['反证 E1 仅能确认环境，尚不能排除读取失败。', '', '反证或排除依据'],
+    ['置信度低。', '', '置信度'],
+    ['## 定位线索', '## 现象', '定位线索'],
+    ['打开目录并刷新，核对索引响应能否在五秒内返回 200。', '', '最小复现与验证'],
+    ['缺请求关联。复现时在网络面板按 /api/workspace 过滤，记录 statusCode 和 reqId。', '', '取证命令或来源字段动作'],
+  ] as const;
+  for (const [from, to, label] of cases) {
+    const result = inspect(diagnosticBody.replace(from, to));
+    assert.equal(result.report, undefined, from);
+    assert.ok(result.gaps.some(gap => gap.includes(label)), `${from}: ${result.gaps.join('；')}`);
+  }
+});
+
+test('an out-of-range evidence number reports the material range without echoing the reply', () => {
+  const canary = 'private-reply-canary';
+  const result = inspectReport('# bug: 刷新没有结果\n\n' + diagnosticBody.replace(
+    '支持证据 E2 描述操作无结果。', `支持证据 E9 描述操作无结果。${canary}`), 'diagnosis', 2);
+  assert.equal(result.report, undefined);
+  assert.ok(result.gaps.some(gap => gap.startsWith('材料编号超出本次材料范围')));
+  assert.ok(result.gaps.every(gap => !gap.includes('E9') && !gap.includes(canary)));
+  const error = diagnosisErrorFor(result.gaps);
+  assert.match(error, /具体缺项/);
+  assert.match(error, /材料编号超出本次材料范围/);
+  assert.doesNotMatch(error, /E9|private-reply-canary/);
+  assert.deepEqual(diagnosisGaps(diagnosticBody, 2), []);
+  assert.equal(diagnosisErrorFor([]), diagnosisError);
 });

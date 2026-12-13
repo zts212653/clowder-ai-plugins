@@ -3,7 +3,13 @@ import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { filterCliArgs, probeCliCapabilities, readCliModels } from '../capabilities.mjs';
+import {
+  filterCliArgs,
+  helpSupportsBare,
+  probeCliCapabilities,
+  readCliModels,
+  resolveLoginState,
+} from '../capabilities.mjs';
 import {
   buildCliChildEnv,
   prepareShadowHome,
@@ -18,6 +24,8 @@ import { locateTranscript } from '../history.mjs';
 import { createServeClient, startServeProcess } from '../serve-client.mjs';
 
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/;
+const DELIVERABLE_LINK_NOTE =
+  '当用户明确要求创建可交付的作品（如 HTML 文件），且工具已确认成功写入该文件时，在最终回复中用工作区相对路径给出 Markdown 链接，例如 [demo.html](demo.html)；普通源码修改、只读任务、写入失败、无法确认已落盘或用户明确禁止时，不要给出此类链接，也不要暴露绝对目录。';
 
 function send(frame) {
   const text = JSON.stringify(frame) + '\n';
@@ -39,14 +47,17 @@ async function runDetect(input) {
     cwd: input.workspace,
     env: buildCliChildEnv(input),
     checkModels: true,
+    checkAuth: true,
   });
   if (!caps.reachable) {
     await send({ status: 'unavailable', reason: caps.reason || 'codeagent_cli_unreachable' });
     return;
   }
   const local = readLocalConfigSnapshot(configDir, hostHome, input.workspace);
+  const login = resolveLoginState(caps.auth, local);
   await send({
-    status: local.hasCredentials ? 'ready' : 'login-required',
+    status: login === 'ready' ? 'ready' : 'login-required',
+    ...(login === 'login-required-confirmed' ? { reason: 'auth_login_required' } : {}),
     ...(caps.version ? { version: caps.version } : {}),
     supportsNativeTool: true,
     ...(!caps.supportsServe ? { capabilities: { carriers: ['cli'] } } : {}),
@@ -190,10 +201,11 @@ async function runTurn(input) {
     return;
   }
 
+  // The turn only needs the help surface for argument trimming. Login detection and grading
+  // belong to the real CLI's stdout/stderr in the adapter, never to an extra per-turn probe.
   const caps = await probeCliCapabilities(resolved, args, {
     cwd: input.workspace,
     env: buildCliChildEnv(input),
-    checkModels: true,
   });
   if (!caps.reachable) {
     await send({ event: 'failure', code: 'codeagent_unavailable', message: caps.reason || 'CodeAgent CLI is unreachable' });
@@ -235,7 +247,11 @@ async function runTurn(input) {
 
   const instructions = nativeSessionId ? '' : cleanText(input.instructions);
   const appendInstructions = cleanText(input.systemPrompt);
-  const combined = [instructions, appendInstructions].filter(Boolean).join('\n\n');
+  // Writable print turns that already append system instructions also carry the small,
+  // conditional deliverable-link convention. Read-only and instruction-free turns keep
+  // their existing append behavior, and the Host-visible appendInstructions stay unchanged.
+  const deliveryNote = !readOnly && (instructions || appendInstructions) ? DELIVERABLE_LINK_NOTE : '';
+  const combined = [instructions, appendInstructions, deliveryNote].filter(Boolean).join('\n\n');
   if (combined) {
     const appendPath = join(input.runHome, 'append.txt');
     await writeFile(appendPath, combined, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
@@ -247,6 +263,23 @@ async function runTurn(input) {
     ? '\n\n' + images.map((path) => '[Local image path: ' + path + ']').join('\n')
     : '';
   for (const directory of new Set(images.map((path) => dirname(path)))) cliArgs.push('--add-dir', directory);
+
+  // Bare print mode is opt-in only when the CLI's own help declares it and every capability
+  // this turn must preserve (model, MCP, explicit tools, resume, read-only plan) is listed.
+  const bareRequirements = ['--print', '--permission-mode'];
+  if (cleanText(input.model)) bareRequirements.push('--model');
+  if (typeof effort === 'string' && effort.trim()) bareRequirements.push('--effort');
+  bareRequirements.push(nativeSessionId ? '--resume' : '--session-id');
+  if (readOnly) {
+    bareRequirements.push('--tools', '--strict-mcp-config');
+  } else if (declaredServerNames.length) {
+    bareRequirements.push('--mcp-config', '--strict-mcp-config');
+  }
+  if (combined) bareRequirements.push('--append-system-prompt-file');
+  if (images.length) bareRequirements.push('--add-dir');
+  if (caps.helpOk && helpSupportsBare(caps.help, { requiredFlags: bareRequirements })) {
+    cliArgs.push('--bare');
+  }
 
   const filtered = filterCliArgs(cliArgs, caps.help);
   await send({

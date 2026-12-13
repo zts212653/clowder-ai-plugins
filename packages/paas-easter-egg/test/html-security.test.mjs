@@ -13,7 +13,8 @@ test('credential escapes every user field and strips recognizable private locato
     id: 'paas-' + '1'.repeat(32), createdAt: 100, issuedAt: 200, theme: 'warm', recipientHandle: text,
     userGoal: text, seats: [{ catId: 'internal-member', role: 'architect', blessing: text }],
   });
-  assert.equal(result.match(/&lt;img onerror=&quot;boom&quot;&gt; &amp; &#39;/g).length, 3);
+  assert.equal(result.match(/&lt;img onerror=&quot;boom&quot;&gt; &amp; &#39;/g).length, 4);
+  assert.match(result, /<title>Clowder AI 入席凭证 · &lt;img onerror=&quot;boom&quot;&gt; &amp; &#39;/);
   assert.doesNotMatch(result, /<script|internal-member|<img onerror/);
   for (const sensitive of ['C:\\private\\data', '/home/name/repo', 'git@example.internal:team/repo.git',
     'https://repo.internal/team/repo', '/Users/example/project', 'file:///tmp/example',
@@ -62,7 +63,7 @@ test('gold edition credential HTML enforces CSP, escapes XSS payloads, and uses 
   assert.match(goldHtml, /default-src 'none'/);
   assert.match(goldHtml, /data-edition="gold"/);
   assert.match(goldHtml, /✦ 鎏金限定/);
-  assert.equal(goldHtml.match(/&lt;img onerror=&quot;xss&quot;&gt; &amp; &#39;/g).length, 3);
+  assert.equal(goldHtml.match(/&lt;img onerror=&quot;xss&quot;&gt; &amp; &#39;/g).length, 4);
   assert.doesNotMatch(goldHtml, /<script|<img onerror/);
   for (const word of ['Microsoft YaHei', '微软雅黑', 'system-ui', 'ui-sans-serif']) {
     assert(!goldHtml.includes(word), word);

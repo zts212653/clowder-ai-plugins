@@ -1,9 +1,10 @@
 (() => {
   const byId = id => document.getElementById(id);
-  const { thread: threadId, vision } = document.body.dataset;
+  const { thread: threadId, vision, voucher: initialVoucher, intent = '' } = document.body.dataset;
   const preview = byId('preview');
   const history = byId('history');
   const recipient = byId('recipient');
+  const recipientField = byId('recipient-field');
   const goal = byId('goal');
   const theme = byId('theme');
   const save = byId('save');
@@ -16,8 +17,31 @@
   const unsignedRefresh = byId('unsigned-refresh');
   const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
   const say = text => { byId('status').textContent = text; };
+  const FALLBACK_RECIPIENT = '待署名（请填写你的名字）';
+  const NAME_REQUIRED = '请先填写你的名字后再导出专属 HTML 凭证';
+  const DEFAULT_RECIPIENT = 'PaaS 活动参与者';
+  const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb]/g;
+  const MASKED = new Set([DEFAULT_RECIPIENT, '〔内容已隐藏〕', '已隐藏', '成员', '***']);
+  const CREDENTIALS = /\bBEGIN (?:[A-Z0-9]+ )*PRIVATE KEY\b|\b(?:sk-|ghp_|github_pat_|AIza|AKIA)[\w-]{8,}|\bBearer\s+\S+|\b(?:api[ _-]?key|access[ _-]?token|private[ _-]?key|client[ _-]?secret|password|token|secret)\s*[:=]\s*\S+|(?:密钥|令牌|密码)\s*[:=]\s*\S+/i;
+  const LOCATORS = /\bfile:\/\/|(?<![\w])[a-z]:[\\/]|\b(?:ssh|smb):\/\/|\\\\|\/(?:Users|home)\/|[\w.-]+@[\w.-]+:[\w~\/]|\b[\w.-]+\.(?:internal|local|lan|corp)(?=[:/]|[\s)\]]|$)/i;
   let current;
   let edited = false;
+  let viewBusy = false;
+  let downloadBusy = false;
+
+  // Strip invisible characters and outer padding, but keep meaningful spaces.
+  const cleanName = value => String(value ?? '').replace(INVISIBLE, '').trim();
+
+  function nameIsValid(value) {
+    const name = cleanName(value);
+    if (!name || MASKED.has(name) || name.includes('待署名') || name.includes('内容已隐藏')) return false;
+    const normalized = name.normalize('NFKC');
+    if (CREDENTIALS.test(normalized) || LOCATORS.test(normalized)) return false;
+    if (/请输入你的名字|请填写你的名字/.test(name)) return false;
+    // A run made only of combining marks renders as nothing usable.
+    if (/^[\p{M}\s]+$/u.test(name)) return false;
+    return true;
+  }
 
   function showUnsigned(state) {
     unsigned.hidden = !state;
@@ -40,97 +64,227 @@
     document.body.dataset.theme = theme.value;
   }
 
+  function syncRecipientVisibility() {
+    if (recipientField) recipientField.hidden = !current?.issuedAt;
+  }
+
+  function syncControls() {
+    const busy = viewBusy || downloadBusy;
+    const issued = Boolean(current?.issuedAt);
+    const named = nameIsValid(recipient.value);
+    refresh.disabled = unsignedRefresh.disabled = busy || !threadId;
+    history.disabled = busy || !history.options.length;
+    theme.disabled = busy || !issued || current?.edition === 'gold';
+    recipient.disabled = busy || !issued;
+    goal.disabled = busy || !issued;
+    save.disabled = busy || !issued || !edited || !named;
+    copy.disabled = busy || !issued || edited || !named;
+    download.disabled = busy || !issued || !named;
+    syncRecipientVisibility();
+  }
+
+  function paintRecipient(article = preview.querySelector('article.voucher')) {
+    if (!article) return;
+    const node = article.querySelector('.recipient');
+    if (!node) return;
+    node.textContent = nameIsValid(recipient.value) ? cleanName(recipient.value) : FALLBACK_RECIPIENT;
+  }
+
+  function requireName() {
+    say(NAME_REQUIRED);
+    if (current?.issuedAt) {
+      try { recipient.focus?.(); } catch { /* focusing is best effort */ }
+    }
+  }
+
+  function applyResult(result, op) {
+    const unsignedState = result.unsigned;
+    current = result.item;
+    edited = false;
+    history.replaceChildren(...(Array.isArray(result.items) ? result.items : []).map(item =>
+      new Option(item.number + ' · ' + date.format(item.createdAt) +
+        (item.edition === 'gold' ? ' · ✦ 鎏金' : '') +
+        (item.issued ? ' · 已签发' : ' · 联签中'), item.id)));
+    if (current) history.value = current.id;
+    recipient.value = current?.recipientHandle ?? '';
+    goal.value = current?.userGoal ?? '';
+    syncThemeControl(current);
+    preview.innerHTML = result.preview ?? '';
+    paintRecipient();
+    showUnsigned(unsignedState);
+    byId('empty').hidden = Boolean(current) || Boolean(unsignedState);
+    byId('personalize').hidden = !current?.issuedAt;
+    syncRecipientVisibility();
+    if (op === 'save') byId('personalize').open = false;
+    const issued = Boolean(current?.issuedAt);
+    const named = nameIsValid(current?.recipientHandle);
+    if (op === 'save') {
+      if (issued && !named) say(NAME_REQUIRED); else say('已保存。');
+    } else if (unsignedState) {
+      say('未签发：' + unsignedState.reason);
+    } else if (current && !current.issuedAt) {
+      say('联签中。签发后可以下载。');
+    } else if (issued && !named) {
+      say(NAME_REQUIRED);
+    } else {
+      say('');
+    }
+    syncControls();
+  }
+
   async function view(op, fields = {}) {
-    refresh.disabled = unsignedRefresh.disabled = history.disabled = theme.disabled = copy.disabled = save.disabled = download.disabled = true;
+    if (viewBusy) return null;
+    viewBusy = true;
+    syncControls();
     try {
       const result = await campaignBridge.call({ op, threadId, ...fields });
-      current = result.item;
-      edited = false;
-      const unsignedState = result.unsigned;
-      history.replaceChildren(...result.items.map(item =>
-        new Option(item.number + ' · ' + date.format(item.createdAt) +
-          (item.edition === 'gold' ? ' · ✦ 鎏金' : '') +
-          (item.issued ? ' · 已签发' : ' · 联签中'), item.id)));
-      if (current) history.value = current.id;
-      recipient.value = current?.recipientHandle ?? '';
-      goal.value = current?.userGoal ?? '';
-      syncThemeControl(current);
-      preview.innerHTML = result.preview ?? '';
-      showUnsigned(unsignedState);
-      byId('empty').hidden = Boolean(current) || Boolean(unsignedState);
-      byId('personalize').hidden = !current?.issuedAt;
-      if (op === 'save') byId('personalize').open = false;
-      say(op === 'save' ? '已保存。' : unsignedState ? '未签发：' + unsignedState.reason :
-        current && !current.issuedAt ? '联签中。签发后可以下载。' : '');
+      if (!result || typeof result !== 'object') throw new Error('工作台返回异常，请重试。');
+      if (op === 'save') {
+        // Check before applyResult replaces the form: the reply must be the same
+        // issued voucher carrying exactly the normalized name just saved. A
+        // stale row must not overwrite the input or reach the download.
+        const saved = result.item;
+        if (!saved || saved.id !== fields.voucherId || saved.issuedAt === undefined ||
+            !nameIsValid(saved.recipientHandle) ||
+            cleanName(saved.recipientHandle) !== cleanName(fields.recipientHandle)) {
+          throw new Error('保存未完成，请重试。');
+        }
+      }
+      applyResult(result, op);
+      return current;
     } catch (error) {
-      say(error.message);
+      say(error?.message || '工作台操作未完成，请重试。');
       if (current) history.value = current.id;
+      return null;
     } finally {
-      refresh.disabled = unsignedRefresh.disabled = !threadId;
-      history.disabled = !history.options.length;
-      theme.disabled = !current?.issuedAt || current.edition === 'gold';
-      save.disabled = !current?.issuedAt || !edited;
-      copy.disabled = download.disabled = !current?.issuedAt || edited;
+      viewBusy = false;
+      syncControls();
     }
   }
 
   function livePreview() {
-    const article = preview.querySelector('article.voucher');
-    if (!article || !current?.issuedAt) return;
-    if (current.edition !== 'gold') {
-      document.body.dataset.theme = article.dataset.theme = theme.value;
+    if (!current?.issuedAt) {
+      syncControls();
+      return;
     }
-    article.querySelector('.recipient').textContent = recipient.value.trim() || 'PaaS 活动参与者';
-    article.querySelector('.vision p').textContent = goal.value.trim() || vision;
+    const article = preview.querySelector('article.voucher');
+    if (article) {
+      if (current.edition !== 'gold') {
+        document.body.dataset.theme = article.dataset.theme = theme.value;
+      }
+      paintRecipient(article);
+      const visionNode = article.querySelector('.vision p');
+      if (visionNode) visionNode.textContent = goal.value.trim() || vision;
+    }
     edited = true;
-    save.disabled = false;
-    copy.disabled = download.disabled = true;
-    say('保存样式后可下载更新版。');
+    syncControls();
+    if (nameIsValid(recipient.value)) say('点击下载即可自动保存最新署名和样式。');
+    else say(NAME_REQUIRED);
   }
 
   [recipient, goal, theme].forEach(field => field.addEventListener('input', livePreview));
   refresh.addEventListener('click', () => { void view('snapshot', current ? { voucherId: current.id } : {}); });
   unsignedRefresh.addEventListener('click', () => { void view('snapshot', current ? { voucherId: current.id } : {}); });
   history.addEventListener('change', () => { void view('select', { voucherId: history.value }); });
-  save.addEventListener('click', () => {
-    if (current?.issuedAt) void view('save', {
-      voucherId: current.id, recipientHandle: recipient.value, userGoal: goal.value,
-      theme: current.edition === 'gold' ? current.theme : theme.value,
+
+  // One save path and one payload for both the Save button and one-click download.
+  async function saveCurrent(itemId) {
+    const requested = cleanName(recipient.value);
+    if (!nameIsValid(requested)) {
+      requireName();
+      return null;
+    }
+    const editor = current;
+    if (!editor?.issuedAt) return null;
+    return view('save', {
+      voucherId: itemId,
+      recipientHandle: requested,
+      userGoal: goal.value,
+      theme: editor.edition === 'gold' ? editor.theme : theme.value,
     });
+  }
+
+  save.addEventListener('click', () => {
+    if (viewBusy || downloadBusy || !current?.issuedAt) return;
+    void saveCurrent(current.id);
   });
+
   copy.addEventListener('click', async () => {
-    if (!current?.issuedAt) return;
+    if (viewBusy || downloadBusy || edited) return;
+    const item = current;
+    if (!item?.issuedAt || !nameIsValid(item.recipientHandle)) {
+      requireName();
+      return;
+    }
     try {
-      await campaignBridge.send('clipboard.text', '我在 Clowder AI 参与了 PaaS 彩蛋活动。\n凭证编号：' + current.number +
-        (current.edition === 'gold' ? '（✦ 鎏金限定）' : '') +
-        ' · 核验指纹：' + current.fingerprint + '\n共同愿景：' +
-        (current.userGoal || vision));
+      await campaignBridge.send('clipboard.text', '我在 Clowder AI 参与了 PaaS 彩蛋活动。\n凭证编号：' + item.number +
+        (item.edition === 'gold' ? '（✦ 鎏金限定）' : '') +
+        ' · 核验指纹：' + item.fingerprint + '\n共同愿景：' +
+        (item.userGoal || vision));
       say('已复制凭证摘要。');
     } catch (error) {
       say(error.message);
     }
   });
 
-  download.addEventListener('click', async () => {
+  async function downloadCurrent() {
+    if (viewBusy || downloadBusy) return false;
     const item = current;
-    if (!item?.issuedAt || edited) return;
-    download.disabled = true;
+    if (!item?.issuedAt || !threadId) return false;
+    if (!nameIsValid(recipient.value)) {
+      requireName();
+      return false;
+    }
+    downloadBusy = true;
+    syncControls();
     try {
+      let saved = item;
+      // A local edit is not a saved credential. Persist it and trust only the
+      // server's latest row before requesting the HTML, so a stale fingerprint
+      // or an older voucher can never be downloaded.
+      if (edited || cleanName(recipient.value) !== cleanName(item.recipientHandle ?? '')) {
+        saved = await saveCurrent(item.id);
+        if (!saved) return false;
+      }
       const result = await campaignBridge.send('http', {
-        method: 'GET', path: 'credential/' + encodeURIComponent(item.id) + '?threadId=' + encodeURIComponent(threadId),
+        method: 'GET', path: 'credential/' + encodeURIComponent(saved.id) + '?threadId=' + encodeURIComponent(threadId),
       });
       if (result?.status !== 200 || typeof result.body !== 'string') throw new Error('凭证导出失败，请重试。');
-      await campaignBridge.downloadHtml(item.number + '.html', result.body);
+      await campaignBridge.downloadHtml(saved.number + '.html', result.body);
       say('已发送下载。');
+      return true;
     } catch (error) {
-      say(error.message);
+      say(error?.message || '凭证导出失败，请重试。');
+      return false;
     } finally {
-      download.disabled = !current?.issuedAt || edited;
+      downloadBusy = false;
+      syncControls();
     }
-  });
+  }
+
+  download.addEventListener('click', () => { void downloadCurrent(); });
   window.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !event.isComposing) void campaignBridge.send('close').catch(() => {});
   });
-  if (threadId) void view('snapshot');
-  else refresh.disabled = unsignedRefresh.disabled = true;
+  if (threadId) {
+    void view('snapshot', initialVoucher ? { voucherId: initialVoucher } : {}).then(async selected => {
+      // A card download click opens this exact voucher first, then asks the existing bridge to save its HTML.
+      if (!intent.startsWith('download:')) return;
+      try {
+        // The one-shot intent is consumed exactly once, including when this
+        // credential has no usable signature yet.
+        if (!selected?.issuedAt) return;
+        if (!nameIsValid(selected.recipientHandle)) {
+          requireName();
+          return;
+        }
+        await downloadCurrent();
+      } finally {
+        try { await campaignBridge.call({ op: 'consumed', threadId }); } catch { /* intent expires with this frame */ }
+      }
+    });
+  } else {
+    refresh.disabled = unsignedRefresh.disabled = true;
+    syncControls();
+  }
 })();

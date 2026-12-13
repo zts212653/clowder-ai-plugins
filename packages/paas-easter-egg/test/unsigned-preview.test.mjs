@@ -86,11 +86,26 @@ test('a started but unsigned voucher previews its real pending seats and keeps d
   const issued = payload(await post({ op: 'snapshot' }));
   assert.equal(issued.unsigned, undefined);
   assert.equal(typeof issued.item.issuedAt, 'number');
+  assert.equal(issued.item.recipientHandle, '');
+  assert.match(issued.preview, /待署名（请填写你的名字）/);
+  assert.doesNotMatch(issued.preview, /PaaS 活动参与者/);
+
+  // Issued but unnamed: the export gate refuses with the exact user-facing message.
+  const blocked = await plugin.actions['paasEasterEgg.credentialHtml']({
+    request: { method: 'GET', path: 'credential/' + started.id, query: { threadId: f.threadId } },
+  }, undefined, f.owner('read'));
+  assert.equal(blocked.status, 400);
+  assert.equal(JSON.parse(blocked.body).error, '导出凭证前请先填写您的名字。');
+
+  const saved = payload(await post({ op: 'save', voucherId: started.id, recipientHandle: '真实用户署名' }));
+  assert.equal(saved.item.recipientHandle, '真实用户署名');
   const download = await plugin.actions['paasEasterEgg.credentialHtml']({
     request: { method: 'GET', path: 'credential/' + started.id, query: { threadId: f.threadId } },
   }, undefined, f.owner('read'));
   assert.equal(download.status, 200);
   assert.match(download.body, /data-seats="1"/);
+  assert.match(download.body, /<title>Clowder AI 入席凭证 · 真实用户署名<\/title>/);
+  assert.match(download.body, /class="recipient">真实用户署名<\/span>/);
 });
 
 test('a pending direct link lists same-session issued history by number and time and does not claim a new issuance', async () => {
@@ -127,7 +142,7 @@ function render(response) {
     querySelectorAll() { return []; },
     querySelector() { return null; },
   });
-  for (const id of ['preview', 'history', 'recipient', 'goal', 'theme', 'save', 'copy', 'download', 'refresh',
+  for (const id of ['preview', 'history', 'recipient', 'recipient-field', 'goal', 'theme', 'save', 'copy', 'download', 'refresh',
     'status', 'empty', 'personalize', 'unsigned', 'unsigned-reason', 'unsigned-retry', 'unsigned-refresh']) {
     nodes.set(id, make(id));
   }

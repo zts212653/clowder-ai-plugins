@@ -38,13 +38,33 @@ export interface Host {
   storage: Storage;
   threads: {
     get(threadId: string): Promise<{ id: string } | null>;
-    getCats(threadId: string): Promise<{ routableNow: readonly Route[]; routableNotJoined: readonly Route[] }>;
+    getCats(threadId: string): Promise<{
+      routableNow: readonly Route[];
+      routableNotJoined: readonly Route[];
+      // The real Host also reports cats that are currently removed/unreachable.
+      notRoutable?: readonly Route[];
+    }>;
   };
   members: { list(): Promise<readonly { catId: string; displayName: string; available: boolean; nickname?: string }[]> };
-  messaging: { get(id: string): Promise<{
-    threadId: string; userId: string; content: string; timestamp: number;
-    from?: { kind: string; userId?: string };
-  } | null> };
+  messaging: {
+    get(id: string): Promise<{
+      threadId: string; userId: string; content: string; timestamp: number;
+      from?: { kind: string; userId?: string };
+    } | null>;
+    findSent?(input: { threadId: string; idempotencyKey: string }): Promise<{ messageId: string } | null>;
+    send?(input: {
+      threadId: string;
+      idempotencyKey: string;
+      payload: {
+        provenance: { epistemicStatus: 'inference' | 'user_intent' };
+        elements: readonly {
+          elementId: string;
+          kind: 'text' | 'rich_block';
+          payload: Readonly<Record<string, unknown>>;
+        }[];
+      };
+    }): Promise<{ messageId: string; threadId: string }>;
+  };
 }
 
 export class CampaignError extends Error {

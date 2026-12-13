@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/feedback-intern",
-  "version": "0.1.0-alpha.2",
+  "version": "0.1.0-alpha.3",
   "description": "Manual CodeHub issue handoff with local feedback analysis and editable drafts",
   "license": "MIT",
   "type": "module",

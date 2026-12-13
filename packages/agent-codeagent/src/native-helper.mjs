@@ -1,9 +1,11 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { probeCliCapabilities } from './capabilities.mjs';
+import { probeCliCapabilities, resolveLoginState } from './capabilities.mjs';
 import {
   applyProfileCaches,
+  buildCliChildEnv,
+  prepareChildLaunchEnv,
   prepareShadowHome,
   readLocalConfigSnapshot,
   resolveCodeAgentCommand,
@@ -41,7 +43,7 @@ function buildChildEnv(baseEnv, shadowHome, configDir) {
   delete env.AGENT_ADAPTER_INPUT_FILE;
   // Catalog/check/compact probes keep every cache in the shadow home; real turns restore them below.
   applyProfileCaches(env, shadowHome);
-  return env;
+  return prepareChildLaunchEnv(env, configDir);
 }
 
 function parseModelSelection(requestedModel, providersList) {
@@ -134,7 +136,11 @@ async function runDetect(input) {
     send({ status: 'not-installed', reason: 'codeagent_binary_not_found' });
     return;
   }
-  const caps = await probeCliCapabilities(resolved, args, { cwd: input.workspace, env: process.env });
+  const caps = await probeCliCapabilities(resolved, args, {
+    cwd: input.workspace,
+    env: buildCliChildEnv(input),
+    checkAuth: true,
+  });
   const local = readLocalConfigSnapshot(configDir, hostHome, input.workspace);
   if (!caps.reachable) {
     send({ status: 'unavailable', reason: 'codeagent_cli_unreachable' });
@@ -144,8 +150,11 @@ async function runDetect(input) {
     send({ status: 'unavailable', reason: 'codeagent_serve_unsupported' });
     return;
   }
+  // A confirmed logout must not be masked by stale local account/model files on the serve path.
+  const login = resolveLoginState(caps.auth, local);
   send({
-    status: local.hasCredentials ? 'ready' : 'login-required',
+    status: login === 'ready' ? 'ready' : 'login-required',
+    ...(login === 'login-required-confirmed' ? { reason: 'auth_login_required' } : {}),
     ...(caps.version ? { version: caps.version } : {}),
     supportsNativeTool: true,
     ...(local.configuredModel ? { configuredModel: local.configuredModel } : {}),

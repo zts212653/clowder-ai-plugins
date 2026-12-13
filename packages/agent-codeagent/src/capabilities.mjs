@@ -127,8 +127,13 @@ export function flagListed(helpText, flag) {
   return new RegExp(`(?:^|[\\s,])${escaped}(?:[\\s=,<\\[]|$)`, 'm').test(String(helpText || ''));
 }
 
-export function helpSupportsServe(helpText) {
-  // A wrapped description can start with "serve" in the description column, even under Commands.
+function helpListsCommand(helpText, command) {
+  const name = String(command ?? '');
+  if (!name) return false;
+  const startsWithName = new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s|$)`);
+  // Without a heading, require a bare name, an argument marker or a table separator.
+  const tableRow = new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|\\t|\\s{2,}|\\s+(?:\\[|<|-))`);
+  // A wrapped description can start with the command name in the description column.
   let section = 'compact';
   let column = Infinity;
   for (const line of stripVTControlCharacters(String(helpText ?? '')).split(/\r?\n/)) {
@@ -143,15 +148,168 @@ export function helpSupportsServe(helpText) {
     if (section === 'other') continue;
     const indent = line.search(/\S/);
     column = Math.min(column, indent);
-    if (indent !== column || !/^serve(?:\s|$)/.test(row)) continue;
-    // Without a heading, require a bare name, an argument marker or a table separator.
-    if (section === 'commands' || /^serve(?:$|\t|\s{2,}|\s+(?:\[|<|-))/.test(row)) return true;
+    if (indent !== column || !startsWithName.test(row)) continue;
+    if (section === 'commands' || tableRow.test(row)) return true;
   }
   return false;
 }
 
+export function helpSupportsServe(helpText) {
+  return helpListsCommand(helpText, 'serve');
+}
+
+export function helpSupportsAuth(helpText) {
+  return helpListsCommand(helpText, 'auth');
+}
+
+const BARE_ROW = /^(\s*)(?:-[a-z0-9],\s*)?--bare(?:([ \t]+)(.*)|$)/i;
+const BARE_DESCRIPTION_START =
+  /^(?:skip|skips|skipping|without|omit|omits|exclude|excludes|disable|disables|no)(?=\s|$|[.:：])|^(?:跳过|略过|不加载|不同步|禁用)/i;
+const BARE_SKIP = /\b(?:skip(?:s|ped|ping)?|without|omit(?:s|ted|ting)?|exclude(?:s|d|ing)?|disable(?:s|d|ing)?|no)\b/i;
+const BARE_PLUGIN_SYNC =
+  /\bplugins?[\s-]+(?:sync(?:s|ed|ing)?|synchroni[sz](?:e[sd]?|ing|ation))\b|\bsync(?:hroni[sz]ation)?\s+(?:of\s+)?plugins?\b/i;
+const BARE_PLUGIN_SYNC_ZH = /(?:跳过|略过|不(?:再)?(?:加载|同步)|禁用)[^。；;\n]{0,40}(?:插件(?:同步|加载)|plugin\s*sync)/i;
+const BARE_UNSUPPORTED = [
+  // Declarations that remove OAuth, credentials, login, API-key, or MCP support.
+  /\b(?:oauth|credentials?|login|api[\s-]?key|mcp(?:\s+servers?)?)\b[^.;\n]{0,80}\b(?:not\s+(?:supported|available|allowed|loaded|used|kept)|unsupported|disabled|ignored|removed|unavailable)\b/i,
+  /\b(?:not|never)\s+(?:support(?:s|ed)?|use[sd]?|load(?:s|ed)?|keep|keeps|allow(?:s|ed)?|work(?:s|ed)?)\b[^.;\n]{0,80}\b(?:oauth|credentials?|login|api[\s-]?key|mcp(?:\s+servers?)?)\b/i,
+  /\bapi[\s-]?key\b[^.;\n]{0,40}\bonly\b|\bonly\s+(?:an?\s+)?api[\s-]?key\b|\brequires?\s+(?:an?\s+)?api[\s-]?key\b/i,
+  /\b(?:disable[sd]?|skips?|skipped|without|no)\b[^.;\n]{0,40}\bmcp(?:\s+servers?)?\b/i,
+  /\bmcp(?:\s+servers?)?\b[^.;\n]{0,40}\b(?:disabled|skipped|ignored|not\s+loaded|not\s+supported|unavailable)\b/i,
+  /(?:不支持|禁用|关闭|忽略|移除|跳过|不加载)[^。；;\n]{0,30}(?:OAuth|凭据|登录|MCP)/i,
+  /(?:OAuth|凭据|登录|MCP)[^。；;\n]{0,30}(?:不支持|不可用|已禁用|被忽略|已移除|不加载)/i,
+  /(?:仅|只)(?:支持|接受|使用)?[^。；;\n]{0,20}(?:API\s*(?:KEY|密钥))/i,
+];
+
+function bareClauseUnsupported(text) {
+  return BARE_UNSUPPORTED.some((pattern) => pattern.test(String(text ?? '')));
+}
+
+function bareOptionDescription(helpText) {
+  const lines = stripVTControlCharacters(String(helpText ?? '')).split(/\r?\n/);
+  let section = 'compact';
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const row = line.trim();
+    if (!row || /^(?:usage|用法)\s*[:：]/i.test(row)) continue;
+    if (/^(?:options?|flags?|选项)\s*[:：]?$/i.test(row)) {
+      section = 'options';
+      continue;
+    }
+    if (/^(?:(?:available\s+)?(?:sub)?commands?|(?:可用)?子?命令(?:列表)?)\s*[:：]?$/i.test(row)) {
+      section = 'other';
+      continue;
+    }
+    if (/^(?:examples?|示例)\s*[:：]?$/i.test(row) || /[:：]$/i.test(row)) {
+      section = 'other';
+      continue;
+    }
+    if (section === 'other') continue;
+    const match = BARE_ROW.exec(line);
+    if (!match) continue;
+    const gap = match[2] ?? '';
+    const first = (match[3] ?? '').trim();
+    // A prose sentence such as "--bare is useful ..." has a single space and no option
+    // description; a real row is either aligned or begins with an option verb.
+    if (first && !gap.includes('\t') && gap.length < 2 && !BARE_DESCRIPTION_START.test(first)) continue;
+    const description = [first];
+    const indent = match[1].length;
+    // A wrapped option description may continue on more-indented, non-option lines.
+    for (let j = i + 1; j < lines.length; j++) {
+      const next = lines[j];
+      if (!next.trim()) break;
+      if (next.search(/\S/) <= indent || /^\s*--?[a-z]/i.test(next.trim())) break;
+      description.push(next.trim());
+    }
+    return description.join(' ').trim();
+  }
+  return '';
+}
+
+/**
+ * `--bare` is a print-mode capability, not a global default. It only qualifies when the
+ * successfully read help declares a standalone zero-arity option and its own description
+ * says plugin sync is skipped. Prose, aliases, wrapped mentions, and auth/MCP removal
+ * declarations never qualify. Callers still pass every flag their turn needs.
+ */
+export function helpSupportsBare(helpText, { requiredFlags = [] } = {}) {
+  const text = stripVTControlCharacters(String(helpText ?? ''));
+  if (!text.trim()) return false;
+  const description = bareOptionDescription(text);
+  if (!description || /^[<[=]/.test(description)) return false;
+  const skipZone = /[.;\n]/.test(description)
+    ? description.split(/[.;\n]+/).some((clause) => BARE_SKIP.test(clause) && BARE_PLUGIN_SYNC.test(clause))
+    : BARE_SKIP.test(description) && BARE_PLUGIN_SYNC.test(description);
+  if (!skipZone && !BARE_PLUGIN_SYNC_ZH.test(description)) return false;
+  if (bareClauseUnsupported(description)) return false;
+  // A note that names bare mode inherits the same compatibility boundary.
+  for (const line of text.split(/\r?\n/)) {
+    if (/\bbare\b/i.test(line) && bareClauseUnsupported(line)) return false;
+  }
+  return requiredFlags.every((flag) => flagListed(text, flag));
+}
+
+/**
+ * Parse the structured auth-status receipt. The CLI must emit a JSON object with a strict
+ * boolean `loggedIn`; only the compatible exit-code pairs prove a state:
+ * exit 0 + true, and exit 0/1 + false. Everything else is unknown and keeps legacy behavior.
+ */
+export function parseAuthStatus(stdout, code) {
+  const text = stripVTControlCharacters(String(stdout ?? '')).trim();
+  if (!text) return null;
+  const candidates = [text, ...text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)];
+  for (const candidate of candidates.reverse()) {
+    let value;
+    try {
+      value = JSON.parse(candidate);
+    } catch {
+      continue;
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    if (typeof value.loggedIn !== 'boolean') continue;
+    if (value.loggedIn && code === 0) return true;
+    if (!value.loggedIn && (code === 0 || code === 1)) return false;
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Run the read-only `auth status` probe. Only command, base args, cwd and env are used;
+ * stdin is ignored and the captured output never leaves this function.
+ */
+export async function probeAuthStatus(command, baseArgs = [], { cwd, env, timeoutMs = CLI_TIMEOUT_MS } = {}) {
+  if (!(timeoutMs > 0)) return { state: 'unknown', reason: 'auth_status_timeout' };
+  const result = await runBounded(command, [...baseArgs, 'auth', 'status'], { cwd, env, timeoutMs });
+  if (result.timedOut) return { state: 'unknown', reason: 'auth_status_timeout' };
+  const loggedIn = parseAuthStatus(result.stdout, result.code);
+  if (loggedIn === true) return { state: 'logged-in' };
+  if (loggedIn === false) return { state: 'logged-out' };
+  return {
+    state: 'unknown',
+    reason: result.code !== 0 ? 'auth_status_failed' : 'auth_status_unrecognized',
+  };
+}
+
+/**
+ * A confirmed logout wins over cached accounts, settings, model catalogs and stale profile
+ * files. An explicit API-key/gateway configuration stays usable without an interactive login.
+ * Unknown/unsupported probes keep the legacy local-snapshot compatibility.
+ */
+export function resolveLoginState(auth, local = {}) {
+  if (auth?.state === 'logged-in') return 'ready';
+  if (auth?.state === 'logged-out') {
+    return local.hasApiKey ? 'ready' : 'login-required-confirmed';
+  }
+  return local.hasCredentials ? 'ready' : 'login-required';
+}
+
 /** Probe `--version` and `--help` in parallel with bounded timeout. */
-export async function probeCliCapabilities(command, baseArgs = [], { cwd, env, timeoutMs = CLI_TIMEOUT_MS, checkModels = false } = {}) {
+export async function probeCliCapabilities(
+  command,
+  baseArgs = [],
+  { cwd, env, timeoutMs = CLI_TIMEOUT_MS, checkModels = false, checkAuth = false } = {},
+) {
   const deadline = Date.now() + timeoutMs;
   const [verRes, helpRes] = await Promise.all([
     runBounded(command, [...baseArgs, '--version'], { cwd, env, timeoutMs }),
@@ -159,23 +317,41 @@ export async function probeCliCapabilities(command, baseArgs = [], { cwd, env, t
   ]);
   const helpText = stripVTControlCharacters([helpRes.stdout, helpRes.stderr].filter(Boolean).join('\n'));
   if (/^\s*Usage:\s+node(?:\.exe)?\s+\[options\]/im.test(helpText)) {
-    return { reachable: false, version: '', help: '', supportsServe: false, reason: 'codeagent_cli_entry_missing' };
+    return {
+      reachable: false,
+      version: '',
+      help: '',
+      supportsServe: false,
+      supportsAuth: false,
+      reason: 'codeagent_cli_entry_missing',
+    };
   }
   const usableHelp = /(?:^|\s)--[a-z]/m.test(helpText) ? helpText : '';
+  const helpOk = helpRes.ok && Boolean(usableHelp);
   const version = parseVersion(verRes.stdout || verRes.stderr || helpText);
   let reachable = Boolean(verRes.ok || helpRes.ok || version || usableHelp);
   // Some Windows launchers reject metadata flags but expose a usable model catalog.
-  // Stay inside the original probe budget and never infer serve support from the model list.
-  const remaining = deadline - Date.now();
+  // Stay inside the original probe budget and never infer serve/auth support from the model list.
+  let remaining = deadline - Date.now();
   if (!reachable && checkModels && remaining > 0) {
     reachable = (await readCliModels(command, baseArgs, { cwd, env, timeoutMs: remaining })).length > 0;
+    remaining = deadline - Date.now();
   }
+  const supportsAuth = helpSupportsAuth(helpRes.ok ? helpText : usableHelp);
+  // The auth check shares the same deadline, so serial probes never exceed the original budget.
+  const auth =
+    checkAuth && reachable && supportsAuth
+      ? await probeAuthStatus(command, baseArgs, { cwd, env, timeoutMs: remaining })
+      : undefined;
   return {
     reachable,
     ...(!reachable && (verRes.timedOut || helpRes.timedOut) ? { reason: 'native_probe_timeout' } : {}),
     version,
     help: usableHelp,
+    helpOk,
     supportsServe: helpSupportsServe(helpRes.ok ? helpText : usableHelp),
+    supportsAuth,
+    ...(auth ? { auth } : {}),
   };
 }
 

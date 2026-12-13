@@ -1,12 +1,17 @@
 import { createHash } from 'node:crypto';
-import { breeds, passkey, type Role, type Voucher } from './types.js';
+import { CampaignError, breeds, passkey, type Role, type Voucher } from './types.js';
 import { credentialCss, voucherAssets } from './ui-assets.js';
 
 const roleLabels: Record<Role, string> = { architect: '架构签发', reviewer: '跨模型核验', designer: '视觉排版' };
 const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const escapeHtml = (text: string) => text.replace(/[&<>"']/g, char => entities[char]!);
 export const vision = '把想法做成能运行的世界——我们养的不是单点工具，而是陪你一起上场的 AI 团队。';
-export const defaultRecipient = 'PaaS 活动参与者';
+export const unsignedRecipient = '待署名（请填写你的名字）';
+export const missingRecipientMessage = '导出凭证前请先填写您的名字。';
+const legacyDefaultRecipient = 'PaaS 活动' + '参与者';
+// Format/control characters that render as nothing must never become a name.
+const invisible = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb]/g;
+export const stripInvisible = (text: string) => text.replace(invisible, '');
 
 export function publicText(text: string, nicknames: readonly string[] = []) {
   const cleaned = text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ').trim();
@@ -27,6 +32,22 @@ export function publicText(text: string, nicknames: readonly string[] = []) {
     .reduce((value, name) => value.replaceAll(name, '成员'), cleaned);
 }
 
+/**
+ * A formal export name is only a real, visible, human-saved text. Placeholder
+ * copy, privacy-hidden text and invisible-only strings are never identities.
+ */
+export function validRecipient(value: unknown, nicknames: readonly string[] = []) {
+  if (typeof value !== 'string') return '';
+  // Strip pure invisibles first so they cannot split a legacy default or
+  // credential into text that slips past the public filter.
+  const cleaned = publicText(stripInvisible(value), nicknames).trim();
+  const masked = ['成员', '已隐藏', '***'];
+  if (!cleaned || /^[\p{M}\s]+$/u.test(cleaned) || cleaned === legacyDefaultRecipient ||
+    masked.includes(cleaned) || cleaned.includes('待署名') || cleaned.includes('内容已隐藏') ||
+    cleaned.includes('请输入你的名字') || cleaned.includes('请填写你的名字')) return '';
+  return cleaned;
+}
+
 export function displayNumber({ id, createdAt }: Voucher) {
   const year = new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Asia/Shanghai' }).format(createdAt);
   return 'PW-' + year + '-' + id.slice(-8).toUpperCase();
@@ -36,7 +57,7 @@ export function publicVoucher(voucher: Voucher) {
   const { id, createdAt, issuedAt, recipientHandle, userGoal, theme, seats } = voucher;
   const edition = voucher.edition === 'gold' ? 'gold' : 'standard';
   const publicCopy = {
-    id, createdAt, issuedAt, recipientHandle: publicText(recipientHandle), userGoal: publicText(userGoal), theme,
+    id, createdAt, issuedAt, recipientHandle: validRecipient(recipientHandle), userGoal: publicText(userGoal), theme,
     ...(edition === 'gold' ? { edition } : {}),
     seats: seats.map(({ role, breed, blessing }) => ({ role, breed, label: roleLabels[role], blessing: blessing === undefined ? undefined : publicText(blessing) })),
   };
@@ -61,6 +82,10 @@ export function credentialCard(voucher: Voucher) {
       '<span class="sig-stamp">' + (signed ? '已签 · SIGNED' : '待签 · PENDING') + '</span></div>';
   });
   const signed = view.seats.filter(seat => seat.blessing !== undefined).length;
+  const complete = signed === view.seats.length;
+  const status = complete
+    ? (view.seats.length === 1 ? ' 位成员签发' : ' 位成员联签')
+    : ' 位成员已签';
   const time = view.issuedAt === undefined ? '' : new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short',
   }).format(view.issuedAt);
@@ -71,20 +96,23 @@ export function credentialCard(voucher: Voucher) {
     '" alt="" width="24" height="24"><span>Clowder AI · PaaS 专场入席凭证</span>' + goldBadge + '</div>' +
     '<span class="voucher-serial">NO. ' + view.number.replace(/^PW-/, 'CLW-') + '</span></header>' +
     '<div class="voucher-main"><p class="voucher-kicker">PASSKEY · ' + passkey + '</p>' +
-    '<h2 class="voucher-headline">欢迎入席，<span class="recipient">' + escapeHtml(view.recipientHandle || defaultRecipient) +
+    '<h2 class="voucher-headline">欢迎入席，<span class="recipient">' + escapeHtml(view.recipientHandle || unsignedRecipient) +
     '</span></h2><blockquote class="vision voucher-quote-box"><strong>共同愿景 · Shared Vision</strong><p>' +
     escapeHtml(view.userGoal || vision) + '</p></blockquote></div>' +
     '<div class="signatures-grid" data-seats="' + signatures.length + '">' + signatures.join('') + '</div>' +
-    '<footer class="voucher-stub"><p>' + signed + '/' + view.seats.length + ' 位成员' +
-    (time ? '联签 · ' + time : '已签字') + '</p><p>凭证编号 <code>' + view.number + '</code></p>' +
+    '<footer class="voucher-stub"><p>' + signed + '/' + view.seats.length + status +
+    (time ? ' · ' + time : '') + '</p><p>凭证编号 <code>' + view.number + '</code></p>' +
     (view.fingerprint ? '<p>核验指纹 <code>' + view.fingerprint + '</code></p>' : '') + '</footer></article>';
 }
 
 export function credentialHtml(voucher: Voucher) {
+  const recipient = validRecipient(voucher.recipientHandle);
+  // Never export a credential with a fabricated, empty or placeholder name.
+  if (!recipient) throw new CampaignError(400, missingRecipientMessage);
   return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'; frame-src \'none\'">' +
-    '<title>Clowder AI 入席凭证</title><style>' + credentialCss + '</style></head>' +
+    '<title>Clowder AI 入席凭证 · ' + escapeHtml(recipient) + '</title><style>' + credentialCss + '</style></head>' +
     '<body class="exported"' + (voucher.edition === 'gold' ? ' data-edition="gold"' : '') + '>' + credentialCard(voucher) + '</body></html>';
 }
 
