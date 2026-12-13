@@ -133,7 +133,8 @@ export function helpSupportsServe(helpText) {
 }
 
 /** Probe `--version` and `--help` in parallel with bounded timeout. */
-export async function probeCliCapabilities(command, baseArgs = [], { cwd, env, timeoutMs = CLI_TIMEOUT_MS } = {}) {
+export async function probeCliCapabilities(command, baseArgs = [], { cwd, env, timeoutMs = CLI_TIMEOUT_MS, checkModels = false } = {}) {
+  const deadline = Date.now() + timeoutMs;
   const [verRes, helpRes] = await Promise.all([
     runBounded(command, [...baseArgs, '--version'], { cwd, env, timeoutMs }),
     runBounded(command, [...baseArgs, '--help'], { cwd, env, timeoutMs }),
@@ -144,8 +145,16 @@ export async function probeCliCapabilities(command, baseArgs = [], { cwd, env, t
   }
   const usableHelp = /(?:^|\s)--[a-z]/m.test(helpText) ? helpText : '';
   const version = parseVersion(verRes.stdout || verRes.stderr || helpText);
+  let reachable = Boolean(verRes.ok || helpRes.ok || version || usableHelp);
+  // Some Windows launchers reject metadata flags but expose a usable model catalog.
+  // Stay inside the original probe budget and never infer serve support from the model list.
+  const remaining = deadline - Date.now();
+  if (!reachable && checkModels && remaining > 0) {
+    reachable = (await readCliModels(command, baseArgs, { cwd, env, timeoutMs: remaining })).length > 0;
+  }
   return {
-    reachable: Boolean(verRes.ok || helpRes.ok || version || usableHelp),
+    reachable,
+    ...(!reachable && (verRes.timedOut || helpRes.timedOut) ? { reason: 'native_probe_timeout' } : {}),
     version,
     help: usableHelp,
     supportsServe: usableHelp ? helpSupportsServe(usableHelp) : false,

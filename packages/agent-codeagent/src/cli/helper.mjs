@@ -45,7 +45,7 @@ async function runDetect(input) {
     await send({ status: 'not-installed', reason: 'codeagent_binary_not_found' });
     return;
   }
-  const caps = await probeCliCapabilities(resolved, args, { cwd: input.workspace, env: process.env });
+  const caps = await probeCliCapabilities(resolved, args, { cwd: input.workspace, env: process.env, checkModels: true });
   if (!caps.reachable) {
     await send({ status: 'unavailable', reason: caps.reason || 'codeagent_cli_unreachable' });
     return;
@@ -193,7 +193,7 @@ async function runTurn(input) {
     return;
   }
 
-  const caps = await probeCliCapabilities(resolved, args, { cwd: input.workspace, env: process.env });
+  const caps = await probeCliCapabilities(resolved, args, { cwd: input.workspace, env: process.env, checkModels: true });
   if (!caps.reachable) {
     await send({ event: 'failure', code: 'codeagent_unavailable', message: caps.reason || 'CodeAgent CLI is unreachable' });
     return;
