@@ -57,6 +57,18 @@ views:
                   control:
                     type: button
                     iconOnly: true
+                    icon: edit
+                    label: t:quickPhrases.edit
+                    act: dialog
+                    args:
+                      kind: quickPhrases.edit
+                      id: "@id"
+                      text: "@text"
+                    disabled: $.pending
+                - w: ctl
+                  control:
+                    type: button
+                    iconOnly: true
                     icon: delete
                     label: t:quickPhrases.remove
                     act: plugin
@@ -121,6 +133,20 @@ views:
     okAct: plugin
     okArgs:
       request: add
+  dlg.quickPhrases.edit:
+    title: t:quickPhrases.edit
+    fields:
+      - id: qp-edit
+        arg: text
+        label: t:quickPhrases.edit
+        value: $.text
+        area: true
+        req: true
+    ok: t:quickPhrases.save
+    okAct: plugin
+    okArgs:
+      request: edit
+      id: $.id
 requests:
   list:
     path: phrases
@@ -131,6 +157,12 @@ requests:
     path: phrases
     method: POST
     body:
+      text: "@text"
+  edit:
+    path: phrases
+    method: PATCH
+    body:
+      id: "@id"
       text: "@text"
   saveDraft:
     path: phrases

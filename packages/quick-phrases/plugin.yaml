@@ -1,5 +1,5 @@
 pluginId: official.quick-phrases
-version: 0.1.1-alpha.3
+version: 0.1.1-alpha.4
 contractVersion: 0.4.0-candidate.0
 name: 快捷用语
 description:
@@ -8,9 +8,9 @@ description:
     en: Save, search, and reuse common instructions from the chat composer.
 icon: { type: svg, src: assets/icon.svg }
 steps:
-  - text: 启用后，在聊天输入框点击「快捷用语」。输入框有文字时可保存，无文字时可搜索、选用和删除。
+  - text: 启用后，在聊天输入框点击「快捷用语」。输入框有文字时可保存，也可搜索、选用、编辑和删除用语。
 contributions:
-  - { type: webhook, id: quick-phrases.entries, path: phrases, methods: [GET, POST, DELETE], action: { method: quick-phrases.entries } }
+  - { type: webhook, id: quick-phrases.entries, path: phrases, methods: [GET, POST, PATCH, DELETE], action: { method: quick-phrases.entries } }
 features:
   - id: quick-phrases
     name: 快捷用语
