@@ -15,7 +15,11 @@ export class InternService {
   private readonly analysis: FeedbackAnalysis;
   constructor(private readonly host: Host) { this.analysis = new FeedbackAnalysis(host); }
 
-  receiveDelivery(input: unknown) { return this.analysis.receiveDelivery(input); }
+  async receiveDelivery(input: unknown) {
+    const settings = await readSettings(this.host);
+    configureAllowedOrigins([settings.issueCreateUrl]);
+    return this.analysis.receiveDelivery(input);
+  }
 
   async activity(context: OwnerContext) {
     if (context?.kind !== 'owner-http-request' || context.operation !== 'read' ||
@@ -63,6 +67,7 @@ export class InternService {
       await this.availableMember(clientId);
       return this.analysis.dispatch({
         op: 'analyze', feedbackId: draft.draft.id, clientId, hash: text(data.hash, 64), confirmed: data.confirmed === true,
+        journalDigest: digest(draft.draft.report),
       }, context);
     }
     if (op === 'analysis-status') return { analysis: await this.analysis.status(context.userId, false, draft.draft.id) };

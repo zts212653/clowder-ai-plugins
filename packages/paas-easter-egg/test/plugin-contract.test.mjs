@@ -40,7 +40,8 @@ test('campaign skill and tools expose the literal trigger and immediate signing 
   assert.match(body, /`tool_search` 搜索 `paas_easter_egg`/);
   assert.match(body, /`plugin_get` 确认 `official\.paas-easter-egg`.*`plugin_list_tools` 获取动作 ID 和参数.*`plugin_call` 调用对应动作/);
   assert.match(body, /立即调用 `paas_easter_egg_start`.*`myRole`.*同一回合内立即调用 `paas_easter_egg_sign`/);
-  assert.match(body, /`status === 'issued'` 或 `pendingCount === 0`.*结束本轮。仅当 `pendingCount > 0`.*`next\.catId`.*行首/);
+  assert.match(body, /仅当回执显示 `status === 'issued'`.*结束本轮。仅当 `pendingCount > 0`.*`next\.catId`.*行首/);
+  assert.match(body, /`status === 'pending'`.*`pendingCount === 0`.*尚未签发/);
   assert.match(body, /接力.*禁止.*目录.*`paas_easter_egg_get_credential`.*`voucherId`.*`paas-.*`PW-.*`\{\}`.*`number`/);
   assert.match(body, /交接.*`id`.*`paas-.*`number`/);
   assert.match(manifest, /name: paas_easter_egg_get_credential\r?\n    description: .*paas-.*PW-.*\{\}.*number.*handoff only.*number matches/);
@@ -49,6 +50,34 @@ test('campaign skill and tools expose the literal trigger and immediate signing 
     const [, description] = manifest.match(new RegExp('name: ' + name + '\\r?\\n    description: ([^\\r\\n]+)'));
     assert.match(description, /\/PaaS-clowder-ai.*do not inspect the workspace(?=.*myRole)(?=.*same turn).*solo.*issues/);
   }
+});
+
+test('the bundled skill calls declared PaaS tools directly and reserves discovery for missing or changed tools', async () => {
+  const skill = await readFile(new URL('../skills/paas-easter-egg/SKILL.md', import.meta.url), 'utf8');
+  const [direct, recovery] = skill.split('## 仅在工具缺失或声明变更时回退');
+  const { pluginId, contributions } = parse(manifest);
+  const templates = [...direct.matchAll(/```json\r?\n([\s\S]*?)\r?\n```/g)].map(([, json]) => JSON.parse(json));
+  assert.equal(templates.length, 3);
+  const args = {
+    start: { passkey: '/PaaS-clowder-ai' },
+    sign: { voucherId: '<id>', roleKey: '<myRole>', blessing: '<公开寄语>' },
+    get_credential: { voucherId: '<id>' },
+  };
+  for (const [action, parameters] of Object.entries(args)) {
+    const toolName = 'paas_easter_egg_' + action;
+    const tool = contributions.find(item => item.type === 'tool' && item.name === toolName);
+    assert.deepEqual(templates.find(call => call.toolName === toolName), {
+      pluginId, contributionId: tool.id, toolName, arguments: parameters,
+    });
+    assert(Object.keys(parameters).every(key => Object.hasOwn(tool.inputSchema.properties, key)));
+    assert((tool.inputSchema.required ?? []).every(key => Object.hasOwn(parameters, key)));
+  }
+  assert.match(direct, /独立工具.*直接调用.*只加载.*`plugin_call`/);
+  assert.doesNotMatch(direct, /`(?:tool_search|plugin_get|plugin_list_tools)`/);
+  assert.match(recovery, /`tool_search`.*`plugin_get`.*`plugin_list_tools`/s);
+  assert.match(direct, /失败.*超时.*禁止重复.*签发/);
+  assert.match(direct, /右侧工作台.*工具.*「PaaS 彩蛋」.*下载/);
+  assert.doesNotMatch(direct, /输入框|chat\.composer\.tools/);
 });
 
 test('the active feature gives only the current human command a portable signing hint', async () => {
@@ -70,6 +99,7 @@ test('the active feature gives only the current human command a portable signing
   assert.equal(fragments[0].tier, 'hint');
   const { text } = fragments[0];
   assert.doesNotMatch(text, /私人的示例|@dsh/);
+  assert.match(text, /status.*issued.*下载.*pendingCount.*next\.mention/);
   assert.match(text, /paas_easter_egg_start.*passkey.*\/PaaS-clowder-ai.*myRole.*paas_easter_egg_sign.*voucherId.*roleKey.*blessing/);
   assert.match(text, /tool_search.*plugin_get.*official\.paas-easter-egg.*plugin_list_tools.*plugin_call/);
   assert.equal(f.storage.size, 0);

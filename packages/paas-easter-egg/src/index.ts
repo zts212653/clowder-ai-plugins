@@ -112,7 +112,8 @@ export default {
                   '有 myRole 时同一回合调用 paas_easter_egg_sign，用 id 作 voucherId、myRole 作 roleKey，附公开寄语 blessing。' +
                   '未列出工具先用 tool_search 搜 paas_easter_egg，或用 plugin_get 核对 official.paas-easter-egg，' +
                   '按 plugin_list_tools 返回的动作和参数用 plugin_call 执行。工具不可用请说明原因，不虚构凭证。' +
-                  '已签发请提示在右侧工作台预览和下载 HTML。仅待签且有 next 时才在行首用 next.mention 交接完整 id、number 和 next.roleKey。',
+                  '仅 status 为 issued 时告知凭证编号 number 和 id 并提示在右侧工作台预览和下载 HTML。' +
+                  '仅待签、pendingCount 大于零且有 next 时才在行首用 next.mention 交接完整 id、number 和 next.roleKey。',
               }] };
             },
             'paasEasterEgg.start': async (input: unknown, caller?: Caller) => service.start(input, await toolCaller(caller)),

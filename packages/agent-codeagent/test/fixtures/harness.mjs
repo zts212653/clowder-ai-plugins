@@ -4,6 +4,16 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+const PROFILE_HOME_KEYS = [
+  'HOME',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'XDG_CACHE_HOME',
+];
+
 /** Kill the helper and every native process it started, mirroring the Host's owned tree. */
 export function killTree(child) {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
@@ -58,13 +68,26 @@ export async function createHarness(t, { helper, plans, fixture, env = {}, launc
   const root = await realpath(await mkdtemp(join(tmpdir(), 'codeagent-fixture-')));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   const workspace = join(root, 'workspace');
-  const profileHome = join(root, 'profile');
-  await Promise.all([mkdir(workspace, { recursive: true }), mkdir(join(profileHome, '.cac'), { recursive: true })]);
+  // Corrected Host shape: `hostHome` is the durable user profile addressed by the serve fixtures.
+  // The helper starts with a private `privateProfileHome` (input.profileHome); its HOME,
+  // USERPROFILE and all five profile cache variables are exactly that value. Each launch gets a
+  // separate `runHome` that only holds its input descriptor and shadow home.
+  const hostHome = join(root, 'profile');
+  const privateProfileHome = join(root, 'helper');
+  await Promise.all([
+    mkdir(privateProfileHome, { recursive: true }),
+    mkdir(workspace, { recursive: true }),
+    mkdir(join(hostHome, '.cac'), { recursive: true }),
+  ]);
 
   const state = {
     root,
+    hostHome,
     workspace,
-    profileHome,
+    // Legacy fixture names kept for the serve tests that address the durable host config dir.
+    profileHome: hostHome,
+    privateProfileHome,
+    helperHome: privateProfileHome,
     readOnly,
     env: { ...env },
     launch: { ...launch },
@@ -90,10 +113,14 @@ export async function createHarness(t, { helper, plans, fixture, env = {}, launc
     async openProcess({ planId }, signal) {
       const mode = plans[planId];
       assert.ok(mode, `unexpected launch plan ${planId}`);
-      const runHome = join(profileHome, `run-${index++}`);
+      const runHome = join(root, `run-${index++}`);
       await mkdir(runHome);
+      // The Host starts the helper with all profile variables equal to input.profileHome. Cache
+      // subdirectories are restored only for a real CLI/turn child, never for a shadow probe.
+      const helperProfileEnv = Object.fromEntries(PROFILE_HOME_KEYS.map((key) => [key, privateProfileHome]));
       const descriptor = {
-        hostHome: profileHome,
+        hostHome,
+        profileHome: privateProfileHome,
         workspace,
         runHome,
         command: process.execPath,
@@ -106,22 +133,32 @@ export async function createHarness(t, { helper, plans, fixture, env = {}, launc
       const inputFile = join(runHome, 'input.json');
       await writeFile(inputFile, JSON.stringify(descriptor), { encoding: 'utf8', mode: 0o600 });
       if (signal?.aborted) throw signal.reason ?? new Error('aborted');
+      const helperEnv = {
+        ...process.env,
+        AGENT_ADAPTER_INPUT_FILE: inputFile,
+        ...helperProfileEnv,
+        FAKE_CODEAGENT_CLI_EXPECT_SCRATCH_HOME: privateProfileHome,
+        FAKE_CODEAGENT_EXPECT_TURN_HOME: '1',
+        FAKE_CODEAGENT_EXPECT_TURN_CACHES: mode === 'turn' ? '1' : '0',
+        FAKE_CODEAGENT_EXPECT_REAL_HOME: hostHome,
+        ...state.env,
+      };
       const child = spawn(process.execPath, [helper, mode], {
         cwd: workspace,
         windowsHide: true,
         detached: process.platform !== 'win32',
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
-          AGENT_ADAPTER_INPUT_FILE: inputFile,
-          HOME: profileHome,
-          USERPROFILE: profileHome,
-          ...state.env,
-        },
+        env: helperEnv,
       });
       state.children.push(child);
       child.stdin.on('error', () => {});
-      state.runs.push({ planId, mode, descriptor, child });
+      state.runs.push({
+        planId,
+        mode,
+        descriptor,
+        child,
+        profileEnv: Object.fromEntries(PROFILE_HOME_KEYS.map((key) => [key, helperEnv[key]])),
+      });
       const closed = new Promise((resolve) => {
         child.once('close', (code, exitSignal) => resolve({ code, signal: exitSignal }));
       });

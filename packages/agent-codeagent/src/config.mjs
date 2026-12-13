@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 
 export const DEFAULT_COMMAND = 'codeagent';
 export const LEGACY_COMMAND = 'cac';
@@ -75,12 +75,59 @@ export function resolveConfigDir(input = {}, env = process.env) {
   return override ? resolve(override) : resolve(join(hostHome, '.cac'));
 }
 
+const PROFILE_CACHE_DIRS = {
+  APPDATA: ['AppData', 'Roaming'],
+  LOCALAPPDATA: ['AppData', 'Local'],
+  XDG_CONFIG_HOME: ['.config'],
+  XDG_DATA_HOME: ['.local', 'share'],
+  XDG_CACHE_HOME: ['.cache'],
+};
+
+function cacheKeyApplies(key) {
+  return process.platform === 'win32' || (key !== 'APPDATA' && key !== 'LOCALAPPDATA');
+}
+
+function insideRoot(root, value) {
+  const path = relative(root, value);
+  return path === '' || (path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path));
+}
+
+/** Pin the five profile cache variables to a private/shadow home, as the Host pins them to input.profileHome. */
+export function applyProfileCaches(env, home) {
+  const value = cleanString(home);
+  if (!value) return env;
+  for (const key of Object.keys(PROFILE_CACHE_DIRS)) {
+    if (cacheKeyApplies(key)) env[key] = value;
+  }
+  return env;
+}
+
 /**
- * CLI child environment. The helper process may itself be launched with a Host scratch profile,
- * while a terminal run resolves `.cac`, credentials and the extension cache from the user
- * profile. Pin the same profile and config directory the adapter reads, and keep helper
- * plumbing out of the agent. Operator options such as NODE_OPTIONS are left untouched.
- * `home` overrides the profile only for the isolated catalog probe.
+ * Host starts the helper with HOME/USERPROFILE and the five profile cache variables all equal to
+ * input.profileHome. Its input descriptor lives in a separate input-only runHome. A real CLI
+ * child instead uses the durable user home, so restore only cache values that still live under
+ * the helper profile or run home. Cache locations the operator set outside those roots are kept
+ * verbatim.
+ */
+export function restoreProfileCaches(env, input, hostHome = cleanString(input.hostHome)) {
+  const host = cleanString(hostHome);
+  const roots = [cleanString(input.profileHome), cleanString(input.runHome)].filter(Boolean);
+  if (!host || !roots.length) return env;
+  for (const [key, parts] of Object.entries(PROFILE_CACHE_DIRS)) {
+    if (!env[key] || !cacheKeyApplies(key)) continue;
+    if (!roots.some((root) => insideRoot(root, env[key]))) continue;
+    env[key] = join(host, ...parts);
+  }
+  return env;
+}
+
+/**
+ * CLI child environment. The helper starts with input.profileHome as HOME/USERPROFILE and all
+ * profile cache variables; a real CLI child uses the durable host profile instead. Shadow probes
+ * pin HOME and the caches to the isolated shadow home and never open the durable user profile.
+ * Pin the config directory the adapter reads, keep helper plumbing out of the agent, and leave
+ * operator options such as NODE_OPTIONS untouched. `home` overrides the profile only for the
+ * isolated catalog probe.
  */
 export function buildCliChildEnv(input = {}, { baseEnv = process.env, home = '' } = {}) {
   const env = { ...baseEnv };
@@ -88,6 +135,8 @@ export function buildCliChildEnv(input = {}, { baseEnv = process.env, home = '' 
   const hostHome = cleanString(home) || resolveHostHome(input, baseEnv);
   env.HOME = hostHome;
   env.USERPROFILE = hostHome;
+  if (cleanString(home)) applyProfileCaches(env, hostHome);
+  else restoreProfileCaches(env, input, hostHome);
   env[CONFIG_DIR_ENV] = resolveConfigDir(input, baseEnv);
   return env;
 }

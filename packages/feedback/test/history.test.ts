@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { diagnosticBody } from './diagnosis-content.js';
 import test from 'node:test';
 import { analysisKey, digest, feedbackKey } from '../src/config.js';
 import { fixture } from './service-fixture.js';
@@ -58,7 +59,7 @@ test('an analysis and a new feedback remain independent and completion appears i
   Object.assign(f.host,{
     runtimeInfo:{get:async()=>({version:'test',platform:'win32',architecture:'x64',nodeVersion:'24',projectRoot:f.host.dataPath,logDirectory:f.host.dataPath})},
     members:{list:async()=>[],get:async()=>({catId:'member',available:true})},
-    threads:{create:async()=>{const id=`thread-${++count}`;return{id,projectRef:f.host.dataPath,deepLinkUrl:`https://local.test/${id}`};},readMessages:async(id:string)=>id==='thread-1'?[{id:'reply',sender:{kind:'cat',catId:'member'},content:'# 分析报告\n\n## 摘要\n已分析',response:{status:'completed',inputMessageIds:['request-thread-1']}}]:[]},
+    threads:{create:async()=>{const id=`thread-${++count}`;return{id,projectRef:f.host.dataPath,deepLinkUrl:`https://local.test/${id}`};},readMessages:async(id:string)=>id==='thread-1'?[{id:'reply',sender:{kind:'cat',catId:'member'},content:'# 分析报告\n\n' + diagnosticBody,response:{status:'completed',inputMessageIds:['request-thread-1']}}]:[]},
     messaging:{subscribe:async()=>{},unsubscribe:async()=>{},send:async(input:{threadId:string})=>({messageId:`request-${input.threadId}`})},
   });
   const call=(input:unknown)=>f.service.dispatch(input,f.ctx) as Promise<Result & {hash:string;analysis:{state:string;title:string}}>;
@@ -122,7 +123,7 @@ test('deletion protects published records, reports awaiting delivery and records
   assert.equal(publishedItem.issueUrl, published.journal!.issue!.url);
   await assert.rejects(call({op:'delete-draft',feedbackId:'ready',revision:published.revision,confirmed:true}),/草稿/);
   const analyzed = await call({op:'save',feedbackId:'analyzed',draftOnly:true,targetId:'clowder',report:report()});
-  await f.host.storage.compareAndSet(analysisKey(f.ctx.userId,'analyzed'),null,{state:'prepared'});
+  await f.host.storage.compareAndSet(analysisKey(f.ctx.userId,'analyzed'),null,{state:'prepared',mode:'diagnosis'});
   await assert.rejects(call({op:'delete-draft',feedbackId:'analyzed',revision:analyzed.revision,confirmed:true}),/草稿/);
   assert.deepEqual((await call({op:'history'})).items?.map(item=>item.status).sort(),['prepared','published']);
   assert.equal(f.creates(),1);

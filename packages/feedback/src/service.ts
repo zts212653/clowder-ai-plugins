@@ -6,7 +6,7 @@ import { FeedbackAnalysis } from './analysis.js';
 import { analysisKey, digest, feedbackKey, feedbackTitle, profiles, record, text } from './config.js';
 import { FeedbackRecords } from './records.js';
 import { marker, provider } from './providers.js';
-import { parseReport } from './report.js';
+import { parseReport, summaryHeader } from './report.js';
 import { sanitize, sanitizeThreadText } from './sanitize.js';
 import type { Host, Journal, OwnerContext, Profile, Provider, Report, StoredAttachment, StoredFeedback } from './types.js';
 
@@ -164,11 +164,11 @@ export class FeedbackService {
       const findingsText = formal?.body ?? findings.slice(-5).map(row=>row.content.slice(0,1800) +
         (row.truncated || row.content.length>1800 ? '\n（分析摘录已截断）' : '')).join('\n\n');
       const source = `## 我的原话\n\n${ownText}${original.length>own.length ? `\n\n（本页另有 ${original.length-own.length} 条原话未带入）` : ''}\n\n## 已有分析\n\n${findingsText.length>12_000 ? findingsText.slice(0,12_000)+'\n（分析摘录已截断）' : findingsText}${addition ? `\n\n## 我的补充\n\n${addition}` : ''}`;
-      if (source.length>100_000) throw new Error('原有正文与所选内容超出草稿长度，请缩短当前草稿或更换会话页');
+      if (source.length+summaryHeader.length+2>100_000) throw new Error('原有正文与所选内容超出草稿长度，请缩短当前草稿或更换会话页');
       if (formal || !client || previous?.state==='ready') {
         const title = feedbackTitle(kind, formal?.title ?? sanitizeThreadText(thread.title ?? '',thread.projectRef ?? '',thread.id,thread.deepLinkUrl), ownText);
-        const report = { ...draft, kind, title, body:source };
-        const saved = await publicWrite({...journal,report,state:'draft',reviewReady:true,digest:digest({id:journal.id,report,target:journal.target,linkedThreadId:thread.id})});
+        const report = { ...draft, kind, title, body:summaryHeader + source };
+        const saved = await publicWrite({...journal,report,state:'draft',reviewReady:true,digest:digest({id:journal.id,report,target:journal.target,linkedThreadId:thread.id,clientId:journal.clientId,projectRef:journal.projectRef})});
         return { ...saved, summarySource:formal?'reused':'combined' };
       }
       const material = `草稿类型：${kind}\n\n${source.slice(0,24_000)}${source.length>24_000 ? '\n（仅提供脱敏摘录，完整补充留在草稿）' : ''}`;
@@ -213,7 +213,7 @@ export class FeedbackService {
       const id = journal?.id ?? feedbackId ?? key.split(':').at(-1)!;
       const value: Journal = {
         version: 1, id,
-        owner: context.userId, report, target, digest: digest({ id, report, target, linkedThreadId:linkedThread?.id }), state: 'draft',
+        owner: context.userId, report, target, digest: digest({ id, report, target, linkedThreadId:linkedThread?.id, clientId, projectRef }), state: 'draft',
         clientId, projectRef, linkedThread,
         createdAt:journal?.createdAt ?? Date.now(),reviewReady:data.draftOnly !== true,
       };
@@ -343,7 +343,7 @@ export class FeedbackService {
       const archived = await this.host.storage.compareAndSet(`publication:${journal.id}`, null, journal);
       if (!archived.applied && digest((await this.host.storage.get(`publication:${journal.id}`))?.value) !== digest(journal)) throw new Error('回执已变化，请重新打开面板检查状态');
       const id = randomUUID();
-      const next: Journal = {...journal,id,digest:digest({id,report:journal.report,target:journal.target,linkedThreadId:journal.linkedThread?.id}),state:'draft',phase:undefined,uploads:undefined,uploadingHash:undefined,safeError:undefined,createdAt:Date.now()};
+      const next: Journal = {...journal,id,digest:digest({id,report:journal.report,target:journal.target,linkedThreadId:journal.linkedThread?.id,clientId:journal.clientId,projectRef:journal.projectRef}),state:'draft',phase:undefined,uploads:undefined,uploadingHash:undefined,safeError:undefined,createdAt:Date.now()};
       await this.records.register(context.userId,id);
       await this.host.storage.compareAndSet(feedbackKey(context.userId,id),null,next);
       await write({...journal,supersededBy:id});

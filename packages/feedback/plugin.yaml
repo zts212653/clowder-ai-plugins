@@ -1,5 +1,5 @@
 pluginId: official.feedback
-version: 0.1.1-alpha.2
+version: 0.1.1-alpha.10
 contractVersion: 0.4.0-candidate.0
 name: 问题反馈
 description:
@@ -28,6 +28,7 @@ configuration:
     kind: secret
     required: false
 contributions:
+  - { type: skill, id: clowder-diagnostics, path: skills/clowder-diagnostics }
   - { type: identity, id: feedback.identity, displayName: 问题反馈 }
   - { type: message-subscription, id: feedback.results, binding: feedback.identity, action: { method: feedback.delivery }, presentation: v2 }
   - { type: webhook, id: feedback.http, path: feedback, methods: [POST], requestBodyLimitBytes: 15728640, action: { method: feedback.http } }
@@ -39,6 +40,7 @@ features:
     name: 问题反馈
     resources: []
     contributions:
+      - { type: skill, id: clowder-diagnostics }
       - { type: identity, id: feedback.identity }
       - { type: message-subscription, id: feedback.results }
       - { type: webhook, id: feedback.http }

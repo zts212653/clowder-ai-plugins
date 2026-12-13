@@ -12,8 +12,9 @@ const draft = {
 };
 
 function harness(options = {}) {
-  const { openUrlFails = false, slowSave = false } = options;
+  const { openUrlFails = false, slowSave = false, clipboardFails = false, analysis } = options;
   const openUrlResult = 'openUrlResult' in options ? options.openUrlResult : true;
+  const clipboardResult = options.clipboardResult;
   const document = createDocument();
   const calls = [];
   const events = [];
@@ -28,6 +29,10 @@ function harness(options = {}) {
     calls.push({ type, value });
     events.push({ kind: 'bridge', type });
     if (type === 'openUrl' && openUrlFails) throw new Error('宿主拒绝打开链接');
+    if (type === 'clipboard.text') {
+      if (clipboardFails) throw new Error('宿主剪贴板不可用');
+      return clipboardResult;
+    }
     return type === 'openUrl' ? openUrlResult : undefined;
   };
   const call = async input => {
@@ -39,7 +44,7 @@ function harness(options = {}) {
     assert.equal(input.op, 'bootstrap');
     return {
       settings: { project: 'innersource/clowder-ai_G/clowder-ai', issueCreateUrl },
-      draft, revision: 1, items: [], clients: [], analysis: undefined,
+      draft, revision: 1, items: [], clients: [], analysis,
     };
   };
   const panel = createPanel({
@@ -135,6 +140,59 @@ test('a failed open does not auto-copy and leaves the clipboard untouched', asyn
   assert.deepEqual(calls, [{ type: 'openUrl', value: issueCreateUrl }]);
   assert.equal(calls.some(call => call.type.startsWith('clipboard.')), false);
   assert.match(panel.state.error, /宿主拒绝打开链接/);
+});
+
+test('a present analysis threadUrl is copied verbatim through clipboard.text only', async () => {
+  const threadUrl = 'https://example.test/threads/analysis-1';
+  const { panel, document, window, calls } = harness({
+    analysis: { state: 'running', threadUrl, hash: 'hash-1', material: '' },
+    clipboardResult: true,
+  });
+  await panel.boot();
+  assert.equal(panel.state.stage, 'analysis');
+  const button = findButton(document.getElementById('app'), '复制分析会话链接');
+  assert.ok(button, 'analysis link copy action is rendered');
+  await click(button);
+  assert.deepEqual(calls, [{ type: 'clipboard.text', value: threadUrl }]);
+  assert.equal(calls.some(call => call.type === 'openUrl'), false, 'copying must not open anything');
+  assert.equal(window.opened, 0, 'copying must not use window.open');
+  assert.equal(panel.state.error, '');
+  assert.match(panel.state.notice, /已复制分析会话链接/);
+});
+
+test('only a true clipboard receipt reports the analysis link as copied', async () => {
+  const threadUrl = 'https://example.test/threads/analysis-1';
+  for (const clipboardResult of [false, undefined, {}, 'true', 1]) {
+    const { panel, document, calls } = harness({
+      analysis: { state: 'running', threadUrl, hash: 'hash-1', material: '' },
+      clipboardResult,
+    });
+    await panel.boot();
+    await click(findButton(document.getElementById('app'), '复制分析会话链接'));
+    assert.equal(panel.state.notice, '', String(clipboardResult));
+    assert.match(panel.state.error, /复制失败/, String(clipboardResult));
+    assert.equal(calls.some(call => call.type === 'openUrl'), false, String(clipboardResult));
+  }
+});
+
+test('a rejected clipboard write for the analysis link fails without opening anything', async () => {
+  const { panel, document, window, calls } = harness({
+    analysis: { state: 'running', threadUrl: 'https://example.test/threads/analysis-1', hash: 'hash-1', material: '' },
+    clipboardFails: true,
+  });
+  await panel.boot();
+  await click(findButton(document.getElementById('app'), '复制分析会话链接'));
+  assert.equal(panel.state.notice, '');
+  assert.match(panel.state.error, /复制失败/);
+  assert.equal(calls.some(call => call.type === 'openUrl'), false);
+  assert.equal(window.opened, 0);
+});
+
+test('a missing analysis threadUrl hides the copy action', async () => {
+  const { panel, document } = harness({ analysis: { state: 'running', hash: 'hash-1', material: '' } });
+  await panel.boot();
+  assert.equal(panel.state.stage, 'analysis');
+  assert.equal(findButton(document.getElementById('app'), '复制分析会话链接'), null);
 });
 
 test('boot does not write the clipboard or submit anything', async () => {

@@ -2,7 +2,7 @@
 // Minimal `codeagent --print` stand-in. It exposes the 1.2616 option set and a reduced
 // 1.2605 option set so the plugin's `--help` based argument trimming can be exercised.
 import { appendFileSync, readFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 
 const VERSION = process.env.FAKE_CODEAGENT_CLI_VERSION || '1.2616.0';
 const legacy = process.env.FAKE_CODEAGENT_CLI_LEGACY === '1';
@@ -98,6 +98,12 @@ function violation(message) {
   process.exit(3);
 }
 
+function inside(parent, child) {
+  if (!parent || !child) return false;
+  const rel = relative(parent, child);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
 function parseArgs(input) {
   const allowed = legacy ? LEGACY_ARITY : FULL_ARITY;
   const parsed = { flags: new Set(), values: {} };
@@ -156,6 +162,26 @@ if (process.env.FAKE_CODEAGENT_CLI_EXPECT_CHILD_ENV === '1') {
     violation('CLI config directory drifted');
   }
   if (process.env.NODE_OPTIONS !== '--no-warnings') violation('CLI node options drifted');
+}
+
+if (process.env.FAKE_CODEAGENT_CLI_EXPECT_PROFILE_CACHES === '1') {
+  const home = process.env.FAKE_CODEAGENT_CLI_EXPECT_HOME;
+  if (!home) violation('missing expected host profile home');
+  const expected = {
+    XDG_CONFIG_HOME: join(home, '.config'),
+    XDG_DATA_HOME: join(home, '.local', 'share'),
+    XDG_CACHE_HOME: join(home, '.cache'),
+  };
+  if (process.platform === 'win32') {
+    expected.APPDATA = join(home, 'AppData', 'Roaming');
+    expected.LOCALAPPDATA = join(home, 'AppData', 'Local');
+  }
+  const scratch = process.env.FAKE_CODEAGENT_CLI_EXPECT_SCRATCH_HOME;
+  for (const [key, value] of Object.entries(expected)) {
+    // The helper profile's temporary caches must not leak into the CLI child.
+    if (process.env[key] !== value) violation(`${key} drifted from the host profile`);
+    if (scratch && inside(scratch, process.env[key])) violation(`${key} still points into the helper profile`);
+  }
 }
 
 if (process.env.FAKE_CODEAGENT_CLI_EXPECT_MCP !== undefined) {

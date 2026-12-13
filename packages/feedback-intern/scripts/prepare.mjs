@@ -8,7 +8,7 @@ const build = new URL('.build/', root);
 // no submission adapter, login, token or upload code is copied.
 await rm(build, { recursive: true, force: true });
 for (const [folder, files] of Object.entries({
-  src: ['analysis.ts', 'collect-evidence.ts', 'diagnostic-environment.ts', 'report.ts'],
+  src: ['analysis.ts', 'collect-evidence.ts', 'evidence-summary.ts', 'diagnostic-environment.ts', 'report.ts'],
   ui: ['report.js'],
 })) {
   const target = new URL(folder + '/', build);

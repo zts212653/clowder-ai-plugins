@@ -25,6 +25,7 @@ function fixture() {
     storage,
     config: { get: async () => undefined },
     secrets: { get: async () => undefined },
+    members: { get: async () => ({ available: true }) },
   };
   const context = {
     kind: 'owner-http-request', operation: 'write', userId: 'user-1',
@@ -60,6 +61,27 @@ test('saving a draft sanitizes content and never stores attachments', async () =
       attachments: [{ id: 'a', name: 'x.png', mime: 'image/png', sha256: 'x', base64: 'x' }],
     },
   }, context), /不保存截图/);
+});
+
+test('prepare and analyze forward the same journalDigest for the stored draft', async () => {
+  const { service, context } = fixture();
+  const forwarded = [];
+  service.analysis.dispatch = async data => {
+    forwarded.push(data);
+    return { analysis: { state: data.op === 'analyze' ? 'running' : 'prepared' } };
+  };
+  const saved = await service.dispatch({
+    op: 'save', report: { kind: 'bug', title: 'bug: 边界', body: '正文' },
+  }, context);
+  await service.dispatch({
+    op: 'prepare-analysis', feedbackId: saved.draft.id, revision: saved.revision, clientId: 'cat-1',
+  }, context);
+  await service.dispatch({
+    op: 'analyze', feedbackId: saved.draft.id, clientId: 'cat-1', hash: 'hash-1', confirmed: true,
+  }, context);
+  assert.deepEqual(forwarded.map(data => data.op), ['prepare-analysis', 'analyze']);
+  assert.match(forwarded[0].journalDigest, /^[0-9a-f]{64}$/);
+  assert.equal(forwarded[1].journalDigest, forwarded[0].journalDigest);
 });
 
 test('the panel service exposes no create, submit, upload or publish operation', async () => {

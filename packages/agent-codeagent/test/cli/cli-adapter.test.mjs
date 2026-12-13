@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +22,30 @@ const PLANS = {
   'local-history-list': 'history',
   'local-history-inspect': 'history',
 };
+
+const FIXTURE_ROOT = process.platform === 'win32' ? 'C:\\fixture-root' : '/fixture-root';
+const HOST_HOME = join(FIXTURE_ROOT, 'host');
+const RUN_HOME = join(FIXTURE_ROOT, 'run');
+const SHADOW_HOME = join(RUN_HOME, 'shadow-home');
+const PROFILE_HOME = join(FIXTURE_ROOT, 'profile');
+const XDG_KEYS = ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME'];
+const HOME_KEYS = ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', ...XDG_KEYS];
+
+function scratchEnv(extra = {}) {
+  return {
+    ...Object.fromEntries(HOME_KEYS.map((key) => [key, RUN_HOME])),
+    TMP: join(RUN_HOME, 'tmp'),
+    TEMP: join(RUN_HOME, 'temp'),
+    AGENT_ADAPTER_INPUT_FILE: join(RUN_HOME, 'input.json'),
+    KEEP_ME: 'operator',
+    ...extra,
+  };
+}
+
+function isInside(parent, child) {
+  const rel = relative(resolve(parent), resolve(child));
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
 
 async function activate(t, options = {}) {
   const activation = plugin.create().start();
@@ -288,6 +312,133 @@ test('the CLI child keeps the operator environment and withholds helper plumbing
   assert.equal(env.KEEP_ME, 'operator');
 });
 
+test('without input.profileHome a real turn still returns run-home caches to the host profile', () => {
+  const baseEnv = scratchEnv();
+  const original = structuredClone(baseEnv);
+  const env = buildCliChildEnv(
+    { hostHome: HOST_HOME, runHome: RUN_HOME, nativeEnvironment: { CODEAGENT3_CONFIG_DIR: join(HOST_HOME, '.cac') } },
+    { baseEnv },
+  );
+
+  assert.equal(env.HOME, HOST_HOME);
+  assert.equal(env.USERPROFILE, HOST_HOME);
+  assert.equal(env.CODEAGENT3_CONFIG_DIR, join(HOST_HOME, '.cac'));
+  assert.equal(env.TMP, baseEnv.TMP);
+  assert.equal(env.TEMP, baseEnv.TEMP);
+  assert.equal(env.KEEP_ME, 'operator');
+  assert.equal('AGENT_ADAPTER_INPUT_FILE' in env, false);
+
+  if (process.platform === 'win32') {
+    assert.equal(env.APPDATA, join(HOST_HOME, 'AppData', 'Roaming'));
+    assert.equal(env.LOCALAPPDATA, join(HOST_HOME, 'AppData', 'Local'));
+  }
+  // XDG may be removed or restored to real directories, but never back to the scratch home.
+  for (const key of XDG_KEYS) {
+    if (env[key]) assert.equal(isInside(RUN_HOME, env[key]), false, `${key} still points into the run home`);
+  }
+  assert.deepEqual(baseEnv, original);
+});
+
+test('the real Host shape restores caches that all start at input.profileHome', () => {
+  const baseEnv = {
+    ...Object.fromEntries(HOME_KEYS.map((key) => [key, PROFILE_HOME])),
+    TMP: join(PROFILE_HOME, 'tmp'),
+    TEMP: join(PROFILE_HOME, 'temp'),
+    AGENT_ADAPTER_INPUT_FILE: join(PROFILE_HOME, 'input.json'),
+    KEEP_ME: 'operator',
+  };
+  const original = structuredClone(baseEnv);
+  const env = buildCliChildEnv(
+    {
+      hostHome: HOST_HOME,
+      profileHome: PROFILE_HOME,
+      runHome: RUN_HOME,
+      nativeEnvironment: { CODEAGENT3_CONFIG_DIR: join(HOST_HOME, '.cac') },
+    },
+    { baseEnv },
+  );
+
+  assert.equal(env.HOME, HOST_HOME);
+  assert.equal(env.USERPROFILE, HOST_HOME);
+  assert.equal(env.CODEAGENT3_CONFIG_DIR, join(HOST_HOME, '.cac'));
+  assert.equal(env.XDG_CONFIG_HOME, join(HOST_HOME, '.config'));
+  assert.equal(env.XDG_DATA_HOME, join(HOST_HOME, '.local', 'share'));
+  assert.equal(env.XDG_CACHE_HOME, join(HOST_HOME, '.cache'));
+  if (process.platform === 'win32') {
+    assert.equal(env.APPDATA, join(HOST_HOME, 'AppData', 'Roaming'));
+    assert.equal(env.LOCALAPPDATA, join(HOST_HOME, 'AppData', 'Local'));
+  } else {
+    assert.equal(env.APPDATA, baseEnv.APPDATA);
+    assert.equal(env.LOCALAPPDATA, baseEnv.LOCALAPPDATA);
+  }
+  assert.equal(env.TMP, baseEnv.TMP);
+  assert.equal(env.TEMP, baseEnv.TEMP);
+  assert.equal(env.KEEP_ME, 'operator');
+  assert.equal('AGENT_ADAPTER_INPUT_FILE' in env, false);
+  for (const key of XDG_KEYS) {
+    assert.equal(isInside(PROFILE_HOME, env[key]), false, `${key} still points into the helper profile`);
+  }
+  assert.deepEqual(baseEnv, original);
+});
+
+test('a real Host shadow probe pins every cache to the shadow home', () => {
+  const baseEnv = {
+    ...Object.fromEntries(HOME_KEYS.map((key) => [key, PROFILE_HOME])),
+  };
+  const original = structuredClone(baseEnv);
+  const env = buildCliChildEnv(
+    { hostHome: HOST_HOME, profileHome: PROFILE_HOME, runHome: RUN_HOME },
+    { baseEnv, home: SHADOW_HOME },
+  );
+
+  assert.equal(env.HOME, SHADOW_HOME);
+  assert.equal(env.USERPROFILE, SHADOW_HOME);
+  for (const key of process.platform === 'win32' ? ['APPDATA', 'LOCALAPPDATA', ...XDG_KEYS] : XDG_KEYS) {
+    assert.equal(env[key], SHADOW_HOME, `${key} left the shadow home`);
+  }
+  for (const key of ['APPDATA', 'LOCALAPPDATA', ...XDG_KEYS]) {
+    if (env[key]) assert.equal(isInside(HOST_HOME, env[key]), false, `${key} opened the durable profile`);
+  }
+  assert.deepEqual(baseEnv, original);
+});
+
+test('operator cache locations outside the helper roots are preserved verbatim', () => {
+  const custom = Object.fromEntries(
+    ['APPDATA', 'LOCALAPPDATA', ...XDG_KEYS].map((key) => [key, join(FIXTURE_ROOT, 'custom', key)]),
+  );
+  const baseEnv = {
+    ...scratchEnv(custom),
+    HOME: PROFILE_HOME,
+    USERPROFILE: PROFILE_HOME,
+  };
+  const env = buildCliChildEnv(
+    { hostHome: HOST_HOME, profileHome: PROFILE_HOME, runHome: RUN_HOME },
+    { baseEnv },
+  );
+
+  for (const [key, value] of Object.entries(custom)) assert.equal(env[key], value);
+  assert.equal(env.HOME, HOST_HOME);
+  assert.equal(env.USERPROFILE, HOST_HOME);
+});
+
+test('an explicit shadow catalog home stays isolated from the real user profile', () => {
+  const baseEnv = scratchEnv();
+  const original = structuredClone(baseEnv);
+  const env = buildCliChildEnv(
+    { hostHome: HOST_HOME, runHome: RUN_HOME, nativeEnvironment: { CODEAGENT3_CONFIG_DIR: join(HOST_HOME, '.cac') } },
+    { baseEnv, home: SHADOW_HOME },
+  );
+
+  assert.equal(env.HOME, SHADOW_HOME);
+  assert.equal(env.USERPROFILE, SHADOW_HOME);
+  assert.equal(env.TMP, baseEnv.TMP);
+  assert.equal(env.TEMP, baseEnv.TEMP);
+  for (const key of ['APPDATA', 'LOCALAPPDATA', ...XDG_KEYS]) {
+    if (env[key]) assert.equal(isInside(HOST_HOME, env[key]), false, `${key} was restored to the real profile`);
+  }
+  assert.deepEqual(baseEnv, original);
+});
+
 test('a helper startup failure settles as a typed failed turn, not a raw exception', async () => {
   const actions = plugin.create().start().actions;
   const runtime = {
@@ -356,7 +507,7 @@ test('codeagent-cli detect reports install and login state', { timeout: 60_000 }
   });
 
   await writeFile(
-    join(h.profileHome, '.cac', '.credentials.json'),
+    join(h.hostHome, '.cac', '.credentials.json'),
     JSON.stringify({ oauthAccount: { email: 'fixture@example.invalid' } }),
   );
   assert.deepEqual(await h.actions['codeagent-cli.detect']({}, scoped(h, 30_000)), {
@@ -367,12 +518,17 @@ test('codeagent-cli detect reports install and login state', { timeout: 60_000 }
   });
 });
 
-test('codeagent-cli keeps the host profile home and withholds helper plumbing from the turn', { timeout: 120_000 }, async (t) => {
+test('codeagent-cli starts the helper at input.profileHome and restores caches to the real Host home', { timeout: 120_000 }, async (t) => {
   const h = await activate(t, {
-    env: { FAKE_CODEAGENT_CLI_EXPECT_CHILD_ENV: '1', NODE_OPTIONS: '--no-warnings' },
+    env: {
+      FAKE_CODEAGENT_CLI_EXPECT_CHILD_ENV: '1',
+      FAKE_CODEAGENT_CLI_EXPECT_PROFILE_CACHES: '1',
+      NODE_OPTIONS: '--no-warnings',
+    },
   });
-  h.env.FAKE_CODEAGENT_CLI_EXPECT_HOME = h.profileHome;
-  h.env.FAKE_CODEAGENT_CLI_EXPECT_CONFIG_DIR = join(h.profileHome, '.cac');
+  h.env.FAKE_CODEAGENT_CLI_EXPECT_HOME = h.hostHome;
+  h.env.FAKE_CODEAGENT_CLI_EXPECT_CONFIG_DIR = join(h.hostHome, '.cac');
+  assert.notEqual(h.hostHome, h.privateProfileHome);
   const context = scoped(h);
   assert.equal(
     (await h.actions['codeagent-cli.openSession']({ sessionId: 'env', instructions: 'fixture identity' }, context)).ok,
@@ -382,6 +538,17 @@ test('codeagent-cli keeps the host profile home and withholds helper plumbing fr
     h.actions['codeagent-cli.startTurn']({ sessionId: 'env', invocationId: 'inv-env', prompt: 'fixture prompt' }, context),
   );
   assert.equal(events.at(-1).outcome, 'completed');
+  const run = h.runs.at(-1);
+  const descriptor = run.descriptor;
+  assert.equal(descriptor.hostHome, h.hostHome);
+  assert.equal(descriptor.profileHome, h.privateProfileHome);
+  assert.notEqual(descriptor.profileHome, descriptor.hostHome);
+  assert.notEqual(descriptor.runHome, descriptor.profileHome);
+  // The real helper child starts with HOME, USERPROFILE and all five profile cache variables
+  // exactly at input.profileHome; only the fake CLI child sees the restored durable paths.
+  for (const key of HOME_KEYS) {
+    assert.equal(run.profileEnv[key], descriptor.profileHome, `${key} did not start at input.profileHome`);
+  }
 });
 
 test('a valid models -v response confirms CLI when a launcher rejects both metadata flags', async (t) => {
@@ -403,7 +570,7 @@ test('CLI catalog lists live models even when help omits models and the cache on
   const models = Array.from({ length: 17 }, (_, i) => ({ value: 'model-' + i, label: 'Model ' + i }));
   const rows = [...models, { id: 'model-1' }, null, 'default', { value: '' }];
   const h = await activate(t, { env: { FAKE_CODEAGENT_MODELS: JSON.stringify(rows) } });
-  await writeFile(join(h.profileHome, '.cac', 'settings.json'), JSON.stringify({ model: 'model-0' }));
+  await writeFile(join(h.hostHome, '.cac', 'settings.json'), JSON.stringify({ model: 'model-0' }));
   const result = await h.actions['codeagent-cli.catalog']({}, scoped(h));
   assert.equal(result.status, 'live');
   assert.deepEqual(result.models, models);
@@ -412,7 +579,7 @@ test('CLI catalog lists live models even when help omits models and the cache on
 
 test('CLI catalog keeps the configured model when the client prints non-JSON output', async (t) => {
   const h = await activate(t, { env: { FAKE_CODEAGENT_MODELS: 'unknown command' } });
-  await writeFile(join(h.profileHome, '.cac', 'settings.json'), JSON.stringify({ model: 'cached' }));
+  await writeFile(join(h.hostHome, '.cac', 'settings.json'), JSON.stringify({ model: 'cached' }));
   const result = await h.actions['codeagent-cli.catalog']({}, scoped(h));
   assert.equal(result.status, 'configured');
   assert.deepEqual(result.models, [{ value: 'cached', label: 'cached' }]);
@@ -421,7 +588,7 @@ test('CLI catalog keeps the configured model when the client prints non-JSON out
 test('codeagent-cli catalog falls back to the local model cache', { timeout: 60_000 }, async (t) => {
   const h = await activate(t);
   await writeFile(
-    join(h.profileHome, '.cac', 'settings.json'),
+    join(h.hostHome, '.cac', 'settings.json'),
     JSON.stringify({ model: 'fixture-model' }),
   );
   assert.deepEqual(await h.actions['codeagent-cli.catalog']({}, scoped(h)), {
@@ -442,8 +609,8 @@ test('codeagent-cli openSession binds, resumes and rejects unavailable transcrip
   );
 
   const nativeId = 'fixture-cli-resume-1';
-  await mkdir(join(h.profileHome, '.cac', 'projects', 'fixture-project'), { recursive: true });
-  await writeFile(join(h.profileHome, '.cac', 'projects', 'fixture-project', `${nativeId}.jsonl`), '');
+  await mkdir(join(h.hostHome, '.cac', 'projects', 'fixture-project'), { recursive: true });
+  await writeFile(join(h.hostHome, '.cac', 'projects', 'fixture-project', `${nativeId}.jsonl`), '');
   assert.deepEqual(
     await h.actions['codeagent-cli.openSession'](
       { sessionId: 'resume', instructions: 'fixture identity', resume: { nativeSessionId: nativeId } },

@@ -3,12 +3,14 @@ import { extname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { probeCliCapabilities } from './capabilities.mjs';
 import {
+  applyProfileCaches,
   prepareShadowHome,
   readLocalConfigSnapshot,
   resolveCodeAgentCommand,
   resolveCommandFile,
   resolveConfigDir,
   resolveHostHome,
+  restoreProfileCaches,
 } from './config.mjs';
 import { extractTranscriptTurnOutcome, locateTranscript, readCodeAgentHistory } from './history.mjs';
 import {
@@ -37,6 +39,8 @@ function buildChildEnv(baseEnv, shadowHome, configDir) {
     CODEAGENT3_CONFIG_DIR: configDir,
   };
   delete env.AGENT_ADAPTER_INPUT_FILE;
+  // Catalog/check/compact probes keep every cache in the shadow home; real turns restore them below.
+  applyProfileCaches(env, shadowHome);
   return env;
 }
 
@@ -312,6 +316,8 @@ async function runTurn(input) {
   const mcpServers = input.readOnly ? {} : (input.mcpConfiguration?.mcpServers ?? {});
   const shadowHome = prepareShadowHome({ hostHome, configDir, runHome: input.runHome, mcpServers });
   const env = buildChildEnv(process.env, shadowHome, configDir);
+  // Keep the filtered MCP state in the shadow HOME. Only real turns restore the operator's extension caches.
+  restoreProfileCaches(env, input, hostHome);
 
   let settingsFile = '';
   if (input.readOnly) {

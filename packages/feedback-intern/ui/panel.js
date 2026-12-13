@@ -190,7 +190,10 @@ export function createPanel({
   }
 
   async function copy(value, message) {
-    await bridge('clipboard.text', value);
+    let receipt;
+    try { receipt = await bridge('clipboard.text', value); }
+    catch { receipt = undefined; }
+    if (receipt !== true) throw new Error('复制失败：宿主未确认写入剪贴板，请手动选择并复制');
     state.notice = message;
     render();
   }
@@ -199,6 +202,11 @@ export function createPanel({
   async function copyReport() { await saveIfNeeded(); await copy(reportText(), '已复制完整报告'); }
   async function copyCreateUrl() {
     await copy(state.settings.issueCreateUrl, '已复制 CodeHub 新建页地址；链接不含正文或截图。');
+  }
+  async function copyAnalysisLink() {
+    const url = state.analysis?.threadUrl;
+    if (!url) throw new Error('当前没有可复制的分析会话链接');
+    await copy(url, '已复制分析会话链接');
   }
 
   /** Runs only from a direct user click. The URL is the validated configured
@@ -345,6 +353,7 @@ export function createPanel({
         button('查看并检查报告', applyAnalysis, 'primary'),
       ]));
       footer.append(button('返回编辑', async () => { cancel(poll); state.stage = 'edit'; render(); }, 'text'));
+      if (state.analysis?.threadUrl) footer.append(button('复制分析会话链接', copyAnalysisLink, 'text'));
       if (state.analysis?.state === 'prepared' || state.hash) footer.append(button('开始分析', analyze, 'primary'));
       else footer.append(button('重新准备材料', prepare, 'primary'));
       if (running) footer.append(button('停止等待', cancelAnalysis, 'text'));
@@ -382,6 +391,6 @@ export function createPanel({
   return {
     state, boot, render, save, saveIfNeeded, startNew, loadDraft, refreshHistory, deleteDraft,
     prepare, analyze, refreshAnalysis, applyAnalysis, cancelAnalysis,
-    copyTitle, copyBody, copyReport, copyCreateUrl, openIssue, reportText,
+    copyTitle, copyBody, copyReport, copyCreateUrl, copyAnalysisLink, openIssue, reportText,
   };
 }

@@ -14,7 +14,7 @@ let pendingDraft=Promise.resolve();
 let pendingAction=Promise.resolve();
 let editVersion=0;
 let unbindReader;
-let viewingAnalysis;
+let closing=false;
 async function copyLink(url) {
   await bridge('clipboard.text',url);
   state.feedbackNotice='链接已复制，可在浏览器打开。';
@@ -47,12 +47,22 @@ function input(label, field, multiline = false, copy = false) {
     ...(copy ? [button(field === 'title' ? '复制标题' : '复制报告正文', async () => { if (state.dirty) await saveReview(); await bridge('clipboard.text', state.report[field]); state.feedbackNotice = '已复制'; }, 'text')] : [])]),
     copy && multiline && state.preview ? reportReader(state.report[field], el) : shortTitle?el('div',{className:'prefixed-title'},[el('span',{text:`${state.report.kind??'bug'}:`}),control]):control]);
 }
+function emptyDraft(){
+  return ['edit','configure'].includes(state.stage)&&!state.report.body.trim()&&!state.report.attachments.length&&!state.linkedThread;
+}
+function draftNotice(){
+  if(state.saveError)return state.saveError;
+  if(state.dirty)return emptyDraft()?'请填写描述或添加图片，空白内容未保存':'草稿有更新，将自动保存';
+  if(state.selectionSaved===false)return '草稿已保存，可从反馈记录继续';
+  return state.journal?'草稿已保存到反馈记录':'';
+}
 function invalidate() {
   state.dirty = true; state.consent = false; state.automatic = false;
   state.routeDirty = true;
   app.dataset.reviewDirty = 'true';
   editVersion++;
-  const status=document.querySelector('[data-save-status]');if(status)status.textContent=state.saveError||'草稿有更新，将自动保存';
+  const status=document.querySelector('[data-save-status]');if(status)status.textContent=draftNotice();
+  const save=document.querySelector('[data-save-draft]');if(save)save.disabled=state.busy||emptyDraft();
   const contextNotice=document.querySelector('[data-context-notice]');
   if(contextNotice)contextNotice.hidden=!state.contextChanged;
   if(['edit','configure','review','handoff'].includes(state.stage)) {clearTimeout(draftTimer);draftTimer=setTimeout(()=>{pendingDraft=pendingDraft.then(()=>saveDraft()).catch(error=>{state.error=`草稿暂未保存：${error.message}`;render();});},500);}
@@ -60,7 +70,7 @@ function invalidate() {
   document.querySelectorAll('[data-publish]').forEach(node => { node.disabled = true; node.setAttribute('aria-disabled', 'true'); });
 }
 async function saveDraft(asNew=false) {
-  if(!['edit','configure','review','handoff'].includes(state.stage)||(!state.dirty&&!asNew)||locked()||!hasDraft())return;
+  if(!['edit','configure','review','handoff'].includes(state.stage)||(!state.dirty&&!(asNew&&state.journal))||locked()||emptyDraft())return;
   const id=state.feedbackId, version=editVersion;
   const status=document.querySelector('[data-save-status]');if(status)status.textContent='正在保存草稿…';
   const saved=await recordCall({op:'save',draftOnly:asNew||['edit','configure'].includes(state.stage),targetId:state.targetId,clientId:state.clientId,projectRef:state.projectRef,linkedThreadId:state.linkedThread?.id??null,revision:asNew?undefined:state.revision,report:state.report},asNew?crypto.randomUUID():id);
@@ -79,9 +89,8 @@ async function saveDraft(asNew=false) {
       app.querySelector('[data-report-reader]')?.dispatchEvent(new Event('report-updated'));
     }
   }
-  if(status)status.textContent=version===editVersion?(saved.selectionSaved===false?'草稿已保存，可从反馈记录继续':'草稿已保存到反馈记录'):'草稿有更新，将自动保存';
+  if(status)status.textContent=draftNotice();
 }
-function hasDraft(){return state.journal||state.dirty;}
 async function flushDraft(){clearTimeout(draftTimer);await pendingDraft;await saveDraft();}
 async function startNew(){
   analysisEpoch++;clearTimeout(analysisTimer);clearTimeout(historyTimer);await flushDraft();
@@ -113,7 +122,7 @@ async function openRecord(id,value,showResult=false){
   state.projectRef=value.journal.projectRef??value.analysis?.projectRef??'';
   const sameContext=matchesAnalysisContext(value.analysis);
   state.stage=value.journal.state==='published'?'published-report':value.journal.reviewReady||locked()?'review':'edit';
-  if(value.journal.state!=='published'&&sameContext&&(!state.linkedThread||value.analysis?.journalDigest===value.journal.digest)&&['prepared','preparing','starting','running','blocked'].includes(value.analysis?.state)){
+  if(value.journal.state!=='published'&&sameContext&&value.analysis?.journalDigest===value.journal.digest&&['prepared','preparing','starting','running','blocked'].includes(value.analysis?.state)){
     state.material=value.analysis.material;state.hash=value.analysis.hash;state.stage=value.analysis.state==='prepared'?'scope':'analyzing';
     if(state.stage==='analyzing')analysisTimer=setTimeout(refreshAnalysis,1500);
   }else if(value.analysis?.state==='ready'&&!locked()){
@@ -217,13 +226,18 @@ async function addFiles(files) {
   invalidate();
 }
 async function saveReview(checkTarget = true) {
-  if(!['review','handoff'].includes(state.stage) || app.dataset.stage === 'analyzing'){
+  if(emptyDraft())throw new Error('请填写描述或添加图片');
+  const reviewing=['review','handoff'].includes(state.stage);
+  if(!reviewing || app.dataset.stage === 'analyzing'){
     Object.assign(state,{reviewView:'report',reviewImage:0,reviewScroll:0,preview:true});
   }
   await flushDraft();
-  const saved = await recordCall({ op: 'save', targetId: state.targetId, clientId: state.clientId, projectRef: state.projectRef, linkedThreadId:state.linkedThread?.id??null, revision: state.revision, report: state.report });
-  Object.assign(state, saved, { report: saved.journal.report, dirty: false, consent: false, stage: 'review',saveError:'',saveErrorCode:'' });
-  state.automatic = false;
+  // In review, flushDraft already adopts the full report returned by the journal.
+  if(!reviewing || !state.journal?.reviewReady || state.report!==state.journal.report){
+    const saved = await recordCall({ op: 'save', targetId: state.targetId, clientId: state.clientId, projectRef: state.projectRef, linkedThreadId:state.linkedThread?.id??null, revision: state.revision, report: state.report });
+    Object.assign(state, saved, { report: saved.journal.report, dirty: false, saveError:'',saveErrorCode:'' });
+  }
+  Object.assign(state,{consent:false,stage:'review',automatic:false});
   if (checkTarget) await checkRoute();
 }
 async function checkRoute() {
@@ -252,6 +266,7 @@ async function prepareAnalysis() {
   Object.assign(state, prepared, { stage: 'scope',contextChanged:false });
 }
 async function configureAnalysis() {
+  if(emptyDraft())throw new Error('请填写描述或添加图片');
   await flushDraft();
   state.linkedClients=state.linkedThread ? (await recordCall({op:'analysis-members'})).clients : undefined;
   const clients=state.linkedClients ?? state.clients;
@@ -307,7 +322,8 @@ async function refreshAnalysis() {
     if (analysis?.id !== runId) { state.stage = 'scope'; state.error = '分析已在其他窗口变化，请重新打开检查。'; render(); return; }
     state.analysis = analysis;
     if (analysis?.state === 'ready') {
-      state.report.title = analysis.title; state.report.body = analysis.body; state.dirty = true;
+      state.report = {...state.report,title:analysis.title,body:analysis.body};
+      state.dirty = true; state.routeDirty = true;
       state.stage = 'review';
       await run(saveReview);
       return;
@@ -429,8 +445,9 @@ function renderReview(content, footer) {
   if (state.journal?.issue && issueMayExist()) route.append(button('复制待核验的 Issue 链接',()=>copyLink(state.journal.issue.url),'text'));
   if (state.stage === 'submitting') route.append(note('正在提交并核验回执…','review-route-condition hint'));
 
-  const summarySources=!deliveryView && /^## 我的原话$/m.test(state.report.body) && /^## 已有分析$/m.test(state.report.body);
-  content.append(reviewTabs,...(summarySources?[note('草稿包含我的原话和已有分析','hint summary-draft-sources')]:[]),el('div',{className:'review-layout','data-delivery':deliveryView,'data-has-images':showImages},[
+  const summarySources=!deliveryView && !state.report.body.startsWith('> **诊断分析稿**') &&
+    (state.report.body.startsWith('> **摘要稿（未排查）**') || /^## 我的原话$/m.test(state.report.body) && /^## 已有分析$/m.test(state.report.body));
+  content.append(reviewTabs,...(summarySources?[note('摘要稿（未排查） · 草稿包含我的原话和已有分析','hint summary-draft-sources')]:[]),el('div',{className:'review-layout','data-delivery':deliveryView,'data-has-images':showImages},[
     documentArea,el('div',{className:'review-side'},[...(photos?[photos]:[]),route]),
   ]));
 
@@ -582,13 +599,16 @@ function render() {
     el('div',{className:'feedback-nav'},[button('新建反馈',startNew,'text'),button('反馈记录',showHistory,'secondary')])])]);
   const content = el('section', { className: 'content' }); const footer = el('footer');
   if (state.error) content.append(el('p', { role: 'alert', className: 'error', text: state.error }));
+  if(state.analysis?.viewError && displayingAnalysis()) content.append(el('div',{role:'alert',className:'error'},[
+    el('span',{text:`报告已保存，已读标记未同步：${state.analysis.viewError}`}),
+    button('重试标记已读',()=>{state.analysis.viewError='';},'text'),
+  ]));
   if (state.feedbackNotice && ['scope','analyzing','published-report','thread-context'].includes(state.stage)) {
     content.append(el('p',{role:'status',className:'hint',text:state.feedbackNotice}));
   }
   if(['edit','configure','review','handoff'].includes(state.stage)){
-    footer.append(el('span',{'data-save-status':'',className:state.saveError?'error':'hint',text:state.saveError||
-      (state.selectionSaved===false?'草稿已保存，可从反馈记录继续':state.journal&&!state.dirty?'草稿已保存到反馈记录':hasDraft()?'草稿有更新，将自动保存':'')}));
-    if(state.saveErrorCode==='revision_conflict')footer.append(button('另存为新草稿',()=>saveDraft(true)));
+    footer.append(el('span',{'data-save-status':'',className:state.saveError?'error':'hint',text:draftNotice()}));
+    if(state.saveErrorCode==='revision_conflict')footer.append(button('另存为新草稿',()=>saveDraft(true),'secondary',emptyDraft()));
   }
   if (state.stage === 'history') {
     if(state.feedbackNotice)content.append(el('p',{role:'status',className:'hint',text:state.feedbackNotice}));
@@ -623,7 +643,9 @@ function render() {
     const threadControl = linked ? button(`会话：${linked.title || '未命名会话'}`,()=>showThread(linked),'secondary thread-name') :
       button('关联已有会话',()=>browseThreads(),'secondary');
     content.append(...feedbackForm(state,{input,note,button,pictureCards,addFiles,invalidate,run,render,threadControl}));
-    footer.append(button('保存草稿',flushDraft,'text'),button('直接反馈',saveReview),button(linked?'在原会话分析':'生成分析报告',configureAnalysis,'primary'));
+    const save=button('保存草稿',flushDraft,'text',emptyDraft());
+    save.dataset.saveDraft='';
+    footer.append(save,button('直接反馈',saveReview),button(linked?'在原会话分析':'生成分析报告',configureAnalysis,'primary'));
     if(state.analysis?.state==='ready'&&matchesAnalysisContext(state.analysis))footer.append(button('查看本条分析报告',async()=>{state.report.title=state.analysis.title;state.report.body=state.analysis.body;await saveReview();},'text'));
   } else if (state.stage === 'choose-thread') {
     const { items, next }=state.threadPage;
@@ -686,8 +708,8 @@ function render() {
   } else if (['scope', 'analyzing'].includes(state.stage)) {
     const client = state.clients.find(c=>c.id===(state.analysis?.clientId??state.clientId));
     const summary=state.analysis?.summary;
-    content.append(el('div', { className: 'notice', text: summary ? `正在由 ${client?.label ?? '原会话成员'} 根据你提供的文字和已有分析整理草稿。`
-      : `分析成员：${client?.label ?? '已选成员'} · ${client?.model ?? ''}。${state.report.kind === 'feat' ? '版本和功能建议' : '版本、问题描述及近期错误线索'}先在本地脱敏，再交给该成员分析；如其模型在云端，脱敏材料会发送到该模型。截图不交给模型。` }),
+    content.append(el('div', { className: 'notice', text: summary ? `摘要稿（未排查） · 由 ${client?.label ?? '原会话成员'} 根据你提供的文字和已有分析整理。`
+      : `${state.report.kind === 'feat' ? '功能建议稿' : '诊断分析稿'} · 分析成员：${client?.label ?? '已选成员'} · ${client?.model ?? ''}。${state.report.kind === 'feat' ? '版本和功能建议' : '版本、问题描述及最近 30 分钟的错误、请求和卡顿线索'}先在本地脱敏，再交给该成员分析；如其模型在云端，脱敏材料会发送到该模型。截图不交给模型。` }),
       note('仅生成报告，不执行修复或创建 Issue。完成后会再次脱敏，并展示完整标题和正文供你检查。'),
       el('details',{},[el('summary',{text:'查看将发送的脱敏材料'}),el('textarea', { className: 'material', value: state.material, readOnly: true, 'aria-label': '脱敏分析材料' })]));
     if (state.stage === 'analyzing') content.append(el('div',{className:'analysis-progress',role:'status','aria-live':'polite'},[
@@ -735,17 +757,22 @@ function render() {
   else unbindReader=undefined;
   markDisplayedAnalysis();
 }
+function displayingAnalysis() {
+  const {analysis,journal}=state;
+  return state.stage==='analysis-result' || state.stage==='review' && state.reviewView==='report' && state.preview &&
+    !state.dirty && !state.saveError && journal?.id===state.feedbackId && journal.reviewReady &&
+    state.report.title===analysis.title && state.report.body===analysis.body &&
+    journal.report.title===analysis.title && journal.report.body===analysis.body;
+}
 function markDisplayedAnalysis() {
   const analysis=state.analysis;
-  if(document.hidden || state.busy || analysis?.state!=='ready' || analysis.viewed || viewingAnalysis===analysis) return;
-  const displayingResult=state.stage==='analysis-result' || state.stage==='review' && state.reviewView==='report' &&
-    state.report.title===analysis.title && state.report.body===analysis.body;
-  if(!displayingResult)return;
-  viewingAnalysis=analysis;
-  const feedbackId=state.feedbackId;
-  void recordCall({op:'view-analysis',runId:analysis.id},feedbackId)
-    .then(()=>{analysis.viewed=true;},()=>{})
-    .finally(()=>{if(viewingAnalysis===analysis)viewingAnalysis=undefined;});
+  if(closing || document.hidden || state.busy || analysis?.state!=='ready' || analysis.viewed || analysis.viewRequest || analysis.viewError || !displayingAnalysis())return;
+  analysis.viewRequest=recordCall({op:'view-analysis',runId:analysis.id})
+    .then(()=>{analysis.viewed=true;},error=>{
+      analysis.viewError=error.message||'请重试';
+      if(state.analysis===analysis)render();
+    })
+    .finally(()=>{delete analysis.viewRequest;});
 }
 document.addEventListener('visibilitychange',markDisplayedAnalysis);
 render();
@@ -759,10 +786,12 @@ app.addEventListener('paste', event => {
 });
 beforeClose(async()=>{
   await pendingAction;
+  closing=true;
   await run(async()=>{
-    try { await flushDraft(); void bridge('close'); }
+    try { await flushDraft(); await state.analysis?.viewRequest; void bridge('close'); }
     catch(error) { await bridge('close.cancel'); throw error; }
   });
+  closing=false;
 }).catch(error=>{state.error=`关闭前自动保存不可用，请更新宿主：${error.message}`;render();});
 run(async()=>{
   const initial=await call({op:'bootstrap',resume:true});state.targets=initial.targets;state.clients=initial.clients??[];state.items=initial.items??[];
