@@ -64,8 +64,8 @@ export class FeedbackAnalysis {
       const messages = readOnly?.get(run.threadId) ?? this.host.threads.readMessages(run.threadId, {limit: run.linkedThreadId ? 100 : 30}).catch(() => undefined);
       readOnly?.set(run.threadId,messages);
       const rows = await messages;
-      if (!rows && !readOnly) run = await reconcile(current => ['starting','running','blocked','interrupted'].includes(current.state)
-        ? {...current,state:'failed',error:'暂时无法读取分析对话；草稿已保留，可直接反馈或重新检查。'} : current);
+      // An unavailable observation is not a terminal execution. Keep accepting deliveries for this same message.
+      if (!rows && !readOnly) run = {...run,progress:'暂时无法读取分析对话，正在重试。可停止等待并直接反馈。'};
       const replies = rows?.filter(row => row.sender.kind === 'cat' && row.sender.catId === run.catId && row.response?.inputMessageIds.includes(run.messageId!));
       const reply = replies?.reverse().find(row => !run.linkedThreadId || row.response?.inputMessageIds.length === 1);
       if (!reply && run.linkedThreadId && replies?.some(row => row.response?.status === 'completed')) {
@@ -105,7 +105,7 @@ export class FeedbackAnalysis {
     if (resume && !readOnly && !run.linkedThreadId && ['starting', 'running', 'blocked'].includes(run.state)) {
       try { await this.host.messaging?.subscribe({ threadId: run.threadId, method: 'feedback.delivery', includeOwnMessages: false }); }
       catch {
-        run = await this.update(key, current => ({ ...current, state: 'failed', error: '无法恢复分析订阅；草稿已保留，可直接反馈或打开原对话查看。' }));
+        run = { ...run, progress: '暂时无法恢复订阅，将继续核对原分析对话。可停止等待并直接反馈。' };
       }
     }
     return { id: run.id, state: run.state, threadUrl: run.threadUrl, error: run.error, hash: run.hash, material: run.material,

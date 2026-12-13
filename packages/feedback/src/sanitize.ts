@@ -21,10 +21,9 @@ export function sanitize(text: string, roots: readonly string[] = []): string {
       } catch { return '[URL]'; }
     })
     .replace(/(["'])(?:[A-Z]:[\\/]|%(?:USERPROFILE|(?:LOCAL)?APPDATA)%)[^"'\r\n]*\1/gi, '$1[PATH]$1')
-    .replace(/[A-Z]:[\\/]+(?:Users|Documents and Settings)[\\/]+[^\\/<>:"'\r\n]+(?=[\\/]|$|[\r\n"'])/gi, '[HOME]')
+    .replace(/(?:\bfile:\/\/|\b[A-Z]:[\\/]|\\\\[^\s\\/<>"']+[\\/])[^\r\n\t<>"'\x60|，。；]*/gi, '[PATH]')
     .replace(/%(?:USERPROFILE|(?:LOCAL)?APPDATA)%(?:[\\/][^<>"'\r\n]*)?/gi, '[PATH]')
     .replace(/\/(?:Users|home)\/[^/\s]+/g, '[HOME]')
-    .replace(/\b[A-Z]:[\\/][^\s<>"']+/gi, '[PATH]')
     .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[EMAIL]')
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[IP]')
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '[ID]');

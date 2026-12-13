@@ -12,17 +12,34 @@ function completeDiagnosis(body: string, sourceCount: number) {
   const verify = read(/^(?:[三3][.、)）]\s*)?最小复现.*验证/);
   const collect = read(/^(?:[四4][.、)）]\s*)?证据缺口.*取证/);
   const references = sections.join('\n').match(/\bE\d+\b/gi) ?? [];
-  const confidence = /置信度[^\n]{0,15}(?:高|中|低|\d+%)/.test(causes) ||
-    causes.split('\n').some((line, index, rows) => {
+  // Normalize a Markdown evidence table to the same labelled fields as a prose hypothesis.
+  const lines = causes.split('\n');
+  const header = lines.findIndex(row => row.includes('|') && /支持证据|证据支持/.test(row));
+  const facts = header >= 0 && /^[\s|:-]+$/.test(lines[header+1] ?? '')
+    ? lines[header]!.split('|').map((label,i) => label.trim() + ' ' + (lines[header+2]?.split('|')[i] ?? '').trim()).join('\n')
+    : causes;
+  const substantive = (text = '') => text
+    .replace(/(?:\b[EH]\d+\b|根因|假设|机制|原因|线索|证据|待核实|待确认|待验证|未知|暂无|不清楚|未确定|未提供|缺失)/gi, '')
+    .replace(/[^\p{L}\p{N}]/gu, '').length >= 3;
+  const fields = facts.split(/(支持证据|证据支持|反证|排除依据|置信度)/);
+  const detail = (label: RegExp) => {
+    const index = fields.findIndex((token,i) => i % 2 === 1 && label.test(token));
+    return index > 0 && substantive(fields[index+1]);
+  };
+  const confidence = /置信度[^\n]{0,25}(?:高|中|低|\d+%)/.test(facts) ||
+    lines.some((line, index) => {
       const column = line.split('|').findIndex(cell => cell.includes('置信度'));
-      return line.includes('|') && column >= 0 && /^(高|中|低|\d+%)/.test(rows[index+2]?.split('|')[column]?.trim() ?? '');
+      return line.includes('|') && column >= 0 && /^(高|中|低|\d+%)/.test(lines[index+2]?.split('|')[column]?.trim() ?? '');
     });
   const command = /\b(?:git (?:rev-parse|log|status)|rg|grep|Get-Content|Select-String|Get-ChildItem)\s+\S+|\b[A-Z][A-Z_]{3,}=\S+/.test(collect);
-  const target = /\.log\b|\.ndjson\b|\.jsonl\b|\/api\/\S+|reqId|statusCode|errorType|pluginId|component|err\.message|responseTime|event_loop_|\.tsx?\b|\.m?js\b/i.test(collect);
-  return /支持证据|证据支持/.test(causes) && /反证|排除依据/.test(causes) &&
+  const source = /\.log\b|\.ndjson\b|\.jsonl\b|\/api\/\S+|日志|网络面板|Network|\.tsx?\b|\.m?js\b/i;
+  const field = /reqId|statusCode|errorType|pluginId|component|err\.message|responseTime|event_loop_|\bHTTP\b|时间戳|耗时|错误码|时间窗|错误栈|请求路径|状态码/i;
+  return substantive(fields[0]) && detail(/支持证据|证据支持/) && detail(/反证|排除依据/) &&
     confidence && /\bE[1-9]\d*\b/i.test(causes) && references.every(ref => /^E[1-9]/i.test(ref) && Number(ref.slice(1)) <= sourceCount) &&
-    signals.length >= 8 && verify.length >= 10 && /核对|确认|应|预期|观察|比较|验证|检查|对比|若|如果|则|是否|查看|记录|返回/.test(verify) &&
-    (command || (target && /记录|查|取|选|打开|执行|复现|保存|对照|导出|观察|捕获|开启|过滤/.test(collect)));
+    substantive(signals) && (/\bE\d+\b|\d\d:\d\d/.test(signals) || source.test(signals) || field.test(signals)) &&
+    verify.length >= 10 && /核对|应|预期|观察|比较|验证|检查|对比|若|如果|则|是否|查看|记录|返回/.test(verify) &&
+    (command || (source.test(collect) && (field.test(collect) || /过滤|筛选|搜索|匹配/.test(collect)) &&
+      /记录|查|取|选|打开|执行|复现|保存|对照|导出|观察|捕获|开启|过滤|搜索/.test(collect)));
 }
 
 /** Read human-friendly Markdown and the legacy JSON report, allowing the normal

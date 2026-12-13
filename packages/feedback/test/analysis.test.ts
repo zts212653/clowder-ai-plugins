@@ -374,7 +374,8 @@ test('a broken Client subscription cannot block reopening direct feedback', asyn
   f.host.messaging!.subscribe = async () => { throw new Error('subscriber unavailable'); };
   const reopened = await f.call({ op: 'bootstrap' });
   assert.ok(Array.isArray(reopened.targets));
-  assert.equal((reopened.analysis as { state: string }).state, 'failed');
+  assert.equal((reopened.analysis as { state: string }).state, 'running');
+  assert.match((reopened.analysis as { progress: string }).progress, /暂时无法恢复订阅/);
   await f.call({ op: 'save', targetId: 'clowder', report: { title: '直接反馈', body: '无需可用 Client', attachments: [] } });
 });
 
@@ -476,6 +477,30 @@ test('a late durable read cannot revive a cancelled analysis', async () => {
   assert.equal(((await pending).analysis as {state:string}).state,'cancelled');
 });
 
+for (const outage of ['history', 'subscription']) {
+  test(`a transient ${outage} outage retains the active analysis and recovers only its durable response`, async () => {
+    const f = analysisFixture();
+    const prepared = await f.call({op:'prepare-analysis',report:{title:'调研',body:'刷新没有结果',attachments:[]}});
+    await f.call({op:'analyze',clientId:'configured-cat',hash:prepared.hash,confirmed:true});
+    Object.assign(f.host.threads!, {readMessages:async()=>{
+      if(outage==='history') throw new Error('temporarily unavailable');
+      return [];
+    }});
+    if(outage==='subscription') f.host.messaging!.subscribe = async()=>{ throw new Error('temporarily unavailable'); };
+    const first = (await f.call({op:'bootstrap'})).analysis as {state:string;progress:string};
+    assert.equal(first.state,'running');
+    assert.match(first.progress,/暂时/);
+    Object.assign(f.host.threads!, {readMessages:async()=>[
+      {id:'reply',timestamp:10,sender:{kind:'cat',catId:'configured-cat'},content:'# bug: 记录恢复\n\n'+diagnosticBody,
+       response:{executionId:'durable-response',inputMessageIds:['request-message'],status:'completed',startedAt:7,completedAt:10}},
+    ]});
+    const next = (await f.call({op:'analysis-status'})).analysis as {state:string;executionId:string};
+    assert.equal(next.state,'ready');
+    assert.equal(next.executionId,'durable-response');
+    assert.equal(f.effects.filter(action=>action.startsWith('wake:')).length,1);
+  });
+}
+
 test('history unavailability cannot prevent bootstrap or direct feedback', async () => {
   const f=analysisFixture();
   const prepared=await f.call({op:'prepare-analysis',report:{title:'诊断',body:'历史不可读',attachments:[]}});
@@ -483,7 +508,8 @@ test('history unavailability cannot prevent bootstrap or direct feedback', async
   Object.assign(f.host.threads!,{readMessages:async()=>{throw new Error('thread unavailable');}});
   const reopened=await f.call({op:'bootstrap'});
   assert.ok(Array.isArray(reopened.targets));
-  assert.equal((reopened.analysis as {state:string}).state,'failed');
+  assert.equal((reopened.analysis as {state:string}).state,'running');
+  assert.match((reopened.analysis as {progress:string}).progress,/暂时无法读取分析对话/);
   await f.call({op:'save',targetId:'clowder',report:{title:'直接反馈',body:'不依赖分析历史',attachments:[]}});
 });
 

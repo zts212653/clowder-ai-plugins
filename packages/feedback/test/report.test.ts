@@ -11,6 +11,13 @@ test('a diagnosis needs a falsifiable hypothesis, signals, verification and a sp
     ['反证 E1 仅能确认环境，尚不能排除读取失败。', ''],
     ['置信度低。', ''],
     ['## 定位线索', '## 现象'],
+    ['可能是目录索引更新超时。', ''],
+    ['可能是目录索引更新超时。', '原因待核实。'],
+    ['支持证据 E2 描述操作无结果。', '支持证据 E2。'],
+    ['反证 E1 仅能确认环境，尚不能排除读取失败。', '反证待核实。'],
+    ['工作区索引。E2 仅描述现象，首次异常时间和 HTTP 状态缺失。', '线索暂时完全不清楚。'],
+    ['打开目录并刷新，核对索引响应能否在五秒内返回 200。', '具体复现步骤也有待确认。'],
+    ['缺请求关联。复现时在网络面板按 /api/workspace 过滤，记录 statusCode 和 reqId。', '查看 reqId。'],
     ['打开目录并刷新，核对索引响应能否在五秒内返回 200。', '待核实'],
     ['缺请求关联。复现时在网络面板按 /api/workspace 过滤，记录 statusCode 和 reqId。', '需要更多信息。'],
   ] as const) assert.equal(parse(diagnosticBody.replace(from,to)), undefined, from);
@@ -20,6 +27,13 @@ test('a diagnosis needs a falsifiable hypothesis, signals, verification and a sp
   assert.equal(parse(diagnosticBody.replace('E2 描述', 'E9 描述')),undefined);
   assert.equal(parse(diagnosticBody.replace('E1 仅能', 'E0 仅能')),undefined);
   assert.equal(parse(diagnosticBody.replace('E2 描述', '用户描述').replace('E1 仅能','材料仅能')),undefined);
+  const table = diagnosticBody.replace(/^可能是.*$/m, [
+    '| 假设 | 支持证据 | 反证 | 置信度 |',
+    '| --- | --- | --- | --- |',
+    '| 索引更新超时 | E2 操作无结果 | 也可能是读取失败 | 低 |',
+  ].join('\n'));
+  assert.ok(parse(table));
+  assert.equal(parse(table.replace('索引更新超时', '待核实')), undefined);
   const fenced = parse(diagnosticBody.replace(/缺请求关联。.+$/, '核对工作区版本。\n\x60\x60\x60sh\ngit rev-parse HEAD\n\x60\x60\x60'));
   assert.ok(fenced?.body.endsWith('\x60\x60\x60'));
   assert.ok(parse(diagnosticBody.replace('置信度低。','\n| 置信度 |\n|---|\n| 中 |')));

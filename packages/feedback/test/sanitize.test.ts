@@ -28,6 +28,21 @@ test('retains useful evidence and scrubs structured credential blocks', () => {
 });
 
 
+test('scrubs shared paths, drive paths with spaces and file URIs without stripping relative source locations', () => {
+  const raw = [
+    '\\\\office-share\\研发组\\报表.docx',
+    'D:\\Private Team\\draft.md',
+    'E:/Customer Notes/meeting brief.txt',
+    'file://fileserver/public/review%20notes.txt',
+    'file:///D:/Roadmap%20Team/subdir/doc.ts',
+    'packages/api/src/routes/workspace.ts HTTP 403',
+  ].join('\n');
+  const value = sanitize(raw);
+  assert.doesNotMatch(value, /office-share|研发组|报表|Private|Team|draft|Customer|meeting|fileserver|public|Roadmap|subdir/i);
+  assert.match(value, /packages\/api\/src\/routes\/workspace\.ts HTTP 403/);
+  assert.equal(sanitize(value), value);
+});
+
 test('scrubs Windows profile roots with spaces, mixed separators and unexpanded AppData variables', () => {
   const paths = [
     String.raw`C:\Users\测试 用户\AppData\Roaming\clowder\workspace.json`,
