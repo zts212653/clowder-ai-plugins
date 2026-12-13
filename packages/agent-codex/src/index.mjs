@@ -62,7 +62,10 @@ export default {
           return secondary.actions[name](input, context);
         };
         const actions = {
-          'codex.describe': () => ({ title: 'Codex' }),
+          'codex.describe': (input) => ({
+            ...first.actions.describe(),
+            ...(input?.carrier === 'app_server' && { input: secondary.actions.describe().input }),
+          }),
           'codex.detect': (input, context) => input?.planId === 'codex-app-server-detect' || input?.carrier === 'app_server'
             ? secondary.actions.detect(input, context)
             : first.actions.detect(input, context),

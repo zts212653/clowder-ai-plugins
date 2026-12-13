@@ -72,7 +72,9 @@ const shim = [
   "  const key = basename(workspace) + '_' + createHash('sha256').update(workspace).digest('hex').slice(0,12);",
   "  const path = join(process.env.KIMI_CODE_HOME,'sessions','wd_'+key,nativeId,'agents','main','wire.jsonl');",
   '  await mkdir(dirname(path),{recursive:true});',
-  "  await appendFile(path, JSON.stringify(pendingLedger)+'\\n');",
+  "  if (process.argv.includes('--stalled-exit')) pendingLedger = { type: 'turn.ended', reason: 'completed' };",
+  "  if (!process.argv.includes('--stalled-no-commit')) await appendFile(path, JSON.stringify(pendingLedger)+'\\n');",
+  "  if (process.argv.some(arg => arg.startsWith('--stalled-'))) await new Promise(resolve => setTimeout(resolve, 15000));",
   '}',
 ].join('\n');
 
@@ -88,7 +90,7 @@ test('signed ACP starts after F299, loads the exact ID, reports terminal ledger 
   await writeFile(join(nativeHome, 'config.toml'), 'default_model = "fixture-model"\n');
   let exact;
   let prepared;
-  let rejectClose = false;
+  let closeFixture;
   let launches = 0;
   const runtime = {
     async prepare() { return { carrier: 'acp' }; },
@@ -100,7 +102,7 @@ test('signed ACP starts after F299, loads the exact ID, reports terminal ledger 
       const descriptor = join(runHome, 'input.json');
       await writeFile(descriptor, JSON.stringify({
         command: process.execPath,
-        args: rejectClose ? [native, '--reject-close'] : [
+        args: closeFixture ? [native, closeFixture] : [
           native, '--late-usage', ...(process.platform === 'win32' && !exact ? ['--delayed-close'] : []),
         ],
         nativeConfigurationHome: nativeHome, accountMode: 'native',
@@ -158,14 +160,26 @@ test('signed ACP starts after F299, loads the exact ID, reports terminal ledger 
   assert.equal(resumed[0].text, prompt);
   assert.match(resumed[1].detail, /fixture quota limit.*HTTP 429/);
   assert.deepEqual(resumed.at(-1), { type: 'done', outcome: 'failed', errorCode: 'prompt_failure' });
+  await t.test('Windows retires a stalled native exit only after this turn has a durable completion', { skip: process.platform !== 'win32' }, async () => {
+    closeFixture = '--stalled-exit';
+    const events = await Array.fromAsync(worker.startTurn({ sessionId: 'resume', invocationId: 'drain', prompt }, context));
+    assert.deepEqual(events, [{ type: 'output', text: prompt }, { type: 'done', outcome: 'completed' }]);
+  });
+  await t.test('Windows does not reuse the previous completion for a stalled turn without new evidence', { skip: process.platform !== 'win32' }, async () => {
+    closeFixture = '--stalled-no-commit';
+    await assert.rejects(
+      Array.fromAsync(worker.startTurn({ sessionId: 'resume', invocationId: 'unproven', prompt }, context)),
+      /Kimi ACP session close failed/,
+    );
+  });
   await t.test('an advertised close rejection fails the turn after partial output', async () => {
-    rejectClose = true;
+    closeFixture = '--reject-close';
     const events = [];
     await assert.rejects(async () => {
       for await (const event of worker.startTurn({ sessionId: 'resume', invocationId: 'invoke-3', prompt }, context)) {
         events.push(event);
       }
-    }, /Kimi ACP returned an unexpected frame/);
+    }, /Kimi ACP session close failed/);
     assert.deepEqual(events, [{ type: 'output', text: prompt }]);
   });
 });

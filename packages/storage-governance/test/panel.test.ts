@@ -25,6 +25,12 @@ test('serves the built read-only page only to its owner', async () => {
   );
   assert.equal(page.status, 200);
   assert.match(page.body, /存储空间治理/u);
+  const dialogs = page.body.match(/<dialog\b[^>]*>[\s\S]*?<\/dialog>/giu) ?? [];
+  assert.equal(dialogs.length, 2);
+  for (const dialog of dialogs) {
+    assert.doesNotMatch(dialog, /\bautofocus\b/iu);
+    assert.match(dialog.match(/<button\b[^>]*>/iu)?.[0] ?? '', /value="cancel"/u);
+  }
   assert.match(page.body, /clowder-plugin-ui\/v1/u);
   assert.doesNotMatch(page.body, /<script[^>]+src=/iu);
   assert.doesNotMatch(page.body, /https?:\/\/(?!127\.0\.0\.1)/iu);

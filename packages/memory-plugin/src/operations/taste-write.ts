@@ -93,12 +93,15 @@ export function createTasteWriteDispatch(
       if (request.operation === 'taste.owner_action') {
         if (!browserConfirmed) return { error: 'not_available' as const };
         const { memoryId, command } = request.input;
-        if (await repository.publicationSource() === 'no_git') return { error: 'not_available' as const };
         const current = await readTasteMemoryById(repository, userId, Boolean(privateOwnerAccess), memoryId, store);
         const path = current?.sourcePath ?? store.sourcePathForMemoryId(userId, memoryId);
+        // Only the plugin's separate private store is independent of a Git publication source.
+        const privatePath = path?.startsWith('private/');
+        if ((!privatePath || !options.privateRoot) && await repository.publicationSource() === 'no_git')
+          return { error: 'not_available' as const };
         await source.assertCurrent();
         if (!path || !validTasteSourcePath(path) || tasteMemoryId(path) !== memoryId ||
-          (path.startsWith('private/') && !privateOwnerAccess)) return { error: 'not_available' as const };
+          (privatePath && !privateOwnerAccess)) return { error: 'not_available' as const };
         const replay = await lifecycle.recover(userId, memoryId, path, command);
         if (replay) return { ...replay, outcome: 'replayed' as const };
         const result = await lifecycle.apply(userId, memoryId, path, command);

@@ -265,8 +265,13 @@ async function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch(async () => {
-    await writeRecord({ event: 'print_rejected' });
+  main().catch(async (error) => {
+    if (process.argv[2]?.includes('acp')) {
+      const stage = error.code === 'KIMI_ACP_CLOSE' ? 'session_close' : error.code === 'KIMI_ACP_EXIT' ? 'native_exit' : 'request';
+      await writeRecord({ event: 'acp_rejected', stage });
+    } else {
+      await writeRecord({ event: 'print_rejected' });
+    }
     process.exitCode = 1;
   });
 }

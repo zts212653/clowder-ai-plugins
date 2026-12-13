@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import declaration from '../agent-adapter-v2.json' with { type: 'json' };
 import plugin from '../src/adapter.mjs';
 import packaged from '../src/index.mjs';
+import { fixture, member, nativeThread, nativeTurn, turn } from './app-server/fixture.mjs';
 
 test('every Codex carrier explicitly declares a scoped process for listing and inspecting local history', () => {
   const [client] = declaration.adapters;
@@ -36,6 +37,34 @@ test('the single Codex client keeps app-server controls inside the same client',
     actions['codex.inspectSessionContinuity']({ sessionId: 'native-thread' }, {}),
     { evidence: { kind: 'unavailable', reason: 'carrier_unsupported' } },
   );
+});
+
+test('the packaged Codex adapter advertises read receipts only for the App Server that emits them', async (t) => {
+  const running = packaged.create().start();
+  const f = fixture({ holdTurn: true });
+  t.after(() => f.stop());
+  t.after(() => running.stop());
+  const { actions } = running;
+  assert.equal(actions['codex.describe']().input, undefined);
+  assert.equal(actions['codex.describe']({ carrier: 'cli' }).input, undefined);
+  assert.deepEqual(actions['codex.input']({ carrier: 'cli' }), { status: 'turn_ended' });
+
+  const carrier = 'app_server';
+  const description = actions['codex.describe']({ carrier });
+  assert.deepEqual(description.input, { steer: true, readReceipt: true, inspect: true });
+  assert.equal((await actions['codex.openSession']({ ...member, carrier }, f.context)).ok, true);
+  const stream = actions['codex.startTurn']({ ...turn, carrier }, f.context);
+  assert.equal((await stream.next()).value.type, 'native_bound');
+  const input = { ...turn, carrier, deliveryId: 'append-one', text: 'One addition', messageIds: ['one'] };
+  assert.deepEqual(await actions['codex.input'](input), { status: 'accepted' });
+  f.processes[0].send({ method: 'item/completed', params: {
+    threadId: nativeThread, turnId: nativeTurn, item: { type: 'userMessage', clientId: input.deliveryId },
+  } });
+  f.processes[0].terminal(nativeThread, nativeTurn, 'completed');
+  assert.deepEqual((await stream.next()).value, { type: 'input_read', deliveryId: input.deliveryId });
+  assert.deepEqual((await stream.next()).value, { type: 'done', outcome: 'completed' });
+  assert.equal(actions['codex.describe']({ carrier: 'cli' }).input, undefined);
+  await stream.return();
 });
 
 test('the Codex client plans managed login without an execution port', () => {

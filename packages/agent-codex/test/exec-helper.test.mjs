@@ -121,6 +121,8 @@ for (const accountMode of ['api_key', 'oauth']) {
     assert.equal(native.mcpTokenPresent, false);
     assert.ok(native.args.includes('--ephemeral'));
     assert.ok(native.args.includes('features.code_mode_host=true'));
+    assert.ok(native.args.includes('features.default_mode_request_user_input=false'));
+    assert.ok(native.args.includes('tools.experimental_request_user_input.enabled=false'));
     assert.ok(native.args.includes('agents.enabled=false'));
     assert.ok(native.args.includes('features.multi_agent_v2={"enabled"=false,"disable_native_tools"=true}'));
     assert.ok(native.args.some((arg) => arg.startsWith('mcp_servers={"game.tools"=')));

@@ -42,6 +42,10 @@ test('campaign skill and tools expose the literal trigger and immediate signing 
   assert.match(body, /`plugin_get` 确认 `official\.paas-easter-egg`.*`plugin_list_tools` 获取动作 ID 和参数.*`plugin_call` 调用对应动作/);
   assert.match(body, /立即调用 `paas_easter_egg_start`.*`myRole`.*同一回合内立即调用 `paas_easter_egg_sign`/);
   assert.match(body, /`status === 'issued'` 或 `pendingCount === 0`.*结束本轮。仅当 `pendingCount > 0`.*`next\.catId`.*行首/);
+  assert.match(body, /接力.*禁止.*目录.*`paas_easter_egg_get_credential`.*`voucherId`.*`paas-.*`PW-.*`\{\}`.*`number`/);
+  assert.match(body, /交接.*`id`.*`paas-.*`number`/);
+  assert.match(manifest, /name: paas_easter_egg_get_credential\r?\n    description: .*paas-.*PW-.*\{\}.*number.*handoff only.*number matches/);
+  assert.match(manifest, /name: paas_easter_egg_sign\r?\n    description: .*next.mention.*paas-/);
   for (const name of ['paas_easter_egg_start', 'paas_easter_egg_sign']) {
     const [, description] = manifest.match(new RegExp('name: ' + name + '\\r?\\n    description: ([^\\r\\n]+)'));
     assert.match(description, /\/PaaS-clowder-ai.*do not inspect the workspace(?=.*myRole)(?=.*same turn).*solo.*issues/);

@@ -1,5 +1,5 @@
 pluginId: official.paas-easter-egg
-version: 0.1.0-alpha.1
+version: 0.1.0-alpha.2
 contractVersion: 0.4.0-candidate.0
 name: PaaS 彩蛋凭证与探索助手
 description:
@@ -34,7 +34,7 @@ contributions:
   - type: tool
     id: easter-egg-sign
     name: paas_easter_egg_sign
-    description: For /PaaS-clowder-ai, do not inspect the workspace or history. After paas_easter_egg_start, sign immediately in the same turn using myRole. A solo or final signer issues the voucher.
+    description: For /PaaS-clowder-ai, do not inspect the workspace or history. Sign myRole in the same turn. A solo or final signer issues the voucher. If pending, give next.mention the full id (paas-...) and next.roleKey.
     inputSchema:
       type: object
       additionalProperties: false
@@ -47,7 +47,7 @@ contributions:
   - type: tool
     id: easter-egg-get-credential
     name: paas_easter_egg_get_credential
-    description: Read the voucher and relay status for this thread, optionally by voucher ID.
+    description: Read this thread's voucher without searching files. Use a full paas-... voucherId. With only a PW-... number, pass {} and verify the returned number. On handoff only, sign with id and myRole when assigned and the number matches.
     inputSchema:
       type: object
       additionalProperties: false
