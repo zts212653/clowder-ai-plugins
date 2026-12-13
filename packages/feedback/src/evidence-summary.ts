@@ -131,10 +131,15 @@ export function summarizeEvidence(samples: Sample[], cutoff: number, now: number
 
     const method = label(row.method ?? context.method);
     const err = object(row.err);
+    // Pino's msg and a structured top-level message are different fields. Keep
+    // the latter when they disagree instead of flattening one into the other.
+    const logMessage = message(row.msg);
+    const topLevelMessage = message(row.message);
     const details = {
       source, level, method, path: route(row.path ?? context.path), url: route(row.url ?? context.url), statusCode,
       pluginId: label(row.pluginId), component: label(row.component ?? row.module), reason: message(row.reason, 240),
-      code: label(row.code ?? err.code), errorType: label(err.type), message: message(row.msg ?? row.message),
+      code: label(row.code ?? err.code), errorType: label(err.type), message: logMessage ?? topLevelMessage,
+      ...(logMessage !== undefined && topLevelMessage !== undefined && logMessage !== topLevelMessage ? { topLevelMessage } : {}),
       err: err.message || err.stack ? { message: message(err.message), stack: stack(err.stack) } : undefined,
       ...(tripwire ? tripwireFields(row) : {}),
     };

@@ -175,3 +175,21 @@ test('only exposes safe scalar evidence, suppresses raw payloads and aliases pri
   assert.match(evidence, /"statusCode":403/);
   assert.match(evidence, /sample_pending/);
 });
+
+test('keeps a conflicting top-level message, log msg and nested err.message as distinct fields', async t => {
+  const root = await logRoot(t);
+  const time = Date.now();
+  await writeFile(join(root, 'api.log'), jsonLines([
+    { time, pid: 7, reqId: 'req-9', level: 30, req: { method: 'POST', url: '/api/threads/thread-canary/messages' } },
+    { time, pid: 7, reqId: 'req-9', level: 50, msg: 'request failed', message: 'pool exhausted',
+      err: { type: 'Error', code: 'E_POOL', message: 'upstream refused' } },
+    { time, pid: 7, reqId: 'req-9', level: 50, msg: 'same text', message: 'same text' },
+  ]));
+  const events = (await collectEvidence(root, time)).split('\n').slice(1).map(line => JSON.parse(line));
+  const conflicting = events.find(event => event.message === 'request failed');
+  assert.equal(conflicting?.topLevelMessage, 'pool exhausted');
+  assert.equal(conflicting?.err?.message, 'upstream refused');
+  assert.equal(conflicting?.method, 'POST');
+  assert.equal(events.filter(event => event.topLevelMessage !== undefined).length, 1);
+  assert.doesNotMatch(await collectEvidence(root, time), /canary/);
+});
