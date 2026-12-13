@@ -80,10 +80,39 @@ test('the bundled skill calls declared PaaS tools directly and reserves discover
   assert.doesNotMatch(direct, /输入框|chat\.composer\.tools/);
 });
 
+test('the active feature gives only the current human command a portable signing hint', async () => {
+  const f = fixture(['dsh']);
+  const { actions } = await entrypoint.create().start(f.host);
+  const declaration = parse(manifest);
+  const hook = declaration.contributions.find(c => c.type === 'lifecycle-hook' && c.hook === 'turn.init');
+  assert.ok(hook);
+  assert.ok(declaration.features[0].contributions.some(c => c.type === hook.type && c.id === hook.id));
+  const turn = (text, origin = 'human') => actions[hook.method]({ triggerMessage: { origin, text } });
+  for (const text of ['hello', '/PaaS-clowder-ai-long', 'x/PaaS-clowder-ai']) {
+    assert.deepEqual(await turn(text), { fragments: [] });
+  }
+  for (const origin of ['cat', 'connector', 'system']) {
+    assert.deepEqual(await turn('/PaaS-clowder-ai', origin), { fragments: [] });
+  }
+  const { fragments } = await turn('@dsh\n/PaaS-clowder-ai 私人的示例');
+  assert.equal(fragments.length, 1);
+  assert.equal(fragments[0].tier, 'hint');
+  const { text } = fragments[0];
+  assert.doesNotMatch(text, /私人的示例|@dsh/);
+  assert.match(text, /status.*issued.*下载.*pendingCount.*next\.mention/);
+  assert.match(text, /paas_easter_egg_start.*passkey.*\/PaaS-clowder-ai.*myRole.*paas_easter_egg_sign.*voucherId.*roleKey.*blessing/);
+  assert.match(text, /tool_search.*plugin_get.*official\.paas-easter-egg.*plugin_list_tools.*plugin_call/);
+  assert.equal(f.storage.size, 0);
+  const started = await actions[start]({ passkey: '/PaaS-clowder-ai' }, f.caller());
+  const result = await actions[sign]({ voucherId: started.id, roleKey: started.myRole, blessing: '祝大家创作愉快' }, f.caller());
+  assert.equal(result.status, 'issued');
+});
+
 test('declared resources match callable actions and the packaged skill', async () => {
   const { host } = fixture();
   const { actions } = await entrypoint.create().start(host);
-  assert.deepEqual([...manifest.matchAll(/action: \{ method: (\S+) \}/g)].map(match => match[1]).sort(), Object.keys(actions).sort());
+  const methods = parse(manifest).contributions.flatMap(c => c.type === 'lifecycle-hook' ? [c.method] : c.action ? [c.action.method] : []);
+  assert.deepEqual(methods.sort(), Object.keys(actions).sort());
   assert.match(manifest, /^contractVersion: 0\.4\.0-candidate\.0$/m);
   assert(manifest.includes('version: ' + pkg.version));
   const skill = await readFile(new URL('../skills/paas-easter-egg/SKILL.md', import.meta.url), 'utf8');

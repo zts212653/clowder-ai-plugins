@@ -1,5 +1,5 @@
 pluginId: official.paas-easter-egg
-version: 0.1.0-alpha.4
+version: 0.1.0-alpha.5
 contractVersion: 0.4.0-candidate.0
 name: PaaS 彩蛋凭证与探索助手
 description:
@@ -17,6 +17,7 @@ data:
   - { name: vouchers, dataClass: user-authored, strategy: retained }
 contributions:
   - { type: skill, id: paas-easter-egg, path: skills/paas-easter-egg }
+  - { type: lifecycle-hook, id: command, hook: turn.init, method: paasEasterEgg.command }
   - type: tool
     id: easter-egg-start
     name: paas_easter_egg_start
@@ -73,6 +74,7 @@ features:
     resources: []
     contributions:
       - { type: skill, id: paas-easter-egg }
+      - { type: lifecycle-hook, id: command }
       - { type: tool, id: easter-egg-start }
       - { type: tool, id: easter-egg-sign }
       - { type: tool, id: easter-egg-get-credential }
