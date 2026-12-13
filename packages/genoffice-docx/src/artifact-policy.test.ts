@@ -69,6 +69,10 @@ test('renderer build uses frozen local Vite and cannot fall back to online npm e
     'utf8',
   );
   const packGate = await readFile(join(import.meta.dirname, '..', 'scripts', 'assert-pack-ready.mjs'), 'utf8');
+  const previewBuild = await readFile(
+    join(import.meta.dirname, '..', 'scripts', 'build-preview-renderer.mjs'),
+    'utf8',
+  );
   assert.match(script, /'ci', '--ignore-scripts', '--include=dev'/);
   assert.match(script, /'node_modules', 'vite', 'bin', 'vite\.js'/);
   assert.match(script, /process\.execPath,\s*\[viteBinary, 'build'/);
@@ -82,6 +86,9 @@ test('renderer build uses frozen local Vite and cannot fall back to online npm e
   assert.match(packGate, /THIRD-PARTY-NOTICES\.txt/);
   assert.match(packGate, /SBOM\.spdx\.json/);
   assert.match(packGate, /electron\|chromium/i);
+  assert.match(packGate, /assertPreviewModuleClosure\('index\.html', previewSources\)/);
+  assert.match(packGate, /\['docx', 'pdf', 'pptx', 'xlsx'\]/);
+  assert.match(previewBuild, /assertPreviewModuleClosure\('index\.html', builtSources\)/);
   const npmCommand = await readFile(join(import.meta.dirname, '..', 'scripts', 'npm-command.mjs'), 'utf8');
   assert.match(npmCommand, /'node_modules', 'npm', 'bin', 'npm-cli\.js'/);
   assert.match(packGate, /execFileSync\(npmCommand, \[\.\.\.npmArgs, 'pack'/);

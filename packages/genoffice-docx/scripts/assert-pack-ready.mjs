@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { npmArgs, npmCommand } from './npm-command.mjs';
 
-import { assertPackEntries, sha256Sri } from '../dist/artifact-policy.js';
+import { assertPackEntries, assertPreviewModuleClosure, sha256Sri } from '../dist/artifact-policy.js';
 import { sha256Hex } from '../dist/source-policy.js';
 
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -71,6 +71,27 @@ for (const required of [
   'package/renderer/SBOM.spdx.json',
 ]) {
   if (!packEntrySet.has(required)) throw new Error(`npm pack omitted required entry: ${required}`);
+}
+
+// Vite splits each preview surface into a dynamic chunk. Walk the emitted ESM
+// graph so a package with index.html but a missing pptx-*.js chunk is rejected
+// at pack time instead of failing in the Host renderer.
+const previewRoot = join(rendererRoot, 'preview');
+const previewPrefix = `${relative(packageRoot, previewRoot).replaceAll('\\', '/')}/`;
+const previewSources = new Map();
+for (const path of await walk(previewRoot)) {
+  if (!/\.(?:html|js|mjs|css)$/u.test(path)) continue;
+  previewSources.set(path.slice(previewPrefix.length), await readFile(join(packageRoot, path), 'utf8'));
+}
+assertPreviewModuleClosure('index.html', previewSources);
+for (const format of ['docx', 'pdf', 'pptx', 'xlsx']) {
+  const chunk = new RegExp(`^assets/${format}-[\\w-]+\\.js$`, 'u');
+  if (![...previewSources.keys()].some((path) => chunk.test(path))) {
+    throw new Error(`the offline preview is missing its ${format.toUpperCase()} dynamic chunk`);
+  }
+}
+for (const required of ['pdf.worker.js', 'pdf-resources.js', 'host-policy.css']) {
+  if (!previewSources.has(required)) throw new Error(`the offline preview is missing ${required}`);
 }
 for (const entry of packEntries) {
   if (

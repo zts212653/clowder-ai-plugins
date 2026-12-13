@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
 
 export interface HostPolicyAssets {
   bridgePath: string;
@@ -79,6 +80,59 @@ export function assertPackEntries(entries: readonly string[]): void {
       FORBIDDEN_PACK_PATTERNS.some((pattern) => pattern.test(entry))
     ) {
       throw new Error(`forbidden pack entry: ${rawEntry}`);
+    }
+  }
+}
+
+const STATIC_MODULE_REFERENCE =
+  /\b(?:import|export)\s*(?:[^"'();]*?\bfrom\s*)?["']([^"']+)["']/gu;
+const DYNAMIC_MODULE_REFERENCE = /\bimport\s*\(\s*["']([^"']+)["']\s*\)/gu;
+const HTML_ASSET_REFERENCE = /<(?:script|link)\b[^>]*\b(?:src|href)\s*=\s*["']([^"']+)["']/giu;
+
+/** Every module/asset reference emitted by Vite for a built surface. */
+export function previewModuleReferences(source: string): string[] {
+  const references = new Set<string>();
+  for (const pattern of [STATIC_MODULE_REFERENCE, DYNAMIC_MODULE_REFERENCE, HTML_ASSET_REFERENCE]) {
+    pattern.lastIndex = 0;
+    for (const match of source.matchAll(pattern)) references.add(match[1]!);
+  }
+  return [...references];
+}
+
+/**
+ * Walk the packed preview's module graph and fail when any emitted chunk is
+ * absent. Vite emits format surfaces (PPTX/DOCX/XLSX/PDF) as separate dynamic
+ * chunks, so checking only index.html cannot prove the package is loadable.
+ */
+export function assertPreviewModuleClosure(
+  entry: string,
+  files: ReadonlyMap<string, string>,
+): void {
+  const pending = [entry];
+  const seen = new Set<string>();
+  while (pending.length > 0) {
+    const from = pending.pop()!;
+    if (seen.has(from)) continue;
+    seen.add(from);
+    const source = files.get(from);
+    if (source === undefined) throw new Error(`preview entry is missing: ${from}`);
+    if (!from.endsWith('.js') && !from.endsWith('.mjs') && !from.endsWith('.html')) continue;
+    for (const raw of previewModuleReferences(source)) {
+      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|\/)/iu.test(raw)) {
+        throw new Error(`preview asset is not relative: ${raw} (from ${from})`);
+      }
+      // Ignore non-relative bare strings: minified template fragments can look
+      // like imports, while every emitted Vite chunk is a relative literal.
+      if (!/^\.{1,2}\//u.test(raw)) continue;
+      const specifier = raw.split(/[?#]/u, 1)[0]!;
+      const target = posix.normalize(posix.join(posix.dirname(from), specifier));
+      if (target === '..' || target.startsWith('../')) {
+        throw new Error(`preview asset escapes the package: ${raw} (from ${from})`);
+      }
+      if (!files.has(target)) {
+        throw new Error(`preview asset is missing: ${target} (from ${from})`);
+      }
+      pending.push(target);
     }
   }
 }
