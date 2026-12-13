@@ -3,6 +3,14 @@ import test from 'node:test';
 import {parseReport} from '../src/report.js';
 import {diagnosticBody} from './diagnosis-content.js';
 
+test('checks unquoted evidence pointers before the first section and accepts a combined counterevidence heading', () => {
+  const parse = (preamble: string, body = diagnosticBody) => parseReport('# bug: 入口异常\n\n' + preamble + '\n' + body, 'diagnosis', 2);
+  assert.equal(parse('现象与环境 E9'),undefined);
+  assert.ok(parse('现象与环境 E2', diagnosticBody.replace('反证 E1','反证/排除依据 E1')));
+  assert.ok(parse('现象与环境 E2', diagnosticBody.replace('反证 E1','排除依据／反证 E1')));
+  assert.equal(parse('现象与环境 E2', diagnosticBody.replace('反证 E1 仅能确认环境，尚不能排除读取失败。','反证/排除依据 待核实。')),undefined);
+});
+
 test('a diagnosis needs a falsifiable hypothesis, signals, verification and a specific collection step', () => {
   const parse = (body: string) => parseReport('# bug: 刷新没有结果\n\n' + body, 'diagnosis');
   assert.equal(parse('复现了刷新没有结果，原因待核实。'), undefined);

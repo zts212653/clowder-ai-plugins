@@ -79,7 +79,11 @@ test('independent tripwire and API mirror describe one observation, with no raw 
   assert.match(evidence, /"droppedRecords":7/);
   assert.match(evidence, /API_ERROR/);
   assert.doesNotMatch(evidence, /canary|18:25500/);
-  assert.doesNotMatch(await collectEvidence(root, time, root), /event_loop_|sampler_not_ready/);
+  const selected = await collectEvidence(root, time, root);
+  assert.equal(selected.match(/event_loop_stall/g)?.length, 1);
+  assert.match(selected, /sampler_not_ready/);
+  assert.match(selected, /"source":"project".*API_ERROR/);
+  assert.doesNotMatch(selected, /canary|18:25500|"source":"api"/);
 });
 
 test('merges a burst but preserves distinct incidents and statuses, bad-line gaps, 30-minute and shorter windows', async t => {
@@ -124,6 +128,20 @@ test('limits UTF-8 output at whole record boundaries and reserves space for rare
     assert.doesNotMatch(evidence, /not-a-frame|�/);
     for (const line of evidence.split('\n').slice(1)) assert.doesNotThrow(() => JSON.parse(line));
   }
+});
+
+test('collects a selected project tripwire together with its HTTP failure while keeping the desktop allowlist', async t => {
+  const root = await logRoot(t);
+  const time = Date.now();
+  await writeFile(join(root, tripwire), jsonLines([
+    {observedAt:time,kind:'event_loop_stall',phase:'complete',durationMs:775,thresholdMs:250},
+  ]));
+  await writeFile(join(root,'web.log'),jsonLines([{time,level:30,statusCode:502,reqId:'req-4',msg:'failed'}]));
+  const evidence = await collectEvidence(root,time,root);
+  assert.match(evidence,/tripwire=1/);
+  assert.match(evidence,/event_loop_stall/);
+  assert.match(evidence,/HTTP>=400=1/);
+  assert.doesNotMatch(await collectEvidence(root,time,root,['main.log','desktop.log']),/event_loop_stall/);
 });
 
 test('reports an empty window explicitly and keeps the desktop allowlist independent', async t => {

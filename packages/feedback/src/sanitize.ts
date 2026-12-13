@@ -9,6 +9,7 @@ export function sanitize(text: string, roots: readonly string[] = []): string {
     .replace(/-----BEGIN [^-\r\n]*(?:PRIVATE KEY|CERTIFICATE)-----[\s\S]*?-----END [^-\r\n]+-----/g, '[REDACTED]')
     .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9+/_=.-]+/gi, '[REDACTED]')
     .replace(/(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|secret|authorization|cookie|[\w-]*(?:session|invocation)[\w-]*)["']?\s*[:=]\s*)(?!\[REDACTED\])["']?[^\s,"';&}\]]+["']?/gi, '$1[REDACTED]')
+    .replace(/(\b(?:owner|user|thread|cat|account)[_-]?id["']?\s*[:=]\s*)(?!\[REDACTED\])(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,"';&}\]，。；]+)/gi, '$1[REDACTED]')
     .replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]+)\b/g, '[REDACTED]')
     .replace(/https?:\/\/[^\s<>"']+/gi, raw => {
       try {

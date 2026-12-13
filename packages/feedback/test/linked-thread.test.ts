@@ -107,7 +107,7 @@ test('owner messages are shown and one action summarizes them with the existing 
   assert.match(page.messages[1]!.excerpt, /主页最近作品一片空白/);
   assert.doesNotMatch(JSON.stringify(page),/owner-secret|plugin-canary|different-owner-canary|unknown-author-canary|unfinished-canary/);
 
-  await f.call({op:'save',targetId:'clowder',linkedThreadId:f.thread.id,draftOnly:true,report:{kind:'bug',body:'需要保留的手写补充'}});
+  await f.call({op:'save',targetId:'clowder',linkedThreadId:f.thread.id,draftOnly:true,report:{kind:'bug',body:'需要保留的手写补充 ownerId=owner-canary'}});
   await assert.rejects(f.call({op:'summarize-thread'}),/确认/);
   const sent = await f.call({op:'summarize-thread',confirmed:true}) as unknown as {analysis:{summary?:true;clientId:string}};
   assert.equal(sent.analysis.summary,true);
@@ -119,8 +119,9 @@ test('owner messages are shown and one action summarizes them with the existing 
   assert.match(material,/主页最近作品一片空白/);
   assert.match(material,/入口未发作品请求/);
   assert.match(material,/需要保留的手写补充/);
+  assert.doesNotMatch(material,/owner-canary/);
   assert.doesNotMatch(material,/owner-secret|plugin-canary|different-owner-canary|unknown-author-canary|unfinished-canary/);
-  f.rows.push({id:'summary',timestamp:30,sender:{kind:'cat',catId:'analyst'},content:'# bug: 首页最近作品空白\n\n## 问题描述\n已有证据。',
+  f.rows.push({id:'summary',timestamp:30,sender:{kind:'cat',catId:'analyst'},content:'# bug: 首页最近作品空白\n\n## 问题描述\n已有证据。catId=agent-canary',
     response:{executionId:'summary-run',inputMessageIds:['send-1'],status:'completed',startedAt:25}});
   const ready = await f.call({op:'analysis-status'}) as unknown as {analysis:{state:string;title:string;body:string}};
   assert.equal(ready.analysis.state,'ready');
@@ -128,6 +129,7 @@ test('owner messages are shown and one action summarizes them with the existing 
   assert.match(ready.analysis.body,/^> \*\*摘要稿（未排查）\*\*/);
   assert.match(ready.analysis.body,/## 我的原话[\s\S]+主页最近作品一片空白/);
   assert.match(ready.analysis.body,/## 已有分析[\s\S]+入口未发作品请求/);
+  assert.doesNotMatch(ready.analysis.body,/owner-canary|agent-canary/);
   assert.match(ready.analysis.body,/## 我的补充[\s\S]+需要保留的手写补充/);
   assert.equal(f.creates(),0);
 });

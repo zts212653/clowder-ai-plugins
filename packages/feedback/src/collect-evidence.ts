@@ -45,7 +45,7 @@ async function readDesktopArchives(root: string, entries: Dirent[], cutoff: numb
 const tripwireName = /^event-loop-tripwire\.\d{4}-\d{2}-\d{2}\.ndjson$/;
 
 /** At most two 128 KiB tails per root. The active desktop log and its
- * verified segments share a single budget. Only the API owns tripwire reports. */
+ * verified segments share a single budget. The desktop log allowlist stays explicit. */
 export async function collectEvidence(
   root: string, now = Date.now(), projectRoot?: string, filenames?: readonly string[],
   { windowMs = 30 * 60_000, maxBytes = 24 * 1024 }: { windowMs?: number; maxBytes?: number } = {},
@@ -57,7 +57,7 @@ export async function collectEvidence(
   }
   const entries = await readdir(directory, { withFileTypes: true });
   const activeFiles = entries.filter(entry => entry.isFile() && (filenames
-    ? filenames.includes(entry.name) : /\.log$/.test(entry.name) || (!projectRoot && tripwireName.test(entry.name))));
+    ? filenames.includes(entry.name) : /\.log$/.test(entry.name) || tripwireName.test(entry.name)));
   const cutoff = now - windowMs;
   const files = (await Promise.all(activeFiles.map(async ({ name }) => {
     const path = join(directory, name);

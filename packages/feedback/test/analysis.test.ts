@@ -109,6 +109,47 @@ test('analysis uses the configured ordinary member, returns promptly and survive
   assert.ok(!result.body.includes('private-output'));
 });
 
+test('a live subscription receipt cannot replace the producing execution, even when history is briefly unavailable', async () => {
+  for (const first of ['delivery', 'history']) {
+    const f = analysisFixture();
+    const prepared = await f.call({op:'prepare-analysis',report:{kind:'bug',title:'空白',body:'打开后看不到内容 accountId=ui-canary',attachments:[]}});
+    await f.call({op:'analyze',clientId:'configured-cat',hash:prepared.hash,confirmed:true});
+    assert.doesNotMatch(String(prepared.material),/ui-canary/);
+    const content = '# bug: 已核对\n\nuserId=report-canary\n' + diagnosticBody;
+    let available = first === 'history';
+    Object.assign(f.host.threads!, {readMessages:async()=>{
+      if (!available) throw new Error('temporarily unavailable');
+      return [{
+        id:'answer',timestamp:20,sender:{kind:'cat',catId:'configured-cat'},content,
+        response:{executionId:'actual-child',inputMessageIds:['request-message'],status:'completed',startedAt:10,completedAt:20},
+      }];
+    }});
+    const status = async () => (await f.call({op:'analysis-status'})).analysis as {state:string; executionId?:string; body?:string};
+    if (first === 'history') assert.equal((await status()).executionId,'actual-child');
+    const live = {threadId:f.thread.id, executionId:'lifecycle_opaque'};
+    await f.service.receiveDelivery({...live,kind:'execution_status',deliveryId:'start',state:'started',replyTo:'request-message'});
+    await f.service.receiveDelivery({...live,kind:'message',deliveryId:'answer',envelope:{
+      actor:{kind:'cat',id:'configured-cat'},payload:{elements:[{kind:'text',payload:{text:content}}]},
+    }});
+    await f.service.receiveDelivery({...live,kind:'execution_status',deliveryId:'end',state:'settled',chainDone:true,outcome:'completed'});
+    if (!available) {
+      const waiting = await status();
+      assert.equal(waiting.state,'running');
+      assert.equal(waiting.executionId,undefined);
+      assert.equal(waiting.body,undefined);
+      available = true;
+    }
+    const result = await status();
+    assert.equal(result.state,'ready');
+    assert.equal(result.executionId,'actual-child');
+    assert.doesNotMatch(result.body!,/report-canary/);
+    const restart = new FeedbackService(f.host);
+    const reopened = await restart.dispatch({op:'bootstrap',feedbackId:f.feedbackId()},f.ctx) as {analysis:typeof result};
+    assert.equal(reopened.analysis.executionId,'actual-child');
+    assert.equal(f.effects.filter(x=>x.startsWith('wake:')).length,1);
+  }
+});
+
 test('activity tracks analysis outside the panel until its exact result is viewed', async () => {
   const f = analysisFixture();
   const activity = () => f.service.activity({...f.ctx, operation:'read'});

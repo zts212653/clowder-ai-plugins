@@ -13,7 +13,7 @@ export type Analysis = {
   id: string; owner: string; threadId: string; threadUrl: string; projectRef: string; hash: string; material: string;
   state: 'preparing' | 'prepared' | 'starting' | 'running' | 'blocked' | 'ready' | 'failed' | 'cancelled' | 'interrupted';
   activationId: string;
-  catId?: string; messageId?: string; triggerMessageId?: string; executionId?: string;
+  catId?: string; messageId?: string; triggerMessageId?: string; deliveryExecutionId?: string; executionId?: string;
   candidate?: { title: string; body: string }; outcome?: string; error?: string;
   startedAt?: number; progress?: string; receivedChars?: number; viewed?: boolean;
   journalDigest?: string;
@@ -231,15 +231,19 @@ export class FeedbackAnalysis {
       if (run.id !== mapping.id || !['starting', 'running', 'blocked'].includes(run.state)) return run;
       if (delivery.kind === 'execution_status') {
         if (delivery.state === 'started' && typeof delivery.replyTo === 'string' && (!run.messageId || delivery.replyTo === run.messageId)) {
-          return { ...run, executionId: text(delivery.executionId, 500), triggerMessageId: delivery.replyTo };
+          return { ...run, deliveryExecutionId: text(delivery.executionId, 500), triggerMessageId: delivery.replyTo };
         }
-        if (delivery.executionId !== run.executionId) return run;
+        if (!run.deliveryExecutionId || delivery.executionId !== run.deliveryExecutionId) return run;
         if (delivery.state === 'blocked') return { ...run, state: 'blocked', error: sanitize(String(delivery.reason ?? 'Client 需要处理，请打开分析对话')) };
         if (delivery.state === 'resumed') return { ...run, state: 'running', error: undefined };
-        if (delivery.state === 'settled' && delivery.chainDone === true) return { ...run, outcome: text(delivery.outcome, 30) };
+        if (delivery.state === 'settled' && delivery.chainDone === true) {
+          // Subscription IDs identify the delivery chain. Only the saved reply identifies the producing execution.
+          if (delivery.outcome === 'completed' && this.host.threads?.readMessages) return run;
+          return { ...run, outcome: text(delivery.outcome, 30) };
+        }
         return run;
       }
-      if (delivery.kind !== 'message' || !run.executionId || delivery.executionId !== run.executionId) return run;
+      if (this.host.threads?.readMessages || delivery.kind !== 'message' || !run.deliveryExecutionId || delivery.executionId !== run.deliveryExecutionId) return run;
       const envelope = record(delivery.envelope); const actor = record(envelope.actor);
       if (actor.kind !== 'cat' || actor.id !== run.catId) return run;
       const payload = record(envelope.payload);

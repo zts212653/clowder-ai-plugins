@@ -4,14 +4,15 @@ export const diagnosisError = '诊断稿缺少可核验的根因假设、证据�
 export const summaryHeader = '> **摘要稿（未排查）**\n\n';
 function completeDiagnosis(body: string, sourceCount: number) {
   // Only accept evidence from this report. Exclude quoted material and keep commands in code blocks.
-  const sections = body.replace(/^>.*$/gm, '').split(/^##[ \t]+/m).slice(1)
+  const unquoted = body.replace(/^[ \t]*>.*$/gm, '');
+  const sections = unquoted.split(/^##[ \t]+/m).slice(1)
     .map(section => section.replace(/\*\*|__/g, '').trim());
   const read = (heading: RegExp) => sections.find(section => heading.test(section))?.split('\n').slice(1).join('\n').trim() ?? '';
   const causes = read(/^(?:[一1][.、)）]\s*)?根因假设/);
   const signals = read(/^(?:[二2][.、)）]\s*)?定位线索/);
   const verify = read(/^(?:[三3][.、)）]\s*)?最小复现.*验证/);
   const collect = read(/^(?:[四4][.、)）]\s*)?证据缺口.*取证/);
-  const references = sections.join('\n').match(/\bE\d+\b/gi) ?? [];
+  const references = unquoted.match(/\bE\d+\b/gi) ?? [];
   // Normalize a Markdown evidence table to the same labelled fields as a prose hypothesis.
   const lines = causes.split('\n');
   const header = lines.findIndex(row => row.includes('|') && /支持证据|证据支持/.test(row));
@@ -21,7 +22,7 @@ function completeDiagnosis(body: string, sourceCount: number) {
   const substantive = (text = '') => text
     .replace(/(?:\b[EH]\d+\b|根因|假设|机制|原因|线索|证据|待核实|待确认|待验证|未知|暂无|不清楚|未确定|未提供|缺失)/gi, '')
     .replace(/[^\p{L}\p{N}]/gu, '').length >= 3;
-  const fields = facts.split(/(支持证据|证据支持|反证|排除依据|置信度)/);
+  const fields = facts.split(/(支持证据|证据支持|反证(?:\s*[/／]\s*排除依据)?|排除依据(?:\s*[/／]\s*反证)?|置信度)/);
   const detail = (label: RegExp) => {
     const index = fields.findIndex((token,i) => i % 2 === 1 && label.test(token));
     return index > 0 && substantive(fields[index+1]);

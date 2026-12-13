@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sanitize } from '../src/sanitize.js';
+import { sanitize, sanitizeThreadText } from '../src/sanitize.js';
+
+test('identity assignments are private in plain and linked text while routing evidence stays usable', () => {
+  const input = [
+    'ownerId=owner-canary user_id:user-canary thread-id=thread-canary catId:cat-canary',
+    '{"accountId":"account-canary", "userId":"name with spaces-canary"}',
+    'pluginId=official.feedback reqId=req-3 component=router HTTP 502',
+  ].join('\n');
+  for (const value of [sanitize(input),sanitizeThreadText(input,'unused-root','linked-1','https://local.test/thread/linked-1')]) {
+    assert.doesNotMatch(value,/canary|name with/);
+    assert.match(value,/pluginId=official.feedback reqId=req-3 component=router HTTP 502/);
+    assert.equal(sanitize(value),value);
+  }
+});
 
 test('plain diagnostic messages redact Clowder thread identifiers and keep ordinary error codes', () => {
   const message = 'thread thread_owned_0123456789abcdef0123456789abcdef01234567 does not exist; thread_mxly0123abcd8901 THREAD_NOT_FOUND';
