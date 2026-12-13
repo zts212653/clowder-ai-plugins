@@ -73,7 +73,6 @@ async function publishWithCheckpoints(
       },
       signal,
     );
-    if (projection.entityIds.length === 0) return;
     const expectedRevision = projection.sourceRevision;
     const assertSourceRevision = () => {
       const { revision: actualRevision } = db
@@ -88,6 +87,19 @@ async function publishWithCheckpoints(
     await assertCurrent();
     signal?.throwIfAborted();
     assertSourceRevision();
+    // An empty projection has no rows to publish, but applyMutation still carries
+    // the canonical mutation, its effect-receipt check and proposal settlement.
+    // Run it directly: skipping it reported success without settling, while the
+    // staging path would create a generation that no row ever owns.
+    if (projection.entityIds.length === 0) {
+      db.transaction(() => {
+        assertSourceRevision();
+        applyMutation();
+      }).immediate();
+      published = true;
+      checkpoints.published = true;
+      return;
+    }
     const generationId = Number(
       db
         .prepare("INSERT INTO entity_mention_generations (owner_pid, phase, scopes_json) VALUES (?, 'staging', ?)")
