@@ -10,10 +10,21 @@
   const copy = byId('copy');
   const download = byId('download');
   const refresh = byId('refresh');
+  const unsigned = byId('unsigned');
+  const unsignedReason = byId('unsigned-reason');
+  const unsignedRetry = byId('unsigned-retry');
+  const unsignedRefresh = byId('unsigned-refresh');
   const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
   const say = text => { byId('status').textContent = text; };
   let current;
   let edited = false;
+
+  function showUnsigned(state) {
+    unsigned.hidden = !state;
+    if (!state) return;
+    unsignedReason.textContent = state.reason;
+    unsignedRetry.textContent = state.retry || '';
+  }
 
   function syncThemeControl(voucher) {
     for (const option of theme.querySelectorAll('option[data-locked-gold]')) option.remove();
@@ -30,11 +41,12 @@
   }
 
   async function view(op, fields = {}) {
-    refresh.disabled = history.disabled = theme.disabled = copy.disabled = save.disabled = download.disabled = true;
+    refresh.disabled = unsignedRefresh.disabled = history.disabled = theme.disabled = copy.disabled = save.disabled = download.disabled = true;
     try {
       const result = await campaignBridge.call({ op, threadId, ...fields });
       current = result.item;
       edited = false;
+      const unsignedState = result.unsigned;
       history.replaceChildren(...result.items.map(item =>
         new Option(item.number + ' · ' + date.format(item.createdAt) +
           (item.edition === 'gold' ? ' · ✦ 鎏金' : '') +
@@ -44,15 +56,17 @@
       goal.value = current?.userGoal ?? '';
       syncThemeControl(current);
       preview.innerHTML = result.preview ?? '';
-      byId('empty').hidden = Boolean(current);
+      showUnsigned(unsignedState);
+      byId('empty').hidden = Boolean(current) || Boolean(unsignedState);
       byId('personalize').hidden = !current?.issuedAt;
       if (op === 'save') byId('personalize').open = false;
-      say(op === 'save' ? '已保存。' : current && !current.issuedAt ? '联签中。签发后可以下载。' : '');
+      say(op === 'save' ? '已保存。' : unsignedState ? '未签发：' + unsignedState.reason :
+        current && !current.issuedAt ? '联签中。签发后可以下载。' : '');
     } catch (error) {
       say(error.message);
       if (current) history.value = current.id;
     } finally {
-      refresh.disabled = !threadId;
+      refresh.disabled = unsignedRefresh.disabled = !threadId;
       history.disabled = !history.options.length;
       theme.disabled = !current?.issuedAt || current.edition === 'gold';
       save.disabled = !current?.issuedAt || !edited;
@@ -76,6 +90,7 @@
 
   [recipient, goal, theme].forEach(field => field.addEventListener('input', livePreview));
   refresh.addEventListener('click', () => { void view('snapshot', current ? { voucherId: current.id } : {}); });
+  unsignedRefresh.addEventListener('click', () => { void view('snapshot', current ? { voucherId: current.id } : {}); });
   history.addEventListener('change', () => { void view('select', { voucherId: history.value }); });
   save.addEventListener('click', () => {
     if (current?.issuedAt) void view('save', {
@@ -117,5 +132,5 @@
     if (event.key === 'Escape' && !event.isComposing) void campaignBridge.send('close').catch(() => {});
   });
   if (threadId) void view('snapshot');
-  else refresh.disabled = true;
+  else refresh.disabled = unsignedRefresh.disabled = true;
 })();

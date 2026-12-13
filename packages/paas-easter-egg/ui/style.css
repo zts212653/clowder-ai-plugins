@@ -54,6 +54,18 @@ body {
 }
 .voucher-stage { inline-size: min(100%, 680px); margin-block: auto; }
 #empty { margin: 0; text-align: center; color: var(--paas-muted); font-size: .88rem; overflow-wrap: anywhere; }
+#unsigned {
+  margin-block-end: 12px;
+  padding: clamp(14px, 4vw, 24px);
+  border: 1px dashed var(--paas-border);
+  border-radius: 10px;
+  background: var(--paas-canvas);
+  text-align: center;
+}
+.unsigned-kicker { margin: 0 0 6px; color: var(--paas-muted); font-size: .72rem; letter-spacing: .08em; }
+#unsigned h2 { margin: 0 0 8px; font-size: 1.05rem; }
+#unsigned-reason { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.unsigned-retry { margin: 6px 0 10px; color: var(--paas-muted); font-size: .8rem; overflow-wrap: anywhere; }
 #personalize { margin-block-start: 10px; padding: 8px 10px; border: 1px solid var(--paas-border); border-radius: 8px; background: var(--paas-canvas); font-size: .8rem; }
 #personalize summary { cursor: pointer; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-block: 8px; }

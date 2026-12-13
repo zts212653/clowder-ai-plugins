@@ -87,3 +87,42 @@ export function credentialHtml(voucher: Voucher) {
     '<title>Clowder AI 入席凭证</title><style>' + credentialCss + '</style></head>' +
     '<body class="exported"' + (voucher.edition === 'gold' ? ' data-edition="gold"' : '') + '>' + credentialCard(voucher) + '</body></html>';
 }
+
+const unissuedCss = '.unissued-card{box-sizing:border-box;max-inline-size:680px;margin:0 auto;padding:clamp(16px,4vw,32px);' +
+  'border:1px solid #e5dfdc;border-radius:16px;background:#fff;color:#242221;box-shadow:0 8px 28px #56352013;' +
+  'overflow-wrap:anywhere}.unissued-stamp{display:inline-block;margin:0 0 12px;padding:4px 10px;border-radius:999px;' +
+  'background:#994d3514;color:#994d35;font-size:.72rem;font-weight:600;letter-spacing:.04em}.unissued-card h1{margin:0 0 12px;' +
+  'font:500 clamp(1.3rem,4.5vw,2rem)/1.25 Georgia,"Noto Serif CJK SC","Songti SC",serif}.unissued-card>p{margin:0 0 10px;line-height:1.6}' +
+  '.unissued-retry{color:#625e5d}.unissued-facts{display:grid;gap:8px;margin:16px 0;padding:12px;border:1px solid #e5dfdc;' +
+  'border-radius:9px;background:#f9f7f6}.unissued-facts div{display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap}' +
+  '.unissued-facts dt{color:#625e5d;font-size:.78rem}.unissued-facts dd{margin:0;font-size:.82rem}' +
+  '.unissued-notice{padding:10px 12px;border-inline-start:3px solid #994d35;background:#f9f7f6;font-size:.82rem}' +
+  '.unissued-history{margin-block-start:20px;padding-block-start:14px;border-block-start:1px dashed #e5dfdc}' +
+  '.unissued-history h2{margin:0 0 6px;font-size:.95rem}.unissued-history p,.unissued-history li{font-size:.8rem;line-height:1.6}' +
+  '.unissued-history code{font-family:Consolas,"SFMono-Regular",Menlo,monospace}';
+
+export function unissuedHtml(
+  voucher: Voucher, unsigned: { reason: string; retry: string }, issued: readonly Voucher[] = [],
+) {
+  const format = (time: number) => new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short',
+  }).format(time);
+  const pending = voucher.seats.filter(seat => seat.blessing === undefined).length;
+  const history = issued.map(item => '<li><code>' + displayNumber(item) + '</code> · 签发于 ' +
+    format(item.issuedAt!) + ' · 归属：本用户本会话</li>').join('');
+  return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'; frame-src \'none\'">' +
+    '<title>Clowder AI 入席凭证 · 未签发</title><style>' + credentialCss + unissuedCss + '</style></head>' +
+    '<body class="exported unissued"><main class="unissued-card" data-unissued="true">' +
+    '<p class="unissued-stamp">未签发 · NOT ISSUED</p><h1>这张凭证还没有完成签发</h1>' +
+    '<p class="unissued-reason">' + escapeHtml(unsigned.reason) + '</p>' +
+    '<p class="unissued-retry">' + escapeHtml(unsigned.retry) + '</p>' +
+    '<dl class="unissued-facts"><div><dt>凭证编号</dt><dd><code>' + displayNumber(voucher) + '</code></dd></div>' +
+    '<div><dt>签发开始</dt><dd>' + format(voucher.createdAt) + '</dd></div>' +
+    '<div><dt>待联签</dt><dd>' + pending + ' 位成员</dd></div></dl>' +
+    '<p class="unissued-notice">当前不是有效凭证：无法核验，也不能下载已签发 HTML。本页仅说明未签发状态。</p>' +
+    (history ? '<section class="unissued-history"><h2>本会话此前已签发的凭证</h2>' +
+      '<p>以下记录属于本用户本会话的历史签发，不是本次新签发：</p><ul>' + history + '</ul></section>' : '') +
+    '</main></body></html>';
+}

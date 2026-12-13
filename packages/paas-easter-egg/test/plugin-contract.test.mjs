@@ -109,7 +109,9 @@ test('owner-only GET panel, GET credential and POST api route through the activa
   assert.equal(JSON.parse((await post({ op: 'scenarios', batch: 5 })).body).result.nextBatch, 1);
 
   const { id } = await active.actions[start]({ passkey: '/PaaS-clowder-ai' }, f.caller());
-  assert.equal((await get(credential, 'credential/' + id)).status, 404);
+  const pendingDownload = await get(credential, 'credential/' + id);
+  assert.equal(pendingDownload.status, 409);
+  assert.match(pendingDownload.body, /未签发 · NOT ISSUED/);
   const issued = await active.actions[sign]({ voucherId: id, roleKey: 'architect', blessing: '测试私有称呼带来的真诚寄语' }, f.caller());
   assert.equal(issued.status, 'issued');
   const saved = await post({ op: 'save', voucherId: id, recipientHandle: '参与者', userGoal: '<愿景>', theme: 'warm' });

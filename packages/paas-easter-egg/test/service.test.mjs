@@ -71,6 +71,23 @@ test('parallel signers retry an unapplied CAS and preserve all signatures', asyn
   assert.deepEqual(result.seats.map(seat => seat.blessing), ['并发寄语 0', '并发寄语 1', '并发寄语 2']);
 });
 
+test('an empty default read returns a distinguishable unsigned state with no credential fields', async () => {
+  const f = fixture();
+  const service = createService(f.host);
+  const result = await service.read({}, f.caller());
+  assert.equal(result.status, 'unsigned');
+  assert.equal(result.id, undefined);
+  assert.equal(result.number, undefined);
+  assert.equal(result.issuedAt, undefined);
+  assert.equal(result.fingerprint, undefined);
+  assert.equal(result.seats, undefined);
+  assert.equal(result.unsigned.code, 'awaiting');
+  assert.equal(result.unsigned.reason, '尚未收到签发结果。');
+  assert.match(result.unsigned.retry, /重新检查/);
+  assert.match(result.unsigned.retry, /重新发送.*PaaS-clowder-ai/);
+  await assert.rejects(service.read({ voucherId: 'paas-' + 'a'.repeat(32) }, f.caller()), { status: 404 });
+});
+
 test('disabled pending members do not hold up a previously signed member or authorize a foreign signer', async () => {
   const f = fixture(['first', 'second', 'third']);
   const service = createService(f.host);

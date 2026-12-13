@@ -19,6 +19,13 @@
   <main class="workbench-stage" aria-label="凭证预览">
     <div class="voucher-stage">
       <p id="empty">在当前对话发送 <code>/PaaS-clowder-ai</code>，联签后在这里预览凭证。</p>
+      <section id="unsigned" aria-labelledby="unsigned-title" hidden>
+        <p class="unsigned-kicker">未签发 · UNSIGNED</p>
+        <h2 id="unsigned-title">凭证尚未签发</h2>
+        <p id="unsigned-reason"></p>
+        <p id="unsigned-retry" class="unsigned-retry"></p>
+        <button type="button" id="unsigned-refresh">重新检查</button>
+      </section>
       <div id="preview"></div>
       <details id="personalize" hidden>
         <summary>编辑凭证样式</summary>

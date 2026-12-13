@@ -10,6 +10,31 @@ function text(value: unknown, limit: number, nicknames: readonly string[], fallb
   return publicText(value, nicknames);
 }
 
+// Only facts from the stored voucher are trusted here. With no voucher, the
+// command may have failed before start/sign, so the reason must stay unknown.
+export function unsignedFor(voucher: Voucher | undefined) {
+  if (voucher?.issuedAt !== undefined) return undefined;
+  if (!voucher) {
+    return {
+      code: 'awaiting',
+      reason: '尚未收到签发结果。',
+      retry: '可点击“重新检查”刷新；若仍无结果，请在当前对话重新发送 ' + passkey + '。',
+      pendingCount: 0,
+    };
+  }
+  const pendingCount = voucher.seats.filter(seat => seat.blessing === undefined).length;
+  return {
+    code: 'pending',
+    reason: pendingCount > 0
+      ? '已收到签发开始，仍有 ' + pendingCount + ' 位成员待联签。'
+      : '凭证已记录，尚未收到签发完成结果。',
+    retry: pendingCount > 0
+      ? '请由下一位成员继续联签；已完成的签名会保留，完成后可预览和下载。'
+      : '可点击“重新检查”刷新签发结果。',
+    pendingCount,
+  };
+}
+
 export function personalization(input: Record<string, unknown>, nicknames: readonly string[], base?: Personalization) {
   return {
     recipientHandle: text(input.recipientHandle, 64, nicknames, base?.recipientHandle),
@@ -128,7 +153,10 @@ export function createService(host: Host, options: ServiceOptions = {}) {
       await caller.assertCurrent();
       const prefix = keyPrefix(caller.userId, caller.threadId);
       const voucher = id === undefined ? (await store.list(prefix))[0] : await store.read(prefix, voucherId(id));
-      if (!voucher) throw new CampaignError(404, '当前会话还没有这张凭证。');
+      if (!voucher) {
+        if (id !== undefined) throw new CampaignError(404, '当前会话还没有这张凭证。');
+        return { status: 'unsigned', unsigned: unsignedFor(undefined) };
+      }
       const { routes } = await roster(caller.threadId);
       await caller.assertCurrent();
       // Show newly available seats before the next signer commits the current roster.
