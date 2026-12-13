@@ -184,6 +184,12 @@ export function resolveCommandFile(command, env = process.env, { skipIde = true 
 export function resolveCodeAgentCommand(input = {}, env = process.env) {
   const explicit = cleanString(input.command);
   const baseArgs = Array.isArray(input.args) ? input.args.filter((a) => typeof a === 'string') : [];
+  // A Windows npm shim is handed off as Node plus its verified script. Node alone
+  // would treat the first conversation as program input.
+  if (/^node(?:js)?(?:\.exe)?$/i.test(basename(explicit)) &&
+      (!baseArgs[0] || !isAbsolute(baseArgs[0]) || !isPlainFile(baseArgs[0]))) {
+    throw new Error('codeagent_cli_entry_missing');
+  }
   if (explicit && !isIdeShell(explicit)) {
     if (isAbsolute(explicit) && isPlainDir(explicit)) {
       const cli = resolveCodeAgentCliInRoot(explicit);
@@ -237,6 +243,22 @@ export function spawnCodeAgent(command, args = [], options = {}) {
   return spawn(file, args, { ...spawnOpts, shell: false });
 }
 
+export function modelOptions(...lists) {
+  const models = [];
+  const seen = new Set();
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const value = cleanString(typeof item === 'string' ? item : item?.id || item?.value || item?.model || item?.modelId);
+      if (!value || value === 'default' || seen.has(value.toLowerCase())) continue;
+      seen.add(value.toLowerCase());
+      const label = cleanString(item?.displayName || item?.label || item?.name || item?.modelName) || value;
+      models.push({ value, label });
+    }
+  }
+  return models;
+}
+
 /** Read local .cac settings, .credentials.json, and ~/.cac.json model cache without running processes. */
 export function readLocalConfigSnapshot(configDir, hostHome, workspace) {
   const userSettings = readJsonSafe(join(configDir, 'settings.json'));
@@ -270,31 +292,13 @@ export function readLocalConfigSnapshot(configDir, hostHome, workspace) {
   );
   const customGateway = Boolean(cleanString(envFromSettings.ANTHROPIC_BASE_URL));
 
-  const cachedModels = [];
-  const seen = new Set();
-  const pushModel = (id, label) => {
-    const cleanId = cleanString(id);
-    if (!cleanId || cleanId === 'default' || seen.has(cleanId.toLowerCase())) return;
-    seen.add(cleanId.toLowerCase());
-    cachedModels.push({ value: cleanId, label: cleanString(label) || cleanId });
-  };
-
-  if (configuredModel) pushModel(configuredModel, configuredModel);
-  const cacheLists = [
+  const cachedModels = modelOptions(
+    [configuredModel],
     state?.enterpriseModelOptionsCacheV3_5,
     state?.enterpriseModelOptionsCache,
     state?.customModels,
     userSettings?.customModels,
-  ];
-  for (const list of cacheLists) {
-    if (!Array.isArray(list)) continue;
-    for (const item of list) {
-      if (typeof item === 'string') pushModel(item, item);
-      else if (item && typeof item === 'object') {
-        pushModel(item.id || item.value || item.model, item.displayName || item.label || item.name || item.id);
-      }
-    }
-  }
+  );
 
   return {
     configuredModel,

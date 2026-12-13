@@ -1,5 +1,5 @@
 import { addAbortListener } from 'node:events';
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
 import { readNdjson } from '../../../acp-runtime-utils/src/ndjson.mjs';
 import { assistantTextEvent } from '../assistant-text-event.mjs';
 import { claudeNativeOptions, detectClaudeNative } from '../native-configuration.mjs';
@@ -55,27 +55,25 @@ async function inspectPlannedSession(runtime, hostSessionId, signal) {
   }
 }
 
-async function readPlannedVersion({ requestId, planId }, { nativeRuntime, signal }) {
+async function readPlannedBanner({ requestId, planId }, { nativeRuntime, signal }) {
   const process = await nativeRuntime.openProcess({ hostSessionId: requestId, planId }, signal);
   try {
     await process.endInput();
-    const decoder = new TextDecoder();
-    let size = 0;
-    let banner = '';
-    const stdout = (async () => {
-      for await (const chunk of process.stdout) {
+    const readBanner = async (stream) => {
+      const decoder = new TextDecoder();
+      let size = 0;
+      let banner = '';
+      for await (const chunk of stream) {
         size += chunk.byteLength;
         if (size > 16 * 1024) throw new Error('Claude version banner exceeded its limit');
         banner += decoder.decode(chunk, { stream: true });
       }
-      return banner + decoder.decode();
-    })();
-    const [output, exits] = await Promise.all([
-      stdout,
-      Array.fromAsync(process.exit),
-      process.stderr ? Array.fromAsync(process.stderr) : Promise.resolve([]),
+      return stripVTControlCharacters(banner + decoder.decode()).trim();
+    };
+    const [stdout, stderr, exits] = await Promise.all([
+      readBanner(process.stdout), readBanner(process.stderr ?? []), Array.fromAsync(process.exit),
     ]);
-    return exits[0]?.code === 0 ? parseClaudeStableVersion(output) : undefined;
+    return exits[0]?.code === 0 ? stdout || stderr : '';
   } finally {
     await process.terminate();
   }
@@ -109,7 +107,15 @@ export function createClaudeSdkAdapter(query) {
       async detect(input, context) {
         if (input.planId) {
           try {
-            const version = await readPlannedVersion(input, context);
+            const banner = await readPlannedBanner(input, context);
+            const version = parseClaudeStableVersion(banner);
+            const cliVersion = !version && parseClaudeStableVersion(banner, 0);
+            if (cliVersion) {
+              const cli = await detectClaudeNative(context, { requiresExplicitModel: true }, { status: 'ready', version: cliVersion });
+              if (cli.status === 'ready') return withCarrierMetadata({
+                ...cli, defaultCarrier: 'cli', supportedCarriers: ['cli'], supportsNativeTool: { sdk: false, cli: true },
+              });
+            }
             if (!version) return { status: 'unavailable', reason: 'claude_v2_native_executable_unavailable' };
             return withCarrierMetadata(await detectClaudeNative(context, { requiresExplicitModel: true, sdk: true }, { status: 'ready', version }));
           }

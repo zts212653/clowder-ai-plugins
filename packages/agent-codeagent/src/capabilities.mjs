@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { stripVTControlCharacters } from 'node:util';
-import { spawnCodeAgent } from './config.mjs';
+import { modelOptions, spawnCodeAgent } from './config.mjs';
 
 /**
  * Known CodeAgent CLI option arities & aliases (ported from ai-hub-huawei core/codeagent-capabilities.js)
@@ -107,6 +107,17 @@ function runBounded(command, args, { cwd, env, timeoutMs = CLI_TIMEOUT_MS }) {
   });
 }
 
+/** Some CLI releases expose models without listing the command in help. */
+export async function readCliModels(command, baseArgs, options) {
+  const result = await runBounded(command, [...baseArgs, 'models', '-v'], options);
+  if (!result.ok) return [];
+  try {
+    return modelOptions(JSON.parse(stripVTControlCharacters(result.stdout).trim()));
+  } catch {
+    return [];
+  }
+}
+
 export function parseVersion(text) {
   return /\d+\.\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?/.exec(String(text || ''))?.[0] || '';
 }
@@ -128,6 +139,9 @@ export async function probeCliCapabilities(command, baseArgs = [], { cwd, env, t
     runBounded(command, [...baseArgs, '--help'], { cwd, env, timeoutMs }),
   ]);
   const helpText = stripVTControlCharacters([helpRes.stdout, helpRes.stderr].filter(Boolean).join('\n'));
+  if (/^\s*Usage:\s+node(?:\.exe)?\s+\[options\]/im.test(helpText)) {
+    return { reachable: false, version: '', help: '', supportsServe: false, reason: 'codeagent_cli_entry_missing' };
+  }
   const usableHelp = /(?:^|\s)--[a-z]/m.test(helpText) ? helpText : '';
   const version = parseVersion(verRes.stdout || verRes.stderr || helpText);
   return {

@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { filterCliArgs, probeCliCapabilities } from '../capabilities.mjs';
+import { filterCliArgs, probeCliCapabilities, readCliModels } from '../capabilities.mjs';
 import {
   prepareShadowHome,
   readLocalConfigSnapshot,
@@ -47,7 +47,7 @@ async function runDetect(input) {
   }
   const caps = await probeCliCapabilities(resolved, args, { cwd: input.workspace, env: process.env });
   if (!caps.reachable) {
-    await send({ status: 'unavailable', reason: 'codeagent_cli_unreachable' });
+    await send({ status: 'unavailable', reason: caps.reason || 'codeagent_cli_unreachable' });
     return;
   }
   const local = readLocalConfigSnapshot(configDir, hostHome, input.workspace);
@@ -62,10 +62,7 @@ async function runDetect(input) {
   });
 }
 
-/**
- * Prefer a live `serve` model list when the installed CLI advertises `serve`; otherwise fall
- * back to the local `.cac` model cache so an offline intranet host still lists models.
- */
+/** Prefer serve, then the CLI model list, then cached configuration. */
 async function runCatalog(input) {
   const hostHome = resolveHostHome(input);
   const configDir = resolveConfigDir(input);
@@ -75,11 +72,11 @@ async function runCatalog(input) {
 
   let models = [];
   let source = 'unavailable';
-  if (resolved) {
+  if (resolved && input.runHome) {
     const caps = await probeCliCapabilities(resolved, args, { cwd: input.workspace, env: process.env });
-    if (caps.reachable && caps.supportsServe && input.runHome) {
-      const shadowHome = prepareShadowHome({ hostHome, configDir, runHome: input.runHome, mcpServers: {} });
-      const env = buildChildEnv(process.env, shadowHome, configDir);
+    const shadowHome = prepareShadowHome({ hostHome, configDir, runHome: input.runHome, mcpServers: {} });
+    const env = buildChildEnv(process.env, shadowHome, configDir);
+    if (caps.reachable && caps.supportsServe) {
       let server;
       try {
         server = await startServeProcess({
@@ -104,10 +101,14 @@ async function runCatalog(input) {
           source = 'live';
         }
       } catch {
-        // Fall back to the local cache below.
+        // The CLI can still supply a catalog when the server is unavailable.
       } finally {
         await server?.stop().catch(() => {});
       }
+    }
+    if (!models.length && !caps.reason) {
+      models = await readCliModels(resolved, args, { cwd: input.workspace || input.runHome, env });
+      if (models.length) source = 'live';
     }
   }
 
@@ -194,7 +195,7 @@ async function runTurn(input) {
 
   const caps = await probeCliCapabilities(resolved, args, { cwd: input.workspace, env: process.env });
   if (!caps.reachable) {
-    await send({ event: 'failure', code: 'codeagent_unavailable', message: 'CodeAgent CLI is unreachable' });
+    await send({ event: 'failure', code: 'codeagent_unavailable', message: caps.reason || 'CodeAgent CLI is unreachable' });
     return;
   }
 

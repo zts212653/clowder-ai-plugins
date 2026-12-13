@@ -87,6 +87,12 @@ if (argv.length === 1 && argv[0] === '--help') {
   process.exit(0);
 }
 
+if (argv.length === 2 && argv[0] === 'models' && argv[1] === '-v') {
+  if (!process.env.FAKE_CODEAGENT_MODELS) process.exit(1);
+  process.stdout.write(process.env.FAKE_CODEAGENT_MODELS);
+  process.exit(0);
+}
+
 function violation(message) {
   process.stderr.write(`fake-codeagent-cli violation: ${message}\n`);
   process.exit(3);
