@@ -21,6 +21,27 @@ test('distinguishes field labels from references to evidence in a hypothesis', (
   assert.equal(parse('目前没有反证，原因待核实。'), undefined);
 });
 
+test('confidence before the mechanism is valid, and a second heading cannot supply the first hypothesis fields', () => {
+  const parse = (first: string) => parseReport('# bug: 目录刷新\n' + diagnosticBody.replace(/^可能是.*$/m,
+    first + '\n### H2 读取超时（置信度：低）\n- 支持证据 E2 描述刷新失败。\n- 反证 E1 无法排除网络故障。'), 'diagnosis', 2);
+  const heading = '### H1（置信度：中）';
+  const mechanism = '目录索引更新超时';
+  const support = '\n- 支持证据 E2 描述操作无结果。';
+  const counter = '\n- 反证 E1 无法排除读取失败。';
+  assert.ok(parse(heading + mechanism + support + counter));
+  assert.ok(parse('### H1：（置信度：中）' + mechanism + support + counter));
+  assert.ok(parse(mechanism + '（置信度：低）' + support + counter));
+  const prose = diagnosticBody.replace('## 定位线索', '### H2 其它待查\n## 定位线索');
+  assert.ok(parseReport('# bug: 目录刷新\n' + prose, 'diagnosis', 2));
+  const example = diagnosticBody.replace('## 定位线索', '~~~\n### H1 模板\n~~~\n## 定位线索');
+  assert.ok(parseReport('# bug: 目录刷新\n' + example, 'diagnosis', 2));
+  assert.equal(parse(heading + support + counter), undefined);
+  assert.equal(parse(heading + '待核实' + support + counter), undefined);
+  assert.equal(parse(heading + mechanism), undefined);
+  assert.equal(parse(heading + mechanism + support), undefined);
+  assert.equal(parse('### H1 ' + mechanism + support + counter), undefined);
+});
+
 test('a diagnosis needs a falsifiable hypothesis, signals, verification and a specific collection step', () => {
   const parse = (body: string) => parseReport('# bug: 刷新没有结果\n\n' + body, 'diagnosis');
   assert.equal(parse('复现了刷新没有结果，原因待核实。'), undefined);
@@ -56,6 +77,7 @@ test('a diagnosis needs a falsifiable hypothesis, signals, verification and a sp
     '| 索引更新超时 | E2 操作无结果 | 也可能是读取失败 | 低 |',
   ].join('\n'));
   assert.ok(parse(table));
+  assert.ok(parse(table.replace('## 定位线索', '### H2 其他解释\n## 定位线索')));
   assert.ok(parse(diagnosticBody.replace('打开目录并刷新，核对索引响应能否在五秒内返回 200。',
     '重新提交消息，对比日志中同一 reqId 的响应时间和 statusCode 是否与预期一致。')));
   assert.equal(parse(table.replace('E2 操作无结果', '操作无结果').replace('也可能是读取失败','E1 无法排除读取失败')), undefined);

@@ -47,12 +47,22 @@ function input(label, field, multiline = false, copy = false) {
     ...(copy ? [button(field === 'title' ? '复制标题' : '复制报告正文', async () => { if (state.dirty) await saveReview(); await bridge('clipboard.text', state.report[field]); state.feedbackNotice = '已复制'; }, 'text')] : [])]),
     copy && multiline && state.preview ? reportReader(state.report[field], el) : shortTitle?el('div',{className:'prefixed-title'},[el('span',{text:`${state.report.kind??'bug'}:`}),control]):control]);
 }
+function emptyDraft(){
+  return ['edit','configure'].includes(state.stage)&&!state.report.body.trim()&&!state.report.attachments.length&&!state.linkedThread;
+}
+function draftNotice(){
+  if(state.saveError)return state.saveError;
+  if(state.dirty)return emptyDraft()?'请填写描述或添加图片，空白内容未保存':'草稿有更新，将自动保存';
+  if(state.selectionSaved===false)return '草稿已保存，可从反馈记录继续';
+  return state.journal?'草稿已保存到反馈记录':'';
+}
 function invalidate() {
   state.dirty = true; state.consent = false; state.automatic = false;
   state.routeDirty = true;
   app.dataset.reviewDirty = 'true';
   editVersion++;
-  const status=document.querySelector('[data-save-status]');if(status)status.textContent=state.saveError||'草稿有更新，将自动保存';
+  const status=document.querySelector('[data-save-status]');if(status)status.textContent=draftNotice();
+  const save=document.querySelector('[data-save-draft]');if(save)save.disabled=state.busy||emptyDraft();
   const contextNotice=document.querySelector('[data-context-notice]');
   if(contextNotice)contextNotice.hidden=!state.contextChanged;
   if(['edit','configure','review','handoff'].includes(state.stage)) {clearTimeout(draftTimer);draftTimer=setTimeout(()=>{pendingDraft=pendingDraft.then(()=>saveDraft()).catch(error=>{state.error=`草稿暂未保存：${error.message}`;render();});},500);}
@@ -60,7 +70,7 @@ function invalidate() {
   document.querySelectorAll('[data-publish]').forEach(node => { node.disabled = true; node.setAttribute('aria-disabled', 'true'); });
 }
 async function saveDraft(asNew=false) {
-  if(!['edit','configure','review','handoff'].includes(state.stage)||(!state.dirty&&!asNew)||locked()||!hasDraft())return;
+  if(!['edit','configure','review','handoff'].includes(state.stage)||(!state.dirty&&!(asNew&&state.journal))||locked()||emptyDraft())return;
   const id=state.feedbackId, version=editVersion;
   const status=document.querySelector('[data-save-status]');if(status)status.textContent='正在保存草稿…';
   const saved=await recordCall({op:'save',draftOnly:asNew||['edit','configure'].includes(state.stage),targetId:state.targetId,clientId:state.clientId,projectRef:state.projectRef,linkedThreadId:state.linkedThread?.id??null,revision:asNew?undefined:state.revision,report:state.report},asNew?crypto.randomUUID():id);
@@ -79,9 +89,8 @@ async function saveDraft(asNew=false) {
       app.querySelector('[data-report-reader]')?.dispatchEvent(new Event('report-updated'));
     }
   }
-  if(status)status.textContent=version===editVersion?(saved.selectionSaved===false?'草稿已保存，可从反馈记录继续':'草稿已保存到反馈记录'):'草稿有更新，将自动保存';
+  if(status)status.textContent=draftNotice();
 }
-function hasDraft(){return state.journal||state.dirty;}
 async function flushDraft(){clearTimeout(draftTimer);await pendingDraft;await saveDraft();}
 async function startNew(){
   analysisEpoch++;clearTimeout(analysisTimer);clearTimeout(historyTimer);await flushDraft();
@@ -217,6 +226,7 @@ async function addFiles(files) {
   invalidate();
 }
 async function saveReview(checkTarget = true) {
+  if(emptyDraft())throw new Error('请填写描述或添加图片');
   const reviewing=['review','handoff'].includes(state.stage);
   if(!reviewing || app.dataset.stage === 'analyzing'){
     Object.assign(state,{reviewView:'report',reviewImage:0,reviewScroll:0,preview:true});
@@ -256,6 +266,7 @@ async function prepareAnalysis() {
   Object.assign(state, prepared, { stage: 'scope',contextChanged:false });
 }
 async function configureAnalysis() {
+  if(emptyDraft())throw new Error('请填写描述或添加图片');
   await flushDraft();
   state.linkedClients=state.linkedThread ? (await recordCall({op:'analysis-members'})).clients : undefined;
   const clients=state.linkedClients ?? state.clients;
@@ -596,9 +607,8 @@ function render() {
     content.append(el('p',{role:'status',className:'hint',text:state.feedbackNotice}));
   }
   if(['edit','configure','review','handoff'].includes(state.stage)){
-    footer.append(el('span',{'data-save-status':'',className:state.saveError?'error':'hint',text:state.saveError||
-      (state.selectionSaved===false?'草稿已保存，可从反馈记录继续':state.journal&&!state.dirty?'草稿已保存到反馈记录':hasDraft()?'草稿有更新，将自动保存':'')}));
-    if(state.saveErrorCode==='revision_conflict')footer.append(button('另存为新草稿',()=>saveDraft(true)));
+    footer.append(el('span',{'data-save-status':'',className:state.saveError?'error':'hint',text:draftNotice()}));
+    if(state.saveErrorCode==='revision_conflict')footer.append(button('另存为新草稿',()=>saveDraft(true),'secondary',emptyDraft()));
   }
   if (state.stage === 'history') {
     if(state.feedbackNotice)content.append(el('p',{role:'status',className:'hint',text:state.feedbackNotice}));
@@ -633,7 +643,9 @@ function render() {
     const threadControl = linked ? button(`会话：${linked.title || '未命名会话'}`,()=>showThread(linked),'secondary thread-name') :
       button('关联已有会话',()=>browseThreads(),'secondary');
     content.append(...feedbackForm(state,{input,note,button,pictureCards,addFiles,invalidate,run,render,threadControl}));
-    footer.append(button('保存草稿',flushDraft,'text'),button('直接反馈',saveReview),button(linked?'在原会话分析':'生成分析报告',configureAnalysis,'primary'));
+    const save=button('保存草稿',flushDraft,'text',emptyDraft());
+    save.dataset.saveDraft='';
+    footer.append(save,button('直接反馈',saveReview),button(linked?'在原会话分析':'生成分析报告',configureAnalysis,'primary'));
     if(state.analysis?.state==='ready'&&matchesAnalysisContext(state.analysis))footer.append(button('查看本条分析报告',async()=>{state.report.title=state.analysis.title;state.report.body=state.analysis.body;await saveReview();},'text'));
   } else if (state.stage === 'choose-thread') {
     const { items, next }=state.threadPage;

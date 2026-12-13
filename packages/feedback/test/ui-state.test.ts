@@ -57,6 +57,42 @@ test('a prior poll cannot save its report into a newly prepared analysis draft',
   assert.ok(!saves.some(report=>report.title==='old report A'));
 });
 
+test('clearing the description never overwrites a saved draft, and an image or linked thread can stand alone', async () => {
+  const status={textContent:''};
+  const button={disabled:false};
+  const writes:string[]=[];
+  const node=()=>({dataset:{},append(){},replaceChildren(){},addEventListener(){},querySelector(){return undefined;},scrollTop:0});
+  const context=createContext({Blob,atob,
+    document:{getElementById:node,addEventListener(){},querySelector:(s:string)=>s==='[data-save-draft]'?button:status,querySelectorAll:()=>[]},
+    el:node,reportPreview:node,reportReader:node,feedbackForm:()=>[],feedbackHistory:node,crypto:{randomUUID:()=> 'feedback-C'},
+    bridge:async()=>true,beforeClose:async()=>{},copyImage:async()=>{},normalizePicture:async()=>{},setTimeout:()=>0,clearTimeout(){},console,
+    call:async(input:{op:string;report:{body:string}})=>{
+      if(input.op!=='save')return new Promise(()=>{});
+      writes.push(input.report.body);
+      return {journal:{id:'feedback-C',state:'draft'},revision:writes.length+1};
+    },
+  });
+  const source=await readFile(new URL('../ui/main.js',import.meta.url),'utf8');
+  runInContext(source.replace(/^import[^\n]+\n/gm,''),context);
+  const {state,invalidate,flushDraft,saveReview,configureAnalysis}=runInContext(
+    '({state,invalidate,flushDraft,saveReview,configureAnalysis})',context);
+  Object.assign(state,{busy:false,stage:'edit',journal:{id:'feedback-C',state:'draft'},revision:1});
+  for(const body of ['', '   ']){
+    state.report.body=body;invalidate();await flushDraft();
+    await assert.rejects(saveReview(false),/请填写描述或添加图片/);
+    await assert.rejects(configureAnalysis(),/请填写描述或添加图片/);
+    assert.equal(writes.length,0);
+    assert.equal(state.revision,1);
+    assert.equal(button.disabled,true);
+    assert.match(status.textContent,/请填写描述或添加图片/);
+  }
+  state.report.body='新的描述';invalidate();await flushDraft();
+  assert.equal(button.disabled,false);
+  state.report.body='';state.report.attachments=[{name:'picture.png'}];invalidate();await flushDraft();
+  state.report.attachments=[];state.linkedThread={id:'isolated'};invalidate();await flushDraft();
+  assert.deepEqual(writes,['新的描述','','']);
+});
+
 test('an earlier save acknowledgement never marks newer input as saved', async () => {
   const status={textContent:''};
   const node=()=>({dataset:{},append(){},replaceChildren(){},addEventListener(){},querySelector(){return undefined;},scrollTop:0});
