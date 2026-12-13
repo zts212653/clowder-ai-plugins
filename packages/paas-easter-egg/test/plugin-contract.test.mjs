@@ -13,11 +13,10 @@ const panel = 'paasEasterEgg.panel';
 const credential = 'paasEasterEgg.credentialHtml';
 const api = 'paasEasterEgg.api';
 
-test('both toolbar entries open the same full workbench frame beside chat', async () => {
+test('the command keeps a workbench beside chat without a composer shortcut', async () => {
   const pdl = parse(await readFile(new URL('../console/pdl.yaml', import.meta.url), 'utf8'));
   const workbench = 'paasEasterEgg.workbench';
   assert.deepEqual(pdl.inserts.map(({ anchor, node }) => [anchor, node.open]), [
-    ['chat.composer.tools', { node: workbench, anchor: 'panel', as: 'beside' }],
     ['panel.tools', { node: workbench, anchor: 'panel', as: 'beside' }],
   ]);
   assert.deepEqual(pdl.views[workbench], { page: 'full', blocks: [{ type: 'view', id: panel }] });

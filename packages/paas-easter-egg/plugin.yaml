@@ -1,5 +1,5 @@
 pluginId: official.paas-easter-egg
-version: 0.1.0-alpha.2
+version: 0.1.0-alpha.3
 contractVersion: 0.4.0-candidate.0
 name: PaaS 彩蛋凭证与探索助手
 description:
@@ -8,7 +8,7 @@ description:
     en: Send /PaaS-clowder-ai to receive a co-signed voucher and explore 20 optional project ideas.
 icon: { type: svg, src: assets/icon.svg }
 steps:
-  - text: 启用后发送 /PaaS-clowder-ai，或通过聊天输入框工具栏打开「PaaS 彩蛋」工作台。
+  - text: 发送 /PaaS-clowder-ai 领取凭证，在右侧工作台的「PaaS 彩蛋」中预览和下载。
 runtime:
   transport: builtin
   entrypoint: dist/index.js
