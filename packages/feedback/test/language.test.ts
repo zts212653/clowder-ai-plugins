@@ -83,7 +83,9 @@ const maintainerText: Record<string, string[]> = {
   // Fallback Issue title.
   'config.ts': ['反馈'],
 };
-const catalogFiles = new Set(['language.ts', 'messages-en.ts']);
+// The stale check below covers src/messages-en.ts only. Legacy entries for text earlier releases stored are
+// checked against their cited release commit in test/legacy-messages.test.ts.
+const catalogFiles = new Set(['language.ts', 'messages-en.ts', 'messages-legacy-en.ts']);
 
 test('every Chinese message the panel can show has English, and the English catalog has no stale entries', async () => {
   const source = new URL('../src/', import.meta.url);

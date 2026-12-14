@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import plugin from '../dist/index.js';
-import { analysisKey } from '../src/config.js';
+import { analysisKey, feedbackKey } from '../src/config.js';
 import { fixture } from './service-fixture.js';
 
 type Response = { status: number; headers: Record<string, string>; body: string | AsyncIterable<Uint8Array | string> };
@@ -65,6 +65,29 @@ test('panel errors follow Accept-Language while Chinese stays unchanged', async 
   const foreign = { ...f.ctx, pluginInstanceId: 'other' };
   await assert.rejects(action({ request: { method: 'GET', path: 'panel', ...language('en') } }, undefined, foreign), /^Error: Open this panel from Feedback/);
   await assert.rejects(action({ request: { method: 'GET', path: 'panel', ...language('zh-CN') } }, undefined, foreign), /通过左栏反馈入口/);
+});
+
+test('a status stored by an earlier release reads in English and stays byte-identical in Chinese', async () => {
+  const f = fixture();
+  const activation = await plugin.create().start(f.host);
+  const call = async (input: unknown, value?: string) => (await decode((await activation.actions['feedback.panel'](
+    { request: { method: 'POST', path: 'feedback/panel', ...language(value), body: { input } } }, undefined, f.ctx) as Response).body)).result;
+  const saved = await call({ op: 'save', targetId: 'clowder', report: { kind: 'bug', title: 'bug: Upload', body: 'Body', attachments: [] } });
+  // 0.1.0-alpha.2 and 0.1.0-alpha.3 (src/service.ts `submit`) stored this when an attachment upload failed.
+  const safeError = '附件上传未完成，Issue 尚未开始创建。已取得的回执已保留；不会自动重传。';
+  const key = feedbackKey(f.ctx.userId, saved.journal.id);
+  const stored = (await f.host.storage.get(key))!;
+  const legacy = { ...stored.value as object, state: 'upload_failed', phase: 'uploading', uploads: [], safeError };
+  assert.equal((await f.host.storage.compareAndSet(key, stored.revision, legacy)).applied, true);
+
+  const english = await call({ op: 'bootstrap', feedbackId: saved.journal.id }, 'en');
+  assert.equal(english.journal.state, 'upload_failed');
+  assert.equal(english.journal.safeError,
+    'The attachment upload didn’t finish, so the Issue wasn’t created. The receipts received so far are kept, and nothing is uploaded again automatically.');
+  for (const value of ['zh-CN', undefined]) {
+    assert.equal((await call({ op: 'bootstrap', feedbackId: saved.journal.id }, value)).journal.safeError, safeError);
+  }
+  assert.equal(((await f.host.storage.get(key))!.value as { safeError: string }).safeError, safeError, 'stored data is not rewritten');
 });
 
 test('the rail activity label follows Accept-Language', async () => {

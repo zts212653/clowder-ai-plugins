@@ -1,4 +1,5 @@
 import { english, englishPatterns } from './messages-en.js';
+import { legacyEnglish } from './messages-legacy-en.js';
 
 /** Panel language. The Host sends `Accept-Language: en` in its English UI and `zh-CN` in its Chinese UI. */
 export type Language = 'zh' | 'en';
@@ -17,10 +18,13 @@ export function requestLanguage(input: unknown): Language {
   return panelLanguage(field(field(request, 'headers'), 'accept-language'));
 }
 
-/** Messages are written in Chinese at their source; the panel boundary translates them for the English UI. */
+/**
+ * Messages are written in Chinese at their source; the panel boundary translates them for the English UI. Stored
+ * records can still hold text an earlier release wrote, so the legacy entries are consulted too.
+ */
 export function localize(message: string, language: Language): string {
   if (language === 'zh') return message;
-  const exact = english.get(message);
+  const exact = english.get(message) ?? legacyEnglish.get(message)?.english;
   if (exact !== undefined) return exact;
   for (const [pattern, render] of englishPatterns) {
     const match = pattern.exec(message);

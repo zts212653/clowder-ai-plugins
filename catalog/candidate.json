@@ -3230,8 +3230,8 @@
             "packageName": "@clowder-ai/feedback",
             "version": "0.1.1-alpha.3",
             "tarballUrl": "https://registry.npmjs.org/@clowder-ai/feedback/-/feedback-0.1.1-alpha.3.tgz",
-            "integrity": "sha512-lzoE3B7yx+32j0Wf2paAPnFjY+9ZwtUnDzkK15XTGfjQvuIltmOPFqw6k6CVKJbO6Js4U2AtNDPySdstvNsRLw==",
-            "shasum": "dd2686a68c872d0379434016efa5c3708c076c8d",
+            "integrity": "sha512-hjNVT2C1+ohi/K0DE4pmDXGhyFW//8/Ap7Puh+rWb8H1ovkYt2vkqUQlD2yZsu2BoFX/bS3QZzIxNBjpGw2qNg==",
+            "shasum": "d0a97fffc1bb28055801dc24cfffcde355eda43f",
             "provenance": {
               "repository": "https://github.com/zts212653/clowder-ai-plugins",
               "sourceDirectory": "packages/feedback"
