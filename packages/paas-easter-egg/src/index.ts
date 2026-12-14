@@ -145,7 +145,9 @@ export default {
             // The panel keeps a global voucherId. Opening it in another session must fall back to
             // that session's newest voucher instead of emptying the whole workbench with a 404.
             if (!item && args.op === 'snapshot') item = history[0];
-            if (requestedId && !item) throw new CampaignError(404, '当前会话没有这张凭证。');
+            // Opening the panel in an empty session after switching from another session must
+            // show the empty state, not a 404 from the previous session's stale voucher id.
+            if (requestedId && !item && args.op !== 'snapshot') throw new CampaignError(404, '当前会话没有这张凭证。');
             if (args.op === 'save') {
               if (item?.issuedAt === undefined) throw new CampaignError(409, '签发完成后可保存凭证样式与公开文案。');
               const nicknames = (await host.members.list()).flatMap(member => member.nickname ? [member.nickname] : []);

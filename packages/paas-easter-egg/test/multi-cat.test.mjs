@@ -38,6 +38,21 @@ test('snapshot falls back to the current session newest voucher for a stale cros
   active.stop();
 });
 
+test('snapshot in an empty session ignores a stale cross-session voucher id and returns 200 empty state', async () => {
+  const { active, post } = await campaign();
+  const stale = 'paas-' + 'b'.repeat(32);
+  const snapshot = await post({ op: 'snapshot', voucherId: stale });
+  assert.equal(snapshot.status, 200);
+  const payload = JSON.parse(snapshot.body).result;
+  assert.equal(payload.items.length, 0);
+  assert.equal(payload.item, null);
+  assert.equal(payload.selectedId, null);
+  // Non-snapshot operations still fail closed on an unknown id.
+  const select = await post({ op: 'select', voucherId: stale });
+  assert.equal(select.status, 404);
+  active.stop();
+});
+
 test('finalize keeps only the two genuinely signed seats out of three', async () => {
   const { f, active, post, get } = await campaign();
   const started = await active.actions[start]({ passkey: '/PaaS-clowder-ai' }, f.caller(ids[0]));
