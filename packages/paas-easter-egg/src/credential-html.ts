@@ -105,15 +105,50 @@ export function credentialCard(voucher: Voucher) {
     (view.fingerprint ? '<p>核验指纹 <code>' + view.fingerprint + '</code></p>' : '') + '</footer></article>';
 }
 
-export function credentialHtml(voucher: Voucher) {
+export const unnamedPreviewNotice =
+  '当前为未署名预览版 · 如需下载带个人署名的正式 HTML 凭证，请前往右侧「PaaS 彩蛋」工作台填写名字。';
+
+// Pure HTML/CSS: the preview page never carries a script, and the notice needs no
+// interaction. Warm neutral paper keeps it readable on the white and gold editions.
+const unnamedPreviewCss = '.unnamed-preview{box-sizing:border-box;max-inline-size:680px;margin:0 auto 12px;' +
+  'padding:9px 12px;border:1px solid #e5d5bc;border-radius:10px;background:#fffaf2;color:#6b4e24;' +
+  'font-size:12px;line-height:1.6;overflow-wrap:anywhere}';
+
+/**
+ * One self-contained credential page for both preview and export. Preview always
+ * renders; only a formal download requires a real recipient name. The unsigned
+ * preview keeps a calm notice on top instead of failing with bare JSON.
+ */
+export function credentialHtml(voucher: Voucher, options: { download?: boolean } = {}) {
   const recipient = validRecipient(voucher.recipientHandle);
   // Never export a credential with a fabricated, empty or placeholder name.
-  if (!recipient) throw new CampaignError(400, missingRecipientMessage);
+  if (!recipient && options.download) throw new CampaignError(400, missingRecipientMessage);
+  const notice = recipient ? '' : '<div class="unnamed-preview" data-unnamed-preview="true">' +
+    escapeHtml(unnamedPreviewNotice) + '</div>';
   return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'; frame-src \'none\'">' +
-    '<title>Clowder AI 入席凭证 · ' + escapeHtml(recipient) + '</title><style>' + credentialCss + '</style></head>' +
-    '<body class="exported"' + (voucher.edition === 'gold' ? ' data-edition="gold"' : '') + '>' + credentialCard(voucher) + '</body></html>';
+    '<title>Clowder AI 入席凭证 · ' + escapeHtml(recipient || '未署名预览') + '</title><style>' +
+    credentialCss + unnamedPreviewCss + '</style></head>' +
+    '<body class="exported"' + (voucher.edition === 'gold' ? ' data-edition="gold"' : '') + '>' +
+    notice + credentialCard(voucher) + '</body></html>';
+}
+
+/**
+ * A credential read that cannot complete still answers with an intentional page:
+ * an owner, a browser and a screen reader all get a readable state, never bare JSON.
+ */
+export function credentialErrorHtml(status: number, message: string) {
+  const title = status === 404 ? '凭证未找到' : '凭证暂不可用';
+  return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'; frame-src \'none\'">' +
+    '<title>Clowder AI 入席凭证 · ' + escapeHtml(title) + '</title><style>' + credentialCss + unissuedCss + '</style></head>' +
+    '<body class="exported unissued"><main class="unissued-card" data-credential-error="' + status + '">' +
+    '<p class="unissued-stamp">' + status + ' · ' + escapeHtml(title) + '</p>' +
+    '<h1>' + escapeHtml(message) + '</h1>' +
+    '<p class="unissued-retry">请回到右侧「PaaS 彩蛋」工作台重新打开凭证。</p>' +
+    '</main></body></html>';
 }
 
 const unissuedCss = '.unissued-card{box-sizing:border-box;max-inline-size:680px;margin:0 auto;padding:clamp(16px,4vw,32px);' +

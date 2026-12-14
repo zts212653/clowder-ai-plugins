@@ -280,7 +280,10 @@
         if (!saved) return false;
       }
       const result = await campaignBridge.send('http', {
-        method: 'GET', path: 'credential/' + encodeURIComponent(saved.id) + '?threadId=' + encodeURIComponent(threadId),
+        // download=1 keeps the formal export gate (a real saved name) on the Host,
+        // while the same route without it always renders a preview page.
+        method: 'GET', path: 'credential/' + encodeURIComponent(saved.id) + '?threadId=' + encodeURIComponent(threadId) +
+          '&download=1',
       });
       if (result?.status !== 200 || typeof result.body !== 'string') throw new Error('凭证导出失败，请重试。');
       const receipt = await campaignBridge.downloadHtml(saved.number + '.html', result.body);

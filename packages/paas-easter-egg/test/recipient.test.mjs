@@ -14,8 +14,8 @@ async function workbench() {
   const plugin = await entrypoint.create({ rollGold: () => false }).start(f.host);
   const post = (body, owner = f.owner('write')) => plugin.actions['paasEasterEgg.api'](
     { request: { method: 'POST', path: 'api', body: { threadId: f.threadId, ...body } } }, undefined, owner);
-  const get = (id, owner = f.owner('read')) => plugin.actions['paasEasterEgg.credentialHtml'](
-    { request: { method: 'GET', path: 'credential/' + id, query: { threadId: f.threadId } } }, undefined, owner);
+  const get = (id, owner = f.owner('read'), query = {}) => plugin.actions['paasEasterEgg.credentialHtml'](
+    { request: { method: 'GET', path: 'credential/' + id, query: { threadId: f.threadId, ...query } } }, undefined, owner);
   const start = await plugin.actions['paasEasterEgg.start'](
     { passkey, recipientHandle: 'agent 猜的名字', userGoal: '公开愿景' }, f.caller());
   await plugin.actions['paasEasterEgg.sign'](
@@ -49,21 +49,28 @@ test('start never turns an agent-guessed name into an export identity; unsigned 
   assert.match(result(snapshot).preview, /待署名（请填写你的名字）/);
   assert.doesNotMatch(result(snapshot).preview, /PaaS 活动参与者|agent 猜的名字/);
 
-  const blocked = await plugin.actions['paasEasterEgg.credentialHtml'](
-    { request: { method: 'GET', path: 'credential/' + start.id, query: { threadId: f.threadId } } },
-    undefined, f.owner('read'));
+  const get = (id, owner = f.owner('read'), query = {}) => plugin.actions['paasEasterEgg.credentialHtml'](
+    { request: { method: 'GET', path: 'credential/' + id, query: { threadId: f.threadId, ...query } } }, undefined, owner);
+  const preview = await get(start.id);
+  assert.equal(preview.status, 200);
+  assert.match(preview.body, /data-unnamed-preview="true"/);
+  assert.match(preview.body, /当前为未署名预览版/);
+  const blocked = await get(start.id, f.owner('read'), { download: '1' });
   assert.equal(blocked.status, 400);
-  assert.equal(JSON.parse(blocked.body).error, missing);
+  assert.match(blocked.body, /导出凭证前请先填写您的名字。/);
+  assert.match(blocked.body, /data-credential-error="400"/);
 
   const stored = stateOf(f, start.id).value;
   assert.equal(stored.recipientHandle, '');
-  assert.throws(() => credentialHtml(stored), (error) => error instanceof CampaignError &&
+  assert.throws(() => credentialHtml(stored, { download: true }), (error) => error instanceof CampaignError &&
     error.status === 400 && error.message === missing);
+  assert.match(credentialHtml(stored), /data-unnamed-preview="true"/);
 });
 
 test('save requires a fresh valid name every time and a failed save preserves the old name and goal', async () => {
   const { f, post, get, start } = await workbench();
-  assert.equal((await get(start.id)).status, 400);
+  assert.equal((await get(start.id)).status, 200);
+  assert.equal((await get(start.id, f.owner('read'), { download: '1' })).status, 400);
 
   const saved = await post({ op: 'save', voucherId: start.id, recipientHandle: '  张三  ', userGoal: '我的愿景' });
   assert.equal(saved.status, 200);
@@ -131,8 +138,11 @@ test('a previously stored real name survives read/export while an old default is
 
   f.storage.set(key, { ...entry, value: { ...entry.value, recipientHandle: 'PaaS 活动参与者' } });
   const refused = await get(start.id);
-  assert.equal(refused.status, 400);
-  assert.equal(JSON.parse(refused.body).error, missing);
+  assert.equal(refused.status, 200);
+  assert.match(refused.body, /data-unnamed-preview="true"/);
+  const refusedDownload = await get(start.id, f.owner('read'), { download: '1' });
+  assert.equal(refusedDownload.status, 400);
+  assert.match(refusedDownload.body, /导出凭证前请先填写您的名字。/);
 });
 
 test('only a really visible, non-placeholder string can be a formal recipient', () => {
@@ -154,7 +164,8 @@ test('the card alone renders the unsigned prompt and never a fake default', () =
   assert.match(card, /待署名（请填写你的名字）/);
   assert.doesNotMatch(card, /PaaS 活动参与者/);
   assert.equal(publicVoucher(voucher).recipientHandle, '');
-  assert.throws(() => credentialHtml(voucher), (error) => error instanceof CampaignError &&
+  assert.match(credentialHtml(voucher), /data-unnamed-preview="true"/);
+  assert.throws(() => credentialHtml(voucher, { download: true }), (error) => error instanceof CampaignError &&
     error.status === 400 && error.message === missing);
 });
 
