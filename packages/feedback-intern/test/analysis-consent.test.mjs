@@ -34,6 +34,14 @@ function findByLabel(node, label) {
   }
   return null;
 }
+function findSeg(node, label) {
+  if (node.tagName === 'BUTTON' && allText(node) === label) return node;
+  for (const child of node.children) {
+    const found = findSeg(child, label);
+    if (found) return found;
+  }
+  return null;
+}
 function hasDisabledAncestor(node) {
   for (let parent = node.parentNode; parent; parent = parent.parentNode) if (parent.disabled) return true;
   return false;
@@ -82,7 +90,14 @@ function harness(options = {}) {
     }
     if (input.op === 'new') return {};
     if (input.op === 'save') {
-      return { draft: { ...draft, report: input.report }, revision: 2, items: [], selectionSaved: true };
+      return {
+        draft: {
+          ...draft, report: input.report,
+          ...(input.generatedReport ? { generatedReport: input.generatedReport } : {}),
+        },
+        revision: 2, items: [], selectionSaved: true,
+        generatedReport: input.generatedReport, reportStale: false,
+      };
     }
     if (input.op === 'prepare-analysis') {
       return {
@@ -225,7 +240,7 @@ test('analysis in progress keeps a disabled primary action, puts a labelled squa
   assert.equal(calls.some(call => call.op === 'analyze'), false, 'rendering progress must not start a run');
 });
 
-test('a normally completed report keeps working open and copy actions in review and after returning to edit', async () => {
+test('a normally completed report opens its report view with the original description intact', async () => {
   const completed = {
     id: 'run', state: 'ready', clientId: 'a', hash: 'hash-a', material: 'MATERIAL-CANARY',
     threadUrl, title: 'bug: 已完成', body: '# bug: 已完成\n\n分析报告正文',
@@ -236,24 +251,27 @@ test('a normally completed report keeps working open and copy actions in review 
   });
   await panel.boot();
   await panel.refreshAnalysis();
-  assert.equal(panel.state.stage, 'review');
-  assert.equal(panel.state.report.body, completed.body);
+  assert.equal(panel.state.stage, 'report');
+  assert.equal(panel.state.view, 'report');
+  assert.equal(panel.state.generatedReport.body, completed.body, 'the report lives in its own field');
+  assert.equal(panel.state.report.body, 'draft body', 'the original description is never overwritten');
   const app = document.getElementById('app');
   assert.equal(findButton(app, '打开 CodeHub 新建页').className, 'primary', 'the manual handoff stays the main action');
-  assert.equal(findButton(app, '打开分析会话').className, 'secondary');
-  assert.equal(findButton(app, '复制分析会话链接').className, 'secondary');
-  await click(findButton(app, '打开分析会话'));
+  assert.equal(findButton(app, '重新分析').className, 'secondary');
+  assert.equal(findButton(app, '生成分析报告'), null, 'an existing report never offers generation again');
+  assert.equal(findButton(app, '复制报告'), null, 'there is no whole-report copy action');
+  await click(findButton(app, '查看分析会话'));
   assert.deepEqual(bridges.at(-1), { type: 'openThread', value: 'run-1' }, 'only the pure ID reaches the host');
   assert.equal(bridges.some(bridge => bridge.type === 'openUrl'), false, 'the session URL is never a navigation target');
-  await click(findButton(app, '复制分析会话链接'));
-  assert.deepEqual(bridges.at(-1), { type: 'clipboard.text', value: threadUrl }, 'copy is a separate explicit click');
-  await click(findButton(app, '返回编辑'));
-  assert.equal(panel.state.stage, 'edit');
-  const edited = document.getElementById('app');
-  assert.ok(findButton(edited, '打开分析会话'), 'the current draft keeps the session after returning to edit');
-  assert.ok(findButton(edited, '复制分析会话链接'));
-  await click(findButton(edited, '打开分析会话'));
+  await click(findSeg(document.getElementById('app'), '原始描述'));
+  assert.equal(panel.state.stage, 'input');
+  assert.equal(panel.state.report.body, 'draft body', 'the description view shows the original text');
+  assert.ok(findButton(document.getElementById('app'), '打开分析会话'), 'the description view keeps the session entry');
+  assert.ok(findButton(document.getElementById('app'), '复制分析会话链接'));
+  await click(findButton(document.getElementById('app'), '打开分析会话'));
   assert.deepEqual(bridges.at(-1), { type: 'openThread', value: 'run-1' });
+  await click(findButton(document.getElementById('app'), '查看分析报告'));
+  assert.equal(panel.state.stage, 'report');
   assert.equal(calls.some(call => call.op === 'analyze'), false, 'reviewing a completed report never resends');
 });
 
@@ -278,13 +296,13 @@ test('switching or starting a draft drops the previous projected session', async
   assert.equal(calls.filter(call => call.op === 'new').length, 1);
 });
 
-test('bootstrap without a draft ignores a projected analysis and stays on edit', async () => {
+test('bootstrap without a draft ignores a projected analysis and stays on the description view', async () => {
   const { panel, document, calls, bridges } = harness({
     draft: null,
     analysis: { id: 'run', state: 'running', clientId: 'a', hash: 'hash-a', material: 'MATERIAL-CANARY', threadUrl, progress: '正在分析' },
   });
   await panel.boot();
-  assert.equal(panel.state.stage, 'edit');
+  assert.equal(panel.state.stage, 'input');
   assert.equal(panel.state.analysis, undefined);
   assert.deepEqual(calls.map(call => call.op), ['bootstrap'], 'an unbound analysis must not poll or send');
   assert.equal(findButton(document.getElementById('app'), '打开分析会话'), null);
@@ -310,7 +328,7 @@ test('a late analysis status for a previous draft never overwrites the switched 
   assert.equal(panel.state.feedbackId, 'fb-2');
   assert.equal(panel.state.analysis, undefined);
   assert.equal(panel.state.report.body, 'draft two', 'the switched draft keeps its own report');
-  assert.equal(panel.state.stage, 'edit');
+  assert.equal(panel.state.stage, 'input');
   assert.equal(panel.state.notice, '已打开草稿');
   const app = document.getElementById('app');
   assert.equal(findButton(app, '打开分析会话'), null);

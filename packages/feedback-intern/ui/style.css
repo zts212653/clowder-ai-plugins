@@ -55,3 +55,64 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .stop-icon{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;min-height:28px;padding:0;border:1px solid var(--feedback-border);border-radius:5px;background:var(--feedback-surface);color:var(--feedback-ink);font-size:11px;line-height:1;cursor:pointer}.stop-icon:hover:not(:disabled){border-color:var(--feedback-danger);background:var(--feedback-danger-bg);color:var(--feedback-danger)}.stop-icon:focus-visible{outline:2px solid var(--feedback-focus);outline-offset:2px}
 .analysis-session{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 14px;padding:8px 10px;border:1px solid var(--feedback-border-subtle);border-radius:7px;background:var(--feedback-surface)}.analysis-session-label{margin-right:auto;font-size:12px;color:var(--feedback-muted)}.analysis-session .primary,.analysis-session .secondary{min-height:30px}
 @media(max-width:559px){.analysis-session-label{flex-basis:100%;margin-right:0}}
+
+/* ---------- v2 交互：确定性上下文切换 / 就近复制 / 精简底栏 ---------- */
+.context-tabs{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 24px;border-bottom:1px solid var(--feedback-border-subtle);background:var(--feedback-canvas);flex-shrink:0}
+.segmented{display:inline-flex;align-items:center;padding:3px;border-radius:8px;background:var(--feedback-soft);gap:2px}
+.seg-tab{border:0;background:transparent;color:var(--feedback-muted);padding:5px 12px;border-radius:6px;font-size:13px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.seg-tab:hover{color:var(--feedback-heading)}
+.seg-tab.active{background:var(--feedback-surface);color:var(--feedback-heading);font-weight:600;box-shadow:0 1px 2px light-dark(rgb(15 23 42 / 8%),rgb(0 0 0 / 35%))}
+.dot{width:7px;height:7px;border-radius:999px;display:inline-block;flex-shrink:0}
+.dot.ready{background:light-dark(#16a34a,#4ade80)}
+.dot.analyzing{background:var(--feedback-accent-fg);animation:feedback-pulse 1.4s ease-in-out infinite}
+.dot.stale{background:light-dark(#d97706,#fbbf24)}
+@keyframes feedback-pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.meta-chip{font-size:12px;color:var(--feedback-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.flat-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-radius:8px;background:var(--feedback-soft);font-size:13px;margin:0 0 14px}
+.flat-banner.warn{background:light-dark(#fef3c7,#3a2c12);color:light-dark(#92400e,#fbbf24)}
+.flat-banner[hidden]{display:none}
+.report-title-card{background:var(--feedback-surface);border:1px solid var(--feedback-border-subtle);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:6px;margin:0 0 14px}
+.card-micro-label{font-size:12px;font-weight:600;color:var(--feedback-muted);display:flex;align-items:center;gap:8px}
+.title-inline-row{display:flex;align-items:center;gap:10px;min-width:0}
+.title-editable{flex:1;min-width:0;border:1px solid transparent;background:transparent;color:var(--feedback-heading);font-size:15px;font-weight:650;padding:4px 6px;border-radius:6px;transition:background 120ms ease,border-color 120ms ease}
+.title-editable:hover{background:var(--feedback-soft)}
+.title-editable:focus{background:var(--feedback-surface);border-color:var(--feedback-accent-fg);outline:none}
+.report-body-card{background:var(--feedback-surface);border:1px solid var(--feedback-border-subtle);border-radius:10px;display:flex;flex-direction:column;overflow:hidden;min-height:240px;margin:0 0 14px}
+.body-card-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;border-bottom:1px solid var(--feedback-border-subtle);flex-shrink:0}
+.body-toolbar-left,.body-toolbar-right{display:flex;align-items:center;gap:10px}
+.mode-switch{display:inline-flex;padding:2px;border-radius:6px;background:var(--feedback-soft);gap:2px}
+.mode-btn{border:0;background:transparent;color:var(--feedback-muted);font-size:12px;font-weight:500;padding:2px 9px;border-radius:5px;cursor:pointer}
+.mode-btn.active{background:var(--feedback-surface);color:var(--feedback-heading);font-weight:600}
+.report-body-preview{padding:16px 18px;overflow-y:auto;flex:1;line-height:1.72;font-size:14px}
+.report-body-preview .report-preview{border:0;padding:0;background:transparent}
+.review-content .report-preview{margin-top:4px}
+.report-body-textarea{flex:1;width:100%;min-height:220px;border:0;padding:14px 18px;resize:none;background:var(--feedback-surface);color:var(--feedback-ink);font-family:var(--feedback-mono);font-size:13px;line-height:1.65}
+.report-body-textarea:focus{outline:none}
+.copy-pill{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:28px;padding:0 10px;border-radius:6px;border:1px solid var(--feedback-border);background:var(--feedback-surface);color:var(--feedback-ink);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;flex-shrink:0;transition:background 120ms ease,color 120ms ease,border-color 120ms ease}
+.copy-pill::before{content:"⧉";font-size:12px;color:var(--feedback-muted);line-height:1}
+.copy-pill:hover{background:var(--feedback-hover);color:var(--feedback-heading)}
+/* The copied state keeps the pill's box so the toolbar never reflows. */
+.copy-pill.copied{background:light-dark(#dcfce7,#1c3a29);color:light-dark(#166534,#4ade80);border-color:transparent;min-width:94px}
+.copy-pill.copied::before{content:"✓";color:inherit}
+.copy-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;min-height:32px;padding:0;border-radius:7px;border:1px solid var(--feedback-border);background:var(--feedback-surface);color:var(--feedback-muted);font-size:14px;cursor:pointer;flex-shrink:0}
+.copy-icon-btn:hover{background:var(--feedback-hover);color:var(--feedback-heading)}
+.copy-icon-btn.copied{background:light-dark(#dcfce7,#1c3a29);color:light-dark(#166534,#4ade80);border-color:transparent}
+.footer-left{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--feedback-muted);min-width:0;margin-right:auto}
+.footer-right{display:flex;align-items:center;gap:8px;margin-left:auto}
+.save-status-inline{font-size:12px;color:var(--feedback-muted);white-space:nowrap}
+.session-link{height:24px;padding:0 4px;font-size:12px;display:inline-flex;align-items:center;gap:4px}
+.status-ready{background:light-dark(#dcfce7,#1c3a29);color:light-dark(#166534,#4ade80)}
+.status-analyzing{background:light-dark(rgb(59 110 168 / 14%),rgb(122 170 255 / 16%));color:var(--feedback-accent-fg)}
+.history-item{cursor:pointer}
+.report-body-preview .report-preview pre{white-space:pre-wrap}
+@media(max-width:559px){
+  .context-tabs{padding:8px 16px}
+  .title-inline-row{gap:6px}
+  .copy-pill{padding:0 8px;font-size:11.5px}
+  .copy-pill.copied{min-width:86px}
+  .report-body-preview{padding:12px 14px}
+  .report-title-card{padding:10px 12px}
+  .body-card-toolbar{padding:8px 12px}
+  .footer-left{flex-basis:100%;margin-right:0}
+  .footer-right{width:100%;justify-content:flex-end;margin-left:0}
+}

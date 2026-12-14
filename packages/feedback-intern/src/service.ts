@@ -5,11 +5,17 @@ import {
   type InternSettings,
 } from './config.js';
 import { configureAllowedOrigins, sanitize } from './sanitize.js';
-import type { Host, InternDraft, OwnerContext, Report, StoredDraft } from './types.js';
+import type { GeneratedReport, Host, InternDraft, OwnerContext, Report, StoredDraft } from './types.js';
 
 export class RevisionConflictError extends Error { readonly code = 'revision_conflict'; }
 
 interface DraftRow { draft: InternDraft; revision: number }
+
+/** The fields this package reads from the analysed run when deriving a report
+ * for a draft that predates the persisted `generatedReport` field. */
+interface AnalysisProjection {
+  state?: string; title?: unknown; body?: unknown; journalDigest?: unknown; completedAt?: unknown;
+}
 
 export class InternService {
   private readonly analysis: FeedbackAnalysis;
@@ -100,11 +106,15 @@ export class InternService {
       ? members.value.filter(member => member.available)
         .map(member => ({ id: member.catId, label: member.displayName, model: member.defaultModel })) : [];
     const analysis = row ? await this.analysis.status(context.userId, true, row.draft.id).catch(() => undefined) : undefined;
+    const generatedReport = row ? this.generatedReportView(row.draft, analysis) : undefined;
     return {
       settings: { project: settings.project, issueCreateUrl: settings.issueCreateUrl },
       draft: row?.draft, revision: row?.revision, items: await this.history(context.userId), clients,
       projectRoot: runtime.status === 'fulfilled' ? runtime.value?.projectRoot : undefined,
       analysis,
+      ...(row === undefined || generatedReport === undefined
+        ? { reportStale: false }
+        : { generatedReport, reportStale: this.reportIsStale(row.draft, generatedReport) }),
     };
   }
 
@@ -120,9 +130,11 @@ export class InternService {
     if (existing && data.revision !== stored?.revision) throw new RevisionConflictError('草稿已在另一个窗口更新，请重新打开');
     if (!existing && data.revision !== undefined && data.revision !== null) throw new RevisionConflictError('草稿版本已变化，请新建草稿');
     const report = this.normalizeReport(record(data.report), settings);
+    const generatedReport = this.normalizeGeneratedReport(data.generatedReport, report, settings);
     const createdAt = existing && !('deleted' in existing) ? existing.createdAt : Date.now();
     const draft: InternDraft = {
       version: 1, id, owner: context.userId, report,
+      ...(generatedReport === undefined ? {} : { generatedReport }),
       ...(data.clientId === undefined ? {} : { clientId: text(data.clientId, 200) }),
       createdAt, updatedAt: Date.now(),
     };
@@ -131,7 +143,12 @@ export class InternService {
     if (!applied.applied) throw new RevisionConflictError('草稿已在另一个窗口更新，请重新打开');
     await this.register(context.userId, id);
     const selectionSaved = await this.remember(context.userId, id).catch(() => false);
-    return { draft, revision: applied.revision, selectionSaved, items: await this.history(context.userId) };
+    return {
+      draft, revision: applied.revision, selectionSaved, items: await this.history(context.userId),
+      ...(generatedReport === undefined
+        ? { reportStale: false }
+        : { generatedReport, reportStale: this.reportIsStale(draft, generatedReport) }),
+    };
   }
 
   private async remove(context: OwnerContext, draft: DraftRow, data: Record<string, unknown>) {
@@ -166,6 +183,54 @@ export class InternService {
     };
   }
 
+  /** The generated report is a second, independent field. Its title and body go
+   * through the same local sanitizer as the draft so no analysis text bypasses
+   * the redaction guarantee, and it never replaces `draft.report`. */
+  private normalizeGeneratedReport(
+    value: unknown, report: Report, settings: InternSettings,
+  ): GeneratedReport | undefined {
+    if (value === undefined || value === null) return undefined;
+    const input = record(value);
+    const title = sanitize(text(input.title ?? '', 200), [], [settings.issueCreateUrl])
+      .replace(/[\r\n]/g, ' ').trim();
+    const body = sanitize(text(input.body ?? '', 100_000), [], [settings.issueCreateUrl]);
+    if (!title && !body.trim()) return undefined;
+    let basedOnDigest: string;
+    if (input.basedOnDigest === undefined) {
+      // The report was produced from the description the caller is saving now.
+      basedOnDigest = digest(report);
+    } else {
+      basedOnDigest = text(input.basedOnDigest, 64);
+      if (!/^[0-9a-f]{64}$/u.test(basedOnDigest)) throw new Error('生成报告的来源摘要无效');
+    }
+    return { title: title || report.title, body, basedOnDigest, updatedAt: Date.now() };
+  }
+
+  /** Stored report first; older drafts that predate the field derive it from the
+   * ready analysis. An old build that replaced `report` with the analysis output
+   * is adopted as-is and must not be reported as stale. */
+  private generatedReportView(
+    draft: InternDraft, analysis: AnalysisProjection | undefined,
+  ): GeneratedReport | undefined {
+    if (draft.generatedReport) return draft.generatedReport;
+    if (analysis?.state !== 'ready' || typeof analysis.title !== 'string' || typeof analysis.body !== 'string') {
+      return undefined;
+    }
+    const legacyAdopted = draft.report.title === analysis.title && draft.report.body === analysis.body;
+    const journalDigest = typeof analysis.journalDigest === 'string' && /^[0-9a-f]{64}$/u.test(analysis.journalDigest)
+      ? analysis.journalDigest : undefined;
+    return {
+      title: analysis.title,
+      body: analysis.body,
+      basedOnDigest: legacyAdopted || !journalDigest ? digest(draft.report) : journalDigest,
+      updatedAt: typeof analysis.completedAt === 'number' ? analysis.completedAt : draft.updatedAt,
+    };
+  }
+
+  private reportIsStale(draft: InternDraft, view: GeneratedReport | undefined): boolean {
+    return view?.basedOnDigest !== undefined && digest(draft.report) !== view.basedOnDigest;
+  }
+
   private async current(userId: string, value: unknown): Promise<DraftRow | undefined> {
     if (value === undefined) return undefined;
     const id = text(value, 80);
@@ -193,8 +258,11 @@ export class InternService {
       const status = analysis?.state === 'ready' ? 'ready'
         : analysis && ['preparing', 'prepared', 'starting', 'running', 'blocked'].includes(analysis.state) ? 'analyzing'
         : 'draft';
+      const generatedReport = this.generatedReportView(draft, analysis);
       return {
-        id: draft.id, title: draft.report.title, kind: draft.report.kind ?? 'bug',
+        // A record with a report lists the report title; its original description
+        // stays untouched behind the detail view.
+        id: draft.id, title: generatedReport?.title ?? draft.report.title, kind: draft.report.kind ?? 'bug',
         status, analyzed: analysis?.state === 'ready', threadUrl: analysis?.threadUrl,
         updatedAt: Math.max(draft.updatedAt, analysis?.startedAt ?? 0), revision,
       };

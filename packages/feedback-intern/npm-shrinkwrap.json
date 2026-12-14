@@ -1,12 +1,12 @@
 {
   "name": "@clowder-ai/feedback-intern",
-  "version": "0.1.0-alpha.4",
+  "version": "0.1.0-alpha.5",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "@clowder-ai/feedback-intern",
-      "version": "0.1.0-alpha.4",
+      "version": "0.1.0-alpha.5",
       "license": "MIT",
       "engines": {
         "node": ">=22.0.0"

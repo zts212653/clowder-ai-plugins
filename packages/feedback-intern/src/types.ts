@@ -32,8 +32,19 @@ export interface Report {
   kind?: FeedbackKind; title: string; body: string; attachments: Attachment[];
 }
 
+/** The AI analysis report the user may micro-adjust in the report view.
+ * It never replaces `InternDraft.report`, which always stays the user's own
+ * original description used by `prepare-analysis` / `analyze`. */
+export interface GeneratedReport {
+  title: string; body: string;
+  /** digest(draft.report) the report was generated from; absent on legacy drafts. */
+  basedOnDigest?: string;
+  updatedAt: number;
+}
+
 export interface InternDraft {
   version: 1; id: string; owner: string; report: Report;
+  generatedReport?: GeneratedReport;
   clientId?: string; createdAt: number; updatedAt: number;
 }
 
