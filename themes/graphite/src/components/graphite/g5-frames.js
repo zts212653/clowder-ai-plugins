@@ -28,18 +28,28 @@
       'parent.postMessage({channel:C,nonce:n,type:"ready"},"*")})()<\/script>';
   }
 
-  // 两份都用的：字号阶梯（石墨色板的 --fs-*）、字体、焦点环
+  // 两份都用的：字号阶梯（石墨色板的 --fs-*）、跨平台字体栈、细滚动条、原生下拉选项底色与焦点环
   const KIT = `
 :root {
+  color-scheme: light dark;
   --g-xs: 11px; --g-s: 12px; --g-m: 12.5px; --g-l: 13px; --g-xl: 14px; --g-title: 15px; --g-hero: 20px;
-  --g-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
-  --g-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --g-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --g-mono: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", monospace;
   --g-soft: color-mix(in srgb, var(--fg-strong, #18181b) 7%, transparent);
   --g-soft-hover: color-mix(in srgb, var(--fg-strong, #18181b) 12%, transparent);
   --g-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%238b8b95' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 html, body, button, input, select, textarea { font-family: var(--g-sans); }
+select option, select optgroup { background-color: var(--bg-raised, #ffffff); color: var(--fg-strong, #18181b); }
 :focus-visible { outline: 2px solid var(--focus, #8b8b95); outline-offset: 2px; }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--fg-muted, #6b6b75) 32%, transparent) transparent; }
+}
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+::-webkit-scrollbar-thumb { border-radius: 999px; background: color-mix(in srgb, var(--fg-muted, #6b6b75) 28%, transparent); }
+::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--fg-muted, #6b6b75) 48%, transparent); }
 `;
 
   const STORAGE = `
@@ -307,6 +317,7 @@ summary { color: var(--feedback-muted); }
      「打开列表」，宽屏收起了侧栏时「展开侧栏」，都不是就不放。图标和名字由宿主给，和页头上的一样。 */
   const NARROW = matchMedia('(max-width: 960px)');
   function navWant() {
+    if (document.querySelector('.g-shell.app > .app-topbar')) return null;
     if (NARROW.matches) return { path: 's.navOpen', label: tc('chatHeader.openList') };
     if (document.querySelector('.g-shell.app > .nav.cafe-hidden')) return { path: 'cs.navHidden', label: tc('chatHeader.expandNav') };
     return null;

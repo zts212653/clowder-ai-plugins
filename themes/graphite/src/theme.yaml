@@ -1476,9 +1476,9 @@ pdl:
       --yn-composer-focus-glass: var(--bg-raised)
       --yn-composer-shadow: 0 0 0 1px rgb(24 24 27 / 0.09), 0 10px 28px rgb(24 24 27 / 0.07)
       --yn-shadow-pill: 0 0 0 1px rgb(24 24 27 / 0.08), 0 4px 12px rgb(24 24 27 / 0.06)
-      --font-display: Geist, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif
-      --font-text: Geist, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif
-      --font-mono: '"Geist Mono", ui-monospace, "SF Mono", Menlo, monospace'
+      --font-display: Geist, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif
+      --font-text: Geist, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif
+      --font-mono: '"Geist Mono", ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", monospace'
       # 字号阶梯：界面上的字挤在 11–13 这一小段里，层次靠墨色和字重分，不靠字号拉开。
       # 标签 11 · 次要信息 12 · 控件和紧凑行 12.5 · 一行的名字（侧栏、列表、菜单、表单）13 · 读的字 14 · 页面标题 15
       --fs-xs: calc(11px * var(--fs-scale))

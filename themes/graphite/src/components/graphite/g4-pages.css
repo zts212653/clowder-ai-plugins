@@ -8,6 +8,8 @@
    这一块在页头和输入框之间居中、略偏上。连不上后端的提示条贴在输入框上面，和它一样宽。
    「最近的作品」不在这一页出现（侧栏里「全部作品」就在手边） */
 .g-shell [data-view="cafe.home"] .vw-hero { position: relative; box-sizing: border-box; max-width: none; min-height: calc(100dvh - var(--row-h)); padding: 0 var(--gutter-main) var(--sp-l); gap: 0; }
+.g-shell.app:has(> .app-topbar) [data-view="cafe.home"] .vw-hero { min-height: calc(100dvh - var(--app-topbar-h)); }
+.g-shell.app:has(> .app-topbar) [data-view="cafe.home"]:has(.chat-head > :not(.nav-toggle, .cafe-expand, .grow)) .vw-hero { min-height: calc(100dvh - var(--app-topbar-h) - var(--row-h)); }
 .g-shell [data-view="cafe.home"] .vw-hero .composer { width: 100%; margin-inline: auto; }
 .g-shell [data-view="cafe.home"] .vw-hero > .notice { align-self: center; box-sizing: border-box; width: 100%; max-width: var(--g-w); margin-block-end: var(--sp-l); }
 .g-shell [data-view="cafe.home"] [data-view="works.recent"] { display: none; }
@@ -44,6 +46,7 @@
    （这一页的页头是空的），一行灰字，不带图标，指到才亮。它在结构里排在输入框后面；输入框贴底以后下面没有地方了，
    所以用定位放上去 */
 .g-shell [data-view="cafe.home"] .vw-hero > .toolbar { position: absolute; inset-block-start: calc(-1 * var(--row-h)); inset-inline-end: var(--sp-l); block-size: var(--row-h); gap: 2px; flex-wrap: nowrap; }
+.g-shell.app:has(> .app-topbar) [data-view="cafe.home"]:not(:has(.chat-head > :not(.nav-toggle, .cafe-expand, .grow))) .vw-hero > .toolbar { inset-block-start: 0; }
 .g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn { background: none; box-shadow: none; border-color: transparent; color: var(--fg-muted); font-size: var(--fs-s); font-weight: 400; }
 .g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn > svg { display: none; }
 .g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn:is(:hover, :focus-visible) { background: var(--bg-hover); color: var(--fg); }

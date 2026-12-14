@@ -5,8 +5,14 @@
    样式表里的选择器都带 .g-shell（画在 .app 外面的浮层用根节点上的 data-look），比默认主题自己的规则高一档，不用 !important。 */
 'use strict';
 APP_CLASS.push(function () { return 'g-shell'; });
-/* 个人样式里选的还是「内置字体 / 系统字体」「紧凑 / 标准 / 圆润」，只是各自的取值换成石墨的 */
-FONT_SETS.bundled = [FONT_SETS.bundled[0], 'Geist, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif', null, '"Geist Mono", ' + SYS_MONO];
+/* 个人样式里选的还是「内置字体 / 系统字体」「紧凑 / 标准 / 圆润」，只是各自的取值换成石墨的。
+   字体栈兼顾 macOS 与 Windows：内置字体在 Windows 下优先走宿主随包的可变字重 Noto Sans SC（保住 400/500/600 三档层次），缺字或未就绪时落到雅黑 UI；
+   切到「系统字体」时西文先走 Segoe UI Variable / Segoe UI、中文走雅黑 UI，等宽字体末尾补齐中文无衬线回退，避免 Windows 代码块与路径里的中文落到新宋体 */
+const G_SANS_BUNDLED = 'Geist, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif';
+const G_SANS_SYSTEM = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif';
+const G_MONO_TAIL = 'ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", monospace';
+FONT_SETS.bundled = [FONT_SETS.bundled[0], G_SANS_BUNDLED, null, '"Geist Mono", ' + G_MONO_TAIL];
+FONT_SETS.system = [FONT_SETS.system[0], G_SANS_SYSTEM, null, G_MONO_TAIL];
 RADIUS_SETS.tight[1] = [4, 5, 8, 10]; RADIUS_SETS.normal[1] = [6, 7, 10, 14]; RADIUS_SETS.round[1] = [8, 10, 14, 18];
 STYLE_DEFAULT.readSize = '14';
 /* 石墨没有壁纸，也没有「两栏」布局（主题页里这两项不出现，见 g4-pages.css）。以前在别的主题下选过的偏好还存在本机：
