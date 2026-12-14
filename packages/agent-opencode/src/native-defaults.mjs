@@ -55,6 +55,50 @@ function configCandidates(environment = process.env) {
     ['opencode.jsonc', 'opencode.json'].map((name) => join(directory, name)));
 }
 
+function stateCandidates(environment = process.env) {
+  // Resolve the home-derived locations only from the caller's own environment (or the real
+  // process env during discovery) so tests never read the developer's real OpenCode state.
+  const home =
+    environment.HOME?.trim() ||
+    environment.USERPROFILE?.trim() ||
+    (environment === process.env ? homedir() : '');
+  const directories = [
+    environment.OPENCODE_STATE_DIR?.trim(),
+    environment.XDG_STATE_HOME?.trim() && join(environment.XDG_STATE_HOME.trim(), 'opencode'),
+    home && join(home, '.local', 'state', 'opencode'),
+    environment.LOCALAPPDATA?.trim() && join(environment.LOCALAPPDATA.trim(), 'opencode'),
+    environment.APPDATA?.trim() && join(environment.APPDATA.trim(), 'opencode'),
+    environment.XDG_DATA_HOME?.trim() && join(environment.XDG_DATA_HOME.trim(), 'opencode'),
+    home && join(home, '.local', 'share', 'opencode'),
+  ].filter(Boolean);
+  return [...new Set(directories)].flatMap((directory) => ['model.json', 'state.json'].map((name) => join(directory, name)));
+}
+
+/** OpenCode's recent/default model state, read without credentials. */
+function stateModel(value) {
+  if (typeof value === 'string') return value.trim();
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return '';
+  const provider = typeof value.providerID === 'string' ? value.providerID.trim() : '';
+  const model = typeof value.modelID === 'string' ? value.modelID.trim() : '';
+  return provider && model ? provider + '/' + model : '';
+}
+
+function readStateDefaultModel(environment) {
+  for (const path of stateCandidates(environment)) {
+    try {
+      const state = JSON.parse(readFileSync(path, 'utf8'));
+      if (!state || typeof state !== 'object' || Array.isArray(state)) continue;
+      const candidate = [state.model, state.recentModel, state.defaultModel, state.selectedModel]
+        .map(stateModel)
+        .find((value) => openCodeModelIdPattern.test(value));
+      if (candidate) return candidate;
+    } catch {
+      // A missing or malformed local state file is not affirmative evidence.
+    }
+  }
+  return '';
+}
+
 /** Read only the user's default model/effort; never expose credentials from the config. */
 export function readOpenCodeDefaults(environment = process.env) {
   const defaults = {};
@@ -77,6 +121,10 @@ export function readOpenCodeDefaults(environment = process.env) {
     } catch {
       // A missing or malformed local config is not affirmative evidence.
     }
+  }
+  if (!defaults.model) {
+    const stateModel = readStateDefaultModel(environment);
+    if (openCodeModelIdPattern.test(stateModel)) defaults.model = stateModel;
   }
   return defaults;
 }

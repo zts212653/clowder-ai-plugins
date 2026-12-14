@@ -7,15 +7,18 @@ export const discoveryActions = {
     const { models: rows } = await nativeRuntime.readCatalog(signal);
     const models = rows.map(({ id }) => ({ value: id, label: id }));
     const defaults = readOpenCodeDefaults();
-    const selected = models.find(({ value }) => value === defaults.model);
+    // A probed model list is concrete evidence: prefer the persisted model, then the catalog's first
+    // real model, instead of reporting "not reported" while a selectable list exists.
+    const preferred = defaults.model || models[0]?.value || '';
+    const selected = models.find(({ value }) => value === preferred);
     return {
       status: models.length ? 'live' : 'unavailable',
       models,
-      defaultModelStatus: defaults.model ? 'reported' : models.length ? 'unreported' : 'unavailable',
-      ...(defaults.model && {
-        defaultModel: defaults.model,
-        defaultModelLabel: selected?.label ?? defaults.model,
-        defaultModelSource: 'tool_config',
+      defaultModelStatus: preferred ? 'reported' : 'unavailable',
+      ...(preferred && {
+        defaultModel: preferred,
+        defaultModelLabel: selected?.label ?? preferred,
+        defaultModelSource: defaults.model ? 'tool_config' : 'catalog',
       }),
       ...(defaults.effort && {
         defaultEffort: defaults.effort,

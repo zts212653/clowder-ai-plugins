@@ -59,7 +59,9 @@ test('OpenCode ACP and CLI expose the same admitted local history actions', asyn
   const catalog = await actions['opencode.catalog']({}, context);
   assert.equal(catalog.status, 'live');
   assert.deepEqual(catalog.models, [{ value: 'localproof/fixture', label: 'localproof/fixture' }]);
-  assert.equal(catalog.defaultModelStatus, catalog.defaultModel ? 'reported' : 'unreported');
+  assert.equal(catalog.defaultModelStatus, 'reported');
+  assert.equal(catalog.defaultModel, 'localproof/fixture', 'a probed model list supplies a concrete default');
+  assert.equal(catalog.defaultModelSource, 'catalog');
   assert.deepEqual(await actions['opencode.catalog']({}, { signal }), {
     status: 'unavailable', models: [], defaultModelStatus: 'unavailable',
   });
@@ -90,6 +92,30 @@ test('OpenCode does not report an unresolved model expression as a native model 
   await mkdir(config);
   await writeFile(join(config, 'opencode.json'), '{"model":"{file:private-model}"}');
   assert.deepEqual(readOpenCodeDefaults({ XDG_CONFIG_HOME: root }), {});
+});
+
+test('OpenCode reads a recent/default model from its local state file without credentials', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'opencode-state-'));
+  const state = join(root, 'opencode');
+  await mkdir(state);
+  await writeFile(
+    join(state, 'model.json'),
+    JSON.stringify({ recentModel: { providerID: 'localproof', modelID: 'state-active' } }),
+  );
+  assert.deepEqual(readOpenCodeDefaults({ XDG_STATE_HOME: root }), { model: 'localproof/state-active' });
+});
+
+test('a config model still outranks the local state file', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'opencode-state-'));
+  const config = join(root, 'config', 'opencode');
+  const state = join(root, 'state', 'opencode');
+  await mkdir(config, { recursive: true });
+  await mkdir(state, { recursive: true });
+  await writeFile(join(config, 'opencode.json'), '{"model":"localproof/from-config"}');
+  await writeFile(join(state, 'model.json'), JSON.stringify({ model: 'localproof/from-state' }));
+  assert.deepEqual(readOpenCodeDefaults({ XDG_CONFIG_HOME: join(root, 'config'), XDG_STATE_HOME: join(root, 'state') }), {
+    model: 'localproof/from-config',
+  });
 });
 
 test('the single OpenCode client routes the run-json carrier without a second client entrance', async () => {

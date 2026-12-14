@@ -400,14 +400,11 @@ test('the packaged PDL declares the chat.rich card, owner requests and identity 
   assert.deepEqual(toolbar.items.map(button => [button.label, button.act]), [
     ['打开 HTML 凭证', 'plugin'],
     ['复制链接', 'copy'],
-    ['下载 HTML', 'plugin'],
   ]);
-  assert.deepEqual(toolbar.items.filter(button => button.act === 'plugin').map(button => button.args.request), ['open', 'download']);
+  // Download lives only in the credential workbench; the chat card must not carry a second entry.
+  assert.deepEqual(toolbar.items.filter(button => button.act === 'plugin').map(button => button.args.request), ['open']);
   assert.deepEqual(toolbar.items[0].args, {
     request: 'open', threadId: '$.card.result.threadId', voucherId: '$.card.result.voucherId',
-  });
-  assert.deepEqual(toolbar.items[2].args, {
-    request: 'download', threadId: '$.card.result.threadId', voucherId: '$.card.result.voucherId',
   });
   assert.equal(toolbar.items[1].args.v, '$.card.result.copyLink');
   assert.equal(pdl.requests.draft.path, 'api');
@@ -424,7 +421,7 @@ test('the packaged PDL declares the chat.rich card, owner requests and identity 
   assert.doesNotMatch(JSON.stringify(pdl), /act: download/);
 
   const manifest = parse(await readFile(new URL('../plugin.yaml', import.meta.url), 'utf8'));
-  assert.equal(manifest.version, '0.1.0-alpha.9');
+  assert.equal(manifest.version, '0.1.0-alpha.10');
   assert.deepEqual(manifest.contributions.find(item => item.type === 'identity'), {
     type: 'identity', id: 'paas-easter-egg', displayName: 'PaaS 彩蛋凭证',
   });

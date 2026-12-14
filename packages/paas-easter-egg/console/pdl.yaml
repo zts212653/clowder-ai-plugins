@@ -46,13 +46,6 @@ templates:
                   args:
                     v: $.card.result.copyLink
                   when: $.card.result.copyLink
-                - type: button
-                  label: 下载 HTML
-                  act: plugin
-                  args:
-                    request: download
-                    threadId: $.card.result.threadId
-                    voucherId: $.card.result.voucherId
           load: $.load
       sources:
         card: draft
