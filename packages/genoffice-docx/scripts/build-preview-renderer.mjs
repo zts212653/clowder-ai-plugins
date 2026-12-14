@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 import { parseDocument } from 'yaml';
 
-import { assertPackEntries, injectPreviewPolicy, sha256Sri } from '../dist/artifact-policy.js';
+import { assertPackEntries, assertPreviewModuleClosure, injectPreviewPolicy, sha256Sri } from '../dist/artifact-policy.js';
 import { assertExtractedSource } from '../dist/source-policy.js';
 
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -135,6 +135,21 @@ if (!hardened.includes("connect-src 'none'")) {
   throw new Error('preview CSP is not fail-closed');
 }
 await writeFile(indexPath, hardened);
+
+// Fail the build, not the Host, when a format's dynamic chunk is absent.
+const builtSources = new Map();
+for (const path of await walkFiles(rendererRoot)) {
+  if (!/\.(?:html|js|mjs|css)$/u.test(path)) continue;
+  builtSources.set(path, await readFile(join(rendererRoot, path), 'utf8'));
+}
+assertPreviewModuleClosure('index.html', builtSources);
+for (const format of ['docx', 'pdf', 'pptx', 'xlsx']) {
+  const chunk = new RegExp(`^assets/${format}-[\\w-]+\\.js$`, 'u');
+  if (![...builtSources.keys()].some((path) => chunk.test(path))) {
+    throw new Error(`the built preview is missing its ${format.toUpperCase()} dynamic chunk`);
+  }
+}
+
 const integrity = sha256Sri(await readFile(indexPath));
 
 const manifestPath = join(packageRoot, 'plugin.yaml');

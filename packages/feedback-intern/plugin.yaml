@@ -1,0 +1,49 @@
+pluginId: official.feedback-intern
+version: 0.1.0-alpha.6
+contractVersion: 0.4.0-candidate.0
+name: CodeHub 问题反馈
+description:
+  default: 用本地成员分析问题或建议，检查脱敏报告后在 CodeHub 新标签页手动新建问题单或建议单。支持草稿、复制与自定义 CodeHub 项目。
+  translations:
+    en: Analyze a problem or suggestion with a local member, review a sanitized report and open CodeHub to create the issue or suggestion yourself.
+icon: { type: svg, src: assets/icon.svg }
+steps:
+  - text: 从侧栏打开“CodeHub 问题反馈”，选择问题单或建议单，描述内容并保存草稿。
+  - text: 可选用本地成员分析；文本先在本地脱敏，截图不会交给模型，本插件也不收集截图。
+  - text: 检查标题与正文后，点击主按钮在 CodeHub 新标签页手动粘贴并提交。插件不会自动创建或提交。
+test: { action: { method: intern.check } }
+configuration:
+  - key: project
+    label: CodeHub 项目路径
+    description: 默认使用 innersource/clowder-ai_G/clowder-ai。使用其他 CodeHub 项目时填写 namespace/repository。
+    kind: string
+    required: false
+  - key: issueCreateUrl
+    label: CodeHub 新建页地址
+    description: 与项目匹配的 HTTPS 新建页地址，默认使用 https://open.codehub.huawei.com/innersource/clowder-ai_G/clowder-ai/issues/new。地址不能含认证信息、查询参数或片段。
+    kind: string
+    required: false
+contributions:
+  - { type: identity, id: feedback-intern.identity, displayName: CodeHub 问题反馈 }
+  - { type: message-subscription, id: feedback-intern.results, binding: feedback-intern.identity, action: { method: intern.delivery }, presentation: v2 }
+  - { type: webhook, id: feedback-intern.http, path: feedback-intern, methods: [POST], requestBodyLimitBytes: 1048576, action: { method: intern.http } }
+  - { type: webhook, id: feedback-intern.page, path: panel, methods: [GET], action: { method: intern.panel } }
+  - { type: webhook, id: feedback-intern.activity, path: activity, methods: [GET], action: { method: intern.panel } }
+  - { type: webhook, id: feedback-intern.panel-route, path: feedback-intern/panel, methods: [POST], requestBodyLimitBytes: 1048576, action: { method: intern.panel } }
+features:
+  - id: feedback-intern
+    name: CodeHub 问题反馈
+    resources: []
+    contributions:
+      - { type: identity, id: feedback-intern.identity }
+      - { type: message-subscription, id: feedback-intern.results }
+      - { type: webhook, id: feedback-intern.http }
+      - { type: webhook, id: feedback-intern.page }
+      - { type: webhook, id: feedback-intern.activity }
+      - { type: webhook, id: feedback-intern.panel-route }
+data:
+  - { name: feedback-intern-journal, dataClass: user-authored, strategy: retained }
+runtime:
+  transport: builtin
+  entrypoint: dist/index.js
+  dataDirectory: feedback-intern

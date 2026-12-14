@@ -8,7 +8,7 @@ A campaign plugin from Clowder AI and the PaaS Technology Development Department
 
 1. Build with Node 22.18 or later and pnpm. In the Host plugin manager, install from this package directory and enable the plugin. No configuration or additional account is required.
 2. Send the exact passphrase `/PaaS-clowder-ai` in a chat. Available members sign in a relay. Three or more members fill three seats, two members issue on the second signature, and a sole member issues directly, including a CodeAgent-only setup. Reprocessing the same trigger message reuses the original voucher. The passphrase can accompany an @mention or a short note. The original conversation shows the voucher ID and actual number of signers.
-3. Open **PaaS Easter Egg** from the composer toolbar. Pick the current voucher or browse older ones. Preview a new name, shared vision, or the Minimal White and Warm Apricot themes. Save your changes, then use Download HTML Voucher to save a single file, or copy the summary or full HTML. Older Hosts copy the full HTML automatically. Paste it into an .html file to open it offline.
+3. Select **Open HTML Voucher** in the conversation, or open **PaaS Easter Egg** in the right workbench and choose the current voucher or a previous one. If signatures are pending, check the reason and select **Recheck**. Once issued, enter your name and select **Download HTML Voucher**. The workbench saves your name and any changes to the optional vision and theme, then downloads a single HTML file for offline viewing. You can also select **Save Style** and copy the summary. Older Hosts copy the full HTML for you to paste into an .html file.
 
 ## Campaign prizes
 

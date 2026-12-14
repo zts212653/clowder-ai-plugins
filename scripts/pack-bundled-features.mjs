@@ -6,7 +6,14 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
-// Build the six workspace packages first, including the GenOffice renderer. Run
+import {
+  assertArchiveDestination,
+  assertFeatureManifest,
+  resolveFeedbackVariant,
+  selectBundledFeatures,
+} from './bundled-feature-selection.mjs';
+
+// Build the workspace packages first, including the GenOffice renderer. Run
 // with Windows x64 Node 24 and the locked memory archives already cached locally.
 const [destination, ...extra] = process.argv.slice(2);
 assert.ok(destination && isAbsolute(destination) && extra.length === 0,
@@ -18,7 +25,8 @@ const npm = process.env.npm_execpath?.endsWith('npm-cli.js')
   ? process.env.npm_execpath
   : join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
 const root = fileURLToPath(new URL('../packages/', import.meta.url));
-const packages = ['feedback', 'genoffice-docx', 'github-operations', 'memory-plugin', 'quick-phrases', 'storage-governance'];
+const variant = resolveFeedbackVariant();
+const packages = selectBundledFeatures(variant);
 
 async function canonicalContentDigest(directory) {
   const hash = createHash('sha512');
@@ -44,6 +52,7 @@ async function canonicalContentDigest(directory) {
 
 await mkdir(destination, { recursive: true });
 const requiredDestination = await realpath(destination);
+assertArchiveDestination(await readdir(requiredDestination), variant);
 const staging = await mkdtemp(join(requiredDestination, '.pack-'));
 try {
   const verified = [];
@@ -57,6 +66,13 @@ try {
     assert.equal(basename(filename), filename);
     const members = new Set(files.map(({ path }) => path));
     assert.ok(members.has('package.json') && members.has('plugin.yaml'), filename);
+    if (name === 'feedback') {
+      for (const member of ['skills/clowder-diagnostics/SKILL.md', 'assets/diagnostics/triage.md', 'assets/diagnostics/web.md', 'assets/diagnostics/desktop.md'])
+        assert.ok(members.has(member), `${filename} is missing ${member}`);
+    }
+    if (name === 'paas-easter-egg') {
+      assert.ok(members.has('skills/paas-easter-egg/SKILL.md'), filename);
+    }
     if (name === 'genoffice-docx') {
       for (const member of ['renderer/index.html', 'renderer/preview/index.html', 'renderer/semantic-worker.js'])
         assert.ok(members.has(member), `${filename} is missing ${member}`);
@@ -66,6 +82,7 @@ try {
     execFileSync('tar', ['-xzf', '../' + filename], { cwd: unpacked, windowsHide: true });
     const packageRoot = join(unpacked, 'package');
     const manifest = parse(await readFile(join(packageRoot, 'plugin.yaml'), 'utf8'));
+    assertFeatureManifest(variant, name, manifest);
     const packed = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
     assert.equal(packed.name, '@clowder-ai/' + name);
     assert.equal(manifest.version, packed.version);

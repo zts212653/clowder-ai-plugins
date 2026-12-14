@@ -57,6 +57,42 @@ test('a prior poll cannot save its report into a newly prepared analysis draft',
   assert.ok(!saves.some(report=>report.title==='old report A'));
 });
 
+test('clearing the description never overwrites a saved draft, and an image or linked thread can stand alone', async () => {
+  const status={textContent:''};
+  const button={disabled:false};
+  const writes:string[]=[];
+  const node=()=>({dataset:{},append(){},replaceChildren(){},addEventListener(){},querySelector(){return undefined;},scrollTop:0});
+  const context=createContext({Blob,atob,
+    document:{getElementById:node,addEventListener(){},querySelector:(s:string)=>s==='[data-save-draft]'?button:status,querySelectorAll:()=>[]},
+    el:node,reportPreview:node,reportReader:node,feedbackForm:()=>[],feedbackHistory:node,crypto:{randomUUID:()=> 'feedback-C'},
+    bridge:async()=>true,beforeClose:async()=>{},copyImage:async()=>{},normalizePicture:async()=>{},setTimeout:()=>0,clearTimeout(){},console,
+    call:async(input:{op:string;report:{body:string}})=>{
+      if(input.op!=='save')return new Promise(()=>{});
+      writes.push(input.report.body);
+      return {journal:{id:'feedback-C',state:'draft'},revision:writes.length+1};
+    },
+  });
+  const source=await readFile(new URL('../ui/main.js',import.meta.url),'utf8');
+  runInContext(source.replace(/^import[^\n]+\n/gm,''),context);
+  const {state,invalidate,flushDraft,saveReview,configureAnalysis}=runInContext(
+    '({state,invalidate,flushDraft,saveReview,configureAnalysis})',context);
+  Object.assign(state,{busy:false,stage:'edit',journal:{id:'feedback-C',state:'draft'},revision:1});
+  for(const body of ['', '   ']){
+    state.report.body=body;invalidate();await flushDraft();
+    await assert.rejects(saveReview(false),/请填写描述或添加图片/);
+    await assert.rejects(configureAnalysis(),/请填写描述或添加图片/);
+    assert.equal(writes.length,0);
+    assert.equal(state.revision,1);
+    assert.equal(button.disabled,true);
+    assert.match(status.textContent,/请填写描述或添加图片/);
+  }
+  state.report.body='新的描述';invalidate();await flushDraft();
+  assert.equal(button.disabled,false);
+  state.report.body='';state.report.attachments=[{name:'picture.png'}];invalidate();await flushDraft();
+  state.report.attachments=[];state.linkedThread={id:'isolated'};invalidate();await flushDraft();
+  assert.deepEqual(writes,['新的描述','','']);
+});
+
 test('an earlier save acknowledgement never marks newer input as saved', async () => {
   const status={textContent:''};
   const node=()=>({dataset:{},append(){},replaceChildren(){},addEventListener(){},querySelector(){return undefined;},scrollTop:0});
@@ -242,4 +278,390 @@ test('a rejected multi-select preserves the saved draft when saving and reopenin
   await actions.openRecord('saved-draft');
   assert.equal(JSON.stringify(actions.state.report),JSON.stringify(report));
   assert.equal(actions.state.dirty,false);
+});
+
+async function reviewPanel({summary=false,save=async()=>{},view=async()=>{}}:{summary?:boolean;save?:()=>Promise<void>;view?:()=>Promise<void>}={}) {
+  const events:string[]=[];
+  let close!:()=>Promise<void>;
+  const buttons=new Map<string,()=>Promise<void>>();
+  const node=()=>({dataset:{},append(){},replaceChildren(){},addEventListener(){},querySelector(){return undefined;},scrollTop:0});
+  const document={hidden:false,getElementById:node,addEventListener(){},querySelector:()=>null,querySelectorAll:()=>[],createTextNode:(text:string)=>text};
+  const context=createContext({Blob,atob,document,reportPreview:node,reportReader:node,feedbackForm:()=>[],feedbackHistory:node,
+    el:(tag:string,props:{text:string;onClick:()=>Promise<void>})=>{
+      if(tag==='button')buttons.set(props.text,props.onClick);
+      return node();
+    },
+    crypto:{randomUUID:()=> 'draft'},setTimeout:()=>0,clearTimeout(){},console,normalizePicture:async()=>{},copyImage:async()=>{},
+    beforeClose:async(action:()=>Promise<void>)=>{close=action;},bridge:async(type:string)=>{events.push(type);},
+    call:async(input:{op:string;draftOnly?:boolean;revision:number;digest:string;runId:string;report:unknown})=>{
+      if(input.op==='bootstrap')return{targets:[],clients:[],items:[]};
+      if(input.op==='analysis-status')return{analysis:{id:'run',state:'ready',summary,title:'bug: 测试',body:summary?'摘要正文':'诊断正文',viewed:false}};
+      if(input.op==='save'){
+        events.push((input.draftOnly?'draft':'save')+'@'+input.revision);
+        await save();
+        const revision=input.revision+1;
+        return{journal:{id:'draft',state:'draft',reviewReady:!input.draftOnly,digest:'d'+revision,target:{},report:structuredClone(input.report)},revision};
+      }
+      if(input.op==='preflight')events.push('preflight:'+input.digest);
+      if(input.op==='view-analysis'){events.push('view:'+input.runId);await view();}
+      return{};
+    },
+  });
+  const source=await readFile(new URL('../ui/main.js',import.meta.url),'utf8');
+  await runInContext(source.replace(/^import[^\n]+\n/gm,''),context);
+  const actions=runInContext('({state,refreshAnalysis,saveReview,openRecord,run,render})',context);
+  Object.assign(actions.state,{stage:'analyzing',revision:1,analysis:{id:'run'},journal:{id:'draft',state:'draft',digest:'d1',target:{}},
+    report:{kind:'bug',title:'测试',body:'原文',attachments:[]}});
+  return{...actions,events,buttons,close,document};
+}
+
+for(const summary of [false,true])test((summary?'summary':'diagnosis')+' saves once and marks only the visible persisted result read',async()=>{
+  const panel=await reviewPanel({summary});
+  panel.document.hidden=true;
+  await panel.refreshAnalysis();
+  assert.deepEqual(panel.events,['save@1','preflight:d2']);
+  assert.equal(panel.state.journal.report.body,summary?'摘要正文':'诊断正文');
+  panel.document.hidden=false;
+  panel.state.preview=false;panel.render();
+  await Promise.resolve();
+  assert.deepEqual(panel.events,['save@1','preflight:d2']);
+  panel.state.preview=true;panel.render();
+  await panel.close();
+  assert.deepEqual(panel.events,['save@1','preflight:d2','view:run','close']);
+  assert.equal(panel.state.analysis.viewed,true);
+});
+
+test('manual review retains the editable draft then writes only one full report per change and checks the saved digest',async()=>{
+  const panel=await reviewPanel();
+  Object.assign(panel.state,{stage:'edit',dirty:true,analysis:undefined});
+  await panel.run(panel.saveReview);
+  panel.state.report.body='手动编辑';panel.state.dirty=true;
+  await panel.run(panel.saveReview);
+  assert.deepEqual(panel.events,['draft@1','save@2','preflight:d3','save@3','preflight:d4']);
+  assert.equal(panel.state.journal.report.body,'手动编辑');
+  await panel.run(panel.saveReview);
+  assert.deepEqual(panel.events.slice(5),['preflight:d4']);
+});
+
+test('an unsuccessful save leaves the result unread until retry with the same revision succeeds',async()=>{
+  let failed=true;
+  const panel=await reviewPanel({save:async()=>{if(failed)throw new Error('save unavailable');}});
+  await panel.refreshAnalysis();
+  assert.deepEqual(panel.events,['save@1']);
+  assert.equal(panel.state.saveError,'save unavailable');
+  assert.equal(panel.state.routeDirty,true);
+  assert.equal(panel.state.analysis.viewed,false);
+  failed=false;
+  await panel.run(panel.saveReview);
+  await panel.close();
+  assert.deepEqual(panel.events,['save@1','save@1','preflight:d2','view:run','close']);
+});
+
+test('a successful save retry on close does not start a read after the panel has closed',async()=>{
+  let failed=true;
+  const panel=await reviewPanel({save:async()=>{if(failed)throw new Error('save unavailable');}});
+  await panel.refreshAnalysis();
+  failed=false;
+  await panel.close();
+  assert.deepEqual(panel.events,['save@1','save@1','close']);
+  assert.equal(panel.state.journal.report.body,'诊断正文');
+  assert.equal(panel.state.analysis.viewed,false);
+});
+
+test('closing another record never waits for a previous run or marks the new record read',async()=>{
+  let release!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  const panel=await reviewPanel({view:()=>pending});
+  await panel.refreshAnalysis();
+  await panel.run(()=>panel.openRecord('other',{journal:{id:'other',state:'draft',target:{},report:{title:'',body:'',attachments:[]}},revision:1}));
+  const closing=panel.close();
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  assert.equal(panel.events.at(-1),'close');
+  release();await closing;
+  assert.equal(panel.state.analysis,undefined);
+});
+
+test('normal close waits for the current read receipt even after the report preview is ready',async()=>{
+  let release!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  const panel=await reviewPanel({view:()=>pending});
+  await panel.refreshAnalysis();
+  const closing=panel.close();
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  assert.equal(panel.events.at(-1),'view:run');
+  release();await closing;
+  assert.equal(panel.state.analysis.viewed,true);
+  assert.equal(panel.events.at(-1),'close');
+});
+
+test('a failed read receipt remains unread and offers a separate retry without saving the report again',async()=>{
+  let failed=true;
+  const panel=await reviewPanel({view:async()=>{if(failed)throw new Error('receipt unavailable');}});
+  await panel.refreshAnalysis();
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  assert.equal(panel.state.analysis.viewed,false);
+  assert.equal(panel.state.saveError,'');
+  assert.equal(panel.state.dirty,false);
+  assert.equal(panel.state.journal.report.body,'诊断正文');
+  const retry=panel.buttons.get('重试标记已读');
+  assert.ok(retry);
+  failed=false;
+  await retry();await panel.close();
+  assert.deepEqual(panel.events,['save@1','preflight:d2','view:run','view:run','close']);
+  assert.equal(panel.state.analysis.viewed,true);
+});
+
+async function consentPanel() {
+  const events: Array<{kind:'call';input:Record<string,unknown>}|{kind:'bridge';type:string;value:unknown}>=[];
+  const buttons=new Map<string,Record<string,unknown>>();
+  const ariaButtons=new Map<string,Record<string,unknown>>();
+  let liveButtons=new Map<string,Record<string,unknown>>();
+  let liveAriaButtons=new Map<string,Record<string,unknown>>();
+  const radios:Array<{value:string;checked?:boolean;onChange?:()=>Promise<unknown>}>=[];
+  const texts:string[]=[];
+  const node=()=>({dataset:{},append(){},replaceChildren(){},addEventListener(){},querySelector(){return undefined;},scrollTop:0,setAttribute(){}});
+  const appNode=node();
+  appNode.replaceChildren=()=>{
+    buttons.clear();ariaButtons.clear();
+    for(const [key,value] of liveButtons)buttons.set(key,value);
+    for(const [key,value] of liveAriaButtons)ariaButtons.set(key,value);
+    liveButtons=new Map();liveAriaButtons=new Map();
+  };
+  const document={hidden:false,getElementById:(id:string)=>id==='app'?appNode:node(),addEventListener(){},querySelector:()=>null,querySelectorAll:()=>[],createTextNode:(text:string)=>text};
+  const context=createContext({Blob,atob,URL,document,
+    el:(tag:string,props:Record<string,unknown>={},_children:unknown[]=[])=>{
+      if(typeof props.text==='string')texts.push(props.text);
+      if(tag==='button'){
+        if(typeof props.text==='string')liveButtons.set(props.text,props);
+        if(typeof props['aria-label']==='string')liveAriaButtons.set(String(props['aria-label']),props);
+      }
+      if(tag==='input'&&props.type==='radio'&&props.name==='analysis-member-confirm')radios.push(props as {value:string;checked?:boolean;onChange?:()=>Promise<unknown>});
+      return node();
+    },
+    reportPreview:node,reportReader:node,feedbackForm:()=>[],feedbackHistory:node,
+    crypto:{randomUUID:()=> 'draft'},setTimeout:()=>0,clearTimeout(){},console,
+    normalizePicture:async()=>{},copyImage:async()=>{},beforeClose:async()=>{},
+    bridge:async(type:string,value:unknown)=>{events.push({kind:'bridge',type,value});return true;},
+    call:async(input:Record<string,unknown>)=>{
+      events.push({kind:'call',input});
+      const op=input.op;
+      if(op==='bootstrap')return{targets:[],clients:[],items:[]};
+      if(op==='save')return{journal:{id:'draft',state:'draft',digest:'digest-current',target:{id:'test'},report:structuredClone(input.report)},revision:2};
+      if(op==='prepare-analysis')return{material:'MATERIAL-CANARY',hash:`hash-${String(input.clientId)}`,analysis:{id:'run',state:'prepared',clientId:input.clientId,hash:`hash-${String(input.clientId)}`,material:'MATERIAL-CANARY',threadUrl:'https://host.example/thread/1'}};
+      if(op==='analyze')return{analysis:{id:'run',state:'running',clientId:input.clientId,hash:input.hash,threadUrl:'https://host.example/thread/1'}};
+      if(op==='preflight')return{};
+      if(op==='analysis-status')return{analysis:{id:'run',state:'running',clientId:'a',hash:'hash-a'}};
+      if(op==='cancel-analysis')return{analysis:{id:'run',state:'cancelled',error:'后端停止原因'}};
+      return{};
+    },
+  });
+  const source=await readFile(new URL('../ui/main.js',import.meta.url),'utf8');
+  await runInContext(source.replace(/^import[^\n]+\n/gm,''),context);
+  const actions=runInContext('({state,render,startNew,openRecord,copyFallbackSummary,exportFallbackSummary,openAnalysisSession,threadIdFromSessionUrl})',context);
+  Object.assign(actions.state,{
+    busy:false,feedbackId:'draft',revision:1,
+    journal:{id:'draft',state:'draft',digest:'digest-current',target:{id:'test'},report:{kind:'bug',title:'bug: 测试',body:'draft body',attachments:[]}},
+    report:{kind:'bug',title:'bug: 测试',body:'draft body',attachments:[]},
+    clients:[{id:'a',label:'成员甲',model:'model-a'},{id:'b',label:'成员乙',model:'model-b'}],
+    linkedClients:undefined,clientId:'a',
+    analysis:{id:'run',state:'prepared',clientId:'a',hash:'hash-a',material:'MATERIAL-CANARY',threadUrl:'https://host.example/thread/1'},
+    hash:'hash-a',material:'MATERIAL-CANARY',stage:'scope',error:'',linkedThread:undefined,
+  });
+  const ops=()=>events.filter(event=>event.kind==='call').map(event=>String((event as {input:Record<string,unknown>}).input.op)).filter(op=>op!=='bootstrap');
+  const callInput=op=>events.filter(event=>event.kind==='call').map(event=>(event as {input:Record<string,unknown>}).input).find(input=>input.op===op);
+  const bridgeCall=type=>events.filter(event=>event.kind==='bridge').map(event=>event as {type:string;value:unknown}).find(event=>event.type===type);
+  return{...actions,buttons,ariaButtons,radios,texts,events,ops,callInput,bridgeCall};
+}
+
+test('the material preview starts analysis only from an explicit member choice, using that member hash',async()=>{
+  const panel=await consentPanel();
+  const before=panel.events.filter(event=>event.kind==='bridge').length;
+  panel.render();
+  assert.equal(panel.ops().includes('analyze'),false,'rendering the preview must not send');
+  assert.equal(panel.events.filter(event=>event.kind==='bridge').length,before,'rendering must not open or copy');
+  assert.deepEqual(panel.radios.map(radio=>radio.value),['a','b']);
+  assert.ok(panel.radios.every(radio=>radio.checked!==true),'no member is preselected');
+  await panel.radios.find(radio=>radio.value==='a')!.onChange!();
+  assert.deepEqual(panel.ops(),['analyze']);
+  assert.equal(panel.callInput('analyze')!.hash,'hash-a');
+  assert.equal(panel.callInput('analyze')!.clientId,'a');
+  assert.equal((panel.state.analysis as {state:string}).state,'running');
+});
+
+test('choosing a different member after the preview re-prepares first so the confirmed hash matches the clicked member',async()=>{
+  const panel=await consentPanel();
+  panel.render();
+  await panel.radios.find(radio=>radio.value==='b')!.onChange!();
+  assert.deepEqual(panel.ops(),['prepare-analysis','analyze']);
+  assert.equal(panel.callInput('prepare-analysis')!.clientId,'b');
+  assert.equal(panel.callInput('analyze')!.hash,'hash-b');
+  assert.equal(panel.callInput('analyze')!.clientId,'b');
+});
+
+test('analysis in progress keeps one disabled primary action and puts the only stop control in the progress row',async()=>{
+  const panel=await consentPanel();
+  Object.assign(panel.state,{stage:'analyzing',analysis:{id:'run',state:'running',clientId:'a',hash:'hash-a',progress:'正在分析',threadUrl:'https://host.example/thread/1'}});
+  panel.render();
+  assert.equal(panel.buttons.get('分析中…')!.disabled,true);
+  assert.equal(panel.buttons.has('停止等待，保留草稿'),false,'the stop action must not be a parallel text button');
+  const stop=panel.ariaButtons.get('停止等待，保留草稿')!;
+  assert.ok(stop,'the stop icon carries the accessible Chinese action name');
+  assert.equal(stop.type,'button');
+  assert.equal(stop.title,'停止等待，保留草稿');
+  assert.equal(stop.disabled,false,'the stop control stays operable beside the disabled primary label');
+  assert.match(String(stop.className),/analysis-stop/);
+  assert.equal(panel.buttons.get('打开分析会话')!.className,'primary','opening the session is the primary action');
+  assert.equal(panel.buttons.get('复制会话链接')!.className,'text','copying stays secondary');
+  await panel.buttons.get('打开分析会话')!.onClick!();
+  assert.equal(panel.bridgeCall('openThread')!.value,'1');
+  assert.equal(panel.bridgeCall('openUrl'),undefined,'the session URL itself is never sent as a navigation target');
+  await panel.buttons.get('复制会话链接')!.onClick!();
+  assert.equal(panel.bridgeCall('clipboard.text')!.value,'https://host.example/thread/1');
+  assert.equal(panel.bridgeCall('download'),undefined);
+  const draft=panel.state.report.body;
+  await (stop.onClick as ()=>Promise<unknown>)();
+  assert.ok(panel.callInput('cancel-analysis'),'the icon uses the existing cancel-analysis operation');
+  assert.equal((panel.state.analysis as {state:string}).state,'cancelled');
+  assert.equal(panel.state.stage,'scope');
+  assert.equal(panel.state.report.body,draft,'stopping keeps the draft');
+  assert.match(panel.state.error,/草稿已保留/);
+  assert.match(panel.state.error,/不会强制终止/);
+});
+
+test('a completed analysis keeps opening and copying in review and edit, then drops them on a new draft',async()=>{
+  const panel=await consentPanel();
+  const report={kind:'bug',title:'bug: 完成',body:'完成正文',attachments:[]};
+  const completed={id:'run',state:'ready',clientId:'a',hash:'hash-a',threadUrl:'https://host.example/thread/42',title:'bug: 完成',body:'完成正文',viewed:true};
+  Object.assign(panel.state,{stage:'review',dirty:false,preview:true,reviewView:'report',
+    analysis:completed,
+    journal:{id:'draft',state:'draft',digest:'digest-current',reviewReady:true,target:{id:'test'},report:{...report}},report:{...report}});
+  panel.render();
+  assert.ok(panel.buttons.get('打开分析会话'),'the finished report preview keeps the session entry');
+  assert.equal(panel.buttons.get('复制会话链接')!.className,'text');
+  await panel.buttons.get('打开分析会话')!.onClick!();
+  assert.equal(panel.bridgeCall('openThread')!.value,'42');
+  assert.equal(panel.bridgeCall('openUrl'),undefined);
+  assert.equal(panel.state.feedbackNotice,'已请求宿主打开分析会话。');
+  await panel.buttons.get('复制会话链接')!.onClick!();
+  assert.equal(panel.bridgeCall('clipboard.text')!.value,'https://host.example/thread/42');
+  assert.equal(panel.bridgeCall('download'),undefined,'copying never exports or auto-opens anything');
+
+  panel.state.stage='edit';panel.render();
+  assert.ok(panel.buttons.get('打开分析会话'),'returning to edit keeps the same trusted session entry');
+  assert.ok(panel.buttons.get('复制会话链接'));
+  await panel.buttons.get('打开分析会话')!.onClick!();
+  assert.equal(panel.bridgeCall('openThread')!.value,'42');
+
+  await panel.openRecord('other',{journal:{id:'other',state:'draft',digest:'other',target:{id:'test'},report:{kind:'bug',title:'bug: 另一份',body:'另一份草稿',attachments:[]}},revision:1});
+  panel.render();
+  assert.equal(panel.buttons.has('打开分析会话'),false,'switching drafts must not keep the old session');
+  assert.equal(panel.buttons.has('复制会话链接'),false);
+
+  Object.assign(panel.state,{feedbackId:'draft',stage:'edit',dirty:false,analysis:{...completed},
+    journal:{id:'draft',state:'draft',digest:'digest-current',reviewReady:true,target:{id:'test'},report:{...report}},report:{...report}});
+  panel.render();
+  assert.ok(panel.buttons.get('打开分析会话'));
+  await panel.startNew();panel.render();
+  assert.equal(panel.buttons.has('打开分析会话'),false,'a new draft must not keep the old session');
+  assert.equal(panel.buttons.has('复制会话链接'),false);
+});
+
+test('a missing or malformed Host projection offers no session navigation and no false click',async()=>{
+  const panel=await consentPanel();
+  const report={kind:'bug',title:'bug: 测试',body:'draft body',attachments:[]};
+  const projections=[
+    {id:'run',state:'running',clientId:'a',hash:'hash-a'},
+    {id:'run',state:'running',clientId:'a',hash:'hash-a',threadUrl:'https://host.example/thread/1?next=1'},
+    {id:'run',state:'running',clientId:'a',hash:'hash-a',threadUrl:'http://user:pass@host.example/thread/1'},
+  ];
+  for(const analysis of projections){
+    Object.assign(panel.state,{stage:'review',dirty:false,preview:true,reviewView:'report',analysis,
+      journal:{id:'draft',state:'draft',digest:'digest-current',reviewReady:true,target:{id:'test'},report:{...report}},report:{...report}});
+    panel.render();
+    assert.equal(panel.buttons.has('打开分析会话'),false,'no valid session means no entry');
+    assert.equal(panel.buttons.has('复制会话链接'),false);
+    await assert.rejects(panel.openAnalysisSession(),/会话 ID/);
+  }
+  assert.equal(panel.events.filter(event=>event.kind==='bridge').length,0,'no missing or bad projection reaches the bridge');
+});
+
+test('a local HTTP analysis session opens by bare id and never by its URL',async()=>{
+  const panel=await consentPanel();
+  Object.assign(panel.state,{stage:'scope',analysis:{id:'run',state:'running',threadUrl:'http://127.0.0.1:4567/thread/thread_1-abc'}});
+  panel.render();
+  const clicking=panel.buttons.get('打开分析会话')!.onClick!();
+  const opened=panel.bridgeCall('openThread')!;
+  assert.ok(opened,'the click calls the bridge directly, before any await');
+  assert.equal(opened.value,'thread_1-abc');
+  await clicking;
+  assert.equal(opened.value,'thread_1-abc');
+  assert.equal(typeof opened.value,'string');
+  assert.doesNotMatch(opened.value as string,/[:/]/);
+  assert.equal(panel.bridgeCall('openUrl'),undefined);
+  assert.equal(panel.state.feedbackNotice,'已请求宿主打开分析会话。');
+});
+
+test('only an exact Host thread URL yields an id; unsafe or malformed links never reach the bridge',async()=>{
+  const panel=await consentPanel();
+  const invalid=[
+    'https://host.example/thread/1?next=1',
+    'https://host.example/thread/1#fragment',
+    'https://user:pass@host.example/thread/1',
+    'http://@host.example/thread/1',
+    'https://host.example/thread/../1',
+    'https://host.example/thread/./1',
+    'https://host.example/thread/1/extra',
+    'https://host.example/thread/1/',
+    'https://host.example/thread/1%2Fother',
+    'https://host.example/thread/1\\other',
+    'https://host.example/thread/bad.id',
+    'https://host.example/thread/_leading',
+    'https://host.example/thread/',
+    'https://host.example/other/1',
+    'http://host.example/thread/1?',
+    'ftp://host.example/thread/1',
+    'https://host.example/thread/1\n',
+    `https://host.example/thread/${'a'.repeat(201)}`,
+    '',
+  ];
+  const before=panel.events.filter(event=>event.kind==='bridge').length;
+  for(const threadUrl of invalid){
+    Object.assign(panel.state,{stage:'scope',analysis:{id:'run',state:'running',threadUrl}});
+    await assert.rejects(panel.openAnalysisSession(),/会话 ID/,JSON.stringify(threadUrl));
+  }
+  assert.equal(panel.events.filter(event=>event.kind==='bridge').length,before,'no invalid URL reaches the Host bridge');
+  assert.equal(panel.threadIdFromSessionUrl('https://host.example/thread/A-b_9'),'A-b_9');
+  assert.equal(panel.threadIdFromSessionUrl(`http://host.example/thread/${'a'.repeat(200)}`),'a'.repeat(200));
+  assert.equal(panel.threadIdFromSessionUrl(`http://host.example/thread/a${'b'.repeat(200)}`),undefined);
+  assert.equal(panel.threadIdFromSessionUrl('http://host.example/thread/1'),'1');
+  // The draft and model output are not navigation sources: only analysis.threadUrl is read.
+  Object.assign(panel.state,{analysis:{id:'run',state:'running'},report:{kind:'bug',title:'bug: x',body:'http://127.0.0.1:4567/thread/forged',attachments:[]}});
+  await assert.rejects(panel.openAnalysisSession(),/会话 ID/);
+  assert.equal(panel.events.filter(event=>event.kind==='bridge').length,before);
+  // An unsafe projected URL is not offered at all, so no click can reach the Host.
+  Object.assign(panel.state,{analysis:{id:'run',state:'running',threadUrl:'http://host.example/thread/1?next=1'}});
+  panel.render();
+  assert.equal(panel.buttons.has('打开分析会话'),false);
+  assert.equal(panel.events.filter(event=>event.kind==='bridge').length,before);
+});
+
+test('a rejected analysis lists the backend error, keeps the draft and offers only an explicitly un-investigated summary',async()=>{
+  const panel=await consentPanel();
+  Object.assign(panel.state,{stage:'scope',error:'后端分析失败原因',analysis:{id:'run',state:'failed',error:'后端分析失败原因',clientId:'a',hash:'hash-a',material:'MATERIAL-CANARY',threadUrl:'https://host.example/thread/1'}});
+  panel.render();
+  assert.ok(panel.texts.some(text=>text.includes('后端分析失败原因')));
+  assert.ok(panel.texts.some(text=>text.includes('未排查')));
+  assert.equal(panel.state.report.body,'draft body');
+  await panel.buttons.get('复制摘要（未排查）')!.onClick!();
+  const copied=panel.bridgeCall('clipboard.text')!.value as string;
+  assert.match(copied,/^> \*\*摘要稿（未排查）\*\*/);
+  assert.match(copied,/后端分析失败原因/);
+  assert.match(copied,/draft body/);
+  assert.doesNotMatch(copied,/MATERIAL-CANARY/);
+  await panel.buttons.get('导出摘要（未排查）')!.onClick!();
+  const download=panel.bridgeCall('download')!.value as {filename:string;text:string};
+  assert.equal(download.filename,'feedback-summary-unchecked.md');
+  assert.match(download.text,/未排查/);
+  assert.match(download.text,/draft body/);
+  assert.doesNotMatch(download.text,/MATERIAL-CANARY/);
 });

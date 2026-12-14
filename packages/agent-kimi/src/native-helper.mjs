@@ -4,6 +4,7 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFil
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { childEnvironment } from '../../acp-runtime-utils/src/child-environment.mjs';
 import { readNdjson } from '../../acp-runtime-utils/src/ndjson.mjs';
 import { normalizeKimiEvent } from './kimi-events.mjs';
 import { runKimiNativeAcp } from './kimi-native-acp.mjs';
@@ -132,7 +133,7 @@ async function startPrint(input, setup) {
   const apiEnv = accountMode === 'api_key'
     ? kimiApiEnvironment(process.env.KIMI_MODEL_API_KEY, process.env.KIMI_MODEL_BASE_URL, setup.model)
     : undefined;
-  const env = { ...process.env };
+  const env = childEnvironment(process.env);
   delete env.AGENT_ADAPTER_INPUT_FILE;
   const { args } = buildKimiLaunchArguments({
     prompt: message, resumeSessionId: nativeSessionId, agentFile: prepared.agentFile,
@@ -264,8 +265,13 @@ async function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch(async () => {
-    await writeRecord({ event: 'print_rejected' });
+  main().catch(async (error) => {
+    if (process.argv[2]?.includes('acp')) {
+      const stage = error.code === 'KIMI_ACP_CLOSE' ? 'session_close' : error.code === 'KIMI_ACP_EXIT' ? 'native_exit' : 'request';
+      await writeRecord({ event: 'acp_rejected', stage });
+    } else {
+      await writeRecord({ event: 'print_rejected' });
+    }
     process.exitCode = 1;
   });
 }

@@ -89,6 +89,24 @@ test('owner frame lookups reuse one loopback guide and stopping releases it', as
   }
 });
 
+test('startup survives an unreadable settings store and surfaces a degraded configuration', async () => {
+  const denied = Object.assign(new Error('settings read denied'), { code: 'ERR_ACCESS_DENIED' });
+  const activation = await entrypoint.create(manifest).start({
+    ...host,
+    config: { get: async () => { throw denied; } },
+    secrets: { get: async () => undefined },
+  });
+  const owner = { kind: 'owner-http-request', pluginInstanceId: host.pluginInstanceId, assertCurrent: async () => {} };
+  try {
+    const status = JSON.parse((await activation.actions['rsiLab.console.status'](undefined, undefined, owner)).body);
+    assert.equal(status.portalUrl, 'https://rsi-lab.59-110-94-180.sslip.io');
+    assert.equal(status.configurationError, 'settings read denied');
+    assert.equal(status.mcpStatus, 'MCP 未绑定');
+  } finally {
+    await activation.stop({ reason: 'test' });
+  }
+});
+
 test('a real MCP probe updates the owner status without echoing the credential', async (t) => {
   const token = 'lab_tok_status_fixture_01';
   const server = createServer(async (req, res) => {

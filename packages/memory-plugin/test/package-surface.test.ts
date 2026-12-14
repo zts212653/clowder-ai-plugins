@@ -34,10 +34,11 @@ test('the packaged manifest and the built entrypoint agree on every declared coo
   assert.equal(validation.valid, true, JSON.stringify(validation.errors));
 
   // The console is the host's file, in the package layout the Host actually reads.
+  // The Host owns the single `nav.cafe` → `memory` entry after #2372; the plugin
+  // must not add a second "记忆插件" sidebar entry (DEF-016).
   const pdl = parse(await readFile(new URL('../console/pdl.yaml', import.meta.url), 'utf8'));
   assert.equal(pdl.ns, 'memory');
-  assert.equal(pdl.inserts[0].anchor, 'nav.cafe');
-  assert.deepEqual(pdl.inserts[0].node.open, { page: 'memoryPlugin' });
+  assert.equal(pdl.inserts, undefined, 'the plugin must not insert a duplicate memory nav entry');
 
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as {
     files: string[];

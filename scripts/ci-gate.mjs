@@ -79,6 +79,8 @@ export function buildGateSteps() {
       command: "pnpm --filter './packages/agent-*' test && node --test scripts/agent-adapter-packages.test.mjs",
     },
     { name: 'Feedback package', command: chain('@clowder-ai/feedback', ['typecheck', 'build', 'test', 'lint']) },
+    { name: 'CodeHub feedback package', command: chain('@clowder-ai/feedback-intern', ['test']) },
+    { name: 'Bundled feedback variants', command: 'node --test scripts/pack-bundled-features.test.mjs' },
     { name: 'Quick phrases package', command: chain('@clowder-ai/quick-phrases', ['typecheck', 'build', 'test']) },
     { name: 'RSI Lab Portal package', command: chain('@clowder-ai/rsi-lab-portal', ['typecheck', 'lint', 'build', 'test']) },
     { name: 'PaaS campaign package', command: chain('@clowder-ai/paas-easter-egg', ['typecheck', 'build', 'test']) },

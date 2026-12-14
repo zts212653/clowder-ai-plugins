@@ -1,0 +1,44 @@
+{
+  "name": "@clowder-ai/feedback-intern",
+  "version": "0.1.0-alpha.6",
+  "description": "Manual CodeHub issue handoff with local feedback analysis and editable drafts",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./manifest": "./plugin.yaml"
+  },
+  "files": [
+    "dist",
+    "plugin.yaml",
+    "assets",
+    "README.md",
+    "README.en.md",
+    "npm-shrinkwrap.json",
+    "console"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "node scripts/prepare.mjs && tsc -p tsconfig.json && node scripts/build-ui.mjs",
+    "typecheck": "node scripts/prepare.mjs && tsc -p tsconfig.json --noEmit",
+    "lint": "pnpm typecheck",
+    "test": "pnpm build && node --test test/*.test.mjs",
+    "prepack": "pnpm build"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@clowder-ai/plugin-sdk": "0.3.0-beta.2-candidate.13",
+    "@types/node": "^20.17.0",
+    "typescript": "^5.7.0",
+    "esbuild": "0.28.1",
+    "marked": "18.1.2"
+  },
+  "private": true
+}

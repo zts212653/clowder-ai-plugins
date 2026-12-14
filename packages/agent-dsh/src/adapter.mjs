@@ -2,11 +2,17 @@ import { projectAcpTools } from '../../acp-runtime-utils/src/tool-events.mjs';
 import { isAcpTokenCount, projectAcpContextUsage } from '../../acp-runtime-utils/src/usage.mjs';
 import declaration from '../agent-adapter-v2.json' with { type: 'json' };
 import { createDshStdioAcp, dshOpenFailure } from './stdio-acp.mjs';
+import { readDshCatalog } from './model-catalog.mjs';
 import { configureNativePreferences } from './native-preferences.mjs';
 import { dshTurnInput } from './turn-input.mjs';
 import { openPlannedDsh } from './planned-acp.mjs';
 
 const capabilities = { carriers: declaration.adapters[0].carriers };
+const carrierMetadata = {
+  defaultCarrier: 'acp',
+  supportedCarriers: ['acp'],
+  supportsNativeTool: { acp: true },
+};
 
 const unavailable = {
   status: 'unavailable',
@@ -24,6 +30,14 @@ const promptUsageFields = {
 // Provider model IDs are opaque. Display only plain names supplied by the client.
 function modelName(value) {
   return typeof value === 'string' && value.trim() && !/^[{\[]/.test(value.trimStart()) ? value : undefined;
+}
+
+// Runtime evidence must be exactly what this native turn reported: plain, bounded, non-sentinel text.
+function nativeRuntimeModel(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= 512 &&
+    !/[\s\u0000-\u001f\u007f-\u009f]/.test(value) && value.toLowerCase() !== 'unknown'
+    ? value
+    : undefined;
 }
 
 function create() {
@@ -80,7 +94,9 @@ function create() {
             if (!nativeRuntime?.localSessions?.inspect) throw new Error('DeepSeek Harness native history unavailable');
             return nativeRuntime.localSessions.inspect(sessionId, signal);
           },
-          catalog({ providers, provider, model, savedModel }) {
+          catalog(input, context) {
+            if (!Array.isArray(input?.providers)) return readDshCatalog(input?.registeredAcp);
+            const { providers, provider, model, savedModel, effort } = input;
             const models = providers.flatMap((source) =>
               source.models.map((item) => ({
                 value: JSON.stringify([source.id, item.id]),
@@ -115,14 +131,37 @@ function create() {
                     defaultModelSource: 'tool_config',
                   }
                 : {}),
-              ...(!models.length ? { message: 'dsh_setup_credential_missing' } : {}),
+              ...(modelName(effort) && {
+                defaultEffort: effort,
+                defaultEffortLabel: effort,
+                defaultEffortSource: 'tool_config',
+              }),
+              ...(!models.length ? { message: 'model_catalog_not_configured' } : {}),
             };
           },
           async detect(_input, context) {
             const state =
               (await context?.nativeRuntime?.inspect?.(context.signal)) ??
               unavailable;
-            return state.status === 'ready' ? { ...state, requiresSetup: true, capabilities } : state;
+            // The Host inspection already reports real install/run evidence. A mere
+            // executable probe is not a reason to demand extra setup.
+            if (state.status !== 'ready') {
+              return {
+                ...state,
+                ...carrierMetadata,
+                onboardingEligible: false,
+                requiresSetup: true,
+                setupTarget: 'inline',
+                setupHint: '请确认 DeepSeek Harness Desktop 或 dsh CLI 已安装，并在本机完成登录后重试。',
+              };
+            }
+            return {
+              ...state,
+              ...carrierMetadata,
+              onboardingEligible: state.requiresSetup !== true,
+              ...(state.requiresSetup !== true && { requiresSetup: false }),
+              capabilities,
+            };
           },
           async openSession(input, context) {
             const runtime = context?.nativeRuntime;
@@ -162,6 +201,7 @@ function create() {
             });
             let hasOutput = false;
             let completionStarted = false;
+            let reportedRuntimeModel;
             let windowUsage;
             const tools = new Map();
             try {
@@ -178,7 +218,7 @@ function create() {
                 acp = reopened.acp;
               }
               if (input.preferences !== undefined || (session.fresh && dataPath && acp.readConfiguration)) {
-                await configureNativePreferences(acp, input.sessionId, nativeId, input.preferences ?? {}, dataPath, signal, session.fresh);
+                reportedRuntimeModel = await configureNativePreferences(acp, input.sessionId, nativeId, input.preferences ?? {}, dataPath, signal, session.fresh);
                 session.fresh = false;
               }
               if (!session.planned && !session.hostBacked) {
@@ -199,7 +239,11 @@ function create() {
                 if (frame.kind === 'terminal') {
                   completionStarted = true;
                   yield* turnInput.complete(acp, input.sessionId, signal);
-                  if (session.planned) await acp.release();
+                  const completed = frame.finalResponse && frame.stopReason === 'end_turn' && hasOutput;
+                  // The final response can be durable while Desktop is still closing on Windows.
+                  // A stalled close still has to be retired by the same Host Job before delivery.
+                  if (session.planned)
+                    await acp.release({ retireStalled: process.platform === 'win32' && completed });
                   const errorCode = signal.aborted ? undefined : frame.errorCode;
                   if (errorCode) yield {
                     type: 'error',
@@ -207,15 +251,14 @@ function create() {
                     message: frame.errorMessage ?? 'DeepSeek Harness ACP request rejected',
                     disposition: 'terminal',
                   };
-                  const completed =
-                    frame.finalResponse &&
-                    frame.stopReason === 'end_turn' &&
-                    hasOutput;
                   const promptUsage = Object.fromEntries(Object.entries(promptUsageFields).flatMap(([key, source]) => {
                     const value = frame.usage?.[source];
                     return isAcpTokenCount(value) ? [[key, value]] : [];
                   }));
                   const messageUsage = { ...windowUsage, ...promptUsage, ...turnInput.usage };
+                  const runtimeModel = input.acceptsRuntimeModelEvidence === true
+                    ? nativeRuntimeModel(reportedRuntimeModel)
+                    : undefined;
                   yield {
                     type: 'done',
                     outcome:
@@ -226,6 +269,9 @@ function create() {
                           : 'failed',
                     ...(errorCode ? { errorCode } : {}),
                     ...(Object.keys(messageUsage).length ? { messageUsage } : {}),
+                    ...(completed && !errorCode && !signal.aborted && runtimeModel !== undefined
+                      ? { nativeTurnEvidence: { nativeSessionId: nativeId, runtimeModel } }
+                      : {}),
                   };
                   return;
                 }

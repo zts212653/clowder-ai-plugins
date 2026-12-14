@@ -3,6 +3,9 @@ export const organizer = 'PaaS技术开发部';
 export const roles = ['architect', 'reviewer', 'designer'] as const;
 export type Role = typeof roles[number];
 export type Theme = 'white' | 'warm';
+export const editions = ['standard', 'gold'] as const;
+export type Edition = typeof editions[number];
+export const goldProbabilityPercent = 1;
 export interface Personalization { recipientHandle: string; userGoal: string; theme: Theme }
 export const breeds = ['布偶猫 · Ragdoll', '缅因猫 · Maine Coon', '暹罗猫 · Siamese'] as const;
 export type Breed = typeof breeds[number];
@@ -11,6 +14,9 @@ export interface Voucher extends Personalization {
   id: string;
   createdAt: number;
   issuedAt?: number;
+  /** Set once the workbench was opened automatically after issuance, so refreshes never re-open it. */
+  autoOpenedAt?: number;
+  edition?: Edition;
   seats: Seat[];
 }
 
@@ -34,13 +40,33 @@ export interface Host {
   storage: Storage;
   threads: {
     get(threadId: string): Promise<{ id: string } | null>;
-    getCats(threadId: string): Promise<{ routableNow: readonly Route[]; routableNotJoined: readonly Route[] }>;
+    getCats(threadId: string): Promise<{
+      routableNow: readonly Route[];
+      routableNotJoined: readonly Route[];
+      // The real Host also reports cats that are currently removed/unreachable.
+      notRoutable?: readonly Route[];
+    }>;
   };
   members: { list(): Promise<readonly { catId: string; displayName: string; available: boolean; nickname?: string }[]> };
-  messaging: { get(id: string): Promise<{
-    threadId: string; userId: string; content: string; timestamp: number;
-    from?: { kind: string; userId?: string };
-  } | null> };
+  messaging: {
+    get(id: string): Promise<{
+      threadId: string; userId: string; content: string; timestamp: number;
+      from?: { kind: string; userId?: string };
+    } | null>;
+    findSent?(input: { threadId: string; idempotencyKey: string }): Promise<{ messageId: string } | null>;
+    send?(input: {
+      threadId: string;
+      idempotencyKey: string;
+      payload: {
+        provenance: { epistemicStatus: 'inference' | 'user_intent' };
+        elements: readonly {
+          elementId: string;
+          kind: 'text' | 'rich_block';
+          payload: Readonly<Record<string, unknown>>;
+        }[];
+      };
+    }): Promise<{ messageId: string; threadId: string }>;
+  };
 }
 
 export class CampaignError extends Error {

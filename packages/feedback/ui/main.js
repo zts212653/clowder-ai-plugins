@@ -1,4 +1,4 @@
-import { bridge, call, copyImage, el, normalizePicture, beforeClose } from './bridge.js';
+import { bridge, call, copyImage, el, normalizePicture, beforeClose, claimIntent } from './bridge.js';
 import { reportPreview, reportReader, bindReportReader } from './report.js';
 import { feedbackForm, analysisSettings } from './form.js';
 import { feedbackHistory } from './history.js';
@@ -14,10 +14,112 @@ let pendingDraft=Promise.resolve();
 let pendingAction=Promise.resolve();
 let editVersion=0;
 let unbindReader;
-let viewingAnalysis;
+let closing=false;
 async function copyLink(url) {
   await bridge('clipboard.text',url);
   state.feedbackNotice='链接已复制，可在浏览器打开。';
+}
+const THREAD_ID=/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/;
+/** The Host projects the session URL for a real analysis run. Navigation never
+ * uses that URL and never accepts one from model output or the draft: the UI
+ * takes only the bare thread id from an exact http(s)://<Host origin>/thread/<id>
+ * URL and asks the Host to open its own origin. Query, hash, credentials,
+ * percent escapes, backslashes, dot segments and extra path are all refused. */
+function threadIdFromSessionUrl(url) {
+  if (typeof url !== 'string' || !url.length || url.length > 2048) return undefined;
+  if (/[\s\u0000-\u001f\u007f-\u009f\\%?#]/u.test(url)) return undefined;
+  const authorityStart=url.indexOf('://')+3;
+  const pathStart=url.indexOf('/',authorityStart);
+  if (pathStart<0||url.slice(authorityStart,pathStart).includes('@')||url.slice(pathStart).split('/').some(part=>part==='.'||part==='..')) return undefined;
+  try {
+    const target = new URL(url);
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return undefined;
+    if (target.username || target.password || target.search || target.hash) return undefined;
+    const match=/^\/thread\/([^/]+)$/.exec(target.pathname);
+    if (!match || !THREAD_ID.test(match[1])) return undefined;
+    return match[1];
+  } catch { return undefined; }
+}
+/** Runs only from the primary "open analysis session" click. It intentionally
+ * reads the real analysis.threadUrl itself, so no URL can be passed to the
+ * Host as a navigation target. */
+async function openAnalysisSession() {
+  const threadId = threadIdFromSessionUrl(state.analysis?.threadUrl);
+  if (!threadId) throw new Error('分析会话地址缺少可直达的会话 ID，请复制链接后在宿主打开');
+  const opened = await bridge('openThread', threadId);
+  if (opened !== true) throw new Error('宿主未确认打开分析会话，请复制链接后在宿主打开');
+  state.feedbackNotice='已请求宿主打开分析会话。';
+}
+/** Only the Host projection attached to this exact draft record can supply an
+ * analysis session. A stale context, a missing projection or a malformed URL
+ * hides the entry entirely, so no draft text can ever become a navigation
+ * target. */
+function analysisSession() {
+  const {analysis,journal,feedbackId,clientId,linkedThread,projectRef,projectRoot}=state;
+  if(!analysis||!journal||journal.id!==feedbackId)return undefined;
+  if(analysis.clientId!==undefined&&analysis.clientId!==clientId)return undefined;
+  if(analysis.linkedThreadId!==(linkedThread?.id))return undefined;
+  if((analysis.projectRef||projectRoot||'')!==(projectRef||projectRoot||''))return undefined;
+  const threadId=threadIdFromSessionUrl(analysis.threadUrl);
+  return threadId?{threadId,threadUrl:analysis.threadUrl}:undefined;
+}
+/** One compact content-line entry, reusing the existing direct bridge click. */
+function analysisSessionActions() {
+  const session=analysisSession();
+  if(!session)return undefined;
+  return el('div',{className:'analysis-actions analysis-session'},[
+    el('button',{type:'button',text:'打开分析会话',className:'primary',disabled:state.busy,onClick:openSessionFromClick}),
+    button('复制会话链接',()=>copyLink(session.threadUrl),'text'),
+  ]);
+}
+/** Cancels local waiting only; it never claims to terminate the Client run. */
+async function stopAnalysis() {
+  analysisEpoch++;clearTimeout(analysisTimer);
+  const result=await recordCall({op:'cancel-analysis'});
+  state.analysis=result.analysis;
+  state.stage='scope';
+  state.error='已停止等待，草稿已保留；这不会强制终止 Client，可打开分析对话查看。';
+}
+/** The click calls the bridge before the busy render or any other await, so a
+ * real button gesture remains the direct trigger. */
+function openSessionFromClick() {
+  if (state.busy) return;
+  state.busy = true; state.error = ''; state.feedbackNotice = '';
+  const pending = openAnalysisSession()
+    .catch(error => { state.error = error.message || '操作未完成，草稿已保留'; })
+    .finally(() => { state.busy = false; render(); });
+  render();
+  return pending;
+}
+/** Degraded fallback: the owner's own draft and the backend error only. The
+ * sanitized analysis material and collected logs are deliberately excluded. */
+function fallbackSummary() {
+  const title = String(state.report.title ?? '').trim() || '未命名反馈';
+  const body = String(state.report.body ?? '').trim();
+  const error = state.analysis?.error ?? state.error ?? '';
+  return [
+    '> **摘要稿（未排查）**',
+    '',
+    '> 分析未完成。以下仅为你的草稿摘要，尚未定位或排查，不能作为诊断结论。',
+    '',
+    `# ${title}`,
+    '',
+    body || '（没有正文）',
+    '',
+    '## 分析状态',
+    '',
+    error ? `分析未完成：${error}` : '分析未完成，草稿已保留。',
+    '',
+  ].join('\n');
+}
+async function copyFallbackSummary() {
+  await bridge('clipboard.text', fallbackSummary());
+  state.feedbackNotice='已复制摘要（未排查）。';
+}
+async function exportFallbackSummary() {
+  const receipt = await bridge('download', { filename: 'feedback-summary-unchecked.md', text: fallbackSummary(), mediaType: 'text/markdown; charset=utf-8' });
+  if (receipt !== true) throw new Error('宿主未确认导出摘要，请改用复制');
+  state.feedbackNotice='已导出摘要（未排查）。';
 }
 const checkRequestBudget = request=>{
   if(new Blob([JSON.stringify({input:request})]).size>15*1024*1024)throw new Error('图片合计过大，请减少图片或裁剪后再添加');
@@ -47,12 +149,51 @@ function input(label, field, multiline = false, copy = false) {
     ...(copy ? [button(field === 'title' ? '复制标题' : '复制报告正文', async () => { if (state.dirty) await saveReview(); await bridge('clipboard.text', state.report[field]); state.feedbackNotice = '已复制'; }, 'text')] : [])]),
     copy && multiline && state.preview ? reportReader(state.report[field], el) : shortTitle?el('div',{className:'prefixed-title'},[el('span',{text:`${state.report.kind??'bug'}:`}),control]):control]);
 }
+function emptyDraft(){
+  return ['edit','configure'].includes(state.stage)&&!state.report.body.trim()&&!state.report.attachments.length&&!state.linkedThread;
+}
+function hasDraftContent(){
+  return !!String(state.report.body||'').trim() || !!(state.report.attachments||[]).length || !!state.linkedThread ||
+    !!String(state.report.title||'').replace(/^(?:bug|feat):\s*/i,'').trim();
+}
+/** Turn the Host's neutral issueReport prefill into an editable draft. Only data,
+ * bounded and already sanitized by the Host; the plugin never submits it itself. */
+function diagnosticReport(payload){
+  const title=String(payload?.title||'').trim();
+  const summary=String(payload?.summary||payload?.hint||'').trim();
+  const details=String(payload?.detailsMarkdown||'').trim();
+  const origin=['自动诊断',payload?.issueId?`issue ${payload.issueId}`:'',payload?.threadId?`会话 ${payload.threadId}`:''].filter(Boolean).join(' · ');
+  const body=['## 自动诊断',title?`### ${title}`:'',summary,details?`### 诊断详情\n${details}`:'',`> 来源：${origin}`].filter(Boolean).join('\n\n').slice(0,100000);
+  return { title:`bug: ${(title||'自动诊断发现的问题').slice(0,184)}`, body };
+}
+function applyDiagnosticPrefill(payload){
+  if(!payload||typeof payload!=='object')return;
+  if(state.stage!=='edit'||hasDraftContent()){
+    state.pendingDiagnostic=payload;
+    state.feedbackNotice='已保留当前草稿，自动诊断上下文未写入。点「新建反馈」后会带入。';
+    render();
+    return;
+  }
+  const report=diagnosticReport(payload);
+  state.report={...state.report,title:report.title,body:report.body};
+  state.pendingDiagnostic=undefined;
+  state.feedbackNotice='已从自动诊断带入本次异常上下文，可补充说明后开始分析或提交。';
+  invalidate();
+  render();
+}
+function draftNotice(){
+  if(state.saveError)return state.saveError;
+  if(state.dirty)return emptyDraft()?'请填写描述或添加图片，空白内容未保存':'草稿有更新，将自动保存';
+  if(state.selectionSaved===false)return '草稿已保存，可从反馈记录继续';
+  return state.journal?'草稿已保存到反馈记录':'';
+}
 function invalidate() {
   state.dirty = true; state.consent = false; state.automatic = false;
   state.routeDirty = true;
   app.dataset.reviewDirty = 'true';
   editVersion++;
-  const status=document.querySelector('[data-save-status]');if(status)status.textContent=state.saveError||'草稿有更新，将自动保存';
+  const status=document.querySelector('[data-save-status]');if(status)status.textContent=draftNotice();
+  const save=document.querySelector('[data-save-draft]');if(save)save.disabled=state.busy||emptyDraft();
   const contextNotice=document.querySelector('[data-context-notice]');
   if(contextNotice)contextNotice.hidden=!state.contextChanged;
   if(['edit','configure','review','handoff'].includes(state.stage)) {clearTimeout(draftTimer);draftTimer=setTimeout(()=>{pendingDraft=pendingDraft.then(()=>saveDraft()).catch(error=>{state.error=`草稿暂未保存：${error.message}`;render();});},500);}
@@ -60,7 +201,7 @@ function invalidate() {
   document.querySelectorAll('[data-publish]').forEach(node => { node.disabled = true; node.setAttribute('aria-disabled', 'true'); });
 }
 async function saveDraft(asNew=false) {
-  if(!['edit','configure','review','handoff'].includes(state.stage)||(!state.dirty&&!asNew)||locked()||!hasDraft())return;
+  if(!['edit','configure','review','handoff'].includes(state.stage)||(!state.dirty&&!(asNew&&state.journal))||locked()||emptyDraft())return;
   const id=state.feedbackId, version=editVersion;
   const status=document.querySelector('[data-save-status]');if(status)status.textContent='正在保存草稿…';
   const saved=await recordCall({op:'save',draftOnly:asNew||['edit','configure'].includes(state.stage),targetId:state.targetId,clientId:state.clientId,projectRef:state.projectRef,linkedThreadId:state.linkedThread?.id??null,revision:asNew?undefined:state.revision,report:state.report},asNew?crypto.randomUUID():id);
@@ -79,17 +220,18 @@ async function saveDraft(asNew=false) {
       app.querySelector('[data-report-reader]')?.dispatchEvent(new Event('report-updated'));
     }
   }
-  if(status)status.textContent=version===editVersion?(saved.selectionSaved===false?'草稿已保存，可从反馈记录继续':'草稿已保存到反馈记录'):'草稿有更新，将自动保存';
+  if(status)status.textContent=draftNotice();
 }
-function hasDraft(){return state.journal||state.dirty;}
 async function flushDraft(){clearTimeout(draftTimer);await pendingDraft;await saveDraft();}
 async function startNew(){
   analysisEpoch++;clearTimeout(analysisTimer);clearTimeout(historyTimer);await flushDraft();
   await call({op:'new'});
+  const pending=state.pendingDiagnostic;
   Object.assign(state,{feedbackId:crypto.randomUUID(),report:{kind:'bug',title:'',body:'',attachments:[]},journal:undefined,revision:undefined,analysis:undefined,
     linkedThread:undefined,
     stage:'edit',dirty:false,consent:false,automatic:false,error:'',saveError:'',saveErrorCode:'',selectionSaved:true,projectRef:'',contextChanged:false,preview:true,
     reviewView:'report',reviewImage:0,reviewScroll:0,routeDirty:false,routeProblem:undefined,tokenIssue:undefined,githubCli:undefined,screenshotSelection:[],screenshotPreview:undefined,feedbackNotice:''});
+  if(pending){ state.pendingDiagnostic=undefined; applyDiagnosticPrefill(pending); }
 }
 async function showHistory(){
   analysisEpoch++;clearTimeout(analysisTimer);clearTimeout(historyTimer);await flushDraft();state.stage='history';state.draftToDelete=undefined;
@@ -113,7 +255,7 @@ async function openRecord(id,value,showResult=false){
   state.projectRef=value.journal.projectRef??value.analysis?.projectRef??'';
   const sameContext=matchesAnalysisContext(value.analysis);
   state.stage=value.journal.state==='published'?'published-report':value.journal.reviewReady||locked()?'review':'edit';
-  if(value.journal.state!=='published'&&sameContext&&(!state.linkedThread||value.analysis?.journalDigest===value.journal.digest)&&['prepared','preparing','starting','running','blocked'].includes(value.analysis?.state)){
+  if(value.journal.state!=='published'&&sameContext&&value.analysis?.journalDigest===value.journal.digest&&['prepared','preparing','starting','running','blocked'].includes(value.analysis?.state)){
     state.material=value.analysis.material;state.hash=value.analysis.hash;state.stage=value.analysis.state==='prepared'?'scope':'analyzing';
     if(state.stage==='analyzing')analysisTimer=setTimeout(refreshAnalysis,1500);
   }else if(value.analysis?.state==='ready'&&!locked()){
@@ -122,7 +264,7 @@ async function openRecord(id,value,showResult=false){
     else if(showResult)state.stage='analysis-result';
   }
   if(state.stage==='review'&&!locked())await checkRoute();
-  if(value.journal.state!=='published'&&['failed','interrupted'].includes(value.analysis?.state))state.error=value.analysis.error;
+  if(value.journal.state!=='published'&&['failed','cancelled','interrupted'].includes(value.analysis?.state))state.error=value.analysis.error;
 }
 function matchesAnalysisContext(analysis) {
   return analysis && analysis.clientId===state.clientId && analysis.linkedThreadId===state.linkedThread?.id &&
@@ -217,13 +359,18 @@ async function addFiles(files) {
   invalidate();
 }
 async function saveReview(checkTarget = true) {
-  if(!['review','handoff'].includes(state.stage) || app.dataset.stage === 'analyzing'){
+  if(emptyDraft())throw new Error('请填写描述或添加图片');
+  const reviewing=['review','handoff'].includes(state.stage);
+  if(!reviewing || app.dataset.stage === 'analyzing'){
     Object.assign(state,{reviewView:'report',reviewImage:0,reviewScroll:0,preview:true});
   }
   await flushDraft();
-  const saved = await recordCall({ op: 'save', targetId: state.targetId, clientId: state.clientId, projectRef: state.projectRef, linkedThreadId:state.linkedThread?.id??null, revision: state.revision, report: state.report });
-  Object.assign(state, saved, { report: saved.journal.report, dirty: false, consent: false, stage: 'review',saveError:'',saveErrorCode:'' });
-  state.automatic = false;
+  // In review, flushDraft already adopts the full report returned by the journal.
+  if(!reviewing || !state.journal?.reviewReady || state.report!==state.journal.report){
+    const saved = await recordCall({ op: 'save', targetId: state.targetId, clientId: state.clientId, projectRef: state.projectRef, linkedThreadId:state.linkedThread?.id??null, revision: state.revision, report: state.report });
+    Object.assign(state, saved, { report: saved.journal.report, dirty: false, saveError:'',saveErrorCode:'' });
+  }
+  Object.assign(state,{consent:false,stage:'review',automatic:false});
   if (checkTarget) await checkRoute();
 }
 async function checkRoute() {
@@ -252,6 +399,7 @@ async function prepareAnalysis() {
   Object.assign(state, prepared, { stage: 'scope',contextChanged:false });
 }
 async function configureAnalysis() {
+  if(emptyDraft())throw new Error('请填写描述或添加图片');
   await flushDraft();
   state.linkedClients=state.linkedThread ? (await recordCall({op:'analysis-members'})).clients : undefined;
   const clients=state.linkedClients ?? state.clients;
@@ -266,6 +414,22 @@ async function analyze() {
     state.analysis = result.analysis;
     analysisTimer = setTimeout(refreshAnalysis, 1500);
   } catch (error) { state.stage = 'scope'; throw error; }
+}
+/** The preview's member choice is the final consent to send. If it differs from
+ * the member the material was prepared for, re-prepare first so the confirmed
+ * hash (and the backend's stored catId) always belong to the member clicked. */
+async function chooseAnalysisMember(clientId) {
+  if (!clientId) throw new Error('请选择分析成员');
+  const preparedFor = state.analysis?.clientId;
+  const sameMember = preparedFor === undefined ? state.clientId === clientId : preparedFor === clientId;
+  if (!state.hash || !sameMember) {
+    state.clientId = clientId;
+    const prepared = await recordCall({ op: 'prepare-analysis', report: state.report, logs: state.report.kind !== 'feat', projectRef: state.projectRef, clientId, journalDigest: state.journal?.digest });
+    Object.assign(state, prepared, { stage: 'scope', contextChanged:false });
+  } else {
+    state.clientId = clientId;
+  }
+  await analyze();
 }
 async function submit() {
   if (!state.automatic || !state.consent || state.dirty) throw new Error('请先检查提交方式，并确认完整内容和图片');
@@ -307,7 +471,8 @@ async function refreshAnalysis() {
     if (analysis?.id !== runId) { state.stage = 'scope'; state.error = '分析已在其他窗口变化，请重新打开检查。'; render(); return; }
     state.analysis = analysis;
     if (analysis?.state === 'ready') {
-      state.report.title = analysis.title; state.report.body = analysis.body; state.dirty = true;
+      state.report = {...state.report,title:analysis.title,body:analysis.body};
+      state.dirty = true; state.routeDirty = true;
       state.stage = 'review';
       await run(saveReview);
       return;
@@ -327,6 +492,8 @@ async function refreshAnalysis() {
   if (current()) analysisTimer = setTimeout(refreshAnalysis, 1500);
 }
 function renderReview(content, footer) {
+  const sessionActions=analysisSessionActions();
+  if(sessionActions)content.append(sessionActions);
   const attachments = state.report.attachments;
   const deliveryView = state.reviewView !== 'report';
   const showImages = state.reviewView === 'images' && attachments.length > 0;
@@ -429,8 +596,9 @@ function renderReview(content, footer) {
   if (state.journal?.issue && issueMayExist()) route.append(button('复制待核验的 Issue 链接',()=>copyLink(state.journal.issue.url),'text'));
   if (state.stage === 'submitting') route.append(note('正在提交并核验回执…','review-route-condition hint'));
 
-  const summarySources=!deliveryView && /^## 我的原话$/m.test(state.report.body) && /^## 已有分析$/m.test(state.report.body);
-  content.append(reviewTabs,...(summarySources?[note('草稿包含我的原话和已有分析','hint summary-draft-sources')]:[]),el('div',{className:'review-layout','data-delivery':deliveryView,'data-has-images':showImages},[
+  const summarySources=!deliveryView && !state.report.body.startsWith('> **诊断分析稿**') &&
+    (state.report.body.startsWith('> **摘要稿（未排查）**') || /^## 我的原话$/m.test(state.report.body) && /^## 已有分析$/m.test(state.report.body));
+  content.append(reviewTabs,...(summarySources?[note('摘要稿（未排查） · 草稿包含我的原话和已有分析','hint summary-draft-sources')]:[]),el('div',{className:'review-layout','data-delivery':deliveryView,'data-has-images':showImages},[
     documentArea,el('div',{className:'review-side'},[...(photos?[photos]:[]),route]),
   ]));
 
@@ -582,13 +750,16 @@ function render() {
     el('div',{className:'feedback-nav'},[button('新建反馈',startNew,'text'),button('反馈记录',showHistory,'secondary')])])]);
   const content = el('section', { className: 'content' }); const footer = el('footer');
   if (state.error) content.append(el('p', { role: 'alert', className: 'error', text: state.error }));
-  if (state.feedbackNotice && ['scope','analyzing','published-report','thread-context'].includes(state.stage)) {
+  if(state.analysis?.viewError && displayingAnalysis()) content.append(el('div',{role:'alert',className:'error'},[
+    el('span',{text:`报告已保存，已读标记未同步：${state.analysis.viewError}`}),
+    button('重试标记已读',()=>{state.analysis.viewError='';},'text'),
+  ]));
+  if (state.feedbackNotice && ['edit','scope','analyzing','analysis-result','published-report','thread-context'].includes(state.stage)) {
     content.append(el('p',{role:'status',className:'hint',text:state.feedbackNotice}));
   }
   if(['edit','configure','review','handoff'].includes(state.stage)){
-    footer.append(el('span',{'data-save-status':'',className:state.saveError?'error':'hint',text:state.saveError||
-      (state.selectionSaved===false?'草稿已保存，可从反馈记录继续':state.journal&&!state.dirty?'草稿已保存到反馈记录':hasDraft()?'草稿有更新，将自动保存':'')}));
-    if(state.saveErrorCode==='revision_conflict')footer.append(button('另存为新草稿',()=>saveDraft(true)));
+    footer.append(el('span',{'data-save-status':'',className:state.saveError?'error':'hint',text:draftNotice()}));
+    if(state.saveErrorCode==='revision_conflict')footer.append(button('另存为新草稿',()=>saveDraft(true),'secondary',emptyDraft()));
   }
   if (state.stage === 'history') {
     if(state.feedbackNotice)content.append(el('p',{role:'status',className:'hint',text:state.feedbackNotice}));
@@ -622,8 +793,12 @@ function render() {
     const linked = state.linkedThread;
     const threadControl = linked ? button(`会话：${linked.title || '未命名会话'}`,()=>showThread(linked),'secondary thread-name') :
       button('关联已有会话',()=>browseThreads(),'secondary');
+    const sessionActions=analysisSessionActions();
+    if(sessionActions)content.append(sessionActions);
     content.append(...feedbackForm(state,{input,note,button,pictureCards,addFiles,invalidate,run,render,threadControl}));
-    footer.append(button('保存草稿',flushDraft,'text'),button('直接反馈',saveReview),button(linked?'在原会话分析':'生成分析报告',configureAnalysis,'primary'));
+    const save=button('保存草稿',flushDraft,'text',emptyDraft());
+    save.dataset.saveDraft='';
+    footer.append(save,button('直接反馈',saveReview),button(linked?'在原会话分析':'生成分析报告',configureAnalysis,'primary'));
     if(state.analysis?.state==='ready'&&matchesAnalysisContext(state.analysis))footer.append(button('查看本条分析报告',async()=>{state.report.title=state.analysis.title;state.report.body=state.analysis.body;await saveReview();},'text'));
   } else if (state.stage === 'choose-thread') {
     const { items, next }=state.threadPage;
@@ -684,22 +859,54 @@ function render() {
     content.append(el('p',{'data-context-notice':'',role:'status',className:'notice',text:'分析上下文已改变，需要重新分析。现有正文会保留，便于继续编辑。',hidden:!state.contextChanged}));
     footer.append(button('返回填写',async()=>{await flushDraft();state.stage='edit';},'text'),button('跳过分析',saveReview),button('准备分析材料',prepareAnalysis,'primary',!clients.some(client=>client.id===state.clientId)));
   } else if (['scope', 'analyzing'].includes(state.stage)) {
-    const client = state.clients.find(c=>c.id===(state.analysis?.clientId??state.clientId));
+    const clients = state.linkedClients ?? state.clients;
+    const client = clients.find(c=>c.id===(state.analysis?.clientId??state.clientId));
     const summary=state.analysis?.summary;
-    content.append(el('div', { className: 'notice', text: summary ? `正在由 ${client?.label ?? '原会话成员'} 根据你提供的文字和已有分析整理草稿。`
-      : `分析成员：${client?.label ?? '已选成员'} · ${client?.model ?? ''}。${state.report.kind === 'feat' ? '版本和功能建议' : '版本、问题描述及近期错误线索'}先在本地脱敏，再交给该成员分析；如其模型在云端，脱敏材料会发送到该模型。截图不交给模型。` }),
+    const failed=['failed', 'cancelled', 'interrupted'].includes(state.analysis?.state);
+    const preparedFor=state.analysis?.clientId ?? state.clientId;
+    content.append(el('div', { className: 'notice', text: summary ? `摘要稿（未排查） · 由 ${client?.label ?? '原会话成员'} 根据你提供的文字和已有分析整理。`
+      : `${state.report.kind === 'feat' ? '功能建议稿' : '诊断分析稿'} · 分析成员：${client?.label ?? '已选成员'} · ${client?.model ?? ''}。${state.report.kind === 'feat' ? '版本和功能建议' : '版本、问题描述及最近 30 分钟的错误、请求和卡顿线索'}先在本地脱敏，再交给该成员分析；如其模型在云端，脱敏材料会发送到该模型。截图不交给模型。` }),
       note('仅生成报告，不执行修复或创建 Issue。完成后会再次脱敏，并展示完整标题和正文供你检查。'),
       el('details',{},[el('summary',{text:'查看将发送的脱敏材料'}),el('textarea', { className: 'material', value: state.material, readOnly: true, 'aria-label': '脱敏分析材料' })]));
-    if (state.stage === 'analyzing') content.append(el('div',{className:'analysis-progress',role:'status','aria-live':'polite'},[
-      el('p',{'data-analysis-progress':'',text:state.analysis?.progress ?? '请求已发送，等待 Agent 开始分析'}),
+    const sessionActions=analysisSessionActions();
+    if(sessionActions)content.append(sessionActions);
+    // The member's explicit choice here is the consent to send. Nothing is
+    // preselected, so opening, restoring or re-rendering can never send.
+    if (state.stage === 'scope' && !summary && !failed && state.hash && clients.length) {
+      content.append(el('fieldset',{className:'analysis-consent'},[
+        el('legend',{text:'选择分析成员（选中即发送）'}),
+        note(`材料已按「${client?.label ?? preparedFor}」准备。选中任一成员即把这份脱敏材料发送给该成员并开始分析；更换成员会先用新成员重新准备同一份材料。不会自动发送。`,'hint'),
+        ...clients.map(member=>el('label',{className:'check'},[
+          el('input',{type:'radio',name:'analysis-member-confirm',value:member.id,disabled:state.busy,
+            onChange:()=>run(()=>chooseAnalysisMember(member.id))}),
+          el('span',{text:`${member.label} · ${member.model} — 选中将发送${member.id===preparedFor?'（材料已按此成员准备）':''}`}),
+        ])),
+      ]));
+    }
+    if (state.stage === 'analyzing') content.append(el('div',{className:'analysis-progress'},[
+      el('div',{className:'analysis-progress-head'},[
+        el('p',{role:'status','aria-live':'polite','data-analysis-progress':'',text:state.analysis?.progress ?? '请求已发送，等待 Agent 开始分析'}),
+        el('button',{type:'button',className:'analysis-stop','aria-label':'停止等待，保留草稿',title:'停止等待，保留草稿',disabled:state.busy,
+          onClick:()=>run(stopAnalysis)},[el('span',{className:'analysis-stop-glyph','aria-hidden':'true'})]),
+      ]),
       el('p',{'data-analysis-elapsed':'',className:'hint',text:'完成后会自动展示报告，可关闭面板稍后回来。'})]));
-    if (state.analysis?.threadUrl) content.append(button(state.linkedThread?'复制原会话链接':'复制分析会话链接',()=>copyLink(state.analysis.threadUrl),'text'));
+    if (failed || state.error) content.append(el('div',{className:'analysis-fallback'},[
+      ...(state.analysis?.error && state.analysis.error!==state.error ? [el('p',{role:'alert',className:'error',text:state.analysis.error})] : []),
+      note('分析未完成，草稿已保留。下面的摘要未排查，不代表已定位原因，也不能作为诊断结论。','notice'),
+      el('div',{className:'analysis-fallback-actions'},[
+        button('复制摘要（未排查）',copyFallbackSummary,'secondary'),
+        button('导出摘要（未排查）',exportFallbackSummary,'text'),
+      ]),
+    ]));
     if (['blocked', 'preparing'].includes(state.analysis?.state)) content.append(note(state.analysis.error || 'Client 需要处理，请打开分析对话。', 'notice'));
-    if (state.stage === 'analyzing') footer.append(button('停止等待，保留草稿', async () => { analysisEpoch++; clearTimeout(analysisTimer); const result = await recordCall({ op: 'cancel-analysis' }); state.analysis = result.analysis; state.stage = 'scope'; state.error = '已停止等待；这不会强制终止 Client，可打开分析对话查看。'; }));
-    else if(summary)footer.append(button('返回关联会话',()=>showThread(state.linkedThread),'text'),
+    if (state.stage === 'analyzing') {
+      footer.append(button('分析中…', () => {}, 'primary', true));
+    } else if(summary) footer.append(button('返回关联会话',()=>showThread(state.linkedThread),'text'),
       button('重新总结',()=>summarizeThread(state.linkedThread),'primary'));
-    else footer.append(button('更改分析设置',configureAnalysis,'text'),button('跳过分析', saveReview), ['failed', 'cancelled', 'interrupted'].includes(state.analysis?.state)
-      ? button('重新准备材料', prepareAnalysis, 'primary') : button('开始分析', analyze, 'primary', !state.clientId));
+    else {
+      footer.append(button('更改分析设置',configureAnalysis,'text'),button('跳过分析', saveReview));
+      if (failed || !state.hash) footer.append(button('重新准备材料', prepareAnalysis, 'primary'));
+    }
   } else if (['review', 'handoff', 'submitting'].includes(state.stage)) {
     content.className='content review-content';
     footer.className='review-footer';
@@ -707,6 +914,8 @@ function render() {
   } else if (state.stage === 'analysis-result') {
     content.className='content review-content';
     content.append(el('h2',{text:state.analysis.title}),reportReader(state.analysis.body,el));
+    const sessionActions=analysisSessionActions();
+    if(sessionActions)content.append(sessionActions);
     footer.append(button('返回反馈草稿',()=>openRecord(state.feedbackId),'primary'));
   } else if (state.stage === 'published-report') {
     const { issue, report } = state.journal;
@@ -735,17 +944,22 @@ function render() {
   else unbindReader=undefined;
   markDisplayedAnalysis();
 }
+function displayingAnalysis() {
+  const {analysis,journal}=state;
+  return state.stage==='analysis-result' || state.stage==='review' && state.reviewView==='report' && state.preview &&
+    !state.dirty && !state.saveError && journal?.id===state.feedbackId && journal.reviewReady &&
+    state.report.title===analysis.title && state.report.body===analysis.body &&
+    journal.report.title===analysis.title && journal.report.body===analysis.body;
+}
 function markDisplayedAnalysis() {
   const analysis=state.analysis;
-  if(document.hidden || state.busy || analysis?.state!=='ready' || analysis.viewed || viewingAnalysis===analysis) return;
-  const displayingResult=state.stage==='analysis-result' || state.stage==='review' && state.reviewView==='report' &&
-    state.report.title===analysis.title && state.report.body===analysis.body;
-  if(!displayingResult)return;
-  viewingAnalysis=analysis;
-  const feedbackId=state.feedbackId;
-  void recordCall({op:'view-analysis',runId:analysis.id},feedbackId)
-    .then(()=>{analysis.viewed=true;},()=>{})
-    .finally(()=>{if(viewingAnalysis===analysis)viewingAnalysis=undefined;});
+  if(closing || document.hidden || state.busy || analysis?.state!=='ready' || analysis.viewed || analysis.viewRequest || analysis.viewError || !displayingAnalysis())return;
+  analysis.viewRequest=recordCall({op:'view-analysis',runId:analysis.id})
+    .then(()=>{analysis.viewed=true;},error=>{
+      analysis.viewError=error.message||'请重试';
+      if(state.analysis===analysis)render();
+    })
+    .finally(()=>{delete analysis.viewRequest;});
 }
 document.addEventListener('visibilitychange',markDisplayedAnalysis);
 render();
@@ -759,10 +973,12 @@ app.addEventListener('paste', event => {
 });
 beforeClose(async()=>{
   await pendingAction;
+  closing=true;
   await run(async()=>{
-    try { await flushDraft(); void bridge('close'); }
+    try { await flushDraft(); await state.analysis?.viewRequest; void bridge('close'); }
     catch(error) { await bridge('close.cancel'); throw error; }
   });
+  closing=false;
 }).catch(error=>{state.error=`关闭前自动保存不可用，请更新宿主：${error.message}`;render();});
 run(async()=>{
   const initial=await call({op:'bootstrap',resume:true});state.targets=initial.targets;state.clients=initial.clients??[];state.items=initial.items??[];
@@ -770,4 +986,6 @@ run(async()=>{
   const selectedUnread=state.items.some(item=>item.unread && item.id===initial.journal?.id);
   if(!selectedUnread && state.items.some(item=>item.unread)) await showHistory();
   else if(initial.journal)await openRecord(initial.journal.id,initial,selectedUnread);
+  const intent=await claimIntent('issueReport').catch(()=>null);
+  if(intent) applyDiagnosticPrefill(intent);
 });

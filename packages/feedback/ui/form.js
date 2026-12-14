@@ -25,9 +25,10 @@ export function analysisSettings(state, {invalidate,note,clients}) {
   member.value=state.clientId;
   return el('div',{className:'analysis-settings'},[
     el('h2',{text:'由谁来分析？'}),note(state.linkedThread
-      ? `将在「${state.linkedThread.title || '未命名会话'}」继续分析，并使用该会话的项目。`
-      : '选好分析成员和项目，再检查将发送的脱敏材料。'),
-    el('label',{className:'field'},[el('span',{className:'label',text:'分析成员'}),member]),
+      ? `将在「${state.linkedThread.title || '未命名会话'}」继续分析，并使用该会话的项目。先准备材料，预览后再选择成员发送。`
+      : '选好分析成员和项目，先准备脱敏材料；预览后选择成员才会发送，准备阶段不会发送。'),
+    el('label',{className:'field'},[el('span',{className:'label',text:'分析成员（用于准备材料）'}),member,
+      el('span',{className:'hint',text:'这一步只准备材料，不会发送。'})]),
     ...(!state.linkedThread?[el('label',{className:'field'},[el('span',{className:'label',text:'相关项目目录（可选）'}),
       el('input',{'aria-label':'相关项目目录',type:'text',value:state.projectRef,maxLength:4096,placeholder:'留空使用当前实例的项目',disabled:state.busy,onInput:event=>updateContext('projectRef',event.target.value)})])]:[])]);
 }

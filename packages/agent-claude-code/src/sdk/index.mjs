@@ -1,5 +1,5 @@
 import { addAbortListener } from 'node:events';
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
 import { readNdjson } from '../../../acp-runtime-utils/src/ndjson.mjs';
 import { assistantTextEvent } from '../assistant-text-event.mjs';
 import { claudeNativeOptions, detectClaudeNative } from '../native-configuration.mjs';
@@ -12,45 +12,68 @@ import { nativeProfileInitError, nativeProfileSdkOptions, readNativeProfileLaunc
 import { ClaudeSdkTurnInputState, consumedClientInputIds, createSdkUserMessage } from './turn-input-state.ts';
 
 const nativeIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const carrierMetadata = {
+  defaultCarrier: 'sdk',
+  supportedCarriers: ['sdk', 'cli'],
+  supportsNativeTool: { sdk: true, cli: true },
+};
+const withCarrierMetadata = (state) => ({
+  ...carrierMetadata,
+  ...state,
+  ...(state.status === 'ready' && { onboardingEligible: true }),
+});
 
 async function inspectPlannedSession(runtime, hostSessionId, signal) {
-  const coordinates = await runtime.prepare({ hostSessionId }, signal);
-  const planId = (coordinates.existingProfile ? 'sdk-native-open' : 'sdk-open') +
-    (coordinates.readOnly ? '-read-only' : '');
-  const process = await runtime.openProcess({ hostSessionId, planId }, signal);
+  let phase = 'preparation';
+  let process;
   try {
+    const coordinates = await runtime.prepare({ hostSessionId }, signal);
+    const planId = (coordinates.existingProfile ? 'sdk-native-open' : 'sdk-open') +
+      (coordinates.readOnly ? '-read-only' : '');
+    phase = 'launch';
+    process = await runtime.openProcess({ hostSessionId, planId }, signal);
+    phase = 'inspection';
     await process.endInput();
     const [records, exits] = await Promise.all([
       Array.fromAsync(readNdjson(process.stdout)),
       Array.fromAsync(process.exit),
     ]);
-    return records.length === 1 && records[0].available === true && exits[0]?.code === 0 ? coordinates : undefined;
+    const inspection = exits[0]?.code === 0 && records.length === 1 ? records[0] : undefined;
+    if (inspection?.available === true) return { coordinates };
+    return inspection?.reason === 'subscription_login_required'
+      ? { reason: 'Claude SDK requires a local subscription login or an explicitly selected managed API key account' }
+      : {};
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error?.message === 'Agent existing profile inspection rejected launch (profile_not_private)')
+      return { reason: 'The Claude SDK profile failed the local privacy check' };
+    if (error?.message === 'Agent existing profile inspection rejected launch (workspace_unsafe)')
+      return { reason: 'The Claude SDK workspace failed the local settings safety check' };
+    return { reason: 'Claude SDK native session ' + phase + ' failed' };
   } finally {
-    await process.terminate();
+    await process?.terminate();
   }
 }
 
-async function readPlannedVersion({ requestId, planId }, { nativeRuntime, signal }) {
+async function readPlannedBanner({ requestId, planId }, { nativeRuntime, signal }) {
   const process = await nativeRuntime.openProcess({ hostSessionId: requestId, planId }, signal);
   try {
     await process.endInput();
-    const decoder = new TextDecoder();
-    let size = 0;
-    let banner = '';
-    const stdout = (async () => {
-      for await (const chunk of process.stdout) {
+    const readBanner = async (stream) => {
+      const decoder = new TextDecoder();
+      let size = 0;
+      let banner = '';
+      for await (const chunk of stream) {
         size += chunk.byteLength;
         if (size > 16 * 1024) throw new Error('Claude version banner exceeded its limit');
         banner += decoder.decode(chunk, { stream: true });
       }
-      return banner + decoder.decode();
-    })();
-    const [output, exits] = await Promise.all([
-      stdout,
-      Array.fromAsync(process.exit),
-      process.stderr ? Array.fromAsync(process.stderr) : Promise.resolve([]),
+      return stripVTControlCharacters(banner + decoder.decode()).trim();
+    };
+    const [stdout, stderr, exits] = await Promise.all([
+      readBanner(process.stdout), readBanner(process.stderr ?? []), Array.fromAsync(process.exit),
     ]);
-    return exits[0]?.code === 0 ? parseClaudeStableVersion(output) : undefined;
+    return exits[0]?.code === 0 ? stdout || stderr : '';
   } finally {
     await process.terminate();
   }
@@ -84,19 +107,27 @@ export function createClaudeSdkAdapter(query) {
       async detect(input, context) {
         if (input.planId) {
           try {
-            const version = await readPlannedVersion(input, context);
+            const banner = await readPlannedBanner(input, context);
+            const version = parseClaudeStableVersion(banner);
+            const cliVersion = !version && parseClaudeStableVersion(banner, 0);
+            if (cliVersion) {
+              const cli = await detectClaudeNative(context, { requiresExplicitModel: true }, { status: 'ready', version: cliVersion });
+              if (cli.status === 'ready') return withCarrierMetadata({
+                ...cli, defaultCarrier: 'cli', supportedCarriers: ['cli'], supportsNativeTool: { sdk: false, cli: true },
+              });
+            }
             if (!version) return { status: 'unavailable', reason: 'claude_v2_native_executable_unavailable' };
-            return detectClaudeNative(context, { requiresExplicitModel: true }, { status: 'ready', version });
+            return withCarrierMetadata(await detectClaudeNative(context, { requiresExplicitModel: true, sdk: true }, { status: 'ready', version }));
           }
           catch {
             context.signal.throwIfAborted();
             return { status: 'unavailable', reason: 'claude_v2_native_executable_unavailable' };
           }
         }
-        const state = await detectClaudeNative(context, { requiresExplicitModel: true });
+        const state = await detectClaudeNative(context, { requiresExplicitModel: true, sdk: true });
         if (!state) return { status: 'unavailable' };
         const { reason, ...metadata } = state;
-        return metadata;
+        return withCarrierMetadata(metadata);
       },
       options: claudeNativeOptions,
       catalog: (input, context) => input.planId
@@ -143,31 +174,36 @@ export function createClaudeSdkAdapter(query) {
         }
       },
       openSession(input, context) {
-        if (!input.instructions.trim() || activeTurns.has(input.sessionId)) {
-          return { ok: false, code: 'failed', reason: 'Claude SDK session is unavailable' };
-        }
-        const nativeId = input.resume?.nativeSessionId;
+        if (activeTurns.has(input.sessionId))
+          return { ok: false, code: 'session_busy', reason: 'Claude SDK session has an active turn' };
+        const previous = sessions.get(input.sessionId);
+        const nativeId = input.resume?.nativeSessionId ?? (previous?.cwd === input.cwd ? previous?.nativeId : undefined);
+        const instructions = input.instructions ?? '';
         if (nativeId && !nativeIdPattern.test(nativeId)) {
           return { ok: false, code: 'resume_unavailable', reason: 'Invalid Claude SDK session ID' };
         }
-        const previous = sessions.get(input.sessionId);
         const nativeProfileLaunch = readNativeProfileLaunch(input.nativeProfileLaunch);
         if ((input.nativeProfileLaunch !== undefined && (!nativeProfileLaunch || !context?.nativeRuntime?.openProcess))
           || (previous && !isDeepStrictEqual(previous.nativeProfileLaunch, nativeProfileLaunch))) {
           return { ok: false, code: 'failed', reason: 'Claude native profile grant is unavailable' };
         }
         const opened = (planned) => {
-          sessions.set(input.sessionId, { ...input, nativeId, nativeProfileLaunch, planned });
+          sessions.set(input.sessionId, { ...input, instructions, nativeId, nativeProfileLaunch, planned });
           // The SDK still verifies that the actual native process opens the selected identity.
           return { ok: true, binding: nativeId ? { state: 'bound', nativeSessionId: nativeId } : { state: 'pending_first_input' } };
         };
         const runtime = context?.nativeRuntime;
         if (!nativeProfileLaunch && runtime?.prepare && runtime.openProcess)
-          return inspectPlannedSession(runtime, input.sessionId, context.signal).then((planned) => (
-            planned ? opened(planned) : {
-              ok: false, code: nativeId ? 'resume_unavailable' : 'failed', reason: 'Exact Claude Code session is unavailable',
+          return inspectPlannedSession(runtime, input.sessionId, context.signal).then(({ coordinates, reason }) => (
+            coordinates ? opened(coordinates) : {
+              ok: false,
+              code: !reason && nativeId ? 'resume_unavailable' : 'failed',
+              reason: reason ?? (nativeId ? 'Claude SDK could not verify the saved session' : 'Claude SDK native profile is not ready'),
             }
-          ));
+          ), () => {
+            context.signal.throwIfAborted();
+            return { ok: false, code: 'failed', reason: 'Claude SDK native session preflight failed' };
+          });
         return opened();
       },
       async *startTurn(input, context) {
@@ -240,6 +276,7 @@ export function createClaudeSdkAdapter(query) {
               })(),
             };
           }
+          const instructions = [session.instructions, appendInstructions].filter((text) => text?.trim()).join('\n\n');
           queryStream = query({
             prompt: turn.inputs.input,
             options: {
@@ -247,7 +284,7 @@ export function createClaudeSdkAdapter(query) {
               cwd: session.cwd,
               pathToClaudeCodeExecutable: 'claude',
               env: { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
-              systemPrompt: { type: 'custom', prompt: [session.instructions, appendInstructions].filter(Boolean).join('\n\n'), snapshot: false },
+              ...(instructions && { systemPrompt: { type: 'custom', prompt: instructions, snapshot: false } }),
               model: session.model,
               effort: session.effort,
               ...(resume ? { resume } : {}),

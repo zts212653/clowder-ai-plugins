@@ -10,6 +10,7 @@
  */
 
 import { openAsBlob } from 'node:fs';
+import { basename } from 'node:path';
 
 import * as lark from '@larksuiteoapi/node-sdk';
 import { DEFAULT_QUICK_ACTIONS, type ConnectorLogger, type MessageEnvelope, type RichBlock } from './types.js';
@@ -503,7 +504,10 @@ export class FeishuAdapter {
     // Audio delivery means deliveryTypeFor verified an .opus source path, but
     // the Host may supply a display name without an extension — Feishu rejects
     // a file_type/file_name mismatch, so the name must also end in .opus.
-    let fileName = displayFileName ?? filePath.split('/').pop() ?? 'file';
+    // The materialized path is platform-native (backslashes on Windows). A
+    // slash split leaves the whole temporary path as the provider file name,
+    // so only the platform basename may reach Feishu.
+    let fileName = displayFileName ?? (basename(filePath) || 'file');
     if (type === 'audio' && !fileName.toLowerCase().endsWith('.opus')) {
       fileName = `${fileName}.opus`;
     }

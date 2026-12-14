@@ -61,9 +61,13 @@ function projectDefaults(models, settings, requestedModel, environmentDefaults) 
       defaultModelLabel: (findChoice(defaultModel) ?? findChoice(resolveModel(defaultModel)))?.label ?? defaultModel,
       defaultModelSource: 'tool_config',
     }),
-    ...(defaultEffort && { defaultEffort, defaultEffortSource: 'tool_config' }),
+    ...(defaultEffort && { defaultEffort, defaultEffortLabel: defaultEffort, defaultEffortSource: 'tool_config' }),
     ...(selection && { selectedModel: selection }),
-    ...(selectedEffort && { selectedEffort, selectedEffortSource: 'tool_config' }),
+    ...(selectedEffort && {
+      selectedEffort,
+      selectedEffortLabel: selectedEffort,
+      selectedEffortSource: 'tool_config',
+    }),
   };
 }
 

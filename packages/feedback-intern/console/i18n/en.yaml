@@ -1,0 +1,6 @@
+plugin:
+  entry: CodeHub feedback
+  desc: Review a sanitized report and create a CodeHub issue or suggestion yourself
+load:
+  loading: Opening…
+  error: Could not open CodeHub feedback.

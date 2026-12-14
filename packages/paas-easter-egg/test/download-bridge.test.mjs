@@ -10,6 +10,7 @@ for (const error of [undefined, 'plugin frame message download', 'Invalid downlo
     const calls = [];
     let receive;
     const parent = { postMessage(message) {
+      if (message.type === 'ready') return;
       calls.push(message);
       const { channel, nonce, requestId } = message;
       const response = error && message.type === 'download' ? { error } : { result: true };
@@ -21,13 +22,11 @@ for (const error of [undefined, 'plugin frame message download', 'Invalid downlo
     });
     const html = '<!doctype html><p>凭证</p>';
     const attempt = bridge.downloadHtml('PW-2026-ABCD.html', html);
-    if (error === 'Invalid download filename') await assert.rejects(attempt, /Invalid download filename/);
-    else assert.equal(await attempt, !error);
+    if (error) await assert.rejects(attempt, { message: error });
+    else assert.equal(await attempt, true);
     assert.deepEqual(JSON.parse(JSON.stringify(calls[0].value)), {
       filename: 'PW-2026-ABCD.html', text: html, mediaType: 'text/html; charset=utf-8',
     });
-    assert.deepEqual(calls.map(call => call.type),
-      error === 'plugin frame message download' ? ['download', 'clipboard.text'] : ['download']);
-    if (calls.length === 2) assert.equal(calls[1].value, html);
+    assert.deepEqual(calls.map(call => call.type), ['download']);
   });
 }

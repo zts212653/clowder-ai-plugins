@@ -1,7 +1,7 @@
 {
   "name": "@clowder-ai/paas-easter-egg",
   "private": true,
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.12",
   "description": "PaaS campaign vouchers and exploration ideas for Clowder AI",
   "license": "MIT",
   "type": "module",
@@ -27,7 +27,7 @@
     "build": "tsc -p tsconfig.json && node scripts/build-ui.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "pnpm typecheck",
-    "test": "node --test test/*.test.mjs",
+    "test": "npm run build && node --test test/*.test.mjs",
     "prepack": "pnpm build"
   },
   "devDependencies": {

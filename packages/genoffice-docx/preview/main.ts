@@ -48,6 +48,16 @@ function applyPreviewTheme(theme: PreviewTheme): void {
 const root = document.getElementById('root');
 if (!root) throw new Error('preview root missing');
 
+/** A failed dynamic chunk means the preview component is unavailable, not that
+ *  the user's document is damaged. Keep the distinction for the Host. */
+async function loadSurface<T>(load: () => Promise<T>): Promise<T> {
+  try {
+    return await load();
+  } catch (error) {
+    throw new PreviewRenderError('preview_component_unavailable', { cause: error });
+  }
+}
+
 const shell = document.createElement('div');
 shell.className = 'preview-shell';
 shell.innerHTML =
@@ -84,25 +94,25 @@ startPreviewBridge({
       if (format === 'pdf') {
         const workerUrl = new URL('./pdf.worker.js', window.location.href).href;
         const [{ mountPdfPreview }, worker] = await Promise.all([
-          import('./pdf'),
-          import(/* @vite-ignore */ workerUrl),
+          loadSurface(() => import('./pdf')),
+          loadSurface(() => import(/* @vite-ignore */ workerUrl)),
         ]);
         await mountPdfPreview(stage, snapshot.bytes, (error) => {
           if (error) showError(error);
           else setStatus(snapshot.fileName);
         }, worker);
       } else if (format === 'pptx') {
-        const { mountPptxPreview } = await import('./pptx');
+        const { mountPptxPreview } = await loadSurface(() => import('./pptx'));
         await mountPptxPreview(stage, snapshot.bytes, (error) => {
           if (error) showError(error);
           else setStatus(snapshot.fileName);
         });
       } else if (format === 'xlsx') {
-        const { mountXlsxPreview } = await import('./xlsx');
+        const { mountXlsxPreview } = await loadSurface(() => import('./xlsx'));
         await mountXlsxPreview(stage, snapshot.bytes);
         setStatus(snapshot.fileName);
       } else {
-        const { mountDocxPreview } = await import('./docx');
+        const { mountDocxPreview } = await loadSurface(() => import('./docx'));
         await mountDocxPreview(stage, snapshot.bytes);
         setStatus(snapshot.fileName);
       }

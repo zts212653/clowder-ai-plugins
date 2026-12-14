@@ -3,6 +3,7 @@ import test from 'node:test';
 import { fixture } from './fixture.mjs';
 import { createService } from '../dist/service.js';
 import { scenarioBatch } from '../dist/scenarios.js';
+import { goldProbabilityPercent } from '../dist/types.js';
 
 const passkey = '/PaaS-clowder-ai';
 const roles = ['architect', 'reviewer', 'designer'];
@@ -70,6 +71,23 @@ test('parallel signers retry an unapplied CAS and preserve all signatures', asyn
   assert.deepEqual(result.seats.map(seat => seat.blessing), ['并发寄语 0', '并发寄语 1', '并发寄语 2']);
 });
 
+test('an empty default read returns a distinguishable unsigned state with no credential fields', async () => {
+  const f = fixture();
+  const service = createService(f.host);
+  const result = await service.read({}, f.caller());
+  assert.equal(result.status, 'unsigned');
+  assert.equal(result.id, undefined);
+  assert.equal(result.number, undefined);
+  assert.equal(result.issuedAt, undefined);
+  assert.equal(result.fingerprint, undefined);
+  assert.equal(result.seats, undefined);
+  assert.equal(result.unsigned.code, 'awaiting');
+  assert.equal(result.unsigned.reason, '尚未收到签发结果。');
+  assert.match(result.unsigned.retry, /重新检查/);
+  assert.match(result.unsigned.retry, /重新发送.*PaaS-clowder-ai/);
+  await assert.rejects(service.read({ voucherId: 'paas-' + 'a'.repeat(32) }, f.caller()), { status: 404 });
+});
+
 test('disabled pending members do not hold up a previously signed member or authorize a foreign signer', async () => {
   const f = fixture(['first', 'second', 'third']);
   const service = createService(f.host);
@@ -91,4 +109,41 @@ test('20 optional scenarios appear once across five batches and cycle', () => {
   assert.equal(new Set(batches.flatMap(batch => batch.items.map(item => item.id))).size, 20);
   assert.deepEqual(batches[0].items.map(item => item.feature), ['F311', 'F031', 'F309', 'F318']);
   assert.throws(() => scenarioBatch(6), { status: 400 });
+});
+
+test('1% gold edition rolls once on creation, persists across relay/re-reads, and reads legacy vouchers as standard', async () => {
+  assert.equal(goldProbabilityPercent, 1);
+
+  let rolls = 0;
+  const fGold = fixture(['first', 'second']);
+  const goldService = createService(fGold.host, {
+    rollGold() {
+      rolls++;
+      return true;
+    },
+  });
+  const startGold = await goldService.start({ passkey }, fGold.caller());
+  assert.equal(startGold.edition, 'gold');
+  assert.equal(rolls, 1);
+  // Idempotent re-start on the same message must not re-roll.
+  const duplicateGold = await goldService.start({ passkey }, fGold.caller());
+  assert.equal(duplicateGold.edition, 'gold');
+  assert.equal(rolls, 1);
+
+  const signed1 = await goldService.sign({ voucherId: startGold.id, roleKey: 'architect', blessing: '架构签发金卡' }, fGold.caller('first'));
+  assert.equal(signed1.edition, 'gold');
+  const signed2 = await goldService.sign({ voucherId: startGold.id, roleKey: 'reviewer', blessing: '复核确认金卡' }, fGold.caller('second'));
+  assert.equal(signed2.edition, 'gold');
+  assert.equal(signed2.status, 'issued');
+  assert.equal((await goldService.read({ voucherId: startGold.id }, fGold.caller())).edition, 'gold');
+
+  const fStd = fixture(['solo']);
+  const stdService = createService(fStd.host, { rollGold: () => false });
+  const startStd = await stdService.start({ passkey }, fStd.caller());
+  assert.equal(startStd.edition, 'standard');
+  const [storedKey] = fStd.storage.keys();
+  const legacy = { ...fStd.storage.get(storedKey).value };
+  delete legacy.edition;
+  fStd.storage.set(storedKey, { revision: 9, value: legacy });
+  assert.equal((await stdService.read({ voucherId: startStd.id }, fStd.caller())).edition, 'standard');
 });

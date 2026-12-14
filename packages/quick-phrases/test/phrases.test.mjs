@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { parse } from 'yaml';
 import { createQuickPhrases } from '../src/phrases.ts';
+
+test('the add dialog offers a translated submit action for a required phrase', async () => {
+  const read = async (path) => parse(await readFile(new URL('../console/' + path, import.meta.url), 'utf8'));
+  const dialog = (await read('pdl.yaml')).views['dlg.quickPhrases.add'];
+  assert.equal(dialog.ok, 't:quickPhrases.save');
+  assert.equal(dialog.okAct, 'plugin');
+  assert.equal(dialog.okArgs.request, 'add');
+  assert.equal(dialog.fields.find((field) => field.arg === 'text').req, true);
+  for (const lang of ['zh', 'en']) assert.ok((await read('i18n/' + lang + '.yaml')).save);
+});
 
 function fixture(phrases = []) {
   const entries = new Map();
@@ -30,6 +42,20 @@ function fixture(phrases = []) {
   };
   return { invoke, list, storage };
 }
+
+test('adding a phrase clears the previous search and returns to the first page', async () => {
+  const { invoke, list } = fixture();
+  await invoke('POST', { body: { text: 'previous' } });
+  for (const text of ['new phrase', 'new phrase']) {
+    const result = await invoke('POST', { body: { text } });
+    const { act, args } = JSON.parse(result.body);
+    assert.equal(act, 'plugSet');
+    const query = { q: 'previous', page: 2, [args.k]: args.v, ...args.also };
+    assert.equal(query.page, 1);
+    assert.equal(query.q, '');
+    assert.equal((await list(query)).items[0].text, text);
+  }
+});
 
 test('saved text survives handler recreation, searches case-insensitively and pages newest-first', async () => {
   const { invoke, list } = fixture();
@@ -225,4 +251,42 @@ test('saving and recording usage are mutually exclusive POST operations', async 
   assert.equal((await invoke('POST', { body: { id, text: 'A new phrase' } })).status, 400);
   assert.equal((await invoke('POST', { body: { id: null, text: 'A new phrase' } })).status, 400);
   assert.deepEqual((await list({})).items, [existing]);
+});
+
+test('the edit dialog opens on the selected phrase and submits both its id and its required text', async () => {
+  const read = async (path) => parse(await readFile(new URL('../console/' + path, import.meta.url), 'utf8'));
+  const { views, requests } = await read('pdl.yaml');
+  const row = views['quickPhrases.pop'].blocks[0].blocks.find((block) => block.type === 'list').row;
+  const edit = row.cols.find(({ control }) => control.act === 'dialog').control;
+  assert.deepEqual(edit.args, { kind: 'quickPhrases.edit', id: '@id', text: '@text' });
+  const dialog = views['dlg.quickPhrases.edit'];
+  assert.equal(dialog.fields[0].value, '$.text');
+  assert.equal(dialog.fields[0].req, true);
+  assert.equal(dialog.fields[0].arg, 'text');
+  assert.equal(dialog.ok, 't:quickPhrases.save');
+  assert.equal(dialog.okAct, 'plugin');
+  assert.deepEqual(dialog.okArgs, { request: 'edit', id: '$.id' });
+  assert.deepEqual(requests.edit, { path: 'phrases', method: 'PATCH', body: { id: '@id', text: '@text' } });
+  for (const lang of ['zh', 'en']) assert.ok((await read('i18n/' + lang + '.yaml')).edit);
+});
+
+test('only an owner can edit a phrase, keeping its id, usage and neighbours', async () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const original = { id, text: 'First', useCount: 3 };
+  const other = { id: '00000000-0000-4000-8000-000000000002', text: 'Second', useCount: 1 };
+  const { invoke, list, storage } = fixture([original, other]);
+  const text = '新用语\n"C:\\Users\\example" <保留> & @text';
+  const body = { id, text };
+  assert.equal((await invoke('PATCH', { body, userId: 'other' })).status, 404);
+  assert.equal((await invoke('PATCH', { body: { text } })).status, 400);
+  for (const value of [null, '  ', 123, 'x'.repeat(100001)]) {
+    assert.equal((await invoke('PATCH', { body: { id, text: value } })).status, 400);
+  }
+  assert.equal((await invoke('PATCH', { body: { id, text: other.text } })).status, 409);
+  assert.deepEqual((await list()).items, [original, other]);
+  assert.equal((await invoke('PATCH', { body })).status, 200);
+  assert.deepEqual((await list()).items, [{ ...original, text }, other]);
+  storage.compareAndSet = async () => ({ applied: false });
+  assert.equal((await invoke('PATCH', { body: { id, text: 'Conflict' } })).status, 409);
+  assert.deepEqual((await list()).items, [{ ...original, text }, other]);
 });

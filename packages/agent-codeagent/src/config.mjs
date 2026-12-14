@@ -1,12 +1,16 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, normalize, resolve } from 'node:path';
+import { basename, delimiter, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 
 export const DEFAULT_COMMAND = 'codeagent';
 export const LEGACY_COMMAND = 'cac';
 export const CONFIG_DIR_ENV = 'CODEAGENT3_CONFIG_DIR';
 export const STATE_FILE = '.cac.json';
+const CREDENTIALS_FILE = '.credentials.json';
+const AUTH_TOKEN_ENV = 'CODEAGENT3_X_AUTH_TOKEN';
+const LAUNCHER_PID_ENV = 'CODEAGENT3_LAUNCHER_PID';
+const HUB_ENV = /^CODEAGENT_HUB_/i;
 const CLI_EXE = 'codeagentcli.exe';
 const VERSION_DIR = /^\d[0-9A-Za-z._+-]{0,60}$/;
 
@@ -75,6 +79,121 @@ export function resolveConfigDir(input = {}, env = process.env) {
   return override ? resolve(override) : resolve(join(hostHome, '.cac'));
 }
 
+const PROFILE_CACHE_DIRS = {
+  APPDATA: ['AppData', 'Roaming'],
+  LOCALAPPDATA: ['AppData', 'Local'],
+  XDG_CONFIG_HOME: ['.config'],
+  XDG_DATA_HOME: ['.local', 'share'],
+  XDG_CACHE_HOME: ['.cache'],
+};
+
+function cacheKeyApplies(key) {
+  return process.platform === 'win32' || (key !== 'APPDATA' && key !== 'LOCALAPPDATA');
+}
+
+function insideRoot(root, value) {
+  const path = relative(root, value);
+  return path === '' || (path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path));
+}
+
+/** Pin the five profile cache variables to a private/shadow home, as the Host pins them to input.profileHome. */
+export function applyProfileCaches(env, home) {
+  const value = cleanString(home);
+  if (!value) return env;
+  for (const key of Object.keys(PROFILE_CACHE_DIRS)) {
+    if (cacheKeyApplies(key)) env[key] = value;
+  }
+  return env;
+}
+
+/**
+ * Host starts the helper with HOME/USERPROFILE and the five profile cache variables all equal to
+ * input.profileHome. Its input descriptor lives in a separate input-only runHome. A real CLI
+ * child instead uses the durable user home, so restore only cache values that still live under
+ * the helper profile or run home. Cache locations the operator set outside those roots are kept
+ * verbatim.
+ */
+export function restoreProfileCaches(env, input, hostHome = cleanString(input.hostHome)) {
+  const host = cleanString(hostHome);
+  const roots = [cleanString(input.profileHome), cleanString(input.runHome)].filter(Boolean);
+  if (!host || !roots.length) return env;
+  for (const [key, parts] of Object.entries(PROFILE_CACHE_DIRS)) {
+    if (!env[key] || !cacheKeyApplies(key)) continue;
+    if (!roots.some((root) => insideRoot(root, env[key]))) continue;
+    env[key] = join(host, ...parts);
+  }
+  return env;
+}
+
+/**
+ * Whether the config directory selected for this child holds usable local login material.
+ * Parse only credential metadata; never return or log token values. A marker, an empty object,
+ * or a non-empty file without a real auth entry is not enough. An idaas token past its expiry is
+ * still usable when an mtoken lets CodeAgent renew it, matching the pooled account state.
+ */
+export function hasUsableProfileLogin(configDir, now = Date.now()) {
+  const dir = cleanString(configDir);
+  if (!dir) return false;
+  const credentials = readJsonSafe(join(dir, CREDENTIALS_FILE));
+  if (!credentials) return false;
+  const keys = Object.keys(credentials).filter(
+    (key) => credentials[key] && typeof credentials[key] === 'object',
+  );
+  // CodeAgent's own login entries take precedence over the lowercase legacy spelling;
+  // a bare claudeAiOauth file is not a CodeAgent login.
+  const key =
+    keys.find((name) => /OAuth$/.test(name)) ||
+    keys.find((name) => /oauth$/i.test(name) && name !== 'claudeAiOauth') ||
+    '';
+  if (!key) return false;
+  const entry = credentials[key];
+  const method =
+    key === 'idaasOAuth' ? 'idaas' : key === 'devUCOAuth' ? 'devuc' : key.replace(/oauth$/i, '');
+  const material = ['xAuthToken', 'accessToken', ...(key.toLowerCase() === 'devucoauth' ? ['refreshToken'] : [])];
+  if (!material.some((name) => typeof entry[name] === 'string' && !!entry[name].trim())) return false;
+  const expiresAt = Number(entry.xAuthExpires || entry.expiresAt) || null;
+  const renewable = typeof entry.mtoken === 'string' && !!entry.mtoken.trim();
+  if (method === 'idaas' && expiresAt && expiresAt <= now && !renewable) return false;
+  return true;
+}
+
+/**
+ * Harden a child environment copy. Hub session/launcher markers would let hooks of the child
+ * impersonate the parent session, so every case variant is removed. The host auth override is
+ * dropped only when the selected profile can really log in; environment-only login, a missing
+ * config directory, or expired non-renewable credentials keep it.
+ */
+export function prepareChildLaunchEnv(env, configDir) {
+  for (const key of Object.keys(env)) {
+    if (HUB_ENV.test(key) || key.toUpperCase() === LAUNCHER_PID_ENV) delete env[key];
+  }
+  const tokenKeys = Object.keys(env).filter((key) => key.toUpperCase() === AUTH_TOKEN_ENV);
+  if (tokenKeys.length && hasUsableProfileLogin(configDir)) {
+    for (const key of tokenKeys) delete env[key];
+  }
+  return env;
+}
+
+/**
+ * CLI child environment. The helper starts with input.profileHome as HOME/USERPROFILE and all
+ * profile cache variables; a real CLI child uses the durable host profile instead. Shadow probes
+ * pin HOME and the caches to the isolated shadow home and never open the durable user profile.
+ * Pin the config directory the adapter reads, keep helper plumbing out of the agent, and leave
+ * operator options such as NODE_OPTIONS untouched. `home` overrides the profile only for the
+ * isolated catalog probe.
+ */
+export function buildCliChildEnv(input = {}, { baseEnv = process.env, home = '' } = {}) {
+  const env = { ...baseEnv };
+  delete env.AGENT_ADAPTER_INPUT_FILE;
+  const hostHome = cleanString(home) || resolveHostHome(input, baseEnv);
+  env.HOME = hostHome;
+  env.USERPROFILE = hostHome;
+  if (cleanString(home)) applyProfileCaches(env, hostHome);
+  else restoreProfileCaches(env, input, hostHome);
+  env[CONFIG_DIR_ENV] = resolveConfigDir(input, baseEnv);
+  return prepareChildLaunchEnv(env, env[CONFIG_DIR_ENV]);
+}
+
 export function projectSlugsFor(cwd) {
   const resolved = resolve(String(cwd || ''));
   const real = canonicalDir(resolved);
@@ -100,7 +219,8 @@ export function isIdeShell(filePath) {
     join(parent, 'CodeAgent.exe'),
     join(dir, 'CodeAgent.exe'),
   ];
-  return candidates.some((candidate) => existsSync(candidate));
+  // On case-insensitive filesystems a standalone CLI also matches the IDE executable name.
+  return candidates.some((candidate) => relative(file, candidate) !== '' && existsSync(candidate));
 }
 
 function cliUsable(bin, newLayout = false) {
@@ -150,7 +270,160 @@ export function installRootOf(fileOrDir) {
   return clean;
 }
 
-export function resolveCommandFile(command, env = process.env, { skipIde = true } = {}) {
+/**
+ * A `.bat`/`.cmd` install root almost always ships the real executable one
+ * level deeper (`versions/<ver>/bin/codeagentcli.exe` or `bin/
+ * codeagentcli.exe`). Launching that file directly skips the whole
+ * `cmd.exe /d /s /c call` cold-start and antivirus scan chain, and
+ * applyDirectCliEnv() then mounts the enterprise root CA for it.
+ */
+function preferDirectCliExe(candidate, platform) {
+  if (platform !== 'win32' || !/\.(?:cmd|bat)$/i.test(candidate)) return candidate;
+  const direct = resolveCodeAgentCliInRoot(dirname(candidate));
+  if (direct && !isIdeShell(direct)) return direct;
+  return candidate;
+}
+
+const REGISTRY_PATH_TTL_MS = 60_000;
+const REGISTRY_PATH_ENV = 'CODEAGENT_DISABLE_REGISTRY_PATH';
+const REGISTRY_PATH_KEYS = [
+  'HKCU\\Environment',
+  'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment',
+];
+const registryPathCache = { at: 0, value: [] };
+
+/** Expand %VAR% references from the given environment only; never through a shell. */
+function expandEnvironmentReferences(text, env, depth = 0) {
+  const value = String(text ?? '');
+  if (depth > 4) return value;
+  const names = Object.keys(env || {});
+  const next = value.replace(/%([A-Za-z_][A-Za-z0-9_()]*)%/g, (match, name) => {
+    const key = names.find((candidate) => candidate.toUpperCase() === name.toUpperCase());
+    return key ? String(env[key]) : match;
+  });
+  return next === value ? value : expandEnvironmentReferences(next, env, depth + 1);
+}
+
+/** Extract the `Path` value from one `reg.exe query` receipt. */
+export function parseWindowsRegistryPathQuery(output) {
+  for (const line of String(output ?? '').split(/\r?\n/)) {
+    const match = /^\s*Path\s+REG_(?:EXPAND_)?SZ\s+(.+?)\s*$/i.exec(line);
+    if (match) return match[1];
+  }
+  return '';
+}
+
+function queryRegistryPathValue(key, env) {
+  try {
+    const output = execFileSync('reg.exe', ['query', key, '/v', 'Path'], {
+      encoding: 'utf8',
+      timeout: 2000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return parseWindowsRegistryPathQuery(output);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Read the Windows PATH out of the registry when the process PATH lookup
+ * missed. A service keeps the PATH it was started with, so a client installed
+ * afterwards (or onto a non-default drive such as D:\ProgramFiles\
+ * CodeAgentCLI) is invisible until the app restarts. Read-only reg.exe, no
+ * shell interpolation, and a short in-memory cache (empty results included) so
+ * repeated detect polls never spawn it twice.
+ */
+export function readWindowsRegistryPath(
+  env = process.env,
+  { now = Date.now(), readValue = queryRegistryPathValue } = {},
+) {
+  // Escape hatch for deterministic tests and operators who must not read the
+  // machine PATH (a stale registry PATH could otherwise resolve an unrelated
+  // install during fixtures).
+  if (/^(?:1|true)$/i.test(cleanString(env?.[REGISTRY_PATH_ENV]))) return [];
+  if (now - registryPathCache.at < REGISTRY_PATH_TTL_MS) return registryPathCache.value;
+  const dirs = [];
+  for (const key of REGISTRY_PATH_KEYS) {
+    // %VAR% references are expanded from the supplied environment only; the
+    // value never passes through cmd.exe or a shell.
+    const value = expandEnvironmentReferences(String(readValue(key, env) || ''), env);
+    for (const entry of value.split(';')) {
+      const dir = entry.trim().replace(/^"|"$/g, '');
+      if (dir) dirs.push(dir);
+    }
+  }
+  registryPathCache.at = now;
+  registryPathCache.value = [...new Set(dirs)];
+  return registryPathCache.value;
+}
+
+function registryDirectories(reader, env) {
+  let raw;
+  try {
+    raw = reader(env);
+  } catch {
+    return [];
+  }
+  const list = Array.isArray(raw) ? raw : String(raw ?? '').split(';');
+  return list.map((entry) => cleanString(entry).replace(/^"|"$/g, '')).filter(Boolean);
+}
+
+/** A real executable with content on disk, never an IDE wrapper shell. */
+export function isUsableCliBinary(file) {
+  const value = cleanString(file).replace(/^"|"$/g, '');
+  if (!value || !isAbsolute(value) || isIdeShell(value)) return false;
+  try {
+    const stat = statSync(value);
+    return stat.isFile() && stat.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Version from install metadata only: `current.json`, the `versions/<ver>`
+ * path segment, `bin/app/manifest.json`, or a neighboring `package.json` (the
+ * npm shim case, where the client script sits next to its package). Pure file
+ * reads, so detection never needs a `--version` process.
+ */
+export function readInstalledVersion(command, baseArgs = []) {
+  const file = cleanString(command).replace(/^"|"$/g, '');
+  if (!file || !isAbsolute(file)) return { version: '', source: '' };
+  const root = installRootOf(file);
+  if (root) {
+    const current = readJsonSafe(join(root, 'current.json'));
+    const version = cleanString(current?.version || current?.current);
+    if (version) return { version, source: 'current_json' };
+  }
+  const versioned = /[\\/]versions[\\/]([^\\/]+)[\\/]/i.exec(file);
+  if (versioned && VERSION_DIR.test(versioned[1])) return { version: versioned[1], source: 'versions_dir' };
+  for (const base of [dirname(file), dirname(dirname(file))]) {
+    for (const candidate of [join(base, 'app', 'manifest.json'), join(base, 'manifest.json')]) {
+      const version = cleanString(readJsonSafe(candidate)?.version);
+      if (version) return { version, source: 'manifest' };
+    }
+  }
+  const packageDirs = [];
+  // The npm shim hands over node plus its client script, so the CLI
+  // package.json sits next to the script, not next to node.exe.
+  for (const arg of baseArgs) {
+    if (typeof arg === 'string' && isAbsolute(arg)) packageDirs.push(dirname(arg));
+  }
+  packageDirs.push(dirname(file), dirname(dirname(file)));
+  for (const dir of new Set(packageDirs)) {
+    const version = cleanString(readJsonSafe(join(dir, 'package.json'))?.version);
+    if (version) return { version, source: 'package_json' };
+  }
+  return { version: '', source: '' };
+}
+
+export function resolveCommandFile(
+  command,
+  env = process.env,
+  { skipIde = true, platform = process.platform, readRegistryPath = readWindowsRegistryPath } = {},
+) {
   const target = cleanString(command);
   if (!target) return '';
   const isRegular = (file) => {
@@ -163,26 +436,92 @@ export function resolveCommandFile(command, env = process.env, { skipIde = true 
   if (isAbsolute(target)) {
     if (isPlainDir(target)) return resolveCodeAgentCliInRoot(target);
     if (!isRegular(target)) return '';
-    return skipIde && isIdeShell(target) ? '' : target;
+    // A Windows executable always carries an extension when launched
+    // programmatically (CreateProcess appends .exe); a bare extensionless file
+    // such as D:\ProgramFiles\CodeAgentCLI\codeagent is an installer artifact.
+    if (platform === 'win32' && !extname(target)) return '';
+    if (skipIde && isIdeShell(target)) return '';
+    return preferDirectCliExe(target, platform);
   }
   const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'PATH';
-  const dirs = String(env[pathKey] || '').split(delimiter).filter(Boolean);
-  const exts = process.platform === 'win32'
-    ? (/\.(exe|cmd|bat)$/i.test(target) ? [''] : ['.exe', '.cmd', '.bat'])
-    : [''];
-  for (const rawDir of dirs) {
-    const dir = rawDir.replace(/^"|"$/g, '');
-    for (const ext of exts) {
-      const candidate = join(dir, target + ext);
-      if (isRegular(candidate) && !(skipIde && isIdeShell(candidate))) return candidate;
+  const pathDirs = String(env[pathKey] || '')
+    .split(delimiter)
+    .filter(Boolean)
+    .map((dir) => dir.replace(/^"|"$/g, ''));
+  const exts = platform === 'win32' ? (/\.(exe|cmd|bat)$/i.test(target) ? [''] : ['.exe', '.cmd', '.bat']) : [''];
+  // Windows-native precedence (where.exe semantics): PATH directories are
+  // visited in order, and within one directory .exe > .cmd > .bat. A newer
+  // CodeAgentCLI\codeagent.bat earlier in PATH therefore wins over an older
+  // codeagent.exe later in PATH, and is then upgraded to its direct
+  // codeagentcli.exe by preferDirectCliExe().
+  const searchDirectories = (directories) => {
+    for (const dir of directories) {
+      for (const ext of exts) {
+        const candidate = join(dir, target + ext);
+        if (!isRegular(candidate) || (skipIde && isIdeShell(candidate))) continue;
+        return preferDirectCliExe(candidate, platform);
+      }
+    }
+    return '';
+  };
+  const fromPath = searchDirectories(pathDirs);
+  if (fromPath) return fromPath;
+  // The registry fallback exists to find CodeAgentCLI after its installer wrote
+  // PATH while this process kept the old one; it never widens arbitrary tool
+  // discovery and only runs once the process PATH missed.
+  if (platform === 'win32' && /^(?:codeagent|codeagentcli|cac)$/i.test(target)) {
+    const known = new Set(pathDirs.map((dir) => dir.toLowerCase()));
+    const extra = registryDirectories(readRegistryPath, env).filter((dir) => {
+      if (known.has(dir.toLowerCase())) return false;
+      known.add(dir.toLowerCase());
+      return true;
+    });
+    const fromRegistry = searchDirectories(extra);
+    if (fromRegistry) return fromRegistry;
+  }
+  // CodeAgentCLI installs outside PATH on Windows: the all-users installer uses
+  // %ProgramFiles%\CodeAgentCLI and the per-user installer uses
+  // %LOCALAPPDATA%\Programs\CodeAgentCLI. A service keeps the PATH it was started
+  // with, so a shim that was just installed (or installed per-user) is not found
+  // by `where`; probe the documented install roots before giving up.
+  if (platform === 'win32' && /^(?:codeagent|codeagentcli|cac)$/i.test(target)) {
+    const programFiles = cleanString(env.ProgramFiles || env.PROGRAMFILES);
+    const programFilesX86 = cleanString(env['ProgramFiles(x86)']);
+    const localAppData = cleanString(env.LOCALAPPDATA);
+    const installRoots = [
+      programFiles && join(programFiles, 'CodeAgentCLI'),
+      programFilesX86 && join(programFilesX86, 'CodeAgentCLI'),
+      localAppData && join(localAppData, 'Programs', 'CodeAgentCLI'),
+    ].filter(Boolean);
+    for (const installRoot of installRoots) {
+      let shim = '';
+      for (const ext of exts) {
+        const candidate = join(installRoot, target + ext);
+        if (isRegular(candidate) && !(skipIde && isIdeShell(candidate))) {
+          shim = candidate;
+          break;
+        }
+      }
+      if (shim) {
+        const direct = preferDirectCliExe(shim, platform);
+        if (!(skipIde && isIdeShell(direct))) return direct;
+      }
+      const cli = resolveCodeAgentCliInRoot(installRoot);
+      if (cli && !(skipIde && isIdeShell(cli))) return cli;
     }
   }
   return '';
 }
 
-export function resolveCodeAgentCommand(input = {}, env = process.env) {
+export function resolveCodeAgentCommand(input = {}, env = process.env, options = {}) {
   const explicit = cleanString(input.command);
   const baseArgs = Array.isArray(input.args) ? input.args.filter((a) => typeof a === 'string') : [];
+  // A Windows npm shim is handed off as Node plus its verified script. Node alone
+  // would treat the first conversation as program input.
+  if (/^node(?:js)?(?:\.exe)?$/i.test(basename(explicit)) &&
+      (!baseArgs[0] || !isAbsolute(baseArgs[0]) || !isPlainFile(baseArgs[0]))) {
+    throw new Error('codeagent_cli_entry_missing');
+  }
   if (explicit && !isIdeShell(explicit)) {
     if (isAbsolute(explicit) && isPlainDir(explicit)) {
       const cli = resolveCodeAgentCliInRoot(explicit);
@@ -191,9 +530,9 @@ export function resolveCodeAgentCommand(input = {}, env = process.env) {
     return { command: explicit, args: baseArgs };
   }
   const found =
-    resolveCommandFile(DEFAULT_COMMAND, env) ||
-    resolveCommandFile(LEGACY_COMMAND, env) ||
-    resolveCommandFile('codeagentcli', env);
+    resolveCommandFile(DEFAULT_COMMAND, env, options) ||
+    resolveCommandFile(LEGACY_COMMAND, env, options) ||
+    resolveCommandFile('codeagentcli', env, options);
   if (found) return { command: found, args: baseArgs };
   return { command: DEFAULT_COMMAND, args: baseArgs };
 }
@@ -236,6 +575,22 @@ export function spawnCodeAgent(command, args = [], options = {}) {
   return spawn(file, args, { ...spawnOpts, shell: false });
 }
 
+export function modelOptions(...lists) {
+  const models = [];
+  const seen = new Set();
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const value = cleanString(typeof item === 'string' ? item : item?.id || item?.value || item?.model || item?.modelId);
+      if (!value || value === 'default' || seen.has(value.toLowerCase())) continue;
+      seen.add(value.toLowerCase());
+      const label = cleanString(item?.displayName || item?.label || item?.name || item?.modelName) || value;
+      models.push({ value, label });
+    }
+  }
+  return models;
+}
+
 /** Read local .cac settings, .credentials.json, and ~/.cac.json model cache without running processes. */
 export function readLocalConfigSnapshot(configDir, hostHome, workspace) {
   const userSettings = readJsonSafe(join(configDir, 'settings.json'));
@@ -262,6 +617,13 @@ export function readLocalConfigSnapshot(configDir, hostHome, workspace) {
     cleanString(envFromSettings.ANTHROPIC_API_KEY) ||
     cleanString(envFromSettings.CODEAGENT3_X_AUTH_TOKEN),
   );
+  // An explicit API key / gateway token is non-interactive auth; a cached account or user ID
+  // is not. Only this flag may override a confirmed interactive logout.
+  const hasApiKey = Boolean(
+    hasAuthToken ||
+    cleanString(credentials?.apiKey) ||
+    cleanString(credentials?.api_key),
+  );
   const hasCredsFile = Boolean(
     credentials &&
     typeof credentials === 'object' &&
@@ -269,36 +631,19 @@ export function readLocalConfigSnapshot(configDir, hostHome, workspace) {
   );
   const customGateway = Boolean(cleanString(envFromSettings.ANTHROPIC_BASE_URL));
 
-  const cachedModels = [];
-  const seen = new Set();
-  const pushModel = (id, label) => {
-    const cleanId = cleanString(id);
-    if (!cleanId || cleanId === 'default' || seen.has(cleanId.toLowerCase())) return;
-    seen.add(cleanId.toLowerCase());
-    cachedModels.push({ value: cleanId, label: cleanString(label) || cleanId });
-  };
-
-  if (configuredModel) pushModel(configuredModel, configuredModel);
-  const cacheLists = [
+  const cachedModels = modelOptions(
+    [configuredModel],
     state?.enterpriseModelOptionsCacheV3_5,
     state?.enterpriseModelOptionsCache,
     state?.customModels,
     userSettings?.customModels,
-  ];
-  for (const list of cacheLists) {
-    if (!Array.isArray(list)) continue;
-    for (const item of list) {
-      if (typeof item === 'string') pushModel(item, item);
-      else if (item && typeof item === 'object') {
-        pushModel(item.id || item.value || item.model, item.displayName || item.label || item.name || item.id);
-      }
-    }
-  }
+  );
 
   return {
     configuredModel,
     configuredEffort,
-    hasCredentials: hasAuthToken || hasCredsFile || Boolean(state?.oauthAccount || state?.userID),
+    hasApiKey,
+    hasCredentials: hasApiKey || hasCredsFile,
     customGateway,
     cachedModels,
   };

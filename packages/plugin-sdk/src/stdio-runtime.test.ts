@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { createStdioChannel, type JsonObject } from '@clowder-ai/plugin-sdk';
 
@@ -37,7 +38,7 @@ async function awaitChildClose(
   }
 }
 
-const childFixture = new URL('./test-fixtures/stdio-child.ts', import.meta.url);
+const childFixture = fileURLToPath(new URL('./test-fixtures/stdio-child.ts', import.meta.url));
 
 interface ChildResult {
   readonly code: number | null;
@@ -66,7 +67,7 @@ class TrackingBytes extends Uint8Array {
 }
 
 async function runRuntimeChild(input: readonly Buffer[]): Promise<ChildResult> {
-  const child = spawn(process.execPath, ['--import', 'tsx', childFixture.pathname], {
+  const child = spawn(process.execPath, ['--import', 'tsx', childFixture], {
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   const stdout: Buffer[] = [];
@@ -123,7 +124,7 @@ async function waitForProcessExit(pid: number, timeoutMs: number): Promise<boole
 async function runFatalRuntimeChildWithoutClosingInput(
   options: { readyTimeoutMs?: number; onSpawn?: (pid: number) => void } = {},
 ): Promise<ChildResult | undefined> {
-  const child = spawn(process.execPath, ['--import', 'tsx', childFixture.pathname], {
+  const child = spawn(process.execPath, ['--import', 'tsx', childFixture], {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: { ...process.env, STDIO_RUNTIME_TEST_READY: '1' },
   });
@@ -746,14 +747,18 @@ boundedTest('bounds LF scanning to the current decode slice for an unterminated 
 });
 
 boundedTest('excludes stale dist files from the packed SDK artifact', async () => {
-  const packageRoot = new URL('../', import.meta.url).pathname;
+  const packageRoot = fileURLToPath(new URL('../', import.meta.url));
   const sentinel = join(packageRoot, 'dist', 'stale-review-sentinel.js');
   const packDirectory = await mkdtemp(join(tmpdir(), 'plugin-sdk-pack-'));
 
   try {
     await writeFile(sentinel, 'stale review sentinel\n');
     const { execFileSync } = await import('node:child_process');
-    execFileSync('pnpm', ['pack', '--pack-destination', packDirectory], {
+    // Native Windows cannot exec the pnpm .cmd shim directly; run the CLI
+    // entrypoint the lifecycle provides through node instead.
+    const pnpmCli = process.env.npm_execpath;
+    assert.ok(pnpmCli, 'the pack test must run under the pnpm lifecycle');
+    execFileSync(process.execPath, [pnpmCli, 'pack', '--pack-destination', packDirectory], {
       cwd: packageRoot,
       stdio: 'pipe',
     });

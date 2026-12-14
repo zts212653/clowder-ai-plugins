@@ -2,7 +2,7 @@
 // Minimal CodeAgent stand-in used by the agent-codeagent tests. It implements the subset of
 // `codeagent serve` that the plugin actually calls, plus the 1.2605 human-readable CLI help.
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { join } from 'node:path';
 
@@ -13,7 +13,7 @@ const HELP = [
   'Usage: codeagent [options] [command]',
   '',
   'Commands:',
-  '  serve                       Start the local CodeAgent server',
+  '  \u001b[32mserve\u001b[0m                       Start the local CodeAgent server',
   '  codeagent-cli               Print-mode compatible CLI',
   '',
   'Options:',
@@ -89,6 +89,43 @@ if (process.env.FAKE_CODEAGENT_EXPECT_MCP !== undefined) {
   const names = Object.keys(state?.mcpServers ?? {}).sort();
   if (JSON.stringify(names) !== JSON.stringify([...expected].sort())) {
     violation(`mcp servers mismatch: ${JSON.stringify(names)}`);
+  }
+}
+
+if (process.env.FAKE_CODEAGENT_EXPECT_TURN_HOME === '1') {
+  const home = process.env.USERPROFILE || process.env.HOME || '';
+  if (!/(^|[\\/])shadow-home([\\/]|$)/.test(home)) violation('serve process is not running under the turn shadow home');
+  if (!existsSync(join(home, '.cac.json'))) violation('turn shadow home has no .cac.json');
+  const profile = process.env.FAKE_CODEAGENT_EXPECT_REAL_HOME;
+  const restored = process.env.FAKE_CODEAGENT_EXPECT_TURN_CACHES === '1';
+  if (profile) {
+    const caches = restored
+      ? {
+          XDG_CONFIG_HOME: join(profile, '.config'),
+          XDG_DATA_HOME: join(profile, '.local', 'share'),
+          XDG_CACHE_HOME: join(profile, '.cache'),
+          ...(process.platform === 'win32'
+            ? {
+                APPDATA: join(profile, 'AppData', 'Roaming'),
+                LOCALAPPDATA: join(profile, 'AppData', 'Local'),
+              }
+            : {}),
+        }
+      : Object.fromEntries(
+          [
+            'XDG_CONFIG_HOME',
+            'XDG_DATA_HOME',
+            'XDG_CACHE_HOME',
+            ...(process.platform === 'win32' ? ['APPDATA', 'LOCALAPPDATA'] : []),
+          ].map((key) => [key, home]),
+        );
+    for (const [key, value] of Object.entries(caches)) {
+      if (process.env[key] !== value) {
+        violation(restored
+          ? `${key} was not restored to the real profile`
+          : `${key} did not stay in the shadow home`);
+      }
+    }
   }
 }
 

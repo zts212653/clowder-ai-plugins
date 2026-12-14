@@ -1,15 +1,22 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { extname, join } from 'node:path';
+import { basename, extname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { probeCliCapabilities } from './capabilities.mjs';
+import { resolveHelpCapabilities, resolveLoginState } from './capabilities.mjs';
 import {
+  applyProfileCaches,
+  buildCliChildEnv,
+  isUsableCliBinary,
+  prepareChildLaunchEnv,
   prepareShadowHome,
   readLocalConfigSnapshot,
+  readInstalledVersion,
   resolveCodeAgentCommand,
   resolveCommandFile,
   resolveConfigDir,
   resolveHostHome,
+  restoreProfileCaches,
 } from './config.mjs';
+import { writeDetectDiagnostic } from './detect-diagnostics.mjs';
 import { extractTranscriptTurnOutcome, locateTranscript, readCodeAgentHistory } from './history.mjs';
 import {
   createServeClient,
@@ -20,6 +27,11 @@ import {
 
 const send = (frame) => process.stdout.write(JSON.stringify(frame) + '\n');
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/;
+// The Host aborts any detect action after 10s (agent-adapter-access.ts). Stay
+// strictly below it so a persistently slow machine is classified with
+// `serve_probe_timeout` instead of being killed by the Host deadline, while a
+// normal or direct-exe start (0.6-2.75s) always finishes inside the budget.
+const SERVE_PROBE_TIMEOUT_MS = 7_000;
 const MIME_TYPES = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -37,7 +49,9 @@ function buildChildEnv(baseEnv, shadowHome, configDir) {
     CODEAGENT3_CONFIG_DIR: configDir,
   };
   delete env.AGENT_ADAPTER_INPUT_FILE;
-  return env;
+  // Catalog/check/compact probes keep every cache in the shadow home; real turns restore them below.
+  applyProfileCaches(env, shadowHome);
+  return prepareChildLaunchEnv(env, configDir);
 }
 
 function parseModelSelection(requestedModel, providersList) {
@@ -121,25 +135,89 @@ async function resolvePermission(input, sessionId, payload) {
   return { reply: 'reject', message: decision.reason || 'Permission denied by user.' };
 }
 
+/**
+ * Serve detection: file metadata plus a cache-first capability read. A valid
+ * fingerprint record answers with zero child processes; only a new or upgraded
+ * binary pays one wide-budget `--help`. Login state is read from local files,
+ * never from a blocking `auth status` (the turn reports a real expiry).
+ */
 async function runDetect(input) {
+  const startedAt = performance.now();
+  const carrier = 'serve';
   const hostHome = resolveHostHome(input);
   const configDir = resolveConfigDir(input);
   const { command, args } = resolveCodeAgentCommand(input);
   const resolved = resolveCommandFile(command);
   if (!resolved) {
+    writeDetectDiagnostic(carrier, {
+      status: 'not-installed',
+      reason: 'codeagent_binary_not_found',
+      probeMs: performance.now() - startedAt,
+    });
     send({ status: 'not-installed', reason: 'codeagent_binary_not_found' });
     return;
   }
-  const caps = await probeCliCapabilities(resolved, args, { cwd: input.workspace, env: process.env });
-  const local = readLocalConfigSnapshot(configDir, hostHome, input.workspace);
-  if (!caps.reachable) {
-    send({ status: 'not-installed', reason: 'codeagent_cli_unreachable' });
+  const directExe = basename(resolved).toLowerCase() === 'codeagentcli.exe';
+  if (!isUsableCliBinary(resolved)) {
+    writeDetectDiagnostic(carrier, {
+      status: 'unavailable',
+      resolvedPath: resolved,
+      directExe,
+      reason: 'codeagent_binary_unusable',
+      probeMs: performance.now() - startedAt,
+    });
+    send({ status: 'unavailable', reason: 'codeagent_binary_unusable' });
     return;
   }
+  const metadata = readInstalledVersion(resolved, args);
+  const caps = await resolveHelpCapabilities(resolved, args, {
+    cwd: input.workspace,
+    env: buildCliChildEnv(input),
+    timeoutMs: SERVE_PROBE_TIMEOUT_MS,
+  });
+  const version = metadata.version || caps.version;
+  const fields = {
+    resolvedPath: resolved,
+    directExe,
+    cacheHit: caps.cacheHit,
+    versionSource: metadata.version ? metadata.source : caps.version ? 'help' : '',
+    probeMs: performance.now() - startedAt,
+    timedOut: caps.timedOut,
+  };
+  if (caps.timedOut) {
+    // Conservative: an unproven `serve` is never advertised, and the CLI
+    // carrier is already ready without this probe.
+    writeDetectDiagnostic(carrier, { ...fields, status: 'unavailable', reason: 'serve_probe_timeout' });
+    send({ status: 'unavailable', reason: 'serve_probe_timeout' });
+    return;
+  }
+  if (!caps.helpOk) {
+    writeDetectDiagnostic(carrier, {
+      ...fields,
+      status: 'unavailable',
+      reason: caps.reason || 'codeagent_cli_unreachable',
+    });
+    send({ status: 'unavailable', reason: 'codeagent_cli_unreachable' });
+    return;
+  }
+  if (!caps.supportsServe) {
+    writeDetectDiagnostic(carrier, { ...fields, status: 'unavailable', reason: 'codeagent_serve_unsupported' });
+    send({ status: 'unavailable', reason: 'codeagent_serve_unsupported' });
+    return;
+  }
+  const local = readLocalConfigSnapshot(configDir, hostHome, input.workspace);
+  // File-only login evidence. A real token expiry is graded by the adapter from
+  // the CLI's own output (codeagent_not_logged_in), never guessed here.
+  const login = resolveLoginState(undefined, local);
+  writeDetectDiagnostic(carrier, {
+    ...fields,
+    status: login === 'ready' ? 'ready' : 'login-required',
+    loginSource: local.hasCredentials ? 'local' : 'none',
+  });
   send({
-    status: local.hasCredentials ? 'ready' : 'login-required',
-    ...(caps.version ? { version: caps.version } : {}),
-    supportsServe: caps.supportsServe,
+    status: login === 'ready' ? 'ready' : 'login-required',
+    ...(version ? { version } : {}),
+    supportsNativeTool: true,
     ...(local.configuredModel ? { configuredModel: local.configuredModel } : {}),
     ...(local.configuredEffort ? { configuredEffort: local.configuredEffort } : {}),
     ...(local.customGateway ? { configurationMode: 'custom' } : {}),
@@ -200,7 +278,7 @@ async function runCatalog(input) {
       ? {
           defaultModel: local.configuredModel,
           defaultModelLabel: local.configuredModel,
-          defaultModelSource: 'native_settings',
+          defaultModelSource: 'tool_config',
         }
       : {}),
   });
@@ -308,6 +386,8 @@ async function runTurn(input) {
   const mcpServers = input.readOnly ? {} : (input.mcpConfiguration?.mcpServers ?? {});
   const shadowHome = prepareShadowHome({ hostHome, configDir, runHome: input.runHome, mcpServers });
   const env = buildChildEnv(process.env, shadowHome, configDir);
+  // Keep the filtered MCP state in the shadow HOME. Only real turns restore the operator's extension caches.
+  restoreProfileCaches(env, input, hostHome);
 
   let settingsFile = '';
   if (input.readOnly) {
@@ -618,8 +698,8 @@ if (mode === 'history') {
     send({ status: 'unavailable', reason: error?.message ?? 'codeagent_detect_failed' });
   });
 } else if (mode === 'catalog') {
-  await runCatalog(launch).catch((error) => {
-    send({ status: 'unavailable', models: [], reason: error?.message ?? 'codeagent_catalog_failed' });
+  await runCatalog(launch).catch(() => {
+    send({ status: 'unavailable', models: [], message: 'codeagent_catalog_failed' });
   });
 } else if (mode === 'check') {
   await runCheck(launch).catch((error) => {

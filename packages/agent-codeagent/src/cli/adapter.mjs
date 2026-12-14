@@ -1,4 +1,5 @@
 import { addAbortListener } from 'node:events';
+import { stripVTControlCharacters } from 'node:util';
 import { readNdjson } from '../../../acp-runtime-utils/src/ndjson.mjs';
 
 const unavailable = { status: 'unavailable', reason: 'native_runtime_port_unavailable' };
@@ -9,6 +10,109 @@ const KNOWN_RESULT_ERRORS = new Set([
   'error_during_execution',
   'error_max_structured_output_retries',
 ]);
+// CodeAgent prints user-extension/npm startup diagnostics when a cached extension cannot be
+// resolved. They are operator evidence, not assistant prose, and must never reach the turn.
+// Keep the npm prefix and require a line boundary: an ordinary Chinese answer may legitimately
+// discuss «npm 插件加载失败时…».
+const EXTENSION_DIAGNOSTIC = /^\s*npm\s*(?:插件|扩展)\s*(?:下载|加载|安装)\s*(中|失败)(?=\s|[:：]|$)/i;
+// Only explicit progress/failure forms are diagnostics. Successful `loaded`/`installed` status
+// and prose that merely mentions `npm plugin download` stay in the turn.
+const EXTENSION_DIAGNOSTIC_EN =
+  /^\s*npm\s+(?:plugin|extension)\s+(?:(?:download|load|install)(?:ing)?\s+failed|downloading|loading|installing)(?=\s|[:：]|$)/i;
+// npm prints machine diagnostics with `npm ERR!` (older) or `npm error` (newer). A Chinese
+// sentence that starts with the same prefix is ordinary prose explaining npm output and stays
+// in the turn.
+const NPM_ERROR_LINE = /^\s*npm\s+(?:err!|error)(?=\s|[:：]|$)/i;
+const CJK_TEXT = /[\u3400-\u9fff]/;
+// A path or registry URL takes priority over the prose exemption, including localized paths.
+const NPM_MACHINE_TARGET = /[A-Za-z]:[\\/]|https?:\/\/|[\\/](?:npm-cache|_logs|\.npm)[\\/]/i;
+// An explanation may quote the prefix and error code (`npm error code E401 means …`). npm prints
+// the bare code alone, so trailing prose is the operator-visible explanation, not the receipt.
+const NPM_CODE_EXPLANATION = /^\s*npm\s+(?:err!|error)\s+code\s+\S+\s+\S/i;
+// Continuation noise that npm emits on the lines after a failed extension download. Stack
+// frames, npm logs and node_modules paths are operator evidence and must not reach the turn
+// either. npm-prefixed prose is deliberately not listed here; NPM_ERROR_LINE decides that.
+const EXTENSION_NOISE =
+  /^(?:\s*(?:authentication required\b|e?40[13]\b|unauthorized\b|at\s+\S|(?:error|typeerror|rangeerror|syntaxerror|aggregateerror)\b)|.*(?:node_modules|[\\/]\.npm[\\/]|[\\/](?:npm-cache|_logs)[\\/]).*)/i;
+const EXTENSION_STARTUP_MESSAGE =
+  'CodeAgent 启动时未能加载本地扩展，尚未收到模型回复。请确认客户端扩展可用后重试。';
+const EXTENSION_TURN_MESSAGE =
+  'CodeAgent 扩展未能加载，本轮没有正常完成。请确认客户端扩展可用后重试。';
+// A real login failure asks the user to run `codeagent auth login` (or the
+// `codeagentcli` entry point). Authentication wording alone is also printed by
+// npm/extension failures, and a bare nonzero exit carries no evidence at all,
+// so the explicit login command and an authentication signal must both appear.
+const AUTH_LOGIN_COMMAND =
+  /(?:^|[^A-Za-z0-9_-])(?:codeagentcli|codeagent)(?:\.exe)?\s+auth\s+login(?:[^A-Za-z0-9_-]|$)/i;
+const AUTH_LOGIN_HINT =
+  /(?:(?:authentication|login|auth)\s+(?:is\s+)?required|not\s+(?:logged|signed)\s+in|(?:login|session|authentication|token)\s+(?:has\s+)?expired|unauthori[sz]ed|credentials?\s+(?:are\s+)?(?:missing|invalid|expired)|please\s+(?:log|sign)\s+in|please\s+(?:run|execute)\b[\s\S]{0,80}\bauth\s+login)/i;
+// A strict structured `loggedIn:false` receipt is the CLI's own login verdict.
+const AUTH_LOGGED_OUT_JSON = /"loggedIn"\s*:\s*false\b/;
+const NOT_LOGGED_IN_CODE = 'codeagent_not_logged_in';
+const NOT_LOGGED_IN_MESSAGE =
+  'CodeAgent 未登录：请在命令行执行 codeagent auth login 完成登录后重试。';
+const AUTH_UNCONFIRMED_MESSAGE =
+  'CodeAgent 返回了认证相关错误，但未确认客户端登录状态。请检查客户端状态后重试。';
+// A department policy refusal is not a login, extension or generic exit failure. Keep the
+// classification bounded to the explicit policy wording so ordinary model prose stays a reply.
+const EXTERNAL_MODEL_BLOCKED_CODE = 'codeagent_external_model_blocked';
+const EXTERNAL_MODEL_BLOCKED_MESSAGE =
+  '当前外部模型不可用：部门已启用外部模型管控。请改用部门允许的内部模型，或联系管理员。';
+const EXTERNAL_MODEL_POLICY = /部门[^\n]{0,40}外部模型管控/;
+const EXTERNAL_MODEL_UNAVAILABLE = /外部模型不可用/;
+
+// A lone authentication word is not enough to prove a login failure, but it is still
+// operator-only evidence: keep the raw wording out of the turn and only report a
+// neutral classification until the explicit auth-login confirmation is present.
+function sanitizeFailureText(text) {
+  const value = String(text ?? '');
+  return AUTH_LOGIN_HINT.test(stripVTControlCharacters(value)) ? AUTH_UNCONFIRMED_MESSAGE : value;
+}
+
+export function authLoginRequired(text) {
+  const value = stripVTControlCharacters(String(text ?? ''));
+  if (AUTH_LOGGED_OUT_JSON.test(value)) return true;
+  return AUTH_LOGIN_COMMAND.test(value) && AUTH_LOGIN_HINT.test(value);
+}
+
+/** True only for the explicit department external-model policy refusal. */
+export function externalModelBlocked(text) {
+  const value = stripVTControlCharacters(String(text ?? ''));
+  return EXTERNAL_MODEL_POLICY.test(value) && EXTERNAL_MODEL_UNAVAILABLE.test(value);
+}
+
+export function extensionDiagnostic(text) {
+  const line = String(text ?? '').trim();
+  if (!line) return '';
+  if (
+    NPM_ERROR_LINE.test(line) &&
+    // A machine path/URL wins over the prose exemption below, so a Chinese log path cannot leak.
+    (NPM_MACHINE_TARGET.test(line) || (!CJK_TEXT.test(line) && !NPM_CODE_EXPLANATION.test(line)))
+  ) {
+    return 'failed';
+  }
+  const zh = EXTENSION_DIAGNOSTIC.exec(line);
+  if (zh) return zh[1] === '中' ? 'loading' : 'failed';
+  const en = EXTENSION_DIAGNOSTIC_EN.exec(line);
+  if (en) return /\bfailed\b/i.test(en[0]) ? 'failed' : 'loading';
+  return '';
+}
+
+/** Remove known diagnostic lines while keeping any ordinary answer text from the same result. */
+export function stripExtensionDiagnostics(text) {
+  let failed = false;
+  const lines = [];
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const kind = extensionDiagnostic(line);
+    if (kind) {
+      if (kind === 'failed') failed = true;
+      continue;
+    }
+    if (failed && EXTENSION_NOISE.test(line.trim())) continue;
+    lines.push(line);
+  }
+  return { failed, text: lines.join('\n') };
+}
 
 function tokenCount(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
@@ -35,12 +139,23 @@ function cliUsage(terminal) {
   return Object.keys(counts).length ? counts : undefined;
 }
 
-function drain(stream) {
+const DIAGNOSTIC_TAIL_CHARS = 16 * 1024;
+
+function drain(stream, onText) {
   return (async () => {
-    for await (const _chunk of stream) {
-      // Sanitized diagnostics stay on the Host side; they never enter the agent stream.
+    stream.setEncoding?.('utf8');
+    for await (const chunk of stream) {
+      if (!onText) continue;
+      const text =
+        typeof chunk === 'string' ? chunk : Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+      onText(text);
     }
   })();
+}
+
+function appendDiagnosticTail(current, text) {
+  const next = current + text;
+  return next.length > DIAGNOSTIC_TAIL_CHARS ? next.slice(-DIAGNOSTIC_TAIL_CHARS) : next;
 }
 
 /**
@@ -73,6 +188,26 @@ function nativeSessionIdOf(frames) {
 
 function failureOf(frames) {
   return frames.find((frame) => frame?.event === 'failure');
+}
+
+function failureNotice(frame, initialized) {
+  const raw = String(frame?.message || frame?.reason || '');
+  if (externalModelBlocked(raw)) {
+    return { code: EXTERNAL_MODEL_BLOCKED_CODE, message: EXTERNAL_MODEL_BLOCKED_MESSAGE };
+  }
+  if (authLoginRequired(raw)) {
+    return { code: NOT_LOGGED_IN_CODE, message: NOT_LOGGED_IN_MESSAGE };
+  }
+  if (stripExtensionDiagnostics(raw).failed) {
+    return {
+      code: 'codeagent_extension_unavailable',
+      message: initialized ? EXTENSION_TURN_MESSAGE : EXTENSION_STARTUP_MESSAGE,
+    };
+  }
+  return {
+    code: frame?.code || 'codeagent_cli_failed',
+    message: sanitizeFailureText(raw.trim()) || 'CodeAgent CLI 调用失败。',
+  };
 }
 
 function create() {
@@ -142,13 +277,31 @@ function create() {
               instructions: input.instructions,
             }, context.signal)) ?? {};
             const planId = prepared.readOnly ? 'cli-open-read-only' : 'cli-open';
-            const frames = await readHelperFrames(runtime, input.sessionId, planId, context.signal);
+            let frames;
+            try {
+              frames = await readHelperFrames(runtime, input.sessionId, planId, context.signal);
+            } catch (error) {
+              if (context.signal?.aborted) throw error;
+              // A helper that cannot start has no transcript to inspect. Keep the raw exception
+              // (and any path it carries) on the Host side.
+              return {
+                ok: false,
+                code: expected ? 'resume_unavailable' : 'failed',
+                reason: 'CodeAgent session identity unavailable',
+              };
+            }
             const failure = failureOf(frames);
             if (failure) {
+              const failureText = String(failure.reason || failure.message || '');
+              if (authLoginRequired(failureText)) {
+                return { ok: false, code: NOT_LOGGED_IN_CODE, reason: NOT_LOGGED_IN_MESSAGE };
+              }
               return {
                 ok: false,
                 code: expected ? 'resume_unavailable' : failure.code || 'failed',
-                reason: failure.reason || 'CodeAgent session identity unavailable',
+                reason: stripExtensionDiagnostics(failureText).failed
+                  ? EXTENSION_STARTUP_MESSAGE
+                  : sanitizeFailureText(failure.reason) || 'CodeAgent session identity unavailable',
               };
             }
             if (expected) {
@@ -186,34 +339,62 @@ function create() {
 
             let initialized = false;
             let preparedSeen = false;
-            let hasPlainText = false;
+            let emittedText = false;
+            const legacyOutput = [];
+            let extensionFailed = false;
+            let authRequired = false;
+            let modelBlocked = false;
+            let diagnosticTail = '';
+            let plainTail = '';
+            let pendingError;
             let terminal;
+            let errorCode;
             let activeMessageId;
             const streamedText = new Map();
             const toolCalls = new Set();
             const toolResults = new Set();
             let child;
+            const typedError = (code, message) => ({
+              type: 'error',
+              code,
+              disposition: 'terminal',
+              message,
+            });
+            const preferredError = (error) => {
+              if (modelBlocked) {
+                errorCode = EXTERNAL_MODEL_BLOCKED_CODE;
+                return typedError(EXTERNAL_MODEL_BLOCKED_CODE, EXTERNAL_MODEL_BLOCKED_MESSAGE);
+              }
+              if (authRequired) {
+                errorCode = NOT_LOGGED_IN_CODE;
+                return typedError(NOT_LOGGED_IN_CODE, NOT_LOGGED_IN_MESSAGE);
+              }
+              return error;
+            };
 
             try {
               child = await runtime.openProcess({ hostSessionId: input.sessionId, planId }, signal);
               turn.child = child;
-              const stderr = drain(child.stderr);
+              const stderr = drain(child.stderr, (text) => {
+                // The real CLI may print the login diagnostic only on stderr, possibly split
+                // across chunks. Keep a bounded tail and never forward the raw text.
+                diagnosticTail = appendDiagnosticTail(diagnosticTail, text);
+                if (authLoginRequired(diagnosticTail)) authRequired = true;
+                if (externalModelBlocked(diagnosticTail)) modelBlocked = true;
+              });
               void stderr.catch(() => {});
 
               for await (const frame of readNdjson(child.stdout)) {
                 signal.throwIfAborted();
                 if (frame?.event === 'failure') {
+                  const failure = failureNotice(frame, initialized);
                   yield {
                     type: 'error',
-                    code: frame.code || 'codeagent_cli_failed',
-                    message: frame.message || frame.reason || 'CodeAgent CLI 调用失败。',
+                    code: failure.code,
+                    message: failure.message,
                     disposition: 'terminal',
                   };
-                  yield {
-                    type: 'done',
-                    outcome: 'failed',
-                    ...(frame.code ? { errorCode: frame.code } : {}),
-                  };
+                  yield { type: 'done', outcome: 'failed', errorCode: failure.code };
                   return;
                 }
                 if (frame?.event === 'prepared') {
@@ -238,9 +419,18 @@ function create() {
                 }
                 if (!preparedSeen) continue;
                 if (frame?.event === 'plain_text') {
-                  hasPlainText = true;
+                  // Only a successful legacy turn can prove that plain stdout is an answer.
+                  if (initialized) continue;
                   const text = String(frame.text ?? '');
-                  if (text) yield { type: 'output', text: text.endsWith('\n') ? text : text + '\n' };
+                  plainTail = appendDiagnosticTail(plainTail, text + '\n');
+                  if (authLoginRequired(plainTail)) authRequired = true;
+                  if (externalModelBlocked(plainTail)) modelBlocked = true;
+                  const diagnostic = extensionDiagnostic(text);
+                  if (diagnostic) {
+                    if (diagnostic === 'failed') extensionFailed = true;
+                  } else if (text.trim() && !(extensionFailed && EXTENSION_NOISE.test(text.trim()))) {
+                    legacyOutput.push(text);
+                  }
                   continue;
                 }
                 if (frame?.event !== 'record') continue;
@@ -256,6 +446,7 @@ function create() {
                     session.nativeSessionId = value.session_id;
                     yield { type: 'native_bound', nativeSessionId: value.session_id };
                   }
+                  legacyOutput.length = 0;
                   initialized = true;
                   continue;
                 }
@@ -276,6 +467,7 @@ function create() {
                     const text = event.delta?.type === 'text_delta' ? event.delta.text : undefined;
                     const thinking = event.delta?.type === 'thinking_delta' ? event.delta.thinking : undefined;
                     if (typeof text === 'string' && text) {
+                      emittedText = true;
                       if (activeMessageId && Number.isSafeInteger(index) && index >= 0) {
                         const blocks = streamedText.get(activeMessageId) ?? new Map();
                         blocks.set(index, (blocks.get(index) ?? 0) + text.length);
@@ -298,7 +490,10 @@ function create() {
                     if (block?.type === 'text' && typeof block.text === 'string') {
                       const sentLength = sent?.get(index) ?? 0;
                       const remaining = block.text.slice(sentLength);
-                      if (remaining) yield { type: 'output', text: remaining };
+                      if (remaining) {
+                        emittedText = true;
+                        yield { type: 'output', text: remaining };
+                      }
                       if (sent) sent.set(index, Math.max(sentLength, block.text.length));
                     } else if (
                       block?.type === 'tool_use' &&
@@ -351,19 +546,68 @@ function create() {
 
                 if (value?.type === 'result') {
                   terminal = value;
-                  if (value.is_error || value.subtype !== 'success') {
-                    const code = KNOWN_RESULT_ERRORS.has(value.subtype)
-                      ? value.subtype
-                      : 'codeagent_cli_error';
-                    const detail = typeof value.result === 'string' ? value.result.trim() : '';
-                    yield {
-                      type: 'error',
-                      code,
-                      disposition: 'terminal',
-                      message:
-                        detail.slice(0, 600) ||
-                        (value.is_error ? 'CodeAgent turn failed.' : 'CodeAgent CLI returned an error.'),
-                    };
+                  const detail =
+                    typeof value.result === 'string' ? stripExtensionDiagnostics(value.result) : { failed: false, text: '' };
+                  const failed = value.is_error || value.subtype !== 'success';
+                  if (failed) {
+                    // A structured protocol error can carry the same login or policy
+                    // confirmation as plain stderr. Defer the error event so that
+                    // confirmation wins even when stderr is drained after the receipt.
+                    if (typeof value.result === 'string' && externalModelBlocked(value.result)) {
+                      modelBlocked = true;
+                      errorCode = EXTERNAL_MODEL_BLOCKED_CODE;
+                      pendingError = typedError(EXTERNAL_MODEL_BLOCKED_CODE, EXTERNAL_MODEL_BLOCKED_MESSAGE);
+                    } else if (typeof value.result === 'string' && authLoginRequired(value.result)) {
+                      authRequired = true;
+                      errorCode = NOT_LOGGED_IN_CODE;
+                      pendingError = typedError(NOT_LOGGED_IN_CODE, NOT_LOGGED_IN_MESSAGE);
+                    } else if (detail.failed) {
+                      // The receipt is a known extension/npm failure. Its remaining lines may be
+                      // auth text or an exception path, so never forward any of them.
+                      extensionFailed = true;
+                      errorCode = 'codeagent_extension_unavailable';
+                      pendingError = {
+                        type: 'error',
+                        code: errorCode,
+                        disposition: 'terminal',
+                        message: initialized ? EXTENSION_TURN_MESSAGE : EXTENSION_STARTUP_MESSAGE,
+                      };
+                    } else {
+                      errorCode = KNOWN_RESULT_ERRORS.has(value.subtype)
+                        ? value.subtype
+                        : 'codeagent_cli_error';
+                      const detailText = detail.text.trim().slice(0, 600);
+                      pendingError = {
+                        type: 'error',
+                        code: errorCode,
+                        disposition: 'terminal',
+                        message: detailText
+                          ? sanitizeFailureText(detailText)
+                          : value.is_error
+                            ? 'CodeAgent turn failed.'
+                            : 'CodeAgent CLI returned an error.',
+                      };
+                    }
+                  } else if (!emittedText) {
+                    if (detail.text.trim()) {
+                      // Some builds only put the answer in the result receipt. Preserve its
+                      // Markdown layout and never repeat text that already streamed.
+                      emittedText = true;
+                      yield {
+                        type: 'output',
+                        text: detail.text.endsWith('\n') ? detail.text : detail.text + '\n',
+                      };
+                    } else if (detail.failed) {
+                      // A success receipt that only repeats an extension failure is not an answer.
+                      extensionFailed = true;
+                      errorCode = 'codeagent_extension_unavailable';
+                      pendingError = {
+                        type: 'error',
+                        code: errorCode,
+                        disposition: 'terminal',
+                        message: initialized ? EXTENSION_TURN_MESSAGE : EXTENSION_STARTUP_MESSAGE,
+                      };
+                    }
                   }
                 }
               }
@@ -373,20 +617,68 @@ function create() {
               const usage = cliUsage(terminal);
               const success =
                 exited?.code === 0 &&
+                !errorCode &&
                 (initialized
                   ? terminal?.subtype === 'success' && terminal.is_error !== true
-                  : hasPlainText);
+                  : legacyOutput.length > 0);
+              if (success && !signal.aborted && !initialized) {
+                for (const text of legacyOutput) {
+                  emittedText = true;
+                  yield { type: 'output', text: text.endsWith('\n') ? text : text + '\n' };
+                }
+              } else if (!signal.aborted && !success && !errorCode) {
+                let message;
+                if (modelBlocked) {
+                  errorCode = EXTERNAL_MODEL_BLOCKED_CODE;
+                  message = EXTERNAL_MODEL_BLOCKED_MESSAGE;
+                } else if (authRequired) {
+                  errorCode = NOT_LOGGED_IN_CODE;
+                  message = NOT_LOGGED_IN_MESSAGE;
+                } else if (!initialized && extensionFailed) {
+                  errorCode = 'codeagent_extension_unavailable';
+                  message = EXTENSION_STARTUP_MESSAGE;
+                } else if (exited?.code !== 0) {
+                  errorCode = 'codeagent_cli_exit';
+                  const code = Number.isInteger(exited?.code) ? '（退出码 ' + exited.code + '）' : '';
+                  message = 'CodeAgent 进程异常退出' + code + '。请检查客户端运行状态后重试。';
+                } else {
+                  errorCode = 'codeagent_cli_missing_result';
+                  message = initialized
+                    ? 'CodeAgent 已开始响应，但未返回完成回执。请核对已生成的内容后再重试。'
+                    : 'CodeAgent 已退出，未收到模型回复。请检查客户端是否正常启动。';
+                }
+                pendingError = { type: 'error', code: errorCode, disposition: 'terminal', message };
+              }
+              if (pendingError && !signal.aborted) {
+                pendingError = preferredError(pendingError);
+                yield pendingError;
+              }
               yield {
                 type: 'done',
                 outcome: signal.aborted ? 'cancelled' : success ? 'completed' : 'failed',
+                ...(errorCode ? { errorCode } : {}),
                 ...(usage ? { messageUsage: usage } : {}),
               };
-            } catch (error) {
+            } catch {
               if (signal.aborted) {
                 yield { type: 'done', outcome: 'cancelled' };
                 return;
               }
-              throw error;
+              // Startup/runtime exceptions stay Host-side. The turn still settles with a typed
+              // failure so the Host never treats a crashed helper as a completed answer.
+              if (pendingError) {
+                pendingError = preferredError(pendingError);
+                yield pendingError;
+              } else if (!errorCode) {
+                errorCode = 'codeagent_cli_failed';
+                yield {
+                  type: 'error',
+                  code: errorCode,
+                  disposition: 'terminal',
+                  message: 'CodeAgent 启动或运行失败，本轮没有正常完成。请检查客户端状态后重试。',
+                };
+              }
+              yield { type: 'done', outcome: 'failed', errorCode };
             } finally {
               cancelListener[Symbol.dispose]();
               turns.delete(input.sessionId);

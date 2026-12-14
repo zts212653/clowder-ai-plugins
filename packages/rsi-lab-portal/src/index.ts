@@ -8,12 +8,29 @@ import { createRsiMcpBridge } from './mcp/bridge.js';
 import { RSI_SETUP_PATH, startPortalProxy } from './proxy/index.js';
 
 const DEFAULT_PORTAL_URL = 'https://rsi-lab.59-110-94-180.sslip.io';
+const CONFIGURATION_READ_TIMEOUT_MS = 2_000;
 
 async function readConfiguration(host: Pick<ModulePluginSettingsHost, 'config' | 'secrets'>) {
-  const [url, agentToken] = await Promise.all([host.config.get('portalUrl'), host.secrets.get('agentToken')]);
-  const portalUrl = normalizeRsiPortalUrl(typeof url === 'string' && url ? url : DEFAULT_PORTAL_URL);
-  if (!portalUrl) throw new Error('RSI Lab requires an HTTPS portal URL.');
-  return { portalUrl, agentToken };
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    const handle = setTimeout(
+      () => reject(new Error('settings_read_timeout')),
+      CONFIGURATION_READ_TIMEOUT_MS,
+    );
+    handle.unref();
+    timer = handle;
+  });
+  try {
+    const [url, agentToken] = await Promise.race([
+      Promise.all([host.config.get('portalUrl'), host.secrets.get('agentToken')]),
+      timeout,
+    ]);
+    const portalUrl = normalizeRsiPortalUrl(typeof url === 'string' && url ? url : DEFAULT_PORTAL_URL);
+    if (!portalUrl) throw new Error('RSI Lab requires an HTTPS portal URL.');
+    return { portalUrl, agentToken };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function json(body: object, status = 200) {
@@ -44,7 +61,19 @@ const entrypoint = {
         },
       }),
       async start(host) {
-        let configuration = await readConfiguration(host);
+        // Startup must not depend on the settings store being readable yet. A
+        // transient config/secret read failure used to reject start() and leave
+        // the instance in live=starting / UNEXPECTED_RUNTIME_FAILURE (DEF-012).
+        // Start with the declared default and let the status/test actions
+        // surface the degraded configuration instead.
+        let configuration: { portalUrl: string; agentToken?: string | undefined };
+        let configurationError: string | undefined;
+        try {
+          configuration = await readConfiguration(host);
+        } catch (error) {
+          configurationError = error instanceof Error ? error.message : 'settings_unavailable';
+          configuration = { portalUrl: DEFAULT_PORTAL_URL };
+        }
         let frame: { hostOrigin: string; proxy: ReturnType<typeof startPortalProxy> } | undefined;
         let stopped = false;
         const makeBridge = () => createRsiMcpBridge({
@@ -98,6 +127,7 @@ const entrypoint = {
               mcpStatus,
               connected: mcpStatus === 'MCP 已连接',
               tokenMasked: !token ? '' : token.length <= 12 ? '••••' : '••••' + token.slice(-4),
+              ...(configurationError ? { configurationError } : {}),
               ...inspection,
             });
           },
@@ -174,6 +204,7 @@ const entrypoint = {
           actions,
           async configRefresh() {
             const next = await readConfiguration(host);
+            configurationError = undefined;
             if (configuration.portalUrl === next.portalUrl && configuration.agentToken === next.agentToken) return;
             configuration = next;
             mcpStatus = configuredStatus();

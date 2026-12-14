@@ -128,7 +128,6 @@ test('the signed native-profile helper resumes, compacts and forks exact SDK his
   const probes = join(root, 'probes');
   const fixture = join(root, 'fixture.cjs');
   await Promise.all([mkdir(profile), mkdir(ownership), writeFile(hook, '')]);
-  await writeFile(join(profile, '.credentials.json'), '{"fixture":true}');
   let source = await readFile(new URL('./stdio-fixture.cjs', import.meta.url), 'utf8');
   source = source
     .replace('2.1.312 (Claude Code)', '2.1.335 (Claude Code)')
@@ -201,6 +200,11 @@ test('the signed native-profile helper resumes, compacts and forks exact SDK his
   };
   const open = { sessionId: 'native-fixture', cwd: root, model: 'fixture', instructions: 'native fixture role' };
   const input = { sessionId: open.sessionId, invocationId: 'fresh', prompt: 'hello' };
+  assert.deepEqual(await actions.openSession(open, context), {
+    ok: false, code: 'failed',
+    reason: 'Claude SDK requires a local subscription login or an explicitly selected managed API key account',
+  });
+  await writeFile(join(profile, '.credentials.json'), '{"fixture":true}');
   assert.equal((await actions.openSession(open, context)).ok, true);
   const first = await Array.fromAsync(actions.startTurn(input, context));
   assert.ok(first.some((event) => event.type === 'native_bound' && event.nativeSessionId === nativeId));

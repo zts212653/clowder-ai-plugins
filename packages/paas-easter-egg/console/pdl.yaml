@@ -1,26 +1,94 @@
 ns: paasEasterEgg
 inserts:
-  - id: paas-easter-egg
-    anchor: chat.composer.tools
+  - id: paas-easter-egg-workbench
+    anchor: panel.tools
     at: inside
     node:
       title: t:paasEasterEgg.title
-      icon: sparkles
-      scope: page
-      open: { node: paasEasterEgg.panel, as: float }
-popups:
-  paasEasterEgg:
-    at: center
-    focus: true
-    exit: [x, esc]
+      icon: star
+      sub: 联签凭证、署名与 HTML 导出
+      group: other
+      tool: true
+      open: { node: paasEasterEgg.workbench, anchor: panel, as: beside }
+templates:
+  - slot: chat.rich
+    id: paas-voucher
+    keys:
+      - card.paas_voucher
+    node:
+      blocks:
+        - type: box
+          variant: card
+          blocks:
+            - type: text
+              variant: title
+              text: $.card.result.title
+            - type: markdown
+              text: $.card.result.bodyMarkdown
+            - type: kv
+              from: $.card.result.fields
+            - type: notice
+              tone: warn
+              text: $.card.result.notice
+              when: $.card.result.notice
+            - type: toolbar
+              items:
+                - type: button
+                  label: 打开 HTML 凭证
+                  primary: true
+                  act: plugin
+                  args:
+                    request: open
+                    threadId: $.card.result.threadId
+                    voucherId: $.card.result.voucherId
+                - type: button
+                  label: 复制链接
+                  act: copy
+                  args:
+                    v: $.card.result.copyLink
+                  when: $.card.result.copyLink
+          load: $.load
+      sources:
+        card: draft
 views:
+  paasEasterEgg.workbench:
+    page: full
+    blocks:
+      - type: view
+        id: paasEasterEgg.panel
   paasEasterEgg.panel:
     type: frame
-    popup: paasEasterEgg
+    tall: true
     title: t:paasEasterEgg.title
     html:
       request: panel
 requests:
   panel:
     path: panel
-    query: { threadId: 'host:currentThread.id' }
+    query:
+      threadId: 'host:currentThread.id'
+      voucherId: state.voucherId
+      intent: state.intent
+  draft:
+    path: api
+    method: POST
+    body:
+      op: card
+      threadId: '@threadId'
+      mid: '@mid'
+      voucherId: '@block.meta.voucherId'
+      origin: 'host.origin'
+  open:
+    path: api
+    method: POST
+    body:
+      op: open
+      threadId: '@threadId'
+      voucherId: '@voucherId'
+  download:
+    path: api
+    method: POST
+    body:
+      op: download
+      threadId: '@threadId'
+      voucherId: '@voucherId'
