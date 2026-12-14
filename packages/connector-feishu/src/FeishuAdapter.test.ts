@@ -336,6 +336,23 @@ test('audio upload preserves an explicit .opus display name', async () => {
   assert.deepEqual(sent, [{ chatId: 'chat-1', msgType: 'audio' }]);
 });
 
+test('a Host stream without a display name uploads only the temporary basename', async () => {
+  const subject = new FeishuAdapter('app-id', 'app-secret', logger);
+  subject._injectTokenManager({ async getTenantAccessToken() { return 'token'; } } as never);
+  let observed: FormData | undefined;
+  subject._injectUploadFetch(async (_input, init) => {
+    observed = init?.body as FormData;
+    return new Response(JSON.stringify({ data: { file_key: 'file-key' } }), { status: 200 });
+  });
+  const sent: string[] = [];
+  subject._injectSendMessage(async ({ msgType }) => { sent.push(msgType); });
+
+  await subject.sendMedia('chat-1', { type: 'file', content: mediaBytes('bytes') });
+
+  assert.equal(observed?.get('file_name'), 'media.bin');
+  assert.deepEqual(sent, ['file']);
+});
+
 // G5: two concurrent downloads of the same URL used to share one
 // tmpdir()/…-${Date.now()} path; both uploads would then carry the second
 // download's bytes. Each download now gets a private mkdtemp directory.
