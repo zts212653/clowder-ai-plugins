@@ -43,6 +43,11 @@ test('an empty workbench reports a truthful unsigned state without exposing a cr
     request: { method: 'GET', path: 'credential/paas-' + 'a'.repeat(32), query: { threadId: f.threadId } },
   }, undefined, f.owner('read'));
   assert.equal(credential.status, 404);
+  assert.match(credential.headers['content-type'], /^text\/html/);
+  assert.match(credential.body, /data-credential-error="404"/);
+  assert.match(credential.body, /当前会话没有这张凭证。/);
+  assert.match(credential.body, /default-src 'none'/);
+  assert.doesNotMatch(credential.body, /<script|class="voucher voucher-card"/);
 
   assert.equal((await post({ op: 'select', voucherId: 'PW-2026-DEADBEEF' })).status, 400);
   assert.equal((await post({ op: 'snapshot', threadId: 'foreign' })).status, 404);
@@ -90,22 +95,41 @@ test('a started but unsigned voucher previews its real pending seats and keeps d
   assert.match(issued.preview, /待署名（请填写你的名字）/);
   assert.doesNotMatch(issued.preview, /PaaS 活动参与者/);
 
-  // Issued but unnamed: the export gate refuses with the exact user-facing message.
-  const blocked = await plugin.actions['paasEasterEgg.credentialHtml']({
+  // Issued but unnamed: the plain link is a real preview page with a calm notice,
+  // never bare JSON, while the formal export keeps its name gate.
+  const preview = await plugin.actions['paasEasterEgg.credentialHtml']({
     request: { method: 'GET', path: 'credential/' + started.id, query: { threadId: f.threadId } },
   }, undefined, f.owner('read'));
+  assert.equal(preview.status, 200);
+  assert.match(preview.headers['content-type'], /^text\/html/);
+  assert.match(preview.body, /data-unnamed-preview="true"/);
+  assert.match(preview.body, /当前为未署名预览版/);
+  assert.match(preview.body, /class="voucher voucher-card"/);
+  assert.match(preview.body, /待署名（请填写你的名字）/);
+  assert.doesNotMatch(preview.body, /<script/);
+  assert.match(preview.body, /default-src 'none'/);
+
+  const blocked = await plugin.actions['paasEasterEgg.credentialHtml']({
+    request: {
+      method: 'GET', path: 'credential/' + started.id, query: { threadId: f.threadId, download: '1' },
+    },
+  }, undefined, f.owner('read'));
   assert.equal(blocked.status, 400);
-  assert.equal(JSON.parse(blocked.body).error, '导出凭证前请先填写您的名字。');
+  assert.match(blocked.headers['content-type'], /^text\/html/);
+  assert.match(blocked.body, /导出凭证前请先填写您的名字。/);
+  assert.match(blocked.body, /data-credential-error="400"/);
+  assert.doesNotMatch(blocked.body, /<script|class="voucher voucher-card"/);
 
   const saved = payload(await post({ op: 'save', voucherId: started.id, recipientHandle: '真实用户署名' }));
   assert.equal(saved.item.recipientHandle, '真实用户署名');
   const download = await plugin.actions['paasEasterEgg.credentialHtml']({
-    request: { method: 'GET', path: 'credential/' + started.id, query: { threadId: f.threadId } },
+    request: { method: 'GET', path: 'credential/' + started.id, query: { threadId: f.threadId, download: '1' } },
   }, undefined, f.owner('read'));
   assert.equal(download.status, 200);
   assert.match(download.body, /data-seats="1"/);
   assert.match(download.body, /<title>Clowder AI 入席凭证 · 真实用户署名<\/title>/);
   assert.match(download.body, /class="recipient">真实用户署名<\/span>/);
+  assert.doesNotMatch(download.body, /data-unnamed-preview/);
 });
 
 test('a pending direct link lists same-session issued history by number and time and does not claim a new issuance', async () => {

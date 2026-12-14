@@ -71,8 +71,10 @@ export function issuedCardView(voucher: Voucher, threadId: string, origin?: stri
     number,
     title: 'PaaS 彩蛋凭证已签发',
     bodyMarkdown: '凭证 **' + number + '** 已完成真实联签。\n\n' +
-      (named ? '' : '尚未填写署名：请先在右侧工作台填写你的名字，之后才可使用导出链接。\n\n') +
-      '可打开右侧工作台预览，或直接打开 [HTML 凭证](' + relativeLink + ')。',
+      (named
+        ? '点击 [HTML 凭证](' + relativeLink + ') 可在右侧「页面预览」查看完整凭证页，也可在右侧「PaaS 彩蛋」工作台下载。'
+        : '尚未填写署名：点击 [HTML 凭证](' + relativeLink + ') 可在右侧「页面预览」查看未署名预览版；' +
+          '填写名字后即可在右侧「PaaS 彩蛋」工作台下载正式 HTML 凭证。'),
     fields,
     copyLink: origin ? origin + relativeLink : '',
     relativeLink,
@@ -98,8 +100,8 @@ export function issuedCardBlock(voucher: Voucher, threadId: string) {
 export function issuedCardText(voucher: Voucher) {
   return 'PaaS 彩蛋凭证已签发 · ' + displayNumber(voucher) + '。' +
     (validRecipient(voucher.recipientHandle)
-      ? '点击凭证卡可在右侧工作台预览、复制链接或下载 HTML 凭证。'
-      : '尚未填写署名：请先在右侧工作台填写你的名字，之后才可使用导出链接。');
+      ? '点击「HTML 凭证」可在右侧页面预览查看，或到右侧「PaaS 彩蛋」工作台下载。'
+      : '尚未填写署名：点击「HTML 凭证」可查看未署名预览版，填写名字后即可下载正式凭证。');
 }
 
 /**

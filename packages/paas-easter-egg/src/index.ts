@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { credentialCard, credentialHtml, displayNumber, publicVoucher, unissuedHtml } from './credential-html.js';
+import {
+  credentialCard,
+  credentialErrorHtml,
+  credentialHtml,
+  displayNumber,
+  publicVoucher,
+  unissuedHtml,
+} from './credential-html.js';
 import { panelHtml } from './panel-html.js';
 import { scenarioBatch } from './scenarios.js';
 import { createService, personalization, savedRecipient, unsignedFor, type ServiceOptions } from './service.js';
@@ -125,7 +132,10 @@ export default {
                 await owner.assertCurrent();
                 return reply(409, 'html', unissuedHtml(item, unsignedFor(item)!, issued));
               }
-              return reply(200, 'html', credentialHtml(item));
+              // Preview always renders the full page; only the formal export is gated
+              // on a real saved name. The workbench download asks for it explicitly.
+              const download = args.download === '1' || args.download === 'true';
+              return reply(200, 'html', credentialHtml(item, { download }));
             }
             if (route === 'panel') {
               const selected = typeof args.voucherId === 'string' && /^paas-[a-f0-9]{32}$/.test(args.voucherId)
@@ -176,6 +186,13 @@ export default {
               totalSeats: item?.seats.length ?? 0,
             } });
           } catch (error) {
+            // A browser-opened credential page always answers as a page, including
+            // not-found and unexpected failures, so a direct link never shows JSON.
+            if (route === 'credential') {
+              const status = error instanceof CampaignError ? error.status : 500;
+              const message = error instanceof CampaignError ? error.message : '凭证暂不可用，请重试。';
+              return reply(status, 'html', credentialErrorHtml(status, message));
+            }
             return error instanceof CampaignError ? reply(error.status, 'json', { error: error.message }) :
               reply(500, 'json', { error: '活动工作台暂不可用，请重试。' });
           }

@@ -51,8 +51,9 @@ test('a real issued sign sends one durable text plus rich_block card and duplica
   assert.equal(card.meta.voucherId, started.id);
   assert.match(card.bodyMarkdown, /\/api\/plugins\/official\.paas-easter-egg\/credential\/paas-[a-f0-9]{32}\?threadId=campaign-thread/);
   assert.match(card.bodyMarkdown, /\[HTML 凭证\]/);
-  assert.match(card.bodyMarkdown, /尚未填写署名：请先在右侧工作台填写你的名字，之后才可使用导出链接/);
-  assert.match(input.payload.elements[0].payload.text, /尚未填写署名：请先在右侧工作台填写你的名字/);
+  assert.match(card.bodyMarkdown, /点击 \[HTML 凭证\]\(.*\) 可在右侧「页面预览」查看未署名预览版/);
+  assert.match(card.bodyMarkdown, /填写名字后即可在右侧「PaaS 彩蛋」工作台下载正式 HTML 凭证/);
+  assert.match(input.payload.elements[0].payload.text, /尚未填写署名：点击「HTML 凭证」可查看未署名预览版/);
   assert.doesNotMatch(JSON.stringify(input), /绝不外发的真实寄语|blessing|C:\\\\|fingerprint|vouchers:/);
 
   const duplicate = await plugin.actions['paasEasterEgg.sign']({
@@ -325,7 +326,7 @@ test('a card download with a saved real name still gets the exact voucher HTML',
   await h.settle();
   assert.deepEqual(JSON.parse(JSON.stringify(h.calls)), [
     { call: { op: 'snapshot', threadId: 'campaign-thread', voucherId } },
-    { send: 'http', method: 'GET', path: 'credential/' + voucherId + '?threadId=campaign-thread' },
+    { send: 'http', method: 'GET', path: 'credential/' + voucherId + '?threadId=campaign-thread&download=1' },
     { call: { op: 'consumed', threadId: 'campaign-thread' } },
   ]);
   assert.deepEqual(JSON.parse(JSON.stringify(h.downloads)), [
@@ -342,7 +343,7 @@ test('typing a name and pressing download saves first, then GETs the just-saved 
   assert.deepEqual(h.calls.map(entry => entry.call?.op ?? entry.send), ['snapshot', 'save', 'http']);
   assert.equal(h.calls[1].call.recipientHandle, '李四');
   assert.deepEqual(JSON.parse(JSON.stringify(h.calls[2])), {
-    send: 'http', method: 'GET', path: 'credential/' + voucherId + '?threadId=campaign-thread',
+    send: 'http', method: 'GET', path: 'credential/' + voucherId + '?threadId=campaign-thread&download=1',
   });
   assert.equal(h.downloads.length, 1);
 });
@@ -421,7 +422,7 @@ test('the packaged PDL declares the chat.rich card, owner requests and identity 
   assert.doesNotMatch(JSON.stringify(pdl), /act: download/);
 
   const manifest = parse(await readFile(new URL('../plugin.yaml', import.meta.url), 'utf8'));
-  assert.equal(manifest.version, '0.1.0-alpha.11');
+  assert.equal(manifest.version, '0.1.0-alpha.12');
   assert.deepEqual(manifest.contributions.find(item => item.type === 'identity'), {
     type: 'identity', id: 'paas-easter-egg', displayName: 'PaaS 彩蛋凭证',
   });

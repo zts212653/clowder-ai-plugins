@@ -145,6 +145,6 @@ test('copying the summary checks the clipboard receipt and reports failures', as
 });
 
 test('the bundled plugin version is the bumped prerelease', () => {
-  assert.equal(pkg.version, '0.1.0-alpha.11');
+  assert.equal(pkg.version, '0.1.0-alpha.12');
   assert.match(markup, /id="download"/);
 });
