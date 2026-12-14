@@ -15,6 +15,7 @@
   const unsignedReason = byId('unsigned-reason');
   const unsignedRetry = byId('unsigned-retry');
   const unsignedRefresh = byId('unsigned-refresh');
+  const finalize = byId('finalize');
   const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
   const say = text => { byId('status').textContent = text; };
   const FALLBACK_RECIPIENT = '待署名（请填写你的名字）';
@@ -73,6 +74,7 @@
     const issued = Boolean(current?.issuedAt);
     const named = nameIsValid(recipient.value);
     refresh.disabled = unsignedRefresh.disabled = busy || !threadId;
+    if (finalize) finalize.disabled = busy || !threadId || !current || Boolean(current.issuedAt);
     history.disabled = busy || !history.options.length;
     theme.disabled = busy || !issued || current?.edition === 'gold';
     recipient.disabled = busy || !issued;
@@ -115,6 +117,13 @@
     preview.innerHTML = result.preview ?? '';
     paintRecipient();
     showUnsigned(unsignedState);
+    // Pending vouchers with at least one real signature can be ceremony-closed on demand:
+    // only the signed seats survive, so no blessing is ever fabricated.
+    const signedSeats = Number(result.signedSeats) || 0;
+    if (finalize) {
+      finalize.hidden = Boolean(current?.issuedAt) || !unsignedState || signedSeats === 0;
+      finalize.textContent = '以当前已签 ' + signedSeats + ' 位成员立即签发';
+    }
     byId('empty').hidden = Boolean(current) || Boolean(unsignedState);
     byId('personalize').hidden = !current?.issuedAt;
     syncRecipientVisibility();
@@ -188,6 +197,19 @@
   [recipient, goal, theme].forEach(field => field.addEventListener('input', livePreview));
   refresh.addEventListener('click', () => { void view('snapshot', current ? { voucherId: current.id } : {}); });
   unsignedRefresh.addEventListener('click', () => { void view('snapshot', current ? { voucherId: current.id } : {}); });
+  if (finalize) finalize.addEventListener('click', async () => {
+    if (viewBusy || downloadBusy || !current || current.issuedAt) return;
+    finalize.disabled = true;
+    try {
+      const result = await campaignBridge.call({ op: 'finalize', threadId, voucherId: current.id });
+      if (!result || typeof result !== 'object' || !result.voucherId) throw new Error('签发未完成，请重试。');
+    } catch (error) {
+      say(error?.message || '签发未完成，请重试。');
+      syncControls();
+      return;
+    }
+    await view('snapshot', { voucherId: current.id });
+  });
   history.addEventListener('change', () => { void view('select', { voucherId: history.value }); });
 
   // One save path and one payload for both the Save button and one-click download.

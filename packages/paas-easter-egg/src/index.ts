@@ -107,6 +107,13 @@ export default {
             await owner.assertCurrent();
             const prefix = keyPrefix(owner.userId, threadId);
 
+            if (route === 'api' && args.op === 'finalize') {
+              const result = await service.finalize(args, {
+                userId: owner.userId, threadId, assertCurrent: () => owner.assertCurrent(),
+              });
+              return reply(200, 'json', { result });
+            }
+
             if (route === 'api' && cardOps.has(String(args.op))) return await cardWebhook(owner, args);
 
             if (route === 'credential') {
@@ -132,9 +139,13 @@ export default {
             if (args.op !== 'snapshot' && args.op !== 'select' && args.op !== 'save') {
               throw new CampaignError(400, '工作台操作无效。');
             }
-            const id = args.op === 'snapshot' && args.voucherId === undefined ? history[0]?.id : voucherId(args.voucherId);
-            let item = id && history.find(row => row.id === id) || undefined;
-            if (id && !item) throw new CampaignError(404, '当前会话没有这张凭证。');
+            const requestedId = args.voucherId === undefined ? undefined : voucherId(args.voucherId);
+            const id = requestedId ?? history[0]?.id;
+            let item = id ? history.find(row => row.id === id) : undefined;
+            // The panel keeps a global voucherId. Opening it in another session must fall back to
+            // that session's newest voucher instead of emptying the whole workbench with a 404.
+            if (!item && args.op === 'snapshot') item = history[0];
+            if (requestedId && !item) throw new CampaignError(404, '当前会话没有这张凭证。');
             if (args.op === 'save') {
               if (item?.issuedAt === undefined) throw new CampaignError(409, '签发完成后可保存凭证样式与公开文案。');
               const nicknames = (await host.members.list()).flatMap(member => member.nickname ? [member.nickname] : []);
@@ -160,6 +171,9 @@ export default {
               item: item ? publicVoucher(item) : null,
               preview: item ? credentialCard(item) : null,
               unsigned: unsignedFor(item),
+              selectedId: item?.id ?? null,
+              signedSeats: item ? item.seats.filter(seat => seat.blessing !== undefined).length : 0,
+              totalSeats: item?.seats.length ?? 0,
             } });
           } catch (error) {
             return error instanceof CampaignError ? reply(error.status, 'json', { error: error.message }) :

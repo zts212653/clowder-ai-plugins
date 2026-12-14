@@ -5,7 +5,8 @@ inserts:
     at: inside
     node:
       title: t:paasEasterEgg.title
-      icon: sparkles
+      icon: star
+      sub: 联签凭证、署名与 HTML 导出
       group: other
       tool: true
       open: { node: paasEasterEgg.workbench, anchor: panel, as: beside }

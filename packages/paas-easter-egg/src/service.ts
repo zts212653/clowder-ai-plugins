@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { publicText, publicVoucher, stripInvisible, validRecipient } from './credential-html.js';
+import { displayNumber, publicText, publicVoucher, stripInvisible, validRecipient } from './credential-html.js';
 import { keyPrefix, idFor, voucherStorage } from './storage.js';
 import { deliverIssuedCard, deliveryFailureNotice } from './voucher-card.js';
 import { CampaignError, breeds, goldProbabilityPercent, passkey, record, roles, themeOf, voucherId,
@@ -212,6 +212,35 @@ export function createService(host: Host, options: ServiceOptions = {}) {
       // Only a committed issued row reaches delivery. Pending, failed and read paths never send.
       if (voucher.issuedAt === undefined) return result;
       // The sign is durable, but nothing may be posted to the thread after the caller lost validity.
+      await caller.assertCurrent();
+      const delivery = await deliverIssuedCard(host, voucher, caller.threadId, () => caller.assertCurrent());
+      if (delivery === 'failed') {
+        host.log('warn', '凭证已签发，但凭证卡投递失败。');
+        return { ...result, delivery, deliveryNotice: deliveryFailureNotice };
+      }
+      return { ...result, delivery };
+    },
+    // Finalize on demand from the workbench: keep only genuinely signed seats, never
+    // manufacture a missing blessing, and deliver the formal card once.
+    async finalize(input: unknown, caller: { userId: string; threadId: string; assertCurrent(): Promise<void> }) {
+      const args = record(input);
+      const id = voucherId(args.voucherId);
+      await caller.assertCurrent();
+      const prefix = keyPrefix(caller.userId, caller.threadId);
+      let finalized = false;
+      const voucher = await store.change(prefix, id, caller, previous => {
+        if (!previous) throw new CampaignError(404, '当前会话没有这张凭证。');
+        if (previous.issuedAt !== undefined) return previous;
+        const signed = previous.seats.filter(seat => seat.blessing !== undefined);
+        if (signed.length === 0) throw new CampaignError(409, '还没有任何成员完成真实寄语，不能提前签发。');
+        finalized = true;
+        return { ...previous, seats: signed, issuedAt: Date.now() };
+      });
+      const result = {
+        voucherId: voucher.id, number: displayNumber(voucher), status: 'issued',
+        signedSeats: voucher.seats.length,
+      };
+      if (!finalized) return { ...result, delivery: 'deduped' as const };
       await caller.assertCurrent();
       const delivery = await deliverIssuedCard(host, voucher, caller.threadId, () => caller.assertCurrent());
       if (delivery === 'failed') {
