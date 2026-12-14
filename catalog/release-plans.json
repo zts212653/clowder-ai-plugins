@@ -15,6 +15,17 @@
     },
     {
       "pluginId": "official.storage-governance",
+      "version": "0.1.0-alpha.27",
+      "integrity": "sha512-QHwXQJ61o1im9aTxIhypwCanil3LVfTNF/PZmEB5OP3YnFfDx2YJpGeAs8wELQDI0yn9xte7Iq8aGUxz+LYWfQ==",
+      "disposition": "defer",
+      "owner": "opus55",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/cat-cafe/pull/8298",
+      "reason": "面板页面和面板请求的文案随宿主的 Accept-Language 切换为英文（F124）；基于仍在等待 Windows 验收的 0.1.0-alpha.26 预发布版本叠加。",
+      "condition": "与 zts212653/clowder-ai#2362 完成隔离 Windows 验收后的目录晋升一同晋升：先按精确归档摘要核验 npm 上的本版本，再在同一次目录晋升中替代 0.1.0-alpha.26。"
+    },
+    {
+      "pluginId": "official.storage-governance",
       "version": "0.1.0-alpha.26",
       "integrity": "sha512-UKYPoPVvddo7VUeeyL1Kch0JC48b6vFbtDAWiuV5sms28Ez0uP7dPB+aMFNwhCtX2/Hxj6up9EhchsCGG5zcgQ==",
       "disposition": "defer",
