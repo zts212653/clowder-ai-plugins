@@ -1,0 +1,5 @@
+/* 插件开在设置主区的整页（存储空间治理，g5-frames.js 标了 data-g-nav）：框占满主区，不留圆角。插件自己的位置是盖住整个窗口的那一层，
+   它的样式（.cover-in 里的框）到了主区不起作用 */
+.g-shell .main iframe.vw-widget.tall[data-g-nav] { display: block; block-size: 100%; border-radius: 0; }
+/* 问题反馈的浮窗：宿主的关闭按钮（插件浮窗通用的，贴在右上角 6）落到插件页头那一行的中线上，和标题、「反馈记录」对齐 */
+:root[data-look="graphite"] .pop-host[data-pop="feedback"] .plugin-float > .float-head { top: 19px; right: 14px; }

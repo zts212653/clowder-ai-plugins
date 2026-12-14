@@ -78,6 +78,7 @@ Host Broker ─────┐
 ## 界面主题
 
 - [DSH Workbench · 系统底包](themes/dsh-system/)，可在 Clowder AI「设置 → 主题」导入。
+- [简约主题（Graphite）](themes/graphite/)，可在 Clowder AI「设置 → 主题」导入。
 
 ## 皮肤 ≠ 身份
 
