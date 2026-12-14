@@ -26,12 +26,24 @@
         <p id="unsigned-retry" class="unsigned-retry"></p>
         <button type="button" id="unsigned-refresh">重新检查</button>
       </section>
-      <label id="recipient-field" for="recipient" hidden>
-        <span class="recipient-label">你的名字 / 署名（必填）</span>
-        <input id="recipient" type="text" name="recipient" maxlength="64" required autocomplete="name"
-          placeholder="请输入你的名字（必填，用于生成专属凭证）">
-        <span class="recipient-hint">名字会显示在预览与导出的凭证上。</span>
-      </label>
+
+      <!-- One compact action area above the credential card: the name field,
+           the primary download, the summary copy and the status hint are all
+           visible on the first screen without scrolling to a page footer. -->
+      <footer class="workbench-actions">
+        <label id="recipient-field" for="recipient" hidden>
+          <span class="recipient-label">你的名字 / 署名（必填）</span>
+          <input id="recipient" type="text" name="recipient" maxlength="64" required autocomplete="name"
+            placeholder="请输入你的名字（必填，用于生成专属凭证）">
+          <span class="recipient-hint">名字会显示在预览与导出的凭证上。</span>
+        </label>
+        <div class="action-bar">
+          <p id="status" role="status"></p>
+          <button type="button" id="copy" disabled>复制摘要</button>
+          <button class="primary" type="button" id="download" disabled>下载 HTML 凭证</button>
+        </div>
+      </footer>
+
       <div id="preview"></div>
       <details id="personalize" hidden>
         <summary>编辑凭证样式</summary>
@@ -43,12 +55,6 @@
       </details>
     </div>
   </main>
-
-  <footer class="workbench-actions">
-    <p id="status" role="status"></p>
-    <button type="button" id="copy" disabled>复制摘要</button>
-    <button class="primary" type="button" id="download" disabled>下载 HTML 凭证</button>
-  </footer>
   <script>__BRIDGE__</script>
   <script>__PANEL__</script>
 </body>

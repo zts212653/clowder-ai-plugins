@@ -25,13 +25,13 @@ body {
   block-size: 100dvh;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   background: var(--paas-canvas);
   color: var(--paas-ink);
   line-height: 1.45;
 }
-.workbench-toolbar, .workbench-actions {
+.workbench-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -69,15 +69,45 @@ body {
 .unsigned-retry { margin: 6px 0 10px; color: var(--paas-muted); font-size: .8rem; overflow-wrap: anywhere; }
 #personalize { margin-block-start: 10px; padding: 8px 10px; border: 1px solid var(--paas-border); border-radius: 8px; background: var(--paas-canvas); font-size: .8rem; }
 #personalize summary { cursor: pointer; }
+
+/* Compact credential action area pinned above the credential card: the name
+   field, the primary download, the summary copy and the status hint all stay
+   on the first screen instead of a page footer below a tall card. */
+.workbench-actions {
+  display: grid;
+  gap: 8px;
+  margin-block-end: 10px;
+  padding: clamp(9px, 2.5vw, 13px);
+  border: 1px solid var(--paas-border);
+  border-radius: 10px;
+  background: var(--paas-canvas);
+}
+.action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
 #recipient-field {
   display: grid;
   gap: 5px;
-  margin-block-end: 10px;
-  padding: clamp(10px, 3vw, 16px);
+  margin: 0;
+  padding: clamp(8px, 2.4vw, 12px);
   border: 1px solid var(--paas-accent);
   border-radius: 10px;
   background: var(--paas-canvas);
   box-shadow: inset 3px 0 0 var(--paas-accent);
+  transition: box-shadow 140ms ease, border-color 140ms ease;
+}
+.workbench-actions #recipient-field[data-attention="1"] {
+  border-color: #c2410c;
+  box-shadow: inset 3px 0 0 #c2410c, 0 0 0 3px rgb(194 65 12 / 20%);
+  animation: recipient-attention 900ms ease-in-out 2;
+}
+@keyframes recipient-attention {
+  0%, 100% { box-shadow: inset 3px 0 0 #c2410c, 0 0 0 3px rgb(194 65 12 / 20%); }
+  50% { box-shadow: inset 3px 0 0 #c2410c, 0 0 0 6px rgb(194 65 12 / 10%); }
 }
 #recipient-field .recipient-label { font-size: .84rem; font-weight: 600; }
 #recipient-field input { inline-size: 100%; padding: 8px 10px; font-size: .9rem; }
@@ -86,8 +116,7 @@ body {
 .fields label { min-inline-size: 0; display: grid; gap: 3px; }
 .fields .goal { grid-column: 1 / -1; }
 .fields :is(input, select, textarea) { min-inline-size: 0; max-inline-size: 100%; }
-.workbench-actions { justify-content: flex-end; border-block-start: 1px solid var(--paas-border); }
-#status { flex: 1 1 100px; margin: 0; color: var(--paas-muted); font-size: .75rem; overflow-wrap: anywhere; }
+#status { flex: 1 1 150px; min-inline-size: 0; margin: 0; color: var(--paas-muted); font-size: .75rem; overflow-wrap: anywhere; }
 #status:empty { display: none; }
 button, input, select, textarea {
   padding: 5px 8px;
@@ -104,7 +133,8 @@ button:disabled { cursor: default; opacity: .55; }
 button.primary { border-color: var(--paas-accent); background: var(--paas-accent); color: var(--paas-on-accent); padding: 7px 12px; font-weight: 600; }
 @media (max-width: 520px) {
   .fields { grid-template-columns: minmax(0, 1fr); }
-  .workbench-actions { justify-content: stretch; }
-  .workbench-actions button { flex: 1 1 auto; }
+  .action-bar { justify-content: stretch; }
+  .action-bar button { flex: 1 1 auto; }
+  #status { flex-basis: 100%; }
   #recipient-field { padding: 10px; }
 }

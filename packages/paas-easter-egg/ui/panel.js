@@ -78,8 +78,11 @@
     recipient.disabled = busy || !issued;
     goal.disabled = busy || !issued;
     save.disabled = busy || !issued || !edited || !named;
-    copy.disabled = busy || !issued || edited || !named;
-    download.disabled = busy || !issued || !named;
+    // Download and copy stay clickable without a name: clicking them explains
+    // what is missing and brings the user to the field instead of a dead button.
+    copy.disabled = busy || !issued || edited;
+    download.disabled = busy || !issued;
+    if (named && recipientField) delete recipientField.dataset.attention;
     syncRecipientVisibility();
   }
 
@@ -92,9 +95,9 @@
 
   function requireName() {
     say(NAME_REQUIRED);
-    if (current?.issuedAt) {
-      try { recipient.focus?.(); } catch { /* focusing is best effort */ }
-    }
+    if (recipientField) recipientField.dataset.attention = '1';
+    try { recipient.scrollIntoView?.({ block: 'center', behavior: 'smooth' }); } catch { /* scrolling is best effort */ }
+    try { recipient.focus?.(); } catch { /* focusing is best effort */ }
   }
 
   function applyResult(result, op) {
@@ -217,20 +220,28 @@
       return;
     }
     try {
-      await campaignBridge.send('clipboard.text', '我在 Clowder AI 参与了 PaaS 彩蛋活动。\n凭证编号：' + item.number +
+      const receipt = await campaignBridge.send('clipboard.text', '我在 Clowder AI 参与了 PaaS 彩蛋活动。\n凭证编号：' + item.number +
         (item.edition === 'gold' ? '（✦ 鎏金限定）' : '') +
         ' · 核验指纹：' + item.fingerprint + '\n共同愿景：' +
         (item.userGoal || vision));
+      if (receipt !== true) throw new Error('复制失败：宿主未确认写入剪贴板，请重试。');
       say('已复制凭证摘要。');
     } catch (error) {
-      say(error.message);
+      say(error?.message || '复制凭证摘要失败，请重试。');
     }
   });
 
   async function downloadCurrent() {
     if (viewBusy || downloadBusy) return false;
     const item = current;
-    if (!item?.issuedAt || !threadId) return false;
+    if (!threadId) {
+      say('当前会话缺少对话信息，无法导出凭证。');
+      return false;
+    }
+    if (!item?.issuedAt) {
+      say('凭证尚未签发，暂不能下载。');
+      return false;
+    }
     if (!nameIsValid(recipient.value)) {
       requireName();
       return false;
@@ -250,7 +261,8 @@
         method: 'GET', path: 'credential/' + encodeURIComponent(saved.id) + '?threadId=' + encodeURIComponent(threadId),
       });
       if (result?.status !== 200 || typeof result.body !== 'string') throw new Error('凭证导出失败，请重试。');
-      await campaignBridge.downloadHtml(saved.number + '.html', result.body);
+      const receipt = await campaignBridge.downloadHtml(saved.number + '.html', result.body);
+      if (receipt !== true) throw new Error('宿主未确认下载，请重试或检查下载权限。');
       say('已发送下载。');
       return true;
     } catch (error) {
