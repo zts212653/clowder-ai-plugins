@@ -2,6 +2,7 @@ import { bridge, call, copyImage, el, normalizePicture, beforeClose } from './br
 import { reportPreview, reportReader, bindReportReader } from './report.js';
 import { feedbackForm, analysisSettings } from './form.js';
 import { feedbackHistory } from './history.js';
+import { t } from './i18n.js';
 
 const app = document.getElementById('app');
 const state = { stage: 'edit', feedbackId:crypto.randomUUID(), items:[], report: { kind:'bug', title: '', body: '', attachments: [] }, targets: [], targetId: '', clients: [], clientId: '',
@@ -17,10 +18,10 @@ let unbindReader;
 let viewingAnalysis;
 async function copyLink(url) {
   await bridge('clipboard.text',url);
-  state.feedbackNotice='链接已复制，可在浏览器打开。';
+  state.feedbackNotice=t.linkCopied;
 }
 const checkRequestBudget = request=>{
-  if(new Blob([JSON.stringify({input:request})]).size>15*1024*1024)throw new Error('图片合计过大，请减少图片或裁剪后再添加');
+  if(new Blob([JSON.stringify({input:request})]).size>15*1024*1024)throw new Error(t.requestTooLarge);
 };
 const recordCall = (input,feedbackId=state.feedbackId)=>{
   const sourceId=state.feedbackId;
@@ -40,11 +41,11 @@ const note = (text, className = 'hint') => el('p', { text, className });
 function input(label, field, multiline = false, copy = false) {
   const shortTitle=field==='title'&&!copy;
   const control = el(multiline ? 'textarea' : 'input', { id: `feedback-${field}`, ...(multiline ? {} : { type: 'text' }), value: shortTitle?state.report.title.replace(/^(?:bug|feat):\s*/i,''):state.report[field], maxLength: field === 'title' ? 194 : 100000,
-    placeholder:shortTitle?'留空时根据描述生成':multiline&&!copy?(state.report.kind==='feat'?'你希望增加什么功能？':'简单说说遇到了什么问题，也可以只添加图片。'):undefined,
+    placeholder:shortTitle?t.titlePlaceholder:multiline&&!copy?(state.report.kind==='feat'?t.featPlaceholder:t.bugPlaceholder):undefined,
     disabled: state.busy || locked(), onInput: event => { state.report[field] = shortTitle?`${state.report.kind??'bug'}: ${event.target.value}`:event.target.value; invalidate(); } });
   return el('div', { className: 'field' }, [el('div', { className: 'label' }, [el('label', { htmlFor: `feedback-${field}`, text: label }),
-    ...(copy && multiline ? [button(state.preview ? '编辑正文' : '预览正文', async () => { state.preview = !state.preview; }, 'text')] : []),
-    ...(copy ? [button(field === 'title' ? '复制标题' : '复制报告正文', async () => { if (state.dirty) await saveReview(); await bridge('clipboard.text', state.report[field]); state.feedbackNotice = '已复制'; }, 'text')] : [])]),
+    ...(copy && multiline ? [button(state.preview ? t.editBody : t.previewBody, async () => { state.preview = !state.preview; }, 'text')] : []),
+    ...(copy ? [button(field === 'title' ? t.copyTitle : t.copyBody, async () => { if (state.dirty) await saveReview(); await bridge('clipboard.text', state.report[field]); state.feedbackNotice = t.copied; }, 'text')] : [])]),
     copy && multiline && state.preview ? reportReader(state.report[field], el) : shortTitle?el('div',{className:'prefixed-title'},[el('span',{text:`${state.report.kind??'bug'}:`}),control]):control]);
 }
 function invalidate() {
@@ -52,17 +53,17 @@ function invalidate() {
   state.routeDirty = true;
   app.dataset.reviewDirty = 'true';
   editVersion++;
-  const status=document.querySelector('[data-save-status]');if(status)status.textContent=state.saveError||'草稿有更新，将自动保存';
+  const status=document.querySelector('[data-save-status]');if(status)status.textContent=state.saveError||t.draftPending;
   const contextNotice=document.querySelector('[data-context-notice]');
   if(contextNotice)contextNotice.hidden=!state.contextChanged;
-  if(['edit','configure','review','handoff'].includes(state.stage)) {clearTimeout(draftTimer);draftTimer=setTimeout(()=>{pendingDraft=pendingDraft.then(()=>saveDraft()).catch(error=>{state.error=`草稿暂未保存：${error.message}`;render();});},500);}
+  if(['edit','configure','review','handoff'].includes(state.stage)) {clearTimeout(draftTimer);draftTimer=setTimeout(()=>{pendingDraft=pendingDraft.then(()=>saveDraft()).catch(error=>{state.error=t.draftNotSaved(error.message);render();});},500);}
   document.querySelectorAll('[data-consent]').forEach(node => { node.checked = false; });
   document.querySelectorAll('[data-publish]').forEach(node => { node.disabled = true; node.setAttribute('aria-disabled', 'true'); });
 }
 async function saveDraft(asNew=false) {
   if(!['edit','configure','review','handoff'].includes(state.stage)||(!state.dirty&&!asNew)||locked()||!hasDraft())return;
   const id=state.feedbackId, version=editVersion;
-  const status=document.querySelector('[data-save-status]');if(status)status.textContent='正在保存草稿…';
+  const status=document.querySelector('[data-save-status]');if(status)status.textContent=t.savingDraft;
   const saved=await recordCall({op:'save',draftOnly:asNew||['edit','configure'].includes(state.stage),targetId:state.targetId,clientId:state.clientId,projectRef:state.projectRef,linkedThreadId:state.linkedThread?.id??null,revision:asNew?undefined:state.revision,report:state.report},asNew?crypto.randomUUID():id);
   if(state.feedbackId!==id)return;
   state.journal=saved.journal;state.revision=saved.revision;state.saveError='';state.saveErrorCode='';state.selectionSaved=saved.selectionSaved;
@@ -75,11 +76,11 @@ async function saveDraft(asNew=false) {
         const control=document.getElementById(`feedback-${field}`);
         if(control)control.value=state.report[field];
       });
-      document.querySelector('[aria-label="报告正文预览"]')?.replaceWith(reportPreview(state.report.body,el));
+      document.querySelector(`[aria-label="${t.reportPreview}"]`)?.replaceWith(reportPreview(state.report.body,el));
       app.querySelector('[data-report-reader]')?.dispatchEvent(new Event('report-updated'));
     }
   }
-  if(status)status.textContent=version===editVersion?(saved.selectionSaved===false?'草稿已保存，可从反馈记录继续':'草稿已保存到反馈记录'):'草稿有更新，将自动保存';
+  if(status)status.textContent=version===editVersion?(saved.selectionSaved===false?t.draftSavedResume:t.draftSaved):t.draftPending;
 }
 function hasDraft(){return state.journal||state.dirty;}
 async function flushDraft(){clearTimeout(draftTimer);await pendingDraft;await saveDraft();}
@@ -163,7 +164,7 @@ async function summarizeThread(thread, before) {
   const result=await recordCall({op:'summarize-thread',before,confirmed:true,revision:state.revision});
   if(result.journal) {
     Object.assign(state,result,{report:result.journal.report,stage:'review',preview:true,reviewView:'report',reviewScroll:0,
-      feedbackNotice:result.summarySource==='reused'?'已将已有报告和原话填入草稿':'已将原话和已有分析填入草稿'});
+      feedbackNotice:result.summarySource==='reused'?t.summaryReused:t.summaryCombined});
     await checkRoute();
     return;
   }
@@ -177,13 +178,13 @@ function renderThreadSync(content) {
   const { linkedThread, linkedIssueMessageId, issue, digest }=state.journal;
   if (!linkedThread || !issue) return;
   content.append(el('div',{className:'history-actions thread-link'},[
-    note(`关联会话 · ${linkedThread.title || '未命名会话'}`),
-    linkedIssueMessageId ? el('span',{className:'hint',role:'status',text:'Issue 链接已发回会话'}) :
-      button('把 Issue 链接发回会话', async()=>{
+    note(t.linkedThread(linkedThread.title || t.untitled)),
+    linkedIssueMessageId ? el('span',{className:'hint',role:'status',text:t.issueLinkSent}) :
+      button(t.sendIssueLink, async()=>{
         const result=await recordCall({op:'sync-thread-issue',digest,revision:state.revision});
         Object.assign(state,result);
       }),
-    button('复制会话链接',()=>copyLink(linkedThread.deepLinkUrl),'text'),
+    button(t.copyThreadLink,()=>copyLink(linkedThread.deepLinkUrl),'text'),
   ]));
 }
 function locked() { return ['writing', 'unknown', 'published', 'upload_failed'].includes(state.journal?.state); }
@@ -193,24 +194,24 @@ function check(label, key) {
     onChange: event => { state[key] = event.target.checked; render(); app.querySelector(`[data-consent="${key}"]`)?.focus(); } }), el('span', { text: label })]);
 }
 function pictureCards() {
-  return el('div', { className: 'pictures', 'aria-label':'反馈图片' }, state.report.attachments.map((picture, index) => el('div', { className: 'picture' }, [
-    el('img', { src: `data:${picture.mime};base64,${picture.base64}`, alt: `截图 ${index + 1}` }),
-    el('div', {}, [...(state.stage==='edit'?[]:[button('复制图片', async () => { await copyImage(picture); state.error = '图片已复制，可粘贴到 Issue 页面'; }, 'text'),
-      el('a', { text: '下载发送副本', href: `data:${picture.mime};base64,${picture.base64}`, download: picture.name, title: '已去除元数据的 PNG；这是自动提交的实际图片' }),
-      ...(picture.original ? [el('a', { text: '下载原图', href: `data:${picture.original.mime};base64,${picture.original.base64}`, download: picture.original.name, title: '原图可能包含隐私元数据，自动提交不会上传原图' })] : [])]),
-      ...(!locked() ? [el('button',{type:'button',text:'移除',className:'text','aria-label':`移除第 ${index+1} 张图片`,disabled:state.busy,onClick:()=>run(async()=>{state.report.attachments.splice(index,1);invalidate();})})] : [])]),
+  return el('div', { className: 'pictures', 'aria-label':t.feedbackImages }, state.report.attachments.map((picture, index) => el('div', { className: 'picture' }, [
+    el('img', { src: `data:${picture.mime};base64,${picture.base64}`, alt: t.screenshotN(index + 1) }),
+    el('div', {}, [...(state.stage==='edit'?[]:[button(t.copyImage, async () => { await copyImage(picture); state.error = t.imageCopiedPaste; }, 'text'),
+      el('a', { text: t.downloadSendCopy, href: `data:${picture.mime};base64,${picture.base64}`, download: picture.name, title: t.sendCopyHint }),
+      ...(picture.original ? [el('a', { text: t.downloadOriginal, href: `data:${picture.original.mime};base64,${picture.original.base64}`, download: picture.original.name, title: t.originalHint })] : [])]),
+      ...(!locked() ? [el('button',{type:'button',text:t.remove,className:'text','aria-label':t.removeImageN(index+1),disabled:state.busy,onClick:()=>run(async()=>{state.report.attachments.splice(index,1);invalidate();})})] : [])]),
   ])));
 }
 async function addFiles(files) {
   const attachments = [...state.report.attachments];
   for (const file of files) {
-    if (attachments.length >= 4 || file.size > 4000000 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('最多 4 张 PNG/JPEG/WebP，单张不超过 4 MB');
+    if (attachments.length >= 4 || file.size > 4000000 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error(t.imageLimits);
     const picture = await normalizePicture(file, attachments.length);
     const report = { ...state.report, attachments: [...attachments, picture] };
     const request = { op:'save', draftOnly:true, targetId:state.targetId,clientId:state.clientId,projectRef:state.projectRef,revision:state.revision,report,feedbackId:state.feedbackId };
     checkRequestBudget(request);
-    if(report.attachments.reduce((sum,item)=>sum+atob(item.base64).length,0)>8_000_000)throw new Error('发送图片总大小不能超过 8 MB，请减少图片或裁剪');
-    if(report.attachments.reduce((sum,item)=>sum+(item.original?atob(item.original.base64).length:0),0)>8_000_000)throw new Error('原图总大小不能超过 8 MB，请减少图片或裁剪');
+    if(report.attachments.reduce((sum,item)=>sum+atob(item.base64).length,0)>8_000_000)throw new Error(t.sendImagesTooLarge);
+    if(report.attachments.reduce((sum,item)=>sum+(item.original?atob(item.original.base64).length:0),0)>8_000_000)throw new Error(t.originalsTooLarge);
     attachments.push(picture);
   }
   state.report.attachments=attachments;
@@ -236,12 +237,12 @@ async function checkRoute() {
     const preflight = await recordCall({ op: 'preflight', digest: state.journal.digest });
     state.preflight = preflight;
     state.automatic = !preflight.manualReason;
-    if (!state.automatic) state.routeProblem = { kind:'manual', text:'此目标需要在网页手动创建。' };
+    if (!state.automatic) state.routeProblem = { kind:'manual', text:t.manualTarget };
   } catch (error) {
     if (error.code === 'feedback_token_missing' || error.code === 'feedback_token_invalid') {
       state.tokenIssue = error.code;
       state.githubCli = error.githubCli;
-    } else state.routeProblem = { kind:'retry', text:error.message + '。也可手动创建。' };
+    } else state.routeProblem = { kind:'retry', text:t.retryOrManual(error.message) };
   }
 }
 async function prepareAnalysis() {
@@ -268,7 +269,7 @@ async function analyze() {
   } catch (error) { state.stage = 'scope'; throw error; }
 }
 async function submit() {
-  if (!state.automatic || !state.consent || state.dirty) throw new Error('请先检查提交方式，并确认完整内容和图片');
+  if (!state.automatic || !state.consent || state.dirty) throw new Error(t.checkBeforeSubmit);
   state.stage = 'submitting'; render();
   try {
     const { digest } = state.journal;
@@ -293,7 +294,7 @@ async function submit() {
 function run(action) {
   if (state.busy) return;
   state.busy = true; state.error = ''; state.feedbackNotice=''; render();
-  pendingAction = Promise.resolve().then(action).catch(error => { state.error = error.message || '操作未完成，草稿已保留'; })
+  pendingAction = Promise.resolve().then(action).catch(error => { state.error = error.message || t.actionFailed; })
     .finally(() => { state.busy = false; render(); });
   return pendingAction;
 }
@@ -304,7 +305,7 @@ async function refreshAnalysis() {
   try {
     const { analysis } = await recordCall({ op: 'analysis-status' });
     if (!current()) return;
-    if (analysis?.id !== runId) { state.stage = 'scope'; state.error = '分析已在其他窗口变化，请重新打开检查。'; render(); return; }
+    if (analysis?.id !== runId) { state.stage = 'scope'; state.error = t.analysisChangedElsewhere; render(); return; }
     state.analysis = analysis;
     if (analysis?.state === 'ready') {
       state.report.title = analysis.title; state.report.body = analysis.body; state.dirty = true;
@@ -313,16 +314,16 @@ async function refreshAnalysis() {
       return;
     }
     if (['failed', 'cancelled', 'interrupted'].includes(analysis?.state)) {
-      state.error = analysis.error ?? '已停止等待，草稿已保留。'; state.stage = 'scope'; render(); return;
+      state.error = analysis.error ?? t.stoppedWaiting; state.stage = 'scope'; render(); return;
     }
     const progress = document.querySelector('[data-analysis-progress]');
-    if (progress) progress.textContent = analysis?.progress ?? '请求已发送，等待 Agent 开始分析';
+    if (progress) progress.textContent = analysis?.progress ?? t.requestSent;
     const elapsed = document.querySelector('[data-analysis-elapsed]');
-    if (elapsed) elapsed.textContent = `已等待 ${Math.max(0, Math.floor((Date.now() - (analysis?.startedAt ?? Date.now())) / 1000))} 秒${analysis?.receivedChars ? ` · 已收到 ${analysis.receivedChars} 字回复` : ''}。完成后会自动展示报告，可关闭面板稍后回来。`;
+    if (elapsed) elapsed.textContent = t.waited(Math.max(0, Math.floor((Date.now() - (analysis?.startedAt ?? Date.now())) / 1000)), analysis?.receivedChars);
   } catch (error) {
     if (!current()) return;
     const progress = document.querySelector('[data-analysis-progress]');
-    if (progress) progress.textContent = '暂时无法获取进展，正在重试；原分析不会重复发起。';
+    if (progress) progress.textContent = t.progressRetry;
   }
   if (current()) analysisTimer = setTimeout(refreshAnalysis, 1500);
 }
@@ -333,17 +334,17 @@ function renderReview(content, footer) {
   const selectView = (section,selector) => {
     state.reviewView=section;render();app.querySelector(selector)?.focus();
   };
-  const reviewTabs = el('nav', { className:'review-tabs', 'aria-label':'核对内容' }, [
-    ['report', '报告'], ['delivery', attachments.length ? '截图与提交' : '提交'],
+  const reviewTabs = el('nav', { className:'review-tabs', 'aria-label':t.reviewSections }, [
+    ['report', t.reportTab], ['delivery', attachments.length ? t.screenshotsAndSubmit : t.submitTab],
   ].map(([section,label]) => el('button', { type:'button', text:label, 'aria-pressed':section === (deliveryView?'delivery':'report'),
     'data-review-view':section,onClick:()=>selectView(section,`[data-review-view="${section}"]`) })));
-  const documentArea = el('section', { className:'review-document', 'aria-label':showImages?'检查截图':'检查报告' });
+  const documentArea = el('section', { className:'review-document', 'aria-label':showImages?t.reviewScreenshots:t.reviewReport });
   const index = Math.min(state.reviewImage,attachments.length-1);
   const source = image => `data:${image.mime};base64,${image.base64}`;
-  const photos = attachments.length ? el('section',{className:'review-photo-picker','aria-label':'截图'},[
-    el('h2',{text:`截图（${attachments.length}）`}),
+  const photos = attachments.length ? el('section',{className:'review-photo-picker','aria-label':t.screenshots},[
+    el('h2',{text:t.screenshotsCount(attachments.length)}),
     el('div',{className:'review-thumbnails'},attachments.map((image,i)=>
-      el('button',{type:'button',className:'picture review-thumbnail','aria-label':`查看第 ${i+1} 张截图`,
+      el('button',{type:'button',className:'picture review-thumbnail','aria-label':t.viewScreenshotN(i+1),
         'aria-pressed':showImages && index===i,'data-review-image':i,onClick:()=>{
           state.reviewImage=i;selectView('images','.review-image-heading h2');
         }},[el('img',{src:source(image),alt:''})]))),
@@ -352,39 +353,39 @@ function renderReview(content, footer) {
   if (showImages) {
     const picture = attachments[index];
     documentArea.append(el('div',{className:'review-image-heading'},[
-      el('h2',{tabIndex:-1,text:`截图 ${index+1} / ${attachments.length}`}),
-      el('button',{type:'button',className:'text review-return-report',text:'返回报告',onClick:()=>selectView('report','#feedback-title')}),
-      el('button',{type:'button',className:'text review-return-delivery',text:'返回截图与提交',
+      el('h2',{tabIndex:-1,text:t.screenshotOf(index+1,attachments.length)}),
+      el('button',{type:'button',className:'text review-return-report',text:t.backToReport,onClick:()=>selectView('report','#feedback-title')}),
+      el('button',{type:'button',className:'text review-return-delivery',text:t.backToScreenshotsAndSubmit,
         onClick:()=>selectView('delivery',`[data-review-image="${index}"]`)}),
     ]),el('div',{className:'review-image-stage'},[
-      el('img',{src:source(picture),alt:`截图 ${index+1}`}),
+      el('img',{src:source(picture),alt:t.screenshotN(index+1)}),
     ]),el('div',{className:'review-image-actions'},[
-      button('复制图片',async()=>{await copyImage(picture);state.feedbackNotice='图片已复制';},'text'),
-      el('a',{text:'下载发送副本',href:source(picture),download:picture.name}),
-      ...(picture.original?[el('a',{text:'下载原图',href:source(picture.original),download:picture.original.name})]:[]),
-      ...(!locked()?[button('移除截图',async()=>{
+      button(t.copyImage,async()=>{await copyImage(picture);state.feedbackNotice=t.imageCopied;},'text'),
+      el('a',{text:t.downloadSendCopy,href:source(picture),download:picture.name}),
+      ...(picture.original?[el('a',{text:t.downloadOriginal,href:source(picture.original),download:picture.original.name})]:[]),
+      ...(!locked()?[button(t.removeScreenshot,async()=>{
         attachments.splice(index,1);if(!attachments.length)state.reviewView='delivery';invalidate();
       },'text')]:[]),
     ]));
-    if (attachments.length>1) documentArea.append(el('div',{className:'review-photo-nav','aria-label':'浏览截图'},[
-      el('button',{type:'button',className:'text',text:'上一张',disabled:index===0,onClick:()=>{
+    if (attachments.length>1) documentArea.append(el('div',{className:'review-photo-nav','aria-label':t.browseScreenshots},[
+      el('button',{type:'button',className:'text',text:t.previousImage,disabled:index===0,onClick:()=>{
         state.reviewImage=index-1;selectView('images','.review-image-heading h2');
       }}),
-      el('button',{type:'button',className:'text',text:'下一张',disabled:index===attachments.length-1,onClick:()=>{
+      el('button',{type:'button',className:'text',text:t.nextImage,disabled:index===attachments.length-1,onClick:()=>{
         state.reviewImage=index+1;selectView('images','.review-image-heading h2');
       }}),
     ]));
   } else {
-    documentArea.append(input('Issue 标题','title',false,true),input('报告正文','body',true,true));
+    documentArea.append(input(t.issueTitle,'title',false,true),input(t.reportBody,'body',true,true));
   }
 
   const target = state.journal?.target;
-  const visibility = target?.visibility === 'public' ? '公开可见' : target?.visibility === 'private' ? '私有' : '可见性未知';
-  const route = el('aside',{className:'review-route','aria-label':'提交信息'},[
-    el('h2',{text:'提交目标'}),
+  const visibility = target?.visibility === 'public' ? t.visibilityPublic : target?.visibility === 'private' ? t.visibilityPrivate : t.visibilityUnknown;
+  const route = el('aside',{className:'review-route','aria-label':t.submissionInfo},[
+    el('h2',{text:t.destination}),
   ]);
   if (state.targets.length > 1 && !locked()) {
-    const select = el('select',{'aria-label':'反馈目标',disabled:state.busy,
+    const select = el('select',{'aria-label':t.feedbackDestination,disabled:state.busy,
       onChange:event=>run(async()=>{state.targetId=event.target.value;invalidate();await saveReview();})},
     state.targets.map(value=>el('option',{value:value.id,text:value.label})));
     select.value=state.targetId;
@@ -393,50 +394,50 @@ function renderReview(content, footer) {
   route.append(note(visibility,'review-visibility'));
   if (!locked() && state.automatic && state.preflight?.githubAuth) {
     const {githubAuth, principal} = state.preflight;
-    route.append(note(githubAuth==='cli' ? `使用 GitHub CLI（@${principal}）` : '使用已配置的 GitHub 令牌','review-visibility'));
+    route.append(note(githubAuth==='cli' ? t.usingGithubCli(principal) : t.usingGithubToken,'review-visibility'));
   }
   if (!locked() && state.tokenIssue) {
     const name=target.provider==='gitlab'?'GitLab':'GitHub';
     const missing=state.tokenIssue==='feedback_token_missing';
-    const cliHelp = {unavailable:'未找到 GitHub CLI。可先配置令牌，或安装并登录 GitHub CLI。',
-      login:'也可在本机终端运行 gh auth login，登录后回来重新检查。',
-      rejected:'GitHub CLI 登录未获接受。可用 gh auth login 重新登录。'}[state.githubCli];
+    const cliHelp = {unavailable:t.cliUnavailable,
+      login:t.cliLogin,
+      rejected:t.cliRejected}[state.githubCli];
     route.append(el('div',{className:'review-route-condition'},[
-      note(missing?(cliHelp?'登录 GitHub CLI 或配置访问令牌即可自动提交。':'自动提交需要访问令牌。')
-        :'当前凭据未获接受，请更新后重试。'),
-      note(`打开设置 → 插件 → 问题反馈，${missing?'配置':'更新'} ${name} 访问令牌。草稿会自动保存。`,'hint'),
+      note(missing?(cliHelp?t.tokenMissingWithCli:t.tokenMissing)
+        :t.tokenInvalid),
+      note(missing?t.tokenSettingsAdd(name):t.tokenSettingsUpdate(name),'hint'),
       ...(cliHelp?[note(cliHelp,'hint review-cli-help')]:[]),
-      button('重新检查',saveReview),
+      button(t.recheck,saveReview),
     ]));
   } else if (!locked() && state.routeProblem) {
     route.append(el('div',{className:'review-route-condition'},[
       note(state.routeProblem.text),
       ...(state.routeProblem.kind==='retry'?[el('div',{className:'review-route-retry'},[
-        button('重新检查',checkRoute),
+        button(t.recheck,checkRoute),
       ])]:[]),
     ]));
   }
   if (!locked() && state.automatic) {
-    route.append(note('截图可能含有个人信息，默认不发送。Issue 创建后可选择上传。','review-route-condition hint'));
+    route.append(note(t.screenshotsNotSent,'review-route-condition hint'));
   }
   if (!locked()) route.append(el('div',{className:'review-recheck'},[
-    note('报告有改动，保存后可重新检查自动提交条件。'),
-    button('保存并检查',saveReview),
+    note(t.reportChanged),
+    button(t.saveAndCheck,saveReview),
   ]));
-  if (state.stage === 'handoff') route.append(note('在浏览器打开目标地址后，请粘贴报告和截图并提交。','review-route-condition hint'));
+  if (state.stage === 'handoff') route.append(note(t.handoffHint,'review-route-condition hint'));
   if (state.journal?.state === 'upload_failed') route.append(note(state.journal.safeError,'review-route-condition hint'));
-  else if (issueMayExist()) route.append(note('提交结果待核对。核对操作不会重新提交。','review-route-condition hint'));
-  if (state.journal?.issue && issueMayExist()) route.append(button('复制待核验的 Issue 链接',()=>copyLink(state.journal.issue.url),'text'));
-  if (state.stage === 'submitting') route.append(note('正在提交并核验回执…','review-route-condition hint'));
+  else if (issueMayExist()) route.append(note(t.resultPending,'review-route-condition hint'));
+  if (state.journal?.issue && issueMayExist()) route.append(button(t.copyPendingIssueLink,()=>copyLink(state.journal.issue.url),'text'));
+  if (state.stage === 'submitting') route.append(note(t.submitting,'review-route-condition hint'));
 
   const summarySources=!deliveryView && /^## 我的原话$/m.test(state.report.body) && /^## 已有分析$/m.test(state.report.body);
-  content.append(reviewTabs,...(summarySources?[note('草稿包含我的原话和已有分析','hint summary-draft-sources')]:[]),el('div',{className:'review-layout','data-delivery':deliveryView,'data-has-images':showImages},[
+  content.append(reviewTabs,...(summarySources?[note(t.summarySources,'hint summary-draft-sources')]:[]),el('div',{className:'review-layout','data-delivery':deliveryView,'data-has-images':showImages},[
     documentArea,el('div',{className:'review-side'},[...(photos?[photos]:[]),route]),
   ]));
 
   const actions = el('div',{className:'review-actions'});
   if (!locked() && state.stage !== 'submitting') {
-    const manual=button('复制手动创建链接',async()=>{
+    const manual=button(t.copyManualLink,async()=>{
       Object.assign(state,await recordCall({op:'manual',digest:state.journal.digest}));
       state.stage='handoff';
       await copyLink(target.issueCreateUrl);
@@ -444,29 +445,29 @@ function renderReview(content, footer) {
     manual.dataset.publish='manual';
     actions.append(manual);
     if (state.automatic) {
-      const submitButton=button('提交正文',submit,'primary',!state.consent||state.dirty);
+      const submitButton=button(t.submitReport,submit,'primary',!state.consent||state.dirty);
       submitButton.dataset.publish='auto';
       actions.append(submitButton);
     }
   }
   if (state.journal?.state === 'upload_failed') {
-    actions.append(button('保留回执，返回编辑',async()=>{
+    actions.append(button(t.keepReceiptEdit,async()=>{
       Object.assign(state,await recordCall({op:'reset-upload',digest:state.journal.digest,confirmed:true}));
       state.feedbackId=state.journal.id;state.analysis=undefined;state.stage='edit';state.consent=false;state.dirty=false;
     },'primary'));
   } else if (issueMayExist() && state.stage !== 'submitting') {
-    actions.append(button('核对提交结果',async()=>{
+    actions.append(button(t.checkSubmission,async()=>{
       const value=await recordCall({op:'reconcile',digest:state.journal.digest});Object.assign(state,value);state.error=value.message??'';
       if(value.journal.state==='published')state.stage='submitted';
     },'primary'));
   }
   if (!locked() && state.stage !== 'submitting') {
-    footer.append(check(`我已检查报告，同意将正文提交至「${target?.label??''}」`,'consent'));
+    footer.append(check(t.consent(target?.label??''),'consent'));
   }
   footer.append(el('div',{className:'review-footer-row'},[
-    !locked()&&state.stage!=='submitting' ? button('返回填写',async()=>{state.stage='edit';state.consent=false;},'text') : el('span'),
+    !locked()&&state.stage!=='submitting' ? button(t.backToEdit,async()=>{state.stage='edit';state.consent=false;},'text') : el('span'),
     ...(state.feedbackNotice?[el('span',{className:'hint',role:'status',text:state.feedbackNotice})]:[]),
-    el('button',{type:'button',className:'primary review-next',text:attachments.length?'下一步：截图与提交':'下一步：提交',
+    el('button',{type:'button',className:'primary review-next',text:attachments.length?t.nextScreenshotsAndSubmit:t.nextSubmit,
       onClick:()=>selectView('delivery','[data-review-view="delivery"]')}),
     actions,
   ]));
@@ -487,20 +488,20 @@ function renderPublishedScreenshots(content) {
   const items = publishedScreenshotItems();
   const selected = state.screenshotSelection ?? [];
   const preview = items.find(item=>item.sha256===state.screenshotPreview);
-  const section = el('section',{className:'supplemental','aria-label':'补充截图（可选）'},[
-    el('h2',{text:'补充截图（可选）'}),
-    note(target.visibility==='public' ? '截图可能含有个人信息。请检查后再上传，所选截图会公开显示在此 Issue 的评论中。'
-      : '截图可能含有个人信息。请检查后再上传，所选截图将添加到此 Issue 的评论中。'),
+  const section = el('section',{className:'supplemental','aria-label':t.addScreenshotsOptional},[
+    el('h2',{text:t.addScreenshotsOptional}),
+    note(target.visibility==='public' ? t.screenshotsPublicNote
+      : t.screenshotsPrivateNote),
   ]);
   if (preview) {
-    section.append(button('返回选图',async()=>{state.screenshotPreview=undefined;},'text'),
-      el('img',{className:'supplemental-preview',src:`data:${preview.mime};base64,${preview.base64}`,alt:'截图预览'}));
+    section.append(button(t.backToPicker,async()=>{state.screenshotPreview=undefined;},'text'),
+      el('img',{className:'supplemental-preview',src:`data:${preview.mime};base64,${preview.base64}`,alt:t.screenshotPreview}));
   } else {
     const cards = items.map((picture,index)=>{
       const hash = picture.sha256;
       const sent = screenshotSent.includes(hash);
       return el('div',{className:'supplemental-card'},[
-        el('button',{type:'button',className:'supplemental-thumb', 'aria-label':`预览截图 ${index + 1}`,onClick:()=>{
+        el('button',{type:'button',className:'supplemental-thumb', 'aria-label':t.previewScreenshotN(index + 1),onClick:()=>{
           state.screenshotPreview=hash;render();app.querySelector('.supplemental button')?.focus();
         }},[el('img',{src:`data:${picture.mime};base64,${picture.base64}`,alt:''})]),
         el('label',{className:'check'},[
@@ -508,9 +509,9 @@ function renderPublishedScreenshots(content) {
             'data-screenshot-choice':index,onChange:event=>{
               state.screenshotSelection=event.target.checked?[...selected,hash]:selected.filter(value=>value!==hash);
               render();app.querySelector(`[data-screenshot-choice="${index}"]`)?.focus();
-            }}),el('span',{text:sent?`截图 ${index + 1} 已上传`:`选择截图 ${index + 1}`}),
+            }}),el('span',{text:sent?t.screenshotUploadedN(index + 1):t.chooseScreenshotN(index + 1)}),
         ]),
-        ...(!sent&&!awaitingScreenshotCheck?[button('移出候选',async()=>{
+        ...(!sent&&!awaitingScreenshotCheck?[button(t.removeCandidate,async()=>{
           await changePublishedScreenshots('remove-screenshot',{hash});
           state.screenshotSelection=selected.filter(value=>value!==hash);
         },'text')]:[]),
@@ -518,28 +519,28 @@ function renderPublishedScreenshots(content) {
     });
     if (cards.length) section.append(el('div',{className:'supplemental-cards'},cards));
     if (awaitingScreenshotCheck) {
-      section.append(note('上次上传结果待核对。若已在原 Issue 确认没有这批截图，可重新选择。'),
+      section.append(note(t.lastUploadPending),
         el('div',{className:'supplemental-actions'},[
-          button('核对截图上传结果',()=>changePublishedScreenshots('check-screenshots'),'primary'),
-          button('确认未上传，重新选择',async()=>{
+          button(t.checkScreenshotUpload,()=>changePublishedScreenshots('check-screenshots'),'primary'),
+          button(t.confirmNotUploaded,async()=>{
             await changePublishedScreenshots('retry-screenshots',{confirmed:true});
             state.screenshotSelection=[];
           },'text'),
         ]));
     } else {
       if (state.journal.screenshotCommentUnverified && !state.journal.screenshotsConfirmed) {
-        section.append(note('旧版截图上传记录待核对。请查看原 Issue 的评论。'),
-          button('我已核对旧版截图',()=>changePublishedScreenshots('confirm-screenshots',{confirmed:true}),'text'));
+        section.append(note(t.legacyScreenshotsPending),
+          button(t.legacyScreenshotsChecked,()=>changePublishedScreenshots('confirm-screenshots',{confirmed:true}),'text'));
       }
-      const pick = el('label',{className:'secondary add-picture',text:'选择本地图片'});
+      const pick = el('label',{className:'secondary add-picture',text:t.chooseLocalImages});
       const picker = el('input',{type:'file',accept:'image/png,image/jpeg,image/webp',multiple:true,
-        'aria-label':'选择本地图片',disabled:state.busy||items.length>=4,onChange:event=>{
+        'aria-label':t.chooseLocalImages,disabled:state.busy||items.length>=4,onChange:event=>{
           const files=Array.from(event.target.files);
           if (!files.length) return;
           void run(async()=>{
-            if (items.length + files.length > 4) throw new Error('最多保留 4 张截图，可先移出不需要的候选。');
+            if (items.length + files.length > 4) throw new Error(t.keepFourScreenshots);
             const pictures=await Promise.all(files.map(async (file,index)=>{
-              if (file.size>4_000_000 || !['image/png','image/jpeg','image/webp'].includes(file.type)) throw new Error('请选择单张不超过 4 MB 的图片。');
+              if (file.size>4_000_000 || !['image/png','image/jpeg','image/webp'].includes(file.type)) throw new Error(t.imageUnder4mb);
               const {original,...picture}=await normalizePicture(file,items.length+index);
               return picture;
             }));
@@ -550,7 +551,7 @@ function renderPublishedScreenshots(content) {
           });
         }});
       pick.append(picker);
-      const upload = button(selected.length?`上传所选截图（${selected.length}）`:'上传所选截图',async()=>{
+      const upload = button(selected.length?t.uploadSelectedN(selected.length):t.uploadSelected,async()=>{
         try {
           await changePublishedScreenshots('upload-screenshots',{hashes:selected,confirmed:true});
           state.screenshotSelection=[];
@@ -562,14 +563,14 @@ function renderPublishedScreenshots(content) {
       section.append(el('div',{className:'supplemental-actions'},[...(items.length<4?[pick]:[]),upload]));
       if (state.tokenIssue && ['github','gitlab'].includes(target.provider)) {
         const name=target.provider==='gitlab'?'GitLab':'GitHub';
-        section.append(note(`请在设置 → 插件 → 问题反馈中更新 ${name} 访问令牌，再从反馈记录打开这条 Issue 补充截图。`,'hint'));
+        section.append(note(t.updateTokenForScreenshots(name),'hint'));
       }
     }
   }
   if(state.feedbackNotice) section.append(el('p',{className:'hint',role:'status',text:state.feedbackNotice}));
   content.append(el('div',{className:'issue-confirmed'},[
-    el('h2',{text:'Issue 已创建'}),
-    button(`复制 Issue #${issue.id} 链接`,()=>copyLink(issue.url),'text'),
+    el('h2',{text:t.issueCreated}),
+    button(t.copyIssueLink(issue.id),()=>copyLink(issue.url),'text'),
   ]),section);
 }
 function render() {
@@ -577,9 +578,9 @@ function render() {
   const scroll = app.dataset.stage === state.stage ? app.querySelector('.content')?.scrollTop ?? 0 : 0;
   const stageIndex = state.stage === 'edit' ? 0 : ['configure','scope', 'analyzing'].includes(state.stage) ? 1 : ['review','handoff', 'submitting'].includes(state.stage) ? 2 : 3;
   const header = el('header', {}, [el('div',{className:'heading-row'},[
-    el('div',{},[el('h1',{text:state.stage==='history'?'反馈记录':state.stage==='choose-thread'?'关联已有会话':state.stage==='thread-context'?'会话中的反馈':state.stage==='analysis-result'?'分析结果':'问题反馈'}),
-      ...(!['choose-thread','thread-context','analysis-result'].includes(state.stage)?[note(state.stage==='edit'?'描述问题，图片可选。':state.stage==='history'?'草稿、分析和投递进度都在这里。':state.stage==='published-report'?'投递时的报告':state.stage==='published-screenshots'?'补充截图':['填写问题','分析与脱敏','检查与提交','反馈完成'][stageIndex])]:[])]),
-    el('div',{className:'feedback-nav'},[button('新建反馈',startNew,'text'),button('反馈记录',showHistory,'secondary')])])]);
+    el('div',{},[el('h1',{text:state.stage==='history'?t.historyTitle:state.stage==='choose-thread'?t.linkThread:state.stage==='thread-context'?t.threadFeedbackTitle:state.stage==='analysis-result'?t.analysisResultTitle:t.panelTitle}),
+      ...(!['choose-thread','thread-context','analysis-result'].includes(state.stage)?[note(state.stage==='edit'?t.editSubtitle:state.stage==='history'?t.historySubtitle:state.stage==='published-report'?t.publishedReportSubtitle:state.stage==='published-screenshots'?t.addScreenshots:[t.stepWrite,t.stepAnalyze,t.stepReview,t.stepDone][stageIndex])]:[])]),
+    el('div',{className:'feedback-nav'},[button(t.newFeedback,startNew,'text'),button(t.history,showHistory,'secondary')])])]);
   const content = el('section', { className: 'content' }); const footer = el('footer');
   if (state.error) content.append(el('p', { role: 'alert', className: 'error', text: state.error }));
   if (state.feedbackNotice && ['scope','analyzing','published-report','thread-context'].includes(state.stage)) {
@@ -587,8 +588,8 @@ function render() {
   }
   if(['edit','configure','review','handoff'].includes(state.stage)){
     footer.append(el('span',{'data-save-status':'',className:state.saveError?'error':'hint',text:state.saveError||
-      (state.selectionSaved===false?'草稿已保存，可从反馈记录继续':state.journal&&!state.dirty?'草稿已保存到反馈记录':hasDraft()?'草稿有更新，将自动保存':'')}));
-    if(state.saveErrorCode==='revision_conflict')footer.append(button('另存为新草稿',()=>saveDraft(true)));
+      (state.selectionSaved===false?t.draftSavedResume:state.journal&&!state.dirty?t.draftSaved:hasDraft()?t.draftPending:'')}));
+    if(state.saveErrorCode==='revision_conflict')footer.append(button(t.saveAsNewDraft,()=>saveDraft(true)));
   }
   if (state.stage === 'history') {
     if(state.feedbackNotice)content.append(el('p',{role:'status',className:'hint',text:state.feedbackNotice}));
@@ -610,96 +611,96 @@ function render() {
         try{
           const value=await recordCall({op:'delete-draft',revision,confirmed:true},id);
           state.items=value.items;
-          state.feedbackNotice='草稿已删除';
+          state.feedbackNotice=t.draftDeleted;
         }finally{
           state.draftToDelete=undefined;
           historyTimer=setTimeout(refreshHistory,2000);
         }
       }),
     }));
-    footer.append(button('刷新记录',showHistory),button('新建反馈',startNew,'primary'));
+    footer.append(button(t.refreshHistory,showHistory),button(t.newFeedback,startNew,'primary'));
   } else if (state.stage === 'edit') {
     const linked = state.linkedThread;
-    const threadControl = linked ? button(`会话：${linked.title || '未命名会话'}`,()=>showThread(linked),'secondary thread-name') :
-      button('关联已有会话',()=>browseThreads(),'secondary');
+    const threadControl = linked ? button(t.threadLabel(linked.title || t.untitled),()=>showThread(linked),'secondary thread-name') :
+      button(t.linkThread,()=>browseThreads(),'secondary');
     content.append(...feedbackForm(state,{input,note,button,pictureCards,addFiles,invalidate,run,render,threadControl}));
-    footer.append(button('保存草稿',flushDraft,'text'),button('直接反馈',saveReview),button(linked?'在原会话分析':'生成分析报告',configureAnalysis,'primary'));
-    if(state.analysis?.state==='ready'&&matchesAnalysisContext(state.analysis))footer.append(button('查看本条分析报告',async()=>{state.report.title=state.analysis.title;state.report.body=state.analysis.body;await saveReview();},'text'));
+    footer.append(button(t.saveDraft,flushDraft,'text'),button(t.submitDirectly,saveReview),button(linked?t.analyzeInThread:t.generateReport,configureAnalysis,'primary'));
+    if(state.analysis?.state==='ready'&&matchesAnalysisContext(state.analysis))footer.append(button(t.viewThisAnalysis,async()=>{state.report.title=state.analysis.title;state.report.body=state.analysis.body;await saveReview();},'text'));
   } else if (state.stage === 'choose-thread') {
     const { items, next }=state.threadPage;
     const entries=items.map(thread=>el('li',{},[
-      button(thread.title || '未命名会话',()=>showThread(thread)),
-      note(new Date(thread.lastActiveAt).toLocaleString('zh-CN')),
+      button(thread.title || t.untitled,()=>showThread(thread)),
+      note(t.dateTime(thread.lastActiveAt)),
     ]));
-    const empty=el('p',{className:'hint',role:'status',text:'本页没有匹配的会话。',hidden:entries.length>0});
-    if(entries.length) content.append(el('input',{type:'text',className:'thread-filter',placeholder:'按标题筛选本页会话','aria-label':'筛选本页会话',onInput:event=>{
+    const empty=el('p',{className:'hint',role:'status',text:t.noMatchingThreads,hidden:entries.length>0});
+    if(entries.length) content.append(el('input',{type:'text',className:'thread-filter',placeholder:t.filterPlaceholder,'aria-label':t.filterLabel,onInput:event=>{
       const query=event.target.value.trim().toLocaleLowerCase();
-      entries.forEach((entry,index)=>{entry.hidden=!(items[index].title||'未命名会话').toLocaleLowerCase().includes(query);});
+      entries.forEach((entry,index)=>{entry.hidden=!(items[index].title||t.untitled).toLocaleLowerCase().includes(query);});
       empty.hidden=entries.some(entry=>!entry.hidden);
     }}));
     content.append(empty,el('ul',{className:'thread-picker'},entries));
-    footer.append(button('返回反馈',async()=>{state.stage='edit';},'text'));
-    if(next)footer.append(button('更早的会话',()=>browseThreads(next)));
+    footer.append(button(t.backToFeedback,async()=>{state.stage='edit';},'text'));
+    if(next)footer.append(button(t.earlierThreads,()=>browseThreads(next)));
   } else if (state.stage === 'thread-context') {
     const { thread, feedback, messages, before, next, summaryAvailable }=state.threadContext;
     const linked=state.linkedThread?.id===thread.id;
     const original=messages.filter(item=>item.kind==='owner').reverse();
     const findings=messages.filter(item=>item.kind==='analysis');
-    const ownText=message=>el('li',{},[note(new Date(message.timestamp).toLocaleString('zh-CN')),
+    const ownText=message=>el('li',{},[note(t.dateTime(message.timestamp)),
       message.fullText ? el('details',{className:'thread-original'},[
         el('summary',{text:message.excerpt+'…'}),el('p',{text:message.fullText}),
-        ...(message.truncated?[note('这条原话的预览已截断。')]:[]),
+        ...(message.truncated?[note(t.originalTruncated)]:[]),
       ]) : el('p',{text:message.excerpt}),
     ]);
-    content.append(el('h2',{className:'thread-title',text:thread.title || '未命名会话'}),
+    content.append(el('h2',{className:'thread-title',text:thread.title || t.untitled}),
       feedback.length ? el('details',{className:'thread-history'},[
-        el('summary',{text:`历史反馈（${feedback.length}）`}),
+        el('summary',{text:t.pastFeedbackN(feedback.length)}),
         el('ul',{className:'thread-picker'},feedback.map(item=>el('li',{},[
           el('span',{text:item.title}),
-          item.issueUrl ? button(`复制 Issue #${item.issueId} 链接`,()=>copyLink(item.issueUrl),'text') : note('尚未投递'),
+          item.issueUrl ? button(t.copyIssueLink(item.issueId),()=>copyLink(item.issueUrl),'text') : note(t.notSubmitted),
         ]))),
       ]) : '',
-      el('h3',{text:'我的原话'}),
-      original.length ? el('ul',{className:'thread-picker thread-original'},original.slice(0,1).map(ownText)) : note('这一页没有你的文字，可查看更早的消息。'));
-    if(original.length>1)content.append(el('details',{className:'thread-original'},[el('summary',{text:`更多原话（${original.length-1}）`}),
+      el('h3',{text:t.myMessages}),
+      original.length ? el('ul',{className:'thread-picker thread-original'},original.slice(0,1).map(ownText)) : note(t.noOwnMessages));
+    if(original.length>1)content.append(el('details',{className:'thread-original'},[el('summary',{text:t.moreMessagesN(original.length-1)}),
       el('ul',{className:'thread-picker'},original.slice(1).map(ownText)),
     ]));
-    content.append(el('h3',{text:'已有分析'}),
+    content.append(el('h3',{text:t.existingAnalysis}),
       findings.length ? el('ul',{className:'thread-picker'},findings.map(message=>el('li',{},[
         el('div',{className:'thread-reply'},[
-          note(new Date(message.timestamp).toLocaleString('zh-CN')),
-          button('用作反馈草稿',()=>selectThread(thread,message.id)),
+          note(t.dateTime(message.timestamp)),
+          button(t.useAsDraft,()=>selectThread(thread,message.id)),
         ]),
         el('p',{text:message.excerpt}),
-      ]))) : note(summaryAvailable?'可结合同会话的近期分析整理这页原话。':'这一页没有可用的成员回复。'));
-    if(next)content.append(button('更早的消息',()=>showThread(thread,next)));
-    if(summaryAvailable)footer.append(note('总结优先使用本页脱敏原话，整理成员可能连接云端模型。','hint summary-disclosure'));
-    footer.append(button('返回反馈',async()=>{state.stage='edit';},'text'),button('选择其他会话',()=>browseThreads(),'text'),
-      linked ? button('解除关联',()=>selectThread(undefined),'text') : button('关联此会话',()=>selectThread(thread),summaryAvailable?'secondary':'primary'));
-    if(summaryAvailable)footer.append(button('总结并填入',()=>summarizeThread(thread,before),'primary'));
+      ]))) : note(summaryAvailable?t.canSummarize:t.noMemberReplies));
+    if(next)content.append(button(t.earlierMessages,()=>showThread(thread,next)));
+    if(summaryAvailable)footer.append(note(t.summaryDisclosure,'hint summary-disclosure'));
+    footer.append(button(t.backToFeedback,async()=>{state.stage='edit';},'text'),button(t.chooseOtherThread,()=>browseThreads(),'text'),
+      linked ? button(t.unlinkThread,()=>selectThread(undefined),'text') : button(t.linkThisThread,()=>selectThread(thread),summaryAvailable?'secondary':'primary'));
+    if(summaryAvailable)footer.append(button(t.summarizeAndFill,()=>summarizeThread(thread,before),'primary'));
   } else if(state.stage==='configure') {
     const clients=state.linkedClients ?? state.clients;
     content.append(analysisSettings(state,{invalidate,note,clients}));
-    if(!clients.length)content.append(note(state.linkedThread?'原会话没有可接收分析请求的成员。可回到原会话加入成员，或跳过分析直接反馈。':'还没有可用的分析成员，请先在宿主设置中配置 Agent Client。也可以跳过分析，直接反馈。','notice'));
-    content.append(el('p',{'data-context-notice':'',role:'status',className:'notice',text:'分析上下文已改变，需要重新分析。现有正文会保留，便于继续编辑。',hidden:!state.contextChanged}));
-    footer.append(button('返回填写',async()=>{await flushDraft();state.stage='edit';},'text'),button('跳过分析',saveReview),button('准备分析材料',prepareAnalysis,'primary',!clients.some(client=>client.id===state.clientId)));
+    if(!clients.length)content.append(note(state.linkedThread?t.noThreadMembers:t.noMembers,'notice'));
+    content.append(el('p',{'data-context-notice':'',role:'status',className:'notice',text:t.contextChanged,hidden:!state.contextChanged}));
+    footer.append(button(t.backToEdit,async()=>{await flushDraft();state.stage='edit';},'text'),button(t.skipAnalysis,saveReview),button(t.prepareMaterial,prepareAnalysis,'primary',!clients.some(client=>client.id===state.clientId)));
   } else if (['scope', 'analyzing'].includes(state.stage)) {
     const client = state.clients.find(c=>c.id===(state.analysis?.clientId??state.clientId));
     const summary=state.analysis?.summary;
-    content.append(el('div', { className: 'notice', text: summary ? `正在由 ${client?.label ?? '原会话成员'} 根据你提供的文字和已有分析整理草稿。`
-      : `分析成员：${client?.label ?? '已选成员'} · ${client?.model ?? ''}。${state.report.kind === 'feat' ? '版本和功能建议' : '版本、问题描述及近期错误线索'}先在本地脱敏，再交给该成员分析；如其模型在云端，脱敏材料会发送到该模型。截图不交给模型。` }),
-      note('仅生成报告，不执行修复或创建 Issue。完成后会再次脱敏，并展示完整标题和正文供你检查。'),
-      el('details',{},[el('summary',{text:'查看将发送的脱敏材料'}),el('textarea', { className: 'material', value: state.material, readOnly: true, 'aria-label': '脱敏分析材料' })]));
+    content.append(el('div', { className: 'notice', text: summary ? t.summarizingBy(client?.label ?? t.threadMember)
+      : t.analysisDisclosure(client?.label ?? t.selectedMember, client?.model ?? '', state.report.kind === 'feat' ? t.scopeFeat : t.scopeBug) }),
+      note(t.reportOnly),
+      el('details',{},[el('summary',{text:t.viewMaterial}),el('textarea', { className: 'material', value: state.material, readOnly: true, 'aria-label': t.materialLabel })]));
     if (state.stage === 'analyzing') content.append(el('div',{className:'analysis-progress',role:'status','aria-live':'polite'},[
-      el('p',{'data-analysis-progress':'',text:state.analysis?.progress ?? '请求已发送，等待 Agent 开始分析'}),
-      el('p',{'data-analysis-elapsed':'',className:'hint',text:'完成后会自动展示报告，可关闭面板稍后回来。'})]));
-    if (state.analysis?.threadUrl) content.append(button(state.linkedThread?'复制原会话链接':'复制分析会话链接',()=>copyLink(state.analysis.threadUrl),'text'));
-    if (['blocked', 'preparing'].includes(state.analysis?.state)) content.append(note(state.analysis.error || 'Client 需要处理，请打开分析对话。', 'notice'));
-    if (state.stage === 'analyzing') footer.append(button('停止等待，保留草稿', async () => { analysisEpoch++; clearTimeout(analysisTimer); const result = await recordCall({ op: 'cancel-analysis' }); state.analysis = result.analysis; state.stage = 'scope'; state.error = '已停止等待；这不会强制终止 Client，可打开分析对话查看。'; }));
-    else if(summary)footer.append(button('返回关联会话',()=>showThread(state.linkedThread),'text'),
-      button('重新总结',()=>summarizeThread(state.linkedThread),'primary'));
-    else footer.append(button('更改分析设置',configureAnalysis,'text'),button('跳过分析', saveReview), ['failed', 'cancelled', 'interrupted'].includes(state.analysis?.state)
-      ? button('重新准备材料', prepareAnalysis, 'primary') : button('开始分析', analyze, 'primary', !state.clientId));
+      el('p',{'data-analysis-progress':'',text:state.analysis?.progress ?? t.requestSent}),
+      el('p',{'data-analysis-elapsed':'',className:'hint',text:t.autoShowReport})]));
+    if (state.analysis?.threadUrl) content.append(button(state.linkedThread?t.copyOriginalThreadLink:t.copyAnalysisThreadLink,()=>copyLink(state.analysis.threadUrl),'text'));
+    if (['blocked', 'preparing'].includes(state.analysis?.state)) content.append(note(state.analysis.error || t.clientNeedsAttention, 'notice'));
+    if (state.stage === 'analyzing') footer.append(button(t.stopWaiting, async () => { analysisEpoch++; clearTimeout(analysisTimer); const result = await recordCall({ op: 'cancel-analysis' }); state.analysis = result.analysis; state.stage = 'scope'; state.error = t.stoppedNotice; }));
+    else if(summary)footer.append(button(t.backToThread,()=>showThread(state.linkedThread),'text'),
+      button(t.summarizeAgain,()=>summarizeThread(state.linkedThread),'primary'));
+    else footer.append(button(t.changeSettings,configureAnalysis,'text'),button(t.skipAnalysis, saveReview), ['failed', 'cancelled', 'interrupted'].includes(state.analysis?.state)
+      ? button(t.prepareAgain, prepareAnalysis, 'primary') : button(t.startAnalysis, analyze, 'primary', !state.clientId));
   } else if (['review', 'handoff', 'submitting'].includes(state.stage)) {
     content.className='content review-content';
     footer.className='review-footer';
@@ -707,23 +708,23 @@ function render() {
   } else if (state.stage === 'analysis-result') {
     content.className='content review-content';
     content.append(el('h2',{text:state.analysis.title}),reportReader(state.analysis.body,el));
-    footer.append(button('返回反馈草稿',()=>openRecord(state.feedbackId),'primary'));
+    footer.append(button(t.backToDraft,()=>openRecord(state.feedbackId),'primary'));
   } else if (state.stage === 'published-report') {
     const { issue, report } = state.journal;
     content.className = 'content review-content published-report';
     content.append(el('div',{className:'issue-confirmed published-heading'},[
       el('h2',{text:report.title}),
-      ...(issue?[button(`复制 Issue #${issue.id} 链接`,()=>copyLink(issue.url),'text')]:[]),
+      ...(issue?[button(t.copyIssueLink(issue.id),()=>copyLink(issue.url),'text')]:[]),
     ]));
     renderThreadSync(content);
-    content.append(report.body.trim()?reportReader(report.body,el):note('这条反馈没有正文。','hint'));
-    footer.append(button('返回记录',showHistory,'text'));
-    if (issue) footer.append(button('补充截图',async()=>{state.stage='published-screenshots';}));
+    content.append(report.body.trim()?reportReader(report.body,el):note(t.noBody,'hint'));
+    footer.append(button(t.backToHistory,showHistory,'text'));
+    if (issue) footer.append(button(t.addScreenshots,async()=>{state.stage='published-screenshots';}));
   } else if (state.stage === 'submitted' || state.stage === 'published-screenshots') {
     if(state.stage==='submitted')renderThreadSync(content);
     renderPublishedScreenshots(content);
-    if (state.stage === 'published-screenshots') footer.append(button('返回投递报告',async()=>{state.stage='published-report';}));
-    else footer.append(button('继续反馈', startNew,'text'), button('完成', () => bridge('close')));
+    if (state.stage === 'published-screenshots') footer.append(button(t.backToPublishedReport,async()=>{state.stage='published-report';}));
+    else footer.append(button(t.continueFeedback, startNew,'text'), button(t.done, () => bridge('close')));
   }
   app.replaceChildren(header, content, footer);
   app.dataset.stage = state.stage; content.scrollTop = state.error?0:scroll;
@@ -763,7 +764,7 @@ beforeClose(async()=>{
     try { await flushDraft(); void bridge('close'); }
     catch(error) { await bridge('close.cancel'); throw error; }
   });
-}).catch(error=>{state.error=`关闭前自动保存不可用，请更新宿主：${error.message}`;render();});
+}).catch(error=>{state.error=t.closeGuardUnavailable(error.message);render();});
 run(async()=>{
   const initial=await call({op:'bootstrap',resume:true});state.targets=initial.targets;state.clients=initial.clients??[];state.items=initial.items??[];
   state.clientId=state.clients[0]?.id??'';state.targetId=state.targets[0]?.id??'';

@@ -45,7 +45,7 @@ test('feedback bridge emits ready and applies live host semantic tokens across l
     setTimeout,
     clearTimeout,
   });
-  runInContext(source.replace(/^export\s+/gm, ''), context);
+  runInContext(source.replace(/^import[^\n]+\n/gm, '').replace(/^export\s+/gm, ''), context);
 
   assert.deepEqual(JSON.parse(JSON.stringify(posted)), [
     { message: { channel: 'clowder-plugin-ui/v1', nonce: 'nonce-feedback-1', type: 'ready' }, targetOrigin: '*' },

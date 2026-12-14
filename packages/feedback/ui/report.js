@@ -1,4 +1,5 @@
 import { Lexer } from 'marked';
+import { t } from './i18n.js';
 
 /** Tokenize Markdown, then create only text and a fixed set of DOM elements.
  * Model HTML and remote images never become executable markup or fetches. */
@@ -24,17 +25,17 @@ export function reportPreview(body, el) {
     ])])];
     return [el('p', {}, token.tokens ? inline(token.tokens) : [el('span',{text:token.text ?? token.raw})])];
   });
-  return el('article',{className:'report-preview','aria-label':'报告正文预览'},blocks(Lexer.lex(body)));
+  return el('article',{className:'report-preview','aria-label':t.reportPreview},blocks(Lexer.lex(body)));
 }
 
 export function reportReader(body, el) {
   return el('div',{className:'review-reader'},[
     el('div',{className:'review-reading-page','data-report-reader':'',role:'region',tabIndex:0,
-      'aria-label':'阅读报告正文','aria-describedby':'report-reading-progress'},[reportPreview(body,el)]),
-    el('div',{className:'review-pagination',role:'group','aria-label':'报告翻页'},[
-      el('button',{type:'button',className:'text','data-report-prev':'',text:'上一页'}),
+      'aria-label':t.readReport,'aria-describedby':'report-reading-progress'},[reportPreview(body,el)]),
+    el('div',{className:'review-pagination',role:'group','aria-label':t.reportPages},[
+      el('button',{type:'button',className:'text','data-report-prev':'',text:t.previousPage}),
       el('span',{id:'report-reading-progress',role:'status','aria-live':'polite'},[]),
-      el('button',{type:'button',className:'text','data-report-next':'',text:'下一页'}),
+      el('button',{type:'button',className:'text','data-report-next':'',text:t.nextPage}),
     ]),
   ]);
 }
@@ -54,7 +55,7 @@ export function bindReportReader(reader, position, remember) {
     const pages = 1+Math.ceil(max/step());
     const number = atEnd?pages:1+Math.floor((reader.scrollTop+1)/step());
     previous.disabled=reader.scrollTop<1;next.disabled=atEnd;
-    const text = pages===1?'完整报告':`第 ${number} / ${pages} 页`;
+    const text = pages===1?t.fullReport:t.pageOf(number,pages);
     if(label.textContent!==text)label.textContent=text;
     const top=reader.scrollTop;
     const bottom=reader.scrollTop+reader.clientHeight;

@@ -8,7 +8,7 @@ test('Escape cancels IME composition without closing the feedback panel',async()
   const context=createContext({window:{name:'panel',addEventListener:(type:string,handler:(event:unknown)=>void)=>listeners.set(type,handler)},
     parent:{postMessage(){}},setTimeout:()=>0,clearTimeout(){}});
   const source=await readFile(new URL('../ui/bridge.js',import.meta.url),'utf8');
-  runInContext(source.replace(/^export /gm,''),context);
+  runInContext(source.replace(/^import[^\n]+\n/gm,'').replace(/^export /gm,''),context);
   context.close=()=>{closes++;};runInContext('beforeClose(close)',context);
   const keydown=listeners.get('keydown')!;
   keydown({key:'Escape',isComposing:true,preventDefault(){prevented++;}});

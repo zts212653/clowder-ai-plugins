@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 const channel = 'clowder-plugin-ui/v1';
 const nonce = window.name;
 const pending = new Map();
@@ -75,7 +77,7 @@ window.addEventListener('keydown', event => {
 export function bridge(type, input) {
   const requestId = ++sequence;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(requestId); reject(new Error('操作超时。提交结果可能待核对，请重新打开检查状态。')); }, 185000);
+    const timer = setTimeout(() => { pending.delete(requestId); reject(new Error(t.bridgeTimeout)); }, 185000);
     pending.set(requestId, { resolve, reject, timer });
     parent.postMessage({ channel, nonce, requestId, type, ...(type === 'http' ? { request: input } : { value: input }) }, '*');
   });
@@ -84,9 +86,9 @@ export const call = async input => {
   const response = await bridge('http', { method: 'POST', path: 'feedback/panel', body: { input } });
   const body = response.body;
   if (response.status < 200 || response.status >= 300 || body?.error) {
-    throw Object.assign(new Error(body?.error ?? '反馈操作未完成'), { code: body?.code, githubCli: body?.githubCli });
+    throw Object.assign(new Error(body?.error ?? t.actionIncomplete), { code: body?.code, githubCli: body?.githubCli });
   }
-  if (!body || !Object.hasOwn(body, 'result')) throw new Error('反馈面板收到无效响应');
+  if (!body || !Object.hasOwn(body, 'result')) throw new Error(t.invalidResponse);
   return body.result;
 };
 export function el(tag, attrs = {}, children = []) {
@@ -108,23 +110,23 @@ export async function copyImage(picture) {
   const bytes = Uint8Array.from(atob(picture.base64), c => c.charCodeAt(0));
   const bitmap = await createImageBitmap(new Blob([bytes], { type: picture.mime }));
   try {
-    if (bitmap.width * bitmap.height > 16000000) throw new Error('图片尺寸过大，请下载原图后上传');
+    if (bitmap.width * bitmap.height > 16000000) throw new Error(t.imageTooLargeDownload);
     const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height;
     canvas.getContext('2d').drawImage(bitmap, 0, 0);
     const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-    if (!png) throw new Error('图片无法复制，请下载后上传');
+    if (!png) throw new Error(t.imageCopyFailed);
     await bridge('clipboard.image', toBase64(new Uint8Array(await png.arrayBuffer())));
   } finally { bitmap.close(); }
 }
 export async function normalizePicture(file, index) {
   let bitmap;
-  try { bitmap = await createImageBitmap(file); } catch { throw new Error('图片无法解码，请重新导出截图'); }
+  try { bitmap = await createImageBitmap(file); } catch { throw new Error(t.imageDecodeFailed); }
   try {
-    if (bitmap.width * bitmap.height > 16000000) throw new Error('图片尺寸过大，请先裁剪');
+    if (bitmap.width * bitmap.height > 16000000) throw new Error(t.imageTooLargeCrop);
     const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height;
     canvas.getContext('2d').drawImage(bitmap, 0, 0);
     const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-    if (!png || png.size > 4000000) throw new Error('PNG 发送副本超过 4 MB，请先裁剪');
+    if (!png || png.size > 4000000) throw new Error(t.pngTooLarge);
     return { mime: 'image/png', name: `screenshot-${index + 1}.png`, base64: toBase64(new Uint8Array(await png.arrayBuffer())),
       original: { mime: file.type, name: `original-${index + 1}`, base64: toBase64(new Uint8Array(await file.arrayBuffer())) } };
   } finally { bitmap.close(); }
