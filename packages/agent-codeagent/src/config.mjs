@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 
 export const DEFAULT_COMMAND = 'codeagent';
 export const LEGACY_COMMAND = 'cac';
@@ -270,7 +270,160 @@ export function installRootOf(fileOrDir) {
   return clean;
 }
 
-export function resolveCommandFile(command, env = process.env, { skipIde = true } = {}) {
+/**
+ * A `.bat`/`.cmd` install root almost always ships the real executable one
+ * level deeper (`versions/<ver>/bin/codeagentcli.exe` or `bin/
+ * codeagentcli.exe`). Launching that file directly skips the whole
+ * `cmd.exe /d /s /c call` cold-start and antivirus scan chain, and
+ * applyDirectCliEnv() then mounts the enterprise root CA for it.
+ */
+function preferDirectCliExe(candidate, platform) {
+  if (platform !== 'win32' || !/\.(?:cmd|bat)$/i.test(candidate)) return candidate;
+  const direct = resolveCodeAgentCliInRoot(dirname(candidate));
+  if (direct && !isIdeShell(direct)) return direct;
+  return candidate;
+}
+
+const REGISTRY_PATH_TTL_MS = 60_000;
+const REGISTRY_PATH_ENV = 'CODEAGENT_DISABLE_REGISTRY_PATH';
+const REGISTRY_PATH_KEYS = [
+  'HKCU\\Environment',
+  'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment',
+];
+const registryPathCache = { at: 0, value: [] };
+
+/** Expand %VAR% references from the given environment only; never through a shell. */
+function expandEnvironmentReferences(text, env, depth = 0) {
+  const value = String(text ?? '');
+  if (depth > 4) return value;
+  const names = Object.keys(env || {});
+  const next = value.replace(/%([A-Za-z_][A-Za-z0-9_()]*)%/g, (match, name) => {
+    const key = names.find((candidate) => candidate.toUpperCase() === name.toUpperCase());
+    return key ? String(env[key]) : match;
+  });
+  return next === value ? value : expandEnvironmentReferences(next, env, depth + 1);
+}
+
+/** Extract the `Path` value from one `reg.exe query` receipt. */
+export function parseWindowsRegistryPathQuery(output) {
+  for (const line of String(output ?? '').split(/\r?\n/)) {
+    const match = /^\s*Path\s+REG_(?:EXPAND_)?SZ\s+(.+?)\s*$/i.exec(line);
+    if (match) return match[1];
+  }
+  return '';
+}
+
+function queryRegistryPathValue(key, env) {
+  try {
+    const output = execFileSync('reg.exe', ['query', key, '/v', 'Path'], {
+      encoding: 'utf8',
+      timeout: 2000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return parseWindowsRegistryPathQuery(output);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Read the Windows PATH out of the registry when the process PATH lookup
+ * missed. A service keeps the PATH it was started with, so a client installed
+ * afterwards (or onto a non-default drive such as D:\ProgramFiles\
+ * CodeAgentCLI) is invisible until the app restarts. Read-only reg.exe, no
+ * shell interpolation, and a short in-memory cache (empty results included) so
+ * repeated detect polls never spawn it twice.
+ */
+export function readWindowsRegistryPath(
+  env = process.env,
+  { now = Date.now(), readValue = queryRegistryPathValue } = {},
+) {
+  // Escape hatch for deterministic tests and operators who must not read the
+  // machine PATH (a stale registry PATH could otherwise resolve an unrelated
+  // install during fixtures).
+  if (/^(?:1|true)$/i.test(cleanString(env?.[REGISTRY_PATH_ENV]))) return [];
+  if (now - registryPathCache.at < REGISTRY_PATH_TTL_MS) return registryPathCache.value;
+  const dirs = [];
+  for (const key of REGISTRY_PATH_KEYS) {
+    // %VAR% references are expanded from the supplied environment only; the
+    // value never passes through cmd.exe or a shell.
+    const value = expandEnvironmentReferences(String(readValue(key, env) || ''), env);
+    for (const entry of value.split(';')) {
+      const dir = entry.trim().replace(/^"|"$/g, '');
+      if (dir) dirs.push(dir);
+    }
+  }
+  registryPathCache.at = now;
+  registryPathCache.value = [...new Set(dirs)];
+  return registryPathCache.value;
+}
+
+function registryDirectories(reader, env) {
+  let raw;
+  try {
+    raw = reader(env);
+  } catch {
+    return [];
+  }
+  const list = Array.isArray(raw) ? raw : String(raw ?? '').split(';');
+  return list.map((entry) => cleanString(entry).replace(/^"|"$/g, '')).filter(Boolean);
+}
+
+/** A real executable with content on disk, never an IDE wrapper shell. */
+export function isUsableCliBinary(file) {
+  const value = cleanString(file).replace(/^"|"$/g, '');
+  if (!value || !isAbsolute(value) || isIdeShell(value)) return false;
+  try {
+    const stat = statSync(value);
+    return stat.isFile() && stat.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Version from install metadata only: `current.json`, the `versions/<ver>`
+ * path segment, `bin/app/manifest.json`, or a neighboring `package.json` (the
+ * npm shim case, where the client script sits next to its package). Pure file
+ * reads, so detection never needs a `--version` process.
+ */
+export function readInstalledVersion(command, baseArgs = []) {
+  const file = cleanString(command).replace(/^"|"$/g, '');
+  if (!file || !isAbsolute(file)) return { version: '', source: '' };
+  const root = installRootOf(file);
+  if (root) {
+    const current = readJsonSafe(join(root, 'current.json'));
+    const version = cleanString(current?.version || current?.current);
+    if (version) return { version, source: 'current_json' };
+  }
+  const versioned = /[\\/]versions[\\/]([^\\/]+)[\\/]/i.exec(file);
+  if (versioned && VERSION_DIR.test(versioned[1])) return { version: versioned[1], source: 'versions_dir' };
+  for (const base of [dirname(file), dirname(dirname(file))]) {
+    for (const candidate of [join(base, 'app', 'manifest.json'), join(base, 'manifest.json')]) {
+      const version = cleanString(readJsonSafe(candidate)?.version);
+      if (version) return { version, source: 'manifest' };
+    }
+  }
+  const packageDirs = [];
+  // The npm shim hands over node plus its client script, so the CLI
+  // package.json sits next to the script, not next to node.exe.
+  for (const arg of baseArgs) {
+    if (typeof arg === 'string' && isAbsolute(arg)) packageDirs.push(dirname(arg));
+  }
+  packageDirs.push(dirname(file), dirname(dirname(file)));
+  for (const dir of new Set(packageDirs)) {
+    const version = cleanString(readJsonSafe(join(dir, 'package.json'))?.version);
+    if (version) return { version, source: 'package_json' };
+  }
+  return { version: '', source: '' };
+}
+
+export function resolveCommandFile(
+  command,
+  env = process.env,
+  { skipIde = true, platform = process.platform, readRegistryPath = readWindowsRegistryPath } = {},
+) {
   const target = cleanString(command);
   if (!target) return '';
   const isRegular = (file) => {
@@ -283,26 +436,55 @@ export function resolveCommandFile(command, env = process.env, { skipIde = true 
   if (isAbsolute(target)) {
     if (isPlainDir(target)) return resolveCodeAgentCliInRoot(target);
     if (!isRegular(target)) return '';
-    return skipIde && isIdeShell(target) ? '' : target;
+    // A Windows executable always carries an extension when launched
+    // programmatically (CreateProcess appends .exe); a bare extensionless file
+    // such as D:\ProgramFiles\CodeAgentCLI\codeagent is an installer artifact.
+    if (platform === 'win32' && !extname(target)) return '';
+    if (skipIde && isIdeShell(target)) return '';
+    return preferDirectCliExe(target, platform);
   }
   const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'PATH';
-  const dirs = String(env[pathKey] || '').split(delimiter).filter(Boolean);
-  const exts = process.platform === 'win32'
-    ? (/\.(exe|cmd|bat)$/i.test(target) ? [''] : ['.exe', '.cmd', '.bat'])
-    : [''];
-  for (const rawDir of dirs) {
-    const dir = rawDir.replace(/^"|"$/g, '');
-    for (const ext of exts) {
-      const candidate = join(dir, target + ext);
-      if (isRegular(candidate) && !(skipIde && isIdeShell(candidate))) return candidate;
+  const pathDirs = String(env[pathKey] || '')
+    .split(delimiter)
+    .filter(Boolean)
+    .map((dir) => dir.replace(/^"|"$/g, ''));
+  const exts = platform === 'win32' ? (/\.(exe|cmd|bat)$/i.test(target) ? [''] : ['.exe', '.cmd', '.bat']) : [''];
+  // Windows-native precedence (where.exe semantics): PATH directories are
+  // visited in order, and within one directory .exe > .cmd > .bat. A newer
+  // CodeAgentCLI\codeagent.bat earlier in PATH therefore wins over an older
+  // codeagent.exe later in PATH, and is then upgraded to its direct
+  // codeagentcli.exe by preferDirectCliExe().
+  const searchDirectories = (directories) => {
+    for (const dir of directories) {
+      for (const ext of exts) {
+        const candidate = join(dir, target + ext);
+        if (!isRegular(candidate) || (skipIde && isIdeShell(candidate))) continue;
+        return preferDirectCliExe(candidate, platform);
+      }
     }
+    return '';
+  };
+  const fromPath = searchDirectories(pathDirs);
+  if (fromPath) return fromPath;
+  // The registry fallback exists to find CodeAgentCLI after its installer wrote
+  // PATH while this process kept the old one; it never widens arbitrary tool
+  // discovery and only runs once the process PATH missed.
+  if (platform === 'win32' && /^(?:codeagent|codeagentcli|cac)$/i.test(target)) {
+    const known = new Set(pathDirs.map((dir) => dir.toLowerCase()));
+    const extra = registryDirectories(readRegistryPath, env).filter((dir) => {
+      if (known.has(dir.toLowerCase())) return false;
+      known.add(dir.toLowerCase());
+      return true;
+    });
+    const fromRegistry = searchDirectories(extra);
+    if (fromRegistry) return fromRegistry;
   }
   // CodeAgentCLI installs outside PATH on Windows: the all-users installer uses
   // %ProgramFiles%\CodeAgentCLI and the per-user installer uses
   // %LOCALAPPDATA%\Programs\CodeAgentCLI. A service keeps the PATH it was started
   // with, so a shim that was just installed (or installed per-user) is not found
   // by `where`; probe the documented install roots before giving up.
-  if (process.platform === 'win32' && /^(?:codeagent|codeagentcli|cac)$/i.test(target)) {
+  if (platform === 'win32' && /^(?:codeagent|codeagentcli|cac)$/i.test(target)) {
     const programFiles = cleanString(env.ProgramFiles || env.PROGRAMFILES);
     const programFilesX86 = cleanString(env['ProgramFiles(x86)']);
     const localAppData = cleanString(env.LOCALAPPDATA);
@@ -312,9 +494,17 @@ export function resolveCommandFile(command, env = process.env, { skipIde = true 
       localAppData && join(localAppData, 'Programs', 'CodeAgentCLI'),
     ].filter(Boolean);
     for (const installRoot of installRoots) {
+      let shim = '';
       for (const ext of exts) {
         const candidate = join(installRoot, target + ext);
-        if (isRegular(candidate) && !(skipIde && isIdeShell(candidate))) return candidate;
+        if (isRegular(candidate) && !(skipIde && isIdeShell(candidate))) {
+          shim = candidate;
+          break;
+        }
+      }
+      if (shim) {
+        const direct = preferDirectCliExe(shim, platform);
+        if (!(skipIde && isIdeShell(direct))) return direct;
       }
       const cli = resolveCodeAgentCliInRoot(installRoot);
       if (cli && !(skipIde && isIdeShell(cli))) return cli;
@@ -323,7 +513,7 @@ export function resolveCommandFile(command, env = process.env, { skipIde = true 
   return '';
 }
 
-export function resolveCodeAgentCommand(input = {}, env = process.env) {
+export function resolveCodeAgentCommand(input = {}, env = process.env, options = {}) {
   const explicit = cleanString(input.command);
   const baseArgs = Array.isArray(input.args) ? input.args.filter((a) => typeof a === 'string') : [];
   // A Windows npm shim is handed off as Node plus its verified script. Node alone
@@ -340,9 +530,9 @@ export function resolveCodeAgentCommand(input = {}, env = process.env) {
     return { command: explicit, args: baseArgs };
   }
   const found =
-    resolveCommandFile(DEFAULT_COMMAND, env) ||
-    resolveCommandFile(LEGACY_COMMAND, env) ||
-    resolveCommandFile('codeagentcli', env);
+    resolveCommandFile(DEFAULT_COMMAND, env, options) ||
+    resolveCommandFile(LEGACY_COMMAND, env, options) ||
+    resolveCommandFile('codeagentcli', env, options);
   if (found) return { command: found, args: baseArgs };
   return { command: DEFAULT_COMMAND, args: baseArgs };
 }

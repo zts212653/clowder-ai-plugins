@@ -84,6 +84,7 @@ export async function createHarness(t, { helper, plans, fixture, env = {}, launc
     root,
     hostHome,
     workspace,
+    capabilityCacheDir: join(root, 'capability-cache'),
     // Legacy fixture names kept for the serve tests that address the durable host config dir.
     profileHome: hostHome,
     privateProfileHome,
@@ -137,6 +138,10 @@ export async function createHarness(t, { helper, plans, fixture, env = {}, launc
         ...process.env,
         AGENT_ADAPTER_INPUT_FILE: inputFile,
         ...helperProfileEnv,
+        // Detection capability probes are fingerprint-cached on disk; keep every
+        // test's cache private to its temp root so env-driven help variants
+        // (legacy/bare-mode/no-auth fixtures) never leak between tests.
+        CODEAGENT_CAPABILITY_CACHE_DIR: state.capabilityCacheDir,
         FAKE_CODEAGENT_CLI_EXPECT_SCRATCH_HOME: privateProfileHome,
         FAKE_CODEAGENT_EXPECT_TURN_HOME: '1',
         FAKE_CODEAGENT_EXPECT_TURN_CACHES: mode === 'turn' ? '1' : '0',

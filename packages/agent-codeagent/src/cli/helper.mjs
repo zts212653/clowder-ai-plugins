@@ -1,29 +1,38 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import {
-  filterCliArgs,
-  helpSupportsBare,
-  probeCliCapabilities,
-  readCliModels,
-  resolveLoginState,
-} from '../capabilities.mjs';
+import { filterCliArgs, helpSupportsBare, readCliModels, resolveHelpCapabilities } from '../capabilities.mjs';
+import { fingerprintBinary, readCapabilityCache } from '../capability-cache.mjs';
 import {
   buildCliChildEnv,
+  hasUsableProfileLogin,
+  isUsableCliBinary,
   prepareShadowHome,
   readLocalConfigSnapshot,
+  readInstalledVersion,
   resolveCodeAgentCommand,
   resolveCommandFile,
   resolveConfigDir,
   resolveHostHome,
   spawnCodeAgent,
 } from '../config.mjs';
+import { writeDetectDiagnostic } from '../detect-diagnostics.mjs';
 import { locateTranscript } from '../history.mjs';
 import { createServeClient, startServeProcess } from '../serve-client.mjs';
 
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/;
+// The Host answers startTurn (through the first `prepared` frame) within 10s
+// (agent-adapter-access.ts). The help probe only trims flags, so it must never
+// consume that budget: bound it, then fall back to passing the arguments
+// through unchanged and start the real conversation.
+const TURN_HELP_PROBE_TIMEOUT_MS = 4_500;
+// The Host allows 30s for catalog. A persistently slow (12s+) machine can still
+// finish one `--help` here and write the positive fingerprint record that makes
+// every later serve-detect, catalog and turn instant.
+const CATALOG_HELP_PROBE_TIMEOUT_MS = 20_000;
+const CATALOG_BUDGET_MS = 28_000;
 const DELIVERABLE_LINK_NOTE =
   '当用户明确要求创建可交付的作品（如 HTML 文件），且工具已确认成功写入该文件时，在最终回复中用工作区相对路径给出 Markdown 链接，例如 [demo.html](demo.html)；普通源码修改、只读任务、写入失败、无法确认已落盘或用户明确禁止时，不要给出此类链接，也不要暴露绝对目录。';
 
@@ -34,33 +43,65 @@ function send(frame) {
 
 const cleanText = (value) => (typeof value === 'string' ? value.trim() : '');
 
+/**
+ * CLI detection is file-only and therefore instant (< 5ms after helper boot):
+ * existence, real file with content, IDE-shell exclusion, version from install
+ * metadata, and login state from local files. It deliberately never spawns
+ * `--version`, `--help` or `auth status`: on an enterprise slow machine a
+ * single `cmd.exe -> codeagent.bat -> node` hop takes 12-18s, which the legacy
+ * 4s probe reported as "unavailable". A real login expiry is graded from the
+ * turn's own output by cli/adapter.mjs (codeagent_not_logged_in).
+ */
 async function runDetect(input) {
+  const startedAt = performance.now();
+  const carrier = 'cli';
   const hostHome = resolveHostHome(input);
   const configDir = resolveConfigDir(input);
   const { command, args } = resolveCodeAgentCommand(input);
   const resolved = resolveCommandFile(command);
   if (!resolved) {
+    writeDetectDiagnostic(carrier, {
+      status: 'not-installed',
+      reason: 'codeagent_binary_not_found',
+      probeMs: performance.now() - startedAt,
+    });
     await send({ status: 'not-installed', reason: 'codeagent_binary_not_found' });
     return;
   }
-  const caps = await probeCliCapabilities(resolved, args, {
-    cwd: input.workspace,
-    env: buildCliChildEnv(input),
-    checkModels: true,
-    checkAuth: true,
-  });
-  if (!caps.reachable) {
-    await send({ status: 'unavailable', reason: caps.reason || 'codeagent_cli_unreachable' });
+  const directExe = basename(resolved).toLowerCase() === 'codeagentcli.exe';
+  if (!isUsableCliBinary(resolved)) {
+    writeDetectDiagnostic(carrier, {
+      status: 'unavailable',
+      resolvedPath: resolved,
+      directExe,
+      reason: 'codeagent_binary_unusable',
+      probeMs: performance.now() - startedAt,
+    });
+    await send({ status: 'unavailable', reason: 'codeagent_binary_unusable' });
     return;
   }
+  // The cache only enriches the report (version fallback, cacheHit); detection
+  // itself never probes and therefore never blocks on a slow CLI start.
+  const cached = readCapabilityCache(fingerprintBinary(resolved, args));
+  const metadata = readInstalledVersion(resolved, args);
+  const version = metadata.version || cached?.version || '';
   const local = readLocalConfigSnapshot(configDir, hostHome, input.workspace);
-  const login = resolveLoginState(caps.auth, local);
+  const loginReady = hasUsableProfileLogin(configDir) || local.hasCredentials;
+  writeDetectDiagnostic(carrier, {
+    status: loginReady ? 'ready' : 'login-required',
+    resolvedPath: resolved,
+    directExe,
+    cacheHit: Boolean(cached),
+    versionSource: metadata.version ? metadata.source : cached?.version ? 'cache' : '',
+    loginSource: loginReady ? 'local' : 'none',
+    probeMs: performance.now() - startedAt,
+    timedOut: false,
+  });
   await send({
-    status: login === 'ready' ? 'ready' : 'login-required',
-    ...(login === 'login-required-confirmed' ? { reason: 'auth_login_required' } : {}),
-    ...(caps.version ? { version: caps.version } : {}),
+    status: loginReady ? 'ready' : 'login-required',
+    ...(version ? { version } : {}),
     supportsNativeTool: true,
-    ...(!caps.supportsServe ? { capabilities: { carriers: ['cli'] } } : {}),
+    capabilities: { carriers: ['cli'] },
     ...(local.configuredModel ? { configuredModel: local.configuredModel } : {}),
     ...(local.configuredEffort ? { configuredEffort: local.configuredEffort } : {}),
     ...(local.customGateway ? { configurationMode: 'custom' } : {}),
@@ -78,13 +119,19 @@ async function runCatalog(input) {
   let models = [];
   let source = 'unavailable';
   if (resolved && input.runHome) {
-    const caps = await probeCliCapabilities(resolved, args, {
+    // Capability flags come from the shared fingerprint cache: a warm install
+    // costs zero processes, and a cold one pays a single wide-budget `--help`.
+    const probeStartedAt = performance.now();
+    const caps = await resolveHelpCapabilities(resolved, args, {
       cwd: input.workspace,
       env: buildCliChildEnv(input),
+      timeoutMs: CATALOG_HELP_PROBE_TIMEOUT_MS,
     });
+    // Leave the serve handshake enough of the Host catalog deadline to settle.
+    const readyTimeoutMs = Math.max(2_000, Math.min(20_000, CATALOG_BUDGET_MS - (performance.now() - probeStartedAt)));
     const shadowHome = prepareShadowHome({ hostHome, configDir, runHome: input.runHome, mcpServers: {} });
     const env = buildCliChildEnv(input, { home: shadowHome });
-    if (caps.reachable && caps.supportsServe) {
+    if (caps.supportsServe) {
       let server;
       try {
         server = await startServeProcess({
@@ -93,7 +140,7 @@ async function runCatalog(input) {
           configDir,
           cwd: input.workspace || input.runHome,
           env,
-          readyTimeoutMs: 20_000,
+          readyTimeoutMs,
         });
         const client = createServeClient({
           port: server.port,
@@ -114,7 +161,7 @@ async function runCatalog(input) {
         await server?.stop().catch(() => {});
       }
     }
-    if (!models.length && !caps.reason) {
+    if (!models.length && !caps.timedOut) {
       models = await readCliModels(resolved, args, { cwd: input.workspace || input.runHome, env });
       if (models.length) source = 'live';
     }
@@ -201,16 +248,15 @@ async function runTurn(input) {
     return;
   }
 
-  // The turn only needs the help surface for argument trimming. Login detection and grading
-  // belong to the real CLI's stdout/stderr in the adapter, never to an extra per-turn probe.
-  const caps = await probeCliCapabilities(resolved, args, {
+  // The turn only needs the help surface for argument trimming, read from the
+  // shared fingerprint cache (zero processes when warm). A cold cache pays one
+  // bounded `--help`; if that fails, the turn still runs with unfiltered
+  // arguments instead of being blocked, and the CLI's own output decides login.
+  const caps = await resolveHelpCapabilities(resolved, args, {
     cwd: input.workspace,
     env: buildCliChildEnv(input),
+    timeoutMs: TURN_HELP_PROBE_TIMEOUT_MS,
   });
-  if (!caps.reachable) {
-    await send({ event: 'failure', code: 'codeagent_unavailable', message: caps.reason || 'CodeAgent CLI is unreachable' });
-    return;
-  }
 
   const readOnly = input.readOnly === true;
   const nativeSessionId = input.nativeSessionId ? String(input.nativeSessionId) : undefined;

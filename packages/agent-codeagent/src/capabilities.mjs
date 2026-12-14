@@ -1,5 +1,11 @@
 import { execFile } from 'node:child_process';
 import { stripVTControlCharacters } from 'node:util';
+import {
+  capabilityCacheDir,
+  fingerprintBinary,
+  readCapabilityCache,
+  writeCapabilityCache,
+} from './capability-cache.mjs';
 import { modelOptions, spawnCodeAgent } from './config.mjs';
 
 /**
@@ -45,20 +51,45 @@ export const ALIASES = Object.freeze({
 export const OPTIONAL_VALUE = new Set(['--resume']);
 
 const CLI_TIMEOUT_MS = 4000;
+/**
+ * A cold capability probe runs once per binary fingerprint. Enterprise Windows
+ * machines need 12.25s for a first cold start under antivirus scanning (and
+ * ~1.2s warm; a direct codeagentcli.exe is 2.3-2.75s), so the legacy 4s kill is
+ * replaced by a per-callsite budget that stays strictly inside the Host's own
+ * action deadline. This default only applies to callers that pass no
+ * `timeoutMs`; every helper action states its own budget:
+ *   serve-detect 7s (< Host detect 10s), runTurn 4.5s (< Host startTurn 10s),
+ *   runCatalog 20s (< Host catalog 30s). A warm cache pays nothing at all.
+ */
+export const HELP_PROBE_TIMEOUT_MS = 30_000;
 const MAX_CAPTURE_BYTES = 1024 * 1024;
 
+/** Kill a spawned probe and every child it started; resolves once kill was attempted. */
 export function killProcessTree(child, platform = process.platform) {
   const pid = child?.pid;
-  if (!pid) return;
+  if (!pid) return Promise.resolve();
+  if (platform === 'win32') {
+    return new Promise((resolve) => {
+      try {
+        execFile(
+          'taskkill.exe',
+          ['/PID', String(pid), '/T', '/F'],
+          // Bounded: the awaited kill must never push a probe past its
+          // callsite's Host deadline (7s + 1.5s stays under the 10s detect).
+          { windowsHide: true, timeout: 1500 },
+          () => resolve(),
+        );
+      } catch {
+        resolve();
+      }
+    });
+  }
   try {
-    if (platform === 'win32') {
-      execFile('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
-    } else {
-      child.kill('SIGKILL');
-    }
+    child.kill('SIGKILL');
   } catch {
     // Already exited
   }
+  return Promise.resolve();
 }
 
 function runBounded(command, args, { cwd, env, timeoutMs = CLI_TIMEOUT_MS }) {
@@ -67,15 +98,24 @@ function runBounded(command, args, { cwd, env, timeoutMs = CLI_TIMEOUT_MS }) {
     let stdout = '';
     let stderr = '';
     let child = null;
+    // Set synchronously when the deadline fires. Killing the tree makes the
+    // child emit `close`, so without this flag that event would win the race and
+    // misreport a timed-out probe as a normal failure (wrong reason, wrong cache
+    // record). The flag keeps the outcome deterministic.
+    let expired = false;
     const finish = (result) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       resolve(result);
     };
+    // Await the tree kill before settling so the caller never observes a
+    // timed-out probe while its grandchildren are still alive (LL-055).
     const timer = setTimeout(() => {
-      killProcessTree(child);
-      finish({ ok: false, stdout, stderr, timedOut: true });
+      expired = true;
+      void killProcessTree(child).then(() => {
+        finish({ ok: false, stdout, stderr, timedOut: true });
+      });
     }, timeoutMs);
     timer.unref?.();
 
@@ -99,10 +139,10 @@ function runBounded(command, args, { cwd, env, timeoutMs = CLI_TIMEOUT_MS }) {
       if (stderr.length < MAX_CAPTURE_BYTES) stderr += chunk.slice(0, MAX_CAPTURE_BYTES - stderr.length);
     });
     child.once('error', (error) => {
-      finish({ ok: false, stdout, stderr: error?.message || String(error), timedOut: false });
+      finish({ ok: false, stdout, stderr: error?.message || String(error), timedOut: expired });
     });
     child.once('close', (code) => {
-      finish({ ok: code === 0, code, stdout, stderr, timedOut: false });
+      finish({ ok: !expired && code === 0, code, stdout, stderr, timedOut: expired });
     });
   });
 }
@@ -304,7 +344,12 @@ export function resolveLoginState(auth, local = {}) {
   return local.hasCredentials ? 'ready' : 'login-required';
 }
 
-/** Probe `--version` and `--help` in parallel with bounded timeout. */
+/**
+ * Legacy combined probe: `--version` and `--help` in parallel (plus optional
+ * model/auth reads) under the 4s budget. It is kept for explicit callers and
+ * contract tests only. Detection must never use it: version and login come from
+ * files, and support flags come from resolveHelpCapabilities().
+ */
 export async function probeCliCapabilities(
   command,
   baseArgs = [],
@@ -352,6 +397,93 @@ export async function probeCliCapabilities(
     supportsServe: helpSupportsServe(helpRes.ok ? helpText : usableHelp),
     supportsAuth,
     ...(auth ? { auth } : {}),
+  };
+}
+
+/**
+ * The one cold probe: a single `--help` invocation. `--version` and
+ * `auth status` are deliberately not spawned: the version comes from file
+ * metadata and the login state from local files, so a slow machine never pays
+ * three process starts (or a 4s misjudgement) for a capability read.
+ */
+export async function probeCliHelp(command, baseArgs = [], { cwd, env, timeoutMs = HELP_PROBE_TIMEOUT_MS } = {}) {
+  const startedAt = performance.now();
+  const result = await runBounded(command, [...baseArgs, '--help'], { cwd, env, timeoutMs });
+  const probeMs = Math.round(performance.now() - startedAt);
+  const text = stripVTControlCharacters([result.stdout, result.stderr].filter(Boolean).join('\n'));
+  if (/^\s*Usage:\s+node(?:\.exe)?\s+\[options\]/im.test(text)) {
+    // Node itself answered: the configured launcher lost its client script.
+    return {
+      reachable: false,
+      timedOut: false,
+      help: '',
+      helpOk: false,
+      supportsServe: false,
+      supportsAuth: false,
+      version: '',
+      reason: 'codeagent_cli_entry_missing',
+      probeMs,
+      spawns: 1,
+    };
+  }
+  const usableHelp = /(?:^|\s)--[a-z]/m.test(text) ? text : '';
+  const version = parseVersion(text);
+  const reachable = Boolean(result.ok || version || usableHelp);
+  const helpSource = result.ok ? text : usableHelp;
+  return {
+    reachable,
+    timedOut: result.timedOut === true,
+    help: usableHelp,
+    helpOk: result.ok === true && Boolean(usableHelp),
+    supportsServe: helpSupportsServe(helpSource),
+    supportsAuth: helpSupportsAuth(helpSource),
+    version,
+    reason: result.timedOut ? 'native_probe_timeout' : reachable ? '' : 'codeagent_cli_unreachable',
+    probeMs,
+    spawns: 1,
+  };
+}
+
+/**
+ * Cache-first capability read for a resolved binary. A valid fingerprint record
+ * costs one stat plus one small file read and zero child processes; only a new
+ * or upgraded binary pays the single wide-budget `--help` probe.
+ */
+export async function resolveHelpCapabilities(
+  command,
+  baseArgs = [],
+  { cwd, env, timeoutMs, cacheDir, cache = true } = {},
+) {
+  const startedAt = performance.now();
+  const dir = cacheDir ?? capabilityCacheDir(env);
+  const fingerprint = fingerprintBinary(command, baseArgs);
+  if (cache && fingerprint) {
+    const cached = readCapabilityCache(fingerprint, { dir });
+    if (cached) {
+      return { ...cached, cacheHit: true, probeMs: Math.round(performance.now() - startedAt), spawns: 0 };
+    }
+  }
+  const probe = await probeCliHelp(command, baseArgs, {
+    cwd,
+    env,
+    timeoutMs: timeoutMs ?? HELP_PROBE_TIMEOUT_MS,
+  });
+  // A timeout is stored too, with the cache module's 60s short negative TTL: a
+  // machine that stays 12s+ slow without a restart must not make the user wait
+  // the full budget on every settings-page detect, while the next automatic
+  // retry after the TTL (or any warm machine) heals it immediately.
+  if (cache && fingerprint) writeCapabilityCache(fingerprint, probe, { dir });
+  return {
+    help: probe.help,
+    helpOk: probe.helpOk,
+    supportsServe: probe.supportsServe,
+    supportsAuth: probe.supportsAuth,
+    version: probe.version,
+    timedOut: probe.timedOut,
+    reason: probe.reason,
+    cacheHit: false,
+    probeMs: probe.probeMs,
+    spawns: probe.spawns,
   };
 }
 

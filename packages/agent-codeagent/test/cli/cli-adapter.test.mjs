@@ -655,14 +655,24 @@ test('a helper startup failure settles as a typed failed turn, not a raw excepti
   assert.deepEqual(events.at(-1), { type: 'done', outcome: 'failed', errorCode: 'codeagent_cli_failed' });
 });
 
-test('a present CLI with a failing probe is unavailable, not absent', async (t) => {
+test('a present CLI is reported from files alone and never executed by detection', async (t) => {
   const h = await activate(t);
   const failed = join(h.root, 'broken-probe.mjs');
-  await writeFile(failed, 'process.exitCode = 1;');
+  const marker = join(h.root, 'probe-marker.txt');
+  await writeFile(
+    failed,
+    "import { writeFileSync } from 'node:fs'; writeFileSync(process.env.PROBE_MARKER, 'ran'); process.exitCode = 1;",
+  );
   h.launch.args = [failed];
-  const result = await h.actions['codeagent-cli.detect']({}, scoped(h));
-  assert.equal(result.status, 'unavailable');
-  assert.equal(result.reason, 'codeagent_cli_unreachable');
+  h.env.PROBE_MARKER = marker;
+  assert.deepEqual(await h.actions['codeagent-cli.detect']({}, scoped(h)), {
+    status: 'login-required',
+    supportsNativeTool: true,
+    capabilities: { carriers: ['cli'] },
+  });
+  // File-only detection is the reason a slow enterprise machine can never be
+  // judged unavailable: the client must not have been started at all.
+  await assert.rejects(readFile(marker, 'utf8'));
 });
 
 test('a Node launcher without the client script is unavailable before it can consume conversation input', async (t) => {
@@ -678,13 +688,15 @@ test('a Node launcher without the client script is unavailable before it can con
 test('codeagent-cli detect reports install and login state', { timeout: 60_000 }, async (t) => {
   const h = await activate(t);
   h.env.FAKE_CODEAGENT_CLI_AUTH = 'logged-out';
+  h.env.FAKE_CODEAGENT_CLI_AUTH_LOG = join(h.root, 'auth-status.log');
   assert.deepEqual(await h.actions['codeagent-cli.detect']({}, scoped(h, 30_000)), {
     status: 'login-required',
-    reason: 'auth_login_required',
     version: '1.2616.0',
     supportsNativeTool: true,
     capabilities: { carriers: ['cli'] },
   });
+  // Detection reads files only: no `auth status` (or any other) probe runs.
+  await assert.rejects(readFile(h.env.FAKE_CODEAGENT_CLI_AUTH_LOG, 'utf8'));
 
   await writeFile(
     join(h.hostHome, '.cac', '.credentials.json'),
@@ -697,9 +709,10 @@ test('codeagent-cli detect reports install and login state', { timeout: 60_000 }
     supportsNativeTool: true,
     capabilities: { carriers: ['cli'] },
   });
+  await assert.rejects(readFile(h.env.FAKE_CODEAGENT_CLI_AUTH_LOG, 'utf8'));
 });
 
-test('CLI detect lets a confirmed logout win over stale files and never echoes auth output', { timeout: 60_000 }, async (t) => {
+test('CLI detect never probes auth status and never echoes credential material', { timeout: 60_000 }, async (t) => {
   const h = await activate(t);
   h.env.FAKE_CODEAGENT_CLI_AUTH = 'logged-out-exit1';
   h.env.FAKE_CODEAGENT_CLI_AUTH_LOG = join(h.root, 'auth-status.log');
@@ -712,8 +725,9 @@ test('CLI detect lets a confirmed logout win over stale files and never echoes a
 
   const result = await h.actions['codeagent-cli.detect']({}, scoped(h, 30_000));
   assert.deepEqual(result, {
-    status: 'login-required',
-    reason: 'auth_login_required',
+    // Local login material decides readiness; a real expiry is graded by the
+    // turn's own CLI output (codeagent_not_logged_in), never by a preflight.
+    status: 'ready',
     version: '1.2616.0',
     supportsNativeTool: true,
     capabilities: { carriers: ['cli'] },
@@ -723,7 +737,7 @@ test('CLI detect lets a confirmed logout win over stale files and never echoes a
     JSON.stringify(result),
     /fixture-auth-sensitive|loggedIn|stderr|fixture-user|fixture@example\.invalid/,
   );
-  assert.deepEqual(await readArgs(h.env.FAKE_CODEAGENT_CLI_AUTH_LOG), [['auth', 'status']]);
+  await assert.rejects(readFile(h.env.FAKE_CODEAGENT_CLI_AUTH_LOG, 'utf8'));
 });
 
 test('CLI detect keeps an explicit API-key gateway usable when interactive auth is logged out', { timeout: 60_000 }, async (t) => {

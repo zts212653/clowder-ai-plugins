@@ -6,6 +6,10 @@ import { after, test } from 'node:test';
 import { helpSupportsServe } from '../src/capabilities.mjs';
 import { resolveCodeAgentCommand, resolveCommandFile } from '../src/config.mjs';
 
+// These fixtures inject a synthetic PATH; the machine registry PATH must never
+// leak a real install into an assertion about the synthetic environment.
+process.env.CODEAGENT_DISABLE_REGISTRY_PATH = '1';
+
 // Every fixture below is a private synthetic tree under the test's own temp root.
 // PATH is injected as an empty synthetic directory so no machine-wide install is read.
 const root = await mkdtemp(join(tmpdir(), 'codeagent-command-plan-'));
