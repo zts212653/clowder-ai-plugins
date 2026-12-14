@@ -99,6 +99,42 @@ test('foreign command strings and invalid paths stay themselves and never cross-
   assert.equal(resolveCommandFile(join(root, `empty-dir-${seq++}`), fakeEnv()), '');
 });
 
+test('CodeAgentCLI install roots are probed when the shim is not on PATH', async () => {
+  const programFiles = join(root, `program-files-${seq++}`);
+  const installAllUsers = join(programFiles, 'CodeAgentCLI');
+  await file(join(installAllUsers, 'codeagent.bat'));
+  const allUsersEnv = {
+    ...fakeEnv(),
+    ProgramFiles: programFiles,
+    LOCALAPPDATA: join(root, `local-empty-${seq++}`),
+  };
+  assert.equal(
+    resolveCommandFile('codeagent', allUsersEnv),
+    join(installAllUsers, 'codeagent.bat'),
+    'Program Files CodeAgentCLI shim resolves without PATH',
+  );
+  assert.deepEqual(resolveCodeAgentCommand({}, allUsersEnv), {
+    command: join(installAllUsers, 'codeagent.bat'),
+    args: [],
+  });
+
+  const localAppData = join(root, `local-${seq++}`);
+  const installPerUser = join(localAppData, 'Programs', 'CodeAgentCLI');
+  await file(join(installPerUser, 'codeagent.bat'));
+  const perUserEnv = {
+    ...fakeEnv(),
+    ProgramFiles: join(root, `program-files-empty-${seq++}`),
+    LOCALAPPDATA: localAppData,
+  };
+  assert.equal(
+    resolveCommandFile('codeagent', perUserEnv),
+    join(installPerUser, 'codeagent.bat'),
+    'per-user LOCALAPPDATA Programs CodeAgentCLI shim resolves without PATH',
+  );
+  // A non-CodeAgent command never probes the CodeAgentCLI roots.
+  assert.equal(resolveCommandFile('dsh', allUsersEnv), '');
+});
+
 test('serve capability is only projected when the CLI help lists the serve command', () => {
   const cliOnly = 'Usage: codeagent [options]\n\nCommands:\n  auth       Manage login\n  models     List models\n';
   assert.equal(helpSupportsServe(cliOnly), false);

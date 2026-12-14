@@ -297,6 +297,29 @@ export function resolveCommandFile(command, env = process.env, { skipIde = true 
       if (isRegular(candidate) && !(skipIde && isIdeShell(candidate))) return candidate;
     }
   }
+  // CodeAgentCLI installs outside PATH on Windows: the all-users installer uses
+  // %ProgramFiles%\CodeAgentCLI and the per-user installer uses
+  // %LOCALAPPDATA%\Programs\CodeAgentCLI. A service keeps the PATH it was started
+  // with, so a shim that was just installed (or installed per-user) is not found
+  // by `where`; probe the documented install roots before giving up.
+  if (process.platform === 'win32' && /^(?:codeagent|codeagentcli|cac)$/i.test(target)) {
+    const programFiles = cleanString(env.ProgramFiles || env.PROGRAMFILES);
+    const programFilesX86 = cleanString(env['ProgramFiles(x86)']);
+    const localAppData = cleanString(env.LOCALAPPDATA);
+    const installRoots = [
+      programFiles && join(programFiles, 'CodeAgentCLI'),
+      programFilesX86 && join(programFilesX86, 'CodeAgentCLI'),
+      localAppData && join(localAppData, 'Programs', 'CodeAgentCLI'),
+    ].filter(Boolean);
+    for (const installRoot of installRoots) {
+      for (const ext of exts) {
+        const candidate = join(installRoot, target + ext);
+        if (isRegular(candidate) && !(skipIde && isIdeShell(candidate))) return candidate;
+      }
+      const cli = resolveCodeAgentCliInRoot(installRoot);
+      if (cli && !(skipIde && isIdeShell(cli))) return cli;
+    }
+  }
   return '';
 }
 
