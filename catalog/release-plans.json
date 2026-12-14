@@ -70,6 +70,17 @@
     },
     {
       "pluginId": "official.feedback",
+      "version": "0.1.1-alpha.3",
+      "integrity": "sha512-lzoE3B7yx+32j0Wf2paAPnFjY+9ZwtUnDzkK15XTGfjQvuIltmOPFqw6k6CVKJbO6Js4U2AtNDPySdstvNsRLw==",
+      "disposition": "defer",
+      "owner": "opus55",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/cat-cafe/pull/8298",
+      "reason": "F124：面板页面和面板显示的后端提示改为跟随宿主的 Accept-Language，英文界面显示英文、中文界面不变；本版本叠加在仍待隔离 Windows 验收（zts212653/clowder-ai#2362）的 0.1.1-alpha.2 预发布之上。",
+      "condition": "与 zts212653/clowder-ai#2362 的 Windows 验收目录晋升一同晋升：0.1.1-alpha.2 完成隔离 Windows 验收后，按精确归档摘要核验本版本的公开 npm 归档，在同一次目录晋升中上架本版本。"
+    },
+    {
+      "pluginId": "official.feedback",
       "version": "0.1.1-alpha.2",
       "integrity": "sha512-qmKZBHCPxaEHhDe3achdp9hC5oyEk21nBl/lt0wI7DycvyAprmd2hDsrCNqPECrT+OxnXumN28EgFjBpTc1Frg==",
       "disposition": "defer",
