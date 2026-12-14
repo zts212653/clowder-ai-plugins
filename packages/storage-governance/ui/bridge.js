@@ -1,5 +1,6 @@
 (function () {
   'use strict';
+  var I = window.SGI18n;
   var channel = 'clowder-plugin-ui/v1';
   var nonce = window.name;
   var pending = new Map();
@@ -95,7 +96,7 @@
     return new Promise(function (resolve, reject) {
       var timer = setTimeout(function () {
         pending.delete(requestId);
-        reject(new Error('操作超时。扫描可能仍在进行，请重新打开本页查看。'));
+        reject(new Error(I.t('bridge.timeout')));
       }, 185000);
       pending.set(requestId, { resolve: resolve, reject: reject, timer: timer });
       parent.postMessage(
@@ -115,7 +116,7 @@
     var response = await bridge('http', body === undefined ? { method: method, path: path } : { method: method, path: path, body: body });
     if (!response || response.status < 200 || response.status >= 300) {
       var payload = response && response.body;
-      var message = payload && payload.error ? payload.error : '存储清单操作未完成。';
+      var message = payload && payload.error ? payload.error : I.t('bridge.failed');
       throw Object.assign(new Error(message), { code: payload && payload.code });
     }
     return response.body;

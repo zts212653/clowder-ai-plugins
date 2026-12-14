@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as wait } from 'node:timers/promises';
+import { activityLabel, languageOf, pageIn, type Language } from './language.js';
 import { localIndex } from './local-index.js';
 import { indexStorage, overviewOf, pageStorage } from './pages.js';
 import { scanStorage, type Sources, type StorageProgress } from './scan.js';
@@ -65,8 +66,8 @@ function json(status: number, payload: object) {
     body: JSON.stringify(payload) };
 }
 
-function pageOf(index: Index, raw: Record<string, unknown>) {
-  const page = pageStorage(index, raw);
+function pageOf(index: Index, raw: Record<string, unknown>, language: Language) {
+  const page = pageStorage(index, raw, language);
   return page ? json(200, page) : json(400, { error: 'invalid-page' });
 }
 
@@ -234,6 +235,7 @@ export default {
             return json(403, { error: 'owner-required' });
           if (!isRecord(input) || !isRecord(input.request)) return json(400, { error: 'invalid-request' });
           const { method, query, path } = input.request;
+          const language = languageOf(input.request.headers);
           if (method !== 'GET' && method !== 'POST') return json(405, { error: 'invalid-method' });
           if (owner.operation !== (method === 'GET' ? 'read' : 'write')) return json(403, { error: 'owner-required' });
           await owner.assertCurrent();
@@ -250,12 +252,12 @@ export default {
             await owner.assertCurrent();
             // Another request may have confirmed and retired the previous generation while we waited.
             const current = published.get(owner.userId);
-            if (current?.index) return pageOf(current.index, postQuery);
+            if (current?.index) return pageOf(current.index, postQuery, language);
             const generation = current?.summary.scannedAt;
             const disk = diskIndex(key);
             if (disk && generation) {
               if (disk.has(generation)) {
-                const page = disk.page(generation, postQuery);
+                const page = disk.page(generation, postQuery, language);
                 await retain(key, disk, generation);
                 return page ? json(200, page) : json(400, { error: 'invalid-page' });
               }
@@ -374,20 +376,22 @@ export default {
 
           if (statusOnly) {
             const activity =
-              state?.state === 'running' ? { kind: 'busy', label: '正在扫描' }
-                : state?.state === 'ready' ? { kind: 'unread', label: '扫描完成' }
+              state?.state === 'running' ? { kind: 'busy', label: activityLabel(language, 'busy') }
+                : state?.state === 'ready' ? { kind: 'unread', label: activityLabel(language, 'unread') }
                   : null;
             return json(200, { activity });
           }
 
           const current = published.get(owner.userId)?.index;
-          return current ? pageOf(current, isRecord(query) ? query : {}) : json(200, state ?? { state: 'idle' });
+          return current ? pageOf(current, isRecord(query) ? query : {}, language) : json(200, state ?? { state: 'idle' });
         }
-        async function panel(_input: unknown, _native?: unknown, owner?: OwnerContext) {
+        async function panel(input: unknown, _native?: unknown, owner?: OwnerContext) {
           if (owner?.kind !== 'owner-http-request' || owner.pluginInstanceId !== host.pluginInstanceId)
             return json(403, { error: 'owner-required' });
           await owner.assertCurrent();
-          const body = await readFile(new URL('./page.html', import.meta.url), 'utf8');
+          const language = languageOf(isRecord(input) && isRecord(input.request) ? input.request.headers : undefined);
+          const body = pageIn(language, await readFile(new URL('./page.html', import.meta.url), 'utf8'));
+          // The body depends on Accept-Language. The Host refuses a `Vary` response header, so never cache it.
           return { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }, body };
         }
         return {

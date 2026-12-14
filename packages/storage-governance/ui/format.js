@@ -1,8 +1,9 @@
 (function () {
   'use strict';
+  var I = window.SGI18n;
   var UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
-  var countFormatter = new Intl.NumberFormat('zh-CN');
-  var dateFormatter = new Intl.DateTimeFormat('zh-CN', {
+  var countFormatter = new Intl.NumberFormat(I.locale);
+  var dateFormatter = new Intl.DateTimeFormat(I.locale, {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
@@ -22,14 +23,14 @@
 
   function bytesText(value) {
     var parsed = bytes(value);
-    if (parsed === null) return '未知';
+    if (parsed === null) return I.t('format.unknown');
     var showFraction = parsed.value < 10 || ['GB', 'TB', 'PB'].includes(parsed.unit);
     var digits = parsed.unit === 'B' || !showFraction ? 0 : 1;
     return parsed.value.toFixed(digits) + ' ' + parsed.unit;
   }
 
   function countText(value) {
-    if (value === null || value === undefined || !Number.isFinite(value)) return '未知';
+    if (value === null || value === undefined || !Number.isFinite(value)) return I.t('format.unknown');
     return countFormatter.format(value);
   }
 
@@ -40,40 +41,31 @@
 
   function percentText(part, total) {
     var value = percent(part, total);
-    if (value === null) return '未知';
+    if (value === null) return I.t('format.unknown');
     if (value > 0 && value < 1) return '<1%';
     return Math.round(value) + '%';
   }
 
   function dateText(value) {
-    if (value === null || value === undefined || !Number.isFinite(value)) return '未知';
+    if (value === null || value === undefined || !Number.isFinite(value)) return I.t('format.unknown');
     return dateFormatter.format(new Date(value));
   }
 
   function durationText(value) {
-    if (value === null || value === undefined || !Number.isFinite(value)) return '未知';
+    if (value === null || value === undefined || !Number.isFinite(value)) return I.t('format.unknown');
     var seconds = Math.max(0, Math.round(value / 1000));
-    if (seconds < 1) return '<1 秒';
-    if (seconds < 60) return seconds + ' 秒';
+    if (seconds < 1) return I.t('duration.underSecond');
+    if (seconds < 60) return I.t('duration.seconds', seconds);
     var minutes = Math.floor(seconds / 60);
     var rest = seconds % 60;
-    if (minutes < 60) return rest === 0 ? minutes + ' 分钟' : minutes + ' 分 ' + rest + ' 秒';
+    if (minutes < 60) return rest === 0 ? I.t('duration.minutes', minutes) : I.t('duration.minutesSeconds', minutes, rest);
     var hours = Math.floor(minutes / 60);
     var minuteRest = minutes % 60;
-    return minuteRest === 0 ? hours + ' 小时' : hours + ' 小时 ' + minuteRest + ' 分';
+    return minuteRest === 0 ? I.t('duration.hours', hours) : I.t('duration.hoursMinutes', hours, minuteRest);
   }
 
   function stateText(state) {
-    var labels = {
-      idle: '尚未扫描',
-      queued: '等待扫描',
-      scanning: '正在扫描',
-      complete: '扫描完成',
-      partial: '部分完成',
-      failed: '扫描失败',
-      cancelled: '已停止',
-    };
-    return labels[state] || '状态未知';
+    return I.label('state.', state, I.t('state.unknown'));
   }
 
   window.SGFormat = {
