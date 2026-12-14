@@ -52,8 +52,29 @@ export default {
           if (item.issuedAt === undefined) throw new CampaignError(409, '凭证尚未签发，暂不提供链接或下载。');
           if (args.op === 'card') {
             const result = issuedCardView(item, threadId, localOrigin(args.origin));
+            // The golden path pulls the workbench out beside chat exactly once per issued voucher.
+            // A persisted receipt keeps refreshes and returning to old threads from stealing the panel.
+            let autoOpen = false;
+            if (item.autoOpenedAt === undefined) {
+              await service.store.change(keyPrefix(owner.userId, threadId), item.id, owner, previous => {
+                if (previous?.issuedAt === undefined) throw new CampaignError(404, '当前会话没有这张凭证。');
+                if (previous.autoOpenedAt !== undefined) return previous;
+                autoOpen = true;
+                return { ...previous, autoOpenedAt: Date.now() };
+              });
+            }
             await owner.assertCurrent();
-            return reply(200, 'json', { result });
+            return reply(200, 'json', {
+              result,
+              ...(autoOpen
+                ? {
+                    acts: [
+                      { act: 'plugSet', args: { plugin: pluginId, k: 'voucherId', v: item.id, also: { intent: 'open' } } },
+                      { act: 'open', args: beside },
+                    ],
+                  }
+                : {}),
+            });
           }
           const intent = args.op === 'download' ? 'download:' + randomUUID() : 'open';
           return reply(200, 'json', {

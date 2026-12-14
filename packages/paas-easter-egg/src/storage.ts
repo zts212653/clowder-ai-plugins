@@ -18,6 +18,7 @@ function parseVoucher(value: unknown): Voucher | undefined {
   const item = value as Partial<Voucher> | null;
   if (!item || typeof item.id !== 'string' || !/^paas-[a-f0-9]{32}$/.test(item.id) ||
       !validTimestamp(item.createdAt) || (item.issuedAt !== undefined && !validTimestamp(item.issuedAt)) ||
+      (item.autoOpenedAt !== undefined && !validTimestamp(item.autoOpenedAt)) ||
       typeof item.recipientHandle !== 'string' || typeof item.userGoal !== 'string' ||
       (item.theme !== 'white' && item.theme !== 'warm') ||
       (item.edition !== undefined && !editions.includes(item.edition)) ||

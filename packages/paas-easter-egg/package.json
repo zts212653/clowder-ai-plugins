@@ -1,7 +1,7 @@
 {
   "name": "@clowder-ai/paas-easter-egg",
   "private": true,
-  "version": "0.1.0-alpha.8",
+  "version": "0.1.0-alpha.9",
   "description": "PaaS campaign vouchers and exploration ideas for Clowder AI",
   "license": "MIT",
   "type": "module",

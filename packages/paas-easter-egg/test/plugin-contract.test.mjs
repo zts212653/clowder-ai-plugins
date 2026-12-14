@@ -217,3 +217,22 @@ test('hidden gold edition locks theme on save and cannot be spoofed on standard 
   const spoofTheme = await postStd({ op: 'save', voucherId: startedStd.id, recipientHandle: '普通署名', theme: 'gold' });
   assert.equal(spoofTheme.status, 400);
 });
+
+test('a freshly issued card opens the workbench once, then never steals it again', async () => {
+  const f = fixture();
+  const active = await entrypoint.create({ rollGold: () => false }).start(f.host);
+  const post = body =>
+    active.actions[api](
+      { request: { method: 'POST', path: 'api', body: { threadId: f.threadId, ...body } } },
+      undefined,
+      f.owner('write'),
+    );
+  const started = await active.actions[start]({ passkey: '/PaaS-clowder-ai' }, f.caller());
+  await active.actions[sign]({ voucherId: started.id, roleKey: 'architect', blessing: '自动展示测试' }, f.caller());
+  const first = JSON.parse((await post({ op: 'card', voucherId: started.id })).body);
+  assert.deepEqual(first.acts.map(({ act }) => act), ['plugSet', 'open']);
+  assert.deepEqual(first.acts[1].args, { node: 'paasEasterEgg.workbench', anchor: 'panel', as: 'beside' });
+  const second = JSON.parse((await post({ op: 'card', voucherId: started.id })).body);
+  assert.equal(second.acts, undefined, 'a refresh or thread revisit must not reopen the workbench');
+  assert.equal(second.result.voucherId, started.id);
+});

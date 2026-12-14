@@ -424,7 +424,7 @@ test('the packaged PDL declares the chat.rich card, owner requests and identity 
   assert.doesNotMatch(JSON.stringify(pdl), /act: download/);
 
   const manifest = parse(await readFile(new URL('../plugin.yaml', import.meta.url), 'utf8'));
-  assert.equal(manifest.version, '0.1.0-alpha.8');
+  assert.equal(manifest.version, '0.1.0-alpha.9');
   assert.deepEqual(manifest.contributions.find(item => item.type === 'identity'), {
     type: 'identity', id: 'paas-easter-egg', displayName: 'PaaS 彩蛋凭证',
   });

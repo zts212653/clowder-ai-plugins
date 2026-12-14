@@ -14,6 +14,8 @@ export interface Voucher extends Personalization {
   id: string;
   createdAt: number;
   issuedAt?: number;
+  /** Set once the workbench was opened automatically after issuance, so refreshes never re-open it. */
+  autoOpenedAt?: number;
   edition?: Edition;
   seats: Seat[];
 }
