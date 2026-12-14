@@ -61,6 +61,7 @@ function harness(options = {}) {
     confirm() { return true; },
   };
   const bridge = async (type, value) => {
+    if (type === 'intent') return options.intent ?? null;
     bridges.push({ type, value });
     if (type === 'openThread') {
       if (options.openThreadFails) throw new Error('宿主拒绝打开会话');

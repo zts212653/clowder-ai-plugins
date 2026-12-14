@@ -32,6 +32,7 @@ function harness(options = {}) {
   const document = createDocument();
   const calls = [];
   const events = [];
+  const intentCalls = [];
   let releaseSave;
   const saveGate = slowSave ? new Promise(resolve => { releaseSave = resolve; }) : undefined;
   const window = {
@@ -40,6 +41,10 @@ function harness(options = {}) {
     confirm() { return true; },
   };
   const bridge = async (type, value) => {
+    if (type === 'intent') {
+      intentCalls.push(value);
+      return options.intent ?? null;
+    }
     calls.push({ type, value });
     events.push({ kind: 'bridge', type });
     if (type === 'openUrl' && openUrlFails) throw new Error('宿主拒绝打开链接');
@@ -78,7 +83,7 @@ function harness(options = {}) {
     document, window, call, bridge, reportPreview, crypto,
     setTimeout: () => 0, clearTimeout: () => {},
   });
-  return { panel, document, window, calls, events, releaseSave: () => releaseSave?.() };
+  return { panel, document, window, calls, events, intentCalls, releaseSave: () => releaseSave?.() };
 }
 
 /** A report record opens on the deterministic report view. */

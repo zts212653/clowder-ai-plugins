@@ -42,7 +42,7 @@ export function createPanel({
     /** Last saved original description, used to flag unsaved edits as stale. */
     persistedReport: undefined,
     draft: undefined, items: [], clients: [], clientId: '',
-    analysis: undefined, material: '', hash: '', dirty: false,
+    analysis: undefined, material: '', hash: '', dirty: false, pendingDiagnostic: undefined,
   };
   let poll;
   let footerNode;
@@ -67,6 +67,37 @@ export function createPanel({
 
   function stripKind(title) { return String(title ?? '').replace(/^(?:bug|feat):\s*/i, ''); }
   function reportText() { return `${state.report.title}\n\n${state.report.body}`; }
+  function hasDraftContent() {
+    return !!String(state.report.body || '').trim() || !!(state.report.attachments || []).length ||
+      !!stripKind(state.report.title).trim();
+  }
+  /** Turn the Host's neutral issueReport prefill into an editable description.
+   * Only data, bounded and sanitized by the Host; the plugin never submits it itself. */
+  function diagnosticReport(payload) {
+    const title = String(payload?.title || '').trim();
+    const summary = String(payload?.summary || payload?.hint || '').trim();
+    const details = String(payload?.detailsMarkdown || '').trim();
+    const origin = ['自动诊断', payload?.issueId ? `issue ${payload.issueId}` : '', payload?.threadId ? `会话 ${payload.threadId}` : '']
+      .filter(Boolean).join(' · ');
+    const body = ['## 自动诊断', title ? `### ${title}` : '', summary, details ? `### 诊断详情\n${details}` : '', `> 来源：${origin}`]
+      .filter(Boolean).join('\n\n').slice(0, 100000);
+    return { title: `bug: ${(title || '自动诊断发现的问题').slice(0, 184)}`, body };
+  }
+  function applyDiagnosticPrefill(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    if (state.stage !== 'input' || hasDraftContent()) {
+      state.pendingDiagnostic = payload;
+      state.notice = '已保留当前草稿，自动诊断上下文未写入。点「新建草稿」后会带入。';
+      render();
+      return;
+    }
+    const report = diagnosticReport(payload);
+    state.report = { ...state.report, title: report.title, body: report.body };
+    state.pendingDiagnostic = undefined;
+    state.dirty = true;
+    state.notice = '已从自动诊断带入本次异常上下文，可补充说明后开始分析或提交。';
+    render();
+  }
   function statusLabel(item) {
     return item.status === 'ready' ? '分析完成' : item.status === 'analyzing' ? '分析中' : '草稿';
   }
@@ -169,6 +200,7 @@ export function createPanel({
   async function startNew() {
     cancel(poll);
     await call({ op: 'new' });
+    const pending = state.pendingDiagnostic;
     Object.assign(state, {
       stage: 'input', view: 'input', reportMode: 'preview', busy: false, error: '', notice: '已新建空白草稿',
       feedbackId: undefined, revision: undefined, draft: undefined,
@@ -176,7 +208,8 @@ export function createPanel({
       generatedReport: undefined, reportStale: false,
       analysis: undefined, material: '', hash: '', dirty: false,
     });
-    render();
+    if (pending) { state.pendingDiagnostic = undefined; applyDiagnosticPrefill(pending); }
+    else render();
   }
   async function loadDraft(id) {
     cancel(poll);
@@ -928,6 +961,8 @@ export function createPanel({
       state.notice = state.stage === 'report' ? '已打开记录，默认显示分析报告。'
         : state.stage === 'analysis' ? '已打开草稿，请检查脱敏材料或分析状态。' : '';
       render();
+      const intent = await bridge('intent', 'issueReport').catch(() => null);
+      if (intent) applyDiagnosticPrefill(intent);
     } catch (error) {
       state.error = error?.message || '反馈面板无法打开';
       render();

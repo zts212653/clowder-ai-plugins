@@ -77,6 +77,10 @@ export function bridge(type, input) {
     parent.postMessage({ channel, nonce, requestId, type, ...(type === 'http' ? { request: input } : { value: input }) }, '*');
   });
 }
+/** Claim a one-shot Host intent prefill (e.g. issueReport). Returns null when the Host has none. */
+export function claimIntent(name) {
+  return bridge('intent', name);
+}
 export const call = async input => {
   const response = await bridge('http', { method: 'POST', path: 'feedback-intern/panel', body: { input } });
   const body = response.body;

@@ -1,4 +1,4 @@
-import { bridge, call, copyImage, el, normalizePicture, beforeClose } from './bridge.js';
+import { bridge, call, copyImage, el, normalizePicture, beforeClose, claimIntent } from './bridge.js';
 import { reportPreview, reportReader, bindReportReader } from './report.js';
 import { feedbackForm, analysisSettings } from './form.js';
 import { feedbackHistory } from './history.js';
@@ -152,6 +152,35 @@ function input(label, field, multiline = false, copy = false) {
 function emptyDraft(){
   return ['edit','configure'].includes(state.stage)&&!state.report.body.trim()&&!state.report.attachments.length&&!state.linkedThread;
 }
+function hasDraftContent(){
+  return !!String(state.report.body||'').trim() || !!(state.report.attachments||[]).length || !!state.linkedThread ||
+    !!String(state.report.title||'').replace(/^(?:bug|feat):\s*/i,'').trim();
+}
+/** Turn the Host's neutral issueReport prefill into an editable draft. Only data,
+ * bounded and already sanitized by the Host; the plugin never submits it itself. */
+function diagnosticReport(payload){
+  const title=String(payload?.title||'').trim();
+  const summary=String(payload?.summary||payload?.hint||'').trim();
+  const details=String(payload?.detailsMarkdown||'').trim();
+  const origin=['自动诊断',payload?.issueId?`issue ${payload.issueId}`:'',payload?.threadId?`会话 ${payload.threadId}`:''].filter(Boolean).join(' · ');
+  const body=['## 自动诊断',title?`### ${title}`:'',summary,details?`### 诊断详情\n${details}`:'',`> 来源：${origin}`].filter(Boolean).join('\n\n').slice(0,100000);
+  return { title:`bug: ${(title||'自动诊断发现的问题').slice(0,184)}`, body };
+}
+function applyDiagnosticPrefill(payload){
+  if(!payload||typeof payload!=='object')return;
+  if(state.stage!=='edit'||hasDraftContent()){
+    state.pendingDiagnostic=payload;
+    state.feedbackNotice='已保留当前草稿，自动诊断上下文未写入。点「新建反馈」后会带入。';
+    render();
+    return;
+  }
+  const report=diagnosticReport(payload);
+  state.report={...state.report,title:report.title,body:report.body};
+  state.pendingDiagnostic=undefined;
+  state.feedbackNotice='已从自动诊断带入本次异常上下文，可补充说明后开始分析或提交。';
+  invalidate();
+  render();
+}
 function draftNotice(){
   if(state.saveError)return state.saveError;
   if(state.dirty)return emptyDraft()?'请填写描述或添加图片，空白内容未保存':'草稿有更新，将自动保存';
@@ -197,10 +226,12 @@ async function flushDraft(){clearTimeout(draftTimer);await pendingDraft;await sa
 async function startNew(){
   analysisEpoch++;clearTimeout(analysisTimer);clearTimeout(historyTimer);await flushDraft();
   await call({op:'new'});
+  const pending=state.pendingDiagnostic;
   Object.assign(state,{feedbackId:crypto.randomUUID(),report:{kind:'bug',title:'',body:'',attachments:[]},journal:undefined,revision:undefined,analysis:undefined,
     linkedThread:undefined,
     stage:'edit',dirty:false,consent:false,automatic:false,error:'',saveError:'',saveErrorCode:'',selectionSaved:true,projectRef:'',contextChanged:false,preview:true,
     reviewView:'report',reviewImage:0,reviewScroll:0,routeDirty:false,routeProblem:undefined,tokenIssue:undefined,githubCli:undefined,screenshotSelection:[],screenshotPreview:undefined,feedbackNotice:''});
+  if(pending){ state.pendingDiagnostic=undefined; applyDiagnosticPrefill(pending); }
 }
 async function showHistory(){
   analysisEpoch++;clearTimeout(analysisTimer);clearTimeout(historyTimer);await flushDraft();state.stage='history';state.draftToDelete=undefined;
@@ -955,4 +986,6 @@ run(async()=>{
   const selectedUnread=state.items.some(item=>item.unread && item.id===initial.journal?.id);
   if(!selectedUnread && state.items.some(item=>item.unread)) await showHistory();
   else if(initial.journal)await openRecord(initial.journal.id,initial,selectedUnread);
+  const intent=await claimIntent('issueReport').catch(()=>null);
+  if(intent) applyDiagnosticPrefill(intent);
 });

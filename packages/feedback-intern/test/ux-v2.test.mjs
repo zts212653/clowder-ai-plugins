@@ -63,6 +63,7 @@ function harness(options = {}) {
   const bridges = [];
   const window = { open() { throw new Error('window.open must not be used'); }, confirm() { return true; } };
   const bridge = async (type, value) => {
+    if (type === 'intent') return options.intent ?? null;
     bridges.push({ type, value });
     if (type === 'clipboard.text') return options.clipboardResult ?? true;
     return options[type] ?? true;
