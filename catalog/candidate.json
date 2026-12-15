@@ -519,6 +519,23 @@
       },
       "versions": [
         {
+          "version": "0.2.0-alpha.14",
+          "contractVersion": "0.4.0-candidate.2",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/agent-agy",
+            "version": "0.2.0-alpha.14",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/agent-agy/-/agent-agy-0.2.0-alpha.14.tgz",
+            "integrity": "sha512-F5LdpQlgOlt2Zcmj+NAYOmscBSajEIwMow4LYJYkI2ieVmecG0bFZv643rtcbdA/woY9N1hJG5cwh3MPRhAwuQ==",
+            "shasum": "21b91d74867dafed91ae19a9738ecb970cb1a160",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/agent-agy"
+            }
+          }
+        },
+        {
           "version": "0.2.0-alpha.13",
           "contractVersion": "0.4.0-candidate.2",
           "manifestPath": "plugin.yaml",
