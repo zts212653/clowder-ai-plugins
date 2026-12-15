@@ -1,5 +1,6 @@
 (function () {
   'use strict';
+  var I = window.SGI18n;
   var F = window.SGFormat;
   var M = window.SGModel;
 
@@ -66,7 +67,7 @@
       'aria-valuemin': '0',
       'aria-valuemax': '100',
     };
-    if (indeterminate) attrs['aria-valuetext'] = '正在扫描，暂无精确进度';
+    if (indeterminate) attrs['aria-valuetext'] = I.t('progress.indeterminate');
     else attrs['aria-valuenow'] = percent === null ? '0' : String(Math.round(percent));
     return el(
       'div',
@@ -77,7 +78,7 @@
 
   function allocatedText(value, usage) {
     if (!usage.unmeasuredFiles) return F.bytesText(value);
-    return '至少 ' + F.bytesText(usage.knownAllocatedBytes) + ' · ' + F.countText(usage.unmeasuredFiles) + ' 项未知';
+    return I.t('usage.atLeast', F.bytesText(usage.knownAllocatedBytes), F.countText(usage.unmeasuredFiles), usage.unmeasuredFiles);
   }
 
   function renderTotals(summary, selectedVolumeId) {
@@ -85,22 +86,22 @@
     var usage = volume || summary.totals;
     var allocated = volume ? volume.appAllocatedBytes : usage.allocatedBytes;
     var logical = volume ? volume.appLogicalBytes : usage.logicalBytes;
-    var scope = volume ? volume.id + ' · 本应用' : F.countText(usage.volumeCount) + ' 个卷 · 已去重';
+    var scope = volume ? I.t('totals.thisApp', volume.id) : I.t('totals.volumes', F.countText(usage.volumeCount), usage.volumeCount);
     var disk = volume && volume.totalBytes !== null && volume.freeBytes !== null
-      ? '整卷可用 ' + F.bytesText(volume.freeBytes) + ' / ' + F.bytesText(volume.totalBytes)
+      ? I.t('totals.volumeFree', F.bytesText(volume.freeBytes), F.bytesText(volume.totalBytes))
       : null;
     return el('div', { class: 'totals' }, [
-      stat('磁盘占用', allocatedText(allocated, usage), scope, true),
-      stat('文件大小', F.bytesText(logical), F.countText(usage.fileCount) + ' 个文件'),
+      stat(I.t('column.diskUsage'), allocatedText(allocated, usage), scope, true),
+      stat(I.t('column.fileSize'), F.bytesText(logical), I.t('count.files', F.countText(usage.fileCount), usage.fileCount)),
       disk ? el('p', { class: 'section-note volume-capacity', text: disk }) : null,
     ]);
   }
 
   function renderVolumes(summary, onVolume) {
-    var items = [{ id: '', label: '全部卷' }].concat(summary.volumes.map(function (volume) {
+    var items = [{ id: '', label: I.t('volumes.all') }].concat(summary.volumes.map(function (volume) {
       return { id: volume.id, label: volume.id + ' (' + allocatedText(volume.appAllocatedBytes, volume) + ')' };
     }));
-    return el('div', { class: 'volume-pills', role: 'group', 'aria-label': '卷切换' }, items.map(function (item) {
+    return el('div', { class: 'volume-pills', role: 'group', 'aria-label': I.t('volumes.label') }, items.map(function (item) {
       return el('button', {
         class: 'volume-pill',
         type: 'button',
@@ -131,7 +132,7 @@
     var categories = summary.categories;
     var measured = function (category) { return category.allocatedBytes ?? category.knownAllocatedBytes ?? 0; };
     var total = categories.reduce(function (sum, category) { return sum + measured(category); }, 0);
-    var caption = total ? '全部卷 · 已测磁盘占用分布' : '全部卷 · 暂无已测磁盘占用';
+    var caption = total ? I.t('capacity.caption') : I.t('capacity.captionEmpty');
     var readout = el('p', { class: 'capacity-readout', text: caption });
     var segments = [];
     var legend = categories.map(function (category) {
@@ -140,8 +141,8 @@
       var share = F.percent(bytes, total);
       var amount = usage + (share === null ? '' : ' · ' + F.percentText(bytes, total));
       var reclaimable = category.reclaimableBytes === null && category.retention === 'protected'
-        ? '受保护' : F.bytesText(category.reclaimableBytes);
-      var reading = '全部卷 · ' + category.label + ' · 磁盘占用 ' + amount + ' · 可回收 ' + reclaimable;
+        ? I.t('retain.protected') : F.bytesText(category.reclaimableBytes);
+      var reading = I.t('capacity.reading', category.label, amount, reclaimable);
       var attrs = {
         type: 'button',
         dataset: { category: category.id },
@@ -170,14 +171,14 @@
     });
     return el('div', {}, [
       readout,
-      el('div', { class: 'capacity-stack', role: 'group', 'aria-label': '全部卷类别占用分布' }, segments),
-      el('div', { class: 'capacity-legend', role: 'group', 'aria-label': '按类别筛选' }, legend),
+      el('div', { class: 'capacity-stack', role: 'group', 'aria-label': I.t('capacity.stack') }, segments),
+      el('div', { class: 'capacity-legend', role: 'group', 'aria-label': I.t('filter.byCategory') }, legend),
     ]);
   }
 
   function renderCategoryFilters(categories, onCategory) {
-    return el('div', { class: 'category-pills', role: 'group', 'aria-label': '按类别筛选文件' },
-      [{ id: '', label: '全部类别' }, ...categories].map(function (category) {
+    return el('div', { class: 'category-pills', role: 'group', 'aria-label': I.t('filter.filesByCategory') },
+      [{ id: '', label: I.t('categories.all') }, ...categories].map(function (category) {
         return el('button', {
           class: 'category-chip',
           type: 'button',
@@ -189,17 +190,17 @@
   }
 
   function renderWorktrees(page, handlers) {
-    if (!page) return el('div', { class: 'table-loading', text: '正在读取工作树汇总…' });
+    if (!page) return el('div', { class: 'table-loading', text: I.t('worktrees.loading') });
     if (page.unavailable) {
       return el('div', { class: 'table-empty' }, [
-        el('p', { text: '当前 Host 没有返回完整的工作树汇总，不能显示可能不完整的目录合计。请重新扫描或更新 Host 后重试。' }),
+        el('p', { text: I.t('worktrees.unavailable') }),
       ]);
     }
     if (page.rows.length === 0) {
       return el('div', { class: 'table-empty' }, [
-        el('p', { text: handlers.filtered ? '没有匹配的工作树。' : '这次扫描没有工作树目录。' }),
+        el('p', { text: handlers.filtered ? I.t('worktrees.noMatch') : I.t('worktrees.none') }),
         handlers.filtered
-          ? el('button', { class: 'btn ghost', type: 'button', text: '清除筛选', onClick: handlers.onClearFilters })
+          ? el('button', { class: 'btn ghost', type: 'button', text: I.t('filter.clear'), onClick: handlers.onClearFilters })
           : null,
       ]);
     }
@@ -207,7 +208,7 @@
       var cells = [
         el('td', { class: 'path-cell' }, [
           el('span', { class: 'path-text', title: row.path, text: row.path }),
-          el('span', { class: 'row-flag', text: '目录' }),
+          el('span', { class: 'row-flag', text: I.t('worktrees.directory') }),
         ]),
         el('td', { class: 'mono', text: row.volumeId }),
         el('td', { class: 'num usage', text: F.bytesText(row.allocatedBytes) }),
@@ -223,7 +224,7 @@
         {
           class: 'file-row worktree-row',
           tabindex: '0',
-          'aria-label': '展开工作树：' + row.path,
+          'aria-label': I.t('worktrees.open', row.path),
           onClick: function () {
             handlers.onDirectory(row);
           },
@@ -239,14 +240,14 @@
     });
     return el('div', { class: 'table-wrap' }, [
       el('table', { class: 'data-table worktree-table' }, [
-        el('caption', { class: 'sr-only', text: '按实际工作树目录汇总的占用' }),
+        el('caption', { class: 'sr-only', text: I.t('worktrees.caption') }),
         el('thead', {}, el('tr', {}, [
-          el('th', { scope: 'col', text: '工作树目录' }),
-          el('th', { scope: 'col', text: '卷' }),
-          el('th', { scope: 'col', class: 'num usage', text: '磁盘占用', 'aria-sort': 'descending' }),
-          el('th', { scope: 'col', class: 'num', text: '文件大小' }),
-          el('th', { scope: 'col', class: 'num', text: '文件', title: '该工作树目录内的路径数（含重复路径）' }),
-          el('th', { scope: 'col', text: '来源' }),
+          el('th', { scope: 'col', text: I.t('column.worktreeDirectory') }),
+          el('th', { scope: 'col', text: I.t('column.volume') }),
+          el('th', { scope: 'col', class: 'num usage', text: I.t('column.diskUsage'), 'aria-sort': 'descending' }),
+          el('th', { scope: 'col', class: 'num', text: I.t('column.fileSize') }),
+          el('th', { scope: 'col', class: 'num', text: I.t('column.files'), title: I.t('column.filesHint') }),
+          el('th', { scope: 'col', text: I.t('column.source') }),
         ])),
         el('tbody', {}, rows),
       ]),
@@ -254,12 +255,12 @@
   }
 
   function renderFiles(page, handlers) {
-    if (!page) return el('div', { class: 'table-loading', text: '正在读取文件清单…' });
+    if (!page) return el('div', { class: 'table-loading', text: I.t('files.loading') });
     if (page.rows.length === 0) {
       return el('div', { class: 'table-empty' }, [
-        el('p', { text: handlers.filtered ? '没有匹配的文件。' : '这次扫描没有逐文件结果。' }),
+        el('p', { text: handlers.filtered ? I.t('files.noMatch') : I.t('files.none') }),
         handlers.filtered
-          ? el('button', { class: 'btn ghost', type: 'button', text: '清除筛选', onClick: handlers.onClearFilters })
+          ? el('button', { class: 'btn ghost', type: 'button', text: I.t('filter.clear'), onClick: handlers.onClearFilters })
           : null,
       ]);
     }
@@ -267,16 +268,16 @@
       return row.modifiedAt !== null;
     });
     var headers = [
-      el('th', { scope: 'col', text: '类型' }),
-      el('th', { scope: 'col', text: '路径' }),
-      el('th', { scope: 'col', text: '工作树' }),
-      el('th', { scope: 'col', text: '类别' }),
-      el('th', { scope: 'col', text: '来源' }),
-      el('th', { scope: 'col', text: '卷' }),
-      el('th', { scope: 'col', class: 'num usage', text: '磁盘占用', 'aria-sort': 'descending' }),
-      el('th', { scope: 'col', class: 'num', text: '文件大小' }),
+      el('th', { scope: 'col', text: I.t('column.type') }),
+      el('th', { scope: 'col', text: I.t('column.path') }),
+      el('th', { scope: 'col', text: I.t('column.worktree') }),
+      el('th', { scope: 'col', text: I.t('column.category') }),
+      el('th', { scope: 'col', text: I.t('column.source') }),
+      el('th', { scope: 'col', text: I.t('column.volume') }),
+      el('th', { scope: 'col', class: 'num usage', text: I.t('column.diskUsage'), 'aria-sort': 'descending' }),
+      el('th', { scope: 'col', class: 'num', text: I.t('column.fileSize') }),
     ];
-    if (showModified) headers.push(el('th', { scope: 'col', text: '修改时间' }));
+    if (showModified) headers.push(el('th', { scope: 'col', text: I.t('column.modified') }));
     var rows = page.rows.map(function (row) {
       var flag = row.flags.length > 0 ? row.flags[0] : null;
       var type = M.fileType(row.path);
@@ -291,7 +292,7 @@
           flag
             ? el('span', {
                 class: 'row-flag',
-                title: row.flags.map(M.flagLabel).join('、'),
+                title: row.flags.map(M.flagLabel).join(I.t('list.separator')),
                 text: M.flagLabel(flag),
               })
             : null,
@@ -336,7 +337,7 @@
     });
     return el('div', { class: 'table-wrap' }, [
       el('table', { class: 'data-table file-table' }, [
-        el('caption', { class: 'sr-only', text: '逐文件占用清单，按大小降序' }),
+        el('caption', { class: 'sr-only', text: I.t('files.caption') }),
         el('thead', {}, el('tr', {}, headers)),
         el('tbody', {}, rows),
       ]),
@@ -351,21 +352,21 @@
     return el('div', { class: 'pager' }, [
       el('span', {
         class: 'pager-text',
-        text: '第 ' + F.countText(start) + '–' + F.countText(end) + ' 条' +
-          (page.totalMatched === null ? '' : '，共 ' + F.countText(page.totalMatched) + ' 条'),
+        text: I.t('pager.range', F.countText(start), F.countText(end)) +
+          (page.totalMatched === null ? '' : I.t('pager.total', F.countText(page.totalMatched), page.totalMatched)),
       }),
       el('div', { class: 'pager-actions' }, [
         el('button', {
           class: 'btn secondary',
           type: 'button',
-          text: '上一页',
+          text: I.t('pager.previous'),
           disabled: offset === 0 || handlers.busy,
           onClick: handlers.onPrev,
         }),
         el('button', {
           class: 'btn secondary',
           type: 'button',
-          text: '下一页',
+          text: I.t('pager.next'),
           disabled: page.nextOffset === null || page.nextOffset === undefined || handlers.busy,
           onClick: handlers.onNext,
         }),
@@ -402,12 +403,12 @@
       return el('section', { class: 'omission-group' }, [
         el('div', { class: 'omission-group-head' }, [
           el('strong', { text: group.label }),
-          el('span', { class: 'muted', text: '当前可见 ' + F.countText(group.rows.length) + ' 处' }),
+          el('span', { class: 'muted', text: I.t('unscanned.visible', F.countText(group.rows.length), group.rows.length) }),
         ]),
         group.code === 'link-or-mount'
           ? el('p', {
               class: 'omission-group-note',
-              text: '跳过的是链接路径。目标文件若已通过实际路径扫描到，已计入磁盘占用。',
+              text: I.t('unscanned.linkNote'),
             })
           : null,
         ...group.rows.map(function (root) {
@@ -416,7 +417,7 @@
             el('div', { class: 'fold-detail', text: root.reason }),
             el('div', {
               class: 'fold-side',
-              text: root.affectedBytes === null ? '遗漏量未知' : '可能遗漏 ' + F.bytesText(root.affectedBytes),
+              text: root.affectedBytes === null ? I.t('unscanned.missedUnknown') : I.t('unscanned.missed', F.bytesText(root.affectedBytes)),
             }),
           ]);
         }),
@@ -424,8 +425,8 @@
     });
     return el('details', { class: 'fold', open: false }, [
       el('summary', {}, [
-        el('span', { text: '未扫描 ' + F.countText(total) + ' 处' }),
-        el('span', { class: 'fold-hint', text: '按原因分组 · 查看' }),
+        el('span', { text: I.t('unscanned.summary', F.countText(total), total) }),
+        el('span', { class: 'fold-hint', text: I.t('unscanned.hint') }),
       ]),
       el('div', { class: 'fold-body' }, [
         el('div', { class: 'omission-summary' }, ordered.map(function (group) {
@@ -438,8 +439,8 @@
         el('p', {
           class: 'fold-note',
           text: hidden > 0
-            ? '当前可见 ' + F.countText(summary.unscanned.length) + ' 处按原因分组；另有 ' + F.countText(hidden) + ' 处未逐条列出，不计入“当前可见”分组。'
-            : '以上为本次扫描的完整漏项明细。',
+            ? I.t('unscanned.partialNote', F.countText(summary.unscanned.length), F.countText(hidden), hidden)
+            : I.t('unscanned.completeNote'),
         }),
       ]),
     ]);
@@ -461,22 +462,22 @@
         ]),
         el('div', {
           class: 'fold-side',
-          text: root.pending ? '待测量' : root.included
-            ? '已纳入' + (root.reason ? ' · ' + root.reason : '')
-            : '未纳入' + (root.reason ? ' · ' + root.reason : ''),
+          text: root.pending ? I.t('scope.pending') : root.included
+            ? I.t('scope.included') + (root.reason ? ' · ' + root.reason : '')
+            : I.t('scope.excluded') + (root.reason ? ' · ' + root.reason : ''),
         }),
       ]);
     });
     var hidden = Math.max(0, total - summary.roots.length);
     return el('details', { class: 'fold', open: false }, [
       el('summary', {}, [
-        el('span', { text: '扫描范围 · ' + F.countText(total) + ' 个根' }),
-        el('span', { class: 'fold-hint', text: 'Host 登记' }),
+        el('span', { text: I.t('scope.summary', F.countText(total), total) }),
+        el('span', { class: 'fold-hint', text: I.t('scope.registered') }),
       ]),
       el('div', { class: 'fold-body' }, [
         rows,
         hidden > 0
-          ? el('p', { class: 'fold-note', text: '另有 ' + F.countText(hidden) + ' 个根未逐条列出。' })
+          ? el('p', { class: 'fold-note', text: I.t('scope.hidden', F.countText(hidden), hidden) })
           : null,
       ]),
     ]);
@@ -489,12 +490,12 @@
     var meta = progress.rootsTotal > 0
       ? [
           M.phaseLabel(progress.phase),
-          F.countText(progress.rootsDone) + ' / ' + F.countText(progress.rootsTotal) + ' 个扫描范围',
-          F.countText(progress.filesSeen) + ' 个文件',
+          I.t('progress.roots', F.countText(progress.rootsDone), F.countText(progress.rootsTotal), progress.rootsTotal),
+          I.t('count.files', F.countText(progress.filesSeen), progress.filesSeen),
         ].join(' · ')
       : M.phaseLabel(progress.phase);
-    meta += ' · 已用 ' + F.durationText(elapsed);
-    var estimate = handlers.estimate || { text: '正在估算…', detail: '' };
+    meta += I.t('progress.elapsed', F.durationText(elapsed));
+    var estimate = handlers.estimate || { text: I.t('progress.estimating'), detail: '' };
     return el('div', { class: 'progress-card', role: 'status' }, [
       el('div', { class: 'progress-head' }, [
         el('div', {}, [
@@ -505,13 +506,13 @@
           ? el('button', {
               class: 'btn ghost',
               type: 'button',
-              text: '停止扫描',
+              text: I.t('scan.stop'),
               disabled: scan.state !== 'queued' && scan.state !== 'scanning',
               onClick: handlers.onCancel,
             })
           : null,
       ]),
-      progressBar(percent, '扫描范围进度', percent === null || percent === 0),
+      progressBar(percent, I.t('progress.label'), percent === null || percent === 0),
       el('div', { class: 'progress-estimate' }, [
         el('strong', { text: estimate.text }),
         estimate.detail ? el('span', { text: estimate.detail }) : null,
@@ -541,24 +542,24 @@
   function renderEmpty(kind, options, handlers) {
     var content = {
       loading: {
-        title: '正在读取存储清单…',
-        body: '第一次打开会读取 Host 提供的扫描范围和上一次结果。',
+        title: I.t('empty.loading.title'),
+        body: I.t('empty.loading.body'),
         action: null,
       },
       unavailable: {
-        title: '需要更新 Host',
-        body: options.reason || '当前 Host 版本还不支持存储清单。插件不会自行猜测数据目录。',
+        title: I.t('empty.unavailable.title'),
+        body: options.reason || I.t('empty.unavailable.body'),
         action: null,
       },
       idle: {
-        title: '还没有扫描结果',
-        body: '扫描会读取 Host 登记的会话、附件、作品、工作树与缓存目录，只统计大小和来源，不改动任何文件。',
+        title: I.t('empty.idle.title'),
+        body: I.t('empty.idle.body'),
         action: null,
       },
       error: {
-        title: '存储清单读取失败',
-        body: options.reason || '请稍后重试；如果一直失败，检查 Host 是否在运行。',
-        action: { label: '重试', onClick: handlers.onReload },
+        title: I.t('empty.error.title'),
+        body: options.reason || I.t('empty.error.body'),
+        action: { label: I.t('action.retry'), onClick: handlers.onReload },
       },
     }[kind];
     var nodes = [el('h2', { class: 'empty-title', text: content.title }), el('p', { class: 'empty-body', text: content.body })];
@@ -573,7 +574,7 @@
       );
     }
     if (kind === 'unavailable') {
-      nodes.push(el('p', { class: 'empty-note', text: '存储空间治理不会读取或猜测任意磁盘路径。' }));
+      nodes.push(el('p', { class: 'empty-note', text: I.t('empty.unavailable.note') }));
     }
     return el('div', { class: 'empty-state empty-' + kind }, nodes);
   }
@@ -586,11 +587,11 @@
     });
     return el('div', { class: 'drawer-card' }, [
       el('div', { class: 'drawer-head' }, [
-        el('h2', { class: 'drawer-title', text: '文件详情' }),
+        el('h2', { class: 'drawer-title', text: I.t('drawer.title') }),
         el('button', {
           class: 'btn ghost',
           type: 'button',
-          text: '关闭',
+          text: I.t('drawer.close'),
           onClick: handlers.onClose,
         }),
       ]),
@@ -600,28 +601,28 @@
           el('button', {
             class: 'btn secondary',
             type: 'button',
-            text: '复制路径',
+            text: I.t('drawer.copy'),
             onClick: function () {
               handlers.onCopy(row.path);
             },
           }),
         ]),
         el('dl', { class: 'detail-list' }, [
-          detail('类型', type.note ? type.label + ' · ' + type.note : type.label),
-          detail('工作树', row.worktreePath || '不属于工作树'),
-          detail('类别', M.categoryLabel(row.category)),
-          detail('来源', M.sourceLabel(row.source)),
-          detail('来源标识', row.source.id || '未提供'),
-          detail('卷', row.volumeId),
-          detail('磁盘占用', F.bytesText(row.allocatedBytes)),
-          detail('文件大小', F.bytesText(row.logicalBytes)),
-          detail('修改时间', F.dateText(row.modifiedAt)),
-          detail('保留属性', M.retainLabel(row.retention)),
+          detail(I.t('column.type'), type.note ? type.label + ' · ' + type.note : type.label),
+          detail(I.t('column.worktree'), row.worktreePath || I.t('drawer.notInWorktree')),
+          detail(I.t('column.category'), M.categoryLabel(row.category)),
+          detail(I.t('column.source'), M.sourceLabel(row.source)),
+          detail(I.t('drawer.sourceId'), row.source.id || I.t('drawer.notProvided')),
+          detail(I.t('column.volume'), row.volumeId),
+          detail(I.t('column.diskUsage'), F.bytesText(row.allocatedBytes)),
+          detail(I.t('column.fileSize'), F.bytesText(row.logicalBytes)),
+          detail(I.t('column.modified'), F.dateText(row.modifiedAt)),
+          detail(I.t('drawer.retention'), M.retainLabel(row.retention)),
         ]),
         flags.length > 0
-          ? el('div', { class: 'drawer-flags' }, [el('div', { class: 'detail-label', text: '标记' }), el('div', {}, flags)])
+          ? el('div', { class: 'drawer-flags' }, [el('div', { class: 'detail-label', text: I.t('drawer.flags') }), el('div', {}, flags)])
           : null,
-        el('p', { class: 'drawer-note', text: '这里只读；扫描不会移动、删除或改写文件。' }),
+        el('p', { class: 'drawer-note', text: I.t('drawer.note') }),
       ]),
     ]);
   }

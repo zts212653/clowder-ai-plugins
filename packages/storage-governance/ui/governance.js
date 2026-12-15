@@ -1,5 +1,6 @@
 (function () {
   'use strict';
+  var I = window.SGI18n;
   var R = window.SGRender;
   var request = window.SGBridge.request;
   var drawer = document.getElementById('governance-drawer');
@@ -29,25 +30,26 @@
   var trashCount = document.getElementById('conversation-trash-count');
 
   function updateSummary() {
-    var archives = archiveCount ? countLabel(archiveCount.total, archiveCount.nextOffset) : '进入后读取';
-    var trash = trashCountKnown ? countLabel(trashPage.rows.length, trashPage.nextOffset) : '进入后读取';
-    summary.textContent = '已归档 ' + archives + ' · 回收站 ' + trash;
+    var archives = archiveCount ? countLabel(archiveCount.total, archiveCount.nextOffset) : I.t('conversations.readOnOpen');
+    var trash = trashCountKnown ? countLabel(trashPage.rows.length, trashPage.nextOffset) : I.t('conversations.readOnOpen');
+    summary.textContent = I.t('conversations.summary', archives, trash);
   }
 
   function countLabel(count, nextOffset) {
-    return count + (nextOffset === null ? ' 条' : '+ 条');
+    return I.t('conversations.count', count, nextOffset !== null);
   }
 
   function conversationRow(thread, archived, project) {
-    var title = thread.title || '未命名会话';
+    var title = thread.title || I.t('conversations.untitled');
+    var action = I.t(archived ? 'conversation.action.unarchive' : 'conversation.action.restore');
     return R.el('li', { class: 'retention-row' }, [
       R.el('div', {}, [
         R.el('strong', { text: title }),
-        R.el('p', { class: 'retention-path', text: project || '项目归属未提供' }),
-        archived ? null : R.el('small', { class: 'section-note', text: '删除时间 · ' + window.SGFormat.dateText(thread.deletedAt) }),
+        R.el('p', { class: 'retention-path', text: project || I.t('conversations.noProject') }),
+        archived ? null : R.el('small', { class: 'section-note', text: I.t('conversations.deletedAt', window.SGFormat.dateText(thread.deletedAt)) }),
       ]),
-      R.el('button', { class: 'btn secondary', type: 'button', text: archived ? '取消归档' : '恢复',
-        'aria-label': (archived ? '取消归档' : '恢复') + ' ' + title,
+      R.el('button', { class: 'btn secondary', type: 'button', text: action,
+        'aria-label': action + ' ' + title,
         onClick: function () { void changeConversation(thread.threadId, archived ? 'unarchive' : 'restore'); } }),
     ]);
   }
@@ -57,15 +59,15 @@
     var projects = projectsByThread();
     var matches = trashPage.rows.flatMap(function (thread) {
       var project = thread.projectPath || projects.get(thread.threadId);
-      var title = thread.title || '未命名会话';
+      var title = thread.title || I.t('conversations.untitled');
       if (query && !title.toLowerCase().includes(query) && !project?.toLowerCase().includes(query)) return [];
       return [conversationRow(thread, false, project)];
     });
     trashPage.list.replaceChildren(...matches);
     trashCount.textContent = countLabel(matches.length, trashPage.nextOffset);
     trashPage.status.textContent = matches.length ? '' : trashPage.nextOffset !== null
-      ? '正在查找更多回收会话…'
-      : query ? '没有符合搜索条件的回收会话。' : '会话回收站为空。';
+      ? I.t('trash.searching')
+      : query ? I.t('trash.noMatch') : I.t('trash.empty');
   }
 
   async function readRetainedConversations(archived, offset = 0) {
@@ -87,8 +89,8 @@
       if (read !== page.read) return;
       if (!Array.isArray(response[collection])) {
         page.status.textContent = response.reason === 'invalid-request' && (archived || offset)
-          ? (archived ? '当前宿主尚未提供归档筛选或分页。' : '当前宿主尚未提供回收站分页。')
-          : '当前宿主尚未提供此会话管理能力。';
+          ? (archived ? I.t('conversations.noArchivePaging') : I.t('conversations.noTrashPaging'))
+          : I.t('conversations.unsupported');
         return;
       }
       var threads = response[collection];
@@ -101,8 +103,8 @@
         page.total = offset + threads.length;
         if (!filters.query && !filters.project) archiveCount = { total: page.total, nextOffset: page.nextOffset };
         page.status.textContent = page.total ? '' : filters.query || filters.project
-          ? '没有符合筛选条件的归档会话。'
-          : '当前账号没有已归档会话。';
+          ? I.t('archive.noMatch')
+          : I.t('archive.empty');
       } else {
         page.rows = offset ? page.rows.concat(threads) : threads;
         trashCountKnown = true;
@@ -113,7 +115,7 @@
         await readRetainedConversations(false, page.nextOffset);
       }
     } catch {
-      if (read === page.read) page.status.textContent = '暂时无法读取会话列表。';
+      if (read === page.read) page.status.textContent = I.t('conversations.readFailed');
     } finally {
       if (read === page.read) page.more.disabled = false;
     }
@@ -123,19 +125,20 @@
     try {
       var plan = await request('POST', 'conversation-lifecycle', { action: 'plan', threadId: threadId, intent: intent });
       if (!plan.planId) {
-        notify('warn', plan.state === 'unavailable' ? '当前宿主尚未提供此会话管理能力。' : '无法为此会话准备操作，请核对当前状态。');
+        notify('warn', plan.state === 'unavailable' ? I.t('conversations.unsupported') : I.t('conversations.planFailed'));
         return;
       }
-      var labels = { archive: '归档', unarchive: '取消归档', trash: '移至回收站', restore: '恢复' };
-      var impact = plan.transcript ? intent === 'trash' ? '本次会同时移入宿主管理的执行记录。' : '本次会同时还原宿主管理的执行记录。' : '';
-      if (intent === 'trash' && plan.worktrees?.length) impact += plan.worktrees.length + ' 个关联工位继续由工位隔离管理。';
-      if (!await window.SGBridge.confirm(labels[intent] + '「' + (plan.title || '未命名会话') + '」？' + impact)) return;
+      var impact = [];
+      if (plan.transcript) impact.push(intent === 'trash' ? I.t('conversations.transcriptMoves') : I.t('conversations.transcriptRestores'));
+      if (intent === 'trash' && plan.worktrees?.length) impact.push(I.t('conversations.worktreesStay', plan.worktrees.length));
+      var question = I.t('conversations.confirm', I.label('conversation.action.', intent),
+        plan.title || I.t('conversations.untitled'), impact.join(I.t('sentence.separator')));
+      if (!await window.SGBridge.confirm(question)) return;
       var receipt = await request('POST', 'conversation-lifecycle', {
         action: 'apply', planId: plan.planId, operationId: plan.operationId || plan.planId, selectedIds: [],
       });
       if (receipt.state === 'applied') {
-        var receipts = { archive: '会话已归档。', unarchive: '会话已取消归档。', trash: '会话已移至回收站。', restore: '会话已恢复。' };
-        notify('ok', receipts[intent]);
+        notify('ok', I.label('conversation.receipt.', intent));
         var archiveChanged = intent === 'archive' || intent === 'unarchive';
         if (archiveChanged && archiveCount) {
           archiveCount.total = Math.max(0, archiveCount.total + (intent === 'archive' ? 1 : -1));
@@ -147,12 +150,10 @@
         }
         updateSummary();
       } else {
-        var errors = { 'restore-path-occupied': '原执行记录路径已被占用。请核对路径后再恢复。',
-          'thread-working': '会话仍有运行中的任务。请等待完成后再试。' };
-        notify('warn', errors[receipt.reason] || '会话状态已变化，请重新核对。');
+        notify('warn', I.label('conversation.error.', receipt.reason, I.t('conversations.changed')));
       }
     } catch {
-      notify('danger', '会话状态暂时无法更新。');
+      notify('danger', I.t('conversations.updateFailed'));
     }
   }
 
@@ -215,7 +216,7 @@
       var fields = new FormData(archiveSearch);
       archiveFilters = Object.fromEntries([...fields].map(([key, value]) => [key, value.trim()]).filter(([, value]) => value));
       archivePage.list.replaceChildren();
-      archivePage.status.textContent = '正在筛选归档会话…';
+      archivePage.status.textContent = I.t('archive.filtering');
       void readRetainedConversations(true);
     });
     [archivePage, trashPage].forEach(function (page) {

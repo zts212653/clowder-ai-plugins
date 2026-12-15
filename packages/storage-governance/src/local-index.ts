@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setImmediate as yieldToRequests } from 'node:timers/promises';
+import { unassignedLabel, type Language } from './language.js';
 import type { indexStorage } from './pages.js';
 import type { StorageFile } from './scan.js';
 
@@ -157,7 +158,7 @@ export function localIndex(dataPath: string | undefined, scopeKey: string) {
     }
   }
 
-  function page(generation: string, raw: Record<string, unknown>) {
+  function page(generation: string, raw: Record<string, unknown>, language: Language = 'zh') {
     const str = (key: string) => typeof raw[key] === 'string' ? raw[key].trim() : '';
     const offset = Number(typeof raw.offset === 'number' ? raw.offset : str('offset') || '0');
     const limit = Number(typeof raw.limit === 'number' ? raw.limit : str('limit') || '50');
@@ -170,7 +171,12 @@ export function localIndex(dataPath: string | undefined, scopeKey: string) {
     const where = ['kind = ?', 'parent = ?'];
     const values: Value[] = [view, parent];
     const term = str('query').toLowerCase();
-    if (term) {
+    // A conversation row with an unknown owner is saved with its Chinese label and shown in the request language.
+    const unknownLabel = view === 'conversations' ? unassignedLabel(language, ancestry.length) : undefined;
+    if (term && unknownLabel !== undefined) {
+      where.push("CASE WHEN json_extract(item, '$.id') = '__unknown__' THEN ? ELSE instr(coalesce(folded, lower(path)), ?) > 0 END");
+      values.push(unknownLabel.toLowerCase().includes(term) ? 1 : 0, term);
+    } else if (term) {
       where.push('instr(coalesce(folded, lower(path)), ?) > 0');
       values.push(term);
     }
@@ -204,7 +210,10 @@ export function localIndex(dataPath: string | undefined, scopeKey: string) {
       const lookup = db.prepare('SELECT value FROM strings WHERE id = ?');
       const string = (id: Value | undefined) => id == null ? undefined : lookup.get(id)?.value as string | undefined;
       const items = rows.slice(0, limit).map((row) => {
-        if (view !== 'files') return JSON.parse(String(row.item));
+        if (view !== 'files') {
+          const item = JSON.parse(String(row.item));
+          return unknownLabel !== undefined && item.id === '__unknown__' ? { ...item, label: unknownLabel } : item;
+        }
         const [logicalBytes, allocatedBytes, modifiedAt, duplicateOf] = JSON.parse(String(row.item)) as FileDetail;
         const sourcePath = string(row.source);
         const worktreePath = string(row.worktree);
