@@ -138,7 +138,7 @@ test('a device key authenticates until revoked; unknown keys never do', async ()
   assert.equal((await registry.authenticate(deviceKey))?.deviceId, device.deviceId);
   assert.equal(await registry.authenticate('mgk_' + '0'.repeat(48)), null);
   assert.equal(await registry.authenticate('not-a-key'), null);
-  assert.equal(await registry.revoke(device.deviceId), true);
+  assert.deepEqual(await registry.revoke(device.deviceId), [device.deviceId]);
   assert.equal(await registry.authenticate(deviceKey), null);
   assert.deepEqual(await registry.list(), []);
 });
@@ -200,7 +200,7 @@ test('a key read that started before a revoke cannot put the revoked device back
 
   const inflight = registry.authenticate(deviceKey); // cache is empty after pair(): this read goes to storage
   // The settings page revokes through its own registry; this one only hears invalidate().
-  assert.equal(await new DeviceRegistry(storage).revoke(device.deviceId), true);
+  assert.deepEqual(await new DeviceRegistry(storage).revoke(device.deviceId), [device.deviceId]);
   registry.invalidate();
   release();
   assert.equal(await inflight, null, 'a read that predates the revoke is read again, not answered from');

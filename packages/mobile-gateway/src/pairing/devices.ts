@@ -17,6 +17,8 @@ export interface DeviceRecord {
   readonly keyHash: string;
   readonly pairedAt: number;
   readonly lastSeenAt: number | null;
+  /** A watch's key comes from a paired phone (a watch cannot scan the QR): that phone's deviceId. */
+  readonly pairedBy?: string;
 }
 
 interface PairCode {
@@ -51,6 +53,13 @@ function codesOf(value: unknown): PairCode[] {
 
 export class PairingRejected extends Error {
   constructor(readonly code: 'code_invalid' | 'bad_request', message: string) {
+    super(message);
+  }
+}
+
+/** A watch key asked for by something other than a phone still on the list. */
+export class WatchPairingRejected extends Error {
+  constructor(readonly code: 'phone_only' | 'device_unknown', message: string) {
     super(message);
   }
 }
@@ -110,17 +119,7 @@ export class DeviceRegistry {
     const deviceKey = `mgk_${this.#random(24).toString('hex')}`;
     const device = await this.#update(DEVICES_KEY, (value) => {
       const devices = devicesOf(value);
-      let deviceId: string;
-      do deviceId = `dev_${this.#random(4).toString('hex')}`;
-      while (devices.some((d) => d.deviceId === deviceId));
-      const record: DeviceRecord = {
-        deviceId,
-        name: input.deviceName,
-        platform: input.platform,
-        keyHash: sha256(deviceKey),
-        pairedAt: now,
-        lastSeenAt: now,
-      };
+      const record = this.#record(devices, { name: input.deviceName, platform: input.platform, deviceKey, now });
       return { value: { devices: [...devices, record] }, result: record };
     });
     this.#revoked.delete(device.deviceId);
@@ -128,17 +127,52 @@ export class DeviceRegistry {
     return { device, deviceKey };
   }
 
+  /**
+   * A key of the watch's own, asked for by a paired phone (the watch cannot scan the QR). One watch per
+   * phone: a key that phone handed out before is replaced (listed in `replaced`, refused from now on).
+   * The phone must still be on the list, read in the same write, so a revoke landing meanwhile wins.
+   */
+  async pairWatch(input: { phoneId: string; deviceName: string }): Promise<{ device: DeviceRecord; deviceKey: string; replaced: string[] }> {
+    const now = this.#now();
+    const deviceKey = `mgk_${this.#random(24).toString('hex')}`;
+    const { device, replaced } = await this.#update(DEVICES_KEY, (value) => {
+      const devices = devicesOf(value);
+      const phone = devices.find((d) => d.deviceId === input.phoneId);
+      if (!phone) throw new WatchPairingRejected('device_unknown', 'This device is not paired (or was removed); pair again');
+      if (phone.platform !== 'ios') throw new WatchPairingRejected('phone_only', 'Only a paired iPhone can pair a watch');
+      const kept = devices.filter((d) => d.pairedBy !== phone.deviceId);
+      const record = { ...this.#record(devices, { name: input.deviceName, platform: 'watchos', deviceKey, now }), pairedBy: phone.deviceId };
+      return {
+        value: { devices: [...kept, record] },
+        result: { device: record, replaced: devices.filter((d) => d.pairedBy === phone.deviceId).map((d) => d.deviceId) },
+      };
+    });
+    for (const id of replaced) this.#revoked.add(id);
+    this.#revoked.delete(device.deviceId);
+    this.invalidate();
+    return { device, deviceKey, replaced };
+  }
+
+  #record(devices: readonly DeviceRecord[], input: { name: string; platform: DevicePlatform; deviceKey: string; now: number }): DeviceRecord {
+    let deviceId: string;
+    do deviceId = `dev_${this.#random(4).toString('hex')}`;
+    while (devices.some((d) => d.deviceId === deviceId));
+    return { deviceId, name: input.name, platform: input.platform, keyHash: sha256(input.deviceKey), pairedAt: input.now, lastSeenAt: input.now };
+  }
+
   async list(): Promise<DeviceRecord[]> {
     const devices = devicesOf((await this.storage.get(DEVICES_KEY))?.value ?? null);
     return devices.map((d) => ({ ...d, lastSeenAt: Math.max(d.lastSeenAt ?? 0, this.#seen.get(d.deviceId) ?? 0) || null }));
   }
 
-  async revoke(deviceId: string): Promise<boolean> {
+  /** Removes the device and the watch it paired (a lost phone takes the key it handed out with it); the ids removed. */
+  async revoke(deviceId: string): Promise<string[]> {
     const removed = await this.#update(DEVICES_KEY, (value) => {
       const devices = devicesOf(value);
-      return { value: { devices: devices.filter((d) => d.deviceId !== deviceId) }, result: devices.some((d) => d.deviceId === deviceId) };
+      const gone = devices.filter((d) => d.deviceId === deviceId || d.pairedBy === deviceId).map((d) => d.deviceId);
+      return { value: { devices: devices.filter((d) => !gone.includes(d.deviceId)) }, result: gone };
     });
-    this.forget(deviceId);
+    for (const id of new Set([deviceId, ...removed])) this.forget(id);
     return removed;
   }
 
