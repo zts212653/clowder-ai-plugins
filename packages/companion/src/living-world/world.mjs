@@ -1,14 +1,11 @@
 // F336 Phase C: the living body's world, mounted on the body window's full-work-area canvas.
-// Seam: `mount(canvas, host, {data, atlasUrls})`. The card engine runs on an engine clock that stops while the window
-// is hidden. Each animation frame steps him, but the canvas is repainted only when what it shows changes; the
+// Seam: `mount(canvas, host, {data, atlasUrls})`. The engine is 小导演 (engine.mjs + brain.mjs, 12-15: Landy 12-08 「直接迁移成
+// 我们的猫猫球」; it replaced the 11-16 card engine), run on an engine clock that stops while the window is hidden. Each animation frame steps him, but the canvas is repainted only when what it shows changes; the
 // clickable region and the anchor go to the host client, which sends them only when they change. A semantic moment
-// (scene.mjs) reports the scene at once; a context click on him opens the ordinary companion menu. The owner's 自主活动
+// (createDirectorWatch) reports the scene at once; a context click on him opens the ordinary companion menu. The owner's 自主活动
 // setting arrives as body-preferences and goes to the engine (off: he starts nothing by himself); the scene fields the
 // Host stores arrive with body-area and tell the engine whether the box's place is saved (bridge 1.9).
-import { createEngine, DEFAULT_STAND_PX } from './engine.mjs';
-import { createSceneWatch } from './scene.mjs';
-
-const CLIMB_ATLAS = 2;
+import { createDirectorEngine, createDirectorWatch, DEFAULT_STAND_PX } from './engine.mjs';
 
 /** Engine time: the page clock with the time the window spent hidden taken out. */
 export function createEngineClock(performance) {
@@ -30,12 +27,19 @@ function loadImage(view, url) {
   });
 }
 
+// Every atlas loads at once: any of them may be needed at the next moment (a gift, your hand, a trip up the wall).
 export function mount(canvas, host, { data, atlasUrls, window: view = globalThis.window, standPx = DEFAULT_STAND_PX } = {}) {
   const doc = view.document;
   const clock = createEngineClock(view.performance);
-  const engine = createEngine({ data, now: clock.now, standPx });
+  const hitCanvas = doc.createElement?.('canvas');
+  if (hitCanvas) { hitCanvas.width = 9; hitCanvas.height = 9; }
+  const motionQuery = view.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const engine = createDirectorEngine({
+    data, now: clock.now, standPx, hitContext: hitCanvas?.getContext?.('2d', { willReadFrequently: true }) ?? null,
+    reducedMotion: () => motionQuery?.matches === true,
+  });
   const context = canvas.getContext('2d');
-  const watch = createSceneWatch(engine, () => { void host.sceneChanged(); });
+  const watch = createDirectorWatch(engine, () => { void host.sceneChanged(); });
   engine.sceneKept = () => host.mode === 'saved';   // a moved box is kept only while this body's scene is read and saving
   const hidden = () => doc.visibilityState === 'hidden';
   let shownKey;
@@ -78,7 +82,6 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
     frameId = 0;
     const now = clock.now();
     engine.tick(now);
-    if (engine.ball.ceil && !engine.atlases[CLIMB_ATLAS]) loadAtlas(CLIMB_ATLAS);   // the wall and ceiling frames load when he may need them
     watch.check();
     paint(now);
     publish();
@@ -169,11 +172,12 @@ export function mount(canvas, host, { data, atlasUrls, window: view = globalThis
     onArea: resize,
     onPreferences({ behaviorEnabled }) { engine.setBehaviorEnabled(behaviorEnabled); },
     onSceneFields(fields) { engine.setSceneFields(fields); },
+    // 逗宪宪: a toy from the companion menu
+    onGift(kind) { if (engine.give(kind)) schedule(); },
   });
   resize(Math.max(1, view.innerWidth), Math.max(1, view.innerHeight));
   watch.reset();
-  loadAtlas(0);
-  loadAtlas(1);
+  atlasUrls.forEach((_, index) => loadAtlas(index));
   view.__xxCat = () => engine.debug();
   schedule();
   return { engine, started, get area() { return { width: engine.view.W, height: engine.view.H }; } };

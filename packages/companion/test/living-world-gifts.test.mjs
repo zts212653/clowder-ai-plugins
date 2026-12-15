@@ -1,0 +1,181 @@
+// 逗宪宪 (F336, Landy 12-08 「唤出 纸片也好 飞机也好 纸团也好 纸箱也好 和你互动」): what the companion menu gives him.
+// Each gift starts his own play with it from whatever he is doing. The paper plane's catch is 小星星's 12-15 rule: from the
+// pounce's plant frame the paw tip is down; the first time it lies on the plane the plane stops where it is (never pulled
+// to the paw); at pinLandingFrame it is caught, crumpled; one that slid on past the paw by then is a miss, and he goes
+// after it once more.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { GIFTS } from '../src/living-world/engine.mjs';
+import { saved, until, world } from './living-world-fixture.mjs';
+
+const C = () => world().brain.C;
+function sitting(x = 0.3, facing = 'right', options) {
+  const w = world(options);
+  w.engine.restoreScene(saved({ pose: { hub: 'FS', facing, x }, ball: null, paper: null }));
+  w.run(1500);
+  return w;
+}
+
+test('the menu offers the four toys of 12-08, and an unknown one is refused', () => {
+  assert.deepEqual([...GIFTS].sort(), ['ball', 'box', 'draft', 'plane']);
+  const w = sitting();
+  assert.equal(w.engine.give('mouse'), false);
+});
+
+test('纸团: it rolls in from the far side and stops in front of him; he gets up, crouches and pounces on it', () => {
+  const w = sitting(0.3);
+  assert.equal(w.engine.give('ball'), true);
+  const before = w.brain.motion().pounces.length;
+  assert.ok(until(w, 20000, () => w.brain.motion().pounces.length > before), 'he pounced');
+  const p = w.brain.motion().pounces.at(-1), ball = w.brain.info().ball;
+  assert.ok(Math.abs(p.pawAt - p.want) < 2, 'his paw came down where he aimed');
+  assert.ok(Math.abs(p.want - ball.x) < 0.25 * w.brain.S.size, 'on the ball');
+});
+
+test('纸团 rolls in: it starts past the screen\'s edge and is seen rolling across the floor before it stops', () => {
+  const w = sitting(0.3);
+  w.engine.give('ball');
+  const W = w.engine.view.W, seen = [];
+  until(w, 4000, i => { seen.push(i.ball); return i.ball && !i.ball.v; });
+  const rolling = seen.filter(b => b && b.v > 0 && b.x < W);
+  assert.ok(rolling.length >= 20, `rolling on screen for a while (${rolling.length} frames)`);
+  assert.ok(seen.at(-1).x < W * 0.75, 'and it stops in front of him, not at the edge');
+});
+
+test('草稿纸: his sheet is laid beside him and he studies it', () => {
+  const w = sitting(0.4);
+  const before = w.brain.motion().drafts.length;
+  assert.equal(w.engine.give('draft'), true);
+  assert.ok(until(w, 15000, i => i.draft), 'he pulls it in and studies it');
+  assert.ok(w.brain.motion().drafts.length > before);
+  assert.ok(w.engine.snapshot().paper, 'the sheet is in the scene');
+});
+
+test('草稿纸 given while he studies his sheet: he goes on studying it, the sheet stays where it lies', () => {
+  const w = sitting(0.4);
+  w.engine.give('draft');
+  assert.ok(until(w, 15000, i => i.draft && i.clip === 'fs-draft'));
+  w.run(1200);
+  const at = w.brain.info().paper, drafts = w.brain.motion().drafts.length;
+  assert.equal(w.engine.give('draft'), true);
+  w.run(600);
+  assert.equal(w.brain.info().clip, 'fs-draft', 'still studying');
+  assert.equal(w.brain.info().paper, at, 'the sheet did not move');
+  assert.equal(w.brain.motion().drafts.length, drafts, 'the same study, not a new one');
+});
+
+test('纸箱: it fades in beside him and he jumps up onto it; a ball given then has him jump down for it', () => {
+  const w = sitting(0.5);
+  assert.equal(w.engine.give('box'), true);
+  assert.ok(until(w, 15000, i => i.seg === 'box' && i.settled), 'up on his box');
+  assert.ok(w.engine.snapshot().box, 'the box is in the scene (a Host that stores it)');
+  const before = w.brain.motion().pounces.length;
+  w.engine.give('ball');
+  assert.ok(until(w, 25000, () => w.brain.motion().pounces.length > before), 'down on the floor and after the ball');
+  assert.equal(w.brain.info().seg, 'floorL');
+});
+
+test('纸飞机: from the edge behind him, over his head, down in front of him nose first; he stands to watch, then catches it with his paw on its middle', () => {
+  const w = sitting(0.3, 'right');
+  const cat0 = w.brain.info().fx, size = w.brain.S.size, top = w.brain.catRect().y;
+  const floor = w.brain.segs().find(s => s.id === 'floorL').y;
+  assert.equal(w.engine.give('plane'), true);
+  const Q = w.brain.planeState();
+  assert.equal(Q.nd, 1, 'nose the way he faces');
+  assert.ok(Q.x < 0, 'it comes in from the screen\'s edge behind him');
+  let lowestOverHim = Infinity, crouchedInFlight = false;
+  until(w, 4000, () => {
+    const q = w.brain.planeState();
+    const r = w.brain.catRect();
+    if (q.phase === 'fly' && q.x > r.x && q.x < r.x + r.w) lowestOverHim = Math.min(lowestOverHim, floor - q.h);
+    if (q.phase === 'fly' && /crouch|pounce/.test(w.brain.info().clip)) crouchedInFlight = true;
+    return q.phase === 'rest';
+  });
+  assert.ok(lowestOverHim < top, 'it passes over the top of his frame');
+  assert.equal(crouchedInFlight, false, 'he watches it come down, he does not hunt it in the air');
+  const rest = w.brain.planeState().x;
+  assert.ok((rest - cat0) / size > 2.4 && (rest - cat0) / size < 3.8, `it comes to rest in front of him (${((rest - cat0) / size).toFixed(2)} heights)`);
+  assert.ok(until(w, 20000, () => w.brain.planeState().phase === 'caught'), 'caught');
+  const c = w.brain.motion().catches.at(-1);
+  assert.equal(c.result, 'caught');
+  assert.ok(c.fromTail > 0.4 && c.fromTail < 0.6, `the paw on its middle, the bent nose ahead (${c.fromTail} of its length from the tail)`);
+  assert.equal(w.brain.planeState().x, rest, 'pinned where it lay, never pulled to the paw');
+});
+
+test('纸飞机 that slid on past the paw before it came down: a miss, and he goes after it once more', () => {
+  const w = sitting(0.25, 'right');
+  w.engine.give('plane');
+  const pounce = C()['ball-pounce'];
+  assert.ok(until(w, 20000, i => i.clip === 'ball-pounce' && i.i >= pounce.takeoffFrame), 'he leaps');
+  Object.assign(w.brain.planeState(), { phase: 'slide', v: 6 * w.brain.S.size, a: 1 * w.brain.S.size });   // a gust takes it on
+  assert.ok(until(w, 4000, () => w.brain.motion().catches.length > 0));
+  assert.equal(w.brain.motion().catches.at(-1).result, 'missed');
+  assert.notEqual(w.brain.planeState().phase, 'caught', 'a miss leaves it whole');
+  assert.ok(until(w, 25000, () => w.brain.planeState().phase === 'caught'), 'the second try');
+  assert.deepEqual(w.brain.motion().catches.map(x => x.result), ['missed', 'caught']);
+});
+
+test('a plane thrown while he walks or climbs flies at once; he goes after it once he is free', () => {
+  const w = sitting(0.7, 'left');
+  w.brain.wallTrip(1);
+  assert.ok(until(w, 6000, i => !!i.wall), 'on the wall');
+  assert.equal(w.engine.give('plane'), true);
+  assert.equal(w.brain.planeState().phase, 'fly');
+  assert.ok(until(w, 60000, () => w.brain.planeState().phase === 'caught'), 'down from the wall and after it');
+});
+
+test('a second plane: the first fades away where it lay, the new one flies in', () => {
+  const w = sitting(0.3);
+  w.engine.give('plane');
+  until(w, 20000, () => w.brain.planeState().phase === 'caught');
+  const first = w.brain.planeState();
+  w.engine.give('plane');
+  assert.notEqual(w.brain.planeState(), first);
+  assert.ok(w.brain.renderKey().split(',pl,').length === 3, 'both drawn while the first fades');
+  w.run(1000);
+  assert.ok(w.brain.renderKey().split(',pl,').length === 2, 'then only the new one');
+});
+
+test('the plane is not part of the kept scene (the Host has no field for it): the snapshot keeps its seven fields', () => {
+  const w = sitting(0.3);
+  const keys = Object.keys(w.engine.snapshot()).sort();
+  w.engine.give('plane');
+  until(w, 20000, () => w.brain.planeState().phase === 'caught');
+  assert.deepEqual(Object.keys(w.engine.snapshot()).sort(), keys);
+  assert.doesNotMatch(JSON.stringify(w.engine.snapshot()), /plane/);
+});
+
+test('autonomous activity off: he starts nothing by himself, yet still takes what you give him', () => {
+  const w = sitting(0.3);
+  w.engine.setBehaviorEnabled(false);
+  w.engine.give('plane');
+  assert.ok(until(w, 20000, () => w.brain.planeState().phase === 'caught'));
+  w.engine.give('ball');
+  const before = w.brain.motion().pounces.length;
+  assert.ok(until(w, 20000, () => w.brain.motion().pounces.length > before));
+});
+
+test('reduced motion: the plane is simply there, at rest in front of him, with no flight', () => {
+  const w = world({ reducedMotion: () => true });
+  w.engine.restoreScene(saved({ pose: { hub: 'FS', facing: 'right', x: 0.3 }, ball: null, paper: null }));
+  w.run(800);
+  assert.equal(w.engine.give('plane'), true);
+  const q = w.brain.planeState();
+  assert.equal(q.phase, 'rest');
+  assert.equal(q.h, 0);
+  assert.ok(q.x > w.brain.info().fx, 'in front of him');
+});
+
+test('his own sheet and his own ball never lie on each other: a stint with a sheet to study has no ball', () => {
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
+    const w = world({ seed });
+    w.engine.restoreScene(saved({ pose: { hub: 'FS', facing: 'right', x: 0.5 }, ball: null, paper: null }));
+    for (let t = 0; t < 180000; t += 250) {
+      w.run(250);
+      const { ball, sheet } = w.brain.info();
+      if (!ball || !sheet || ball.v) continue;
+      const r = 30 * w.brain.V.k;
+      assert.ok(ball.x + r <= sheet[0] || ball.x - r >= sheet[1], `seed ${seed} at ${w.now()}: the ball at ${ball.x} lies on the sheet ${sheet}`);
+    }
+  }
+});

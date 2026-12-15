@@ -163,28 +163,32 @@
     ]
   },
   "livingWorld": {
-    "package": "宪宪和纸团 v30 card world, desktop atlases",
-    "builder": "cat-cafe .cat-cafe/evidence/f336-production/20261116-living-cat/tools/build_world.py",
-    "command": "WORLD_SCALE=0.6 WORLD_OUT=<output directory> python3 tools/build_world.py",
-    "scale": 0.6,
-    "reproduction": "the same builder at WORLD_SCALE=0.75 reproduces the card's world.json and three atlases byte for byte",
+    "package": "宪宪 小导演 (director) world, desktop atlases: his frames, the draft sheet, the paper ball and the paper plane",
+    "builder": "cat-cafe .cat-cafe/evidence/f336-production/20261201-page-stage/build_director.py, then export_director_skin.py (with pack_director_props.py)",
+    "command": "python3 -I build_director.py; python3 -I export_director_skin.py <output directory>",
+    "scale": 0.45,
+    "reproduction": "export_director_skin.py exports build_director.py's director-world.js as world.json beside its three atlases and packs 奶盖's three paper-plane props into director-props.webp; run into an empty directory it reproduces these five files byte for byte",
     "creator": "opus55",
     "files": [
       {
-        "destination": "assets/skins/xianxian-living-world/world.json",
-        "sha256": "1cd3f4246c079e5b186fed80ce8d37d0e5ce1d5234f75df36856e4d224dea204"
+        "destination": "assets/skins/xianxian-director/world.json",
+        "sha256": "444f905a3e516e7e8f2ee6766f1c73cc4332ff6a13c1eb7e6d57cb4d89b2be7c"
       },
       {
-        "destination": "assets/skins/xianxian-living-world/world-atlas-0.webp",
-        "sha256": "107fcc8f64bc2ed9c74a1aecc8fa8afc8f449b1f5f52a50ee5747f61762079bb"
+        "destination": "assets/skins/xianxian-director/director-atlas-0.webp",
+        "sha256": "9bf3dc3476c4a0c418e692d3a29ff444fff0a9244f2ac24abee3574bd83ade5a"
       },
       {
-        "destination": "assets/skins/xianxian-living-world/world-atlas-1.webp",
-        "sha256": "077001b193cfdaa2d132e314f0ea58025838e1a853a03219e80873d98fa46972"
+        "destination": "assets/skins/xianxian-director/director-atlas-1.webp",
+        "sha256": "75a26f5c3c454a7296223baa2909723af58cf0638c373c452a0e11fb87be4117"
       },
       {
-        "destination": "assets/skins/xianxian-living-world/world-atlas-2.webp",
-        "sha256": "565e67862c405f9708604de062f49dccf736968eb6d60536e5c3f1e7f63e7255"
+        "destination": "assets/skins/xianxian-director/director-atlas-2.webp",
+        "sha256": "722d7944e6ca27523b7e6bdb0bd85e4108126fa318372cd3c6a186b4345e3e2c"
+      },
+      {
+        "destination": "assets/skins/xianxian-director/director-props.webp",
+        "sha256": "97abc374dc72452049eb9c0b169db711b863ec5d51b93c86d8eabbe92c9035c2"
       }
     ]
   }
