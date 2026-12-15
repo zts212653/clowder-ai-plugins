@@ -172,7 +172,7 @@
     "files": [
       {
         "destination": "assets/skins/xianxian-director/world.json",
-        "sha256": "444f905a3e516e7e8f2ee6766f1c73cc4332ff6a13c1eb7e6d57cb4d89b2be7c"
+        "sha256": "1525d9e86dff186a4a667d4096dfdd53ce9f9eafae89a1bfa01337cf9153a6e8"
       },
       {
         "destination": "assets/skins/xianxian-director/director-atlas-0.webp",
@@ -180,11 +180,11 @@
       },
       {
         "destination": "assets/skins/xianxian-director/director-atlas-1.webp",
-        "sha256": "75a26f5c3c454a7296223baa2909723af58cf0638c373c452a0e11fb87be4117"
+        "sha256": "f7bdd4f688093862260c6ba5bb246aa12a0c103a42230ffa1ad1fe6138b25d8d"
       },
       {
         "destination": "assets/skins/xianxian-director/director-atlas-2.webp",
-        "sha256": "722d7944e6ca27523b7e6bdb0bd85e4108126fa318372cd3c6a186b4345e3e2c"
+        "sha256": "3567ebdc9b70e0543946a758e5ba9eaabdec193e6ebb456d137316e500d21d6d"
       },
       {
         "destination": "assets/skins/xianxian-director/director-props.webp",
