@@ -126,15 +126,15 @@ test('a Host that stores the box: it joins the click region, a drag moves it and
   }
 });
 
-test('a big cat on a small screen (1024x640, standHeight 250): the box offers a band along its rim; a real drag on it moves the box and is reported', async () => {
+test('a big cat on a small screen (1024x640, standHeight 240): the box offers a band along its rim; a real drag on it moves the box and is reported', async () => {
   const small = { width: 1024, height: 640 };
   const { page, errors, sent, cat } = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ pose: { hub: 'FS', facing: 'left', x: 0.75 }, box: { x: 0.25 }, ball: null }) }, small);
   try {
     await page.evaluate(({ width, height }) => {
       window.__emit({ kind: 'body-preferences', behaviorEnabled: false });
-      window.__emit({ kind: 'body-area', width, height, standHeight: 250, sceneFields: ['box'] });
+      window.__emit({ kind: 'body-area', width, height, standHeight: 240, sceneFields: ['box'] });
     }, small);
-    await page.waitForFunction(() => window.__xxCat().stand === 250 && window.__sent.some(command => command.kind === 'body.hit' && command.rects.length === 2));
+    await page.waitForFunction(() => window.__xxCat().stand === 240 && window.__sent.some(command => command.kind === 'body.hit' && command.rects.length === 2));
     const rects = (await sent('body.hit')).at(-1).rects;
     const band = rects[1];
     assert.ok(band.height >= 12 && band.height <= 32, `a band along the rim, not the whole box (${JSON.stringify(band)})`);

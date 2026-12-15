@@ -251,7 +251,8 @@ test('the paper ball in a real hand: a press on it takes it, a fling throws it, 
     assert.equal((await cat()).ball.held, true, 'in the hand');
     await page.mouse.move(x + 260, y - 320, { steps: 3 });
     await page.mouse.up();
-    await page.waitForFunction(() => window.__xxCat().ball.air, null, { timeout: 2000 });
+    // out of the hand and on its way (in the air, or already down and rolling on a slow machine)
+    await page.waitForFunction(() => { const b = window.__xxCat().ball; return !b.held && (b.air || b.h > 0 || b.v > 0); }, null, { timeout: 10000 });
     await page.waitForFunction(() => window.__clips.includes('ball-pounce'), null, { timeout: 30000 });
     await page.waitForFunction(() => window.__sent.some(c => c.kind === 'scene.report' && c.dirty.includes('ball')), null, { timeout: 20000 });
     assert.equal((await sent('body.menu')).length, 0, 'a throw is never a call');

@@ -11,6 +11,7 @@ import { saved, until, world } from './living-world-fixture.mjs';
 const C = () => world().brain.C;
 function sitting(x = 0.3, facing = 'right', options) {
   const w = world(options);
+  w.brain.S.planeHigh = options && options.planeHigh != null ? options.planeHigh : 0;   // the low pass, unless a test asks for the high one
   w.engine.restoreScene(saved({ pose: { hub: 'FS', facing, x }, ball: null, paper: null }));
   w.run(1500);
   return w;
@@ -82,7 +83,7 @@ test('纸飞机: from the edge behind him, over his head, gliding down in front 
     const w = sitting(0.3, 'right', { seed });
     const top = w.brain.catRect().y, floor = w.brain.segs().find(s => s.id === 'floorL').y;
     assert.equal(w.engine.give('plane'), true);
-    const Q = w.brain.planeState(), touchdown = Q.fly.p[3][0];
+    const Q = w.brain.planeState(), touchdown = Q.fly.end[0];
     assert.equal(Q.nd, 1, 'nose the way he faces');
     assert.ok(Q.x < 0, 'it comes in from the screen\'s edge behind him');
     let lowestOverHim = Infinity, leapH = null;
@@ -107,6 +108,60 @@ test('纸飞机: from the edge behind him, over his head, gliding down in front 
   }
   assert.ok(air >= 4, `mostly caught in the air (${air} of 6)`);
   assert.equal(caught, 6, 'and every one caught in the end');
+});
+
+test('纸飞机, the high pass: it comes at him at the height of his paws; he faces it, crouches and springs up to clap it out of the air, then pins it', t => {
+  // 奶盖's leap-catch (12-15): paws together on it at clapFrame, down and pinned at pinLandingFrame
+  if (!C()['leap-catch']) return t.skip('this skin has no leap-catch');
+  let high = 0, caught = 0, runs = 0;
+  for (const seed of [7, 8, 9, 10, 11, 12]) for (const facing of ['right', 'left']) {
+    runs++;
+    const w = sitting(0.5, facing, { seed, planeHigh: 1 });
+    assert.equal(w.engine.give('plane'), true);
+    const Q = w.brain.planeState(), nd = Q.nd;
+    assert.ok(Q.fly && Q.fly.high, 'a high pass');
+    assert.equal(-nd, w.brain.info().facing, 'it comes at him from in front');
+    let leap = null, held = 0, heldOff = 0;
+    until(w, 9000, i => {
+      const q = w.brain.planeState();
+      if (i.clip === 'leap-catch' && !leap) leap = { facing: i.facing, at: q.x, h: q.h };
+      if (q.phase === 'held') { held++; const r = w.brain.catRect(); heldOff = Math.max(heldOff, Math.max(r.x - q.x, q.x - (r.x + r.w), 0)); }
+      return w.brain.motion().catches.length > 0;
+    });
+    assert.ok(leap, `seed ${seed} ${facing}: he leapt`);
+    assert.equal(leap.facing, -nd, 'facing it as he springs');
+    assert.ok(leap.h > 0.5 * w.brain.S.size, `seed ${seed} ${facing}: it is still high in the air as he springs (${Math.round(leap.h)} px)`);
+    const c = w.brain.motion().catches[0];
+    assert.ok(c && c.high && c.air, 'the leap is what decided it');
+    if (c.result === 'caught') {
+      high++;
+      assert.ok(held > 0, 'it was in his paws on the way down');
+      assert.ok(heldOff < 0.3 * w.brain.S.size, `seed ${seed} ${facing}: in his paws, never off away from him (${Math.round(heldOff)} px)`);
+      const q = w.brain.planeState();
+      assert.equal(q.phase, 'caught');
+      assert.equal(q.h, 0);
+      assert.equal(q.nd, -w.brain.info().facing, 'still nose to him: never turned round in his paws');
+    }
+    if (until(w, 25000, () => w.brain.planeState().phase === 'caught')) caught++;
+  }
+  assert.ok(high >= runs - 4, `mostly clapped out of the air (${high} of ${runs})`);
+  assert.equal(caught, runs, 'and every one caught in the end (a miss: after it on the floor)');
+});
+
+test('纸飞机, the high pass from behind him (no room in front): he turns round to it before he crouches', t => {
+  if (!C()['leap-catch']) return t.skip('this skin has no leap-catch');
+  // near the screen's edge he faces: too little room in front for it to come at him, room enough for it to land there
+  let w = null;
+  for (let x = 0.6; x < 0.97 && !w; x += 0.01) {
+    const v = sitting(x, 'right', { planeHigh: 1 });
+    v.engine.give('plane');
+    const q = v.brain.planeState();
+    if (q.fly && q.fly.high && q.nd === 1) w = v;
+  }
+  assert.ok(w, 'somewhere near the edge it comes from behind him');
+  assert.ok(until(w, 9000, i => i.clip === 'leap-catch'), 'he leaps');
+  assert.equal(w.brain.info().facing, -1, 'turned round to it');
+  assert.ok(until(w, 25000, () => w.brain.planeState().phase === 'caught'));
 });
 
 test('纸飞机 that slid on past the paw before it came down: a miss, and he goes after it once more', () => {
