@@ -305,10 +305,16 @@ function ended() {
   if (cat.hop && name === cat.hop.name) cat.hop = null;   // landed and settled back on the stand   // turned round on the spot: the stand now faces the other way
   return decide(c.to, name);
 }
-function frameMs() {
+// 逗他的时候 (a play: the ball, the plane, your hand's lure) he is quick about it: getting up, turning round, crouching and
+// walking up to it at PLAY_X (Landy 12-15: 「太刻意、太端着……一板一眼」, every step a whole deliberate clip); the pounce,
+// the pin and calming down afterwards keep their own pace
+const PLAY_X = 1.6, PLAY_FAST = new Set(['fs-to-ws', 'ss-to-ws', 'loaf-to-ss', 'nap-to-ss', 'ws-turn', 'ws-to-crouch', 'walk-start', 'walk', 'walk-stop']);
+const playX = () => (cat.play && !cat.play.end && !cat.back && PLAY_FAST.has(cat.clip) ? PLAY_X : 1);
+function frameMs() { return clipFrameMs() / playX(); }
+function clipFrameMs() {
   const c = clip();
   if (c.kind === 'hub') return Math.max(16, cat.holdMs);
-  if (c.kind === 'idle') return 1000 / c.fps / (cat.exitRun ? exitX() : cat.play && cat.clip === 'crouch-wait' ? CROUCH_X : 1);
+  if (c.kind === 'idle') return 1000 / c.fps / (cat.exitRun ? exitX() : cat.play && cat.clip === 'crouch-wait' ? (cat.play.mode === 'lure' ? CROUCH_X : CROUCH_TOY_X) : 1);
   if (c.kind === 'cycle') return loopMs();
   if (c.kind === 'transition') {
     if (cat.draft && cat.clip === 'fs-draft') return draftMs();
@@ -926,13 +932,15 @@ const BALL = !!(C['ball-bat'] && C['ball-bat'].pawX && C['ball-pounce'] && C['ba
 // hydrogen 12-06)
 const BALL_EVERY = 4, BALL_D = 60, BALL_INSET = 4, BALL_ROLL = [1.5, 3], ROLL_MS = 1100, BALL_PIN = 0.15, BALL_FADE_MS = 800;
 // CROUCH_X: the crouch's wiggle, quicker than its idle pace (one wiggle 2 s, not 3)
-const CROUCH_X = 1.5, POUNCE_H = 0.14, PIN_SLOW = 1.5, LURE_SPEED = 900, LURE_NEAR = 2, LURE_AGAIN = 1200, LURE_GIVEUP = 2600, LURE_DOWN = 1200;
+const CROUCH_X = 1.5, CROUCH_TOY_X = 2.1, POUNCE_H = 0.14, PIN_SLOW = 1.5, LURE_SPEED = 900, LURE_NEAR = 2, LURE_AGAIN = 1200, LURE_GIVEUP = 2600, LURE_DOWN = 1200;
 // LURE_SETTLE: a fast burst counts as a swipe only once it has gone on past him: LURE_SETTLE ms after it starts the pointer
 // is not on him or right by him (LURE_ON of his height round his outline). A hand brought to him fast to stroke or rub
 // him ends there and is not a swipe (12-06: moving in fast to rub his beret put him in the hunting crouch instead)
 const LURE_SETTLE = 200, LURE_ON = 0.25;
 // WINDUP_X: the pounce's wind-up (up to its take-off) quicker for the lure, so he answers the swipe (0.7 s read as a lag)
 const WINDUP_X = 1.6;
+// a toy in front of him: mostly straight at it after a beat low (AIM_MS), now and then one wiggle first
+const WIGGLE_NONE = 0.6, AIM_MS = [140, 320];
 const STANDUP_X = 2.5, STANDUP_FROM = 12;
 const SS_W = (() => { const f = WD.frames[C['hub-SS'].frames[0]]; return f[2] / WD.scale; })();   // canvas px
 let ball = null, oldBall = null;   // { seg, x: its centre (page px), rot, v (px/s), a, dir, born } / the one fading out
@@ -1010,7 +1018,7 @@ function startBat() {
     placeBall(x, S.simT);
   }
   I.balled = true;
-  cat.play = { mode: 'ball', phase: 'bat', wiggles: 1 + Math.floor(drnd() * 2), w: 0, hit: false };
+  cat.play = { mode: 'ball', phase: 'bat', wiggles: drnd() < WIGGLE_NONE ? 0 : 1, w: 0, hit: false };
   S.plays.push({ mode: 'ball', spot: I.spot.key, facing: cat.facing, t: Math.round(S.simT), ball: Math.round(ball.x) }); if (S.plays.length > 100) S.plays.shift();
   return startExtra('ball-bat');
 }
@@ -1022,9 +1030,9 @@ function batContact() {
 }
 function playBack(name) { const L = C[name].frames.length - 1; play(name, L); cat.back = true; }
 // the pounce: from his anchor now to where the paw tip comes down at pawX (page px), within his reach
-function pounceReach() { const c = C['ball-pounce'], minT = (c.tip[c.plant] - c.tip[c.pinLandingFrame]) * V.k; return [minT, minT + c.width * V.k]; }
-function startPounce(pawX) {
-  const c = C['ball-pounce'], f = cat.facing, tp = c.tip[c.pinLandingFrame], L = seg(cat.seg), [minT, maxT] = pounceReach();
+function pounceReach(stretch = 1) { const c = C['ball-pounce'], minT = (c.tip[c.plant] - c.tip[c.pinLandingFrame]) * V.k; return [minT, minT + c.width * V.k * stretch]; }
+function startPounce(pawX, stretch = 1) {
+  const c = C['ball-pounce'], f = cat.facing, tp = c.tip[c.pinLandingFrame], L = seg(cat.seg), [minT, maxT] = pounceReach(stretch);
   const T = clamp((pawX - f * (tp - REFX) * V.k - cat.fx) * f, minT, maxT);
   let x38 = cat.fx + f * T; if (L) x38 = clamp(x38, L.x0 - 0.3 * S.size, L.x1 + 0.3 * S.size);
   cat.pounce = { phase: 'pre', seg: cat.seg, x38, xp: x38 - f * (c.tip[c.plant] - tp) * V.k, H: POUNCE_H * S.size * HR };
@@ -1047,7 +1055,15 @@ function updatePounce() {
   cat.fx = P.x0 + (P.xp - P.x0) * ux; if (P.phase === 'air') cat.fy = P.y0 - 4 * P.H * uy * (1 - uy);
 }
 // where the paw tip comes down for the ball: BALL_PIN of its width past its centre
-const ballPawX = () => ball.x + cat.facing * BALL_PIN * BALL_D * V.k;
+const ballPawX = (x = ball.x) => x + cat.facing * BALL_PIN * BALL_D * V.k;
+// where a rolling ball comes to rest (updateBall's friction and the edges it stops at), so he sets off while it still rolls
+function ballRestX() {
+  if (!ball.v || !ball.a) return ball.x;
+  const r = ballR(), b = boxGeom(); let lo = r + 2, hi = V.W - r - 2;
+  if (b && ball.x <= b.x0) hi = Math.min(hi, b.x0 - r); else if (b && ball.x >= b.x1) lo = Math.max(lo, b.x1 + r);
+  const x = ball.x + ball.dir * ball.v * ball.v / (2 * ball.a);
+  return ball.x < lo || ball.x > hi ? x : clamp(x, lo, hi);   // one rolling in from past an edge stops where it was sent
+}
 // the paw target of a lure swipe at x when it is within his pounce reach the way he would face it, else null
 function lureReach(x) {
   const c = C['ball-pounce'], f = Math.sign(x - cat.fx) || cat.facing, tp = (c.tip[c.pinLandingFrame] - REFX) * V.k, [minT, maxT] = pounceReach();
@@ -1085,7 +1101,13 @@ const PLANE = !!(BALL && WD.props['plane-glide'] && WD.props['plane-landed'] && 
 // far it slides on the floor, his heights; PLANE_TOP: how far its centre passes over the top of his frame, his heights
 // (about half its own height: it skims his ears); PLANE_SPEED: its glide, his heights a second; PLANE_SETTLE_MS: the glide
 // becoming the landed one as it touches down
-const PLANE_L = 165, PLANE_GIFT = [2.7, 3.4], PLANE_SLIDE = [0.3, 0.55], PLANE_TOP = 0.15, PLANE_SPEED = 4.2, PLANE_PIN = 0.55;
+const PLANE_L = 165, PLANE_GIFT = [1.9, 2.35], PLANE_SLIDE = [0.3, 0.55], PLANE_TOP = 0.15, PLANE_SPEED = 3, PLANE_PIN = 0.55;
+// in the air (Landy 12-15: 「纸飞机在天上的时候，猫就会扑」): he leaps while it still glides and his paws come down on it as
+// it touches down. PLANE_FLY_MS: the flight's bounds; while he is not down and ready yet it floats on its last glide at
+// PLANE_FLOAT of its pace, for PLANE_FLOAT_MAX at most; his leap at it may reach PLANE_REACH of a pounce at the ball
+const PLANE_FLY_MS = [2600, 3600], PLANE_FLOAT = 0.6, PLANE_FLOAT_MAX = 1200, PLANE_REACH = 1.25, PLANE_PIN_H = 0.15;
+// now and then too eager: he springs PLANE_EAGER_MS early, it sails on over his paws, and he goes after it on the floor
+const PLANE_EAGER = 0.18, PLANE_EAGER_MS = [150, 260];
 const PLANE_FADE_MS = 800, PLANE_SETTLE_MS = 140;
 // { x: its centre along the floor (page px), h: its height over the floor line, nd: where its nose points, phase: 'fly' |
 // 'slide' | 'rest' | 'caught', rest: where it will stop, fly: the flight, v / a: the slide, pitch, landedAt, gone }
@@ -1118,7 +1140,7 @@ function planFlight(nd, x1) {
   F.hA = Math.min(need, L.y - 0.3 * S.size);
   if (b) for (const [x, y] of pts) if (x >= b.x0 - h && x <= b.x1 + h && y * F.hA < b.h) return null;
   let len = 0; for (let i = 1; i <= N; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], (pts[i][1] - pts[i - 1][1]) * F.hA);
-  F.dur = clamp(len / (PLANE_SPEED * S.size) * 1000, 900, 2600); F.t0 = S.simT;
+  F.dur = clamp(len / (PLANE_SPEED * S.size) * 1000, PLANE_FLY_MS[0], PLANE_FLY_MS[1]); F.t0 = S.simT; F.prog = 0; F.floated = 0;
   return F;
 }
 function givePlane() {
@@ -1128,7 +1150,7 @@ function givePlane() {
   // nose the way he faces (it comes from behind him); no room there (the screen's edge, the box): a little further or
   // nearer, then the other way
   for (const [nd, dg] of [[1, 0], [1, 0.9], [1, -0.7], [1, 1.8], [-1, 0], [-1, 0.9], [-1, -0.7], [-1, 1.8]].map(([n, d]) => [n * cat.facing, d])) {
-    const rest = cat.fx + nd * (g + dg) * S.size, x1 = rest - nd * sl;
+    const x1 = cat.fx + nd * (g + dg) * S.size, rest = x1 + nd * sl;   // it touches down within one leap of him
     if (!planeFits(x1, rest)) continue;
     if (plane) oldPlane = { ...plane, v: 0, gone: S.simT };
     if (reduced()) { plane = { x: rest, h: 0, nd, phase: 'rest', rest, pitch: 0, landedAt: -1e9 }; return true; }
@@ -1147,7 +1169,10 @@ function updatePlane(dt) {
   if (oldPlane && S.simT - oldPlane.gone >= PLANE_FADE_MS) oldPlane = null;
   const Q = plane; if (!Q) return;
   if (Q.phase === 'fly') {
-    const F = Q.fly, t = clamp((S.simT - F.t0) / F.dur, 0, 1), u = t * (1.25 - 0.25 * t);   // it slows a little coming in
+    const F = Q.fly, slow = F.prog > 0.5 && F.floated < PLANE_FLOAT_MAX && planeAwaited();
+    if (slow) F.floated += dt * (1 - PLANE_FLOAT);
+    F.prog = Math.min(1, F.prog + dt / F.dur * (slow ? PLANE_FLOAT : 1));
+    const t = F.prog, u = t * (1.25 - 0.25 * t);   // it slows a little coming in
     const p = bez(F, u), d = bezD(F, u);
     Q.x = p[0]; Q.h = Math.max(0, p[1]); Q.pitch = clamp(Math.atan2(-d[1], Math.abs(d[0])) * 0.8, -0.35, 0.6);
     if (t >= 1) Object.assign(Q, { phase: 'slide', h: 0, pitch: 0, landedAt: S.simT, v: Q.v1, fly: null });
@@ -1162,18 +1187,49 @@ function updatePlane(dt) {
   Q.x = nx; if (!Q.v) { Q.phase = 'rest'; Q.rest = Q.x; }
 }
 // where his paw tip comes down on it: PLANE_PIN of its length from the tail
-const planePawX = () => plane.x - plane.nd * planeLen() / 2 + plane.nd * PLANE_PIN * planeLen();
+const planePawX = (x = plane.x) => x - plane.nd * planeLen() / 2 + plane.nd * PLANE_PIN * planeLen();
+// he is after it and not down and ready for it yet: it floats a little longer on its last glide
+const planeAwaited = () => !!(cat.play && cat.play.mode === 'plane' && !cat.play.end && !cat.pounce && cat.play.phase !== 'crouch');
+// where it will be ms from now, at its full pace: { x, h, landed }
+function planeAhead(ms) {
+  const Q = plane;
+  if (Q.phase === 'fly') {
+    const F = Q.fly, left = (1 - F.prog) * F.dur;
+    if (ms < left) { const t = F.prog + ms / F.dur, p = bez(F, t * (1.25 - 0.25 * t)); return { x: p[0], h: Math.max(0, p[1]), landed: false }; }
+    return slideAhead(F.p[3][0], Q.v1, ms - left);
+  }
+  if (Q.phase === 'slide') return slideAhead(Q.x, Q.v, ms);
+  return { x: Q.x, h: 0, landed: true };
+}
+function slideAhead(x, v, ms) {
+  const Q = plane, t = Math.min(ms / 1000, v / Q.a), half = planeLen() / 2, b = boxGeom();
+  let lo = half + 2, hi = V.W - half - 2; if (b && x <= b.x0) hi = Math.min(hi, b.x0 - half); else if (b && x >= b.x1) lo = Math.max(lo, b.x1 + half);
+  return { x: clamp(x + Q.nd * (v * t - Q.a * t * t / 2), lo, hi), h: 0, landed: true };
+}
+/** ms from the pounce's start to its plant frame (its paws down), at the clip's own pace */
+const plantMs = () => { const c = C['ball-pounce']; return c.plant * 1000 / c.fps / c.speed; };
+/** where his paw should come down on it: where it touches down (or will lie, when it is already down) */
+function planeAim() {
+  const Q = plane; if (!Q) return null;
+  if (Q.phase === 'fly') return planePawX(Q.fly.p[3][0]);
+  if (Q.phase === 'slide') return planePawX(slideAhead(Q.x, Q.v, 1e9).x);
+  return planePawX();
+}
 // each displayed frame of the pounce at the plane (pounceBeat): the paw tip is down from plant on (the pounce keeps it in
 // one place); the first time the plane lies under it, it stops; at pinLandingFrame it is caught, or it got away
 function planeBeat() {
   const P = cat.play, c = C['ball-pounce'], i = cat.i, Q = plane;
   if (!P || P.mode !== 'plane' || !Q || !cat.pounce || i < c.plant || P.result) return;
   const paw = cat.pounce.x38 + cat.facing * (c.tip[c.pinLandingFrame] - REFX) * V.k;
-  if (!P.pinned && Q.phase !== 'fly' && Math.abs(paw - Q.x) <= planeLen() / 2) { P.pinned = true; Q.v = 0; Q.phase = 'rest'; Q.rest = Q.x; }
+  const low = Q.phase !== 'fly' || Q.h <= PLANE_PIN_H * S.size;   // down, or a breath from touching down: his paws bring it down
+  if (!P.pinned && low && Math.abs(paw - Q.x) <= planeLen() / 2) {
+    P.pinned = true; if (Q.phase === 'fly') Object.assign(Q, { h: 0, pitch: 0, landedAt: S.simT, fly: null });
+    Q.v = 0; Q.phase = 'rest'; Q.rest = Q.x;
+  }
   if (i >= c.pinLandingFrame) {
     P.result = P.pinned ? 'caught' : 'missed';
     if (P.pinned) { Q.phase = 'caught'; Q.caughtAt = S.simT; }
-    S.catches.push({ t: Math.round(S.simT), result: P.result, paw: Math.round(paw), plane: Math.round(Q.x), fromTail: +(((paw - (Q.x - Q.nd * planeLen() / 2)) * Q.nd) / planeLen()).toFixed(2) });
+    S.catches.push({ t: Math.round(S.simT), result: P.result, air: !!P.air, paw: Math.round(paw), plane: Math.round(Q.x), fromTail: +(((paw - (Q.x - Q.nd * planeLen() / 2)) * Q.nd) / planeLen()).toFixed(2) });
     if (S.catches.length > 100) S.catches.shift();
   }
 }
@@ -1207,8 +1263,8 @@ function drawPlanes(air) {
 }
 // the x he goes after in a chase (the ball, the plane once it is down), or null
 function chaseX(P) {
-  if (P.mode === 'ball') return ball ? ballPawX() : null;
-  if (P.mode === 'plane') return plane && plane.phase === 'rest' ? planePawX() : null;
+  if (P.mode === 'ball') return ball ? ballPawX(ballRestX()) : null;
+  if (P.mode === 'plane') return plane && plane.phase !== 'caught' ? planeAim() : null;
   return P.x;
 }
 
@@ -1230,7 +1286,7 @@ function playDecide(hub, from) {
   }
   if (hub === 'SS' && from === 'pounce-to-ss') {   // sat up by the ball (or where the lure was): he idles here now
     if (P.mode === 'plane' && P.result === 'missed' && P.tries < 1 && plane && plane.phase === 'rest') {   // it got away: once more
-      P.tries++; Object.assign(P, { phase: 'stand', walked: false, result: null, pinned: false, w: 0 }); return play(UP);
+      P.tries++; Object.assign(P, { phase: 'stand', walked: false, result: null, pinned: false, w: 0, aimed: false, air: false, eager: 0 }); return play(UP);
     }
     const fl = seg('floorL'); cat.play = null;
     if (S.idle && fl) Object.assign(S.idle, { spot: { key: 'here', seg: 'floorL', off: cat.fx - fl.x0 }, arrived: true });
@@ -1242,12 +1298,22 @@ function playDecide(hub, from) {
     P.phase = 'stand'; return play(UP);
   }
   if (hub === 'ST') {
-    if (P.mode === 'plane' && plane && (plane.phase === 'fly' || plane.phase === 'slide')) return hold('ST', 120);   // he watches it come down
     const want = chaseX(P);
     if (want == null) { cat.play = null; return decide(hub, from); }
-    if ((want - cat.fx) * cat.facing < 0.2 * S.size) return play('ws-turn');   // it is behind him (or under him): face it
-    const [minT, maxT] = pounceReach(), c = C['ball-pounce'], T = (want - cat.fx) * cat.facing - (c.tip[c.pinLandingFrame] - REFX) * V.k;
-    if (T > maxT && !P.walked && (P.mode === 'ball' || P.mode === 'plane')) {   // beyond one pounce: walk closer, once
+    const toy = P.mode === 'ball' || P.mode === 'plane';
+    const [minT, maxT] = pounceReach(P.mode === 'plane' ? PLANE_REACH : 1), c = C['ball-pounce'], off = (c.tip[c.pinLandingFrame] - REFX) * V.k;
+    const D = (want - cat.fx) * cat.facing, near = minT + off, T = D - off;
+    // under him, or closer than a pounce reaches either way (it slid under him, he came down from the wall onto it): turning
+    // round would leave it just as close (12-15: he turned on the spot for ever). He steps on past it, the way he faces (or,
+    // with no room there, the other way), to half a pounce beyond it; then it is behind him and he turns round to face it
+    if (toy && D > -near && D < near && (P.room || 0) < 2 && (P.turns || 0) < 4) {
+      P.room = (P.room || 0) + 1;
+      const L = seg(cat.seg), x = clamp(want + cat.facing * (off + (minT + maxT) / 2), L.x0, L.x1);
+      if ((x - want) * cat.facing >= near) { cat.path = [{ type: 'walk', seg: cat.seg, x }]; return startWalk(cat.path[0]); }
+      P.turns = (P.turns || 0) + 1; return play('ws-turn');
+    }
+    if (D < 0.2 * S.size && (P.turns || 0) < 4) { P.turns = (P.turns || 0) + 1; return play('ws-turn'); }   // behind him: face it
+    if (T > maxT && !P.walked && toy) {   // beyond one pounce: walk closer, once
       const L = seg(cat.seg), x = clamp(cat.fx + cat.facing * (T - (minT + maxT) / 2), L.x0, L.x1);
       P.walked = true; if (Math.abs(x - cat.fx) > 2) { cat.path = [{ type: 'walk', seg: cat.seg, x }]; return startWalk(cat.path[0]); }
     }
@@ -1256,6 +1322,15 @@ function playDecide(hub, from) {
   if (hub === 'CROUCH') {
     if (P.mode === 'ball' || P.mode === 'plane') {
       const want = chaseX(P); if (want == null) { P.end = true; return playBack('ws-to-crouch'); }   // it is gone
+      if (P.mode === 'ball' && ball && ball.v) return hold('CROUCH', 100);   // low, eyes on it, till it stops
+      if (P.mode === 'plane' && plane && plane.phase !== 'rest') {   // still gliding or skidding: he leaps at where it will be
+        if (P.eager == null) P.eager = plane.phase === 'fly' && drnd() < PLANE_EAGER ? rr(PLANE_EAGER_MS[0], PLANE_EAGER_MS[1]) : 0;
+        const lead = plantMs() + P.eager, left = plane.phase === 'fly' ? (1 - plane.fly.prog) * plane.fly.dur : 0;
+        if (left > lead + 20) return hold('CROUCH', Math.min(120, left - lead));   // low, his eyes on it
+        // too eager, he does not lead it enough either: his paws come down behind it
+        P.phase = 'pounce'; P.air = plane.phase === 'fly'; return startPounce(planePawX(planeAhead(plantMs() * (P.eager ? 0.3 : 1)).x), PLANE_REACH);
+      }
+      if (!P.aimed) { P.aimed = true; return hold('CROUCH', rr(AIM_MS[0], AIM_MS[1])); }
       if (P.w < P.wiggles) { P.w++; return play('crouch-wait'); } P.phase = 'pounce'; return startPounce(want);
     }
     P.ready = P.ready || S.simT;
@@ -1651,16 +1726,15 @@ function giftStep() {
   }
   if (k === 'ball') {
     if (!ball) { gift = null; return; }
-    if (ball.v) return;   // he waits for it to stop
-    gift = null; cat.goalVer = S.goalVer; cat.path = null;
-    cat.play = { mode: 'ball', phase: 'start', kick: true, gift: true, hit: true, wiggles: 1 + Math.floor(drnd() * 2), w: 0 };
+    gift = null;   // up at once, while it still rolls in (it used to wait for it to stop: Landy 12-15 「太端着」) cat.goalVer = S.goalVer; cat.path = null;
+    cat.play = { mode: 'ball', phase: 'start', kick: true, gift: true, hit: true, wiggles: drnd() < WIGGLE_NONE ? 0 : 1, w: 0 };
     S.plays.push({ mode: 'ball', gift: true, t: Math.round(S.simT), ball: Math.round(ball.x) }); if (S.plays.length > 100) S.plays.shift();
     return;
   }
   if (k === 'plane') {   // he gets up at once and watches it come down (playDecide holds him standing till it stops)
     if (!plane || plane.phase === 'caught') { gift = null; return; }
     gift = null; cat.goalVer = S.goalVer; cat.path = null;
-    cat.play = { mode: 'plane', phase: 'start', kick: true, gift: true, tries: 0, wiggles: 1 + Math.floor(drnd() * 2), w: 0 };
+    cat.play = { mode: 'plane', phase: 'start', kick: true, gift: true, tries: 0, wiggles: drnd() < WIGGLE_NONE ? 0 : 1, w: 0 };
     return;
   }
   if (k === 'draft') {
@@ -1859,6 +1933,7 @@ return {
   draftNext: (on = true, studyMs) => { if (!DRAFT) return false; draftNextStint = !!on; studyMsNext = studyMs != null ? studyMs : null; return true; },
   extrasNext: flags => { extrasNext = flags || null; return true; },
   planeState: () => plane,   // the live plane (a test may set it sliding)
+  ballState: () => ball,     // the live ball (a test may put it somewhere)
   walkTo: x => { measure(); const fl = seg(cat.seg); if (!fl) return false; goIdleAt({ key: 'forced', seg: cat.seg, off: x - fl.x0 }); return true; },
   hatZone: () => { if (!HAT) return null; const z = C['fs-hat'].hatZone, X = v => cat.fx + (v - REFX) * cat.facing * V.k, Y = v => cat.fy + (v - GROUND) * V.k;
     return { x0: Math.min(X(z[0]), X(z[2])), x1: Math.max(X(z[0]), X(z[2])), y0: Y(z[1]), y1: Y(z[3]) }; },

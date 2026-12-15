@@ -55,7 +55,9 @@ test('each semantic moment reports the scene with the fields that moved; a still
   const b = await body([{ kind: 'scene', status: 'not_found' }]);
   assert.ok(b.reports()[0].dirty.includes('pose'), 'not_found starts and saves a new scene');
   b.emit({ kind: 'body-preferences', behaviorEnabled: false });
-  for (let i = 0; i < 200; i++) { b.step(); if (b.brain.info().settled) break; }
+  // off, he may still change pose where he sits (a semantic moment): hold him on his hub frame, as a still cat
+  for (let i = 0; i < 300; i++) { b.step(); if (b.brain.info().settled && b.brain.info().kind === 'hub') break; }
+  b.brain.cat.holdMs = 1e9;
   b.step(60); await flush();
   const still = b.reports().length;
   b.step(200); await flush();

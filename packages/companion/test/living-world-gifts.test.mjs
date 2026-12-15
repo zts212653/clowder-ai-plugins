@@ -75,31 +75,38 @@ test('纸箱: it fades in beside him and he jumps up onto it; a ball given then 
   assert.equal(w.brain.info().seg, 'floorL');
 });
 
-test('纸飞机: from the edge behind him, over his head, down in front of him nose first; he stands to watch, then catches it with his paw on its middle', () => {
-  const w = sitting(0.3, 'right');
-  const cat0 = w.brain.info().fx, size = w.brain.S.size, top = w.brain.catRect().y;
-  const floor = w.brain.segs().find(s => s.id === 'floorL').y;
-  assert.equal(w.engine.give('plane'), true);
-  const Q = w.brain.planeState();
-  assert.equal(Q.nd, 1, 'nose the way he faces');
-  assert.ok(Q.x < 0, 'it comes in from the screen\'s edge behind him');
-  let lowestOverHim = Infinity, crouchedInFlight = false;
-  until(w, 4000, () => {
-    const q = w.brain.planeState();
-    const r = w.brain.catRect();
-    if (q.phase === 'fly' && q.x > r.x && q.x < r.x + r.w) lowestOverHim = Math.min(lowestOverHim, floor - q.h);
-    if (q.phase === 'fly' && /crouch|pounce/.test(w.brain.info().clip)) crouchedInFlight = true;
-    return q.phase === 'rest';
-  });
-  assert.ok(lowestOverHim < top, 'it passes over the top of his frame');
-  assert.equal(crouchedInFlight, false, 'he watches it come down, he does not hunt it in the air');
-  const rest = w.brain.planeState().x;
-  assert.ok((rest - cat0) / size > 2.4 && (rest - cat0) / size < 3.8, `it comes to rest in front of him (${((rest - cat0) / size).toFixed(2)} heights)`);
-  assert.ok(until(w, 20000, () => w.brain.planeState().phase === 'caught'), 'caught');
-  const c = w.brain.motion().catches.at(-1);
-  assert.equal(c.result, 'caught');
-  assert.ok(c.fromTail > 0.4 && c.fromTail < 0.6, `the paw on its middle, the bent nose ahead (${c.fromTail} of its length from the tail)`);
-  assert.equal(w.brain.planeState().x, rest, 'pinned where it lay, never pulled to the paw');
+test('纸飞机: from the edge behind him, over his head, gliding down in front of him; he leaps while it is still in the air and his paws bring it down as it touches down', () => {
+  // Landy 12-15: 「纸飞机在天上的时候，猫就会扑」 (it used to land first; he stood and watched, then pounced as at the ball)
+  let air = 0, caught = 0;
+  for (const seed of [7, 8, 9, 10, 11, 12]) {
+    const w = sitting(0.3, 'right', { seed });
+    const top = w.brain.catRect().y, floor = w.brain.segs().find(s => s.id === 'floorL').y;
+    assert.equal(w.engine.give('plane'), true);
+    const Q = w.brain.planeState(), touchdown = Q.fly.p[3][0];
+    assert.equal(Q.nd, 1, 'nose the way he faces');
+    assert.ok(Q.x < 0, 'it comes in from the screen\'s edge behind him');
+    let lowestOverHim = Infinity, leapH = null;
+    until(w, 6000, i => {
+      const q = w.brain.planeState(), r = w.brain.catRect();
+      if (q.phase === 'fly' && q.x > r.x && q.x < r.x + r.w) lowestOverHim = Math.min(lowestOverHim, floor - q.h);
+      if (leapH == null && i.clip === 'ball-pounce') leapH = q.phase === 'fly' ? q.h : 0;
+      return q.phase === 'caught' || w.brain.motion().catches.length > 0;
+    });
+    assert.ok(lowestOverHim < top, 'it passes over the top of his frame');
+    const c = w.brain.motion().catches[0];
+    assert.ok(c, `seed ${seed}: he went for it before it came to rest`);
+    if (c.air && c.result === 'caught') {
+      air++;
+      assert.ok(leapH > 0.1 * w.brain.S.size, `seed ${seed}: he left the floor while it was still up (${Math.round(leapH)} px)`);
+      assert.ok(c.fromTail > 0.35 && c.fromTail < 0.7, `seed ${seed}: his paw on its middle (${c.fromTail} of its length from the tail)`);
+      // never pulled to the paw: it stops where its own glide had it
+      const x = w.brain.planeState().x;
+      assert.ok((x - touchdown) * Q.nd > -0.05 * w.brain.S.size && (x - Q.rest) * Q.nd < 1, `seed ${seed}: pinned on its own path (${Math.round(x)}, touchdown ${Math.round(touchdown)}, rest ${Math.round(Q.rest)})`);
+    }
+    if (until(w, 20000, () => w.brain.planeState().phase === 'caught')) caught++;
+  }
+  assert.ok(air >= 4, `mostly caught in the air (${air} of 6)`);
+  assert.equal(caught, 6, 'and every one caught in the end');
 });
 
 test('纸飞机 that slid on past the paw before it came down: a miss, and he goes after it once more', () => {
@@ -176,6 +183,28 @@ test('his own sheet and his own ball never lie on each other: a stint with a she
       if (!ball || !sheet || ball.v) continue;
       const r = 30 * w.brain.V.k;
       assert.ok(ball.x + r <= sheet[0] || ball.x - r >= sheet[1], `seed ${seed} at ${w.now()}: the ball at ${ball.x} lies on the sheet ${sheet}`);
+    }
+  }
+});
+
+test('a toy right under him (or closer than one pounce): he steps past it, turns round and pounces, never turning on the spot for ever', () => {
+  for (const kind of ['ball', 'plane']) {
+    for (const facing of ['right', 'left']) {
+      const w = sitting(0.5, facing);
+      const x = w.brain.info().fx;
+      w.engine.give(kind);
+      // the toy is put down right where he sits
+      if (kind === 'ball') Object.assign(w.brain.ballState(), { x, v: 0 });
+      else Object.assign(w.brain.planeState(), { phase: 'rest', x, h: 0, v: 0, fly: null, rest: x });
+      let flips = 0, side = w.brain.info().facing;
+      const ok = until(w, 20000, i => {
+        if (i.facing !== side) { flips++; side = i.facing; }
+        return w.brain.motion().pounces.length > 0;
+      });
+      assert.ok(ok, `${kind} ${facing}: he gets to it (${flips} turns)`);
+      assert.ok(flips <= 2, `${kind} ${facing}: ${flips} turns`);
+      const p = w.brain.motion().pounces.at(-1);
+      assert.ok(Math.abs(p.pawAt - p.want) < 0.2 * w.brain.S.size, `${kind} ${facing}: his paw comes down on it (${p.pawAt} for ${p.want})`);
     }
   }
 });
