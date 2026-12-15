@@ -3222,6 +3222,23 @@
       ],
       "versions": [
         {
+          "version": "0.1.1-alpha.3",
+          "contractVersion": "0.4.0-candidate.0",
+          "manifestPath": "plugin.yaml",
+          "artifact": {
+            "kind": "npm",
+            "packageName": "@clowder-ai/feedback",
+            "version": "0.1.1-alpha.3",
+            "tarballUrl": "https://registry.npmjs.org/@clowder-ai/feedback/-/feedback-0.1.1-alpha.3.tgz",
+            "integrity": "sha512-hjNVT2C1+ohi/K0DE4pmDXGhyFW//8/Ap7Puh+rWb8H1ovkYt2vkqUQlD2yZsu2BoFX/bS3QZzIxNBjpGw2qNg==",
+            "shasum": "d0a97fffc1bb28055801dc24cfffcde355eda43f",
+            "provenance": {
+              "repository": "https://github.com/zts212653/clowder-ai-plugins",
+              "sourceDirectory": "packages/feedback"
+            }
+          }
+        },
+        {
           "version": "0.1.1-alpha.2",
           "contractVersion": "0.4.0-candidate.0",
           "manifestPath": "plugin.yaml",
