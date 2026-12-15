@@ -1,0 +1,56 @@
+import Foundation
+import XCTest
+@testable import CatCafeKit
+
+/// The phone asks the gateway for the watch's key and hands it over; all made up (public repository).
+final class WatchHandoffTests: XCTestCase {
+    private let endpoint = GatewayEndpoint(host: "mac.local", ip: "192.0.2.10", port: 8743, fingerprint: String(repeating: "ab", count: 32))
+
+    override func tearDown() {
+        StubProtocol.reset()
+        super.tearDown()
+    }
+
+    func testPairWatchPostsTheNameWithThePhoneKey() async throws {
+        StubProtocol.answer(status: 200, body: #"{"deviceId":"dev_watch01","deviceKey":"mgk_demo_watch"}"#)
+        let client = GatewayClient(endpoint: endpoint, deviceKey: "mgk_demo_phone", protocolClasses: [StubProtocol.self])
+        let key = try await client.pairWatch(deviceName: "Demo Watch")
+        XCTAssertEqual(key, WatchKeyResponse(deviceId: "dev_watch01", deviceKey: "mgk_demo_watch"))
+        let sent = StubProtocol.recorded
+        XCTAssertEqual(sent.map(\.method), ["POST"])
+        XCTAssertEqual(sent.map(\.path), ["/v1/devices/watch"])
+        XCTAssertEqual(sent.map(\.authorization), ["Bearer mgk_demo_phone"])
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: sent[0].body), ["deviceName": "Demo Watch"])
+    }
+
+    func testAWatchKeyIsRefusedLikeAnyGatewayError() async throws {
+        StubProtocol.answer(status: 403, body: #"{"code":"phone_only","message":"Only a paired iPhone can pair a watch"}"#)
+        let client = GatewayClient(endpoint: endpoint, deviceKey: "mgk_demo_watch", protocolClasses: [StubProtocol.self])
+        do {
+            _ = try await client.pairWatch(deviceName: "x")
+            XCTFail("expected a refusal")
+        } catch let error as GatewayError {
+            XCTAssertEqual(error.code, "phone_only")
+        }
+    }
+
+    func testTheHandoffCarriesThePhoneAddressWithTheWatchOwnIdAndKey() throws {
+        let phone = PairedGateway(endpoint: endpoint, deviceId: "dev_phone01", ownerName: "Demo", pairedAt: 1_700_000_000_000)
+        let handoff = WatchHandoff(phone: phone, watchKey: WatchKeyResponse(deviceId: "dev_watch01", deviceKey: "mgk_demo_watch"))
+        XCTAssertEqual(handoff.gateway.endpoint, endpoint)
+        XCTAssertEqual(handoff.gateway.deviceId, "dev_watch01")
+        XCTAssertEqual(handoff.gateway.ownerName, "Demo")
+        XCTAssertEqual(handoff.deviceKey, "mgk_demo_watch")
+
+        let context = try handoff.context()
+        XCTAssertEqual(WatchHandoff(context: context), handoff)
+        XCTAssertNil(WatchHandoff(context: [:]))
+        XCTAssertNil(WatchHandoff(context: [WatchHandoff.contextKey: Data("{}".utf8)]))
+    }
+
+    func testTheWatchKeyRequestSaysWhichKeyWasRefused() {
+        XCTAssertEqual(WatchKeyRequest.refusedDeviceId(in: WatchKeyRequest.message(refusedDeviceId: nil)), "")
+        XCTAssertEqual(WatchKeyRequest.refusedDeviceId(in: WatchKeyRequest.message(refusedDeviceId: "dev_watch01")), "dev_watch01")
+        XCTAssertNil(WatchKeyRequest.refusedDeviceId(in: ["other": 1]))
+    }
+}

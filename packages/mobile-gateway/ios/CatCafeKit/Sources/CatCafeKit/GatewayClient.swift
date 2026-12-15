@@ -93,6 +93,13 @@ public final class GatewayClient: @unchecked Sendable {
         return try decode(PairResponse.self, data)
     }
 
+    /// The watch's own key, asked for by the paired phone; a key it handed out before stops working.
+    public func pairWatch(deviceName: String) async throws -> WatchKeyResponse {
+        let body = try encoder.encode(["deviceName": deviceName])
+        let (data, _) = try await perform("POST", path: ["v1", "devices", "watch"], body: body)
+        return try decode(WatchKeyResponse.self, data)
+    }
+
     /// Returns the decoded home and the raw body (for the on-disk cache).
     public func home() async throws -> (HomeResponse, Data) {
         let (data, _) = try await perform("GET", path: ["v1", "home"])

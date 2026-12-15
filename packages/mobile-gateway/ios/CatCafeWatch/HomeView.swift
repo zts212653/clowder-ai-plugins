@@ -1,0 +1,88 @@
+import CatCafeKit
+import SwiftUI
+
+/// Raise the wrist: who is waiting for him, then the conversations he goes back to, in the host's order.
+struct HomeView: View {
+    @Environment(WatchModel.self) private var model
+
+    var body: some View {
+        List {
+            if let home = model.home {
+                if !home.waiting.isEmpty {
+                    Section {
+                        ForEach(home.waiting) { item in
+                            NavigationLink(value: item.conversationId) { WaitingRow(item: item) }
+                                .accessibilityIdentifier("waiting-\(item.id)")
+                        }
+                    } header: {
+                        Label("\(home.waiting.count) waiting", systemImage: "circle.fill")
+                            .labelStyle(DotLabel(color: WatchPalette.waiting))
+                    }
+                }
+                Section {
+                    ForEach(home.rows) { star in
+                        NavigationLink(value: star.id) { StarRow(star: star, status: model.status(of: star.id)) }
+                            .accessibilityIdentifier("star-\(star.id)")
+                    }
+                }
+                if model.link == .offline {
+                    Text("Can't reach home").font(.footnote).foregroundStyle(WatchPalette.muted)
+                }
+            } else if model.link == .offline {
+                Text("Can't reach home").foregroundStyle(WatchPalette.muted)
+            } else {
+                ProgressView()
+            }
+        }
+        .navigationTitle("Cat Café")
+        .accessibilityIdentifier("home")
+    }
+}
+
+private struct WaitingRow: View {
+    let item: WaitingItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                CatAvatar(cat: item.cat, size: 18)
+                Text(item.cat?.name ?? item.conversationName).font(.headline).lineLimit(1)
+            }
+            Text(item.ask ?? item.line).font(.footnote).lineLimit(3)
+            Text(item.conversationName).font(.caption2).foregroundStyle(WatchPalette.muted).lineLimit(1)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct StarRow: View {
+    let star: HomeStar
+    let status: ConversationStatus?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                if star.waiting != nil { Circle().fill(WatchPalette.waiting).frame(width: 6, height: 6) }
+                Text(star.name).font(.body).lineLimit(1)
+            }
+            if let status {
+                Text(status.watchText)
+                    .font(.footnote)
+                    .foregroundStyle(status.isActive ? WatchPalette.active : WatchPalette.muted)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct DotLabel: LabelStyle {
+    let color: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            configuration.title
+        }
+    }
+}

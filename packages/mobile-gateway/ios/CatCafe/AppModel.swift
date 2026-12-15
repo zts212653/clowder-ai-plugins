@@ -49,6 +49,7 @@ final class AppModel {
     @ObservationIgnored let disk = DiskStore()
     @ObservationIgnored let avatars = AvatarCache()
     @ObservationIgnored private let pairingStore = PairingStore()
+    @ObservationIgnored private let watchLink = WatchLink()
     @ObservationIgnored private var stores: [String: ConversationStore] = [:]
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var lastEventId: String?
@@ -80,6 +81,11 @@ final class AppModel {
         } else {
             phase = .pairing(notice: nil)
         }
+        watchLink.current = { [weak self] in
+            guard let self, let paired = self.paired, let client = self.client else { return nil }
+            return (paired, client)
+        }
+        watchLink.activate()
     }
 
     var nowMs: EpochMs { Date().epochMs + serverSkewMs }
@@ -136,6 +142,7 @@ final class AppModel {
     /// Called when the app becomes active and after pairing. Safe to call repeatedly.
     func start() {
         guard client != nil else { return }
+        watchLink.offer()
         Task { await refreshHome() }
         if eventTask == nil { startEvents() }
     }
