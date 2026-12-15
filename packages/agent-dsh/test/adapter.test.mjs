@@ -257,6 +257,32 @@ test('DSH prepares startup identity and sends only the admitted user prompt', as
   ]);
 });
 
+test('DSH reports unavailable resume routes without opening a replacement or exposing provider details', async (t) => {
+  const actions = actionsFor(t);
+  for (const [data, code, reason] of [
+    [{ details: 'no adapter registered for provider "old-private"' }, 'resume_unavailable', 'dsh_resume_provider_unavailable'],
+    [{ details: 'pi-ai provider "old-private" has no configured model "retired"' }, 'resume_unavailable', 'dsh_resume_model_unavailable'],
+    [{ reason: 'session_not_found' }, 'resume_unavailable'],
+    [{ details: 'EACCES: old-private' }, 'failed', 'dsh_resume_file_access'],
+    [{ details: 'other old-private error' }, 'failed', 'dsh_resume_unclassified'],
+  ]) {
+    for (const onUnavailable of ['fail', 'start_new']) {
+      const { context, requests, terminated } = dshStdioFixture({
+        methods: {
+          'session/resume': ({ fail }) => fail({ code: -32603, message: 'Internal error', data }),
+        },
+      });
+      const result = await actions.openSession({ ...open, resume: { nativeSessionId: 'old', onUnavailable } }, context);
+      assert.equal(result.ok, false);
+      assert.equal(result.code, code);
+      assert.equal(result.reason?.split(':')[0], reason);
+      assert.doesNotMatch(result.reason ?? '', /old-private/);
+      assert.deepEqual(requests.map(([method]) => method), ['initialize', 'session/resume']);
+      assert.deepEqual(terminated, ['host']);
+    }
+  }
+});
+
 test('DSH releases a wrong resume binding and rejects an unknown native stop reason', async (t) => {
   const actions = actionsFor(t);
   const { context, requests, terminated } = dshStdioFixture({

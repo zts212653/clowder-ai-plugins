@@ -59,12 +59,23 @@ export function dshOpenFailure(resume, error) {
   if (!(error instanceof DshAcpError) || error.code !== -32603)
     return { ok: false, code: 'resume_unavailable', reason: 'DeepSeek Harness did not open the expected native session' };
   const detail = typeof error.data?.details === 'string' ? error.data.details : '';
+  // Only the Host may decide whether to reopen with history or require an exact resume.
+  if (/^no adapter registered for provider "[^"\r\n]{1,128}"$/.test(detail))
+    return {
+      ok: false,
+      code: 'resume_unavailable',
+      reason: 'dsh_resume_provider_unavailable: 原会话的模型提供方已停用。请恢复原提供方，或归档该成员的旧会话后重新发送。历史已保留。',
+    };
+  if (/^pi-ai provider "[^"\r\n]{1,128}" has no configured model "[^"\r\n]{1,128}"$/.test(detail))
+    return {
+      ok: false,
+      code: 'resume_unavailable',
+      reason: 'dsh_resume_model_unavailable: 原会话的模型已不可用。请恢复原模型，或归档该成员的旧会话后重新发送。历史已保留。',
+    };
   const reason = [
     [/^mcp-client\([A-Za-z0-9_-]{1,32}\): initial connection or tool synchronization failed\b/, 'dsh_resume_mcp_startup: 恢复会话时工具服务启动失败，已保留原历史。'],
     [/^session "[^"\r\n]{1,128}" is already owned by an active write handle$/, 'dsh_resume_write_lease: 原会话仍有写入者，已保留原历史。'],
     [/^(EACCES|EPERM|EBUSY):/, 'dsh_resume_file_access: 无法打开原会话文件，已保留原历史。'],
-    [/^no adapter registered for provider "[^"\r\n]{1,128}"$/, 'dsh_resume_provider_unavailable: 原会话所用模型提供方未在当前成员启用，已保留原历史。'],
-    [/^pi-ai provider "[^"\r\n]{1,128}" has no configured model "[^"\r\n]{1,128}"$/, 'dsh_resume_model_unavailable: 原会话所用模型未在当前成员配置，已保留原历史。'],
   ].find(([pattern]) => pattern.test(detail))?.[1];
   // The exact Desktop reports missing journals as an internal error too.
   return error.data?.reason === 'session_not_found' || error.data?.details?.code === 'ENOENT'
