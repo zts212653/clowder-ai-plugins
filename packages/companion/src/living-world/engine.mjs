@@ -58,15 +58,17 @@ export function createDirectorEngine({ data, now = () => performance.now(), stan
    * whole box when it fits the room his largest frame leaves in the budget, else a band along its top, at least GRIP_MIN. */
   function boxGrip() {
     const b = brain.boxGeom(); if (!b || !brain.ready() || !(e.saveBox && e.sceneKept())) return null;
-    const spare = HIT_SHARE_BUDGET * view.W * view.H - largestHit * view.k * view.k;
+    const b2 = ballWindowRect(), spare = HIT_SHARE_BUDGET * view.W * view.H - largestHit * view.k * view.k - (b2 ? b2.width * b2.height : 0);
     const lid = 0.07 * brain.S.size, whole = windowRect({ x: b.x0, y: b.top - lid, w: b.w, h: b.h + lid });
     if (!whole || !brain.boxHit(b.x0 + b.w / 2, b.top)) return null;
     if (whole.width * whole.height <= spare) return whole;
     whole.height = Math.min(whole.height, Math.floor(spare / whole.width));
     return whole.height >= GRIP_MIN ? whole : null;
   }
-  /** Where a press is his: his frame's box (the press itself is tested on his drawn pixels) and the box's grip. */
-  function hitRects() { return [catWindowRect(), boxGrip()].filter(Boolean); }
+  /** His paper ball, to take and throw (Landy 12-15): a little more than its size. */
+  function ballWindowRect() { return brain.ready() ? windowRect(brain.ballRect()) : null; }
+  /** Where a press is his: his frame's box (the press itself is tested on his drawn pixels), the box's grip and his ball. */
+  function hitRects() { return [catWindowRect(), boxGrip(), ballWindowRect()].filter(Boolean); }
   function anchorRect() { return catWindowRect(); }
   function menuHit(x, y) { return brain.ready() && brain.catHit(x, y); }
 
@@ -85,7 +87,7 @@ export function createDirectorEngine({ data, now = () => performance.now(), stan
     return {
       schemaVersion: SCHEMA_VERSION,
       pose: { hub: sc.hub, facing: sc.facing < 0 ? 'left' : 'right', x: sc.x },
-      ball: sc.ball ? { x: sc.ball.x, h: 0, ceil: false } : null,
+      ball: sc.ball ? { x: sc.ball.x, h: sc.ball.h, ceil: sc.ball.ceil } : null,
       paper: sc.paper ? { x: sc.paper.x, side: sc.paper.side, key: sc.paper.key } : null,
       hat: { askew: false },
       activity: { kind: null, frame: 0 },
@@ -102,7 +104,7 @@ export function createDirectorEngine({ data, now = () => performance.now(), stan
     brain.restoreScene({
       x: isShare(pose.x) ? pose.x : undefined, facing: FACING[pose.facing] || 1, hub: pose.hub,
       paper: paper && isShare(paper.x) ? { x: paper.x, side: paper.side === -1 ? -1 : 1, key: typeof paper.key === 'string' ? paper.key : 'here' } : null,
-      ball: ball && isShare(ball.x) ? { x: ball.x } : null,
+      ball: ball && isShare(ball.x) ? { x: ball.x, h: isShare(ball.h) ? ball.h : 0, ceil: ball.ceil === true } : null,
       box: box && isShare(box.x) ? { x: box.x } : null,
     });
     return true;
@@ -145,7 +147,7 @@ export function createDirectorWatch(engine, onMoment) {
   function read() {
     const sc = engine.brain.sceneState(), info = engine.brain.info();
     if (info.settled) settledAt = [sc.hub, Math.round(sc.x * 100)];
-    const ball = sc.ball && !info.ball?.v ? Math.round(sc.ball.x * 100) : 'moving';
+    const B = info.ball, ball = sc.ball && B && !(B.v || B.air || B.held) ? [Math.round(sc.ball.x * 100), B.ceil] : 'moving';
     return JSON.stringify([settledAt, sc.paper ? Math.round(sc.paper.x * 100) : null, sc.ball ? ball : null, sc.box ? Math.round(sc.box.x * 100) : null, engine.boxDrops || 0]);
   }
   return {

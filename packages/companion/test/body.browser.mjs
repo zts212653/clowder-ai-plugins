@@ -102,10 +102,10 @@ test('逗宪宪 in the real page: a paper ball rolls in and he goes after it; a 
   try {
     await page.evaluate(() => {
       window.__clips = [];
-      window.__seen = { ballOut: false, flying: [], phases: [] };
+      window.__seen = { ballFirst: null, flying: [], phases: [] };
       setInterval(() => {
         const c = window.__xxCat();
-        if (c.ball && (c.ball.x < 0 || c.ball.x > c.room[0])) window.__seen.ballOut = true;
+        if (c.ball && window.__seen.ballFirst === null) window.__seen.ballFirst = c.ball.x / c.room[0];
         if (c.plane) {
           if (c.plane.phase === 'fly') window.__seen.flying.push(c.plane.h);
           if (window.__seen.phases.at(-1) !== c.plane.phase) window.__seen.phases.push(c.plane.phase);
@@ -114,7 +114,8 @@ test('逗宪宪 in the real page: a paper ball rolls in and he goes after it; a 
     });
     await give(page, 'ball');
     await page.waitForFunction(() => window.__clips.includes('ball-pounce'), null, { timeout: 30000 });
-    assert.equal(await page.evaluate(() => window.__seen.ballOut), true, 'the ball rolls in from beyond the edge of the screen');
+    const first = await page.evaluate(() => window.__seen.ballFirst);
+    assert.ok(first < 0.08 || first > 0.92, `the ball rolls in from the edge of the screen (first seen at ${first.toFixed(2)} of its width)`);
     await page.waitForFunction(() => window.__sent.some(c => c.kind === 'scene.report' && c.snapshot.ball), null, { timeout: 20000 });
 
     await page.evaluate(() => { window.__clips = []; });
@@ -227,6 +228,33 @@ test('autonomous activity off (body-preferences), sent after he settled in: he s
     await page.waitForFunction(() => window.__clips.includes('ball-pounce'), null, { timeout: 30000 });
     await page.evaluate(() => window.__emit({ kind: 'body-preferences', behaviorEnabled: true }));
     assert.equal((await cat()).behavior, true, 'and back on');
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test('the paper ball in a real hand: a press on it takes it, a fling throws it, and he goes after it where it comes to rest', async () => {
+  const snapshot = {
+    schemaVersion: 1, pose: { hub: 'FS', facing: 'right', x: 0.3 }, ball: { x: 0.45, h: 0, ceil: false }, paper: null,
+    hat: { askew: false }, activity: { kind: null, frame: 0 }, lastSolo: null,
+  };
+  const { page, errors, sent, cat } = await openBody({ kind: 'scene', status: 'found', revision: 2, snapshot });
+  try {
+    await page.evaluate(() => { window.__emit({ kind: 'body-preferences', behaviorEnabled: false }); window.__clips = []; });
+    const rects = (await sent('body.hit')).at(-1).rects;
+    assert.equal(rects.length, 2, 'his region and his ball');
+    const ball = rects[1], [x, y] = [ball.x + ball.width / 2, ball.y + ball.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 20, y - 120, { steps: 3 });
+    assert.equal((await cat()).ball.held, true, 'in the hand');
+    await page.mouse.move(x + 260, y - 320, { steps: 3 });
+    await page.mouse.up();
+    await page.waitForFunction(() => window.__xxCat().ball.air, null, { timeout: 2000 });
+    await page.waitForFunction(() => window.__clips.includes('ball-pounce'), null, { timeout: 30000 });
+    await page.waitForFunction(() => window.__sent.some(c => c.kind === 'scene.report' && c.dirty.includes('ball')), null, { timeout: 20000 });
+    assert.equal((await sent('body.menu')).length, 0, 'a throw is never a call');
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

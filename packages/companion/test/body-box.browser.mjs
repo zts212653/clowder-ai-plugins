@@ -4,7 +4,7 @@ import { AREA, give, openBody } from './body-browser-fixture.mjs';
 import { saved } from './living-world-fixture.mjs';
 
 test('two real touch pointers: releasing the old hand leaves the replacement hand dragging until its own release', async () => {
-  const { page, sent, cat, errors } = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ box: { x: 0.2 } }) }, AREA, { hasTouch: true });
+  const { page, sent, cat, errors } = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ box: { x: 0.2 }, ball: null }) }, AREA, { hasTouch: true });
   try {
     await page.evaluate(({ width, height }) => {
       window.__emit({ kind: 'body-preferences', behaviorEnabled: false });
@@ -48,7 +48,7 @@ test('two real touch pointers: releasing the old hand leaves the replacement han
 
 for (const end of ['pointercancel', 'lostpointercapture', 'hidden']) {
   test(`a real captured box drag ending with ${end} returns to its saved place without writing the candidate`, async () => {
-    const { page, sent, cat, errors } = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ box: { x: 0.2 } }) });
+    const { page, sent, cat, errors } = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ box: { x: 0.2 }, ball: null }) });
     try {
       await page.evaluate(({ width, height }) => {
         window.__emit({ kind: 'body-preferences', behaviorEnabled: false });
@@ -91,7 +91,7 @@ for (const end of ['pointercancel', 'lostpointercapture', 'hidden']) {
 test('a Host that stores the box: it joins the click region, a drag moves it and the drop is reported; with an unreadable scene it stays out', async () => {
   // he sits at 0.7, his box at 0.2 (a scene that has one: there is none until a scene or you bring one, and one you just
   // brought he sits on, where it does not move)
-  const kept = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ pose: { hub: 'FS', facing: 'left', x: 0.7 }, box: { x: 0.2 } }) });
+  const kept = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ pose: { hub: 'FS', facing: 'left', x: 0.7 }, box: { x: 0.2 }, ball: null }) });
   try {
     await kept.page.evaluate(({ width, height }) => {
       window.__emit({ kind: 'body-preferences', behaviorEnabled: false });
@@ -128,7 +128,7 @@ test('a Host that stores the box: it joins the click region, a drag moves it and
 
 test('a big cat on a small screen (1024x640, standHeight 250): the box offers a band along its rim; a real drag on it moves the box and is reported', async () => {
   const small = { width: 1024, height: 640 };
-  const { page, errors, sent, cat } = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ pose: { hub: 'FS', facing: 'left', x: 0.75 }, box: { x: 0.25 } }) }, small);
+  const { page, errors, sent, cat } = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ pose: { hub: 'FS', facing: 'left', x: 0.75 }, box: { x: 0.25 }, ball: null }) }, small);
   try {
     await page.evaluate(({ width, height }) => {
       window.__emit({ kind: 'body-preferences', behaviorEnabled: false });

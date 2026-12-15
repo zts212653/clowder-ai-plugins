@@ -76,7 +76,7 @@ const ready = () => atlases.every(Boolean);
 const S = {
   size: 150, paused: false, simT: 0, goal: { kind: 'idle' }, goalVer: 1, idle: null, behavior: true,
   ptr: { x: -1, y: -1, at: -1e9, restSince: 0, hist: [], down: null, stillNear: 0, stroke: { ax: [0, 0], ay: [0, 0], turns: [], last: 0, on: false } },
-  exitLog: [], fades: [], jumps: [], walks: [], climbs: [], drops: [], drafts: [], extras: [], plays: [], rolls: [], pounces: [], catches: [], idleLoops: 0,
+  exitLog: [], fades: [], jumps: [], walks: [], climbs: [], drops: [], drafts: [], extras: [], plays: [], rolls: [], pounces: [], catches: [], throws: [], fetches: [], idleLoops: 0,
 };
 const reduced = () => reducedMotion();
 const V = { W: 0, H: 0, dpr: 1, k: kOf(S.size) };
@@ -309,7 +309,10 @@ function ended() {
 // walking up to it at PLAY_X (Landy 12-15: 「太刻意、太端着……一板一眼」, every step a whole deliberate clip); the pounce,
 // the pin and calming down afterwards keep their own pace
 const PLAY_X = 1.6, PLAY_FAST = new Set(['fs-to-ws', 'ss-to-ws', 'loaf-to-ss', 'nap-to-ss', 'ws-turn', 'ws-to-crouch', 'walk-start', 'walk', 'walk-stop']);
-const playX = () => (cat.play && !cat.play.end && !cat.back && PLAY_FAST.has(cat.clip) ? PLAY_X : 1);
+// fetching his ball from up top is play too: to the wall, up it and along under the top edge
+const FETCH_FAST = new Set([...PLAY_FAST, 'ws-to-climb', 'climb', 'climb-to-hang', 'shimmy']);
+const fetching = () => !!((cat.wall && cat.wall.fetch === true) || (!cat.wall && S.idle && S.idle.trip && S.idle.trip.fetch && !S.idle.trip.done));
+const playX = () => ((cat.play && !cat.play.end && !cat.back && PLAY_FAST.has(cat.clip)) || (fetching() && FETCH_FAST.has(cat.clip)) ? PLAY_X : 1);
 function frameMs() { return clipFrameMs() / playX(); }
 function clipFrameMs() {
   const c = clip();
@@ -434,7 +437,7 @@ function startClimb(st) {
   const L = st.to === 'bar' ? seg('top') : seg(st.to); if (!L) { cat.path = null; return decide('ST', 'climb'); }
   cat.path.shift();
   if (st.trip) st.trip.done = true;
-  cat.wall = { side: st.side, to: st.to, shimmy: st.trip ? st.trip.shimmy : 0, x0: cat.fx, y0: cat.fy, run: null, off: null, drop: null, down: !!st.down };
+  cat.wall = { side: st.side, to: st.to, shimmy: st.trip ? st.trip.shimmy : 0, fetch: !!(st.trip && st.trip.fetch), x0: cat.fx, y0: cat.fy, run: null, off: null, drop: null, down: !!st.down };
   S.climbs.push({ from: cat.seg, to: st.to, side: st.side, carried: Math.round(wallFx(st.side) - cat.fx), dy: Math.round((st.to === 'bar' ? hangFy() : L.y) - cat.fy), trip: !!st.trip, headFirst: !!st.down });
   if (S.climbs.length > 100) S.climbs.shift();
   cat.seg = null; play(st.down ? 'ws-to-climb-down' : 'ws-to-climb');
@@ -514,7 +517,15 @@ function dropLine() {
 function wallNext(hub, from) {
   const W = cat.wall;
   if (cat.goalVer !== S.goalVer) { cat.goalVer = S.goalVer; cat.path = null; W.to = W.down ? downTarget() : W.to === 'bar' && hub === 'CLIMB' && S.goal.kind === 'idle' && S.idle && S.idle.trip ? 'bar' : wallTarget(); W.shimmy = 0; }
-  if (hub === 'ST') { cat.wall = null; return decide('ST', from); }   // standing on a line again (got off, or landed)
+  if (hub === 'ST') {   // standing on a line again (got off, or landed); from a fetch, straight after the ball he knocked down
+    cat.wall = null;
+    if (W.fetch && gift && gift.kind === 'ball' && ball && !ball.held && !ball.ceil && cat.seg === 'floorL') {
+      gift = null; cat.play = { mode: 'ball', phase: 'stand', gift: true, hit: true, wiggles: 0, w: 0 };
+      S.plays.push({ mode: 'ball', fetched: true, t: Math.round(S.simT), ball: Math.round(ball.x) }); if (S.plays.length > 100) S.plays.shift();
+      return playDecide('ST', from);
+    }
+    return decide('ST', from);
+  }
   if (hub === 'CLIMBD') {   // head down on the wall: down to just above the line, then off onto it
     const L = seg(W.to) || seg('floorL'), y = L.y - offDownPx();
     if (Math.abs(cat.fy - y) > 0.3 * downCycPx()) return startRun(y);
@@ -532,6 +543,7 @@ function wallNext(hub, from) {
   if (hub === 'HANG') {
     if (from === 'climb-to-hang') return hold('HANG', 250);   // a beat hanging before he moves
     if (W.shimmy > 0) { W.run = { n: W.shimmy }; W.shimmy = 0; return play('shimmy', 0); }
+    if (W.fetch && knockBall()) { W.fetch = 'knocked'; return hold('HANG', 260); }   // a swipe ahead: it falls; a beat, then after it
     W.drop = { line: dropLine().id };
     S.drops.push({ to: W.drop.line, x: Math.round(cat.fx), dy: Math.round(seg(W.drop.line).y - cat.fy) }); if (S.drops.length > 100) S.drops.shift();
     return play('hang-drop');
@@ -970,14 +982,16 @@ function onSheet(x) {
 }
 function placeBall(x, born) {
   if (ball) oldBall = { ...ball, v: 0, gone: born };
-  ball = { seg: 'floorL', x, rot: 0, v: 0, a: 0, dir: 0, born };
+  ball = { seg: 'floorL', x, rot: 0, v: 0, a: 0, dir: 0, born, h: 0, vx: 0, vh: 0, air: false, held: false, ceil: false };
 }
 function rollBall(dir, dist) {
   const T2 = ROLL_MS / 1000; ball.v = 2 * dist / T2; ball.a = ball.v / T2; ball.dir = dir;
   S.rolls.push({ t: Math.round(S.simT), from: Math.round(ball.x), dir, dist: Math.round(dist) }); if (S.rolls.length > 100) S.rolls.shift();
 }
 function updateBall(dt) {
-  if (!ball || !ball.v) return;
+  if (!ball || ball.held || ball.ceil) return;   // in your hand (pointerMove places it), or stuck under the top edge
+  if (ball.air) { flyBall(ball, dt); if (!ball.air && !ball.v) settleBall(); return; }
+  if (!ball.v) return;
   const L = seg(ball.seg), r = ballR(), t = dt / 1000, step = Math.max(0, ball.v * t - ball.a * t * t / 2); if (!L) return;
   ball.v = Math.max(0, ball.v - ball.a * t);
   let nx = ball.x + ball.dir * step; const b = boxGeom();
@@ -989,6 +1003,102 @@ function updateBall(dt) {
   ball.rot += (nx - ball.x) / r; ball.x = nx;
   if (!ball.v) { const R = S.rolls[S.rolls.length - 1]; if (R && R.to == null) R.to = Math.round(ball.x); }
 }
+// ---------------------------------------------------------------- the ball in your hand and in the air (Landy 12-15:
+// 「原来的纸团是允许让我丢的，我可以比如丢到天花板上，猫猫去拿」, the 11-16 card's throw brought back). A press on it takes
+// it; it follows your hand; let go, it flies on with your hand's speed: gravity, a bounce off the screen's sides, the top
+// edge, the box and the floor, and once it is down it rolls out (updateBall's roll). Set against the top edge slowly, it
+// sticks there. The card's numbers, in canvas px (x V.k on the page): BALL_G gravity, the bounces, BALL_DEC the roll's
+// friction, BALL_THROW the hand's speed it keeps at most, BALL_STICK the slowest let-go that sticks.
+const BALL_G = 2600, BALL_DEC = 900, BALL_THROW = [1100, 900, 1100], BALL_STICK = 420, BALL_BOUNCE = { floor: 0.32, side: 0.35, top: 0.3, rest: 220 };
+/** the height of the ball's bottom over the floor when its top is at the top edge */
+const ballTop = () => { const L = seg('floorL'), t = seg('top'); return L && t ? L.y - t.y - 2 * ballR() : 0; };
+// one step of a ball in the air (B: the ball, or a copy when he works out where it will end up)
+function flyBall(B, dt) {
+  const t = dt / 1000, k = V.k, r = ballR(), top = ballTop(), b = boxGeom(), h0 = B.h;
+  B.vh -= BALL_G * k * t; B.x += B.vx * t; B.h += B.vh * t; B.rot += B.vx * t / r;
+  if (B.h > top) { B.h = top; if (B.vh > 0) B.vh = -B.vh * BALL_BOUNCE.top; }
+  if (B.x < r + 2) { B.x = r + 2; B.vx = Math.abs(B.vx) * BALL_BOUNCE.side; }
+  if (B.x > V.W - r - 2) { B.x = V.W - r - 2; B.vx = -Math.abs(B.vx) * BALL_BOUNCE.side; }
+  if (b && B.x + r > b.x0 && B.x - r < b.x1 && B.h < b.h) {
+    if (h0 >= b.h - 1) {   // onto its lid: a bounce, and off it the nearer way (it never stays up there)
+      B.h = b.h; B.vh = B.vh < -BALL_BOUNCE.rest * k ? -B.vh * BALL_BOUNCE.floor : 0;
+      const away = Math.sign(B.x - (b.x0 + b.x1) / 2) || 1; if (B.vx * away < 160 * k) B.vx = away * 160 * k;
+    } else { const left = B.x < (b.x0 + b.x1) / 2; B.x = left ? b.x0 - r : b.x1 + r; B.vx = (left ? -1 : 1) * Math.abs(B.vx) * BALL_BOUNCE.side; }
+  }
+  if (B.h <= 0) {
+    B.h = 0;
+    if (B.vh < -BALL_BOUNCE.rest * k) B.vh = -B.vh * BALL_BOUNCE.floor;
+    else { B.vh = 0; B.air = false; B.v = Math.abs(B.vx); B.dir = Math.sign(B.vx); B.a = BALL_DEC * k; B.vx = 0; }   // down: it rolls out
+  }
+}
+/** it came to rest on the floor (from the air or a roll) */
+function settleBall() { const R = S.rolls[S.rolls.length - 1]; if (R && R.to == null) R.to = Math.round(ball.x); }
+/** where a ball in the air comes down and rolls out to (its flight played ahead on a copy), or null in the hand or up top */
+function ballLandX() {
+  if (!ball || ball.held || ball.ceil) return null;
+  if (!ball.air) return ballRestX();
+  const B = { ...ball }; for (let i = 0; i < 400 && B.air; i++) flyBall(B, 16);
+  if (B.air) return null;
+  const saved = ball; ball = B; const x = ballRestX(); ball = saved; return x;
+}
+/** a press within reach of the ball takes it (it is small: a little more than its size) */
+function ballHit(x, y) {
+  if (!ball || !BALL) return false;
+  const L = seg('floorL'), r = ballR(); if (!L) return false;
+  return Math.hypot(x - ball.x, y - (L.y - ball.h - r)) <= Math.max(r * 1.5, r + 10);
+}
+function takeBall(x, y) {
+  Object.assign(ball, { held: true, air: false, ceil: false, v: 0, vx: 0, vh: 0 });
+  if (cat.play && cat.play.mode === 'ball') cat.play.end = true;   // out from under his paws, or from in front of them
+  if (gift && gift.kind === 'ball') gift = null;
+  holdBall(x, y);
+}
+function holdBall(x, y) {
+  const L = seg('floorL'), r = ballR(); if (!L) return;
+  ball.x = clamp(x, r + 2, V.W - r - 2); ball.h = clamp(L.y - y - r, 0, ballTop());
+}
+/** let go: it flies on with your hand's last speed; set against the top edge slowly it sticks. A throw is a play for him. */
+function throwBall(cancelled) {
+  const k = V.k, p = S.ptr, t = now(), old = p.hist.find(q => t - q[2] < 120), last = p.hist[p.hist.length - 1];
+  let vx = 0, vy = 0;
+  if (!cancelled && old && last && last !== old) { const dt = Math.max(16, last[2] - old[2]) / 1000; vx = (last[0] - old[0]) / dt; vy = (last[1] - old[1]) / dt; }
+  Object.assign(ball, { held: false, air: true, v: 0, vx: clamp(vx, -BALL_THROW[0] * k, BALL_THROW[0] * k) || 0, vh: clamp(-vy, -BALL_THROW[1] * k, BALL_THROW[2] * k) || 0 });
+  if (!cancelled && ball.h >= ballTop() - 2.4 * ballR() && Math.hypot(ball.vx, ball.vh) < BALL_STICK * k) {
+    const t0 = seg('top'); Object.assign(ball, { ceil: true, air: false, h: ballTop(), vx: 0, vh: 0, x: clamp(ball.x, t0.x0 + 0.6 * S.size, t0.x1 - 0.6 * S.size) });   // not into a corner
+  }
+  S.throws.push({ t: Math.round(S.simT), x: Math.round(ball.x), h: Math.round(ball.h), vx: Math.round(ball.vx), vh: Math.round(ball.vh), ceil: ball.ceil, cancelled: !!cancelled });
+  if (S.throws.length > 100) S.throws.shift();
+  if (!cancelled && !ball.ceil) gift = { kind: 'ball', t: S.simT, thrown: true };   // after it, once he is free
+  if (ball.ceil) wantFetch();
+}
+// ---------------------------------------------------------------- up top: he fetches it (wantFetch). Once he is free he
+// goes the idle trip's way (the wall nearer the ball, up to the top line, the hang), shimmies along under the top edge till
+// the ball is just ahead of his paws, knocks it loose (it falls), lets go after it and goes after it on the floor. You may
+// still take it down yourself before he gets there.
+const FETCH_AHEAD = 0.35;   // his heights between him hanging and the ball he knocks loose, the way he shimmies
+function wantFetch() { S.fetch = { t: S.simT }; }
+function fetchStep() {
+  if (!S.fetch) return;
+  if (!ball || !ball.ceil) { S.fetch = null; return; }
+  if (!CLIMB || cat.play || cat.wall || cat.react || cat.wantReact || cat.pounce || !reactHub() || cat.seg !== 'floorL') return;
+  const fl = seg('floorL'), t0 = seg('top'); if (!fl || !t0) { S.fetch = null; return; }
+  // the wall that makes the shorter way: walking to it, then hanging along under the top edge (slower, so it counts more)
+  const way = sd => Math.abs(wallFx(sd) - cat.fx) + 1.4 * Math.abs(wallFx(sd) - ball.x);
+  const side = way(1) <= way(-1) ? 1 : -1, hx = wallFx(side), cyc = shimmyCycPx();
+  const end = ball.x + side * FETCH_AHEAD * S.size, n = Math.max(0, Math.round((hx - end) * side / cyc));
+  const tr = { side, shimmy: n, dropX: hx - side * n * cyc, done: false, fetch: true };
+  S.fetch = null;
+  if (S.goal.kind !== 'idle' || !S.idle) startIdle();
+  startTrip(tr); S.idle.relocateAt = Infinity;
+  S.fetches.push({ t: Math.round(S.simT), ball: Math.round(ball.x), side, shimmy: n, dropX: Math.round(tr.dropX) }); if (S.fetches.length > 100) S.fetches.shift();
+}
+// hanging at the end of a fetch: the ball comes loose and falls ahead of him; he lets go after it (wallNext)
+function knockBall() {
+  if (!ball || !ball.ceil) return false;
+  Object.assign(ball, { ceil: false, air: true, vx: -cat.wall.side * 90 * V.k, vh: 60 * V.k });
+  gift = { kind: 'ball', t: S.simT, fetched: true };
+  return true;
+}
 function drawBalls() {
   if (!BALL) return;
   const pr = WD.props['paper-ball'], [ax, ay, aw, ah, aid] = pr.tile, atlas = atlases[aid || 0], b = pr.body, c = pr.crop; if (!atlas) return;
@@ -999,14 +1109,19 @@ function drawBalls() {
     if (!B) continue;
     const L = seg(B.seg), a = B.gone != null ? clamp(1 - (S.simT - B.gone) / BALL_FADE_MS, 0, 1) : clamp((S.simT - B.born) / BALL_FADE_MS, 0, 1);
     if (!L || a <= 0) continue;
-    ctx.globalAlpha = a; ctx.save(); ctx.translate(B.x, L.y - (b[3] - cy) * s); ctx.rotate(B.rot);
+    if (B.h > 0.5) {   // up in the air: a soft shadow on the floor under it, fainter the higher it is
+      const lift = clamp(B.h / (2 * S.size), 0, 1); ctx.save(); ctx.shadowColor = 'transparent';
+      ctx.globalAlpha = a; ctx.fillStyle = `rgba(110,74,44,${(0.16 * (1 - lift) + 0.03).toFixed(3)})`;
+      ctx.beginPath(); ctx.ellipse(B.x, L.y, r * (0.9 + 0.5 * lift), Math.max(1.2, 0.22 * r), 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+    ctx.globalAlpha = a; ctx.save(); ctx.translate(B.x, L.y - (B.h || 0) - (b[3] - cy) * s); ctx.rotate(B.rot);
     ctx.drawImage(atlas, ax, ay, aw, ah, (c[0] - cx) * s, (c[1] - cy) * s, aw * s, ah * s); ctx.restore();
   }
   ctx.restore(); ctx.globalAlpha = 1;
 }
 // its near edge in canvas px out from him on the side he faces, when it lies within the bat's reach (else null)
 function ballReach() {
-  if (!ball || ball.v || ball.seg !== cat.seg) return null;
+  if (!ball || ball.v || ball.air || ball.held || ball.ceil || ball.seg !== cat.seg) return null;
   const c = C['ball-bat'], near = (ball.x - cat.fx) * cat.facing / V.k - BALL_D / 2;
   return near >= c.pawX[0] - REFX - BALL_D / 2 && near <= c.pawX[c.batContactFrame] - REFX - BALL_INSET ? near : null;
 }
@@ -1085,19 +1200,22 @@ function lureSwipe(x, y, vx, vy) {
   S.plays.push({ mode: 'lure', t: Math.round(S.simT), x: Math.round(x) }); if (S.plays.length > 100) S.plays.shift();
 }
 // ---------------------------------------------------------------- the paper plane (逗宪宪; 奶盖's art 12-15)
-// You throw it from the menu: it glides in from the screen's edge behind him, passes over his head and touches down
-// PLANE_GIFT of his heights in front of him, nose away from him, and slides a little before it stops. He gets up as it
-// comes over and watches it come down (standing), then goes after it as after the ball: faces it, walks closer once if he
-// must, crouches, wiggles and pounces. The catch (小星星 and 宪宪 12-15): from the pounce's plant frame his paw tip is down;
-// the first time it lies within the plane's span the plane stops where it is (it is never pulled to the paw); at
-// pinLandingFrame it becomes the caught one, crumpled under his paw. One that slid on past the paw by then is a miss: he
-// sits up and goes after it once more. The paw tip comes down PLANE_PIN of its length from the tail, so the bent nose shows
-// ahead of the paw (奶盖). It stays where he caught it, like the ball, until the next one. The Host's scene has no field
-// for it yet, so it is not kept across a restart. The art faces right (nose right) and is mirrored for a plane flying
-// left; the three share the landed one's scale and floor line (奶盖 drew them on one canvas).
+// You throw it from the menu: it glides in from the screen's edge behind him, passes over his head and touches down within
+// one leap in front of him, nose away from him, and slides a little before it stops. He is up at once and after it while
+// it is still in the air (Landy 12-15: 「纸飞机在天上的时候，猫就会扑」; it used to land first, and he stood and watched,
+// which played just like the ball): faces it, walks closer if he must, crouches, and times his leap from its glide so his
+// paws come down on it as it touches down. While he is not down and ready yet it floats a little longer on its last glide.
+// The catch (小星星 and 宪宪 12-15): from the pounce's plant frame his paw tip is down; the first time it lies within the
+// plane's span (the plane down, or a breath from touching down) the plane stops where it is (it is never pulled to the
+// paw); at pinLandingFrame it becomes the caught one, crumpled under his paw. Now and then he springs too early and does
+// not lead it enough: it sails on past his paws, a miss, and he goes after it once more on the floor. The paw tip comes
+// down PLANE_PIN of its length from the tail, so the bent nose shows ahead of the paw (奶盖). It stays where he caught it,
+// like the ball, until the next one. The Host's scene has no field for it yet, so it is not kept across a restart. The art
+// faces right (nose right) and is mirrored for a plane flying left; the three share the landed one's scale and floor line
+// (奶盖 drew them on one canvas). A high catch (leaping up to clap it out of the air over his head) waits for its own clip.
 const PLANE = !!(BALL && WD.props['plane-glide'] && WD.props['plane-landed'] && WD.props['plane-caught']);
-// PLANE_L: its length in canvas px (about his sheet's width, 152, folded from it); PLANE_GIFT: where it comes to rest, his
-// heights in front of him (far enough that coming down from over his head reads as a glide, not a dive); PLANE_SLIDE: how
+// PLANE_L: its length in canvas px (about his sheet's width, 152, folded from it); PLANE_GIFT: where it touches down, his
+// heights in front of him (within one leap of him, which PLANE_REACH stretches a little for a flying target); PLANE_SLIDE: how
 // far it slides on the floor, his heights; PLANE_TOP: how far its centre passes over the top of his frame, his heights
 // (about half its own height: it skims his ears); PLANE_SPEED: its glide, his heights a second; PLANE_SETTLE_MS: the glide
 // becoming the landed one as it touches down
@@ -1263,7 +1381,7 @@ function drawPlanes(air) {
 }
 // the x he goes after in a chase (the ball, the plane once it is down), or null
 function chaseX(P) {
-  if (P.mode === 'ball') return ball ? ballPawX(ballRestX()) : null;
+  if (P.mode === 'ball') { const x = ballLandX(); return x == null ? null : ballPawX(x); }
   if (P.mode === 'plane') return plane && plane.phase !== 'caught' ? planeAim() : null;
   return P.x;
 }
@@ -1322,7 +1440,7 @@ function playDecide(hub, from) {
   if (hub === 'CROUCH') {
     if (P.mode === 'ball' || P.mode === 'plane') {
       const want = chaseX(P); if (want == null) { P.end = true; return playBack('ws-to-crouch'); }   // it is gone
-      if (P.mode === 'ball' && ball && ball.v) return hold('CROUCH', 100);   // low, eyes on it, till it stops
+      if (P.mode === 'ball' && ball && (ball.v || ball.air)) return hold('CROUCH', 100);   // low, eyes on it, till it stops
       if (P.mode === 'plane' && plane && plane.phase !== 'rest') {   // still gliding or skidding: he leaps at where it will be
         if (P.eager == null) P.eager = plane.phase === 'fly' && drnd() < PLANE_EAGER ? rr(PLANE_EAGER_MS[0], PLANE_EAGER_MS[1]) : 0;
         const lead = plantMs() + P.eager, left = plane.phase === 'fly' ? (1 - plane.fly.prog) * plane.fly.dur : 0;
@@ -1638,7 +1756,7 @@ function renderKey() {
   const fade = (born, ms) => (born == null ? 1 : clamp((S.simT - born) / ms, 0, 1));
   const parts = [curFrame(), q1(cat.fx), q1(cat.fy), cat.facing, +cat.alpha.toFixed(2), V.W, V.H, V.dpr, S.size];
   for (const P of [oldPaper, paper]) if (P) parts.push('p', q1(paperNear(P) || 0), P.side, +(P.gone != null ? 1 - fade(P.gone, PAPER_FADE_MS) : fade(P.born, PAPER_FADE_MS)).toFixed(2));
-  for (const B of [oldBall, ball]) if (B) parts.push('b', q1(B.x), +B.rot.toFixed(2), +(B.gone != null ? 1 - fade(B.gone, BALL_FADE_MS) : fade(B.born, BALL_FADE_MS)).toFixed(2));
+  for (const B of [oldBall, ball]) if (B) parts.push('b', q1(B.x), q1(B.h || 0), +B.rot.toFixed(2), +(B.gone != null ? 1 - fade(B.gone, BALL_FADE_MS) : fade(B.born, BALL_FADE_MS)).toFixed(2));
   if (T.box) parts.push('x', q1(T.box.x), +fade(T.box.born, BOX_FADE_MS).toFixed(2));
   for (const Q of [oldPlane, plane]) if (Q) parts.push('pl', q1(Q.x), q1(Q.h), Q.phase, +(Q.pitch || 0).toFixed(2), Q.gone != null ? +(1 - fade(Q.gone, PLANE_FADE_MS)).toFixed(2) : +fade(Q.landedAt, PLANE_SETTLE_MS).toFixed(2));
   for (const h of hearts) parts.push('h', h.t, Math.round((S.simT - h.t) / 16));
@@ -1725,7 +1843,7 @@ function giftStep() {
     return;
   }
   if (k === 'ball') {
-    if (!ball) { gift = null; return; }
+    if (!ball || ball.held || ball.ceil) { gift = null; return; }
     gift = null;   // up at once, while it still rolls in (it used to wait for it to stop: Landy 12-15 「太端着」) cat.goalVer = S.goalVer; cat.path = null;
     cat.play = { mode: 'ball', phase: 'start', kick: true, gift: true, hit: true, wiggles: drnd() < WIGGLE_NONE ? 0 : 1, w: 0 };
     S.plays.push({ mode: 'ball', gift: true, t: Math.round(S.simT), ball: Math.round(ball.x) }); if (S.plays.length > 100) S.plays.shift();
@@ -1777,6 +1895,7 @@ function advance(dt) {
   if (reduced()) { S.restHub = restHub(); reducedPose(); return; }
   pointerRules();
   giftStep();
+  fetchStep();
   if (cat.fade) stepFade();
   else if (clip().kind === 'hub' && (cat.goalVer !== S.goalVer || cat.wantReact || kicked())) { cat.acc = 0; decide(clip().hub, cat.clip); }   // on the hub frame: leave at once
   cat.acc += dt; let guard = 0;
@@ -1803,6 +1922,7 @@ function resize(W, H, size, dpr = 1) {
   if (T.box) { const w = BOX_W * S.size; T.box.x = clamp(T.box.x, w / 2 + 4, Math.max(w / 2 + 4, V.W - w / 2 - 4)); }
   if (plane && (plane.phase === 'fly' || plane.phase === 'slide')) Object.assign(plane, { phase: 'rest', x: plane.rest, h: 0, pitch: 0, v: 0, fly: null, landedAt: -1e9 });   // in the air: it is down
   measure();
+  if (ball) { if (ball.ceil) ball.h = ballTop(); else ball.h = clamp(ball.h || 0, 0, ballTop()); }   // up top it stays up top
   if (!started) return;
   if (cat.wall || cat.hop || cat.pounce || cat.fade || !seg(cat.seg)) {
     const fl = seg('floorL');
@@ -1830,6 +1950,7 @@ function pointerMove(x, y) {
   if (Math.hypot(x - p.x, y - p.y) > 2) p.restSince = t;
   p.x = x; p.y = y; p.at = t;
   p.hist.push([x, y, t]); while (p.hist.length > 1 && t - p.hist[0][2] > 400) p.hist.shift();
+  if (ball && ball.held) { holdBall(x, y); return; }
   if (boxDrag) { dragBox(x); return; }
   // a fast sideways swipe in front of him (the ball's lure): once per burst of speed
   if (!p.down && ready() && started && BALL) {
@@ -1840,17 +1961,20 @@ function pointerMove(x, y) {
   if (p.down && Math.hypot(x - p.down.x, y - p.down.y) > 6) p.down.moved = true;
   if (!p.down && ready() && started) strokeTrack(x, y, t);
 }
-/** 'cat' (your hand on him), 'box' (taking his box) or null (not his: the press is the desktop's). */
+/** 'ball' (taking his ball), 'cat' (your hand on him), 'box' (taking his box) or null (not his: the press is the desktop's). */
 function pointerDown(x, y) {
   if (boxDrag) { T.box.x = boxDrag.from; boxDrag = null; measure(); }   // a new press: the hand that held the box let go of nothing
+  if (ball && ball.held) throwBall(true);   // likewise the ball: the old hand let go of it, it drops
   pointerMove(x, y);
   if (!ready() || !started) return null;
+  if (ballHit(x, y)) { takeBall(x, y); return 'ball'; }   // before him: it is small, and may lie at his paws
   if (catHit(x, y)) { S.ptr.down = { x, y, t: now(), moved: false, pet: false }; return 'cat'; }
   if (boxHit(x, y)) { boxDrag = { grab: T.box.x - x, from: T.box.x }; return 'box'; }
   return null;
 }
-/** 'click' (a short press on him: a call), 'box' (the box was let go somewhere new) or null. */
+/** 'click' (a short press on him: a call), 'box' (the box was let go somewhere new), 'ball' (thrown) or null. */
 function pointerUp() {
+  if (ball && ball.held) { throwBall(false); return 'ball'; }
   if (boxDrag) {
     const moved = Math.abs(T.box.x - boxDrag.from) > 0.5; boxDrag = null; S.goalVer++;
     if (moved) underBox();
@@ -1862,6 +1986,7 @@ function pointerUp() {
   return 'click';
 }
 function pointerCancel() {
+  if (ball && ball.held) throwBall(true);   // the hand is gone: it drops from where it was
   if (boxDrag) { T.box.x = boxDrag.from; boxDrag = null; measure(); }
   S.ptr.down = null; if (cat.wantReact === 'pet') cat.wantReact = null;
 }
@@ -1870,7 +1995,7 @@ function dragBox(x) {
 }
 // the box put down on his ball or his plane: it is gone (fading out); a drag let go of or cancelled changes nothing
 function underBox() {
-  if (ball && !ball.v && !ballFits(ball.x)) { oldBall = { ...ball, v: 0, gone: S.simT }; ball = null; }
+  if (ball && !ball.v && !ball.air && !ball.held && !ball.ceil && !ballFits(ball.x)) { oldBall = { ...ball, v: 0, gone: S.simT }; ball = null; }
   if (plane && plane.phase !== 'fly' && !planeFits(plane.x)) { oldPlane = { ...plane, v: 0, gone: S.simT }; plane = null; }
 }
 
@@ -1882,23 +2007,27 @@ function sceneState() {
   return {
     x: share(Number.isFinite(cat.fx) ? cat.fx : V.W / 2), facing: cat.facing < 0 ? -1 : 1, hub: restHub(),
     paper: P ? { x: share(P.nx), side: P.side, key: FLOOR_SPOTS.has(P.key) ? P.key : 'here' } : null,
-    ball: ball ? { x: share(ball.x) } : null,
+    ball: ball ? { x: share(ball.x), h: ball.ceil ? 1 : Math.round(clamp((ball.h || 0) / (ballTop() || 1), 0, 1) * 1e4) / 1e4, ceil: !!ball.ceil } : null,   // in the air: it falls when the scene comes back
     box: T.box ? { x: share(boxDrag ? boxDrag.from : T.box.x) } : null,   // in your hand: where it was put down
   };
 }
 const isShare = v => Number.isFinite(v) && v >= 0 && v <= 1;
 /** Puts him into a kept scene: he sits where he was, in that pose; his things lie where they were. */
 function restoreScene(sc) {
-  paper = oldPaper = null; ball = oldBall = null; plane = oldPlane = null; T.box = null; gift = null;
+  paper = oldPaper = null; ball = oldBall = null; plane = oldPlane = null; T.box = null; gift = null; S.fetch = null;
   if (sc && sc.box && isShare(sc.box.x)) { const w = BOX_W * S.size; T.box = { x: clamp(sc.box.x * V.W, w / 2 + 4, Math.max(w / 2 + 4, V.W - w / 2 - 4)), born: -1e9 }; }   // on screen
   if (sc && sc.paper && isShare(sc.paper.x)) paper = { key: sc.paper.key === 'here' || FLOOR_SPOTS.has(sc.paper.key) ? sc.paper.key : 'here', seg: 'floorL', nx: sc.paper.x * V.W, side: sc.paper.side < 0 ? -1 : 1, born: -1e9 };
-  if (sc && sc.ball && isShare(sc.ball.x) && BALL) ball = { seg: 'floorL', x: sc.ball.x * V.W, rot: 0, v: 0, a: 0, dir: 0, born: -1e9 };
+  if (sc && sc.ball && isShare(sc.ball.x) && BALL) {
+    const ceil = sc.ball.ceil === true, h = ceil ? ballTop() : isShare(sc.ball.h) ? sc.ball.h * ballTop() : 0;
+    ball = { seg: 'floorL', x: sc.ball.x * V.W, rot: 0, v: 0, a: 0, dir: 0, born: -1e9, h, vx: 0, vh: 0, air: !ceil && h > 0.5, held: false, ceil };
+    if (ceil) { const t0 = seg('top'); if (t0) ball.x = clamp(ball.x, t0.x0 + 0.6 * S.size, t0.x1 - 0.6 * S.size); wantFetch(); }
+  }
   const hub = sc && ['FS', 'SS', 'LOAF', 'NAP'].includes(sc.hub) ? sc.hub : 'FS';
   S.restore = { x: sc && isShare(sc.x) ? sc.x * V.W : V.W * 0.42, facing: sc && sc.facing < 0 ? -1 : 1, hub };
   resetCat();
 }
 /** A new scene: he starts afresh where a newly opened body starts, with nothing of his lying about. */
-function resetScene() { paper = oldPaper = null; ball = oldBall = null; plane = oldPlane = null; T.box = null; gift = null; S.restore = null; resetCat(); }
+function resetScene() { paper = oldPaper = null; ball = oldBall = null; plane = oldPlane = null; T.box = null; gift = null; S.restore = null; S.fetch = null; resetCat(); }
 function resetCat() {
   Object.assign(cat, { clip: 'hub-FS', i: 0, acc: 0, loops: 0, facing: 1, last: '', fix: null, fixAt: 0, seg: 'floorL', fx: 80, fy: 0, path: null, walk: null, fade: null,
     exitRun: null, holdMs: 800, alpha: 1, act: 'idle', wall: null, rev: false, hop: null, bridge: null, react: null, wantReact: null, draft: null, xa: null, play: null, pounce: null, back: false });
@@ -1909,6 +2038,7 @@ function resetCat() {
 return {
   WD, C, S, V, T, cat, atlases, hearts,
   advance, render, renderKey, resize, measure,
+  ballRect: () => { if (!ball || !BALL || !ready() || !started) return null; const L = seg('floorL'), r = ballR() + 6; return L ? { x: ball.x - r, y: L.y - (ball.h || 0) - ballR() - r, w: 2 * r, h: 2 * r } : null; },
   ready: () => ready() && started, catRect, catHit, settled, restHub, boxGeom, boxHit, boxHeld: () => !!boxDrag,
   pointerMove, pointerDown, pointerUp, pointerCancel,
   giveBall, giveDraft, giveBox, givePlane,
@@ -1924,10 +2054,10 @@ return {
     wall: cat.wall ? { side: cat.wall.side, to: cat.wall.to } : null, play: cat.play ? cat.play.mode + ':' + cat.play.phase : null,
     react: cat.react ? cat.react.why : null, draft: !!cat.draft, gift: gift ? gift.kind : null,
     plane: plane ? { x: Math.round(plane.x), h: Math.round(plane.h), phase: plane.phase, nd: plane.nd } : null,
-    paper: paper ? Math.round(paper.nx) : null, sheet: paper && Number.isFinite(paper.nx) ? (r => [Math.round(r.x), Math.round(r.x + r.w)])(paperRect(paper.nx, paper.side, 0)) : null, ball: ball ? { x: Math.round(ball.x), v: Math.round(ball.v) } : null, box: T.box ? Math.round(T.box.x) : null,
+    paper: paper ? Math.round(paper.nx) : null, sheet: paper && Number.isFinite(paper.nx) ? (r => [Math.round(r.x), Math.round(r.x + r.w)])(paperRect(paper.nx, paper.side, 0)) : null, ball: ball ? { x: Math.round(ball.x), v: Math.round(ball.v), h: Math.round(ball.h || 0), air: !!ball.air, held: !!ball.held, ceil: !!ball.ceil } : null, box: T.box ? Math.round(T.box.x) : null,
     simT: Math.round(S.simT), size: S.size, k: +V.k.toFixed(4),
   }),
-  motion: () => ({ exits: S.exitLog.slice(), jumps: S.jumps.slice(), walks: S.walks.slice(), climbs: S.climbs.slice(), drops: S.drops.slice(), drafts: S.drafts.slice(), extras: S.extras.slice(), plays: S.plays.slice(), rolls: S.rolls.slice(), pounces: S.pounces.slice(), catches: S.catches.slice(), idleLoops: S.idleLoops }),
+  motion: () => ({ exits: S.exitLog.slice(), jumps: S.jumps.slice(), walks: S.walks.slice(), climbs: S.climbs.slice(), drops: S.drops.slice(), drafts: S.drafts.slice(), extras: S.extras.slice(), plays: S.plays.slice(), rolls: S.rolls.slice(), pounces: S.pounces.slice(), catches: S.catches.slice(), throws: S.throws.slice(), fetches: S.fetches.slice(), idleLoops: S.idleLoops }),
   // test hooks: start a trip, the draft or an extra clip now, as the page's journey tests did
   wallTrip: side => wallTripNow(side),
   draftNext: (on = true, studyMs) => { if (!DRAFT) return false; draftNextStint = !!on; studyMsNext = studyMs != null ? studyMs : null; return true; },
