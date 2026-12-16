@@ -12,8 +12,12 @@ import Observation
 /// - A refused key leaves the screen as it is (the watch shows it is waiting for the phone). A new key for
 ///   the same gateway keeps the conversation on screen; another gateway leaves it, since its conversations
 ///   are other ones (every host has a lobby with the same id).
+/// - What the gateway sends replaces what is shown only when it orders after it, never by when it arrives
+///   (a read answering late and an event cross in either order): home by its run and version (`HomeLedger`),
+///   a conversation's status by its `at`, its newest cat message by time and then id (`WatchSession+Order`).
 /// - The gateway is told which conversation is on screen by one request at a time, always the latest, and
-///   the conversation is read again once it is focused (a final message before that is not pushed).
+///   the conversation is read again once it is focused (a final message before that is not pushed). See
+///   `syncFocus` for a request that fails.
 /// - His words not at a cat yet are kept per gateway until he handles them (`SentLineStore`): this
 ///   gateway's in `sent` (and on home under "Your words"), another's under "Words from an earlier pairing".
 @MainActor
@@ -29,11 +33,13 @@ public final class WatchSession {
     }
 
     public private(set) var link: Link = .unpaired
-    public private(set) var home: HomeResponse?
+    /// The gateway's newest home, by its run and version.
+    public var home: HomeResponse? { homes.server }
+    var homes = HomeLedger()
     /// What each conversation's lead cat is doing, from status events (newer than home's).
-    public private(set) var statuses: [String: ConversationStatus] = [:]
+    public internal(set) var statuses: [String: ConversationStatus] = [:]
     /// The newest cat message of each conversation he opened.
-    public private(set) var latest: [String: Message] = [:]
+    public internal(set) var latest: [String: Message] = [:]
     /// The line he sent last in each conversation of this gateway.
     public internal(set) var sent: [String: SentLine] = [:]
     public private(set) var avatars: [String: Data] = [:]
@@ -72,10 +78,14 @@ public final class WatchSession {
     @ObservationIgnored private var events: Task<Void, Never>?
     @ObservationIgnored private var lastEventId: String?
     /// The conversation on screen, which the gateway should push final messages of.
-    @ObservationIgnored private(set) var focused: String?
+    @ObservationIgnored var focused: String?
     /// What the gateway was last told, on which connection; and the connection whose focus requests are running.
-    @ObservationIgnored private var focusTold: (connection: Int, conversationId: String?)?
-    @ObservationIgnored private var focusing: Int?
+    @ObservationIgnored var focusTold: (connection: Int, conversationId: String?)?
+    @ObservationIgnored var focusing: Int?
+    /// Seconds to wait before asking again after a focus request got no answer, one per failure in a row; the last repeats.
+    @ObservationIgnored var focusPauses: [Double] = [2, 5, 10, 30]
+    @ObservationIgnored var focusFailures = 0
+    @ObservationIgnored var focusRetry: Task<Void, Never>?
     @ObservationIgnored private var avatarLoads: Set<String> = []
 
     /// The device id of the key the gateway refused last; a handoff still carrying it is left alone.
@@ -124,7 +134,7 @@ public final class WatchSession {
         connections += 1
         connection = Connection(id: connections, gateway: makeGateway(gateway, key), source: source)
         paired = gateway
-        home = nil
+        homes = HomeLedger()
         statuses = [:]
         latest = [:]
         avatars = [:]
@@ -133,6 +143,7 @@ public final class WatchSession {
         sent = lines.load(source: source)
         earlier = lines.others(than: source)
         lastEventId = nil
+        focusFailures = 0
         link = .connecting
     }
 
@@ -146,7 +157,7 @@ public final class WatchSession {
         stop()
         keys.clear()
         paired = nil
-        home = nil
+        homes = HomeLedger()
         link = .unpaired
         keyLink.askForKey(refusedDeviceId: refused)
     }
@@ -174,8 +185,7 @@ public final class WatchSession {
         do {
             let fresh = try await asked.gateway.readHome()
             guard isCurrent(asked) else { return }
-            home = fresh
-            statuses = [:]
+            show(fresh)
             link = .online
         } catch {
             guard isCurrent(asked) else { return }
@@ -220,10 +230,9 @@ public final class WatchSession {
         guard let event = try? GatewayEvent(raw) else { return }
         switch event {
         case .home(let fresh):
-            home = fresh
-            statuses = [:]
+            show(fresh)
         case .status(let change):
-            statuses[change.conversationId] = change.status
+            keep(change.status, of: change.conversationId)
         case .message(let change):
             received(change.message)
         case .reset:
@@ -255,49 +264,10 @@ public final class WatchSession {
 
     // MARK: Conversations
 
-    public func status(of conversationId: String) -> ConversationStatus? {
-        statuses[conversationId] ?? home?.stars.first(where: { $0.id == conversationId })?.conversation.status
-    }
-
     public func name(of conversationId: String) -> String {
         if let star = home?.stars.first(where: { $0.id == conversationId }) { return star.name }
         if let item = home?.waiting.first(where: { $0.conversationId == conversationId }) { return item.conversationName }
         return ""
-    }
-
-    /// The conversation is on screen: its final messages come as events while it stays open.
-    public func open(_ conversationId: String) {
-        focused = conversationId
-        syncFocus()
-    }
-
-    public func close(_ conversationId: String) {
-        guard focused == conversationId else { return }
-        focused = nil
-        syncFocus()
-    }
-
-    /// Tells the gateway the conversation on screen: one request at a time on the current connection, each
-    /// for what is on screen when it goes, until the gateway has the latest; then reads that conversation,
-    /// so a final message from before the focus took is not missed.
-    private func syncFocus() {
-        guard let asked = connection, focusing != asked.id else { return }
-        focusing = asked.id
-        Task {
-            while isCurrent(asked) {
-                let wanted = focused
-                if let told = focusTold, told.connection == asked.id, told.conversationId == wanted { break }
-                do {
-                    try await asked.gateway.setFocus(wanted)
-                } catch {
-                    break // out of reach: the next stream opening tells it again
-                }
-                guard isCurrent(asked) else { break }
-                focusTold = (asked.id, wanted)
-                if let wanted, wanted == focused { await load(wanted, on: asked) }
-            }
-            if focusing == asked.id { focusing = nil }
-        }
     }
 
     func load(_ conversationId: String, on asked: Connection) async {
@@ -305,8 +275,9 @@ public final class WatchSession {
         do {
             let detail = try await asked.gateway.readConversation(conversationId)
             guard isCurrent(asked) else { return }
-            if let last = detail.messages.last(where: { $0.author.kind == .cat }) { latest[conversationId] = last }
-            statuses[conversationId] = detail.conversation.status
+            let cats = detail.messages.filter { $0.author.kind == .cat }
+            if let last = cats.max(by: { Timeline.precedes(($0.at, $0.id), ($1.at, $1.id)) }) { keepLatest(last) }
+            keep(detail.conversation.status, of: conversationId)
             if var line = sent[conversationId] {
                 for message in detail.messages where line.take(message) {
                     haptic(.notification)
@@ -322,7 +293,7 @@ public final class WatchSession {
 
     /// A message became final: the conversation's newest cat word, and his line's echo or its reply.
     private func received(_ message: Message) {
-        if message.author.kind == .cat { latest[message.conversationId] = message }
+        if message.author.kind == .cat { keepLatest(message) }
         if var line = sent[message.conversationId] {
             let replied = line.take(message)
             put(line) // also when it was his own echo: that is where replies start

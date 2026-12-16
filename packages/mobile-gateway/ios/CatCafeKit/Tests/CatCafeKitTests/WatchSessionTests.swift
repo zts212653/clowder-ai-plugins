@@ -60,6 +60,19 @@ final class WatchSessionTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 20_000_000)
     }
 
+    /// The protocol's sample home: run 3, version 42, three waiting.
+    private func sampleHome() throws -> HomeResponse {
+        try JSONDecoder().decode(HomeResponse.self, from: Fixtures.data("home.json"))
+    }
+
+    private func catWords(_ id: String, at: EpochMs) -> Message {
+        Message(id: id, conversationId: room, author: Author(kind: .cat, catId: "cat_demo"), text: id, at: at)
+    }
+
+    private func working(at: EpochMs) -> ConversationStatus {
+        ConversationStatus(kind: .working, text: "at \(at)", at: at)
+    }
+
     // MARK: Connections
 
     func testALate401OnAnOldKeyLeavesTheNewKeyAlone() async throws {
@@ -157,6 +170,126 @@ final class WatchSessionTests: XCTestCase {
         XCTAssertEqual(told, [nil, "thread_demo_a", "thread_demo_b"], "the latest screen is what the gateway has last")
     }
 
+    func testAFailedFocusStillEndsOnTheLatestScreen() async throws {
+        let first = Gate()
+        plans["key-watch1"] = .init(focusHeld: ["thread_demo_a": first], focusFails: ["thread_demo_a": [.unreachable]])
+        let watch = session()
+        watch.focusPauses = [30] // longer than this test: only asking for B at once gets it focused
+        hand(watch, mac: macA, device: "watch1")
+        await until("the start told it nothing is open") { await made[0].focused == [nil] }
+
+        watch.open("thread_demo_a")
+        await until("A's focus is on its way") { await made[0].focused.count == 2 }
+        watch.close("thread_demo_a")
+        watch.open("thread_demo_b")
+        await first.open() // A's request fails; the event stream stays open, so nothing else tells it again
+        await until("B focused") { await made[0].focused.last == "thread_demo_b" }
+        await until("B read after its focus") { await made[0].read.contains("thread_demo_b") }
+    }
+
+    func testAFocusTheGatewayDidNotAnswerIsAskedAgainAfterAPause() async throws {
+        plans["key-watch1"] = .init(focusFails: ["thread_demo_b": [.unreachable, .unreachable]])
+        let watch = session()
+        watch.focusPauses = [0.3]
+        hand(watch, mac: macA, device: "watch1")
+        await until("the start told it nothing is open") { await made[0].focused == [nil] }
+
+        watch.open("thread_demo_b")
+        await until("B's focus failed") { await made[0].focusFailed == 1 }
+        await settle()
+        let atOnce = await made[0].focused
+        XCTAssertEqual(atOnce, [nil, "thread_demo_b"], "the screen did not change: not asked again at once")
+        await until("B focused after two pauses") { await made[0].focused.count == 4 }
+        await until("B read after its focus") { await made[0].read.contains("thread_demo_b") }
+    }
+
+    func testAFocusTheGatewayRefusesIsNotAskedAgainUntilTheScreenChanges() async throws {
+        plans["key-watch1"] = .init(focusFails: ["thread_demo_b": [.badRequest]])
+        let watch = session()
+        watch.focusPauses = [0.05]
+        hand(watch, mac: macA, device: "watch1")
+        await until("the start told it nothing is open") { await made[0].focused == [nil] }
+
+        watch.open("thread_demo_b")
+        await until("B's focus refused") { await made[0].focusFailed == 1 }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let later = await made[0].focused
+        XCTAssertEqual(later, [nil, "thread_demo_b"], "an answer asking again would not change is not asked again")
+
+        watch.close("thread_demo_b")
+        watch.open("thread_demo_c")
+        await until("C focused") { await made[0].focused.last == "thread_demo_c" }
+    }
+
+    func testA401OnFocusGoesBackToThePhone() async throws {
+        plans["key-watch1"] = .init(focusFails: ["thread_demo_b": [.refused]])
+        let watch = session()
+        hand(watch, mac: macA, device: "watch1")
+        watch.open("thread_demo_b")
+        await until("the key was refused") { watch.keyRefused }
+        XCTAssertEqual(watch.link, .unpaired)
+    }
+
+    // MARK: What comes back late
+
+    func testALateHomeReadDoesNotCoverANewerPushedHome() async throws {
+        let held = Gate()
+        var older = try sampleHome()
+        older.version = 41
+        older.waiting = []
+        plans["key-watch1"] = .init(homeHeld: held, home: older)
+        let watch = session()
+        hand(watch, mac: macA, device: "watch1")
+        await until("home asked") { await made[0].homeReads == 1 }
+        await until("events open") { made[0].streamCount == 1 }
+        try made[0].push("home", try sampleHome())
+        await until("the pushed home shows") { watch.home?.version == 42 }
+
+        await held.open()
+        await until("the read answered") { await made[0].answered == 1 }
+        await settle()
+        XCTAssertEqual(watch.home?.version, 42, "a home built earlier is not used, however it arrives")
+        XCTAssertEqual(watch.home?.waiting.count, 3)
+    }
+
+    func testALateConversationReadDoesNotCoverANewerMessageOrStatus() async throws {
+        let held = Gate()
+        plans["key-watch1"] = .init(readHeld: [room: held], messages: [catWords("msg_demo_old", at: 100)], status: working(at: 100))
+        let watch = session()
+        hand(watch, mac: macA, device: "watch1")
+        await until("events open") { made[0].streamCount == 1 }
+        watch.open(room)
+        await until("the read is on its way") { await made[0].read.contains(room) }
+        try made[0].push("message", MessageEvent(conversationId: room, message: catWords("msg_demo_new", at: 200)))
+        try made[0].push("status", StatusEvent(conversationId: room, status: working(at: 200)))
+        await until("the pushed message shows") { watch.latest[room]?.id == "msg_demo_new" }
+
+        await held.open()
+        await until("the read answered") { await made[0].answered == 1 }
+        await settle()
+        XCTAssertEqual(watch.latest[room]?.id, "msg_demo_new", "the newest by time stays")
+        XCTAssertEqual(watch.status(of: room)?.at, 200)
+    }
+
+    func testAHomeBuiltBeforeAStatusDoesNotCoverIt() async throws {
+        let star = "thread_demo_main" // its status in the sample home is at 1795959060000
+        let watch = session()
+        hand(watch, mac: macA, device: "watch1")
+        await until("events open") { made[0].streamCount == 1 }
+        try made[0].push("status", StatusEvent(conversationId: star, status: ConversationStatus(kind: .working, text: "newer", at: 1_795_959_070_000)))
+        await until("the status shows") { watch.status(of: star)?.text == "newer" }
+        try made[0].push("home", try sampleHome())
+        await until("the home shows") { watch.home?.version == 42 }
+        XCTAssertEqual(watch.status(of: star)?.text, "newer", "a home built earlier keeps the newer status")
+
+        var later = try sampleHome()
+        later.version = 43
+        later.stars[0].conversation.status = ConversationStatus(kind: .replied, text: "newest", at: 1_795_959_080_000)
+        try made[0].push("home", later)
+        await until("the newer home shows") { watch.home?.version == 43 }
+        XCTAssertEqual(watch.status(of: star)?.text, "newest", "a home built after it shows its own")
+    }
+
     // MARK: His words
 
     func testA401BeforeANewKeyFromTheSameGatewayKeepsTheScreenAndHisWords() async throws {
@@ -218,11 +351,25 @@ actor FakeGateway: WatchGateway {
         indirect case held(Gate, then: Post)
     }
 
+    enum Failure: Sendable {
+        case unreachable
+        case badRequest
+        case refused
+    }
+
     struct Plan: Sendable {
         var homeTime: EpochMs = 1
         var homeHeld: Gate?
+        /// The home a read answers; a bare one at `homeTime` when nil.
+        var home: HomeResponse?
         var posts: [Post] = []
         var focusHeld: [String: Gate] = [:]
+        /// How focus requests for a conversation fail, in order; then they go through.
+        var focusFails: [String: [Failure]] = [:]
+        var readHeld: [String: Gate] = [:]
+        /// What a conversation read answers.
+        var messages: [Message] = []
+        var status = ConversationStatus(kind: .idle, text: "")
     }
 
     let source: String
@@ -232,6 +379,7 @@ actor FakeGateway: WatchGateway {
     private(set) var previewed: [String] = []
     private(set) var posted: [(clientId: String, retry: Bool)] = []
     private(set) var focused: [String?] = []
+    private(set) var focusFailed = 0
     private(set) var read: [String] = []
     /// Held calls that have answered.
     private(set) var answered = 0
@@ -249,7 +397,16 @@ actor FakeGateway: WatchGateway {
             await gate.wait()
             answered += 1
         }
+        if let home = plan.home { return home }
         return try JSONDecoder().decode(HomeResponse.self, from: Data(#"{"v":1,"serverTime":\#(plan.homeTime)}"#.utf8))
+    }
+
+    nonisolated var streamCount: Int { streams.withLock { $0.count } }
+
+    /// An event on every open stream.
+    nonisolated func push(_ name: String, _ body: some Encodable) throws {
+        let data = String(decoding: try JSONEncoder().encode(body), as: UTF8.self)
+        streams.withLock { for stream in $0 { stream.yield(.event(SSEEvent(id: nil, event: name, data: data))) } }
     }
 
     /// Stays open and quiet: the tests drive what matters through the other calls.
@@ -260,12 +417,27 @@ actor FakeGateway: WatchGateway {
     func setFocus(_ conversationId: String?) async throws {
         focused.append(conversationId)
         if let conversationId, let gate = plan.focusHeld[conversationId] { await gate.wait() }
+        if let conversationId, var fails = plan.focusFails[conversationId], !fails.isEmpty {
+            let failure = fails.removeFirst()
+            plan.focusFails[conversationId] = fails
+            focusFailed += 1
+            switch failure {
+            case .unreachable: throw GatewayError.unreachable("no answer")
+            case .badRequest: throw GatewayError.http(status: 400, code: "bad_request", message: nil)
+            case .refused: throw GatewayError.http(status: 401, code: "device_unknown", message: nil)
+            }
+        }
     }
 
     func readConversation(_ id: String) async throws -> ConversationDetail {
         read.append(id)
-        let conversation = Conversation(id: id, title: id, cat: nil, status: ConversationStatus(kind: .idle, text: ""))
-        return ConversationDetail(conversation: conversation, children: ChildrenSummary(total: 0, running: 0), hasMore: false, messages: [])
+        if let gate = plan.readHeld[id] {
+            await gate.wait()
+            answered += 1
+        }
+        let conversation = Conversation(id: id, title: id, cat: nil, status: plan.status)
+        return ConversationDetail(conversation: conversation, children: ChildrenSummary(total: 0, running: 0), hasMore: false,
+                                  messages: plan.messages)
     }
 
     func preview(_ id: String, text: String) async throws -> RoutingPreview {
