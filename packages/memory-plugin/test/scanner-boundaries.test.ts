@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -224,6 +224,17 @@ it('keeps ordinary worktrees directories and stops at nested Git repos and linke
       assert.equal(parent.parseSingle(doc, root), null);
       assert.equal(Array.from(child.discover(dir)).length, 1);
       assert.ok(child.parseSingle(doc, dir));
+    }
+  }
+  if (process.platform === 'win32') {
+    renameSync(join(repo, '.git'), join(repo, '.GIT'));
+    for (const Scanner of [FlatScanner, StructuredScanner]) {
+      const parent = new Scanner('parent');
+      assert.deepEqual(Array.from(parent.discover(root), ({ item }) => item.title).sort(), ['Ordinary', 'Root']);
+      assert.equal(parent.parseSingle(join(repo, 'doc.md'), root), null);
+      const child = new Scanner('child');
+      assert.equal(Array.from(child.discover(repo)).length, 1);
+      assert.ok(child.parseSingle(join(repo, 'doc.md'), repo));
     }
   }
 });

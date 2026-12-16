@@ -141,7 +141,7 @@ function isGitRepositoryRoot(dir: string): boolean {
       if (process.platform !== 'win32') return true;
       // A junction can present as a directory on Windows; resolve it before
       // treating it as repository metadata.
-      return realpathSync.native(gitPath) === join(realpathSync.native(dir), '.git');
+      return relative(join(realpathSync.native(dir), '.git'), realpathSync.native(gitPath)) === '';
     }
     // A symlink or an arbitrary file named .git is not proof of a repository boundary.
     if (!stat.isFile()) return false;
