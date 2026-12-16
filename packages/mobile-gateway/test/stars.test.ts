@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createMobileGatewayPlugin } from '../src/index.ts';
 import { DeviceRegistry } from '../src/pairing/devices.ts';
-import { HOST_SAMPLE, hostStar, SNOOZE_MS, startFakeUpstream, type FakeState } from './fake-upstream.ts';
+import { hostSampleAt, hostStar, SNOOZE_MS, startFakeUpstream, type FakeState } from './fake-upstream.ts';
 import { assertSameShape, fixture, memoryStorage } from './helpers.ts';
 import { call, events, until } from './https-client.ts';
 
@@ -524,14 +524,16 @@ test('the host\'s 503 HOME_CONSTELLATION_NOT_READY leaves home in the not-ready 
 });
 
 test('the host\'s own contract sample comes through whole, in the protocol shape', async (t) => {
-  const stars: any[] = HOST_SAMPLE.stars;
+  // Generated a minute ago, whatever day the test runs: the sample's own date falls out of the activity window.
+  const sample = hostSampleAt(Date.now() - 60_000);
+  const stars: any[] = sample.stars;
   const threads = [
     ...stars.map((s) => ({ id: s.threadId, title: `示例标题 ${s.rank}`, lastActiveAt: s.lastActiveAt, participants: ['opus55'], ...(s.pinned ? { labels: [HOME] } : {}) })),
     ...stars.flatMap((s) => s.kids.map((k: any) => ({ id: k.threadId, title: k.title, parentThreadId: s.threadId, lastActiveAt: k.lastActiveAt, participants: ['opus55'] }))),
   ];
   const spoke = 'fixture-thread-2'; // a cat replied there last: 刚回
-  const reply = { ...msg(spoke, 'gemini-neon', HOST_SAMPLE.generatedAt - 1000), threadId: spoke };
-  const g = await boot({ ...state(), threads, messages: new Map([[spoke, [reply]]]), executions: [], constellation: undefined });
+  const reply = { ...msg(spoke, 'gemini-neon', sample.generatedAt - 1000), threadId: spoke };
+  const g = await boot({ ...state(), threads, messages: new Map([[spoke, [reply]]]), executions: [], constellation: sample });
   t.after(g.close);
   const home = await g.home();
   // All of them, by activity: no cat runs in the sample, so the most recently active first (a cat just replied in
@@ -543,7 +545,7 @@ test('the host\'s own contract sample comes through whole, in the protocol shape
     ids.map((id) => stars.find((s) => s.threadId === id)).map((s) => [s.threadId, s.rank, s.name]),
   );
   assert.deepEqual(home.stars.filter((c: any) => c.folded).map((c: any) => c.id), ['fixture-thread-13']); // 14 is pinned
-  assert.deepEqual([home.starsAsOf, home.allCount], [HOST_SAMPLE.generatedAt, HOST_SAMPLE.allCount]);
+  assert.deepEqual([home.starsAsOf, home.allCount], [sample.generatedAt, sample.allCount]);
   assert.deepEqual(new Set(home.stars.flatMap((c: any) => c.why.map((w: any) => w.kind))), new Set(['visits', 'rhythm', 'galaxy', 'waiting', 'pinned']));
   const pinned = home.stars.find((c: any) => c.id === 'fixture-thread-14');
   assert.deepEqual([pinned.homePinned, pinned.note, pinned.lastHumanAt, pinned.cat?.id], [true, null, null, 'opus55']); // no lead cat from the host: the gateway's
