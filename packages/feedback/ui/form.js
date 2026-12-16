@@ -28,7 +28,8 @@ export function analysisSettings(state, {invalidate,note,clients}) {
     el('h2',{text:t.whoAnalyzes}),note(state.linkedThread
       ? t.continueInThread(state.linkedThread.title || t.untitled)
       : t.chooseMemberHint),
-    el('label',{className:'field'},[el('span',{className:'label',text:t.analysisMember}),member]),
+    el('label',{className:'field'},[el('span',{className:'label',text:t.analysisMember}),member,
+      el('span',{className:'hint',text:t.analysisMemberHint})]),
     ...(!state.linkedThread?[el('label',{className:'field'},[el('span',{className:'label',text:t.projectDirOptional}),
       el('input',{'aria-label':t.projectDir,type:'text',value:state.projectRef,maxLength:4096,placeholder:t.projectDirPlaceholder,disabled:state.busy,onInput:event=>updateContext('projectRef',event.target.value)})])]:[])]);
 }

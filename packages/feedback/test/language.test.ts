@@ -49,6 +49,7 @@ const maintainerFiles: Record<string, string> = {
   'recipe.ts': 'analysis prompt sent to the Agent',
   'diagnostic-environment.ts': 'environment facts (E1) in the analysis material',
   'collect-evidence.ts': 'log coverage notes in the analysis material',
+  'evidence-summary.ts': 'log coverage notes in the analysis material',
   'records.ts': 'legacy migration matches stored Chinese material and titles the migrated report',
   'report.ts': 'Markdown normalization of the report text',
   'sanitize.ts': 'placeholders written into the report text',
@@ -73,9 +74,11 @@ const maintainerText: Record<string, string[]> = {
     '反馈分析', '问题反馈：${}',
     // Analysis material and prompt for the Agent.
     '当前实例 API 日志', '当前桌面启动日志（main.log / desktop.log）', '所选项目 logs 目录（可选来源）',
-    '此来源不存在；覆盖存在缺口。', '无法读取此来源；覆盖存在缺口。', '${}\n[本来源摘要已截断]',
+    '此来源不存在；覆盖存在缺口。', '无法读取此来源；覆盖存在缺口。',
     '功能建议未采集故障日志。', '此次没有采集日志材料。', '随包排查指南（仅供推理）\n${}\n\n',
-    'E1 环境\n${}\n\n${}E2 用户现象\n${}\n${}\n\n${}',
+    'E1 环境\n${}${}\n\n${}E2 用户现象\n${}\n${}\n\n${}',
+    '\nHost 成员快照：共 ${}，可用 ${}。仅表示注册状态，不证明本次投递成功。',
+    '\n[用户原文已截断，完整内容保留在草稿]',
     '\n\n请结合本会话中已有的相关结论和历史反馈，标明适用范围。只在反馈报告里保留必要事实，不引用私聊、内部会话链接或会话 ID。',
   ],
   // Header of the screenshot comment on the Issue.
