@@ -390,7 +390,7 @@ is sent every 15 seconds.
 
 | `event:` | `data:` | When |
 |---|---|---|
-| `status` | `{"conversationId", "status"}` | The lead cat of a conversation changed what it is doing; at most once a second per conversation |
+| `status` | `{"conversationId", "status"}` | What a conversation shows changed: its lead cat is doing something else, or another cat became its lead (the lead is the cat that said the most, so a message can change it with no activity). At most once a second per conversation; one held back by that goes out as the conversation is when it goes, so on one stream a later `status` is never older than an earlier `status` or `home` |
 | `delta` | `{"conversationId", "streamId", "catId", "text", "mode": "append" \| "replace"}` | Words of a reply as they arrive; only for the focused conversation |
 | `message` | `{"conversationId", "message", "replacesStreamId"}` | A message became final: for the focused conversation and the home rows (stars not folded); the owner's own sends always echo |
 | `home` | the same body as `GET /v1/home` | Anything in `GET /v1/home` changed |

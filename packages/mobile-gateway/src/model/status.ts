@@ -167,41 +167,40 @@ export const systemClock: Clock = {
   clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
 };
 
-/** At most one emission per key per interval; the latest value wins and goes out at the window end. */
-export class KeyedThrottle<T> {
+/**
+ * At most one emission per key per interval; a key pushed inside the window goes out once at its end.
+ * It carries no value: the emitter reads what the key stands for when it goes, so a value computed
+ * earlier and overtaken meanwhile (by a change that never pushed) cannot go out late.
+ */
+export class KeyedThrottle {
   readonly #last = new Map<string, number>();
-  readonly #pending = new Map<string, { value: T; handle: unknown }>();
+  readonly #pending = new Map<string, unknown>();
 
   constructor(
-    private readonly emit: (key: string, value: T) => void,
+    private readonly emit: (key: string) => void,
     private readonly intervalMs: number,
     private readonly clock: Clock = systemClock,
   ) {}
 
-  push(key: string, value: T): void {
+  push(key: string): void {
     const now = this.clock.now();
     const last = this.#last.get(key);
-    const pending = this.#pending.get(key);
-    if (pending) {
-      pending.value = value;
-      return;
-    }
+    if (this.#pending.has(key)) return;
     if (last === undefined || now - last >= this.intervalMs) {
       this.#last.set(key, now);
-      this.emit(key, value);
+      this.emit(key);
       return;
     }
-    const entry = { value, handle: undefined as unknown };
-    entry.handle = this.clock.setTimeout(() => {
+    const handle = this.clock.setTimeout(() => {
       this.#pending.delete(key);
       this.#last.set(key, this.clock.now());
-      this.emit(key, entry.value);
+      this.emit(key);
     }, this.intervalMs - (now - last));
-    this.#pending.set(key, entry);
+    this.#pending.set(key, handle);
   }
 
   dispose(): void {
-    for (const { handle } of this.#pending.values()) this.clock.clearTimeout(handle);
+    for (const handle of this.#pending.values()) this.clock.clearTimeout(handle);
     this.#pending.clear();
   }
 }

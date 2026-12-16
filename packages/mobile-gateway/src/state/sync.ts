@@ -71,7 +71,8 @@ export class Sync {
   /** The host's stars and waiting items. */
   readonly homeData: HomeDataSync;
   readonly #home: Coalescer;
-  readonly #status: KeyedThrottle<ConversationStatus>;
+  readonly #status: KeyedThrottle;
+  /** Per conversation: the status last sent, or queued to go out. */
   readonly #lastStatus = new Map<string, ConversationStatus>();
   /** Open reply streams: thread → cat → streamId. */
   readonly #streams = new Map<string, Map<string, string>>();
@@ -97,7 +98,10 @@ export class Sync {
     // Threads, label ids and pin states: the store tells us whenever they change (whoever changed them).
     options.store.listen(() => this.changed());
     this.#home = new Coalescer(HOME_DEBOUNCE_MS, HOME_MIN_INTERVAL_MS, () => this.#publishHome(), log);
-    this.#status = new KeyedThrottle((conversationId, status) => {
+    // A status goes out as the conversation is when it goes, not as it was when it was queued.
+    this.#status = new KeyedThrottle((conversationId) => {
+      const status = this.#statusNow(conversationId);
+      this.#lastStatus.set(conversationId, status);
       this.#o.hub.publish('status', { conversationId, status });
     }, STATUS_THROTTLE_MS);
   }
@@ -409,6 +413,9 @@ export class Sync {
   }
 
   #publishHome(): void {
+    // A status is also made of the conversation's messages, runs and thread (who the lead is), which
+    // change home without an activity; each of those reaches here, so the statuses follow.
+    for (const threadId of this.#watched) this.#pushStatus(threadId);
     const presenter = this.presenter();
     const home = presenter.home();
     this.#updateRooms(presenter);
@@ -474,18 +481,23 @@ export class Sync {
     return leadingCat(store.threads.get(threadId), store.catCountsFor(threadId));
   }
 
-  #pushStatus(threadId: string): void {
-    const status = statusFor(this.#o.store, threadId, this.#leadOf(threadId));
-    if (sameStatus(this.#lastStatus.get(threadId), status)) return;
+  #statusNow(threadId: string): ConversationStatus {
+    return statusFor(this.#o.store, threadId, this.#leadOf(threadId));
+  }
+
+  /** Something it is made of may have changed: queue the conversation's status when it differs. */
+  #pushStatus(threadId: string): boolean {
+    const status = this.#statusNow(threadId);
+    if (sameStatus(this.#lastStatus.get(threadId), status)) return false;
     this.#lastStatus.set(threadId, status);
-    this.#status.push(threadId, status);
-    if (this.#slotThreads.has(threadId) || this.#watched.has(threadId)) this.changed();
+    this.#status.push(threadId);
+    return true;
   }
 
   #activity(threadId: string, catId: string, event: ActivityEvent): void {
     const cats = this.#o.store.activityOf(threadId);
     cats.set(catId, applyActivity(cats.get(catId), event));
-    this.#pushStatus(threadId);
+    if (this.#pushStatus(threadId) && (this.#slotThreads.has(threadId) || this.#watched.has(threadId))) this.changed();
   }
 
   onUpstreamConnected(reconnect: boolean): void {
