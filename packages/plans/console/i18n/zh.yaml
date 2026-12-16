@@ -42,9 +42,10 @@ dropTitle: 取消规划
 dropConfirm: 确认不做了
 fieldTitle: 规划标题
 fieldDescription: 目标说明与交付内容（可选）
-fieldAssignee: 承接成员 ID 或句柄（可选）
+fieldAssignee: 承接成员（可选）
+assigneeNone: 不指派
 fieldDependencies: 前置依赖或说明（可选，支持 plan_… 编号）
-fieldWaitOn: 等待对象（成员 ID、句柄或机主）
+fieldWaitOn: 等待对象
 fieldWaitWhy: 等待原因
 fieldDropWhy: 不做的原因
 importLegacyTitle: 导入旧 Mission Hub Backlog

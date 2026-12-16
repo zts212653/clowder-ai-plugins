@@ -37,7 +37,10 @@ function createHost(): ModuleHost {
     },
     members: {
       async list() {
-        return [{ catId: 'cat_codex', displayName: 'Codex', handle: 'codex', available: true }];
+        return [
+          { catId: 'cat_codex', displayName: 'Codex', handle: 'codex', available: true },
+          { catId: 'cat_offline', displayName: 'Offline', handle: 'offline', available: false },
+        ];
       },
       async get() {
         return null;
@@ -93,13 +96,57 @@ test('webhook API drives full PDL board, beside panel, quickNote, and legacy JSO
   assert.equal(boardRes.status, 200);
   const board = JSON.parse(boardRes.body) as {
     counts: { open: number; legacyImported: number };
-    items: Array<{ id: string; title: string; isLegacy: boolean; canStart: boolean }>;
+    memberIds: string[];
+    memberOptions: Array<{ v: string; label: string }>;
+    waitingOptions: Array<{ v: string; label: string }>;
+    items: Array<{
+      id: string;
+      title: string;
+      isLegacy: boolean;
+      canStart: boolean;
+      editMemberIds: string[];
+      editMemberOptions: Array<{ v: string; label: string }>;
+    }>;
   };
   assert.equal(board.counts.open, 2);
   assert.equal(board.counts.legacyImported, 1);
+  assert.deepEqual(board.memberIds, ['cat_codex']);
+  assert.deepEqual(board.memberOptions, [
+    { v: '', label: '不指派' },
+    { v: 'cat_codex', label: 'Codex (@codex)' },
+  ]);
+  assert.deepEqual(board.waitingOptions, [
+    { v: 'owner', label: '机主 (@owner)' },
+    { v: 'cat_codex', label: 'Codex (@codex)' },
+  ]);
   assert.equal(board.items.length, 1);
   assert.equal(board.items[0]!.isLegacy, true);
   assert.equal(board.items[0]!.canStart, true);
+  assert.deepEqual(board.items[0]!.editMemberIds, ['cat_codex']);
+  assert.deepEqual(board.items[0]!.editMemberOptions, board.memberOptions);
+
+  // Preserve an existing unavailable assignee in editMemberIds / editMemberOptions
+  const editOfflineRes = await callApi({
+    method: 'POST',
+    body: { action: 'edit', id: quickPayload.plan.id, assignee: 'cat_offline' },
+  });
+  assert.equal(editOfflineRes.status, 200);
+  const besideWithOfflineRes = await callApi({
+    method: 'GET',
+    query: { view: 'beside', threadId: 'thr_1' },
+  });
+  const besideWithOffline = JSON.parse(besideWithOfflineRes.body) as {
+    memberIds: string[];
+    items: Array<{ id: string; rawAssignee: string; editMemberIds: string[] }>;
+  };
+  assert.deepEqual(besideWithOffline.memberIds, ['cat_codex']);
+  assert.equal(besideWithOffline.items[0]!.rawAssignee, 'cat_offline');
+  assert.deepEqual(besideWithOffline.items[0]!.editMemberIds, ['cat_codex', 'cat_offline']);
+  const clearAssigneeRes = await callApi({
+    method: 'POST',
+    body: { action: 'edit', id: quickPayload.plan.id, assignee: '' },
+  });
+  assert.equal(clearAssigneeRes.status, 200);
 
   // Read beside view scoped to thr_1
   const besideRes = await callApi({
@@ -233,8 +280,20 @@ test('console/pdl.yaml and i18n bundles are structurally complete and all refere
   // Every dlg.* view with okAct must declare an `ok` submit label so PDL renders a submittable form
   for (const [viewId, def] of Object.entries(pdl.views)) {
     if (viewId.startsWith('dlg.')) {
-      const dlg = def as { ok?: string; okAct?: string };
+      const dlg = def as { ok?: string; okAct?: string; fields?: Array<Record<string, unknown>> };
       if (dlg.okAct) assert.ok(dlg.ok, `dialog view ${viewId} missing ok submit label`);
+      if (viewId === 'dlg.plans.create' || viewId === 'dlg.plans.edit') {
+        const assigneeField = dlg.fields?.find((f) => f.arg === 'assignee');
+        assert.ok(assigneeField, `${viewId} missing assignee field`);
+        assert.equal(assigneeField.members, '$.memberIds');
+        assert.equal(assigneeField.options, '$.memberOptions');
+        assert.equal(assigneeField.none, 't:plans.assigneeNone');
+      }
+      if (viewId === 'dlg.plans.waiting') {
+        const waitOnField = dlg.fields?.find((f) => f.arg === 'on');
+        assert.ok(waitOnField, 'dlg.plans.waiting missing on field');
+        assert.equal(waitOnField.options, '$.waitingOptions');
+      }
     }
   }
 });

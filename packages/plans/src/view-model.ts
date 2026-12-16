@@ -30,6 +30,11 @@ export interface AcceptanceRowViewModel {
   readonly canReset: boolean;
 }
 
+export interface SelectOptionViewModel {
+  readonly v: string;
+  readonly label: string;
+}
+
 export interface PlanRowViewModel {
   readonly id: string;
   readonly title: string;
@@ -37,6 +42,8 @@ export interface PlanRowViewModel {
   readonly rawDescription: string;
   readonly rawAssignee: string;
   readonly rawDependencies: string;
+  readonly editMemberIds: readonly string[];
+  readonly editMemberOptions: readonly SelectOptionViewModel[];
   readonly sub: string;
   readonly meta: string;
   readonly state: PlanState;
@@ -87,6 +94,9 @@ export interface BoardViewModel {
   readonly tabAll: boolean;
   readonly hasBlocked: boolean;
   readonly counts: BoardCountsViewModel;
+  readonly memberIds: readonly string[];
+  readonly memberOptions: readonly SelectOptionViewModel[];
+  readonly waitingOptions: readonly SelectOptionViewModel[];
   readonly items: readonly PlanRowViewModel[];
 }
 
@@ -100,6 +110,9 @@ export interface BesideViewModel {
   readonly doingCount: number;
   readonly closedCount: number;
   readonly blockedCount: number;
+  readonly memberIds: readonly string[];
+  readonly memberOptions: readonly SelectOptionViewModel[];
+  readonly waitingOptions: readonly SelectOptionViewModel[];
   readonly items: readonly PlanRowViewModel[];
 }
 
@@ -134,6 +147,34 @@ function formatTime(ts: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+interface MemberChoices {
+  readonly memberIds: readonly string[];
+  readonly memberOptions: readonly SelectOptionViewModel[];
+  readonly waitingOptions: readonly SelectOptionViewModel[];
+}
+
+function formatMemberOptionLabel(member: MemberSummary, id: string): string {
+  const primary = member.displayName?.trim() || member.nickname?.trim() || member.name?.trim() || id;
+  const rawHandle = member.handle?.trim();
+  const handle = rawHandle ? (rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`) : `@${id}`;
+  return primary === handle ? primary : `${primary} (${handle})`;
+}
+
+function buildMemberChoices(members: ReadonlyMap<string, MemberSummary>): MemberChoices {
+  const memberIds: string[] = [];
+  const rosterOptions: SelectOptionViewModel[] = [];
+  for (const [id, member] of members.entries()) {
+    if (member.available === false) continue;
+    memberIds.push(id);
+    rosterOptions.push({ v: id, label: formatMemberOptionLabel(member, id) });
+  }
+  return {
+    memberIds,
+    memberOptions: [{ v: '', label: '不指派' }, ...rosterOptions],
+    waitingOptions: [{ v: 'owner', label: '机主 (@owner)' }, ...rosterOptions],
+  };
+}
+
 function toRow(
   plan: Plan,
   threads: ReadonlyMap<string, ThreadSummary>,
@@ -142,6 +183,7 @@ function toRow(
     readonly planMap: ReadonlyMap<string, Plan>;
     readonly threadStatus?: ThreadArchiveLookup;
     readonly activeCountByMember: ReadonlyMap<string, number>;
+    readonly memberChoices: MemberChoices;
     readonly config: PlansConfig;
     readonly now: number;
   },
@@ -151,8 +193,23 @@ function toRow(
   const threadLabel = thread?.title?.trim() || threadId || '未关联对话';
   const canonicalAssignee = resolveCanonicalMemberId(plan.assignee, members);
   const member = canonicalAssignee ? members.get(canonicalAssignee) : undefined;
+  const rawAssignee = canonicalAssignee ?? plan.assignee ?? '';
   const assigneeLabel =
     member?.displayName || member?.nickname || member?.name || (plan.assignee ? `@${plan.assignee}` : '未指派');
+  const needsExtraAssignee =
+    Boolean(rawAssignee) && !context.memberChoices.memberIds.includes(rawAssignee);
+  const editMemberIds = needsExtraAssignee
+    ? [...context.memberChoices.memberIds, rawAssignee]
+    : context.memberChoices.memberIds;
+  const editMemberOptions = needsExtraAssignee
+    ? [
+        ...context.memberChoices.memberOptions,
+        {
+          v: rawAssignee,
+          label: member ? formatMemberOptionLabel(member, rawAssignee) : assigneeLabel,
+        },
+      ]
+    : context.memberChoices.memberOptions;
 
   let autoStartHoldReason: string | undefined;
   if (plan.state === 'later' && !plan.suspended && plan.dispatch) {
@@ -249,8 +306,10 @@ function toRow(
     title: plan.pinned ? `★ ${plan.title}` : plan.title,
     rawTitle: plan.title,
     rawDescription: plan.description ?? '',
-    rawAssignee: plan.assignee ?? '',
+    rawAssignee,
     rawDependencies: plan.dependencies ?? '',
+    editMemberIds,
+    editMemberOptions,
     sub: subParts.join(' · ') || threadLabel,
     meta: `${stateLabel} · ${assigneeLabel} · ${formatTime(plan.updatedAt)}`,
     state: plan.state,
@@ -311,10 +370,12 @@ export function buildBoardViewModel(input: {
   readonly config?: PlansConfig;
   readonly now?: number;
 }): BoardViewModel {
+  const memberChoices = buildMemberChoices(input.members);
   const rowContext = {
     planMap: new Map(input.allPlans.map((p) => [p.id, p])),
     threadStatus: input.threadStatus,
     activeCountByMember: countActivePlansByMember(input.allPlans, input.threads, input.members, input.threadStatus),
+    memberChoices,
     config: input.config ?? DEFAULT_CONFIG,
     now: input.now ?? Date.now(),
   };
@@ -387,6 +448,9 @@ export function buildBoardViewModel(input: {
     tabAll: input.tab === 'all',
     hasBlocked: counts.blocked > 0,
     counts,
+    memberIds: memberChoices.memberIds,
+    memberOptions: memberChoices.memberOptions,
+    waitingOptions: memberChoices.waitingOptions,
     items: filtered.map((p) => toRow(p, input.threads, input.members, rowContext)),
   };
 }
@@ -402,10 +466,12 @@ export function buildBesideViewModel(input: {
   readonly now?: number;
 }): BesideViewModel {
   const tab = input.tab ?? 'open';
+  const memberChoices = buildMemberChoices(input.members);
   const rowContext = {
     planMap: new Map(input.allPlans.map((p) => [p.id, p])),
     threadStatus: input.threadStatus,
     activeCountByMember: countActivePlansByMember(input.allPlans, input.threads, input.members, input.threadStatus),
+    memberChoices,
     config: input.config ?? DEFAULT_CONFIG,
     now: input.now ?? Date.now(),
   };
@@ -421,6 +487,9 @@ export function buildBesideViewModel(input: {
       doingCount: 0,
       closedCount: 0,
       blockedCount: 0,
+      memberIds: memberChoices.memberIds,
+      memberOptions: memberChoices.memberOptions,
+      waitingOptions: memberChoices.waitingOptions,
       items: [],
     };
   }
@@ -448,6 +517,9 @@ export function buildBesideViewModel(input: {
     doingCount: doingPlans.length,
     closedCount: closedPlans.length,
     blockedCount: openPlans.filter((p) => Boolean(p.waiting)).length,
+    memberIds: memberChoices.memberIds,
+    memberOptions: memberChoices.memberOptions,
+    waitingOptions: memberChoices.waitingOptions,
     items: visible.map((p) => toRow(p, input.threads, input.members, rowContext)),
   };
 }

@@ -62,6 +62,8 @@ views:
             act: dialog
             args:
               kind: plans.create
+              memberIds: $.board.memberIds
+              memberOptions: $.board.memberOptions
             disabled: $.pending
       - type: toolbar
         items:
@@ -139,12 +141,15 @@ views:
                 description: "@rawDescription"
                 assignee: "@rawAssignee"
                 dependencies: "@rawDependencies"
+                memberIds: "@editMemberIds"
+                memberOptions: "@editMemberOptions"
             - icon: alert
               label: t:plans.setWaiting
               act: dialog
               args:
                 kind: plans.waiting
                 id: "@id"
+                waitingOptions: $.board.waitingOptions
               when: "@canSetWaiting"
             - icon: unlock
               label: t:plans.clearWaiting
@@ -272,6 +277,8 @@ views:
             act: dialog
             args:
               kind: plans.create
+              memberIds: $.beside.memberIds
+              memberOptions: $.beside.memberOptions
             disabled: $.pending
           - type: button
             iconOnly: true
@@ -322,6 +329,8 @@ views:
                 description: "@rawDescription"
                 assignee: "@rawAssignee"
                 dependencies: "@rawDependencies"
+                memberIds: "@editMemberIds"
+                memberOptions: "@editMemberOptions"
           expand:
             - type: text
               variant: para
@@ -381,6 +390,9 @@ views:
       - id: plan-assignee
         arg: assignee
         label: t:plans.fieldAssignee
+        members: $.memberIds
+        none: t:plans.assigneeNone
+        options: $.memberOptions
     okAct: plugin
     okArgs:
       request: createPlan
@@ -402,6 +414,9 @@ views:
       - id: plan-edit-assignee
         arg: assignee
         label: t:plans.fieldAssignee
+        members: $.memberIds
+        none: t:plans.assigneeNone
+        options: $.memberOptions
         value: $.assignee
       - id: plan-edit-deps
         arg: dependencies
@@ -418,6 +433,8 @@ views:
       - id: plan-wait-on
         arg: on
         label: t:plans.fieldWaitOn
+        options: $.waitingOptions
+        value: owner
         req: true
       - id: plan-wait-why
         arg: why

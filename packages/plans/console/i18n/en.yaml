@@ -42,9 +42,10 @@ dropTitle: Drop Plan
 dropConfirm: Confirm Drop
 fieldTitle: Plan Title
 fieldDescription: Goal and deliverables (optional)
-fieldAssignee: Assignee ID or handle (optional)
+fieldAssignee: Assignee (optional)
+assigneeNone: Unassigned
 fieldDependencies: Prerequisites or notes (optional, supports plan_… IDs)
-fieldWaitOn: Waiting on (member ID, handle, or owner)
+fieldWaitOn: Waiting on
 fieldWaitWhy: Blocker reason
 fieldDropWhy: Reason for dropping
 importLegacyTitle: Import Legacy Mission Hub Backlog
