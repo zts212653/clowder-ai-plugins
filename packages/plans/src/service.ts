@@ -200,6 +200,41 @@ function effectiveAutoStartAssignee(
   );
 }
 
+function mergeMemberSummary(
+  existing: MemberSummary | undefined,
+  fresh: MemberSummary,
+): MemberSummary {
+  if (!existing) return fresh;
+  return {
+    ...existing,
+    ...(fresh.catId !== undefined ? { catId: fresh.catId } : {}),
+    ...(fresh.id !== undefined ? { id: fresh.id } : {}),
+    ...(fresh.name !== undefined ? { name: fresh.name } : {}),
+    ...(fresh.displayName !== undefined ? { displayName: fresh.displayName } : {}),
+    ...(fresh.nickname !== undefined ? { nickname: fresh.nickname } : {}),
+    ...(fresh.handle !== undefined ? { handle: fresh.handle } : {}),
+    ...(fresh.defaultModel !== undefined ? { defaultModel: fresh.defaultModel } : {}),
+    ...(fresh.available !== undefined ? { available: fresh.available } : {}),
+    ...(fresh.quotaPercent !== undefined ? { quotaPercent: fresh.quotaPercent } : {}),
+  };
+}
+
+interface StartPlanResult {
+  readonly plan: Plan;
+  readonly threadId?: string;
+  readonly handoffMessageId?: string;
+}
+
+interface AutoStartReservationContext {
+  readonly config: PlansConfig;
+  readonly threadMap: Map<string, ThreadSummary>;
+  readonly threadStatus: {
+    readonly queriedIds: Set<string>;
+    unavailable: boolean;
+  };
+  readonly memberMap: Map<string, MemberSummary>;
+}
+
 function mapLegacyStatus(status: string | undefined): PlanState {
   switch ((status ?? '').toLowerCase()) {
     case 'done':
@@ -776,11 +811,19 @@ export class PlansService {
     });
   }
 
-  async start(actor: ServiceActor, input: StartPlanInput): Promise<{
-    readonly plan: Plan;
-    readonly threadId?: string;
-    readonly handoffMessageId?: string;
-  }> {
+  async start(actor: ServiceActor, input: StartPlanInput): Promise<StartPlanResult> {
+    const started = await this.#startPlan(actor, input);
+    if (!started) {
+      throw new PlansError(409, '规划在开工预留期间发生并发变更，请重试');
+    }
+    return started;
+  }
+
+  async #startPlan(
+    actor: ServiceActor,
+    input: StartPlanInput,
+    autoStart?: AutoStartReservationContext,
+  ): Promise<StartPlanResult | undefined> {
     const selectMember = (plan: Plan): string | undefined =>
       normalizeMemberId(input.member) ??
       normalizeMemberId(plan.dispatch?.member) ??
@@ -791,13 +834,32 @@ export class PlansService {
       (plan.dispatch?.mode === 'new'
         ? normalizeText(plan.atThreadId)
         : normalizeText(plan.atThreadId) ?? normalizeText(plan.homeThreadId) ?? normalizeText(actor.threadId));
+    const missingAutoStartThreads = (plan: Plan): string[] => {
+      if (!autoStart || !this.#host.threads) return [];
+      const candidates = [plan.homeThreadId, plan.atThreadId, plan.dispatch?.threadId];
+      const missing: string[] = [];
+      for (const id of candidates) {
+        if (id && !autoStart.threadStatus.queriedIds.has(id) && !missing.includes(id)) {
+          missing.push(id);
+        }
+      }
+      return missing;
+    };
 
     // Atomically reserve/claim the plan via CAS before performing any external side effects
     // (thread creation, participant admission, or handoff messaging). If the plan's selected
     // member or execution thread changes while awaiting Host lookups, re-resolve against the
     // latest snapshot and retry the CAS so concurrent reassignments/moves are never lost.
     const claimId = randomBytes(6).toString('hex');
-    let preview = await this.get(actor.ownerId, input.id);
+    let preview: Plan;
+    try {
+      preview = await this.get(actor.ownerId, input.id);
+    } catch (error) {
+      if (autoStart && error instanceof PlansError && error.status === 404) {
+        return undefined;
+      }
+      throw error;
+    }
     let memberInfo: MemberSummary | null = null;
     let assignee: string | undefined;
     type StartReservation = {
@@ -809,40 +871,97 @@ export class PlansService {
       readonly initialProjectPath?: string;
     };
     type StartCasResult =
-      | { readonly retry: true; readonly snapshot: Plan }
-      | { readonly retry: false; readonly reservation: StartReservation };
+      | { readonly status: 'retry'; readonly snapshot: Plan }
+      | { readonly status: 'skip' }
+      | { readonly status: 'reserved'; readonly reservation: StartReservation };
 
     let reservation: StartReservation | undefined;
 
     for (let attempt = 0; attempt < 5; attempt++) {
+      if (autoStart && this.#host.threads) {
+        const missingIds = missingAutoStartThreads(preview);
+        if (missingIds.length > 0) {
+          try {
+            const fetched = await this.#host.threads.list({ threadIds: missingIds });
+            for (const thread of fetched) autoStart.threadMap.set(thread.id, thread);
+            for (const id of missingIds) autoStart.threadStatus.queriedIds.add(id);
+          } catch {
+            for (const id of missingIds) autoStart.threadStatus.queriedIds.add(id);
+            autoStart.threadStatus.unavailable = true;
+          }
+        }
+      }
       const chosenMember = selectMember(preview);
       const previewThreadId = selectExistingThread(preview);
       const [resolvedMember, resolvedExistingThread] = await Promise.all([
         this.#resolveMember(chosenMember),
         previewThreadId ? this.#resolveThread(previewThreadId) : Promise.resolve(null),
       ]);
+      if (autoStart && resolvedMember) {
+        const memberKey = memberRecordId(resolvedMember);
+        if (memberKey) {
+          autoStart.memberMap.set(
+            memberKey,
+            mergeMemberSummary(autoStart.memberMap.get(memberKey), resolvedMember),
+          );
+        }
+      }
       const resolvedAssignee = (resolvedMember ? memberRecordId(resolvedMember) : undefined) ?? chosenMember;
       const existingThreadProject = threadProjectRef(resolvedExistingThread);
       const now = this.#now();
 
       const cas = await this.#store.mutate<StartCasResult>(actor.ownerId, (book) => {
         const idx = book.plans.findIndex((p) => p.id === input.id);
-        if (idx < 0) throw new PlansError(404, `找不到规划：${input.id}`);
+        if (idx < 0) {
+          if (autoStart) return { book, result: { status: 'skip' as const } };
+          throw new PlansError(404, `找不到规划：${input.id}`);
+        }
         const current = book.plans[idx]!;
         if (current.state === 'doing') {
+          if (autoStart) return { book, result: { status: 'skip' as const } };
           throw new PlansError(409, `规划状态已变更（${current.state}），无法重复开工`);
         }
         if (current.state !== 'later') {
+          if (autoStart) return { book, result: { status: 'skip' as const } };
           throw new PlansError(400, `只有「记着」状态的规划可以开工，当前状态为 ${current.state}`);
         }
         if (current.suspended) {
+          if (autoStart) return { book, result: { status: 'skip' as const } };
           throw new PlansError(400, '当前规划处于暂挂状态，请先解除暂挂再开工');
         }
 
         const currentChosenMember = selectMember(current);
         const existingThreadId = selectExistingThread(current);
         if (currentChosenMember !== chosenMember || existingThreadId !== previewThreadId) {
-          return { book, result: { retry: true as const, snapshot: current } };
+          return { book, result: { status: 'retry' as const, snapshot: current } };
+        }
+        if (autoStart) {
+          if (!current.dispatch) {
+            return { book, result: { status: 'skip' as const } };
+          }
+          if (missingAutoStartThreads(current).length > 0) {
+            return { book, result: { status: 'retry' as const, snapshot: current } };
+          }
+          const livePlanMap = new Map(book.plans.map((p) => [p.id, p]));
+          const liveActiveCounts = countActivePlansByMember(
+            book.plans,
+            autoStart.threadMap,
+            autoStart.memberMap,
+            autoStart.threadStatus,
+          );
+          const hold = evaluateAutoStartHold({
+            plan: current,
+            planMap: livePlanMap,
+            threadMap: autoStart.threadMap,
+            threadStatus: autoStart.threadStatus,
+            memberMap: autoStart.memberMap,
+            activeCountByMember: liveActiveCounts,
+            config: autoStart.config,
+            now,
+          });
+          if (hold !== undefined) {
+            return { book, result: { status: 'skip' as const } };
+          }
         }
         if (!existingThreadId && !this.#host.threads?.create) {
           throw new PlansError(400, '缺少承接对话，无法开工，请先指定承接对话或预设执行安排');
@@ -874,7 +993,7 @@ export class PlansService {
         return {
           book: { ...book, plans: book.plans.map((p, i) => (i === idx ? claimed : p)) },
           result: {
-            retry: false as const,
+            status: 'reserved' as const,
             reservation: {
               previousAssignee: current.assignee,
               previousAtThreadId: current.atThreadId,
@@ -887,7 +1006,10 @@ export class PlansService {
         };
       });
 
-      if (!cas.retry) {
+      if (cas.status === 'skip') {
+        return undefined;
+      }
+      if (cas.status === 'reserved') {
         memberInfo = resolvedMember;
         assignee = resolvedAssignee;
         reservation = cas.reservation;
@@ -897,6 +1019,7 @@ export class PlansService {
     }
 
     if (!reservation) {
+      if (autoStart) return undefined;
       throw new PlansError(409, '规划在开工预留期间发生并发变更，请重试');
     }
 
@@ -985,7 +1108,7 @@ export class PlansService {
               ? reservation.previousAtThreadId
               : currentAtThreadId;
         const restoredProjectPath =
-          projectChanged || (destinationChanged && createdNewThread)
+          projectChanged || destinationChanged
             ? currentProjectPath
             : createdNewThread && projectPath
               ? projectPath
@@ -1188,7 +1311,10 @@ export class PlansService {
 
     const loadThreadsForPlans = async (plans: readonly Plan[]): Promise<{
       readonly threads: Map<string, ThreadSummary>;
-      readonly status: ThreadArchiveLookup;
+      readonly status: {
+        readonly queriedIds: Set<string>;
+        unavailable: boolean;
+      };
     }> => {
       const ids = new Set<string>();
       for (const p of plans) {
@@ -1239,6 +1365,12 @@ export class PlansService {
         const book = await this.#store.read(ownerId);
         const planMap = new Map(book.plans.map((p) => [p.id, p]));
         const activeCountByMember = countActivePlansByMember(book.plans, threadMap, memberMap, threadStatus);
+        const autoStartContext: AutoStartReservationContext = {
+          config,
+          threadMap,
+          threadStatus,
+          memberMap,
+        };
         for (const plan of book.plans) {
           if (plan.state !== 'later' || plan.suspended || !plan.dispatch) continue;
           const hold = evaluateAutoStartHold({
@@ -1253,15 +1385,20 @@ export class PlansService {
           });
           if (hold !== undefined) continue;
 
-          const assignee = effectiveAutoStartAssignee(plan, memberMap);
           try {
-            await this.start(
+            const started = await this.#startPlan(
               { ownerId, actorId: IDENTITY_ID, isOwner: true },
               { id: plan.id, note: '前置与约定时间已就绪，自动开工' },
+              autoStartContext,
             );
-            autoStarted.push(plan.id);
-            if (assignee) {
-              activeCountByMember.set(assignee, (activeCountByMember.get(assignee) ?? 0) + 1);
+            if (started) {
+              autoStarted.push(plan.id);
+              const claimedAssignee =
+                resolveCanonicalMemberId(started.plan.assignee, memberMap) ??
+                effectiveAutoStartAssignee(started.plan, memberMap);
+              if (claimedAssignee) {
+                activeCountByMember.set(claimedAssignee, (activeCountByMember.get(claimedAssignee) ?? 0) + 1);
+              }
             }
           } catch (error) {
             this.#host.log('warn', 'plans.tick.autostart_failed', {

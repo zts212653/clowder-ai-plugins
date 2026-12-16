@@ -1113,3 +1113,205 @@ test('review round 4: re-select assignee across delayed member lookup, keep dest
   const destPlans = await service.list('owner_r4', { projectPath: '/repo/destination', state: 'doing' });
   assert.equal(destPlans.some((p) => p.id === crossProjectPlan.id), true);
 });
+
+test('review round 5: revalidate auto-start eligibility inside CAS reservation and preserve moved destination project on existing-thread rollback', async () => {
+  const threads = new Map<string, ThreadSummary>([
+    ['thr_source', { id: 'thr_source', title: 'Source', projectRef: '/repo/source' }],
+    ['thr_dest_a', { id: 'thr_dest_a', title: 'Destination A', projectRef: '/repo/destination' }],
+    ['thr_dest_b', { id: 'thr_dest_b', title: 'Destination B', projectRef: '/repo/destination' }],
+  ]);
+  const sentMessages: Array<{ threadId: string; wake?: unknown }> = [];
+  let delayAlphaLookup: (() => void) | undefined;
+  let alphaLookupReached: (() => void) | undefined;
+  let sendGate: (() => void) | undefined;
+  let sendReached: (() => void) | undefined;
+  let failSend = false;
+
+  const host: ModuleHost = {
+    pluginInstanceId: 'inst_plans_r5',
+    dataPath: '/tmp/plans-r5',
+    config: {
+      async get(key: string) {
+        if (key === 'autoStart') return true;
+        if (key === 'autoStartQuotaPercent') return 100;
+        return undefined;
+      },
+    },
+    storage: createMemoryStorage(),
+    threads: {
+      async get(id) {
+        return threads.get(id) ?? null;
+      },
+      async list(opts) {
+        const all = [...threads.values()];
+        return opts?.threadIds ? all.filter((t) => opts.threadIds!.includes(t.id)) : all;
+      },
+      async create(input) {
+        const created: ThreadSummary = {
+          id: `thr_new_r5_${threads.size}`,
+          title: input.title,
+          projectRef: input.projectRef ?? '/repo/source',
+        };
+        threads.set(created.id, created);
+        return created;
+      },
+      async addParticipants() {
+        return { ok: true };
+      },
+    },
+    messaging: {
+      async send(input) {
+        if (sendReached) {
+          const notify = sendReached;
+          sendReached = undefined;
+          notify();
+        }
+        if (sendGate) {
+          await new Promise<void>((resolve) => {
+            const prev = sendGate!;
+            sendGate = () => {
+              prev();
+              resolve();
+            };
+          });
+        }
+        if (failSend) {
+          throw new Error('handoff rejected');
+        }
+        sentMessages.push({ threadId: input.threadId, wake: input.wake });
+        return { messageId: `msg_r5_${sentMessages.length}` };
+      },
+    },
+    members: {
+      async list() {
+        return [
+          { catId: 'cat_alpha', displayName: 'Alpha', nickname: 'alpha', available: true },
+          { catId: 'cat_offline', displayName: 'Offline', nickname: 'offline', available: false },
+        ];
+      },
+      async get(catId) {
+        if (catId === 'cat_alpha' && delayAlphaLookup) {
+          const notify = alphaLookupReached;
+          alphaLookupReached = undefined;
+          notify?.();
+          await new Promise<void>((resolve) => {
+            const prev = delayAlphaLookup!;
+            delayAlphaLookup = () => {
+              prev();
+              resolve();
+            };
+          });
+        }
+        if (catId === 'cat_alpha') {
+          return { catId: 'cat_alpha', displayName: 'Alpha', nickname: 'alpha', available: true };
+        }
+        if (catId === 'cat_offline') {
+          return { catId: 'cat_offline', displayName: 'Offline', nickname: 'offline', available: false };
+        }
+        return null;
+      },
+    },
+    log() {},
+  };
+
+  const nowMs = Date.parse('2026-12-10T10:00:00.000Z');
+  const service = new PlansService(host, () => nowMs);
+  const owner = { ownerId: 'owner_r5', actorId: 'owner_r5', isOwner: true, threadId: 'thr_source' };
+
+  // 1a. Postponing `when` during a delayed auto-start lookup must abort reservation inside CAS.
+  const postponePlan = await service.note(owner, {
+    title: '自动开工前被延后',
+    when: '2026-12-10T09:55:00.000Z',
+    dispatch: { mode: 'existing', threadId: 'thr_dest_a', member: 'cat_alpha' },
+  });
+  let reached = new Promise<void>((resolve) => {
+    alphaLookupReached = resolve;
+  });
+  delayAlphaLookup = () => {};
+  let tickPromise = service.tick();
+  await reached;
+  await service.set(owner, { id: postponePlan.id, when: '2026-12-11T10:00:00.000Z' });
+  let releaseAlpha = delayAlphaLookup!;
+  delayAlphaLookup = undefined;
+  releaseAlpha();
+  let tickRes = await tickPromise;
+  assert.equal(tickRes.autoStarted.includes(postponePlan.id), false);
+  assert.equal((await service.get('owner_r5', postponePlan.id)).state, 'later');
+  assert.equal(sentMessages.length, 0);
+
+  // 1b. Reassigning to an unavailable member during a delayed auto-start lookup must abort inside CAS.
+  const unavailablePlan = await service.note(owner, {
+    title: '自动开工前改派离线成员',
+    when: '2026-12-10T09:55:00.000Z',
+    dispatch: { mode: 'existing', threadId: 'thr_dest_a', member: 'cat_alpha' },
+  });
+  reached = new Promise<void>((resolve) => {
+    alphaLookupReached = resolve;
+  });
+  delayAlphaLookup = () => {};
+  tickPromise = service.tick();
+  await reached;
+  await service.set(owner, {
+    id: unavailablePlan.id,
+    dispatch: { mode: 'existing', threadId: 'thr_dest_a', member: 'cat_offline' },
+  });
+  releaseAlpha = delayAlphaLookup!;
+  delayAlphaLookup = undefined;
+  releaseAlpha();
+  tickRes = await tickPromise;
+  assert.equal(tickRes.autoStarted.includes(unavailablePlan.id), false);
+  assert.equal((await service.get('owner_r5', unavailablePlan.id)).state, 'later');
+  assert.equal(sentMessages.length, 0);
+
+  // 1c. Adding an unmet prerequisite during a delayed auto-start lookup must abort inside CAS.
+  const blocker = await service.note(owner, { title: '未完成前置' });
+  const prereqPlan = await service.note(owner, {
+    title: '自动开工前新增未完成前置',
+    when: '2026-12-10T09:55:00.000Z',
+    dispatch: { mode: 'existing', threadId: 'thr_dest_a', member: 'cat_alpha' },
+  });
+  reached = new Promise<void>((resolve) => {
+    alphaLookupReached = resolve;
+  });
+  delayAlphaLookup = () => {};
+  tickPromise = service.tick();
+  await reached;
+  await service.set(owner, { id: prereqPlan.id, prerequisites: [blocker.id] });
+  releaseAlpha = delayAlphaLookup!;
+  delayAlphaLookup = undefined;
+  releaseAlpha();
+  tickRes = await tickPromise;
+  assert.equal(tickRes.autoStarted.includes(prereqPlan.id), false);
+  assert.equal((await service.get('owner_r5', prereqPlan.id)).state, 'later');
+  assert.equal(sentMessages.length, 0);
+
+  // 2. Existing-thread rollback must keep the moved destination's projectPath even when
+  // the concurrent move stays inside the same destination project (/repo/destination).
+  const movePlan = await service.note(owner, {
+    title: '已有线程回滚保留同项目新目标',
+    dispatch: { mode: 'existing', threadId: 'thr_dest_a', member: 'cat_alpha' },
+  });
+  assert.equal(movePlan.projectPath, '/repo/source');
+  const sendReachedPromise = new Promise<void>((resolve) => {
+    sendReached = resolve;
+  });
+  sendGate = () => {};
+  failSend = true;
+  const startPromise = service.start(owner, { id: movePlan.id });
+  await sendReachedPromise;
+  await service.set(owner, { id: movePlan.id, at: 'thr_dest_b' });
+  const releaseSend = sendGate!;
+  sendGate = undefined;
+  releaseSend();
+  await assert.rejects(
+    () => startPromise,
+    (err: unknown) => err instanceof PlansError && err.status === 502,
+  );
+  failSend = false;
+  const rolledBack = await service.get('owner_r5', movePlan.id);
+  assert.equal(rolledBack.state, 'later');
+  assert.equal(rolledBack.atThreadId, 'thr_dest_b');
+  assert.equal(rolledBack.projectPath, '/repo/destination');
+  const destList = await service.list('owner_r5', { projectPath: '/repo/destination' });
+  assert.equal(destList.some((p) => p.id === movePlan.id), true);
+});
