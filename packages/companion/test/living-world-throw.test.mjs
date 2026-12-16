@@ -116,3 +116,53 @@ test('taken from under his paw mid-play: his play ends, the ball is yours', () =
   w.engine.pointerUp();
   assert.ok(until(w, 6000, i => i.play === null || i.play.startsWith('ball:')), 'his old play is over');
 });
+
+// held still by the system's reduced motion (Terra #339 r4): what your hand does meanwhile has a still result at once
+function still(onAtStart = true) {
+  const flag = { on: onAtStart };
+  const w = world({ seed: 7, reducedMotion: () => flag.on });
+  w.engine.restoreScene(saved({ pose: { hub: 'FS', facing: 'right', x: 0.3 }, ball: { x: 0.6, h: 0, ceil: false }, paper: null }));
+  w.run(1500);
+  return Object.assign(w, { flag });
+}
+const resting = (w, W = 1440) => { const b = w.brain.info().ball; return !b.air && !b.v && b.x > 0 && b.x < W; };
+
+test('held still: a ball let go high up is down on the floor at once; set slowly against the top edge it still sticks there', () => {
+  const w = still();
+  const [x0, y0] = ballAt(w);
+  gesture(w, [[x0 + 30, y0 - 120], [x0 + 60, y0 - 250]]);
+  w.run(16);
+  assert.ok(resting(w), `at rest (${JSON.stringify(w.brain.info().ball)})`);
+  assert.equal(w.brain.info().ball.h, 0, 'on the floor, not hanging in the air');
+  const top = w.brain.segs().find(s => s.id === 'top').y, [x1, y1] = ballAt(w), path = [];
+  for (let i = 1; i <= 20; i++) path.push([x1, y1 + (top + 12 - y1) * i / 20]);
+  for (let i = 0; i < 8; i++) path.push([x1, top + 12]);
+  gesture(w, path);
+  w.run(500);
+  assert.equal(w.brain.info().ball.ceil, true, 'up top it sticks, still');
+});
+
+test('held still: a ball or a sheet given is simply there, on screen and at rest; motion back, he studies the sheet', () => {
+  const w = still();
+  w.engine.give('ball');
+  w.run(16);
+  assert.ok(resting(w), `the ball lies on screen, still (${JSON.stringify(w.brain.info().ball)})`);
+  assert.equal(w.engine.give('draft'), true);
+  w.run(16);
+  assert.ok(w.brain.info().sheet, 'the sheet lies there');
+  w.flag.on = false;
+  assert.ok(until(w, 15000, i => i.clip === 'fs-draft'), 'motion back: he studies it');
+});
+
+test('the ball in your hand when reduced motion comes on, let go after: down at once, still', () => {
+  const w = still(false);
+  const [x0, y0] = ballAt(w);
+  assert.equal(w.engine.pointerDown(x0, y0), 'ball');
+  w.run(16); w.engine.pointerMove(x0 + 20, y0 - 200);
+  w.flag.on = true;
+  w.run(100);
+  for (let i = 1; i <= 3; i++) { w.run(16); w.engine.pointerMove(x0 + 20 + 40 * i, y0 - 200 - 20 * i); }
+  w.engine.pointerUp();
+  w.run(16);
+  assert.ok(resting(w) && w.brain.info().ball.h === 0, `down on the floor (${JSON.stringify(w.brain.info().ball)})`);
+});

@@ -1859,10 +1859,20 @@ function becomeStill() {
   if (cat.draft && cat.clip === 'fs-draft' && cat.draft.phase !== 'out') S.resume = { kind: 'draft', frame: Math.max(0, cat.i) };
   if (cat.xa && cat.clip === 'ss-groom' && (!c.groomLoop || cat.i <= c.groomLoop[1])) S.resume = { kind: 'groom', frame: Math.max(0, cat.i) };
   if (hatAskew()) S.hatKept = true;
-  if (plane && (plane.phase === 'fly' || plane.phase === 'slide')) Object.assign(plane, { phase: 'rest', x: plane.rest, h: 0, pitch: 0, v: 0, fly: null, landedAt: -1e9 });
-  if (plane && plane.phase === 'held') Object.assign(plane, { phase: 'caught', h: 0, pitch: 0, held: null, landedAt: -1e9 });   // down where his paws had it
-  if (ball && !ball.held) Object.assign(ball, { h: ball.ceil ? ballTop() : 0, v: 0, a: 0, vx: 0, vh: 0, air: false });   // in the air: down where it is
   cat.leap = null;
+}
+// every frame he is held still, and so for what your hand does meanwhile (Terra #339: a ball let go then hung in the air):
+// nothing moves; it is simply where it would come to rest. The plane down where it lands (or where his paws had it), a
+// ball let go or rolling at its stop on the floor (one set against the top edge stays up there: throwBall decided that),
+// on screen; a toy given is just there (giveBall, giveDraft, givePlane), with nothing for him to go after
+function settleStill() {
+  if (plane && (plane.phase === 'fly' || plane.phase === 'slide')) Object.assign(plane, { phase: 'rest', x: plane.rest, h: 0, pitch: 0, v: 0, fly: null, landedAt: -1e9 });
+  if (plane && plane.phase === 'held') Object.assign(plane, { phase: 'caught', h: 0, pitch: 0, held: null, landedAt: -1e9 });
+  if (ball && !ball.held && (ball.air || ball.v || ball.vx || ball.vh || (!ball.ceil && ball.h))) {
+    const fl = seg('floorL'), stop = ball.v && ball.a ? ball.x + (ball.dir || 0) * ball.v * ball.v / (2 * ball.a) : ball.x;
+    Object.assign(ball, { x: fl ? clamp(stop, fl.x0 + ballR(), fl.x1 - ballR()) : stop, h: ball.ceil ? ballTop() : 0, v: 0, a: 0, vx: 0, vh: 0, air: false });
+  }
+  gift = null;
 }
 function wakeFromStill() {
   if (S.idle && S.idle.trip && !S.idle.trip.done) S.idle.trip = null;   // the way up the wall he was on: planned again
@@ -1977,6 +1987,7 @@ function giveBall() {
   let stop = cat.fx + from * BALL_GIFT * S.size; stop = clamp(stop, fl.x0, fl.x1);
   if (!ballFits(stop)) stop = cat.fx - from * BALL_GIFT * S.size;
   if (!ballFits(stop)) return false;
+  if (reduced()) { placeBall(stop, S.simT - BALL_FADE_MS); return true; }   // held still: it is simply there (as the plane)
   placeBall(edge, S.simT - BALL_FADE_MS);
   const dist = Math.abs(stop - edge), T2 = clamp(dist / (3 * S.size), 1.1, 2.4);
   ball.v = 2 * dist / T2; ball.a = ball.v / T2; ball.dir = -from;
@@ -1987,6 +1998,7 @@ function giveBall() {
 }
 function giveDraft() {
   if (!DRAFT || !ready() || !started) return false;
+  if (reduced()) return layGiftDraft();   // held still: the sheet is simply there; he studies it once motion is back
   gift = { kind: 'draft', t: S.simT };
   if (cat.play) cat.play.end = true;
   return true;
@@ -2036,17 +2048,19 @@ function giftStep() {
     cat.play = { mode: 'plane', phase: 'start', kick: true, gift: true, tries: 0, wiggles: drnd() < WIGGLE_NONE ? 0 : 1, w: 0, high: !!(plane.fly && plane.fly.high) };
     return;
   }
-  if (k === 'draft') {
-    gift = null;
-    const I = S.idle && S.idle.spot && S.idle.spot.seg === 'floorL' ? S.idle : null;
-    // where he is now becomes his spot; the sheet is laid on the side he faces (or the other, when that side has no room)
-    const spot = I && I.arrived ? I.spot : floorSpotNear(cat.fx);
-    S.idle = { ...(S.idle || {}), spot, arrived: true, since: S.simT, relocateAt: S.simT + rr(16000, 26000), trip: null };
-    const P = paperAt(spot.key), reach = P && paperReach(P) != null;
-    if (!reach) { paper = paper && paper.key === spot.key ? null : paper; if (!layPaper(S.idle, S.simT)) { cat.facing = -cat.facing; if (!layPaper(S.idle, S.simT)) { cat.facing = -cat.facing; return; } } }
-    Object.assign(S.idle, { draft: true, drafted: false, giftDraft: true });
-    S.goalVer++;   // out of what he is doing, through its exits, and into the draft
-  }
+  if (k === 'draft') { gift = null; layGiftDraft(); }
+}
+// the sheet you give him: where he is now becomes his spot; it is laid on the side he faces (or the other, when that side
+// has no room); false when neither has
+function layGiftDraft() {
+  const I = S.idle && S.idle.spot && S.idle.spot.seg === 'floorL' ? S.idle : null;
+  const spot = I && I.arrived ? I.spot : floorSpotNear(cat.fx);
+  S.idle = { ...(S.idle || {}), spot, arrived: true, since: S.simT, relocateAt: S.simT + rr(16000, 26000), trip: null };
+  const P = paperAt(spot.key), reach = P && paperReach(P) != null;
+  if (!reach) { paper = paper && paper.key === spot.key ? null : paper; if (!layPaper(S.idle, S.simT)) { cat.facing = -cat.facing; if (!layPaper(S.idle, S.simT)) { cat.facing = -cat.facing; return false; } } }
+  Object.assign(S.idle, { draft: true, drafted: false, giftDraft: true });
+  S.goalVer++;   // out of what he is doing, through its exits, and into the draft
+  return true;
 }
 
 // ---- what a kept scene left unfinished (Terra #339; the card's Phase C rule, F336: kept till he really takes it up, a ball,
@@ -2164,7 +2178,7 @@ function advance(dt) {
   measure();
   if (!ready() || !V.W) return;
   if (!started) startCat();
-  if (reduced()) { if (!stillness) { stillness = true; becomeStill(); } S.restHub = restHub(); reducedPose(); return; }
+  if (reduced()) { if (!stillness) { stillness = true; becomeStill(); } settleStill(); S.restHub = restHub(); reducedPose(); return; }
   if (stillness) { stillness = false; wakeFromStill(); }
   pointerRules();
   giftStep();
