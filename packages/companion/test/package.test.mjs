@@ -80,7 +80,7 @@ test('the installable package declares one companion body and contains a closed 
     'the living option sits with the other skins and stays hidden until the panel knows its line');
   const names = [...await readdir(new URL('renderer/', root)),
     ...(await readdir(new URL('renderer/living-world/', root))).map(name => `living-world/${name}`),
-    ...(await readdir(new URL('renderer/skins/xianxian-living-world/', root))).map(name => `skins/xianxian-living-world/${name}`)];
+    ...(await readdir(new URL('renderer/skins/xianxian-director/', root))).map(name => `skins/xianxian-director/${name}`)];
   for (const name of names) {
     if (!/\.(html|css|mjs)$/.test(name)) continue;
     const file = new URL(`renderer/${name}`, root);
@@ -124,14 +124,15 @@ test('public imagery provenance pins only distributable assets, without private 
     assert.doesNotMatch(file.destination, /pet\.json/);
   }
   assert.doesNotMatch(JSON.stringify(lock.livingWorld), /\/Users\/|\/api\/workspace\/file\/raw/u);
-  assert.equal(lock.livingWorld.scale, 0.6);
+  assert.equal(lock.livingWorld.scale, 0.45);
   assert.deepEqual(lock.livingWorld.files.map(file => file.destination.split('/').at(-1)),
-    ['world.json', 'world-atlas-0.webp', 'world-atlas-1.webp', 'world-atlas-2.webp'], 'the living body\'s world data and its three atlases');
+    ['world.json', 'director-atlas-0.webp', 'director-atlas-1.webp', 'director-atlas-2.webp', 'director-props.webp'],
+    'the living body\'s world data (小导演), its three frame atlases and the props atlas');
   for (const file of lock.livingWorld.files) {
     const content = await readFile(new URL(file.destination, root));
     assert.equal(createHash('sha256').update(content).digest('hex'), file.sha256, file.destination);
     if (file.destination.endsWith('.json')) {
-      const { default: packed } = await import(new URL('renderer/skins/xianxian-living-world/world.mjs', root));
+      const { default: packed } = await import(new URL('renderer/skins/xianxian-director/world.mjs', root));
       assert.deepEqual(packed, JSON.parse(content), 'the world data reaches the renderer as a module (the static surface admits no fetch)');
       assert.equal(packed.scale, lock.livingWorld.scale);
       continue;

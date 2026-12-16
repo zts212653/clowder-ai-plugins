@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AREA, openBody } from './body-browser-fixture.mjs';
+import { AREA, give, openBody } from './body-browser-fixture.mjs';
 import { saved } from './living-world-fixture.mjs';
 
 test('two real touch pointers: releasing the old hand leaves the replacement hand dragging until its own release', async () => {
-  const { page, sent, cat, errors } = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ box: { x: 0.2 } }) }, AREA, { hasTouch: true });
+  const { page, sent, cat, errors } = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ box: { x: 0.2 }, ball: null }) }, AREA, { hasTouch: true });
   try {
     await page.evaluate(({ width, height }) => {
       window.__emit({ kind: 'body-preferences', behaviorEnabled: false });
@@ -15,8 +15,8 @@ test('two real touch pointers: releasing the old hand leaves the replacement han
         window.__pointers.push({ type, id: e.pointerId, x: e.clientX, trusted: e.isTrusted });
       });
     }, AREA);
-    await page.waitForFunction(() => window.__sent.filter(c => c.kind === 'body.hit').at(-1)?.rects.length === 3);
-    const grip = (await sent('body.hit')).at(-1).rects[2];
+    await page.waitForFunction(() => window.__sent.filter(c => c.kind === 'body.hit').at(-1)?.rects.length === 2);
+    const grip = (await sent('body.hit')).at(-1).rects[1];
     const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
     const cdp = await page.context().newCDPSession(page);
     const point = (id, at) => ({ id, x: at, y });
@@ -48,15 +48,15 @@ test('two real touch pointers: releasing the old hand leaves the replacement han
 
 for (const end of ['pointercancel', 'lostpointercapture', 'hidden']) {
   test(`a real captured box drag ending with ${end} returns to its saved place without writing the candidate`, async () => {
-    const { page, sent, cat, errors } = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ box: { x: 0.2 } }) });
+    const { page, sent, cat, errors } = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ box: { x: 0.2 }, ball: null }) });
     try {
       await page.evaluate(({ width, height }) => {
         window.__emit({ kind: 'body-preferences', behaviorEnabled: false });
         window.__emit({ kind: 'body-area', width, height, sceneFields: ['box'] });
         document.getElementById('world').addEventListener('pointerdown', e => { window.__pressedId = e.pointerId; });
       }, AREA);
-      await page.waitForFunction(() => window.__sent.filter(c => c.kind === 'body.hit').at(-1)?.rects.length === 3);
-      const grip = (await sent('body.hit')).at(-1).rects[2];
+      await page.waitForFunction(() => window.__sent.filter(c => c.kind === 'body.hit').at(-1)?.rects.length === 2);
+      const grip = (await sent('body.hit')).at(-1).rects[1];
       const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
       const before = (await cat()).box.x, reportCount = (await sent('scene.report')).length;
       await page.mouse.move(x, y);
@@ -89,12 +89,17 @@ for (const end of ['pointercancel', 'lostpointercapture', 'hidden']) {
 }
 
 test('a Host that stores the box: it joins the click region, a drag moves it and the drop is reported; with an unreadable scene it stays out', async () => {
-  const kept = await openBody({ kind: 'scene', status: 'not_found' });
+  // he sits at 0.7, his box at 0.2 (a scene that has one: there is none until a scene or you bring one, and one you just
+  // brought he sits on, where it does not move)
+  const kept = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ pose: { hub: 'FS', facing: 'left', x: 0.7 }, box: { x: 0.2 }, ball: null }) });
   try {
-    await kept.page.evaluate(({ width, height }) => window.__emit({ kind: 'body-area', width, height, sceneFields: ['box'] }), AREA);
-    await kept.page.waitForFunction(() => window.__sent.some(command => command.kind === 'body.hit' && command.rects.length === 3));
+    await kept.page.evaluate(({ width, height }) => {
+      window.__emit({ kind: 'body-preferences', behaviorEnabled: false });
+      window.__emit({ kind: 'body-area', width, height, sceneFields: ['box'] });
+    }, AREA);
+    await kept.page.waitForFunction(() => window.__sent.some(command => command.kind === 'body.hit' && command.rects.length === 2));
     const before = (await kept.cat()).box.x;
-    const box = (await kept.sent('body.hit')).at(-1).rects[2];
+    const box = (await kept.sent('body.hit')).at(-1).rects[1];
     const [x, y] = [box.x + box.width / 2, box.y + box.height * 0.6];
     await kept.page.mouse.move(x, y);
     await kept.page.mouse.down();
@@ -111,22 +116,27 @@ test('a Host that stores the box: it joins the click region, a drag moves it and
   const unread = await openBody({ kind: 'scene', status: 'error', reason: 'unavailable' });
   try {
     await unread.page.evaluate(({ width, height }) => window.__emit({ kind: 'body-area', width, height, sceneFields: ['box'] }), AREA);
+    await give(unread.page, 'box');
+    await unread.page.waitForFunction(() => window.__xxCat().box !== null);
     await unread.page.waitForTimeout(800);
-    assert.equal((await unread.sent('body.hit')).at(-1).rects.length, 2, 'unsaved: the box is never offered (Terra #267 P1)');
+    assert.equal((await unread.sent('body.hit')).at(-1).rects.length, 1, 'unsaved: the box is never offered (Terra #267 P1)');
     assert.equal((await unread.sent('scene.report')).some(command => command.dirty.includes('box')), false);
   } finally {
     await unread.page.close();
   }
 });
 
-test('a big cat on a small screen (1280x720, standHeight 250): the box offers a band along its rim; a real drag on it moves the box and is reported', async () => {
-  const small = { width: 1280, height: 720 };
-  const { page, errors, sent, cat } = await openBody({ kind: 'scene', status: 'not_found' }, small);
+test('a big cat on a small screen (1024x640, standHeight 240): the box offers a band along its rim; a real drag on it moves the box and is reported', async () => {
+  const small = { width: 1024, height: 640 };
+  const { page, errors, sent, cat } = await openBody({ kind: 'scene', status: 'found', revision: 1, snapshot: saved({ pose: { hub: 'FS', facing: 'left', x: 0.75 }, box: { x: 0.25 }, ball: null }) }, small);
   try {
-    await page.evaluate(({ width, height }) => window.__emit({ kind: 'body-area', width, height, standHeight: 250, sceneFields: ['box'] }), small);
-    await page.waitForFunction(() => window.__xxCat().stand === 250 && window.__sent.some(command => command.kind === 'body.hit' && command.rects.length === 3));
+    await page.evaluate(({ width, height }) => {
+      window.__emit({ kind: 'body-preferences', behaviorEnabled: false });
+      window.__emit({ kind: 'body-area', width, height, standHeight: 240, sceneFields: ['box'] });
+    }, small);
+    await page.waitForFunction(() => window.__xxCat().stand === 240 && window.__sent.some(command => command.kind === 'body.hit' && command.rects.length === 2));
     const rects = (await sent('body.hit')).at(-1).rects;
-    const band = rects[2];
+    const band = rects[1];
     assert.ok(band.height >= 12 && band.height <= 32, `a band along the rim, not the whole box (${JSON.stringify(band)})`);
     assert.ok(band.width >= 300, 'the whole width of the box');
     const share = rects.reduce((sum, rect) => sum + rect.width * rect.height, 0) / (small.width * small.height);
@@ -141,8 +151,8 @@ test('a big cat on a small screen (1280x720, standHeight 250): the box offers a 
     const report = (await sent('scene.report')).findLast(command => command.dirty.includes('box'));
     const after = await cat();
     assert.ok(after.box.x > before && !after.box.held, `moved to the right and let go (${before} → ${after.box.x})`);
-    assert.ok(Math.abs(report.snapshot.box.x - after.box.x / after.worldW) < 1e-3, 'the reported place is where it stands');
-    await page.waitForFunction(x0 => window.__sent.filter(command => command.kind === 'body.hit').at(-1).rects[2]?.x > x0, band.x);
+    assert.ok(Math.abs(report.snapshot.box.x - after.box.x / after.room[0]) < 1e-3, 'the reported place is where it stands');
+    await page.waitForFunction(x0 => window.__sent.filter(command => command.kind === 'body.hit').at(-1).rects[1]?.x > x0, band.x);
     assert.deepEqual(errors, []);
   } finally {
     await page.close();
