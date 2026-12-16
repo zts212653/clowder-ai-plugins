@@ -50,7 +50,7 @@ export function createQuickPhrases(storage: PhraseStorage) {
     if (context?.kind !== 'owner-http-request') return json(403, { error: 'Owner request required' });
     if (!isRecord(input) || !isRecord(input.request)) return json(400, { error: 'Invalid request' });
     const { method, body, query } = input.request;
-    if (method !== 'GET' && method !== 'POST' && method !== 'DELETE') return json(405, { error: 'Invalid method' });
+    if (method !== 'GET' && method !== 'POST' && method !== 'PATCH' && method !== 'DELETE') return json(405, { error: 'Invalid method' });
     if (context.operation !== (method === 'GET' ? 'read' : 'write'))
       return json(403, { error: 'Invalid owner operation' });
     await context.assertCurrent();
@@ -110,23 +110,37 @@ export function createQuickPhrases(storage: PhraseStorage) {
     const current = await storage.get(key);
     const phrases = parsePhrases(current);
     if (!phrases) return json(500, { error: 'Invalid phrase data' });
+    const saved = {
+      ok: true,
+      act: 'plugSet',
+      args: { plugin: 'official.quick-phrases', k: 'page', v: 1, also: { q: '' } },
+    };
     let next: Phrase[];
-    if (method === 'POST') {
-      const { text } = body;
+    if (method === 'POST' || method === 'PATCH') {
+      const { id, text } = body;
       if (typeof text !== 'string' || !text.trim() || text.length > 100_000)
         return json(400, { error: 'Phrase must contain 1–100,000 characters' });
-      if (phrases.some((phrase) => phrase.text === text)) return json(200, { ok: true, act: 'plugSet', args: { plugin: 'official.quick-phrases', k: 'page', v: 1 } });
-      next = [{ id: randomUUID(), text, useCount: 0 }, ...phrases];
+      if (method === 'PATCH') {
+        if (typeof id !== 'string' || id.length !== 36) return json(400, { error: 'Invalid phrase id' });
+        const original = phrases.find((phrase) => phrase.id === id);
+        if (!original) return json(404, { error: 'Phrase not found' });
+        if (original.text === text) return json(200, saved);
+        if (phrases.some((phrase) => phrase.text === text)) return json(409, { error: 'Phrase already exists' });
+        next = phrases.map((phrase) => (phrase.id === id ? { ...phrase, text } : phrase));
+      } else {
+        if (phrases.some((phrase) => phrase.text === text)) return json(200, saved);
+        next = [{ id: randomUUID(), text, useCount: 0 }, ...phrases];
+      }
     } else {
       const { id } = body;
       if (typeof id !== 'string' || id.length !== 36) return json(400, { error: 'Invalid phrase id' });
       next = phrases.filter((phrase) => phrase.id !== id);
       if (next.length === phrases.length) return json(200, { ok: true });
     }
-    if (method === 'POST' && Buffer.byteLength(JSON.stringify(next), 'utf8') > 1024 * 1024)
+    if (method !== 'DELETE' && Buffer.byteLength(JSON.stringify(next), 'utf8') > 1024 * 1024)
       return json(413, { error: 'Phrase storage is full' });
     await context.assertCurrent();
     const write = await storage.compareAndSet(key, current?.revision ?? null, next);
-    return write.applied ? json(200, { ok: true, ...(method === 'POST' ? { act: 'plugSet', args: { plugin: 'official.quick-phrases', k: 'page', v: 1 } } : {}) }) : json(409, { error: 'Phrases changed, please retry' });
+    return write.applied ? json(200, method === 'DELETE' ? { ok: true } : saved) : json(409, { error: 'Phrases changed, please retry' });
   };
 }
