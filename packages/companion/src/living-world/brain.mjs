@@ -1850,6 +1850,25 @@ function spawnHeart() {
 }
 
 // ---------------------------------------------------------------- reduced motion: no walking, he is simply there
+// The system's reduced motion, switched on while he runs (world.mjs reads it every frame; Terra #339): everything comes to
+// rest at once and nothing of his is lost (reducedPose then holds him on his resting hub); switched off, he goes on from
+// there. What he was at waits for him with no time limit: the setting broke it off, not he
+let stillness = false;
+function becomeStill() {
+  const c = clip();
+  if (cat.draft && cat.clip === 'fs-draft' && cat.draft.phase !== 'out') S.resume = { kind: 'draft', frame: Math.max(0, cat.i) };
+  if (cat.xa && cat.clip === 'ss-groom' && (!c.groomLoop || cat.i <= c.groomLoop[1])) S.resume = { kind: 'groom', frame: Math.max(0, cat.i) };
+  if (hatAskew()) S.hatKept = true;
+  if (plane && (plane.phase === 'fly' || plane.phase === 'slide')) Object.assign(plane, { phase: 'rest', x: plane.rest, h: 0, pitch: 0, v: 0, fly: null, landedAt: -1e9 });
+  if (plane && plane.phase === 'held') Object.assign(plane, { phase: 'caught', h: 0, pitch: 0, held: null, landedAt: -1e9 });   // down where his paws had it
+  if (ball && !ball.held) Object.assign(ball, { h: ball.ceil ? ballTop() : 0, v: 0, a: 0, vx: 0, vh: 0, air: false });   // in the air: down where it is
+  cat.leap = null;
+}
+function wakeFromStill() {
+  if (S.idle && S.idle.trip && !S.idle.trip.done) S.idle.trip = null;   // the way up the wall he was on: planned again
+  if (ball && ball.ceil) wantFetch();
+  cat.holdMs = 0; S.goalVer++;   // the hub frame he was held on is over: he decides afresh
+}
 function reducedPose() {
   const t = targetOf(); if (t) { cat.seg = t.seg; cat.fx = t.x; }
   cat.path = null; cat.walk = null; cat.fade = null; cat.hop = null; cat.bridge = null; cat.react = null; cat.wantReact = null; cat.wall = null; cat.rev = false; cat.draft = null; cat.xa = null; cat.play = null; cat.pounce = null; cat.back = false; cat.alpha = 1; cat.goalVer = S.goalVer; cat.holdMs = 1e9;
@@ -2044,7 +2063,7 @@ function takeUpKept(hub) {
   if (K.kind === 'groom') { if (hub === 'FS') { play('fs-to-ss'); return true; } return hub === 'SS' && startExtra('ss-groom'); }
   // a draft: by its own sheet, facing it, sitting facing you (Terra #339: not a new sheet laid somewhere else meanwhile);
   // elsewhere he gets up and goes there; the wrong way round he stands up and turns (act: ST)
-  const x = draftSeat();
+  const x = seatBy(true);
   if (x == null) { S.resume = null; return false; }   // its sheet gone, or no seat by it on the floor: nothing to go on with
   if (!atSeat(x)) { goSit(x); hold(hub, 100); return true; }
   if (cat.facing !== paper.side) { if (hub === 'FS' || hub === 'SS') { play(hub === 'FS' ? (WSET ? 'fs-to-ws' : 'fs-to-ss') : UP); return true; } return false; }
@@ -2078,9 +2097,19 @@ function relayPaper() {
 // a kept draft as he starts: where his paw reaches his sheet (where he was, if it does from there), facing it
 function sitByPaper() {
   if (paper && paperReach(paper) != null) return true;
-  const x = draftSeat(); if (x == null) return false;
+  const x = seatBy(false); if (x == null) return false;
   cat.fx = x; cat.facing = paper.side; return paperReach(paper) != null;
 }
+// his seat by the sheet: on its near-edge side, else at its other end (it lies where it lay, turned round: by a wall the
+// near side can be off the floor; the card tried both too); null when neither is on the floor. fade: it is on screen
+function seatBy(fade) {
+  let x = draftSeat(); if (x != null || !paper) return x;
+  turnPaper(); x = draftSeat();
+  if (x == null) turnPaper(); else if (fade) { oldPaper = { ...paper, side: -paper.side, nx: paper.nx + paper.side * paperW(), gone: S.simT }; paper.born = S.simT; }
+  return x;
+}
+// the same sheet, the same place on the floor, its near edge at the other end
+function turnPaper() { paper.nx += paper.side * paperW(); paper.side = -paper.side; }   // side +1: [nx, nx+w] = side -1 at nx+w
 // askew from the daze on (before it, leaving undoes the rub) until the fix has played out, or kept and not yet taken up
 function hatAskew() {
   const R = cat.react;
@@ -2135,7 +2164,8 @@ function advance(dt) {
   measure();
   if (!ready() || !V.W) return;
   if (!started) startCat();
-  if (reduced()) { S.restHub = restHub(); reducedPose(); return; }
+  if (reduced()) { if (!stillness) { stillness = true; becomeStill(); } S.restHub = restHub(); reducedPose(); return; }
+  if (stillness) { stillness = false; wakeFromStill(); }
   pointerRules();
   giftStep();
   fetchStep();
@@ -2276,10 +2306,13 @@ function restoreScene(sc) {
   paper = oldPaper = null; ball = oldBall = null; plane = oldPlane = null; T.box = null; gift = null; S.fetch = null;
   if (sc && sc.box && isShare(sc.box.x)) { const w = BOX_W * S.size; T.box = { x: clamp(sc.box.x * V.W, w / 2 + 4, Math.max(w / 2 + 4, V.W - w / 2 - 4)), born: -1e9 }; }   // on screen
   if (sc && sc.paper && isShare(sc.paper.x)) {
-    // the card's sheet (no side): its centre, on the side of him it lies on (the card's paperSide; Terra #339: a draft by
-    // the left wall was laid the other way, out of his reach); this engine's: its near edge and side
-    const card = sc.paper.side !== -1 && sc.paper.side !== 1, at = sc.paper.x * V.W;
-    const side = card ? Math.sign(at - (isShare(sc.x) ? sc.x * V.W : V.W * START_X)) || (sc.facing < 0 ? -1 : 1) : sc.paper.side;
+    // the card's sheet (no side): its centre, the side it lies on a matter of where he sits to study it. A draft, as the
+    // card sat him by it: the way he faces first (sitByPaper turns it round if that seat is off the floor; Terra #339:
+    // chasing a ball past it by the left wall, he was saved on its far side); else on the side of him it lies on. This
+    // engine's: its near edge and side
+    const card = sc.paper.side !== -1 && sc.paper.side !== 1, at = sc.paper.x * V.W, facing = sc.facing < 0 ? -1 : 1;
+    const drafting = sc.activity && sc.activity.kind === 'draft';
+    const side = !card ? sc.paper.side : drafting ? facing : Math.sign(at - (isShare(sc.x) ? sc.x * V.W : V.W * START_X)) || facing;
     paper = { key: sc.paper.key === 'here' || FLOOR_SPOTS.has(sc.paper.key) ? sc.paper.key : 'here', seg: 'floorL', nx: card ? at - side * paperW() / 2 : at, side, born: -1e9 };
   }
   if (sc && sc.ball && isShare(sc.ball.x) && BALL) {

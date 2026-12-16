@@ -283,3 +283,35 @@ test('纸飞机, the high pass: resized while it is in his paws mid-leap, it sta
   }
   assert.ok(checked >= 2, `held in enough runs to tell (${checked})`);
 });
+
+test('reduced motion switched on and off mid-play: the plane in his paws and a ball in the air come to rest; then he goes on', t => {
+  if (!C()['leap-catch']) return t.skip('this skin has no leap-catch');
+  let still = false, checked = 0;
+  for (const seed of [7, 8, 9]) {
+    const w = world({ seed, reducedMotion: () => still });
+    w.brain.S.planeHigh = 1;
+    w.engine.restoreScene(saved({ pose: { hub: 'FS', facing: 'right', x: 0.5 }, ball: null, paper: null }));
+    w.run(1500);
+    w.engine.give('plane');
+    if (!until(w, 9000, () => w.brain.planeState().phase === 'held')) continue;
+    checked++;
+    still = true;
+    w.run(500);
+    const q = w.brain.planeState();
+    assert.deepEqual([q.phase, q.h], ['caught', 0], `seed ${seed}: down where his paws had it, not left up in the air (Terra #339)`);
+    still = false;
+    const at = w.brain.info().clip, moved = until(w, 8000, i => i.clip !== at);
+    assert.ok(moved, `seed ${seed}: motion back, he is not held on ${at} for ever`);
+  }
+  assert.ok(checked >= 1, 'held at least once');
+  const w = world({ seed: 7, reducedMotion: () => still });
+  w.engine.restoreScene(saved({ pose: { hub: 'FS', facing: 'right', x: 0.3 }, ball: { x: 0.6, h: 0.5, ceil: false }, paper: null }));
+  w.run(16);
+  still = true;
+  w.run(500);
+  const b = w.engine.snapshot().ball;
+  assert.equal(b.h, 0, 'a ball in the air is down on the floor');
+  still = false;
+  w.run(3000);
+  assert.equal(w.engine.snapshot().ball.h, 0);
+});
