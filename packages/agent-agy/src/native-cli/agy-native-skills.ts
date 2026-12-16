@@ -85,7 +85,7 @@ function publishSkillPointer(target: string, destination: string, previous: stri
       renameSync(backup, destination);
       throw error;
     }
-    removeNativeLink(backup);
+    removeNativeLink(backup, previous);
   } else {
     renameSync(temporary, destination);
   }
@@ -225,6 +225,6 @@ export function retireAgyNativeLegacySkillAlias(profileHome: string): void {
     sameNativePath(legacyTarget, destination) ||
     sameNativePath(legacyTarget, canonicalNativePath(destination))
   );
-  readPublishedSnapshot(pointsToDestination ? destination : legacy, [parent, legacyParent]);
-  removeNativeLink(legacy);
+  const confirmed = readPublishedSnapshot(pointsToDestination ? destination : legacy, [parent, legacyParent]);
+  removeNativeLink(legacy, confirmed);
 }
