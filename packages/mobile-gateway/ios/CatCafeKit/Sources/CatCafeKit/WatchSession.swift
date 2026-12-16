@@ -14,7 +14,8 @@ import Observation
 ///   are other ones (every host has a lobby with the same id).
 /// - What the gateway sends replaces what is shown only when it orders after it, never by when it arrives
 ///   (a read answering late and an event cross in either order): home by its run and version (`HomeLedger`),
-///   a conversation's status by its `at`, its newest cat message by time and then id (`WatchSession+Order`).
+///   a conversation's status by when it was heard, its newest cat message by time and then id
+///   (`WatchSession+Order`).
 /// - The gateway is told which conversation is on screen by one request at a time, always the latest, and
 ///   the conversation is read again once it is focused (a final message before that is not pushed). See
 ///   `syncFocus` for a request that fails.
@@ -85,6 +86,11 @@ public final class WatchSession {
     /// Seconds to wait before asking again after a focus request got no answer, one per failure in a row; the last repeats.
     @ObservationIgnored var focusPauses: [Double] = [2, 5, 10, 30]
     @ObservationIgnored var focusFailures = 0
+    /// Stream items heard so far, which reads are ordered against; when each status in `statuses` was heard,
+    /// and up to when the home shown is known to be newer (`WatchSession+Order`).
+    @ObservationIgnored var heard = 0
+    @ObservationIgnored var statusHeard: [String: Int] = [:]
+    @ObservationIgnored var homeHeard = 0
     @ObservationIgnored var focusRetry: Task<Void, Never>?
     @ObservationIgnored private var avatarLoads: Set<String> = []
 
@@ -135,7 +141,9 @@ public final class WatchSession {
         connection = Connection(id: connections, gateway: makeGateway(gateway, key), source: source)
         paired = gateway
         homes = HomeLedger()
+        homeHeard = 0
         statuses = [:]
+        statusHeard = [:]
         latest = [:]
         avatars = [:]
         avatarLoads = []
@@ -182,10 +190,11 @@ public final class WatchSession {
 
     func refreshHome(on asked: Connection) async {
         guard isCurrent(asked) else { return }
+        let asking = heard
         do {
             let fresh = try await asked.gateway.readHome()
             guard isCurrent(asked) else { return }
-            show(fresh)
+            show(fresh, heard: asking)
             link = .online
         } catch {
             guard isCurrent(asked) else { return }
@@ -208,6 +217,7 @@ public final class WatchSession {
                             self.focusTold = nil
                             self.syncFocus()
                         case .event(let event):
+                            self.heard += 1
                             if let id = event.id { self.lastEventId = id }
                             self.apply(event, on: asked)
                         case .comment:
@@ -230,9 +240,9 @@ public final class WatchSession {
         guard let event = try? GatewayEvent(raw) else { return }
         switch event {
         case .home(let fresh):
-            show(fresh)
+            show(fresh, heard: heard)
         case .status(let change):
-            keep(change.status, of: change.conversationId)
+            keep(change.status, of: change.conversationId, heard: heard)
         case .message(let change):
             received(change.message)
         case .reset:
@@ -272,12 +282,13 @@ public final class WatchSession {
 
     func load(_ conversationId: String, on asked: Connection) async {
         guard isCurrent(asked) else { return }
+        let asking = heard
         do {
             let detail = try await asked.gateway.readConversation(conversationId)
             guard isCurrent(asked) else { return }
             let cats = detail.messages.filter { $0.author.kind == .cat }
             if let last = cats.max(by: { Timeline.precedes(($0.at, $0.id), ($1.at, $1.id)) }) { keepLatest(last) }
-            keep(detail.conversation.status, of: conversationId)
+            keep(detail.conversation.status, of: conversationId, heard: asking)
             if var line = sent[conversationId] {
                 for message in detail.messages where line.take(message) {
                     haptic(.notification)

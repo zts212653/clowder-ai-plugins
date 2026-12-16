@@ -69,8 +69,8 @@ final class WatchSessionTests: XCTestCase {
         Message(id: id, conversationId: room, author: Author(kind: .cat, catId: "cat_demo"), text: id, at: at)
     }
 
-    private func working(at: EpochMs) -> ConversationStatus {
-        ConversationStatus(kind: .working, text: "at \(at)", at: at)
+    private func working(_ text: String, at: EpochMs) -> ConversationStatus {
+        ConversationStatus(kind: .working, text: text, at: at)
     }
 
     // MARK: Connections
@@ -230,6 +230,25 @@ final class WatchSessionTests: XCTestCase {
         XCTAssertEqual(watch.link, .unpaired)
     }
 
+    func testAFocusTakenWithoutAnAnswerIsToldAgainWhenHeGoesBack() async throws {
+        plans["key-watch1"] = .init(focusFails: ["thread_demo_b": [.unreachable]]) // took B, its answer lost on the way
+        let watch = session()
+        watch.focusPauses = [30]
+        hand(watch, mac: macA, device: "watch1")
+        await until("the start told it nothing is open") { await made[0].focused == [nil] }
+        watch.open("thread_demo_a")
+        await until("A focused") { await made[0].focused == [nil, "thread_demo_a"] }
+
+        watch.close("thread_demo_a")
+        watch.open("thread_demo_b")
+        await until("B got no answer") { await made[0].focusFailed == 1 }
+        watch.close("thread_demo_b") // back to A
+        watch.open("thread_demo_a")
+        await until("A told again: after no answer the gateway may be on B") {
+            await made[0].focused == [nil, "thread_demo_a", "thread_demo_b", "thread_demo_a"]
+        }
+    }
+
     // MARK: What comes back late
 
     func testALateHomeReadDoesNotCoverANewerPushedHome() async throws {
@@ -254,40 +273,64 @@ final class WatchSessionTests: XCTestCase {
 
     func testALateConversationReadDoesNotCoverANewerMessageOrStatus() async throws {
         let held = Gate()
-        plans["key-watch1"] = .init(readHeld: [room: held], messages: [catWords("msg_demo_old", at: 100)], status: working(at: 100))
+        plans["key-watch1"] = .init(readHeld: [room: held], messages: [catWords("msg_demo_old", at: 100)], status: working("lead", at: 200))
         let watch = session()
         hand(watch, mac: macA, device: "watch1")
         await until("events open") { made[0].streamCount == 1 }
         watch.open(room)
         await until("the read is on its way") { await made[0].read.contains(room) }
         try made[0].push("message", MessageEvent(conversationId: room, message: catWords("msg_demo_new", at: 200)))
-        try made[0].push("status", StatusEvent(conversationId: room, status: working(at: 200)))
+        // Another cat, still running, is what the conversation shows now: its last step is older than the lead's.
+        try made[0].push("status", StatusEvent(conversationId: room, status: working("helper", at: 100)))
         await until("the pushed message shows") { watch.latest[room]?.id == "msg_demo_new" }
 
         await held.open()
         await until("the read answered") { await made[0].answered == 1 }
         await settle()
         XCTAssertEqual(watch.latest[room]?.id, "msg_demo_new", "the newest by time stays")
-        XCTAssertEqual(watch.status(of: room)?.at, 200)
+        XCTAssertEqual(watch.status(of: room)?.text, "helper", "heard after the read was asked: the read does not cover it")
     }
 
-    func testAHomeBuiltBeforeAStatusDoesNotCoverIt() async throws {
-        let star = "thread_demo_main" // its status in the sample home is at 1795959060000
+    func testAHomeReadAnsweringAfterAStatusDoesNotCoverIt() async throws {
+        let star = "thread_demo_main" // "刚回" in the sample home
+        let held = Gate()
+        plans["key-watch1"] = .init(homeHeld: held, home: try sampleHome())
         let watch = session()
         hand(watch, mac: macA, device: "watch1")
+        await until("home asked") { await made[0].homeReads == 1 }
         await until("events open") { made[0].streamCount == 1 }
-        try made[0].push("status", StatusEvent(conversationId: star, status: ConversationStatus(kind: .working, text: "newer", at: 1_795_959_070_000)))
-        await until("the status shows") { watch.status(of: star)?.text == "newer" }
-        try made[0].push("home", try sampleHome())
+        try made[0].push("status", StatusEvent(conversationId: star, status: working("helper", at: 1_795_959_050_000)))
+        await until("the status shows") { watch.status(of: star)?.text == "helper" }
+
+        await held.open()
         await until("the home shows") { watch.home?.version == 42 }
-        XCTAssertEqual(watch.status(of: star)?.text, "newer", "a home built earlier keeps the newer status")
+        XCTAssertEqual(watch.status(of: star)?.text, "helper", "the read was asked before the status was heard")
 
         var later = try sampleHome()
         later.version = 43
-        later.stars[0].conversation.status = ConversationStatus(kind: .replied, text: "newest", at: 1_795_959_080_000)
+        later.stars[0].conversation.status = working("helper, on home", at: 1_795_959_050_000)
         try made[0].push("home", later)
-        await until("the newer home shows") { watch.home?.version == 43 }
-        XCTAssertEqual(watch.status(of: star)?.text, "newest", "a home built after it shows its own")
+        await until("the pushed home shows") { watch.home?.version == 43 }
+        XCTAssertEqual(watch.status(of: star)?.text, "helper, on home", "a home pushed after it is built after it")
+    }
+
+    func testAStatusWithAnEarlierTimeStillReplacesTheOneBefore() async throws {
+        let star = "thread_demo_main"
+        let watch = session()
+        hand(watch, mac: macA, device: "watch1")
+        await until("home") { watch.home != nil }
+        await until("events open") { made[0].streamCount == 1 }
+        try made[0].push("status", StatusEvent(conversationId: star, status: working("lead", at: 1_795_959_090_000)))
+        await until("the lead's status") { watch.status(of: star)?.text == "lead" }
+        // The lead finished; another cat still runs there, its last step older than the lead's.
+        try made[0].push("status", StatusEvent(conversationId: star, status: working("helper", at: 1_795_959_070_000)))
+        await until("the helper's status") { watch.status(of: star)?.text == "helper" }
+
+        var home = try sampleHome()
+        home.stars[0].conversation.status = working("helper, on home", at: 1_795_959_070_000)
+        try made[0].push("home", home)
+        await until("the pushed home shows") { watch.home?.version == 42 }
+        XCTAssertEqual(watch.status(of: star)?.text, "helper, on home")
     }
 
     // MARK: His words

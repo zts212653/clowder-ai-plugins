@@ -19,7 +19,8 @@ extension WatchSession {
     /// for what is on screen when it goes, until the gateway has the latest; then reads that conversation,
     /// so a final message from before the focus took is not missed.
     ///
-    /// A request that fails while he has moved on is followed at once by one for the latest screen. With the
+    /// A request that fails leaves what the gateway has unknown, so the screen is told again whatever it is
+    /// next. One that fails while he has moved on is followed at once by one for the latest screen. With the
     /// screen unchanged, a refused key goes back to the phone; no answer (the Mac asleep or out of reach, the
     /// gateway busy) is asked again after a pause, longer each time in a row (`focusPauses`), sooner when the
     /// screen changes or the events reconnect; any other answer is not asked again until one of those.
@@ -37,6 +38,8 @@ extension WatchSession {
                     try await asked.gateway.setFocus(wanted)
                 } catch {
                     guard isCurrent(asked) else { break }
+                    // Not known what the gateway has now: a request can go through and its answer be lost.
+                    focusTold = nil
                     let revoked = (error as? GatewayError)?.isDeviceRevoked == true
                     if !revoked, wanted != focused { continue }
                     failure = error
