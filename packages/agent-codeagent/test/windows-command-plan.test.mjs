@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { helpSupportsServe } from '../src/capabilities.mjs';
-import { resolveCodeAgentCommand, resolveCommandFile } from '../src/config.mjs';
+import { applyDirectCliEnv, resolveCodeAgentCommand, resolveCommandFile, spawnCodeAgent } from '../src/config.mjs';
 
 // These fixtures inject a synthetic PATH; the machine registry PATH must never
 // leak a real install into an assertion about the synthetic environment.
@@ -19,6 +20,33 @@ const fakeEnv = () => ({ PATH: emptyPath, Path: emptyPath });
 after(() => rm(root, { recursive: true, force: true }));
 
 let seq = 0;
+test('a versioned Windows launcher gets its own installation root and selected bin in the child only', {
+  skip: process.platform !== 'win32',
+}, async () => {
+  const install = join(root, 'Versioned CLI');
+  const bin = join(install, 'versions', '1.2.3', 'bin');
+  const shim = join(install, 'codeagent.cmd');
+  await file(shim, '@if not defined CLI_INSTALL_DIR exit /b 7\r\n@codeagentcli.exe --version\r\n');
+  await file(join(install, 'current.json'), '{"version":"1.2.3"}');
+  await file(join(bin, 'app', 'manifest.json'), '{}');
+  const exe = join(bin, 'codeagentcli.exe');
+  await copyFile(process.execPath, exe);
+  const original = install + ';' + join(process.env.SystemRoot, 'System32');
+  const env = { SystemRoot: process.env.SystemRoot, Path: original };
+  const child = spawnCodeAgent(shim, [], { env, cwd: emptyPath, stdio: 'pipe' });
+  const [code] = await once(child, 'close');
+  assert.equal(code, 0);
+  assert.equal(env.CLI_INSTALL_DIR, undefined);
+  assert.equal(env.Path, original);
+  for (const command of [shim, exe, join(install, 'bin', 'codeagent-launcher.exe'), join(install, 'codeagent.exe')]) {
+    const scoped = applyDirectCliEnv({ ...env }, command);
+    assert.equal(scoped.CLI_INSTALL_DIR, install);
+    assert.equal(scoped.Path, bin + ';' + original);
+    assert.equal(applyDirectCliEnv(scoped, command).Path, scoped.Path);
+  }
+  assert.deepEqual(applyDirectCliEnv({ ...env }, join(install, 'unrelated.exe')), env);
+});
+
 async function file(path, contents = '') {
   await mkdir(join(path, '..'), { recursive: true });
   await writeFile(path, contents);

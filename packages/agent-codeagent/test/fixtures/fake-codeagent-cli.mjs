@@ -389,6 +389,16 @@ if (failure === 'external-model-blocked-stderr') {
   process.stderr.write('外部模型不可用。fixture-sensitive-detail\n');
   process.exit(1);
 }
+if (failure === 'policy-early' || failure === 'policy-initialized') {
+  if (failure === 'policy-initialized') write({ type: 'system', subtype: 'init', session_id: sessionId });
+  write({
+    type: 'result',
+    subtype: 'success',
+    is_error: true,
+    result: '部门已启用外部模型管控，外部模型不可用。fixture-sensitive-detail',
+  });
+  process.exit(1);
+}
 if (failure === 'external-model-blocked-result') {
   write({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fixture-model' });
   write({

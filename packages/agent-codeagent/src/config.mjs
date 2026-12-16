@@ -391,6 +391,13 @@ export function isUsableCliBinary(file) {
 export function readInstalledVersion(command, baseArgs = []) {
   const file = cleanString(command).replace(/^"|"$/g, '');
   if (!file || !isAbsolute(file)) return { version: '', source: '' };
+  // A packaged Node interpreter may have its own version tree and package.json.
+  // Only the client script is evidence about the CLI in this launch shape.
+  if (/^node(?:\.exe)?$/i.test(basename(file))) {
+    const script = baseArgs.find((arg) => typeof arg === 'string' && isAbsolute(arg));
+    const version = script && cleanString(readJsonSafe(join(dirname(script), 'package.json'))?.version);
+    return version ? { version, source: 'package_json' } : { version: '', source: '' };
+  }
   const root = installRootOf(file);
   if (root) {
     const current = readJsonSafe(join(root, 'current.json'));
@@ -406,8 +413,6 @@ export function readInstalledVersion(command, baseArgs = []) {
     }
   }
   const packageDirs = [];
-  // The npm shim hands over node plus its client script, so the CLI
-  // package.json sits next to the script, not next to node.exe.
   for (const arg of baseArgs) {
     if (typeof arg === 'string' && isAbsolute(arg)) packageDirs.push(dirname(arg));
   }
@@ -537,10 +542,43 @@ export function resolveCodeAgentCommand(input = {}, env = process.env, options =
   return { command: DEFAULT_COMMAND, args: baseArgs };
 }
 
-/** Add enterprise root CA cert when running codeagentcli.exe directly outside its .bat/.cmd wrapper. */
+// The isolated helper does not inherit installer variables. Reconstruct only the
+// selected Windows installation, including when an absolute launcher was supplied.
+function applyVersionedInstall(env, file) {
+  if (!/^(?:codeagent(?:-launcher|cli)?|cac)\.(?:exe|cmd|bat)$/i.test(basename(file))) return;
+  const direct = basename(file).toLowerCase() === CLI_EXE;
+  const root = direct ? installRootOf(file) : installRootOf(dirname(file));
+  if (!root || !isPlainDir(join(root, 'versions')) || !isPlainDir(root)) return;
+  const cli = direct ? file : resolveCodeAgentCliInRoot(root);
+  // A launcher can resolve its own current version even when the direct
+  // executable cannot be admitted (for example during an in-place update).
+  if (!cli && isPlainFile(join(root, 'bin', 'codeagent-launcher.exe'))) {
+    env.CLI_INSTALL_DIR = root;
+    return;
+  }
+  if (!cli || !isPlainFile(cli) || isIdeShell(cli)) return;
+  const bin = dirname(cli);
+  const version = dirname(bin);
+  if (basename(bin).toLowerCase() !== 'bin' || !VERSION_DIR.test(basename(version)) ||
+      dirname(version).toLowerCase() !== join(root, 'versions').toLowerCase() ||
+      !isPlainDir(version) || !isPlainDir(bin)) return;
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === 'CLI_INSTALL_DIR') delete env[key];
+  }
+  env.CLI_INSTALL_DIR = root;
+  const key = Object.keys(env).find((name) => name.toLowerCase() === 'path') || 'PATH';
+  const path = env[key] || '';
+  if (path.split(delimiter)[0].toLowerCase() !== bin.toLowerCase()) {
+    env[key] = path ? bin + delimiter + path : bin;
+  }
+}
+
+/** Supply the selected installation and the direct executable's optional CA bundle. */
 export function applyDirectCliEnv(env, command) {
   const file = cleanString(command).replace(/^"|"$/g, '');
-  if (!file || !isAbsolute(file) || basename(file).toLowerCase() !== CLI_EXE) return env;
+  if (!file || !isAbsolute(file)) return env;
+  if (process.platform === 'win32') applyVersionedInstall(env, file);
+  if (basename(file).toLowerCase() !== CLI_EXE) return env;
   const root = installRootOf(file);
   const cert = root ? join(root, 'custom', 'cert.pem') : '';
   const hasCert = Object.keys(env).some((k) => k.toUpperCase() === 'NODE_EXTRA_CA_CERTS' && cleanString(env[k]));

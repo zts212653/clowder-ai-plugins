@@ -127,6 +127,12 @@ test('version metadata is read from current.json, versions/<ver>, manifest or a 
   // The npm shim hands over node plus its client script: the package.json next
   // to the script is the version source, not the one next to node.exe.
   const npmShim = nextDir('npm-shim');
+  const nodeRoot = nextDir('runtime');
+  await file(join(nodeRoot, 'package.json'), JSON.stringify({ name: 'node', version: '24.0.0' }));
+  assert.deepEqual(readInstalledVersion(join(nodeRoot, 'bin', 'node.exe'), [join(npmShim, 'cli.js')]), {
+    version: '',
+    source: '',
+  });
   await file(join(npmShim, 'package.json'), JSON.stringify({ name: 'codeagent', version: '1.2605.0' }));
   await file(join(npmShim, 'cli.js'), '');
   assert.deepEqual(readInstalledVersion(process.execPath, [join(npmShim, 'cli.js')]), {

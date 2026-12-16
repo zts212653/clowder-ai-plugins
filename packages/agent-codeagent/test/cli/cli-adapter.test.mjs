@@ -67,7 +67,7 @@ function inProcessRuntime(frames, code = 0) {
     stdout: Readable.from(rows.map((row) => Buffer.from(JSON.stringify(row) + '\n'))),
     stderr: Readable.from([]),
     exit: (async function* () {
-      yield { code, signal: null };
+      yield { code: rows === frames ? code : 0, signal: null };
     })(),
     async endInput() {},
     async writeFrozenInput() {},
@@ -314,6 +314,35 @@ test('a protocol failure carrying the auth-login confirmation stays confidential
     },
     { type: 'done', outcome: 'failed', errorCode: 'codeagent_not_logged_in' },
   ]);
+});
+
+test('error receipts before init use only confirmed evidence and never echo the raw result', async () => {
+  const prepared = { event: 'prepared', declaredServerNames: [] };
+  const record = (result, is_error) => ({ event: 'record', value: { type: 'result', subtype: 'success', is_error, result } });
+  const text = "Authentication required. Please run 'codeagent auth login'. private-marker";
+  const failed = await runInProcessTurn([prepared, record(text, true)], 1);
+  assert.equal(failed[0].code, 'codeagent_not_logged_in');
+  assert.doesNotMatch(JSON.stringify(failed), /private-marker/);
+  const unrelated = await runInProcessTurn([prepared, record(text, false)], 1);
+  assert.equal(unrelated[0].code, 'codeagent_cli_exit');
+  assert.doesNotMatch(JSON.stringify(unrelated), /private-marker/);
+});
+
+test('an explicit unresolved model fails before launching the CLI, while an empty preference is native', async (t) => {
+  const h = await activate(t);
+  const context = scoped(h, 30_000);
+  const sessionId = 'missing-model';
+  assert.equal((await h.actions['codeagent-cli.openSession']({ sessionId, instructions: 'fixture' }, context)).ok, true);
+  h.launch.model = ' unknown ';
+  const turn = () => Array.fromAsync(h.actions['codeagent-cli.startTurn'](
+    { sessionId, invocationId: 'turn-' + h.launch.model, prompt: 'fixture' }, context,
+  ));
+  const rejected = await turn();
+  assert.equal(rejected[0].code, 'codeagent_model_unresolved');
+  assert.match(rejected[0].message, /成员设置/);
+  assert.equal(h.recorded.length, 0);
+  h.launch.model = '';
+  assert.equal((await turn()).at(-1).outcome, 'completed');
 });
 
 test('a lone authentication wording stays a generic failure without echoing the raw text', async () => {
@@ -1445,6 +1474,7 @@ test('CLI does not infer a login failure from a bare exit, lone auth text, npm E
     const errors = events.filter((event) => event.type === 'error');
     assert.deepEqual(errors.map((event) => event.code), code ? [code] : []);
     assert.equal(events.at(-1).outcome, outcome);
+    if (failure === 'bare-exit') assert.match(errors[0].message, /未返回任何输出.*启动器/);
     if (code) {
       assert.match(errors[0].message, /1/);
       assert.doesNotMatch(JSON.stringify(events), /Authentication required/);
@@ -1465,7 +1495,7 @@ test('CLI does not infer a login failure from a bare exit, lone auth text, npm E
 test('CLI reports a department external-model refusal as its own typed failure', { timeout: 120_000 }, async (t) => {
   const h = await activate(t);
   const context = scoped(h, 90_000);
-  for (const failure of ['external-model-blocked-stderr', 'external-model-blocked-result']) {
+  for (const failure of ['external-model-blocked-stderr', 'external-model-blocked-result', 'policy-early', 'policy-initialized']) {
     h.env.FAKE_CODEAGENT_CLI_FAILURE = failure;
     const sessionId = 'case-' + failure;
     assert.equal(
@@ -1508,6 +1538,7 @@ test('CLI never treats a nonzero plain-text exit as a completed answer', { timeo
   const error = events.find((event) => event.type === 'error');
   assert.equal(error.code, 'codeagent_cli_exit');
   assert.match(error.message, /7/);
+  assert.match(error.message, /未收到完成回执/);
   assert.deepEqual(events.at(-1), { type: 'done', outcome: 'failed', errorCode: 'codeagent_cli_exit' });
 });
 
@@ -1635,6 +1666,7 @@ test('CLI fails a turn whose success receipt is followed by a nonzero exit but k
   const error = events.find((event) => event.type === 'error');
   assert.equal(error.code, 'codeagent_cli_exit');
   assert.match(error.message, /7/);
+  assert.match(error.message, /已收到完成回执/);
   assert.deepEqual(events.at(-1), { type: 'done', outcome: 'failed', errorCode: 'codeagent_cli_exit' });
 });
 

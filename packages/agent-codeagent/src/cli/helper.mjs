@@ -241,6 +241,15 @@ async function readFrozenPrompt(expected) {
 }
 
 async function runTurn(input) {
+  // An absent preference delegates selection to the native client.
+  if (cleanText(input.model).toLowerCase() === 'unknown') {
+    await send({
+      event: 'failure',
+      code: 'codeagent_model_unresolved',
+      message: '该成员的模型未解析，请在成员设置中重新选择模型。',
+    });
+    return;
+  }
   const { command, args } = resolveCodeAgentCommand(input);
   const resolved = resolveCommandFile(command);
   if (!resolved) {

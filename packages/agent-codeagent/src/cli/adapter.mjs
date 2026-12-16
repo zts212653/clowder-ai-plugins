@@ -450,7 +450,18 @@ function create() {
                   initialized = true;
                   continue;
                 }
-                if (!initialized) continue;
+                if (!initialized) {
+                  // A refusal may precede session creation. Accept only explicit
+                  // error receipts and never forward pre-init text or bind an ID.
+                  if (value?.type === 'result' && value.is_error === true &&
+                      (!session.nativeSessionId || !value.session_id || session.nativeSessionId === value.session_id)) {
+                    modelBlocked ||= externalModelBlocked(value.result);
+                    authRequired ||= authLoginRequired(value.result);
+                    errorCode = 'codeagent_cli_error';
+                    pendingError = typedError(errorCode, 'CodeAgent 在创建会话前返回错误。');
+                  }
+                  continue;
+                }
                 if (value?.session_id && value.session_id !== session.nativeSessionId) {
                   throw new Error('CodeAgent opened a different native session');
                 }
@@ -640,7 +651,11 @@ function create() {
                 } else if (exited?.code !== 0) {
                   errorCode = 'codeagent_cli_exit';
                   const code = Number.isInteger(exited?.code) ? '（退出码 ' + exited.code + '）' : '';
-                  message = 'CodeAgent 进程异常退出' + code + '。请检查客户端运行状态后重试。';
+                  const receipt = terminal ? '已收到完成回执' : '未收到完成回执';
+                  const diagnostic = diagnosticTail ? '有标准错误输出' : '标准错误为空';
+                  message = !initialized && !terminal && !plainTail && !diagnosticTail
+                    ? 'CodeAgent 启动后未返回任何输出' + code + '。请检查客户端安装目录和启动器。'
+                    : 'CodeAgent 进程异常退出' + code + '。' + receipt + '，' + diagnostic + '。请检查客户端运行状态后重试。';
                 } else {
                   errorCode = 'codeagent_cli_missing_result';
                   message = initialized
