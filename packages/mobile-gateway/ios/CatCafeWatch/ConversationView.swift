@@ -69,7 +69,7 @@ private struct SentCard: View {
         switch line.state {
         case .replied(let message):
             CatLine(message: message)
-        case .sending, .sent, .failed:
+        case .sending, .sent, .notSent, .unconfirmed:
             VStack(alignment: .leading, spacing: 6) {
                 header
                 Text(line.text).font(.footnote).foregroundStyle(WatchPalette.muted).lineLimit(4)
@@ -85,11 +85,11 @@ private struct SentCard: View {
         switch line.state {
         case .sending:
             Text("Sending…").font(.headline)
-        case .failed(let code) where code == "target_unavailable":
+        case .notSent:
             Text("Not sent").font(.headline).foregroundStyle(WatchPalette.waiting)
-        case .failed:
+        case .unconfirmed:
             Text("Not confirmed").font(.headline).foregroundStyle(WatchPalette.waiting)
-        default:
+        case .sent, .replied:
             Label {
                 Text(line.recipientNames.map { "Sent to \($0)" } ?? String(localized: "Sent")).lineLimit(2)
             } icon: {
@@ -109,11 +109,29 @@ private struct SentCard: View {
                     .foregroundStyle(WatchPalette.active)
                     .monospacedDigit()
             }
-        case .failed(let code) where code != "target_unavailable":
+        case .notSent(let why):
+            Text(why.watchText).font(.footnote)
+            // A cat it names that cannot be reached would refuse it again: he says it anew with Reply.
+            if why != .targetUnavailable {
+                Button("Send again") { model.send(line.text, to: line.conversationId) }
+                    .accessibilityIdentifier("sendAgain")
+            }
+        case .unconfirmed:
             Button("Retry") { model.retry(line.conversationId) }
                 .accessibilityIdentifier("retry")
-        default:
+        case .sending, .replied:
             EmptyView()
+        }
+    }
+}
+
+private extension SentLine.NotSent {
+    /// Why it was not sent, in a line.
+    var watchText: LocalizedStringKey {
+        switch self {
+        case .recipientsChanged: "Who it goes to changed just now."
+        case .targetUnavailable: "A cat it names can't be reached now."
+        case .canceled: "Canceled on another device."
         }
     }
 }

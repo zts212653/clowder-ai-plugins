@@ -60,4 +60,11 @@ public enum WatchKeyRequest {
     public static func refusedDeviceId(in message: [String: Any]) -> String? {
         message[messageKey] as? String
     }
+
+    /// Whether the phone hands its watch a key without asking him: once per pairing of the phone
+    /// (`handedFor`, the phone device id the watch last got a key for). After that a new key goes over only
+    /// when he asks for it on the phone, so a watch key he turned off on the Mac stays off.
+    public static func handsOverBySelf(handedFor: String?, phoneDeviceId: String) -> Bool {
+        handedFor != phoneDeviceId
+    }
 }

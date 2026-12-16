@@ -26,6 +26,9 @@ final class WatchModel {
     /// The line he sent last in each conversation.
     private(set) var sent: [String: SentLine] = [:]
     private(set) var avatars: [String: Data] = [:]
+    /// The gateway refused this watch's key (turned off on the Mac): it waits for him to pair it again on
+    /// the phone, and does not take that key up again.
+    private(set) var keyRefused = false
     var path: [String] = []
 
     @ObservationIgnored private let store = PairingStore()
@@ -37,7 +40,12 @@ final class WatchModel {
     @ObservationIgnored private var focused: String?
     @ObservationIgnored private var avatarLoads: Set<String> = []
 
+    /// The device id of the key the gateway refused last; a handoff still carrying it is left alone.
+    private static let refusedKey = "catcafe.watchRefusedKey.v1"
+    private var refusedDeviceId: String? { UserDefaults.standard.string(forKey: Self.refusedKey) }
+
     init() {
+        keyRefused = refusedDeviceId != nil
         if let saved = store.load() { adopt(saved.gateway, key: saved.deviceKey) }
         receiver.onHandoff = { [weak self] handoff in self?.receive(handoff) }
         receiver.activate()
@@ -46,7 +54,9 @@ final class WatchModel {
     // MARK: Key
 
     private func receive(_ handoff: WatchHandoff) {
-        guard handoff.gateway.deviceId != paired?.deviceId else { return }
+        guard handoff.gateway.deviceId != paired?.deviceId, handoff.gateway.deviceId != refusedDeviceId else { return }
+        UserDefaults.standard.removeObject(forKey: Self.refusedKey)
+        keyRefused = false
         // Kept for the next launch; when the Keychain refuses, the key still works until the app quits.
         try? store.save(handoff.gateway, deviceKey: handoff.deviceKey)
         adopt(handoff.gateway, key: handoff.deviceKey)
@@ -65,9 +75,12 @@ final class WatchModel {
         link = .connecting
     }
 
-    /// The gateway refused this watch's key (revoked, or replaced by a newer one): ask the phone again.
+    /// The gateway refused this watch's key (turned off on the Mac, or replaced by a newer one). The
+    /// phone hands a new one over only when he asks for it there; a newer one already handed is taken up.
     private func forgetKey() {
         let refused = paired?.deviceId
+        if let refused { UserDefaults.standard.set(refused, forKey: Self.refusedKey) }
+        keyRefused = true
         stop()
         store.clear()
         paired = nil
@@ -97,7 +110,7 @@ final class WatchModel {
 
     func start() {
         guard client != nil else {
-            receiver.askForKey(refusedDeviceId: nil)
+            receiver.askForKey(refusedDeviceId: refusedDeviceId)
             return
         }
         Task { await refreshHome() }
@@ -240,6 +253,7 @@ final class WatchModel {
     // MARK: Sending
 
     /// Sends what he said, pinned to the cats the host would route it to right now, so "Sent to …" is true.
+    /// "Send again" on a line that was not sent comes here too: the same words as a new message, routed anew.
     func send(_ text: String, to conversationId: String) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let client, !words.isEmpty else { return }
@@ -248,39 +262,42 @@ final class WatchModel {
         Task { await deliver(line, with: client, retry: false) }
     }
 
-    /// Sends a line whose outcome is unknown again, with the same client id: the gateway finishes that send.
+    /// Sends a line whose outcome is unknown again: the same client id and cats, so the gateway finishes
+    /// that send rather than making a second message.
     func retry(_ conversationId: String) {
-        guard let client, let old = sent[conversationId], case .failed = old.state else { return }
-        let line = SentLine(conversationId: conversationId, clientId: old.clientId, text: old.text, sentAt: Date(), targets: old.targets)
+        guard let client, let line = sent[conversationId]?.retried(at: Date()) else { return }
         sent[conversationId] = line
         Task { await deliver(line, with: client, retry: true) }
     }
 
-    private func deliver(_ line: SentLine, with client: GatewayClient, retry: Bool) async {
-        var targets = line.targets
+    private func deliver(_ first: SentLine, with client: GatewayClient, retry: Bool) async {
+        var line = first
         if !retry, let preview = try? await client.routingPreview(line.conversationId, text: line.text), !preview.requiresConfirmation {
-            targets = preview.targets
+            line.pin(preview.targets)
+            update(line) { $0.pin(preview.targets) }
         }
         do {
             let answer = try await client.send(line.conversationId, clientId: line.clientId, text: line.text,
-                                               expectTo: targets.isEmpty ? nil : targets.map(\.catId), retry: retry)
-            update(line) { $0.accepted(messageId: answer.messageId, targets: targets) }
-            WKInterfaceDevice.current().play(.success)
-            if focused == line.conversationId { await load(line.conversationId) }
-        } catch let error as GatewayError where error.code == "recipients_changed" {
-            // The routing moved between the check and the send: nothing was sent; send it unpinned.
-            do {
-                let answer = try await client.send(line.conversationId, clientId: UUID().uuidString.lowercased(), text: line.text)
-                update(line) { $0.accepted(messageId: answer.messageId, targets: []) }
-                WKInterfaceDevice.current().play(.success)
-            } catch {
-                update(line) { $0.failed(code: (error as? GatewayError)?.code) }
-                WKInterfaceDevice.current().play(.failure)
+                                               expectTo: line.expectTo, retry: retry)
+            var kept = true
+            update(line) { kept = $0.accepted(messageId: answer.messageId, status: answer.status) }
+            guard kept else {
+                // Withdrawn or deleted since, on another device: nothing left to follow.
+                if sent[line.conversationId]?.clientId == line.clientId { sent[line.conversationId] = nil }
+                return
             }
+            settled(line)
+            if focused == line.conversationId { await load(line.conversationId) }
         } catch {
-            if handle(error) { return }
-            update(line) { $0.failed(code: (error as? GatewayError)?.code) }
-            WKInterfaceDevice.current().play(.failure)
+            let gateway = error as? GatewayError
+            if gateway?.isDeviceRevoked == true {
+                forgetKey()
+                return
+            }
+            // A 409 is an answer from home; only no answer at all means home is out of reach.
+            if gateway?.isUnreachable == true { link = .offline }
+            update(line) { $0.failed(code: gateway?.code) }
+            settled(line)
         }
     }
 
@@ -288,6 +305,16 @@ final class WatchModel {
         guard var current = sent[line.conversationId], current.clientId == line.clientId else { return }
         change(&current)
         sent[line.conversationId] = current
+    }
+
+    /// A tap on the wrist for how the send came out.
+    private func settled(_ line: SentLine) {
+        guard let current = sent[line.conversationId], current.clientId == line.clientId else { return }
+        switch current.state {
+        case .sent, .replied: WKInterfaceDevice.current().play(.success)
+        case .notSent, .unconfirmed: WKInterfaceDevice.current().play(.failure)
+        case .sending: break
+        }
     }
 
     // MARK: Avatars

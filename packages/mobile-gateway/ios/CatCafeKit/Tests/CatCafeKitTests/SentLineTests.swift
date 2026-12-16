@@ -6,6 +6,7 @@ import XCTest
 final class SentLineTests: XCTestCase {
     private let room = "thread_demo_main"
     private let lead = RoutingPreview.Cat(catId: "cat_demo_lead", name: "Lead")
+    private let clientId = "00000000-0000-4000-8000-000000000001"
 
     private func cat(_ id: String, _ catId: String, in conversation: String? = nil, at: EpochMs = 20) -> Message {
         Message(id: id, conversationId: conversation ?? room, author: Author(kind: .cat, catId: catId), text: "reply \(id)", at: at)
@@ -16,8 +17,10 @@ final class SentLineTests: XCTestCase {
         Message(id: id, clientId: clientId, conversationId: room, author: Author(kind: .user), text: "hi", at: at)
     }
 
-    private func line(targets: [RoutingPreview.Cat] = []) -> SentLine {
-        SentLine(conversationId: room, clientId: "00000000-0000-4000-8000-000000000001", text: "hi", sentAt: Date(timeIntervalSince1970: 0), targets: targets)
+    private func line(pinned: [RoutingPreview.Cat] = []) -> SentLine {
+        var line = SentLine(conversationId: room, clientId: clientId, text: "hi", sentAt: Date(timeIntervalSince1970: 0))
+        line.pin(pinned)
+        return line
     }
 
     func testNothingCountsAsTheReplyBeforeTheHostTookTheLine() {
@@ -27,8 +30,9 @@ final class SentLineTests: XCTestCase {
     }
 
     func testTheFirstCatMessageAfterHisOwnLineIsTheReply() {
-        var sent = line()
-        sent.accepted(messageId: "msg_demo_mine", targets: [lead])
+        var sent = line(pinned: [lead])
+        XCTAssertEqual(sent.expectTo, ["cat_demo_lead"])
+        XCTAssertTrue(sent.accepted(messageId: "msg_demo_mine", status: .accepted))
         XCTAssertEqual(sent.state, .sent)
         XCTAssertEqual(sent.recipientNames, "Lead")
         XCTAssertFalse(sent.take(cat("msg_demo_before", "cat_demo_lead", at: 5)), "said before his line: the conversation's last word, not a reply")
@@ -42,8 +46,8 @@ final class SentLineTests: XCTestCase {
     }
 
     func testReadingTheConversationAgainFindsTheReplyOnlyAfterHisLine() {
-        var sent = line()
-        sent.accepted(messageId: "msg_demo_mine", targets: [lead])
+        var sent = line(pinned: [lead])
+        sent.accepted(messageId: "msg_demo_mine", status: .delivered)
         // The conversation as read after the send, oldest first: the cat's earlier words, then his line.
         for message in [cat("msg_demo_before", "cat_demo_lead", at: 5), own()] { sent.take(message) }
         XCTAssertEqual(sent.state, .sent)
@@ -52,26 +56,74 @@ final class SentLineTests: XCTestCase {
     }
 
     func testHisEchoCanArriveBeforeTheGatewayAnswersTheSend() {
-        var sent = line(targets: [lead])
-        XCTAssertFalse(sent.take(own(clientId: "00000000-0000-4000-8000-000000000001")), "the host echoes his line before the 202 comes back")
-        sent.accepted(messageId: "msg_demo_mine", targets: [lead])
+        var sent = line(pinned: [lead])
+        XCTAssertFalse(sent.take(own(clientId: clientId)), "the host echoes his line before the 202 comes back")
+        sent.accepted(messageId: "msg_demo_mine", status: .accepted)
         XCTAssertTrue(sent.take(cat("msg_demo_reply", "cat_demo_lead")))
     }
 
     func testWithoutAMessageIdHisLineIsKnownByItsClientId() {
         var sent = line()
-        sent.accepted(messageId: nil, targets: [])
+        sent.accepted(messageId: nil, status: .accepted)
         XCTAssertNil(sent.recipientNames)
+        XCTAssertNil(sent.expectTo)
         XCTAssertFalse(sent.take(cat("msg_demo_before", "cat_demo_helper", at: 5)))
-        XCTAssertFalse(sent.take(own(id: "msg_demo_queued", clientId: "00000000-0000-4000-8000-000000000001".uppercased())))
+        XCTAssertFalse(sent.take(own(id: "msg_demo_queued", clientId: clientId.uppercased())))
         XCTAssertTrue(sent.take(cat("msg_demo_reply", "cat_demo_helper")), "not pinned: any cat answers")
     }
 
-    func testAFailedLineTakesNoReplyAndStaysFailed() {
-        var sent = line()
-        sent.failed(code: "target_unavailable")
-        sent.accepted(messageId: "msg_demo_late", targets: [])
-        XCTAssertEqual(sent.state, .failed(code: "target_unavailable"))
-        XCTAssertFalse(sent.take(cat("msg_demo_reply", "cat_demo_lead")))
+    // MARK: What came of the send (PROTOCOL.md, POST /v1/conversations/:id/messages)
+
+    func testRecipientsChangedAndTargetUnavailableMeanNotSentForCertain() {
+        var changed = line(pinned: [lead])
+        changed.failed(code: "recipients_changed")
+        XCTAssertEqual(changed.state, .notSent(.recipientsChanged))
+        XCTAssertNil(changed.retried(at: Date()), "nothing was sent: there is no send to finish, sent again it is a new message")
+
+        var unreachable = line()
+        unreachable.failed(code: "target_unavailable")
+        XCTAssertEqual(unreachable.state, .notSent(.targetUnavailable))
+        unreachable.accepted(messageId: "msg_demo_late", status: .accepted)
+        XCTAssertEqual(unreachable.state, .notSent(.targetUnavailable), "settled: a late answer does not change it")
+        XCTAssertFalse(unreachable.take(cat("msg_demo_reply", "cat_demo_lead")))
+    }
+
+    func testARetryFinishesTheSameSendWithTheSameCats() throws {
+        var sent = line(pinned: [lead])
+        sent.failed(code: "send_unsettled")
+        XCTAssertEqual(sent.state, .unconfirmed)
+        sent.failed(code: nil)
+        XCTAssertEqual(sent.state, .unconfirmed)
+
+        let again = try XCTUnwrap(sent.retried(at: Date(timeIntervalSince1970: 30)))
+        XCTAssertEqual(again.clientId, clientId, "the same client id: the gateway finishes that send, never a second message")
+        XCTAssertEqual(again.expectTo, ["cat_demo_lead"], "pinned to the cats the first attempt named")
+        XCTAssertEqual(again.text, "hi")
+        XCTAssertEqual(again.state, .sending)
+        XCTAssertEqual(again.sentAt, Date(timeIntervalSince1970: 30))
+    }
+
+    func testACanceledReceiptIsNotSentAndARemovedOneIsGone() {
+        var canceled = line(pinned: [lead])
+        XCTAssertTrue(canceled.accepted(messageId: "msg_demo_mine", status: .canceled))
+        XCTAssertEqual(canceled.state, .notSent(.canceled), "the queue withdrew it before any cat got it")
+        XCTAssertNil(canceled.retried(at: Date()))
+
+        var removed = line()
+        XCTAssertFalse(removed.accepted(messageId: "msg_demo_mine", status: .removed), "withdrawn or deleted since: nothing to follow")
+    }
+
+    func testHisEchoSettlesALineWhoseOutcomeWasUnknown() {
+        var later = line(pinned: [lead])
+        later.failed(code: nil)
+        XCTAssertFalse(later.take(own(clientId: clientId)))
+        XCTAssertEqual(later.state, .sent, "the host shows his line: it was sent")
+        XCTAssertTrue(later.take(cat("msg_demo_reply", "cat_demo_lead")))
+
+        var before = line(pinned: [lead])
+        before.take(own(clientId: clientId))
+        before.failed(code: nil)
+        XCTAssertEqual(before.state, .sent, "echoed before the answer was lost")
+        XCTAssertEqual(before.recipientNames, "Lead")
     }
 }

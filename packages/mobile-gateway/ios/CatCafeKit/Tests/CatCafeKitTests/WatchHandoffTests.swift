@@ -53,4 +53,11 @@ final class WatchHandoffTests: XCTestCase {
         XCTAssertEqual(WatchKeyRequest.refusedDeviceId(in: WatchKeyRequest.message(refusedDeviceId: "dev_watch01")), "dev_watch01")
         XCTAssertNil(WatchKeyRequest.refusedDeviceId(in: ["other": 1]))
     }
+
+    func testAKeyGoesToTheWatchBySelfOncePerPairingOfThePhone() {
+        XCTAssertTrue(WatchKeyRequest.handsOverBySelf(handedFor: nil, phoneDeviceId: "dev_phone01"), "never handed one")
+        XCTAssertTrue(WatchKeyRequest.handsOverBySelf(handedFor: "dev_phone00", phoneDeviceId: "dev_phone01"), "the phone paired again since")
+        XCTAssertFalse(WatchKeyRequest.handsOverBySelf(handedFor: "dev_phone01", phoneDeviceId: "dev_phone01"),
+                       "handed already: a watch key he turned off stays off until he asks on the phone")
+    }
 }

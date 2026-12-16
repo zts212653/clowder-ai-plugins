@@ -45,6 +45,9 @@ final class AppModel {
     var toast: String?
     /// 忽略 reasons whose dismissal failed, by waiting item id: the item's card opens with its reason again.
     var ignoreReasons: [String: String] = [:]
+    /// The Apple Watch asked for a key that does not go over by itself (its own was turned off on the Mac,
+    /// or the watch app lost it): 重新配对 beside Apple Watch in the corner list hands it a new one.
+    private(set) var watchAsked = false
 
     @ObservationIgnored let disk = DiskStore()
     @ObservationIgnored let avatars = AvatarCache()
@@ -85,6 +88,7 @@ final class AppModel {
             guard let self, let paired = self.paired, let client = self.client else { return nil }
             return (paired, client)
         }
+        watchLink.asked = { [weak self] in self?.watchAsked = true }
         watchLink.activate()
     }
 
@@ -109,6 +113,15 @@ final class AppModel {
         path = []
         phase = .paired
         start()
+    }
+
+    /// 重新配对 beside Apple Watch: a new key for the watch.
+    func connectWatch() async {
+        if await watchLink.connect() {
+            watchAsked = false
+        } else {
+            toast = String(localized: "没连上手表：Mac 没回应，或手表不在身边。稍后再试")
+        }
     }
 
     func unpair(notice: String? = nil) {

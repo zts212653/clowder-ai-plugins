@@ -196,6 +196,23 @@ struct AllSheet: View {
             .padding(.vertical, 11)
             .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.hairline))
+            if app.watchAsked {
+                HStack {
+                    Text("Apple Watch 连不上")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Palette.body)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("重新配对") { Task { await app.connectWatch() } }
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Palette.primaryActive)
+                        .accessibilityIdentifier("watchRepair")
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.hairline))
+            }
         }
     }
 

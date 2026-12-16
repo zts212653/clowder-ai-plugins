@@ -54,12 +54,22 @@ struct RootView: View {
 }
 
 struct UnpairedView: View {
+    @Environment(WatchModel.self) private var model
+
     var body: some View {
         VStack(spacing: 10) {
-            ProgressView()
-            Text("Open Cat Café on your iPhone")
-                .font(.footnote)
-                .multilineTextAlignment(.center)
+            if model.keyRefused {
+                // Turned off on the Mac: nothing happens until he pairs it again on the phone.
+                Image(systemName: "applewatch.slash").font(.title2).foregroundStyle(WatchPalette.muted)
+                Text("This watch's key was turned off. To use it again, pair it from Cat Café on your iPhone.")
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+            } else {
+                ProgressView()
+                Text("Open Cat Café on your iPhone")
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+            }
         }
         .accessibilityIdentifier("unpaired")
     }
