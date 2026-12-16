@@ -17,8 +17,8 @@ struct ConversationView: View {
                 } else if let status = model.status(of: conversationId) {
                     Text(status.watchText).font(.footnote).foregroundStyle(WatchPalette.muted)
                 }
-                // Until the line before is settled (Retry, or Forget), a new one would push it out of sight.
-                if model.sent[conversationId]?.isUnsettled != true {
+                // Until he handled the words before (Retry, Send again, Forget), new ones would push them out of sight.
+                if model.sent[conversationId]?.isKept != true {
                     TextFieldLink(prompt: Text("Say something")) {
                         Label("Reply", systemImage: "mic.fill")
                             .frame(maxWidth: .infinity)
@@ -114,21 +114,29 @@ private struct SentCard: View {
             }
         case .notSent(let why):
             Text(why.watchText).font(.footnote)
-            // A cat it names that cannot be reached would refuse it again: he says it anew with Reply.
+            // A cat it names that cannot be reached would refuse it again: he lets it go and says it anew.
             if why != .targetUnavailable {
-                Button("Send again") { model.send(line.text, to: line.conversationId) }
+                Button("Send again") { model.sendAgain(line.conversationId) }
                     .accessibilityIdentifier("sendAgain")
             }
+            forget
         case .unconfirmed:
             Button("Retry") { model.retry(line.conversationId) }
                 .accessibilityIdentifier("retry")
-            Button("Forget") { model.forget(line.conversationId) }
-                .font(.footnote)
-                .foregroundStyle(WatchPalette.muted)
-                .accessibilityIdentifier("forget")
+            forget
         case .sending, .replied:
             EmptyView()
         }
+    }
+}
+
+private extension SentCard {
+    /// He lets the words go, and Reply is back.
+    var forget: some View {
+        Button("Forget") { model.forget(line.conversationId) }
+            .font(.footnote)
+            .foregroundStyle(WatchPalette.muted)
+            .accessibilityIdentifier("forget")
     }
 }
 

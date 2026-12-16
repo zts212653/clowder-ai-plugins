@@ -19,7 +19,7 @@ public struct SentLine: Hashable, Sendable {
         case replied(Message)
     }
 
-    public enum NotSent: Hashable, Sendable {
+    public enum NotSent: String, Codable, Hashable, Sendable {
         /// `409 recipients_changed`: the host would now send it to other cats than it was pinned to.
         case recipientsChanged
         /// `409 target_unavailable`: a cat it names cannot be reached now.
@@ -125,27 +125,31 @@ public struct SentLine: Hashable, Sendable {
         return true
     }
 
-    /// Still on its way or not confirmed: what came of it is not known yet, so the line must not be lost
-    /// (another Reply, a relaunch, a new key) until it is settled or he lets it go.
-    public var isUnsettled: Bool {
+    /// His words are not at a cat yet, so they are kept until he handles them: on their way, not
+    /// confirmed (Retry finishes that send), or not sent (Send again, or he says something else after
+    /// Forget). Another Reply, a relaunch or a new key does not lose them.
+    public var isKept: Bool {
         switch state {
-        case .sending, .unconfirmed: true
-        case .sent, .notSent, .replied: false
+        case .sending, .unconfirmed, .notSent: true
+        case .sent, .replied: false
         }
     }
 
-    /// What is kept of an unsettled line: enough to finish that send. Nil once it is settled.
-    public var unsettled: UnsettledSend? {
-        guard isUnsettled else { return nil }
-        return UnsettledSend(conversationId: conversationId, clientId: clientId, text: text, sentAt: sentAt, targets: targets)
+    /// What is kept of the line: the words, the client id, the cats, and whether it was not sent. Nil once
+    /// it reached the host.
+    public var kept: KeptLine? {
+        guard isKept else { return nil }
+        let why: NotSent? = if case .notSent(let why) = state { why } else { nil }
+        return KeptLine(conversationId: conversationId, clientId: clientId, text: text, sentAt: sentAt, targets: targets, notSent: why)
     }
 
-    /// A kept line after a relaunch or a new key: not confirmed, since a send cut off then may or may not
-    /// have reached home. Retry finishes it as the same send; his echo, when the conversation is read, settles it.
-    public init(restoring kept: UnsettledSend) {
+    /// A kept line after a relaunch or a new key. One not sent stays not sent; any other comes back not
+    /// confirmed, since a send cut off then may or may not have reached home: Retry finishes it as the same
+    /// send, and his echo, when the conversation is read, settles it.
+    public init(restoring kept: KeptLine) {
         self.init(conversationId: kept.conversationId, clientId: kept.clientId, text: kept.text, sentAt: kept.sentAt)
         targets = kept.targets
-        state = .unconfirmed
+        state = kept.notSent.map(State.notSent) ?? .unconfirmed
     }
 
     /// Who it went to, for "Sent to …": the pinned cats' names joined, or nil.
@@ -154,12 +158,40 @@ public struct SentLine: Hashable, Sendable {
     }
 }
 
-/// A line whose outcome is not settled, as the watch keeps it across a relaunch or a new key from the same
-/// gateway: the words, the client id and the cats it was pinned to.
-public struct UnsettledSend: Codable, Hashable, Sendable {
+/// A line kept on the watch until he handles it (`SentLine.kept`).
+public struct KeptLine: Codable, Hashable, Sendable {
     public var conversationId: String
     public var clientId: String
     public var text: String
     public var sentAt: Date
     public var targets: [RoutingPreview.Cat]
+    /// Why it was not sent; nil when what came of it is not known.
+    public var notSent: SentLine.NotSent?
+}
+
+/// The watch's kept lines on disk, one per conversation. Not tied to a gateway or its certificate (a
+/// renewed certificate, another Mac): a conversation id belongs to one host, so a line is only ever
+/// finished in its own conversation, and nothing is sent anywhere without his tap.
+public struct SentLineStore {
+    private static let key = "catcafe.watchKeptLines.v1"
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public func load() -> [String: SentLine] {
+        guard let data = defaults.data(forKey: Self.key), let kept = try? JSONDecoder().decode([KeptLine].self, from: data) else { return [:] }
+        return Dictionary(kept.map { ($0.conversationId, SentLine(restoring: $0)) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Writes the lines still kept; settled ones fall away.
+    public func save(_ lines: some Sequence<SentLine>) {
+        let kept = lines.compactMap(\.kept)
+        guard !kept.isEmpty, let data = try? JSONEncoder().encode(kept) else {
+            defaults.removeObject(forKey: Self.key)
+            return
+        }
+        defaults.set(data, forKey: Self.key)
+    }
 }

@@ -127,28 +127,29 @@ final class SentLineTests: XCTestCase {
         XCTAssertEqual(before.recipientNames, "Lead")
     }
 
-    // MARK: Kept until settled (a relaunch, a new key from the same gateway)
+    // MARK: Kept until he handles it (a relaunch, a new key, another gateway)
 
-    func testOnlyALineWhoseOutcomeIsUnknownIsKept() throws {
-        XCTAssertNotNil(line().unsettled, "still on its way")
+    func testALineIsKeptUntilItIsSentOrHeLetsItGo() throws {
+        XCTAssertTrue(line().isKept, "still on its way")
         var sent = line()
         sent.accepted(messageId: "msg_demo_mine", status: .accepted)
-        XCTAssertFalse(sent.isUnsettled)
-        XCTAssertNil(sent.unsettled)
-        var notSent = line()
-        notSent.failed(code: "target_unavailable")
-        XCTAssertNil(notSent.unsettled, "settled: not sent, for certain")
+        XCTAssertFalse(sent.isKept)
+        XCTAssertNil(sent.kept)
 
         var unknown = line(pinned: [lead])
         unknown.failed(code: nil)
-        XCTAssertTrue(unknown.isUnsettled)
-        let kept = try XCTUnwrap(unknown.unsettled)
-        XCTAssertEqual(try JSONDecoder().decode(UnsettledSend.self, from: JSONEncoder().encode(kept)), kept)
+        var notSent = line()
+        notSent.failed(code: "target_unavailable")
+        for line in [unknown, notSent] {
+            XCTAssertTrue(line.isKept, "his words, not at a cat: \(line.state)")
+            let kept = try XCTUnwrap(line.kept)
+            XCTAssertEqual(try JSONDecoder().decode(KeptLine.self, from: JSONEncoder().encode(kept)), kept)
+        }
     }
 
     func testAKeptLineComesBackNotConfirmedAndRetriesAsTheSameSend() throws {
         let cutOff = line(pinned: [lead]) // the app closed mid-send
-        var restored = SentLine(restoring: try XCTUnwrap(cutOff.unsettled))
+        var restored = SentLine(restoring: try XCTUnwrap(cutOff.kept))
         XCTAssertEqual(restored.state, .unconfirmed, "a send cut off may or may not have reached home")
         XCTAssertEqual(restored.text, "hi")
         XCTAssertEqual(restored.recipientNames, "Lead")
@@ -157,5 +158,40 @@ final class SentLineTests: XCTestCase {
         XCTAssertEqual(again.expectTo, ["cat_demo_lead"])
         restored.take(own(clientId: clientId))
         XCTAssertEqual(restored.state, .sent, "the conversation read again shows his line")
+    }
+
+    func testWordsThatWereNotSentComeBackNotSent() throws {
+        for (code, why) in [("target_unavailable", SentLine.NotSent.targetUnavailable), ("recipients_changed", .recipientsChanged)] {
+            var refused = line(pinned: [lead])
+            refused.failed(code: code)
+            let restored = SentLine(restoring: try XCTUnwrap(refused.kept))
+            XCTAssertEqual(restored.state, .notSent(why))
+            XCTAssertEqual(restored.text, "hi")
+            XCTAssertNil(restored.retried(at: Date()), "not sent: sent again it is a new message")
+        }
+        var canceled = line()
+        canceled.accepted(messageId: "msg_demo_mine", status: .canceled)
+        XCTAssertEqual(SentLine(restoring: try XCTUnwrap(canceled.kept)).state, .notSent(.canceled))
+    }
+
+    func testTheStoreKeepsEveryConversationsLineWhateverGatewayItCameFrom() throws {
+        let suite = "SentLineTests.store"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var first = SentLine(conversationId: "thread_demo_first", clientId: clientId, text: "one", sentAt: Date(timeIntervalSince1970: 0))
+        first.failed(code: nil)
+        var second = SentLine(conversationId: "thread_demo_second", clientId: "00000000-0000-4000-8000-000000000002", text: "two", sentAt: Date(timeIntervalSince1970: 0))
+        second.failed(code: "target_unavailable")
+        var done = SentLine(conversationId: "thread_demo_done", clientId: "00000000-0000-4000-8000-000000000003", text: "three", sentAt: Date(timeIntervalSince1970: 0))
+        done.accepted(messageId: "msg_demo_done", status: .delivered)
+
+        SentLineStore(defaults: defaults).save([first, second, done])
+        let back = SentLineStore(defaults: defaults).load()
+        XCTAssertEqual(Set(back.keys), ["thread_demo_first", "thread_demo_second"], "settled lines are not kept")
+        XCTAssertEqual(back["thread_demo_first"]?.state, .unconfirmed)
+        XCTAssertEqual(back["thread_demo_second"]?.state, .notSent(.targetUnavailable))
+
+        SentLineStore(defaults: defaults).save([])
+        XCTAssertTrue(SentLineStore(defaults: defaults).load().isEmpty, "let go")
     }
 }
