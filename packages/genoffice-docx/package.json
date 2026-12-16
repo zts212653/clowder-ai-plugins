@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/genoffice-docx",
-  "version": "0.1.0-alpha.11",
+  "version": "0.1.0-alpha.12",
   "description": "GenOffice DOCX editing and read-only DOCX, PDF, PPTX and XLSX text preview for Clowder AI",
   "license": "Apache-2.0",
   "type": "module",
@@ -37,7 +37,7 @@
     "typecheck": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json",
     "test": "pnpm --filter @clowder-ai/plugin-contract build && node --import tsx --test src/**/*.test.ts preview/*.test.ts",
     "lint": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json",
-    "clean": "rm -rf dist",
+    "clean": "node ../../scripts/clean-path.mjs dist",
     "prepack": "node scripts/assert-pack-ready.mjs"
   },
   "dependencies": {},

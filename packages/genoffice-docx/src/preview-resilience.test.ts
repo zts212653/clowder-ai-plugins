@@ -153,3 +153,20 @@ test('preview reports actionable format, password, resource limit and damage err
     'preview_limit_exceeded');
   assert.match(previewRenderError(new Error('other')).message, /损坏.*默认应用/u);
 });
+
+test('a missing preview chunk is graded as an unavailable component, not a damaged file', () => {
+  const fetchFailure = new TypeError(
+    'Failed to fetch dynamically imported module: https://preview.invalid/assets/pptx-abc.js',
+  );
+  assert.equal(previewRenderError(fetchFailure).code, 'preview_component_unavailable');
+  assert.match(previewRenderError(fetchFailure).message, /预览组件.*重试/u);
+
+  const chunkError = Object.assign(new Error('Loading chunk 12 failed'), { name: 'ChunkLoadError' });
+  assert.equal(previewRenderError(chunkError).code, 'preview_component_unavailable');
+  assert.equal(previewRenderError(new Error('Importing a module script failed.')).code,
+    'preview_component_unavailable');
+
+  // A corrupt PPTX archive stays a file problem; only module transport is graded up.
+  assert.equal(previewRenderError(new Error('zip central directory is corrupt')).code,
+    'preview_file_damaged');
+});
