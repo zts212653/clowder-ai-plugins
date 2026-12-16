@@ -42,15 +42,29 @@ final class WatchModel {
     @ObservationIgnored private var lineSource: String?
     @ObservationIgnored private let receiver = WatchReceiver()
     @ObservationIgnored private var paired: PairedGateway?
-    @ObservationIgnored private var client: GatewayClient?
     @ObservationIgnored private var events: Task<Void, Never>?
     @ObservationIgnored private var lastEventId: String?
     @ObservationIgnored private var focused: String?
     @ObservationIgnored private var avatarLoads: Set<String> = []
-    /// Which connection is current: bumped whenever the key or the gateway changes (a new key, a refused
-    /// one). Every request notes it when it starts, and its answer, late or not, changes nothing once it is
-    /// not current: an old 401 does not refuse the new key, an old home does not show over the new one.
-    @ObservationIgnored private var connection = 0
+    /// The current connection: a key for a gateway. Everything that asks the gateway something takes it
+    /// whole, in the same step as it decides to ask (never the client now and the connection later), and
+    /// what comes back changes the model only while that connection is still the current one. So an answer
+    /// on an earlier key or gateway, late or queued, changes nothing: an old 401 does not refuse the new key,
+    /// an old home does not show over the new one, an old conversation is not focused on the new gateway.
+    @ObservationIgnored private var connection: Connection?
+    @ObservationIgnored private var connections = 0
+
+    private struct Connection {
+        let id: Int
+        let client: GatewayClient
+        /// The gateway, by its pinned certificate: another one has other conversations (every host has a
+        /// lobby with the same id).
+        let source: String
+    }
+
+    private func isCurrent(_ asked: Connection) -> Bool {
+        connection?.id == asked.id
+    }
 
     /// The device id of the key the gateway refused last; a handoff still carrying it is left alone.
     private static let refusedKey = "catcafe.watchRefusedKey.v1"
@@ -77,17 +91,23 @@ final class WatchModel {
     }
 
     private func adopt(_ gateway: PairedGateway, key: String) {
-        connection += 1
+        let source = gateway.endpoint.fingerprint
+        if lineSource != source {
+            // Another gateway: the conversation on screen is one of the old gateway's.
+            path = []
+            focused = nil
+        }
+        connections += 1
+        connection = Connection(id: connections, client: GatewayClient(endpoint: gateway.endpoint, deviceKey: key), source: source)
         paired = gateway
-        client = GatewayClient(endpoint: gateway.endpoint, deviceKey: key)
         home = nil
         statuses = [:]
         latest = [:]
         avatars = [:]
         avatarLoads = []
-        lineSource = gateway.endpoint.fingerprint
-        sent = lines.load(source: gateway.endpoint.fingerprint)
-        earlier = lines.others(than: gateway.endpoint.fingerprint)
+        lineSource = source
+        sent = lines.load(source: source)
+        earlier = lines.others(than: source)
         lastEventId = nil
         link = .connecting
     }
@@ -95,16 +115,16 @@ final class WatchModel {
     /// The gateway refused this watch's key (turned off on the Mac, or replaced by a newer one). The
     /// phone hands a new one over only when he asks for it there; a newer one already handed is taken up.
     private func forgetKey() {
-        connection += 1
+        connection = nil
         let refused = paired?.deviceId
         if let refused { UserDefaults.standard.set(refused, forKey: Self.refusedKey) }
         keyRefused = true
         stop()
         store.clear()
         paired = nil
-        client = nil
         home = nil
         path = []
+        focused = nil
         link = .unpaired
         receiver.askForKey(refusedDeviceId: refused)
     }
@@ -127,12 +147,12 @@ final class WatchModel {
     // MARK: Lifecycle
 
     func start() {
-        guard client != nil else {
+        guard let connection else {
             receiver.askForKey(refusedDeviceId: refusedDeviceId)
             return
         }
-        Task { await refreshHome() }
-        if events == nil { startEvents() }
+        Task { await refreshHome(on: connection) }
+        if events == nil { startEvents(on: connection) }
         if let focused { open(focused) }
     }
 
@@ -141,47 +161,44 @@ final class WatchModel {
         events = nil
     }
 
-    func refreshHome() async {
-        guard let client else { return }
-        let asked = connection
+    private func refreshHome(on asked: Connection) async {
+        guard isCurrent(asked) else { return }
         do {
-            let (fresh, _) = try await client.home()
-            guard asked == connection else { return }
+            let (fresh, _) = try await asked.client.home()
+            guard isCurrent(asked) else { return }
             home = fresh
             statuses = [:]
             link = .online
         } catch {
-            guard asked == connection else { return }
+            guard isCurrent(asked) else { return }
             handle(error)
         }
     }
 
-    private func startEvents() {
-        guard let client else { return }
-        let asked = connection
+    private func startEvents(on asked: Connection) {
         events = Task { [weak self] in
             var backoff: UInt64 = 2
             while !Task.isCancelled {
                 do {
-                    for try await item in client.events(lastEventId: self?.lastEventId) {
-                        guard let self, self.connection == asked else { return }
+                    for try await item in asked.client.events(lastEventId: self?.lastEventId) {
+                        guard let self, self.isCurrent(asked) else { return }
                         switch item {
                         case .opened:
                             self.link = .online
                             backoff = 2
-                            if let focused = self.focused { try? await client.focus(focused) }
+                            if let focused = self.focused { try? await asked.client.focus(focused) }
                         case .event(let event):
                             if let id = event.id { self.lastEventId = id }
-                            self.apply(event)
+                            self.apply(event, on: asked)
                         case .comment:
                             break
                         }
                     }
                 } catch {
-                    guard let self, !Task.isCancelled, self.connection == asked else { return }
+                    guard let self, !Task.isCancelled, self.isCurrent(asked) else { return }
                     if self.handle(error) { return }
                 }
-                guard !Task.isCancelled, self?.connection == asked else { return }
+                guard !Task.isCancelled, self?.isCurrent(asked) == true else { return }
                 self?.link = .offline
                 try? await Task.sleep(nanoseconds: backoff * 1_000_000_000)
                 backoff = min(backoff * 2, 20)
@@ -189,7 +206,7 @@ final class WatchModel {
         }
     }
 
-    private func apply(_ raw: SSEEvent) {
+    private func apply(_ raw: SSEEvent, on asked: Connection) {
         guard let event = try? GatewayEvent(raw) else { return }
         switch event {
         case .home(let fresh):
@@ -208,8 +225,8 @@ final class WatchModel {
         case .reset:
             lastEventId = nil
             Task {
-                await refreshHome()
-                if let focused { await load(focused) }
+                await refreshHome(on: asked)
+                if let focused { await load(focused, on: asked) }
             }
         case .delta, .unknown:
             break
@@ -242,24 +259,29 @@ final class WatchModel {
     /// The conversation is on screen: its final messages come as events while it stays open.
     func open(_ conversationId: String) {
         focused = conversationId
+        guard let asked = connection else { return }
         Task {
-            try? await client?.focus(conversationId)
-            await load(conversationId)
+            guard isCurrent(asked) else { return }
+            try? await asked.client.focus(conversationId)
+            await load(conversationId, on: asked)
         }
     }
 
     func close(_ conversationId: String) {
         guard focused == conversationId else { return }
         focused = nil
-        Task { try? await client?.focus(nil) }
+        guard let asked = connection else { return }
+        Task {
+            guard isCurrent(asked) else { return }
+            try? await asked.client.focus(nil)
+        }
     }
 
-    private func load(_ conversationId: String) async {
-        guard let client else { return }
-        let asked = connection
+    private func load(_ conversationId: String, on asked: Connection) async {
+        guard isCurrent(asked) else { return }
         do {
-            let (detail, _) = try await client.conversation(conversationId)
-            guard asked == connection else { return }
+            let (detail, _) = try await asked.client.conversation(conversationId)
+            guard isCurrent(asked) else { return }
             if let last = detail.messages.last(where: { $0.author.kind == .cat }) { latest[conversationId] = last }
             statuses[conversationId] = detail.conversation.status
             if var line = sent[conversationId] {
@@ -270,7 +292,7 @@ final class WatchModel {
                 put(line)
             }
         } catch {
-            guard asked == connection else { return }
+            guard isCurrent(asked) else { return }
             handle(error)
         }
     }
@@ -292,18 +314,18 @@ final class WatchModel {
     }
 
     private func deliverNew(_ words: String, to conversationId: String) {
-        guard let client else { return }
+        guard let asked = connection else { return }
         let line = SentLine(conversationId: conversationId, clientId: UUID().uuidString.lowercased(), text: words, sentAt: Date())
         put(line)
-        Task { await deliver(line, with: client, retry: false) }
+        Task { await deliver(line, on: asked, retry: false) }
     }
 
     /// Sends a line whose outcome is unknown again: the same client id and cats, so the gateway finishes
     /// that send rather than making a second message.
     func retry(_ conversationId: String) {
-        guard let client, let line = sent[conversationId]?.retried(at: Date()) else { return }
+        guard let asked = connection, let line = sent[conversationId]?.retried(at: Date()) else { return }
         put(line)
-        Task { await deliver(line, with: client, retry: true) }
+        Task { await deliver(line, on: asked, retry: true) }
     }
 
     /// He lets kept words go (Forget): not sent, or not confirmed (which may still have reached home; the
@@ -318,29 +340,30 @@ final class WatchModel {
         }
     }
 
-    /// A send on another connection than the current one changes nothing when it ends: its line is on disk
-    /// as it was and came back with the new connection (not confirmed), to be finished there.
     /// He lets go of words kept from another pairing.
     func forget(_ stray: StrayLine) {
         lines.forget(stray)
         earlier.removeAll { $0.id == stray.id }
     }
 
-    private func deliver(_ first: SentLine, with client: GatewayClient, retry: Bool) async {
-        let asked = connection
+    /// A send asked on a connection that is no longer current (not started yet, or still on its way) changes
+    /// nothing: its line is on disk as it was and came back with the new connection (not confirmed), to be
+    /// finished there, or, from another gateway, among the words from an earlier pairing.
+    private func deliver(_ first: SentLine, on asked: Connection, retry: Bool) async {
+        guard isCurrent(asked) else { return }
         var line = first
         if !retry {
-            let preview = try? await client.routingPreview(line.conversationId, text: line.text)
-            guard asked == connection else { return }
+            let preview = try? await asked.client.routingPreview(line.conversationId, text: line.text)
+            guard isCurrent(asked) else { return }
             if let preview, !preview.requiresConfirmation {
                 line.pin(preview.targets)
                 update(line) { $0.pin(preview.targets) }
             }
         }
         do {
-            let answer = try await client.send(line.conversationId, clientId: line.clientId, text: line.text,
-                                               expectTo: line.expectTo, retry: retry)
-            guard asked == connection else { return }
+            let answer = try await asked.client.send(line.conversationId, clientId: line.clientId, text: line.text,
+                                                     expectTo: line.expectTo, retry: retry)
+            guard isCurrent(asked) else { return }
             var kept = true
             update(line) { kept = $0.accepted(messageId: answer.messageId, status: answer.status) }
             guard kept else {
@@ -352,9 +375,9 @@ final class WatchModel {
                 return
             }
             settled(line)
-            if focused == line.conversationId { await load(line.conversationId) }
+            if focused == line.conversationId { await load(line.conversationId, on: asked) }
         } catch {
-            guard asked == connection else { return }
+            guard isCurrent(asked) else { return }
             let gateway = error as? GatewayError
             if gateway?.isDeviceRevoked == true {
                 forgetKey()
@@ -398,11 +421,10 @@ final class WatchModel {
     func avatar(_ cat: CatRef?) -> Data? {
         guard let cat, let url = cat.avatarUrl else { return nil }
         if let data = avatars[cat.id] { return data }
-        if !avatarLoads.contains(cat.id), let client {
+        if !avatarLoads.contains(cat.id), let asked = connection {
             avatarLoads.insert(cat.id)
-            let asked = connection
             Task {
-                if let data = try? await client.resource(url), asked == connection { avatars[cat.id] = data }
+                if let data = try? await asked.client.resource(url), isCurrent(asked) { avatars[cat.id] = data }
             }
         }
         return nil
