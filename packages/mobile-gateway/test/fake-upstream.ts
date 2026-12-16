@@ -148,6 +148,24 @@ export interface FakeUpstream {
  */
 export const HOST_SAMPLE = JSON.parse(readFileSync(new URL('./f124-home-constellation-v1.json', import.meta.url), 'utf8'));
 
+const SAMPLE_TIME_KEYS = new Set(['generatedAt', 'lastActiveAt', 'ownerLastAt', 'asOf', 'writtenAt', 'oldestAt', 'at']);
+
+/**
+ * The sample as if the host had generated it at `generatedAt`: every time in it moved by the same amount, so
+ * nothing changes between its parts. The sample's own times are fixed (2026-12-05); the gateway reads back
+ * only threads active in its activity window, so a test that reads the sample as it is goes red once that
+ * date is older than the window.
+ */
+export function hostSampleAt(generatedAt: number): any {
+  const shift = generatedAt - HOST_SAMPLE.generatedAt;
+  const move = (value: unknown, key?: string): unknown => {
+    if (Array.isArray(value)) return value.map((v) => move(v, key));
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, move(v, k)]));
+    return typeof value === 'number' && key && SAMPLE_TIME_KEYS.has(key) ? value + shift : value;
+  };
+  return move(HOST_SAMPLE);
+}
+
 /**
  * The host's `labelByName` toggle (cat-cafe #7880), run on one thread under the owner's label lock. The
  * body is strict: `{name (1-20 after trim), present, createIfMissing?: {color: '#RRGGBB'}}`. present:
