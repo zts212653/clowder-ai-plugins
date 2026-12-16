@@ -1869,10 +1869,26 @@ function settleStill() {
   if (plane && (plane.phase === 'fly' || plane.phase === 'slide')) Object.assign(plane, { phase: 'rest', x: plane.rest, h: 0, pitch: 0, v: 0, fly: null, landedAt: -1e9 });
   if (plane && plane.phase === 'held') Object.assign(plane, { phase: 'caught', h: 0, pitch: 0, held: null, landedAt: -1e9 });
   if (ball && !ball.held && (ball.air || ball.v || ball.vx || ball.vh || (!ball.ceil && ball.h))) {
-    const fl = seg('floorL'), stop = ball.v && ball.a ? ball.x + (ball.dir || 0) * ball.v * ball.v / (2 * ball.a) : ball.x;
-    Object.assign(ball, { x: fl ? clamp(stop, fl.x0 + ballR(), fl.x1 - ballR()) : stop, h: ball.ceil ? ballTop() : 0, v: 0, a: 0, vx: 0, vh: 0, air: false });
+    Object.assign(ball, { x: ball.ceil ? ball.x : stillStop(), h: ball.ceil ? ballTop() : 0, v: 0, a: 0, vx: 0, vh: 0, air: false });
   }
   gift = null;
+}
+// where a ball let go or rolling comes to rest when it cannot move: its stop, on screen and never under the box (ballFits;
+// Terra #339: let go over the box it lay in it, and was saved there). A roll stops at the box's near side (it would have
+// bounced off it, never gone through); one that comes down on it lands beside it, on the side it was going (else the
+// nearer; the right on a tie, where a drop on its top rolled off in Terra's run)
+function stillStop() {
+  const fl = seg('floorL'), r = ballR(), b = boxGeom();
+  let x = ball.v && ball.a ? ball.x + (ball.dir || 0) * ball.v * ball.v / (2 * ball.a) : ball.x;
+  if (b && ball.v && ball.dir) {
+    const near = ball.dir > 0 ? b.x0 - r : b.x1 + r;
+    if ((near - ball.x) * ball.dir >= 0 && (x - near) * ball.dir > 0) x = near;
+  }
+  if (fl) x = clamp(x, fl.x0 + r, fl.x1 - r);
+  if (!b || ballFits(x)) return x;
+  const dir = Math.sign(ball.v ? ball.dir || 0 : ball.vx || 0), at = x;
+  const sides = [b.x0 - r - 1, b.x1 + r + 1].sort((p, q) => (dir ? (q - p) * dir : Math.abs(p - at) - Math.abs(q - at)) || q - p);
+  return sides.find(ballFits) ?? x;
 }
 function wakeFromStill() {
   if (S.idle && S.idle.trip && !S.idle.trip.done) S.idle.trip = null;   // the way up the wall he was on: planned again
@@ -2053,11 +2069,20 @@ function giftStep() {
 // the sheet you give him: where he is now becomes his spot; it is laid on the side he faces (or the other, when that side
 // has no room); false when neither has
 function layGiftDraft() {
-  const I = S.idle && S.idle.spot && S.idle.spot.seg === 'floorL' ? S.idle : null;
+  const I0 = S.idle, keep = paper, keepOld = oldPaper, facing = cat.facing;
+  const I = I0 && I0.spot && I0.spot.seg === 'floorL' ? I0 : null;
   const spot = I && I.arrived ? I.spot : floorSpotNear(cat.fx);
-  S.idle = { ...(S.idle || {}), spot, arrived: true, since: S.simT, relocateAt: S.simT + rr(16000, 26000), trip: null };
+  S.idle = { ...(I0 || {}), spot, arrived: true, since: S.simT, relocateAt: S.simT + rr(16000, 26000), trip: null };
   const P = paperAt(spot.key), reach = P && paperReach(P) != null;
-  if (!reach) { paper = paper && paper.key === spot.key ? null : paper; if (!layPaper(S.idle, S.simT)) { cat.facing = -cat.facing; if (!layPaper(S.idle, S.simT)) { cat.facing = -cat.facing; return false; } } }
+  if (!reach) {
+    if (paper && paper.key === spot.key) paper = null;   // laid again here: this one replaces it
+    if (!layPaper(S.idle, S.simT)) {
+      cat.facing = -facing;
+      // nowhere to lay it (the box on both sides): nothing changes, his sheet and his spot stay as they were (Terra #339:
+      // the refused gift had already taken his sheet away, and the scene saved it gone)
+      if (!layPaper(S.idle, S.simT)) { cat.facing = facing; paper = keep; oldPaper = keepOld; S.idle = I0; return false; }
+    }
+  }
   Object.assign(S.idle, { draft: true, drafted: false, giftDraft: true });
   S.goalVer++;   // out of what he is doing, through its exits, and into the draft
   return true;

@@ -166,3 +166,56 @@ test('the ball in your hand when reduced motion comes on, let go after: down at 
   w.run(16);
   assert.ok(resting(w) && w.brain.info().ball.h === 0, `down on the floor (${JSON.stringify(w.brain.info().ball)})`);
 });
+
+// held still with the box out (Terra #339 r5): a ball comes to rest beside it, never in it, as it would have bounced off
+function stillByBox(on = true) {
+  const flag = { on };
+  const w = world({ seed: 7, reducedMotion: () => flag.on });
+  w.engine.restoreScene(saved({ pose: { hub: 'FS', facing: 'left', x: 0.85 }, ball: { x: 0.25, h: 0, ceil: false }, paper: null, box: { x: 0.5 } }));
+  w.run(1500);
+  return Object.assign(w, { flag });
+}
+const clearOfBox = w => {
+  const g = w.brain.boxGeom(), b = w.brain.info().ball, r = w.brain.ballRect().w / 2 - 6;
+  return b.x + r <= g.x0 + 0.5 || b.x - r >= g.x1 - 0.5;
+};
+
+test('held still: a ball let go over the box lies beside it, not in it, and is saved there', () => {
+  const w = stillByBox();
+  const g = w.brain.boxGeom(), [x0, y0] = ballAt(w), cx = (g.x0 + g.x1) / 2, path = [];
+  for (let i = 1; i <= 12; i++) path.push([x0 + (cx - x0) * i / 12, y0 - 240 * i / 12]);
+  for (let i = 0; i < 8; i++) path.push([cx, y0 - 240]);
+  gesture(w, path);
+  w.run(16);
+  assert.equal(w.brain.info().ball.h, 0);
+  assert.ok(clearOfBox(w), `beside the box (${JSON.stringify(w.brain.info().ball)} / box ${g.x0}..${g.x1})`);
+  const sn = w.engine.snapshot();
+  assert.notEqual(sn.ball.x, sn.box.x, 'the scene does not put the ball in the box');
+});
+
+test('reduced motion switched on while the ball rolls at the box: it stops at the box\'s near side, not through it', () => {
+  const w = stillByBox(false), g = w.brain.boxGeom(), B = w.brain.ballState();
+  Object.assign(B, { x: g.x0 - 3 * (g.x1 - g.x0), v: 900, a: 300, dir: 1 });   // rolling right, far enough to pass the box
+  w.flag.on = true;
+  w.run(16);
+  const b = w.brain.info().ball;
+  assert.ok(clearOfBox(w) && b.x < g.x0, `stopped against its left side (${b.x} / box ${g.x0}..${g.x1})`);
+});
+
+// a sheet given where it cannot be laid (Terra #339 r5: his own run, the box dragged up to him, then reopened held still):
+// refused, and his sheet stays where it was
+test('a sheet given with the box on both sides of him: refused, and the sheet he had is still there and still saved', () => {
+  let refused = 0;
+  for (const facing of ['right', 'left']) for (const on of [true, false]) {
+    const w = world({ seed: 7, reducedMotion: () => on });
+    w.engine.restoreScene(saved({ pose: { hub: 'FS', facing, x: 0.4809 }, ball: null, paper: { x: 0.3254, side: 1, key: 'here' }, box: { x: 0.4806 } }));
+    w.run(1500);
+    const before = w.engine.snapshot().paper;
+    const given = w.engine.give('draft');
+    w.run(on ? 16 : 600);
+    if (given) continue;
+    refused++;
+    assert.deepEqual(w.engine.snapshot().paper, before, `${facing}, ${on ? 'held still' : 'moving'}: his sheet is untouched`);
+  }
+  assert.ok(refused >= 1, 'refused at least once (the box is in the way)');
+});
