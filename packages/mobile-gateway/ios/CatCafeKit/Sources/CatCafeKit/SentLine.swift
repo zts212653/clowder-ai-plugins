@@ -195,7 +195,22 @@ public struct SentLineStore {
 
     /// Writes this gateway's lines still kept (settled ones fall away); other gateways' lines stay as they are.
     public func save(_ lines: some Sequence<SentLine>, source: String) {
-        let all = entries().filter { $0.source != source } + lines.compactMap(\.kept).map { Entry(source: source, line: $0) }
+        write(entries().filter { $0.source != source } + lines.compactMap(\.kept).map { Entry(source: source, line: $0) })
+    }
+
+    /// The kept lines of every other gateway: words from another pairing (another Mac, or this one before
+    /// its certificate was replaced). The watch shows them apart, never sends them from here, and he lets
+    /// them go one by one.
+    public func others(than source: String) -> [StrayLine] {
+        entries().filter { $0.source != source }.map { StrayLine(source: $0.source, line: $0.line) }
+    }
+
+    /// He let these words go.
+    public func forget(_ stray: StrayLine) {
+        write(entries().filter { !($0.source == stray.source && $0.line.clientId == stray.line.clientId) })
+    }
+
+    private func write(_ all: [Entry]) {
         guard !all.isEmpty, let data = try? JSONEncoder().encode(all) else {
             defaults.removeObject(forKey: Self.key)
             return
@@ -207,4 +222,11 @@ public struct SentLineStore {
         guard let data = defaults.data(forKey: Self.key) else { return [] }
         return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
     }
+}
+
+/// Words kept from another pairing than the watch's current one (`SentLineStore.others(than:)`).
+public struct StrayLine: Hashable, Sendable, Identifiable {
+    public var source: String
+    public var line: KeptLine
+    public var id: String { source + "/" + line.clientId }
 }

@@ -204,4 +204,29 @@ final class SentLineTests: XCTestCase {
         XCTAssertTrue(SentLineStore(defaults: defaults).load(source: "gateway-b").isEmpty, "let go on B")
         XCTAssertEqual(SentLineStore(defaults: defaults).load(source: "gateway-a").count, 2, "A's still there")
     }
+
+    func testWordsFromAnotherPairingAreListedApartAndLetGoOneByOne() throws {
+        let suite = "SentLineTests.earlier"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // Said while the old certificate was failing; the phone then paired again with the renewed one.
+        var underOld = SentLine(conversationId: "default", clientId: clientId, text: "words before the renewal", sentAt: Date(timeIntervalSince1970: 0))
+        underOld.failed(code: nil)
+        var alsoOld = SentLine(conversationId: "thread_demo_second", clientId: "00000000-0000-4000-8000-000000000002", text: "two", sentAt: Date(timeIntervalSince1970: 0))
+        alsoOld.failed(code: "target_unavailable")
+        var current = SentLine(conversationId: "default", clientId: "00000000-0000-4000-8000-000000000004", text: "words now", sentAt: Date(timeIntervalSince1970: 0))
+        current.failed(code: nil)
+        let store = SentLineStore(defaults: defaults)
+        store.save([underOld, alsoOld], source: "certificate-old")
+        store.save([current], source: "certificate-new")
+
+        let earlier = store.others(than: "certificate-new")
+        XCTAssertEqual(earlier.map(\.line.text).sorted(), ["two", "words before the renewal"])
+        XCTAssertEqual(Set(earlier.map(\.source)), ["certificate-old"])
+        XCTAssertNotEqual(earlier[0].id, earlier[1].id)
+
+        store.forget(earlier.first { $0.line.text == "two" }!)
+        XCTAssertEqual(store.others(than: "certificate-new").map(\.line.text), ["words before the renewal"])
+        XCTAssertEqual(store.load(source: "certificate-new")["default"]?.text, "words now", "the current pairing's line stays")
+    }
 }

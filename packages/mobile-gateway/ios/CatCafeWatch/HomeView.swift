@@ -33,6 +33,18 @@ struct HomeView: View {
             } else {
                 ProgressView()
             }
+            if !model.earlier.isEmpty {
+                Section("Words from an earlier pairing") {
+                    ForEach(model.earlier) { stray in
+                        NavigationLink {
+                            EarlierWords(stray: stray)
+                        } label: {
+                            Text(stray.line.text).font(.footnote).lineLimit(2)
+                        }
+                        .accessibilityIdentifier("earlier-\(stray.line.clientId)")
+                    }
+                }
+            }
         }
         .navigationTitle("Cat Café")
         .accessibilityIdentifier("home")
@@ -84,5 +96,33 @@ private struct DotLabel: LabelStyle {
             Circle().fill(color).frame(width: 7, height: 7)
             configuration.title
         }
+    }
+}
+
+/// Words kept from another pairing (another Mac, or this one before its certificate was replaced). They
+/// are never sent from here: he reads them, says them again where he means to, and lets them go.
+private struct EarlierWords: View {
+    @Environment(WatchModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let stray: StrayLine
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(stray.line.notSent == nil ? "Not confirmed" : "Not sent")
+                    .font(.headline)
+                    .foregroundStyle(WatchPalette.waiting)
+                Text(stray.line.text).font(.body)
+                Text(stray.line.sentAt, format: .relative(presentation: .named))
+                    .font(.caption2)
+                    .foregroundStyle(WatchPalette.muted)
+                Button("Forget") {
+                    model.forget(stray)
+                    dismiss()
+                }
+                .accessibilityIdentifier("forgetEarlier")
+            }
+        }
+        .accessibilityIdentifier("earlierWords")
     }
 }

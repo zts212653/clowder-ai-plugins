@@ -29,6 +29,9 @@ final class WatchModel {
     /// The gateway refused this watch's key (turned off on the Mac): it waits for him to pair it again on
     /// the phone, and does not take that key up again.
     private(set) var keyRefused = false
+    /// Words kept from another pairing (another Mac, or this one before its certificate was replaced): shown
+    /// on home apart from the conversations, never sent from here; he lets them go.
+    private(set) var earlier: [StrayLine] = []
     var path: [String] = []
 
     @ObservationIgnored private let store = PairingStore()
@@ -44,6 +47,10 @@ final class WatchModel {
     @ObservationIgnored private var lastEventId: String?
     @ObservationIgnored private var focused: String?
     @ObservationIgnored private var avatarLoads: Set<String> = []
+    /// Which connection is current: bumped whenever the key or the gateway changes (a new key, a refused
+    /// one). Every request notes it when it starts, and its answer, late or not, changes nothing once it is
+    /// not current: an old 401 does not refuse the new key, an old home does not show over the new one.
+    @ObservationIgnored private var connection = 0
 
     /// The device id of the key the gateway refused last; a handoff still carrying it is left alone.
     private static let refusedKey = "catcafe.watchRefusedKey.v1"
@@ -70,13 +77,17 @@ final class WatchModel {
     }
 
     private func adopt(_ gateway: PairedGateway, key: String) {
+        connection += 1
         paired = gateway
         client = GatewayClient(endpoint: gateway.endpoint, deviceKey: key)
         home = nil
         statuses = [:]
         latest = [:]
+        avatars = [:]
+        avatarLoads = []
         lineSource = gateway.endpoint.fingerprint
         sent = lines.load(source: gateway.endpoint.fingerprint)
+        earlier = lines.others(than: gateway.endpoint.fingerprint)
         lastEventId = nil
         link = .connecting
     }
@@ -84,6 +95,7 @@ final class WatchModel {
     /// The gateway refused this watch's key (turned off on the Mac, or replaced by a newer one). The
     /// phone hands a new one over only when he asks for it there; a newer one already handed is taken up.
     private func forgetKey() {
+        connection += 1
         let refused = paired?.deviceId
         if let refused { UserDefaults.standard.set(refused, forKey: Self.refusedKey) }
         keyRefused = true
@@ -131,24 +143,28 @@ final class WatchModel {
 
     func refreshHome() async {
         guard let client else { return }
+        let asked = connection
         do {
             let (fresh, _) = try await client.home()
+            guard asked == connection else { return }
             home = fresh
             statuses = [:]
             link = .online
         } catch {
+            guard asked == connection else { return }
             handle(error)
         }
     }
 
     private func startEvents() {
         guard let client else { return }
+        let asked = connection
         events = Task { [weak self] in
             var backoff: UInt64 = 2
             while !Task.isCancelled {
                 do {
                     for try await item in client.events(lastEventId: self?.lastEventId) {
-                        guard let self else { return }
+                        guard let self, self.connection == asked else { return }
                         switch item {
                         case .opened:
                             self.link = .online
@@ -162,10 +178,10 @@ final class WatchModel {
                         }
                     }
                 } catch {
-                    guard let self, !Task.isCancelled else { return }
+                    guard let self, !Task.isCancelled, self.connection == asked else { return }
                     if self.handle(error) { return }
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self?.connection == asked else { return }
                 self?.link = .offline
                 try? await Task.sleep(nanoseconds: backoff * 1_000_000_000)
                 backoff = min(backoff * 2, 20)
@@ -240,8 +256,10 @@ final class WatchModel {
 
     private func load(_ conversationId: String) async {
         guard let client else { return }
+        let asked = connection
         do {
             let (detail, _) = try await client.conversation(conversationId)
+            guard asked == connection else { return }
             if let last = detail.messages.last(where: { $0.author.kind == .cat }) { latest[conversationId] = last }
             statuses[conversationId] = detail.conversation.status
             if var line = sent[conversationId] {
@@ -252,6 +270,7 @@ final class WatchModel {
                 put(line)
             }
         } catch {
+            guard asked == connection else { return }
             handle(error)
         }
     }
@@ -299,15 +318,29 @@ final class WatchModel {
         }
     }
 
+    /// A send on another connection than the current one changes nothing when it ends: its line is on disk
+    /// as it was and came back with the new connection (not confirmed), to be finished there.
+    /// He lets go of words kept from another pairing.
+    func forget(_ stray: StrayLine) {
+        lines.forget(stray)
+        earlier.removeAll { $0.id == stray.id }
+    }
+
     private func deliver(_ first: SentLine, with client: GatewayClient, retry: Bool) async {
+        let asked = connection
         var line = first
-        if !retry, let preview = try? await client.routingPreview(line.conversationId, text: line.text), !preview.requiresConfirmation {
-            line.pin(preview.targets)
-            update(line) { $0.pin(preview.targets) }
+        if !retry {
+            let preview = try? await client.routingPreview(line.conversationId, text: line.text)
+            guard asked == connection else { return }
+            if let preview, !preview.requiresConfirmation {
+                line.pin(preview.targets)
+                update(line) { $0.pin(preview.targets) }
+            }
         }
         do {
             let answer = try await client.send(line.conversationId, clientId: line.clientId, text: line.text,
                                                expectTo: line.expectTo, retry: retry)
+            guard asked == connection else { return }
             var kept = true
             update(line) { kept = $0.accepted(messageId: answer.messageId, status: answer.status) }
             guard kept else {
@@ -321,6 +354,7 @@ final class WatchModel {
             settled(line)
             if focused == line.conversationId { await load(line.conversationId) }
         } catch {
+            guard asked == connection else { return }
             let gateway = error as? GatewayError
             if gateway?.isDeviceRevoked == true {
                 forgetKey()
@@ -366,8 +400,9 @@ final class WatchModel {
         if let data = avatars[cat.id] { return data }
         if !avatarLoads.contains(cat.id), let client {
             avatarLoads.insert(cat.id)
+            let asked = connection
             Task {
-                if let data = try? await client.resource(url) { avatars[cat.id] = data }
+                if let data = try? await client.resource(url), asked == connection { avatars[cat.id] = data }
             }
         }
         return nil
