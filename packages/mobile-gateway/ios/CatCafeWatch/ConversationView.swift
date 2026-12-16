@@ -43,12 +43,18 @@ private struct CatLine: View {
                 CatAvatar(cat: message.author.catId.map { CatRef(id: $0, name: message.author.name ?? $0, avatarUrl: "/v1/avatars/\($0)") }, size: 22)
                 Text(message.author.name ?? "").font(.headline).lineLimit(1)
                 Spacer(minLength: 0)
-                Text(Date(epochMs: message.at), format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                    .font(.caption2).foregroundStyle(WatchPalette.muted).lineLimit(1)
+                when.font(.caption2).foregroundStyle(WatchPalette.muted).lineLimit(1)
             }
             WatchMarkdown(text: message.watchText).font(.body)
         }
         .accessibilityIdentifier("catLine")
+    }
+
+    /// "now" within a minute (the Mac's clock can run a little ahead of the watch's), else how long ago.
+    private var when: Text {
+        let date = Date(epochMs: message.at)
+        if Date().timeIntervalSince(date) < 60 { return Text("now") }
+        return Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
     }
 }
 
