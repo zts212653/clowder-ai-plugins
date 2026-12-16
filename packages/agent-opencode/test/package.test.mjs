@@ -27,6 +27,25 @@ test('OpenCode package declares ACP and CLI in one agent-adapter package', async
   ]);
 });
 
+test('OpenCode keeps local and old official run-json aliases aligned', async () => {
+  const pkg = JSON.parse(await read('package.json'));
+  const adapter = JSON.parse(await read('agent-adapter-v2.json'));
+  const manifest = await read('plugin.yaml');
+  const pluginId = /^pluginId:\s*(\S+)$/m.exec(manifest)?.[1];
+  const [entry] = adapter.adapters;
+  const local = 'plugin:local.agent-opencode-run-json-candidate/opencode-run-json';
+  const official = 'plugin:official.agent-opencode/opencode-run-json';
+  assert.equal(pluginId, 'official.agent-opencode');
+  assert.equal(entry.id, 'opencode');
+  assert.deepEqual(entry.carriers, ['acp', 'cli']);
+  assert.deepEqual(entry.legacyRefs, [local, official]);
+  assert.equal(new Set(entry.legacyRefs).size, 2);
+  assert.equal(entry.legacyRefs[0], local, 'the local candidate alias stays first');
+  assert.ok(!entry.legacyRefs.includes(`plugin:${pluginId}/${entry.id}`), 'the canonical contribution ref is not an alias');
+  assert.ok(official.startsWith(`plugin:${pluginId}/`), 'the old official alias resolves within the same plugin');
+  assert.ok(pkg.files.includes('agent-adapter-v2.json'), 'the production declaration is included in the package');
+});
+
 test('OpenCode ACP and CLI expose the same admitted local history actions', async () => {
   const { actions, stop } = bundle.create().start();
   await assert.rejects(actions['opencode.fork']({ sessionId: 'ses_native' }, {}), /unavailable/);

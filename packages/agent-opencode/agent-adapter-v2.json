@@ -418,7 +418,8 @@
         }
       ],
       "legacyRefs": [
-        "plugin:local.agent-opencode-run-json-candidate/opencode-run-json"
+        "plugin:local.agent-opencode-run-json-candidate/opencode-run-json",
+        "plugin:official.agent-opencode/opencode-run-json"
       ]
     }
   ]

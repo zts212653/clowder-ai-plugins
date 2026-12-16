@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempDisposable } from 'node:fs/promises';
+import { mkdtempDisposable, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -24,6 +24,24 @@ test('every Codex carrier explicitly declares a scoped process for listing and i
       assert.equal(plan.transport, 'stdio');
     }
   }
+});
+
+test('the single Codex declaration keeps local and old official App Server aliases aligned', async () => {
+  const [adapter] = declaration.adapters;
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  const manifest = await readFile(new URL('../plugin.yaml', import.meta.url), 'utf8');
+  const pluginId = /^pluginId:\s*(\S+)$/m.exec(manifest)?.[1];
+  const local = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
+  const official = 'plugin:official.agent-codex/codex-app-server';
+  assert.equal(pluginId, 'official.agent-codex');
+  assert.equal(adapter.id, 'codex');
+  assert.deepEqual(adapter.carriers, ['app_server', 'cli']);
+  assert.deepEqual(adapter.legacyRefs, [local, official]);
+  assert.equal(new Set(adapter.legacyRefs).size, 2);
+  assert.equal(adapter.legacyRefs[0], local, 'the local candidate alias stays first');
+  assert.ok(!adapter.legacyRefs.includes(`plugin:${pluginId}/${adapter.id}`), 'the canonical contribution ref is not an alias');
+  assert.ok(official.startsWith(`plugin:${pluginId}/`), 'the old official alias resolves within the same plugin');
+  assert.ok(pkg.files.includes('agent-adapter-v2.json'), 'the production declaration is included in the package');
 });
 
 test('the single Codex client keeps app-server controls inside the same client', () => {

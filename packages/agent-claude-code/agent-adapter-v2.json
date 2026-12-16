@@ -598,7 +598,8 @@
         "requiresMcpDisabled": true
       },
       "legacyRefs": [
-        "plugin:local.agent-claude-code-sdk-candidate/claude-sdk"
+        "plugin:local.agent-claude-code-sdk-candidate/claude-sdk",
+        "plugin:official.agent-claude-code/claude-sdk"
       ]
     }
   ]
