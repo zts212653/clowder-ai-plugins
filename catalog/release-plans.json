@@ -664,7 +664,7 @@
     {
       "pluginId": "official.companion",
       "version": "0.1.0-alpha.44",
-      "integrity": "sha512-nqBWI3ZhFEgOBVPH1kEg/MK+8jchslqbEphStMWBK9loxSvzwLAJIpKAeF0vxNeXLCxAsBNbInUCqJJ4uPnmXg==",
+      "integrity": "sha512-96BS52jKfFRI+t25w1RqAXY3DaDYHxp1s5tsh/WAclF+CpXKqybQPLnji1vc+ee6OOFoEkoD6qY8cYL15LeWkA==",
       "disposition": "defer",
       "owner": "opus55",
       "reviewBy": "2026-12-22T08:00:00Z",
