@@ -97,7 +97,7 @@ test('a short press on him calls the menu, a stroke along him does not, a press 
   }
 });
 
-test('逗宪宪 in the real page: a paper ball rolls in and he goes after it; a paper plane flies in over him and he pins it; neither is kept as a plane', async () => {
+test('逗宪宪 in the real page: a paper ball rolls in and he goes after it; a paper plane flies in and he pins it or claps it out of the air; neither is kept as a plane', async t => {
   const { page, errors, sent, cat } = await openBody({ kind: 'scene', status: 'not_found' });
   try {
     await page.evaluate(() => {
@@ -120,10 +120,18 @@ test('逗宪宪 in the real page: a paper ball rolls in and he goes after it; a 
 
     await page.evaluate(() => { window.__clips = []; });
     await give(page, 'plane');
-    await page.waitForFunction(() => window.__seen.phases.includes('rest') && window.__clips.includes('ball-pounce')
+    // the low pass: he pounces as it touches down (or chases it on the floor); the high pass: he springs up and claps it
+    // out of the air (leap-catch), or, missed, chases it on the floor. Which one is the page's own throw of the dice
+    await page.waitForFunction(() => ((window.__seen.phases.includes('rest') && window.__clips.includes('ball-pounce'))
+      || (window.__seen.phases.includes('held') && window.__clips.includes('leap-catch')))
       && /^plane:/u.test(window.__xxCat().play ?? '') === false, null, { timeout: 40000 });
     const seen = await page.evaluate(() => window.__seen);
-    assert.deepEqual(seen.phases.slice(0, 2), ['fly', 'slide'], `it flies in, then slides (${seen.phases.join(' > ')})`);
+    t.diagnostic(`plane: ${seen.phases.join(' > ')}`);
+    if (seen.phases.includes('held')) assert.deepEqual(seen.phases.slice(0, 3), ['fly', 'held', 'caught'], `clapped out of the air, then pinned (${seen.phases.join(' > ')})`);
+    else {   // pinned a breath before it touches down (fly > rest), or as it slides
+      assert.equal(seen.phases[0], 'fly');
+      assert.ok(['slide', 'rest'].includes(seen.phases[1]), `it flies in, then slides or is pinned (${seen.phases.join(' > ')})`);
+    }
     const size = (await cat()).size;
     assert.ok(Math.max(...seen.flying) > size, `over his head (${Math.max(...seen.flying)} px up, he stands ${size})`);
     await page.evaluate(() => window.__emit({ kind: 'scene-flush' }));
