@@ -27,6 +27,12 @@ export type FeishuWebhookResult =
 export interface FeishuHostInboundMessage {
   readonly externalConversationId: string;
   readonly providerMessageId: string;
+  /**
+   * IM message ID when the Host source key is a distinct webhook delivery ID.
+   * Private to the package: provider media resources are addressed by the IM
+   * message ID, while delivery replay still deduplicates on providerMessageId.
+   */
+  readonly mediaSourceMessageId?: string;
   /** Provider sender identity for admission; independent of group reply attribution. */
   readonly externalSenderId?: string;
   readonly text: string;
@@ -432,7 +438,8 @@ export function createFeishuConnectorRuntime<Adapter extends FeishuRuntimeAdapte
     // The webhook transport has a provider delivery ID distinct from the IM
     // message ID. Replays of that delivery must carry the same Host source key.
     await options.host.deliver(webhookEventId === undefined
-      ? hostMessage : { ...hostMessage, providerMessageId: webhookEventId });
+      ? hostMessage
+      : { ...hostMessage, providerMessageId: webhookEventId, mediaSourceMessageId: message.messageId });
     return true;
   };
   const routeCard = async (action: FeishuCardAction): Promise<'delivered' | 'not_running' | 'chat_type_unknown'> => {
