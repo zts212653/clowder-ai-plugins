@@ -169,29 +169,42 @@ public struct KeptLine: Codable, Hashable, Sendable {
     public var notSent: SentLine.NotSent?
 }
 
-/// The watch's kept lines on disk, one per conversation. Not tied to a gateway or its certificate (a
-/// renewed certificate, another Mac): a conversation id belongs to one host, so a line is only ever
-/// finished in its own conversation, and nothing is sent anywhere without his tap.
+/// The watch's kept lines on disk, one per conversation of each gateway it was paired with (`source`: the
+/// gateway's certificate fingerprint, the identity the pairing pinned). Every host has a lobby with the same
+/// id, so a line said on one gateway is never shown or sent on another: it stays on disk, untouched, until
+/// the watch is back with that gateway. A gateway whose certificate was replaced (which needs the phone to
+/// pair again) counts as another.
 public struct SentLineStore {
-    private static let key = "catcafe.watchKeptLines.v1"
+    private static let key = "catcafe.watchKeptLines.v2"
     private let defaults: UserDefaults
+
+    private struct Entry: Codable {
+        var source: String
+        var line: KeptLine
+    }
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
 
-    public func load() -> [String: SentLine] {
-        guard let data = defaults.data(forKey: Self.key), let kept = try? JSONDecoder().decode([KeptLine].self, from: data) else { return [:] }
-        return Dictionary(kept.map { ($0.conversationId, SentLine(restoring: $0)) }, uniquingKeysWith: { first, _ in first })
+    /// The kept lines of this gateway, by conversation.
+    public func load(source: String) -> [String: SentLine] {
+        let lines = entries().filter { $0.source == source }.map(\.line)
+        return Dictionary(lines.map { ($0.conversationId, SentLine(restoring: $0)) }, uniquingKeysWith: { first, _ in first })
     }
 
-    /// Writes the lines still kept; settled ones fall away.
-    public func save(_ lines: some Sequence<SentLine>) {
-        let kept = lines.compactMap(\.kept)
-        guard !kept.isEmpty, let data = try? JSONEncoder().encode(kept) else {
+    /// Writes this gateway's lines still kept (settled ones fall away); other gateways' lines stay as they are.
+    public func save(_ lines: some Sequence<SentLine>, source: String) {
+        let all = entries().filter { $0.source != source } + lines.compactMap(\.kept).map { Entry(source: source, line: $0) }
+        guard !all.isEmpty, let data = try? JSONEncoder().encode(all) else {
             defaults.removeObject(forKey: Self.key)
             return
         }
         defaults.set(data, forKey: Self.key)
+    }
+
+    private func entries() -> [Entry] {
+        guard let data = defaults.data(forKey: Self.key) else { return [] }
+        return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
     }
 }

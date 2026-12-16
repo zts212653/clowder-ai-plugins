@@ -34,6 +34,9 @@ final class WatchModel {
     @ObservationIgnored private let store = PairingStore()
     /// His words not at a cat yet, kept until he handles them (see `SentLine.isKept`).
     @ObservationIgnored private let lines = SentLineStore()
+    /// The gateway the kept lines in `sent` belong to (its pinned certificate); not cleared when its key is
+    /// refused, so a send still on its way when that happens is kept with them.
+    @ObservationIgnored private var lineSource: String?
     @ObservationIgnored private let receiver = WatchReceiver()
     @ObservationIgnored private var paired: PairedGateway?
     @ObservationIgnored private var client: GatewayClient?
@@ -72,7 +75,8 @@ final class WatchModel {
         home = nil
         statuses = [:]
         latest = [:]
-        sent = lines.load()
+        lineSource = gateway.endpoint.fingerprint
+        sent = lines.load(source: gateway.endpoint.fingerprint)
         lastEventId = nil
         link = .connecting
     }
@@ -341,7 +345,8 @@ final class WatchModel {
     }
 
     private func keep() {
-        lines.save(sent.values)
+        guard let lineSource else { return }
+        lines.save(sent.values, source: lineSource)
     }
 
     /// A tap on the wrist for how the send came out.

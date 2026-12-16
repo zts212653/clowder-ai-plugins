@@ -174,24 +174,34 @@ final class SentLineTests: XCTestCase {
         XCTAssertEqual(SentLine(restoring: try XCTUnwrap(canceled.kept)).state, .notSent(.canceled))
     }
 
-    func testTheStoreKeepsEveryConversationsLineWhateverGatewayItCameFrom() throws {
+    func testTheStoreKeepsEachGatewaysLinesApart() throws {
         let suite = "SentLineTests.store"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        var first = SentLine(conversationId: "thread_demo_first", clientId: clientId, text: "one", sentAt: Date(timeIntervalSince1970: 0))
-        first.failed(code: nil)
-        var second = SentLine(conversationId: "thread_demo_second", clientId: "00000000-0000-4000-8000-000000000002", text: "two", sentAt: Date(timeIntervalSince1970: 0))
-        second.failed(code: "target_unavailable")
+        // Every host has a lobby with the same id: a line said on one is never shown or sent on another.
+        var onA = SentLine(conversationId: "default", clientId: clientId, text: "words for A", sentAt: Date(timeIntervalSince1970: 0))
+        onA.failed(code: nil)
+        var refusedOnA = SentLine(conversationId: "thread_demo_second", clientId: "00000000-0000-4000-8000-000000000002", text: "two", sentAt: Date(timeIntervalSince1970: 0))
+        refusedOnA.failed(code: "target_unavailable")
         var done = SentLine(conversationId: "thread_demo_done", clientId: "00000000-0000-4000-8000-000000000003", text: "three", sentAt: Date(timeIntervalSince1970: 0))
         done.accepted(messageId: "msg_demo_done", status: .delivered)
+        SentLineStore(defaults: defaults).save([onA, refusedOnA, done], source: "gateway-a")
 
-        SentLineStore(defaults: defaults).save([first, second, done])
-        let back = SentLineStore(defaults: defaults).load()
-        XCTAssertEqual(Set(back.keys), ["thread_demo_first", "thread_demo_second"], "settled lines are not kept")
-        XCTAssertEqual(back["thread_demo_first"]?.state, .unconfirmed)
-        XCTAssertEqual(back["thread_demo_second"]?.state, .notSent(.targetUnavailable))
+        let onB = SentLineStore(defaults: defaults).load(source: "gateway-b")
+        XCTAssertTrue(onB.isEmpty, "A's words are not B's")
+        var saidOnB = SentLine(conversationId: "default", clientId: "00000000-0000-4000-8000-000000000004", text: "words for B", sentAt: Date(timeIntervalSince1970: 0))
+        saidOnB.failed(code: nil)
+        SentLineStore(defaults: defaults).save([saidOnB], source: "gateway-b")
 
-        SentLineStore(defaults: defaults).save([])
-        XCTAssertTrue(SentLineStore(defaults: defaults).load().isEmpty, "let go")
+        let backOnA = SentLineStore(defaults: defaults).load(source: "gateway-a")
+        XCTAssertEqual(Set(backOnA.keys), ["default", "thread_demo_second"], "kept through B; settled lines are not kept")
+        XCTAssertEqual(backOnA["default"]?.text, "words for A")
+        XCTAssertEqual(backOnA["default"]?.state, .unconfirmed)
+        XCTAssertEqual(backOnA["thread_demo_second"]?.state, .notSent(.targetUnavailable))
+        XCTAssertEqual(SentLineStore(defaults: defaults).load(source: "gateway-b")["default"]?.text, "words for B")
+
+        SentLineStore(defaults: defaults).save([], source: "gateway-b")
+        XCTAssertTrue(SentLineStore(defaults: defaults).load(source: "gateway-b").isEmpty, "let go on B")
+        XCTAssertEqual(SentLineStore(defaults: defaults).load(source: "gateway-a").count, 2, "A's still there")
     }
 }

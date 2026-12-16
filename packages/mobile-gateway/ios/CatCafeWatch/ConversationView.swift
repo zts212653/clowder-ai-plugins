@@ -114,11 +114,9 @@ private struct SentCard: View {
             }
         case .notSent(let why):
             Text(why.watchText).font(.footnote)
-            // A cat it names that cannot be reached would refuse it again: he lets it go and says it anew.
-            if why != .targetUnavailable {
-                Button("Send again") { model.sendAgain(line.conversationId) }
-                    .accessibilityIdentifier("sendAgain")
-            }
+            // Also when a cat it names could not be reached: it may be back; if not, the words stay here.
+            Button("Send again") { model.sendAgain(line.conversationId) }
+                .accessibilityIdentifier("sendAgain")
             forget
         case .unconfirmed:
             Button("Retry") { model.retry(line.conversationId) }
