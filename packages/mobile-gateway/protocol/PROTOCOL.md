@@ -100,7 +100,7 @@ presentation, reached from links or from "它开出去的". A corner button open
   Other codes the app may see: `code_invalid`, `too_many_attempts`, `upstream_unavailable`,
   `upstream_error`, `queue_full`, `client_id_conflict`, `conversation_not_found`,
   `conversation_deleting`, `stop_unavailable`, `group_not_found`, `avatar_not_found`,
-  `bad_cursor`, `bad_request`, `body_too_large`, `message_not_found`, `draft_changed`. Unknown codes are shown with `message`.
+  `bad_cursor`, `bad_request`, `body_too_large`, `message_not_found`, `draft_changed`, `phone_only`. Unknown codes are shown with `message`.
 
 ## Pairing
 
@@ -114,6 +114,14 @@ The code expires after 5 minutes and works once.
 
 `POST /v1/pair` `{"code": "...", "deviceName": "iPhone", "platform": "ios" | "watchos"}`
 → `200` `{"deviceId": "...", "deviceKey": "...", "ownerName": "..."}` (fixture `pair.response.json`)
+
+A watch cannot scan the code. The paired phone asks for a key of the watch's own:
+`POST /v1/devices/watch` `{"deviceName": "Apple Watch"}` with the phone's key → `200 {"deviceId", "deviceKey"}`;
+`403 phone_only` with any other device's key. The phone hands the watch what it paired with (Mac name, LAN IP,
+port, certificate fingerprint) and this key over WatchConnectivity, once; from then on the watch talks to the
+gateway itself, without the phone. One watch per phone: asking again replaces the key handed out before, which
+stops working at once. Revoking the phone on the settings page revokes the watch it paired too (a lost phone
+takes the key it handed out with it); revoking the watch leaves the phone.
 
 ## Endpoints
 
@@ -382,7 +390,7 @@ is sent every 15 seconds.
 
 | `event:` | `data:` | When |
 |---|---|---|
-| `status` | `{"conversationId", "status"}` | The lead cat of a conversation changed what it is doing; at most once a second per conversation |
+| `status` | `{"conversationId", "status"}` | What a conversation shows changed: its lead cat is doing something else, or another cat became its lead (the lead is the cat that said the most, so a message can change it with no activity). At most once a second per conversation; one held back by that goes out as the conversation is when it goes, so on one stream a later `status` is never older than an earlier `status` or `home` |
 | `delta` | `{"conversationId", "streamId", "catId", "text", "mode": "append" \| "replace"}` | Words of a reply as they arrive; only for the focused conversation |
 | `message` | `{"conversationId", "message", "replacesStreamId"}` | A message became final: for the focused conversation and the home rows (stars not folded); the owner's own sends always echo |
 | `home` | the same body as `GET /v1/home` | Anything in `GET /v1/home` changed |

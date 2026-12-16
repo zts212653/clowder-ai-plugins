@@ -63,6 +63,13 @@ function gatewayRow(status: GatewayStatus | null, configuredError: string | null
   return { key: 'gateway', label: '网关在运行', detail: ip ? `https://${ip}:${status.port}` : `端口 ${status.port}（没找到局域网地址）` };
 }
 
+function revokeConfirm(d: DeviceRecord, devices: readonly DeviceRecord[]): string {
+  const name = d.name.slice(0, 40);
+  if (d.platform === 'watchos') return `作废「${name}」的钥匙？要在 iPhone 上重新给手表配一次才能再连。`;
+  const watch = devices.some((w) => w.pairedBy === d.deviceId) ? '它配给手表的钥匙也一起作废。' : '';
+  return `作废「${name}」的钥匙？这台设备要重新扫码才能再连。${watch}`;
+}
+
 export function deviceRows(
   devices: readonly DeviceRecord[],
   status: GatewayStatus | null,
@@ -76,7 +83,7 @@ export function deviceRows(
         key: d.deviceId,
         label: d.name.slice(0, 200),
         detail: `${d.platform === 'watchos' ? 'Apple Watch' : 'iPhone'} · ${when(d.lastSeenAt)}`,
-        actions: [{ action: 'revoke' as const, input: { deviceId: d.deviceId }, confirm: `作废「${d.name.slice(0, 40)}」的钥匙？这台设备要重新扫码才能再连。` }],
+        actions: [{ action: 'revoke' as const, input: { deviceId: d.deviceId }, confirm: revokeConfirm(d, devices) }],
       })),
     ],
     pollUntil: now + DEVICE_LIST_POLL_MS,
@@ -121,7 +128,7 @@ export function createSettings(host: GatewayHost, runtime: SettingsRuntime, now:
         const input = (params as { input?: { deviceId?: unknown } } | null)?.input;
         const deviceId = typeof input?.deviceId === 'string' ? input.deviceId : null;
         if (!deviceId) throw new Error('缺少设备');
-        if (await devices.revoke(deviceId)) runtime.deviceRevoked(deviceId);
+        for (const id of await devices.revoke(deviceId)) runtime.deviceRevoked(id);
         return rows();
       },
     },

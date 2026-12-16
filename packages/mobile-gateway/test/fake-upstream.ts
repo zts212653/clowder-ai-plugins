@@ -112,6 +112,8 @@ export interface FakeUpstream {
   readonly labelReads: number[];
   /** `GET /api/labels` requests that arrived (counted at once, held or not). */
   readonly labelRequests: () => number;
+  /** `GET /api/executions/active` reads served. */
+  readonly executionReads: () => number;
   /** `PUT`/`DELETE /api/threads/:id/composer-draft` requests `{method, threadId, body, csrf, status}`. */
   readonly draftWrites: any[];
   /** `GET /api/messages` reads `{threadId, limit, before}`, with when each started and was answered. */
@@ -252,6 +254,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const readAcks: any[] = [];
   const threadReads: string[] = [];
   const labelReads: number[] = [];
+  let executionReads = 0;
   let labelRequests = 0;
   const draftWrites: any[] = [];
   const messageReads: Array<{ threadId: string; limit: number; before: string | null; after?: string; messageIds?: string[]; startedAt: number; endedAt?: number }> = [];
@@ -418,7 +421,10 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       conciergeWrites.push(`${req.method} ${path}`);
       return json(res, 200, { threadId: 'thread_demo_created_by_mistake' });
     }
-    if (path === '/api/executions/active') return json(res, 200, { scope: 'all', executions: state.executions, waits: [] });
+    if (path === '/api/executions/active') {
+      executionReads++;
+      return json(res, 200, { scope: 'all', executions: state.executions, waits: [] });
+    }
     if (path === '/api/config/thread-attention') return json(res, 200, { groups: state.groups, aliases: {}, open: {} });
     if (req.method === 'GET' && path === '/api/home/owner-times') {
       ownerTimesReads.push(url.search);
@@ -622,6 +628,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     readAcks,
     threadReads,
     labelReads,
+    executionReads: () => executionReads,
     labelRequests: () => labelRequests,
     draftWrites,
     messageReads,

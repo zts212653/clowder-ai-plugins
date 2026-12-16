@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Cat Café connects to the Cat Café on your Mac, the one your iPhone paired with.</string>
+	<!--
+	Same as the iPhone app: the gateway serves HTTPS with a self-signed certificate on the LAN,
+	reached by IP or its .local name, and the app accepts only the certificate whose SHA-256 the
+	phone handed over (PinnedTrustDelegate). NSAllowsLocalNetworking lifts ATS only for .local
+	names, unqualified names and IP addresses; NSAllowsArbitraryLoads is deliberately not set.
+	-->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

@@ -79,7 +79,7 @@ test('the leading cat wins while active; otherwise the most recent active cat; o
   assert.equal(conversationStatus(new Map([['opus55', lead]]), 'opus55', 0).text, '刚回');
 });
 
-test('at most one status per conversation per second; the latest value goes out at the window end', () => {
+test('at most one status per conversation per second; what goes out at the window end is what it is then', () => {
   let now = 0;
   const timers: Array<{ at: number; fn: () => void }> = [];
   const clock: Clock = {
@@ -91,23 +91,30 @@ test('at most one status per conversation per second; the latest value goes out 
     },
     clearTimeout: (h) => timers.splice(timers.indexOf(h as (typeof timers)[number]), 1),
   };
+  const current = new Map<string, string>();
   const sent: Array<[string, string, number]> = [];
-  const throttle = new KeyedThrottle<string>((key, value) => sent.push([key, value, now]), 1000, clock);
-  throttle.push('a', 'one');
+  const throttle = new KeyedThrottle((key) => sent.push([key, current.get(key)!, now]), 1000, clock);
+  const change = (key: string, value: string) => {
+    current.set(key, value);
+    throttle.push(key);
+  };
+  change('a', 'one');
   now = 100;
-  throttle.push('a', 'two');
+  change('a', 'two');
   now = 200;
-  throttle.push('a', 'three');
-  throttle.push('b', 'other');
+  change('a', 'three');
+  change('b', 'other');
   assert.deepEqual(sent, [
     ['a', 'one', 0],
     ['b', 'other', 200],
   ]);
+  now = 600;
+  current.set('a', 'changed without a push'); // another cat's message made another cat the lead
   now = 1000;
   timers.shift()!.fn();
-  assert.deepEqual(sent.at(-1), ['a', 'three', 1000]);
+  assert.deepEqual(sent.at(-1), ['a', 'changed without a push', 1000]);
   now = 1500;
-  throttle.push('a', 'four');
+  change('a', 'four');
   assert.equal(sent.length, 3);
   now = 2000;
   timers.shift()!.fn();
