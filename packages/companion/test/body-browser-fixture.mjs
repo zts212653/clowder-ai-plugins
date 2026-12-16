@@ -65,12 +65,15 @@ function installFakeHost({ read, deferRead }) {
     subscribe(callback) { listeners.add(callback); return () => listeners.delete(callback); },
   };
   window.__emit = event => { for (const callback of listeners) callback(event); };
-  // the clip sequence, as the card's eval harness read it from window.__xxCat
+  // the clip sequence, read from window.__xxCat (the director's debug view)
   setInterval(() => {
     const clip = window.__xxCat?.().clip;
     if (clip && window.__clips.at(-1) !== clip) window.__clips.push(clip);
   }, 15);
 }
+
+/** 逗宪宪: the toy the companion menu gives him, as a Host that relays the menu sends it. */
+export const give = (page, gift) => page.evaluate(kind => window.__emit({ kind: 'body-gift', gift: kind }), gift);
 
 export async function openBody(read, viewport = AREA, { deferRead = false, hasTouch = false } = {}) {
   const page = await browser.newPage({ viewport, hasTouch });
@@ -79,14 +82,14 @@ export async function openBody(read, viewport = AREA, { deferRead = false, hasTo
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await page.addInitScript(installFakeHost, { read, deferRead });
   await page.goto(`${origin}/body.html`);
-  // drawn and clickable once the front-sit atlas is in: the cat and his paper ball (this fake Host names no sceneFields, so
-  // the box stays put and out of the region; the box test below announces it)
-  await page.waitForFunction(() => window.__xxCat?.().full && window.__sent.some(command => command.kind === 'body.hit' && command.rects.length === 2));
+  // drawn and clickable once every atlas is in and he has started: his own region (this fake Host names no sceneFields, so
+  // a box would stay put and out of the region; the box tests announce it)
+  await page.waitForFunction(() => window.__xxCat?.().ready && window.__sent.some(command => command.kind === 'body.hit' && command.rects.length >= 1));
   const sent = kind => page.evaluate(name => window.__sent.filter(command => command.kind === name), kind);
   const cat = () => page.evaluate(() => window.__xxCat());
   const region = async () => {
-    const [body, ball] = (await sent('body.hit')).at(-1).rects;
-    return { body, ball, center: rect => [rect.x + rect.width / 2, rect.y + rect.height / 2] };
+    const [body, box] = (await sent('body.hit')).at(-1).rects;
+    return { body, box, center: rect => [rect.x + rect.width / 2, rect.y + rect.height / 2] };
   };
   return { page, errors, sent, cat, region };
 }

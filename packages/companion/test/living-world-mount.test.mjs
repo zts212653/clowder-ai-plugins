@@ -1,95 +1,316 @@
-// world.mjs mounted as the body page mounts it, on a stand-in window (no drawing) and the real host client over a Host
-// stand-in, so the wiring between them is what is tested. Terra #267 round 2 P1: a drag in flight when the scene stops
-// being kept, with no pointer event after it, must never write the half-way place.
+// world.mjs mounted as the body page mounts it (the director inside), on a stand-in window and the real host client over a
+// Host stand-in, so the wiring between them is what is tested. The card engine's contracts, kept for the director:
+// Terra #267 round 2 P1 (a drag in flight when the scene stops being kept must never write the half-way place), the
+// cancellation paths, F317 review 2674 (a reused body belongs to the scene just read) and the first empty read.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BOX } from '../src/living-world/constants.mjs';
 import { saved } from './living-world-fixture.mjs';
-import { body, flush } from './living-world-mount-fixture.mjs';
+import { body, flush, grip } from './living-world-mount-fixture.mjs';
 
-/** The repro: the box at 300 taken and moved to 764, then the next report is refused with session_required. */
+/** He sits at 0.8, his box at 0.2. */
+const apart = (extra = {}) => ({ kind: 'scene', status: 'found', revision: 2, snapshot: saved({ pose: { hub: 'FS', facing: 'left', x: 0.8 }, ball: null, paper: null, box: { x: 0.2 }, ...extra }) });
+
 async function dragThenLoseTheRead(b) {
-  const grip = b.engine.boxGrip();
-  assert.ok(grip, 'offered');
-  const [x, y] = [grip.x + grip.width / 2, grip.y + grip.height * 0.6];
+  const [x, y] = grip(b);
   b.pointer('pointerdown', x, y);
-  b.pointer('pointermove', x + (764 - BOX.x) * b.engine.view.k, y);
-  assert.equal(b.engine.box.held, true);
-  assert.ok(Math.abs(b.engine.box.x - 764) < 1e-6, 'in the hand, half-way');
+  b.pointer('pointermove', x + 300, y);
+  assert.ok(b.brain.T.box.x > 0.2 * 1440 + 250, 'in the hand, half-way');
   b.refuse(true);
   b.emit({ kind: 'scene-flush' });
   await flush();
   assert.equal(b.host.mode, 'reading', 'the Host stopped counting this body\'s read');
   // no pointer event from here on
-  assert.equal(b.engine.box.held, false, 'let go at once');
-  assert.equal(b.engine.box.x, BOX.x, 'back where it was kept');
+  assert.equal(b.engine.boxGrip(), null, 'let go at once, and not offered while it reads again');
+  assert.equal(b.engine.snapshot().box.x, 0.2, 'back where it was kept');
   b.step(5);
   b.refuse(false);
 }
-const kept = b => Math.round(BOX.x / b.engine.view.worldW * 1e4) / 1e4;
-const halfWay = b => Math.round(764 / b.engine.view.worldW * 1e4) / 1e4;
 
-test('a drag in flight when the read is lost, and the new read finds no scene: the new scene starts from the kept place', async () => {
+test('a drag in flight when the read is lost, and the new read finds no scene: a new scene, and nothing half-way was ever written', async () => {
   let answer;
-  const b = await body([{ kind: 'scene', status: 'not_found' }, () => new Promise(resolve => { answer = resolve; })]);
+  const b = await body([apart(), () => new Promise(resolve => { answer = resolve; })]);
   await dragThenLoseTheRead(b);
-  const before = b.reports().length;
   answer({ kind: 'scene', status: 'not_found' });
   await flush();
-  const first = b.reports()[before];
-  assert.ok(first, 'not_found starts and saves the new scene at once');
-  assert.ok(first.dirty.includes('box'));
-  assert.equal(first.snapshot.box.x, kept(b), `the kept place ${kept(b)}, not the half-way ${halfWay(b)}`);
-  for (const report of b.reports()) assert.notEqual(report.snapshot.box?.x, halfWay(b), 'no report ever carried the half-way place');
+  for (const report of b.reports()) assert.ok(!report.snapshot.box || report.snapshot.box.x === 0.2, 'no report ever carried the half-way place');
 });
 
-test('a drag in flight when the read is lost, and the new read finds an older scene without the box: it stays at the kept place', async () => {
+test('a drag in flight when the read is lost, and the new read finds the same scene: the box is where it was kept and moves again', async () => {
   let answer;
-  const b = await body([{ kind: 'scene', status: 'not_found' }, () => new Promise(resolve => { answer = resolve; })]);
+  const b = await body([apart(), () => new Promise(resolve => { answer = resolve; })]);
   await dragThenLoseTheRead(b);
-  answer({ kind: 'scene', status: 'found', revision: 3, snapshot: saved() });   // saved before bridge 1.9: no box
+  answer(apart());
   await flush();
   assert.equal(b.host.mode, 'saved');
-  assert.equal(b.engine.box.x, BOX.x);
-  b.emit({ kind: 'scene-flush' });
-  await flush();
-  const report = b.reports().at(-1);
-  assert.ok(report.dirty.includes('box'), 'the older scene had no box: it is written now');
-  assert.equal(report.snapshot.box.x, kept(b));
-  for (const sent of b.reports()) assert.notEqual(sent.snapshot.box?.x, halfWay(b), 'no report ever carried the half-way place');
-  // and from here the box moves again
-  const grip = b.engine.boxGrip();
-  b.pointer('pointerdown', grip.x + grip.width / 2, grip.y + grip.height / 2);
-  b.pointer('pointermove', grip.x + grip.width / 2 + 120, grip.y + grip.height / 2);
-  b.pointer('pointerup', grip.x + grip.width / 2 + 120, grip.y + grip.height / 2);
+  assert.equal(b.engine.snapshot().box.x, 0.2);
+  b.step(3);   // he is back in the restored scene on the next frame
+  const [x, y] = grip(b);
+  b.pointer('pointerdown', x, y);
+  b.pointer('pointermove', x + 150, y);
+  b.pointer('pointerup', x + 150, y);
   b.step(2);
   await flush();
-  assert.ok(b.reports().at(-1).snapshot.box.x > kept(b), 'a drop after the read is back is written');
+  assert.ok(b.reports().at(-1).dirty.includes('box') && b.reports().at(-1).snapshot.box.x > 0.2, 'a drop after the read is back is written');
 });
 
 test('a scene-flush while the box is in the hand saves where it was put down, not where the hand has it', async () => {
-  const b = await body([{ kind: 'scene', status: 'not_found' }]);
-  const grip = b.engine.boxGrip();
-  const [x, y] = [grip.x + grip.width / 2, grip.y + grip.height / 2];
+  const b = await body([apart()]);
+  const [x, y] = grip(b);
   b.pointer('pointerdown', x, y);
   b.pointer('pointermove', x + 200, y);
   b.emit({ kind: 'scene-flush' });   // the Host hides or quits the body
   await flush();
-  assert.equal(b.reports().at(-1).snapshot.box.x, kept(b));
+  assert.equal(b.reports().at(-1).snapshot.box.x, 0.2);
   b.pointer('pointerup', x + 200, y);
   b.step(2);
   await flush();
-  assert.ok(b.reports().at(-1).dirty.includes('box') && b.reports().at(-1).snapshot.box.x > kept(b), 'the drop is written');
+  assert.ok(b.reports().at(-1).dirty.includes('box') && b.reports().at(-1).snapshot.box.x > 0.2, 'the drop is written');
 });
 
-test('whatever the way there, a new scene never starts from a box in the hand (world.mjs onScene)', async () => {
-  for (const answer of [{ status: 'not_found' }, { status: 'found', snapshot: saved() }]) {
-    const b = await body([{ kind: 'scene', status: 'not_found' }]);
-    const grip = b.engine.boxGrip();
-    b.pointer('pointerdown', grip.x + grip.width / 2, grip.y + grip.height / 2);
-    b.pointer('pointermove', grip.x + grip.width / 2 + 200, grip.y + grip.height / 2);
-    b.seam.world.onScene(answer);
-    assert.equal(b.engine.box.held, false, answer.status);
-    assert.equal(b.engine.box.x, BOX.x, `${answer.status}: from the kept place`);
+// resized while the box is in the hand (Terra #339, the card's #274 contract kept for the director): where it was kept
+// moves with the floor (its share of it, inside the new walls), so a flush saves that place and a cancel puts it back on
+// screen; the hand goes on from where it is; with no room left for a grip it is let go where it stands, a drop like any other
+const farBox = () => ({ kind: 'scene', status: 'found', revision: 2, snapshot: saved({ pose: { hub: 'FS', facing: 'right', x: 0.2 }, ball: null, paper: null, box: { x: 0.75 } }) });
+const boxOnScreen = (b, width) => { const g = b.brain.boxGeom(); return g.x0 >= 0 && g.x1 <= width; };
+
+test('resized while the box is in the hand: a flush saves where it was kept, at its share of the new floor; a cancel puts it back there, on screen', async () => {
+  const b = await body([farBox()]);
+  const [x, y] = grip(b);
+  b.pointer('pointerdown', x, y);
+  b.pointer('pointermove', x - 120, y);
+  b.emit({ kind: 'body-area', width: 800, height: 600, sceneFields: ['box'] });
+  assert.ok(b.engine.boxGrip(), 'room for a grip on the new floor');
+  assert.equal(b.engine.debug().box.held, true, 'still in the hand');
+  b.emit({ kind: 'scene-flush' });
+  await flush();
+  assert.ok(Math.abs(b.reports().at(-1).snapshot.box.x - 0.75) < 0.01, `the kept place, at its share (${b.reports().at(-1).snapshot.box.x})`);
+  b.pointer('pointercancel', x - 120, y);
+  assert.ok(Math.abs(b.brain.T.box.x - 0.75 * 800) < 1, `back where it was kept (${b.brain.T.box.x})`);
+  assert.ok(boxOnScreen(b, 800), 'on screen');
+});
+
+test('resized while the box is in the hand against a wall: clamped inside the new wall, still held, and the hand goes on from where it is', async () => {
+  const b = await body([farBox()]);
+  const [x, y] = grip(b);
+  b.pointer('pointerdown', x, y);
+  b.pointer('pointermove', x + 5000, y);   // against the right wall
+  b.emit({ kind: 'body-area', width: 1180, height: 700, sceneFields: ['box'] });
+  assert.equal(b.engine.debug().box.held, true);
+  assert.ok(boxOnScreen(b, 1180), 'inside the new right wall');
+  const at = b.brain.T.box.x;
+  b.pointer('pointermove', x + 5000 - 60, y);
+  assert.ok(Math.abs(b.brain.T.box.x - (at - 60)) < 1, `no jump: 60 px left of where it stood (${at} -> ${b.brain.T.box.x})`);
+  b.pointer('pointerup', x + 5000 - 60, y);
+  b.step(2);
+  await flush();
+  const last = b.reports().at(-1);
+  assert.ok(last.dirty.includes('box') && Math.abs(last.snapshot.box.x - b.brain.T.box.x / 1180) < 0.01, 'the drop is written where it stands');
+});
+
+test('resized while the box is in the hand, with no room left for a grip: let go where it stands, written like any drop; the hand no longer moves it', async () => {
+  const b = await body([farBox()]);
+  const [x, y] = grip(b);
+  b.pointer('pointerdown', x, y);
+  b.pointer('pointermove', x - 150, y);
+  const before = b.reports().length;
+  b.emit({ kind: 'body-area', width: 1024, height: 640, standHeight: 250, sceneFields: ['box'] });
+  assert.equal(b.engine.boxGrip(), null, 'no room for a grip');
+  assert.equal(b.engine.debug().box.held, false, 'let go');
+  const stands = b.brain.T.box.x;
+  assert.ok(boxOnScreen(b, 1024));
+  b.pointer('pointermove', x - 400, y);
+  assert.equal(b.brain.T.box.x, stands, 'the hand no longer moves it');
+  b.pointer('pointerup', x - 400, y);
+  b.step(3);
+  await flush();
+  const drops = b.reports().slice(before).filter(r => r.dirty.includes('box'));
+  assert.equal(drops.length, 1, 'one drop');
+  assert.ok(Math.abs(drops[0].snapshot.box.x - stands / 1024) < 0.01, 'where it stands');
+});
+
+// the scene is read but his atlases are still loading (Terra #339): he has not started yet, and a flush then (the body
+// switched or closed straight away) must save the kept pose, not the stand-in he waits in
+test('a flush after the scene is read but before his atlases are in saves the kept pose, also across a resize; once he starts he is there', async () => {
+  const kept = { kind: 'scene', status: 'found', revision: 2, snapshot: saved({ pose: { hub: 'LOAF', facing: 'left', x: 0.75 }, ball: null, paper: null, box: { x: 0.2 } }) };
+  const b = await body([kept], { holdAtlases: true });
+  await flush();
+  assert.equal(b.engine.brain.ready(), false, 'not started yet');
+  b.emit({ kind: 'scene-flush' });
+  await flush();
+  const pose = b.reports().at(-1)?.snapshot.pose;
+  assert.deepEqual(pose && { hub: pose.hub, facing: pose.facing }, { hub: 'LOAF', facing: 'left' });
+  assert.ok(Math.abs(pose.x - 0.75) < 0.01, `where he was kept (${pose.x})`);
+  assert.equal(b.reports().at(-1).dirty.includes('pose'), false, 'nothing about him changed');
+  b.emit({ kind: 'body-area', width: 1000, height: 700, sceneFields: ['box'] });
+  b.emit({ kind: 'scene-flush' });
+  await flush();
+  assert.ok(Math.abs(b.reports().at(-1).snapshot.pose.x - 0.75) < 0.01, 'still his share of the floor after a resize');
+  b.loadAtlases();
+  await flush();
+  b.step(4);
+  const d = b.engine.debug();
+  assert.equal(d.hub, 'LOAF');
+  assert.equal(d.facing, -1);
+  assert.ok(Math.abs(d.fx / 1000 - 0.75) < 0.02, `he starts where he was kept (${d.fx})`);
+});
+
+test('a flush before his atlases are in, with no kept scene: the place he will start at, not a stand-in at the edge', async () => {
+  const b = await body([{ kind: 'scene', status: 'not_found' }], { holdAtlases: true });
+  await flush();
+  b.emit({ kind: 'scene-flush' });
+  await flush();
+  const report = b.reports().at(-1);
+  if (report) assert.ok(Math.abs(report.snapshot.pose.x - 0.42) < 0.01, `where he will start (${report.snapshot.pose.x})`);
+  b.loadAtlases();
+  await flush();
+  b.step(4);
+  assert.ok(Math.abs(b.engine.debug().fx / 1440 - 0.42) < 0.1, 'he starts near there (at the nearest idle spot)');
+});
+
+for (const event of ['pointercancel', 'lostpointercapture', 'hidden', 'scene-lost', 'another-press']) {
+  test(`${event} puts the box back where it was; a later pointerup cannot commit the cancelled move`, async () => {
+    const b = await body([apart()]);
+    const [x, y] = grip(b);
+    const before = b.reports().length;
+    b.pointer('pointerdown', x, y);
+    b.pointer('pointermove', x + 240, y - 100);
+    if (event === 'hidden') b.visibility('hidden');
+    else if (event === 'scene-lost') b.seam.world.onSceneLost();
+    else if (event === 'another-press') b.pointer('pointerdown', 10, 10, 2);
+    else b.pointer(event, x + 240, y - 100);
+    assert.equal(b.engine.snapshot().box.x, 0.2);
+    assert.ok(Math.abs(b.brain.T.box.x - 0.2 * 1440) < 1, 'drawn back where it was');
+    b.pointer('pointerup', x + 240, y - 100);
+    if (event === 'hidden') b.visibility('visible');
+    b.step(2);
+    await flush();
+    assert.equal(b.reports().slice(before).some(r => r.dirty.includes('box')), false, 'cancellation is not a drop');
+  });
+}
+
+test('a gift accepted while the first read is pending is kept when the read finds no scene, and saved as the first scene', async () => {
+  let answer;
+  const b = await body([() => new Promise(resolve => { answer = resolve; })], { waitForRead: false });
+  b.emit({ kind: 'body-gift', gift: 'box' });
+  b.step(3);
+  const placed = b.engine.snapshot().box;
+  assert.ok(placed, 'the box he was given');
+  answer({ kind: 'scene', status: 'not_found' });
+  await b.started;
+  await flush();
+  assert.deepEqual(b.engine.snapshot().box, placed, 'a new body is already its first scene');
+  assert.deepEqual(b.reports()[0].snapshot.box, placed, 'the first archive starts from what this body shows');
+});
+
+test('a failed first read keeps playing without writing; a later empty read keeps what he has', async () => {
+  let answer;
+  const b = await body([() => new Promise(resolve => { answer = resolve; }), { kind: 'scene', status: 'not_found' }], { waitForRead: false });
+  b.emit({ kind: 'body-gift', gift: 'box' });
+  b.step(3);
+  const placed = b.engine.snapshot().box;
+  answer({ kind: 'scene', status: 'error', reason: 'unavailable' });
+  await b.started;
+  assert.equal(b.host.mode, 'unsaved');
+  assert.equal(b.reports().length, 0);
+  assert.equal(b.engine.boxGrip(), null, 'an unread scene cannot offer a move it cannot keep');
+  b.retry();
+  await flush();
+  assert.equal(b.host.mode, 'saved');
+  assert.deepEqual(b.reports()[0].snapshot.box, placed);
+});
+
+// F317 review 2674: switching from scene A to B (the Host's duty cat changed) never carries A into B
+const sceneA = apart({ box: { x: 0.75 }, paper: { x: 0.82, side: 1, key: 'here' }, ball: { x: 0.6, h: 0, ceil: false } });
+async function switchFromA(answerB) {
+  let resolveB;
+  const b = await body([sceneA, () => new Promise(resolve => { resolveB = resolve; })]);
+  assert.equal(b.engine.snapshot().box.x, 0.75);
+  b.refuse(true);
+  b.emit({ kind: 'scene-flush' });
+  await flush();
+  assert.equal(b.host.mode, 'reading');
+  b.refuse(false);
+  const before = b.reports().length;
+  resolveB(answerB);
+  await flush();
+  return { ...b, before };
+}
+
+test('A to B with no archive starts a fresh scene: no box, ball or sheet of A comes along', async () => {
+  const b = await switchFromA({ kind: 'scene', status: 'not_found' });
+  const report = b.reports()[b.before];
+  assert.ok(report, 'the new scene is saved through the ordinary Host client');
+  assert.equal(report.snapshot.box, undefined, 'no box (B never had one)');
+  assert.equal(report.snapshot.ball, null);
+  assert.ok(!report.snapshot.paper || report.snapshot.paper.x !== 0.82, 'not A\'s sheet');
+});
+
+test('A to an older B archive restores B: its sheet, no box (it had none), and A\'s box is not written into B', async () => {
+  const b = await switchFromA({ kind: 'scene', status: 'found', revision: 2, snapshot: saved({ paper: { x: 0.28 }, ball: null }) });
+  // the card kept the sheet's centre; this engine keeps its near edge and side: the same sheet, where it was
+  const [x0, x1] = b.brain.info().sheet;
+  assert.ok(Math.abs((x0 + x1) / 2 / 1440 - 0.28) < 0.002, `B's sheet, centred where it was (${(x0 + x1) / 2 / 1440})`);
+  assert.equal(b.engine.snapshot().paper.side, -1, 'on his left, where it lies');
+  assert.equal(b.engine.snapshot().box, undefined);
+  b.emit({ kind: 'scene-flush' });
+  await flush();
+  for (const report of b.reports().slice(b.before)) assert.notEqual(report.snapshot.box?.x, 0.75);
+});
+
+test('A to B with its own box restores B\'s place, an edge place kept on screen', async () => {
+  for (const x of [0.31, 1]) {
+    const b = await switchFromA({ kind: 'scene', status: 'found', revision: 2, snapshot: saved({ box: { x } }) });
+    const g = b.brain.boxGeom();
+    assert.ok(g.x0 >= 0 && g.x1 <= 1440, `on screen (${x})`);
+    const kept = b.engine.snapshot().box.x;
+    assert.ok(x < 1 ? Math.abs(kept - x) < 0.005 : kept > 0.85 && kept < 1, `kept at ${kept}`);
+  }
+});
+
+test('a failed B read does not initialize or write a replacement archive', async () => {
+  const b = await switchFromA({ kind: 'scene', status: 'error', reason: 'unavailable' });
+  assert.equal(b.host.mode, 'unsaved');
+  assert.equal(b.engine.snapshot().box.x, 0.75, 'failure alone does not erase the scene he is in');
+  b.emit({ kind: 'scene-flush' });
+  b.step(3);
+  await flush();
+  assert.equal(b.reports().length, b.before, 'no write is made under B without a successful read');
+  assert.equal(b.engine.boxGrip(), null);
+});
+
+test('a short press on him opens the companion menu; a press on the box or on empty space does not', async () => {
+  const b = await body([apart()]);
+  const menus = () => b.sent.filter(c => c.kind === 'body.menu').length;
+  const r = b.engine.anchorRect();
+  b.pointer('pointerdown', 5, 5); b.pointer('pointerup', 5, 5);
+  const [x, y] = grip(b); b.pointer('pointerdown', x, y); b.pointer('pointerup', x, y);
+  await flush();
+  assert.equal(menus(), 0);
+  // his drawn pixels decide (no hit canvas here: his frame's box)
+  b.pointer('pointerdown', r.x + r.width / 2, r.y + r.height / 2); b.pointer('pointerup', r.x + r.width / 2, r.y + r.height / 2);
+  await flush();
+  assert.equal(menus(), 1);
+});
+
+test('a body-gift event reaches him; an unknown toy does nothing', async () => {
+  const b = await body([apart({ pose: { hub: 'FS', facing: 'right', x: 0.3 }, box: undefined })]);
+  b.emit({ kind: 'body-gift', gift: 'plane' });
+  b.step(2);
+  assert.equal(b.brain.planeState()?.phase, 'fly');
+  const play = b.brain.info().play;
+  assert.match(play ?? '', /^plane:/, 'he is after it');
+  b.emit({ kind: 'body-gift', gift: 'mouse' });
+  b.step(2);
+  assert.match(b.brain.info().play ?? '', /^plane:/, 'still after the plane');
+  assert.equal(b.brain.info().gift, null, 'nothing new waits');
+});
+
+test('a found scene is not written back by itself: he takes up his kept pose and nothing is reported', async () => {
+  for (const pose of [{ hub: 'FS', facing: 'right', x: 0.5 }, { hub: 'SS', facing: 'left', x: 0.3 }]) {
+    const b = await body([{ kind: 'scene', status: 'found', revision: 3, snapshot: saved({ pose, ball: { x: 0.62 }, paper: { x: 0.18 } }) }]);
+    b.emit({ kind: 'body-preferences', behaviorEnabled: false });   // he stays as he is: anything reported would be the watch's own doing
+    b.step(40);
+    assert.equal(b.brain.info().hub, pose.hub);
+    assert.deepEqual(b.reports(), [], `${pose.hub}: nothing written back`);
   }
 });
