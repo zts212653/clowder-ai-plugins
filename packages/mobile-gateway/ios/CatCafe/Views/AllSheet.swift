@@ -196,9 +196,9 @@ struct AllSheet: View {
             .padding(.vertical, 11)
             .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.hairline))
-            if app.watchAsked {
+            if app.watchInstalled || app.watchAsked {
                 HStack {
-                    Text("Apple Watch 连不上")
+                    Text(app.watchAsked ? "Apple Watch 连不上" : "Apple Watch")
                         .font(.system(size: 14))
                         .foregroundStyle(Palette.body)
                         .lineLimit(1)

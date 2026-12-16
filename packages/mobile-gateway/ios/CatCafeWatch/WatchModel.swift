@@ -70,7 +70,7 @@ final class WatchModel {
         home = nil
         statuses = [:]
         latest = [:]
-        sent = [:]
+        sent = keptLines(for: gateway)
         lastEventId = nil
         link = .connecting
     }
@@ -180,7 +180,7 @@ final class WatchModel {
             if message.author.kind == .cat { latest[message.conversationId] = message }
             if var line = sent[message.conversationId] {
                 let replied = line.take(message)
-                sent[message.conversationId] = line // also when it was his own echo: that is where replies start
+                put(line) // also when it was his own echo: that is where replies start
                 if replied { WKInterfaceDevice.current().play(.notification) }
             }
         case .reset:
@@ -243,7 +243,7 @@ final class WatchModel {
                     WKInterfaceDevice.current().play(.notification)
                     break
                 }
-                sent[conversationId] = line
+                put(line)
             }
         } catch {
             handle(error)
@@ -257,8 +257,10 @@ final class WatchModel {
     func send(_ text: String, to conversationId: String) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let client, !words.isEmpty else { return }
+        // A line whose outcome is not known yet stays until it is settled or he lets it go.
+        guard sent[conversationId]?.isUnsettled != true else { return }
         let line = SentLine(conversationId: conversationId, clientId: UUID().uuidString.lowercased(), text: words, sentAt: Date())
-        sent[conversationId] = line
+        put(line)
         Task { await deliver(line, with: client, retry: false) }
     }
 
@@ -266,8 +268,16 @@ final class WatchModel {
     /// that send rather than making a second message.
     func retry(_ conversationId: String) {
         guard let client, let line = sent[conversationId]?.retried(at: Date()) else { return }
-        sent[conversationId] = line
+        put(line)
         Task { await deliver(line, with: client, retry: true) }
+    }
+
+    /// He lets a line whose outcome is unknown go (Forget). It may still have reached home; the watch just
+    /// stops following it, and Reply is back.
+    func forget(_ conversationId: String) {
+        guard case .unconfirmed = sent[conversationId]?.state else { return }
+        sent[conversationId] = nil
+        keep()
     }
 
     private func deliver(_ first: SentLine, with client: GatewayClient, retry: Bool) async {
@@ -283,7 +293,10 @@ final class WatchModel {
             update(line) { kept = $0.accepted(messageId: answer.messageId, status: answer.status) }
             guard kept else {
                 // Withdrawn or deleted since, on another device: nothing left to follow.
-                if sent[line.conversationId]?.clientId == line.clientId { sent[line.conversationId] = nil }
+                if sent[line.conversationId]?.clientId == line.clientId {
+                    sent[line.conversationId] = nil
+                    keep()
+                }
                 return
             }
             settled(line)
@@ -304,7 +317,38 @@ final class WatchModel {
     private func update(_ line: SentLine, _ change: (inout SentLine) -> Void) {
         guard var current = sent[line.conversationId], current.clientId == line.clientId else { return }
         change(&current)
-        sent[line.conversationId] = current
+        put(current)
+    }
+
+    private func put(_ line: SentLine) {
+        sent[line.conversationId] = line
+        keep()
+    }
+
+    /// Lines whose outcome is not settled, kept across a relaunch and a new key from the same gateway (known
+    /// by its certificate): they can still be finished as the same send.
+    private static let keptKey = "catcafe.watchUnsettled.v1"
+    private struct Kept: Codable {
+        var fingerprint: String
+        var lines: [UnsettledSend]
+    }
+
+    private func keep() {
+        guard let paired else { return }
+        let lines = sent.values.compactMap(\.unsettled)
+        guard !lines.isEmpty, let data = try? JSONEncoder().encode(Kept(fingerprint: paired.endpoint.fingerprint, lines: lines)) else {
+            UserDefaults.standard.removeObject(forKey: Self.keptKey)
+            return
+        }
+        UserDefaults.standard.set(data, forKey: Self.keptKey)
+    }
+
+    private func keptLines(for gateway: PairedGateway) -> [String: SentLine] {
+        guard let data = UserDefaults.standard.data(forKey: Self.keptKey),
+              let kept = try? JSONDecoder().decode(Kept.self, from: data),
+              kept.fingerprint == gateway.endpoint.fingerprint
+        else { return [:] }
+        return Dictionary(kept.lines.map { ($0.conversationId, SentLine(restoring: $0)) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// A tap on the wrist for how the send came out.

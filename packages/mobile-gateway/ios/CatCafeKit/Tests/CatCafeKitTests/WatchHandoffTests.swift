@@ -60,4 +60,16 @@ final class WatchHandoffTests: XCTestCase {
         XCTAssertFalse(WatchKeyRequest.handsOverBySelf(handedFor: "dev_phone01", phoneDeviceId: "dev_phone01"),
                        "handed already: a watch key he turned off stays off until he asks on the phone")
     }
+
+    func testTheWatchAskStaysOnThePhoneUntilHeAnswersIt() throws {
+        let suite = "WatchHandoffTests.asks"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        WatchKeyAsks(defaults: defaults).record(phoneDeviceId: "dev_phone01")
+        let relaunched = WatchKeyAsks(defaults: defaults)
+        XCTAssertTrue(relaunched.isPending(phoneDeviceId: "dev_phone01"), "the phone app was closed before he opened it")
+        XCTAssertFalse(relaunched.isPending(phoneDeviceId: "dev_phone02"), "an ask from before the phone paired again")
+        relaunched.clear()
+        XCTAssertFalse(WatchKeyAsks(defaults: defaults).isPending(phoneDeviceId: "dev_phone01"))
+    }
 }

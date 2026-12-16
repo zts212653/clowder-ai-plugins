@@ -13,6 +13,8 @@ final class WatchLink: NSObject, WCSessionDelegate {
     @MainActor var current: () -> (gateway: PairedGateway, client: GatewayClient)? = { nil }
     /// The watch asked for a key and none goes over by itself: he decides on the phone.
     @MainActor var asked: () -> Void = {}
+    /// Whether a watch with Cat Café on it is paired with this phone, so the phone shows 重新配对 for it.
+    @MainActor var installed: (Bool) -> Void = { _ in }
     /// The phone pairing (its device id) the watch last got a key for.
     private let handedKey = "catcafe.watchKeyHandedFor.v1"
     @MainActor private var minting = false
@@ -27,6 +29,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
     @MainActor func offer() {
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
+        installed(session.activationState == .activated && session.isPaired && session.isWatchAppInstalled)
         guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled,
               let (gateway, _) = current(), handsOverBySelf(gateway)
         else { return }

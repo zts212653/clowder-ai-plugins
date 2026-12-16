@@ -126,4 +126,36 @@ final class SentLineTests: XCTestCase {
         XCTAssertEqual(before.state, .sent, "echoed before the answer was lost")
         XCTAssertEqual(before.recipientNames, "Lead")
     }
+
+    // MARK: Kept until settled (a relaunch, a new key from the same gateway)
+
+    func testOnlyALineWhoseOutcomeIsUnknownIsKept() throws {
+        XCTAssertNotNil(line().unsettled, "still on its way")
+        var sent = line()
+        sent.accepted(messageId: "msg_demo_mine", status: .accepted)
+        XCTAssertFalse(sent.isUnsettled)
+        XCTAssertNil(sent.unsettled)
+        var notSent = line()
+        notSent.failed(code: "target_unavailable")
+        XCTAssertNil(notSent.unsettled, "settled: not sent, for certain")
+
+        var unknown = line(pinned: [lead])
+        unknown.failed(code: nil)
+        XCTAssertTrue(unknown.isUnsettled)
+        let kept = try XCTUnwrap(unknown.unsettled)
+        XCTAssertEqual(try JSONDecoder().decode(UnsettledSend.self, from: JSONEncoder().encode(kept)), kept)
+    }
+
+    func testAKeptLineComesBackNotConfirmedAndRetriesAsTheSameSend() throws {
+        let cutOff = line(pinned: [lead]) // the app closed mid-send
+        var restored = SentLine(restoring: try XCTUnwrap(cutOff.unsettled))
+        XCTAssertEqual(restored.state, .unconfirmed, "a send cut off may or may not have reached home")
+        XCTAssertEqual(restored.text, "hi")
+        XCTAssertEqual(restored.recipientNames, "Lead")
+        let again = try XCTUnwrap(restored.retried(at: Date()))
+        XCTAssertEqual(again.clientId, clientId)
+        XCTAssertEqual(again.expectTo, ["cat_demo_lead"])
+        restored.take(own(clientId: clientId))
+        XCTAssertEqual(restored.state, .sent, "the conversation read again shows his line")
+    }
 }

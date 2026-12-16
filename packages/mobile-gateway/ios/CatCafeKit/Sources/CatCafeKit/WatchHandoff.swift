@@ -68,3 +68,26 @@ public enum WatchKeyRequest {
         handedFor != phoneDeviceId
     }
 }
+
+/// The watch's ask for a key that does not go over by itself, kept on the phone until he answers it there:
+/// the phone app may be closed before he opens it. Per pairing of the phone.
+public struct WatchKeyAsks {
+    private static let key = "catcafe.watchAskedFor.v1"
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public func record(phoneDeviceId: String) {
+        defaults.set(phoneDeviceId, forKey: Self.key)
+    }
+
+    public func isPending(phoneDeviceId: String) -> Bool {
+        defaults.string(forKey: Self.key) == phoneDeviceId
+    }
+
+    public func clear() {
+        defaults.removeObject(forKey: Self.key)
+    }
+}

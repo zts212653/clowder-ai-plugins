@@ -17,13 +17,16 @@ struct ConversationView: View {
                 } else if let status = model.status(of: conversationId) {
                     Text(status.watchText).font(.footnote).foregroundStyle(WatchPalette.muted)
                 }
-                TextFieldLink(prompt: Text("Say something")) {
-                    Label("Reply", systemImage: "mic.fill")
-                        .frame(maxWidth: .infinity)
-                } onSubmit: { text in
-                    model.send(text, to: conversationId)
+                // Until the line before is settled (Retry, or Forget), a new one would push it out of sight.
+                if model.sent[conversationId]?.isUnsettled != true {
+                    TextFieldLink(prompt: Text("Say something")) {
+                        Label("Reply", systemImage: "mic.fill")
+                            .frame(maxWidth: .infinity)
+                    } onSubmit: { text in
+                        model.send(text, to: conversationId)
+                    }
+                    .accessibilityIdentifier("reply")
                 }
-                .accessibilityIdentifier("reply")
             }
         }
         .navigationTitle(model.name(of: conversationId))
@@ -119,6 +122,10 @@ private struct SentCard: View {
         case .unconfirmed:
             Button("Retry") { model.retry(line.conversationId) }
                 .accessibilityIdentifier("retry")
+            Button("Forget") { model.forget(line.conversationId) }
+                .font(.footnote)
+                .foregroundStyle(WatchPalette.muted)
+                .accessibilityIdentifier("forget")
         case .sending, .replied:
             EmptyView()
         }

@@ -125,8 +125,41 @@ public struct SentLine: Hashable, Sendable {
         return true
     }
 
+    /// Still on its way or not confirmed: what came of it is not known yet, so the line must not be lost
+    /// (another Reply, a relaunch, a new key) until it is settled or he lets it go.
+    public var isUnsettled: Bool {
+        switch state {
+        case .sending, .unconfirmed: true
+        case .sent, .notSent, .replied: false
+        }
+    }
+
+    /// What is kept of an unsettled line: enough to finish that send. Nil once it is settled.
+    public var unsettled: UnsettledSend? {
+        guard isUnsettled else { return nil }
+        return UnsettledSend(conversationId: conversationId, clientId: clientId, text: text, sentAt: sentAt, targets: targets)
+    }
+
+    /// A kept line after a relaunch or a new key: not confirmed, since a send cut off then may or may not
+    /// have reached home. Retry finishes it as the same send; his echo, when the conversation is read, settles it.
+    public init(restoring kept: UnsettledSend) {
+        self.init(conversationId: kept.conversationId, clientId: kept.clientId, text: kept.text, sentAt: kept.sentAt)
+        targets = kept.targets
+        state = .unconfirmed
+    }
+
     /// Who it went to, for "Sent to …": the pinned cats' names joined, or nil.
     public var recipientNames: String? {
         targets.isEmpty ? nil : ListFormatter.localizedString(byJoining: targets.map(\.name))
     }
+}
+
+/// A line whose outcome is not settled, as the watch keeps it across a relaunch or a new key from the same
+/// gateway: the words, the client id and the cats it was pinned to.
+public struct UnsettledSend: Codable, Hashable, Sendable {
+    public var conversationId: String
+    public var clientId: String
+    public var text: String
+    public var sentAt: Date
+    public var targets: [RoutingPreview.Cat]
 }
