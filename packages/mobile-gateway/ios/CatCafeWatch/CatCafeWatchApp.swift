@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 struct CatCafeWatchApp: App {
-    @State private var model = WatchModel()
+    @State private var model = WatchModel.live()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {

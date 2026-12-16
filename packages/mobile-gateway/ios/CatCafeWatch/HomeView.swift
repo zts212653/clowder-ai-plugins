@@ -7,6 +7,20 @@ struct HomeView: View {
 
     var body: some View {
         List {
+            // His words not at a cat yet: each opens its conversation, on home rows or not.
+            if !model.pendingWords.isEmpty {
+                Section("Your words") {
+                    ForEach(model.pendingWords, id: \.clientId) { line in
+                        NavigationLink(value: line.conversationId) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(line.text).font(.footnote).lineLimit(2)
+                                Text(line.pendingWord).font(.caption2).foregroundStyle(WatchPalette.waiting)
+                            }
+                        }
+                        .accessibilityIdentifier("yourWords-\(line.conversationId)")
+                    }
+                }
+            }
             if let home = model.home {
                 if !home.waiting.isEmpty {
                     Section {
@@ -124,5 +138,16 @@ private struct EarlierWords: View {
             }
         }
         .accessibilityIdentifier("earlierWords")
+    }
+}
+
+private extension SentLine {
+    /// Where his words are, for "Your words".
+    var pendingWord: LocalizedStringKey {
+        switch state {
+        case .sending: "Sending…"
+        case .notSent: "Not sent"
+        case .unconfirmed, .sent, .replied: "Not confirmed"
+        }
     }
 }

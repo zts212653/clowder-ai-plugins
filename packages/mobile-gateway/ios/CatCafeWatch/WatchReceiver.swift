@@ -5,7 +5,7 @@ import WatchConnectivity
 /// Receives the key the phone hands over, and asks the phone for one when the watch has none or the
 /// gateway refused it. The phone keeps the latest handoff in the application context, so a watch that
 /// was off or out of range still gets it the next time the two meet.
-final class WatchReceiver: NSObject, WCSessionDelegate {
+final class WatchReceiver: NSObject, WCSessionDelegate, WatchKeyLink {
     /// Called on the main actor with each handoff that arrives.
     var onHandoff: (@MainActor (WatchHandoff) -> Void)?
     /// An ask made before the session was active: the refused device id ("" for none).
