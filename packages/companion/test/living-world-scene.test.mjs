@@ -35,7 +35,9 @@ test('restore: pose, ball, sheet and box come back where they were', () => {
   const snap = w.engine.snapshot();
   assert.deepEqual(snap.pose, { hub: 'LOAF', facing: 'left', x: 0.66 });
   assert.equal(snap.ball.x, 0.2);
-  assert.equal(snap.paper.x, 0.8);
+  const [x0, x1] = w.brain.info().sheet;   // the card's sheet centre: kept as its near edge and side, the same place
+  assert.ok(Math.abs((x0 + x1) / 2 / AREA[0] - 0.8) < 0.002, `the sheet where it was (${(x0 + x1) / 2 / AREA[0]})`);
+  assert.equal(snap.paper.side, 1);
   assert.equal(snap.box.x, 0.4);
   assert.deepEqual([snap.hat, snap.activity, snap.lastSolo], [{ askew: false }, { kind: null, frame: 0 }, null]);
 });

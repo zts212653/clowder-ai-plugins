@@ -92,7 +92,7 @@ export function createDirectorEngine({ data, now = () => performance.now(), stan
       ball: sc.ball ? { x: sc.ball.x, h: sc.ball.h, ceil: sc.ball.ceil } : null,
       paper: sc.paper ? { x: sc.paper.x, side: sc.paper.side, key: sc.paper.key } : null,
       hat: { askew: sc.hat === true },
-      activity: sc.activity ? { kind: sc.activity.kind, frame: sc.activity.frame } : { kind: null, frame: 0 },
+      activity: sc.activity ? { kind: sc.activity.kind, frame: sc.activity.frame } : { kind: null, frame: 0 },   // not whether he is at it now
       lastSolo: sc.lastSolo || null,
       ...(e.saveBox && sc.box ? { box: { x: sc.box.x } } : {}),
     };
@@ -106,7 +106,8 @@ export function createDirectorEngine({ data, now = () => performance.now(), stan
     const pose = field('pose') || {}, paper = field('paper'), ball = field('ball'), box = field('box'), hat = field('hat'), activity = field('activity');
     brain.restoreScene({
       x: isShare(pose.x) ? pose.x : undefined, facing: FACING[pose.facing] || 1, hub: pose.hub,
-      paper: paper && isShare(paper.x) ? { x: paper.x, side: paper.side === -1 ? -1 : 1, key: typeof paper.key === 'string' ? paper.key : 'here' } : null,
+      // the card kept only the sheet's centre (side 0 here): the brain lays it on his side it is on, as the card did
+      paper: paper && isShare(paper.x) ? { x: paper.x, side: paper.side === -1 || paper.side === 1 ? paper.side : 0, key: typeof paper.key === 'string' ? paper.key : 'here' } : null,
       ball: ball && isShare(ball.x) ? { x: ball.x, h: isShare(ball.h) ? ball.h : 0, ceil: ball.ceil === true } : null,
       box: box && isShare(box.x) ? { x: box.x } : null,
       hat: !!hat && hat.askew === true, activity, lastSolo: snap.lastSolo,
@@ -152,7 +153,10 @@ export function createDirectorWatch(engine, onMoment) {
     const sc = engine.brain.sceneState(), info = engine.brain.info();
     if (info.settled) settledAt = [sc.hub, Math.round(sc.x * 100)];
     const B = info.ball, ball = sc.ball && B && !(B.v || B.air || B.held) ? [Math.round(sc.ball.x * 100), B.ceil] : 'moving';
-    return JSON.stringify([settledAt, sc.paper ? Math.round(sc.paper.x * 100) : null, sc.ball ? ball : null, sc.box ? Math.round(sc.box.x * 100) : null, engine.boxDrops || 0]);
+    // what he left unfinished is a moment too (the card's watch, Terra #339): the beret, an activity started, put off or
+    // done (not its frame), the last solo
+    const act = sc.activity ? `${sc.activity.active ? 'doing' : 'left'}:${sc.activity.kind}` : null;
+    return JSON.stringify([settledAt, sc.paper ? Math.round(sc.paper.x * 100) : null, sc.ball ? ball : null, sc.box ? Math.round(sc.box.x * 100) : null, engine.boxDrops || 0, sc.hat, act, sc.lastSolo]);
   }
   return {
     reset() { settledAt = null; seen = read(); primed = engine.brain.ready(); },

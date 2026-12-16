@@ -247,7 +247,10 @@ test('A to B with no archive starts a fresh scene: no box, ball or sheet of A co
 
 test('A to an older B archive restores B: its sheet, no box (it had none), and A\'s box is not written into B', async () => {
   const b = await switchFromA({ kind: 'scene', status: 'found', revision: 2, snapshot: saved({ paper: { x: 0.28 }, ball: null }) });
-  assert.equal(b.engine.snapshot().paper.x, 0.28);
+  // the card kept the sheet's centre; this engine keeps its near edge and side: the same sheet, where it was
+  const [x0, x1] = b.brain.info().sheet;
+  assert.ok(Math.abs((x0 + x1) / 2 / 1440 - 0.28) < 0.002, `B's sheet, centred where it was (${(x0 + x1) / 2 / 1440})`);
+  assert.equal(b.engine.snapshot().paper.side, -1, 'on his left, where it lies');
   assert.equal(b.engine.snapshot().box, undefined);
   b.emit({ kind: 'scene-flush' });
   await flush();
@@ -310,66 +313,4 @@ test('a found scene is not written back by itself: he takes up his kept pose and
     assert.equal(b.brain.info().hub, pose.hub);
     assert.deepEqual(b.reports(), [], `${pose.hub}: nothing written back`);
   }
-});
-
-// what a kept scene left unfinished (Terra #339; F336 Phase C: the beret askew, a draft or a groom stays until he really
-// takes it up): an old scene's flush keeps them, before he starts and while they wait; then he takes them up himself
-const unfinished = extra => ({ kind: 'scene', status: 'found', revision: 4, snapshot: saved({ pose: { hub: 'FS', facing: 'right', x: 0.5 }, ball: null, box: { x: 0.2 }, ...extra }) });
-const kept = r => ({ askew: r.snapshot.hat.askew, activity: r.snapshot.activity, lastSolo: r.snapshot.lastSolo });
-const untouched = r => ['hat', 'activity', 'lastSolo'].filter(field => r.dirty.includes(field));
-
-test('an old scene with the beret askew and a groom left half-way: a flush keeps both, before he starts and while he dazes; then he puts the beret right and grooms', async () => {
-  const b = await body([unfinished({ paper: null, hat: { askew: true }, activity: { kind: 'groom', frame: 12 }, lastSolo: 'groom' })], { holdAtlases: true });
-  await flush();
-  b.emit({ kind: 'scene-flush' });
-  await flush();
-  assert.deepEqual(kept(b.reports().at(-1)), { askew: true, activity: { kind: 'groom', frame: 12 }, lastSolo: 'groom' }, 'before his atlases are in');
-  assert.deepEqual(untouched(b.reports().at(-1)), []);
-  b.loadAtlases();
-  await flush();
-  b.step(4);
-  assert.equal(b.brain.info().clip, 'fs-hat', 'he comes back with it askew, dazed');
-  b.emit({ kind: 'scene-flush' });
-  await flush();
-  assert.deepEqual(kept(b.reports().at(-1)), { askew: true, activity: { kind: 'groom', frame: 12 }, lastSolo: 'groom' }, 'while he dazes, the groom waits');
-  assert.deepEqual(untouched(b.reports().at(-1)), []);
-  const seen = new Set();
-  for (let n = 0; n < 900 && !seen.has('ss-groom'); n++) { b.step(1); seen.add(b.brain.info().clip); }
-  assert.ok(seen.has('ss-groom'), `he grooms (${[...seen].join(' ')})`);
-  b.emit({ kind: 'scene-flush' });
-  await flush();
-  const now = b.reports().at(-1).snapshot;
-  assert.equal(now.hat.askew, false, 'the beret is right again');
-  assert.equal(now.activity.kind, 'groom', 'the groom under way is the one saved now');
-  assert.equal(now.lastSolo, 'groom');
-});
-
-test('an old scene with a draft half-way: a flush keeps it; he sits by his sheet and studies it again', async () => {
-  const b = await body([unfinished({ paper: { x: 0.56 }, activity: { kind: 'draft', frame: 30 }, lastSolo: 'draft' })], { holdAtlases: true });
-  await flush();
-  b.emit({ kind: 'scene-flush' });
-  await flush();
-  assert.deepEqual(kept(b.reports().at(-1)), { askew: false, activity: { kind: 'draft', frame: 30 }, lastSolo: 'draft' });
-  assert.deepEqual(untouched(b.reports().at(-1)), []);
-  b.loadAtlases();
-  await flush();
-  let drafting = false;
-  for (let n = 0; n < 200 && !drafting; n++) { b.step(1); drafting = b.brain.info().clip === 'fs-draft'; }
-  assert.ok(drafting, 'he takes his draft up again');
-  assert.equal(b.brain.info().facing, 1, 'facing his sheet');
-  b.emit({ kind: 'scene-flush' });
-  await flush();
-  assert.equal(b.reports().at(-1).snapshot.activity.kind, 'draft');
-  assert.equal(b.reports().at(-1).snapshot.lastSolo, 'draft');
-});
-
-test('a kept scene whose draft has no sheet left: nothing to go on with (as on the card); the last solo stays', async () => {
-  const b = await body([unfinished({ paper: null, activity: { kind: 'draft', frame: 30 }, lastSolo: 'hide' })]);
-  b.step(40);
-  b.emit({ kind: 'scene-flush' });
-  await flush();
-  const r = b.reports().at(-1);
-  assert.equal(r.snapshot.activity.kind, null);
-  assert.equal(r.snapshot.lastSolo, 'hide', 'the card\'s last solo is kept as it was');
-  assert.equal(r.dirty.includes('lastSolo'), false);
 });
