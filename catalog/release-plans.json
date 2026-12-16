@@ -3,8 +3,8 @@
   "releases": [
     {
       "pluginId": "official.memory",
-      "version": "0.1.0-candidate.69",
-      "integrity": "sha512-ynHoks8F3pRJhlpY/93Ssf7L6/rQVgFufgJTLayfxqhKnJWjVup6bvuugnTXKX+g9xyV5mBszCKJx2rxr3JJww==",
+      "version": "0.1.0-candidate.70",
+      "integrity": "sha512-TTFi0OLJLe/WPfAE90bNqEzIVJNx5sg2ulKVcHcIvGc1QMo0WgQiHFjR50nJNx7Gu101rAp/DETc7KoiPvQCcA==",
       "disposition": "defer",
       "owner": "yukinaxser",
       "reviewBy": "2026-12-24T00:00:00Z",

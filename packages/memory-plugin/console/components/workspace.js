@@ -276,7 +276,10 @@
     async shortcut(request) {
       this.tab = request.tab;
       this.query = request.q || '';
-      await this.list();
+      const loading = this.list();
+      const { signal } = this.abort;
+      await loading;
+      if (signal.aborted || !this.isConnected || !active() || this.thread !== currentThread()) return;
       if (request.card && this.tab === 'pending') {
         const card = request.card;
         const index = this.rows.findIndex(
@@ -560,6 +563,23 @@
     .row:hover {background:var(--bg-hover)} .row span { color:var(--fg-muted); display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
     .count,header span {font-size:12px;letter-spacing:.04em} article { margin:24px 0; white-space:pre-wrap } [role=alert]{color:var(--danger)}
     section>button {margin:0 6px 8px 0} `;
+  async function revealWorkbench(entry, request) {
+    const thread = currentThread();
+    // An open tab keeps its element. Only a newly mounted view consumes opening.
+    const surface = Array.from(document.querySelectorAll('official-memory-workspace')).find(
+      (item) => item.thread === thread && !item.closest('[hidden], [inert]'),
+    );
+    if (surface) {
+      opening = null;
+      return surface.shortcut(request);
+    }
+    const declared = pdlEntry(entry);
+    if (declared?.plugin !== id || !pdlWhen(declared.when) || pdlNodeHidden(entry)) {
+      throw Error('当前布局未显示此插件入口');
+    }
+    opening = { request, fragment: PDL_PLUGIN_FRAGS[id], origin: thread };
+    A.open({ ref: entry });
+  }
   if (!customElements.get('official-memory-workspace')) customElements.define('official-memory-workspace', Workspace);
   PDL_COMPONENTS['plugin:' + id + '/workspace'] = () =>
     active()
@@ -572,7 +592,6 @@
   PDL_COMPONENTS['plugin:' + id + '/command'] = async function ({ name, args, threadId }, entry) {
     if (!active() || currentThread() !== threadId) return false;
     const activation = PDL_PLUGIN_FRAGS[id];
-    const surface = document.querySelector('official-memory-workspace');
     if (name === '/remember') {
       const match = /^(\S+)\s+([\s\S]+)$/.exec(args);
       if (!match) throw Error('用法 /remember 名称 内容');
@@ -598,13 +617,7 @@
       return true;
     }
     const request = name === '/evidence' ? { tab: 'search', q: args } : { tab: 'thread', key: args };
-    if (surface && surface.thread === threadId && surface.getClientRects().length) await surface.shortcut(request);
-    else {
-      const trigger = document.querySelector('[data-entry="' + CSS.escape(entry) + '"]');
-      if (!trigger) throw Error('当前布局未显示此插件入口');
-      opening = { request, fragment: PDL_PLUGIN_FRAGS[id], origin: currentThread() };
-      trigger.click();
-    }
+    await revealWorkbench(entry, request);
     return true;
   };
   class Receipt extends HTMLElement {
@@ -616,10 +629,9 @@
         const { proposal, feature, mid, thread } = this.dataset;
         const request =
           proposal && feature ? { tab: 'pending', card: { proposal, feature, mid, thread } } : { tab: 'pending' };
-        const trigger = document.querySelector('[data-entry="plugin:official.memory/workbench"]');
-        if (!trigger) return;
-        opening = { request, fragment: PDL_PLUGIN_FRAGS[id], origin: currentThread() };
-        trigger.click();
+        revealWorkbench('plugin:official.memory/workbench', request).catch((err) => {
+          if (this.isConnected && active()) toast(err.message);
+        });
       });
     }
   }

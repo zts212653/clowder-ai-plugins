@@ -1,13 +1,12 @@
 pluginId: official.memory
-version: 0.1.0-candidate.69
+version: 0.1.0-candidate.70
 contractVersion: 0.4.0-candidate.3
-name: Memory
+name: 记忆
 description:
-  default: 保存和检索 Clowder 的线程记忆、证据检索与个人记忆，并在兼容的宿主上独立升级。
+  default: 事情、资料库与偏好
   translations:
-    zh-CN: 保存和检索 Clowder 的线程记忆、证据检索与个人记忆，并在兼容的宿主上独立升级。
-    en: Store and retrieve Clowder thread memory, evidence search and personal
-      memory, with independent upgrades on a compatible Host.
+    zh-CN: 事情、资料库与偏好
+    en: Matters, library and preferences
 icon:
   type: svg
   src: assets/icon.svg
