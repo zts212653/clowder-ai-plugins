@@ -263,3 +263,23 @@ test('a toy right under him (or closer than one pounce): he steps past it, turns
     }
   }
 });
+
+test('纸飞机, the high pass: resized while it is in his paws mid-leap, it stays in his paws and comes down with him', t => {
+  if (!C()['leap-catch']) return t.skip('this skin has no leap-catch');
+  let checked = 0;
+  for (const seed of [7, 8, 9, 10]) {
+    const w = sitting(0.5, 'right', { seed, planeHigh: 1 });
+    w.engine.give('plane');
+    if (!until(w, 9000, () => w.brain.planeState().phase === 'held')) continue;   // a miss: nothing in his paws to keep
+    checked++;
+    w.engine.layout(1000, 700);
+    const q = w.brain.planeState(), r = w.brain.catRect();
+    assert.equal(q.phase, 'held', `seed ${seed}: still in his paws (Terra #339: it was put on the floor while he went on leaping)`);
+    assert.ok(q.h > 0.3 * w.brain.S.size, `seed ${seed}: still up with his paws (${Math.round(q.h)} px)`);
+    assert.ok(q.x > r.x - 0.3 * w.brain.S.size && q.x < r.x + r.w + 0.3 * w.brain.S.size, `seed ${seed}: by him on the new floor`);
+    assert.ok(until(w, 3000, () => w.brain.motion().catches.length > 0));
+    assert.equal(w.brain.motion().catches[0].result, 'caught');
+    assert.equal(w.brain.planeState().h, 0, 'pinned on the floor');
+  }
+  assert.ok(checked >= 2, `held in enough runs to tell (${checked})`);
+});

@@ -6,13 +6,16 @@ import { AREA, WORLD } from './living-world-fixture.mjs';
 
 export const flush = () => new Promise(resolve => setImmediate(resolve));
 
-/** Mounts the body. reads: the Host's answers to scene.get in order (a function: a later answer you resolve). */
-export async function body(reads, { waitForRead = true, sceneFields = ['box'] } = {}) {
+/** Mounts the body. reads: the Host's answers to scene.get in order (a function: a later answer you resolve). holdAtlases:
+ * the atlases do not load until loadAtlases() (a slow machine decoding them after the scene read is back). */
+export async function body(reads, { waitForRead = true, sceneFields = ['box'], holdAtlases = false } = {}) {
   let t = 1000;
   const frames = new Map();
   let nextFrame = 0;
   const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' });
-  class Image { /** @param {string} _url */ set src(_url) { queueMicrotask(() => this.onload()); } }   // every atlas loads (it is never drawn)
+  const held = [];
+  class Image { /** @param {string} _url */ set src(_url) { if (holdAtlases) held.push(this); else queueMicrotask(() => this.onload()); } }   // every atlas loads (it is never drawn)
+  const loadAtlases = () => { for (const image of held.splice(0)) image.onload(); };
   const view = {
     document: doc, performance: { now: () => t }, Image,
     devicePixelRatio: 1, innerWidth: AREA[0], innerHeight: AREA[1], console,
@@ -40,7 +43,7 @@ export async function body(reads, { waitForRead = true, sceneFields = ['box'] } 
   const emit = event => { for (const callback of listeners) callback(event); };
   const { engine, started } = mount(canvas, host, { data: WORLD, atlasUrls: WORLD.atlases, window: view });
   emit({ kind: 'body-area', width: AREA[0], height: AREA[1], ...(sceneFields ? { sceneFields } : {}) });   // a Host that stores the box
-  if (waitForRead) await started;
+  if (waitForRead && !holdAtlases) await started;
   await flush();
   const step = (n = 1) => { for (let i = 0; i < n; i++) { t += 16; const callbacks = [...frames.values()]; frames.clear(); for (const callback of callbacks) callback(t); } };
   step(3);
@@ -48,7 +51,7 @@ export async function body(reads, { waitForRead = true, sceneFields = ['box'] } 
   const visibility = state => { doc.visibilityState = state; doc.dispatchEvent(new Event('visibilitychange')); };
   const reports = () => sent.filter(command => command.kind === 'scene.report');
   const retry = () => { const cb = retryCallback; retryCallback = undefined; cb?.(); };
-  return { engine, brain: engine.brain, started, host: client, seam, sent, step, emit, pointer, visibility, reports, retry, refuse: value => { refuse = value; } };
+  return { engine, brain: engine.brain, started, host: client, seam, sent, step, emit, pointer, visibility, reports, retry, loadAtlases, refuse: value => { refuse = value; } };
 }
 
 /** The box's grip centre (window px). */

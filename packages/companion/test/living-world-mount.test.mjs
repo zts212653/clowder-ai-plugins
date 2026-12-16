@@ -67,6 +67,106 @@ test('a scene-flush while the box is in the hand saves where it was put down, no
   assert.ok(b.reports().at(-1).dirty.includes('box') && b.reports().at(-1).snapshot.box.x > 0.2, 'the drop is written');
 });
 
+// resized while the box is in the hand (Terra #339, the card's #274 contract kept for the director): where it was kept
+// moves with the floor (its share of it, inside the new walls), so a flush saves that place and a cancel puts it back on
+// screen; the hand goes on from where it is; with no room left for a grip it is let go where it stands, a drop like any other
+const farBox = () => ({ kind: 'scene', status: 'found', revision: 2, snapshot: saved({ pose: { hub: 'FS', facing: 'right', x: 0.2 }, ball: null, paper: null, box: { x: 0.75 } }) });
+const boxOnScreen = (b, width) => { const g = b.brain.boxGeom(); return g.x0 >= 0 && g.x1 <= width; };
+
+test('resized while the box is in the hand: a flush saves where it was kept, at its share of the new floor; a cancel puts it back there, on screen', async () => {
+  const b = await body([farBox()]);
+  const [x, y] = grip(b);
+  b.pointer('pointerdown', x, y);
+  b.pointer('pointermove', x - 120, y);
+  b.emit({ kind: 'body-area', width: 800, height: 600, sceneFields: ['box'] });
+  assert.ok(b.engine.boxGrip(), 'room for a grip on the new floor');
+  assert.equal(b.engine.debug().box.held, true, 'still in the hand');
+  b.emit({ kind: 'scene-flush' });
+  await flush();
+  assert.ok(Math.abs(b.reports().at(-1).snapshot.box.x - 0.75) < 0.01, `the kept place, at its share (${b.reports().at(-1).snapshot.box.x})`);
+  b.pointer('pointercancel', x - 120, y);
+  assert.ok(Math.abs(b.brain.T.box.x - 0.75 * 800) < 1, `back where it was kept (${b.brain.T.box.x})`);
+  assert.ok(boxOnScreen(b, 800), 'on screen');
+});
+
+test('resized while the box is in the hand against a wall: clamped inside the new wall, still held, and the hand goes on from where it is', async () => {
+  const b = await body([farBox()]);
+  const [x, y] = grip(b);
+  b.pointer('pointerdown', x, y);
+  b.pointer('pointermove', x + 5000, y);   // against the right wall
+  b.emit({ kind: 'body-area', width: 1180, height: 700, sceneFields: ['box'] });
+  assert.equal(b.engine.debug().box.held, true);
+  assert.ok(boxOnScreen(b, 1180), 'inside the new right wall');
+  const at = b.brain.T.box.x;
+  b.pointer('pointermove', x + 5000 - 60, y);
+  assert.ok(Math.abs(b.brain.T.box.x - (at - 60)) < 1, `no jump: 60 px left of where it stood (${at} -> ${b.brain.T.box.x})`);
+  b.pointer('pointerup', x + 5000 - 60, y);
+  b.step(2);
+  await flush();
+  const last = b.reports().at(-1);
+  assert.ok(last.dirty.includes('box') && Math.abs(last.snapshot.box.x - b.brain.T.box.x / 1180) < 0.01, 'the drop is written where it stands');
+});
+
+test('resized while the box is in the hand, with no room left for a grip: let go where it stands, written like any drop; the hand no longer moves it', async () => {
+  const b = await body([farBox()]);
+  const [x, y] = grip(b);
+  b.pointer('pointerdown', x, y);
+  b.pointer('pointermove', x - 150, y);
+  const before = b.reports().length;
+  b.emit({ kind: 'body-area', width: 1024, height: 640, standHeight: 250, sceneFields: ['box'] });
+  assert.equal(b.engine.boxGrip(), null, 'no room for a grip');
+  assert.equal(b.engine.debug().box.held, false, 'let go');
+  const stands = b.brain.T.box.x;
+  assert.ok(boxOnScreen(b, 1024));
+  b.pointer('pointermove', x - 400, y);
+  assert.equal(b.brain.T.box.x, stands, 'the hand no longer moves it');
+  b.pointer('pointerup', x - 400, y);
+  b.step(3);
+  await flush();
+  const drops = b.reports().slice(before).filter(r => r.dirty.includes('box'));
+  assert.equal(drops.length, 1, 'one drop');
+  assert.ok(Math.abs(drops[0].snapshot.box.x - stands / 1024) < 0.01, 'where it stands');
+});
+
+// the scene is read but his atlases are still loading (Terra #339): he has not started yet, and a flush then (the body
+// switched or closed straight away) must save the kept pose, not the stand-in he waits in
+test('a flush after the scene is read but before his atlases are in saves the kept pose, also across a resize; once he starts he is there', async () => {
+  const kept = { kind: 'scene', status: 'found', revision: 2, snapshot: saved({ pose: { hub: 'LOAF', facing: 'left', x: 0.75 }, ball: null, paper: null, box: { x: 0.2 } }) };
+  const b = await body([kept], { holdAtlases: true });
+  await flush();
+  assert.equal(b.engine.brain.ready(), false, 'not started yet');
+  b.emit({ kind: 'scene-flush' });
+  await flush();
+  const pose = b.reports().at(-1)?.snapshot.pose;
+  assert.deepEqual(pose && { hub: pose.hub, facing: pose.facing }, { hub: 'LOAF', facing: 'left' });
+  assert.ok(Math.abs(pose.x - 0.75) < 0.01, `where he was kept (${pose.x})`);
+  assert.equal(b.reports().at(-1).dirty.includes('pose'), false, 'nothing about him changed');
+  b.emit({ kind: 'body-area', width: 1000, height: 700, sceneFields: ['box'] });
+  b.emit({ kind: 'scene-flush' });
+  await flush();
+  assert.ok(Math.abs(b.reports().at(-1).snapshot.pose.x - 0.75) < 0.01, 'still his share of the floor after a resize');
+  b.loadAtlases();
+  await flush();
+  b.step(4);
+  const d = b.engine.debug();
+  assert.equal(d.hub, 'LOAF');
+  assert.equal(d.facing, -1);
+  assert.ok(Math.abs(d.fx / 1000 - 0.75) < 0.02, `he starts where he was kept (${d.fx})`);
+});
+
+test('a flush before his atlases are in, with no kept scene: the place he will start at, not a stand-in at the edge', async () => {
+  const b = await body([{ kind: 'scene', status: 'not_found' }], { holdAtlases: true });
+  await flush();
+  b.emit({ kind: 'scene-flush' });
+  await flush();
+  const report = b.reports().at(-1);
+  if (report) assert.ok(Math.abs(report.snapshot.pose.x - 0.42) < 0.01, `where he will start (${report.snapshot.pose.x})`);
+  b.loadAtlases();
+  await flush();
+  b.step(4);
+  assert.ok(Math.abs(b.engine.debug().fx / 1440 - 0.42) < 0.1, 'he starts near there (at the nearest idle spot)');
+});
+
 for (const event of ['pointercancel', 'lostpointercapture', 'hidden', 'scene-lost', 'another-press']) {
   test(`${event} puts the box back where it was; a later pointerup cannot commit the cancelled move`, async () => {
     const b = await body([apart()]);
@@ -210,4 +310,66 @@ test('a found scene is not written back by itself: he takes up his kept pose and
     assert.equal(b.brain.info().hub, pose.hub);
     assert.deepEqual(b.reports(), [], `${pose.hub}: nothing written back`);
   }
+});
+
+// what a kept scene left unfinished (Terra #339; F336 Phase C: the beret askew, a draft or a groom stays until he really
+// takes it up): an old scene's flush keeps them, before he starts and while they wait; then he takes them up himself
+const unfinished = extra => ({ kind: 'scene', status: 'found', revision: 4, snapshot: saved({ pose: { hub: 'FS', facing: 'right', x: 0.5 }, ball: null, box: { x: 0.2 }, ...extra }) });
+const kept = r => ({ askew: r.snapshot.hat.askew, activity: r.snapshot.activity, lastSolo: r.snapshot.lastSolo });
+const untouched = r => ['hat', 'activity', 'lastSolo'].filter(field => r.dirty.includes(field));
+
+test('an old scene with the beret askew and a groom left half-way: a flush keeps both, before he starts and while he dazes; then he puts the beret right and grooms', async () => {
+  const b = await body([unfinished({ paper: null, hat: { askew: true }, activity: { kind: 'groom', frame: 12 }, lastSolo: 'groom' })], { holdAtlases: true });
+  await flush();
+  b.emit({ kind: 'scene-flush' });
+  await flush();
+  assert.deepEqual(kept(b.reports().at(-1)), { askew: true, activity: { kind: 'groom', frame: 12 }, lastSolo: 'groom' }, 'before his atlases are in');
+  assert.deepEqual(untouched(b.reports().at(-1)), []);
+  b.loadAtlases();
+  await flush();
+  b.step(4);
+  assert.equal(b.brain.info().clip, 'fs-hat', 'he comes back with it askew, dazed');
+  b.emit({ kind: 'scene-flush' });
+  await flush();
+  assert.deepEqual(kept(b.reports().at(-1)), { askew: true, activity: { kind: 'groom', frame: 12 }, lastSolo: 'groom' }, 'while he dazes, the groom waits');
+  assert.deepEqual(untouched(b.reports().at(-1)), []);
+  const seen = new Set();
+  for (let n = 0; n < 900 && !seen.has('ss-groom'); n++) { b.step(1); seen.add(b.brain.info().clip); }
+  assert.ok(seen.has('ss-groom'), `he grooms (${[...seen].join(' ')})`);
+  b.emit({ kind: 'scene-flush' });
+  await flush();
+  const now = b.reports().at(-1).snapshot;
+  assert.equal(now.hat.askew, false, 'the beret is right again');
+  assert.equal(now.activity.kind, 'groom', 'the groom under way is the one saved now');
+  assert.equal(now.lastSolo, 'groom');
+});
+
+test('an old scene with a draft half-way: a flush keeps it; he sits by his sheet and studies it again', async () => {
+  const b = await body([unfinished({ paper: { x: 0.56 }, activity: { kind: 'draft', frame: 30 }, lastSolo: 'draft' })], { holdAtlases: true });
+  await flush();
+  b.emit({ kind: 'scene-flush' });
+  await flush();
+  assert.deepEqual(kept(b.reports().at(-1)), { askew: false, activity: { kind: 'draft', frame: 30 }, lastSolo: 'draft' });
+  assert.deepEqual(untouched(b.reports().at(-1)), []);
+  b.loadAtlases();
+  await flush();
+  let drafting = false;
+  for (let n = 0; n < 200 && !drafting; n++) { b.step(1); drafting = b.brain.info().clip === 'fs-draft'; }
+  assert.ok(drafting, 'he takes his draft up again');
+  assert.equal(b.brain.info().facing, 1, 'facing his sheet');
+  b.emit({ kind: 'scene-flush' });
+  await flush();
+  assert.equal(b.reports().at(-1).snapshot.activity.kind, 'draft');
+  assert.equal(b.reports().at(-1).snapshot.lastSolo, 'draft');
+});
+
+test('a kept scene whose draft has no sheet left: nothing to go on with (as on the card); the last solo stays', async () => {
+  const b = await body([unfinished({ paper: null, activity: { kind: 'draft', frame: 30 }, lastSolo: 'hide' })]);
+  b.step(40);
+  b.emit({ kind: 'scene-flush' });
+  await flush();
+  const r = b.reports().at(-1);
+  assert.equal(r.snapshot.activity.kind, null);
+  assert.equal(r.snapshot.lastSolo, 'hide', 'the card\'s last solo is kept as it was');
+  assert.equal(r.dirty.includes('lastSolo'), false);
 });

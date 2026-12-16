@@ -77,6 +77,9 @@ const S = {
   size: 150, paused: false, simT: 0, goal: { kind: 'idle' }, goalVer: 1, idle: null, behavior: true,
   ptr: { x: -1, y: -1, at: -1e9, restSince: 0, hist: [], down: null, stillNear: 0, stroke: { ax: [0, 0], ay: [0, 0], turns: [], last: 0, on: false } },
   exitLog: [], fades: [], jumps: [], walks: [], climbs: [], drops: [], drafts: [], extras: [], plays: [], rolls: [], pounces: [], catches: [], throws: [], fetches: [], idleLoops: 0,
+  // what a kept scene left unfinished (restoreScene): the beret askew till he starts putting it right (hatKept), a draft or a
+  // groom till he takes it up again (resume: { kind, frame } as kept); lastSolo, the last of his own things he did
+  hatKept: false, resume: null, lastSolo: null,
 };
 const reduced = () => reducedMotion();
 const V = { W: 0, H: 0, dpr: 1, k: kOf(S.size) };
@@ -698,11 +701,13 @@ function idleAct(hub, from) {
     // A draft stint: once he faces you (straight after turning to you, or after a loop), the sheet; from a side-sit loop
     // he turns to you first
     case 'FS': if (S.pinFS) return playIdle('FS');   // the recordings' hook: front-sit idles only
+               if (takeUpKept('FS')) return;
                if (I.giftDraft) { I.giftDraft = false; if (draftDue && startDraft()) return; }   // you gave him his sheet
                if (settleDue && (justArrived || from === 'ss-to-fs')) { I.settled = true; return startExtra('sit-settle'); }
                if (draftDue && (fromLoop || from === 'ss-to-fs') && startDraft()) return;
                if (fromLoop && r < 0.35) return play('fs-to-ss'); return playIdle('FS');
     case 'SS':
+      if (takeUpKept('SS')) return;
       if (settleDue && justArrived) return play('ss-to-fs');
       if (draftDue && (fromLoop || I.giftDraft)) return play('ss-to-fs');
       if (I.ball && !I.balled && fromLoop && startBat()) return;   // a ball stint: he bats it, then goes after it
@@ -791,10 +796,10 @@ function rollDraft(I, born) {
   const P = paperAt(I.spot.key);   // here already: as he left it (pulled in: no second pull); elsewhere or none: laid here
   I.draft = P ? paperReach(P) != null : !!layPaper(I, born);
 }
-function startDraft() {
-  const I = S.idle, P = I && paperAt(I.spot.key), n = P ? paperReach(P) : null;
+function startDraft(sheet) {
+  const I = S.idle, P = sheet || (I && paperAt(I.spot.key)), n = P ? paperReach(P) : null;
   if (n == null || cat.react || cat.wantReact) { if (I) I.draft = false; return false; }
-  I.drafted = true; cat.act = 'idle';
+  I.drafted = true; cat.act = 'idle'; S.lastSolo = 'draft'; if (S.resume && S.resume.kind === 'draft') S.resume = null;
   cat.draft = { P, phase: 'in', dir: 1, grab: null, until: 0 };
   S.drafts.push({ spot: P.key, facing: cat.facing, near: +n.toFixed(1), t: Math.round(S.simT) });
   if (S.drafts.length > 100) S.drafts.shift();
@@ -889,6 +894,7 @@ function rollExtras(I) {
 function startExtra(name, rounds = 0) {
   const c = C[name]; if (!c) return false;
   cat.xa = { name, hub: c.frm, rounds, dir: 1 }; cat.act = 'idle';
+  if (name === 'ss-groom') { S.lastSolo = 'groom'; if (S.resume && S.resume.kind === 'groom') S.resume = null; }
   S.extras.push({ name, rounds, t: Math.round(S.simT) }); if (S.extras.length > 100) S.extras.shift();
   play(name); return true;
 }
@@ -1359,16 +1365,19 @@ function leapBeat() {
     }
     L.paw = Math.round(px); L.at = Math.round(Q.x);
   }
-  if (L.held && Q.phase === 'held') {   // in his paws: where they are this frame (the little offset of the clap gone in a few)
-    const [x, h] = heldAt(Math.min(i, c.pinLandingFrame), L.x0, f), keep = clamp(1 - (i - c.clapFrame) / 4, 0, 1);
-    Q.x = x + L.held.dx * keep; Q.h = Math.max(0, h + L.held.dh * keep); Q.pitch = L.held.pitch * keep;
-  }
+  if (L.held && Q.phase === 'held') holdPlane();
   if (i >= c.pinLandingFrame) {
     P.result = L.held ? 'caught' : 'missed';
     if (L.held) Object.assign(Q, { phase: 'caught', h: 0, pitch: 0, caughtAt: S.simT, fromHeld: S.simT, landedAt: S.simT, rest: Q.x });
     S.catches.push({ t: Math.round(S.simT), result: P.result, air: true, high: true, paw: L.paw, plane: L.at, fromTail: null });
     if (S.catches.length > 100) S.catches.shift();
   }
+}
+// in his paws: where they are this frame (the little offset of the clap gone in a few)
+function holdPlane() {
+  const L = cat.leap, Q = plane, c = leapC(), i = cat.i;
+  const [x, h] = heldAt(Math.min(i, c.pinLandingFrame), L.x0, cat.facing), keep = clamp(1 - (i - c.clapFrame) / 4, 0, 1);
+  Q.x = x + L.held.dx * keep; Q.h = Math.max(0, h + L.held.dh * keep); Q.pitch = L.held.pitch * keep;
 }
 function givePlane() {
   if (!PLANE || !ready() || !started) return false;
@@ -2018,19 +2027,61 @@ function giftStep() {
   }
 }
 
+// ---- what a kept scene left unfinished (Terra #339; the card's Phase C rule, F336: kept till he really takes it up, a ball,
+// your hand or the box only put it off). The new clips are not the card's frame for frame: each is taken up from where it
+// starts on its hub, the beret from the daze (tiltHold), a groom or a draft from their first frame
+function startKeptHat(at = C['fs-hat'].tiltHold[0]) {
+  S.hatKept = false;
+  cat.react = { name: 'fs-hat', why: 'hat', phase: 'tilt', dir: 1, t0: S.simT, petSince: 0, leftAt: 0 };
+  play('fs-hat', at);
+}
+function takeUpKept(hub) {
+  if (S.hatKept) { if (hub !== 'FS' || cat.react) return false; startKeptHat(); return true; }   // the beret first
+  const K = S.resume; if (!K) return false;
+  if (K.kind === 'groom') { if (hub === 'FS') { play('fs-to-ss'); return true; } return hub === 'SS' && startExtra('ss-groom'); }
+  return K.kind === 'draft' && hub === 'FS' && !!paper && paperReach(paper) != null && startDraft(paper);
+}
+// a kept draft: he sits where his paw at reachPeak comes down on his sheet (where he was, if it does from there), facing it
+function sitByPaper() {
+  const P = paper, D = C['fs-draft'], fl = seg('floorL'); if (!P || !DRAFT || !fl || !Number.isFinite(P.nx)) return false;
+  if (paperReach(P) != null) return true;
+  const x = P.nx - P.side * (D.pawX[D.reachPeak] - REFX - PAPER_INSET) * V.k;
+  if (x < fl.x0 || x > fl.x1) return false;
+  cat.fx = x; cat.facing = P.side; return paperReach(P) != null;
+}
+// askew from the daze on (before it, leaving undoes the rub) until the fix has played out, or kept and not yet taken up
+function hatAskew() {
+  const R = cat.react;
+  return S.hatKept || (!!R && R.why === 'hat' && cat.clip === 'fs-hat' && cat.i >= C['fs-hat'].tiltHold[0]);
+}
+function activityNow() {
+  if (cat.draft && cat.clip === 'fs-draft') return { kind: 'draft', frame: Math.max(0, cat.i) };
+  if (cat.xa && cat.xa.name === 'ss-groom' && cat.clip === 'ss-groom') return { kind: 'groom', frame: Math.max(0, cat.i) };
+  return S.resume ? { kind: S.resume.kind, frame: S.resume.frame } : null;
+}
+
 // ---------------------------------------------------------------- the loop (engine time; the mount stops it while hidden)
+const START_X = 0.42;   // where a new scene starts him, his share of the floor
 function startCat() {
   started = true; measure();
   const fl = seg('floorL'), R = S.restore; S.restore = null;
   cat.seg = 'floorL'; cat.fy = fl.y;
   if (R) {   // the scene the Host kept: he is back where he was, in the pose he was resting in
     cat.fx = clamp(R.x, fl.x0, fl.x1); cat.facing = R.facing || 1;
-    S.idle = { spot: floorSpotNear(cat.fx), arrived: true, since: S.simT, relocateAt: S.simT + rr(9000, 14000), napped: R.hub === 'NAP', lastIdle: null };
+    // and with what he left unfinished (takeUpKept): a groom on the side sit; a draft beside his sheet (none in reach of
+    // the floor: none to go on with, as on the card); the beret askew facing you, put right first
+    const K = R.activity;
+    S.resume = K && K.kind === 'groom' && C['ss-groom'] ? K : K && K.kind === 'draft' && sitByPaper() ? K : null;
+    S.hatKept = !!R.hat && HAT;
+    const hub = S.hatKept ? 'FS' : S.resume ? (S.resume.kind === 'groom' ? 'SS' : 'FS') : R.hub || 'FS';
+    S.idle = { spot: floorSpotNear(cat.fx), arrived: true, since: S.simT, relocateAt: S.simT + rr(9000, 14000), napped: hub === 'NAP', lastIdle: null };
     setGoal({ kind: 'idle' });
-    cat.goalVer = S.goalVer; cat.act = 'idle'; hold(R.hub || 'FS', 900);
+    cat.goalVer = S.goalVer; cat.act = 'idle';
+    if (S.hatKept && !reduced()) return startKeptHat();   // as he was left: the beret tipped, dazed, then he puts it right
+    hold(hub, S.resume ? 600 : 900);
     return;
   }
-  cat.fx = clamp(V.W * 0.42, fl.x0, fl.x1);
+  cat.fx = clamp(V.W * START_X, fl.x0, fl.x1);
   startIdle();
   const p = spotXY(S.idle.spot), s = seg(p.seg); cat.seg = p.seg; cat.fx = p.x; cat.fy = s.y; cat.facing = 1;
   S.idle.arrived = true; S.idle.since = S.simT; S.idle.relocateAt = S.simT + rr(9000, 14000);
@@ -2064,14 +2115,19 @@ function resize(W, H, size, dpr = 1) {
   V.W = W; V.H = H; V.dpr = dpr; if (size > 0) { S.size = size; V.k = kOf(size); }
   if (oldW > 0 && W !== oldW) {
     if (T.box) T.box.x *= f;
+    if (boxDrag) boxDrag.from *= f;   // in the hand: where it was kept moves with the floor too (Terra #339)
+    if (S.restore) S.restore.x *= f;  // read but not started yet: the pose he will start in
     if (ball) ball.x *= f; if (oldBall) oldBall.x *= f;
     for (const Q of [plane, oldPlane]) if (Q) { Q.x *= f; Q.rest *= f; }
     for (const P of [paper, oldPaper]) if (P && Number.isFinite(P.nx)) P.nx *= f;
     if (Number.isFinite(cat.fx)) cat.fx *= f;
+    if (cat.leap) cat.leap.x0 *= f;   // mid-leap: where he sprang from, with him
   }
-  if (T.box) { const w = BOX_W * S.size; T.box.x = clamp(T.box.x, w / 2 + 4, Math.max(w / 2 + 4, V.W - w / 2 - 4)); }
+  if (T.box) { const w = BOX_W * S.size, lo = w / 2 + 4, hi = Math.max(lo, V.W - w / 2 - 4); T.box.x = clamp(T.box.x, lo, hi); if (boxDrag) boxDrag.from = clamp(boxDrag.from, lo, hi); }
+  if (boxDrag) boxDrag.grab = T.box.x - S.ptr.x;   // the hand goes on from where it is, no jump
   if (plane && (plane.phase === 'fly' || plane.phase === 'slide')) Object.assign(plane, { phase: 'rest', x: plane.rest, h: 0, pitch: 0, v: 0, fly: null, landedAt: -1e9 });   // in the air: it is down
-  if (plane && plane.phase === 'held') Object.assign(plane, { phase: 'caught', h: 0, pitch: 0, held: null, landedAt: -1e9 });
+  // in his paws mid-leap it stays there (Terra #339: put down at once, he went on leaping with nothing in his paws)
+  if (plane && plane.phase === 'held' && !(cat.leap && cat.leap.held)) Object.assign(plane, { phase: 'caught', h: 0, pitch: 0, held: null, landedAt: -1e9 });
   measure();
   if (ball) { if (ball.ceil) ball.h = ballTop(); else ball.h = clamp(ball.h || 0, 0, ballTop()); }   // up top it stays up top
   if (!started) return;
@@ -2080,7 +2136,8 @@ function resize(W, H, size, dpr = 1) {
     Object.assign(cat, { wall: null, hop: null, pounce: null, fade: null, bridge: null, rev: false, back: false, alpha: 1, seg: 'floorL', fy: fl.y, path: null, walk: null, play: null, exitRun: null });
     hold('FS', 800);
   }
-  const s = seg(cat.seg); cat.fx = clamp(cat.fx, s.x0, s.x1); cat.fy = s.y;
+  const s = seg(cat.seg), fx = clamp(cat.fx, s.x0, s.x1); if (cat.leap) cat.leap.x0 += fx - cat.fx; cat.fx = fx; cat.fy = s.y;
+  if (plane && plane.phase === 'held' && cat.leap && cat.leap.held) holdPlane();
   S.goalVer++;   // plan again on the new ground
 }
 
@@ -2126,15 +2183,18 @@ function pointerDown(x, y) {
 /** 'click' (a short press on him: a call), 'box' (the box was let go somewhere new), 'ball' (thrown) or null. */
 function pointerUp() {
   if (ball && ball.held) { throwBall(false); return 'ball'; }
-  if (boxDrag) {
-    const moved = Math.abs(T.box.x - boxDrag.from) > 0.5; boxDrag = null; S.goalVer++;
-    if (moved) underBox();
-    return moved ? 'box' : null;
-  }
+  if (boxDrag) return releaseBox() ? 'box' : null;
   const d = S.ptr.down; S.ptr.down = null; if (!d) return null;
   if (d.pet) { if (cat.wantReact === 'pet') cat.wantReact = null; return null; }   // he notices on his next frame and plays it back
   if (d.moved) return null;   // a press that moved along him is a stroke, never a call (even mid-turn, before it could be a pet)
   return 'click';
+}
+/** Lets go of a box in the hand where it stands (as a release); true when that is somewhere new. */
+function releaseBox() {
+  if (!boxDrag) return false;
+  const moved = Math.abs(T.box.x - boxDrag.from) > 0.5; boxDrag = null; S.goalVer++;
+  if (moved) underBox();
+  return moved;
 }
 function pointerCancel() {
   if (ball && ball.held) throwBall(true);   // the hand is gone: it drops from where it was
@@ -2155,11 +2215,17 @@ function underBox() {
 const share = x => Math.round(clamp(x / (V.W || 1), 0, 1) * 1e4) / 1e4;
 function sceneState() {
   const P = paper && Number.isFinite(paper.nx) ? paper : null;
+  // not started yet (his atlases still loading): the pose he will start in, the kept one or the first (Terra #339: a flush
+  // then saved the stand-in he waits in, at the edge, over the kept pose)
+  const R = !started ? S.restore || { x: V.W * START_X, facing: 1, hub: 'FS' } : null;
   return {
-    x: share(Number.isFinite(cat.fx) ? cat.fx : V.W / 2), facing: cat.facing < 0 ? -1 : 1, hub: restHub(),
+    x: share(R ? R.x : Number.isFinite(cat.fx) ? cat.fx : V.W / 2), facing: (R ? R.facing : cat.facing) < 0 ? -1 : 1, hub: R ? R.hub || 'FS' : restHub(),
     paper: P ? { x: share(P.nx), side: P.side, key: FLOOR_SPOTS.has(P.key) ? P.key : 'here' } : null,
     ball: ball ? { x: share(ball.x), h: ball.ceil ? 1 : Math.round(clamp((ball.h || 0) / (ballTop() || 1), 0, 1) * 1e4) / 1e4, ceil: !!ball.ceil } : null,   // in the air: it falls when the scene comes back
     box: T.box ? { x: share(boxDrag ? boxDrag.from : T.box.x) } : null,   // in your hand: where it was put down
+    hat: R ? !!R.hat : hatAskew(),
+    activity: R ? (R.activity ? { ...R.activity } : null) : activityNow(),
+    lastSolo: S.lastSolo,
   };
 }
 const isShare = v => Number.isFinite(v) && v >= 0 && v <= 1;
@@ -2174,11 +2240,15 @@ function restoreScene(sc) {
     if (ceil) { const t0 = seg('top'); if (t0) ball.x = clamp(ball.x, t0.x0 + 0.6 * S.size, t0.x1 - 0.6 * S.size); wantFetch(); }
   }
   const hub = sc && ['FS', 'SS', 'LOAF', 'NAP'].includes(sc.hub) ? sc.hub : 'FS';
-  S.restore = { x: sc && isShare(sc.x) ? sc.x * V.W : V.W * 0.42, facing: sc && sc.facing < 0 ? -1 : 1, hub };
+  const K = sc && sc.activity, kind = K && (K.kind === 'draft' || K.kind === 'groom') ? K.kind : null;
+  S.restore = { x: sc && isShare(sc.x) ? sc.x * V.W : V.W * START_X, facing: sc && sc.facing < 0 ? -1 : 1, hub,
+    hat: !!(sc && sc.hat === true), activity: kind ? { kind, frame: Number.isInteger(K.frame) && K.frame >= 0 ? K.frame : 0 } : null };
+  S.lastSolo = sc && SOLOS.has(sc.lastSolo) ? sc.lastSolo : null; S.resume = null; S.hatKept = false;
   resetCat();
 }
+const SOLOS = new Set(['draft', 'groom', 'hide']);   // the card's too: 'hide' (in its box) is kept as it was
 /** A new scene: he starts afresh where a newly opened body starts, with nothing of his lying about. */
-function resetScene() { paper = oldPaper = null; ball = oldBall = null; plane = oldPlane = null; T.box = null; gift = null; S.restore = null; S.fetch = null; resetCat(); }
+function resetScene() { paper = oldPaper = null; ball = oldBall = null; plane = oldPlane = null; T.box = null; gift = null; S.restore = null; S.fetch = null; S.resume = null; S.hatKept = false; S.lastSolo = null; resetCat(); }
 function resetCat() {
   Object.assign(cat, { clip: 'hub-FS', i: 0, acc: 0, loops: 0, facing: 1, last: '', fix: null, fixAt: 0, seg: 'floorL', fx: 80, fy: 0, path: null, walk: null, fade: null,
     exitRun: null, holdMs: 800, alpha: 1, act: 'idle', wall: null, rev: false, hop: null, bridge: null, react: null, wantReact: null, draft: null, xa: null, play: null, pounce: null, back: false });
@@ -2191,7 +2261,7 @@ return {
   advance, render, renderKey, resize, measure,
   ballRect: () => { if (!ball || !BALL || !ready() || !started) return null; const L = seg('floorL'), r = ballR() + 6; return L ? { x: ball.x - r, y: L.y - (ball.h || 0) - ballR() - r, w: 2 * r, h: 2 * r } : null; },
   ready: () => ready() && started, catRect, catHit, settled, restHub, boxGeom, boxHit, boxHeld: () => !!boxDrag,
-  pointerMove, pointerDown, pointerUp, pointerCancel,
+  pointerMove, pointerDown, pointerUp, pointerCancel, releaseBox,
   giveBall, giveDraft, giveBox, givePlane,
   sceneState, restoreScene, resetScene,
   // off: no moving on, and what this stint was going to hold (his sheet, the ball, settling in, a groom) is dropped unless

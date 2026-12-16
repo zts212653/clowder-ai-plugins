@@ -35,6 +35,8 @@ export function createDirectorEngine({ data, now = () => performance.now(), stan
     view.W = width; view.H = height;
     brain.resize(width, height, size, view.dpr);
     view.k = brain.V.k;
+    // a box in the hand with no room left for its grip: let go where it stands, a drop like any other (the card's #274 rule)
+    if (brain.boxHeld() && e.saveBox && e.sceneKept() && !boxGrip() && brain.releaseBox()) e.boxDrops = (e.boxDrops || 0) + 1;
     return true;
   }
   let prev = 0;
@@ -89,23 +91,25 @@ export function createDirectorEngine({ data, now = () => performance.now(), stan
       pose: { hub: sc.hub, facing: sc.facing < 0 ? 'left' : 'right', x: sc.x },
       ball: sc.ball ? { x: sc.ball.x, h: sc.ball.h, ceil: sc.ball.ceil } : null,
       paper: sc.paper ? { x: sc.paper.x, side: sc.paper.side, key: sc.paper.key } : null,
-      hat: { askew: false },
-      activity: { kind: null, frame: 0 },
-      lastSolo: null,
+      hat: { askew: sc.hat === true },
+      activity: sc.activity ? { kind: sc.activity.kind, frame: sc.activity.frame } : { kind: null, frame: 0 },
+      lastSolo: sc.lastSolo || null,
       ...(e.saveBox && sc.box ? { box: { x: sc.box.x } } : {}),
     };
   }
-  /** A kept scene (this engine's or the card's): where he sat and in which pose, his sheet, ball and box. A foreign
-   * snapshot is not a successful read and leaves the current scene alone. */
+  /** A kept scene (this engine's or the card's): where he sat and in which pose, his sheet, ball and box, and what he left
+   * unfinished (the beret askew, a draft or a groom: kept until he takes it up again). A foreign snapshot is not a
+   * successful read and leaves the current scene alone. */
   function restoreScene(snap) {
     if (!plain(snap) || snap.schemaVersion !== SCHEMA_VERSION) return false;
     const field = name => (plain(snap[name]) ? snap[name] : null);
-    const pose = field('pose') || {}, paper = field('paper'), ball = field('ball'), box = field('box');
+    const pose = field('pose') || {}, paper = field('paper'), ball = field('ball'), box = field('box'), hat = field('hat'), activity = field('activity');
     brain.restoreScene({
       x: isShare(pose.x) ? pose.x : undefined, facing: FACING[pose.facing] || 1, hub: pose.hub,
       paper: paper && isShare(paper.x) ? { x: paper.x, side: paper.side === -1 ? -1 : 1, key: typeof paper.key === 'string' ? paper.key : 'here' } : null,
       ball: ball && isShare(ball.x) ? { x: ball.x, h: isShare(ball.h) ? ball.h : 0, ceil: ball.ceil === true } : null,
       box: box && isShare(box.x) ? { x: box.x } : null,
+      hat: !!hat && hat.askew === true, activity, lastSolo: snap.lastSolo,
     });
     return true;
   }

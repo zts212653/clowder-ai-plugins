@@ -27,10 +27,9 @@ test('a snapshot holds the card\'s seven fields as plain fractions and names, wi
   assert.ok(w.engine.snapshot().box.x > 0);
 });
 
-test('restore: pose, ball, sheet and box come back where they were; a card snapshot with its beret and activity restores what he has', () => {
+test('restore: pose, ball, sheet and box come back where they were', () => {
   const w = world();
-  const card = saved({ pose: { hub: 'LOAF', facing: 'left', x: 0.66 }, ball: { x: 0.2, h: 0, ceil: false }, paper: { x: 0.8 },
-    hat: { askew: true }, activity: { kind: 'groom', frame: 12 }, lastSolo: 'groom', box: { x: 0.4 } });
+  const card = saved({ pose: { hub: 'LOAF', facing: 'left', x: 0.66 }, ball: { x: 0.2, h: 0, ceil: false }, paper: { x: 0.8 }, box: { x: 0.4 } });
   assert.equal(w.engine.restoreScene(card), true);
   w.run(400);
   const snap = w.engine.snapshot();
@@ -38,7 +37,26 @@ test('restore: pose, ball, sheet and box come back where they were; a card snaps
   assert.equal(snap.ball.x, 0.2);
   assert.equal(snap.paper.x, 0.8);
   assert.equal(snap.box.x, 0.4);
-  assert.deepEqual([snap.hat, snap.activity], [{ askew: false }, { kind: null, frame: 0 }], 'what he has no art for is not invented');
+  assert.deepEqual([snap.hat, snap.activity, snap.lastSolo], [{ askew: false }, { kind: null, frame: 0 }, null]);
+});
+
+// F336 Phase C (Terra #339): the beret askew and an unfinished groom stay until he takes them up himself; the card's
+// frames are not the director's, so the groom is taken up from its clip's start and the saved frame is kept till then
+test('restore: a card snapshot with its beret askew and a groom half-way keeps both until he takes them up', () => {
+  const w = world();
+  const card = saved({ pose: { hub: 'FS', facing: 'left', x: 0.66 }, ball: null, paper: { x: 0.8 },
+    hat: { askew: true }, activity: { kind: 'groom', frame: 12 }, lastSolo: 'groom', box: { x: 0.4 } });
+  assert.equal(w.engine.restoreScene(card), true);
+  w.run(400);
+  let snap = w.engine.snapshot();
+  assert.equal(w.brain.info().clip, 'fs-hat', 'back with the beret tipped, dazed');
+  assert.deepEqual([snap.hat, snap.activity, snap.lastSolo], [{ askew: true }, { kind: 'groom', frame: 12 }, 'groom']);
+  assert.ok(until(w, 15000, i => i.clip === 'ss-groom'), 'the beret put right, he grooms');
+  snap = w.engine.snapshot();
+  assert.equal(snap.hat.askew, false);
+  assert.equal(snap.activity.kind, 'groom');
+  assert.ok(until(w, 15000, i => i.clip !== 'ss-groom'));
+  assert.deepEqual([w.engine.snapshot().activity, w.engine.snapshot().lastSolo], [{ kind: null, frame: 0 }, 'groom'], 'done: nothing left over');
 });
 
 test('a foreign snapshot changes nothing', () => {
