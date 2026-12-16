@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { PerspectivePlanLoader } from '../dist/governance/PerspectivePlanLoader.js';
 
@@ -108,15 +108,27 @@ describe('PerspectivePlanLoader', () => {
   });
 
   it('rejects symlinked plans whose canonical target escapes docs/perspectives', async () => {
-    const externalPlanPath = writePlan(
-      tmpRoot,
-      'outside/symlinked-plan.md',
-      validPlanFrontmatter().replace('id: F209/f209-phase-d-orientation', 'id: F209/symlinked-plan'),
-    );
-    const linkPath = join(tmpRoot, 'docs/perspectives/F209/symlinked-plan.md');
-    mkdirSync(dirname(linkPath), { recursive: true });
-    symlinkSync(externalPlanPath, linkPath);
+    const content = validPlanFrontmatter().replace('id: F209/f209-phase-d-orientation', 'id: F209/symlinked-plan');
     const loader = new PerspectivePlanLoader({ repoRoot: tmpRoot });
+
+    if (process.platform === 'win32') {
+      const externalDirectory = join(tmpRoot, 'outside', 'F209');
+      writePlan(tmpRoot, 'outside/F209/symlinked-plan.md', content);
+      const linkRoot = join(tmpRoot, 'docs', 'perspectives', 'F209');
+      mkdirSync(dirname(linkRoot), { recursive: true });
+      assert.equal(existsSync(linkRoot), false, 'junction destination must not already exist');
+      symlinkSync(externalDirectory, linkRoot, 'junction');
+      assert.equal(readFileSync(join(linkRoot, 'symlinked-plan.md'), 'utf-8'), content);
+      const perspectiveRoot = realpathSync.native(join(tmpRoot, 'docs', 'perspectives'));
+      const canonicalTarget = realpathSync.native(linkRoot);
+      assert.ok(relative(perspectiveRoot, canonicalTarget).startsWith('..'), 'junction must resolve outside docs/perspectives');
+      assert.notEqual(canonicalTarget, join(perspectiveRoot, 'F209'));
+    } else {
+      const externalPlanPath = writePlan(tmpRoot, 'outside/symlinked-plan.md', content);
+      const linkPath = join(tmpRoot, 'docs/perspectives/F209/symlinked-plan.md');
+      mkdirSync(dirname(linkPath), { recursive: true });
+      symlinkSync(externalPlanPath, linkPath);
+    }
 
     await assert.rejects(() => loader.loadById('F209/symlinked-plan'), {
       message: /docs\/perspectives/,
