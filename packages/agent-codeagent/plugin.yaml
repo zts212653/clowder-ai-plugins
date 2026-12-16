@@ -1,0 +1,22 @@
+pluginId: official.agent-codeagent
+version: 0.2.0-alpha.1
+contractVersion: 0.4.0-candidate.2
+name: CodeAgent
+icon:
+  type: svg
+  src: assets/icon.svg
+description:
+  default: 接入 CodeAgent serve 与 CLI 原生会话。
+  translations:
+    en: Adapt native CodeAgent serve and CLI sessions.
+features:
+  - id: codeagent
+    name: CodeAgent
+    resources: []
+  - id: codeagent-cli
+    name: CodeAgent CLI
+    resources: []
+runtime:
+  transport: builtin
+  entrypoint: dist/entrypoint.mjs
+  dataDirectory: agent-codeagent

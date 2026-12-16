@@ -21,6 +21,7 @@
   --info: light-dark(#4176e6, #7aaaff);
   --focus: light-dark(#4176e6, #5686fe);
   --switch-on: var(--focus);
+  --scrim: light-dark(rgb(15 17 21 / 28%), rgb(0 0 0 / 50%));
   --shadow-raised: 0 4px 12px light-dark(rgb(15 17 21 / 4%), rgb(0 0 0 / 28%)),
     0 1px 3px light-dark(rgb(15 17 21 / 3%), rgb(0 0 0 / 20%));
   --cat-worktree: light-dark(#0d9488, #2dd4bf);
@@ -1090,7 +1091,7 @@ select {
   overscroll-behavior: contain;
   border-left: 1px solid var(--hairline-strong);
   background: var(--surface-card);
-  box-shadow: -8px 0 30px rgb(15 17 21 / 14%);
+  box-shadow: var(--shadow-raised);
 }
 
 .drawer-card {
@@ -1176,7 +1177,7 @@ select {
   inset: 0;
   display: none;
   z-index: 21;
-  background: rgb(15 17 21 / 22%);
+  background: var(--scrim);
 }
 
 body:has(#governance-drawer:not([hidden])) #governance-scrim {
@@ -1271,7 +1272,7 @@ body:has(#governance-drawer:not([hidden])) #governance-scrim {
 
 .switch:checked::before {
   transform: translateX(14px);
-  background: #ffffff;
+  background: var(--on-primary);
 }
 
 .trash-search {
@@ -1336,7 +1337,7 @@ dialog {
 }
 
 dialog::backdrop {
-  background: rgb(15 17 21 / 40%);
+  background: var(--scrim);
 }
 
 dialog p {

@@ -7,12 +7,14 @@
  */
 import {
   isConnectMessage,
+  isPreviewThemeMessage,
   isSnapshotMessage,
   PREVIEW_BRIDGE_VERSION,
   PREVIEW_MEDIA_TYPES,
   readBootstrap,
   type PreviewBootstrap,
   type PreviewSnapshot,
+  type PreviewTheme,
 } from '../src/preview-protocol';
 
 export class PreviewBridgeError extends Error {
@@ -25,6 +27,7 @@ export class PreviewBridgeError extends Error {
 export interface PreviewBridgeOptions {
   readonly onSnapshot: (snapshot: PreviewSnapshot) => void;
   readonly onError: (error: PreviewBridgeError) => void;
+  readonly onTheme?: (theme: PreviewTheme) => void;
   readonly connectTimeoutMs?: number;
 }
 
@@ -59,7 +62,14 @@ export function startPreviewBridge(options: PreviewBridgeOptions): () => void {
     if (timer) clearTimeout(timer);
     timer = null;
     window.removeEventListener('message', onMessage);
+    window.removeEventListener('message', onThemeMessage);
     options.onError(new PreviewBridgeError(code));
+  };
+
+  const onThemeMessage = (event: MessageEvent) => {
+    if (event.source !== window.parent || event.origin !== bootstrap.parentOrigin) return;
+    if (!isPreviewThemeMessage(event.data, bootstrap.handshakeNonce)) return;
+    options.onTheme?.({ mode: event.data.mode, tokens: event.data.tokens });
   };
 
   const onMessage = (event: MessageEvent) => {
@@ -86,6 +96,7 @@ export function startPreviewBridge(options: PreviewBridgeOptions): () => void {
     port.start?.();
   };
 
+  window.addEventListener('message', onThemeMessage);
   window.addEventListener('message', onMessage);
   window.parent.postMessage(
     {
@@ -104,5 +115,6 @@ export function startPreviewBridge(options: PreviewBridgeOptions): () => void {
   return () => {
     if (timer) clearTimeout(timer);
     window.removeEventListener('message', onMessage);
+    window.removeEventListener('message', onThemeMessage);
   };
 }

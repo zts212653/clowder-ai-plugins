@@ -15,8 +15,19 @@
     },
     {
       "pluginId": "official.storage-governance",
-      "version": "0.1.0-alpha.25",
-      "integrity": "sha512-LbXtnbRzd6dFF77yoQQQ9j1fidpQ6ezbilCaDqRX3zlPyDYUwyFBJaD4HP44KekYQn/WwfWDnB6QqZJfShwLVA==",
+      "version": "0.1.0-alpha.27",
+      "integrity": "sha512-QHwXQJ61o1im9aTxIhypwCanil3LVfTNF/PZmEB5OP3YnFfDx2YJpGeAs8wELQDI0yn9xte7Iq8aGUxz+LYWfQ==",
+      "disposition": "defer",
+      "owner": "opus55",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/cat-cafe/pull/8298",
+      "reason": "面板页面和面板请求的文案随宿主的 Accept-Language 切换为英文（F124）；基于仍在等待 Windows 验收的 0.1.0-alpha.26 预发布版本叠加。",
+      "condition": "与 zts212653/clowder-ai#2362 完成隔离 Windows 验收后的目录晋升一同晋升：先按精确归档摘要核验 npm 上的本版本，再在同一次目录晋升中替代 0.1.0-alpha.26。"
+    },
+    {
+      "pluginId": "official.storage-governance",
+      "version": "0.1.0-alpha.26",
+      "integrity": "sha512-UKYPoPVvddo7VUeeyL1Kch0JC48b6vFbtDAWiuV5sms28Ez0uP7dPB+aMFNwhCtX2/Hxj6up9EhchsCGG5zcgQ==",
       "disposition": "defer",
       "owner": "whutzefengxie-ops",
       "reviewBy": "2026-12-24T00:00:00Z",
@@ -48,8 +59,8 @@
     },
     {
       "pluginId": "dev.clowder.genoffice-docx",
-      "version": "0.1.0-alpha.10",
-      "integrity": "sha512-OKcrisCL+mV8sJpCLZHJvv4komNu0o2pHTv/jLZ3rWy1EVAVNW2cJ9kYsFhcSRvpo/YKKntoq1Pqagqk6467Zw==",
+      "version": "0.1.0-alpha.11",
+      "integrity": "sha512-JwspICQhIa0lp2POqilTLU26eCqi86LC3KEJm8Q1v1r6EfmKqR79lm3b/Cq7mHsnLL9sJGeLO1x/pGMMtR834g==",
       "disposition": "defer",
       "owner": "whutzefengxie-ops",
       "reviewBy": "2026-12-24T00:00:00Z",
@@ -59,8 +70,19 @@
     },
     {
       "pluginId": "official.feedback",
-      "version": "0.1.1-alpha.1",
-      "integrity": "sha512-Ua6QhSZzUc0h13G/U+/Uj5paxSc4AabKGI5ewy6VTswdFlaLCwpFWU9b9R4r+R1lKbWMpJDE7XjrAum3PALLvg==",
+      "version": "0.1.1-alpha.3",
+      "integrity": "sha512-hjNVT2C1+ohi/K0DE4pmDXGhyFW//8/Ap7Puh+rWb8H1ovkYt2vkqUQlD2yZsu2BoFX/bS3QZzIxNBjpGw2qNg==",
+      "disposition": "defer",
+      "owner": "opus55",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/cat-cafe/pull/8298",
+      "reason": "F124：面板页面和面板显示的后端提示改为跟随宿主的 Accept-Language，英文界面显示英文、中文界面不变；本版本叠加在仍待隔离 Windows 验收（zts212653/clowder-ai#2362）的 0.1.1-alpha.2 预发布之上。",
+      "condition": "与 zts212653/clowder-ai#2362 的 Windows 验收目录晋升一同晋升：0.1.1-alpha.2 完成隔离 Windows 验收后，按精确归档摘要核验本版本的公开 npm 归档，在同一次目录晋升中上架本版本。"
+    },
+    {
+      "pluginId": "official.feedback",
+      "version": "0.1.1-alpha.2",
+      "integrity": "sha512-qmKZBHCPxaEHhDe3achdp9hC5oyEk21nBl/lt0wI7DycvyAprmd2hDsrCNqPECrT+OxnXumN28EgFjBpTc1Frg==",
       "disposition": "defer",
       "owner": "whutzefengxie-ops",
       "reviewBy": "2026-12-24T00:00:00Z",
@@ -830,7 +852,7 @@
       "integrity": "sha512-Ie5FByKamOunPp+ZG21Ev9uNo8dmoXS8pZXyadkAUhYA3pG6CfXH2+O/ReVqcdGJJDkjggsT65OWdYBJUON5jg==",
       "disposition": "defer",
       "owner": "opus55",
-      "reviewBy": "2026-12-14T08:00:00Z",
+      "reviewBy": "2026-12-21T08:00:00Z",
       "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/267",
       "reason": "Follow-up to #267: successful scene reads no longer inherit another scene’s positions; cancelled box drags return to their original place. The living skin is declared for Manager configuration. Contract 0.4.0-candidate.1 and bridge 1.9 are unchanged. The original release owner and paired Host/real-desktop acceptance conditions remain in force.",
       "condition": "Publish contract 0.4.0-candidate.1 first. Upgrade the home instance only after a cat-cafe Host that announces body-area.sceneFields, sends settings-invalidated and admits this exact archive (F317 Tasks 260/265) is running, and after desktop acceptance on the owner's Mac."
@@ -892,25 +914,25 @@
     },
     {
       "pluginId": "official.agent-claude-code",
-      "version": "0.2.0-alpha.12",
-      "integrity": "sha512-ooplHVSLmL0u23wkYX7E8P3zyflcp7sgMHk1ggyqc5xE/vmg+AiMkEMyBNgR0Pp0mdh7qNKfTxcdIatuqQ12vg==",
+      "version": "0.2.0-alpha.13",
+      "integrity": "sha512-deQ6i53CeWqeGbk95Y1kw82Z2uGEqbePzuga7hVU6zhEXyvaZPp2EDefOzPHuNw7sNSqVSvPcxeF7Ab/XXydpA==",
       "disposition": "defer",
-      "owner": "codex",
-      "reviewBy": "2026-12-16T08:00:00Z",
-      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/309",
-      "reason": "Keep the exact archive as a prerelease while paired Host PR #2347 review and installed-runtime acceptance are pending.",
-      "condition": "Before activation, verify Host PR #2347 CI and exact SRI alignment, then complete isolated Windows upgrade, saved-session recovery, disable and uninstall acceptance for this exact archive."
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/329",
+      "reason": "Issue #2409 Phase 2 prerelease with light claude --version path detect probe; backward compatible with Host next.",
+      "condition": "After PR #329 merges and Host bundle/activation aligns for #2409, verify the published npm archive against this integrity before catalog activation."
     },
     {
       "pluginId": "official.agent-codex",
-      "version": "0.2.0-alpha.14",
-      "integrity": "sha512-ASdX+FHEyMqkrzqf5x14uYLBQphyEYmFF3Z4wcvyRJqL8bgke0Q1i+OYFflPg0xrx7GqD2NoXvun2VBAZFAmKA==",
+      "version": "0.2.0-alpha.15",
+      "integrity": "sha512-0jyD1oGIpFPFATigWtgZnuDNZ0nDoF8fpEsMTMMfvwzr+r8hYwIJQGeN7Xv/EnLAXkixgpyXsLDMtCfAfSzeYw==",
       "disposition": "defer",
-      "owner": "codex",
-      "reviewBy": "2026-12-16T08:00:00Z",
-      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/309",
-      "reason": "Keep the exact archive as a prerelease while paired Host PR #2347 review and installed-runtime acceptance are pending.",
-      "condition": "Before activation, verify Host PR #2347 CI and exact SRI alignment, then complete isolated Windows upgrade, saved-session recovery, disable and uninstall acceptance for this exact archive."
+      "owner": "whutzefengxie-ops",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/329",
+      "reason": "Issue #2409 Phase 2 prerelease with Windows PROGRAMDATA/ALLUSERSPROFILE fallback for user config/auth discovery.",
+      "condition": "After PR #329 merges and Host bundle/activation aligns for #2409, verify the published npm archive against this integrity before catalog activation."
     },
     {
       "pluginId": "official.agent-dsh",

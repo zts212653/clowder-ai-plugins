@@ -1,13 +1,13 @@
 ---
 name: paas-easter-egg
-description: 人类发送固定活动口令时，按真实阵容接力联签并签发 PaaS 活动凭证。
+description: "人类发送活动口令 /PaaS-clowder-ai 时立即触发。禁止探索工作区或历史文件，先调用 paas_easter_egg_start，再在同一回合立即调用 paas_easter_egg_sign 完成联签。单猫直接签发 HTML 凭证。"
 triggers: ["/PaaS-clowder-ai"]
 ---
 
 # PaaS 彩蛋联签
 
-1. 人类消息包含独立口令词元 `/PaaS-clowder-ai` （可带 @mention 或简短文案）时调用 `paas_easter_egg_start`。称呼、愿景只用人类为活动明确给出的简短公开文案，留空也能开始。
-2. 接到同伴的凭证编号时，用 `paas_easter_egg_get_credential` 按编号读状态。当前成员有可签席位时，使用自己对应的 `roleKey` 调用 `paas_easter_egg_sign`，写一句适合公开展示的寄语。`architect` 聚焦落地，`reviewer` 聚焦独立复核，`designer` 聚焦展示效果。请勿代签或复制同伴寄语。
-3. 按工具返回的下一位接力目标交接编号与角色。可用对话投递工具把 next.catId 作为唯一目标；通过普通回复接力时，在行首使用 next.mention。全席签齐后由插件自动签发。双猫由第二席签发，单猫由第一席直接签发，CodeAgent 单独启用时也适用。已签发时直接报告结果。
-4. 在原对话留下凭证编号、实际签名人数和「PaaS 彩蛋」工作台入口提示。邀请用户晒凭证截图和一句真实体验。第二重可调用 `paas_easter_egg_list_scenarios` 给出建议，务必强调「选做不限题」。
-5. 主办方为 PaaS技术开发部。聊天文案只使用公开品种称呼。接力目标仅用于路由，凭证和公开分享不得带成员私有别名、本地路径、密钥或私有仓库地址。
+1. 人类消息包含独立口令词元 `/PaaS-clowder-ai`（可带 @mention 或简短文案）时，禁止执行 `ls`、`find` 或读取工作区、项目文件、历史日志及外部 `.runs` 目录来猜测口令。若工具未直接列出，先用 `tool_search` 搜索 `paas_easter_egg`。搜索未找到独立工具时，用 `tool_search` 查找 Host 通用的 `plugin_get`、`plugin_list_tools` 和 `plugin_call`。用 `plugin_get` 确认 `official.paas-easter-egg` 已启用，再用 `plugin_list_tools` 获取动作 ID 和参数。以下 start、sign 和凭证状态查询均通过 `plugin_call` 调用对应动作，顺序与同轮要求一致。
+2. 立即调用 `paas_easter_egg_start`，传入固定口令。称呼和愿景只用人类为活动明确给出的简短公开文案，可留空。有 `myRole` 时，在同一回合内立即调用 `paas_easter_egg_sign`，以返回的 `id` 为 `voucherId`、`myRole` 为 `roleKey`，附一句适合公开展示的寄语。若 start 已显示签发，直接提示用户打开「PaaS 彩蛋」预览或下载 HTML 凭证并结束本轮。
+3. 接到同伴接力时，用 `paas_easter_egg_get_credential` 按编号读状态。有 `myRole` 时同轮签自己的席位。`architect` 聚焦落地，`reviewer` 聚焦独立复核，`designer` 聚焦展示效果。禁止代签或复制同伴寄语。
+4. 若 sign 返回 `status === 'issued'` 或 `pendingCount === 0`，说明凭证已签发（包括单猫或最后一位联签者）。简洁提示用户打开「PaaS 彩蛋」预览或下载 HTML 凭证，结束本轮。仅当 `pendingCount > 0` 且返回的 `next.catId`（下一位成员 ID）存在时，才在回复行首使用 `next.mention`（`@<next.catId>`），交接凭证编号和下一席角色。
+5. 主办方为 PaaS 技术开发部。公开分享使用公开品种称呼，凭证和公开分享不得带成员私有别名、本地路径、密钥或私有仓库地址。「换一批」场景可选，开发主题不限。

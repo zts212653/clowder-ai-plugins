@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   isConnectMessage,
+  isPreviewThemeMessage,
   PREVIEW_BRIDGE_VERSION,
   isSnapshotMessage,
   PREVIEW_MEDIA_TYPES,
@@ -102,4 +103,23 @@ test('format dispatch maps only declared media types', () => {
   assert.equal(previewFormatFor(PDF), 'pdf');
   assert.equal(previewFormatFor(PPTX), 'pptx');
   assert.equal(previewFormatFor('application/zip'), null);
+});
+
+test('preview theme messages enforce nonce, mode, and safe CSS token values', () => {
+  const valid = {
+    v: 1,
+    kind: 'cat-cafe-content-preview-theme',
+    handshakeNonce: NONCE,
+    mode: 'light',
+    tokens: { '--bg-page': '#ffffff', '--accent': '#0f1115' },
+  };
+  assert.equal(isPreviewThemeMessage(valid, NONCE), true);
+  assert.equal(isPreviewThemeMessage({ ...valid, mode: 'dark' }, NONCE), true);
+  assert.equal(isPreviewThemeMessage(valid, OTHER_NONCE), false);
+  assert.equal(isPreviewThemeMessage({ ...valid, mode: 'system' }, NONCE), false);
+  assert.equal(isPreviewThemeMessage({ ...valid, tokens: { bg: '#fff' } }, NONCE), false);
+  assert.equal(isPreviewThemeMessage({ ...valid, tokens: { '--bg-page': 'red; color: blue' } }, NONCE), false);
+  assert.equal(isPreviewThemeMessage({ ...valid, tokens: { '--bg-page': 'url(https://evil)' } }, NONCE), false);
+  const tooMany = Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`--t-${i}`, '#fff']));
+  assert.equal(isPreviewThemeMessage({ ...valid, tokens: tooMany }, NONCE), false);
 });

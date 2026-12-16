@@ -1,4 +1,5 @@
 import { isAbsolute, resolve } from 'node:path';
+import { unassignedLabel, type Language } from './language.js';
 import { summarize, type StorageFile, type StorageResult } from './scan.js';
 
 const unassigned = '__unknown__';
@@ -39,11 +40,12 @@ export function indexStorage(result: StorageResult) {
     const threadId = row.session?.threadId ?? (row.threadIds.length === 1 ? row.threadIds[0] : undefined) ?? unassigned;
     const thread = threads.get(threadId);
     const project = thread?.projectPath && isAbsolute(thread.projectPath) ? thread.projectPath : undefined;
+    // An unknown owner keeps its Chinese label in the saved index; pages relabel it by id in the request language.
     const chain: [string, string][] = [
-      [project ? worktreeKey(project) : unassigned, project ?? '项目待确认'],
-      [threadId, thread?.title ?? (threadId === unassigned ? '会话待确认' : threadId)],
-      [row.session?.catId ?? unassigned, row.session?.catId ?? '成员待确认'],
-      [row.session?.sessionId ?? unassigned, row.session?.sessionId ?? '运行段待确认'],
+      [project ? worktreeKey(project) : unassigned, project ?? unassignedLabel('zh', 0)],
+      [threadId, thread?.title ?? (threadId === unassigned ? unassignedLabel('zh', 1) : threadId)],
+      [row.session?.catId ?? unassigned, row.session?.catId ?? unassignedLabel('zh', 2)],
+      [row.session?.sessionId ?? unassigned, row.session?.sessionId ?? unassignedLabel('zh', 3)],
     ];
     let siblings = conversations;
     for (const [id, label] of chain) {
@@ -102,7 +104,7 @@ export function overviewOf(index: ReturnType<typeof indexStorage>) {
   return { ...totals, roots: bounded(roots), omissions: bounded(omissions), threads: bounded(threads) };
 }
 
-export function pageStorage(index: ReturnType<typeof indexStorage>, raw: Record<string, unknown>) {
+export function pageStorage(index: ReturnType<typeof indexStorage>, raw: Record<string, unknown>, language: Language = 'zh') {
   const str = (key: string) => (typeof raw[key] === 'string' ? raw[key].trim() : '');
   const offset = Number(typeof raw.offset === 'number' ? raw.offset : str('offset') || '0');
   const limit = Number(typeof raw.limit === 'number' ? raw.limit : str('limit') || '50');
@@ -118,9 +120,12 @@ export function pageStorage(index: ReturnType<typeof indexStorage>, raw: Record<
     const thread = str('threadId');
     const member = str('catId');
     if ((thread && !project) || (member && !thread)) return null;
+    const ancestry = [project, thread, member].filter(Boolean);
     let rows: Map<string, ConversationRow> | undefined = index.conversations;
-    for (const id of [project, thread, member].filter(Boolean)) rows = rows?.get(id)?.children;
-    const matches = [...(rows?.values() ?? [])].filter((row) => !term || row.label.toLowerCase().includes(term));
+    for (const id of ancestry) rows = rows?.get(id)?.children;
+    const matches = [...(rows?.values() ?? [])]
+      .map((row) => row.id === unassigned ? { ...row, label: unassignedLabel(language, ancestry.length) } : row)
+      .filter((row) => !term || row.label.toLowerCase().includes(term));
     return {
       state: 'ready', view: 'conversations', scannedAt: index.summary.scannedAt, total: matches.length,
       conversations: matches.slice(offset, offset + limit).map(({ children, ...row }) => ({

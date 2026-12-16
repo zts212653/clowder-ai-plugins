@@ -171,10 +171,7 @@ async function start(action) {
 }
 
 try {
-  if (process.argv[2] === 'detect') {
-    const version = await compatibleExecutable();
-    process.stdout.write(JSON.stringify(version ? { status: 'ready', version } : { status: 'unavailable' }) + '\n');
-  } else if (process.argv[2] === 'catalog') {
+  if (process.argv[2] === 'catalog') {
     if (process.platform === 'win32' && (extname(launch.command).toLowerCase() !== '.exe' || launch.args.length))
       throw new Error('Claude catalog requires a direct native executable');
     const { query } = await import('@anthropic-ai/claude-agent-sdk');

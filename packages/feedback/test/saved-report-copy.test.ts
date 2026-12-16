@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createContext, runInContext } from 'node:vm';
+import { zh } from '../ui/i18n-zh.js';
 import { fixture } from './service-fixture.js';
 
 async function panel(stage: 'review' | 'handoff' = 'review') {
@@ -27,7 +28,7 @@ async function panel(stage: 'review' | 'handoff' = 'review') {
   const app = node();
   let pause: (() => Promise<void>) | undefined;
   const reportPreview = (body: string) => node('article', { 'aria-label': '报告正文预览', text: body });
-  const context = createContext({ Blob, atob, console,
+  const context = createContext({ t: zh, Blob, atob, console,
     document: { addEventListener(){}, getElementById: (id: string) => id === 'app' ? app : elements.get(id), querySelector: (selector: string) => selector === '[aria-label="报告正文预览"]' ? elements.get('preview') : null, querySelectorAll: () => [] },
     el: node, reportPreview, reportReader: reportPreview, feedbackForm: () => [], feedbackHistory: node,
     crypto: { randomUUID: () => saved.journal.id }, copyImage: async () => {}, normalizePicture: async () => {}, beforeClose: async () => {},

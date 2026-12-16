@@ -1,0 +1,35 @@
+{
+  "name": "@clowder-ai/agent-codeagent",
+  "version": "0.2.0-alpha.1",
+  "private": true,
+  "description": "Adapt native CodeAgent serve and CLI sessions.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zts212653/clowder-ai-plugins.git",
+    "directory": "packages/agent-codeagent"
+  },
+  "exports": {
+    ".": "./dist/entrypoint.mjs",
+    "./manifest": "./plugin.yaml"
+  },
+  "files": [
+    "dist/entrypoint.mjs",
+    "dist/native-helper.mjs",
+    "dist/cli-helper.mjs",
+    "assets/icon.svg",
+    "plugin.yaml",
+    "agent-adapter-v2.json",
+    "README.md",
+    "README.en.md",
+    "npm-shrinkwrap.json"
+  ],
+  "scripts": {
+    "build": "node ../../scripts/build-acp-agent.mjs --native-helper --entry=cli-helper:src/cli/helper.mjs",
+    "test": "npm run build && node --test test/*.test.mjs test/cli/*.test.mjs",
+    "typecheck": "node --check src/index.mjs",
+    "lint": "node --check src/index.mjs",
+    "prepack": "npm run build"
+  }
+}

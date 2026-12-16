@@ -12,6 +12,11 @@ const reserved = new Set([
 ]);
 const present = (value) => typeof value === 'string' && Boolean(value.trim());
 const text = (value) => typeof value === 'string' && value.trim().length <= 256 ? value.trim() || undefined : undefined;
+const environmentPath = (env, name) => {
+  const key = Object.keys(env).find((candidate) => candidate.toUpperCase() === name);
+  const value = key ? env[key] : undefined;
+  return present(value) ? value : undefined;
+};
 const endpointFields = [
   'openai_base_url',
   'chatgpt_base_url',
@@ -98,14 +103,20 @@ function trustedProjectDirectories(cwd, projects, configuredMarkers) {
 async function readNativeConfiguration({ includeLaunchEnv = false, cwd } = {}) {
   const env = process.env;
   const home = env.CODEX_HOME?.trim() || join(homedir(), '.codex');
-  const systemHome = process.platform === 'win32' ? (env.ProgramData && join(env.ProgramData, 'OpenAI', 'Codex')) : '/etc/codex';
-  if (!systemHome) return { ready: false };
+  const systemRoot = process.platform === 'win32'
+    ? environmentPath(env, 'PROGRAMDATA') ?? environmentPath(env, 'ALLUSERSPROFILE')
+    : undefined;
+  // A missing optional Windows policy directory must not fail closed on native state.
+  const systemHome = process.platform === 'win32'
+    ? (systemRoot && join(systemRoot, 'OpenAI', 'Codex'))
+    : '/etc/codex';
+  const readSystem = (name) => systemHome ? readOptional(join(systemHome, name), parse) : {};
   try {
     const [system, user, managed, requirements] = await Promise.all([
-      readOptional(join(systemHome, 'config.toml'), parse),
+      readSystem('config.toml'),
       readOptional(join(home, 'config.toml'), parse),
       readOptional(join(process.platform === 'win32' ? home : systemHome, 'managed_config.toml'), parse),
-      readOptional(join(systemHome, 'requirements.toml'), parse),
+      readSystem('requirements.toml'),
     ]);
     const profile = managed.profile ?? user.profile ?? system.profile;
     const projects = { ...system.projects, ...user.projects, ...managed.projects };

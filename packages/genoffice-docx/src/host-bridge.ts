@@ -13,6 +13,8 @@ export interface BridgePresentation {
   operationId(): string;
   language: 'zh' | 'en' | 'ja' | 'ko' | 'fr' | 'de' | 'es' | 'th' | 'id' | 'ru' | 'ar';
   theme: 'light' | 'dark' | 'system';
+  getTheme?: () => BridgePresentation['theme'];
+  onThemeChanged?: (handler: (theme: BridgePresentation['theme']) => void) => () => void;
 }
 
 interface LoadedContent {
@@ -222,9 +224,9 @@ export function createGenOfficeDesktopBridge(
   let loaded: LoadedContent | null = null;
   const target: Record<string, unknown> = {
     getLanguage: async () => presentation.language,
-    getTheme: async () => presentation.theme,
+    getTheme: async () => presentation.getTheme?.() ?? presentation.theme,
     onLanguageChanged: noopSubscription,
-    onThemeChanged: noopSubscription,
+    onThemeChanged: presentation.onThemeChanged ?? noopSubscription,
     onChromePressed: noopSubscription,
     getRecentFiles: async () => [],
     getAiSettings: async () => ({
@@ -311,16 +313,175 @@ export function createGenOfficeDesktopBridge(
   }) as GenOfficeDesktopBridge;
 }
 
+const SAFE_TOKEN_NAME = /^--[a-z0-9-]+$/;
+const UNSAFE_CSS_VALUE = /[;{}\r\n]|url\s*\(/i;
+const YAHEI_FONT = /^["']?(?:Microsoft YaHei|微软雅黑)["']?$/i;
+
+function sanitizeFontList(value: string): string {
+  return value
+    .split(',')
+    .map((font) => font.trim())
+    .filter((font) => font.length > 0 && !YAHEI_FONT.test(font))
+    .join(', ');
+}
+
+export function isEditorThemeMessage(
+  value: unknown,
+  handshakeNonce: string,
+): value is {
+  readonly v: 1;
+  readonly kind: 'cat-cafe-content-editor-theme';
+  readonly handshakeNonce: string;
+  readonly mode: 'light' | 'dark';
+  readonly tokens: Readonly<Record<string, string>>;
+} {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if (
+    record.v !== 1 ||
+    record.kind !== 'cat-cafe-content-editor-theme' ||
+    record.handshakeNonce !== handshakeNonce ||
+    (record.mode !== 'light' && record.mode !== 'dark') ||
+    typeof record.tokens !== 'object' ||
+    record.tokens === null ||
+    Array.isArray(record.tokens)
+  ) {
+    return false;
+  }
+  const entries = Object.entries(record.tokens as Record<string, unknown>);
+  if (entries.length > 64) return false;
+  for (const [key, val] of entries) {
+    if (!SAFE_TOKEN_NAME.test(key)) return false;
+    if (typeof val !== 'string' || val.length > 256 || UNSAFE_CSS_VALUE.test(val)) return false;
+  }
+  return true;
+}
+
+export function applyEditorThemeTokens(
+  target: Window,
+  mode: 'light' | 'dark',
+  tokens: Readonly<Record<string, string>>,
+): void {
+  const root = target.document?.documentElement;
+  if (!root) return;
+  root.dataset.theme = mode;
+  root.style.colorScheme = mode;
+  const pick = (...names: string[]) => {
+    for (const name of names) {
+      const value = tokens[name];
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+    return '';
+  };
+  const surface = pick('--bg-group', '--bg-raised', '--bg-page');
+  const subtle = pick('--bg-nav', '--bg-field', '--bg-page');
+  const canvas = pick('--bg-page');
+  const border = pick('--line');
+  const borderStrong = pick('--line-strong', '--line');
+  const textPrimary = pick('--fg-strong', '--fg');
+  const textSecondary = pick('--fg-muted');
+  const textTertiary = pick('--fg-faint', '--fg-muted');
+  const hover = pick('--bg-hover');
+  const pressed = pick('--bg-selected', '--bg-hover');
+  const accentFg = pick('--accent-fg', '--accent');
+  const accentHover = pick('--accent-hover', '--accent-fg', '--accent');
+  const accentSoft = pick('--accent-soft');
+  const accent = pick('--accent');
+  const onAccent = pick('--fg-on-accent');
+  const danger = pick('--danger');
+  const dangerBg = pick('--danger-soft');
+  const success = pick('--ok');
+  const fontText = sanitizeFontList(pick('--font-text'));
+
+  const mapped: Array<[string, string]> = [
+    ['--surface', surface],
+    ['--chrome-bg', surface],
+    ['--color-bg-page', surface],
+    ['--surface-subtle', subtle],
+    ['--bg-content', subtle],
+    ['--color-bg-subtle', subtle],
+    ['--docs-statusbar-bg', subtle],
+    ['--docs-ruler-bg', subtle],
+    ['--canvas', canvas],
+    ['--docs-pv-canvas', canvas],
+    ['--border', border],
+    ['--border-subtle', border],
+    ['--color-border-default', border],
+    ['--docs-statusbar-border', border],
+    ['--docs-ruler-border', border],
+    ['--border-strong', borderStrong],
+    ['--border-hover', borderStrong],
+    ['--color-border-strong', borderStrong],
+    ['--text', textPrimary],
+    ['--text-primary', textPrimary],
+    ['--color-text-primary', textPrimary],
+    ['--text-secondary', textSecondary],
+    ['--text-dim', textSecondary],
+    ['--color-text-secondary', textSecondary],
+    ['--docs-ruler-ink', textSecondary],
+    ['--text-tertiary', textTertiary],
+    ['--text-muted', textTertiary],
+    ['--color-text-tertiary', textTertiary],
+    ['--hover', hover],
+    ['--bg-hover', hover],
+    ['--bg-hover-subtle', hover],
+    ['--docs-statusbar-hover', hover],
+    ['--pressed', pressed],
+    ['--active-bg', pressed],
+    ['--bg-hover-strong', pressed],
+    ['--bg-hover-accent', pressed],
+    ['--accent', accentFg],
+    ['--word-blue', accentFg],
+    ['--docs-input-focus', accentFg],
+    ['--color-border-brand', accentFg],
+    ['--accent-dark', accentHover],
+    ['--word-blue-dark', accentHover],
+    ['--accent-soft', accentSoft],
+    ['--docs-on-accent', onAccent],
+    ['--color-btn-primary', accent],
+    ['--color-btn-primary-hover', accentHover],
+    ['--color-btn-primary-text', onAccent],
+    ['--danger', danger],
+    ['--color-error', danger],
+    ['--danger-bg', dangerBg],
+    ['--success', success],
+    ['--gs-font-sans', fontText],
+  ];
+  for (const [cssVar, value] of mapped) {
+    if (value) root.style.setProperty(cssVar, value);
+  }
+}
+
 export function installGenOfficeHostBridge(target: Window): void {
   const bootstrap = parseRendererBootstrap(target);
   installNavigationDeny(target);
   installNetworkDeny(target);
   const transport = createMessagePortTransport(target, bootstrap);
   const cryptoSource = target.crypto;
+  let currentTheme: BridgePresentation['theme'] = 'system';
+  const themeListeners = new Set<(theme: BridgePresentation['theme']) => void>();
+
+  target.addEventListener('message', (event: MessageEvent<unknown>) => {
+    if (event.source !== target.parent || event.origin !== bootstrap.parentOrigin) return;
+    if (!isEditorThemeMessage(event.data, bootstrap.handshakeNonce)) return;
+    applyEditorThemeTokens(target, event.data.mode, event.data.tokens);
+    if (currentTheme !== event.data.mode) {
+      currentTheme = event.data.mode;
+      for (const listener of themeListeners) listener(currentTheme);
+    }
+  });
+
   const desktop = createGenOfficeDesktopBridge(transport, {
     operationId: () => cryptoSource.randomUUID(),
     language: 'zh',
-    theme: 'system',
+    theme: currentTheme,
+    getTheme: () => currentTheme,
+    onThemeChanged: (handler) => {
+      themeListeners.add(handler);
+      return () => {
+        themeListeners.delete(handler);
+      };
+    },
   });
   Object.defineProperty(target, 'desktop', {
     value: desktop,

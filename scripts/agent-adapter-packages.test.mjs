@@ -5,6 +5,7 @@ import { test } from 'node:test';
 const packages = {
   agy: { agy: ['google', ['cli', 'acp']] },
   'claude-code': { 'claude-code': ['anthropic', ['cli']], 'claude-sdk': ['anthropic', ['sdk']] },
+  codeagent: { codeagent: ['codeagent', ['app_server']], 'codeagent-cli': ['codeagent', ['cli']] },
   codex: { codex: ['openai', ['cli']], 'codex-app-server': ['openai', ['app_server']] },
   dsh: { dsh: ['acp', ['acp']] },
   kimi: { kimi: ['kimi', ['cli', 'acp']] },
