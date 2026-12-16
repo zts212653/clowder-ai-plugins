@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { AGY_NATIVE_READ_TOOLS, AGY_NATIVE_TOOLS, deduplicateAgyNativeFileTools } from './agy-native-tools.ts';
 import { materializeAgyNativeL0Rules } from './agy-native-l0-rules.ts';
+import { canonicalNativePath, isNativeLink, sameNativePath } from './path-links.ts';
 
 export interface AgyNativeAgentFileInput {
   readonly profileHome: string;
@@ -58,7 +59,7 @@ function assertL0SafeForAgyAgentMarkdown(body: string): void {
 
 function ensureIsolatedDirectory(path: string): void {
   const stat = lstatIfPresent(path);
-  if (stat?.isSymbolicLink()) throw new Error(`AGY native profile path must not be a symlink: ${path}`);
+  if (stat && isNativeLink(path, stat)) throw new Error(`AGY native profile path must not be a symlink: ${path}`);
   if (stat && !stat.isDirectory()) throw new Error(`AGY native profile path must be a directory: ${path}`);
   if (!stat) mkdirSync(path, { mode: 0o700 });
 }
@@ -69,7 +70,7 @@ function writeAgentFile(filePath: string, agentName: string, markdown: string): 
     writeFileSync(filePath, markdown, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
     return;
   }
-  if (!existing.isFile() || existing.isSymbolicLink()) {
+  if (!existing.isFile() || isNativeLink(filePath, existing)) {
     throw new Error('AGY native agent file was altered after materialization');
   }
   const existingContent = readFileSync(filePath, 'utf8');
@@ -109,9 +110,9 @@ export function materializeAgyNativeAgentFile(input: AgyNativeAgentFileInput): {
   readonly volatileL0Context: string;
 } {
   const suppliedHome = resolve(input.profileHome);
-  if (lstatSync(suppliedHome).isSymbolicLink()) throw new Error('AGY native profile HOME must not be a symlink');
-  const home = realpathSync(suppliedHome);
-  if (home === realpathSync(homedir())) {
+  if (isNativeLink(suppliedHome, lstatSync(suppliedHome))) throw new Error('AGY native profile HOME must not be a symlink');
+  const home = canonicalNativePath(suppliedHome);
+  if (sameNativePath(home, canonicalNativePath(homedir()))) {
     throw new Error('AGY native agent requires an isolated profile, not the real user HOME');
   }
   if (!/^[a-z][a-z0-9-]*$/.test(input.catId)) throw new Error('Unsafe AGY native cat ID');

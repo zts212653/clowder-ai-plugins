@@ -2,6 +2,7 @@ import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, re
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { validateAgyAcpRecoverySnapshot } from './native-cli/agy-acp-snapshot-validation.ts';
+import { isNativeLink } from './native-cli/path-links.ts';
 
 const nativeUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -57,11 +58,11 @@ export async function restoreAgyAcpSnapshot(input, binding) {
     parent = join(parent, segment);
     const entry = lstatSync(parent, { throwIfNoEntry: false });
     if (!entry) mkdirSync(parent, { mode: 0o700 });
-    else if (!entry.isDirectory() || entry.isSymbolicLink()) throw new Error('Antigravity ACP history profile is unsafe');
+    else if (!entry.isDirectory() || isNativeLink(parent, entry)) throw new Error('Antigravity ACP history profile is unsafe');
   }
   const target = join(parent, fileName);
   const existing = lstatSync(target, { throwIfNoEntry: false });
-  if (existing && (!existing.isFile() || existing.isSymbolicLink())) throw new Error('Antigravity ACP recovery target is unsafe');
+  if (existing && (!existing.isFile() || isNativeLink(target, existing))) throw new Error('Antigravity ACP recovery target is unsafe');
   const snapshot = existing ? target : join(input.runHome, 'legacy-trajectory.db');
   if (!existing) {
     const original = new DatabaseSync(source, { readOnly: true });

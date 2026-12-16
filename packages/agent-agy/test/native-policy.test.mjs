@@ -94,7 +94,11 @@ describe('F325 AGY CLI native policy', () => {
               writeFileSync(join(target, 'active-plugin', 'hooks.json'), '{}');
             }
           } else {
-            symlinkSync(join(f.base, 'missing'), target);
+            if (process.platform === 'win32') {
+              const linkTarget = join(f.base, 'link-target');
+              mkdirSync(linkTarget, { recursive: true });
+              symlinkSync(linkTarget, target, 'junction');
+            } else symlinkSync(join(f.base, 'missing'), target);
           }
           const result = preflightAgyNativeWorkspace(f.workspace);
           assert.equal(result.ok, false, `${child} (${kind}) must be rejected`);
@@ -113,7 +117,13 @@ describe('F325 AGY CLI native policy', () => {
         mkdirSync(join(f.workspace, '.agents'));
         // Two distinct aliases can coexist only on a case-sensitive filesystem.
         if (existsSync(join(f.workspace, '.Agents'))) rmSync(join(f.workspace, '.agents'), { recursive: true });
-        if (symlink) symlinkSync(join(f.base, 'missing'), join(f.workspace, '.Agents'));
+        if (symlink) {
+          if (process.platform === 'win32') {
+            const aliasTarget = join(f.base, 'alias-target');
+            mkdirSync(aliasTarget, { recursive: true });
+            symlinkSync(aliasTarget, join(f.workspace, '.Agents'), 'junction');
+          } else symlinkSync(join(f.base, 'missing'), join(f.workspace, '.Agents'));
+        }
         else {
           mkdirSync(join(f.workspace, '.Agents'));
           writeFileSync(join(f.workspace, '.Agents', 'MCP_CONFIG.JSON'), '{}');

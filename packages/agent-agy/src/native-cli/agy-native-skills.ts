@@ -5,23 +5,21 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
-  realpathSync,
   renameSync,
   rmdirSync,
-  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { canonicalNativePath, isNativeLink, nativeLinkTarget, removeNativeLink, sameNativePath } from './path-links.ts';
 const SHARED_SKILL_REFS_ALIAS = '.cat-cafe-shared-refs';
 const isValidSkillName = (name: string) => /^[a-z][a-z0-9-]*$/.test(name);
 
 function directory(path: string): void {
   if (existsSync(path)) {
     const entry = lstatSync(path);
-    if (!entry.isDirectory() || entry.isSymbolicLink())
+    if (!entry.isDirectory() || isNativeLink(path, entry))
       throw new Error(`Native skill directory is not host-owned: ${path}`);
   } else mkdirSync(path, { mode: 0o700 });
 }
@@ -31,22 +29,38 @@ const RECEIPT = '.cat-cafe-links.json';
 const hash = (body: string) => createHash('sha256').update(body).digest('hex');
 
 function verifyLink(path: string, target: string): void {
-  if (!lstatSync(path).isSymbolicLink() || resolve(dirname(path), readlinkSync(path)) !== target) {
+  const entry = lstatSync(path);
+  if (!isNativeLink(path, entry) || !sameNativePath(nativeLinkTarget(path, entry), target)) {
     throw new Error(`Native skill link changed outside the host: ${path}`);
   }
 }
 
 function readPublishedSnapshot(path: string, parents: readonly string[]): string {
-  const target = resolve(dirname(path), readlinkSync(path));
+  const entry = lstatSync(path);
+  if (!isNativeLink(path, entry)) throw new Error('Native skills pointer changed outside the host');
+  const target = nativeLinkTarget(path, entry);
+  const allowedParents = parents.flatMap((parent) => {
+    const resolved = resolve(parent);
+    try {
+      const canonical = canonicalNativePath(parent);
+      return sameNativePath(canonical, resolved) ? [resolved] : [resolved, canonical];
+    } catch {
+      return [resolved];
+    }
+  });
   if (
-    !parents.includes(dirname(target)) ||
+    !allowedParents.some((parent) => sameNativePath(dirname(target), parent)) ||
     !new RegExp(`^${SNAPSHOT_PREFIX.replaceAll('.', '\\.')}[a-f0-9]{64}$`).test(basename(target))
   ) {
     throw new Error('Native skills pointer changed outside the host');
   }
-  directory(target);
+  const targetEntry = lstatSync(target, { throwIfNoEntry: false });
+  if (!targetEntry || !targetEntry.isDirectory() || isNativeLink(target, targetEntry)) {
+    throw new Error('Native skills pointer changed outside the host');
+  }
   const receiptPath = join(target, RECEIPT);
-  if (!lstatSync(receiptPath).isFile()) throw new Error('Invalid native skills receipt');
+  const receiptEntry = lstatSync(receiptPath);
+  if (!receiptEntry.isFile() || isNativeLink(receiptPath, receiptEntry)) throw new Error('Invalid native skills receipt');
   const body = readFileSync(receiptPath, 'utf8');
   if (basename(target) !== `${SNAPSHOT_PREFIX}${hash(body)}`)
     throw new Error('Native skills receipt changed outside the host');
@@ -57,7 +71,7 @@ function readPublishedSnapshot(path: string, parents: readonly string[]): string
 }
 
 function publishSkillPointer(target: string, destination: string, previous: string | undefined, empty: boolean): void {
-  if (previous === target) return;
+  if (previous && sameNativePath(previous, target)) return;
   const temporary = join(dirname(destination), `.cat-cafe-skills-pointer-${randomUUID()}`);
   symlinkSync(target, temporary, process.platform === 'win32' ? 'junction' : 'dir');
   if (empty) rmdirSync(destination);
@@ -71,7 +85,7 @@ function publishSkillPointer(target: string, destination: string, previous: stri
       renameSync(backup, destination);
       throw error;
     }
-    rmSync(backup);
+    removeNativeLink(backup);
   } else {
     renameSync(temporary, destination);
   }
@@ -91,26 +105,26 @@ export function materializeAgyNativeSkills(input: {
   const readableRoots: string[] = [];
   for (const candidate of input.candidates) {
     if (!existsSync(candidate) || !statSync(candidate).isDirectory()) continue;
-    readableRoots.push(realpathSync(candidate));
+    readableRoots.push(canonicalNativePath(candidate));
     for (const name of readdirSync(candidate)) {
       if ((!isValidSkillName(name) && name !== SHARED_SKILL_REFS_ALIAS) || links[name]) continue;
       const source = join(candidate, name);
       if (!existsSync(source) || !statSync(source).isDirectory()) continue;
       if (name !== SHARED_SKILL_REFS_ALIAS && !existsSync(join(source, 'SKILL.md'))) continue;
-      links[name] = realpathSync(source);
+      links[name] = canonicalNativePath(source);
     }
   }
   if (input.includeWorkspaceAgentsSkills) {
-    const wsRoot = realpathSync(input.workspace);
+    const wsRoot = canonicalNativePath(input.workspace);
     const wsAgentsSkills = join(wsRoot, '.agents', 'skills');
     const wsDirStat = existsSync(wsAgentsSkills) ? lstatSync(wsAgentsSkills) : null;
-    if (wsDirStat && !wsDirStat.isSymbolicLink() && wsDirStat.isDirectory()) {
+    if (wsDirStat && !isNativeLink(wsAgentsSkills, wsDirStat) && wsDirStat.isDirectory()) {
       for (const name of readdirSync(wsAgentsSkills)) {
         if (!isValidSkillName(name) || links[name]) continue;
         const source = join(wsAgentsSkills, name);
         const sourceStat = lstatSync(source, { throwIfNoEntry: false });
-        if (!sourceStat || sourceStat.isSymbolicLink() || !sourceStat.isDirectory()) continue;
-        const resolvedSource = realpathSync(source);
+        if (!sourceStat || isNativeLink(source, sourceStat) || !sourceStat.isDirectory()) continue;
+        const resolvedSource = canonicalNativePath(source);
         const rel = relative(wsRoot, resolvedSource);
         if (isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`)) continue;
         if (!existsSync(join(resolvedSource, 'SKILL.md'))) continue;
@@ -120,9 +134,13 @@ export function materializeAgyNativeSkills(input: {
   }
   // CLI 1.3.5 migrates its documented legacy skills path into config/skills
   // on first boot. Publish at that canonical location and retain only its alias.
-  const parent = join(input.profileHome, '.gemini', 'config');
-  const legacyParent = join(input.profileHome, '.gemini', 'antigravity-cli');
-  directory(join(input.profileHome, '.gemini'));
+  const homeEntry = lstatSync(input.profileHome, { throwIfNoEntry: false });
+  if (!homeEntry || !homeEntry.isDirectory() || isNativeLink(input.profileHome, homeEntry))
+    throw new Error('Native skill profile path must not redirect');
+  const profileHome = canonicalNativePath(input.profileHome);
+  const parent = join(profileHome, '.gemini', 'config');
+  const legacyParent = join(profileHome, '.gemini', 'antigravity-cli');
+  directory(join(profileHome, '.gemini'));
   directory(parent);
   if (!input.canonicalOnly) directory(legacyParent);
   const destination = join(parent, 'skills');
@@ -132,7 +150,7 @@ export function materializeAgyNativeSkills(input: {
   let published: string | undefined;
   const entry = lstatSync(destination, { throwIfNoEntry: false });
   if (entry) {
-    if (entry.isSymbolicLink()) published = readPublishedSnapshot(destination, allowedParents);
+    if (isNativeLink(destination, entry)) published = readPublishedSnapshot(destination, allowedParents);
     else if (entry.isDirectory() && readdirSync(destination).length === 0) emptyBootstrap = true;
     else throw new Error('Native skills conflict with an existing profile entry');
   }
@@ -141,9 +159,17 @@ export function materializeAgyNativeSkills(input: {
   if (!input.canonicalOnly) {
     try {
       const entry = lstatSync(legacy);
-      if (entry.isSymbolicLink()) {
-        const target = resolve(legacyParent, readlinkSync(legacy));
-        publishedAlias = target === destination ? target : readPublishedSnapshot(legacy, allowedParents);
+      if (isNativeLink(legacy, entry)) {
+        const target = nativeLinkTarget(legacy, entry);
+        const destinationEntry = lstatSync(destination, { throwIfNoEntry: false });
+        const destinationIsLink = destinationEntry ? isNativeLink(destination, destinationEntry) : false;
+        const pointsToDestination = destinationIsLink && (
+          sameNativePath(target, destination) ||
+          sameNativePath(target, canonicalNativePath(destination))
+        );
+        publishedAlias = pointsToDestination
+          ? destination
+          : readPublishedSnapshot(legacy, allowedParents);
       } else if (entry.isDirectory() && readdirSync(legacy).length === 0) emptyLegacy = true;
       else throw new Error('Native skills conflict with an existing legacy profile entry');
     } catch (error) {
@@ -184,14 +210,21 @@ export function retireAgyNativeLegacySkillAlias(profileHome: string): void {
   const legacy = join(legacyParent, 'skills');
   const entry = lstatSync(legacy, { throwIfNoEntry: false });
   if (!entry) return;
-  if (!entry.isSymbolicLink()) {
+  if (!isNativeLink(legacy, entry)) {
     if (entry.isDirectory() && readdirSync(legacy).length === 0) {
       rmdirSync(legacy);
       return;
     }
     throw new Error('Native legacy skills are not a host-owned alias');
   }
-  const target = resolve(legacyParent, readlinkSync(legacy));
-  readPublishedSnapshot(target === join(parent, 'skills') ? target : legacy, [parent, legacyParent]);
-  rmSync(legacy);
+  const legacyTarget = nativeLinkTarget(legacy, entry);
+  const destination = join(parent, 'skills');
+  const destinationEntry = lstatSync(destination, { throwIfNoEntry: false });
+  const destinationIsLink = destinationEntry ? isNativeLink(destination, destinationEntry) : false;
+  const pointsToDestination = destinationIsLink && (
+    sameNativePath(legacyTarget, destination) ||
+    sameNativePath(legacyTarget, canonicalNativePath(destination))
+  );
+  readPublishedSnapshot(pointsToDestination ? destination : legacy, [parent, legacyParent]);
+  removeNativeLink(legacy);
 }

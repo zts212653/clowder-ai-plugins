@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { isNativeLink } from './path-links.ts';
 
 const SECURITY_TOOL_TIMEOUT_MS = 10_000;
 const SID_SYSTEM = 'S-1-5-18';
@@ -371,7 +372,7 @@ export function hasOnlyControlledWin32Hardlinks(
   } catch {
     return false;
   }
-  if (!stat.isFile() || stat.isSymbolicLink()) return false;
+  if (!stat.isFile() || isNativeLink(filePath, stat)) return false;
   const nlink = options.expectedNlink ?? stat.nlink;
   if (nlink === 1) return true;
   if (nlink < 1) return false;
@@ -430,9 +431,9 @@ export function isControlledAgyOAuthAlias(
       const viewsStat = lstatSync(viewsDir);
       if (
         !viewStat.isDirectory() ||
-        viewStat.isSymbolicLink() ||
+        isNativeLink(viewDir, viewStat) ||
         !viewsStat.isDirectory() ||
-        viewsStat.isSymbolicLink()
+        isNativeLink(viewsDir, viewsStat)
       ) {
         return false;
       }

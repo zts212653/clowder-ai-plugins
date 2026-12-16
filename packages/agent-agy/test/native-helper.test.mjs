@@ -1,19 +1,45 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { lstatSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
+import { mkdtemp, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createWin32PrivateDirectory } from '../src/native-cli/native-file-security.ts';
+import { isNativeLink, removeNativeLink } from '../src/native-cli/path-links.ts';
 import { inspectAgyNativeProcess, runAgyNativeProcess } from '../src/native-process.mjs';
 
 const tokenRelativePath = join('.gemini', 'antigravity-cli', 'antigravity-oauth-token');
 
+function removeFixtureTree(root) {
+  const remaining = [];
+  for (const name of readdirSync(root)) {
+    const path = join(root, name);
+    let entry;
+    try {
+      entry = lstatSync(path);
+    } catch (error) {
+      if (error?.code === 'ENOENT') {
+        try { rmdirSync(path); } catch { /* dangling entry already gone */ }
+        continue;
+      }
+      throw error;
+    }
+    if (isNativeLink(path, entry)) removeNativeLink(path);
+    else remaining.push({ path, entry });
+  }
+  for (const { path, entry } of remaining) {
+    if (entry.isDirectory()) removeFixtureTree(path);
+    else unlinkSync(path);
+  }
+  rmdirSync(root);
+}
+
 async function nativeFixture(t, { managed = false, readOnly = true } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'agy-planned-helper-fixture-')));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => removeFixtureTree(root));
   const hostHome = join(root, 'host-home');
   const profileHome = join(root, 'agy-adapter', 'fixture-key', 'profiles', 'fixture-member');
   const cwd = join(profileHome, 'cwd', 'fixture-workspace-key');

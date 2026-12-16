@@ -9,6 +9,7 @@ import { applyAgyEffort } from './model-catalog.mjs';
 import { materializeAgyNativeSkills } from './native-cli/agy-native-skills.ts';
 import { preflightAgyNativeWorkspace } from './native-cli/agy-native-policy.ts';
 import { acceptsAgyAcpResume, restoreAgyAcpSnapshot } from './native-acp-snapshot.mjs';
+import { canonicalNativePath, isNativeLink, sameNativePath } from './native-cli/path-links.ts';
 
 const nativeKey = /^[a-z0-9][a-z0-9_-]{0,199}$/i;
 const fileTools = ['view_file', 'read_file', 'write_to_file', 'write_file', 'replace_file_content', 'edit_file'];
@@ -18,7 +19,7 @@ const mimeTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/j
 function directory(path) {
   const entry = lstatSync(path, { throwIfNoEntry: false });
   if (!entry) mkdirSync(path, { mode: 0o700 });
-  else if (!entry.isDirectory() || entry.isSymbolicLink()) throw new Error('Antigravity ACP profile is unsafe');
+  else if (!entry.isDirectory() || isNativeLink(path, entry)) throw new Error('Antigravity ACP profile is unsafe');
 }
 
 function sessionFile(input, nativeId) {
@@ -30,7 +31,7 @@ function retainedSession(input, readOnly) {
   if (!input.nativeSessionId) return;
   const locator = sessionFile(input, input.nativeSessionId);
   const file = lstatSync(locator, { throwIfNoEntry: false });
-  if (file && (!file.isFile() || file.isSymbolicLink())) throw new Error('Antigravity ACP binding is unsafe');
+  if (file && (!file.isFile() || isNativeLink(locator, file))) throw new Error('Antigravity ACP binding is unsafe');
   const saved = file ? JSON.parse(readFileSync(locator, 'utf8')) : input.nativeSessionBinding;
   if (
     saved?.v !== 1 || saved.carrier !== 'agy_acp' || saved.cliSessionId !== input.nativeSessionId ||
@@ -78,7 +79,8 @@ function config(input) {
   }
   const fields = assertAgyAcpRegistration(input);
   const trusted = fields['agyProfile.trustedWorkspaces']?.some((path) =>
-    lstatSync(path, { throwIfNoEntry: false }) && realpathSync(path) === input.workspace);
+    lstatSync(path, { throwIfNoEntry: false }) &&
+    sameNativePath(canonicalNativePath(path), canonicalNativePath(input.workspace)));
   if (!trusted && fields['agyProfile.autoApprove'] !== true) throw new Error('AGY_NATIVE_SETUP_REQUIRED');
   const allowWorkspaceWrites = !input.readOnly && trusted && fields.executionApproval !== 'ask_user' &&
     input.executionPreferences?.workspaceWriteApproval !== 'ask_user' &&
@@ -109,7 +111,7 @@ function prepareProfile(input) {
   const settings = join(data, 'settings.json');
   const existing = lstatSync(settings, { throwIfNoEntry: false });
   if (!existing) writeFileSync(settings, JSON.stringify({ auth: { type: 'oauth-personal' } }), { flag: 'wx', mode: 0o600 });
-  else if (!existing.isFile() || existing.isSymbolicLink() || JSON.parse(readFileSync(settings, 'utf8')).auth?.type !== 'oauth-personal')
+  else if (!existing.isFile() || isNativeLink(settings, existing) || JSON.parse(readFileSync(settings, 'utf8')).auth?.type !== 'oauth-personal')
     throw new Error('Antigravity ACP settings require personal OAuth');
   materializeAgyNativeSkills({
     profileHome: input.profileHome, workspace: input.workspace, candidates: input.skillMounts, canonicalOnly: true,
@@ -219,7 +221,7 @@ export function isAgyCollabSchemaRead(profileHome, rawPath) {
   const directory = join(profileHome, '.gemini', 'antigravity-cli', 'mcp', 'cat-cafe-collab');
   if (dirname(path) !== directory || !/^[a-z0-9_]+\.json$/.test(basename(path))) return false;
   const entry = lstatSync(path, { throwIfNoEntry: false });
-  return !!entry?.isFile() && !entry.isSymbolicLink() && realpathSync(path) === path;
+  return !!entry?.isFile() && !isNativeLink(path, entry) && sameNativePath(canonicalNativePath(path), path);
 }
 
 export function agyAcpCollabRequestServer(call) {
