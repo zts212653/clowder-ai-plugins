@@ -54,7 +54,10 @@ export default {
           (of(input) === 'sdk' ? secondary : first).actions[name](input, context);
         const secondaryOnly = (name) => secondary.actions[name];
         const actions = {
-          'claude-code.describe': () => ({ title: 'Claude Code' }),
+          'claude-code.describe': (input) => ({
+            ...first.actions.describe(),
+            ...(input?.carrier === 'sdk' && { input: secondary.actions.describe(input).input }),
+          }),
           'claude-code.detect': (input, context) => input?.planId || input?.carrier === 'sdk'
             ? secondary.actions.detect(input, context)
             : first.actions.detect(input, context),
