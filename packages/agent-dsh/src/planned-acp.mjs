@@ -40,45 +40,44 @@ export async function openPlannedDsh(runtime, sessionId, planId, signal) {
     for (const request of pending.values()) request.reject(error);
   });
   void pump.catch(() => {});
-  function release() {
+  function release({ retireStalled = false } = {}) {
     return (releasing ??= (async () => {
-    try {
-      if (!closing) await child.endInput();
-      await pump;
-      await stderr;
-      const [result] = await exit;
-      if (!signal.aborted && (result?.code !== 0 || result.signal !== null))
-        throw new Error('DeepSeek Harness native exit is unconfirmed');
-    } finally {
-      await retire();
-      cancel[Symbol.dispose]();
-    }
+      let graceTimer;
+      try {
+        const cooperative = (async () => {
+          if (!closing) await child.endInput();
+          await pump;
+          await stderr;
+          const [result] = await exit;
+          if (!signal.aborted && (result?.code !== 0 || result.signal !== null))
+            throw new Error('DeepSeek Harness native exit is unconfirmed');
+          return true;
+        })();
+        if (retireStalled) {
+          const graceElapsed = new Promise((resolve) => {
+            graceTimer = setTimeout(resolve, openProbeCloseGraceMs, false).unref();
+          });
+          await Promise.race([cooperative, graceElapsed]);
+        } else {
+          await cooperative;
+        }
+      } finally {
+        clearTimeout(graceTimer);
+        await retire();
+        cancel[Symbol.dispose]();
+      }
     })());
   }
   try {
     const status = await ready.promise;
-    if (status.event === 'failure') {
-      await release();
-      return status.result;
-    }
-    if (status.event === 'history') {
+    if (status.event === 'failure' || status.event === 'history') {
       await release();
       return status.result;
     }
     if (planId === 'saved-acp-open') {
       // A ready-only probe hands a stalled cooperative close to the same Host Job.
-      let graceTimer;
-      try {
-        const gracefulExit = release().then(() => true);
-        const graceElapsed = new Promise((resolve) => {
-          graceTimer = setTimeout(resolve, openProbeCloseGraceMs, false).unref();
-        });
-        if (!(await Promise.race([gracefulExit, graceElapsed]))) await retire();
-        signal.throwIfAborted();
-      } finally {
-        clearTimeout(graceTimer);
-        cancel[Symbol.dispose]();
-      }
+      await release({ retireStalled: true });
+      signal.throwIfAborted();
       return status;
     }
     async function call(method, params, requested = signal) {

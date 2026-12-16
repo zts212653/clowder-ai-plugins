@@ -403,8 +403,8 @@
         }
       ],
       "carriers": [
-        "cli",
-        "acp"
+        "acp",
+        "cli"
       ],
       "operations": [
         "describe",
@@ -414,6 +414,7 @@
         "cancel",
         "release",
         "quota",
+        "catalog",
         "listLocalSessions",
         "inspectLocalSession"
       ],

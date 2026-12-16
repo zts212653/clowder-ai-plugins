@@ -12,8 +12,8 @@ const signal = new AbortController().signal;
 async function review(events, update, response = accepted) {
   const worker = await entry.create().start();
   try {
-    return await worker.actions['codex-app-server.review']({
-      sessionId, request: { target: { kind: 'uncommitted_changes' }, delivery: 'detached' },
+    return await worker.actions['codex.review']({
+      sessionId, carrier: 'app_server', request: { target: { kind: 'uncommitted_changes' }, delivery: 'detached' },
     }, { signal, nativeRuntime: events && {
       async withControlConnection(scopedSignal, run, notify) {
         assert.equal(scopedSignal, signal);

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
+import { childEnvironment } from '../../acp-runtime-utils/src/child-environment.mjs';
 
 const exec = promisify(execFile);
 export const nativeId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -125,7 +126,7 @@ export async function printSettings(launch, sources) {
 }
 
 export function printEnvironment(launch, inherited) {
-  const env = { ...inherited, DISABLE_TELEMETRY: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
+  const env = { ...childEnvironment(inherited), DISABLE_TELEMETRY: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
   delete env.AGENT_ADAPTER_INPUT_FILE;
   if (launch.gitBashPath) env.CLAUDE_CODE_GIT_BASH_PATH = launch.gitBashPath;
   if (launch.accountMode === 'native') {

@@ -91,7 +91,7 @@ export async function configureNativePreferences(acp, hostSessionId, nativeSessi
   if (audited) {
     await select('model', model, !preferences.effort);
     if (preferences.effort) await select('thought_level', preferences.effort);
-    return;
+    return configOption(current, 'model')?.currentValue;
   }
   const selected = model === undefined ? false : await select('model', model);
   const modelValue = configOption(current, 'model')?.currentValue;
@@ -107,4 +107,5 @@ export async function configureNativePreferences(acp, hostSessionId, nativeSessi
     await select('model', modelValue, true);
   }
   if (fresh && !baselineSaved && configOption(current, 'model')?.currentValue) await saveBaseline();
+  return configOption(current, 'model')?.currentValue;
 }

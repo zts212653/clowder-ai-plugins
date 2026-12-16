@@ -16,6 +16,7 @@ export function fixture({
   onThreadRead,
   resumePreferences = { model: 'gpt-5.2', reasoningEffort: 'medium' },
   initializeUserAgent = 'clowder-ai/0.173.0 (Windows; x86_64)',
+  onInitialize,
   interrupted = false,
   holdTurn = false,
   onTurnStart,
@@ -61,7 +62,10 @@ export function fixture({
             const message = JSON.parse(Buffer.from(bytes).toString('utf8'));
             writes.push(message);
             const reply = (result) => send({ id: message.id, result });
-            if (message.method === 'initialize') reply({ userAgent: initializeUserAgent });
+            if (message.method === 'initialize') {
+              if (onInitialize) onInitialize({ message, reply, send });
+              else reply({ userAgent: initializeUserAgent });
+            }
             if (message.method === 'configRequirements/read') reply({ requirements: null });
             if (message.method === 'account/read') onAccountRead?.({ message, reply, send });
             if (message.method === 'thread/read') onThreadRead?.({ message, reply, send });

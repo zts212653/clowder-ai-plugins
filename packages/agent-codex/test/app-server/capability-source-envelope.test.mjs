@@ -153,8 +153,8 @@ it('the scoped action reports only the admitted skills and marks other inventori
   const signal = new AbortController().signal;
   try {
     for (const skillsAvailable of [true, false]) {
-      const snapshot = await worker.actions['codex-app-server.capabilitySource'](
-        { sessionId: 'native-session', cwd: '/verified-workspace' },
+      const snapshot = await worker.actions['codex.capabilitySource'](
+        { sessionId: 'native-session', carrier: 'app_server', cwd: '/verified-workspace' },
         {
           signal,
           nativeRuntime: {

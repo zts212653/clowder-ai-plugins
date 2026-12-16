@@ -92,7 +92,7 @@ async function run() {
 
 try {
   await run();
-} catch {
-  process.stderr.write('Claude Code could not prepare or run the admitted session.\n');
+} catch (error) {
+  process.stderr.write(`Claude Code could not prepare or run the admitted session: ${error?.message ?? error}\n`);
   process.exitCode = 1;
 }

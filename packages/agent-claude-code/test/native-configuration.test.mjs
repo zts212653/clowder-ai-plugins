@@ -8,7 +8,7 @@ import { printEnvironment } from '../src/print-profile.mjs';
 import plugin from '../src/adapter.mjs';
 
 test('claude-sdk detection declares a literal claude --version path probe', () => {
-  const plan = declaration.adapters.find(({ id }) => id === 'claude-sdk')
+  const plan = declaration.adapters.find(({ id }) => id === 'claude-code')
     .launchPlan.find(({ id }) => id === 'sdk-detect');
   assert.deepEqual(plan, {
     id: 'sdk-detect',
