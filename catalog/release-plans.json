@@ -662,6 +662,17 @@
       "condition": "Complete independent review and required CI, verify the exact published package, and validate original-instance adoption without altering settings, baselines or ownership. Public activation requires separate scoped compatibility review."
     },
     {
+      "pluginId": "official.companion",
+      "version": "0.1.0-alpha.44",
+      "integrity": "sha512-YUbSXvAqWlTtm8+VzSzGwjDsWvIq1Vol/Mxjt6y7POuLb9LMIJ7oDAk8g8rOVkANboKkCsb5GagI2oBFz9IGXg==",
+      "disposition": "defer",
+      "owner": "opus55",
+      "reviewBy": "2026-12-22T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/339",
+      "reason": "The living body becomes 小导演 (the director-built 宪宪): 逗宪宪 toys (ball, draft sheet, box, paper plane), the plane caught in the air (a low pass and a leaping high pass), the ball taken, thrown and stuck up top again, and quicker play. Contract 0.4.0-candidate.1 and bridge 1.9 are unchanged; the plane is not kept in the scene. The release owner and paired Host/real-desktop acceptance conditions of alpha.43 remain in force.",
+      "condition": "Publish contract 0.4.0-candidate.1 first. Upgrade the home instance only after a cat-cafe Host that announces body-area.sceneFields, sends settings-invalidated and admits this exact archive (F317 Tasks 260/265) is running, and after desktop acceptance on the owner's Mac."
+    },
+    {
       "pluginId": "official.quick-phrases",
       "version": "0.1.0-alpha.3",
       "integrity": "sha512-186xs+a9mgHec3j8zfg1iczgDoL1JldRsi6U0sqgOaTCGcm00BTL0C5ZYxddLxjP2Q8w6On96kwtHtu8OSL+Ig==",
