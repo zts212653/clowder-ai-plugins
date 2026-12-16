@@ -1,14 +1,47 @@
 id: memory
-icon: memory
 ns: memory
+icon: book
+icons:
+  book: '<path d="M12 5c-3-2-6-2-10-1v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-4-1-7-1-10 1Zm0 0v15M5 8h4m-4 4h3m7-4h4m-4 4h3"/>'
 inserts:
   - id: workbench
+    commands: [/remember, /recall, /evidence, /approve, /archive, /reflect]
     anchor: nav.cafe
     at: inside
     part: kids
-    after: memory
     node:
       title: t:memory.title
-      icon: puzzle
+      icon: book
       open:
-        page: memoryPlugin
+        node: memory.workspace
+        page: plug-memory
+        anchor: main
+        as: cover
+        backLabel: true
+views:
+  memory.workspace:
+    route: plug-memory
+    page: true
+    blocks:
+      - type: component
+        use: plugin:official.memory/workspace
+templates:
+  - slot: chat.rich
+    id: receipts
+    keys:
+      - card.approval.F221
+      - card.approval.F231
+      - card.approval.F260
+      - card.approval.F276
+      - card.approval.F321
+      - card.memory_group
+      - card.person_memory_proposal
+      - card.taste_proposal
+      - card.profile_update
+      - card.entity_proposal
+      - card.event_memory_correction
+    node:
+      blocks:
+        - type: component
+          use: plugin:official.memory/receipt
+          props: "@"

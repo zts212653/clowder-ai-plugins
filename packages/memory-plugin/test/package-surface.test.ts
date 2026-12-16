@@ -37,12 +37,29 @@ test('the packaged manifest and the built entrypoint agree on every declared coo
   const pdl = parse(await readFile(new URL('../console/pdl.yaml', import.meta.url), 'utf8'));
   assert.equal(pdl.ns, 'memory');
   assert.equal(pdl.inserts[0].anchor, 'nav.cafe');
-  assert.deepEqual(pdl.inserts[0].node.open, { page: 'memoryPlugin' });
+  assert.equal(pdl.inserts.length, 1);
+  const workbench = pdl.inserts[0];
+  assert.equal(workbench.after, undefined, 'navigation must not depend on a sibling Host item');
+  assert.deepEqual(workbench.commands, ['/remember', '/recall', '/evidence', '/approve', '/archive', '/reflect']);
+  const target = workbench.node.open;
+  assert.equal(target.page, 'plug-memory');
+  const view = pdl.views[target.node];
+  assert.equal(view.route, target.page);
+  assert.equal(view.page, true);
+  assert.deepEqual(view.blocks, [{ type: 'component', use: 'plugin:official.memory/workspace' }]);
+  const component = await readFile(new URL('../console/components/workspace.js', import.meta.url), 'utf8');
+  assert.ok(component.includes('official-memory-workspace'));
+  assert.deepEqual(pdl.templates.map((item: { slot: string }) => item.slot), ['chat.rich']);
 
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as {
+    version: string;
     files: string[];
     exports: Record<string, unknown>;
   };
+  const lock = JSON.parse(await readFile(new URL('../npm-shrinkwrap.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.version, pkg.version);
+  assert.equal(lock.version, pkg.version);
+  assert.equal(lock.packages[''].version, pkg.version);
   assert.ok(pkg.files.includes('console'), 'console must be packaged for the Host to read');
   assert.ok(pkg.files.includes('plugin.yaml'));
   assert.equal(pkg.exports['./manifest'], './plugin.yaml');

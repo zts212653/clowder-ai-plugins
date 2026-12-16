@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/memory-plugin",
-  "version": "0.1.0-candidate.66",
+  "version": "0.1.0-candidate.67",
   "publishConfig": { "access": "public", "tag": "next" },
   "description": "Official Clowder AI memory plugin: thread KV, evidence retrieval and memory business ownership.",
   "license": "MIT",
@@ -27,8 +27,8 @@
     "node": ">=24.0.0 <26.0.0"
   },
   "scripts": {
-    "build": "pnpm clean && tsc -p tsconfig.build.json && node scripts/bundle-entrypoint.mjs",
-    "build:release": "pnpm run build --registry-native",
+    "build": "pnpm clean && tsc -p tsconfig.build.json && node scripts/bundle-entrypoint.mjs && node scripts/build-integrations.mjs dist/integrations",
+    "build:release": "pnpm clean && tsc -p tsconfig.build.json && node scripts/bundle-entrypoint.mjs --registry-native && node scripts/build-integrations.mjs dist/integrations",
     "typecheck": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json",
     "test": "pnpm --filter @clowder-ai/plugin-sdk build && pnpm --filter @clowder-ai/plugin-memory-contract build && pnpm build && node --import tsx --test \"test/**/*.test.ts\"",
     "lint": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json",
