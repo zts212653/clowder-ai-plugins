@@ -72,7 +72,14 @@ if (registryNative) {
     if (!names.includes(localName)) throw new Error(`Missing locally testable SQLite binary ${localName}`);
     await Promise.all(names.map((name) => copyFile(join(verifiedBindings, name), join(nativeDir, name))));
   } else {
-    await copyFile(join(sqlitePackage, 'build', 'Release', 'better_sqlite3.node'), join(nativeDir, localName));
+    try {
+      await copyFile(join(sqlitePackage, 'build', 'Release', 'better_sqlite3.node'), join(nativeDir, localName));
+    } catch (error) {
+      if (error.code !== 'ENOENT' || process.platform !== 'win32' || process.arch !== 'x64') throw error;
+      // A frozen install with lifecycle scripts disabled has no local SQLite binding.
+      const { stageReleaseNative } = await import('./stage-release-native.mjs');
+      await stageReleaseNative(nativeDir, { platform: 'win32-x64', abi: process.versions.modules });
+    }
   }
 
   // Stage the vec0 extension for the current build platform. It is a build-time

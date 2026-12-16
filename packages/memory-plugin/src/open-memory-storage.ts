@@ -23,6 +23,18 @@ import { importPendingRecallActions } from './operations/legacy-recall-actions.j
 
 export { memorySqliteBinding } from './sqlite-binding-path.js';
 
+/**
+ * Windows' `toNamespacedPath(':memory:')` resolves the pseudo-name against the
+ * current directory (`\\?\G:\...\:memory:`), so better-sqlite3 tries to open a
+ * real file and throws SQLITE_CANTOPEN. Keep the in-memory sentinel verbatim and
+ * only add the long-path prefix for genuinely long absolute paths; short paths
+ * also keep their plain name (`db.name`) for diagnostics and tests.
+ */
+export function sqliteOpenPath(path: string): string {
+  if (path === ':memory:' || process.platform !== 'win32' || path.length < 240) return path;
+  return toNamespacedPath(path);
+}
+
 export function loadMemoryVectorExtension(db: Database.Database): boolean {
   if (db.prepare("SELECT 1 FROM pragma_module_list WHERE name='vec0'").get()) return true;
   const platform = process.platform;
@@ -89,7 +101,7 @@ export async function openMemoryStorage(
   let needsProvision = ownsSchema && !existsSync(canonicalPath);
   let maintainLegacyLayout = false;
   if (!needsProvision) {
-    const probe = new Database(toNamespacedPath(canonicalPath), { readonly: true, fileMustExist: true, nativeBinding });
+    const probe = new Database(sqliteOpenPath(canonicalPath), { readonly: true, fileMustExist: true, nativeBinding });
     try {
       needsProvision = ownsSchema && isEmptyEvidence(probe);
       if (!needsProvision) {
@@ -102,9 +114,9 @@ export async function openMemoryStorage(
       probe.close();
     }
   }
-  if (needsProvision) await mkdir(dirname(canonicalPath), { recursive: true });
-  const db = new Database(toNamespacedPath(canonicalPath), { fileMustExist: !needsProvision, nativeBinding });
-  const events = new EventMemoryStore(eventDbPath, (path) => new Database(path === ':memory:' ? path : toNamespacedPath(path), { nativeBinding }));
+  if (needsProvision && canonicalPath !== ':memory:') await mkdir(dirname(canonicalPath), { recursive: true });
+  const db = new Database(sqliteOpenPath(canonicalPath), { fileMustExist: !needsProvision, nativeBinding });
+  const events = new EventMemoryStore(eventDbPath, (path) => new Database(sqliteOpenPath(path), { nativeBinding }));
   try {
     db.pragma('busy_timeout = 5000');
     db.pragma('foreign_keys = ON');

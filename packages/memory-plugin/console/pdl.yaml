@@ -1,14 +1,6 @@
-id: memory
-icon: memory
 ns: memory
-inserts:
-  - id: workbench
-    anchor: nav.cafe
-    at: inside
-    part: kids
-    after: memory
-    node:
-      title: t:memory.title
-      icon: puzzle
-      open:
-        page: memoryPlugin
+icon: memory
+# The Host owns the single `nav.cafe` → `memory` entry (and aliases
+# `memoryPlugin` to the same page) after #2372. The plugin must not insert a
+# second sidebar entry: doing so produced the duplicate "记忆 / 记忆插件" nav
+# (DEF-016). This console document intentionally declares no inserts.
