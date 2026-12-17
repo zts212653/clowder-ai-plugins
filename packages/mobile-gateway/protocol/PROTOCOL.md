@@ -109,9 +109,17 @@ QR payload (a URL string):
 
 ```
 catcafe://pair?v=1&h=<mac-name>.local&ip=<lan-ip>&p=<port>&fp=<sha256-hex>&c=<one-time-code>
+catcafe://pair?v=1&pub=<public-hostname>&p=<port>&fp=<sha256-hex>&c=<one-time-code>
 ```
 
 The code expires after 5 minutes and works once.
+
+The second form is used when the settings name a public address (a Cloudflare tunnel hostname routed to the
+gateway). The gateway then listens on `127.0.0.1` only, and the app talks to `https://<public-hostname>` (port 443)
+and nothing else, checking the certificate with the system trust store, since the tunnel presents Cloudflare's
+publicly issued one; `p` and `fp` stay in the link but are not used for it. In the first form the app tries the IP,
+then the `.local` name, and accepts only the certificate whose SHA-256 is `fp`. A link carries `pub` or at least one
+of `h` and `ip`; `pub` is a lowercase DNS name.
 
 `POST /v1/pair` `{"code": "...", "deviceName": "iPhone", "platform": "ios" | "watchos"}`
 → `200` `{"deviceId": "...", "deviceKey": "...", "ownerName": "..."}` (fixture `pair.response.json`)
@@ -119,7 +127,7 @@ The code expires after 5 minutes and works once.
 A watch cannot scan the code. The paired phone asks for a key of the watch's own:
 `POST /v1/devices/watch` `{"deviceName": "Apple Watch"}` with the phone's key → `200 {"deviceId", "deviceKey"}`;
 `403 phone_only` with any other device's key. The phone hands the watch what it paired with (Mac name, LAN IP,
-port, certificate fingerprint) and this key over WatchConnectivity, once; from then on the watch talks to the
+port, certificate fingerprint, public hostname) and this key over WatchConnectivity, once; from then on the watch talks to the
 gateway itself, without the phone. One watch per phone: asking again replaces the key handed out before, which
 stops working at once. Revoking the phone on the settings page revokes the watch it paired too (a lost phone
 takes the key it handed out with it); revoking the watch leaves the phone.

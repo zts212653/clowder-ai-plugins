@@ -183,7 +183,7 @@ struct AllSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             sectionHead("这台 Mac", nil)
             HStack {
-                Text(app.paired.map { $0.endpoint.host ?? $0.endpoint.ip ?? "Mac" } ?? "Mac")
+                Text(app.paired?.endpoint.displayName ?? "Mac")
                     .font(.system(size: 14))
                     .foregroundStyle(Palette.body)
                     .lineLimit(1)

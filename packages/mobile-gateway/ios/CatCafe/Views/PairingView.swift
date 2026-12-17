@@ -28,7 +28,7 @@ struct PairingView: View {
                     Text("连上家里的 Mac")
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(Palette.ink)
-                    Text("在 Mac 上打开 Cat Café 的手机配对码，用这里扫一下。手机和 Mac 要连同一个 Wi‑Fi。")
+                    Text("在 Mac 上打开 Cat Café 的手机配对码，用这里扫一下。Mac 没填外网地址时，手机要和它连同一个 Wi‑Fi。")
                         .font(.system(size: 15))
                         .lineSpacing(4)
                         .foregroundStyle(Palette.body)
@@ -190,7 +190,11 @@ struct PairingView: View {
             case .certificateMismatch:
                 error = "连到的不是配对码里那台 Mac（证书对不上），没有继续。"
             case .unreachable:
-                error = "连不上家里的 Mac。确认手机和 Mac 在同一个 Wi‑Fi、Mac 上的 Cat Café 开着。"
+                if let tunnel = link.endpoint.tunnelHost {
+                    error = "连不上家里的 Mac（经 \(tunnel)）。确认手机能上网、Mac 上的 Cat Café 开着。"
+                } else {
+                    error = "连不上家里的 Mac。确认手机和 Mac 在同一个 Wi‑Fi、Mac 上的 Cat Café 开着。"
+                }
             default:
                 error = AppModel.describe(gateway)
             }

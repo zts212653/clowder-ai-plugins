@@ -29,7 +29,8 @@ public enum GatewayError: Error, Equatable, Sendable {
 }
 
 /// Talks to the mobile gateway over HTTPS with the pinned certificate.
-/// Tries the LAN IP first and then the `.local` name, and remembers the one that answered.
+/// Tries the LAN IP first and then the `.local` name, and remembers the one that answered;
+/// behind a tunnel it talks to the tunnel's hostname alone, checked by the system's trust store.
 public final class GatewayClient: @unchecked Sendable {
     public let endpoint: GatewayEndpoint
     private let deviceKey: String?
@@ -61,7 +62,7 @@ public final class GatewayClient: @unchecked Sendable {
     init(endpoint: GatewayEndpoint, deviceKey: String?, protocolClasses: [AnyClass]?) {
         self.endpoint = endpoint
         self.deviceKey = deviceKey
-        trust = PinnedTrustDelegate(expectedFingerprint: endpoint.fingerprint)
+        trust = PinnedTrustDelegate(expectedFingerprint: endpoint.fingerprint, systemTrustedHost: endpoint.tunnelHost)
 
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 10
