@@ -13,7 +13,6 @@ import {
   inspectNotificationState,
   markNotificationLoginInvalid,
   pollNotificationPairing,
-  recordNotificationTarget,
   startNotificationPairing,
   targetLabel,
   validateRequestId,
@@ -198,6 +197,7 @@ export function createWeixinNotificationActions(host: NotificationActionHost) {
           staleSession = fields.staleSession;
           await finishNotificationTest({
             storage,
+            generation,
             testId: began.testId,
             state,
             ...(outcome.outcome === 'failed' ? { reason: outcome.reason } : {}),
@@ -284,6 +284,7 @@ export function createWeixinNotificationActions(host: NotificationActionHost) {
         const fields = outcomeFields(outcome);
         await finishNotificationDelivery({
           storage,
+          generation,
           requestId,
           state: fields.state,
           staleSession: fields.staleSession,
@@ -309,7 +310,6 @@ export async function consumeNotificationPairingForHost(
 ): Promise<{ consumed: boolean; paired?: boolean }> {
   try {
     const { token } = await readContext(host);
-    if (!token) return { consumed: false };
     return await consumeNotificationPairing({
       storage: asStorage(host),
       token,
@@ -328,22 +328,6 @@ export async function consumeNotificationPairingForHost(
         error instanceof NotificationTargetError ||
         /^绑定(?:\s|[:：])*\d{0,12}\s*$/.test(message.text.trim()),
     };
-  }
-}
-
-export async function recordObservedNotificationTarget(
-  host: NotificationActionHost,
-  message: { chatId: string; groupId?: string },
-): Promise<void> {
-  if (message.groupId) return;
-  try {
-    const { token } = await readContext(host);
-    if (!token) return;
-    await recordNotificationTarget({ storage: asStorage(host), token, chatId: message.chatId });
-  } catch (error) {
-    host.log('warn', 'Weixin reminder target observation failed', {
-      errorName: error instanceof Error ? error.name : 'unknown',
-    });
   }
 }
 
@@ -373,8 +357,8 @@ export async function acknowledgeNotificationLoginForHost(
   }
 }
 
-export async function markNotificationLoginInvalidForHost(host: NotificationActionHost): Promise<void> {
-  await markNotificationLoginInvalid({ storage: asStorage(host) });
+export async function markNotificationLoginInvalidForHost(host: NotificationActionHost, token: string): Promise<void> {
+  await markNotificationLoginInvalid({ storage: asStorage(host), token });
 }
 
 export function notificationErrorResult(error: unknown): { code: string; message: string } {

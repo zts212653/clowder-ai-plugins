@@ -557,6 +557,7 @@ export class WeixinAdapter {
     const poll = async (): Promise<void> => {
       while (this.polling) {
         try {
+          const pollingToken = this.botToken;
           this.pollAbortController = new AbortController();
           const body: Record<string, unknown> = {
             get_updates_buf: this.getUpdatesBuf || '',
@@ -578,6 +579,7 @@ export class WeixinAdapter {
           }
 
           const raw = (await res.json()) as ILinkUpdate;
+          if (!this.polling || pollingToken !== this.botToken) continue;
           const { messages, newCursor, sessionExpired } = this.parseUpdates(raw);
 
           if (messages.length > 0) {
@@ -595,6 +597,7 @@ export class WeixinAdapter {
           let hasHandlerError = false;
 
           for (const msg of messages) {
+            if (!this.polling || pollingToken !== this.botToken) break;
             const tokenHash = msg.contextToken.slice(-8);
             this.contextTokens.set(msg.chatId, msg.contextToken);
             this.persistSessionState();
@@ -1198,8 +1201,11 @@ export class WeixinAdapter {
     chatId: string,
     body: Record<string, unknown>,
   ): Promise<void> {
+    const sendingToken = this.botToken;
     for (let attempt = 1; attempt <= SENDMESSAGE_MAX_ATTEMPTS; attempt++) {
+      if (sendingToken !== this.botToken) throw new Error('Weixin login changed');
       const { data, rawText } = await this.postSendMessageOnce(operation, chatId, body);
+      if (sendingToken !== this.botToken) throw new Error('Weixin login changed');
       const errorCode = data.errcode !== undefined ? data.errcode : data.ret;
 
       this.log.debug({ chatId, rawText }, `[WeixinAdapter] ${operation} raw response`);

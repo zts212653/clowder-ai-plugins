@@ -28,7 +28,6 @@ import { connectorCommandFacts } from './command-ingress.js';
 import {
   consumeNotificationPairingForHost,
   markNotificationLoginInvalidForHost,
-  recordObservedNotificationTarget,
   type NotificationActionHost,
 } from './notification-actions.js';
 
@@ -129,10 +128,6 @@ async function createMessageBridge(context: FeatureContext, reply: Parameters<ty
         ...(message.externalGroupId ? { groupId: message.externalGroupId } : {}),
       });
       if (pairing.consumed) return;
-      await recordObservedNotificationTarget(notificationHost, {
-        chatId: message.externalConversationId,
-        ...(message.externalGroupId ? { groupId: message.externalGroupId } : {}),
-      });
       await routeCommand(connectorCommandFacts(message), async () => {
         const thread = await threadMappings(context).ensureByKey(message.externalConversationId, { title: `WeChat ${message.externalConversationId}`.slice(0, 200) });
         await subscribe(thread.id);
@@ -296,8 +291,8 @@ export function createWeixinPluginModule(createRuntime: RuntimeFactory = createW
           },
           state: sessionStatePort(context),
           host: { deliver: bridge.deliver },
-          onSessionExpired: () => {
-            void markNotificationLoginInvalidForHost(context as unknown as NotificationActionHost).catch((error) => {
+          onSessionExpired: (expiredToken) => {
+            void markNotificationLoginInvalidForHost(context as unknown as NotificationActionHost, expiredToken).catch((error) => {
               context.log('warn', 'Weixin reminder login-invalid state could not be recorded', {
                 errorName: error instanceof Error ? error.name : 'unknown',
               });

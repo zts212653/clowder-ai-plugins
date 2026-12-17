@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createWeixinSettings } from './settings.js';
+import { consumeNotificationPairing } from './notification-targets.js';
 import {
   acknowledgeNotificationLoginForHost,
   consumeNotificationPairingForHost,
-  recordObservedNotificationTarget,
 } from './notification-actions.js';
 
 function memoryStorage() {
@@ -123,7 +123,7 @@ test('pairing consumes only the exact private-chat command and never authorizes 
     text: `绑定 ${started.code}`,
     groupId: 'room-1',
   });
-  assert.equal(group.consumed, false);
+  assert.equal(group.consumed, true, 'drop reserved commands without pairing or forwarding to cats');
   assert.equal(group.paired, undefined);
   let overview = await f.call('inspect');
   assert.equal(overview.targets.length, 0, 'a group message is never a reminder target');
@@ -335,10 +335,55 @@ test('a stale provider session marks login invalid; a fresh login acknowledgemen
   }
 });
 
+test('starting a test for B invalidates the test for A, even on a late confirmation', async () => {
+  const f = fixture();
+  const a = await pairTarget(f);
+  const b = await pairTarget(f, 'chat-b', 'ctx-b');
+  const { generation } = await f.call('inspect');
+  const network = fakeWeixinFetch(accepted);
+  try {
+    const first = await f.call('test', { generation, targetRef: a.targetRef, requestId: 'request-A' });
+    await f.call('test', { generation, targetRef: b.targetRef, requestId: 'request-B' });
+    await assert.rejects(f.call('confirm', first), /失效/);
+  } finally { network.restore(); }
+});
+
+for (const action of ['test', 'send']) {
+  test(`late ${action} failure must not invalidate another login`, async () => {
+    const f = fixture();
+    const { targetRef } = await pairTarget(f);
+    const { generation } = await f.call('inspect');
+    const network = fakeWeixinFetch(async () => {
+      if (action === 'send' && network.requests.length === 1) return accepted();
+      f.setToken('token-b');
+      await f.call('inspect');
+      return new Response(JSON.stringify({ errcode: -14 }));
+    });
+    try {
+      if (action === 'send') {
+        await f.call('confirm', await f.call('test', { generation, targetRef, requestId: 'prepare-1' }));
+      }
+      await f.call(action, { generation, targetRef, requestId: 'request-1', text: '提醒' });
+      assert.equal((await f.call('inspect')).loggedIn, true);
+    } finally { network.restore(); }
+  });
+}
+
+test('expired pairing commands never reach the cat bridge', async () => {
+  const f = fixture();
+  const p = await f.call('pair-start');
+  const result = await consumeNotificationPairing({ storage: f.storage, token: 'token-a', chatId: 'chat-a',
+    text: `绑定 ${p.code}`, now: p.expiresAt + 1 });
+  assert.deepEqual(result, { consumed: true });
+  assert.equal((await f.call('inspect')).targets.length, 0);
+});
+
 test('disconnect clears notification authorization while ordinary observation does not create a binding', async () => {
   const f = fixture();
   await f.setContexts({ 'chat-a': 'ctx-a' });
-  await recordObservedNotificationTarget(f.host, { chatId: 'chat-a' });
+  assert.equal((await consumeNotificationPairingForHost(f.host, { chatId: 'chat-a', text: '你好' })).consumed, false);
+  assert.equal((await f.call('inspect')).targets.length, 0);
+  await pairTarget(f);
   let overview = await f.call('inspect');
   assert.equal(overview.targets.length, 1);
   const original = globalThis.fetch;

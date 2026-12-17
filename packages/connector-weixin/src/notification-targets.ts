@@ -8,7 +8,8 @@ import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
  * rechecks the current login generation and exact private-chat target.
  */
 
-export const NOTIFICATION_STATE_KEY = 'weixin.notification.v1';
+// v1 also contained unverified contacts from ordinary inbound messages.
+export const NOTIFICATION_STATE_KEY = 'weixin.notification.v2';
 const PAIRING_TTL_MS = 5 * 60_000;
 const PAIRING_MAX_ATTEMPTS = 5;
 const TEST_TTL_MS = 10 * 60_000;
@@ -408,47 +409,6 @@ export async function inspectNotificationState(input: {
   };
 }
 
-export async function recordNotificationTarget(input: {
-  storage: NotificationStorage;
-  token: string;
-  chatId: string;
-  now?: number;
-}): Promise<void> {
-  const token = input.token.trim();
-  if (!token || !input.chatId) return;
-  const now = input.now ?? Date.now();
-  await mutate(input.storage, (current) => {
-    const state = rotateAuth(current, token, now);
-    if (!state.auth) return { state, value: undefined };
-    // A freshly observed inbound message is proof that this login is live
-    // again; only a new QR login or inbound clears an earlier stale-session
-    // marker. Merely inspecting or attempting delivery never clears it.
-    const liveState = state.authInvalidAt ? { ...state, authInvalidAt: 0 } : state;
-    const existing = state.targets.find((row) => row.chatId === input.chatId);
-    if (existing) {
-      return {
-        state: {
-          ...liveState,
-          targets: state.targets.map((row) =>
-            row.targetRef === existing.targetRef ? { ...row, lastSeenAt: now } : row,
-          ),
-        },
-        value: undefined,
-      };
-    }
-    const targetRef = `wt_${randomBytes(10).toString('base64url')}`;
-    return {
-      state: {
-        ...liveState,
-        targets: [...state.targets, { targetRef, chatId: input.chatId, createdAt: now, lastSeenAt: now }].slice(
-          -MAX_TARGETS,
-        ),
-      },
-      value: undefined,
-    };
-  });
-}
-
 export async function startNotificationPairing(input: {
   storage: NotificationStorage;
   token: string;
@@ -464,11 +424,6 @@ export async function startNotificationPairing(input: {
     const state = rotateAuth(current, token, now);
     if (!state.auth) throw new NotificationTargetError('needs_login', '请先用微信扫码登录');
     if (state.authInvalidAt) throw new NotificationTargetError('needs_login', '微信登录已失效，请重新扫码');
-    const keep = state.pairings.filter(
-      (row) =>
-        (row.consumedAt !== undefined && now - row.consumedAt < PAIRING_TTL_MS) ||
-        (row.consumedAt === undefined && row.expiresAt > now),
-    );
     const record: PairingRecord = {
       pairingId,
       codeHash: codeHash(pairingId, code, state.auth.generation),
@@ -476,7 +431,7 @@ export async function startNotificationPairing(input: {
       expiresAt,
       attempts: 0,
     };
-    return { state: { ...state, pairings: [...keep, record].slice(-5) }, value: undefined };
+    return { state: { ...state, pairings: [record], tests: state.tests.map(row => ({ ...row, superseded: true })) }, value: undefined };
   });
   return { pairingId, code, expiresAt };
 }
@@ -490,16 +445,13 @@ export async function pollNotificationPairing(input: {
   const now = input.now ?? Date.now();
   const { state } = await readEntry(input.storage);
   const pairing = state.pairings.find((row) => row.pairingId === input.pairingId);
-  if (!pairing) return { state: 'expired' };
+  if (!pairing || state.authInvalidAt || !state.auth || state.auth.tokenFingerprint !== tokenFingerprint(input.token.trim())) return { state: 'expired' };
   if (pairing.consumedAt !== undefined) {
     return pairing.targetRef && state.targets.some((row) => row.targetRef === pairing.targetRef)
       ? { state: 'paired', targetRef: pairing.targetRef }
       : { state: 'failed' };
   }
   if (pairing.expired || pairing.attempts >= PAIRING_MAX_ATTEMPTS || now > pairing.expiresAt) {
-    return { state: 'expired' };
-  }
-  if (!state.auth || state.auth.tokenFingerprint !== tokenFingerprint(input.token.trim())) {
     return { state: 'expired' };
   }
   return { state: 'waiting' };
@@ -518,23 +470,18 @@ export async function consumeNotificationPairing(input: {
   groupId?: string;
   now?: number;
 }): Promise<{ consumed: boolean; paired?: boolean }> {
-  if (input.groupId) return { consumed: false };
   const match = /^绑定(?:\s|[:：])*(\d{0,12})\s*$/.exec(input.text.trim());
   if (!match) return { consumed: false };
+  if (input.groupId || !input.token.trim() || !input.chatId) return { consumed: true };
   const now = input.now ?? Date.now();
   const token = input.token.trim();
   const digits = match[1]?.length === 6 ? match[1] : '';
   try {
     return await mutate<{ consumed: boolean; paired?: boolean }>(input.storage, (current) => {
-      const state = rotateAuth(current, token, now);
-      const recent = state.pairings.some(
-        (row) =>
-          row.createdAt <= now &&
-          now - row.createdAt < PAIRING_TTL_MS &&
-          (row.consumedAt === undefined || now - row.consumedAt < PAIRING_TTL_MS),
-      );
-      if (!recent) return { state, value: { consumed: false } };
-      if (!state.auth) return { state, value: { consumed: true } };
+      const state = current;
+      if (!state.auth || state.authInvalidAt || state.auth.tokenFingerprint !== tokenFingerprint(token)) {
+        return { state, value: { consumed: true } };
+      }
       const pairing = [...state.pairings]
         .reverse()
         .find((row) => row.consumedAt === undefined && row.expiresAt > now && row.attempts < PAIRING_MAX_ATTEMPTS);
@@ -617,8 +564,11 @@ export async function beginNotificationTest(input: {
       throw new NotificationTargetError('auth_changed', '微信登录已变化，请重新选择接收微信');
     }
     const target = findUsableTarget(state, input.sessionState, input.targetRef);
-    const duplicate = state.tests.find((row) => row.requestId === requestId && row.targetRef === input.targetRef);
+    const duplicate = state.tests.find((row) => row.requestId === requestId);
     if (duplicate) {
+      if (duplicate.targetRef !== input.targetRef || duplicate.superseded || now >= duplicate.expiresAt) {
+        throw new NotificationTargetError('test_invalid', '测试已失效，请重新发送测试提醒');
+      }
       return {
         state,
         value: {
@@ -630,9 +580,7 @@ export async function beginNotificationTest(input: {
         },
       };
     }
-    const nowState = state.tests.map((row) =>
-      row.targetRef === input.targetRef ? { ...row, superseded: true } : row,
-    );
+    const nowState = state.tests.map((row) => ({ ...row, superseded: true }));
     const record: TestRecord = {
       testId: randomUUID(),
       requestId,
@@ -659,6 +607,7 @@ export async function beginNotificationTest(input: {
 
 export async function finishNotificationTest(input: {
   storage: NotificationStorage;
+  generation: string;
   testId: string;
   state: Exclude<TestState, 'sending'>;
   reason?: string;
@@ -666,7 +615,9 @@ export async function finishNotificationTest(input: {
   now?: number;
 }): Promise<void> {
   await mutate(input.storage, (current) => ({
-    state: {
+    state: current.auth?.generation !== input.generation || !current.tests.some(row =>
+      row.testId === input.testId && !row.superseded && row.state === 'sending'
+    ) ? current : {
       ...current,
       ...(input.staleSession ? { authInvalidAt: current.authInvalidAt || (input.now ?? Date.now()) } : {}),
       tests: current.tests.map((row) =>
@@ -790,13 +741,16 @@ export async function beginNotificationDelivery(input: {
 
 export async function finishNotificationDelivery(input: {
   storage: NotificationStorage;
+  generation: string;
   requestId: string;
   state: Exclude<DeliveryState, 'sending'>;
   staleSession?: boolean;
   now?: number;
 }): Promise<void> {
   await mutate(input.storage, (current) => ({
-    state: {
+    state: current.auth?.generation !== input.generation || !current.deliveries.some(row =>
+      row.requestId === input.requestId && row.generation === input.generation && row.state === 'sending'
+    ) ? current : {
       ...current,
       ...(input.staleSession ? { authInvalidAt: current.authInvalidAt || (input.now ?? Date.now()) } : {}),
       deliveries: current.deliveries.map((row) =>
@@ -843,11 +797,13 @@ export async function acknowledgeNotificationLogin(input: {
 /** Record that the provider rejected the active login while polling. */
 export async function markNotificationLoginInvalid(input: {
   storage: NotificationStorage;
+  token: string;
   now?: number;
 }): Promise<void> {
   const now = input.now ?? Date.now();
   await mutate(input.storage, (current) => ({
-    state: current.auth && !current.authInvalidAt ? { ...current, authInvalidAt: now } : current,
+    state: current.auth?.tokenFingerprint === tokenFingerprint(input.token) && !current.authInvalidAt
+      ? { ...current, authInvalidAt: now } : current,
     value: undefined,
   }));
 }
