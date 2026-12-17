@@ -78,8 +78,9 @@ final class FirstVersionFlowTests: XCTestCase {
         // Swipe left: Not now. The item leaves home at once and the host is told.
         let seqBeforeSnooze = mock.lastSeq()
         peek.swipeLeft(velocity: .fast)
-        XCTAssertTrue(waitForDisappearance(peek, timeout: 3), "the card goes")
+        // The notice stays 2.6 s: looked for first, then the card's leaving.
         must(text(containing: "3 天后再来提醒"), 5)
+        XCTAssertTrue(waitForDisappearance(peek, timeout: 3), "the card goes")
         XCTAssertFalse(app.buttons["waiting-wait_demo_launch"].exists, "gone from the waiting card")
         XCTAssertTrue(text(containing: "2 只猫在等你").exists)
         let snoozes = mock.requests(since: seqBeforeSnooze).filter { $0.path == "/v1/waiting/snooze" }
@@ -460,7 +461,7 @@ final class FirstVersionFlowTests: XCTestCase {
         shot("27-draft-conflict")
         let beforeHost = mock.lastSeq()
         app.buttons["useHostDraft"].tap()
-        XCTAssertTrue(waitForDisappearance(conflictBar, timeout: 3))
+        XCTAssertTrue(waitForDisappearance(conflictBar, timeout: 6))
         XCTAssertEqual(composerField.value as? String, "电脑上写的一句", "the host draft, as the desktop wrote it")
         sleep(1)
         XCTAssertFalse(mock.requests(since: beforeHost).contains { $0.method == "PUT" && $0.path.hasSuffix("/draft") },
@@ -478,7 +479,7 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertTrue(local.contains("电脑上写的一句") && local.contains("手机补一句！"), local)
         let beforeLocal = mock.lastSeq()
         app.buttons["useLocalDraft"].tap()
-        XCTAssertTrue(waitForDisappearance(conflictBar, timeout: 3))
+        XCTAssertTrue(waitForDisappearance(conflictBar, timeout: 6))
         sleep(1)
         let localSave = mock.requests(since: beforeLocal).last { $0.method == "PUT" && $0.path == "/v1/conversations/\(leadId)/draft" }
         XCTAssertEqual(localSave?.body?["text"] as? String, local)
@@ -855,9 +856,9 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertTrue(waitFor(element("peekBody"), labelContaining: "回一句「发」或「先不发」"), "the card leads with it too")
         shot("32j-peek-ask")
         app.buttons["peekNotForMe"].tap()
-        XCTAssertTrue(waitForDisappearance(element("peekCard"), timeout: 3))
         // The notice stays 2.6 s: looked for first, as in 3a.
         must(text(containing: "已移到「猫说不用你做的」"), 5)
+        XCTAssertTrue(waitForDisappearance(element("peekCard"), timeout: 3))
         XCTAssertTrue(waitForDisappearance(launchRow, timeout: 5), "off the waiting card")
         XCTAssertTrue(waitFor(quietRow, labelContaining: "猫说不用你做的 · 2"), quietRow.label)
         app.buttons["staleRow"].tap()

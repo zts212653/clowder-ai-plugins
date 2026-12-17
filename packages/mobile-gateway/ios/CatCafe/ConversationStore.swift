@@ -149,15 +149,9 @@ final class ConversationStore {
     init(id: String, app: AppModel) {
         self.id = id
         self.app = app
-        // Builds before the host draft kept a local draft under draft-<id>: move it into the
-        // pending buffer once (it is saved to the host from there) and drop the old key.
-        if let legacy = app.disk.read(key: LocalKeys.legacyDraft(id)) {
-            app.disk.remove(key: LocalKeys.legacyDraft(id))
-            let text = String(decoding: legacy, as: UTF8.self)
-            if !text.isEmpty, app.disk.read(key: LocalKeys.pendingDraft(id)) == nil {
-                app.disk.write(PendingDraft(text: text, revision: 0), key: LocalKeys.pendingDraft(id))
-            }
-        }
+        // Builds before the host draft kept a local draft under draft-<id>: its words move into the
+        // pending buffer, beside any newer ones, and the old file goes only once they are written.
+        PendingDraft.moveLegacy(of: id, in: app.disk)
         pending = app.disk.read([PendingMessage].self, key: LocalKeys.outbox(id)) ?? []
         pictures = (app.disk.read([OutgoingImage].self, key: LocalKeys.pictures(id)) ?? []).compactMap(ComposerPicture.init(sending:))
         // Anything still "sending" from a previous launch is unknown; offer 重试 (same clientId, no duplicate).

@@ -247,8 +247,7 @@ final class PictureFlowTests: XCTestCase {
         must(text(containing: "没确认送到"), 10)
         sleep(1)
         shot("k02-kept-after-pairing-again")
-        let sends = mock.requests(since: before).filter { $0.method == "POST" && $0.path == "/v1/conversations/\(garden)/messages" }
-        XCTAssertEqual(sends.count, 1, "the kept send waits for 重试; it is not sent again on its own")
+        assertNotSentAgainOnItsOwn(mock.requests(since: before).filter { $0.method == "POST" && $0.path == "/v1/conversations/\(garden)/messages" })
     }
 
     /// Another certificate (here a second mock with its own: another fingerprint, the same conversations), then back
@@ -267,7 +266,8 @@ final class PictureFlowTests: XCTestCase {
         let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
         let before = mock.lastSeq()
         let beforeRenewed = mockRenewed.lastSeq()
-        _ = mock.call("POST", "/dev/send-delay", body: ["ms": 120000])
+        // Held past the whole test (about 2.5 minutes): back on the first Mac it must still be unconfirmed, not delivered.
+        _ = mock.call("POST", "/dev/send-delay", body: ["ms": 300000])
         let field = element("composerField")
         field.tap()
         field.typeText("续证前还没确认的一句")
@@ -276,6 +276,18 @@ final class PictureFlowTests: XCTestCase {
         tapSend()
         waitCount(composerPictures, 0)
         must(text(containing: "续证前还没确认的一句"), 10)
+        pickPhotos(1)
+        waitCount(composerPictures, 1, timeout: 15)
+        // A conversation that is not on home (a star's sub-conversation, opened from 全部): a picture left in its
+        // composer is listed under its title too.
+        let kid = "thread_demo_kid_sky"
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "全部")).firstMatch.tap()
+        let kidRow = app.buttons["row-\(kid)"]
+        for _ in 0..<8 where !(kidRow.exists && kidRow.isHittable) { app.swipeUp() }
+        must(kidRow, 5)
+        kidRow.tap()
+        must(element("composerField"), 10)
         pickPhotos(1)
         waitCount(composerPictures, 1, timeout: 15)
 
@@ -298,6 +310,7 @@ final class PictureFlowTests: XCTestCase {
         must(text(containing: "续证前还没确认的一句"), 10)
         must(text(containing: "没确认送到"), 5)
         must(app.buttons["copyEarlier"], 5)
+        must(text(containing: "星图移植"), 5) // the sub-conversation's title, though it was never on home
         XCTAssertFalse(app.buttons["bringBack"].exists, "read-only: nothing is brought into another Mac's store")
         shot("n03-read-only")
         app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -314,8 +327,7 @@ final class PictureFlowTests: XCTestCase {
         must(text(containing: "没确认送到"), 10)
         shot("n04-back-on-the-first-mac")
         let path = "/v1/conversations/\(reading)/messages"
-        XCTAssertEqual(mock.requests(since: before).filter { $0.method == "POST" && $0.path == path }.count, 1,
-                       "the kept send waits for 重试; it is not sent again on its own")
+        assertNotSentAgainOnItsOwn(mock.requests(since: before).filter { $0.method == "POST" && $0.path == path })
         XCTAssertEqual(mockRenewed.requests(since: beforeRenewed).filter { $0.method == "POST" && $0.path == path }.count, 0,
                        "nothing of the first pairing reaches the second")
     }
@@ -407,6 +419,15 @@ final class PictureFlowTests: XCTestCase {
 
     private func text(containing fragment: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch
+    }
+
+    /// The kept send waits for 重试: the phone never sends it again by itself, as a new message (another clientId) or
+    /// as a retry. Its one send may reach the mock twice: one that times out on the Mac's first address is tried on
+    /// the next with the same clientId, and the gateway answers both with that one send.
+    private func assertNotSentAgainOnItsOwn(_ sends: [MockGateway.Request], file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(sends.isEmpty, "it was sent once", file: file, line: line)
+        XCTAssertEqual(Set(sends.compactMap { $0.body?["clientId"] as? String }).count, 1, "one message", file: file, line: line)
+        XCTAssertFalse(sends.contains { $0.body?["retry"] as? Bool == true }, "not retried on its own", file: file, line: line)
     }
 
     private func must(_ element: XCUIElement, _ timeout: TimeInterval, file: StaticString = #filePath, line: UInt = #line) {

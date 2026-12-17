@@ -23,8 +23,10 @@ public struct DiskStore: Sendable {
         return directory.appendingPathComponent(String(safe))
     }
 
-    public func write(_ data: Data, key: String) {
-        try? data.write(to: url(for: key), options: [.atomic])
+    /// Returns whether it was written.
+    @discardableResult
+    public func write(_ data: Data, key: String) -> Bool {
+        (try? data.write(to: url(for: key), options: [.atomic])) != nil
     }
 
     public func read(key: String) -> Data? {
@@ -35,8 +37,11 @@ public struct DiskStore: Sendable {
         try? FileManager.default.removeItem(at: url(for: key))
     }
 
-    public func write<T: Encodable>(_ value: T, key: String) {
-        if let data = try? JSONEncoder().encode(value) { write(data, key: key) }
+    /// Returns whether it was written.
+    @discardableResult
+    public func write<T: Encodable>(_ value: T, key: String) -> Bool {
+        guard let data = try? JSONEncoder().encode(value) else { return false }
+        return write(data, key: key)
     }
 
     public func read<T: Decodable>(_ type: T.Type, key: String) -> T? {

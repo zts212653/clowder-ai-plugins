@@ -198,6 +198,9 @@ struct PairingView: View {
             default:
                 error = AppModel.describe(gateway)
             }
+        } catch is PairingFolders.CannotWrite {
+            lastScanned = nil
+            error = "手机存储写不进去，这次没有配对，Mac 那边也没动。空出一些空间后再扫一次。"
         } catch {
             lastScanned = nil
             self.error = "没存进钥匙串：\(error.localizedDescription)"

@@ -78,10 +78,11 @@ final class AppModel {
     @ObservationIgnored private var verdictWrites: [String: Task<Bool, Never>] = [:]
 
     init() {
-        if let saved = pairingStore.load() {
+        let saved = pairingStore.load()
+        // The saved pairing's folder (on the first launch of per-pairing folders, the old single store becomes it).
+        disk = folders.atLaunch(saved: saved?.gateway.endpoint.fingerprint)
+        if let saved {
             paired = saved.gateway
-            // Builds before per-pairing folders kept one store, always this pairing's: it becomes this folder.
-            disk = folders.store(for: saved.gateway.endpoint.fingerprint, adoptingLegacy: true)
             client = GatewayClient(endpoint: saved.gateway.endpoint, deviceKey: saved.deviceKey)
             phase = .paired
             if let data = disk.read(key: "home.json"), let cached = try? JSONDecoder().decode(HomeResponse.self, from: data) {
@@ -113,14 +114,17 @@ final class AppModel {
     // MARK: Pairing
 
     func pair(with link: PairingLink) async throws {
+        // The folder first, before the Mac is asked: a pairing whose drafts the phone cannot keep does not start
+        // (`PairingFolders.CannotWrite`). The same Mac (by its certificate, over the LAN or a tunnel alike) opens
+        // its folder as he left it: unconfirmed sends show 「没确认送到」 for him to send again. Other pairings'
+        // folders stay read-only.
+        let folder = try folders.open(for: link.endpoint.fingerprint, macName: link.endpoint.displayName)
         let pairing = GatewayClient(endpoint: link.endpoint, deviceKey: nil)
         let response = try await pairing.pair(code: link.code, deviceName: UIDevice.current.name)
         let gateway = PairedGateway(endpoint: link.endpoint, deviceId: response.deviceId, ownerName: response.ownerName, pairedAt: Date().epochMs)
         try pairingStore.save(gateway, deviceKey: response.deviceKey)
         dropStores()
-        // The same Mac (by its certificate, over the LAN or a tunnel alike) opens its folder as he left it:
-        // unconfirmed sends show 「没确认送到」 for him to send again. Other pairings' folders stay read-only.
-        disk = folders.store(for: link.endpoint.fingerprint)
+        disk = folder
         refreshEarlier()
         home = nil
         ledger = HomeLedger()
@@ -153,7 +157,7 @@ final class AppModel {
         if let paired {
             let names = (try? FileManager.default.contentsOfDirectory(atPath: disk.directory.path)) ?? []
             let ids = Set(names.compactMap { LocalKeys.Unsent(fileName: $0)?.conversationId })
-            let titles = Dictionary(uniqueKeysWithValues: ids.compactMap { id in knownConversation(id).map { (id, $0.title) } })
+            let titles = Dictionary(uniqueKeysWithValues: ids.compactMap { id in conversationTitle(id).map { (id, $0) } })
             folders.close(disk, fingerprint: paired.endpoint.fingerprint, macName: paired.endpoint.displayName, titles: titles)
         }
         watchAsked = false
@@ -174,6 +178,13 @@ final class AppModel {
         phase = .pairing(notice: notice)
         disk = folders.unpairedStore
         refreshEarlier()
+    }
+
+    /// A conversation's title as this Mac has it, wherever the phone knows it from: home, an open conversation, or
+    /// the conversation's cached page (one opened from 「全部」 is not on home).
+    private func conversationTitle(_ id: String) -> String? {
+        knownConversation(id)?.title ?? stores[id]?.conversation?.title
+            ?? disk.read(ConversationDetail.self, key: "conversation-\(id)")?.conversation.title
     }
 
     // MARK: Earlier pairings

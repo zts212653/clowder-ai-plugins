@@ -305,6 +305,7 @@ class State:
         # Host uploads by path (made-up pictures and the ones sent from the phone): (mime, bytes).
         self.media = {}
         self.send_delay_ms = 0
+        self.sends_on_way = {}            # clientId -> Event set when that send is answered
         # The gateway counts its starts in its data folder; the mock keeps none, so it starts from the
         # clock in seconds (each mock start orders after the last), then counts up on /dev/restart.
         self.run = int(time.time())
@@ -1196,6 +1197,30 @@ class Handler(BaseHTTPRequestHandler):
 
 
     def send_message(self, cid, body):
+        # Like the gateway: a send still on its way is shared by a plain resend of its clientId (the phone tries the
+        # Mac's next address when one times out): that resend answers when the first does, and nothing is sent twice.
+        key = str(body.get("clientId") or "").lower()
+        mine = None
+        with STATE.lock:
+            first = STATE.sends_on_way.get(key) if key else None
+            if first is None and key:
+                mine = STATE.sends_on_way[key] = threading.Event()
+        if first is not None and body.get("retry") is not True:
+            first.wait()
+            with STATE.lock:
+                received = next((m for m in STATE.messages.get(cid, []) if (m.get("clientId") or "").lower() == key), None)
+            if received:
+                return self.send_json(202, {"clientId": key, "messageId": received["id"], "status": "accepted", "draftRevision": None})
+            return self.error(503, "upstream_unavailable", "家里的 Cat Café 没响应")
+        try:
+            return self._send_message(cid, body)
+        finally:
+            if mine is not None:
+                with STATE.lock:
+                    STATE.sends_on_way.pop(key, None)
+                mine.set()
+
+    def _send_message(self, cid, body):
         client_id, text = body.get("clientId"), (body.get("text") or "").strip()
         delay, STATE.send_delay_ms = STATE.send_delay_ms, 0
         # /dev/reroute belongs to the next send that arrives, not to one held by an earlier /dev/send-delay that
