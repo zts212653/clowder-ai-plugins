@@ -320,6 +320,7 @@ export async function confirmWeixinReminderTest(upstream, { testId, targetRef, g
     state: result.state === 'active' ? 'active' : 'failed',
     targetRef: text(result.targetRef),
     label: text(result.label),
+    generation: text(result.generation),
   };
 }
 

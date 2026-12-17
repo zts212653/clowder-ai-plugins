@@ -689,6 +689,18 @@ export class RemoteWorkspaceService {
     if (!targetRef || !generation || !testId) {
       return { state: 'failed', message: '请先发送一条测试提醒，收到后再确认。' };
     }
+    // Check the edit fence before touching connector state. A stale window
+    // must not revoke the currently active recipient only to discover that its
+    // own UU configuration write can no longer succeed.
+    let snap;
+    try {
+      snap = await this.#readOwnConfig();
+    } catch {
+      return { state: 'failed', message: '保存前无法读取设置版本，请稍后重试。' };
+    }
+    if (!input.editFence || Object.entries(snap.editFence).some(([key, value]) => input.editFence[key] !== value)) {
+      return { state: 'conflict', message: '设置已在别处修改。请刷新当前设置后再操作。' };
+    }
     let confirmed;
     try {
       confirmed = await confirmWeixinReminderTest(this.upstream, { testId, targetRef, generation });
@@ -697,6 +709,10 @@ export class RemoteWorkspaceService {
     }
     if (confirmed.state !== 'active' || confirmed.targetRef !== targetRef) {
       return { state: 'failed', message: '测试确认已失效，请重新发送测试提醒。' };
+    }
+    const nextGeneration = typeof confirmed.generation === 'string' ? confirmed.generation.trim() : '';
+    if (!nextGeneration) {
+      return { state: 'failed', message: '微信连接器没有返回新的授权版本，请重新发送测试提醒。' };
     }
     const config = await readPushConfig(this.host);
     let preferences;
@@ -710,11 +726,12 @@ export class RemoteWorkspaceService {
       const updates = [
         { key: 'pushChannel', value: 'wechat-personal' },
         { key: 'wechatTargetRef', value: targetRef },
-        { key: 'wechatTargetGeneration', value: generation },
+        { key: 'wechatTargetGeneration', value: nextGeneration },
         { key: 'wechatTargetLabel', value: confirmed.label || '微信私聊' },
         ...this.#wechatPreferenceUpdates(preferences),
       ];
-      return await this.#commitWechatConfig(updates, input.editFence, { enable: true });
+      const result = await this.#commitWechatConfig(updates, input.editFence, { enable: true });
+      return { ...result, generation: nextGeneration };
     } catch (error) {
       return { state: 'failed', message: error instanceof Error ? error.message : '保存设置失败，请重试。' };
     }
@@ -743,14 +760,15 @@ export class RemoteWorkspaceService {
     const versionMatches = Number.isInteger(input.editFence?.revision) && fence?.revision === input.editFence.revision + 1;
     const matches = versionMatches && (expect === 'off'
       ? fence.channel === 'off' && fence.targetRef === input.editFence.targetRef && fence.generation === input.editFence.generation
-      : overview.ready && overview.binding.state === 'active' && Boolean(targetRef && input.generation) &&
-        overview.binding.targetRef === targetRef && overview.binding.generation === input.generation && preferencesMatch);
+      : overview.ready && overview.binding.state === 'active' && Boolean(targetRef) &&
+        overview.binding.targetRef === targetRef && Boolean(overview.generation) &&
+        overview.binding.generation === overview.generation && preferencesMatch);
     const stored = matches && await this.#readBackOwnConfig(expect === 'off'
       ? [{ key: 'pushChannel', value: 'off' }]
       : [
           { key: 'pushChannel', value: 'wechat-personal' },
           { key: 'wechatTargetRef', value: targetRef },
-          { key: 'wechatTargetGeneration', value: input.generation },
+          { key: 'wechatTargetGeneration', value: overview.binding.generation },
           ...this.#wechatPreferenceUpdates(overview.preferences),
         ], fence.revision, 1);
     return {

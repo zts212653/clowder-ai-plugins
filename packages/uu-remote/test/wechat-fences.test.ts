@@ -67,3 +67,165 @@ test('a paused or wrong-generation snapshot cannot confirm a pending save', asyn
     assert.equal((await service.recheckWechatSave(request)).state, 'pending');
   }
 });
+
+test('recheck accepts the rotated authorization generation only when it matches the live binding', async () => {
+  const { service, config } = fixture();
+  Object.assign(config, {
+    pushTiming: 'always',
+    pushOnConfirmations: 'true',
+    pushOnMentions: 'false',
+    pushOnDone: 'true',
+    wechatTargetGeneration: 'H',
+  });
+  const expectedPreferences = { timing: 'always', confirmations: true, mentions: false, done: true };
+  service.wechatPersonalOverview = async () => ({
+    inUse: true,
+    ready: true,
+    generation: 'H',
+    editFence: { revision: 7, channel: 'wechat-personal', targetRef: 'A', generation: 'H' },
+    preferences: expectedPreferences,
+    binding: { targetRef: 'A', generation: 'H', state: 'active' },
+  });
+  const result = await service.recheckWechatSave({
+    expect: 'on',
+    editFence: { revision: 6, channel: 'wechat-personal', targetRef: 'A', generation: 'G' },
+    targetRef: 'A',
+    generation: 'G',
+    expectedPreferences,
+  });
+  assert.equal(result.state, 'saved');
+});
+
+function confirmFixture() {
+  const config = new Map<string, string>([
+    ['pushChannel', 'wechat-personal'],
+    ['wechatTargetRef', 'A'],
+    ['wechatTargetGeneration', 'G'],
+    ['wechatTargetLabel', '微信私聊 · A'],
+    ['pushTiming', 'leaving'],
+    ['pushOnConfirmations', 'true'],
+    ['pushOnMentions', 'true'],
+    ['pushOnDone', 'true'],
+  ]);
+  const calls: string[] = [];
+  let revision = 7;
+  let authGeneration = 'G';
+  let confirmed = 'A';
+  let writeMode: 'apply' | 'conflict' = 'apply';
+  const host = { config: { get: async (key: string) => config.get(key) }, secrets: { get: async () => undefined } };
+  const target = (targetRef: string) => ({ targetRef, label: `微信私聊 · ${targetRef}`, shortId: targetRef, available: true });
+  const upstream = {
+    async json(method: string, path: string, body?: Record<string, unknown>) {
+      if (method === 'GET' && path === '/api/plugin-manager/plugins/official.connector.weixin') {
+        return { plugin: { installedVersion: '0.1.0-alpha.10', intent: 'enabled', live: 'running', config: 'ready' } };
+      }
+      if (method === 'GET' && path === '/api/plugin-manager/plugins/official.uu-remote') {
+        return {
+          plugin: {
+            lifecycleRevision: revision,
+            configFields: [...config.entries()].map(([key, currentValue]) => ({ key, currentValue })),
+          },
+        };
+      }
+      if (method === 'POST' && path.includes('/actions/weixin_reminder/confirm')) {
+        calls.push('confirm');
+        authGeneration = 'H';
+        confirmed = String(body?.targetRef ?? '');
+        return { data: { result: { state: 'active', targetRef: confirmed, label: `微信私聊 · ${confirmed}`, generation: authGeneration } } };
+      }
+      if (method === 'POST' && path.includes('/actions/weixin_reminder/inspect')) {
+        const generation = String(body?.generation ?? '');
+        const targetRef = String(body?.targetRef ?? '');
+        const binding = generation !== authGeneration
+          ? { state: 'auth_changed' }
+          : targetRef !== confirmed
+            ? { state: 'not_confirmed' }
+            : { state: 'active' };
+        return {
+          data: {
+            result: {
+              loggedIn: true, authInvalid: false, generation: authGeneration,
+              targets: [target('A'), target('B')], binding, test: null,
+            },
+          },
+        };
+      }
+      if (method === 'POST' && path.endsWith('/contributions/configuration')) {
+        calls.push('write');
+        if (writeMode === 'conflict') throw Object.assign(new Error('settings changed elsewhere'), { status: 409 });
+        if (body?.expectedRevision !== revision) throw Object.assign(new Error('settings changed elsewhere'), { status: 409 });
+        for (const update of body.updates as Array<{ key: string; value: string | null }>) {
+          if (update.value === null) config.delete(update.key);
+          else config.set(update.key, update.value);
+        }
+        revision += 1;
+        return {};
+      }
+      throw new Error(`unexpected upstream call: ${method} ${path}`);
+    },
+  };
+  const service = new RemoteWorkspaceService({ host, upstream, displayProbe: async () => null });
+  return {
+    service, config,
+    calls,
+    setWriteMode(value: 'apply' | 'conflict') { writeMode = value; },
+  };
+}
+
+test('confirmation advances the saved authorization generation returned by the connector', async () => {
+  const f = confirmFixture();
+  const before = await f.service.wechatPersonalOverview();
+  assert.equal(before.ready, true);
+  const targetB = before.targets.find((row: { targetRef: string }) => row.targetRef === 'B');
+  const result = await f.service.confirmWechatReminder({
+    editFence: before.editFence,
+    testId: 'test-B',
+    targetRef: 'B',
+    generation: targetB.generation,
+    preferences: { timing: 'leaving', confirmations: true, mentions: true, done: true },
+  });
+  assert.equal(result.state, 'saved');
+  assert.equal(result.generation, 'H');
+  assert.equal(f.config.get('wechatTargetRef'), 'B');
+  assert.equal(f.config.get('wechatTargetGeneration'), 'H');
+  assert.deepEqual(f.calls, ['confirm', 'write']);
+  const after = await f.service.wechatPersonalOverview();
+  assert.equal(after.ready, true);
+  assert.equal(after.binding.generation, 'H');
+});
+
+test('confirmation preflights a stale edit fence without calling the connector', async () => {
+  const f = confirmFixture();
+  const before = await f.service.wechatPersonalOverview();
+  const result = await f.service.confirmWechatReminder({
+    editFence: { ...before.editFence, revision: before.editFence.revision - 1 },
+    testId: 'test-B',
+    targetRef: 'B',
+    generation: before.targets.find((row: { targetRef: string }) => row.targetRef === 'B').generation,
+    preferences: { timing: 'leaving', confirmations: true, mentions: true, done: true },
+  });
+  assert.equal(result.state, 'conflict');
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.config.get('wechatTargetRef'), 'A');
+  assert.equal(f.config.get('wechatTargetGeneration'), 'G');
+});
+
+test('a save conflict after confirmation exposes a paused old target, not stale active state', async () => {
+  const f = confirmFixture();
+  const before = await f.service.wechatPersonalOverview();
+  f.setWriteMode('conflict');
+  const result = await f.service.confirmWechatReminder({
+    editFence: before.editFence,
+    testId: 'test-B',
+    targetRef: 'B',
+    generation: before.targets.find((row: { targetRef: string }) => row.targetRef === 'B').generation,
+    preferences: { timing: 'leaving', confirmations: true, mentions: true, done: true },
+  });
+  assert.equal(result.state, 'conflict');
+  assert.deepEqual(f.calls, ['confirm', 'write']);
+  assert.equal(f.config.get('wechatTargetRef'), 'A');
+  const after = await f.service.wechatPersonalOverview();
+  assert.equal(after.ready, false);
+  assert.equal(after.binding.state, 'paused');
+  assert.equal(after.binding.reason, 'auth_changed');
+});

@@ -1797,6 +1797,13 @@
     render({ focusToken: 'heading' });
   }
 
+  async function reloadWechatAfterConfirmFailure(message) {
+    const fresh = await handleWechatRefresh();
+    if (!fresh || !state.open || state.step !== 3 || state.wechat.overview !== fresh) return;
+    state.wechat.error = message || '确认没有完成，请核对当前设置。';
+    render({ focusToken: 'heading' });
+  }
+
   async function handleWechatLoginStart() {
     const w = state.wechat;
     if (w.busy) return;
@@ -2009,6 +2016,7 @@
         w.intent = 'manage';
         await loadWechat({ resetScreen: true });
       } else if (result && result.state === 'pending') {
+        if (typeof result.generation === 'string' && result.generation) test.generation = result.generation;
         w.screen = 'pending';
         w.pendingTarget = test.targetRef;
         w.pendingMode = 'on';
@@ -2018,9 +2026,7 @@
       } else if (result && result.state === 'conflict') {
         await reloadWechatConflict();
       } else {
-        w.screen = 'sent';
-        w.error = (result && result.message) || '没有保存成功，请重试。';
-        render({ focusToken: 'heading' });
+        await reloadWechatAfterConfirmFailure((result && result.message) || '没有保存成功，请重试。');
       }
     } catch (error) {
       if (seq !== w.seq || !state.open) return;
@@ -2035,9 +2041,7 @@
         render({ focusToken: 'heading' });
         return;
       }
-      w.screen = 'sent';
-      w.error = wcFriendlyError(error);
-      render({ focusToken: 'heading' });
+      await reloadWechatAfterConfirmFailure(wcFriendlyError(error));
     }
   }
 

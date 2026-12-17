@@ -220,6 +220,7 @@ function createMockUpstreamApi() {
       url === '/api/plugins/official.connector.weixin/actions/weixin_reminder/confirm'
     ) {
       notification.confirmed = true;
+      notification.generation = 'generation-2';
       return json(200, {
         ok: true,
         render: 'text',
@@ -229,6 +230,7 @@ function createMockUpstreamApi() {
             state: 'active',
             targetRef: notification.targetRef,
             label: notification.label,
+            generation: notification.generation,
           },
         },
       });
@@ -1342,7 +1344,7 @@ test('official.uu-remote onboarding RPC detects UU, launches the client, and tes
     assert.equal(confirmed.body.result.state, 'saved');
     assert.equal(config.get('pushChannel'), 'wechat-personal');
     assert.equal(config.get('wechatTargetRef'), 'wt_AAAA');
-    assert.equal(config.get('wechatTargetGeneration'), 'generation-1');
+    assert.equal(config.get('wechatTargetGeneration'), 'generation-2');
     assert.equal(config.get('wechatTargetLabel'), '微信私聊 · AAAA');
     assert.equal(config.get('pushTiming'), 'leaving');
     assert.equal(config.get('pushOnConfirmations'), 'true');
@@ -1353,6 +1355,7 @@ test('official.uu-remote onboarding RPC detects UU, launches the client, and tes
     assert.equal(savedStatus.body.result.pushConfigured, true);
     assert.equal(savedStatus.body.result.wechatPersonal.ready, true);
     assert.equal(savedStatus.body.result.wechatPersonal.binding.state, 'active');
+    assert.equal(savedStatus.body.result.wechatPersonal.binding.generation, 'generation-2');
     assert.equal(savedStatus.body.result.wechatPersonal.targets.length, 1);
     assert.equal(
       savedStatus.body.result.wechatPersonal.timingKnown,
@@ -1375,7 +1378,7 @@ test('official.uu-remote onboarding RPC detects UU, launches the client, and tes
     assert.equal(config.get('pushTiming'), 'leaving', 'pending save performed no optimistic write locally');
     const pendingCheck = await rpc('onboarding-wechat-recheck-save', {
       editFence,
-      generation: target.generation,
+      generation: 'generation-2',
       targetRef: target.targetRef,
       expect: 'on',
       expectedPreferences: { timing: 'always', confirmations: true, mentions: false, done: true },
@@ -1407,7 +1410,7 @@ test('official.uu-remote onboarding RPC detects UU, launches the client, and tes
     });
     assert.equal(retriedSave.body.result.state, 'saved');
     const checked = await rpc('onboarding-wechat-recheck-save', {
-      editFence, targetRef: target.targetRef, generation: target.generation, expect: 'on',
+      editFence, targetRef: target.targetRef, generation: 'generation-2', expect: 'on',
       expectedPreferences: { timing: 'always', confirmations: true, mentions: false, done: true },
     });
     assert.equal(checked.body.result.state, 'saved');
