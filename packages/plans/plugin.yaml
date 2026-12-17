@@ -16,19 +16,19 @@ configuration:
   - key: stallMinutes
     kind: number
     label: 停滞提醒等待时间（分钟）
-    description: 声明等待或持续没有相关进展的规划在超过该时长后发出一次停滞提醒。
+    description: 声明等待或持续没有相关进展的规划在超过该时长后按「经手人 → 负责人 → 登记人 → 机主」逐档升级提醒。
     required: false
     default: 30
   - key: autoStart
     kind: boolean
     label: 自动开工
-    description: 记着、未暂挂且预设了执行安排的规划，在前置规划全部完成且约定时间已到时自动交办。
+    description: 记着且预设了执行安排的规划，在前置规划全部完成且约定时间已到时自动交办。
     required: false
     default: true
   - key: autoStartPerMember
     kind: number
     label: 每位成员同时在做上限
-    description: 承接成员手上未暂挂的在做规划达到上限时，自动开工先排队等待。
+    description: 承接成员手上在做规划达到上限时，自动开工先排队等待。
     required: false
     default: 3
   - key: autoStartQuotaPercent
