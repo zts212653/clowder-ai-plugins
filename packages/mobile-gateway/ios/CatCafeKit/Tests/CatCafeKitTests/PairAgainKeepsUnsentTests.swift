@@ -202,6 +202,31 @@ final class PairAgainKeepsUnsentTests: XCTestCase {
         XCTAssertEqual(a.read(key: LocalKeys.pendingDraft("thread_a")), Data("not json".utf8))
     }
 
+    func testANewerDraftThereButUnreadableIsNotWrittenOverByAnOldOne() throws {
+        let a = try pair(macA)
+        a.write(Data("旧版草稿".utf8), key: LocalKeys.legacyDraft("thread_a"))
+        a.write(PendingDraft(text: "新版原话", revision: 3), key: LocalKeys.pendingDraft("thread_a"))
+        let bufferFile = a.directory.appendingPathComponent(LocalKeys.pendingDraft("thread_a"))
+        try lock(bufferFile, 0o000) // there but unreadable; the folder can still be written
+
+        XCTAssertFalse(PendingDraft.moveLegacy(of: "thread_a", in: a), "not reported as moved")
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: bufferFile.path)
+        XCTAssertEqual(buffer(a, "thread_a")?.text, "新版原话")
+        XCTAssertEqual(a.read(key: LocalKeys.legacyDraft("thread_a")), Data("旧版草稿".utf8))
+    }
+
+    func testAnOldDraftThatCannotBeReadIsLeftAndNotReportedGone() throws {
+        let a = try pair(macA)
+        a.write(Data("旧版草稿".utf8), key: LocalKeys.legacyDraft("thread_a"))
+        let legacyFile = a.directory.appendingPathComponent(LocalKeys.legacyDraft("thread_a"))
+        try lock(legacyFile, 0o000)
+
+        XCTAssertFalse(PendingDraft.moveLegacy(of: "thread_a", in: a))
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: legacyFile.path)
+        XCTAssertEqual(a.read(key: LocalKeys.legacyDraft("thread_a")), Data("旧版草稿".utf8))
+        XCTAssertNil(a.read(key: LocalKeys.pendingDraft("thread_a")))
+    }
+
     // MARK: A file step fails
 
     func testCopiesThatCannotBeDeletedCostNothingAndReachNoOtherPairing() throws {

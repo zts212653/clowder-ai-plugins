@@ -33,8 +33,16 @@ public struct DiskStore: Sendable {
         try? Data(contentsOf: url(for: key))
     }
 
-    public func remove(key: String) {
+    /// Returns whether nothing is left under `key` (also when nothing was there).
+    @discardableResult
+    public func remove(key: String) -> Bool {
         try? FileManager.default.removeItem(at: url(for: key))
+        return !exists(key: key)
+    }
+
+    /// Whether a file is there, readable or not: `read` returns nil for both "none" and "cannot be read".
+    public func exists(key: String) -> Bool {
+        FileManager.default.fileExists(atPath: url(for: key).path)
     }
 
     /// Returns whether it was written.

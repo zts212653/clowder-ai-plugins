@@ -6,13 +6,13 @@ extension PendingDraft {
     /// - the old file goes only once its words are written into the buffer, or are already in it;
     /// - when the buffer holds other words (an old and a newer draft of one conversation side by side), the old words
     ///   are added after them, so both are in the composer for him to keep or cut;
-    /// - a buffer that cannot be read leaves both files as they are.
+    /// - a file that is there but cannot be read (either of them) leaves both as they are.
     /// Returns whether the old file is gone.
     @discardableResult
     public static func moveLegacy(of conversationId: String, in disk: DiskStore) -> Bool {
         let legacyKey = LocalKeys.legacyDraft(conversationId)
         let bufferKey = LocalKeys.pendingDraft(conversationId)
-        guard let legacy = disk.read(key: legacyKey) else { return true }
+        guard let legacy = disk.read(key: legacyKey) else { return !disk.exists(key: legacyKey) }
         let old = String(decoding: legacy, as: UTF8.self)
         let words = old.trimmingCharacters(in: .whitespacesAndNewlines)
         let moved: Bool
@@ -27,11 +27,12 @@ extension PendingDraft {
                 buffer.text = current.isEmpty ? old : buffer.text + "\n\n" + old
                 moved = disk.write(buffer, key: bufferKey)
             }
+        } else if disk.exists(key: bufferKey) {
+            return false // there, but it cannot be read now: not taken for "no newer draft"
         } else {
             moved = disk.write(PendingDraft(text: old, revision: 0), key: bufferKey)
         }
         guard moved else { return false }
-        disk.remove(key: legacyKey)
-        return disk.read(key: legacyKey) == nil
+        return disk.remove(key: legacyKey)
     }
 }

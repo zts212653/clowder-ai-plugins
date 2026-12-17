@@ -554,11 +554,19 @@ final class AppModel {
 
     /// The home composer sends to `composeTarget` (the lead conversation the owner spoke in
     /// last), then shows that conversation with the message on its way.
-    func sendFromHome(_ text: String) {
-        guard let target = home?.composeTarget else { return }
+    /// Returns false when the phone could not keep the message (it was not sent; the home composer keeps the words).
+    @discardableResult
+    func sendFromHome(_ text: String) -> Bool {
+        guard let target = home?.composeTarget else { return false }
         if let known = knownConversation(target.conversationId) { seed(known) }
-        store(for: target.conversationId).send(text)
+        let conversation = store(for: target.conversationId)
+        guard conversation.send(text) else {
+            conversation.toast = nil
+            toast = String(localized: "手机存储写不进去，这条没发：原话还在输入框里。空出一些空间后再发")
+            return false
+        }
         path.append(.conversation(id: target.conversationId, focusMessageId: nil))
+        return true
     }
 
     // MARK: Events
