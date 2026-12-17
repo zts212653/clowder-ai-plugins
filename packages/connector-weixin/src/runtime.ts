@@ -15,6 +15,8 @@ export interface WeixinHostInboundMessage {
   readonly externalSenderId: string;
   readonly providerMessageId: string;
   readonly text: string;
+  /** Provider-marked group messages are never eligible as reminder targets. */
+  readonly externalGroupId?: string;
   readonly attachments?: readonly Readonly<{
     type: 'image' | 'file' | 'audio';
     platformKey: string;
@@ -56,6 +58,8 @@ export interface WeixinConnectorRuntimeOptions<Adapter extends WeixinRuntimeAdap
   readonly state: WeixinSessionStateStore;
   readonly host: WeixinRuntimeHost;
   readonly logger: ConnectorLogger;
+  /** A provider rejection means the logged-in chat is no longer reachable. */
+  readonly onSessionExpired?: () => void;
   readonly createAdapter?: (
     botToken: string,
     logger: ConnectorLogger,
@@ -75,6 +79,7 @@ function hostMessage(message: WeixinInboundMessage): WeixinHostInboundMessage {
     externalSenderId: message.senderId,
     providerMessageId: message.messageId,
     text: message.text,
+    ...(message.groupId === undefined ? {} : { externalGroupId: message.groupId }),
     ...(attachments === undefined ? {} : { attachments }),
   };
 }
@@ -95,6 +100,13 @@ export function createWeixinConnectorRuntime<Adapter extends WeixinRuntimeAdapte
   let outbound: Adapter | undefined = initialToken.length > 0
     ? createAdapter(initialToken, options.logger, options.state, runtimeOptions)
     : undefined;
+  const bindExpiry = (adapter: Adapter) => {
+    const candidate = adapter as unknown as { setOnSessionExpired?: (callback: () => void) => void };
+    if (typeof candidate.setOnSessionExpired === 'function') {
+      candidate.setOnSessionExpired(() => options.onSessionExpired?.());
+    }
+  };
+  if (outbound) bindExpiry(outbound);
   let state: 'idle' | 'starting' | 'running' | 'stopped' = 'idle';
   // Armed = start() ran and stop() has not. Unlike startPromise, disconnect()
   // never clears it: a reconnect after an owner disconnect must still begin
@@ -167,6 +179,7 @@ export function createWeixinConnectorRuntime<Adapter extends WeixinRuntimeAdapte
       if (state === 'stopped') return Promise.reject(new Error('Weixin connector runtime has been stopped'));
       if (outbound === undefined) {
         outbound = createAdapter(token, options.logger, options.state, runtimeOptions);
+        bindExpiry(outbound);
       } else {
         outbound.setBotToken(token);
       }

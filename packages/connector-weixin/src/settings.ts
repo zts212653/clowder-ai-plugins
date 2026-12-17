@@ -1,6 +1,11 @@
 import type {definePluginModule} from '@clowder-ai/plugin-sdk';
 import type { ModulePluginHostShape } from '@clowder-ai/plugin-sdk';
 import { WeixinAdapter } from './WeixinAdapter.js';
+import {
+  acknowledgeNotificationLoginForHost,
+  clearNotificationAuthorization,
+  createWeixinNotificationActions,
+} from './notification-actions.js';
 
 export type SettingsHost = Pick<ModulePluginHostShape, 'config' | 'secrets' | 'storage' | 'log'>;
 interface SettingsCall { readonly signal?: AbortSignal; assertCurrent(): void | Promise<void>; }
@@ -17,7 +22,9 @@ export interface SettingsEntrypoint {
 const QR_SESSION_KEY = 'weixin.qr-session.v1';
 
 export function createWeixinSettings(host: SettingsHost): SettingsDefinition {
+  const notificationHost = host as unknown as import('./notification-actions.js').NotificationActionHost;
   return { actions: {
+    ...createWeixinNotificationActions(notificationHost),
     'weixin.qr-generate': async (_params, _action, call) => {
       await current(call);
       const result = await WeixinAdapter.fetchQrCode();
@@ -37,6 +44,7 @@ export function createWeixinSettings(host: SettingsHost): SettingsDefinition {
       if (status.status === 'confirmed') {
         if (!status.botToken) return {render:'polling',data:{status:'error',message:'confirmed but no bot_token'},advance:false};
         await host.storage.set(QR_SESSION_KEY,null);
+        await acknowledgeNotificationLoginForHost(notificationHost, status.botToken);
         return {render:'status',data:{status:'confirmed'},label:'已连接',targetValues:{botToken:status.botToken}};
       }
       return { render: 'polling', data: { status: status.status, ...('message' in status ? {message:status.message} : {}) }, advance: false };
@@ -45,6 +53,7 @@ export function createWeixinSettings(host: SettingsHost): SettingsDefinition {
       await current(call);
       await host.storage.set('provider-session', null);
       await host.storage.set(QR_SESSION_KEY, null);
+      await clearNotificationAuthorization(notificationHost);
       return { render: 'status', data: { status: 'disconnected' }, label: '已断开', targetValues: { botToken: '' } };
     },
   } };

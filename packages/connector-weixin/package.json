@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/connector-weixin",
-  "version": "0.1.0-alpha.9",
+  "version": "0.1.0-alpha.10",
   "description": "WeChat Personal iLink messaging connector for Clowder AI hosts",
   "license": "MIT",
   "type": "module",

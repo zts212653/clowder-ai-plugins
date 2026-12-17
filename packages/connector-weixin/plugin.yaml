@@ -1,5 +1,5 @@
 pluginId: official.connector.weixin
-version: 0.1.0-alpha.9
+version: 0.1.0-alpha.10
 contractVersion: 0.1.0
 name: WeChat Personal Connector
 description:
@@ -70,6 +70,48 @@ configuration:
         action:
           method: weixin.disconnect
         next: qr-generate
+  - key: weixin_reminder
+    label: 提醒连接
+    description: 由 UU 远程「带猫出门」管理：只向经测试确认的微信私聊发送提醒。请在向导里完成选择，不需要手动填写内部标识。
+    kind: operation
+    required: false
+    actions:
+      - id: inspect
+        label: 检查提醒连接
+        render: row
+        resultRender: text
+        action:
+          method: weixin.notification-inspect
+      - id: pair-start
+        label: 生成绑定口令
+        render: row
+        resultRender: text
+        action:
+          method: weixin.notification-pair-start
+      - id: poll-pairing
+        label: 检查绑定口令
+        render: row
+        resultRender: text
+        action:
+          method: weixin.notification-poll-pairing
+      - id: test
+        label: 发送测试提醒
+        render: row
+        resultRender: text
+        action:
+          method: weixin.notification-test
+      - id: confirm
+        label: 确认测试已收到
+        render: row
+        resultRender: text
+        action:
+          method: weixin.notification-confirm
+      - id: send
+        label: 发送已确认提醒
+        render: row
+        resultRender: text
+        action:
+          method: weixin.notification-send
 test:
   action:
     method: weixin.test

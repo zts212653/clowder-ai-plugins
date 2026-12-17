@@ -25,6 +25,12 @@ import { createInboundMediaSource, releaseInboundMedia, retainInboundMedia } fro
 import { renderAllRichBlocksPlaintext } from './rich-block-plaintext.js';
 import { createReplySenderMap } from './reply-sender-map.js';
 import { connectorCommandFacts } from './command-ingress.js';
+import {
+  consumeNotificationPairingForHost,
+  markNotificationLoginInvalidForHost,
+  recordObservedNotificationTarget,
+  type NotificationActionHost,
+} from './notification-actions.js';
 
 type RuntimeFactory = (
   options: WeixinConnectorRuntimeOptions<WeixinAdapter>,
@@ -116,6 +122,17 @@ async function createMessageBridge(context: FeatureContext, reply: Parameters<ty
   });
   return {
     async deliver(message: WeixinHostInboundMessage): Promise<void> {
+      const notificationHost = context as unknown as NotificationActionHost;
+      const pairing = await consumeNotificationPairingForHost(notificationHost, {
+        chatId: message.externalConversationId,
+        text: message.text,
+        ...(message.externalGroupId ? { groupId: message.externalGroupId } : {}),
+      });
+      if (pairing.consumed) return;
+      await recordObservedNotificationTarget(notificationHost, {
+        chatId: message.externalConversationId,
+        ...(message.externalGroupId ? { groupId: message.externalGroupId } : {}),
+      });
       await routeCommand(connectorCommandFacts(message), async () => {
         const thread = await threadMappings(context).ensureByKey(message.externalConversationId, { title: `WeChat ${message.externalConversationId}`.slice(0, 200) });
         await subscribe(thread.id);
@@ -279,6 +296,13 @@ export function createWeixinPluginModule(createRuntime: RuntimeFactory = createW
           },
           state: sessionStatePort(context),
           host: { deliver: bridge.deliver },
+          onSessionExpired: () => {
+            void markNotificationLoginInvalidForHost(context as unknown as NotificationActionHost).catch((error) => {
+              context.log('warn', 'Weixin reminder login-invalid state could not be recorded', {
+                errorName: error instanceof Error ? error.name : 'unknown',
+              });
+            });
+          },
           logger: {debug: (...args: unknown[]) => context.log('debug', String(args[0]), {args}),info: (...args: unknown[]) => context.log('info', String(args[0]), {args}),warn: (...args: unknown[]) => context.log('warn', String(args[0]), {args}),error: (...args: unknown[]) => context.log('error', String(args[0]), {args})},
         });
         await runtime.start();

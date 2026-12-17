@@ -103,6 +103,8 @@ export interface WeixinInboundMessage {
   contextToken: string;
   createdAtMs?: number;
   attachments?: WeixinAttachment[];
+  /** Present only when the provider marked this message as a group message. */
+  groupId?: string;
 }
 
 export interface WeixinSessionState {
@@ -122,6 +124,11 @@ export interface WeixinAttachment {
   mediaUrl: string;
   fileName?: string;
 }
+
+export type WeixinTargetedSendOutcome =
+  | { outcome: 'accepted' }
+  | { outcome: 'failed'; reason: string; staleSession: boolean }
+  | { outcome: 'unknown'; reason: string };
 
 /**
  * iLink getupdates response — aligned with @tencent-weixin/openclaw-weixin v1.0.2
@@ -435,6 +442,7 @@ export class WeixinAdapter {
         senderId,
         contextToken,
         createdAtMs: msg.create_time_ms,
+        ...(msg.group_id ? { groupId: msg.group_id } : {}),
       };
     }
 
@@ -449,6 +457,7 @@ export class WeixinAdapter {
         contextToken,
         createdAtMs: msg.create_time_ms,
         attachments: mediaKey ? [{ type: 'image' as const, mediaUrl: mediaKey }] : undefined,
+        ...(msg.group_id ? { groupId: msg.group_id } : {}),
       };
     }
 
@@ -464,8 +473,9 @@ export class WeixinAdapter {
         createdAtMs: msg.create_time_ms,
         attachments:
           this.runtimeOptions.captureInboundVoiceMedia && mediaKey
-            ? [{ type: 'file' as const, mediaUrl: mediaKey, fileName: `weixin-voice-${msgId}.silk` }]
-            : undefined,
+          ? [{ type: 'file' as const, mediaUrl: mediaKey, fileName: `weixin-voice-${msgId}.silk` }]
+          : undefined,
+        ...(msg.group_id ? { groupId: msg.group_id } : {}),
       };
     }
 
@@ -482,6 +492,7 @@ export class WeixinAdapter {
         attachments: mediaKey
           ? [{ type: 'file' as const, mediaUrl: mediaKey, fileName: firstItem.file_item?.file_name }]
           : undefined,
+        ...(msg.group_id ? { groupId: msg.group_id } : {}),
       };
     }
 
@@ -1122,6 +1133,64 @@ export class WeixinAdapter {
     this.log.info({ chatId, textLen: text.length }, '[WeixinAdapter] sendMessageApi() calling iLink API');
 
     await this.postSendMessageWithRetry('sendmessage', chatId, body);
+  }
+
+  /**
+   * Send one reminder to a chat already observed by this adapter. Unlike the
+   * legacy reply path, the result keeps a provider rejection, an accepted
+   * request and an ambiguous transport failure distinct. Callers must have
+   * rechecked their target registry and current authorization generation.
+   */
+  async sendTargetedOnce(
+    chatId: string,
+    text: string,
+    clientId: string,
+  ): Promise<WeixinTargetedSendOutcome> {
+    if (!this.hasBotToken()) {
+      return { outcome: 'failed', reason: 'not_logged_in', staleSession: false };
+    }
+    const contextToken = this.contextTokens.get(chatId);
+    if (!contextToken) {
+      return { outcome: 'failed', reason: 'no_context_token', staleSession: false };
+    }
+    const body = {
+      msg: {
+        from_user_id: '',
+        to_user_id: chatId,
+        client_id: clientId,
+        message_type: 2,
+        context_token: contextToken,
+        message_state: MessageState.FINISH,
+        item_list: [{ type: MessageItemType.TEXT, text_item: { text } }],
+      },
+      base_info: { channel_version: '1.0.0' },
+    };
+    let response: { data: ILinkSendResponse };
+    try {
+      response = await this.postSendMessageOnce('sendmessage', chatId, body);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      const explicitClientError = /^sendmessage HTTP 4\d\d:/.test(message);
+      if (explicitClientError) {
+        return { outcome: 'failed', reason: 'provider_rejected_request', staleSession: false };
+      }
+      return { outcome: 'unknown', reason: 'transport_or_unreadable_response' };
+    }
+    const code = response.data.errcode !== undefined ? response.data.errcode : response.data.ret;
+    if (code === undefined || code === 0) return { outcome: 'accepted' };
+    const message = typeof response.data.errmsg === 'string' ? response.data.errmsg : '';
+    const staleSession =
+      code === ERRCODE_SESSION_EXPIRED ||
+      (code === ILINK_TRANSIENT_ERRCODE && /unknown error/i.test(message));
+    if (staleSession) {
+      this.polling = false;
+      this.sessionExpiredCallback?.();
+    }
+    return {
+      outcome: 'failed',
+      reason: staleSession ? 'session_expired' : `provider_error_${code}`,
+      staleSession,
+    };
   }
 
   private async postSendMessageWithRetry(
