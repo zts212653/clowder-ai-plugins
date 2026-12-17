@@ -6,6 +6,8 @@
 	<string>Cat Café 要连到你家里那台 Mac 上的 Cat Café，才能和猫猫说话、看它们在干什么。只连你扫码配对过的那台。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>用来扫 Mac 上 Cat Café 显示的配对码。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>看猫猫发来的图时，点分享里的「存储图像」，会把这张图存进你的相册。</string>
 	<!--
 	The gateway serves HTTPS with a self-signed certificate on the LAN, reached by IP or
 	by its .local name; the app accepts only the certificate whose SHA-256 matches the

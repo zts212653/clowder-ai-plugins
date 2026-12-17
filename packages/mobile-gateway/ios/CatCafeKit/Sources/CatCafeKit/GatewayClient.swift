@@ -123,11 +123,15 @@ public final class GatewayClient: @unchecked Sendable {
     /// `expectTo`: the cats the composer showed; sent to exactly them, or 409 `recipients_changed` and nothing sent.
     /// `retry`: this clientId was sent before and its outcome is unknown; the gateway finishes that send, and
     /// answers 409 `send_unsettled` (not "not sent") while the host cannot say.
-    public func send(_ id: String, clientId: String, text: String, draftRevision: Int? = nil,
+    /// `images`: 1 to 4 pictures sent with the text (the text may then be empty); a retry sends them again.
+    public func send(_ id: String, clientId: String, text: String, images: [OutgoingImage]? = nil, draftRevision: Int? = nil,
                      expectTo: [String]? = nil, retry: Bool = false) async throws -> SendMessageResponse {
+        let pictures = images?.isEmpty == false ? images : nil
         let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision, expectTo: expectTo,
-                                                         retry: retry ? true : nil))
-        let (data, _) = try await perform("POST", path: ["v1", "conversations", id, "messages"], body: body)
+                                                         retry: retry ? true : nil, images: pictures))
+        // Pictures are megabytes over home Wi-Fi; the host also has to store them before it answers.
+        let (data, _) = try await perform("POST", path: ["v1", "conversations", id, "messages"], body: body,
+                                          timeout: pictures == nil ? 10 : 60)
         return try decode(SendMessageResponse.self, data)
     }
 

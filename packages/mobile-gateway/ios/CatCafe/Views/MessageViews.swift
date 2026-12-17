@@ -158,14 +158,40 @@ struct OwnerBubble: View {
     var highlighted = false
     /// Cocoa in the lead presentation, the selected surface in the plain one.
     var fill = Palette.surface3
+    /// The pictures the message carries, from the host (`images` blocks).
+    var blocks: [MessageBlock] = []
+    /// The pictures of a message still on its way: this phone's own bytes.
+    var localPictures: [Data] = []
     var onRetry: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 5) {
-            VStack(alignment: .leading, spacing: 7) {
-                if let quote {
-                    QuoteBlock(text: quote.text)
+            // Pictures above the words, outside the bubble, as in Messages.
+            ForEach(Array(pictureBlocks.enumerated()), id: \.offset) { _, images in
+                ImagesBlockView(images: images, trailing: true)
+            }
+            if !localPictures.isEmpty {
+                PictureGrid(count: localPictures.count, alignment: .trailing) { index, single in
+                    LocalPicture(data: localPictures[index], single: single)
                 }
+            }
+            if quote != nil || !text.isEmpty { bubble }
+            metaLine
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 44)
+    }
+
+    private var pictureBlocks: [MessageBlock.Images] {
+        blocks.compactMap { if case .images(let images) = $0 { images } else { nil } }
+    }
+
+    private var bubble: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if let quote {
+                QuoteBlock(text: quote.text)
+            }
+            if !text.isEmpty {
                 Text(text)
                     .font(.system(size: 16))
                     .lineSpacing(5)
@@ -173,22 +199,19 @@ struct OwnerBubble: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(
-                UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14, bottomTrailingRadius: 4, topTrailingRadius: 14)
-                    .fill(fill)
-            )
-            .overlay {
-                if highlighted {
-                    UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14, bottomTrailingRadius: 4, topTrailingRadius: 14)
-                        .strokeBorder(Palette.warning, lineWidth: 2)
-                }
-            }
-            metaLine
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, 44)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14, bottomTrailingRadius: 4, topTrailingRadius: 14)
+                .fill(fill)
+        )
+        .overlay {
+            if highlighted {
+                UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 14, bottomTrailingRadius: 4, topTrailingRadius: 14)
+                    .strokeBorder(Palette.warning, lineWidth: 2)
+            }
+        }
     }
 
     @ViewBuilder private var metaLine: some View {
@@ -415,6 +438,7 @@ struct OtherCatFold: View {
     private static func blockTitle(_ block: MessageBlock) -> String {
         switch block {
         case .card(let card): card.title
+        case .images(let images): images.title ?? String(localized: "图片")
         case .unsupported(let title): title ?? ""
         }
     }
@@ -432,18 +456,29 @@ struct BlockView: View {
         switch block {
         case .card(let card):
             CardView(card: card, onLink: onLink, choices: choices)
+        case .images(let images):
+            ImagesBlockView(images: images)
         case .unsupported(let title):
-            HStack(spacing: 7) {
-                Image(systemName: "rectangle.dashed").font(.system(size: 13))
-                Text(title.map { "「\($0)」手机上还看不了，在电脑上打开" } ?? "这里有一张手机上还看不了的卡片")
-                    .font(.system(size: 13))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(Palette.muted)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 8))
+            UnsupportedLine(title: title)
         }
+    }
+}
+
+/// One line for what the phone cannot show yet (a chart, a page, a video), sending him to the desktop.
+struct UnsupportedLine: View {
+    let title: String?
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "rectangle.dashed").font(.system(size: 13))
+            Text(title.map { "「\($0)」手机上还看不了，在电脑上打开" } ?? "这里有一张手机上还看不了的卡片")
+                .font(.system(size: 13))
+                .lineLimit(1)
+        }
+        .foregroundStyle(Palette.muted)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

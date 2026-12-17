@@ -83,6 +83,31 @@ final class GatewayClientTests: XCTestCase {
         XCTAssertEqual(body?.keys.sorted(), ["clientId", "text"], "the host decides whom from the text")
     }
 
+    func testASendCarriesItsPicturesAsBase64AndMayHaveNoWords() async throws {
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c5","messageId":"m5","draftRevision":null}"#)
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c6","messageId":"m6","draftRevision":null}"#)
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02])
+        _ = try await client().send("thread_demo", clientId: "c5", text: "", images: [OutgoingImage(type: "image/jpeg", data: jpeg)])
+        _ = try await client().send("thread_demo", clientId: "c6", text: "没图", images: [])
+        let bodies = try StubProtocol.recorded.map { try JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }
+        XCTAssertEqual(bodies[0]?["text"] as? String, "")
+        let images = bodies[0]?["images"] as? [[String: String]]
+        XCTAssertEqual(images?.count, 1)
+        XCTAssertEqual(images?[0]["type"], "image/jpeg")
+        XCTAssertEqual(images?[0]["data"], jpeg.base64EncodedString())
+        XCTAssertNil(bodies[1]?["images"], "no pictures: the key is left out")
+    }
+
+    func testAPictureIsReadFromItsGatewayPathWithTheDeviceKey() async throws {
+        StubProtocol.answer(status: 200, body: "png bytes")
+        let data = try await client().resource("/v1/media?u=%2Fuploads%2Fa.png")
+        XCTAssertEqual(data, Data("png bytes".utf8))
+        let sent = StubProtocol.recorded[0]
+        XCTAssertEqual(sent.path, "/v1/media")
+        XCTAssertEqual(sent.query, "u=/uploads/a.png")
+        XCTAssertNotNil(sent.authorization)
+    }
+
     func testASendCarriesTheCatsItsLineShowedWhenGiven() async throws {
         StubProtocol.answer(status: 202, body: #"{"clientId":"c2","messageId":"m2","draftRevision":null}"#)
         _ = try await client().send("thread_demo", clientId: "c2", text: "@gemini-neon @codex61-sol 看看", expectTo: ["gemini-neon", "codex61-sol"])
@@ -205,6 +230,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
     struct Sent: Sendable {
         var method: String
         var path: String
+        var query: String? = nil
         var authorization: String?
         var contentType: String?
         var body: Data
@@ -232,6 +258,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         let sent = Sent(
             method: request.httpMethod ?? "GET",
             path: request.url?.path ?? "",
+            query: request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.query },
             authorization: request.value(forHTTPHeaderField: "Authorization"),
             contentType: request.value(forHTTPHeaderField: "Content-Type"),
             body: request.httpBody ?? request.httpBodyStream.map(Self.readAll) ?? Data()

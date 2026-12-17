@@ -375,9 +375,21 @@ export class Sync {
     this.changed();
   }
 
-  /** The owner sent through the gateway: count it now and echo it with its clientId. */
-  ownerSent(threadId: string, messageId: string, clientId: string, text: string, at: number): void {
-    this.#o.store.noteOwnerSent(threadId, messageId, at);
+  /**
+   * The owner sent through the gateway: count it now and echo it with its clientId. A send with pictures is not
+   * echoed (an echo could not carry them, and the phone would show the message losing its pictures for a moment):
+   * the host's form (the same id, its pictures in `blocks`) is read now and published once, in place of the
+   * phone's pending bubble; a read that fails is made good by the next sync, which publishes it the same way.
+   */
+  ownerSent(threadId: string, messageId: string, clientId: string, text: string, at: number, pictures = false): void {
+    this.#o.store.noteOwnerSent(threadId, messageId, at, pictures);
+    if (pictures) this.#messages.read(threadId, [messageId]);
+    else this.#echo(threadId, messageId, clientId, text, at);
+    this.homeData.soon(); // answering a cat may clear what waits, and the owner spoke: the ranking moves
+    this.changed();
+  }
+
+  #echo(threadId: string, messageId: string, clientId: string, text: string, at: number): void {
     const message: Message = {
       id: messageId,
       clientId,
@@ -392,8 +404,6 @@ export class Sync {
       process: null,
     };
     this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId: null });
-    this.homeData.soon(); // answering a cat may clear what waits, and the owner spoke: the ranking moves
-    this.changed();
   }
 
   /** Re-read running executions now (the stop route needs the current catId of an execution). */

@@ -62,12 +62,16 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
   meanwhile) and answers 202 with it, adding no message.
 - POST /dev/dismiss-fail {"ms"}: the next 忽略 answers 503 upstream_unavailable after ms.
 - POST /dev/verdict-fail: the next 不用我做 or 要我做 answers 503 upstream_unavailable.
+- POST /dev/pictures {"conversationId"}: a cat posts two made-up pictures with a title, then one alone
+  (`images` blocks; GET /v1/media?u= serves them, like the gateway). A send may carry `images` too
+  (1 to 4, base64): its message shows them, read back from /v1/media.
 - POST /dev/restart {"putOff": [waiting ids], "push": bool}: as if the gateway started again: the next
   run, whose versions count from 1, with those waiting items put off on the desktop meanwhile; with
   "push", its first home goes out as an event at once.
 """
 
 import argparse
+import base64
 import copy
 import hashlib
 import json
@@ -76,13 +80,15 @@ import re
 import secrets
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.normpath(os.path.join(HERE, "..", "..", "protocol", "fixtures"))
@@ -113,6 +119,33 @@ def shift_times(node, delta):
 
 def now_ms():
     return int(time.time() * 1000)
+
+
+def demo_png(width, height, top, bottom):
+    """A made-up picture: a vertical gradient from `top` to `bottom` (RGB) with a faint 80 px check,
+    so zooming in shows it moving. PNG bytes."""
+    rows = bytearray()
+    for y in range(height):
+        t = y / max(1, height - 1)
+        base = [int(a + (c - a) * t) for a, c in zip(top, bottom)]
+        light = bytes(min(255, v + 18) for v in base)
+        dark = bytes(base)
+        row = bytearray(b"\x00")
+        for x0 in range(0, width, 80):
+            cell = light if (x0 // 80 + y // 80) % 2 else dark
+            row += cell * min(80, width - x0)
+        rows += row
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b""))
+
+
+def media_src(host_path):
+    """The gateway path a picture block carries for a host upload."""
+    return "/v1/media?u=" + quote(host_path, safe="")
 
 
 def cat(cat_id, name, model):
@@ -259,6 +292,8 @@ class State:
         self.process_fail_once = set()  # message ids whose next process fetch fails
         self.snooze_delay_ms = 0          # dev: the next Not now answers after this long
         self.home_delay_ms = 0
+        # Host uploads by path (made-up pictures and the ones sent from the phone): (mime, bytes).
+        self.media = {}
         # The gateway counts its starts in its data folder; the mock keeps none, so it starts from the
         # clock in seconds (each mock start orders after the last), then counts up on /dev/restart.
         self.run = int(time.time())
@@ -810,6 +845,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.group(parts[2])
         if len(parts) == 3 and parts[:2] == ["v1", "avatars"]:
             return self.avatar(parts[2])
+        if parts == ["v1", "media"]:
+            return self.media(query.get("u") or "")
         self.error(404, "bad_request", "没有这个口")
 
     def do_POST(self):
@@ -826,6 +863,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"id": msg["id"]})
         if parts == ["dev", "draft"]:
             return self.desktop_draft(body)
+        if parts == ["dev", "pictures"]:
+            return self.plant_pictures(body.get("conversationId") or "thread_demo_main")
         if parts == ["dev", "many-waiting"]:
             STATE.add_waiting(int(body.get("count", 0)), body.get("conversationId", "thread_demo_main"))
             return self.send_json(200, {})
@@ -1000,6 +1039,39 @@ class Handler(BaseHTTPRequestHandler):
         info, members = STATE.groups[gid]
         self.send_json(200, {"group": info, "conversations": [STATE.conversations[m] for m in members]})
 
+    def media(self, host_path):
+        # Like the gateway: only host uploads, by name.
+        if not re.fullmatch(r"/uploads/[A-Za-z0-9._-]+", host_path):
+            return self.error(400, "bad_media_path", "不是能取的图")
+        with STATE.lock:
+            found = STATE.media.get(host_path)
+        if not found:
+            return self.error(404, "media_not_found", "没有这张图")
+        mime, data = found
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "private, max-age=86400")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def plant_pictures(self, cid):
+        with STATE.lock:
+            if "/uploads/demo-dawn.png" not in STATE.media:
+                STATE.media["/uploads/demo-dawn.png"] = ("image/png", demo_png(1200, 800, (247, 214, 170), (196, 120, 92)))
+                STATE.media["/uploads/demo-dusk.png"] = ("image/png", demo_png(1200, 800, (160, 190, 230), (70, 80, 140)))
+                STATE.media["/uploads/demo-tall.png"] = ("image/png", demo_png(780, 1690, (236, 230, 220), (150, 170, 150)))
+        at = now_ms()
+        pair = message(cid, f"msg_demo_pictures_{at}", author(XIANXIAN), "两版放在一起看：", at,
+                       [{"kind": "images", "title": "示例：新对话页标题下那一行，现在 vs 改后",
+                         "items": [{"src": media_src("/uploads/demo-dawn.png"), "alt": "现在"},
+                                   {"src": media_src("/uploads/demo-dusk.png"), "alt": "改后"}]}])
+        single = message(cid, f"msg_demo_picture_{at}", author(XIANXIAN), "", at + 1,
+                         [{"kind": "images", "items": [{"src": media_src("/uploads/demo-tall.png"), "caption": "示例：一张竖图"}]}])
+        STATE.add_message(pair)
+        STATE.add_message(single)
+        return self.send_json(200, {"ids": [pair["id"], single["id"]]})
+
     def avatar(self, cat_id):
         if ARGS.avatars and re.fullmatch(r"[A-Za-z0-9_.-]+", cat_id):
             for ext, mime in (("jpg", "image/jpeg"), ("png", "image/png")):
@@ -1070,7 +1142,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_message(self, cid, body):
         client_id, text = body.get("clientId"), (body.get("text") or "").strip()
-        if not client_id or not text:
+        images = body.get("images")
+        if images is not None:
+            # Like the gateway: 1 to 4 JPEG or PNG pictures, base64.
+            try:
+                if not isinstance(images, list) or not 1 <= len(images) <= 4:
+                    raise ValueError
+                images = [(i["type"], base64.b64decode(i["data"], validate=True)) for i in images]
+                if any(t not in ("image/jpeg", "image/png") or not d for t, d in images):
+                    raise ValueError
+            except (ValueError, KeyError, TypeError):
+                return self.error(400, "bad_images", "图片不对：1 到 4 张 JPEG 或 PNG")
+        if not client_id or not (text or images):
             return self.error(400, "bad_request", "缺 clientId 或 text")
         # Like the gateway: client ids compare and come back in lowercase.
         client_id = client_id.lower()
@@ -1110,7 +1193,16 @@ class Handler(BaseHTTPRequestHandler):
             existing = next((m for m in STATE.messages.get(cid, []) if (m.get("clientId") or "").lower() == client_id), None)
         if existing:
             return self.send_json(202, {"clientId": client_id, "messageId": existing["id"], "status": "accepted", "draftRevision": None})
-        msg = message(cid, f"msg_demo_owner_{client_id[:8].lower()}", OWNER, text, now_ms(), client_id=client_id)
+        blocks = None
+        if images:
+            items = []
+            with STATE.lock:
+                for i, (mime, data) in enumerate(images):
+                    host_path = f"/uploads/demo-sent-{client_id[:8]}-{i}.{'png' if mime == 'image/png' else 'jpg'}"
+                    STATE.media[host_path] = (mime, data)
+                    items.append({"src": media_src(host_path)})
+            blocks = [{"kind": "images", "items": items}]
+        msg = message(cid, f"msg_demo_owner_{client_id[:8].lower()}", OWNER, text, now_ms(), blocks, client_id=client_id)
         cleared = None
         with STATE.lock:
             # Sent from the composer showing this draft: the draft is done (a draft typed since stays).

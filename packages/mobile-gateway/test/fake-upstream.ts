@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Server as SocketServer } from 'socket.io';
+import { formBody, readForm, storeUploads, type FakeFile } from './fake-multipart.ts';
 
 /**
  * A tiny stand-in for the Cat Café API (REST + socket.io) with the shapes the gateway reads at 04099914;
@@ -92,6 +93,11 @@ export interface FakeState {
   cancel: (threadId: string, executionId: string, body: any) => { status: number; body: unknown };
   /** Hold every `GET /api/messages` this long before answering (to see how many run at once). */
   messagesDelayMs?: number;
+  /**
+   * Files the host serves, by request path and query: `/uploads/<name>`, `/api/workspace/file/raw?…`,
+   * `/api/content-publications/…/media/<n>`. Pictures sent with a multipart message land here too.
+   */
+  media?: Map<string, FakeFile>;
 }
 
 export interface FakeUpstream {
@@ -137,6 +143,8 @@ export interface FakeUpstream {
   readonly previews: any[];
   /** `GET /api/threads/:id/message-attempts/:key` lookups. */
   readonly receipts: any[];
+  /** Reads of served files (`media`), by request path and query. */
+  readonly mediaReads: string[];
   /** Forget every session, like an API restart, and drop every socket. */
   restart(): void;
   roomSize(room: string): Promise<number>;
@@ -268,6 +276,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const dismissals: any[] = [];
   const previews: any[] = [];
   const receipts: any[] = [];
+  const mediaReads: string[] = [];
   const dismissed = new Set<string>();
   const verdicts: any[] = [];
   /** His corrections, as the host keeps them: id → needsOwner. */
@@ -309,6 +318,14 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     }
     const token = tokenOf(req);
     if (!token || !valid.has(token)) return json(res, 401, { error: 'Identity required' });
+    if (req.method === 'GET' && (path.startsWith('/uploads/') || path === '/api/workspace/file/raw' || path.startsWith('/api/content-publications/'))) {
+      mediaReads.push(req.url ?? '');
+      const file = state.media?.get(req.url ?? '');
+      if (!file) return json(res, 404, { error: 'not found' });
+      res.writeHead(file.status ?? 200, { 'content-type': file.type, ...(file.noLength ? {} : { 'content-length': String(file.body.length) }) });
+      res.end(file.body);
+      return;
+    }
     if (req.method === 'GET' && path === '/api/threads') {
       await state.holdBeforeThreads?.();
       return json(res, 200, { threads: state.threads });
@@ -565,8 +582,13 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       return json(res, 200, m ? { status: 'accepted', userMessage: { id: m.id, timestamp: m.timestamp } } : { status: 'unknown' });
     }
     if (req.method === 'POST' && path === '/api/messages') {
-      const body = await read(req);
-      posts.push({ body, csrf: req.headers['x-csrf-token'] });
+      // JSON, or multipart with pictures (cat-cafe routes/parse-multipart.ts): the same fields, files besides.
+      const contentType = String(req.headers['content-type'] ?? '');
+      const form = contentType.startsWith('multipart/form-data') ? await readForm(req) : null;
+      const body: any = form ? formBody(form.fields) : await read(req);
+      posts.push({ body, csrf: req.headers['x-csrf-token'], contentType, ...(form ? { files: form.files } : {}) });
+      // As the host's schema: a message needs words (content, or a context attachment); pictures are not enough.
+      if (form && !String(body.content ?? '').trim()) return json(res, 400, { error: 'Invalid form fields' });
       const refused = state.refuseSend?.(body);
       if (refused) return json(res, refused.status, refused.body);
       await state.holdBeforeSend?.(body);
@@ -583,6 +605,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
           content: body.content,
           timestamp: at,
           clientMessageId: body.idempotencyKey,
+          ...(form ? { contentBlocks: storeUploads((state.media ??= new Map()), body.content, form.files) } : {}),
         };
         list.push(message);
         state.messages.set(body.threadId, list);
@@ -642,6 +665,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     verdicts,
     previews,
     receipts,
+    mediaReads,
     restart() {
       generation++;
       valid.clear();

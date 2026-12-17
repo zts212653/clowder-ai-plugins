@@ -285,6 +285,30 @@ final class FixtureTests: XCTestCase {
         XCTAssertNil(card.fields)
     }
 
+    func testPicturesDecodeAndAnEmptyOrBrokenOneStaysAPlaceholder() throws {
+        let message = """
+        {"id":"m","conversationId":"c","author":{"kind":"cat","catId":"x","name":"x"},"text":"","at":1,
+         "blocks":[
+          {"kind":"images","title":"现在 vs 改后","items":[
+            {"src":"/v1/media?u=%2Fuploads%2Fa.png","alt":"现在"},
+            {"src":"/v1/media?u=%2Fuploads%2Fb.png","caption":"改后"}]},
+          {"kind":"images","title":"空的","items":[]},
+          {"kind":"images","title":"坏的","items":[{"alt":"no src"}]}]}
+        """
+        let m = try decoder.decode(Message.self, from: Data(message.utf8))
+        guard case .images(let images) = m.blocks[0] else { return XCTFail("pictures") }
+        XCTAssertEqual(images.title, "现在 vs 改后")
+        XCTAssertEqual(images.items.map(\.src), ["/v1/media?u=%2Fuploads%2Fa.png", "/v1/media?u=%2Fuploads%2Fb.png"])
+        XCTAssertEqual(images.items[0].alt, "现在")
+        XCTAssertEqual(images.items[1].caption, "改后")
+        XCTAssertEqual(m.blocks[1], .unsupported(title: "空的"), "no picture to show: the placeholder line")
+        XCTAssertEqual(m.blocks[2], .unsupported(title: "坏的"))
+
+        // The on-disk cache writes blocks back out; they read back the same.
+        let again = try decoder.decode(Message.self, from: JSONEncoder().encode(m))
+        XCTAssertEqual(again.blocks, m.blocks)
+    }
+
     func testChildrenListDecodes() throws {
         let json = #"{"conversationId":"thread_demo_main","total":2,"running":1,"conversations":[]}"#
         let list = try decoder.decode(ConversationList.self, from: Data(json.utf8))

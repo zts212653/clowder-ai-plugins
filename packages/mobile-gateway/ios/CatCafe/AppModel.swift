@@ -54,6 +54,7 @@ final class AppModel {
 
     @ObservationIgnored let disk = DiskStore()
     @ObservationIgnored let avatars = AvatarCache()
+    @ObservationIgnored let pictures = PictureCache()
     @ObservationIgnored private let pairingStore = PairingStore()
     @ObservationIgnored private let watchLink = WatchLink()
     @ObservationIgnored private var stores: [String: ConversationStore] = [:]
@@ -84,6 +85,7 @@ final class AppModel {
                 ledger = HomeLedger(server: cached)
             }
             avatars.client = client
+            pictures.client = client
         } else {
             phase = .pairing(notice: nil)
         }
@@ -119,6 +121,8 @@ final class AppModel {
         client = GatewayClient(endpoint: link.endpoint, deviceKey: response.deviceKey)
         avatars.client = client
         avatars.clear()
+        pictures.client = client
+        pictures.clear()
         path = []
         phase = .paired
         start()
@@ -140,6 +144,9 @@ final class AppModel {
         eventTask = nil
         pairingStore.clear()
         disk.removeAll()
+        // The pictures are his; they do not stay on a phone that is no longer paired.
+        pictures.client = nil
+        pictures.clear()
         stores = [:]
         home = nil
         ledger = HomeLedger()
