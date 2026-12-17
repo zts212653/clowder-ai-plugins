@@ -4,6 +4,7 @@ import {
   buildWechatReminderText,
   deliverWechatPersonalNotice,
   pollWeixinLogin,
+  pollWeixinPairing,
   readWechatPersonalOverview,
   startWeixinLogin,
   WECHAT_CONNECTOR_PLUGIN_ID,
@@ -262,4 +263,20 @@ test('QR login uses the connector declared operation and keeps its token out of 
     upstream.calls.some((call) => call.path.includes('/weixin_qr_login/qr-generate')),
     true,
   );
+});
+
+test('pairing poll forwards bounded attempt feedback without conversation data', async () => {
+  let reply: Record<string, unknown> = { state: 'waiting', attemptsRemaining: 4 };
+  const upstream = fakeUpstream({ actions: { 'poll-pairing': () => reply } });
+  assert.deepEqual(await pollWeixinPairing(upstream, 'pair-1'), {
+    state: 'waiting',
+    attemptsRemaining: 4,
+  });
+  reply = { state: 'expired', reason: 'too_many_attempts', attemptsRemaining: 0 };
+  assert.deepEqual(await pollWeixinPairing(upstream, 'pair-1'), {
+    state: 'expired',
+    reason: 'too_many_attempts',
+    attemptsRemaining: 0,
+  });
+  assert.deepEqual(upstream.calls[0]?.body, { source: 'uu-remote', pairingId: 'pair-1' });
 });

@@ -263,9 +263,16 @@ export async function startWeixinPairing(upstream) {
 
 export async function pollWeixinPairing(upstream, pairingId) {
   const result = await callNotification(upstream, 'poll-pairing', { pairingId: text(pairingId) });
-  return result.state === 'paired' && typeof result.targetRef === 'string'
-    ? { state: 'paired', targetRef: result.targetRef, label: text(result.label) }
-    : { state: result.state === 'waiting' ? 'waiting' : 'expired' };
+  if (result.state === 'paired' && typeof result.targetRef === 'string') {
+    return { state: 'paired', targetRef: result.targetRef, label: text(result.label) };
+  }
+  return {
+    state: result.state === 'waiting' ? 'waiting' : 'expired',
+    ...(typeof result.attemptsRemaining === 'number'
+      ? { attemptsRemaining: Math.max(0, Math.trunc(result.attemptsRemaining)) }
+      : {}),
+    ...(typeof result.reason === 'string' ? { reason: text(result.reason) } : {}),
+  };
 }
 
 /** Start WeChat login through the connector's own declared QR operation. */

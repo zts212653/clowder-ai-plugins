@@ -373,3 +373,20 @@ test('console onboarding script parses and keeps the guide/rpc/config hooks', ()
   const chatScript = readFileSync(new URL('../console/components/02-uu-remote.js', import.meta.url), 'utf8');
   assert.match(chatScript, /closest\('\.uu-setup-overlay'\)/);
 });
+
+test('onboarding deep-links to connector details and exposes pairing feedback helpers', () => {
+  const script = readFileSync(new URL('../console/components/03-onboarding.js', import.meta.url), 'utf8');
+  for (const hook of [
+    '/#extItem-official.connector.weixin',
+    '不用准备第二个微信号',
+    '微信ClawBot',
+    'wechat-copy-pairing',
+    'data-uu-setup-pair-clock',
+    'attemptsRemaining',
+    'too_many_attempts',
+    'addEventListener(\'focus\'',
+    'visibilitychange',
+  ]) {
+    assert.ok(script.includes(hook), `missing onboarding helper: ${hook}`);
+  }
+});

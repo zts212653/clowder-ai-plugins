@@ -8,6 +8,8 @@
   const STORAGE_KEY = 'clowder.uuRemote.setup.v1';
   const RPC_PATH = '/api/plugins/official.uu-remote/panel/rpc';
   const PLUGIN_PATH = '/api/plugin-manager/plugins/official.uu-remote';
+  const WECHAT_CONNECTOR_SETTINGS_URL = '/#extItem-official.connector.weixin';
+  const PAIRING_MAX_ATTEMPTS = 5;
   const POLL_MS = 2500;
   const UU_DOWNLOAD_URL = 'https://uuyc.163.com/download/';
   const UU_WINDOWS_DIRECT_URL = 'https://adl.netease.com/d/g/uuremote/c/gw?type=pc';
@@ -42,6 +44,8 @@
       qrDataUrl: '',
       loginStatus: 'waiting',
       pairing: null,
+      pairExpiredReason: '',
+      pairClockTimer: null,
       draft: null,
       pendingTarget: '',
       pendingMode: 'on',
@@ -78,6 +82,53 @@
 
   function delay(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function pairingRemainingText(pairing) {
+    const expiresAt = Number(pairing && pairing.expiresAt);
+    if (!Number.isFinite(expiresAt) || expiresAt <= 0) return '5 分钟内有效';
+    const remaining = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+    if (remaining <= 0) return '口令已过期';
+    if (remaining < 60) return '还剩 ' + remaining + ' 秒';
+    return '还剩 ' + Math.floor(remaining / 60) + ' 分 ' + String(remaining % 60).padStart(2, '0') + ' 秒';
+  }
+
+  function legacyCopyText(value) {
+    const area = document.createElement('textarea');
+    area.value = value;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.left = '-9999px';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    let copied = false;
+    try {
+      area.select();
+      copied = Boolean(document.execCommand && document.execCommand('copy'));
+    } catch {
+      copied = false;
+    } finally {
+      area.remove();
+    }
+    if (!copied) throw new Error('clipboard_unavailable');
+  }
+
+  function copyTextToClipboard(value) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        return Promise.resolve(navigator.clipboard.writeText(value)).catch(function () {
+          legacyCopyText(value);
+        });
+      } catch {
+        /* fall through to the legacy selection copy */
+      }
+    }
+    try {
+      legacyCopyText(value);
+      return Promise.resolve();
+    } catch (error) {
+      return Promise.reject(error);
+    }
   }
 
   function readSetupRecord() {
@@ -774,10 +825,10 @@
     }
     if (screen === 'install') {
       return (
-        wcHeading('先安装微信连接器', '它负责连接微信并收发消息。安装并启用后，回到这里继续，向导会保留你的进度。') +
-        note('', '在 Clowder「设置 → 插件」中安装并启用 <strong>WeChat Personal Connector</strong>。安装完成后，可以在新标签页中继续，回来再点「重新检查」。') +
+        wcHeading('先安装微信连接器', '它负责连接微信并收发消息。按钮会直接打开它在插件设置里的详情页；安装并启用后回到这里即可，向导会保留你的进度。') +
+        note('', '在插件详情中安装并启用 <strong>WeChat Personal Connector</strong>。回来后会自动重新检查；也可以点「安装好了，重新检查」。') +
         '<div class="uu-setup-actions">' +
-        externalButton('打开插件设置', '/settings?s=plugins', { primary: true }) +
+        externalButton('打开微信连接器详情', WECHAT_CONNECTOR_SETTINGS_URL, { primary: true }) +
         button('安装好了，重新检查', 'wechat-refresh', { quiet: true }) +
         '</div>' +
         notes
@@ -785,9 +836,9 @@
     }
     if (screen === 'enable') {
       return (
-        wcHeading('启用微信连接器', '已经安装好了。请在插件设置里启用 WeChat Personal Connector，然后回来继续。') +
+        wcHeading('启用微信连接器', '已经安装好了。请在插件详情里启用 WeChat Personal Connector，然后回来继续；返回这一页会自动检查状态。') +
         '<div class="uu-setup-actions">' +
-        externalButton('打开插件设置', '/settings?s=plugins', { primary: true }) +
+        externalButton('打开微信连接器详情', WECHAT_CONNECTOR_SETTINGS_URL, { primary: true }) +
         button('启用好了，重新检查', 'wechat-refresh', { quiet: true }) +
         '</div>' +
         notes
@@ -805,7 +856,7 @@
         wcHeading('需要更新微信连接器', '当前版本还不能安全地确认接收微信。请先更新 WeChat Personal Connector，再回来继续。') +
         note('warn', '暂时没有兼容的新版本时，请稍后再试。也可以先使用其他通知方式。') +
         '<div class="uu-setup-actions">' +
-        externalButton('打开插件设置更新', '/settings?s=plugins', { primary: true }) +
+        externalButton('打开微信连接器详情更新', WECHAT_CONNECTOR_SETTINGS_URL, { primary: true }) +
         button('更新好了，重新检查', 'wechat-refresh', { quiet: true }) +
         '</div>' +
         notes
@@ -822,7 +873,7 @@
     if (screen === 'login-intro') {
       return (
         wcHeading('用微信扫码登录', '微信连接器需要登录一个微信连接，才能把提醒发给你。不会要求你的微信账号密码。') +
-        note('', '扫码后还需要在要接收提醒的微信里发送一次绑定口令；完成后会发测试提醒，由你确认是否收到。') +
+        note('', '只需现在这一个微信账号，不用准备第二个微信号。扫码并在手机上确认后，微信聊天列表里会出现一个机器人会话（通常叫「微信ClawBot」）；之后在它的私聊里发送绑定口令并确认测试提醒。') +
         '<div class="uu-setup-actions">' + button(w.busy ? '正在获取二维码…' : '用微信扫一扫', 'wechat-login-start', { primary: true, disabled: Boolean(w.busy) }) + '</div>' +
         notes
       );
@@ -846,11 +897,12 @@
       );
     }
     if (screen === 'pair-intro') {
+      const multiple = Boolean(overview.targets && overview.targets.length > 1);
       return (
-        wcHeading('告诉猫猫发到哪里', overview.targets && overview.targets.length > 1
-          ? '有多个微信私聊，无法核实昵称。请用要接收提醒的微信发送口令，确认是哪一个。'
-          : '用要接收提醒的微信，给已登录的微信连接发一条私聊消息。不要发到群聊。') +
-        note('', '为了保证不会发错人，需要你在微信里发送一个一次性的绑定口令。这条口令只会用于配对，不会唤醒猫猫。') +
+        wcHeading('告诉猫猫发到哪里',
+          (multiple ? '有多个微信私聊可选。' : '只需现在这一个微信账号，不用准备第二个微信号。') +
+          '打开刚才扫码后微信聊天列表里新出现的机器人会话（通常叫「微信ClawBot」），在私聊里发送一次性绑定口令；只支持私聊，不要发到群聊。') +
+        note('', '为了保证不会发错人，需要你在自己的微信私聊里发送一个一次性绑定口令。这条口令只用于配对，不会唤醒猫猫。') +
         '<div class="uu-setup-actions">' + button('获取绑定口令', 'wechat-pair-start', { primary: true, disabled: Boolean(w.busy) }) + '</div>' +
         (w.intent === 'change' ? button('取消更换', 'wechat-cancel-change', { quiet: true }) : '') +
         notes
@@ -858,19 +910,25 @@
     }
     if (screen === 'pairing') {
       const pairing = w.pairing || {};
+      const code = pairing.code || '••••••';
       return (
-        wcHeading('在微信里发送口令', '请在要接收提醒的微信私聊中发送下面这条消息。口令 5 分钟内有效，发送后这里会自动继续。') +
-        '<div class="uu-setup-wechat-pairing" role="group" aria-label="绑定口令">绑定 <strong>' + esc(pairing.code || '••••••') + '</strong></div>' +
+        wcHeading('在微信私聊里发送口令', '请在刚才那个「微信ClawBot」私聊里发送下面这条消息；不要发到群聊。不用加其他联系人，也不用准备第二个微信号。发送后这里会自动继续。') +
+        '<div class="uu-setup-wechat-pairing" role="group" aria-label="绑定口令">绑定 <strong>' + esc(code) + '</strong></div>' +
         note('', '只会接受你在这个微信里发送的这一次配对，不会把普通聊天当作接收对象。') +
+        note('', '口令有效期：<strong data-uu-setup-pair-clock>' + esc(pairingRemainingText(pairing)) + '</strong>。过期或连续输错 ' + PAIRING_MAX_ATTEMPTS + ' 次后需要重新获取。') +
         '<div class="uu-setup-actions">' +
+        button('复制「绑定 ' + code + '」', 'wechat-copy-pairing', { primary: true, disabled: Boolean(w.busy) }) +
         button('换一个新口令', 'wechat-pair-start', { quiet: true, disabled: Boolean(w.busy) }) +
         '</div>' +
         notes
       );
     }
     if (screen === 'pair-expired') {
+      const tooMany = w.pairExpiredReason === 'too_many_attempts';
       return (
-        wcHeading('口令已过期', '绑定口令失效了。重新获取一个新口令，再在微信里发送一次即可。') +
+        wcHeading(tooMany ? '口令错误次数过多' : '口令已过期', tooMany
+          ? '同一个口令连续输错 ' + PAIRING_MAX_ATTEMPTS + ' 次后会作废。请重新获取一个新口令，再到「微信ClawBot」私聊里发送一次。'
+          : '绑定口令失效了。重新获取一个新口令，再到「微信ClawBot」私聊里发送一次即可。') +
         '<div class="uu-setup-actions">' + button('重新获取口令', 'wechat-pair-start', { primary: true, disabled: Boolean(w.busy) }) + '</div>' +
         notes
       );
@@ -1294,8 +1352,19 @@
       clearInterval(w.pollTimer);
       w.pollTimer = null;
     }
+    if (w.pairClockTimer) {
+      clearInterval(w.pairClockTimer);
+      w.pairClockTimer = null;
+    }
     w.pollToken += 1;
     w.pollBusy = false;
+  }
+
+  function updatePairingCountdown() {
+    const w = state.wechat;
+    if (!state.open || w.screen !== 'pairing' || !state.overlay) return;
+    const clock = state.overlay.querySelector('[data-uu-setup-pair-clock]');
+    if (clock) clock.textContent = pairingRemainingText(w.pairing);
   }
 
   function resetWechatUi() {
@@ -1311,6 +1380,7 @@
     w.qrDataUrl = '';
     w.loginStatus = 'waiting';
     w.pairing = null;
+    w.pairExpiredReason = '';
     w.draft = null;
     w.pendingTarget = '';
     w.pendingMode = 'on';
@@ -1491,6 +1561,7 @@
       if (result && result.state === 'paired' && result.targetRef) {
         stopWechatPoll();
         w.selectedTarget = result.targetRef;
+        w.pairExpiredReason = '';
         w.test = null;
         w.requestId = '';
         w.error = '';
@@ -1509,9 +1580,26 @@
         render({ focusToken: 'heading' });
       } else if (result && result.state === 'expired') {
         stopWechatPoll();
+        w.error = '';
+        w.notice = '';
+        w.pairExpiredReason = result.reason === 'too_many_attempts' ? 'too_many_attempts' : 'expired';
         w.screen = 'pair-expired';
-        w.announce = '绑定口令已过期。';
+        w.announce = w.pairExpiredReason === 'too_many_attempts' ? '口令错误次数过多，请重新获取。' : '绑定口令已过期。';
         render({ focusToken: 'heading' });
+      } else if (result && result.state === 'waiting' && w.pairing) {
+        const remaining = Number(result.attemptsRemaining);
+        if (Number.isInteger(remaining)) {
+          const before = Number.isInteger(w.pairing.attemptsRemaining)
+            ? w.pairing.attemptsRemaining
+            : PAIRING_MAX_ATTEMPTS;
+          w.pairing.attemptsRemaining = remaining;
+          if (remaining < before && remaining > 0) {
+            w.error = '还没有配对成功。请确认在「微信ClawBot」私聊里发送了完整的「绑定 ' + w.pairing.code +
+              '」；还可以再试 ' + remaining + ' 次。';
+            w.notice = '';
+            render({ preserveScroll: true });
+          }
+        }
       }
     } catch (error) {
       if (state.open && token === w.pollToken && w.screen === 'pairing') {
@@ -1529,6 +1617,7 @@
     state.wechat.pollTimer = setInterval(function () {
       void pollWechatPairing(token);
     }, 2000);
+    state.wechat.pairClockTimer = setInterval(updatePairingCountdown, 1000);
   }
 
   function maybeAutoAdvance(status, previous) {
@@ -1847,6 +1936,7 @@
     w.busy = 'pair';
     w.error = '';
     w.notice = '';
+    w.pairExpiredReason = '';
     render({ preserveScroll: true });
     try {
       const result = await pluginRpc('onboarding-wechat-pair-start', {});
@@ -1854,7 +1944,7 @@
       if (!result || typeof result.code !== 'string' || typeof result.pairingId !== 'string') {
         throw new Error('没有获取到绑定口令，请稍后重试。');
       }
-      w.pairing = result;
+      w.pairing = { ...result, attemptsRemaining: PAIRING_MAX_ATTEMPTS };
       w.screen = 'pairing';
       w.busy = '';
       w.announce = '请在微信里发送绑定口令。';
@@ -2418,6 +2508,24 @@
       await handleWechatCancelChange();
       return;
     }
+    if (action === 'wechat-copy-pairing') {
+      const w = state.wechat;
+      const code = w.pairing && w.pairing.code;
+      if (!code) return;
+      try {
+        await copyTextToClipboard('绑定 ' + code);
+        if (!state.open) return;
+        w.error = '';
+        w.notice = '已复制整条口令「绑定 ' + code + '」。请到微信私聊里粘贴发送。';
+        render({ preserveScroll: true });
+      } catch {
+        if (!state.open) return;
+        w.notice = '';
+        w.error = '没有自动复制成功。请长按或选中上面的「绑定 ' + code + '」手动复制。';
+        render({ preserveScroll: true });
+      }
+      return;
+    }
     if (action === 'wechat-send-test') {
       await handleWechatSendTest(true);
       return;
@@ -2557,6 +2665,12 @@
 
   function init() {
     bindGuideEntry();
+    window.addEventListener('focus', function () {
+      if (state.open) void pollStatus();
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible' && state.open) void pollStatus();
+    });
     scheduleAutoOpen(0);
   }
 
