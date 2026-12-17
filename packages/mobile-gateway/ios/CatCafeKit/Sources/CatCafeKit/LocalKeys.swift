@@ -12,10 +12,16 @@ public enum LocalKeys {
     /// Pictures picked into the composer and not sent (`[OutgoingImage]`).
     public static func pictures(_ conversationId: String) -> String { "pictures-\(conversationId)" }
 
-    /// Whether a `DiskStore` file holds his words or pictures not yet on the Mac. Everything else (home, pages of
-    /// conversations) is a copy of what the Mac has and can be read again.
+    /// One of those files that could not be decoded, moved out of the way (`DiskStore.setAside`): kept like them on
+    /// unpairing, never read or listed (`Unsent` does not take it).
+    public static func setAside(_ fileName: String) -> String {
+        "unreadable-\(fileName)-\(UUID().uuidString.prefix(8).lowercased())"
+    }
+
+    /// Whether a `DiskStore` file holds his words or pictures not yet on the Mac (or one set aside). Everything else
+    /// (home, pages of conversations) is a copy of what the Mac has and can be read again.
     public static func isUnsent(fileName: String) -> Bool {
-        ["draft-", "outbox-", "pictures-"].contains { fileName.hasPrefix($0) }
+        ["draft-", "outbox-", "pictures-", "unreadable-"].contains { fileName.hasPrefix($0) }
     }
 
     /// Which of his unsent things a file holds, and for which conversation.

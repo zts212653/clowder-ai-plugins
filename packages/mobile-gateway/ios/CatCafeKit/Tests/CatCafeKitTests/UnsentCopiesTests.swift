@@ -36,6 +36,7 @@ final class UnsentCopiesTests: XCTestCase {
     }
 
     private func url(_ key: String) -> URL { folder.appendingPathComponent(key) }
+    private func there(_ key: String) -> Bool { disk.presence(key: key) != .absent }
 
     /// A non-empty folder where the file goes: that file alone cannot be written; the rest of the folder can.
     private func block(_ key: String) throws {
@@ -95,7 +96,7 @@ final class UnsentCopiesTests: XCTestCase {
         XCTAssertEqual(disk.read([OutgoingImage].self, key: LocalKeys.pictures(id)), [picture])
         try FileManager.default.removeItem(at: url(LocalKeys.outbox(id)))
         XCTAssertTrue(copies.retry())
-        XCTAssertFalse(disk.exists(key: LocalKeys.outbox(id)), "a retry does not put back a send that never went")
+        XCTAssertFalse(there(LocalKeys.outbox(id)), "a retry does not put back a send that never went")
     }
 
     func testASendGoesIntoTheOutboxBeforeTheComposerLetsGo() throws {
@@ -106,8 +107,8 @@ final class UnsentCopiesTests: XCTestCase {
         XCTAssertTrue(copies.saveDraft(nil))
         XCTAssertTrue(copies.savePictures([]))
         XCTAssertEqual(outboxOnDisk(), [Note(id: "m1", text: "要发的话")])
-        XCTAssertFalse(disk.exists(key: LocalKeys.pendingDraft(id)))
-        XCTAssertFalse(disk.exists(key: LocalKeys.pictures(id)))
+        XCTAssertFalse(there(LocalKeys.pendingDraft(id)))
+        XCTAssertFalse(there(LocalKeys.pictures(id)))
     }
 
     func testWordsGivenBackStayInTheOutboxUntilTheComposerHoldsThem() throws {
@@ -135,25 +136,43 @@ final class UnsentCopiesTests: XCTestCase {
         XCTAssertTrue(copies.add(toOutbox: [refused]))
         XCTAssertTrue(copies.saveDraft(PendingDraft(text: "收件的猫变了", revision: 0)))
         XCTAssertTrue(copies.gaveBack(refused, outbox: []))
-        XCTAssertFalse(disk.exists(key: LocalKeys.outbox(id)))
+        XCTAssertFalse(there(LocalKeys.outbox(id)))
     }
 
     // MARK: A file that cannot be read
 
-    func testAFileThatCannotBeDecodedIsNeverWrittenOver() throws {
-        for key in [LocalKeys.pendingDraft(id), LocalKeys.pictures(id), LocalKeys.outbox(id)] {
-            disk.write(Data("written by a build this one cannot read".utf8), key: key)
-        }
+    private let unknown = Data("written by a build this one cannot read".utf8)
+    private var unsentKeys: [String] { [LocalKeys.pendingDraft(id), LocalKeys.pictures(id), LocalKeys.outbox(id)] }
+
+    func testAFileThatCannotBeDecodedIsSetAsideAsItWasAndThePartIsSavedAgain() throws {
+        for key in unsentKeys { disk.write(unknown, key: key) }
         var copies = copies()
-        XCTAssertEqual(copies.unreadable, [.draft, .pictures, .outbox])
-        XCTAssertFalse(copies.saveDraft(PendingDraft(text: "新写的", revision: 0)))
-        XCTAssertFalse(copies.savePictures([picture]))
-        XCTAssertFalse(copies.saveOutbox([Note(id: "m1", text: "新发的")]))
-        XCTAssertFalse(copies.add(toOutbox: [Note(id: "m1", text: "新发的")]), "nothing is sent that could not be kept")
-        XCTAssertFalse(copies.saveDraft(nil), "nor removed")
-        for key in [LocalKeys.pendingDraft(id), LocalKeys.pictures(id), LocalKeys.outbox(id)] {
-            XCTAssertEqual(disk.read(key: key), Data("written by a build this one cannot read".utf8), key)
+        XCTAssertEqual(copies.setAside, [.draft, .pictures, .outbox])
+        XCTAssertTrue(copies.unreadable.isEmpty)
+        XCTAssertTrue(copies.saveDraft(PendingDraft(text: "新写的", revision: 0)))
+        XCTAssertTrue(copies.savePictures([picture]))
+        XCTAssertTrue(copies.add(toOutbox: [Note(id: "m1", text: "新发的")]))
+        XCTAssertEqual(draftOnDisk(), "新写的")
+
+        let aside = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("unreadable-") }
+        XCTAssertEqual(aside.count, 3)
+        for name in aside {
+            XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(name)), unknown, "moved as it was")
+            XCTAssertTrue(LocalKeys.isUnsent(fileName: name), "kept on unpairing")
+            XCTAssertNil(LocalKeys.Unsent(fileName: name), "never read or listed as a conversation's")
         }
+        XCTAssertEqual(self.copies().setAside, [], "opened again: nothing set aside twice")
+    }
+
+    func testAFileThatCannotBeDecodedNorMovedIsLeftAsItWas() throws {
+        disk.write(unknown, key: LocalKeys.pendingDraft(id))
+        try lock(folder) // readable, but nothing can be moved or written in it
+        var copies = copies()
+        XCTAssertEqual(copies.unreadable, [.draft])
+        XCTAssertFalse(copies.saveDraft(PendingDraft(text: "新写的", revision: 0)))
+        XCTAssertFalse(copies.allSaved)
+        try unlock(folder)
+        XCTAssertEqual(disk.read(key: LocalKeys.pendingDraft(id)), unknown)
     }
 
     func testAFileThatCannotBeReadNowIsNeverWrittenOverAndIsReadNextTime() throws {
@@ -166,5 +185,68 @@ final class UnsentCopiesTests: XCTestCase {
         try unlock(url(LocalKeys.pendingDraft(id)))
         XCTAssertEqual(draftOnDisk(), "锁着时读不出的草稿")
         XCTAssertEqual(self.copies().savedDraft?.text, "锁着时读不出的草稿", "opened again, it is read")
+    }
+
+    /// Opened while nothing in the folder could be looked up: "cannot tell" is not "none", and nothing is written over.
+    func testFilesInAFolderThatCannotBeSearchedAreNotTakenForNone() throws {
+        disk.write(PendingDraft(text: "查不到时的旧稿", revision: 3), key: LocalKeys.pendingDraft(id))
+        try lock(folder, 0o600)
+        var copies = copies()
+        XCTAssertEqual(copies.unreadable, [.draft, .pictures, .outbox])
+        XCTAssertFalse(copies.saveDraft(PendingDraft(text: "这时新写的", revision: 3)))
+        XCTAssertFalse(disk.remove(key: LocalKeys.pendingDraft(id)), "nor reported gone when it cannot be told")
+
+        try unlock(folder)
+        XCTAssertEqual(draftOnDisk(), "查不到时的旧稿")
+        _ = copies.reread()
+        XCTAssertTrue(copies.retry())
+        XCTAssertEqual(draftOnDisk(), "这时新写的\n\n查不到时的旧稿", "both kept, the screen's first")
+    }
+
+    func testAnOldDraftInAFolderThatCannotBeSearchedIsLeftAndNotReportedGone() throws {
+        disk.write(Data("旧版的本地草稿".utf8), key: LocalKeys.legacyDraft(id))
+        try lock(folder, 0o600)
+        XCTAssertFalse(PendingDraft.moveLegacy(of: id, in: disk))
+        try unlock(folder)
+        XCTAssertEqual(disk.read(key: LocalKeys.legacyDraft(id)), Data("旧版的本地草稿".utf8))
+        XCTAssertFalse(there(LocalKeys.pendingDraft(id)))
+    }
+
+    /// A part that could not be read when the conversation opened, while he went on writing: once it can be read it
+    /// joins what the screen has (both kept, nothing written by reading), and only then is it written.
+    func testAPartThatCouldNotBeReadJoinsTheScreenOnceItCanBeReadAndOnlyThenIsWritten() throws {
+        disk.write(PendingDraft(text: "读不出时的旧稿", revision: 4), key: LocalKeys.pendingDraft(id))
+        disk.write([picture], key: LocalKeys.pictures(id))
+        disk.write([Note(id: "m0", text: "上次没确认的")], key: LocalKeys.outbox(id))
+        for key in unsentKeys { try lock(url(key), 0o000) }
+
+        var copies = copies()
+        XCTAssertEqual(copies.unreadable, [.draft, .pictures, .outbox])
+        XCTAssertTrue(copies.allSaved, "nothing new on the screen yet: nothing at risk")
+        // Saves of nothing new (no draft, no pictures, no sends) are not failures: unpairing is not refused for them.
+        XCTAssertTrue(copies.saveDraft(nil))
+        XCTAssertTrue(copies.savePictures([]))
+        XCTAssertTrue(copies.saveOutbox([]))
+        XCTAssertTrue(copies.allSaved)
+        let another = OutgoingImage(type: "image/png", data: Data([4, 5, 6]))
+        XCTAssertFalse(copies.saveDraft(PendingDraft(text: "屏幕上新写的", revision: 4)))
+        XCTAssertFalse(copies.savePictures([another]))
+        XCTAssertFalse(copies.retry())
+        XCTAssertNil(copies.reread().draft, "still cannot be read")
+
+        for key in unsentKeys { try unlock(url(key)) }
+        let found = copies.reread()
+        XCTAssertEqual(found.draft?.text, "读不出时的旧稿")
+        XCTAssertEqual(found.pictures, [picture])
+        XCTAssertEqual(found.outbox, [Note(id: "m0", text: "上次没确认的")])
+        XCTAssertEqual(copies.screenDraft?.text, "屏幕上新写的\n\n读不出时的旧稿")
+        XCTAssertEqual(copies.screenPictures, [picture, another])
+        XCTAssertEqual(copies.screenOutbox, [Note(id: "m0", text: "上次没确认的")])
+        XCTAssertEqual(draftOnDisk(), "读不出时的旧稿", "reading writes nothing")
+
+        XCTAssertTrue(copies.retry())
+        XCTAssertEqual(draftOnDisk(), "屏幕上新写的\n\n读不出时的旧稿")
+        XCTAssertEqual(disk.read([OutgoingImage].self, key: LocalKeys.pictures(id)), [picture, another])
+        XCTAssertEqual(outboxOnDisk(), [Note(id: "m0", text: "上次没确认的")])
     }
 }

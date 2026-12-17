@@ -371,4 +371,103 @@ final class PairAgainKeepsUnsentTests: XCTestCase {
         XCTAssertNil(LocalKeys.Unsent(fileName: "home.json"))
         XCTAssertNil(LocalKeys.Unsent(fileName: "outbox-"))
     }
+
+    // MARK: What the phone could not write when the pairing ends
+
+    private struct Sent: Codable, Equatable, Sendable {
+        var id: String
+        var text: String
+    }
+
+    /// The old draft on disk, the new one not written (no room), room again, then unpairing and pairing the same Mac.
+    func testWordsOnlyOnTheScreenAreWrittenAsThePairingEndsWhenThePhoneCanByThen() throws {
+        let a = try pair(macA)
+        var copies = UnsentCopies<Sent>(disk: a, conversationId: "thread_a")
+        XCTAssertTrue(copies.saveDraft(PendingDraft(text: "旧稿", revision: 1)))
+        try lock(a.directory, 0o555)
+        XCTAssertFalse(copies.saveDraft(PendingDraft(text: "新稿", revision: 1)))
+        try lock(a.directory, 0o755)
+
+        var held = HeldCopies<Sent>()
+        held.letGo(copies) // the conversation is let go as the pairing ends
+        XCTAssertTrue(held.isEmpty, "written as it was let go: nothing left to keep")
+        XCTAssertTrue(close(a, macA))
+        let again = try pair(macA)
+        XCTAssertEqual(buffer(again, "thread_a")?.text, "新稿")
+    }
+
+    /// The Mac stops knowing the phone while the phone has no room: the words stay with the app and are written once
+    /// the phone can (the app becoming active retries).
+    func testWordsThePhoneCannotWriteAsThePairingEndsAreKeptAndWrittenOnceItCan() throws {
+        let a = try pair(macA)
+        var copies = UnsentCopies<Sent>(disk: a, conversationId: "thread_a")
+        XCTAssertTrue(copies.saveDraft(PendingDraft(text: "旧稿", revision: 1)))
+        XCTAssertTrue(copies.add(toOutbox: [Sent(id: "m1", text: "没确认的")]))
+        try lock(a.directory, 0o555)
+        XCTAssertFalse(copies.saveDraft(PendingDraft(text: "新稿", revision: 1)))
+        XCTAssertFalse(copies.saveOutbox([]), "confirmed meanwhile: the outbox file cannot be emptied either")
+
+        var held = HeldCopies<Sent>()
+        held.letGo(copies)
+        XCTAssertFalse(held.isEmpty, "kept by the app")
+        close(a, macA)
+        held.retry()
+        XCTAssertFalse(held.isEmpty, "still no room")
+        XCTAssertEqual(buffer(a, "thread_a")?.text, "旧稿")
+
+        try lock(a.directory, 0o755)
+        held.retry()
+        XCTAssertTrue(held.isEmpty)
+        XCTAssertEqual(buffer(a, "thread_a")?.text, "新稿")
+        XCTAssertNil(a.read(key: LocalKeys.outbox("thread_a")))
+    }
+
+    /// Kept words come back to the screen when the conversation opens again in the same folder, not what is on disk.
+    func testWordsKeptAsThePairingEndedAreOnTheScreenWhenTheSameMacIsPairedAgain() throws {
+        let a = try pair(macA)
+        var copies = UnsentCopies<Sent>(disk: a, conversationId: "thread_a")
+        XCTAssertTrue(copies.saveDraft(PendingDraft(text: "旧稿", revision: 1)))
+        try lock(a.directory, 0o555)
+        XCTAssertFalse(copies.saveDraft(PendingDraft(text: "新稿", revision: 1)))
+        var held = HeldCopies<Sent>()
+        held.letGo(copies)
+        try lock(a.directory, 0o755)
+
+        let b = try pair(macB)
+        XCTAssertNil(held.take(folder: b.directory, conversationId: "thread_a"), "another Mac's conversation of that id gets nothing")
+        let again = try pair(macA)
+        var reopened = try XCTUnwrap(held.take(folder: again.directory, conversationId: "thread_a"))
+        XCTAssertEqual(reopened.screenDraft?.text, "新稿", "the screen as he left it")
+        XCTAssertTrue(reopened.retry())
+        XCTAssertEqual(buffer(again, "thread_a")?.text, "新稿")
+    }
+
+    /// Kept words beside a file that could not be read: once it can be, both are written, nothing over the other.
+    func testKeptWordsBesideAFileThatCouldNotBeReadAreWrittenWithItOnceItCanBe() throws {
+        let a = try pair(macA)
+        a.write(PendingDraft(text: "读不出时的旧稿", revision: 2), key: LocalKeys.pendingDraft("thread_a"))
+        let file = a.directory.appendingPathComponent(LocalKeys.pendingDraft("thread_a"))
+        try lock(file, 0o000)
+        var copies = UnsentCopies<Sent>(disk: a, conversationId: "thread_a")
+        XCTAssertFalse(copies.saveDraft(PendingDraft(text: "屏幕上新写的", revision: 2)))
+        var held = HeldCopies<Sent>()
+        held.letGo(copies)
+        XCTAssertFalse(held.isEmpty)
+
+        try lock(file, 0o644)
+        held.retry()
+        XCTAssertTrue(held.isEmpty)
+        XCTAssertEqual(buffer(a, "thread_a")?.text, "屏幕上新写的\n\n读不出时的旧稿")
+    }
+
+    func testAFileSetAsideIsKeptOnUnpairingAndNotListed() throws {
+        let a = try pair(macA)
+        a.write(Data("written by a build this one cannot read".utf8), key: LocalKeys.pendingDraft("thread_a"))
+        XCTAssertEqual(UnsentCopies<Sent>(disk: a, conversationId: "thread_a").setAside, [.draft])
+        XCTAssertTrue(close(a, macA))
+        let names = try FileManager.default.contentsOfDirectory(atPath: a.directory.path)
+        XCTAssertEqual(names.filter { $0.hasPrefix("unreadable-") }.count, 1, "kept")
+        let b = try pair(macB)
+        XCTAssertTrue(folders.earlier(excluding: b).isEmpty, "nothing of his there to show")
+    }
 }

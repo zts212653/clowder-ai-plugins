@@ -150,13 +150,29 @@ final class AppModel {
         }
     }
 
+    /// 断开 (he asked): only once what he wrote or picked is on disk. When the phone cannot write it (no room), nothing
+    /// changes and he is told; returns false.
+    @discardableResult
+    func disconnect() -> Bool {
+        let saved = stores.values.map { $0.saveAll() }
+        guard saved.allSatisfy({ $0 }) else {
+            toast = String(localized: "手机存储写不进去，还有没存下的字或图，这次没断开。空出一些空间后再断开")
+            return false
+        }
+        unpair()
+        return true
+    }
+
+    /// Unpairs: he asked (`disconnect`), or the Mac no longer knows this phone (`notice`).
     func unpair(notice: String? = nil) {
         // What he wrote or picked that the Mac may not have yet stays in this pairing's folder, untouched: pairing
         // to the same Mac again (say, to move onto a tunnel) opens it as he left it, any other pairing can only read
-        // it (「全部」). Only the copies of what the Mac has go; one left behind stays in this folder alone.
+        // it (「全部」). Only the copies of what the Mac has go; one left behind stays in this folder alone. What the
+        // phone could not write yet (no room) is kept by the app and written once it can (`dropStores`).
         if let paired {
+            let unsaved = stores.filter { !$0.value.saveAll() }.keys
             let names = (try? FileManager.default.contentsOfDirectory(atPath: disk.directory.path)) ?? []
-            let ids = Set(names.compactMap { LocalKeys.Unsent(fileName: $0)?.conversationId })
+            let ids = Set(names.compactMap { LocalKeys.Unsent(fileName: $0)?.conversationId }).union(unsaved)
             let titles = Dictionary(uniqueKeysWithValues: ids.compactMap { id in conversationTitle(id).map { (id, $0) } })
             folders.close(disk, fingerprint: paired.endpoint.fingerprint, macName: paired.endpoint.displayName, titles: titles)
         }
@@ -213,6 +229,8 @@ final class AppModel {
 
     /// Called when the app becomes active and after pairing. Safe to call repeatedly.
     func start() {
+        // Conversations let go before all they held was on disk: written now if the phone can.
+        held.retry()
         guard client != nil else { return }
         watchLink.offer()
         Task { await refreshHome() }
@@ -448,11 +466,18 @@ final class AppModel {
 
     // MARK: Conversations
 
+    /// Conversations let go before all they held was on disk (`HeldCopies`): kept, written once the phone can, and
+    /// handed back when the conversation opens again in the same pairing folder.
+    @ObservationIgnored private var held = HeldCopies<PendingMessage>()
+
     /// Unpaired or paired to another Mac: the open conversations are let go, and what they still have on its way
-    /// (a send, a picked picture, a draft save) can no longer reach the gateway, the disk or this app. Pin and
-    /// correction writes still waiting their turn are not sent (they name the client they were asked with).
+    /// (a send, a picked picture, a draft save) can no longer reach the gateway, the disk or this app. What they hold
+    /// is saved first; what the phone cannot write yet is kept (`held`). Pin and correction writes still waiting
+    /// their turn are not sent (they name the client they were asked with).
     private func dropStores() {
-        for store in stores.values { store.release() }
+        for store in stores.values {
+            if let copies = store.letGo() { held.letGo(copies) }
+        }
         stores = [:]
         pinWrites = [:]
         verdictWrites = [:]
@@ -460,7 +485,7 @@ final class AppModel {
 
     func store(for id: String) -> ConversationStore {
         if let existing = stores[id] { return existing }
-        let store = ConversationStore(id: id, app: self)
+        let store = ConversationStore(id: id, app: self, kept: held.take(folder: disk.directory, conversationId: id))
         stores[id] = store
         return store
     }

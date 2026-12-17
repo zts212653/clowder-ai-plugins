@@ -37,12 +37,26 @@ public struct DiskStore: Sendable {
     @discardableResult
     public func remove(key: String) -> Bool {
         try? FileManager.default.removeItem(at: url(for: key))
-        return !exists(key: key)
+        return presence(key: key) == .absent
     }
 
-    /// Whether a file is there, readable or not: `read` returns nil for both "none" and "cannot be read".
-    public func exists(key: String) -> Bool {
-        FileManager.default.fileExists(atPath: url(for: key).path)
+    /// Whether a file is under `key`. `read` returns nil both for "none" and for "cannot be read"; this tells them
+    /// apart, and says `unknown` when the phone cannot tell (a folder on the way that cannot be searched, say). Only
+    /// `absent` lets a caller write in the file's place.
+    public enum Presence: Sendable, Equatable { case absent, present, unknown }
+
+    public func presence(key: String) -> Presence {
+        var info = stat()
+        if lstat(url(for: key).path, &info) == 0 { return .present }
+        return errno == ENOENT ? .absent : .unknown
+    }
+
+    /// Moves a file that cannot be decoded out of `key`'s way, within this folder, to a name kept on unpairing and
+    /// never read or listed (`LocalKeys.setAside`). Returns whether it moved.
+    public func setAside(key: String) -> Bool {
+        let source = url(for: key)
+        let target = directory.appendingPathComponent(LocalKeys.setAside(source.lastPathComponent))
+        return (try? FileManager.default.moveItem(at: source, to: target)) != nil
     }
 
     /// Returns whether it was written.

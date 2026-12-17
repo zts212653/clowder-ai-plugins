@@ -332,6 +332,59 @@ final class PictureFlowTests: XCTestCase {
                        "nothing of the first pairing reaches the second")
     }
 
+    // MARK: When the phone cannot write
+
+    /// The phone cannot write: a picture picked then is only on the screen. 断开 is refused and he is told; once the
+    /// phone can write, unpairing and pairing the same Mac again finds the picture in the composer.
+    func testUnpairingWaitsUntilWhatIsOnlyOnTheScreenIsOnThePhone() throws {
+        let trip = "thread_demo_trip"
+        let link = try start()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        open(trip)
+        let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
+        phoneCanWrite(false)
+        defer { phoneCanWrite(true) }
+        pickPhotos(1)
+        waitCount(composerPictures, 1, timeout: 15)
+
+        askToUnpair()
+        must(text(containing: "这次没断开"), 5)
+        shot("w00-unpair-refused")
+        XCTAssertFalse(element("pairLinkField").exists, "still paired")
+        app.buttons["allDone"].tap()
+
+        phoneCanWrite(true)
+        pairAgain(link)
+        open(trip)
+        waitCount(composerPictures, 1, timeout: 15)
+        shot("w01-picture-kept-after-unpairing")
+    }
+
+    /// The Mac stops knowing the phone while the phone cannot write: the app unpairs (it has to), keeps the picture
+    /// that is only on the screen, writes it once it can, and it is in the composer after pairing the same Mac again.
+    func testWhenTheMacForgetsThePhoneWhatIsOnlyOnTheScreenIsKept() throws {
+        let music = "thread_demo_music"
+        let link = try start()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        open(music)
+        let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
+        phoneCanWrite(false)
+        defer { phoneCanWrite(true) }
+        pickPhotos(1)
+        waitCount(composerPictures, 1, timeout: 15)
+
+        _ = mock.call("POST", "/dev/forget-phone")
+        _ = mock.call("POST", "/dev/offline", body: ["seconds": 1]) // the stream comes back and is answered 401
+        must(element("pairLinkField"), 40)
+        shot("w02-the-mac-forgot-the-phone")
+
+        phoneCanWrite(true)
+        pairIfAsked(link)
+        open(music)
+        waitCount(composerPictures, 1, timeout: 15)
+        shot("w03-picture-kept-after-the-mac-forgot")
+    }
+
     private func start(environment: [String: String] = [:]) throws -> String {
         guard let link = ProcessInfo.processInfo.environment["CATCAFE_PAIR_LINK"], !link.isEmpty else {
             throw XCTSkip("Start DevMock/mock_gateway.py and pass TEST_RUNNER_CATCAFE_PAIR_LINK.")
@@ -369,6 +422,13 @@ final class PictureFlowTests: XCTestCase {
 
     /// Back home (from a conversation, or already there), 全部 → 重新配对 → 断开并重新配对, then `link`.
     private func pairAgain(_ link: String) {
+        askToUnpair()
+        must(element("pairLinkField"), 10)
+        pairIfAsked(link)
+    }
+
+    /// Back home (from a conversation, or already there), 全部 → 重新配对 → 断开并重新配对.
+    private func askToUnpair() {
         let back = app.navigationBars.buttons.element(boundBy: 0)
         if back.exists { back.tap() }
         let all = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "全部")).firstMatch
@@ -381,8 +441,12 @@ final class PictureFlowTests: XCTestCase {
         let confirm = app.buttons["断开并重新配对"]
         must(confirm, 5)
         confirm.tap()
-        must(element("pairLinkField"), 10)
-        pairIfAsked(link)
+    }
+
+    /// This Mac's folder on the simulator made read-only (as a full phone would refuse writes), or writable again.
+    private func phoneCanWrite(_ writable: Bool) {
+        let answer = mock.call("POST", "/dev/phone-storage", body: ["writable": writable]) as? [String: Any]
+        XCTAssertEqual(answer?["writable"] as? Bool, writable, "start the mock with --sim <simulator udid>")
     }
 
     /// Opens Photos from the composer, taps `count` photos and confirms. The picker's cells change while it loads,

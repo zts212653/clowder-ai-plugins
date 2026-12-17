@@ -140,39 +140,54 @@ final class ConversationStore {
     /// The pause after typing before the draft is saved.
     @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
     /// His unsent draft, composer pictures and sends on disk (`UnsentCopies`: saved only once written, no copy given
-    /// up before the next is written). Nil once released: nothing is written for a pairing that ended.
+    /// up before the next is written). Nil once let go (`letGo`).
     @ObservationIgnored private var copies: UnsentCopies<PendingMessage>?
     /// The newest message held when the screen last reappeared, taken before focus is sent;
     /// the next latest-page fetch decides "does it reach the cache" from this, not from what
     /// live events merged since. `nil` when no reappearance is waiting for its fetch.
     @ObservationIgnored private var reappearSnapshot: Timeline.Anchor??
 
-    init(id: String, app: AppModel) {
+    /// `kept`: this conversation's copies, let go before they were all on disk (the pairing ended while the phone had
+    /// no room) and opened again in the same folder: the screen is as he left it.
+    init(id: String, app: AppModel, kept: UnsentCopies<PendingMessage>? = nil) {
         self.id = id
         self.app = app
-        // Builds before the host draft kept a local draft under draft-<id>: its words move into the
-        // pending buffer, beside any newer ones, and the old file goes only once they are written.
-        PendingDraft.moveLegacy(of: id, in: app.disk)
-        let copies = UnsentCopies<PendingMessage>(disk: app.disk, conversationId: id)
-        self.copies = copies
-        pending = copies.savedOutbox
-        pictures = copies.savedPictures.compactMap(ComposerPicture.init(sending:))
-        // Anything still "sending" from a previous launch is unknown; offer 重试 (same clientId, no duplicate).
-        for index in pending.indices {
-            // Older builds saved uppercase ids; the gateway uses lowercase.
-            pending[index].clientId = Timeline.normalizedClientId(pending[index].clientId)
-            if case .failed = pending[index].state { continue }
-            pending[index].state = .failed("上次没送完")
+        let copies: UnsentCopies<PendingMessage>
+        if let kept {
+            copies = kept
+        } else {
+            // Builds before the host draft kept a local draft under draft-<id>: its words move into the
+            // pending buffer, beside any newer ones, and the old file goes only once they are written.
+            PendingDraft.moveLegacy(of: id, in: app.disk)
+            copies = UnsentCopies<PendingMessage>(disk: app.disk, conversationId: id)
         }
+        self.copies = copies
+        pending = Self.unconfirmed(copies.screenOutbox)
+        pictures = copies.screenPictures.compactMap(ComposerPicture.init(sending:))
         if let data = app.disk.read(key: "conversation-\(id)"),
            let cached = try? JSONDecoder().decode(ConversationDetail.self, from: data) {
             apply(detail: cached, replacing: true, live: false)
         }
         // The composer starts from the pending buffer only (else empty until the live read returns):
         // the cached host draft may be one that was sent since.
-        if let buffer = copies.savedDraft { draftSync.restore(buffer) }
+        if let buffer = copies.screenDraft { draftSync.restore(buffer) }
         if !copies.unreadable.isEmpty {
             toast = String(localized: "这段对话里有一份存在手机上的内容现在读不出来，没动它；这次新写的先只在屏幕上")
+        } else if !copies.setAside.isEmpty {
+            toast = String(localized: "这段对话里有一份存在手机上的内容读不出来，已原样挪到一边留着；新写的照常保存")
+        }
+    }
+
+    /// Sends from an earlier launch, or read again from disk, or kept from before the pairing ended: whether they
+    /// reached the Mac is unknown; 重试 sends them again as they were (same clientId, no duplicate).
+    private static func unconfirmed(_ messages: [PendingMessage]) -> [PendingMessage] {
+        messages.map { message in
+            var message = message
+            // Older builds saved uppercase ids; the gateway uses lowercase.
+            message.clientId = Timeline.normalizedClientId(message.clientId)
+            if case .failed = message.state { return message }
+            message.state = .failed("上次没送完")
+            return message
         }
     }
 
@@ -205,14 +220,28 @@ final class ConversationStore {
 
     private var client: GatewayClient? { app?.client }
 
-    /// Unpaired, or paired to another Mac (`AppModel` lets this store go). From now on it reaches neither the
-    /// gateway, the disk nor the app: a send, a picture being prepared or a draft save still on its way from before
-    /// ends here, and cannot change the new pairing's drafts, outbox or conversations (the same ids can exist there).
-    func release() {
+    /// Unpaired, or paired to another Mac (`AppModel` lets this store go). What the screen holds is saved first, and
+    /// its copies go to the app (`HeldCopies.letGo`), which keeps those not all on disk and writes them once it can.
+    /// From now on the store reaches neither the gateway, the disk nor the app: a send, a picture being prepared or a
+    /// draft save still on its way from before ends here, and cannot change the new pairing's drafts, outbox or
+    /// conversations (the same ids can exist there).
+    func letGo() -> UnsentCopies<PendingMessage>? {
+        saveAll()
+        let last = copies
         app = nil
         copies = nil
         routingTask?.cancel()
         draftSaveTask?.cancel()
+        return last
+    }
+
+    /// Saves what the screen holds and what could not be written before. Returns whether it is all on disk.
+    @discardableResult
+    func saveAll() -> Bool {
+        persistPendingDraft()
+        persistPictures()
+        persistOutbox()
+        return save { $0.retry() }
     }
 
     // MARK: Rows
@@ -301,7 +330,30 @@ final class ConversationStore {
     /// live messages start to merge.
     func willAppear() {
         reappearSnapshot = .some(Timeline.newest(messages))
-        // What could not be written before (a full phone) is saved again now.
+        recover()
+    }
+
+    /// What could not be read or written before (a file that could not be read, a full phone) is tried again: what a
+    /// file holds joins what the screen has, both kept (older first; the draft's words after the composer's), and
+    /// only then is anything written.
+    private func recover() {
+        guard app != nil, var copies else { return }
+        let found = copies.reread()
+        self.copies = copies
+        if let outbox = found.outbox {
+            let shown = Set(pending.map { Timeline.normalizedClientId($0.clientId) })
+            pending = Self.unconfirmed(outbox).filter { !shown.contains($0.clientId) } + pending
+            version += 1
+            persistOutbox()
+        }
+        if let read = found.pictures {
+            let shown = pictures.map(\.image)
+            pictures = read.filter { !shown.contains($0) }.compactMap(ComposerPicture.init(sending:)) + pictures
+            persistPictures()
+        }
+        if let draft = found.draft, let joined = PendingDraft.joining(draftSync.text, draft.text) {
+            editDraft(joined)
+        }
         save { $0.retry() }
     }
 

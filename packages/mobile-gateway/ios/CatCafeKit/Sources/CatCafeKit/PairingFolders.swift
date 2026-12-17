@@ -136,7 +136,8 @@ public struct PairingFolders: Sendable {
         let currentPath = current?.directory.standardizedFileURL.path
         return folders.compactMap { folder -> EarlierPairing? in
             guard folder.standardizedFileURL.path != currentPath else { return nil }
-            let unsent = ((try? files.contentsOfDirectory(atPath: folder.path)) ?? []).filter(LocalKeys.isUnsent(fileName:)).sorted()
+            let unsent = ((try? files.contentsOfDirectory(atPath: folder.path)) ?? [])
+                .filter { LocalKeys.Unsent(fileName: $0) != nil }.sorted()
             guard !unsent.isEmpty else { return nil }
             let record = meta(in: folder)
             return EarlierPairing(id: folder.lastPathComponent, folder: folder, macName: record?.macName,
