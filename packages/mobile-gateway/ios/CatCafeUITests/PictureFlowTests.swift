@@ -95,6 +95,37 @@ final class PictureFlowTests: XCTestCase {
         XCTAssertEqual(lastImages.count, 4, "the four kept across the relaunch")
     }
 
+    /// A work shown, then withdrawn (its media is `no-store`, then 404): opened full screen, it says it is gone
+    /// and leaves the timeline too; after a relaunch it does not come back.
+    func testAWorkWithdrawnAfterItWasShownIsTakenOffTheScreen() throws {
+        _ = try start()
+        let before = mock.lastSeq()
+        XCTAssertNotNil(mock.call("POST", "/dev/work-picture", body: ["conversationId": main]))
+        let work = app.buttons["示例作品"]
+        must(work, 15)
+        sleep(1)
+        shot("w01-work-shown")
+
+        XCTAssertNotNil(mock.call("POST", "/dev/withdraw"))
+        work.tap()
+        must(element("pictureViewer"), 5)
+        must(text(containing: "这张图已经看不到了"), 10)
+        shot("w02-viewer-gone")
+        app.buttons["closePicture"].tap()
+        XCTAssertTrue(waitForDisappearance(element("pictureViewer"), timeout: 5))
+        must(text(containing: "这张图已经看不到了"), 5)
+        XCTAssertFalse(work.exists, "the timeline lets it go too")
+
+        app.terminate()
+        app.launch()
+        openMain()
+        must(text(containing: "这张图已经看不到了"), 15)
+        XCTAssertFalse(app.buttons["示例作品"].exists, "not shown from anything kept")
+        shot("w03-after-relaunch")
+        let reads = mock.requests(since: before).filter { $0.method == "GET" && $0.path == "/v1/media" }
+        XCTAssertGreaterThanOrEqual(reads.count, 3, "asked of the gateway every time: shown, opened, after the relaunch")
+    }
+
     /// Unpaired and paired again (the same Mac: the same conversation ids) while a picture send of before is
     /// still on its way: its late "not sent" must not touch the new pairing. The send of the new pairing stays in
     /// its outbox (so it survives the app being closed), and the old pictures do not come back into its composer.

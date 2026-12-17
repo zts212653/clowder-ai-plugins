@@ -204,12 +204,16 @@ struct PictureViewer: View {
     }
 
     @ViewBuilder private func page(_ item: MessageBlock.Images.Item) -> some View {
-        let shown = large[item.src] ?? {
-            if case .loaded(let image)? = app.pictures.state(for: item.src) { return image }
+        let state = app.pictures.state(for: item.src)
+        let gone = state == .gone
+        let shown = gone ? nil : large[item.src] ?? {
+            if case .loaded(let image)? = state { return image }
             return nil
         }()
         Group {
-            if let shown {
+            if gone {
+                Text("这张图已经看不到了").font(.system(size: 15)).foregroundStyle(.white.opacity(0.75))
+            } else if let shown {
                 ZoomablePicture(image: shown, onClose: { dismiss() }, onDrag: { dragged = $0 }, onDragCancel: {
                     withAnimation(.easeOut(duration: 0.2)) { dragged = 0 }
                 })

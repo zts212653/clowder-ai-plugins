@@ -247,7 +247,7 @@ final class AppModel {
     /// gateway refuses; the next `GET /v1/home` or `home` event is the truth. Returns whether it agreed.
     @discardableResult
     func setHomePinned(_ id: String, _ pinned: Bool) async -> Bool {
-        guard client != nil else { return false }
+        guard let client else { return false }
         let action = ledger.beginPin(id, pinned)
         show(animated: true)
         // One write at a time per conversation, in the order asked: the last one asked is the last
@@ -255,7 +255,7 @@ final class AppModel {
         let previous = pinWrites[id]
         let write = Task { @MainActor [weak self] in
             _ = await previous?.value
-            return await self?.writePin(id, pinned, action: action) ?? false
+            return await self?.writePin(client, id, pinned, action: action) ?? false
         }
         pinWrites[id] = write
         let done = await write.value
@@ -263,8 +263,10 @@ final class AppModel {
         return done
     }
 
-    private func writePin(_ id: String, _ pinned: Bool, action: Int) async -> Bool {
-        guard let client else { return false }
+    /// `client`: the one in use when he asked. A write still waiting its turn when he unpaired or paired to another
+    /// Mac is not sent at all.
+    private func writePin(_ client: GatewayClient, _ id: String, _ pinned: Bool, action: Int) async -> Bool {
+        guard isCurrent(client) else { return false }
         let answer: SetHomeResponse
         do {
             answer = try await client.setHome(id, onHome: pinned)
@@ -292,14 +294,14 @@ final class AppModel {
     /// truth. One write at a time per item, in the order asked. Returns whether it went through.
     @discardableResult
     func correct(_ item: WaitingItem, needsOwner: Bool) async -> Bool {
-        guard client != nil, item.correctable else { return false }
+        guard let client, item.correctable else { return false }
         let id = item.id
         let action = ledger.beginVerdict(id, needsOwner: needsOwner)
         show(animated: true)
         let previous = verdictWrites[id]
         let write = Task { @MainActor [weak self] in
             _ = await previous?.value
-            return await self?.writeVerdict(id, needsOwner: needsOwner, action: action) ?? false
+            return await self?.writeVerdict(client, id, needsOwner: needsOwner, action: action) ?? false
         }
         verdictWrites[id] = write
         let done = await write.value
@@ -307,8 +309,9 @@ final class AppModel {
         return done
     }
 
-    private func writeVerdict(_ id: String, needsOwner: Bool, action: Int) async -> Bool {
-        guard let client else { return false }
+    /// `client` as for `writePin`.
+    private func writeVerdict(_ client: GatewayClient, _ id: String, needsOwner: Bool, action: Int) async -> Bool {
+        guard isCurrent(client) else { return false }
         let answer: VerdictResponse
         do {
             answer = try await client.correctAsk(id, needsOwner: needsOwner)
@@ -372,6 +375,7 @@ final class AppModel {
         show(animated: true)
         let batches = stride(from: 0, to: items.count, by: Self.snoozeBatch).map { Array(items[$0..<min($0 + Self.snoozeBatch, items.count)]) }
         for (index, batch) in batches.enumerated() {
+            guard isCurrent(client) else { return false }
             do {
                 let answer = try await send(client, batch.map(\.id))
                 guard isCurrent(client) else { return false }
@@ -408,10 +412,13 @@ final class AppModel {
     // MARK: Conversations
 
     /// Unpaired or paired to another Mac: the open conversations are let go, and what they still have on its way
-    /// (a send, a picked picture, a draft save) can no longer reach the gateway, the disk or this app.
+    /// (a send, a picked picture, a draft save) can no longer reach the gateway, the disk or this app. Pin and
+    /// correction writes still waiting their turn are not sent (they name the client they were asked with).
     private func dropStores() {
         for store in stores.values { store.release() }
         stores = [:]
+        pinWrites = [:]
+        verdictWrites = [:]
     }
 
     func store(for id: String) -> ConversationStore {

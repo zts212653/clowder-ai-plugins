@@ -91,10 +91,22 @@ final class PictureCache {
         while order.count > Self.memoryLimit { states[order.removeFirst()] = nil }
     }
 
-    /// The picture for the viewer, larger than the timeline's.
+    /// The picture for the viewer, larger than the timeline's. Nil when it could not be read; when the gateway says
+    /// it is gone (a work withdrawn since the timeline showed it), the timeline's copy goes too.
     func viewerImage(_ src: String) async -> UIImage? {
-        guard let data = try? await bytes.data(src) else { return nil }
-        return await Self.decode(data, maxPixels: Self.viewerPixels)
+        let asked = bytes.generation
+        do {
+            guard let data = try await bytes.data(src) else { return nil }
+            return await Self.decode(data, maxPixels: Self.viewerPixels)
+        } catch GatewayError.http(404, _, _) {
+            if asked == bytes.generation {
+                order.removeAll { $0 == src }
+                states[src] = .gone
+            }
+            return nil
+        } catch {
+            return nil
+        }
     }
 
     /// Forgets every picture, in memory and on disk; answers on their way are dropped.

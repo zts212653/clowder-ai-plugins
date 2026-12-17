@@ -67,6 +67,8 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
 - POST /dev/pictures {"conversationId"}: a cat posts two made-up pictures with a title, then one alone
   (`images` blocks; GET /v1/media?u= serves them, like the gateway). A send may carry `images` too
   (1 to 4, base64): its message shows them, read back from /v1/media.
+- POST /dev/work-picture {"conversationId"}: a cat posts a picture work (its media is never kept: `no-store`).
+- POST /dev/withdraw: that work is withdrawn; its media answers 404 media_not_found from then on.
 - POST /dev/restart {"putOff": [waiting ids], "push": bool}: as if the gateway started again: the next
   run, whose versions count from 1, with those waiting items put off on the desktop meanwhile; with
   "push", its first home goes out as an event at once.
@@ -143,6 +145,10 @@ def demo_png(width, height, top, bottom):
 
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b""))
+
+
+# A picture work's media on the host (made up), served `no-store` like cat-cafe does.
+WORK_MEDIA_PATH = "/api/content-publications/work%3A" + "ab12" * 16 + "/media/1"
 
 
 def media_src(host_path):
@@ -871,6 +877,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {})
         if parts == ["dev", "pictures"]:
             return self.plant_pictures(body.get("conversationId") or "thread_demo_main")
+        if parts == ["dev", "work-picture"]:
+            return self.plant_work_picture(body.get("conversationId") or "thread_demo_main")
+        if parts == ["dev", "withdraw"]:
+            with STATE.lock:
+                STATE.media.pop(WORK_MEDIA_PATH, None)
+            return self.send_json(200, {})
         if parts == ["dev", "many-waiting"]:
             STATE.add_waiting(int(body.get("count", 0)), body.get("conversationId", "thread_demo_main"))
             return self.send_json(200, {})
@@ -1046,8 +1058,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"group": info, "conversations": [STATE.conversations[m] for m in members]})
 
     def media(self, host_path):
-        # Like the gateway: only host uploads, by name.
-        if not re.fullmatch(r"/uploads/[A-Za-z0-9._-]+", host_path):
+        # Like the gateway: host uploads by name (kept a day), and work media (never kept: a work can be withdrawn).
+        work = re.fullmatch(r"/api/content-publications/work%3A[0-9a-f]{64}/media/[1-9][0-9]*", host_path)
+        if not work and not re.fullmatch(r"/uploads/[A-Za-z0-9._-]+", host_path):
             return self.error(400, "bad_media_path", "不是能取的图")
         with STATE.lock:
             found = STATE.media.get(host_path)
@@ -1057,7 +1070,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "private, max-age=86400")
+        self.send_header("Cache-Control", "private, no-store" if work else "private, max-age=86400")
         self.end_headers()
         self.wfile.write(data)
 
@@ -1077,6 +1090,15 @@ class Handler(BaseHTTPRequestHandler):
         STATE.add_message(pair)
         STATE.add_message(single)
         return self.send_json(200, {"ids": [pair["id"], single["id"]]})
+
+    def plant_work_picture(self, cid):
+        with STATE.lock:
+            STATE.media[WORK_MEDIA_PATH] = ("image/png", demo_png(1000, 700, (230, 200, 160), (120, 90, 140)))
+        at = now_ms()
+        card = message(cid, f"msg_demo_work_{at}", author(XIANXIAN), "作品做好了：", at,
+                       [{"kind": "images", "title": "示例作品", "items": [{"src": media_src(WORK_MEDIA_PATH), "alt": "示例作品"}]}])
+        STATE.add_message(card)
+        return self.send_json(200, {"id": card["id"]})
 
     def avatar(self, cat_id):
         if ARGS.avatars and re.fullmatch(r"[A-Za-z0-9_.-]+", cat_id):
