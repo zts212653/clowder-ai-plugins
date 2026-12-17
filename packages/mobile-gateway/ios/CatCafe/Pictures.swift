@@ -32,6 +32,9 @@ final class PictureCache {
     @ObservationIgnored private var order: [String] = []
     /// Shown pictures being read again now (one read at a time each).
     @ObservationIgnored private var rechecking: Set<String> = []
+    /// The timeline's and the viewer's reads of each picture, in the order they started: an older 200 arriving last
+    /// does not bring back a picture a newer read found withdrawn.
+    @ObservationIgnored private var reads = ReadOrder<String>()
     @ObservationIgnored private let bytes: MediaCache
 
     private static let memoryLimit = 60
@@ -68,6 +71,7 @@ final class PictureCache {
         }
         defer { rechecking.remove(src) }
         let asked = bytes.generation
+        let read = reads.start(src)
         let outcome: State
         do {
             // Nil: cleared or another gateway meanwhile, and the bytes were dropped.
@@ -84,6 +88,7 @@ final class PictureCache {
         guard asked == bytes.generation else { return }
         // A recheck that failed on the way (offline, say) leaves the picture shown; one the gateway says is gone does not.
         if case .failed = outcome, case .loaded? = states[src] { return }
+        guard reads.use(read, of: src) else { return }
         states[src] = outcome
         guard case .loaded = outcome else { return }
         order.removeAll { $0 == src }
@@ -95,11 +100,12 @@ final class PictureCache {
     /// it is gone (a work withdrawn since the timeline showed it), the timeline's copy goes too.
     func viewerImage(_ src: String) async -> UIImage? {
         let asked = bytes.generation
+        let read = reads.start(src)
         do {
-            guard let data = try await bytes.data(src) else { return nil }
+            guard let data = try await bytes.data(src), asked == bytes.generation, reads.use(read, of: src) else { return nil }
             return await Self.decode(data, maxPixels: Self.viewerPixels)
         } catch GatewayError.http(404, _, _) {
-            if asked == bytes.generation {
+            if asked == bytes.generation, reads.use(read, of: src) {
                 order.removeAll { $0 == src }
                 states[src] = .gone
             }
@@ -114,6 +120,7 @@ final class PictureCache {
         states = [:]
         order = []
         rechecking = []
+        reads = ReadOrder()
         bytes.clear()
     }
 
