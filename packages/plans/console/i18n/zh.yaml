@@ -27,7 +27,6 @@ acceptReset: 退回待验
 trailLabel: 最近记录
 noThread: 请先打开一个对话以查看关联规划
 threadEmpty: 当前对话暂无符合条件的规划
-openBoard: 打开规划工作台
 createTitle: 新建规划
 createConfirm: 登记规划
 editTitle: 编辑规划

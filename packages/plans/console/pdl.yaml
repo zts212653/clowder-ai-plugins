@@ -268,16 +268,6 @@ views:
               memberIds: $.beside.memberIds
               memberOptions: $.beside.memberOptions
             disabled: $.pending
-          - type: button
-            iconOnly: true
-            icon: ext
-            label: t:plans.openBoard
-            act: open
-            args:
-              node: plans.page
-              anchor: shell
-              as: cover
-              backLabel: true
       - type: list
         id: plans-beside-list
         when: $.beside.hasThread
