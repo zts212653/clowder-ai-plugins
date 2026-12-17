@@ -25,11 +25,19 @@ import {
   type StartPlanInput,
 } from './service.js';
 
-export { PLUGIN_CONTRACT_VERSION, PLUGIN_ID } from './model.js';
+export { PLUGIN_CONTRACT_VERSION, PLUGIN_ID, deriveHandler } from './model.js';
 export { PlansService } from './service.js';
 export { createPlansMcpServer, PLANS_ACTION_METHODS } from './plans-mcp-server.js';
 export type { ModuleEntrypoint, ModuleHost, ModuleActivation } from './host.js';
-export type { Plan, PlanState, AcceptanceItem, LegacyBacklogItem } from './model.js';
+export type {
+  Plan,
+  PlanState,
+  AcceptanceItem,
+  LegacyBacklogItem,
+  PatrolEntry,
+  EscalationLevel,
+  WaitingState,
+} from './model.js';
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -89,6 +97,17 @@ export function createPlansModule(options: { readonly now?: () => number } = {})
           const service = new PlansService(host, options.now);
           let stopped = false;
 
+          try {
+            const migration = await service.migrateOnStart();
+            if (migration.ownersMigrated > 0 || migration.plansMigrated > 0) {
+              host.log('info', 'plans.v2_migrated', { ...migration });
+            }
+          } catch (error) {
+            host.log('warn', 'plans.v2_migration_failed', {
+              error: error instanceof Error ? error.message : 'unknown',
+            });
+          }
+
           const runWebhook = async (
             request: HttpWebhookRequest,
             context?: OwnerHttpContext,
@@ -133,7 +152,14 @@ export function createPlansModule(options: { readonly now?: () => number } = {})
                   actor.ownerId,
                   asRecord(input) as unknown as ListPlansFilter,
                 );
-                return { ok: true, count: plans.length, plans };
+                return {
+                  ok: true,
+                  count: plans.length,
+                  plans: plans.map((plan) => ({
+                    ...plan,
+                    ...(plan.state === 'doing' ? { handler: plan.waiting?.on ?? plan.assignee } : {}),
+                  })),
+                };
               } catch (error) {
                 return formatActionError(error);
               }

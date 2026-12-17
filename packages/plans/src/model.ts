@@ -33,6 +33,8 @@ export type AcceptanceBy = (typeof ACCEPTANCE_BY)[number];
 export const ACCEPTANCE_STATES = ['pending', 'passed', 'failed'] as const;
 export type AcceptanceState = (typeof ACCEPTANCE_STATES)[number];
 
+export type EscalationLevel = 0 | 1 | 2 | 3 | 4;
+
 export interface AcceptanceCheck {
   readonly by: string;
   readonly at: number;
@@ -84,7 +86,30 @@ export interface WaitingState {
   readonly on: string;
   readonly why: string;
   readonly since: number;
+  /** Monotonically increasing handoff version for this plan's waiting declarations. */
+  readonly seq: number;
   readonly until?: number;
+  /** Optional message reference where the waiting handoff was posted. */
+  readonly where?: string;
+}
+
+export interface PatrolEntry {
+  /** Identifies the current wait/work round: `wait:<seq>` or `work:<startedAt>:<lastWorkAt>`. */
+  readonly roundKey: string;
+  /** Highest escalation tier delivered in this round: 0=none, 1=handler, 2=assignee, 3=createdBy, 4=owner. */
+  readonly level: EscalationLevel;
+  /** Timestamp when `level` was delivered/reached. */
+  readonly lastAt: number;
+  /** Optional message id delivered at the latest escalation tier. */
+  readonly where?: string;
+  /** Optional migration baseline floor so migrated stock escalates cleanly from tier 1 without burst nudges. */
+  readonly baselineAt?: number;
+}
+
+export interface PatrolBook {
+  readonly version: 1;
+  readonly updatedAt: number;
+  readonly entries: Readonly<Record<string, PatrolEntry>>;
 }
 
 export interface LegacyImportMetadata {
@@ -100,6 +125,8 @@ export interface Plan {
   readonly id: string;
   readonly title: string;
   readonly state: PlanState;
+  /** Immutable author who originally noted/imported this plan. */
+  readonly createdBy: string;
   /** Origin thread where this plan was noted. */
   readonly homeThreadId?: string;
   /** Working thread where this plan is executed or closed. */
@@ -107,6 +134,7 @@ export interface Plan {
   /** Optional workspace/project grouping path. */
   readonly projectPath?: string;
   readonly from: PlanSource;
+  /** Explicit responsible assignee for this plan. */
   readonly assignee?: string;
   readonly dispatch?: DispatchArrangement;
   readonly pinned?: boolean;
@@ -114,10 +142,9 @@ export interface Plan {
   readonly trigger?: string;
   readonly when?: string;
   readonly dependencies?: string;
-  readonly suspended?: boolean;
-  readonly resumeAt?: string;
   readonly waiting?: WaitingState;
-  readonly lastRemindedAt?: number;
+  /** Highest waiting handoff sequence number issued for this plan. */
+  readonly waitSeq?: number;
   readonly acceptance?: readonly AcceptanceItem[];
   readonly statement?: string;
   readonly legacy?: LegacyImportMetadata;
@@ -129,7 +156,7 @@ export interface Plan {
 }
 
 export interface PlansBook {
-  readonly schemaVersion: 1;
+  readonly schemaVersion: 2;
   readonly updatedAt: number;
   readonly plans: readonly Plan[];
 }
@@ -194,4 +221,10 @@ export function parseIsoTime(value: string | undefined): number | undefined {
   if (!trimmed) return undefined;
   const parsed = Date.parse(trimmed);
   return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/** Derived current handler for a `doing` plan: `waiting?.on ?? assignee`. */
+export function deriveHandler(plan: Pick<Plan, 'state' | 'waiting' | 'assignee'>): string | undefined {
+  if (plan.state !== 'doing') return undefined;
+  return plan.waiting?.on ?? plan.assignee;
 }

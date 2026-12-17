@@ -156,16 +156,26 @@ export async function handlePlansApi(
 
       const allPlans = await service.list(actor.ownerId, { closed: true });
       const threadId = readString(query, 'threadId');
-      const [{ threads, threadStatus, members }, config] = await Promise.all([
+      const [{ threads, threadStatus, members }, config, patrolEntries] = await Promise.all([
         resolveMetadataMaps(host, allPlans, threadId),
         service.readConfig(),
+        service.readPatrol(actor.ownerId),
       ]);
 
       if (view === 'beside') {
         const besideTab = normalizeBesideTab(readString(query, 'besideTab'));
         return json(
           200,
-          buildBesideViewModel({ allPlans, threadId, tab: besideTab, threads, threadStatus, members, config }),
+          buildBesideViewModel({
+            allPlans,
+            threadId,
+            tab: besideTab,
+            threads,
+            threadStatus,
+            members,
+            patrolEntries,
+            config,
+          }),
         );
       }
 
@@ -173,7 +183,16 @@ export async function handlePlansApi(
       const q = readString(query, 'q') ?? '';
       return json(
         200,
-        buildBoardViewModel({ allPlans, tab, query: q, threads, threadStatus, members, config }),
+        buildBoardViewModel({
+          allPlans,
+          tab,
+          query: q,
+          threads,
+          threadStatus,
+          members,
+          patrolEntries,
+          config,
+        }),
       );
     }
 
@@ -256,20 +275,16 @@ export async function handlePlansApi(
         return json(200, { ok: true, plan });
       }
 
-      if (action === 'suspend') {
+      if (action === 'defer') {
         const id = readString(body, 'id') ?? '';
+        const when = readString(body, 'when');
+        const why = readString(body, 'why');
         const plan = await service.set(actor, {
           id,
-          suspended: true,
-          resumeAt: readString(body, 'resumeAt'),
-          why: readString(body, 'why'),
+          state: 'later',
+          ...(when !== undefined ? { when } : {}),
+          ...(why !== undefined ? { why } : {}),
         });
-        return json(200, { ok: true, plan });
-      }
-
-      if (action === 'resume') {
-        const id = readString(body, 'id') ?? '';
-        const plan = await service.set(actor, { id, suspended: false });
         return json(200, { ok: true, plan });
       }
 
@@ -290,9 +305,15 @@ export async function handlePlansApi(
         const on = readString(body, 'on') ?? '';
         const why = readString(body, 'why') ?? '';
         const until = readString(body, 'until');
+        const where = readString(body, 'where');
         const plan = await service.set(actor, {
           id,
-          waiting: { on, why, ...(until?.trim() ? { until } : {}) },
+          waiting: {
+            on,
+            why,
+            ...(until?.trim() ? { until } : {}),
+            ...(where?.trim() ? { where } : {}),
+          },
         });
         return json(200, { ok: true, plan });
       }

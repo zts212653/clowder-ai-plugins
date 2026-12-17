@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   memberRecordId,
+  type MemberSummary,
   type MessagingSendInput,
   type ModuleHost,
   type StorageEntry,
@@ -10,6 +11,7 @@ import {
 } from '../src/host.js';
 import { PlansError, type LegacyBacklogItem } from '../src/model.js';
 import { PlansService } from '../src/service.js';
+import { buildBoardViewModel } from '../src/view-model.js';
 
 function createMemoryStorage(): StorageHost {
   const map = new Map<string, StorageEntry>();
@@ -194,7 +196,7 @@ test('plan lifecycle, prerequisite cycle detection, and role-guarded acceptance 
   );
 });
 
-test('tick handles resumeAt auto-resume, prerequisite-unlocked auto-start with concurrency limit, and stall reminders', async () => {
+test('tick handles combined prerequisites + when auto-start with concurrency limit and 4-tier escalation patrol', async () => {
   const { service, sentMessages, createdThreads, advanceMinutes } = createHarness(
     Date.parse('2026-12-08T08:00:00.000Z'),
   );
@@ -204,8 +206,7 @@ test('tick handles resumeAt auto-resume, prerequisite-unlocked auto-start with c
   const queued1 = await service.note(owner, {
     title: '自动开工任务 1',
     prerequisites: [prereq.id],
-    suspended: true,
-    resumeAt: '2026-12-08T08:10:00.000Z',
+    when: '2026-12-08T08:10:00.000Z',
     dispatch: { mode: 'new', projectPath: '/repo/clowder-ai', member: 'cat_codex' },
   });
   const queued2 = await service.note(owner, {
@@ -214,25 +215,25 @@ test('tick handles resumeAt auto-resume, prerequisite-unlocked auto-start with c
     dispatch: { mode: 'existing', threadId: 'thr_work', member: 'cat_codex' },
   });
 
-  // Before resumeAt and before prereq done -> nothing happens
+  // Before when and before prereq done -> nothing happens
   let tick = await service.tick();
-  assert.deepEqual(tick.resumed, []);
   assert.deepEqual(tick.autoStarted, []);
 
-  // Complete prereq and advance 15 minutes -> queued1 resumes AND auto-starts in new thread; queued2 waits due to autoStartPerMember=1
+  // Complete prereq and advance 15 minutes -> queued1 auto-starts in new thread; queued2 waits due to autoStartPerMember=1
   await service.set(owner, { id: prereq.id, state: 'done' });
   advanceMinutes(15);
   tick = await service.tick();
-  assert.deepEqual(tick.resumed, [queued1.id]);
   assert.deepEqual(tick.autoStarted, [queued1.id]);
   assert.equal(createdThreads.length, 1);
   assert.equal(sentMessages.length, 1);
   assert.equal((await service.get('owner_1', queued2.id)).state, 'later');
 
-  // Advance 35 minutes -> queued1 stalls and triggers one reminder
+  // Advance 35 minutes -> queued1 stalls and triggers tier-1 escalation to handler (cat_codex)
   advanceMinutes(35);
   tick = await service.tick();
   assert.deepEqual(tick.reminded, [queued1.id]);
+  assert.equal(tick.escalated[0]?.level, 1);
+  assert.equal(tick.escalated[0]?.target, 'cat_codex');
   assert.equal(sentMessages.length, 2);
 
   // Immediately ticking again must not spam reminders
@@ -355,12 +356,12 @@ test('autoStartQuotaPercent defaults to 100 (no quota hold), respects lower thre
     threadId: 'thr_archived',
     assignee: 'cat_busy',
   });
-  // Archived suspended plan with expired resumeAt must stay suspended
-  const archivedHeld = await service.note(owner, {
-    title: '归档中暂挂任务',
+  // Archived scheduled plan with elapsed when must stay silent
+  const archivedScheduled = await service.note(owner, {
+    title: '归档中定时规划',
     threadId: 'thr_archived',
-    suspended: true,
-    resumeAt: '2026-12-08T09:50:00.000Z',
+    when: '2026-12-08T09:50:00.000Z',
+    dispatch: { mode: 'existing', threadId: 'thr_archived', member: 'cat_busy' },
   });
 
   // Ready plan for 95%-quota member: default autoStartQuotaPercent=100 must NOT block it
@@ -379,10 +380,9 @@ test('autoStartQuotaPercent defaults to 100 (no quota hold), respects lower thre
   // Advance 40 min so archivedDoing would stall if not silenced
   currentNow += 40 * 60_000;
   const tick = await service.tick();
-  assert.deepEqual(tick.resumed, []);
   assert.deepEqual(tick.autoStarted, [readyPlan.id]);
   assert.equal(tick.reminded.includes(archivedDoing.id), false);
-  assert.equal((await service.get('owner_q', archivedHeld.id)).suspended, true);
+  assert.equal((await service.get('owner_q', archivedScheduled.id)).state, 'later');
 
   // Board ViewModel must surface concurrency hold reason on queuedByConcurrency
   const allPlans = await service.list('owner_q', { closed: true });
@@ -394,7 +394,7 @@ test('autoStartQuotaPercent defaults to 100 (no quota hold), respects lower thre
   );
   const board1 = buildBoardViewModel({
     allPlans,
-    tab: 'open',
+    tab: 'later',
     query: '',
     threads,
     members: membersMap,
@@ -412,7 +412,7 @@ test('autoStartQuotaPercent defaults to 100 (no quota hold), respects lower thre
   assert.deepEqual(tick2.autoStarted, []);
   const board2 = buildBoardViewModel({
     allPlans: await service.list('owner_q', { closed: true }),
-    tab: 'open',
+    tab: 'later',
     query: '',
     threads,
     members: membersMap,
@@ -561,7 +561,7 @@ test('Host SDK contract: draft messaging, participant fields, projectRef, catId 
   const remindMsg = sentMessages.at(-1)!;
   assert.equal(remindMsg.identity, 'plans-coordinator');
   assert.deepEqual(remindMsg.wake, { catId: 'cat_alpha', exact: true });
-  assert.ok(remindMsg.idempotencyKey.startsWith(`plans:remind:${racePlan.id}:`));
+  assert.ok(remindMsg.idempotencyKey.startsWith(`plans:patrol:${racePlan.id}:`));
   assert.equal(remindMsg.payload.elements[0]?.kind, 'text');
 
   // 5. Close racePlan so cat_alpha has 0 active plans, then test:
@@ -933,30 +933,27 @@ test('review round 3: canonical assignee member acceptance, preserve concurrent 
     { ...owner, threadId: 'thr_archived_omitted' },
     {
       title: '宿主已省略归档线程',
-      suspended: true,
-      resumeAt: '2026-12-10T09:50:00.000Z',
       when: '2026-12-10T09:50:00.000Z',
       dispatch: { mode: 'new', member: 'cat_alpha' },
     },
   );
   const tickOmitted = await service.tick();
-  assert.equal(tickOmitted.resumed.includes(omittedPlan.id), false);
   assert.equal(tickOmitted.autoStarted.includes(omittedPlan.id), false);
-  assert.equal((await service.get('owner_r3', omittedPlan.id)).suspended, true);
+  assert.equal((await service.get('owner_r3', omittedPlan.id)).state, 'later');
 
   // When threads.list() throws (Host thread visibility unavailable), tick() fails safe and stays silent
-  const liveSuspended = await service.note(owner, {
+  const liveScheduled = await service.note(owner, {
     title: '线程查询失败时静默',
-    suspended: true,
-    resumeAt: '2026-12-10T09:50:00.000Z',
+    when: '2026-12-10T09:50:00.000Z',
+    dispatch: { mode: 'existing', threadId: 'thr_main', member: 'cat_beta' },
   });
   throwThreadList = true;
   const tickUnavailable = await service.tick();
-  assert.equal(tickUnavailable.resumed.includes(liveSuspended.id), false);
-  assert.equal((await service.get('owner_r3', liveSuspended.id)).suspended, true);
+  assert.equal(tickUnavailable.autoStarted.includes(liveScheduled.id), false);
+  assert.equal((await service.get('owner_r3', liveScheduled.id)).state, 'later');
   throwThreadList = false;
   const tickRecovered = await service.tick();
-  assert.equal(tickRecovered.resumed.includes(liveSuspended.id), true);
+  assert.equal(tickRecovered.autoStarted.includes(liveScheduled.id), true);
 });
 
 test('review round 4: re-select assignee across delayed member lookup, keep destination edits on new-thread rollback, and resolve existing thread project', async () => {
@@ -1314,4 +1311,270 @@ test('review round 5: revalidate auto-start eligibility inside CAS reservation a
   assert.equal(rolledBack.projectPath, '/repo/destination');
   const destList = await service.list('owner_r5', { projectPath: '/repo/destination' });
   assert.equal(destList.some((p) => p.id === movePlan.id), true);
+});
+
+test('v2: three-role model, defer semantics, versioned waiting-wake, 4-tier escalation patrol, 3-tab grouped UI, and idempotent v1 migration', async () => {
+  let now = Date.parse('2026-12-16T08:00:00.000Z');
+  const storageMap = new Map<string, StorageEntry>();
+  const storage: StorageHost = {
+    async get(key) {
+      return storageMap.get(key);
+    },
+    async compareAndSet(key, expectedRevision, value) {
+      const cur = storageMap.get(key);
+      if ((cur?.revision ?? null) !== expectedRevision) return { applied: false };
+      const rev = (cur?.revision ?? 0) + 1;
+      storageMap.set(key, { revision: rev, value: structuredClone(value) });
+      return { applied: true, revision: rev };
+    },
+  };
+  const sent: Array<{ threadId: string; wake?: unknown; text: string }> = [];
+  const members: MemberSummary[] = [
+    { catId: 'cat_creator', displayName: 'Creator', handle: 'creator', available: true },
+    { catId: 'cat_assignee', displayName: 'Assignee', handle: 'assignee', available: true },
+    { catId: 'cat_reviewer', displayName: 'Reviewer', handle: 'reviewer', available: true },
+    { catId: 'cat_offline', displayName: 'Offline', handle: 'offline', available: false },
+  ];
+  const threads = new Map<string, ThreadSummary>([
+    ['thr_v2', { id: 'thr_v2', title: 'v2 开发线程', projectRef: '/repo/v2' }],
+  ]);
+  const host: ModuleHost = {
+    pluginInstanceId: 'inst_v2',
+    dataPath: '/tmp/plans-v2',
+    storage,
+    threads: {
+      async get(id) {
+        return threads.get(id) ?? null;
+      },
+      async list({ threadIds } = {}) {
+        return threadIds ? threadIds.map((id) => threads.get(id)).filter((t): t is ThreadSummary => Boolean(t)) : [...threads.values()];
+      },
+      async readMessages() {
+        return [
+          // Self escalation messages must be ignored as work progress
+          { id: 'msg_self', senderId: 'plans-coordinator', timestamp: now - 60_000 },
+        ];
+      },
+    },
+    members: {
+      async list() {
+        return members;
+      },
+      async get(id) {
+        return members.find((m) => m.catId === id) ?? null;
+      },
+    },
+    messaging: {
+      async send(input) {
+        const text = input.payload.elements.map((e) => e.payload.text).join('\n');
+        sent.push({ threadId: input.threadId, wake: input.wake, text });
+        return { messageId: `msg_${sent.length}` };
+      },
+    },
+    config: {
+      async get(key) {
+        if (key === 'stallMinutes') return 30;
+        if (key === 'autoStart') return true;
+        return undefined;
+      },
+    },
+    log() {},
+  };
+
+  // 1. Seed a legacy v1 book with doing+suspended (scheduled & indefinite), later+suspended, and active waiting without seq
+  storageMap.set('plans:owners:v1', { revision: 1, value: { owners: ['owner_v2'], updatedAt: now } });
+  storageMap.set('plans:book:v1:owner_v2', {
+    revision: 1,
+    value: {
+      schemaVersion: 1,
+      updatedAt: now - 3 * 3_600_000,
+      plans: [
+        {
+          id: 'plan_v1_sched',
+          title: '定时暂挂旧规划',
+          state: 'doing',
+          homeThreadId: 'thr_v2',
+          atThreadId: 'thr_v2',
+          from: { threadId: 'thr_v2' },
+          assignee: 'cat_assignee',
+          suspended: true,
+          resumeAt: '2026-12-16T14:00:00.000Z',
+          trail: [{ at: now - 7_200_000, by: 'cat_creator', what: 'noted' }],
+          createdAt: now - 7_200_000,
+          updatedAt: now - 7_200_000,
+        },
+        {
+          id: 'plan_v1_indef',
+          title: '无期限暂挂旧规划',
+          state: 'doing',
+          homeThreadId: 'thr_v2',
+          atThreadId: 'thr_v2',
+          from: { threadId: 'thr_v2' },
+          assignee: 'cat_assignee',
+          dispatch: { mode: 'existing', threadId: 'thr_v2', member: 'cat_assignee' },
+          suspended: true,
+          trail: [{ at: now - 7_200_000, by: 'cat_creator', what: 'noted' }],
+          createdAt: now - 7_200_000,
+          updatedAt: now - 7_200_000,
+        },
+        {
+          id: 'plan_v1_active',
+          title: '存量在办旧规划',
+          state: 'doing',
+          homeThreadId: 'thr_v2',
+          atThreadId: 'thr_v2',
+          from: { threadId: 'thr_v2' },
+          waiting: { on: 'cat_reviewer', why: '等待复核', since: now - 7_200_000 },
+          trail: [
+            { at: now - 7_200_000, by: 'cat_creator', what: 'noted' },
+            { at: now - 7_100_000, by: 'owner_v2', what: 'started', assignee: 'cat_assignee' },
+          ],
+          createdAt: now - 7_200_000,
+          updatedAt: now - 7_200_000,
+        },
+      ],
+    },
+  });
+
+  const service = new PlansService(host, () => now);
+  const migration = await service.migrateOnStart();
+  assert.equal(migration.ownersMigrated, 1);
+  assert.equal(migration.doingSuspendedScheduled, 1);
+  assert.equal(migration.doingSuspendedIndefinite, 1);
+  assert.equal(migration.createdByBackfilled, 3);
+  assert.equal(migration.assigneesBackfilled, 1);
+  assert.equal(migration.waitingNormalized, 1);
+  assert.equal(migration.patrolBaselinesSeeded, 1);
+  // Pre-write backup snapshot created in storage
+  assert.equal([...storageMap.keys()].some((k) => k.startsWith('plans:backup:v1:owner_v2:')), true);
+
+  // Idempotent on second run
+  const migration2 = await service.migrateOnStart();
+  assert.equal(migration2.ownersMigrated, 0);
+
+  const migratedSched = await service.get('owner_v2', 'plan_v1_sched');
+  assert.equal(migratedSched.state, 'later');
+  assert.equal(migratedSched.when, '2026-12-16T14:00:00.000Z');
+  assert.equal(migratedSched.dispatch?.threadId, 'thr_v2');
+  assert.equal(migratedSched.createdBy, 'cat_creator');
+
+  const migratedIndef = await service.get('owner_v2', 'plan_v1_indef');
+  assert.equal(migratedIndef.state, 'later');
+  assert.equal(migratedIndef.dispatch, undefined);
+
+  const migratedActive = await service.get('owner_v2', 'plan_v1_active');
+  assert.equal(migratedActive.assignee, 'cat_assignee');
+  assert.equal(migratedActive.waiting?.seq, 1);
+
+  // Immediately ticking after migration must NOT burst reminders because baselineAt was seeded to `now`
+  let tick = await service.tick();
+  assert.deepEqual(tick.reminded, []);
+
+  // 2. Unified 4-tier escalation chain: handler(cat_reviewer) -> assignee(cat_assignee) -> createdBy(cat_creator) -> owner
+  now += 31 * 60_000;
+  tick = await service.tick();
+  assert.deepEqual(tick.escalated, [{ planId: 'plan_v1_active', level: 1, target: 'cat_reviewer' }]);
+  assert.deepEqual(sent.at(-1)?.wake, { catId: 'cat_reviewer', exact: true });
+
+  now += 31 * 60_000;
+  tick = await service.tick();
+  assert.deepEqual(tick.escalated, [{ planId: 'plan_v1_active', level: 2, target: 'cat_assignee' }]);
+  assert.deepEqual(sent.at(-1)?.wake, { catId: 'cat_assignee', exact: true });
+
+  now += 31 * 60_000;
+  tick = await service.tick();
+  assert.deepEqual(tick.escalated, [{ planId: 'plan_v1_active', level: 3, target: 'cat_creator' }]);
+  assert.deepEqual(sent.at(-1)?.wake, { catId: 'cat_creator', exact: true });
+
+  now += 31 * 60_000;
+  tick = await service.tick();
+  assert.deepEqual(tick.escalated, [{ planId: 'plan_v1_active', level: 4, target: 'owner' }]);
+  assert.equal(sent.at(-1)?.wake, undefined);
+  assert.match(sent.at(-1)?.text ?? '', /@owner/);
+
+  // After tier 4, subsequent ticks must NOT spam again in the same round
+  now += 60 * 60_000;
+  tick = await service.tick();
+  assert.deepEqual(tick.escalated, []);
+
+  // 3. Re-declaring the same waiting preserves `since` & `seq`; clearing waiting by reviewer wakes assignee
+  const prevSince = migratedActive.waiting!.since;
+  const redeclared = await service.set(
+    { ownerId: 'owner_v2', actorId: 'cat_assignee', isOwner: false },
+    { id: 'plan_v1_active', waiting: { on: 'cat_reviewer', why: '等待复核' } },
+  );
+  assert.equal(redeclared.waiting?.seq, 1);
+  assert.equal(redeclared.waiting?.since, prevSince);
+
+  const sentBeforeClear = sent.length;
+  const cleared = await service.set(
+    { ownerId: 'owner_v2', actorId: 'cat_reviewer', isOwner: false },
+    { id: 'plan_v1_active', waiting: null },
+  );
+  assert.equal(cleared.waiting, undefined);
+  assert.equal(sent.length, sentBeforeClear + 1);
+  assert.deepEqual(sent.at(-1)?.wake, { catId: 'cat_assignee', exact: true });
+  assert.match(sent.at(-1)?.text ?? '', /等待已由/);
+
+  // 4. Owner-waiting jumps straight to tier 4 without nudging member tiers, and board groups it under 「等你」
+  const ownerWaitPlan = await service.note(
+    { ownerId: 'owner_v2', actorId: 'cat_creator', isOwner: false, threadId: 'thr_v2' },
+    { title: '等机主拍板', state: 'doing', assignee: 'cat_assignee' },
+  );
+  await service.set(
+    { ownerId: 'owner_v2', actorId: 'cat_assignee', isOwner: false },
+    { id: ownerWaitPlan.id, waiting: { on: 'owner', why: '请确认发布方案' } },
+  );
+  const memberMap = new Map(members.map((m) => [m.catId!, m]));
+  const doingBoard = buildBoardViewModel({
+    allPlans: await service.list('owner_v2', { closed: true }),
+    tab: 'doing',
+    query: '',
+    threads,
+    members: memberMap,
+    patrolEntries: await service.readPatrol('owner_v2'),
+    config: await service.readConfig(),
+    now,
+  });
+  assert.equal(doingBoard.groups[0]?.title, '等你');
+  assert.equal(doingBoard.groups[0]?.items[0]?.id, ownerWaitPlan.id);
+  assert.equal(doingBoard.counts.ownerWaiting, 1);
+
+  now += 31 * 60_000;
+  tick = await service.tick();
+  const ownerEsc = tick.escalated.find((e) => e.planId === ownerWaitPlan.id);
+  assert.deepEqual(ownerEsc, { planId: ownerWaitPlan.id, level: 4, target: 'owner' });
+
+  // 5. Deferring doing -> later without future `when` cancels auto-start dispatch so next tick does not auto-restart
+  await service.set(
+    { ownerId: 'owner_v2', actorId: 'owner_v2', isOwner: true },
+    { id: ownerWaitPlan.id, state: 'later', why: '先搁置' },
+  );
+  const deferred = await service.get('owner_v2', ownerWaitPlan.id);
+  assert.equal(deferred.state, 'later');
+  assert.equal(deferred.waiting, undefined);
+  assert.equal(deferred.dispatch, undefined);
+  // Also add a due-now later plan so all 3 mutually exclusive later buckets are verified
+  await service.note(
+    { ownerId: 'owner_v2', actorId: 'owner_v2', isOwner: true, threadId: 'thr_v2' },
+    {
+      title: '已到期可开工规划',
+      when: '2026-12-16T08:00:00.000Z',
+      dispatch: { mode: 'existing', threadId: 'thr_v2', member: 'cat_assignee' },
+    },
+  );
+  const laterBoard = buildBoardViewModel({
+    allPlans: await service.list('owner_v2', { closed: true }),
+    tab: 'later',
+    query: '',
+    threads,
+    members: memberMap,
+    patrolEntries: await service.readPatrol('owner_v2'),
+    config: await service.readConfig(),
+    now,
+  });
+  assert.deepEqual(
+    laterBoard.groups.map((g) => g.title),
+    ['可开工', '等条件', '先不做'],
+  );
 });

@@ -1,6 +1,18 @@
-import { planRefs } from './dependencies.js';
+import { planRefs, unmetPrerequisites } from './dependencies.js';
 import type { MemberSummary, ThreadSummary } from './host.js';
-import { DEFAULT_CONFIG, OPEN_STATES, type Plan, type PlanState, type PlansConfig, type Step } from './model.js';
+import {
+  DEFAULT_CONFIG,
+  DEFAULT_OWNER_ID,
+  OPEN_STATES,
+  deriveHandler,
+  parseIsoTime,
+  type EscalationLevel,
+  type PatrolEntry,
+  type Plan,
+  type PlanState,
+  type PlansConfig,
+  type Step,
+} from './model.js';
 import {
   countActivePlansByMember,
   evaluateAutoStartHold,
@@ -9,8 +21,16 @@ import {
   type ThreadArchiveLookup,
 } from './service.js';
 
-export type BoardTab = 'open' | 'later' | 'doing' | 'blocked' | 'closed' | 'all';
-export type BesideTab = 'open' | 'doing' | 'closed';
+export type BoardTab = 'later' | 'doing' | 'closed';
+export type BesideTab = 'later' | 'doing' | 'closed';
+export type LaterBucket = 'ready' | 'conditions' | 'parked';
+export type DoingBucket = 'owner' | 'stuck' | 'running' | 'member';
+export type ClosedBucket = 'done' | 'dropped';
+
+export interface SelectOptionViewModel {
+  readonly v: string;
+  readonly label: string;
+}
 
 export interface TrailItemViewModel {
   readonly id: string;
@@ -30,11 +50,6 @@ export interface AcceptanceRowViewModel {
   readonly canReset: boolean;
 }
 
-export interface SelectOptionViewModel {
-  readonly v: string;
-  readonly label: string;
-}
-
 export interface PlanRowViewModel {
   readonly id: string;
   readonly title: string;
@@ -48,14 +63,20 @@ export interface PlanRowViewModel {
   readonly meta: string;
   readonly state: PlanState;
   readonly stateLabel: string;
+  readonly createdByLabel: string;
   readonly assigneeLabel: string;
+  readonly handlerLabel: string;
+  readonly roleBadge: string;
   readonly threadLabel: string;
   readonly tone: '' | 'warn' | 'ok';
+  readonly laterBucket?: LaterBucket;
+  readonly doingBucket?: DoingBucket;
+  readonly closedBucket?: ClosedBucket;
+  readonly escalationLevel: EscalationLevel;
   readonly canStart: boolean;
   readonly canDone: boolean;
   readonly canReopen: boolean;
-  readonly canSuspend: boolean;
-  readonly canResume: boolean;
+  readonly canDefer: boolean;
   readonly canSetWaiting: boolean;
   readonly canClearWaiting: boolean;
   readonly canDrop: boolean;
@@ -70,6 +91,13 @@ export interface PlanRowViewModel {
   readonly trail: readonly TrailItemViewModel[];
 }
 
+export interface BoardGroupViewModel {
+  readonly id: string;
+  readonly title: string;
+  readonly count: number;
+  readonly items: readonly PlanRowViewModel[];
+}
+
 export interface BoardCountsViewModel {
   readonly open: number;
   readonly later: number;
@@ -78,6 +106,9 @@ export interface BoardCountsViewModel {
   readonly dropped: number;
   readonly closed: number;
   readonly all: number;
+  readonly ownerWaiting: number;
+  readonly stuck: number;
+  readonly attention: number;
   readonly blocked: number;
   readonly legacyImported: number;
 }
@@ -86,17 +117,15 @@ export interface BoardViewModel {
   readonly tab: BoardTab;
   readonly query: string;
   readonly summaryLine: string;
-  readonly tabOpen: boolean;
   readonly tabLater: boolean;
   readonly tabDoing: boolean;
-  readonly tabBlocked: boolean;
   readonly tabClosed: boolean;
-  readonly tabAll: boolean;
-  readonly hasBlocked: boolean;
+  readonly hasAttention: boolean;
   readonly counts: BoardCountsViewModel;
   readonly memberIds: readonly string[];
   readonly memberOptions: readonly SelectOptionViewModel[];
   readonly waitingOptions: readonly SelectOptionViewModel[];
+  readonly groups: readonly BoardGroupViewModel[];
   readonly items: readonly PlanRowViewModel[];
 }
 
@@ -106,19 +135,38 @@ export interface BesideViewModel {
   readonly tab: BesideTab;
   readonly threadId: string;
   readonly threadTitle: string;
-  readonly openCount: number;
+  readonly laterCount: number;
   readonly doingCount: number;
   readonly closedCount: number;
-  readonly blockedCount: number;
+  readonly attentionCount: number;
   readonly memberIds: readonly string[];
   readonly memberOptions: readonly SelectOptionViewModel[];
   readonly waitingOptions: readonly SelectOptionViewModel[];
+  readonly groups: readonly BoardGroupViewModel[];
   readonly items: readonly PlanRowViewModel[];
 }
 
 const STATE_LABELS: Record<PlanState, string> = {
-  later: '记着',
-  doing: '在做',
+  later: '规划',
+  doing: '进行中',
+  done: '做完',
+  dropped: '不做了',
+};
+
+const LATER_BUCKET_LABELS: Record<LaterBucket, string> = {
+  ready: '可开工',
+  conditions: '等条件',
+  parked: '先不做',
+};
+
+const DOING_BUCKET_LABELS: Record<DoingBucket, string> = {
+  owner: '等你',
+  stuck: '卡住',
+  running: '在跑',
+  member: '等成员',
+};
+
+const CLOSED_BUCKET_LABELS: Record<ClosedBucket, string> = {
   done: '做完',
   dropped: '不做了',
 };
@@ -128,18 +176,24 @@ const STEP_LABELS: Record<Step['what'], string> = {
   started: '开始执行',
   done: '结项完成',
   dropped: '取消放弃',
-  reopened: '重新打开',
+  reopened: '退回/重开',
   retitled: '修改标题',
   moved: '移动归属',
-  suspended: '暂时挂起',
-  resumed: '恢复推进',
-  waiting: '声明卡点',
-  continued: '解除卡点',
-  reminded: '停滞提醒',
+  suspended: '历史暂挂',
+  resumed: '历史恢复',
+  waiting: '交接等待',
+  continued: '解除等待',
+  reminded: '巡检升级',
   checked: '验收记录',
   imported: '旧 Backlog 导入',
   sourceCorrected: '订正出处',
 };
+
+interface MemberChoices {
+  readonly memberIds: readonly string[];
+  readonly memberOptions: readonly SelectOptionViewModel[];
+  readonly waitingOptions: readonly SelectOptionViewModel[];
+}
 
 function formatTime(ts: number): string {
   const date = new Date(ts);
@@ -147,10 +201,16 @@ function formatTime(ts: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-interface MemberChoices {
-  readonly memberIds: readonly string[];
-  readonly memberOptions: readonly SelectOptionViewModel[];
-  readonly waitingOptions: readonly SelectOptionViewModel[];
+function formatMemberName(
+  rawId: string | undefined,
+  members: ReadonlyMap<string, MemberSummary>,
+  emptyFallback: string,
+): string {
+  if (!rawId) return emptyFallback;
+  if (rawId === DEFAULT_OWNER_ID) return '机主';
+  const canonical = resolveCanonicalMemberId(rawId, members);
+  const member = canonical ? members.get(canonical) : undefined;
+  return member?.displayName || member?.nickname || member?.name || `@${rawId}`;
 }
 
 function formatMemberOptionLabel(member: MemberSummary, id: string): string {
@@ -171,8 +231,65 @@ function buildMemberChoices(members: ReadonlyMap<string, MemberSummary>): Member
   return {
     memberIds,
     memberOptions: [{ v: '', label: '不指派' }, ...rosterOptions],
-    waitingOptions: [{ v: 'owner', label: '机主 (@owner)' }, ...rosterOptions],
+    waitingOptions: [{ v: DEFAULT_OWNER_ID, label: '机主 (@owner)' }, ...rosterOptions],
   };
+}
+
+export function classifyLaterBucket(
+  plan: Plan,
+  planMap: ReadonlyMap<string, Plan>,
+  now: number,
+): LaterBucket {
+  const refs = planRefs(plan.dependencies);
+  const dueAt = parseIsoTime(plan.when);
+  const hasPrereqs = refs.length > 0;
+  const hasWhen = dueAt !== undefined;
+  if (hasPrereqs || hasWhen) {
+    const missing = unmetPrerequisites(plan, planMap);
+    const prereqsMet = missing.length === 0;
+    const timeMet = dueAt === undefined || dueAt <= now;
+    if (prereqsMet && timeMet) return 'ready';
+    return 'conditions';
+  }
+  if (plan.trigger?.trim() || plan.dependencies?.trim() || plan.when?.trim()) {
+    return 'conditions';
+  }
+  return 'parked';
+}
+
+export function classifyDoingBucket(
+  plan: Plan,
+  members: ReadonlyMap<string, MemberSummary>,
+  patrol: PatrolEntry | undefined,
+  config: PlansConfig,
+  now: number,
+): DoingBucket {
+  const rawHandler = deriveHandler(plan);
+  const canonicalHandler =
+    rawHandler === DEFAULT_OWNER_ID
+      ? DEFAULT_OWNER_ID
+      : resolveCanonicalMemberId(rawHandler, members);
+  if (canonicalHandler === DEFAULT_OWNER_ID) return 'owner';
+
+  const escalationLevel = patrol?.level ?? 0;
+  const stallMs = config.stallMinutes * 60_000;
+  if (escalationLevel >= 2) return 'stuck';
+
+  if (plan.waiting) {
+    const waitMember = canonicalHandler ? members.get(canonicalHandler) : undefined;
+    if (waitMember && waitMember.available === false) return 'stuck';
+    if (plan.waiting.until !== undefined) {
+      if (now >= plan.waiting.until && now - plan.waiting.until >= stallMs) return 'stuck';
+    } else if (now - plan.waiting.since >= stallMs) {
+      return 'stuck';
+    }
+    return 'member';
+  }
+
+  const assigneeMember = canonicalHandler ? members.get(canonicalHandler) : undefined;
+  if (assigneeMember && assigneeMember.available === false) return 'stuck';
+  if (escalationLevel >= 1) return 'stuck';
+  return 'running';
 }
 
 function toRow(
@@ -183,6 +300,7 @@ function toRow(
     readonly planMap: ReadonlyMap<string, Plan>;
     readonly threadStatus?: ThreadArchiveLookup;
     readonly activeCountByMember: ReadonlyMap<string, number>;
+    readonly patrolEntries: Readonly<Record<string, PatrolEntry>>;
     readonly memberChoices: MemberChoices;
     readonly config: PlansConfig;
     readonly now: number;
@@ -191,11 +309,21 @@ function toRow(
   const threadId = plan.atThreadId ?? plan.homeThreadId ?? plan.from.threadId;
   const thread = threadId ? threads.get(threadId) : undefined;
   const threadLabel = thread?.title?.trim() || threadId || '未关联对话';
+
   const canonicalAssignee = resolveCanonicalMemberId(plan.assignee, members);
   const member = canonicalAssignee ? members.get(canonicalAssignee) : undefined;
   const rawAssignee = canonicalAssignee ?? plan.assignee ?? '';
-  const assigneeLabel =
-    member?.displayName || member?.nickname || member?.name || (plan.assignee ? `@${plan.assignee}` : '未指派');
+  const createdByLabel = formatMemberName(plan.createdBy, members, '机主');
+  const assigneeLabel = formatMemberName(plan.assignee, members, '未指派');
+  const rawHandler = deriveHandler(plan);
+  const handlerLabel = formatMemberName(rawHandler, members, assigneeLabel);
+  const roleBadge =
+    plan.state === 'doing' && plan.waiting
+      ? `等 ${handlerLabel} · 负责 ${assigneeLabel}`
+      : plan.state === 'doing'
+        ? handlerLabel
+        : assigneeLabel;
+
   const needsExtraAssignee =
     Boolean(rawAssignee) && !context.memberChoices.memberIds.includes(rawAssignee);
   const editMemberIds = needsExtraAssignee
@@ -211,8 +339,21 @@ function toRow(
       ]
     : context.memberChoices.memberOptions;
 
+  const archived = isPlanArchived(plan, threads, context.threadStatus);
+  const patrol = plan.state === 'doing' ? context.patrolEntries[plan.id] : undefined;
+  const escalationLevel: EscalationLevel = patrol?.level ?? 0;
+
+  const laterBucket =
+    plan.state === 'later' ? classifyLaterBucket(plan, context.planMap, context.now) : undefined;
+  const doingBucket =
+    plan.state === 'doing'
+      ? classifyDoingBucket(plan, members, patrol, context.config, context.now)
+      : undefined;
+  const closedBucket: ClosedBucket | undefined =
+    plan.state === 'done' ? 'done' : plan.state === 'dropped' ? 'dropped' : undefined;
+
   let autoStartHoldReason: string | undefined;
-  if (plan.state === 'later' && !plan.suspended && plan.dispatch) {
+  if (plan.state === 'later' && plan.dispatch) {
     const hold = evaluateAutoStartHold({
       plan,
       planMap: context.planMap,
@@ -229,12 +370,15 @@ function toRow(
   }
 
   const subParts: string[] = [];
-  if (isPlanArchived(plan, threads, context.threadStatus)) {
+  if (archived) {
     subParts.push('已静默（关联对话已归档或不可用）');
-  } else if (plan.waiting) {
-    subParts.push(`卡点：等 @${plan.waiting.on}（${plan.waiting.why}）`);
-  } else if (plan.suspended) {
-    subParts.push(plan.resumeAt ? `暂挂至 ${plan.resumeAt}` : '已暂挂');
+  } else if (plan.state === 'doing') {
+    if (plan.waiting) {
+      subParts.push(`等待 ${handlerLabel}（${plan.waiting.why}）`);
+    }
+    if (escalationLevel >= 1) {
+      subParts.push(`巡检已升级至第 ${escalationLevel} 档`);
+    }
   } else if (autoStartHoldReason) {
     subParts.push(autoStartHoldReason);
   }
@@ -254,11 +398,16 @@ function toRow(
     );
   }
 
-  const stateLabel = plan.suspended ? `${STATE_LABELS[plan.state]}·暂挂` : STATE_LABELS[plan.state];
+  const stateLabel =
+    doingBucket !== undefined
+      ? DOING_BUCKET_LABELS[doingBucket]
+      : laterBucket !== undefined
+        ? LATER_BUCKET_LABELS[laterBucket]
+        : STATE_LABELS[plan.state];
   const unmetAcceptanceCount = (plan.acceptance ?? []).filter((a) => a.state !== 'passed').length;
   const isOpen = OPEN_STATES.includes(plan.state);
   const tone: '' | 'warn' | 'ok' =
-    isOpen && (plan.waiting || autoStartHoldReason)
+    doingBucket === 'owner' || doingBucket === 'stuck' || (plan.state === 'later' && Boolean(autoStartHoldReason))
       ? 'warn'
       : plan.state === 'done'
         ? 'ok'
@@ -267,12 +416,20 @@ function toRow(
   const detailParts: string[] = [
     `编号：${plan.id}`,
     `对话：${threadLabel}`,
+    `登记人：${createdByLabel}`,
     `负责人：${assigneeLabel}`,
+    ...(plan.state === 'doing' ? [`当前处理人：${handlerLabel}`] : []),
     `更新于：${formatTime(plan.updatedAt)}`,
   ];
+  if (plan.when) detailParts.push(`计划时间：${plan.when}`);
   if (plan.description) detailParts.push(`说明：${plan.description}`);
   if (plan.dependencies) detailParts.push(`依赖：${plan.dependencies}`);
-  if (plan.waiting) detailParts.push(`当前卡点：等 @${plan.waiting.on}（${plan.waiting.why}）`);
+  if (plan.waiting) {
+    detailParts.push(`当前交接等待 #${plan.waiting.seq}：等 ${handlerLabel}（${plan.waiting.why}）`);
+  }
+  if (escalationLevel >= 1) {
+    detailParts.push(`巡检状态：已达第 ${escalationLevel} 档`);
+  }
   if (plan.acceptance?.length) {
     const summary = plan.acceptance
       .map((a) => `[${a.state === 'passed' ? '✓' : a.state === 'failed' ? '✗' : '·'} ${a.by}] ${a.entry}：${a.result}`)
@@ -298,7 +455,7 @@ function toRow(
     .map((step, idx): TrailItemViewModel => ({
       id: `${plan.id}-step-${idx}`,
       title: `${STEP_LABELS[step.what] ?? step.what}${step.why ? ` · ${step.why}` : ''}`,
-      sub: `${step.by} · ${formatTime(step.at)}`,
+      sub: `${formatMemberName(step.by, members, step.by)} · ${formatTime(step.at)}`,
     }));
 
   return {
@@ -311,21 +468,27 @@ function toRow(
     editMemberIds,
     editMemberOptions,
     sub: subParts.join(' · ') || threadLabel,
-    meta: `${stateLabel} · ${assigneeLabel} · ${formatTime(plan.updatedAt)}`,
+    meta: `${stateLabel} · ${roleBadge} · ${formatTime(plan.updatedAt)}`,
     state: plan.state,
     stateLabel,
+    createdByLabel,
     assigneeLabel,
+    handlerLabel,
+    roleBadge,
     threadLabel,
     tone,
-    canStart: plan.state === 'later' && !plan.suspended,
+    ...(laterBucket ? { laterBucket } : {}),
+    ...(doingBucket ? { doingBucket } : {}),
+    ...(closedBucket ? { closedBucket } : {}),
+    escalationLevel,
+    canStart: plan.state === 'later',
     canDone: isOpen && unmetAcceptanceCount === 0,
     canReopen: !isOpen,
-    canSuspend: isOpen && !plan.suspended,
-    canResume: isOpen && Boolean(plan.suspended),
-    canSetWaiting: isOpen && !plan.waiting,
-    canClearWaiting: isOpen && Boolean(plan.waiting),
+    canDefer: plan.state === 'doing',
+    canSetWaiting: plan.state === 'doing' && !plan.waiting,
+    canClearWaiting: plan.state === 'doing' && Boolean(plan.waiting),
     canDrop: isOpen,
-    isBlocked: Boolean(plan.waiting),
+    isBlocked: doingBucket === 'owner' || doingBucket === 'stuck' || Boolean(plan.waiting),
     isLegacy: plan.legacy?.source === 'legacy-backlog',
     pinned: Boolean(plan.pinned),
     ...(autoStartHoldReason ? { autoStartHoldReason } : {}),
@@ -337,27 +500,48 @@ function toRow(
   };
 }
 
+function buildGroupsForTab(tab: BoardTab, rows: readonly PlanRowViewModel[]): BoardGroupViewModel[] {
+  if (tab === 'later') {
+    const order: readonly LaterBucket[] = ['ready', 'conditions', 'parked'];
+    return order
+      .map((bucket) => {
+        const items = rows.filter((r) => r.laterBucket === bucket);
+        return { id: `later-${bucket}`, title: LATER_BUCKET_LABELS[bucket], count: items.length, items };
+      })
+      .filter((g) => g.items.length > 0);
+  }
+  if (tab === 'doing') {
+    const order: readonly DoingBucket[] = ['owner', 'stuck', 'running', 'member'];
+    return order
+      .map((bucket) => {
+        const items = rows.filter((r) => r.doingBucket === bucket);
+        return { id: `doing-${bucket}`, title: DOING_BUCKET_LABELS[bucket], count: items.length, items };
+      })
+      .filter((g) => g.items.length > 0);
+  }
+  const order: readonly ClosedBucket[] = ['done', 'dropped'];
+  return order
+    .map((bucket) => {
+      const items = rows.filter((r) => r.closedBucket === bucket);
+      return { id: `closed-${bucket}`, title: CLOSED_BUCKET_LABELS[bucket], count: items.length, items };
+    })
+    .filter((g) => g.items.length > 0);
+}
+
 export function normalizeBoardTab(raw: string | undefined): BoardTab {
   switch (raw) {
-    case 'later':
     case 'doing':
     case 'blocked':
+      return 'doing';
     case 'closed':
-    case 'all':
-      return raw;
+      return 'closed';
     default:
-      return 'open';
+      return 'later';
   }
 }
 
 export function normalizeBesideTab(raw: string | undefined): BesideTab {
-  switch (raw) {
-    case 'doing':
-    case 'closed':
-      return raw;
-    default:
-      return 'open';
-  }
+  return normalizeBoardTab(raw);
 }
 
 export function buildBoardViewModel(input: {
@@ -367,91 +551,117 @@ export function buildBoardViewModel(input: {
   readonly threads: ReadonlyMap<string, ThreadSummary>;
   readonly threadStatus?: ThreadArchiveLookup;
   readonly members: ReadonlyMap<string, MemberSummary>;
+  readonly patrolEntries?: Readonly<Record<string, PatrolEntry>>;
   readonly config?: PlansConfig;
   readonly now?: number;
 }): BoardViewModel {
+  const now = input.now ?? Date.now();
+  const config = input.config ?? DEFAULT_CONFIG;
+  const patrolEntries = input.patrolEntries ?? {};
   const memberChoices = buildMemberChoices(input.members);
+  const activeCountByMember = countActivePlansByMember(
+    input.allPlans,
+    input.threads,
+    input.members,
+    input.threadStatus,
+  );
   const rowContext = {
     planMap: new Map(input.allPlans.map((p) => [p.id, p])),
     threadStatus: input.threadStatus,
-    activeCountByMember: countActivePlansByMember(input.allPlans, input.threads, input.members, input.threadStatus),
+    activeCountByMember,
+    patrolEntries,
     memberChoices,
-    config: input.config ?? DEFAULT_CONFIG,
-    now: input.now ?? Date.now(),
+    config,
+    now,
   };
-  const openCount = input.allPlans.filter((p) => OPEN_STATES.includes(p.state)).length;
-  const laterCount = input.allPlans.filter((p) => p.state === 'later').length;
-  const doingCount = input.allPlans.filter((p) => p.state === 'doing').length;
-  const doneCount = input.allPlans.filter((p) => p.state === 'done').length;
-  const droppedCount = input.allPlans.filter((p) => p.state === 'dropped').length;
-  const blockedCount = input.allPlans.filter((p) => OPEN_STATES.includes(p.state) && Boolean(p.waiting)).length;
-  const legacyCount = input.allPlans.filter((p) => p.legacy?.source === 'legacy-backlog').length;
+
+  const allRows = [...input.allPlans]
+    .sort((a, b) => {
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+      return b.updatedAt - a.updatedAt;
+    })
+    .map((p) => toRow(p, input.threads, input.members, rowContext));
+
+  const laterCount = allRows.filter((r) => r.state === 'later').length;
+  const doingRows = allRows.filter((r) => r.state === 'doing');
+  const doingCount = doingRows.length;
+  const doneCount = allRows.filter((r) => r.state === 'done').length;
+  const droppedCount = allRows.filter((r) => r.state === 'dropped').length;
+  const ownerWaiting = doingRows.filter((r) => r.doingBucket === 'owner').length;
+  const stuckCount = doingRows.filter((r) => r.doingBucket === 'stuck').length;
+  const attentionCount = ownerWaiting + stuckCount;
+  const blockedCount = doingRows.filter((r) => r.isBlocked).length;
+  const legacyCount = allRows.filter((r) => r.isLegacy).length;
 
   const counts: BoardCountsViewModel = {
-    open: openCount,
+    open: laterCount + doingCount,
     later: laterCount,
     doing: doingCount,
     done: doneCount,
     dropped: droppedCount,
     closed: doneCount + droppedCount,
-    all: input.allPlans.length,
+    all: allRows.length,
+    ownerWaiting,
+    stuck: stuckCount,
+    attention: attentionCount,
     blocked: blockedCount,
     legacyImported: legacyCount,
   };
 
+  const doingAlertParts: string[] = [];
+  if (ownerWaiting > 0) doingAlertParts.push(`等你 ${ownerWaiting}`);
+  if (stuckCount > 0) doingAlertParts.push(`卡住 ${stuckCount}`);
   const summaryParts = [
-    `${openCount} 未了结`,
-    `${doingCount} 在做`,
-    ...(blockedCount > 0 ? [`${blockedCount} 卡点`] : []),
-    `${counts.closed} 已结项`,
-    ...(legacyCount > 0 ? [`已导入 ${legacyCount} 条旧 Backlog`] : []),
+    `规划 ${laterCount}`,
+    doingAlertParts.length > 0
+      ? `进行中 ${doingCount}（${doingAlertParts.join(' · ')}）`
+      : `进行中 ${doingCount}`,
+    `已结项 ${counts.closed}`,
+    ...(legacyCount > 0 ? [`旧 Backlog ${legacyCount}`] : []),
   ];
 
   const q = input.query.trim().toLowerCase();
-  const filtered = input.allPlans
-    .filter((plan) => {
-      if (input.tab === 'open' && !OPEN_STATES.includes(plan.state)) return false;
-      if (input.tab === 'later' && plan.state !== 'later') return false;
-      if (input.tab === 'doing' && plan.state !== 'doing') return false;
-      if (input.tab === 'blocked' && !(OPEN_STATES.includes(plan.state) && Boolean(plan.waiting))) return false;
-      if (input.tab === 'closed' && OPEN_STATES.includes(plan.state)) return false;
-      if (q) {
-        const hay = [
-          plan.id,
-          plan.title,
-          plan.description,
-          plan.assignee,
-          plan.dependencies,
-          plan.legacy?.projectId,
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    })
-    .sort((a, b) => {
-      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-      return b.updatedAt - a.updatedAt;
-    });
+  const visible = allRows.filter((row) => {
+    if (input.tab === 'later' && row.state !== 'later') return false;
+    if (input.tab === 'doing' && row.state !== 'doing') return false;
+    if (input.tab === 'closed' && OPEN_STATES.includes(row.state)) return false;
+    if (q) {
+      const hay = [
+        row.id,
+        row.rawTitle,
+        row.rawDescription,
+        row.rawAssignee,
+        row.assigneeLabel,
+        row.handlerLabel,
+        row.createdByLabel,
+        row.rawDependencies,
+        row.sub,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const groups = buildGroupsForTab(input.tab, visible);
+  const items = groups.flatMap((g) => g.items);
 
   return {
     tab: input.tab,
     query: input.query,
     summaryLine: summaryParts.join(' · '),
-    tabOpen: input.tab === 'open',
     tabLater: input.tab === 'later',
     tabDoing: input.tab === 'doing',
-    tabBlocked: input.tab === 'blocked',
     tabClosed: input.tab === 'closed',
-    tabAll: input.tab === 'all',
-    hasBlocked: counts.blocked > 0,
+    hasAttention: attentionCount > 0,
     counts,
     memberIds: memberChoices.memberIds,
     memberOptions: memberChoices.memberOptions,
     waitingOptions: memberChoices.waitingOptions,
-    items: filtered.map((p) => toRow(p, input.threads, input.members, rowContext)),
+    groups,
+    items,
   };
 }
 
@@ -462,18 +672,28 @@ export function buildBesideViewModel(input: {
   readonly threads: ReadonlyMap<string, ThreadSummary>;
   readonly threadStatus?: ThreadArchiveLookup;
   readonly members: ReadonlyMap<string, MemberSummary>;
+  readonly patrolEntries?: Readonly<Record<string, PatrolEntry>>;
   readonly config?: PlansConfig;
   readonly now?: number;
 }): BesideViewModel {
-  const tab = input.tab ?? 'open';
+  const tab = input.tab ?? 'later';
+  const now = input.now ?? Date.now();
+  const config = input.config ?? DEFAULT_CONFIG;
+  const patrolEntries = input.patrolEntries ?? {};
   const memberChoices = buildMemberChoices(input.members);
   const rowContext = {
     planMap: new Map(input.allPlans.map((p) => [p.id, p])),
     threadStatus: input.threadStatus,
-    activeCountByMember: countActivePlansByMember(input.allPlans, input.threads, input.members, input.threadStatus),
+    activeCountByMember: countActivePlansByMember(
+      input.allPlans,
+      input.threads,
+      input.members,
+      input.threadStatus,
+    ),
+    patrolEntries,
     memberChoices,
-    config: input.config ?? DEFAULT_CONFIG,
-    now: input.now ?? Date.now(),
+    config,
+    now,
   };
   const threadId = input.threadId?.trim() ?? '';
   if (!threadId) {
@@ -483,29 +703,35 @@ export function buildBesideViewModel(input: {
       tab,
       threadId: '',
       threadTitle: '',
-      openCount: 0,
+      laterCount: 0,
       doingCount: 0,
       closedCount: 0,
-      blockedCount: 0,
+      attentionCount: 0,
       memberIds: memberChoices.memberIds,
       memberOptions: memberChoices.memberOptions,
       waitingOptions: memberChoices.waitingOptions,
+      groups: [],
       items: [],
     };
   }
-  const linked = input.allPlans.filter(
-    (p) => p.homeThreadId === threadId || p.atThreadId === threadId || p.from.threadId === threadId,
-  );
-  const openPlans = linked.filter((p) => OPEN_STATES.includes(p.state));
-  const doingPlans = linked.filter((p) => p.state === 'doing');
-  const closedPlans = linked.filter((p) => !OPEN_STATES.includes(p.state));
-
-  const visible = (tab === 'doing' ? doingPlans : tab === 'closed' ? closedPlans : openPlans).sort(
-    (a, b) => {
+  const linkedRows = input.allPlans
+    .filter((p) => p.homeThreadId === threadId || p.atThreadId === threadId || p.from.threadId === threadId)
+    .sort((a, b) => {
       if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
       return b.updatedAt - a.updatedAt;
-    },
-  );
+    })
+    .map((p) => toRow(p, input.threads, input.members, rowContext));
+
+  const laterRows = linkedRows.filter((r) => r.state === 'later');
+  const doingRows = linkedRows.filter((r) => r.state === 'doing');
+  const closedRows = linkedRows.filter((r) => !OPEN_STATES.includes(r.state));
+  const attentionCount = doingRows.filter(
+    (r) => r.doingBucket === 'owner' || r.doingBucket === 'stuck',
+  ).length;
+
+  const visible = tab === 'doing' ? doingRows : tab === 'closed' ? closedRows : laterRows;
+  const groups = buildGroupsForTab(tab, visible);
+  const items = groups.flatMap((g) => g.items);
 
   return {
     hasThread: true,
@@ -513,13 +739,14 @@ export function buildBesideViewModel(input: {
     tab,
     threadId,
     threadTitle: input.threads.get(threadId)?.title?.trim() || threadId,
-    openCount: openPlans.length,
-    doingCount: doingPlans.length,
-    closedCount: closedPlans.length,
-    blockedCount: openPlans.filter((p) => Boolean(p.waiting)).length,
+    laterCount: laterRows.length,
+    doingCount: doingRows.length,
+    closedCount: closedRows.length,
+    attentionCount,
     memberIds: memberChoices.memberIds,
     memberOptions: memberChoices.memberOptions,
     waitingOptions: memberChoices.waitingOptions,
-    items: visible.map((p) => toRow(p, input.threads, input.members, rowContext)),
+    groups,
+    items,
   };
 }

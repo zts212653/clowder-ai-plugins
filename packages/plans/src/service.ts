@@ -21,18 +21,21 @@ import {
   IDENTITY_ID,
   OPEN_STATES,
   PlansError,
+  deriveHandler,
   parseIsoTime,
   type AcceptanceItem,
   type DispatchArrangement,
   type DocumentSource,
+  type EscalationLevel,
   type LegacyBacklogItem,
+  type PatrolEntry,
   type Plan,
   type PlanState,
   type PlansConfig,
   type Step,
   type WaitingState,
 } from './model.js';
-import { PlansStore } from './store.js';
+import { PlansStore, type V2MigrationReport } from './store.js';
 
 export interface ServiceActor {
   readonly ownerId: string;
@@ -54,8 +57,6 @@ export interface NotePlanInput {
   readonly when?: string;
   readonly dependencies?: string;
   readonly prerequisites?: readonly string[];
-  readonly suspended?: boolean;
-  readonly resumeAt?: string;
   readonly dispatch?: DispatchArrangement;
   readonly acceptance?: readonly AcceptanceItemInput[];
   readonly statement?: string;
@@ -83,11 +84,14 @@ export interface SetPlanInput {
   readonly when?: string;
   readonly dependencies?: string;
   readonly prerequisites?: readonly string[];
-  readonly suspended?: boolean;
-  readonly resumeAt?: string;
   readonly pinned?: boolean;
   readonly dispatch?: DispatchArrangement | null;
-  readonly waiting?: { readonly on: string; readonly why: string; readonly until?: string } | null;
+  readonly waiting?: {
+    readonly on: string;
+    readonly why: string;
+    readonly until?: string;
+    readonly where?: string;
+  } | null;
   readonly acceptance?: readonly AcceptanceItemInput[] | null;
   readonly check?: AcceptanceCheckInput;
   readonly statement?: string;
@@ -120,11 +124,17 @@ export interface LegacyImportStatus {
   readonly lastImportedAt?: number;
 }
 
+export interface TickEscalationEvent {
+  readonly planId: string;
+  readonly level: EscalationLevel;
+  readonly target: string;
+}
+
 export interface TickSummary {
   readonly ownersChecked: number;
-  readonly resumed: readonly string[];
   readonly autoStarted: readonly string[];
   readonly reminded: readonly string[];
+  readonly escalated: readonly TickEscalationEvent[];
 }
 
 function generateId(prefix: 'plan' | 'acc'): string {
@@ -261,6 +271,15 @@ export class PlansService {
     this.#store = new PlansStore(host.storage, now);
   }
 
+  async migrateOnStart(): Promise<V2MigrationReport> {
+    return this.#store.migrateAllOwnersOnStart();
+  }
+
+  async readPatrol(ownerId: string): Promise<Readonly<Record<string, PatrolEntry>>> {
+    const book = await this.#store.readPatrol(ownerId);
+    return book.entries;
+  }
+
   async readConfig(): Promise<PlansConfig> {
     const readNumber = async (key: string, fallback: number, min: number): Promise<number> => {
       try {
@@ -345,16 +364,6 @@ export class PlansService {
     }
   }
 
-  #normalizeResumeAt(suspended: boolean | undefined, resumeAt: string | undefined): string | undefined {
-    if (!suspended) return undefined;
-    const trimmed = normalizeText(resumeAt);
-    if (!trimmed) return undefined;
-    if (parseIsoTime(trimmed) === undefined) {
-      throw new PlansError(400, '恢复时间请填写有效的 ISO 日期时间');
-    }
-    return trimmed;
-  }
-
   #normalizeWhen(when: string | undefined): string | undefined {
     const trimmed = normalizeText(when);
     if (!trimmed) return undefined;
@@ -375,8 +384,6 @@ export class PlansService {
     const projectPath = threadProjectRef(threadMeta);
     const messageId = normalizeText(input.message) ?? normalizeText(actor.messageId);
     const when = this.#normalizeWhen(input.when);
-    const suspended = Boolean(input.suspended);
-    const resumeAt = this.#normalizeResumeAt(suspended, input.resumeAt);
     const acceptance = input.acceptance?.length
       ? withAcceptance([], input.acceptance, () => generateId('acc')).items
       : undefined;
@@ -385,6 +392,7 @@ export class PlansService {
       (state === 'doing' && !actor.isOwner ? normalizeMemberId(actor.actorId) : undefined);
     const resolvedAssignee = rawAssignee ? await this.#resolveMember(rawAssignee) : null;
     const assignee = (resolvedAssignee ? memberRecordId(resolvedAssignee) : undefined) ?? rawAssignee;
+    const createdBy = normalizeMemberId(actor.actorId) ?? DEFAULT_OWNER_ID;
 
     return this.#store.mutate(actor.ownerId, (book) => {
       const id = generateId('plan');
@@ -398,7 +406,7 @@ export class PlansService {
       const trail: Step[] = [
         {
           at: now,
-          by: actor.actorId,
+          by: createdBy,
           what: 'noted',
           ...(messageId ? { where: messageId } : {}),
         },
@@ -406,7 +414,7 @@ export class PlansService {
       if (state === 'doing') {
         trail.push({
           at: now,
-          by: actor.actorId,
+          by: createdBy,
           what: 'started',
           ...(assignee ? { assignee } : {}),
           ...(atThreadId ? { where: atThreadId } : {}),
@@ -417,6 +425,7 @@ export class PlansService {
         id,
         title,
         state,
+        createdBy,
         ...(homeThreadId ? { homeThreadId } : {}),
         ...(atThreadId ? { atThreadId } : {}),
         ...(projectPath ? { projectPath } : {}),
@@ -438,8 +447,6 @@ export class PlansService {
         ...(normalizeText(input.trigger) ? { trigger: normalizeText(input.trigger) } : {}),
         ...(when ? { when } : {}),
         ...(dependencies ? { dependencies } : {}),
-        ...(suspended ? { suspended: true } : {}),
-        ...(resumeAt ? { resumeAt } : {}),
         ...(acceptance ? { acceptance } : {}),
         ...(normalizeText(input.statement) ? { statement: normalizeText(input.statement) } : {}),
         trail,
@@ -511,16 +518,16 @@ export class PlansService {
       input.member !== undefined
         ? (resolvedMemberInput ? memberRecordId(resolvedMemberInput) : undefined) ?? normalizeMemberId(input.member)
         : undefined;
-    const memberMapForCheck = new Map<string, MemberSummary>();
-    if (input.check !== undefined && this.#host.members) {
+    const memberMap = new Map<string, MemberSummary>();
+    if ((input.check !== undefined || input.waiting !== undefined || input.member !== undefined) && this.#host.members) {
       const allMembers = await this.#host.members.list().catch(() => []);
       for (const m of allMembers) {
         const key = memberRecordId(m);
-        if (key) memberMapForCheck.set(key, m);
+        if (key) memberMap.set(key, m);
       }
     }
 
-    return this.#store.mutate(actor.ownerId, (book) => {
+    const mutation = await this.#store.mutate(actor.ownerId, (book) => {
       const index = book.plans.findIndex((p) => p.id === input.id);
       if (index < 0) throw new PlansError(404, `找不到规划：${input.id}`);
       const current = book.plans[index]!;
@@ -552,29 +559,6 @@ export class PlansService {
         dependencies = withPrerequisites(dependencies, input.prerequisites);
       }
       this.#validatePrerequisites(planMap, current.id, dependencies);
-
-      let suspended = current.suspended;
-      if (input.suspended !== undefined) {
-        if (input.suspended && !current.suspended) {
-          suspended = true;
-          nextTrail.push({
-            at: now,
-            by: actor.actorId,
-            what: 'suspended',
-            ...(input.why?.trim() ? { why: input.why.trim() } : {}),
-          });
-        } else if (!input.suspended && current.suspended) {
-          suspended = undefined;
-          nextTrail.push({ at: now, by: actor.actorId, what: 'resumed' });
-        }
-      }
-
-      let resumeAt = current.resumeAt;
-      if (input.resumeAt !== undefined) {
-        resumeAt = this.#normalizeResumeAt(suspended, input.resumeAt);
-      } else if (!suspended) {
-        resumeAt = undefined;
-      }
 
       let pinned = current.pinned;
       if (input.pinned !== undefined) pinned = input.pinned ? true : undefined;
@@ -642,40 +626,80 @@ export class PlansService {
             by: actor.actorId,
             what: 'started',
             ...(assignee ? { assignee } : {}),
-            why: '转派跟进成员',
+            why: '转派负责成员',
           });
         }
       }
 
       let waiting: WaitingState | undefined = current.waiting;
+      let waitSeq = current.waitSeq;
+      let clearedWaiting = false;
+      let waitingRoundChanged = false;
       if (input.waiting !== undefined) {
         if (input.waiting === null) {
           if (current.waiting) {
             waiting = undefined;
+            clearedWaiting = true;
+            waitingRoundChanged = true;
             nextTrail.push({ at: now, by: actor.actorId, what: 'continued' });
           }
         } else {
-          const on = normalizeMemberId(input.waiting.on);
+          const rawOn = normalizeMemberId(input.waiting.on);
+          const on =
+            rawOn === DEFAULT_OWNER_ID
+              ? DEFAULT_OWNER_ID
+              : resolveCanonicalMemberId(rawOn, memberMap);
           const why = input.waiting.why.trim();
           if (!on || !why) throw new PlansError(400, '声明卡点需填写等待对象与原因');
           const until = input.waiting.until ? parseIsoTime(input.waiting.until) : undefined;
           if (input.waiting.until && until === undefined) {
             throw new PlansError(400, '卡点预期恢复时间请填写有效的 ISO 日期时间');
           }
-          waiting = {
-            on,
-            why,
-            since: now,
-            ...(until !== undefined ? { until } : {}),
-          };
-          nextTrail.push({
-            at: now,
-            by: actor.actorId,
-            what: 'waiting',
-            waitingOn: on,
-            why,
-            ...(actor.messageId ? { where: actor.messageId } : {}),
-          });
+          const where = normalizeText(input.waiting.where) ?? normalizeText(actor.messageId);
+          const sameExisting =
+            current.waiting &&
+            resolveCanonicalMemberId(current.waiting.on, memberMap) === on &&
+            current.waiting.why.trim() === why;
+          if (sameExisting && current.waiting) {
+            // Re-declaring the same waiting target and reason preserves `since` and `seq`.
+            waiting = {
+              on,
+              why,
+              since: current.waiting.since,
+              seq: current.waiting.seq,
+              ...(until !== undefined
+                ? { until }
+                : current.waiting.until !== undefined
+                  ? { until: current.waiting.until }
+                  : {}),
+              ...(where
+                ? { where }
+                : current.waiting.where
+                  ? { where: current.waiting.where }
+                  : {}),
+            };
+            waitSeq = Math.max(waitSeq ?? 0, waiting.seq);
+          } else {
+            const nextSeq = Math.max(waitSeq ?? 0, current.waiting?.seq ?? 0) + 1;
+            waitSeq = nextSeq;
+            waiting = {
+              on,
+              why,
+              since: now,
+              seq: nextSeq,
+              ...(until !== undefined ? { until } : {}),
+              ...(where ? { where } : {}),
+            };
+            waitingRoundChanged = true;
+            nextTrail.push({
+              at: now,
+              by: actor.actorId,
+              what: 'waiting',
+              waitingOn: on,
+              why,
+              ...(where ? { where } : {}),
+            });
+          }
         }
       }
 
@@ -694,8 +718,8 @@ export class PlansService {
         if (!acceptance?.length) {
           throw new PlansError(400, '当前规划没有可记录结果的验收项');
         }
-        const canonicalActorId = resolveCanonicalMemberId(actor.actorId, memberMapForCheck) ?? actor.actorId;
-        const canonicalAssignee = resolveCanonicalMemberId(assignee, memberMapForCheck);
+        const canonicalActorId = resolveCanonicalMemberId(actor.actorId, memberMap) ?? actor.actorId;
+        const canonicalAssignee = resolveCanonicalMemberId(assignee, memberMap);
         const checked = checkAcceptance(
           acceptance,
           input.check,
@@ -712,8 +736,9 @@ export class PlansService {
       }
 
       let state = current.state;
-      let lastRemindedAt = current.lastRemindedAt;
+      let patrolCleared = waitingRoundChanged;
       if (input.state !== undefined && input.state !== current.state) {
+        patrolCleared = true;
         if (input.state === 'done') {
           const pending = unmetAcceptance(acceptance);
           if (pending.length > 0) {
@@ -724,9 +749,6 @@ export class PlansService {
           }
           state = 'done';
           waiting = undefined;
-          suspended = undefined;
-          resumeAt = undefined;
-          lastRemindedAt = undefined;
           nextTrail.push({
             at: now,
             by: actor.actorId,
@@ -741,9 +763,6 @@ export class PlansService {
           if (!why) throw new PlansError(400, '标记为不做了时必须填写原因（why）');
           state = 'dropped';
           waiting = undefined;
-          suspended = undefined;
-          resumeAt = undefined;
-          lastRemindedAt = undefined;
           nextTrail.push({
             at: now,
             by: actor.actorId,
@@ -756,6 +775,9 @@ export class PlansService {
         } else if (input.state === 'doing') {
           state = 'doing';
           atThreadId = atThreadId ?? homeThreadId ?? actor.threadId;
+          if (!assignee && !actor.isOwner) {
+            assignee = resolveCanonicalMemberId(actor.actorId, memberMap) ?? normalizeMemberId(actor.actorId);
+          }
           nextTrail.push({
             at: now,
             by: actor.actorId,
@@ -764,11 +786,33 @@ export class PlansService {
             ...(atThreadId ? { where: atThreadId } : {}),
           });
         } else if (input.state === 'later') {
+          const wasDoing = current.state === 'doing';
           state = 'later';
+          waiting = undefined;
+          if (wasDoing) {
+            const whenMs = parseIsoTime(when);
+            if (whenMs !== undefined && whenMs > now) {
+              if (input.dispatch === undefined && !dispatch && current.atThreadId) {
+                dispatch = {
+                  mode: 'existing',
+                  threadId: current.atThreadId,
+                  ...(assignee ? { member: assignee } : {}),
+                };
+              }
+            } else {
+              // Deferring without a future `when` cancels due auto-start arrangements so tick() does not immediately restart.
+              if (input.dispatch === undefined) {
+                dispatch = undefined;
+              }
+              if (whenMs !== undefined && whenMs <= now) {
+                when = undefined;
+              }
+            }
+          }
           nextTrail.push({
             at: now,
             by: actor.actorId,
-            what: current.state === 'done' || current.state === 'dropped' ? 'reopened' : 'moved',
+            what: 'reopened',
             ...(normalizeText(input.why) ? { why: normalizeText(input.why) } : {}),
           });
         }
@@ -778,6 +822,7 @@ export class PlansService {
         id: current.id,
         title,
         state,
+        createdBy: current.createdBy,
         ...(homeThreadId ? { homeThreadId } : {}),
         ...(atThreadId ? { atThreadId } : {}),
         ...(projectPath ? { projectPath } : {}),
@@ -789,10 +834,8 @@ export class PlansService {
         ...(trigger ? { trigger } : {}),
         ...(when ? { when } : {}),
         ...(dependencies ? { dependencies } : {}),
-        ...(suspended ? { suspended } : {}),
-        ...(resumeAt ? { resumeAt } : {}),
         ...(waiting ? { waiting } : {}),
-        ...(lastRemindedAt !== undefined ? { lastRemindedAt } : {}),
+        ...(waitSeq !== undefined ? { waitSeq } : {}),
         ...(acceptance ? { acceptance } : {}),
         ...(statement ? { statement } : {}),
         ...(current.legacy ? { legacy: current.legacy } : {}),
@@ -806,9 +849,64 @@ export class PlansService {
       const nextPlans = book.plans.map((p, idx) => (idx === index ? updated : p));
       return {
         book: { ...book, plans: nextPlans },
-        result: updated,
+        result: {
+          plan: updated,
+          patrolCleared,
+          clearedWaiting,
+          previousWaitingOn: current.waiting?.on,
+        },
       };
     });
+
+    if (mutation.patrolCleared) {
+      await this.#store.deletePatrolEntry(actor.ownerId, mutation.plan.id).catch(() => {});
+    }
+
+    // Explicit wait clearance hands the ball back and wakes the responsible assignee if cleared by someone else.
+    if (
+      mutation.clearedWaiting &&
+      mutation.plan.state === 'doing' &&
+      mutation.plan.assignee &&
+      this.#host.messaging
+    ) {
+      const canonicalAssignee = resolveCanonicalMemberId(mutation.plan.assignee, memberMap) ?? mutation.plan.assignee;
+      const canonicalActor = resolveCanonicalMemberId(actor.actorId, memberMap) ?? normalizeMemberId(actor.actorId);
+      const assigneeMember = memberMap.get(canonicalAssignee);
+      const targetThread = mutation.plan.atThreadId ?? mutation.plan.homeThreadId;
+      const canWakeAssignee =
+        Boolean(targetThread) &&
+        canonicalAssignee !== DEFAULT_OWNER_ID &&
+        canonicalAssignee !== IDENTITY_ID &&
+        canonicalActor !== canonicalAssignee &&
+        assigneeMember?.available !== false &&
+        (memberMap.size === 0 || memberMap.has(canonicalAssignee));
+      if (canWakeAssignee && targetThread) {
+        const mentionHandle =
+          assigneeMember?.handle?.replace(/^@/, '') ?? assigneeMember?.nickname ?? canonicalAssignee;
+        const clearedByLabel = actor.isOwner ? '机主' : `@${actor.actorId}`;
+        const prevWaitLabel = mutation.previousWaitingOn ? `（原等 @${mutation.previousWaitingOn}）` : '';
+        try {
+          await this.#host.messaging.send({
+            threadId: targetThread,
+            idempotencyKey: `plans:wait-cleared:${mutation.plan.id}:${mutation.plan.waitSeq ?? 0}:${now}`,
+            identity: IDENTITY_ID,
+            wake: { catId: canonicalAssignee, exact: true as const },
+            payload: buildTextDraft(
+              `@${mentionHandle} 规划「${mutation.plan.title}」（\`${mutation.plan.id}\`）的等待已由 ${clearedByLabel} 解除${prevWaitLabel}，请继续推进。`,
+              `wait-cleared-${mutation.plan.id}-${now}`,
+            ),
+          });
+        } catch (error) {
+          this.#host.log('warn', 'plans.waiting_clear_wake_failed', {
+            planId: mutation.plan.id,
+            assignee: canonicalAssignee,
+            error: error instanceof Error ? error.message : 'unknown',
+          });
+        }
+      }
+    }
+
+    return mutation.plan;
   }
 
   async start(actor: ServiceActor, input: StartPlanInput): Promise<StartPlanResult> {
@@ -923,11 +1021,7 @@ export class PlansService {
         }
         if (current.state !== 'later') {
           if (autoStart) return { book, result: { status: 'skip' as const } };
-          throw new PlansError(400, `只有「记着」状态的规划可以开工，当前状态为 ${current.state}`);
-        }
-        if (current.suspended) {
-          if (autoStart) return { book, result: { status: 'skip' as const } };
-          throw new PlansError(400, '当前规划处于暂挂状态，请先解除暂挂再开工');
+          throw new PlansError(400, `只有「规划（later）」状态的事项可以开工，当前状态为 ${current.state}`);
         }
 
         const currentChosenMember = selectMember(current);
@@ -1164,6 +1258,8 @@ export class PlansService {
       };
     });
 
+    await this.#store.deletePatrolEntry(actor.ownerId, finalized.id).catch(() => {});
+
     return { plan: finalized, threadId: finalized.atThreadId ?? targetThreadId, handoffMessageId };
   }
 
@@ -1225,6 +1321,7 @@ export class PlansService {
           id: generateId('plan'),
           title,
           state,
+          createdBy: normalizeMemberId(actor.actorId) ?? DEFAULT_OWNER_ID,
           ...(atThreadId ? { homeThreadId: atThreadId, atThreadId } : {}),
           ...(legacyProjectId ? { projectPath: `legacy-project:${legacyProjectId}` } : {}),
           from: {
@@ -1288,18 +1385,18 @@ export class PlansService {
   }
 
   /**
-   * Periodic scheduler tick:
-   * 1) Auto-resume plans whose `resumeAt` has elapsed.
-   * 2) Auto-start ready `later` plans with a preset `dispatch` arrangement.
-   * 3) Emit lightweight stall reminders based on waiting deadlines or thread inactivity.
+   * Periodic scheduler tick (v2):
+   * 1) Auto-start ready `later` plans with a preset `dispatch` arrangement.
+   * 2) Run unified 4-tier escalation patrol (`handler → assignee → createdBy → owner`)
+   *    with persisted patrol state in plugin storage.
    */
   async tick(): Promise<TickSummary> {
     const now = this.#now();
     const config = await this.readConfig();
     const owners = await this.#store.listOwners();
-    const resumed: string[] = [];
     const autoStarted: string[] = [];
     const reminded: string[] = [];
+    const escalated: TickEscalationEvent[] = [];
     const stallMs = config.stallMinutes * 60_000;
 
     const members = this.#host.members ? await this.#host.members.list().catch(() => []) : [];
@@ -1308,6 +1405,19 @@ export class PlansService {
       const key = memberRecordId(m);
       if (key) memberMap.set(key, m);
     }
+
+    const memberLabel = (id: string): string => {
+      if (id === DEFAULT_OWNER_ID) return '机主';
+      const m = memberMap.get(id);
+      return m?.displayName || m?.nickname || m?.name || `@${id}`;
+    };
+
+    const isEligibleMember = (id: string | undefined): id is string => {
+      if (!id || id === DEFAULT_OWNER_ID || id === IDENTITY_ID) return false;
+      if (memberMap.size === 0) return true;
+      const m = memberMap.get(id);
+      return Boolean(m && m.available !== false);
+    };
 
     const loadThreadsForPlans = async (plans: readonly Plan[]): Promise<{
       readonly threads: Map<string, ThreadSummary>;
@@ -1340,39 +1450,18 @@ export class PlansService {
       const initialBook = await this.#store.read(ownerId);
       const { threads: threadMap, status: threadStatus } = await loadThreadsForPlans(initialBook.plans);
 
-      // 1. Auto-resume expired holds (archived or Host-omitted threads stay silent)
-      const resumedIds = await this.#store.mutate(ownerId, (book) => {
-        const hit: string[] = [];
-        const nextPlans = book.plans.map((plan) => {
-          if (!plan.suspended || !plan.resumeAt) return plan;
-          if (isPlanArchived(plan, threadMap, threadStatus)) return plan;
-          const dueAt = parseIsoTime(plan.resumeAt);
-          if (dueAt === undefined || dueAt > now) return plan;
-          hit.push(plan.id);
-          const { suspended: _s, resumeAt: _r, ...rest } = plan;
-          return {
-            ...rest,
-            trail: [...plan.trail, { at: now, by: IDENTITY_ID, what: 'resumed' as const, why: '暂挂到点自动恢复' }],
-            updatedAt: now,
-          };
-        });
-        return { book: { ...book, plans: nextPlans }, result: hit };
-      });
-      resumed.push(...resumedIds);
-
-      // 2. Auto-start eligible plans (archived/omitted plans & targets stay silent; quota threshold defaults to 100 = no hold)
+      // 1. Auto-start eligible `later` plans (archived/omitted plans & targets stay silent)
       if (config.autoStart) {
-        const book = await this.#store.read(ownerId);
-        const planMap = new Map(book.plans.map((p) => [p.id, p]));
-        const activeCountByMember = countActivePlansByMember(book.plans, threadMap, memberMap, threadStatus);
+        const planMap = new Map(initialBook.plans.map((p) => [p.id, p]));
+        const activeCountByMember = countActivePlansByMember(initialBook.plans, threadMap, memberMap, threadStatus);
         const autoStartContext: AutoStartReservationContext = {
           config,
           threadMap,
           threadStatus,
           memberMap,
         };
-        for (const plan of book.plans) {
-          if (plan.state !== 'later' || plan.suspended || !plan.dispatch) continue;
+        for (const plan of initialBook.plans) {
+          if (plan.state !== 'later' || !plan.dispatch) continue;
           const hold = evaluateAutoStartHold({
             plan,
             planMap,
@@ -1410,72 +1499,178 @@ export class PlansService {
         }
       }
 
-      // 3. Lightweight stall reminders (archived/omitted plans stay silent)
+      // 2. Unified 4-tier escalation patrol (`handler -> assignee -> createdBy -> owner`)
       const latestBook = await this.#store.read(ownerId);
-      for (const plan of latestBook.plans) {
-        if (plan.state !== 'doing' || plan.suspended) continue;
-        if (isPlanArchived(plan, threadMap, threadStatus)) continue;
-        if (plan.lastRemindedAt !== undefined && now - plan.lastRemindedAt < stallMs) continue;
+      const patrolBook = await this.#store.readPatrol(ownerId);
+      const activeDoingIds = new Set<string>();
+      const patrolUpdates = new Map<string, PatrolEntry>();
 
-        let reason: string | undefined;
+      for (const plan of latestBook.plans) {
+        if (plan.state !== 'doing') continue;
+        activeDoingIds.add(plan.id);
+        if (isPlanArchived(plan, threadMap, threadStatus)) continue;
+
+        let roundKey: string;
+        let roundStart: number;
         if (plan.waiting) {
-          if (plan.waiting.until !== undefined) {
-            if (now >= plan.waiting.until) {
-              reason = `等待 @${plan.waiting.on}（${plan.waiting.why}）已到预期恢复时间`;
-            }
-          } else if (now - plan.waiting.since >= stallMs) {
-            reason = `等待 @${plan.waiting.on}（${plan.waiting.why}）已超过 ${config.stallMinutes} 分钟`;
+          if (plan.waiting.until !== undefined && now < plan.waiting.until) {
+            continue;
           }
+          roundKey = `wait:${plan.waiting.seq}`;
+          roundStart = plan.waiting.until ?? plan.waiting.since;
         } else {
-          let lastActivityAt = plan.updatedAt;
+          let lastWorkAt = plan.updatedAt;
           const workThread = plan.atThreadId ?? plan.homeThreadId;
           if (workThread && this.#host.threads?.readMessages) {
             try {
-              const recent = await this.#host.threads.readMessages(workThread, { limit: 1 });
-              const msgTime = toTimestamp(recent[0]?.timestamp ?? recent[0]?.createdAt);
-              if (msgTime !== undefined && msgTime > lastActivityAt) {
-                lastActivityAt = msgTime;
+              const recent = await this.#host.threads.readMessages(workThread, { limit: 5 });
+              for (const msg of recent) {
+                if (msg.senderId === IDENTITY_ID) continue;
+                const msgTime = toTimestamp(msg.timestamp ?? msg.createdAt);
+                if (msgTime !== undefined && msgTime > lastWorkAt) {
+                  lastWorkAt = msgTime;
+                }
               }
             } catch {
               // Ignore read failure and fall back to plan.updatedAt.
             }
           }
-          if (now - lastActivityAt >= stallMs) {
-            reason = `规划「${plan.title}」已超过 ${config.stallMinutes} 分钟未见新进展`;
+          const startedStep = [...plan.trail].reverse().find((s) => s.what === 'started');
+          const startedAt = startedStep?.at ?? plan.createdAt;
+          roundKey = `work:${startedAt}:${lastWorkAt}`;
+          roundStart = lastWorkAt;
+        }
+
+        const existing = patrolBook.entries[plan.id];
+        const currentEntry: PatrolEntry =
+          existing && existing.roundKey === roundKey
+            ? existing
+            : { roundKey, level: 0, lastAt: roundStart };
+
+        if (currentEntry.level >= 4) continue;
+        const anchorAt =
+          currentEntry.level === 0
+            ? Math.max(roundStart, currentEntry.baselineAt ?? 0)
+            : currentEntry.lastAt;
+        if (now - anchorAt < stallMs) continue;
+
+        const rawHandler = deriveHandler(plan);
+        const canonicalHandler =
+          rawHandler === DEFAULT_OWNER_ID
+            ? DEFAULT_OWNER_ID
+            : resolveCanonicalMemberId(rawHandler, memberMap);
+        const canonicalAssignee = resolveCanonicalMemberId(plan.assignee, memberMap);
+        const canonicalCreator =
+          plan.createdBy === DEFAULT_OWNER_ID
+            ? DEFAULT_OWNER_ID
+            : resolveCanonicalMemberId(plan.createdBy, memberMap);
+
+        const tierTargets: Record<1 | 2 | 3 | 4, string | undefined> = {
+          1: canonicalHandler,
+          2: canonicalAssignee,
+          3: canonicalCreator,
+          4: DEFAULT_OWNER_ID,
+        };
+
+        // Track targets already notified in lower tiers of this round to avoid duplicate nudges.
+        const notifiedMembers = new Set<string>();
+        for (const prevTier of [1, 2, 3] as const) {
+          if (prevTier <= currentEntry.level) {
+            const prevTarget = tierTargets[prevTier];
+            if (prevTarget && prevTarget !== DEFAULT_OWNER_ID) {
+              notifiedMembers.add(prevTarget);
+            }
           }
         }
 
-        if (!reason) continue;
+        let nextLevel: EscalationLevel | undefined;
+        let nextTarget: string | undefined;
+        if (canonicalHandler === DEFAULT_OWNER_ID) {
+          // Ball is with owner: skip member tiers and deliver owner escalation directly once.
+          nextLevel = 4;
+          nextTarget = DEFAULT_OWNER_ID;
+        } else {
+          for (const candidateLevel of [1, 2, 3, 4] as const) {
+            if (candidateLevel <= currentEntry.level) continue;
+            if (candidateLevel === 4) {
+              nextLevel = 4;
+              nextTarget = DEFAULT_OWNER_ID;
+              break;
+            }
+            const candidate = tierTargets[candidateLevel];
+            if (isEligibleMember(candidate) && !notifiedMembers.has(candidate)) {
+              nextLevel = candidateLevel;
+              nextTarget = candidate;
+              break;
+            }
+          }
+        }
+
+        if (!nextLevel || !nextTarget) continue;
+
+        const elapsedMinutes = Math.max(1, Math.round((now - roundStart) / 60_000));
+        const stuckLabel = canonicalHandler ? memberLabel(canonicalHandler) : '当前负责人';
+        const reason = plan.waiting
+          ? `等待 ${memberLabel(canonicalHandler ?? plan.waiting.on)}（${plan.waiting.why}）已持续 ${elapsedMinutes} 分钟`
+          : `规划「${plan.title}」（${stuckLabel} 跟进中）已 ${elapsedMinutes} 分钟未见新进展`;
+        const tierLabel =
+          nextLevel === 1
+            ? '第 1 档·提醒当前处理人'
+            : nextLevel === 2
+              ? '第 2 档·升级至负责人'
+              : nextLevel === 3
+                ? '第 3 档·升级至登记人'
+                : '第 4 档·升级至机主';
+        const suggestion =
+          nextLevel === 1
+            ? '请更新进展、解除等待或说明卡点。'
+            : nextLevel === 2
+              ? '请介入协调、改派或退回规划。'
+              : nextLevel === 3
+                ? '请协同跟进或调整安排（不会自动改派）。'
+                : '请查看规划看板并决策后续处理（不会自动改派）。';
+
         const targetThread = plan.atThreadId ?? plan.homeThreadId;
+        let deliveredMessageId: string | undefined;
         if (targetThread && this.#host.messaging) {
-          const reminderTarget =
-            resolveCanonicalMemberId(plan.waiting?.on, memberMap) ??
-            resolveCanonicalMemberId(plan.assignee, memberMap);
-          const wakeCatId =
-            reminderTarget && reminderTarget !== 'owner' && (memberMap.size === 0 || memberMap.has(reminderTarget))
-              ? reminderTarget
-              : undefined;
-          const remindBucket = Math.floor(now / stallMs);
+          const isMemberTier = nextLevel <= 3;
+          const targetMember = isMemberTier ? memberMap.get(nextTarget) : undefined;
+          const mentionPrefix =
+            nextLevel === 4
+              ? '@owner '
+              : `@${targetMember?.handle?.replace(/^@/, '') ?? targetMember?.nickname ?? nextTarget} `;
           try {
-            await this.#host.messaging.send({
+            const receipt = await this.#host.messaging.send({
               threadId: targetThread,
-              idempotencyKey: `plans:remind:${plan.id}:${plan.lastRemindedAt ?? 0}:${remindBucket}`,
+              idempotencyKey: `plans:patrol:${plan.id}:${roundKey}:tier:${nextLevel}`,
               identity: IDENTITY_ID,
-              ...(wakeCatId ? { wake: { catId: wakeCatId, exact: true as const } } : {}),
+              ...(isMemberTier ? { wake: { catId: nextTarget, exact: true as const } } : {}),
               payload: buildTextDraft(
-                `停滞提醒（\`${plan.id}\`）：${reason}`,
-                `remind-${plan.id}-${remindBucket}`,
+                `${mentionPrefix}巡检升级（\`${plan.id}\` · ${tierLabel}）：${reason}。${suggestion}`,
+                `patrol-${plan.id}-${nextLevel}-${now}`,
               ),
             });
+            deliveredMessageId = receipt.messageId ?? receipt.id;
           } catch (error) {
-            this.#host.log('warn', 'plans.tick.remind_failed', {
+            this.#host.log('warn', 'plans.tick.patrol_failed', {
               ownerId,
               planId: plan.id,
+              level: nextLevel,
+              target: nextTarget,
               error: error instanceof Error ? error.message : 'unknown',
             });
             continue;
           }
         }
+
+        patrolUpdates.set(plan.id, {
+          roundKey,
+          level: nextLevel,
+          lastAt: now,
+          ...(deliveredMessageId ? { where: deliveredMessageId } : {}),
+        });
+
+        // Append trail record without bumping `updatedAt` so work-round escalation keeps its round anchor.
         await this.#store.mutate(ownerId, (book) => ({
           book: {
             ...book,
@@ -1483,19 +1678,47 @@ export class PlansService {
               p.id === plan.id
                 ? {
                     ...p,
-                    lastRemindedAt: now,
-                    trail: [...p.trail, { at: now, by: IDENTITY_ID, what: 'reminded' as const, why: reason }],
+                    trail: [
+                      ...p.trail,
+                      {
+                        at: now,
+                        by: IDENTITY_ID,
+                        what: 'reminded' as const,
+                        why: `[${tierLabel}] ${reason}`,
+                        ...(deliveredMessageId ? { where: deliveredMessageId } : {}),
+                      },
+                    ],
                   }
                 : p,
             ),
           },
           result: undefined,
         }));
+
         reminded.push(plan.id);
+        escalated.push({ planId: plan.id, level: nextLevel, target: nextTarget });
       }
+
+      // Persist patrol updates and prune entries for plans no longer in `doing`.
+      await this.#store.mutatePatrol(ownerId, (entries) => {
+        const next: Record<string, PatrolEntry> = {};
+        let changed = false;
+        for (const [id, entry] of Object.entries(entries)) {
+          if (activeDoingIds.has(id)) {
+            next[id] = entry;
+          } else {
+            changed = true;
+          }
+        }
+        for (const [id, entry] of patrolUpdates.entries()) {
+          next[id] = entry;
+          changed = true;
+        }
+        return { entries: next, changed, result: undefined };
+      });
     }
 
-    return { ownersChecked: owners.length, resumed, autoStarted, reminded };
+    return { ownersChecked: owners.length, autoStarted, reminded, escalated };
   }
 }
 
@@ -1551,7 +1774,7 @@ export function countActivePlansByMember(
 ): Map<string, number> {
   const counts = new Map<string, number>();
   for (const p of plans) {
-    if (p.state === 'doing' && !p.suspended && p.assignee && !isPlanArchived(p, threads, threadStatus)) {
+    if (p.state === 'doing' && p.assignee && !isPlanArchived(p, threads, threadStatus)) {
       const canonical = resolveCanonicalMemberId(p.assignee, members) ?? p.assignee;
       counts.set(canonical, (counts.get(canonical) ?? 0) + 1);
     }

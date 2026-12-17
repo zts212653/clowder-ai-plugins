@@ -88,27 +88,32 @@ test('webhook API drives full PDL board, beside panel, quickNote, and legacy JSO
   assert.equal(importPayload.imported, 1);
   assert.equal(importPayload.withLegacyProjectId, 1);
 
-  // Read board view
+  // Read board view (v2 3-tab grouped board: `later` / `doing` / `closed`)
   const boardRes = await callApi({
     method: 'GET',
-    query: { view: 'board', tab: 'open', q: 'proj_old' },
+    query: { view: 'board', tab: 'later', q: 'proj_old' },
   });
   assert.equal(boardRes.status, 200);
   const board = JSON.parse(boardRes.body) as {
-    counts: { open: number; legacyImported: number };
+    tab: string;
+    counts: { open: number; later: number; doing: number; closed: number; legacyImported: number };
     memberIds: string[];
     memberOptions: Array<{ v: string; label: string }>;
     waitingOptions: Array<{ v: string; label: string }>;
+    groups: Array<{ id: string; title: string; count: number; items: Array<{ id: string }> }>;
     items: Array<{
       id: string;
       title: string;
       isLegacy: boolean;
       canStart: boolean;
+      laterBucket?: string;
       editMemberIds: string[];
       editMemberOptions: Array<{ v: string; label: string }>;
     }>;
   };
+  assert.equal(board.tab, 'later');
   assert.equal(board.counts.open, 2);
+  assert.equal(board.counts.later, 2);
   assert.equal(board.counts.legacyImported, 1);
   assert.deepEqual(board.memberIds, ['cat_codex']);
   assert.deepEqual(board.memberOptions, [
@@ -122,6 +127,9 @@ test('webhook API drives full PDL board, beside panel, quickNote, and legacy JSO
   assert.equal(board.items.length, 1);
   assert.equal(board.items[0]!.isLegacy, true);
   assert.equal(board.items[0]!.canStart, true);
+  assert.equal(board.items[0]!.laterBucket, 'parked');
+  assert.equal(board.groups.length, 1);
+  assert.equal(board.groups[0]!.title, '先不做');
   assert.deepEqual(board.items[0]!.editMemberIds, ['cat_codex']);
   assert.deepEqual(board.items[0]!.editMemberOptions, board.memberOptions);
 
@@ -133,13 +141,15 @@ test('webhook API drives full PDL board, beside panel, quickNote, and legacy JSO
   assert.equal(editOfflineRes.status, 200);
   const besideWithOfflineRes = await callApi({
     method: 'GET',
-    query: { view: 'beside', threadId: 'thr_1' },
+    query: { view: 'beside', besideTab: 'later', threadId: 'thr_1' },
   });
   const besideWithOffline = JSON.parse(besideWithOfflineRes.body) as {
     memberIds: string[];
+    laterCount: number;
     items: Array<{ id: string; rawAssignee: string; editMemberIds: string[] }>;
   };
   assert.deepEqual(besideWithOffline.memberIds, ['cat_codex']);
+  assert.equal(besideWithOffline.laterCount, 1);
   assert.equal(besideWithOffline.items[0]!.rawAssignee, 'cat_offline');
   assert.deepEqual(besideWithOffline.items[0]!.editMemberIds, ['cat_codex', 'cat_offline']);
   const clearAssigneeRes = await callApi({
@@ -151,19 +161,37 @@ test('webhook API drives full PDL board, beside panel, quickNote, and legacy JSO
   // Read beside view scoped to thr_1
   const besideRes = await callApi({
     method: 'GET',
-    query: { view: 'beside', threadId: 'thr_1' },
+    query: { view: 'beside', besideTab: 'later', threadId: 'thr_1' },
   });
-  const beside = JSON.parse(besideRes.body) as { hasThread: boolean; openCount: number; items: Array<{ id: string }> };
+  const beside = JSON.parse(besideRes.body) as {
+    hasThread: boolean;
+    laterCount: number;
+    doingCount: number;
+    items: Array<{ id: string }>;
+  };
   assert.equal(beside.hasThread, true);
-  assert.equal(beside.openCount, 1);
+  assert.equal(beside.laterCount, 1);
+  assert.equal(beside.doingCount, 0);
   assert.equal(beside.items[0]!.id, quickPayload.plan.id);
 
-  // Start & Done through webhook
+  // Start -> Defer back to later -> Re-start -> Done through webhook
   const startRes = await callApi({
     method: 'POST',
-    body: { action: 'start', id: quickPayload.plan.id },
+    body: { action: 'start', id: quickPayload.plan.id, member: 'cat_codex' },
   });
   assert.equal(startRes.status, 200);
+  const deferRes = await callApi({
+    method: 'POST',
+    body: { action: 'defer', id: quickPayload.plan.id, why: '等待下周窗口' },
+  });
+  assert.equal(deferRes.status, 200);
+  const deferredPayload = JSON.parse(deferRes.body) as { plan: { state: string } };
+  assert.equal(deferredPayload.plan.state, 'later');
+  const restartRes = await callApi({
+    method: 'POST',
+    body: { action: 'start', id: quickPayload.plan.id, member: 'cat_codex' },
+  });
+  assert.equal(restartRes.status, 200);
 
   const doneRes = await callApi({
     method: 'POST',
@@ -189,7 +217,7 @@ test('webhook API drives full PDL board, beside panel, quickNote, and legacy JSO
     body: { action: 'done', id: ownerAccPlan.id },
   });
   assert.equal(blockedDone.status, 400);
-  const accBoardRes = await callApi({ method: 'GET', query: { view: 'board', tab: 'open', q: '机主验收闭环' } });
+  const accBoardRes = await callApi({ method: 'GET', query: { view: 'board', tab: 'later', q: '机主验收闭环' } });
   const accBoard = JSON.parse(accBoardRes.body) as {
     items: Array<{
       id: string;
@@ -293,6 +321,11 @@ test('console/pdl.yaml and i18n bundles are structurally complete and all refere
         const waitOnField = dlg.fields?.find((f) => f.arg === 'on');
         assert.ok(waitOnField, 'dlg.plans.waiting missing on field');
         assert.equal(waitOnField.options, '$.waitingOptions');
+      }
+      if (viewId === 'dlg.plans.defer') {
+        const whyField = dlg.fields?.find((f) => f.arg === 'why');
+        const whenField = dlg.fields?.find((f) => f.arg === 'when');
+        assert.ok(whyField && whenField, 'dlg.plans.defer must declare why and when fields');
       }
     }
   }

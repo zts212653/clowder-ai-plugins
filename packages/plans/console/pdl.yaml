@@ -71,25 +71,16 @@ views:
             variant: tabs
             value: $.board.tab
             options:
-              - v: open
-                label: t:plans.tabOpen
-                count: $.board.counts.open
               - v: later
                 label: t:plans.tabLater
                 count: $.board.counts.later
               - v: doing
                 label: t:plans.tabDoing
                 count: $.board.counts.doing
-              - v: blocked
-                label: t:plans.tabBlocked
-                count: $.board.counts.blocked
-                warn: $.board.counts.blocked
+                warn: $.board.counts.attention
               - v: closed
                 label: t:plans.tabClosed
                 count: $.board.counts.closed
-              - v: all
-                label: t:plans.tabAll
-                count: $.board.counts.all
             act: plugSet
             args:
               k: tab
@@ -103,7 +94,10 @@ views:
               k: q
       - type: list
         id: plans-board-list
-        from: $.board.items
+        groups: $.board.groups
+        group:
+          title: "@title"
+          count: "@count"
         empty: t:plans.empty
         row:
           layout: two
@@ -114,7 +108,7 @@ views:
           aside:
             - text: "@stateLabel"
               variant: meta
-            - text: "@assigneeLabel"
+            - text: "@roleBadge"
               variant: meta
           acts:
             - icon: play
@@ -159,19 +153,12 @@ views:
                 id: "@id"
               when: "@canClearWaiting"
             - icon: pause
-              label: t:plans.suspend
-              act: plugin
+              label: t:plans.defer
+              act: dialog
               args:
-                request: suspendPlan
+                kind: plans.defer
                 id: "@id"
-              when: "@canSuspend"
-            - icon: refresh
-              label: t:plans.resume
-              act: plugin
-              args:
-                request: resumePlan
-                id: "@id"
-              when: "@canResume"
+              when: "@canDefer"
             - icon: refresh
               label: t:plans.reopen
               act: plugin
@@ -257,12 +244,13 @@ views:
             variant: tabs
             value: $.beside.tab
             options:
-              - v: open
-                label: t:plans.tabOpen
-                count: $.beside.openCount
+              - v: later
+                label: t:plans.tabLater
+                count: $.beside.laterCount
               - v: doing
                 label: t:plans.tabDoing
                 count: $.beside.doingCount
+                warn: $.beside.attentionCount
               - v: closed
                 label: t:plans.tabClosed
                 count: $.beside.closedCount
@@ -293,7 +281,10 @@ views:
       - type: list
         id: plans-beside-list
         when: $.beside.hasThread
-        from: $.beside.items
+        groups: $.beside.groups
+        group:
+          title: "@title"
+          count: "@count"
         empty: t:plans.threadEmpty
         row:
           layout: two
@@ -331,6 +322,28 @@ views:
                 dependencies: "@rawDependencies"
                 memberIds: "@editMemberIds"
                 memberOptions: "@editMemberOptions"
+            - icon: alert
+              label: t:plans.setWaiting
+              act: dialog
+              args:
+                kind: plans.waiting
+                id: "@id"
+                waitingOptions: $.beside.waitingOptions
+              when: "@canSetWaiting"
+            - icon: unlock
+              label: t:plans.clearWaiting
+              act: plugin
+              args:
+                request: clearWaiting
+                id: "@id"
+              when: "@canClearWaiting"
+            - icon: pause
+              label: t:plans.defer
+              act: dialog
+              args:
+                kind: plans.defer
+                id: "@id"
+              when: "@canDefer"
           expand:
             - type: text
               variant: para
@@ -444,6 +457,21 @@ views:
     okArgs:
       request: setWaiting
       id: $.id
+  dlg.plans.defer:
+    title: t:plans.deferTitle
+    ok: t:plans.deferConfirm
+    fields:
+      - id: plan-defer-why
+        arg: why
+        label: t:plans.fieldDeferWhy
+        req: true
+      - id: plan-defer-when
+        arg: when
+        label: t:plans.fieldDeferWhen
+    okAct: plugin
+    okArgs:
+      request: deferPlan
+      id: $.id
   dlg.plans.drop:
     title: t:plans.dropTitle
     ok: t:plans.dropConfirm
@@ -529,18 +557,14 @@ requests:
     body:
       action: reopen
       id: "@id"
-  suspendPlan:
+  deferPlan:
     path: api
     method: POST
     body:
-      action: suspend
+      action: defer
       id: "@id"
-  resumePlan:
-    path: api
-    method: POST
-    body:
-      action: resume
-      id: "@id"
+      why: "@why"
+      when: "@when"
   setWaiting:
     path: api
     method: POST
